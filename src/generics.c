@@ -57,6 +57,10 @@ const node_t *find_generic(const cl_file_t *f, const token_t *t) {
     return find_generic_kind(f, t, 0);
 }
 
+const node_t *find_generic_struct(const cl_file_t *f, const token_t *t) {
+    return find_generic_kind(f, t, 1);
+}
+
 // The C text of a type in [ ]: its tokens with one space between them
 // (module names in their C form): "unsigned long", "char *".
 static char *type_c_text(const cl_file_t *f, const node_t *type) {
@@ -154,9 +158,8 @@ static void version_use(walker_t *w, const node_t *n) {
     for (size_t i = n->first + 1; i <= n->last; i++) set_token(f, i, "");
 }
 
-const char *generic_version(cl_file_t *f, const node_t *def,
-                            char *const *types, size_t item) {
-    // its C name: max__int, pair__int__char_p
+char *generic_version_name(const cl_file_t *f, const node_t *def,
+                           char *const *types) {
     const token_t *name = &f->tokens.items[generic_name_token(f, def)];
     strbuf_t cname = {0};
     strbuf_add(&cname, name->start, name->len);
@@ -164,6 +167,15 @@ const char *generic_version(cl_file_t *f, const node_t *def,
         strbuf_add_str(&cname, "__");
         add_mangled(&cname, types[i]);
     }
+    return cname.data;
+}
+
+const char *generic_version(cl_file_t *f, const node_t *def,
+                            char *const *types, size_t item) {
+    // its C name: max__int, pair__int__char_p
+    strbuf_t cname = {0};
+    cname.data = generic_version_name(f, def, types);
+    cname.len = strlen(cname.data);
     for (size_t i = 0; i < f->instance_count; i++) {
         if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
             strbuf_free(&cname);

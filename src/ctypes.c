@@ -7,7 +7,7 @@
 
 #include "platform.h"
 
-const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0, 0, NULL, 0};
+const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0, 0, NULL, 0, NULL, 0};
 
 static ctype_t make(base_t b) {
     ctype_t t = UNKNOWN_TYPE;
@@ -337,6 +337,19 @@ static const char *base_names_for_c(base_t b) {
 }
 
 void type_text(ctype_t t, strbuf_t *out) {
+    if (t.args) {                                    // [int, char *]record
+        strbuf_add_str(out, "[");
+        for (size_t i = 0; i < t.arg_count; i++) {
+            if (i) strbuf_add_str(out, ", ");
+            type_text(t.args[i], out);
+        }
+        strbuf_add_str(out, "]");
+        const token_t *n = &t.file->tokens.items[t.tok];
+        strbuf_add(out, n->start, n->len);
+        if (t.depth) strbuf_add_str(out, " ");
+        for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
+        return;
+    }
     if (t.name) {
         strbuf_add(out, t.name, t.name_len);         // uint64_t, FILE
     } else if (t.base == T_NAMED) {

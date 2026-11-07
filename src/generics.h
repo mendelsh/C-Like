@@ -35,6 +35,15 @@ int generic_versions(cl_file_t *f);
 // The generic function named like token t in f, or NULL.
 const node_t *find_generic(const cl_file_t *f, const token_t *t);
 
+// The generic struct named like token t in f ([K, V] struct record), or
+// NULL.
+const node_t *find_generic_struct(const cl_file_t *f, const token_t *t);
+
+// The C name of generic def's version with these C types: max__int,
+// pair__char_p. New memory.
+char *generic_version_name(const cl_file_t *f, const node_t *def,
+                           char *const *types);
+
 // The name token of generic def: the function's name, or the struct's
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);

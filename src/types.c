@@ -64,6 +64,14 @@ static void error_at(const cl_file_t *f, size_t i, const char *msg) {
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
 }
 
+// Token i's module C name (cl_module_...) if module renames gave it one,
+// else NULL. (Other rewrites, like [point]pair -> pair__point, are not
+// module names.)
+static const char *module_c_name(const cl_file_t *f, size_t i) {
+    const char *c = f->replace ? f->replace[i] : NULL;
+    return c && strncmp(c, "cl_module_", 10) == 0 ? c : NULL;
+}
+
 // Is c the C name "cl_module_<module>_<name>"?
 static int is_c_name(const char *c, const char *module, const token_t *name) {
     size_t mlen = strlen(module);
@@ -97,6 +105,7 @@ static size_t type_token(const token_t *toks, size_t first, size_t end) {
             continue;
         }
         if (is_qualifier(t)) continue;
+        if (is_punct(t, "[")) return i;            // [int]pair: a generic struct
         return t->kind == TOK_NAME ? i : NO_TOKEN;
     }
     return NO_TOKEN;
@@ -149,9 +158,14 @@ static int find_part(const token_t *toks, size_t first, size_t close,
 // Types
 // ------------------------------------------------------------------
 
+// The most type names a generic can have ([A, B, ...]).
+#define MAX_TYPE_PARAMS 16
+
 // Types: ctype_t (see ctypes.h). A struct / union / enum / typedef is
 // T_NAMED: declared in `file`, named by token `tok` there (a typedef's
 // name, or a struct tag right before its { body }).
+
+static ctype_t field_type_raw(ctype_t t, const token_t *field);
 
 static int same_type(ctype_t a, ctype_t b) {
     return a.base == T_NAMED && b.base == T_NAMED && a.file == b.file &&
@@ -221,6 +235,7 @@ static size_t find_typedef(const cl_file_t *g, const token_t *t) {
 }
 
 static ctype_t resolve_type(const cl_file_t *f, size_t i);
+static ctype_t generic_struct_type(const cl_file_t *f, size_t open);
 
 // The top-level declaration in g that declares token tok, or NULL.
 static const node_t *decl_of(const cl_file_t *g, size_t tok) {
@@ -244,6 +259,48 @@ static int typedef_depth(const cl_file_t *g, size_t tok) {
     return n + base.depth;      // a struct tag has depth 0
 }
 
+// Types with arguments ([int]pair) keep their arguments in memory that
+// is never freed: clc runs once and ends, and they are small.
+static ctype_t *new_args(size_t n) {
+    ctype_t *a = calloc(n ? n : 1, sizeof *a);
+    if (!a) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    return a;
+}
+
+// [int, char *]record at token `open`: the generic struct record with
+// arguments int and char *. Unknown if record is not a generic struct.
+static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
+    const token_t *toks = f->tokens.items;
+    size_t close = match(toks, open);
+    ctype_t t = UNKNOWN_TYPE;
+    const node_t *def = find_generic_struct(f, &toks[close + 1]);
+    if (!def) return t;
+
+    ctype_t *args = new_args(def->name_count);
+    size_t n = 0, part = open + 1;
+    for (size_t i = open + 1; i <= close && n < def->name_count; i++) {
+        if (i < close && is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (i == close || is_punct(&toks[i], ",")) {
+            args[n] = resolve_type(f, type_token(toks, part, i));
+            args[n].depth += stars(toks, part, i);
+            n++;
+            part = i + 1;
+        }
+    }
+    t.base = T_NAMED;
+    t.file = f;
+    t.tok = generic_name_token(f, def);
+    t.args = args;
+    t.arg_count = n;
+    return t;
+}
+
 // The type named at token i of file f (depth: the * inside a typedef):
 //   int, unsigned long, char, ...  ->  built in
 //   struct / union / enum tag       ->  its definition
@@ -259,6 +316,8 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
 
     if (is_builtin_word(&toks[i])) return builtin_type(toks, i, f->tokens.count);
 
+    if (is_punct(&toks[i], "[")) return generic_struct_type(f, i);
+
     if (is_name(&toks[i], "struct") || is_name(&toks[i], "union") ||
         is_name(&toks[i], "enum")) {
         if (toks[i + 1].kind != TOK_NAME) return t;
@@ -273,7 +332,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     }
     if (toks[i].kind != TOK_NAME) return t;
 
-    const char *c = f->replace ? f->replace[i] : NULL;
+    const char *c = module_c_name(f, i);
     if (c) {
         // a module type: find which module and its typedef
         for (size_t k = 0; k < seen_count(f); k++) {
@@ -386,8 +445,56 @@ static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
     return 0;
 }
 
+// The generic ([T] ...) in g whose definition holds token tok, or NULL.
+static const node_t *generic_def_of(const cl_file_t *g, size_t tok) {
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *d = g->tree->kids[i];
+        if (d->kind == NODE_GENERIC_DEF && tok >= d->first && tok <= d->last) return d;
+    }
+    return NULL;
+}
+
+// Is t one of def's type names (T, written alone)? Its index, or -1.
+static int type_param_index(const cl_file_t *g, const node_t *def, ctype_t t) {
+    if (!def || t.base != T_UNKNOWN || !t.name || t.args) return -1;
+    for (size_t k = 0; k < def->name_count; k++) {
+        const token_t *p = &g->tokens.items[def->names[k]];
+        if (p->len == t.name_len && memcmp(p->start, t.name, p->len) == 0) {
+            return (int)k;
+        }
+    }
+    return -1;
+}
+
+// t with def's type names replaced by args: T -> int, T * -> int *,
+// [T]pair -> [int]pair.
+static ctype_t substitute_type(const cl_file_t *g, const node_t *def,
+                               const ctype_t *args, ctype_t t) {
+    int k = type_param_index(g, def, t);
+    if (k >= 0) {
+        ctype_t r = args[k];
+        r.depth += t.depth;
+        return r;
+    }
+    if (t.args) {
+        ctype_t *a = new_args(t.arg_count);
+        for (size_t i = 0; i < t.arg_count; i++) {
+            a[i] = substitute_type(g, def, args, t.args[i]);
+        }
+        t.args = a;
+    }
+    return t;
+}
+
 // The type of field `field` of struct type t (UNKNOWN_TYPE if none).
+// For a generic struct ([int]pair) its type names become the arguments.
 static ctype_t field_type(ctype_t t, const token_t *field) {
+    ctype_t ft = field_type_raw(t, field);
+    if (t.args) ft = substitute_type(t.file, generic_def_of(t.file, t.tok), t.args, ft);
+    return ft;
+}
+
+static ctype_t field_type_raw(ctype_t t, const token_t *field) {
     const cl_file_t *g;
     size_t open, close;
     if (!struct_body(t, &g, &open, &close)) return UNKNOWN_TYPE;
@@ -512,7 +619,7 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
         }
         return 0;
     }
-    const char *c = f->replace ? f->replace[i] : NULL;
+    const char *c = module_c_name(f, i);
     if (!c) return 0;
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
@@ -529,7 +636,7 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
 static int plain_item(const cl_file_t *f, size_t i, const cl_file_t **g,
                       const node_t **item, size_t *name) {
     const token_t *t = &f->tokens.items[i];
-    if (f->replace && f->replace[i]) return 0;       // a module name
+    if (module_c_name(f, i)) return 0;               // a module name
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *h = seen_file(f, k);
         if (plain_names_in(f, h) && find_item(h, t, item, name)) {
@@ -639,7 +746,7 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
         }
         return 0;
     }
-    const char *c = f->replace ? f->replace[i] : NULL;
+    const char *c = module_c_name(f, i);
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
         if (c ? (g->module && is_c_name(c, g->module, t)) : plain_names_in(f, g)) {
@@ -794,11 +901,20 @@ static ctype_t keep_name(base_t r, ctype_t a, ctype_t b) {
     return base_type(r);
 }
 
+static int same_c_type(ctype_t a, ctype_t b);
+
 static int same_whole_type(ctype_t a, ctype_t b) {
-    return a.base == b.base && a.depth == b.depth && a.file == b.file &&
-           a.tok == b.tok && a.name_len == b.name_len &&
-           (a.name == b.name ||
-            (a.name && b.name && memcmp(a.name, b.name, a.name_len) == 0));
+    if (!(a.base == b.base && a.depth == b.depth && a.file == b.file &&
+          a.tok == b.tok && a.name_len == b.name_len &&
+          (a.name == b.name ||
+           (a.name && b.name && memcmp(a.name, b.name, a.name_len) == 0)))) {
+        return 0;
+    }
+    if (a.arg_count != b.arg_count) return 0;
+    for (size_t i = 0; i < a.arg_count; i++) {      // [int]pair vs [long]pair
+        if (!same_c_type(a.args[i], b.args[i])) return 0;
+    }
+    return 1;
 }
 
 // Is n the number 0 (a null pointer in  p ? q : 0 )?
@@ -846,6 +962,23 @@ static void expr_text(walker_t *w, const node_t *n, char *buf, size_t size);
 // How type t is written in C, for a generic's version: "int", "char *",
 // "uint64_t", "struct point", "cl_module_bitset_t".
 static void type_c_spelling(ctype_t t, strbuf_t *out) {
+    if (t.args) {                                    // [int]pair -> pair__int
+        const node_t *def = generic_def_of(t.file, t.tok);
+        char *texts[MAX_TYPE_PARAMS];
+        size_t n = t.arg_count < MAX_TYPE_PARAMS ? t.arg_count : MAX_TYPE_PARAMS;
+        for (size_t i = 0; i < n; i++) {
+            strbuf_t b = {0};
+            type_c_spelling(t.args[i], &b);
+            texts[i] = b.data;
+        }
+        char *name = def ? generic_version_name(t.file, def, texts) : NULL;
+        if (name) strbuf_add_str(out, name);
+        free(name);
+        for (size_t i = 0; i < n; i++) free(texts[i]);
+        if (t.depth) strbuf_add_str(out, " ");
+        for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
+        return;
+    }
     if (t.name) {
         strbuf_add(out, t.name, t.name_len);            // uint64_t, FILE
     } else if (t.base == T_NAMED) {
@@ -857,11 +990,15 @@ static void type_c_spelling(ctype_t t, strbuf_t *out) {
             strbuf_add_str(out, "_");
             strbuf_add(out, n->start, n->len);
         } else {
-            if (t.tok > 0 && (is_name(&toks[t.tok - 1], "struct") ||
-                              is_name(&toks[t.tok - 1], "union") ||
-                              is_name(&toks[t.tok - 1], "enum"))) {
+            // struct point from a C header: "struct point"; in c-like
+            // files the name alone (it has its typedef, and [point]pair
+            // must give the same version name as a worked-out point)
+            if (t.file->is_header && t.tok > 0 &&
+                (is_name(&toks[t.tok - 1], "struct") ||
+                 is_name(&toks[t.tok - 1], "union") ||
+                 is_name(&toks[t.tok - 1], "enum"))) {
                 strbuf_add(out, toks[t.tok - 1].start, toks[t.tok - 1].len);
-                strbuf_add_str(out, " ");               // struct point
+                strbuf_add_str(out, " ");
             }
             strbuf_add(out, n->start, n->len);
         }
@@ -887,25 +1024,6 @@ static int plain_number(const walker_t *w, const node_t *n, size_t *tok,
     return 1;
 }
 
-// Which of def's type names does parameter `param` use (T a -> T,
-// U *b -> U)? Its index, and in *stars how many * (T **p -> 2). -1 if
-// the parameter's type is not one of them.
-static int param_generic(const cl_file_t *g, const node_t *def, size_t param,
-                         int *stars_out) {
-    const token_t *toks = g->tokens.items;
-    size_t first, end;
-    if (!param_part(toks, def->kids[0], param, &first, &end)) return -1;
-    size_t tt = type_token(toks, first, param);
-    if (tt == NO_TOKEN) return -1;
-    for (size_t k = 0; k < def->name_count; k++) {
-        if (same_text(&toks[tt], &toks[def->names[k]])) {
-            *stars_out = stars(toks, first, param) + array_dims(toks, param);
-            return (int)k;
-        }
-    }
-    return -1;
-}
-
 // Are a and b the same C type? (size_t and unsigned long are: C sees one
 // type; a typedef only gives it another name.)
 static int same_c_type(ctype_t a, ctype_t b) {
@@ -915,18 +1033,71 @@ static int same_c_type(ctype_t a, ctype_t b) {
     return ua.base != T_NAMED || (ua.file == ub.file && ua.tok == ub.tok);
 }
 
-#define MAX_TYPE_PARAMS 16
-
 static void error_w(walker_t *w, size_t i, const char *msg);
+
+// Does type pattern p use one of def's type names (T, T *, [T]pair)?
+static int uses_param(const cl_file_t *g, const node_t *def, ctype_t p) {
+    if (type_param_index(g, def, p) >= 0) return 1;
+    for (size_t i = 0; i < p.arg_count; i++) {
+        if (uses_param(g, def, p.args[i])) return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    int k;               // which type name
+    ctype_t type;        // what it is here
+} binding_t;
+
+// Matches parameter type p (written with def's type names) with argument
+// type a: T * with int * gives T = int, [T]pair * with [int]pair * gives
+// T = int. Adds what it finds to b[]. Returns 0 if a doesn't fit p.
+static int match_type(const cl_file_t *g, const node_t *def, ctype_t p,
+                      ctype_t a, binding_t *b, size_t *n) {
+    int k = type_param_index(g, def, p);
+    if (k >= 0) {                                    // T, T *, T **
+        if (a.depth < p.depth) return 0;
+        a.depth -= p.depth;
+        if (*n < 2 * MAX_TYPE_PARAMS) {
+            b[*n].k = k;
+            b[*n].type = a;
+            (*n)++;
+        }
+        return 1;
+    }
+    if (p.args) {                                    // [T]pair *
+        if (!a.args || a.file != p.file || a.tok != p.tok ||
+            a.depth != p.depth || a.arg_count != p.arg_count) {
+            return 0;
+        }
+        for (size_t i = 0; i < p.arg_count; i++) {
+            if (!match_type(g, def, p.args[i], a.args[i], b, n)) return 0;
+        }
+    }
+    return 1;
+}
+
+// How a type name is suggested in messages: [int]max(...), or [T]max(...)
+// inside a generic (where T is the generic's own type name).
+static void example_type(walker_t *w, char *buf, size_t size) {
+    const node_t *item = w->f->tree->kids[w->item];
+    if (w->in_generic && item->name_count) {
+        const token_t *t = &w->toks[item->names[0]];
+        snprintf(buf, size, "%.*s", (int)t->len, t->start);
+    } else {
+        snprintf(buf, size, "int");
+    }
+}
 
 // Works out the types of generic def's type names (T, ...) from the
 // arguments of `call`, into types[]. report: print what's wrong (else
 // stay quiet). Returns 1 if every type name got a type.
 //
-//   real arguments first: T a with an int argument -> T = int,
-//     T *p with a point * argument -> T = point; they must agree
-//   then plain numbers: they take T if they fit (max(x, 0) with
-//     uint64_t x: 0 fits); numbers alone use C's common type
+//   real arguments first: each parameter's type is a pattern (T a,
+//     T *p, [T]pair *p) matched with the argument's type; they must agree
+//   then plain numbers: for a parameter T they take T if they fit
+//     (max(x, 0) with uint64_t x: 0 fits); numbers alone use C's common
+//     type
 static int work_out(walker_t *w, const node_t *call, const node_t *def,
                     ctype_t *types, int report) {
     const cl_file_t *f = w->f;
@@ -935,70 +1106,85 @@ static int work_out(walker_t *w, const node_t *call, const node_t *def,
     size_t count = def->name_count;
     int have[MAX_TYPE_PARAMS] = {0}, from_number[MAX_TYPE_PARAMS] = {0};
     const node_t *source[MAX_TYPE_PARAMS] = {0};
-    char msg[400], xs[64], ts[64], us[64];
+    char msg[400], xs[64], ts[64], us[64], ex[32];
     if (count > MAX_TYPE_PARAMS) return 0;
+    example_type(w, ex, sizeof ex);
 
     for (int pass = 0; pass < 2; pass++) {
         for (size_t j = 0; j + 1 < call->kid_count && j < func->name_count; j++) {
             const node_t *arg = call->kids[j + 1];
-            int st;
-            int k = param_generic(f, def, func->names[j], &st);
-            if (k < 0) continue;
-            const token_t *tn = &w->toks[def->names[k]];
+            ctype_t pat = param_type(f, func, func->names[j]);   // T, [T]pair *
+            if (!uses_param(f, def, pat)) continue;
+            int bare = pat.depth == 0 ? type_param_index(f, def, pat) : -1;
             size_t ntok;
             int negative;
-            int number = plain_number(w, arg, &ntok, &negative);
+            int number = bare >= 0 && plain_number(w, arg, &ntok, &negative);
             if (number != pass) continue;        // real ones in pass 0
             expr_text(w, arg, xs, sizeof xs);
 
             if (!number) {
                 ctype_t a = expr_type(w, arg);
+                strbuf_t pt = {0};
+                type_text(pat, &pt);
                 if (a.base == T_UNKNOWN && !a.name) {
-                    snprintf(msg, sizeof msg, "%.*s: can't work out %.*s from %s "
-                             "(its type is not known); write which version, like "
-                             "[int]%.*s(...)", (int)gn->len, gn->start,
-                             (int)tn->len, tn->start, xs, (int)gn->len, gn->start);
+                    // "T" for one type name, else "its types"
+                    char what[48];
+                    const token_t *t0 = &w->toks[def->names[0]];
+                    if (count == 1) snprintf(what, sizeof what, "%.*s", (int)t0->len, t0->start);
+                    else snprintf(what, sizeof what, "its types");
+                    snprintf(msg, sizeof msg, "%.*s: can't work out %s from "
+                             "%s (its type is not known); write which version, "
+                             "like [%s]%.*s(...)", (int)gn->len, gn->start, what, xs,
+                             ex, (int)gn->len, gn->start);
+                    strbuf_free(&pt);
                     goto fail;
                 }
-                if (a.depth < st) {
-                    snprintf(msg, sizeof msg, "%.*s: %s is not a pointer, but its "
-                             "parameter is a %.*s *", (int)gn->len, gn->start, xs,
-                             (int)tn->len, tn->start);
+                binding_t found[2 * MAX_TYPE_PARAMS];
+                size_t nfound = 0;
+                if (!match_type(f, def, pat, a, found, &nfound)) {
+                    strbuf_t at = {0};
+                    type_text(a, &at);
+                    snprintf(msg, sizeof msg, "%.*s: %s has type %s, but its "
+                             "parameter has type %s", (int)gn->len, gn->start, xs,
+                             at.data, pt.data);
+                    strbuf_free(&at);
+                    strbuf_free(&pt);
                     goto fail;
                 }
-                a.depth -= st;
-                if (!have[k]) {
-                    types[k] = a;
-                    have[k] = 1;
-                    source[k] = arg;
-                } else if (!same_c_type(types[k], a)) {
-                    strbuf_t t1 = {0}, t2 = {0};
-                    type_text(types[k], &t1);
-                    type_text(a, &t2);
-                    expr_text(w, source[k], us, sizeof us);
-                    snprintf(msg, sizeof msg, "%.*s: %.*s is %s from %s but %s from "
-                             "%s; write which version, like [%s]%.*s(...)",
-                             (int)gn->len, gn->start, (int)tn->len, tn->start,
-                             t1.data, us, t2.data, xs, t2.data, (int)gn->len, gn->start);
-                    strbuf_free(&t1);
-                    strbuf_free(&t2);
-                    goto fail;
+                strbuf_free(&pt);
+                for (size_t m = 0; m < nfound; m++) {
+                    int k = found[m].k;
+                    const token_t *tn = &w->toks[def->names[k]];
+                    if (!have[k]) {
+                        types[k] = found[m].type;
+                        have[k] = 1;
+                        source[k] = arg;
+                    } else if (!same_c_type(types[k], found[m].type)) {
+                        strbuf_t t1 = {0}, t2 = {0};
+                        type_text(types[k], &t1);
+                        type_text(found[m].type, &t2);
+                        expr_text(w, source[k], us, sizeof us);
+                        snprintf(msg, sizeof msg, "%.*s: %.*s is %s from %s but %s "
+                                 "from %s; write which version, like [%s]%.*s(...)",
+                                 (int)gn->len, gn->start, (int)tn->len, tn->start,
+                                 t1.data, us, t2.data, xs, t2.data, (int)gn->len,
+                                 gn->start);
+                        strbuf_free(&t1);
+                        strbuf_free(&t2);
+                        goto fail;
+                    }
                 }
                 continue;
             }
 
-            // a plain number
+            // a plain number for a parameter T
+            int k = bare;
             ctype_t natural = literal_type(&w->toks[ntok]);
-            if (st > 0) {
-                snprintf(msg, sizeof msg, "%.*s: %s is a number, but its "
-                         "parameter is a %.*s *", (int)gn->len, gn->start, xs,
-                         (int)tn->len, tn->start);
-                goto fail;
-            }
             if (have[k] && !from_number[k]) {
                 base_t b = arith_base(types[k]);
                 // T not known here (inside a generic: T is T): it adapts
                 if (b != T_UNKNOWN && number_fits(&w->toks[ntok], negative, b) == 0) {
+                    const token_t *tn = &w->toks[def->names[k]];
                     strbuf_t t1 = {0};
                     type_text(types[k], &t1);
                     expr_text(w, source[k], us, sizeof us);
@@ -1025,8 +1211,8 @@ static int work_out(walker_t *w, const node_t *call, const node_t *def,
         if (have[k] && (types[k].base != T_UNKNOWN || types[k].name)) continue;
         const token_t *tn = &w->toks[def->names[k]];
         snprintf(msg, sizeof msg, "%.*s: %.*s can't be worked out from the "
-                 "arguments; write which version, like [int]%.*s(...)",
-                 (int)gn->len, gn->start, (int)tn->len, tn->start,
+                 "arguments; write which version, like [%s]%.*s(...)",
+                 (int)gn->len, gn->start, (int)tn->len, tn->start, ex,
                  (int)gn->len, gn->start);
         goto fail;
     }
@@ -1069,18 +1255,7 @@ static int generic_call(walker_t *w, const node_t *n, const node_t **def,
 static ctype_t generic_return_type(walker_t *w, const node_t *def,
                                    const ctype_t *types) {
     const node_t *func = def->kids[0];
-    const token_t *toks = w->toks;
-    size_t rt = type_token(toks, func->first, func->name);
-    if (rt != NO_TOKEN) {
-        for (size_t k = 0; k < def->name_count; k++) {
-            if (same_text(&toks[rt], &toks[def->names[k]])) {
-                ctype_t t = types[k];
-                t.depth += stars(toks, func->first, func->name);
-                return t;
-            }
-        }
-    }
-    return item_type(w->f, func, func->name, 1);
+    return substitute_type(w->f, def, types, item_type(w->f, func, func->name, 1));
 }
 
 // The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).

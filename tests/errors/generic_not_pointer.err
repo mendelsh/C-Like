@@ -1,1 +1,1 @@
-tests/errors/generic_not_pointer.cl:4:5: error: clear: i is not a pointer, but its parameter is a T *
+tests/errors/generic_not_pointer.cl:4:5: error: clear: i has type int, but its parameter has type T *

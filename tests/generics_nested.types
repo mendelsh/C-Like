@@ -1,0 +1,168 @@
+   5:30  a > b ? a : b                        T
+   5:30    a > b                              int
+   5:30      a                                T
+   5:34      b                                T
+   5:38    a                                  T
+   5:42    b                                  T
+   6:36  max(max(a, b), c)                    T
+   6:36    max                                ?
+   6:40    max(a, b)                          T
+   6:40      max                              ?
+   6:44      a                                T
+   6:47      b                                T
+   6:51    c                                  T
+   9:35  max(p.a, p.b)                        T
+   9:35    max                                ?
+   9:39    p.a                                T
+   9:39      p                                [T]pair *
+   9:44    p.b                                T
+   9:44      p                                [T]pair *
+  17:9   l.count == l.cap                     int
+  17:9     l.count                            size_t
+  17:9       l                                [T]list *
+  17:20    l.cap                              size_t
+  17:20      l                                [T]list *
+  18:9   l.cap = l.cap ? l.cap * 2 : 4        size_t
+  18:9     l.cap                              size_t
+  18:9       l                                [T]list *
+  18:17    l.cap ? l.cap * 2 : 4              size_t
+  18:17      l.cap                            size_t
+  18:17        l                              [T]list *
+  18:25      l.cap * 2                        size_t
+  18:25        l.cap                          size_t
+  18:25          l                            [T]list *
+  18:33        2                              int
+  18:37      4                                int
+  19:9   l.items = realloc(l.items, l.cap * sizeof(T)) T *
+  19:9     l.items                            T *
+  19:9       l                                [T]list *
+  19:19    realloc(l.items, l.cap * sizeof(T)) void *
+  19:19      realloc                          ?
+  19:27      l.items                          T *
+  19:27        l                              [T]list *
+  19:36      l.cap * sizeof(T)                size_t
+  19:36        l.cap                          size_t
+  19:36          l                            [T]list *
+  19:44        sizeof(T)                      size_t
+  21:5   l.items[l.count++] = x               T
+  21:5     l.items[l.count++]                 T
+  21:5       l.items                          T *
+  21:5         l                              [T]list *
+  21:13      l.count++                        size_t
+  21:13        l.count                        size_t
+  21:13          l                            [T]list *
+  21:26    x                                  T
+  25:11  0                                    int
+  26:21  0                                    int
+  26:24  i < l.count                          int
+  26:24    i                                  size_t
+  26:28    l.count                            size_t
+  26:28      l                                [T]list *
+  26:37  i++                                  size_t
+  26:37    i                                  size_t
+  26:42  s += l.items[i]                      T
+  26:42    s                                  T
+  26:47    l.items[i]                         T
+  26:47      l.items                          T *
+  26:47        l                              [T]list *
+  26:55      i                                size_t
+  27:12  s                                    T
+  36:12  n <= 1 ? 1 : n * [T]fact(n - 1)      ?
+  36:12    n <= 1                             int
+  36:12      n                                T
+  36:17      1                                int
+  36:21    1                                  int
+  36:25    n * [T]fact(n - 1)                 ?
+  36:25      n                                T
+  36:29      [T]fact(n - 1)                   T
+  36:29        [T]fact                        ?
+  36:37        n - 1                          ?
+  36:37          n                            T
+  36:41          1                            int
+  40:5   printf("%d %g\n", max3(3, 9, 4), max3(1.5, 0.5, 2.5)) int
+  40:5     printf                             ?
+  40:12    "%d %g\n"                          char *
+  40:23    max3(3, 9, 4)                      int
+  40:23      max3                             ?
+  40:28      3                                int
+  40:31      9                                int
+  40:34      4                                int
+  40:38    max3(1.5, 0.5, 2.5)                double
+  40:38      max3                             ?
+  40:43      1.5                              double
+  40:48      0.5                              double
+  40:53      2.5                              double
+  42:21  4                                    int
+  42:24  11                                   int
+  43:5   printf("%d\n", bigger(&p))           int
+  43:5     printf                             ?
+  43:12    "%d\n"                             char *
+  43:20    bigger(&p)                         int
+  43:20      bigger                           ?
+  43:27      &p                               [int]pair *
+  43:28        p                              [int]pair
+  45:24  0                                    int
+  46:18  1                                    int
+  46:21  i <= 4                               int
+  46:21    i                                  int
+  46:26    4                                  int
+  46:29  i++                                  int
+  46:29    i                                  int
+  46:34  push(&nums, i)                       void
+  46:34    push                               ?
+  46:39    &nums                              [int]list *
+  46:40      nums                             [int]list
+  46:46    i                                  int
+  47:5   printf("%d %zu\n", sum(&nums), nums.count) int
+  47:5     printf                             ?
+  47:12    "%d %zu\n"                         char *
+  47:24    sum(&nums)                         int
+  47:24      sum                              ?
+  47:28      &nums                            [int]list *
+  47:29        nums                           [int]list
+  47:36    nums.count                         size_t
+  47:36      nums                             [int]list
+  49:25  0                                    int
+  50:5   push(&ds, 0.25)                      void
+  50:5     push                               ?
+  50:10    &ds                                [double]list *
+  50:11      ds                               [double]list
+  50:15    0.25                               double
+  51:5   push(&ds, 0.5)                       void
+  51:5     push                               ?
+  51:10    &ds                                [double]list *
+  51:11      ds                               [double]list
+  51:15    0.5                                double
+  52:5   printf("%g\n", sum(&ds))             int
+  52:5     printf                             ?
+  52:12    "%g\n"                             char *
+  52:20    sum(&ds)                           double
+  52:20      sum                              ?
+  52:24      &ds                              [double]list *
+  52:25        ds                             [double]list
+  54:23  7                                    int
+  54:28  1                                    int
+  54:31  2                                    int
+  55:5   printf("%ld %ld\n", nd.value, nd.range.b) int
+  55:5     printf                             ?
+  55:12    "%ld %ld\n"                        char *
+  55:25    nd.value                           long
+  55:25      nd                               [long]node
+  55:35    nd.range.b                         long
+  55:35      nd.range                         [long]pair
+  55:35        nd                             [long]node
+  57:5   printf("%d\n", fact(5))              int
+  57:5     printf                             ?
+  57:12    "%d\n"                             char *
+  57:20    fact(5)                            int
+  57:20      fact                             ?
+  57:25      5                                int
+  58:5   free(nums.items)                     void
+  58:5     free                               ?
+  58:10    nums.items                         int *
+  58:10      nums                             [int]list
+  59:5   free(ds.items)                       void
+  59:5     free                               ?
+  59:10    ds.items                           double *
+  59:10      ds                               [double]list
+  60:12  0                                    int

@@ -1,0 +1,1 @@
+tests/errors/generic_struct_conflict.cl:7:5: error: put: T is int from &l but double from d; write which version, like [double]put(...)

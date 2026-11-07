@@ -1,4 +1,4 @@
-// Generics using generics.
+// Generics using generics; T worked out through generic structs too.
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -6,7 +6,7 @@
 [T] T max3(T a, T b, T c) { return max(max(a, b), c); }   // T worked out
 
 [T] struct pair { T a, b; };
-[T] T bigger([T]pair *p) { return [T]max(p.a, p.b); }     // a generic struct
+[T] T bigger([T]pair *p) { return max(p.a, p.b); }        // p.a is a T
 
 [T] struct list {
     T *items;
@@ -33,28 +33,28 @@
 };
 
 [T] T fact(T n) {
-    return n <= 1 ? 1 : n * [T]fact(n - 1);   // recursion
+    return n <= 1 ? 1 : n * [T]fact(n - 1);   // recursion (n - 1: written)
 }
 
 int main(void) {
     printf("%d %g\n", max3(3, 9, 4), max3(1.5, 0.5, 2.5));
 
     [int]pair p = { 4, 11 };
-    printf("%d\n", [int]bigger(&p));
+    printf("%d\n", bigger(&p));          // T worked out: [int]pair
 
     [int]list nums = { 0 };
-    for (int i = 1; i <= 4; i++) [int]push(&nums, i);
-    printf("%d %zu\n", [int]sum(&nums), nums.count);
+    for (int i = 1; i <= 4; i++) push(&nums, i);
+    printf("%d %zu\n", sum(&nums), nums.count);
 
     [double]list ds = { 0 };
-    [double]push(&ds, 0.25);
-    [double]push(&ds, 0.5);
-    printf("%g\n", [double]sum(&ds));
+    push(&ds, 0.25);                    // T = double, 0.25 fits
+    push(&ds, 0.5);
+    printf("%g\n", sum(&ds));
 
     [long]node nd = { 7, { 1, 2 } };
     printf("%ld %ld\n", nd.value, nd.range.b);
 
-    printf("%d\n", [int]fact(5));
+    printf("%d\n", fact(5));
     free(nums.items);
     free(ds.items);
     return 0;

@@ -25,13 +25,15 @@ typedef enum {
     T_NAMED,            // a struct / union / enum / typedef: see file, tok
 } base_t;
 
-typedef struct {
+typedef struct ctype_t {
     base_t base;
     const cl_file_t *file;  // T_NAMED: the file that declares it
     size_t tok;             // T_NAMED: its typedef name or struct tag token
     int depth;              // how many * (arrays count as *): char *s -> 1
     const char *name;       // how it was written, when that helps:
     size_t name_len;        // "uint64_t", "FILE" (or NULL)
+    const struct ctype_t *args;  // a generic struct's types: [int]pair ->
+    size_t arg_count;            // tok is pair's name, args = { int }
 } ctype_t;
 
 extern const ctype_t UNKNOWN_TYPE;

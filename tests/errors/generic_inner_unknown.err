@@ -1,1 +1,1 @@
-tests/errors/generic_inner_unknown.cl:2:29: error: fact: can't work out T from n - 1 (its type is not known); write which version, like [int]fact(...)
+tests/errors/generic_inner_unknown.cl:2:29: error: fact: can't work out T from n - 1 (its type is not known); write which version, like [T]fact(...)
