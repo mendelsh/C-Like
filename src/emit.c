@@ -13,12 +13,18 @@ enum {
 // 0, by the full width, or by -1 is fine. gcc and clang turn this into a
 // single rotate instruction.
 //
+// Signed types (and plain char) rotate their bits as the unsigned type
+// of the same size, and the result goes back to the signed type:
+// with 32-bit int, 1 <<< 31 is INT_MIN and -1 <<< 1 is -1. Like C's
+// shifts, the value is not promoted first: a uint8_t rotates in 8 bits.
+//
 // CL_UNUSED_: clang warns about helper functions a file doesn't use.
 //
 // cl_rotl(x, n) picks the helper function for x's type with _Generic, so
-// x is evaluated only once (x++ <<< 1 is fine). Only unsigned types are
-// allowed; anything else picks cl_rotate_needs_an_unsigned_type, which
-// gives a compile error with that name in it.
+// x is evaluated only once (x++ <<< 1 is fine). Only integer types are
+// allowed; anything else (float, pointer, ...) picks
+// cl_rotate_needs_an_integer_type, which gives a compile error with that
+// name in it.
 //
 // cl_rotl_const(x, n) is the same as a plain expression, for places where
 // C needs a constant (a function call is never a constant in C). x and n
@@ -38,18 +44,42 @@ static const char *rotate_helpers =
     "    static inline CL_UNUSED_ T cl_rotr_##s(T x, unsigned n) { return CL_ROT_(T, x, n, >>, <<); } \\\n"
     "    static inline CL_UNUSED_ T cl_rotl_set_##s(T *p, unsigned n) { return *p = cl_rotl_##s(*p, n); } \\\n"
     "    static inline CL_UNUSED_ T cl_rotr_set_##s(T *p, unsigned n) { return *p = cl_rotr_##s(*p, n); }\n"
+    "#define CL_ROT_SIGNED_FUNCS_(T, UT, s, us) \\\n"
+    "    static inline CL_UNUSED_ T cl_rotl_##s(T x, unsigned n) { return (T)cl_rotl_##us((UT)x, n); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotr_##s(T x, unsigned n) { return (T)cl_rotr_##us((UT)x, n); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotl_set_##s(T *p, unsigned n) { return *p = cl_rotl_##s(*p, n); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotr_set_##s(T *p, unsigned n) { return *p = cl_rotr_##s(*p, n); }\n"
     "CL_ROT_FUNCS_(unsigned char, uc)\n"
     "CL_ROT_FUNCS_(unsigned short, us)\n"
     "CL_ROT_FUNCS_(unsigned int, u)\n"
     "CL_ROT_FUNCS_(unsigned long, ul)\n"
     "CL_ROT_FUNCS_(unsigned long long, ull)\n"
-    "void cl_rotate_needs_an_unsigned_type(void);\n"
-    "#define CL_ROT_PICK_(x, f) _Generic((x), unsigned char: f##_uc, unsigned short: f##_us, unsigned int: f##_u, unsigned long: f##_ul, unsigned long long: f##_ull, default: cl_rotate_needs_an_unsigned_type)\n"
+    "CL_ROT_SIGNED_FUNCS_(char, unsigned char, c, uc)\n"
+    "CL_ROT_SIGNED_FUNCS_(signed char, unsigned char, sc, uc)\n"
+    "CL_ROT_SIGNED_FUNCS_(short, unsigned short, s, us)\n"
+    "CL_ROT_SIGNED_FUNCS_(int, unsigned int, i, u)\n"
+    "CL_ROT_SIGNED_FUNCS_(long, unsigned long, l, ul)\n"
+    "CL_ROT_SIGNED_FUNCS_(long long, unsigned long long, ll, ull)\n"
+    "void cl_rotate_needs_an_integer_type(void);\n"
+    "#define CL_ROT_PICK_(x, f) _Generic((x), unsigned char: f##_uc, unsigned short: f##_us, unsigned int: f##_u, unsigned long: f##_ul, unsigned long long: f##_ull, char: f##_c, signed char: f##_sc, short: f##_s, int: f##_i, long: f##_l, long long: f##_ll, default: cl_rotate_needs_an_integer_type)\n"
     "#define cl_rotl(x, n) CL_ROT_PICK_(x, cl_rotl)((x), (n))\n"
     "#define cl_rotr(x, n) CL_ROT_PICK_(x, cl_rotr)((x), (n))\n"
     "#define cl_rotl_set(p, n) CL_ROT_PICK_(*(p), cl_rotl_set)((p), (n))\n"
     "#define cl_rotr_set(p, n) CL_ROT_PICK_(*(p), cl_rotr_set)((p), (n))\n"
-    "#define CL_ROT_CONST_(x, n, A, B) _Generic((x), unsigned char: CL_ROT_(unsigned char, x, n, A, B), unsigned short: CL_ROT_(unsigned short, x, n, A, B), unsigned int: CL_ROT_(unsigned int, x, n, A, B), unsigned long: CL_ROT_(unsigned long, x, n, A, B), unsigned long long: CL_ROT_(unsigned long long, x, n, A, B), default: cl_rotate_needs_an_unsigned_type)\n"
+    "#define CL_ROT_AS_(T, UT, x, n, A, B) ((T)CL_ROT_(UT, x, n, A, B))\n"
+    "#define CL_ROT_CONST_(x, n, A, B) _Generic((x), "
+    "unsigned char: CL_ROT_(unsigned char, x, n, A, B), "
+    "unsigned short: CL_ROT_(unsigned short, x, n, A, B), "
+    "unsigned int: CL_ROT_(unsigned int, x, n, A, B), "
+    "unsigned long: CL_ROT_(unsigned long, x, n, A, B), "
+    "unsigned long long: CL_ROT_(unsigned long long, x, n, A, B), "
+    "char: CL_ROT_AS_(char, unsigned char, x, n, A, B), "
+    "signed char: CL_ROT_AS_(signed char, unsigned char, x, n, A, B), "
+    "short: CL_ROT_AS_(short, unsigned short, x, n, A, B), "
+    "int: CL_ROT_AS_(int, unsigned int, x, n, A, B), "
+    "long: CL_ROT_AS_(long, unsigned long, x, n, A, B), "
+    "long long: CL_ROT_AS_(long long, unsigned long long, x, n, A, B), "
+    "default: cl_rotate_needs_an_integer_type)\n"
     "#define cl_rotl_const(x, n) CL_ROT_CONST_(x, n, <<, >>)\n"
     "#define cl_rotr_const(x, n) CL_ROT_CONST_(x, n, >>, <<)\n"
     "/* ---- end of c-like helpers ---- */\n";

@@ -5,6 +5,7 @@
 // File level: C needs a constant here.
 unsigned top = 0x80000001u <<< 1;                 // 0x00000003
 static const uint8_t top8 = (uint8_t)0x01 >>> 1;  // 0x80
+int top_signed = 1 <<< 31;                        // signed: INT_MIN
 
 static int calls = 0;
 static uint32_t next(void) {
@@ -39,6 +40,16 @@ int main(void) {
         printf("case ok\n");
         break;
     }
+
+    // Signed values rotate as the unsigned type of the same size, and
+    // come back signed (like C's shifts, signed is allowed).
+    int8_t s8 = 0x40;
+    short sh = -2;
+    char ch = 'A';                                  // 0x41
+    printf("%d %d %d\n", -1 <<< 1, 1 <<< 31, -2 >>> 1);
+    printf("%d %d %d %d\n", s8 <<< 1, sh >>> 1, ch <<< 4, top_signed);
+    sh <<<= 1;
+    printf("%d\n", sh);
 
     uint32_t multi = 1u
                      <<< 31;                        // over two lines
