@@ -72,3 +72,30 @@ void emit_node(emitter_t *e, node_t *n);
 // --- defer.c ---
 // Writes a function that uses defer.
 void emit_func_with_defer(emitter_t *e, node_t *func);
+
+// --- generic versions (emit.c), used by order.c ---
+
+// An emitter for file f, writing into out.
+void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out);
+
+// Writes version v (from any file): its body, or with prototype 1 only
+// its head and a ;. A struct version without its typedef.
+void emit_version(emitter_t *e, const instance_t *v, int prototype);
+
+// "typedef struct pair__int pair__int;" for struct version v.
+void emit_version_typedef(emitter_t *e, const instance_t *v);
+
+// The name token of a generic's item (the function's name, or the tag).
+size_t version_name_tok(const emitter_t *e, const node_t *item);
+
+// Makes e write version v's tokens (T as its type, ...); e->generic and
+// e->version go back to NULL to stop.
+void begin_version(emitter_t *e, const instance_t *v, size_t name_tok);
+
+// Each version is written once in the whole program.
+int already_written(const char *name);
+void note_written(const char *name);
+
+// Sets the flags emit_node needs on f's nodes. Returns the HAS_ROTATE /
+// HAS_DEFER flags found in f.
+unsigned emit_mark(cl_file_t *f);

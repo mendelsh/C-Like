@@ -65,6 +65,8 @@ void file_free(cl_file_t *f) {
     free(f->module);
     free(f->top);
     free(f->top_is_type);
+    free(f->top_is_private);
+    strbuf_free(&f->tag_forward);
     if (f->replace) {
         for (size_t i = 0; i < f->tokens.count; i++) free(f->replace[i]);
         free(f->replace);

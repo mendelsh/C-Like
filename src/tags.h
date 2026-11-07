@@ -10,7 +10,10 @@
 // definition:
 //
 //     typedef struct point point; struct point { ... };    (before: so
-//                                       struct node { node *next; } works)
+//                                       struct node { node *next; } works;
+//                                       at the top level of a file it goes
+//                                       in f->tag_forward, written before
+//                                       all types, see order.h)
 //     enum color { ... }; typedef enum color color;        (after: C needs
 //                                       the enum's values first)
 //     struct node;   ->  also gets the typedef

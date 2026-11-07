@@ -76,7 +76,7 @@ static void wrap_token(cl_file_t *f, size_t i, const char *before,
 }
 
 // The struct / union / enum definitions directly in declaration d.
-static void decl_typedefs(cl_file_t *f, const node_t *d) {
+static void decl_typedefs(cl_file_t *f, const node_t *d, int top) {
     const token_t *toks = f->tokens.items;
 
     for (size_t i = d->first; i < d->last; i++) {
@@ -111,6 +111,9 @@ static void decl_typedefs(cl_file_t *f, const node_t *d) {
 
         if (is_enum) {
             wrap_token(f, d->last, "", td.data);        // after the ;
+        } else if (top) {
+            strbuf_add_str(&f->tag_forward, td.data);   // before all types
+            strbuf_add_str(&f->tag_forward, "\n");
         } else {
             strbuf_add_str(&td, " ");
             wrap_token(f, d->first, td.data, "");       // before it all
@@ -122,7 +125,7 @@ static void decl_typedefs(cl_file_t *f, const node_t *d) {
 static void visit(cl_file_t *f, const node_t *n) {
     if (n->kind == NODE_GENERIC_DEF) return;     // its versions get their own
     if (n->kind == NODE_DECL) {
-        decl_typedefs(f, n);
+        decl_typedefs(f, n, 0);
         return;
     }
     if (n->kind == NODE_FOR) {                   // skip for ( decl; ...)
@@ -133,7 +136,11 @@ static void visit(cl_file_t *f, const node_t *n) {
 }
 
 void tag_typedefs(cl_file_t *f) {
-    visit(f, f->tree);
+    for (size_t i = 0; i < f->tree->kid_count; i++) {
+        const node_t *n = f->tree->kids[i];
+        if (n->kind == NODE_DECL) decl_typedefs(f, n, 1);
+        else visit(f, n);
+    }
 }
 
 // Token i is written as text.

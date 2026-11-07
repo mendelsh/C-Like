@@ -2,9 +2,10 @@ CC     ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -g
 
 SRC = $(wildcard src/*.c)
+HDR = $(wildcard src/*.h)
 BIN = build/clc
 
-$(BIN): $(SRC) | build
+$(BIN): $(SRC) $(HDR) | build
 	$(CC) $(CFLAGS) -o $@ $(SRC)
 
 build:

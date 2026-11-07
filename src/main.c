@@ -20,7 +20,8 @@
 //        macro_translate: #macro ... #endmacro -> #define
 //        lex: split into tokens
 //        parse: build a tree from the tokens
-//   2. emit_file for each file, imported files first: write the C code
+//   2. emit_files for each file, imported files first: write the C code
+//      in the order of order.h (types, prototypes, variables, functions)
 //      (tokens copied as-is, except nodes like a <<< b that need other
 //      C code), and the helpers once at the top if any file needs them
 //
@@ -32,6 +33,7 @@
 #include <sys/wait.h>
 
 #include "emit.h"
+#include "order.h"
 #include "lexer.h"
 #include "load.h"
 #include "parser.h"
@@ -211,7 +213,7 @@ int main(int argc, char **argv) {
     int uses_rotate = 0;
     for (size_t i = 0; i < prog.order_count; i++) {
         cl_file_t *f = prog.order[i];
-        if (!emit_file(f, &body, &uses_rotate)) {
+        if (!emit_files(&f, 1, &body, &uses_rotate)) {
             return 1;
         }
     }

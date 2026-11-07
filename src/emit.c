@@ -344,7 +344,7 @@ void emit_node(emitter_t *e, node_t *n) {
 
 // The name token of version v's item: the function's name, or the
 // struct's tag (after struct / union).
-static size_t version_name_tok(const emitter_t *e, const node_t *item) {
+size_t version_name_tok(const emitter_t *e, const node_t *item) {
     if (item->kind == NODE_FUNC) return item->name;
     for (size_t i = item->first; i < item->last; i++) {
         if (e->toks[i].kind == TOK_NAME && (tok_is(&e->toks[i], "struct") ||
@@ -356,7 +356,7 @@ static size_t version_name_tok(const emitter_t *e, const node_t *item) {
 }
 
 // Starts writing tokens of version v: T is its type, the name its name.
-static void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
+void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
     e->generic = v->def;
     e->version = v;
     e->generic_types = v->types;
@@ -367,21 +367,43 @@ static void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
 // Writes the C copy of generic version v (max__int): the function (or
 // struct) with T written as int. A #line before it makes errors in the
 // copy point at the generic. `prototype`: only the function's head and a
-// ; (so versions can call each other in any order).
+// ; (so versions can call each other in any order). A struct version's
+// typedef is written by emit_version_typedef.
 static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
+
+void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
+    emitter_t z = {f->path, file_text(f), f->tokens.items, out, file_text(f),
+                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
+    *e = z;
+}
 
 // A version of a generic from another file (a module): written with that
 // file's text, tokens and rewrites (its #line points there too).
-static void emit_version(emitter_t *e, const instance_t *v, int prototype) {
+void emit_version(emitter_t *e, const instance_t *v, int prototype) {
     const cl_file_t *o = v->owner;
     if (o->tokens.items == e->toks) {
         emit_version_text(e, v, prototype);
         return;
     }
-    emitter_t sub = {o->path, file_text(o), o->tokens.items, e->out,
-                     file_text(o), o->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
+    emitter_t sub;
+    emitter_init(&sub, o, e->out);
     emit_version_text(&sub, v, prototype);
     if (sub.failed) e->failed = 1;
+}
+
+void emit_version_typedef(emitter_t *e, const instance_t *v) {
+    const cl_file_t *o = v->owner;
+    const node_t *item = v->def->kids[0];
+    emitter_t sub;
+    emitter_init(&sub, o, e->out);
+    const token_t *kw = &sub.toks[version_name_tok(&sub, item) - 1];
+    strbuf_add_str(e->out, "typedef ");
+    strbuf_add(e->out, kw->start, kw->len);
+    strbuf_add_str(e->out, " ");
+    strbuf_add_str(e->out, v->name);
+    strbuf_add_str(e->out, " ");
+    strbuf_add_str(e->out, v->name);
+    strbuf_add_str(e->out, ";\n");
 }
 
 // Is there "static" or "extern" in tokens first .. end-1?
@@ -400,17 +422,6 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     const token_t *first = &e->toks[item->first];
     size_t name_tok = version_name_tok(e, item);
     add_line_mark(e, first->line);
-    if (item->kind != NODE_FUNC) {
-        // typedef struct record__int record__int;  so the name works alone
-        const token_t *kw = &e->toks[name_tok - 1];
-        strbuf_add_str(e->out, "typedef ");
-        strbuf_add(e->out, kw->start, kw->len);
-        strbuf_add_str(e->out, " ");
-        strbuf_add_str(e->out, v->name);
-        strbuf_add_str(e->out, " ");
-        strbuf_add_str(e->out, v->name);
-        strbuf_add_str(e->out, "; ");
-    }
     for (unsigned c = 1; c < first->col; c++) strbuf_add_str(e->out, " ");
     if (item->kind == NODE_FUNC && v->def->static_block &&
         !head_has_static(e, item->first, name_tok)) {
@@ -431,23 +442,20 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     e->pos = saved;
 }
 
-// All versions first used in top-level item k, before it: struct
-// versions (in order: a struct before the structs that contain it),
-// then a prototype of every function version, then the functions.
 // The names of the versions written so far, in all files: two files
 // using [int]list.t get one copy (in the first, which comes first in the
 // C output).
 static char **written;
 static size_t written_count, written_cap;
 
-static int already_written(const char *name) {
+int already_written(const char *name) {
     for (size_t i = 0; i < written_count; i++) {
         if (strcmp(written[i], name) == 0) return 1;
     }
     return 0;
 }
 
-static void note_written(const char *name) {
+void note_written(const char *name) {
     if (written_count == written_cap) {
         written_cap = written_cap ? written_cap * 2 : 16;
         char **l = realloc(written, written_cap * sizeof *l);
@@ -460,81 +468,8 @@ static void note_written(const char *name) {
     written[written_count++] = (char *)name;     // owned by its file
 }
 
-static void emit_versions_before(emitter_t *e, cl_file_t *f, size_t k,
-                                 unsigned resume_line) {
-    int any = 0;
-    size_t first_new = written_count;            // this group's, so far none
-    for (size_t i = 0; i < f->instance_count; i++) {
-        const instance_t *v = &f->instances[i];
-        if (v->first_item == k && !already_written(v->name)) note_written(v->name);
-    }
-    for (int pass = 0; pass < 3; pass++) {
-        for (size_t i = 0; i < f->instance_count; i++) {
-            const instance_t *v = &f->instances[i];
-            if (v->first_item != k) continue;
-            int mine = 0;                        // written by this group?
-            for (size_t w = first_new; w < written_count; w++) {
-                if (written[w] == v->name) mine = 1;
-            }
-            if (!mine) continue;
-            int is_func = v->def->kids[0]->kind == NODE_FUNC;
-            if (pass == 0 && is_func) continue;
-            if (pass > 0 && !is_func) continue;
-            emit_version(e, v, pass == 1);
-            any = 1;
-        }
-    }
-    if (any) add_line_mark(e, resume_line);
-}
-
-// The top level of a file with generics: each version's copy goes right
-// before the item that first uses it; the generics themselves are left
-// out (keeping their lines empty, so line numbers stay right).
-static void emit_top(emitter_t *e, cl_file_t *f) {
-    node_t *tree = f->tree;
-    size_t next = 0;
-    for (size_t k = 0; k < tree->kid_count; k++) {
-        node_t *kid = tree->kids[k];
-        copy_tokens(e, next, kid->first);
-        unsigned line = kid->first > 0 ? line_after(e, kid->first - 1) : 1;
-        emit_versions_before(e, f, k, line);
-        if (kid->kind == NODE_GENERIC_DEF) {
-            const char *end = e->toks[kid->last].start + e->toks[kid->last].len;
-            copy_to(e, e->toks[kid->first].start);
-            strbuf_add_str(e->out, "/* generic: its versions are written "
-                           "where they are used */");
-            for (const char *c = e->pos; c < end; c++) {
-                if (*c == '\n') strbuf_add_str(e->out, "\n");
-            }
-            e->pos = end;
-        } else {
-            emit_node(e, kid);
-        }
-        next = kid->last + 1;
-    }
-    copy_tokens(e, next, tree->last + 1);
-}
-
-int emit_file(cl_file_t *f, strbuf_t *out, int *uses_rotate) {
-    emitter_t e = {f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
-
-    if (mark(f->tree, f->tokens.items, 0) & HAS_ROTATE) *uses_rotate = 1;
-
-    // Makes C compiler errors point at the .cl file and its lines.
-    strbuf_add_str(out, "#line 1 \"");
-    strbuf_add_str(out, f->path);
-    strbuf_add_str(out, "\"\n");
-
-    // The file node ends with the EOF token, which sits at the very end
-    // of src, so this also writes the text after the last real token.
-    int generics = f->instance_count > 0;
-    for (size_t k = 0; k < f->tree->kid_count; k++) {
-        if (f->tree->kids[k]->kind == NODE_GENERIC_DEF) generics = 1;
-    }
-    if (generics) emit_top(&e, f);
-    else emit_node(&e, f->tree);
-    return !e.failed;
+unsigned emit_mark(cl_file_t *f) {
+    return mark(f->tree, f->tokens.items, 0);
 }
 
 void emit_helpers(strbuf_t *out) {

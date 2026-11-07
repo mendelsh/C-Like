@@ -88,6 +88,11 @@ typedef struct cl_file_t {
     size_t header_count;           // ones they include), each once
     size_t header_cap;
 
+    // "typedef struct point point;" lines for the top-level structs and
+    // unions (tags.c), written before all types (order.c), so a pointer
+    // to any of them works anywhere.
+    strbuf_t tag_forward;
+
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;

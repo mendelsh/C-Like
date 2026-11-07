@@ -1,0 +1,38 @@
+#pragma once
+
+#include "load.h"
+#include "util.h"
+
+// The order of the C output. A group of files (one file, or all the
+// files of one module) is written in 5 parts:
+//
+//     1. # lines (#include, #define, ...), import / module comments
+//     2. types: first "typedef struct point point;" for every struct and
+//        union, then typedefs, structs, unions and enums, sorted by use
+//        (a struct holding another one by value comes after it)
+//     3. a prototype of every function (its head as written + ;), and
+//        the prototypes written in the code
+//     4. variables, sorted by use (int *p = &x;  -> x first). A cycle
+//        (a = &b, b = &a) gets a declaration without its start value
+//        first: int *b;  (a C "tentative definition")
+//     5. function bodies
+//
+// So a function can be called above where it is written (or in another
+// file of the module), with no hand-written prototype.
+//
+// Generic versions go in too: struct versions with the types, function
+// versions' prototypes with the prototypes, their bodies with the bodies.
+//
+// An #if ... #endif group (at the top level) moves as one piece, to the
+// latest part of what is in it (# lines only: 1; types: 2; variables: 4;
+// functions: 5). Its functions get prototypes in part 3 inside the same
+// #if lines (unless the group has a #define or #undef).
+//
+// Known limits: a #define or #undef between items no longer sits between
+// them (all # lines come first); a tentative definition of a static
+// array with no size (static int a[] = ...;) in a cycle is a C error.
+//
+// Writes the files' C code into out. *uses_rotate: set to 1 if any of
+// them uses <<< or >>>. Returns 0 on error (after printing it).
+int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
+               int *uses_rotate);

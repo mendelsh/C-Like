@@ -32,17 +32,14 @@
 //     [T] T max(...)   left out; each version used ([int]max) is written
 //                      as its own copy max__int (see generics.h)
 //
+// The top-level items are written in the order of order.h (types, then
+// prototypes, then variables, then functions); emit_files is there.
+//
 // f->replace: per token, a text written instead of it (module names,
 // receivers, ...), or NULL for none.
 //
-// emit_file writes one file's C code (starting with #line 1 "path").
-// It sets *uses_rotate to 1 if the file uses <<< or >>>; then
-// emit_helpers must be written once, before all files.
-//
-// tree->flags and its nodes' flags are used (changed) while writing.
-// Returns 1 on success. On error prints "path:line:col: error: ..." and
-// returns 0.
-int emit_file(cl_file_t *f, strbuf_t *out, int *uses_rotate);
+// If a file uses <<< or >>>, emit_helpers must be written once, before
+// all files.
 
 // The helpers for <<< and >>>.
 void emit_helpers(strbuf_t *out);

@@ -1,0 +1,656 @@
+// The order of the C output: see order.h.
+
+#include "order.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "emit_internal.h"
+
+enum { PART_HEAD = 1, PART_TYPE, PART_PROTO, PART_VAR, PART_FUNC };
+
+// What a name declared by a piece is.
+enum {
+    N_TAG,      // struct / union with a body: "typedef struct x x;" comes
+                // first, so only a use by value needs the piece
+    N_TYPEDEF,  // typedef ... name;   any use needs the piece
+    N_ENUM,     // enum x { ... }      (its typedef comes after it)
+    N_CONST,    // an enum constant
+    N_VAR,      // a variable
+    N_FUNC,     // a function (all prototypes come before variables)
+};
+
+typedef struct {
+    char *text;
+    int kind;
+} name_t;
+
+typedef struct {
+    char *text;
+    int pointer;   // only a pointer (or inside ( )): needs no full struct
+} need_t;
+
+// One element of a file's top level: a # line or an item.
+typedef struct {
+    size_t tok;     // the # line's token, or NO_TOKEN
+    node_t *item;   // the item, or NULL
+    size_t index;   // the item's index in the file's tree
+} elem_t;
+
+typedef enum { P_DIRECTIVE, P_ITEM, P_GROUP, P_VERSION } piece_kind_t;
+
+// Something written as one unit.
+typedef struct {
+    piece_kind_t kind;
+    int part;
+    size_t file;              // index in the group's files
+    size_t tok;               // P_DIRECTIVE: its token
+    node_t *item;             // P_ITEM
+    size_t first, last;       // P_GROUP: its elements (#if .. #endif)
+    int has_define;           // P_GROUP: a #define / #undef inside
+    int has_func;             // P_GROUP: a function inside
+    const instance_t *version;// P_VERSION
+    name_t *names;            // what it declares
+    size_t name_count, name_cap;
+    need_t *needs;            // the names it uses
+    size_t need_count, need_cap;
+    int done;                 // written
+    int declared;             // a tentative definition is written
+} piece_t;
+
+typedef struct {
+    cl_file_t **files;
+    size_t count;
+    emitter_t *em;            // one per file
+    elem_t **elems;           // per file
+    size_t *elem_count;
+    piece_t *pieces;
+    size_t piece_count, piece_cap;
+    strbuf_t *out;
+} order_t;
+
+static void *grow(void *items, size_t *cap, size_t item_size) {
+    *cap = *cap ? *cap * 2 : 8;
+    void *p = realloc(items, *cap * item_size);
+    if (!p) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    return p;
+}
+
+static char *dup_text(const char *s, size_t n) {
+    char *c = malloc(n + 1);
+    if (!c) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    memcpy(c, s, n);
+    c[n] = '\0';
+    return c;
+}
+
+static int is_punct(const token_t *t, const char *text) {
+    return t->kind == TOK_PUNCT && tok_is(t, text);
+}
+
+static int is_name(const token_t *t, const char *text) {
+    return t->kind == TOK_NAME && tok_is(t, text);
+}
+
+static int is_name_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+// The text token i is written as (a module's C name, T's type, ...).
+static void tok_text(const emitter_t *e, size_t i, const char **s, size_t *n) {
+    const char *r = token_replacement(e, i);
+    if (r) {
+        *s = r;
+        *n = strlen(r);
+    } else {
+        *s = e->toks[i].start;
+        *n = e->toks[i].len;
+    }
+}
+
+static void add_name(piece_t *p, const char *s, size_t n, int kind) {
+    if (n == 0) return;
+    if (p->name_count == p->name_cap) {
+        p->names = grow(p->names, &p->name_cap, sizeof *p->names);
+    }
+    p->names[p->name_count].text = dup_text(s, n);
+    p->names[p->name_count].kind = kind;
+    p->name_count++;
+}
+
+// Adds every name in text s (n chars) as a need.
+static void add_needs(piece_t *p, const char *s, size_t n, int pointer) {
+    if (memchr(s, '*', n)) pointer = 1;             // T is "point *"
+    for (size_t i = 0; i < n; i++) {
+        if (!is_name_char(s[i]) || (s[i] >= '0' && s[i] <= '9')) continue;
+        size_t start = i;
+        while (i < n && is_name_char(s[i])) i++;
+        if (p->need_count == p->need_cap) {
+            p->needs = grow(p->needs, &p->need_cap, sizeof *p->needs);
+        }
+        p->needs[p->need_count].text = dup_text(s + start, i - start);
+        p->needs[p->need_count].pointer = pointer;
+        p->need_count++;
+    }
+}
+
+// --- # lines ---
+
+// Is # line t the directive `word` (#  ifdef X -> "ifdef")?
+static int directive_is(const token_t *t, const char *word) {
+    const char *c = t->start + 1;                    // after the #
+    const char *end = t->start + t->len;
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    size_t n = strlen(word);
+    return (size_t)(end - c) >= n && memcmp(c, word, n) == 0 &&
+           (c + n == end || !is_name_char(c[n]));
+}
+
+static int opens_if(const token_t *t) {
+    return directive_is(t, "if") || directive_is(t, "ifdef") ||
+           directive_is(t, "ifndef");
+}
+
+static int is_conditional(const token_t *t) {
+    return opens_if(t) || directive_is(t, "elif") || directive_is(t, "else") ||
+           directive_is(t, "elifdef") || directive_is(t, "elifndef") ||
+           directive_is(t, "endif");
+}
+
+// --- what a piece declares and uses ---
+
+// The names used in tokens first .. last of e (not the ones in skip,
+// indexed from first). Members (a.x) and declared names (int x;) are
+// not uses.
+static void scan_needs(const emitter_t *e, piece_t *p, size_t first,
+                       size_t last, const char *skip, int is_typedef) {
+    const token_t *toks = e->toks;
+    int paren = 0;
+    for (size_t i = first; i <= last; i++) {
+        const token_t *t = &toks[i];
+        if (is_punct(t, "(")) paren++;
+        if (is_punct(t, ")")) paren--;
+        if (t->kind != TOK_NAME || (skip && skip[i - first])) continue;
+        const token_t *prev = i > first ? &toks[i - 1] : NULL;
+        const token_t *next = i < last ? &toks[i + 1] : NULL;
+        if (prev && (is_punct(prev, ".") || is_punct(prev, "->"))) continue;
+        int tag = prev && (is_name(prev, "struct") || is_name(prev, "union") ||
+                           is_name(prev, "enum"));
+        if (tag && next && (is_punct(next, "{") || is_punct(next, ";"))) {
+            continue;                    // struct x { ... }  /  struct x;
+        }
+        // a declared name: int x;  char *s,  int a[3]  (not a type)
+        if (!tag && prev && next && (prev->kind == TOK_NAME || is_punct(prev, "*")) &&
+            (is_punct(next, ";") || is_punct(next, ",") || is_punct(next, "[") ||
+             is_punct(next, ":") || is_punct(next, "=") || is_punct(next, ")"))) {
+            continue;
+        }
+        int pointer = paren > 0 || (tag && is_typedef);
+        for (size_t k = i + 1; k <= last && !pointer; k++) {
+            if (is_name(&toks[k], "const") || is_name(&toks[k], "volatile") ||
+                is_name(&toks[k], "restrict")) {
+                continue;
+            }
+            if (is_punct(&toks[k], "*")) pointer = 1;
+            break;
+        }
+        const char *s;
+        size_t n;
+        tok_text(e, i, &s, &n);
+        add_needs(p, s, n, pointer);
+    }
+}
+
+// Adds what declaration d declares and uses to p. Returns its part.
+static int decl_info(const emitter_t *e, piece_t *p, const node_t *d) {
+    const token_t *toks = e->toks;
+    char *skip = calloc(d->last - d->first + 1, 1);
+    if (!skip) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    int is_typedef = 0, has_body = 0;
+    const char *s;
+    size_t n;
+
+    for (size_t i = d->first; i <= d->last; i++) {
+        if (is_name(&toks[i], "typedef")) is_typedef = 1;
+        int is_enum = is_name(&toks[i], "enum");
+        if (!is_enum && !is_name(&toks[i], "struct") && !is_name(&toks[i], "union")) {
+            continue;
+        }
+        size_t j = i + 1;
+        size_t tag = NO_TOKEN;
+        if (j <= d->last && toks[j].kind == TOK_NAME) tag = j++;
+        if (j > d->last || !is_punct(&toks[j], "{")) continue;
+        has_body = 1;
+        if (tag != NO_TOKEN) {
+            tok_text(e, tag, &s, &n);
+            add_name(p, s, n, is_enum ? N_ENUM : N_TAG);
+            skip[tag - d->first] = 1;
+        }
+        if (!is_enum) continue;
+        // the constants: the first name of each part between commas
+        int depth = 0, want = 1;
+        for (size_t k = j + 1; k <= d->last; k++) {
+            if (is_punct(&toks[k], "(") || is_punct(&toks[k], "{")) depth++;
+            if (is_punct(&toks[k], ")")) depth--;
+            if (is_punct(&toks[k], "}") && depth-- == 0) break;
+            if (depth == 0 && is_punct(&toks[k], ",")) want = 1;
+            if (depth == 0 && want && toks[k].kind == TOK_NAME) {
+                tok_text(e, k, &s, &n);
+                add_name(p, s, n, N_CONST);
+                skip[k - d->first] = 1;
+                want = 0;
+            }
+        }
+    }
+
+    int all_funcs = d->name_count > 0;
+    for (size_t k = 0; k < d->name_count; k++) {
+        size_t t = d->names[k];
+        int func = !is_typedef && t < d->last && is_punct(&toks[t + 1], "(");
+        if (!func) all_funcs = 0;
+        tok_text(e, t, &s, &n);
+        add_name(p, s, n, is_typedef ? N_TYPEDEF : func ? N_FUNC : N_VAR);
+        skip[t - d->first] = 1;
+    }
+    scan_needs(e, p, d->first, d->last, skip, is_typedef);
+    free(skip);
+
+    if (is_typedef || has_body) return PART_TYPE;
+    if (all_funcs) return PART_PROTO;
+    return PART_VAR;
+}
+
+// Adds what top-level item n declares and uses to p. Returns its part,
+// or 0 if it is not written (a generic, a static { mark).
+static int item_info(const emitter_t *e, piece_t *p, const node_t *n) {
+    const char *s;
+    size_t len;
+    switch (n->kind) {
+    case NODE_FUNC:
+        if (n->name != NO_TOKEN) {
+            tok_text(e, n->name, &s, &len);
+            add_name(p, s, len, N_FUNC);
+        }
+        return PART_FUNC;
+    case NODE_IMPORT:
+    case NODE_MODULE:
+        return PART_HEAD;
+    case NODE_DECL:
+        return decl_info(e, p, n);
+    case NODE_GENERIC_DEF:
+    case NODE_STATIC_MARK:
+        return 0;
+    default:
+        return PART_VAR;
+    }
+}
+
+// --- making the pieces ---
+
+static piece_t *new_piece(order_t *o, piece_kind_t kind, size_t file) {
+    if (o->piece_count == o->piece_cap) {
+        o->pieces = grow(o->pieces, &o->piece_cap, sizeof *o->pieces);
+    }
+    piece_t *p = &o->pieces[o->piece_count++];
+    memset(p, 0, sizeof *p);
+    p->kind = kind;
+    p->file = file;
+    p->tok = NO_TOKEN;
+    return p;
+}
+
+// The top level of file fi: its # lines and items, in order.
+static void make_elems(order_t *o, size_t fi) {
+    cl_file_t *f = o->files[fi];
+    const token_t *toks = f->tokens.items;
+    elem_t *el = NULL;
+    size_t count = 0, cap = 0;
+    size_t k = 0;
+    for (size_t i = 0; i < f->tokens.count && toks[i].kind != TOK_EOF; i++) {
+        elem_t x = {NO_TOKEN, NULL, 0};
+        if (k < f->tree->kid_count && i == f->tree->kids[k]->first) {
+            x.item = f->tree->kids[k];
+            x.index = k;
+            i = x.item->last;
+            k++;
+        } else if (toks[i].kind == TOK_DIRECTIVE) {
+            x.tok = i;
+        } else {
+            continue;                    // extern "C" { } around code
+        }
+        if (count == cap) el = grow(el, &cap, sizeof *el);
+        el[count++] = x;
+    }
+    o->elems[fi] = el;
+    o->elem_count[fi] = count;
+}
+
+// Version pieces for the versions file fi first uses in item `index`.
+static void add_versions(order_t *o, size_t fi, size_t index) {
+    cl_file_t *f = o->files[fi];
+    for (size_t i = 0; i < f->instance_count; i++) {
+        const instance_t *v = &f->instances[i];
+        if (v->first_item != index || already_written(v->name)) continue;
+        note_written(v->name);
+        piece_t *p = new_piece(o, P_VERSION, fi);
+        p->version = v;
+        const node_t *item = v->def->kids[0];
+        if (item->kind == NODE_FUNC) {
+            add_name(p, v->name, strlen(v->name), N_FUNC);
+            p->part = PART_FUNC;
+            continue;
+        }
+        add_name(p, v->name, strlen(v->name), N_TAG);
+        p->part = PART_TYPE;
+        // its fields, with T as its type
+        emitter_t sub;
+        emitter_init(&sub, v->owner, o->out);
+        begin_version(&sub, v, version_name_tok(&sub, item));
+        scan_needs(&sub, p, item->first, item->last, NULL, 0);
+    }
+}
+
+static void make_pieces(order_t *o, size_t fi) {
+    const emitter_t *e = &o->em[fi];
+    elem_t *el = o->elems[fi];
+    size_t count = o->elem_count[fi];
+    for (size_t j = 0; j < count; j++) {
+        if (el[j].item) {
+            add_versions(o, fi, el[j].index);
+            piece_t tmp;
+            memset(&tmp, 0, sizeof tmp);
+            int part = item_info(e, &tmp, el[j].item);
+            if (part == 0) continue;
+            piece_t *p = new_piece(o, P_ITEM, fi);
+            tmp.kind = P_ITEM;
+            tmp.file = fi;
+            tmp.tok = NO_TOKEN;
+            tmp.item = el[j].item;
+            tmp.part = part;
+            *p = tmp;
+            continue;
+        }
+        const token_t *t = &e->toks[el[j].tok];
+        if (!opens_if(t)) {
+            piece_t *p = new_piece(o, P_DIRECTIVE, fi);
+            p->tok = el[j].tok;
+            p->part = PART_HEAD;
+            continue;
+        }
+        // #if ... #endif: one piece
+        size_t end = j;
+        int depth = 0;
+        for (; end < count; end++) {
+            if (el[end].item) continue;
+            const token_t *d = &e->toks[el[end].tok];
+            if (opens_if(d)) depth++;
+            if (directive_is(d, "endif") && --depth == 0) break;
+        }
+        if (end == count) end = count - 1;          // no #endif: to the end
+        for (size_t k = j; k <= end; k++) {
+            if (el[k].item) add_versions(o, fi, el[k].index);
+        }
+        piece_t tmp;
+        memset(&tmp, 0, sizeof tmp);
+        tmp.kind = P_GROUP;
+        tmp.file = fi;
+        tmp.tok = NO_TOKEN;
+        tmp.first = j;
+        tmp.last = end;
+        tmp.part = PART_HEAD;
+        for (size_t k = j; k <= end; k++) {
+            if (!el[k].item) {
+                const token_t *d = &e->toks[el[k].tok];
+                if (directive_is(d, "define") || directive_is(d, "undef")) {
+                    tmp.has_define = 1;
+                }
+                continue;
+            }
+            int part = item_info(e, &tmp, el[k].item);
+            if (el[k].item->kind == NODE_FUNC) tmp.has_func = 1;
+            if (part > tmp.part) tmp.part = part;
+        }
+        piece_t *p = new_piece(o, P_GROUP, fi);
+        *p = tmp;
+        j = end;
+    }
+}
+
+// --- writing ---
+
+static void start_at(emitter_t *e, size_t tok) {
+    const token_t *t = &e->toks[tok];
+    add_line_mark(e, t->line);
+    for (unsigned c = 1; c < t->col; c++) strbuf_add_str(e->out, " ");
+    e->pos = t->start;
+}
+
+static void put_directive(emitter_t *e, size_t tok) {
+    start_at(e, tok);
+    copy_tokens(e, tok, tok + 1);
+}
+
+static void put_item(emitter_t *e, node_t *n) {
+    start_at(e, n->first);
+    emit_node(e, n);
+}
+
+// int f(int a) { ... }  ->  int f(int a);
+static void put_prototype(emitter_t *e, const node_t *n) {
+    const node_t *body = n->kids[0];
+    if (body->first == 0 || is_punct(&e->toks[body->first - 1], ";")) {
+        return;                    // old-style: int f(a) int a; { ... }
+    }
+    start_at(e, n->first);
+    copy_tokens(e, n->first, body->first);
+    strbuf_add_str(e->out, ";");
+}
+
+// int *p = &x, n = 1;  ->  int *p, n;
+static void put_tentative(emitter_t *e, const node_t *d) {
+    start_at(e, d->first);
+    size_t next = d->first;
+    for (size_t k = 0; k < d->kid_count; k++) {
+        const node_t *v = d->kids[k];
+        if (v->first == 0 || !is_punct(&e->toks[v->first - 1], "=")) continue;
+        copy_tokens(e, next, v->first - 1);
+        const token_t *end = &e->toks[v->last];
+        e->pos = end->start + end->len;
+        next = v->last + 1;
+    }
+    copy_tokens(e, next, d->last + 1);
+}
+
+static void put_group(order_t *o, const piece_t *p) {
+    emitter_t *e = &o->em[p->file];
+    const elem_t *el = o->elems[p->file];
+    for (size_t k = p->first; k <= p->last; k++) {
+        if (!el[k].item) {
+            put_directive(e, el[k].tok);
+        } else if (el[k].item->kind != NODE_GENERIC_DEF &&
+                   el[k].item->kind != NODE_STATIC_MARK) {
+            put_item(e, el[k].item);
+        }
+    }
+}
+
+// The #if lines of group p with the prototypes of its functions.
+static void put_group_prototypes(order_t *o, const piece_t *p) {
+    emitter_t *e = &o->em[p->file];
+    const elem_t *el = o->elems[p->file];
+    for (size_t k = p->first; k <= p->last; k++) {
+        if (!el[k].item) {
+            if (is_conditional(&e->toks[el[k].tok])) put_directive(e, el[k].tok);
+        } else if (el[k].item->kind == NODE_FUNC) {
+            put_prototype(e, el[k].item);
+        }
+    }
+}
+
+static void put_piece(order_t *o, piece_t *p) {
+    emitter_t *e = &o->em[p->file];
+    switch (p->kind) {
+    case P_DIRECTIVE: put_directive(e, p->tok); break;
+    case P_ITEM:      put_item(e, p->item); break;
+    case P_GROUP:     put_group(o, p); break;
+    case P_VERSION:   emit_version(e, p->version, 0); break;
+    }
+    p->done = 1;
+}
+
+// Does p use a name that a piece of the same part, not written yet,
+// declares?
+static int blocked(const order_t *o, const piece_t *p) {
+    for (size_t i = 0; i < p->need_count; i++) {
+        const need_t *need = &p->needs[i];
+        for (size_t k = 0; k < o->piece_count; k++) {
+            const piece_t *q = &o->pieces[k];
+            if (q == p || q->part != p->part || q->done || q->declared) continue;
+            for (size_t m = 0; m < q->name_count; m++) {
+                const name_t *nm = &q->names[m];
+                if (strcmp(nm->text, need->text) != 0) continue;
+                if (nm->kind == N_FUNC) continue;
+                if (nm->kind == N_TAG && need->pointer) continue;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Writes the pieces of `part`, each after the ones it uses.
+static int put_sorted(order_t *o, int part) {
+    for (;;) {
+        piece_t *next = NULL, *first_left = NULL;
+        for (size_t k = 0; k < o->piece_count && !next; k++) {
+            piece_t *p = &o->pieces[k];
+            if (p->part != part || p->done) continue;
+            if (!first_left) first_left = p;
+            if (!blocked(o, p)) next = p;
+        }
+        if (!first_left) return 1;
+        if (!next && part == PART_TYPE) {
+            strbuf_t names = {0};
+            size_t shown = 0;
+            for (size_t k = 0; k < o->piece_count; k++) {
+                piece_t *p = &o->pieces[k];
+                if (p->part != part || p->done || p->name_count == 0) continue;
+                if (shown++ == 4) break;
+                if (names.len) strbuf_add_str(&names, ", ");
+                strbuf_add_str(&names, p->names[0].text);
+            }
+            char msg[400];
+            snprintf(msg, sizeof msg, "these types hold each other by value, "
+                     "which C can't do: %s", names.data ? names.data : "?");
+            strbuf_free(&names);
+            emitter_t *e = &o->em[first_left->file];
+            if (first_left->kind == P_ITEM) {
+                emit_error(e, first_left->item->first, msg);
+            } else {
+                fprintf(stderr, "%s: error: %s\n", e->path, msg);
+                e->failed = 1;
+            }
+            return 0;
+        }
+        if (!next) {
+            // a cycle of variables: declare one first (without its value)
+            if (first_left->kind == P_ITEM && !first_left->declared) {
+                put_tentative(&o->em[first_left->file], first_left->item);
+                first_left->declared = 1;
+                continue;
+            }
+            next = first_left;
+        }
+        put_piece(o, next);
+    }
+}
+
+int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
+               int *uses_rotate) {
+    order_t o;
+    memset(&o, 0, sizeof o);
+    o.files = files;
+    o.count = count;
+    o.out = out;
+    o.em = calloc(count, sizeof *o.em);
+    o.elems = calloc(count, sizeof *o.elems);
+    o.elem_count = calloc(count, sizeof *o.elem_count);
+    if (!o.em || !o.elems || !o.elem_count) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (emit_mark(files[i]) & HAS_ROTATE) *uses_rotate = 1;
+        emitter_init(&o.em[i], files[i], out);
+        make_elems(&o, i);
+        make_pieces(&o, i);
+    }
+
+    // 1. # lines, import / module lines
+    for (size_t k = 0; k < o.piece_count; k++) {
+        if (o.pieces[k].part == PART_HEAD) put_piece(&o, &o.pieces[k]);
+    }
+    // 2. types: typedefs for every struct first, then sorted by use
+    strbuf_add_str(out, "\n");
+    for (size_t i = 0; i < count; i++) {
+        if (files[i]->tag_forward.len) {
+            strbuf_add(out, files[i]->tag_forward.data, files[i]->tag_forward.len);
+        }
+    }
+    for (size_t k = 0; k < o.piece_count; k++) {
+        piece_t *p = &o.pieces[k];
+        if (p->kind == P_VERSION && p->part == PART_TYPE) {
+            emit_version_typedef(&o.em[p->file], p->version);
+        }
+    }
+    int ok = put_sorted(&o, PART_TYPE);
+    // 3. prototypes
+    for (size_t k = 0; ok && k < o.piece_count; k++) {
+        piece_t *p = &o.pieces[k];
+        emitter_t *e = &o.em[p->file];
+        if (p->part == PART_PROTO) {
+            put_piece(&o, p);
+        } else if (p->kind == P_ITEM && p->item->kind == NODE_FUNC) {
+            put_prototype(e, p->item);
+        } else if (p->kind == P_VERSION && p->part == PART_FUNC) {
+            emit_version(e, p->version, 1);
+        } else if (p->kind == P_GROUP && p->has_func && !p->has_define) {
+            put_group_prototypes(&o, p);
+        }
+    }
+    // 4. variables, sorted by use
+    if (ok) ok = put_sorted(&o, PART_VAR);
+    // 5. function bodies
+    for (size_t k = 0; ok && k < o.piece_count; k++) {
+        if (o.pieces[k].part == PART_FUNC) put_piece(&o, &o.pieces[k]);
+    }
+    strbuf_add_str(out, "\n");
+
+    for (size_t i = 0; i < count; i++) {
+        if (o.em[i].failed) ok = 0;
+        free(o.elems[i]);
+    }
+    for (size_t k = 0; k < o.piece_count; k++) {
+        piece_t *p = &o.pieces[k];
+        for (size_t m = 0; m < p->name_count; m++) free(p->names[m].text);
+        for (size_t m = 0; m < p->need_count; m++) free(p->needs[m].text);
+        free(p->names);
+        free(p->needs);
+    }
+    free(o.pieces);
+    free(o.em);
+    free(o.elems);
+    free(o.elem_count);
+    return ok;
+}
