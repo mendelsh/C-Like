@@ -16,10 +16,19 @@
 // This step finds the versions and checks them:
 //   - [int]nope(...)          nope is not a generic function
 //   - [int, long]max(...)     max takes 1 type
-//   - max(a, b)               max is generic: write [int]max (working out
-//                             the type by itself comes later)
+//   - &max                    max is generic: write which version
 //   - [int]max inside a generic: not supported yet
 //
-// The use [int]max is rewritten to max__int (f->replace). Returns 0 on
-// error (after printing it).
+// The use [int]max is rewritten to max__int (f->replace). A plain call
+// max(a, b) is left for types.c, which works out T from the arguments.
+// Returns 0 on error (after printing it).
 int generic_versions(cl_file_t *f);
+
+// The generic function named like token t in f, or NULL.
+const node_t *find_generic(const cl_file_t *f, const token_t *t);
+
+// The version of generic def with these C types ("int", "char *"), first
+// used in top-level item `item`: added to f->instances if new. Returns
+// its C name (max__int), owned by f.
+const char *generic_version(cl_file_t *f, const node_t *def,
+                            char *const *types, size_t item);

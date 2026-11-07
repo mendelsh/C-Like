@@ -276,6 +276,49 @@ ctype_t literal_type(const token_t *t) {
     return UNKNOWN_TYPE;                     // too big for any type
 }
 
+static const char *base_names_for_c(base_t b);
+
+int number_fits(const token_t *t, int negative, base_t b) {
+    int to_float = b == T_FLOAT || b == T_DOUBLE || b == T_LDOUBLE;
+    if (!to_float && !(b >= T_BOOL && b <= T_ULLONG)) return 0;
+    if (t->kind == TOK_CHAR) return 1;          // 'a': small, fits anything
+    if (t->kind != TOK_NUMBER) return 0;
+
+    ctype_t natural = literal_type(t);
+    int is_float = natural.base == T_FLOAT || natural.base == T_DOUBLE ||
+                   natural.base == T_LDOUBLE;
+    if (to_float) return 1;
+    if (is_float) return 0;                      // 2.5 into an integer
+
+    // the integer's value
+    char text[80];
+    if (t->len >= sizeof text) return -1;
+    memcpy(text, t->start, t->len);
+    text[t->len] = '\0';
+    size_t end = t->len;
+    while (end > 0 && strchr("uUlL", text[end - 1])) end--;
+    text[end] = '\0';
+    unsigned long long value = 0;
+    if (text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) {
+        for (const char *c = text + 2; *c; c++) value = value * 2 + (unsigned long long)(*c - '0');
+    } else {
+        errno = 0;
+        value = strtoull(text, NULL, 0);
+        if (errno == ERANGE) return 0;
+    }
+
+    if (!negative) return fits(b, value);
+    if (value == 0) return 1;                    // -0
+    if (!base_signed(b)) return 0;               // -1 into unsigned
+    int size = base_size(b);
+    if (!size) return -1;
+    return value - 1 <= (1ULL << (size * 8 - 1)) - 1;   // down to -max-1
+}
+
+const char *base_c_name(base_t b) {
+    return b == T_BOOL ? "_Bool" : base_names_for_c(b);
+}
+
 // ------------------------------------------------------------------
 // Names for people
 // ------------------------------------------------------------------
@@ -288,6 +331,10 @@ static const char *base_names[] = {
     "float", "double", "long double",
     "",
 };
+
+static const char *base_names_for_c(base_t b) {
+    return base_names[b];
+}
 
 void type_text(ctype_t t, strbuf_t *out) {
     if (t.name) {

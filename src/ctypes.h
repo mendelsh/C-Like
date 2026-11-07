@@ -54,6 +54,15 @@ ctype_t std_type_of(std_type_t t);
 // (C's rules; integers depend on the platform's sizes).
 ctype_t literal_type(const token_t *t);
 
+// Can the number in token t (with a - in front if `negative`) be used as
+// type b without changing its value? 1 yes, 0 no, -1 can't tell (no
+// platform facts). 300 doesn't fit uint8_t, -1 doesn't fit unsigned,
+// 2.5 doesn't fit int; any number fits double.
+int number_fits(const token_t *t, int negative, base_t b);
+
+// The C spelling of a built-in type: "unsigned long", "_Bool".
+const char *base_c_name(base_t b);
+
 // Size in bytes of a built-in type on this platform, 0 if not known.
 int base_size(base_t b);
 

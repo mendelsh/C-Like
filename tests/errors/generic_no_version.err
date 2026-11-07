@@ -1,1 +1,1 @@
-tests/errors/generic_no_version.cl:3:12: error: max is generic: write which version, like [int]max(...)
+tests/errors/generic_no_version.cl:3:27: error: max is generic: write which version, like [int]max(...)

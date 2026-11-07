@@ -1,0 +1,1 @@
+tests/errors/generic_unknown_arg.cl:3:12: error: max: can't work out T from mystery (its type is not known); write which version, like [int]max(...)

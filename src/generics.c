@@ -27,8 +27,7 @@ static void set_token(cl_file_t *f, size_t i, const char *text) {
     f->replace[i] = copy_str(text);
 }
 
-// The generic function named like token t, or NULL.
-static const node_t *find_generic(const cl_file_t *f, const token_t *t) {
+const node_t *find_generic(const cl_file_t *f, const token_t *t) {
     for (size_t i = 0; i < f->tree->kid_count; i++) {
         const node_t *g = f->tree->kids[i];
         if (g->kind != NODE_GENERIC_DEF) continue;
@@ -119,40 +118,58 @@ static void version_use(walker_t *w, const node_t *n) {
         return;
     }
 
+    char **types = malloc(n->kid_count * sizeof *types);
+    if (!types) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    for (size_t i = 0; i < n->kid_count; i++) types[i] = type_c_text(f, n->kids[i]);
+    const char *cname = generic_version(f, g, types, w->item);
+    for (size_t i = 0; i < n->kid_count; i++) free(types[i]);
+    free(types);
+
+    // [int]max  ->  max__int
+    set_token(f, n->first, cname);
+    for (size_t i = n->first + 1; i <= n->last; i++) set_token(f, i, "");
+}
+
+const char *generic_version(cl_file_t *f, const node_t *def,
+                            char *const *types, size_t item) {
     // its C name: max__int, pair__int__char_p
-    instance_t v = {g, NULL, n->kid_count, NULL, w->item};
-    v.types = malloc(n->kid_count * sizeof *v.types);
+    const token_t *name = &f->tokens.items[def->kids[0]->name];
+    strbuf_t cname = {0};
+    strbuf_add(&cname, name->start, name->len);
+    for (size_t i = 0; i < def->name_count; i++) {
+        strbuf_add_str(&cname, "__");
+        add_mangled(&cname, types[i]);
+    }
+    for (size_t i = 0; i < f->instance_count; i++) {
+        if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
+            strbuf_free(&cname);
+            return f->instances[i].name;
+        }
+    }
+
+    instance_t v = {def, NULL, def->name_count, cname.data, item};
+    v.types = malloc(def->name_count * sizeof *v.types);
     if (!v.types) {
         fprintf(stderr, "clc: out of memory\n");
         exit(1);
     }
-    strbuf_t cname = {0};
-    strbuf_add(&cname, name->start, name->len);
-    for (size_t i = 0; i < n->kid_count; i++) {
-        v.types[i] = type_c_text(f, n->kids[i]);
-        strbuf_add_str(&cname, "__");
-        add_mangled(&cname, v.types[i]);
-    }
-    v.name = cname.data;
-
-    // [int]max  ->  max__int
-    set_token(f, n->first, v.name);
-    for (size_t i = n->first + 1; i <= n->last; i++) set_token(f, i, "");
-
-    for (size_t i = 0; i < f->instance_count; i++) {
-        if (strcmp(f->instances[i].name, v.name) == 0) {    // already there
-            for (size_t k = 0; k < v.type_count; k++) free(v.types[k]);
-            free(v.types);
-            free(v.name);
-            return;
-        }
-    }
+    for (size_t i = 0; i < def->name_count; i++) v.types[i] = copy_str(types[i]);
     add_version(f, v);
+    return f->instances[f->instance_count - 1].name;
 }
 
 static void visit(walker_t *w, const node_t *n) {
     if (n->kind == NODE_INSTANCE) {
         version_use(w, n);
+        return;
+    }
+    // max(a, b): types.c works out T from the arguments
+    if (n->kind == NODE_CALL && n->kids[0]->kind == NODE_NAME &&
+        find_generic(w->f, &w->f->tokens.items[n->kids[0]->first])) {
+        for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
         return;
     }
     if (n->kind == NODE_NAME) {
