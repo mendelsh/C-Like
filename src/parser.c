@@ -700,6 +700,50 @@ node_t *parse_block(parser_t *p, size_t *pos) {
 // File
 // ------------------------------------------------------------------
 
+// [T] T max(T a, T b) { ... }   (only at the top level of a file)
+// Inside, T counts as a type name.
+static node_t *parse_generic(parser_t *p, size_t *pos) {
+    size_t open = *pos;
+    size_t close = match_group(p, open);
+    if (close == NO_TOKEN) return NULL;
+
+    node_t *g = new_node(NODE_GENERIC_DEF, open, close);
+    size_t old_typedefs = p->typedef_count;
+    for (size_t i = open + 1; i < close; i += 2) {
+        if (p->toks[i].kind != TOK_NAME) {
+            error_tok(p, i, "expected a type name like T in [ ], found ", "");
+            goto fail;
+        }
+        add_name(g, i);
+        add_typedef(p, i);                 // T is a type inside the generic
+        if (i + 1 < close && !expect(p, i + 1, ",")) goto fail;
+    }
+    if (g->name_count == 0) {
+        error_at(p, close, "a generic needs at least one type name in [ ]");
+        goto fail;
+    }
+
+    size_t i = close + 1;
+    node_t *item = parse_decl(p, &i, 1);
+    if (!item) goto fail;
+    if (item->kind != NODE_FUNC) {
+        node_free(item);
+        error_at(p, close + 1, "after [T] comes a function with its { body } "
+                 "(generic structs come later)");
+        goto fail;
+    }
+    add_kid(g, item);
+    g->last = item->last;
+    p->typedef_count = old_typedefs;       // T is only a type in there
+    *pos = i;
+    return g;
+
+fail:
+    p->typedef_count = old_typedefs;
+    node_free(g);
+    return NULL;
+}
+
 // import name;  import name as alias;  module name;
 // (only at the top level of a file)
 static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
@@ -761,7 +805,9 @@ node_t *parse(const char *path, const token_list_t *tokens,
             continue;
         }
         node_t *item;
-        if (is_name(&p.toks[pos], "import")) {
+        if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[")) {
+            item = parse_generic(&p, &pos);         // [T] ...  ([[ is C23)
+        } else if (is_name(&p.toks[pos], "import")) {
             item = parse_import(&p, &pos, NODE_IMPORT);
         } else if (is_name(&p.toks[pos], "module")) {
             if (file->kid_count > 0) {
@@ -813,6 +859,8 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_FUNC:         return "function";
     case NODE_IMPORT:       return "import";
     case NODE_MODULE:       return "module";
+    case NODE_GENERIC_DEF:  return "generic";
+    case NODE_INSTANCE:     return "instance";
     case NODE_DECL:         return "decl";
     case NODE_BLOCK:        return "block";
     case NODE_EMPTY:        return "empty";
@@ -921,7 +969,8 @@ static void print_node(const node_t *n, const token_list_t *tokens,
 
     // declares: a, b   /   params: x, y
     if (n->name_count && n->kind != NODE_IMPORT) {
-        printf("  [%s:", n->kind == NODE_FUNC ? "params" : "declares");
+        printf("  [%s:", n->kind == NODE_FUNC ? "params" :
+                         n->kind == NODE_GENERIC_DEF ? "types" : "declares");
         for (size_t i = 0; i < n->name_count; i++) {
             print_token(tokens, n->names[i]);
             if (i + 1 < n->name_count) printf(",");

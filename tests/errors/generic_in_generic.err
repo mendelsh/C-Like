@@ -1,0 +1,1 @@
+tests/errors/generic_in_generic.cl:3:12: error: using a generic inside a generic is not supported yet

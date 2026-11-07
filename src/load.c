@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "macro.h"
+#include "generics.h"
 #include "module.h"
 #include "platform.h"
 #include "sysheaders.h"
@@ -72,6 +73,14 @@ void file_free(cl_file_t *f) {
     free(f->imp_prefixes);
     free(f->imp_modules);
     free(f->headers);
+    for (size_t i = 0; i < f->instance_count; i++) {
+        for (size_t k = 0; k < f->instances[i].type_count; k++) {
+            free(f->instances[i].types[k]);
+        }
+        free(f->instances[i].types);
+        free(f->instances[i].name);
+    }
+    free(f->instances);
     free(f);
 }
 
@@ -372,6 +381,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) ok = check_open_imports(f);
     if (ok) module_renames(f);
     if (ok) tag_typedefs(f);            // struct point -> also point
+    if (ok) ok = generic_versions(f);   // [int]max -> max__int
     if (ok && prog->methods) ok = type_rewrites(f);   // b.set(x), a $f b
 
     for (size_t i = 0; i < type_count; i++) free(types[i]);

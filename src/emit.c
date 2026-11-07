@@ -184,10 +184,43 @@ void copy_to(emitter_t *e, const char *to) {
     e->pos = to;
 }
 
+const char *token_replacement(const emitter_t *e, size_t i) {
+    if (e->generic) {
+        const token_t *t = &e->toks[i];
+        if (i == e->generic_name_tok) return e->generic_name;
+        if (t->kind == TOK_NAME) {
+            for (size_t k = 0; k < e->generic->name_count; k++) {
+                const token_t *p = &e->toks[e->generic->names[k]];
+                if (p->len == t->len && memcmp(p->start, t->start, t->len) == 0) {
+                    return e->generic_types[k];          // T -> int
+                }
+            }
+        }
+    }
+    return e->replace ? e->replace[i] : NULL;
+}
+
+unsigned line_after(const emitter_t *e, size_t i) {
+    const token_t *t = &e->toks[i];
+    unsigned line = t->line;
+    for (size_t k = 0; k < t->len; k++) {
+        if (t->start[k] == '\n') line++;
+    }
+    return line;
+}
+
+void add_line_mark(emitter_t *e, unsigned line) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "\n#line %u \"", line);
+    strbuf_add_str(e->out, buf);
+    strbuf_add_str(e->out, e->path);
+    strbuf_add_str(e->out, "\"\n");
+}
+
 void copy_tokens(emitter_t *e, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
         const token_t *t = &e->toks[i];
-        const char *r = e->replace ? e->replace[i] : NULL;
+        const char *r = token_replacement(e, i);
         if (!r) {
             copy_to(e, t->start + t->len);
             continue;
@@ -305,21 +338,77 @@ void emit_node(emitter_t *e, node_t *n) {
     copy_tokens(e, next, n->last + 1);
 }
 
-int emit_file(const char *path, const char *src, const token_list_t *tokens,
-              char *const *replace, node_t *tree, strbuf_t *out,
-              int *uses_rotate) {
-    emitter_t e = {path, src, tokens->items, out, src, replace, NULL, 0};
+// Writes the C copy of generic version v (max__int): the function with
+// T written as int. A #line before it makes errors in the copy point at
+// the generic; a #line after it goes back to `resume_line`.
+static void emit_version(emitter_t *e, const instance_t *v, unsigned resume_line) {
+    node_t *func = v->def->kids[0];
+    const token_t *first = &e->toks[func->first];
+    add_line_mark(e, first->line);
+    for (unsigned c = 1; c < first->col; c++) strbuf_add_str(e->out, " ");
 
-    if (mark(tree, tokens->items, 0) & HAS_ROTATE) *uses_rotate = 1;
+    const char *saved = e->pos;
+    e->pos = first->start;
+    e->generic = v->def;
+    e->generic_types = v->types;
+    e->generic_name_tok = func->name;
+    e->generic_name = v->name;
+    emit_node(e, func);
+    e->generic = NULL;
+    e->pos = saved;
+    add_line_mark(e, resume_line);
+}
+
+// The top level of a file with generics: each version's copy goes right
+// before the item that first uses it; the generics themselves are left
+// out (keeping their lines empty, so line numbers stay right).
+static void emit_top(emitter_t *e, cl_file_t *f) {
+    node_t *tree = f->tree;
+    size_t next = 0;
+    for (size_t k = 0; k < tree->kid_count; k++) {
+        node_t *kid = tree->kids[k];
+        copy_tokens(e, next, kid->first);
+        for (size_t v = 0; v < f->instance_count; v++) {
+            if (f->instances[v].first_item != k) continue;
+            unsigned line = kid->first > 0 ? line_after(e, kid->first - 1) : 1;
+            emit_version(e, &f->instances[v], line);
+        }
+        if (kid->kind == NODE_GENERIC_DEF) {
+            const char *end = e->toks[kid->last].start + e->toks[kid->last].len;
+            copy_to(e, e->toks[kid->first].start);
+            strbuf_add_str(e->out, "/* generic: its versions are written "
+                           "where they are used */");
+            for (const char *c = e->pos; c < end; c++) {
+                if (*c == '\n') strbuf_add_str(e->out, "\n");
+            }
+            e->pos = end;
+        } else {
+            emit_node(e, kid);
+        }
+        next = kid->last + 1;
+    }
+    copy_tokens(e, next, tree->last + 1);
+}
+
+int emit_file(cl_file_t *f, strbuf_t *out, int *uses_rotate) {
+    emitter_t e = {f->path, file_text(f), f->tokens.items, out, file_text(f),
+                   f->replace, NULL, 0, NULL, NULL, 0, NULL};
+
+    if (mark(f->tree, f->tokens.items, 0) & HAS_ROTATE) *uses_rotate = 1;
 
     // Makes C compiler errors point at the .cl file and its lines.
     strbuf_add_str(out, "#line 1 \"");
-    strbuf_add_str(out, path);
+    strbuf_add_str(out, f->path);
     strbuf_add_str(out, "\"\n");
 
     // The file node ends with the EOF token, which sits at the very end
     // of src, so this also writes the text after the last real token.
-    emit_node(&e, tree);
+    int generics = f->instance_count > 0;
+    for (size_t k = 0; k < f->tree->kid_count; k++) {
+        if (f->tree->kids[k]->kind == NODE_GENERIC_DEF) generics = 1;
+    }
+    if (generics) emit_top(&e, f);
+    else emit_node(&e, f->tree);
     return !e.failed;
 }
 

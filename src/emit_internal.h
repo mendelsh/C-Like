@@ -25,6 +25,13 @@ typedef struct {
     char *const *replace; // per token: written instead of it (or NULL)
     node_t *func;      // the function being written (for defer), or NULL
     int failed;        // an error was printed
+
+    // Writing a copy of a generic function (generics.h): its type names
+    // (T) are written as the version's types, its name as the copy's.
+    const node_t *generic;      // the [T] definition, or NULL
+    char **generic_types;       // "int", ...
+    size_t generic_name_tok;    // the function's name token
+    const char *generic_name;   // "max__int"
 } emitter_t;
 
 // Prints "path:line:col: error: msg" at token i (only the first error,
@@ -34,6 +41,17 @@ void emit_error(emitter_t *e, size_t i, const char *msg);
 // Writes an internal name: CL_PREFIX then `rest`, e.g. "rotl(" gives
 // "cl_<number>_rotl(" (see names.h).
 void add_internal(emitter_t *e, const char *rest);
+
+// The text token i is written as, if not its own: a generic copy's type
+// or name, or f->replace. NULL: the token as it is.
+const char *token_replacement(const emitter_t *e, size_t i);
+
+// The line the output is on after writing token i (a # line can go over
+// several lines).
+unsigned line_after(const emitter_t *e, size_t i);
+
+// Writes "\n#line <line> "<path>"\n": the next output line is that line.
+void add_line_mark(emitter_t *e, unsigned line);
 
 // Writes src from pos up to `to`.
 void copy_to(emitter_t *e, const char *to);

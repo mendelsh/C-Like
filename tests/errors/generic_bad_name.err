@@ -1,0 +1,1 @@
+tests/errors/generic_bad_name.cl:1:2: error: expected a type name like T in [ ], found '1'

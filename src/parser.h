@@ -23,6 +23,8 @@ typedef enum {
     NODE_IMPORT,    // import name;  import name as alias;
                     // (name: the module name, names[0]: the alias)
     NODE_MODULE,    // module name;  (first line of a module file)
+    NODE_GENERIC_DEF, // [T] T max(T a, T b) { ... }  kid: the function;
+                    // names: the type parameters (T)
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)
@@ -62,6 +64,8 @@ typedef enum {
     NODE_STMT_EXPR, // ({ ... })  (GNU C)  kid: the block
     NODE_GENERIC,   // _Generic(x, int: a, default: b)  kids: x, cases
     NODE_GENERIC_CASE, // int: a  kids: type, a  (default: a  kid: a)
+    NODE_INSTANCE,  // [int]max: picks a version of generic max
+                    // kids: the types; name: max
 } node_kind_t;
 
 #define NO_TOKEN ((size_t)-1)

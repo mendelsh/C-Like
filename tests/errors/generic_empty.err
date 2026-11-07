@@ -1,0 +1,1 @@
+tests/errors/generic_empty.cl:1:2: error: a generic needs at least one type name in [ ]

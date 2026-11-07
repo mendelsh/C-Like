@@ -22,6 +22,15 @@
 // so their declarations come first. An import cycle (a imports b, b
 // imports a) is an error.
 
+// A version of a generic function used in a file: [int]max (generics.c).
+typedef struct {
+    const struct node_t *def;  // the generic ([T] T max ...)
+    char **types;          // the C text of each type: "int", "char *"
+    size_t type_count;
+    char *name;            // the C copy's name: max__int
+    size_t first_item;     // the top-level item that first uses it
+} instance_t;
+
 // One .cl file and everything made from it.
 typedef struct cl_file_t {
     char *path;          // the path used in messages and #line
@@ -55,6 +64,10 @@ typedef struct cl_file_t {
     struct cl_file_t **headers;    // the headers this file sees (also the
     size_t header_count;           // ones they include), each once
     size_t header_cap;
+
+    instance_t *instances;         // generic versions used in this file
+    size_t instance_count;
+    size_t instance_cap;
 } cl_file_t;
 
 // The code the tokens point into (never NULL, "" for an empty file).

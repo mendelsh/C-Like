@@ -211,8 +211,7 @@ int main(int argc, char **argv) {
     int uses_rotate = 0;
     for (size_t i = 0; i < prog.order_count; i++) {
         cl_file_t *f = prog.order[i];
-        if (!emit_file(f->path, file_text(f), &f->tokens, f->replace,
-                       f->tree, &body, &uses_rotate)) {
+        if (!emit_file(f, &body, &uses_rotate)) {
             return 1;
         }
     }

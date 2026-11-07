@@ -1,0 +1,1 @@
+tests/errors/generic_not_generic.cl:3:17: error: twice is not a generic function (one declared with [T] in front)

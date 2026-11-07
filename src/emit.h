@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "lexer.h"
+#include "load.h"
 #include "parser.h"
 #include "util.h"
 
@@ -28,8 +29,11 @@
 //
 //     module x;     also kept as a comment
 //
-// replace: per token, a text written instead of it (module names, see
-// module.h), or NULL for none.
+//     [T] T max(...)   left out; each version used ([int]max) is written
+//                      as its own copy max__int (see generics.h)
+//
+// f->replace: per token, a text written instead of it (module names,
+// receivers, ...), or NULL for none.
 //
 // emit_file writes one file's C code (starting with #line 1 "path").
 // It sets *uses_rotate to 1 if the file uses <<< or >>>; then
@@ -38,9 +42,7 @@
 // tree->flags and its nodes' flags are used (changed) while writing.
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.
-int emit_file(const char *path, const char *src, const token_list_t *tokens,
-              char *const *replace, node_t *tree, strbuf_t *out,
-              int *uses_rotate);
+int emit_file(cl_file_t *f, strbuf_t *out, int *uses_rotate);
 
 // The helpers for <<< and >>>.
 void emit_helpers(strbuf_t *out);

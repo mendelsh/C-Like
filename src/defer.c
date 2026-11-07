@@ -106,25 +106,6 @@ static void add_defer(scope_t *s, node_t *defer) {
     s->defers[s->count++] = defer;
 }
 
-// The line the output is on after writing token i (a # line can go over
-// several lines).
-static unsigned line_after(const emitter_t *e, size_t i) {
-    const token_t *t = &e->toks[i];
-    unsigned line = t->line;
-    for (size_t k = 0; k < t->len; k++) {
-        if (t->start[k] == '\n') line++;
-    }
-    return line;
-}
-
-static void add_line_mark(emitter_t *e, unsigned line) {
-    char buf[32];
-    snprintf(buf, sizeof buf, "\n#line %u \"", line);
-    strbuf_add_str(e->out, buf);
-    strbuf_add_str(e->out, e->path);
-    strbuf_add_str(e->out, "\"\n");
-}
-
 static int ends_with_jump(const node_t *n) {
     return n->kind == NODE_RETURN || n->kind == NODE_BREAK ||
            n->kind == NODE_CONTINUE || n->kind == NODE_GOTO;
@@ -217,7 +198,8 @@ static int get_return_type(emitter_t *e, strbuf_t *out) {
         if (t->kind == TOK_PUNCT && !tok_is(t, "*")) return 0;
 
         if (out->len) strbuf_add_str(out, " ");
-        if (e->replace && e->replace[i]) strbuf_add_str(out, e->replace[i]);
+        const char *r = token_replacement(e, i);   // T in a generic copy too
+        if (r) strbuf_add_str(out, r);
         else strbuf_add(out, t->start, t->len);
     }
     return out->len > 0;

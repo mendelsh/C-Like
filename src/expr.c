@@ -148,8 +148,12 @@ static node_t *parse_init_list(parser_t *p, size_t *pos) {
     while (i < close) {
         node_t *item;
 
+        // [2] = x is a designator; [int]max(...) (a name after ]) is a
+        // generic's version
+        int generic = is_punct(&p->toks[i], "[") &&
+                      p->toks[match_group(p, i) + 1].kind == TOK_NAME;
         if ((is_punct(&p->toks[i], ".") && p->toks[i + 1].kind == TOK_NAME) ||
-            is_punct(&p->toks[i], "[")) {
+            (is_punct(&p->toks[i], "[") && !generic)) {
             // .x = value   [2] = value   .a.b[1] = value
             size_t eq = find_stop(p, i, "=", ",");
             if (eq == NO_TOKEN || !expect(p, eq, "=")) goto fail;
@@ -388,9 +392,51 @@ fail:
 }
 
 // Prefix operators, sizeof, casts, then a value with its postfix parts.
+// [int]max  or  [int, char *]pair: picks a version of a generic. In C
+// an expression never starts with [, so this can't mean anything else.
+static node_t *parse_instance(parser_t *p, size_t *pos) {
+    size_t open = *pos;
+    size_t close = match_group(p, open);
+    if (close == NO_TOKEN) return NULL;
+    if (p->toks[close + 1].kind != TOK_NAME) {
+        error_tok(p, close + 1, "expected a generic's name after [ ], found ", "");
+        return NULL;
+    }
+    node_t *n = new_node(NODE_INSTANCE, open, close + 1);
+    n->name = close + 1;
+    size_t i = open + 1;
+    while (i < close) {
+        size_t stop = find_stop(p, i, ",", "]");
+        if (stop == NO_TOKEN) goto fail;
+        if (stop == i) {
+            error_tok(p, i, "expected a type before ", "");
+            goto fail;
+        }
+        add_kid(n, new_node(NODE_TYPE, i, stop - 1));
+        i = stop;
+        if (i < close) i++;                          // the ,
+    }
+    if (n->kid_count == 0) {
+        error_at(p, close, "expected a type in [ ]");
+        goto fail;
+    }
+    *pos = close + 2;
+    return n;
+
+fail:
+    node_free(n);
+    return NULL;
+}
+
 static node_t *parse_unary(parser_t *p, size_t *pos) {
     size_t i = *pos;
     const token_t *t = &p->toks[i];
+
+    if (is_punct(t, "[")) {
+        node_t *inst = parse_instance(p, pos);
+        if (!inst) return NULL;
+        return parse_postfix(p, pos, inst);
+    }
 
     if (is_prefix_op(t)) {
         *pos = i + 1;
