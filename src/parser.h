@@ -70,6 +70,7 @@ struct node_t {
     size_t name;       // FUNC, LABEL, GOTO, MEMBER: the name token
     size_t op;         // UNARY, POSTFIX, BINARY, TERNARY, MEMBER, SIZEOF,
                        // DESIGNATED: the operator token
+    unsigned flags;    // free for later steps (emit.c uses it); 0 here
     node_t **kids;
     size_t kid_count;
     size_t kid_cap;

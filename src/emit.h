@@ -3,14 +3,22 @@
 #include <stddef.h>
 
 #include "lexer.h"
+#include "parser.h"
 #include "util.h"
 
-// Writes the C code for the tokens into out.
+// Writes the C code for the file into out.
 //
-// The text between two tokens (spaces, comments, line endings) is copied
-// from src as-is, so the output looks like the input: same layout, same
-// comments, same line numbers.
+// Most tokens are copied as-is, together with the text between them
+// (spaces, comments, line endings), so the output looks like the input:
+// same layout, same comments, same line numbers.
 //
-// For now every token is also copied as-is. Features like <<< will
-// change how some tokens are written.
-void emit_c(const char *src, const token_list_t *tokens, strbuf_t *out);
+// Nodes that need other C code are rewritten:
+//     a <<< n   ->  cl_rotl(a, n)        a >>> n   ->  cl_rotr(a, n)
+//     a <<<= n  ->  cl_rotl_set(&(a), n) a >>>= n  ->  cl_rotr_set(&(a), n)
+// and where C needs a constant (file level, static variables, case):
+//     a <<< n   ->  cl_rotl_const(a, n)  a >>> n   ->  cl_rotr_const(a, n)
+// The helpers are written at the top of the output, only if used.
+//
+// tree->flags and its nodes' flags are used (changed) while writing.
+void emit_c(const char *path, const char *src, const token_list_t *tokens,
+            node_t *tree, strbuf_t *out);

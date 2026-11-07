@@ -1,15 +1,231 @@
 #include "emit.h"
 
-void emit_c(const char *src, const token_list_t *tokens, strbuf_t *out) {
-    const char *pos = src;   // everything before pos is already written
+// node->flags used here
+enum {
+    HAS_ROTATE = 1,   // this node or a node inside it is <<< >>> <<<= >>>=
+    NEEDS_CONST = 2,  // C needs a constant here (file level, static, case)
+};
 
-    for (size_t i = 0; i < tokens->count; i++) {
-        const token_t *t = &tokens->items[i];
+// Written at the top of the C output when the file uses <<< or >>>.
+//
+// CL_ROT_ is the rotate itself: shift one way, shift the rest the other
+// way, OR them. "& (bits - 1)" keeps the count in range, so rotating by
+// 0, by the full width, or by -1 is fine. gcc and clang turn this into a
+// single rotate instruction.
+//
+// CL_UNUSED_: clang warns about helper functions a file doesn't use.
+//
+// cl_rotl(x, n) picks the helper function for x's type with _Generic, so
+// x is evaluated only once (x++ <<< 1 is fine). Only unsigned types are
+// allowed; anything else picks cl_rotate_needs_an_unsigned_type, which
+// gives a compile error with that name in it.
+//
+// cl_rotl_const(x, n) is the same as a plain expression, for places where
+// C needs a constant (a function call is never a constant in C). x and n
+// are used more than once there, which is fine: C does not allow x++,
+// calls or = in a constant anyway.
+static const char *rotate_helpers =
+    "/* ---- c-like: helpers for <<< and >>> (rotate) ---- */\n"
+    "#include <limits.h>\n"
+    "#define CL_ROT_(T, x, n, A, B) ((T)(((T)(x) A ((n) & (sizeof(T) * CHAR_BIT - 1))) | ((T)(x) B ((0u - (n)) & (sizeof(T) * CHAR_BIT - 1)))))\n"
+    "#if defined(__GNUC__) || defined(__clang__)\n"
+    "#define CL_UNUSED_ __attribute__((unused))\n"
+    "#else\n"
+    "#define CL_UNUSED_\n"
+    "#endif\n"
+    "#define CL_ROT_FUNCS_(T, s) \\\n"
+    "    static inline CL_UNUSED_ T cl_rotl_##s(T x, unsigned n) { return CL_ROT_(T, x, n, <<, >>); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotr_##s(T x, unsigned n) { return CL_ROT_(T, x, n, >>, <<); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotl_set_##s(T *p, unsigned n) { return *p = cl_rotl_##s(*p, n); } \\\n"
+    "    static inline CL_UNUSED_ T cl_rotr_set_##s(T *p, unsigned n) { return *p = cl_rotr_##s(*p, n); }\n"
+    "CL_ROT_FUNCS_(unsigned char, uc)\n"
+    "CL_ROT_FUNCS_(unsigned short, us)\n"
+    "CL_ROT_FUNCS_(unsigned int, u)\n"
+    "CL_ROT_FUNCS_(unsigned long, ul)\n"
+    "CL_ROT_FUNCS_(unsigned long long, ull)\n"
+    "void cl_rotate_needs_an_unsigned_type(void);\n"
+    "#define CL_ROT_PICK_(x, f) _Generic((x), unsigned char: f##_uc, unsigned short: f##_us, unsigned int: f##_u, unsigned long: f##_ul, unsigned long long: f##_ull, default: cl_rotate_needs_an_unsigned_type)\n"
+    "#define cl_rotl(x, n) CL_ROT_PICK_(x, cl_rotl)((x), (n))\n"
+    "#define cl_rotr(x, n) CL_ROT_PICK_(x, cl_rotr)((x), (n))\n"
+    "#define cl_rotl_set(p, n) CL_ROT_PICK_(*(p), cl_rotl_set)((p), (n))\n"
+    "#define cl_rotr_set(p, n) CL_ROT_PICK_(*(p), cl_rotr_set)((p), (n))\n"
+    "#define CL_ROT_CONST_(x, n, A, B) _Generic((x), unsigned char: CL_ROT_(unsigned char, x, n, A, B), unsigned short: CL_ROT_(unsigned short, x, n, A, B), unsigned int: CL_ROT_(unsigned int, x, n, A, B), unsigned long: CL_ROT_(unsigned long, x, n, A, B), unsigned long long: CL_ROT_(unsigned long long, x, n, A, B), default: cl_rotate_needs_an_unsigned_type)\n"
+    "#define cl_rotl_const(x, n) CL_ROT_CONST_(x, n, <<, >>)\n"
+    "#define cl_rotr_const(x, n) CL_ROT_CONST_(x, n, >>, <<)\n"
+    "/* ---- end of c-like helpers ---- */\n";
 
-        strbuf_add(out, pos, (size_t)(t->start - pos));   // text before
-        strbuf_add(out, t->start, t->len);                // the token
-        pos = t->start + t->len;
+typedef struct {
+    const char *src;
+    const token_t *toks;
+    strbuf_t *out;
+    const char *pos;   // everything in src before pos is already written
+} emitter_t;
+
+// ------------------------------------------------------------------
+// Step 1: mark the nodes
+// ------------------------------------------------------------------
+
+static int is_rotate(const node_t *n, const token_t *toks) {
+    if (n->kind != NODE_BINARY) return 0;
+    const token_t *op = &toks[n->op];
+    return tok_is(op, "<<<") || tok_is(op, ">>>") ||
+           tok_is(op, "<<<=") || tok_is(op, ">>>=");
+}
+
+// Is this declaration static (or thread_local / constexpr)? Then its
+// values must be constants, even inside a function.
+static int decl_needs_const(const node_t *decl, const token_t *toks) {
+    size_t end = decl->kid_count ? decl->kids[0]->first : decl->last;
+    for (size_t i = decl->first; i < end; i++) {
+        const token_t *t = &toks[i];
+        if (t->kind == TOK_NAME &&
+            (tok_is(t, "static") || tok_is(t, "_Thread_local") ||
+             tok_is(t, "thread_local") || tok_is(t, "constexpr"))) {
+            return 1;
+        }
     }
-    // The last token is TOK_EOF, which sits at the very end of src, so
-    // the text after the last real token was written by the loop too.
+    return 0;
+}
+
+// Sets HAS_ROTATE and NEEDS_CONST on n and everything inside it.
+// Returns 1 if there is a rotate in n.
+static int mark(node_t *n, const token_t *toks, int needs_const) {
+    if (needs_const) n->flags |= NEEDS_CONST;
+    int found = is_rotate(n, toks);
+
+    for (size_t i = 0; i < n->kid_count; i++) {
+        node_t *kid = n->kids[i];
+        int kid_const = needs_const;
+
+        if (n->kind == NODE_FILE) kid_const = kid->kind == NODE_DECL;
+        if (n->kind == NODE_CASE) kid_const = 1;
+        if (n->kind == NODE_DECL && decl_needs_const(n, toks)) kid_const = 1;
+
+        if (mark(kid, toks, kid_const)) found = 1;
+    }
+
+    if (found) n->flags |= HAS_ROTATE;
+    return found;
+}
+
+// ------------------------------------------------------------------
+// Step 2: write the output
+// ------------------------------------------------------------------
+
+// Writes src from pos up to `to`.
+static void copy_to(emitter_t *e, const char *to) {
+    strbuf_add(e->out, e->pos, (size_t)(to - e->pos));
+    e->pos = to;
+}
+
+// Writes tokens first .. end-1, each with the text before it.
+static void copy_tokens(emitter_t *e, size_t first, size_t end) {
+    for (size_t i = first; i < end; i++) {
+        copy_to(e, e->toks[i].start + e->toks[i].len);
+    }
+}
+
+// The text from pos up to `to`: dropped if it is only spaces, else
+// written (so comments and line endings are kept, and line numbers stay
+// right).
+static void skip_spaces_to(emitter_t *e, const char *to) {
+    for (const char *c = e->pos; c < to; c++) {
+        if (*c != ' ' && *c != '\t') {
+            copy_to(e, to);
+            return;
+        }
+    }
+    e->pos = to;
+}
+
+// Does the node have a { in it? Then it gets ( ) around it inside a
+// helper call, because a macro argument can't have a comma inside { }:
+// cl_rotl((T){1, 2}.x, 3) would break, cl_rotl(((T){1, 2}.x), 3) works.
+static int has_brace(const emitter_t *e, const node_t *n) {
+    for (size_t i = n->first; i <= n->last; i++) {
+        if (e->toks[i].kind == TOK_PUNCT && tok_is(&e->toks[i], "{")) return 1;
+    }
+    return 0;
+}
+
+static void emit_node(emitter_t *e, node_t *n);
+
+static void emit_arg(emitter_t *e, node_t *n) {
+    int wrap = has_brace(e, n);
+    if (wrap) strbuf_add_str(e->out, "(");
+    emit_node(e, n);
+    if (wrap) strbuf_add_str(e->out, ")");
+}
+
+// a <<< n  ->  cl_rotl(a, n)   (see the comment on top of emit.h)
+static void emit_rotate(emitter_t *e, node_t *n) {
+    const token_t *op = &e->toks[n->op];
+    int left = op->start[0] == '<';
+    int assign = op->len == 4;               // <<<= or >>>=
+    node_t *a = n->kids[0];
+    node_t *b = n->kids[1];
+
+    copy_to(e, e->toks[n->first].start);     // the text before the node
+
+    if (assign) {
+        strbuf_add_str(e->out, left ? "cl_rotl_set(&(" : "cl_rotr_set(&(");
+        emit_node(e, a);
+        strbuf_add_str(e->out, ")");
+    } else {
+        if (n->flags & NEEDS_CONST) {
+            strbuf_add_str(e->out, left ? "cl_rotl_const(" : "cl_rotr_const(");
+        } else {
+            strbuf_add_str(e->out, left ? "cl_rotl(" : "cl_rotr(");
+        }
+        emit_arg(e, a);
+    }
+
+    skip_spaces_to(e, op->start);            // text between a and <<<
+    strbuf_add_str(e->out, ", ");
+    e->pos = op->start + op->len;            // the <<< itself is dropped
+    skip_spaces_to(e, e->toks[b->first].start);
+    emit_arg(e, b);
+    strbuf_add_str(e->out, ")");
+}
+
+// Writes the tokens of n (with the text before each), rewriting the
+// rotates inside it.
+static void emit_node(emitter_t *e, node_t *n) {
+    if (!(n->flags & HAS_ROTATE)) {
+        copy_tokens(e, n->first, n->last + 1);
+        return;
+    }
+    if (is_rotate(n, e->toks)) {
+        emit_rotate(e, n);
+        return;
+    }
+
+    // Copy the tokens between the kids as-is; go into kids with a rotate.
+    size_t next = n->first;
+    for (size_t i = 0; i < n->kid_count; i++) {
+        node_t *kid = n->kids[i];
+        if (!(kid->flags & HAS_ROTATE)) continue;
+        copy_tokens(e, next, kid->first);
+        emit_node(e, kid);
+        next = kid->last + 1;
+    }
+    copy_tokens(e, next, n->last + 1);
+}
+
+void emit_c(const char *path, const char *src, const token_list_t *tokens,
+            node_t *tree, strbuf_t *out) {
+    emitter_t e = {src, tokens->items, out, src};
+
+    if (mark(tree, tokens->items, 0)) {
+        strbuf_add_str(out, rotate_helpers);
+    }
+
+    // Makes C compiler errors point at the .cl file and its lines.
+    strbuf_add_str(out, "#line 1 \"");
+    strbuf_add_str(out, path);
+    strbuf_add_str(out, "\"\n");
+
+    // The file node ends with the EOF token, which sits at the very end
+    // of src, so this also writes the text after the last real token.
+    emit_node(&e, tree);
 }

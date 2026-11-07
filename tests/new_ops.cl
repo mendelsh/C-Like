@@ -1,5 +1,5 @@
-// The new operators: only the tree is checked (no .out file), because
-// the C output for them comes in step 8d.
+// The new operators: only the tree is checked (no .out file). <<< and
+// >>> compile now (see rotate.cl); $name operators come later.
 
 void f(void) {
     x = a <<< 3;                 // rotate left

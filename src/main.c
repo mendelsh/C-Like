@@ -10,8 +10,9 @@
 // Steps from foo.cl to C code:
 //   1. macro_translate: #macro ... #endmacro -> #define
 //   2. lex: split into tokens
-//   3. parse: build a tree from the tokens (not used for the output yet)
-//   4. emit_c: write the C code from the tokens
+//   3. parse: build a tree from the tokens
+//   4. emit_c: write the C code (tokens copied as-is, except nodes like
+//      a <<< b that need other C code)
 //
 // The C compiler is "cc", or whatever the CC environment variable says.
 
@@ -52,13 +53,10 @@ static void print_tokens(const token_list_t *tokens) {
     }
 }
 
-// Writes the C code to out. The #line makes C compiler errors point at
-// the .cl file instead of the generated .c file.
-static int write_c(FILE *out, const char *cl_path,
-                   const char *source, size_t len) {
-    fprintf(out, "#line 1 \"%s\"\n", cl_path);
-    if (len == 0) return 1;
-    return fwrite(source, 1, len, out) == len;
+// Writes the C code to out.
+static int write_c(FILE *out, const strbuf_t *c) {
+    if (c->len == 0) return 1;
+    return fwrite(c->data, 1, c->len, out) == c->len;
 }
 
 // Returns a new string: path without its ".cl" ending, or NULL if the
@@ -149,16 +147,14 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    // The tree is not used for the output yet: that starts with <<<.
-    node_free(tree);
-
     strbuf_t c = {0};
-    emit_c(code, &tokens, &c);
+    emit_c(cl_path, code, &tokens, tree, &c);
+    node_free(tree);
     token_list_free(&tokens);
     strbuf_free(&macros_done);
 
     if (mode == MODE_PRINT_C) {
-        int ok = write_c(stdout, cl_path, c.data, c.len);
+        int ok = write_c(stdout, &c);
         strbuf_free(&c);
         free(source);
         free(base);
@@ -172,7 +168,7 @@ int main(int argc, char **argv) {
     memcpy(c_path + base_len, ".c", 3);
 
     FILE *out = fopen(c_path, "wb");
-    int ok = out && write_c(out, cl_path, c.data, c.len);
+    int ok = out && write_c(out, &c);
     if (out && fclose(out) != 0) ok = 0;
     if (!ok) {
         fprintf(stderr, "clc: cannot write %s\n", c_path);
