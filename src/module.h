@@ -7,11 +7,11 @@
 
 // Modules (see plan.cl). bitset.cl starts with  module bitset;
 //
-//   In bitset.cl: every top-level function, global and typedef gets the
-//   C name cl_module_bitset_<name>, and its uses in the file are renamed
-//   too — except where a local variable or parameter with the same name
-//   hides it, struct field names (p.set, struct { int set; }), struct
-//   tags and labels.
+//   In bitset.cl: every top-level function, global, typedef, struct /
+//   union / enum name and enum constant gets the C name
+//   cl_module_bitset_<name>, and its uses in the file are renamed too —
+//   except where a local variable or parameter with the same name hides
+//   it, struct field names (p.set, struct { int set; }) and labels.
 //
 //   In a file with  import bitset;  bitset.set and bitset.t (no spaces)
 //   become one name token, written as cl_module_bitset_set.
@@ -19,7 +19,7 @@
 //     import bitset as _;    set and t with no prefix; a local name with
 //                            the same name hides them, like above
 //
-// Not renamed yet: struct / union / enum tags, enum constants, and names
+// Not renamed yet: a struct defined inside another struct, and names
 // inside #define.
 
 // One import line: import name;  or  import name as alias;

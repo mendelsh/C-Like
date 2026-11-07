@@ -283,6 +283,47 @@ static int decl_is_typedef(const cl_file_t *f, const node_t *decl) {
     return 0;
 }
 
+// struct / union / enum names declared by top-level declaration d (they
+// are types: struct pair { ... } is usable as pair), and the constants
+// of its enums (enum color { RED, GREEN } -> RED, GREEN).
+static void add_tags(cl_file_t *f, const node_t *d) {
+    const token_t *toks = f->tokens.items;
+    for (size_t i = d->first; i < d->last; i++) {
+        if (is_open(&toks[i])) {                 // not inside ( ) [ ] { }
+            i = match(toks, i);
+            continue;
+        }
+        int is_enum = is_name(&toks[i], "enum");
+        if (!is_enum && !is_name(&toks[i], "struct") && !is_name(&toks[i], "union")) {
+            continue;
+        }
+        size_t j = i + 1;
+        if (toks[j].kind == TOK_NAME) {
+            // struct pair { ... }   or   struct pair;  (alone)
+            if (is_punct(&toks[j + 1], "{") ||
+                (i == d->first && j + 1 == d->last && is_punct(&toks[j + 1], ";"))) {
+                add_top(f, j, 1);
+            }
+            j++;
+        }
+        if (is_enum && is_punct(&toks[j], "{")) {
+            size_t close = match(toks, j);
+            size_t part = j + 1;
+            for (size_t k = j + 1; k <= close; k++) {
+                if (k < close && is_open(&toks[k])) {
+                    k = match(toks, k);
+                    continue;
+                }
+                if (k == close || is_punct(&toks[k], ",")) {
+                    size_t name = declarator_name(toks, part, k);
+                    if (name != NO_TOKEN) add_top(f, name, 0);
+                    part = k + 1;
+                }
+            }
+        }
+    }
+}
+
 int read_module_line(cl_file_t *f) {
     node_t *tree = f->tree;
     if (tree->kid_count == 0 || tree->kids[0]->kind != NODE_MODULE) return 1;
@@ -318,6 +359,7 @@ int read_module_line(cl_file_t *f) {
             for (size_t k = 0; k < n->name_count; k++) {
                 add_top(f, n->names[k], is_type);
             }
+            add_tags(f, n);
         }
     }
     return 1;
@@ -375,9 +417,21 @@ static void add_local(renamer_t *r, size_t tok) {
     r->scope[r->scope_count++] = tok;
 }
 
+static void rename_any(renamer_t *r, size_t i, int scoped);
+
 // Renames token i if it is a top-level name of this module, or of a
 // module imported "as _", and no local name hides it.
 static void rename_tok(renamer_t *r, size_t i) {
+    rename_any(r, i, 1);
+}
+
+// Same, for a struct / union / enum name after the word struct: local
+// variables don't hide those (in C they are separate names).
+static void rename_tag(renamer_t *r, size_t i) {
+    rename_any(r, i, 0);
+}
+
+static void rename_any(renamer_t *r, size_t i, int scoped) {
     const token_t *t = &r->toks[i];
     if (t->kind != TOK_NAME || r->f->replace[i]) return;
 
@@ -393,7 +447,7 @@ static void rename_tok(renamer_t *r, size_t i) {
     }
     if (!module) return;
 
-    for (size_t k = r->scope_count; k > 0; k--) {
+    for (size_t k = r->scope_count; scoped && k > 0; k--) {
         if (same_text(&r->toks[r->scope[k - 1]], t)) return;   // hidden
     }
     r->f->replace[i] = c_name(module, t->start, t->len);
@@ -439,10 +493,15 @@ static void scan_tokens(renamer_t *r, size_t first, size_t end,
         // struct tag { ... }   enum tag { ... }
         if (tok_is(t, "struct") || tok_is(t, "union") || tok_is(t, "enum")) {
             size_t j = i + 1;
-            if (r->toks[j].kind == TOK_NAME) j++;          // the tag
+            if (r->toks[j].kind == TOK_NAME) rename_tag(r, j++);   // the tag
             if (is_punct(&r->toks[j], "{")) {
                 size_t close = match(r->toks, j);
-                if (!tok_is(t, "enum")) scan_struct_body(r, j, close);
+                if (tok_is(t, "enum")) {
+                    // enum constants (RED) and names in their values
+                    for (size_t k = j + 1; k < close; k++) rename_tok(r, k);
+                } else {
+                    scan_struct_body(r, j, close);
+                }
                 i = close;
             } else {
                 i = j - 1;

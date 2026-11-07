@@ -10,7 +10,7 @@ int main(void) {
     printf("%llx %d %d %d\n", (unsigned long long)b, bitset.count(b),
            bitset.set_calls(), bitset.twice(21));
 
-    struct pair p = { b, 1 };              // struct tags: no prefix (yet)
+    bitset.pair p = { b, 1 };              // a struct from the module
     printf("%llx %d\n", (unsigned long long)bitset.first(p), p.with);
 
     printf("%zu %llx\n", sizeof(bitset.t),

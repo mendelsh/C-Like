@@ -236,6 +236,7 @@ static int typedef_depth(const cl_file_t *g, size_t tok) {
 //   struct tag / union tag   ->  its definition
 //   bitset.t, t (a module type: f->replace has its C name)
 //   t (a typedef at the top of f)
+//   tag (a struct / union name without the word struct)
 static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     const token_t *toks = f->tokens.items;
     ctype_t t = UNKNOWN;
@@ -277,7 +278,10 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
         t.file = f;
         t.tok = td;
         t.depth = typedef_depth(f, td);
+        return t;
     }
+    // point  ->  struct point { ... }  (struct names work without "struct")
+    find_tag(f, &toks[i], &t.file, &t.tok);
     return t;
 }
 
