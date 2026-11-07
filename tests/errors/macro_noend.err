@@ -1,0 +1,1 @@
+tests/errors/macro_noend.cl:2: error: #macro has no #endmacro

@@ -1,0 +1,1 @@
+tests/errors/macro_junk.cl:3: error: unexpected text after #endmacro

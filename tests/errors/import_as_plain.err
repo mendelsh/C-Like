@@ -1,0 +1,1 @@
+tests/errors/import_as_plain.cl:1:17: error: tests/errors/plain.cl is not a module (it has no 'module' line), so it can't be imported with 'as'

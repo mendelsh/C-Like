@@ -1,0 +1,1 @@
+tests/errors/import_two_open.cl:2:14: error: modules m and m2 both have 'set'; import one of them with a name

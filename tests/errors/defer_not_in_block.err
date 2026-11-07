@@ -1,0 +1,1 @@
+tests/errors/defer_not_in_block.cl:3:12: error: defer must be directly inside { } (write: if (x) { defer ...; })

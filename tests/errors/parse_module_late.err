@@ -1,0 +1,1 @@
+tests/errors/latemod.cl:3:1: error: module must come before everything else in the file

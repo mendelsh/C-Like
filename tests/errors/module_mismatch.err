@@ -1,0 +1,1 @@
+tests/errors/wrongname.cl:2:8: error: the module name must match the file name: wrongname.cl needs  module wrongname;

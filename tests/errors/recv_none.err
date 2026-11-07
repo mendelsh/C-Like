@@ -1,0 +1,1 @@
+tests/errors/recv_none.cl:4:14: error: none has no parameters, so it can't be used as x.none()

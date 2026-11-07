@@ -1,0 +1,1 @@
+tests/errors/recv_arrow.cl:4:13: error: x is not a pointer; write x.get

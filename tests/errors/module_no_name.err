@@ -1,0 +1,1 @@
+tests/errors/module_no_name.cl:2:27: error: module m has no 'nope'

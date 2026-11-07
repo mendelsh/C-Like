@@ -1,0 +1,1 @@
+tests/errors/cyc_b.cl:2:1: error: import cycle: tests/errors/import_cycle.cl imports this file (directly or through other files)

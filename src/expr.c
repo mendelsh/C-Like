@@ -534,7 +534,17 @@ static node_t *parse_range(parser_t *p, size_t first, size_t last, int init) {
                      : parse_binary(p, &pos, PREC_COMMA);
     if (!n) return NULL;
     if (pos != last + 1) {
-        error_in_expr(p, pos, "unexpected ");
+        const token_t *t = &p->toks[pos];
+        if (t->kind != TOK_DIRECTIVE && pos > first &&
+            t->line > p->toks[pos - 1].line) {
+            // the word is on the next line: most likely a missing ;
+            char after[64];
+            snprintf(after, sizeof after, " (is a ';' missing at the end of "
+                     "line %u?)", p->toks[pos - 1].line);
+            error_tok(p, pos, "unexpected ", after);
+        } else {
+            error_in_expr(p, pos, "unexpected ");
+        }
         node_free(n);
         return NULL;
     }

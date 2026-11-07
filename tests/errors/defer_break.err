@@ -1,0 +1,1 @@
+tests/errors/defer_break.cl:3:17: error: break would jump out of the defer

@@ -1,0 +1,1 @@
+tests/errors/op_param.cl:4:12: error: twice's first parameter is not a m.t, so it can't be used as $twice b

@@ -1,0 +1,1 @@
+tests/errors/lex_string.cl:2:15: error: string is never closed

@@ -1,0 +1,1 @@
+tests/errors/parse_init_list.cl:2:20: error: expected ',' before '2'

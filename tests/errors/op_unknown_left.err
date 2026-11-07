@@ -1,0 +1,1 @@
+tests/errors/op_unknown_left.cl:4:18: error: $lsb: the left side must have a module type (like bitset.t), but the type of 2 * b is not known as one

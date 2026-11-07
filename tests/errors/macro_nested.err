@@ -1,0 +1,1 @@
+tests/errors/macro_nested.cl:2: error: #macro inside #macro (#macro on line 1 has no #endmacro)

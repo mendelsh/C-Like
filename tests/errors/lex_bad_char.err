@@ -1,0 +1,1 @@
+tests/errors/lex_bad_char.cl:2:14: error: unexpected character '@'

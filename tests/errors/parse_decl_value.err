@@ -1,0 +1,1 @@
+tests/errors/parse_decl_value.cl:2:13: error: expected a value before ';'

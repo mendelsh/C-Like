@@ -1,0 +1,1 @@
+tests/errors/op_no_function.cl:4:11: error: module m has no function 'nope' (for b $nope ...)

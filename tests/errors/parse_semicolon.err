@@ -1,0 +1,1 @@
+tests/errors/parse_semicolon.cl:3:5: error: unexpected 'return' (is a ';' missing at the end of line 2?)

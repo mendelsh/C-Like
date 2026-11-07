@@ -12,6 +12,10 @@
 #   NAME.ast / main.ast   clc -ast output must match this file
 #                         (lets us test syntax that can't be compiled yet)
 #
+# Error tests: tests/errors/NAME.cl with tests/errors/NAME.err, the exact
+# error output clc must give for it. A .cl file in tests/errors/ without
+# a .err is a helper (a module the error tests import).
+#
 # Everything generated goes into build/tests/NAME/, so tests/ stays clean.
 # Run from the project root (make test does that).
 
@@ -92,6 +96,23 @@ for dir in tests/*/; do
     mkdir -p "$WORK/$name"
     cp "$dir"/*.cl "$WORK/$name/"
     run_test "$name" "$dir" main
+done
+
+# error tests: tests/errors/NAME.cl + NAME.err
+for err in tests/errors/*.err; do
+    [ -e "$err" ] || continue
+    name=errors/$(basename "$err" .err)
+    mkdir -p "$WORK/$name"
+    # -print-c: no files are written and the C compiler is not run
+    if "$CLC" -print-c "tests/$name.cl" > /dev/null 2> "$WORK/$name/stderr"; then
+        echo "FAIL $name: compiled, but should give an error"
+        fail=$((fail + 1))
+    elif check "$name" "error message" "$err" "$WORK/$name/stderr"; then
+        echo "ok   $name"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
 done
 
 echo "$pass passed, $fail failed"

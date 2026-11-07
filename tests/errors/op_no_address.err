@@ -1,0 +1,1 @@
+tests/errors/op_no_address.cl:4:17: error: add needs a pointer, but (b $with 1) is a value with no address (store it in a variable first)

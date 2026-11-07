@@ -1,0 +1,1 @@
+tests/errors/op_binary_1.cl:4:14: error: lsb has 1 parameter, but an operator between two values needs a function with 2 (a $f b)

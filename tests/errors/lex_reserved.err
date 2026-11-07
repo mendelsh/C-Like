@@ -1,0 +1,1 @@
+tests/errors/lex_reserved.cl:1:5: error: names starting with cl_24926735146765970685_ are reserved for the compiler

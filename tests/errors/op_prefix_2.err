@@ -1,0 +1,1 @@
+tests/errors/op_prefix_2.cl:4:9: error: with has 2 parameters, but a prefix operator needs a function with 1 ($f a)

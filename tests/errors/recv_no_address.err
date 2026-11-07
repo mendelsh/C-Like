@@ -1,0 +1,1 @@
+tests/errors/recv_no_address.cl:4:15: error: add needs a pointer, but b.with(1) is a value with no address (store it in a variable first)

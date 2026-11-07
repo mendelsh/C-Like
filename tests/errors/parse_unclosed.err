@@ -1,0 +1,1 @@
+tests/errors/parse_unclosed.cl:1:16: error: this '{' is never closed

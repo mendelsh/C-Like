@@ -1,0 +1,1 @@
+tests/errors/lex_dollar.cl:2:12: error: $ must be followed by a name, like $set
