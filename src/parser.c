@@ -614,6 +614,20 @@ node_t *parse_block(parser_t *p, size_t *pos) {
 // File
 // ------------------------------------------------------------------
 
+// import name;   (only at the top level of a file)
+static node_t *parse_import(parser_t *p, size_t *pos) {
+    size_t i = *pos;
+    if (p->toks[i + 1].kind != TOK_NAME) {
+        error_tok(p, i + 1, "expected a module name after import, found ", "");
+        return NULL;
+    }
+    if (!expect(p, i + 2, ";")) return NULL;
+    node_t *n = new_node(NODE_IMPORT, i, i + 2);
+    n->name = i + 1;
+    *pos = i + 3;
+    return n;
+}
+
 node_t *parse(const char *path, const token_list_t *tokens) {
     parser_t p = {0};
     p.path = path;
@@ -628,7 +642,12 @@ node_t *parse(const char *path, const token_list_t *tokens) {
             pos++;
             continue;
         }
-        node_t *item = parse_decl(&p, &pos, 1);
+        node_t *item;
+        if (is_name(&p.toks[pos], "import")) {
+            item = parse_import(&p, &pos);
+        } else {
+            item = parse_decl(&p, &pos, 1);
+        }
         if (!item) {
             node_free(file);
             free(p.typedefs);
@@ -656,6 +675,7 @@ static const char *node_kind_name(node_kind_t kind) {
     switch (kind) {
     case NODE_FILE:         return "file";
     case NODE_FUNC:         return "function";
+    case NODE_IMPORT:       return "import";
     case NODE_DECL:         return "decl";
     case NODE_BLOCK:        return "block";
     case NODE_EMPTY:        return "empty";

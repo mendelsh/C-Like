@@ -124,6 +124,7 @@ static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     unsigned found = 0;
     if (is_rotate(n, toks)) found |= HAS_ROTATE;
     if (n->kind == NODE_DEFER) found |= HAS_DEFER;
+    if (n->kind == NODE_IMPORT) found |= HAS_IMPORT;
 
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
@@ -248,8 +249,19 @@ static void emit_rotate(emitter_t *e, node_t *n) {
 }
 
 void emit_node(emitter_t *e, node_t *n) {
-    if (!(n->flags & (HAS_ROTATE | HAS_DEFER))) {
+    if (!(n->flags & NEEDS_REWRITE)) {
         copy_tokens(e, n->first, n->last + 1);
+        return;
+    }
+    if (n->kind == NODE_IMPORT) {
+        // The imported file's code is already in the output (load.c puts
+        // it before this file), so keep the line only as a comment.
+        const token_t *name = &e->toks[n->name];
+        copy_to(e, e->toks[n->first].start);
+        strbuf_add_str(e->out, "/* import ");
+        strbuf_add(e->out, name->start, name->len);
+        strbuf_add_str(e->out, "; */");
+        e->pos = e->toks[n->last].start + e->toks[n->last].len;
         return;
     }
     if (is_rotate(n, e->toks)) {
@@ -266,7 +278,7 @@ void emit_node(emitter_t *e, node_t *n) {
     size_t next = n->first;
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
-        if (!(kid->flags & (HAS_ROTATE | HAS_DEFER))) continue;
+        if (!(kid->flags & NEEDS_REWRITE)) continue;
         copy_tokens(e, next, kid->first);
         emit_node(e, kid);
         next = kid->last + 1;
@@ -274,13 +286,11 @@ void emit_node(emitter_t *e, node_t *n) {
     copy_tokens(e, next, n->last + 1);
 }
 
-int emit_c(const char *path, const char *src, const token_list_t *tokens,
-           node_t *tree, strbuf_t *out) {
+int emit_file(const char *path, const char *src, const token_list_t *tokens,
+              node_t *tree, strbuf_t *out, int *uses_rotate) {
     emitter_t e = {path, src, tokens->items, out, src, NULL, 0};
 
-    if (mark(tree, tokens->items, 0) & HAS_ROTATE) {
-        add_with_prefix(out, rotate_helpers);
-    }
+    if (mark(tree, tokens->items, 0) & HAS_ROTATE) *uses_rotate = 1;
 
     // Makes C compiler errors point at the .cl file and its lines.
     strbuf_add_str(out, "#line 1 \"");
@@ -291,4 +301,8 @@ int emit_c(const char *path, const char *src, const token_list_t *tokens,
     // of src, so this also writes the text after the last real token.
     emit_node(&e, tree);
     return !e.failed;
+}
+
+void emit_helpers(strbuf_t *out) {
+    add_with_prefix(out, rotate_helpers);
 }

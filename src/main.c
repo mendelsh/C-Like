@@ -13,11 +13,13 @@
 //                         -run, the C compiler's own default otherwise)
 //
 // Steps from foo.cl to C code:
-//   1. macro_translate: #macro ... #endmacro -> #define
-//   2. lex: split into tokens
-//   3. parse: build a tree from the tokens
-//   4. emit_c: write the C code (tokens copied as-is, except nodes like
-//      a <<< b that need other C code)
+//   1. load_program: for foo.cl and every file it imports (load.c):
+//        macro_translate: #macro ... #endmacro -> #define
+//        lex: split into tokens
+//        parse: build a tree from the tokens
+//   2. emit_file for each file, imported files first: write the C code
+//      (tokens copied as-is, except nodes like a <<< b that need other
+//      C code), and the helpers once at the top if any file needs them
 //
 // The C compiler is "cc", or whatever the CC environment variable says.
 
@@ -28,7 +30,7 @@
 
 #include "emit.h"
 #include "lexer.h"
-#include "macro.h"
+#include "load.h"
 #include "parser.h"
 #include "util.h"
 
@@ -153,53 +155,44 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    size_t len;
-    char *source = read_file(cl_path, &len);
-    if (!source) {
-        fprintf(stderr, "clc: cannot read %s\n", cl_path);
-        return 1;
-    }
-
-    strbuf_t macros_done = {0};
-    if (!macro_translate(cl_path, source, len, &macros_done)) return 1;
-    // An empty file gives no text at all; use "" so we always have a string.
-    const char *code = macros_done.data ? macros_done.data : "";
-
-    token_list_t tokens = {0};
-    if (!lex(cl_path, code, macros_done.len, &tokens)) return 1;
-
-    if (mode == MODE_TOKENS) {
-        print_tokens(&tokens);
-        token_list_free(&tokens);
-        strbuf_free(&macros_done);
-        free(source);
+    // -tokens and -ast: only this file, without its imports
+    if (mode == MODE_TOKENS || mode == MODE_AST) {
+        cl_file_t *f = file_read(cl_path);
+        if (!f) return 1;
+        if (mode == MODE_TOKENS) {
+            print_tokens(&f->tokens);
+        } else {
+            f->tree = parse(cl_path, &f->tokens);
+            if (!f->tree) return 1;
+            node_print(f->tree, &f->tokens);
+        }
+        file_free(f);
         free(base);
         return 0;
     }
 
-    node_t *tree = parse(cl_path, &tokens);
-    if (!tree) return 1;
+    program_t prog = {0};
+    if (!load_program(cl_path, &prog)) return 1;
 
-    if (mode == MODE_AST) {
-        node_print(tree, &tokens);
-        node_free(tree);
-        token_list_free(&tokens);
-        strbuf_free(&macros_done);
-        free(source);
-        free(base);
-        return 0;
+    strbuf_t body = {0};
+    int uses_rotate = 0;
+    for (size_t i = 0; i < prog.order_count; i++) {
+        cl_file_t *f = prog.order[i];
+        if (!emit_file(f->path, file_text(f), &f->tokens, f->tree, &body,
+                       &uses_rotate)) {
+            return 1;
+        }
     }
+    program_free(&prog);
 
     strbuf_t c = {0};
-    if (!emit_c(cl_path, code, &tokens, tree, &c)) return 1;
-    node_free(tree);
-    token_list_free(&tokens);
-    strbuf_free(&macros_done);
+    if (uses_rotate) emit_helpers(&c);
+    if (body.len) strbuf_add(&c, body.data, body.len);
+    strbuf_free(&body);
 
     if (mode == MODE_PRINT_C) {
         int ok = write_c(stdout, &c);
         strbuf_free(&c);
-        free(source);
         free(base);
         return ok ? 0 : 1;
     }
@@ -263,7 +256,6 @@ int main(int argc, char **argv) {
 
     free(c_path);
     strbuf_free(&c);
-    free(source);
     free(base);
 
     return status;

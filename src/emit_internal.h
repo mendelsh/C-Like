@@ -10,7 +10,11 @@ enum {
     HAS_ROTATE = 1,   // this node or a node inside it is <<< >>> <<<= >>>=
     NEEDS_CONST = 2,  // C needs a constant here (file level, static, case)
     HAS_DEFER = 4,    // this node or a node inside it is a defer
+    HAS_IMPORT = 8,   // this node or a node inside it is an import
 };
+
+// Any of these: the node can't simply be copied.
+#define NEEDS_REWRITE (HAS_ROTATE | HAS_DEFER | HAS_IMPORT)
 
 typedef struct {
     const char *path;

@@ -20,6 +20,7 @@ typedef enum {
     // --- top level and statements (parser.c) ---
     NODE_FILE,      // the whole file; kids: functions and declarations
     NODE_FUNC,      // function definition; kid: its body (a block)
+    NODE_IMPORT,    // import name;  (name: the module name)
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)
@@ -68,7 +69,7 @@ struct node_t {
     node_kind_t kind;
     size_t first;      // index of the node's first token
     size_t last;       // index of the node's last token
-    size_t name;       // FUNC, LABEL, GOTO, MEMBER: the name token
+    size_t name;       // FUNC, IMPORT, LABEL, GOTO, MEMBER: the name token
     size_t op;         // UNARY, POSTFIX, BINARY, TERNARY, MEMBER, SIZEOF,
                        // DESIGNATED: the operator token
     unsigned flags;    // free for later steps (emit.c uses it); 0 here
