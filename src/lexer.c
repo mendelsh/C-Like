@@ -1,4 +1,5 @@
 #include "lexer.h"
+#include "names.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -203,6 +204,18 @@ static int read_token(lexer_t *lx, token_t *tok) {
     } else if (is_name_start(c)) {
         while (is_name_char(peek(lx, 0))) advance(lx);
         tok->kind = TOK_NAME;
+
+        // Names the compiler adds to the C output start with CL_PREFIX;
+        // they are not allowed in .cl code, so they can't collide.
+        size_t name_len = lx->pos - start;
+        size_t plen = strlen(CL_PREFIX);
+        if (name_len >= plen &&
+            (memcmp(lx->src + start, CL_PREFIX, plen) == 0 ||
+             memcmp(lx->src + start, CL_PREFIX_UPPER, plen) == 0)) {
+            error_at(lx, line, col, "names starting with " CL_PREFIX
+                     " are reserved for the compiler");
+            return 0;
+        }
 
         // String or char with a prefix: L"..", u"..", U"..", u8"..", L'..'
         size_t n = lx->pos - start;

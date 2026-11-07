@@ -12,7 +12,8 @@
 // (spaces, comments, line endings), so the output looks like the input:
 // same layout, same comments, same line numbers.
 //
-// Nodes that need other C code are rewritten:
+// Nodes that need other C code are rewritten. Below, "cl_" is really
+// "cl_<number>_" (see names.h), so the names can't collide with yours:
 //     a <<< n   ->  cl_rotl(a, n)        a >>> n   ->  cl_rotr(a, n)
 //     a <<<= n  ->  cl_rotl_set(&(a), n) a >>>= n  ->  cl_rotr_set(&(a), n)
 // and where C needs a constant (file level, static variables, case):

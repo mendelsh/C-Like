@@ -3,6 +3,7 @@
 // Shared by emit.c and defer.c only. Other files use emit.h.
 
 #include "emit.h"
+#include "names.h"
 
 // node->flags used by the emitter
 enum {
@@ -24,6 +25,10 @@ typedef struct {
 // Prints "path:line:col: error: msg" at token i (only the first error,
 // so one mistake doesn't print a list of follow-up errors).
 void emit_error(emitter_t *e, size_t i, const char *msg);
+
+// Writes an internal name: CL_PREFIX then `rest`, e.g. "rotl(" gives
+// "cl_<number>_rotl(" (see names.h).
+void add_internal(emitter_t *e, const char *rest);
 
 // Writes src from pos up to `to`.
 void copy_to(emitter_t *e, const char *to);

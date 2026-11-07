@@ -2,7 +2,8 @@
 // block is left, in reverse order (the last defer runs first):
 //
 //     end of the block     before the }
-//     return x;            { T cl_defer_ret_ = (x); <defers> return cl_defer_ret_; }
+//     return x;            { T cl_ret = (x); <defers> return cl_ret; }
+//                          (cl_ret is really cl_<number>_ret, see names.h)
 //     break; continue;     { <defers> break; }
 //
 // return x evaluates x first, then runs the defers, then returns the
@@ -257,7 +258,8 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
     } else {
         strbuf_add_str(e->out, "{ ");
         strbuf_add(e->out, type.data, type.len);
-        strbuf_add_str(e->out, " cl_defer_ret_ = (");
+        strbuf_add_str(e->out, " ");
+        add_internal(e, "ret = (");
     }
     strbuf_free(&type);
 
@@ -268,7 +270,12 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
     e->pos = semi->start + semi->len;
 
     emit_defers(e, scope, JUMP_RETURN, line);
-    strbuf_add_str(e->out, is_void ? "return; }" : "return cl_defer_ret_; }");
+    if (is_void) {
+        strbuf_add_str(e->out, "return; }");
+    } else {
+        strbuf_add_str(e->out, "return ");
+        add_internal(e, "ret; }");
+    }
 }
 
 // break;  continue;

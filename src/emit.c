@@ -4,8 +4,13 @@
 #include "emit_internal.h"
 
 #include <stdio.h>
+#include <string.h>
 
 // Written at the top of the C output when the file uses <<< or >>>.
+// Every name here that starts with cl_ / CL_ gets the number from
+// names.h added when it is written (cl_rotl -> cl_<number>_rotl), see
+// add_with_prefix(). The #ifndef keeps it from being defined twice if
+// two generated files end up in one .c file.
 //
 // CL_ROT_ is the rotate itself: shift one way, shift the rest the other
 // way, OR them. "& (bits - 1)" keeps the count in range, so rotating by
@@ -31,6 +36,8 @@
 // calls or = in a constant anyway.
 static const char *rotate_helpers =
     "/* ---- c-like: helpers for <<< and >>> (rotate) ---- */\n"
+    "#ifndef CL_ROTATE_HELPERS\n"
+    "#define CL_ROTATE_HELPERS\n"
     "#include <limits.h>\n"
     "#define CL_ROT_(T, x, n, A, B) ((T)(((T)(x) A ((n) & (sizeof(T) * CHAR_BIT - 1))) | ((T)(x) B ((0u - (n)) & (sizeof(T) * CHAR_BIT - 1)))))\n"
     "#if defined(__GNUC__) || defined(__clang__)\n"
@@ -81,6 +88,7 @@ static const char *rotate_helpers =
     "default: cl_rotate_needs_an_integer_type)\n"
     "#define cl_rotl_const(x, n) CL_ROT_CONST_(x, n, <<, >>)\n"
     "#define cl_rotr_const(x, n) CL_ROT_CONST_(x, n, >>, <<)\n"
+    "#endif\n"
     "/* ---- end of c-like helpers ---- */\n";
 
 // ------------------------------------------------------------------
@@ -143,6 +151,33 @@ void emit_error(emitter_t *e, size_t i, const char *msg) {
     e->failed = 1;
 }
 
+void add_internal(emitter_t *e, const char *rest) {
+    strbuf_add_str(e->out, CL_PREFIX);
+    strbuf_add_str(e->out, rest);
+}
+
+static int is_name_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+// Writes text, with every name that starts with cl_ or CL_ getting the
+// number from names.h: cl_rotl -> cl_<number>_rotl.
+static void add_with_prefix(strbuf_t *out, const char *text) {
+    for (const char *c = text; *c; c++) {
+        int name_start = c == text || !is_name_char(c[-1]);
+        if (name_start && strncmp(c, "cl_", 3) == 0) {
+            strbuf_add_str(out, CL_PREFIX);
+            c += 2;
+        } else if (name_start && strncmp(c, "CL_", 3) == 0) {
+            strbuf_add_str(out, CL_PREFIX_UPPER);
+            c += 2;
+        } else {
+            strbuf_add(out, c, 1);
+        }
+    }
+}
+
 void copy_to(emitter_t *e, const char *to) {
     strbuf_add(e->out, e->pos, (size_t)(to - e->pos));
     e->pos = to;
@@ -192,14 +227,14 @@ static void emit_rotate(emitter_t *e, node_t *n) {
     copy_to(e, e->toks[n->first].start);     // the text before the node
 
     if (assign) {
-        strbuf_add_str(e->out, left ? "cl_rotl_set(&(" : "cl_rotr_set(&(");
+        add_internal(e, left ? "rotl_set(&(" : "rotr_set(&(");
         emit_node(e, a);
         strbuf_add_str(e->out, ")");
     } else {
         if (n->flags & NEEDS_CONST) {
-            strbuf_add_str(e->out, left ? "cl_rotl_const(" : "cl_rotr_const(");
+            add_internal(e, left ? "rotl_const(" : "rotr_const(");
         } else {
-            strbuf_add_str(e->out, left ? "cl_rotl(" : "cl_rotr(");
+            add_internal(e, left ? "rotl(" : "rotr(");
         }
         emit_arg(e, a);
     }
@@ -244,7 +279,7 @@ int emit_c(const char *path, const char *src, const token_list_t *tokens,
     emitter_t e = {path, src, tokens->items, out, src, NULL, 0};
 
     if (mark(tree, tokens->items, 0) & HAS_ROTATE) {
-        strbuf_add_str(out, rotate_helpers);
+        add_with_prefix(out, rotate_helpers);
     }
 
     // Makes C compiler errors point at the .cl file and its lines.
