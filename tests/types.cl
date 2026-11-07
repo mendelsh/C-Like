@@ -33,7 +33,7 @@ void f(void) {
     point p = make();
     point *pp = &p;
     color c = RED;
-    FILE *out = stdout;             // a header type: unknown, but a pointer
+    FILE *out = stdout;             // from <stdio.h> (system header)
     int arr[3] = { 0 };
 
     (void)uc; (void)ld; (void)s[0]; (void)big; (void)n; (void)mine;

@@ -24,6 +24,10 @@ typedef enum {
 
 typedef struct {
     int known;               // 0: no C compiler found, nothing is known
+    int fresh;               // 1 if the compiler was asked just now
+    int msvc;                // 1 for MSVC (cl): can't be asked like gcc
+    char *compiler;          // full path of the C compiler, or NULL
+    char *key;               // names this compiler (path, size, time)
     const char *source;      // where the facts came from (for -facts)
     int char_signed;         // 1 if plain char is signed
     int size_short;          // sizes in bytes
@@ -40,6 +44,13 @@ typedef struct {
 // The facts for the C compiler clc uses (CC, or "cc"). Loaded the first
 // time, then the same pointer every time.
 const platform_t *platform(void);
+
+// The cache folder ($CLC_CACHE, $XDG_CACHE_HOME/clc or ~/.cache/clc),
+// created if needed. A new string, or NULL if there is none.
+char *cache_dir(void);
+
+// A short number for a text (FNV-1a), for cache file names.
+unsigned long long text_hash(const char *s);
 
 // The name of a standard type: "uint64_t" for STD_UINT64_T.
 const char *std_type_name(std_type_t t);

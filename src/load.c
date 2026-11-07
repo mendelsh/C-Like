@@ -10,6 +10,8 @@
 
 #include "macro.h"
 #include "module.h"
+#include "platform.h"
+#include "sysheaders.h"
 #include "tags.h"
 #include "types.h"
 
@@ -107,20 +109,65 @@ static void add_file(cl_file_t ***list, size_t *count, size_t *cap,
 // C headers: #include "x.h"
 // ------------------------------------------------------------------
 
-// If directive token t is  #include "x.h" , copies x.h into out.
-static int quoted_include(const token_t *t, char *out, size_t size) {
+// If directive token t is  #include "x.h"  or  #include <x.h> , copies
+// x.h into out and returns '"' or '<'. Returns 0 if it's not an include.
+static int include_line(const token_t *t, char *out, size_t size) {
     const char *c = t->start + 1, *end = t->start + t->len;   // after #
     while (c < end && (*c == ' ' || *c == '\t')) c++;
     if (end - c < 7 || memcmp(c, "include", 7) != 0) return 0;
     c += 7;
     while (c < end && (*c == ' ' || *c == '\t')) c++;
-    if (c >= end || *c != '"') return 0;
+    if (c >= end || (*c != '"' && *c != '<')) return 0;
+    char open = *c, close = open == '<' ? '>' : '"';
     const char *name = ++c;
-    while (c < end && *c != '"') c++;
+    while (c < end && *c != close) c++;
     if (c >= end || (size_t)(c - name) >= size) return 0;
     memcpy(out, name, (size_t)(c - name));
     out[c - name] = '\0';
-    return 1;
+    return open;
+}
+
+// A system header <name>: its text from the C compiler (sysheaders.c),
+// read like a header. NULL if not available.
+static cl_file_t *load_sys_header(program_t *prog, const char *name) {
+    strbuf_t key = {0};                  // its "path": <stdio.h>
+    strbuf_add_str(&key, "<");
+    strbuf_add_str(&key, name);
+    strbuf_add_str(&key, ">");
+    for (size_t i = 0; i < prog->count; i++) {
+        if (strcmp(prog->files[i]->real_path, key.data) == 0) {
+            strbuf_free(&key);
+            return prog->files[i];
+        }
+    }
+
+    size_t len;
+    char *text = sys_header_text(name, &len);
+    if (!text) {
+        strbuf_free(&key);
+        return NULL;
+    }
+    cl_file_t *h = calloc(1, sizeof *h);
+    if (!h) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    h->path = copy_string(key.data, key.len);
+    h->real_path = key.data;
+    h->source = text;
+    h->is_header = 1;
+    add_file(&prog->files, &prog->count, &prog->cap, h);   // freed with prog
+
+    // It is one whole piece of C (the compiler put all its own includes
+    // in), so it needs nothing else. Errors are quiet, as for headers.
+    quiet_errors += getenv("CLC_HEADER_ERRORS") ? 0 : 1;
+    strbuf_add(&h->code, text, len);
+    if (lex(h->path, file_text(h), h->code.len, &h->tokens)) {
+        h->tree = parse(h->path, &h->tokens, NULL, 0);
+    }
+    quiet_errors -= getenv("CLC_HEADER_ERRORS") ? 0 : 1;
+    h->done = 1;
+    return h;
 }
 
 // Adds header h to f's list, if it's not there yet.
@@ -172,13 +219,21 @@ static void header_type_names(const cl_file_t *f, char ***out, size_t *count) {
 
 static cl_file_t *load_header(program_t *prog, const char *path);
 
-// Reads the "..." headers f includes (and what they include) and lists
-// them in f->headers.
+// Reads the headers f includes ("..." ones and what they include, and
+// <...> system ones) and lists them in f->headers.
 static void load_headers(program_t *prog, cl_file_t *f) {
     for (size_t i = 0; i < f->tokens.count; i++) {
         char name[PATH_MAX];
         const token_t *t = &f->tokens.items[i];
-        if (t->kind != TOK_DIRECTIVE || !quoted_include(t, name, sizeof name)) continue;
+        if (t->kind != TOK_DIRECTIVE) continue;
+        int kind = include_line(t, name, sizeof name);
+        if (!kind) continue;
+
+        if (kind == '<') {                  // a system header
+            cl_file_t *h = load_sys_header(prog, name);
+            if (h) add_header(f, h);
+            continue;
+        }
 
         // next to the file, like C does first
         const char *slash = strrchr(f->path, '/');
@@ -209,9 +264,10 @@ static cl_file_t *load_header(program_t *prog, const char *path) {
         }
     }
 
-    quiet_errors++;
+    int quiet = getenv("CLC_HEADER_ERRORS") ? 0 : 1;   // to debug clc
+    quiet_errors += quiet;
     cl_file_t *h = file_read(path);
-    quiet_errors--;
+    quiet_errors -= quiet;
     if (!h) {
         free(real);
         return NULL;
@@ -225,9 +281,9 @@ static cl_file_t *load_header(program_t *prog, const char *path) {
     char **types = NULL;
     size_t type_count = 0;
     header_type_names(h, &types, &type_count);
-    quiet_errors++;
+    quiet_errors += quiet;
     h->tree = parse(h->path, &h->tokens, (const char *const *)types, type_count);
-    quiet_errors--;
+    quiet_errors -= quiet;
     for (size_t i = 0; i < type_count; i++) free(types[i]);
     free(types);
 
@@ -329,6 +385,9 @@ static cl_file_t *load(program_t *prog, const char *path,
 
 int load_program(const char *path, program_t *prog, int methods) {
     prog->methods = methods;
+    // A compiler clc hasn't seen before: expand the standard C headers
+    // now, once, so programs don't wait for them later.
+    if (platform()->fresh) sys_headers_prefill();
     return load(prog, path, NULL, NULL) != NULL;
 }
 

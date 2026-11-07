@@ -145,8 +145,7 @@ static char *find_program(const char *name) {
     return NULL;
 }
 
-// FNV-1a: a short number for a text (the cache file name).
-static unsigned long long hash(const char *s) {
+unsigned long long text_hash(const char *s) {
     unsigned long long h = 1469598103934665603ULL;
     for (; *s; s++) {
         h ^= (unsigned char)*s;
@@ -155,9 +154,7 @@ static unsigned long long hash(const char *s) {
     return h;
 }
 
-// The cache folder: $CLC_CACHE, else $XDG_CACHE_HOME/clc, else
-// ~/.cache/clc. Created if needed. NULL if there is none.
-static char *cache_dir(void) {
+char *cache_dir(void) {
     strbuf_t b = {0};
     const char *env = getenv("CLC_CACHE");
     const char *xdg = getenv("XDG_CACHE_HOME");
@@ -228,13 +225,14 @@ const platform_t *platform(void) {
         return p;
     }
 
+    p->compiler = compiler;
     const char *base = strrchr(compiler, '/');
     base = base ? base + 1 : compiler;
     if (strcmp(base, "cl") == 0 || strcmp(base, "cl.exe") == 0) {
         msvc_facts(p);
         p->known = 1;
+        p->msvc = 1;
         p->source = "built in (MSVC, 64-bit Windows)";
-        free(compiler);
         return p;
     }
 
@@ -245,12 +243,13 @@ const platform_t *platform(void) {
     if (stat(compiler, &st) != 0) st.st_size = 0, st.st_mtime = 0;
     snprintf(key, sizeof key, "%s|%lld|%lld", compiler,
              (long long)st.st_size, (long long)st.st_mtime);
+    p->key = copy_string(key);
 
     char *dir = cache_dir();
     strbuf_t file = {0};
     if (dir) {
         char name[64];
-        snprintf(name, sizeof name, "/facts-%016llx.txt", hash(key));
+        snprintf(name, sizeof name, "/facts-%016llx.txt", text_hash(key));
         strbuf_add_str(&file, dir);
         strbuf_add_str(&file, name);
         free(dir);
@@ -262,7 +261,6 @@ const platform_t *platform(void) {
             if (complete(p)) {
                 p->known = 1;
                 p->source = "cached (asked the C compiler before)";
-                free(compiler);
                 strbuf_free(&file);
                 return p;
             }
@@ -280,7 +278,6 @@ const platform_t *platform(void) {
         read_facts(p, pipe);
         pclose(pipe);
     }
-    free(compiler);
 
     if (!complete(p)) {
         p->source = "the C compiler didn't tell its facts: types that "
@@ -289,6 +286,7 @@ const platform_t *platform(void) {
         return p;
     }
     p->known = 1;
+    p->fresh = 1;
     p->source = "asked the C compiler (now cached)";
 
     // Save it: write a temporary file, then rename, so two clc running

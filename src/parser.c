@@ -226,6 +226,12 @@ size_t declarator_name(const token_t *toks, size_t first, size_t end) {
             continue;
         }
 
+        // __asm__("fopen64") after a name (system headers): not a name
+        if (t->kind == TOK_NAME && (tok_is(t, "__asm__") || tok_is(t, "__asm") ||
+                                    tok_is(t, "asm"))) {
+            if (i + 1 < end && is_punct(&toks[i + 1], "(")) i = simple_match(toks, i + 1);
+            continue;
+        }
         if (t->kind != TOK_NAME || is_type_word(t)) continue;
         // struct node / union u / enum color: the tag is not declared here
         if (i > first && (is_name(&toks[i - 1], "struct") ||
@@ -768,6 +774,14 @@ node_t *parse(const char *path, const token_list_t *tokens,
             item = parse_import(&p, &pos, NODE_MODULE);
         } else {
             item = parse_decl(&p, &pos, 1);
+        }
+        if (!item && quiet_errors > 0) {
+            // Reading a C header just to learn its types: skip the one
+            // declaration that can't be read (up to its ;) and go on.
+            size_t stop = find_stop(&p, pos, ";", NULL);
+            if (stop == NO_TOKEN || p.toks[stop].kind == TOK_EOF) break;
+            pos = stop + 1;
+            continue;
         }
         if (!item) {
             node_free(file);

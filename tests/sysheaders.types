@@ -1,0 +1,66 @@
+  16:19  "hi"                                 char *
+  17:5   (void)strlen(buf)                    void
+  17:11    strlen(buf)                        size_t
+  17:11      strlen                           ?
+  17:18      buf                              char *
+  18:5   (void)sqrt(2.0)                      void
+  18:11    sqrt(2.0)                          double
+  18:11      sqrt                             ?
+  18:16      2.0                              double
+  19:5   (void)sqrtf(2.0f)                    void
+  19:11    sqrtf(2.0f)                        float
+  19:11      sqrtf                            ?
+  19:17      2.0f                             float
+  20:5   (void)malloc(4)                      void
+  20:11    malloc(4)                          void *
+  20:11      malloc                           ?
+  20:18      4                                int
+  21:5   (void)fopen("x", "r")                void
+  21:11    fopen("x", "r")                    FILE *
+  21:11      fopen                            ?
+  21:17      "x"                              char *
+  21:22      "r"                              char *
+  22:5   (void)stdout                         void
+  22:11    stdout                             FILE *
+  23:5   (void)toupper('a')                   void
+  23:11    toupper('a')                       int
+  23:11      toupper                          ?
+  23:19      'a'                              int
+  24:5   (void)time(NULL)                     void
+  24:11    time(NULL)                         time_t
+  24:11      time                             ?
+  24:16      NULL                             ?
+  25:5   (void)errno                          void
+  25:11    errno                              ?
+  26:5   (void)abs(-3)                        void
+  26:11    abs(-3)                            int
+  26:11      abs                              ?
+  26:15      -3                               int
+  26:16        3                              int
+  27:5   (void)labs(-3)                       void
+  27:11    labs(-3)                           long
+  27:11      labs                             ?
+  27:16      -3                               int
+  27:17        3                              int
+  28:5   (void)strtoull("1", NULL, 10)        void
+  28:11    strtoull("1", NULL, 10)            unsigned long long
+  28:11      strtoull                         ?
+  28:20      "1"                              char *
+  28:25      NULL                             ?
+  28:31      10                               int
+  29:5   (void)UINT64_MAX                     void
+  29:11    UINT64_MAX                         ?
+  30:5   (void)true                           void
+  30:11    true                               ?
+  31:5   (void)wcslen(L"x")                   void
+  31:11    wcslen(L"x")                       size_t
+  31:11      wcslen                           ?
+  31:18      L"x"                             wchar_t *
+  32:5   (void)getchar()                      void
+  32:11    getchar()                          int
+  32:11      getchar                          ?
+  33:5   (void)atof("1")                      void
+  33:11    atof("1")                          double
+  33:11      atof                             ?
+  33:16      "1"                              char *
+  34:12  0                                    int
