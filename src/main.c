@@ -6,6 +6,8 @@
 //   clc -print-c foo.cl   only print the C code (nothing is written)
 //   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
 //   clc -ast foo.cl       only print the tree (to see what the parser does)
+//   clc -facts            show what clc knows about the platform (type
+//                         sizes, what uint64_t is, ...; see platform.h)
 //   clc -run foo.cl a b   build foo with -O2, then run it with arguments a b
 //                         (clc's exit code is the program's exit code)
 //
@@ -32,6 +34,7 @@
 #include "lexer.h"
 #include "load.h"
 #include "parser.h"
+#include "platform.h"
 #include "util.h"
 
 enum clc_mode {
@@ -51,6 +54,7 @@ static void usage(void) {
         "  -print-c      only print the C code\n"
         "  -tokens       only print the tokens\n"
         "  -ast          only print the tree\n"
+        "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.cl\n"
         "                go to the program\n"
         "  -O0 ... -O3, -Os   optimization for the C compiler\n");
@@ -118,6 +122,10 @@ int main(int argc, char **argv) {
             break;
         }
 
+        if (strcmp(arg, "-facts") == 0) {
+            platform_print(platform());
+            return 0;
+        }
         if (strcmp(arg, "-run") == 0) {
             mode = MODE_RUN;
         } else if (strcmp(arg, "-O0") == 0 || strcmp(arg, "-O1") == 0 ||
