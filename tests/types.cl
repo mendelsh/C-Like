@@ -39,5 +39,5 @@ void f(void) {
     (void)uc; (void)ld; (void)s[0]; (void)big; (void)n; (void)mine;
     (void)pp.x; (void)c; (void)out; (void)arr[1]; (void)*pp;
     (void)(uint8_t)1;               // a cast
-    (void)(n + 1);                  // operators come in 16a3
+    (void)(n + 1);                  // an operator: size_t (see types_ops.cl)
 }

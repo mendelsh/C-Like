@@ -68,7 +68,7 @@
   41:11    (uint8_t)1                         uint8_t
   41:20      1                                int
   42:5   (void)(n + 1)                        void
-  42:11    (n + 1)                            ?
-  42:12      n + 1                            ?
+  42:11    (n + 1)                            size_t
+  42:12      n + 1                            size_t
   42:12        n                              size_t
   42:16        1                              int

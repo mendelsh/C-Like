@@ -1,0 +1,251 @@
+   9:14  0                                    int
+   9:34  0                                    int
+   9:56  0                                    int
+  10:15  0                                    int
+  10:38  0                                    int
+  11:13  0                                    int
+  11:29  0                                    int
+  11:41  0                                    int
+  11:63  0                                    int
+  12:20  0                                    int
+  12:48  0                                    int
+  13:16  0                                    int
+  13:30  0                                    int
+  13:50  0                                    int
+  14:15  0                                    int
+  15:18  0                                    int
+  15:35  0                                    int
+  15:53  0                                    int
+  15:70  0                                    int
+  16:16  0                                    int
+  16:30  0                                    int
+  17:14  0                                    int
+  17:22  0                                    int
+  18:23  ""                                   char *
+  20:5   (void)(c + c)                        void
+  20:11    (c + c)                            int
+  20:12      c + c                            int
+  20:12        c                              char
+  20:16        c                              char
+  21:5   (void)(uc + uc)                      void
+  21:11    (uc + uc)                          int
+  21:12      uc + uc                          int
+  21:12        uc                             unsigned char
+  21:17        uc                             unsigned char
+  22:5   (void)(sc * s)                       void
+  22:11    (sc * s)                           int
+  22:12      sc * s                           int
+  22:12        sc                             signed char
+  22:17        s                              short
+  23:5   (void)(us - us)                      void
+  23:11    (us - us)                          int
+  23:12      us - us                          int
+  23:12        us                             unsigned short
+  23:17        us                             unsigned short
+  24:5   (void)(b + b)                        void
+  24:11    (b + b)                            int
+  24:12      b + b                            int
+  24:12        b                              bool
+  24:16        b                              bool
+  25:5   (void)(i + u)                        void
+  25:11    (i + u)                            unsigned int
+  25:12      i + u                            unsigned int
+  25:12        i                              int
+  25:16        u                              unsigned int
+  26:5   (void)(i + l)                        void
+  26:11    (i + l)                            long
+  26:12      i + l                            long
+  26:12        i                              int
+  26:16        l                              long
+  27:5   (void)(u + l)                        void
+  27:11    (u + l)                            long
+  27:12      u + l                            long
+  27:12        u                              unsigned int
+  27:16        l                              long
+  28:5   (void)(u + ul)                       void
+  28:11    (u + ul)                           unsigned long
+  28:12      u + ul                           unsigned long
+  28:12        u                              unsigned int
+  28:16        ul                             unsigned long
+  29:5   (void)(l + ul)                       void
+  29:11    (l + ul)                           unsigned long
+  29:12      l + ul                           unsigned long
+  29:12        l                              long
+  29:16        ul                             unsigned long
+  30:5   (void)(ll + ul)                      void
+  30:11    (ll + ul)                          unsigned long long
+  30:12      ll + ul                          unsigned long long
+  30:12        ll                             long long
+  30:17        ul                             unsigned long
+  31:5   (void)(ull + ll)                     void
+  31:11    (ull + ll)                         unsigned long long
+  31:12      ull + ll                         unsigned long long
+  31:12        ull                            unsigned long long
+  31:18        ll                             long long
+  32:5   (void)(i + fl)                       void
+  32:11    (i + fl)                           float
+  32:12      i + fl                           float
+  32:12        i                              int
+  32:16        fl                             float
+  33:5   (void)(fl + d)                       void
+  33:11    (fl + d)                           double
+  33:12      fl + d                           double
+  33:12        fl                             float
+  33:17        d                              double
+  34:5   (void)(d + ld)                       void
+  34:11    (d + ld)                           long double
+  34:12      d + ld                           long double
+  34:12        d                              double
+  34:16        ld                             long double
+  35:5   (void)(u8 + u8)                      void
+  35:11    (u8 + u8)                          int
+  35:12      u8 + u8                          int
+  35:12        u8                             uint8_t
+  35:17        u8                             uint8_t
+  36:5   (void)(i16 * 2)                      void
+  36:11    (i16 * 2)                          int
+  36:12      i16 * 2                          int
+  36:12        i16                            int16_t
+  36:18        2                              int
+  37:5   (void)(u32 + 1)                      void
+  37:11    (u32 + 1)                          uint32_t
+  37:12      u32 + 1                          uint32_t
+  37:12        u32                            uint32_t
+  37:18        1                              int
+  38:5   (void)(u32 + 1L)                     void
+  38:11    (u32 + 1L)                         long
+  38:12      u32 + 1L                         long
+  38:12        u32                            uint32_t
+  38:18        1L                             long
+  39:5   (void)(i64 / 2)                      void
+  39:11    (i64 / 2)                          int64_t
+  39:12      i64 / 2                          int64_t
+  39:12        i64                            int64_t
+  39:18        2                              int
+  40:5   (void)(n + 1)                        void
+  40:11    (n + 1)                            size_t
+  40:12      n + 1                            size_t
+  40:12        n                              size_t
+  40:16        1                              int
+  41:5   (void)(n * i)                        void
+  41:11    (n * i)                            size_t
+  41:12      n * i                            size_t
+  41:12        n                              size_t
+  41:16        i                              int
+  42:5   (void)(mine | 1)                     void
+  42:11    (mine | 1)                         u64
+  42:12      mine | 1                         u64
+  42:12        mine                           u64
+  42:19        1                              int
+  43:5   (void)(i % 3)                        void
+  43:11    (i % 3)                            int
+  43:12      i % 3                            int
+  43:12        i                              int
+  43:16        3                              int
+  44:5   (void)(u & 0xFF)                     void
+  44:11    (u & 0xFF)                         unsigned int
+  44:12      u & 0xFF                         unsigned int
+  44:12        u                              unsigned int
+  44:16        0xFF                           int
+  45:5   (void)(s << 2)                       void
+  45:11    (s << 2)                           int
+  45:12      s << 2                           int
+  45:12        s                              short
+  45:17        2                              int
+  46:5   (void)(ul >> i)                      void
+  46:11    (ul >> i)                          unsigned long
+  46:12      ul >> i                          unsigned long
+  46:12        ul                             unsigned long
+  46:18        i                              int
+  47:5   (void)(c < uc)                       void
+  47:11    (c < uc)                           int
+  47:12      c < uc                           int
+  47:12        c                              char
+  47:16        uc                             unsigned char
+  48:5   (void)(d == 0)                       void
+  48:11    (d == 0)                           int
+  48:12      d == 0                           int
+  48:12        d                              double
+  48:17        0                              int
+  49:5   (void)(p && q)                       void
+  49:11    (p && q)                           int
+  49:12      p && q                           int
+  49:12        p                              int *
+  49:17        q                              int *
+  50:5   (void)(!d)                           void
+  50:11    (!d)                               int
+  50:12      !d                               int
+  50:13        d                              double
+  51:5   (void)(-uc)                          void
+  51:11    (-uc)                              int
+  51:12      -uc                              int
+  51:13        uc                             unsigned char
+  52:5   (void)(~us)                          void
+  52:11    (~us)                              int
+  52:12      ~us                              int
+  52:13        us                             unsigned short
+  53:5   (void)(+fl)                          void
+  53:11    (+fl)                              float
+  53:12      +fl                              float
+  53:13        fl                             float
+  54:5   (void)(i++)                          void
+  54:11    (i++)                              int
+  54:12      i++                              int
+  54:12        i                              int
+  55:5   (void)(--n)                          void
+  55:11    (--n)                              size_t
+  55:12      --n                              size_t
+  55:14        n                              size_t
+  56:5   (void)(p + 1)                        void
+  56:11    (p + 1)                            int *
+  56:12      p + 1                            int *
+  56:12        p                              int *
+  56:16        1                              int
+  57:5   (void)(1 + p)                        void
+  57:11    (1 + p)                            int *
+  57:12      1 + p                            int *
+  57:12        1                              int
+  57:16        p                              int *
+  58:5   (void)(p - q)                        void
+  58:11    (p - q)                            ptrdiff_t
+  58:12      p - q                            ptrdiff_t
+  58:12        p                              int *
+  58:16        q                              int *
+  59:5   (void)(str + i)                      void
+  59:11    (str + i)                          char *
+  59:12      str + i                          char *
+  59:12        str                            char *
+  59:18        i                              int
+  60:5   (void)(i ? l : u)                    void
+  60:11    (i ? l : u)                        long
+  60:12      i ? l : u                        long
+  60:12        i                              int
+  60:16        l                              long
+  60:20        u                              unsigned int
+  61:5   (void)(i ? p : 0)                    void
+  61:11    (i ? p : 0)                        int *
+  61:12      i ? p : 0                        int *
+  61:12        i                              int
+  61:16        p                              int *
+  61:20        0                              int
+  62:5   (void)(i ? d : fl)                   void
+  62:11    (i ? d : fl)                       double
+  62:12      i ? d : fl                       double
+  62:12        i                              int
+  62:16        d                              double
+  62:20        fl                             float
+  63:5   (void)(i = 2.5)                      void
+  63:11    (i = 2.5)                          int
+  63:12      i = 2.5                          int
+  63:12        i                              int
+  63:16        2.5                            double
+  64:5   (void)(d += i)                       void
+  64:11    (d += i)                           double
+  64:12      d += i                           double
+  64:12        d                              double
+  64:17        i                              int
+  65:5   (void)(i, d)                         void
+  65:11    (i, d)                             double
+  65:12      i, d                             double
+  65:12        i                              int
+  65:15        d                              double

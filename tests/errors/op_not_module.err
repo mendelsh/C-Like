@@ -1,1 +1,1 @@
-tests/errors/op_not_module.cl:4:14: error: $lsb: the left side must have a module type (like bitset.t), but the type of x is not known as one
+tests/errors/op_not_module.cl:4:14: error: $lsb: the left side must have a module type (like bitset.t), but x has type int

@@ -1,0 +1,1 @@
+tests/errors/op_plain_left.cl:4:20: error: $lsb: the left side must have a module type (like bitset.t), but 2.5 * b has type double

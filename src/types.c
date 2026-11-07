@@ -650,6 +650,156 @@ static const node_t *op_function(walker_t *w, const node_t *n, ctype_t *xt) {
     return item;
 }
 
+// ------------------------------------------------------------------
+// C's arithmetic rules (C11 6.3.1)
+// ------------------------------------------------------------------
+
+static ctype_t base_type(base_t b) {
+    ctype_t t = UNKNOWN_TYPE;
+    t.base = b;
+    return t;
+}
+
+// What a typedef really is: u64 -> unsigned long, bitset.t -> uint64_t.
+// A struct / union / enum stays as it is.
+static ctype_t underlying(ctype_t t) {
+    for (int guard = 0; t.base == T_NAMED && guard < 32; guard++) {
+        const token_t *toks = t.file->tokens.items;
+        if (t.tok > 0 && (is_name(&toks[t.tok - 1], "struct") ||
+                          is_name(&toks[t.tok - 1], "union") ||
+                          is_name(&toks[t.tok - 1], "enum"))) {
+            return t;                                // a tag
+        }
+        const node_t *d = decl_of(t.file, t.tok);
+        if (!d) return UNKNOWN_TYPE;
+        ctype_t u = resolve_type(t.file, type_token(toks, d->first, t.tok));
+        u.depth = t.depth;               // t.depth has the typedef's * already
+        t = u;
+    }
+    return t;
+}
+
+static int is_integer(base_t b) {
+    return b >= T_BOOL && b <= T_ULLONG;
+}
+
+static int is_arith(base_t b) {
+    return b >= T_BOOL && b <= T_LDOUBLE;
+}
+
+// The base type for arithmetic, or T_UNKNOWN (a pointer, a struct, an
+// enum variable — gcc and MSVC differ there — or not known).
+static base_t arith_base(ctype_t t) {
+    if (t.depth) return T_UNKNOWN;
+    ctype_t u = underlying(t);
+    return u.depth == 0 && is_arith(u.base) ? u.base : T_UNKNOWN;
+}
+
+// bool < char < short < int < long < long long
+static int rank(base_t b) {
+    switch (b) {
+    case T_BOOL:                         return 0;
+    case T_CHAR: case T_SCHAR: case T_UCHAR:   return 1;
+    case T_SHORT: case T_USHORT:         return 2;
+    case T_INT: case T_UINT:             return 3;
+    case T_LONG: case T_ULONG:           return 4;
+    default:                             return 5;   // long long
+    }
+}
+
+// Integer promotion: types smaller than int become int (or unsigned int
+// if int can't hold all their values). T_UNKNOWN if sizes are not known.
+static base_t promote(base_t b) {
+    if (!is_integer(b) || rank(b) >= 3) return b;
+    int size = base_size(b), int_size = base_size(T_INT);
+    if (!size || !int_size) return T_UNKNOWN;
+    if (size < int_size || base_signed(b)) return T_INT;
+    return T_UINT;                     // e.g. unsigned short as big as int
+}
+
+static base_t unsigned_of(base_t b) {
+    switch (b) {
+    case T_INT:   return T_UINT;
+    case T_LONG:  return T_ULONG;
+    case T_LLONG: return T_ULLONG;
+    default:      return b;
+    }
+}
+
+// The usual arithmetic conversions: the common type of a op b.
+static base_t usual(base_t a, base_t b) {
+    if (a == T_UNKNOWN || b == T_UNKNOWN) return T_UNKNOWN;
+    if (a == T_LDOUBLE || b == T_LDOUBLE) return T_LDOUBLE;
+    if (a == T_DOUBLE || b == T_DOUBLE) return T_DOUBLE;
+    if (a == T_FLOAT || b == T_FLOAT) return T_FLOAT;
+
+    a = promote(a);
+    b = promote(b);
+    if (a == T_UNKNOWN || b == T_UNKNOWN) return T_UNKNOWN;
+    if (a == b) return a;
+    int sa = base_signed(a), sb = base_signed(b);
+    if (sa == sb) return rank(a) > rank(b) ? a : b;
+    base_t s = sa ? a : b, u = sa ? b : a;           // signed, unsigned
+    if (rank(u) >= rank(s)) return u;
+    int ss = base_size(s), us = base_size(u);
+    if (!ss || !us) return T_UNKNOWN;
+    if (ss > us) return s;                 // s can hold every value of u
+    return unsigned_of(s);
+}
+
+// The result type with base r: keeps a typedef's name when the result is
+// exactly that type (size_t n; n + 1 -> size_t; bitset.t b; b | 1 ->
+// bitset.t), else the plain type (int, unsigned long, ...).
+static ctype_t keep_name(base_t r, ctype_t a, ctype_t b) {
+    if (r == T_UNKNOWN) return UNKNOWN_TYPE;
+    if (a.depth == 0 && (a.base == T_NAMED || a.name) && arith_base(a) == r) return a;
+    if (b.depth == 0 && (b.base == T_NAMED || b.name) && arith_base(b) == r) return b;
+    return base_type(r);
+}
+
+static int same_whole_type(ctype_t a, ctype_t b) {
+    return a.base == b.base && a.depth == b.depth && a.file == b.file &&
+           a.tok == b.tok && a.name_len == b.name_len &&
+           (a.name == b.name ||
+            (a.name && b.name && memcmp(a.name, b.name, a.name_len) == 0));
+}
+
+// Is n the number 0 (a null pointer in  p ? q : 0 )?
+static int is_zero(const walker_t *w, const node_t *n) {
+    while (n->kind == NODE_PAREN) n = n->kids[0];
+    return n->kind == NODE_NUMBER && tok_is(&w->toks[n->first], "0");
+}
+
+// The type of a op b (binary operators, not = , $ <<<).
+static ctype_t binary_type(walker_t *w, const node_t *n, const token_t *op) {
+    // comparisons and logic: always int
+    static const char *to_int[] = {"<", ">", "<=", ">=", "==", "!=", "&&", "||"};
+    for (size_t i = 0; i < sizeof to_int / sizeof to_int[0]; i++) {
+        if (tok_is(op, to_int[i])) return base_type(T_INT);
+    }
+
+    ctype_t a = expr_type(w, n->kids[0]);
+    ctype_t b = expr_type(w, n->kids[1]);
+
+    if (tok_is(op, "<<") || tok_is(op, ">>")) {      // the left side, promoted
+        base_t l = arith_base(a);
+        if (!is_integer(l)) return UNKNOWN_TYPE;
+        return keep_name(promote(l), a, UNKNOWN_TYPE);
+    }
+    if (tok_is(op, "+") || tok_is(op, "-")) {
+        // pointers: p + 1, 1 + p, p - 1 are pointers; p - q is ptrdiff_t
+        if (a.depth && b.depth && tok_is(op, "-")) return std_type_of(STD_PTRDIFF_T);
+        if (a.depth && !b.depth) return a;
+        if (b.depth && !a.depth && tok_is(op, "+")) return b;
+    }
+    base_t ab = arith_base(a), bb = arith_base(b);
+    if ((tok_is(op, "%") || tok_is(op, "&") || tok_is(op, "|") || tok_is(op, "^")) &&
+        (!is_integer(ab) || !is_integer(bb))) {
+        return UNKNOWN_TYPE;                         // integers only
+    }
+    return keep_name(usual(ab, bb), a, b);           // + - * / % & | ^
+}
+
 // The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).
 static ctype_t expr_type(walker_t *w, const node_t *n) {
     const token_t *toks = w->toks;
@@ -728,7 +878,16 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
             t.depth++;
             return t;
         }
-        return UNKNOWN_TYPE;
+        if (is_punct(&toks[n->op], "!")) return base_type(T_INT);
+        if (is_punct(&toks[n->op], "++") || is_punct(&toks[n->op], "--")) return t;
+        {
+            // + - ~ : promoted (~ only for integers)
+            base_t b = arith_base(t);
+            if (is_punct(&toks[n->op], "~") && !is_integer(b)) return UNKNOWN_TYPE;
+            return keep_name(promote(b), t, UNKNOWN_TYPE);
+        }
+    case NODE_POSTFIX:                               // x++  x--
+        return expr_type(w, n->kids[0]);
     case NODE_CAST:
     case NODE_COMPOUND: {
         const node_t *type = n->kids[0];
@@ -736,8 +895,17 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         t.depth += stars(toks, type->first, type->last + 1);
         return t;
     }
-    case NODE_TERNARY:
-        return expr_type(w, n->kids[1]);
+    case NODE_TERNARY: {
+        // c ? a : b: the common type of a and b
+        ctype_t a = expr_type(w, n->kids[1]);
+        ctype_t b = expr_type(w, n->kids[2]);
+        base_t ab = arith_base(a), bb = arith_base(b);
+        if (ab != T_UNKNOWN && bb != T_UNKNOWN) return keep_name(usual(ab, bb), a, b);
+        if (same_whole_type(a, b)) return a;
+        if (a.depth && is_zero(w, n->kids[2])) return a;   // p ? q : 0
+        if (b.depth && is_zero(w, n->kids[1])) return b;
+        return UNKNOWN_TYPE;
+    }
     case NODE_BINARY: {
         const token_t *op = &toks[n->op];
         if (op->kind == TOK_OPNAME) {                  // a $set b
@@ -754,7 +922,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         if (is_punct(op, "<<<") || is_punct(op, ">>>")) {
             return expr_type(w, n->kids[0]);        // rotate keeps the type
         }
-        return t;
+        return binary_type(w, n, op);
     }
     default:
         return t;
@@ -956,9 +1124,18 @@ static void operator_call(walker_t *w, const node_t *n) {
     }
 
     if (!is_module_type(xt)) {
-        snprintf(msg, sizeof msg, "%.*s: the %s must have a module type "
-                 "(like bitset.t), but the type of %s is not known as one",
-                 (int)op->len, op->start, binary ? "left side" : "value", xs);
+        if (xt.base == T_UNKNOWN && !xt.name) {
+            snprintf(msg, sizeof msg, "%.*s: the %s must have a module type "
+                     "(like bitset.t), but the type of %s is not known",
+                     (int)op->len, op->start, binary ? "left side" : "value", xs);
+        } else {
+            strbuf_t tt = {0};
+            type_text(xt, &tt);
+            snprintf(msg, sizeof msg, "%.*s: the %s must have a module type "
+                     "(like bitset.t), but %s has type %s", (int)op->len,
+                     op->start, binary ? "left side" : "value", xs, tt.data);
+            strbuf_free(&tt);
+        }
         error_w(w, n->op, msg);
         return;
     }

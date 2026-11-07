@@ -1,5 +1,4 @@
 import m;
 int main(void) {
-    m.t b = 0;
-    return 2 * b $lsb 3;
+    return nothing $lsb 3;
 }
