@@ -26,6 +26,11 @@
 //     import x;     kept only as a comment: /* import x; */  (load.c puts
 //                   x.cl's code before this file)
 //
+//     module x;     also kept as a comment
+//
+// replace: per token, a text written instead of it (module names, see
+// module.h), or NULL for none.
+//
 // emit_file writes one file's C code (starting with #line 1 "path").
 // It sets *uses_rotate to 1 if the file uses <<< or >>>; then
 // emit_helpers must be written once, before all files.
@@ -34,7 +39,8 @@
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.
 int emit_file(const char *path, const char *src, const token_list_t *tokens,
-              node_t *tree, strbuf_t *out, int *uses_rotate);
+              char *const *replace, node_t *tree, strbuf_t *out,
+              int *uses_rotate);
 
 // The helpers for <<< and >>>.
 void emit_helpers(strbuf_t *out);

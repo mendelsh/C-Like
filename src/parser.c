@@ -169,6 +169,11 @@ static const char *decl_words[] = {
     "_Static_assert", "static_assert",
 };
 
+int is_type_word(const token_t *t) {
+    return t->kind == TOK_NAME &&
+           in_list(t, decl_words, sizeof decl_words / sizeof decl_words[0]);
+}
+
 static int is_typedef_name(const parser_t *p, const token_t *t) {
     for (size_t i = 0; i < p->typedef_count; i++) {
         const token_t *td = &p->toks[p->typedefs[i]];
@@ -176,16 +181,60 @@ static int is_typedef_name(const parser_t *p, const token_t *t) {
             return 1;
         }
     }
+    for (size_t i = 0; i < p->extra_type_count; i++) {
+        if (tok_is(t, p->extra_types[i])) return 1;
+    }
     return 0;
 }
 
 int starts_type(const parser_t *p, size_t i) {
     const token_t *t = &p->toks[i];
     if (t->kind != TOK_NAME) return 0;
-    if (in_list(t, decl_words, sizeof decl_words / sizeof decl_words[0])) {
-        return 1;
-    }
+    if (is_type_word(t)) return 1;
     return is_typedef_name(p, t);
+}
+
+// Index of the token closing the ( [ { at `open`, counting only
+// brackets (the parser already checked they match).
+static size_t simple_match(const token_t *toks, size_t open) {
+    int depth = 0;
+    for (size_t i = open;; i++) {
+        if (toks[i].kind == TOK_EOF) return i;
+        if (is_open(&toks[i])) depth++;
+        if (is_close(&toks[i]) && --depth == 0) return i;
+    }
+}
+
+size_t declarator_name(const token_t *toks, size_t first, size_t end) {
+    size_t name = NO_TOKEN;
+
+    for (size_t i = first; i < end; i++) {
+        const token_t *t = &toks[i];
+
+        if (is_punct(t, "=") || is_punct(t, ":")) break;   // value, bitfield
+
+        if (is_open(t)) {
+            size_t close = simple_match(toks, i);
+            // int (*fp)(int): the name is inside ( * ... )
+            if (is_punct(t, "(") && i + 1 < close &&
+                is_punct(&toks[i + 1], "*")) {
+                size_t inner = declarator_name(toks, i + 1, close);
+                if (inner != NO_TOKEN) return inner;
+            }
+            i = close;
+            continue;
+        }
+
+        if (t->kind != TOK_NAME || is_type_word(t)) continue;
+        // struct node / union u / enum color: the tag is not declared here
+        if (i > first && (is_name(&toks[i - 1], "struct") ||
+                          is_name(&toks[i - 1], "union") ||
+                          is_name(&toks[i - 1], "enum"))) {
+            continue;
+        }
+        name = i;
+    }
+    return name;
 }
 
 // Does a declaration start at i?
@@ -216,6 +265,33 @@ static int is_not_func_name(const token_t *t) {
     return in_list(t, names, sizeof names / sizeof names[0]);
 }
 
+static void add_name(node_t *n, size_t name) {
+    if (n->name_count == n->name_cap) {
+        n->names = grow(n->names, &n->name_cap, sizeof *n->names);
+    }
+    n->names[n->name_count++] = name;
+}
+
+// The parameter names of a function: func_name ( params )
+static void add_param_names(const parser_t *p, node_t *func, size_t func_name) {
+    size_t open = func_name + 1;
+    if (!is_punct(&p->toks[open], "(")) return;
+    size_t close = simple_match(p->toks, open);
+
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (is_open(&p->toks[i]) && i < close) {
+            i = simple_match(p->toks, i);
+            continue;
+        }
+        if (i == close || is_punct(&p->toks[i], ",")) {
+            size_t name = declarator_name(p->toks, part, i);
+            if (name != NO_TOKEN) add_name(func, name);
+            part = i + 1;
+        }
+    }
+}
+
 static void add_typedef(parser_t *p, size_t name) {
     if (p->typedef_count == p->typedef_cap) {
         p->typedefs = grow(p->typedefs, &p->typedef_cap, sizeof *p->typedefs);
@@ -229,7 +305,8 @@ static void add_typedef(parser_t *p, size_t name) {
 // A { right after a ) means a function body — but not after an "=":
 // int *p = (int[]){1, 2}; is a variable.
 //
-// For "typedef", the new type names are remembered, e.g. point_t in
+// The declared names go into node->names (see declarator_name). For
+// "typedef" they are also remembered as type names, e.g. point_t in
 // typedef struct { ... } point_t;  and fn_t in  typedef int (*fn_t)(int);
 //
 // Not parsed yet: expressions inside enum { }, struct { } and [ ].
@@ -241,8 +318,8 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
     size_t func_name = NO_TOKEN;   // the last "name(" seen
     int saw_assign = 0;
     int is_typedef = 0;
-    size_t td_name = NO_TOKEN;     // typedef: the name being declared
-    size_t td_paren_name = NO_TOKEN;   // typedef: name inside (*name)
+    size_t part = start;           // start of the part before the next ,
+                                   // (NO_TOKEN: its name is recorded)
 
     for (;;) {
         const token_t *t = &p->toks[i];
@@ -252,11 +329,16 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
             break;
         }
 
-        if (is_typedef && (is_punct(t, ";") || is_punct(t, ","))) {
-            size_t name = td_paren_name != NO_TOKEN ? td_paren_name : td_name;
-            if (name != NO_TOKEN) add_typedef(p, name);
-            td_name = NO_TOKEN;
-            td_paren_name = NO_TOKEN;
+        // int a = 1, *b;  -> at "=", "," and ";" a part ends: record its name
+        if (is_punct(t, "=") || is_punct(t, ",") || is_punct(t, ";")) {
+            if (part != NO_TOKEN) {
+                size_t name = declarator_name(p->toks, part, i);
+                if (name != NO_TOKEN) {
+                    add_name(decl, name);
+                    if (is_typedef) add_typedef(p, name);
+                }
+            }
+            part = is_punct(t, ",") ? i + 1 : NO_TOKEN;
         }
 
         if (is_punct(t, ";")) {
@@ -265,9 +347,13 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
             break;
         }
 
+        if (is_punct(t, ",")) {
+            i++;
+            continue;
+        }
+
         if (t->kind == TOK_NAME) {
             if (tok_is(t, "typedef")) is_typedef = 1;
-            else td_name = i;
             i++;
             continue;
         }
@@ -296,14 +382,6 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
             }
             size_t close = match_group(p, i);
             if (close == NO_TOKEN) goto fail;
-
-            // typedef int (*fn_t)(int);  -> the name is inside ( )
-            if (is_typedef && is_punct(t, "(") &&
-                is_punct(&p->toks[i + 1], "*")) {
-                for (size_t k = i + 1; k < close; k++) {
-                    if (p->toks[k].kind == TOK_NAME) td_paren_name = k;
-                }
-            }
             i = close + 1;
             continue;
         }
@@ -317,6 +395,7 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
                 node_free(decl);
                 node_t *func = new_node(NODE_FUNC, start, close);
                 func->name = func_name;
+                if (func_name != NO_TOKEN) add_param_names(p, func, func_name);
                 node_t *body = parse_block(p, &i);
                 if (!body) {
                     node_free(func);
@@ -614,24 +693,29 @@ node_t *parse_block(parser_t *p, size_t *pos) {
 // File
 // ------------------------------------------------------------------
 
-// import name;   (only at the top level of a file)
-static node_t *parse_import(parser_t *p, size_t *pos) {
+// import name;  or  module name;   (only at the top level of a file)
+static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     size_t i = *pos;
     if (p->toks[i + 1].kind != TOK_NAME) {
-        error_tok(p, i + 1, "expected a module name after import, found ", "");
+        error_tok(p, i + 1, kind == NODE_IMPORT
+                  ? "expected a module name after import, found "
+                  : "expected a module name after module, found ", "");
         return NULL;
     }
     if (!expect(p, i + 2, ";")) return NULL;
-    node_t *n = new_node(NODE_IMPORT, i, i + 2);
+    node_t *n = new_node(kind, i, i + 2);
     n->name = i + 1;
     *pos = i + 3;
     return n;
 }
 
-node_t *parse(const char *path, const token_list_t *tokens) {
+node_t *parse(const char *path, const token_list_t *tokens,
+              const char *const *types, size_t type_count) {
     parser_t p = {0};
     p.path = path;
     p.toks = tokens->items;
+    p.extra_types = types;
+    p.extra_type_count = type_count;
 
     size_t last = tokens->count - 1;   // the EOF token
     node_t *file = new_node(NODE_FILE, 0, last);
@@ -644,7 +728,16 @@ node_t *parse(const char *path, const token_list_t *tokens) {
         }
         node_t *item;
         if (is_name(&p.toks[pos], "import")) {
-            item = parse_import(&p, &pos);
+            item = parse_import(&p, &pos, NODE_IMPORT);
+        } else if (is_name(&p.toks[pos], "module")) {
+            if (file->kid_count > 0) {
+                error_at(&p, pos, "module must come before everything else "
+                         "in the file");
+                node_free(file);
+                free(p.typedefs);
+                return NULL;
+            }
+            item = parse_import(&p, &pos, NODE_MODULE);
         } else {
             item = parse_decl(&p, &pos, 1);
         }
@@ -664,6 +757,7 @@ void node_free(node_t *n) {
     if (!n) return;
     for (size_t i = 0; i < n->kid_count; i++) node_free(n->kids[i]);
     free(n->kids);
+    free(n->names);
     free(n);
 }
 
@@ -676,6 +770,7 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_FILE:         return "file";
     case NODE_FUNC:         return "function";
     case NODE_IMPORT:       return "import";
+    case NODE_MODULE:       return "module";
     case NODE_DECL:         return "decl";
     case NODE_BLOCK:        return "block";
     case NODE_EMPTY:        return "empty";
@@ -776,6 +871,16 @@ static void print_node(const node_t *n, const token_list_t *tokens,
     }
 
     if (n->name != NO_TOKEN) print_token(tokens, n->name);
+
+    // declares: a, b   /   params: x, y
+    if (n->name_count) {
+        printf("  [%s:", n->kind == NODE_FUNC ? "params" : "declares");
+        for (size_t i = 0; i < n->name_count; i++) {
+            print_token(tokens, n->names[i]);
+            if (i + 1 < n->name_count) printf(",");
+        }
+        printf("]");
+    }
 
     // Line numbers for statements; expressions are inside one anyway.
     if (n->kind != NODE_FILE && !is_expr_kind(n->kind)) {

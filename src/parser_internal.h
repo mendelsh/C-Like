@@ -14,6 +14,10 @@ typedef struct {
     size_t *typedefs;
     size_t typedef_count;
     size_t typedef_cap;
+
+    // More type names, from imported modules ("bitset.t").
+    const char *const *extra_types;
+    size_t extra_type_count;
 } parser_t;
 
 // --- nodes ---

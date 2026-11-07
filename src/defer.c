@@ -217,7 +217,8 @@ static int get_return_type(emitter_t *e, strbuf_t *out) {
         if (t->kind == TOK_PUNCT && !tok_is(t, "*")) return 0;
 
         if (out->len) strbuf_add_str(out, " ");
-        strbuf_add(out, t->start, t->len);
+        if (e->replace && e->replace[i]) strbuf_add_str(out, e->replace[i]);
+        else strbuf_add(out, t->start, t->len);
     }
     return out->len > 0;
 }

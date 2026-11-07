@@ -9,7 +9,9 @@
 // Loading .cl files: the file you give clc, and every file it imports.
 //
 //     import bitset;   reads bitset.cl from the same folder as the file
-//                      with the import line.
+//                      with the import line. If bitset.cl starts with
+//                      module bitset; its names are used as bitset.x
+//                      (see module.h).
 //
 // Each file is loaded once, even if several files import it. A file's
 // code goes into the C output after the code of the files it imports,
@@ -25,6 +27,14 @@ typedef struct {
     token_list_t tokens;
     node_t *tree;        // NULL until parsed
     int done;            // 1 once the file and its imports are loaded
+
+    // Modules (module.c):
+    char *module;        // "bitset" if the file starts with module bitset;
+    size_t *top;         // its top-level names (token indices)
+    int *top_is_type;    // for each: 1 if it's a typedef name
+    size_t top_count;
+    size_t top_cap;
+    char **replace;      // per token: write this instead (NULL: as-is)
 } cl_file_t;
 
 // The code the tokens point into (never NULL, "" for an empty file).
@@ -45,7 +55,9 @@ typedef struct {
     size_t order_cap;
 } program_t;
 
-// Loads path and everything it imports (and they import ...).
+// Loads path and everything it imports (and they import ...): reads,
+// lexes and parses each file, and works out the module names.
+// prog->files[0] is the file at path.
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.
 int load_program(const char *path, program_t *prog);

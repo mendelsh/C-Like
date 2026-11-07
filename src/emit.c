@@ -124,7 +124,7 @@ static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     unsigned found = 0;
     if (is_rotate(n, toks)) found |= HAS_ROTATE;
     if (n->kind == NODE_DEFER) found |= HAS_DEFER;
-    if (n->kind == NODE_IMPORT) found |= HAS_IMPORT;
+    if (n->kind == NODE_IMPORT || n->kind == NODE_MODULE) found |= HAS_IMPORT;
 
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
@@ -186,7 +186,14 @@ void copy_to(emitter_t *e, const char *to) {
 
 void copy_tokens(emitter_t *e, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
-        copy_to(e, e->toks[i].start + e->toks[i].len);
+        const token_t *t = &e->toks[i];
+        if (e->replace && e->replace[i]) {
+            copy_to(e, t->start);
+            strbuf_add_str(e->out, e->replace[i]);
+            e->pos = t->start + t->len;
+        } else {
+            copy_to(e, t->start + t->len);
+        }
     }
 }
 
@@ -253,12 +260,13 @@ void emit_node(emitter_t *e, node_t *n) {
         copy_tokens(e, n->first, n->last + 1);
         return;
     }
-    if (n->kind == NODE_IMPORT) {
-        // The imported file's code is already in the output (load.c puts
-        // it before this file), so keep the line only as a comment.
+    if (n->kind == NODE_IMPORT || n->kind == NODE_MODULE) {
+        // import: the imported file's code is already in the output
+        // (load.c puts it before this file). module: only names change.
+        // Keep the line as a comment.
         const token_t *name = &e->toks[n->name];
         copy_to(e, e->toks[n->first].start);
-        strbuf_add_str(e->out, "/* import ");
+        strbuf_add_str(e->out, n->kind == NODE_IMPORT ? "/* import " : "/* module ");
         strbuf_add(e->out, name->start, name->len);
         strbuf_add_str(e->out, "; */");
         e->pos = e->toks[n->last].start + e->toks[n->last].len;
@@ -287,8 +295,9 @@ void emit_node(emitter_t *e, node_t *n) {
 }
 
 int emit_file(const char *path, const char *src, const token_list_t *tokens,
-              node_t *tree, strbuf_t *out, int *uses_rotate) {
-    emitter_t e = {path, src, tokens->items, out, src, NULL, 0};
+              char *const *replace, node_t *tree, strbuf_t *out,
+              int *uses_rotate) {
+    emitter_t e = {path, src, tokens->items, out, src, replace, NULL, 0};
 
     if (mark(tree, tokens->items, 0) & HAS_ROTATE) *uses_rotate = 1;
 

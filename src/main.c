@@ -155,17 +155,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // -tokens and -ast: only this file, without its imports
-    if (mode == MODE_TOKENS || mode == MODE_AST) {
+    // -tokens: only this file, without its imports
+    if (mode == MODE_TOKENS) {
         cl_file_t *f = file_read(cl_path);
         if (!f) return 1;
-        if (mode == MODE_TOKENS) {
-            print_tokens(&f->tokens);
-        } else {
-            f->tree = parse(cl_path, &f->tokens);
-            if (!f->tree) return 1;
-            node_print(f->tree, &f->tokens);
-        }
+        print_tokens(&f->tokens);
         file_free(f);
         free(base);
         return 0;
@@ -173,13 +167,30 @@ int main(int argc, char **argv) {
 
     program_t prog = {0};
     if (!load_program(cl_path, &prog)) return 1;
+    cl_file_t *root = prog.files[0];
+
+    // -ast: the tree of this file (its imports are loaded, so names like
+    // bitset.t are known)
+    if (mode == MODE_AST) {
+        node_print(root->tree, &root->tokens);
+        program_free(&prog);
+        free(base);
+        return 0;
+    }
+
+    if (root->module) {
+        fprintf(stderr, "%s: error: this file is a module (module %s;), so "
+                "it can't be built as a program; import it from another "
+                "file\n", cl_path, root->module);
+        return 1;
+    }
 
     strbuf_t body = {0};
     int uses_rotate = 0;
     for (size_t i = 0; i < prog.order_count; i++) {
         cl_file_t *f = prog.order[i];
-        if (!emit_file(f->path, file_text(f), &f->tokens, f->tree, &body,
-                       &uses_rotate)) {
+        if (!emit_file(f->path, file_text(f), &f->tokens, f->replace,
+                       f->tree, &body, &uses_rotate)) {
             return 1;
         }
     }

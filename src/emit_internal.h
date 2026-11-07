@@ -22,6 +22,7 @@ typedef struct {
     const token_t *toks;
     strbuf_t *out;
     const char *pos;   // everything in src before pos is already written
+    char *const *replace; // per token: written instead of it (or NULL)
     node_t *func;      // the function being written (for defer), or NULL
     int failed;        // an error was printed
 } emitter_t;
@@ -37,7 +38,8 @@ void add_internal(emitter_t *e, const char *rest);
 // Writes src from pos up to `to`.
 void copy_to(emitter_t *e, const char *to);
 
-// Writes tokens first .. end-1, each with the text before it.
+// Writes tokens first .. end-1, each with the text before it (a token
+// with a replace[] text gets that text instead, e.g. a module name).
 void copy_tokens(emitter_t *e, size_t first, size_t end);
 
 // The text from pos up to `to`: dropped if it is only spaces, else

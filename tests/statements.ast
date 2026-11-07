@@ -1,6 +1,6 @@
 file
-  decl  typedef int ( * op_t ) ( int , int ) ;  (line 5)
-  function sum  (line 7)
+  decl  typedef int ( * op_t ) ( int , int ) ;  [declares: op_t]  (line 5)
+  function sum  [params: a, b]  (line 7)
     block  (line 7)
       return  (line 7)
         binary +
@@ -8,13 +8,13 @@ file
           name  b
   function main  (lines 9-49)
     block  (lines 9-49)
-      decl  op_t op = sum ;  (line 10)
+      decl  op_t op = sum ;  [declares: op]  (line 10)
         name  sum
-      decl  size_t n = 3 ;  (line 11)
+      decl  size_t n = 3 ;  [declares: n]  (line 11)
         number  3
-      decl  FILE * out = stdout ;  (line 12)
+      decl  FILE * out = stdout ;  [declares: out]  (line 12)
         name  stdout
-      decl  int total = 0 , i ;  (line 13)
+      decl  int total = 0 , i ;  [declares: total, i]  (line 13)
         number  0
       for  (line 15)
         binary =
@@ -34,7 +34,7 @@ file
             name  total
             name  i
       for  (lines 16-18)
-        decl  int k = 0 ;  (line 16)
+        decl  int k = 0 ;  [declares: k]  (line 16)
           number  0
         binary <
           name  k

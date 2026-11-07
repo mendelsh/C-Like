@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "macro.h"
+#include "module.h"
 
 static char *copy_string(const char *s, size_t n) {
     char *c = malloc(n + 1);
@@ -56,6 +57,13 @@ void file_free(cl_file_t *f) {
     strbuf_free(&f->code);
     token_list_free(&f->tokens);
     node_free(f->tree);
+    free(f->module);
+    free(f->top);
+    free(f->top_is_type);
+    if (f->replace) {
+        for (size_t i = 0; i < f->tokens.count; i++) free(f->replace[i]);
+        free(f->replace);
+    }
     free(f);
 }
 
@@ -91,8 +99,9 @@ static void add_file(cl_file_t ***list, size_t *count, size_t *cap,
 
 // Loads one file and its imports. `from` / `from_tok` is the import line
 // that asked for it (NULL for the file given to clc).
-static int load(program_t *prog, const char *path, const cl_file_t *from,
-                const token_t *from_tok) {
+// Returns the file, or NULL on error.
+static cl_file_t *load(program_t *prog, const char *path,
+                       const cl_file_t *from, const token_t *from_tok) {
     char *real = realpath(path, NULL);
     if (!real) {
         if (from) {
@@ -102,7 +111,7 @@ static int load(program_t *prog, const char *path, const cl_file_t *from,
         } else {
             fprintf(stderr, "clc: cannot read %s\n", path);
         }
-        return 0;
+        return NULL;
     }
 
     // Already loaded (or being loaded)?
@@ -110,48 +119,74 @@ static int load(program_t *prog, const char *path, const cl_file_t *from,
         cl_file_t *f = prog->files[i];
         if (strcmp(f->real_path, real) != 0) continue;
         free(real);
-        if (f->done) return 1;
+        if (f->done) return f;
 
         if (f == from) {
             error_at(from, from_tok, "a file can't import itself");
-            return 0;
+            return NULL;
         }
         char msg[PATH_MAX + 96];
         snprintf(msg, sizeof msg, "import cycle: %s imports this file "
                  "(directly or through other files)", f->path);
         error_at(from, from_tok, msg);
-        return 0;
+        return NULL;
     }
 
     cl_file_t *f = file_read(path);
     if (!f) {
         free(real);
-        return 0;
+        return NULL;
     }
     f->real_path = real;
     add_file(&prog->files, &prog->count, &prog->cap, f);   // freed with prog
 
-    f->tree = parse(f->path, &f->tokens);
-    if (!f->tree) return 0;
+    // 1. The imports first: this file needs their names and types.
+    size_t *imports = NULL;
+    size_t import_count = 0;
+    find_imports(&f->tokens, &imports, &import_count);
 
-    for (size_t i = 0; i < f->tree->kid_count; i++) {
-        node_t *n = f->tree->kids[i];
-        if (n->kind != NODE_IMPORT) continue;
-
-        const token_t *name = &f->tokens.items[n->name];
+    cl_file_t **modules = NULL;
+    size_t module_count = 0;
+    size_t module_cap = 0;
+    int ok = 1;
+    for (size_t i = 0; ok && i < import_count; i++) {
+        const token_t *name = &f->tokens.items[imports[i]];
         char *p = import_path(f->path, name);
-        int ok = load(prog, p, f, &f->tokens.items[n->first]);
+        cl_file_t *m = load(prog, p, f, name - 1);    // - 1: the "import"
         free(p);
-        if (!ok) return 0;
+        if (!m) ok = 0;
+        else if (m->module) add_file(&modules, &module_count, &module_cap, m);
     }
+    free(imports);
+
+    // 2. bitset . set -> one name token, 3. parse (knowing bitset.t is a
+    // type), 4. module line and renames.
+    char **types = NULL;
+    size_t type_count = 0;
+    if (ok) ok = merge_module_names(f, modules, module_count);
+    if (ok) {
+        for (size_t i = 0; i < module_count; i++) {
+            module_type_names(modules[i], &types, &type_count);
+        }
+        f->tree = parse(f->path, &f->tokens, (const char *const *)types,
+                        type_count);
+        ok = f->tree != NULL;
+    }
+    if (ok) ok = read_module_line(f);
+    if (ok) module_renames(f);
+
+    for (size_t i = 0; i < type_count; i++) free(types[i]);
+    free(types);
+    free(modules);
+    if (!ok) return NULL;
 
     f->done = 1;
     add_file(&prog->order, &prog->order_count, &prog->order_cap, f);
-    return 1;
+    return f;
 }
 
 int load_program(const char *path, program_t *prog) {
-    return load(prog, path, NULL, NULL);
+    return load(prog, path, NULL, NULL) != NULL;
 }
 
 void program_free(program_t *prog) {

@@ -21,6 +21,7 @@ typedef enum {
     NODE_FILE,      // the whole file; kids: functions and declarations
     NODE_FUNC,      // function definition; kid: its body (a block)
     NODE_IMPORT,    // import name;  (name: the module name)
+    NODE_MODULE,    // module name;  (first line of a module file)
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)
@@ -69,10 +70,14 @@ struct node_t {
     node_kind_t kind;
     size_t first;      // index of the node's first token
     size_t last;       // index of the node's last token
-    size_t name;       // FUNC, IMPORT, LABEL, GOTO, MEMBER: the name token
+    size_t name;       // FUNC, IMPORT, MODULE, LABEL, GOTO, MEMBER: the
+                       // name token
     size_t op;         // UNARY, POSTFIX, BINARY, TERNARY, MEMBER, SIZEOF,
                        // DESIGNATED: the operator token
     unsigned flags;    // free for later steps (emit.c uses it); 0 here
+    size_t *names;     // DECL: the names it declares (int a, *b; -> a, b)
+    size_t name_count; // FUNC: its parameters' names
+    size_t name_cap;   // (token indices)
     node_t **kids;
     size_t kid_count;
     size_t kid_cap;
@@ -80,7 +85,20 @@ struct node_t {
 
 // Returns the tree, or NULL on error (after printing
 // "path:line:col: error: ...").
-node_t *parse(const char *path, const token_list_t *tokens);
+// types: extra type names the parser should know, e.g. "bitset.t" from
+// an imported module (can be NULL).
+node_t *parse(const char *path, const token_list_t *tokens,
+              const char *const *types, size_t type_count);
+
+// Is t a word like int, const, struct, static, typedef, __attribute__?
+int is_type_word(const token_t *t);
+
+// The name declared in toks[first .. end-1], one part of a declaration
+// (between commas), or NO_TOKEN:
+//     int x[10]  -> x        struct node *next -> next
+//     int (*fp)(int) -> fp   int f(int a)      -> f
+//     const t *const p -> p  int a : 3         -> a
+size_t declarator_name(const token_t *toks, size_t first, size_t end);
 
 void node_free(node_t *n);
 
