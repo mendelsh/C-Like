@@ -29,6 +29,7 @@ typedef struct {
     // Writing a copy of a generic function (generics.h): its type names
     // (T) are written as the version's types, its name as the copy's.
     const node_t *generic;      // the [T] definition, or NULL
+    const instance_t *version;  // the version being written (its rewrites)
     char **generic_types;       // "int", ...
     size_t generic_name_tok;    // the function's name token
     const char *generic_name;   // "max__int"

@@ -79,8 +79,18 @@ void file_free(cl_file_t *f) {
         }
         free(f->instances[i].types);
         free(f->instances[i].name);
+        for (size_t k = 0; k < f->instances[i].map_count; k++) {
+            free(f->instances[i].map_text[k]);
+        }
+        free(f->instances[i].map_tok);
+        free(f->instances[i].map_text);
     }
     free(f->instances);
+    for (size_t i = 0; i < f->inner_count; i++) {
+        for (size_t k = 0; k < f->inner[i].type_count; k++) free(f->inner[i].types[k]);
+        free(f->inner[i].types);
+    }
+    free(f->inner);
     free(f);
 }
 
@@ -383,6 +393,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) tag_typedefs(f);            // struct point -> also point
     if (ok) ok = generic_versions(f);   // [int]max -> max__int
     if (ok && prog->methods) ok = type_rewrites(f);   // b.set(x), a $f b
+    if (ok && prog->methods) ok = generic_expand(f);  // generics in generics
 
     for (size_t i = 0; i < type_count; i++) free(types[i]);
     free(types);

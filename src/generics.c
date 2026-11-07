@@ -116,11 +116,6 @@ static void version_use(walker_t *w, const node_t *n) {
     const token_t *name = &f->tokens.items[n->name];
     char msg[256];
 
-    if (w->in_generic) {
-        fail(w, n->first, "using a generic inside a generic is not "
-             "supported yet");
-        return;
-    }
     const node_t *g = find_generic(f, name);
     if (!g) {
         snprintf(msg, sizeof msg, "%.*s is not a generic function "
@@ -142,6 +137,14 @@ static void version_use(walker_t *w, const node_t *n) {
         exit(1);
     }
     for (size_t i = 0; i < n->kid_count; i++) types[i] = type_c_text(f, n->kids[i]);
+    if (w->in_generic) {
+        // [T]max inside a generic: made per version (generic_expand)
+        generic_inner_use(f, f->tree->kids[w->item], n->first, n->last, 1, g,
+                          types, n->kid_count);
+        for (size_t i = 0; i < n->kid_count; i++) free(types[i]);
+        free(types);
+        return;
+    }
     const char *cname = generic_version(f, g, types, w->item);
     for (size_t i = 0; i < n->kid_count; i++) free(types[i]);
     free(types);
@@ -164,11 +167,13 @@ const char *generic_version(cl_file_t *f, const node_t *def,
     for (size_t i = 0; i < f->instance_count; i++) {
         if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
             strbuf_free(&cname);
+            if (item < f->instances[i].first_item) f->instances[i].first_item = item;
             return f->instances[i].name;
         }
     }
 
-    instance_t v = {def, NULL, def->name_count, cname.data, item};
+    instance_t v = {def, NULL, def->name_count, cname.data, item,
+                    NULL, NULL, 0, 0, 0};
     v.types = malloc(def->name_count * sizeof *v.types);
     if (!v.types) {
         fprintf(stderr, "clc: out of memory\n");
@@ -228,10 +233,6 @@ static size_t struct_use(walker_t *w, size_t open, size_t close,
     size_t name = close + 1;
     char msg[256];
 
-    if (w->in_generic) {
-        fail(w, open, "using a generic inside a generic is not supported yet");
-        return name + 1;
-    }
 
     // the types between [ and ], split at , (outside brackets)
     char *types[16];
@@ -269,7 +270,11 @@ static size_t struct_use(walker_t *w, size_t open, size_t close,
         goto done;
     }
 
-    {
+    if (w->in_generic) {
+        // [T]pair inside a generic: made per version (generic_expand)
+        generic_inner_use(f, f->tree->kids[w->item], open, name, 0, def,
+                          types, count);
+    } else {
         // [int, char *]record  ->  record__int__char_p  (the name on the
         // last token, so the space after it stays: "... r")
         const char *cname = generic_version(f, def, types, w->item);
@@ -315,4 +320,144 @@ int generic_versions(cl_file_t *f) {
         }
     }
     return !w.failed;
+}
+
+// ------------------------------------------------------------------
+// Generics inside generics
+// ------------------------------------------------------------------
+
+void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
+                       size_t last, int name_on_first, const node_t *target,
+                       char *const *types, size_t count) {
+    if (f->inner_count == f->inner_cap) {
+        f->inner_cap = f->inner_cap ? f->inner_cap * 2 : 8;
+        inner_use_t *l = realloc(f->inner, f->inner_cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        f->inner = l;
+    }
+    inner_use_t u = {outer, first, last, name_on_first, target, NULL, count};
+    u.types = malloc(count * sizeof *u.types);
+    if (!u.types) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    for (size_t i = 0; i < count; i++) u.types[i] = copy_str(types[i]);
+    f->inner[f->inner_count++] = u;
+}
+
+// "T *" with T = int -> "int *": each word that is one of def's type
+// names becomes that version's type.
+static char *substitute(const cl_file_t *f, const instance_t *v, const char *text) {
+    strbuf_t b = {0};
+    const char *c = text;
+    while (*c) {
+        size_t n = strcspn(c, " ");
+        const char *word = c;
+        const char *with = NULL;
+        for (size_t k = 0; k < v->def->name_count; k++) {
+            const token_t *p = &f->tokens.items[v->def->names[k]];
+            if (p->len == n && memcmp(p->start, word, n) == 0) with = v->types[k];
+        }
+        if (b.len) strbuf_add_str(&b, " ");
+        if (with) strbuf_add_str(&b, with);
+        else strbuf_add(&b, word, n);
+        c += n;
+        while (*c == ' ') c++;
+    }
+    if (!b.data) strbuf_add(&b, "", 0);
+    return b.data;
+}
+
+static int version_index(const cl_file_t *f, const char *name) {
+    for (size_t i = 0; i < f->instance_count; i++) {
+        if (strcmp(f->instances[i].name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+// In version v's copy, token tok is written as text.
+static void map_token(instance_t *v, size_t tok, const char *text) {
+    for (size_t i = 0; i < v->map_count; i++) {
+        if (v->map_tok[i] == tok) {
+            free(v->map_text[i]);
+            v->map_text[i] = copy_str(text);
+            return;
+        }
+    }
+    if (v->map_count == v->map_cap) {
+        v->map_cap = v->map_cap ? v->map_cap * 2 : 8;
+        size_t *t = realloc(v->map_tok, v->map_cap * sizeof *t);
+        char **x = realloc(v->map_text, v->map_cap * sizeof *x);
+        if (!t || !x) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        v->map_tok = t;
+        v->map_text = x;
+    }
+    v->map_tok[v->map_count] = tok;
+    v->map_text[v->map_count] = copy_str(text);
+    v->map_count++;
+}
+
+// Moves version `from` to place `to` (to < from), keeping the rest in order.
+static void move_version(cl_file_t *f, size_t from, size_t to) {
+    instance_t v = f->instances[from];
+    memmove(&f->instances[to + 1], &f->instances[to], (from - to) * sizeof v);
+    f->instances[to] = v;
+}
+
+int generic_expand(cl_file_t *f) {
+    size_t steps = 0;
+    for (size_t i = 0; i < f->instance_count;) {
+        if (++steps > 100000) break;                 // a cycle: stop
+        if (f->instances[i].expanded) {
+            i++;
+            continue;
+        }
+        int again = 0;                               // something moved before i
+        for (size_t u = 0; u < f->inner_count && !again; u++) {
+            const inner_use_t *use = &f->inner[u];
+            if (use->outer != f->instances[i].def) continue;
+
+            char *types[16];
+            size_t n = use->type_count < 16 ? use->type_count : 16;
+            for (size_t k = 0; k < n; k++) {
+                types[k] = substitute(f, &f->instances[i], use->types[k]);
+            }
+            size_t item = f->instances[i].first_item;
+            char *outer_name = copy_str(f->instances[i].name);
+            int is_struct = use->target->kids[0]->kind != NODE_FUNC;
+
+            // the name it gets (made if new; added at the end)
+            const char *got = generic_version(f, use->target, types, item);
+            char *name = copy_str(got);
+            for (size_t k = 0; k < n; k++) free(types[k]);
+
+            // a struct must come before what uses it: move it before i
+            int j = version_index(f, name);
+            int at = version_index(f, outer_name);
+            if (is_struct && j > at) {
+                move_version(f, (size_t)j, (size_t)at);
+                again = 1;
+            }
+            at = version_index(f, outer_name);
+            instance_t *v = &f->instances[at];
+            for (size_t t = use->first; t <= use->last; t++) {
+                int named = use->name_on_first ? t == use->first : t == use->last;
+                map_token(v, t, named ? name : "");
+            }
+            free(name);
+            free(outer_name);
+        }
+        if (!again) {
+            f->instances[i].expanded = 1;
+            i++;
+        }
+        // else: look at place i again (the moved struct is there now)
+    }
+    return 1;
 }

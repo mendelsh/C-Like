@@ -21,7 +21,11 @@
 //   - [int]nope(...)          nope is not a generic function
 //   - [int, long]max(...)     max takes 1 type
 //   - &max                    max is generic: write which version
-//   - [int]max inside a generic: not supported yet
+//
+// Generics can use generics: [T] T first([T]pair *p), max(max(a, b), c)
+// inside [T] T max3(...). Those uses are written in terms of T, so they
+// are recorded (generic_inner_use) and turned into versions per version
+// of the outer generic (generic_expand).
 //
 // The use [int]max is rewritten to max__int (f->replace). A plain call
 // max(a, b) is left for types.c, which works out T from the arguments.
@@ -40,3 +44,16 @@ size_t generic_name_token(const cl_file_t *f, const node_t *def);
 // its C name (max__int), owned by f.
 const char *generic_version(cl_file_t *f, const node_t *def,
                             char *const *types, size_t item);
+
+// Records a use of generic `target` inside generic `outer`'s body, with
+// types written in terms of outer's type names ("T", "T *", "int").
+// Tokens first..last are rewritten in each version's copy.
+void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
+                       size_t last, int name_on_first, const node_t *target,
+                       char *const *types, size_t count);
+
+// For every version (also the ones this makes): makes the versions its
+// body uses, with T replaced ([T]pair in first__int -> pair__int), and
+// the rewrites for its copy. Struct versions are ordered so a struct
+// comes before the structs that contain it. Returns 0 on error.
+int generic_expand(cl_file_t *f);

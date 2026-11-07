@@ -997,7 +997,8 @@ static int work_out(walker_t *w, const node_t *call, const node_t *def,
             }
             if (have[k] && !from_number[k]) {
                 base_t b = arith_base(types[k]);
-                if (number_fits(&w->toks[ntok], negative, b) == 0) {
+                // T not known here (inside a generic: T is T): it adapts
+                if (b != T_UNKNOWN && number_fits(&w->toks[ntok], negative, b) == 0) {
                     strbuf_t t1 = {0};
                     type_text(types[k], &t1);
                     expr_text(w, source[k], us, sizeof us);
@@ -1020,7 +1021,8 @@ static int work_out(walker_t *w, const node_t *call, const node_t *def,
     }
 
     for (size_t k = 0; k < count; k++) {
-        if (have[k] && types[k].base != T_UNKNOWN) continue;
+        // known, or a named type like T (inside a generic)
+        if (have[k] && (types[k].base != T_UNKNOWN || types[k].name)) continue;
         const token_t *tn = &w->toks[def->names[k]];
         snprintf(msg, sizeof msg, "%.*s: %.*s can't be worked out from the "
                  "arguments; write which version, like [int]%.*s(...)",
@@ -1488,23 +1490,24 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
     if (callee->kind != NODE_NAME || find_var(w, &w->toks[callee->first])) return;
     const node_t *def = find_generic(w->f, &w->toks[callee->first]);
     if (!def) return;
-    if (w->in_generic) {
-        error_w(w, callee->first, "using a generic inside a generic is not "
-                "supported yet");
-        return;
-    }
     ctype_t types[MAX_TYPE_PARAMS];
     if (!generic_call(w, n, &def, types, 1)) return;
 
     char *texts[MAX_TYPE_PARAMS];
     for (size_t k = 0; k < def->name_count; k++) {
         strbuf_t b = {0};
-        type_c_spelling(types[k], &b);
+        type_c_spelling(types[k], &b);      // inside a generic: "T", "T *"
         texts[k] = b.data;
     }
-    const char *cname = generic_version(w->f, def, texts, w->item);
+    if (w->in_generic) {
+        // max(a, b) inside a generic: made per version (generic_expand)
+        generic_inner_use(w->f, w->f->tree->kids[w->item], callee->first,
+                          callee->first, 1, def, texts, def->name_count);
+    } else {
+        const char *cname = generic_version(w->f, def, texts, w->item);
+        set_token(w, callee->first, cname);
+    }
     for (size_t k = 0; k < def->name_count; k++) free(texts[k]);
-    set_token(w, callee->first, cname);
 }
 
 // The start of the part of declaration d (after a , at depth 0) that

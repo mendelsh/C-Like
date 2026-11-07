@@ -188,6 +188,9 @@ const char *token_replacement(const emitter_t *e, size_t i) {
     if (e->generic) {
         const token_t *t = &e->toks[i];
         if (i == e->generic_name_tok) return e->generic_name;
+        for (size_t k = 0; k < e->version->map_count; k++) {   // [T]pair here
+            if (e->version->map_tok[k] == i) return e->version->map_text[k];
+        }
         if (t->kind == TOK_NAME) {
             for (size_t k = 0; k < e->generic->name_count; k++) {
                 const token_t *p = &e->toks[e->generic->names[k]];
@@ -338,23 +341,36 @@ void emit_node(emitter_t *e, node_t *n) {
     copy_tokens(e, next, n->last + 1);
 }
 
-// Writes the C copy of generic version v (max__int): the function with
-// T written as int. A #line before it makes errors in the copy point at
-// the generic; a #line after it goes back to `resume_line`.
-static void emit_version(emitter_t *e, const instance_t *v, unsigned resume_line) {
-    node_t *item = v->def->kids[0];             // the function or the struct
-    const token_t *first = &e->toks[item->first];
-    size_t name_tok = item->name;
-    if (item->kind != NODE_FUNC) {
-        // struct record { ... };  -> its tag token (after struct / union)
-        for (size_t i = item->first; i < item->last; i++) {
-            if (e->toks[i].kind == TOK_NAME && (tok_is(&e->toks[i], "struct") ||
-                                                 tok_is(&e->toks[i], "union"))) {
-                name_tok = i + 1;
-                break;
-            }
+// The name token of version v's item: the function's name, or the
+// struct's tag (after struct / union).
+static size_t version_name_tok(const emitter_t *e, const node_t *item) {
+    if (item->kind == NODE_FUNC) return item->name;
+    for (size_t i = item->first; i < item->last; i++) {
+        if (e->toks[i].kind == TOK_NAME && (tok_is(&e->toks[i], "struct") ||
+                                             tok_is(&e->toks[i], "union"))) {
+            return i + 1;
         }
     }
+    return NO_TOKEN;
+}
+
+// Starts writing tokens of version v: T is its type, the name its name.
+static void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
+    e->generic = v->def;
+    e->version = v;
+    e->generic_types = v->types;
+    e->generic_name_tok = name_tok;
+    e->generic_name = v->name;
+}
+
+// Writes the C copy of generic version v (max__int): the function (or
+// struct) with T written as int. A #line before it makes errors in the
+// copy point at the generic. `prototype`: only the function's head and a
+// ; (so versions can call each other in any order).
+static void emit_version(emitter_t *e, const instance_t *v, int prototype) {
+    node_t *item = v->def->kids[0];             // the function or the struct
+    const token_t *first = &e->toks[item->first];
+    size_t name_tok = version_name_tok(e, item);
     add_line_mark(e, first->line);
     if (item->kind != NODE_FUNC) {
         // typedef struct record__int record__int;  so the name works alone
@@ -371,14 +387,36 @@ static void emit_version(emitter_t *e, const instance_t *v, unsigned resume_line
 
     const char *saved = e->pos;
     e->pos = first->start;
-    e->generic = v->def;
-    e->generic_types = v->types;
-    e->generic_name_tok = name_tok;
-    e->generic_name = v->name;
-    emit_node(e, item);
+    begin_version(e, v, name_tok);
+    if (prototype) {
+        copy_tokens(e, item->first, item->kids[0]->first);   // up to the {
+        strbuf_add_str(e->out, ";");
+    } else {
+        emit_node(e, item);
+    }
     e->generic = NULL;
+    e->version = NULL;
     e->pos = saved;
-    add_line_mark(e, resume_line);
+}
+
+// All versions first used in top-level item k, before it: struct
+// versions (in order: a struct before the structs that contain it),
+// then a prototype of every function version, then the functions.
+static void emit_versions_before(emitter_t *e, cl_file_t *f, size_t k,
+                                 unsigned resume_line) {
+    int any = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        for (size_t i = 0; i < f->instance_count; i++) {
+            const instance_t *v = &f->instances[i];
+            if (v->first_item != k) continue;
+            int is_func = v->def->kids[0]->kind == NODE_FUNC;
+            if (pass == 0 && is_func) continue;
+            if (pass > 0 && !is_func) continue;
+            emit_version(e, v, pass == 1);
+            any = 1;
+        }
+    }
+    if (any) add_line_mark(e, resume_line);
 }
 
 // The top level of a file with generics: each version's copy goes right
@@ -390,11 +428,8 @@ static void emit_top(emitter_t *e, cl_file_t *f) {
     for (size_t k = 0; k < tree->kid_count; k++) {
         node_t *kid = tree->kids[k];
         copy_tokens(e, next, kid->first);
-        for (size_t v = 0; v < f->instance_count; v++) {
-            if (f->instances[v].first_item != k) continue;
-            unsigned line = kid->first > 0 ? line_after(e, kid->first - 1) : 1;
-            emit_version(e, &f->instances[v], line);
-        }
+        unsigned line = kid->first > 0 ? line_after(e, kid->first - 1) : 1;
+        emit_versions_before(e, f, k, line);
         if (kid->kind == NODE_GENERIC_DEF) {
             const char *end = e->toks[kid->last].start + e->toks[kid->last].len;
             copy_to(e, e->toks[kid->first].start);
@@ -414,7 +449,7 @@ static void emit_top(emitter_t *e, cl_file_t *f) {
 
 int emit_file(cl_file_t *f, strbuf_t *out, int *uses_rotate) {
     emitter_t e = {f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, 0, NULL};
+                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
 
     if (mark(f->tree, f->tokens.items, 0) & HAS_ROTATE) *uses_rotate = 1;
 

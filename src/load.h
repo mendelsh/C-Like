@@ -29,7 +29,27 @@ typedef struct {
     size_t type_count;
     char *name;            // the C copy's name: max__int
     size_t first_item;     // the top-level item that first uses it
+
+    // Rewrites only in this version's copy: a use of another generic in
+    // the body ([T]pair -> pair__int here, pair__double in another).
+    size_t *map_tok;
+    char **map_text;
+    size_t map_count;
+    size_t map_cap;
+    int expanded;          // its inner uses are done (generic_expand)
 } instance_t;
+
+// A use of a generic inside another generic's body, written in terms of
+// its type names: [T]pair, [T]max(...), max(a, b) with T a, b.
+typedef struct {
+    const node_t *outer;   // the generic whose body has the use
+    size_t first, last;    // the tokens to rewrite in each version's copy
+    int name_on_first;     // the version's name goes on the first token
+                           // (else the last), the rest become ""
+    const node_t *target;  // the generic used
+    char **types;          // its types, like "T", "T *", "int"
+    size_t type_count;
+} inner_use_t;
 
 // One .cl file and everything made from it.
 typedef struct cl_file_t {
@@ -68,6 +88,9 @@ typedef struct cl_file_t {
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
+    inner_use_t *inner;            // uses of generics inside generics
+    size_t inner_count;
+    size_t inner_cap;
 } cl_file_t;
 
 // The code the tokens point into (never NULL, "" for an empty file).
