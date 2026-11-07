@@ -120,6 +120,7 @@ static void decl_typedefs(cl_file_t *f, const node_t *d) {
 }
 
 static void visit(cl_file_t *f, const node_t *n) {
+    if (n->kind == NODE_GENERIC_DEF) return;     // its versions get their own
     if (n->kind == NODE_DECL) {
         decl_typedefs(f, n);
         return;

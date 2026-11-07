@@ -18,6 +18,12 @@ typedef struct {
     // More type names, from imported modules ("bitset.t").
     const char *const *extra_types;
     size_t extra_type_count;
+
+    // Generic structs declared so far ([K, V] struct record): their tag
+    // tokens. [int, char *]record is a type then.
+    size_t *generic_structs;
+    size_t generic_struct_count;
+    size_t generic_struct_cap;
 } parser_t;
 
 // --- nodes ---
@@ -47,7 +53,8 @@ size_t match_group(const parser_t *p, size_t open);
 size_t find_stop(const parser_t *p, size_t i, const char *stop1,
                  const char *stop2);
 
-// Does a type name start at i? (int, struct, const, a typedef, ...)
+// Does a type name start at i? (int, struct, const, a typedef,
+// [int, char *]record, ...)
 int starts_type(const parser_t *p, size_t i);
 
 // --- parser.c ---

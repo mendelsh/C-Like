@@ -188,8 +188,26 @@ static int is_typedef_name(const parser_t *p, const token_t *t) {
     return 0;
 }
 
+static size_t simple_match(const token_t *toks, size_t open);
+
+// Is it  [ ... ] record  with record a generic struct? (a type)
+static int generic_struct_use(const parser_t *p, size_t i) {
+    if (!is_punct(&p->toks[i], "[")) return 0;
+    size_t close = simple_match(p->toks, i);
+    const token_t *name = &p->toks[close + 1];
+    if (name->kind != TOK_NAME) return 0;
+    for (size_t k = 0; k < p->generic_struct_count; k++) {
+        const token_t *g = &p->toks[p->generic_structs[k]];
+        if (g->len == name->len && memcmp(g->start, name->start, name->len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int starts_type(const parser_t *p, size_t i) {
     const token_t *t = &p->toks[i];
+    if (generic_struct_use(p, i)) return 1;
     if (t->kind != TOK_NAME) return 0;
     if (is_type_word(t)) return 1;
     return is_typedef_name(p, t);
@@ -724,15 +742,28 @@ static node_t *parse_generic(parser_t *p, size_t *pos) {
     }
 
     size_t i = close + 1;
+    // [K, V] struct record { ... };  the struct's name (record)
+    size_t tag = NO_TOKEN;
+    if ((is_name(&p->toks[i], "struct") || is_name(&p->toks[i], "union")) &&
+        p->toks[i + 1].kind == TOK_NAME && is_punct(&p->toks[i + 2], "{")) {
+        tag = i + 1;
+    }
     node_t *item = parse_decl(p, &i, 1);
     if (!item) goto fail;
-    if (item->kind != NODE_FUNC) {
+    if (item->kind != NODE_FUNC && (tag == NO_TOKEN || item->name_count > 0)) {
         node_free(item);
-        error_at(p, close + 1, "after [T] comes a function with its { body } "
-                 "(generic structs come later)");
+        error_at(p, close + 1, "after [T] comes a function with its { body }, "
+                 "or a struct: [K, V] struct name { ... };");
         goto fail;
     }
     add_kid(g, item);
+    if (tag != NO_TOKEN) {                 // [int]record is a type from now on
+        if (p->generic_struct_count == p->generic_struct_cap) {
+            p->generic_structs = grow(p->generic_structs, &p->generic_struct_cap,
+                                      sizeof *p->generic_structs);
+        }
+        p->generic_structs[p->generic_struct_count++] = tag;
+    }
     g->last = item->last;
     p->typedef_count = old_typedefs;       // T is only a type in there
     *pos = i;
@@ -805,7 +836,8 @@ node_t *parse(const char *path, const token_list_t *tokens,
             continue;
         }
         node_t *item;
-        if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[")) {
+        if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[") &&
+            !generic_struct_use(&p, pos)) {
             item = parse_generic(&p, &pos);         // [T] ...  ([[ is C23)
         } else if (is_name(&p.toks[pos], "import")) {
             item = parse_import(&p, &pos, NODE_IMPORT);
@@ -815,6 +847,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
                          "in the file");
                 node_free(file);
                 free(p.typedefs);
+                free(p.generic_structs);
                 return NULL;
             }
             item = parse_import(&p, &pos, NODE_MODULE);
@@ -832,12 +865,14 @@ node_t *parse(const char *path, const token_list_t *tokens,
         if (!item) {
             node_free(file);
             free(p.typedefs);
+            free(p.generic_structs);
             return NULL;
         }
         add_kid(file, item);
     }
 
     free(p.typedefs);
+    free(p.generic_structs);
     return file;
 }
 

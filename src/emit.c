@@ -342,18 +342,40 @@ void emit_node(emitter_t *e, node_t *n) {
 // T written as int. A #line before it makes errors in the copy point at
 // the generic; a #line after it goes back to `resume_line`.
 static void emit_version(emitter_t *e, const instance_t *v, unsigned resume_line) {
-    node_t *func = v->def->kids[0];
-    const token_t *first = &e->toks[func->first];
+    node_t *item = v->def->kids[0];             // the function or the struct
+    const token_t *first = &e->toks[item->first];
+    size_t name_tok = item->name;
+    if (item->kind != NODE_FUNC) {
+        // struct record { ... };  -> its tag token (after struct / union)
+        for (size_t i = item->first; i < item->last; i++) {
+            if (e->toks[i].kind == TOK_NAME && (tok_is(&e->toks[i], "struct") ||
+                                                 tok_is(&e->toks[i], "union"))) {
+                name_tok = i + 1;
+                break;
+            }
+        }
+    }
     add_line_mark(e, first->line);
+    if (item->kind != NODE_FUNC) {
+        // typedef struct record__int record__int;  so the name works alone
+        const token_t *kw = &e->toks[name_tok - 1];
+        strbuf_add_str(e->out, "typedef ");
+        strbuf_add(e->out, kw->start, kw->len);
+        strbuf_add_str(e->out, " ");
+        strbuf_add_str(e->out, v->name);
+        strbuf_add_str(e->out, " ");
+        strbuf_add_str(e->out, v->name);
+        strbuf_add_str(e->out, "; ");
+    }
     for (unsigned c = 1; c < first->col; c++) strbuf_add_str(e->out, " ");
 
     const char *saved = e->pos;
     e->pos = first->start;
     e->generic = v->def;
     e->generic_types = v->types;
-    e->generic_name_tok = func->name;
+    e->generic_name_tok = name_tok;
     e->generic_name = v->name;
-    emit_node(e, func);
+    emit_node(e, item);
     e->generic = NULL;
     e->pos = saved;
     add_line_mark(e, resume_line);

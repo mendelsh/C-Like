@@ -1,0 +1,1 @@
+tests/errors/generic_struct_in_generic.cl:2:13: error: using a generic inside a generic is not supported yet

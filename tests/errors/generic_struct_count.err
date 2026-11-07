@@ -1,0 +1,1 @@
+tests/errors/generic_struct_count.cl:3:5: error: pair takes 1 type in [ ], not 2
