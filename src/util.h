@@ -17,3 +17,9 @@ typedef struct {
 void strbuf_add(strbuf_t *b, const char *s, size_t n);
 void strbuf_add_str(strbuf_t *b, const char *s);
 void strbuf_free(strbuf_t *b);
+
+// Errors: report() prints like fprintf(stderr, ...), except while
+// quiet_errors > 0 (clc reading a C header to learn its types: a header
+// it can't read is skipped, not an error).
+extern int quiet_errors;
+void report(const char *fmt, ...);

@@ -1,5 +1,6 @@
 #include "util.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,4 +65,14 @@ void strbuf_free(strbuf_t *b) {
     b->data = NULL;
     b->len = 0;
     b->cap = 0;
+}
+
+int quiet_errors = 0;
+
+void report(const char *fmt, ...) {
+    if (quiet_errors > 0) return;
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(stderr, fmt, args);
+    va_end(args);
 }

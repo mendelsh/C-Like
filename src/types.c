@@ -157,18 +157,32 @@ static int same_type(ctype_t a, ctype_t b) {
            a.tok == b.tok;
 }
 
-// The files whose top-level types can be seen from f: f itself and the
-// modules it imports (struct tags have no module prefix, so all count).
+// The files whose top-level names can be seen from f: f itself, the
+// modules it imports, and its "..." C headers. seen_file(f, k) for k in
+// 0 .. seen_count(f) - 1. (A header clc couldn't read has tree NULL.)
+static size_t seen_count(const cl_file_t *f) {
+    return 1 + f->imp_count + f->header_count;
+}
+
 static const cl_file_t *seen_file(const cl_file_t *f, size_t k) {
-    return k == 0 ? f : f->imp_modules[k - 1];
+    if (k == 0) return f;
+    if (k <= f->imp_count) return f->imp_modules[k - 1];
+    return f->headers[k - 1 - f->imp_count];
+}
+
+// Is g one of the files where f's plain names (no module prefix) are
+// declared: f itself or one of its C headers?
+static int plain_names_in(const cl_file_t *f, const cl_file_t *g) {
+    return g->tree && (g == f || g->is_header);
 }
 
 // The definition of  struct / union / enum tag { ... }  seen from f: sets *file and
 // *tag (the tag token in the definition). Returns 0 if not found.
 static int find_tag(const cl_file_t *f, const token_t *tag,
                     const cl_file_t **file, size_t *tok) {
-    for (size_t k = 0; k <= f->imp_count; k++) {
+    for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
+        if (!g->tree) continue;
         const token_t *toks = g->tokens.items;
         for (size_t i = 0; i < g->tree->kid_count; i++) {
             const node_t *d = g->tree->kids[i];
@@ -261,7 +275,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     const char *c = f->replace ? f->replace[i] : NULL;
     if (c) {
         // a module type: find which module and its typedef
-        for (size_t k = 0; k <= f->imp_count; k++) {
+        for (size_t k = 0; k < seen_count(f); k++) {
             const cl_file_t *m = seen_file(f, k);
             if (!m->module) continue;
             for (size_t j = 0; j < m->top_count; j++) {
@@ -278,13 +292,17 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
         return t;
     }
 
-    size_t td = find_typedef(f, &toks[i]);
-    if (td != NO_TOKEN) {
-        t.base = T_NAMED;
-        t.file = f;
-        t.tok = td;
-        t.depth = typedef_depth(f, td);
-        return t;
+    for (size_t k = 0; k < seen_count(f); k++) {     // f, then its headers
+        const cl_file_t *g = seen_file(f, k);
+        if (!plain_names_in(f, g)) continue;
+        size_t td = find_typedef(g, &toks[i]);
+        if (td != NO_TOKEN) {
+            t.base = T_NAMED;
+            t.file = g;
+            t.tok = td;
+            t.depth = typedef_depth(g, td);
+            return t;
+        }
     }
     // point  ->  struct point { ... }  (struct names work without "struct")
     if (find_tag(f, &toks[i], &t.file, &t.tok)) {
@@ -495,11 +513,27 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
     }
     const char *c = f->replace ? f->replace[i] : NULL;
     if (!c) return 0;
-    for (size_t k = 0; k <= f->imp_count; k++) {
+    for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
         if (g->module && is_c_name(c, g->module, t)) {
             *m = g;
             return find_item(g, t, item, name);
+        }
+    }
+    return 0;
+}
+
+// A top-level item named by token i (no module prefix) in f or one of
+// its C headers: sets *g and the item. Returns 0 if none.
+static int plain_item(const cl_file_t *f, size_t i, const cl_file_t **g,
+                      const node_t **item, size_t *name) {
+    const token_t *t = &f->tokens.items[i];
+    if (f->replace && f->replace[i]) return 0;       // a module name
+    for (size_t k = 0; k < seen_count(f); k++) {
+        const cl_file_t *h = seen_file(f, k);
+        if (plain_names_in(f, h) && find_item(h, t, item, name)) {
+            *g = h;
+            return 1;
         }
     }
     return 0;
@@ -603,10 +637,10 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
         return 0;
     }
     const char *c = f->replace ? f->replace[i] : NULL;
-    for (size_t k = 0; k <= f->imp_count; k++) {
+    for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
-        if (c ? (g->module && is_c_name(c, g->module, t)) : g == f) {
-            return enum_in(g, t->start, t->len);
+        if (c ? (g->module && is_c_name(c, g->module, t)) : plain_names_in(f, g)) {
+            if (enum_in(g, t->start, t->len)) return 1;
         }
     }
     return 0;
@@ -821,6 +855,9 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         if (module_item(w->f, n->first, &m, &item, &name)) {
             return item_type(m, item, name, 0);
         }
+        if (plain_item(w->f, n->first, &m, &item, &name)) {   // a global
+            return item_type(m, item, name, 0);
+        }
         if (is_enum_constant(w->f, n->first)) {
             ctype_t e = UNKNOWN_TYPE;            // enum constants are int
             e.base = T_INT;
@@ -844,8 +881,8 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         if (module_item(w->f, callee->first, &m, &item, &name)) {
             return item_type(m, item, name, 1);
         }
-        if (find_item(w->f, &toks[callee->first], &item, &name)) {
-            return item_type(w->f, item, name, 1);       // a function in f
+        if (plain_item(w->f, callee->first, &m, &item, &name)) {
+            return item_type(m, item, name, 1);  // a function in f or a header
         }
         return t;
     }

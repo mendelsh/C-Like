@@ -1,0 +1,53 @@
+   6:17  0                                    int
+   9:15  a.x + b.x                            real
+   9:15    a.x                                real
+   9:15      a                                vec
+   9:21    b.x                                real
+   9:21      b                                vec
+   9:26  a.y + b.y                            real
+   9:26    a.y                                real
+   9:26      a                                vec
+   9:32    b.y                                real
+   9:32      b                                vec
+  10:5   vec_count++                          int
+  10:5     vec_count                          int
+  11:12  r                                    vec
+  15:12  v.x * v.x + v.y * v.y                real
+  15:12    v.x * v.x                          real
+  15:12      v.x                              real
+  15:12        v                              vec
+  15:18      v.x                              real
+  15:18        v                              vec
+  15:24    v.y * v.y                          real
+  15:24      v.y                              real
+  15:24        v                              vec
+  15:30      v.y                              real
+  15:30        v                              vec
+  19:15  1                                    int
+  19:18  2                                    int
+  19:29  3                                    int
+  19:32  4                                    int
+  20:19  7                                    int
+  21:13  vec_add(a, b)                        vec
+  21:13    vec_add                            ?
+  21:21    a                                  vec
+  21:24    b                                  vec
+  22:5   printf("%g %g %d\n", c.x, vec_len2(a), vec_count) ?
+  22:5     printf                             ?
+  22:12    "%g %g %d\n"                       char *
+  22:26    c.x                                real
+  22:26      c                                vec
+  22:31    vec_len2(a)                        real
+  22:31      vec_len2                         ?
+  22:40      a                                vec
+  22:44    vec_count                          int
+  24:5   printf("%d %d\n", id + AXIS_Y, weird_table[0]) ?
+  24:5     printf                             ?
+  24:12    "%d %d\n"                          char *
+  24:23    id + AXIS_Y                        int
+  24:23      id                               small_id
+  24:28      AXIS_Y                           int
+  24:36    weird_table[0]                     ?
+  24:36      weird_table                      ?
+  24:48      0                                int
+  25:12  0                                    int

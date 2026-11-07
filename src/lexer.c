@@ -1,5 +1,6 @@
 #include "lexer.h"
 #include "names.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,7 +67,7 @@ static int line_splice(const lexer_t *lx) {
 
 static void error_at(const lexer_t *lx, unsigned line, unsigned col,
                      const char *msg) {
-    fprintf(stderr, "%s:%u:%u: error: %s\n", lx->path, line, col, msg);
+    report("%s:%u:%u: error: %s\n", lx->path, line, col, msg);
 }
 
 // Skips spaces, line endings, "\"-line-endings and comments.

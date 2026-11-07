@@ -13,6 +13,10 @@
 //                      module bitset; its names are used as bitset.x
 //                      (see module.h).
 //
+//     #include "x.h"   x.h (next to the file) is read only to learn its
+//                      types; if clc can't read it, it is skipped quietly
+//                      (the C compiler still reads it normally).
+//
 // Each file is loaded once, even if several files import it. A file's
 // code goes into the C output after the code of the files it imports,
 // so their declarations come first. An import cycle (a imports b, b
@@ -43,6 +47,14 @@ typedef struct cl_file_t {
     char **imp_prefixes;
     size_t imp_count;
     size_t imp_cap;
+
+    // C headers: #include "x.h" lines are read too, only to learn their
+    // types (typedefs, structs, functions, globals); they stay #include
+    // lines in the C output.
+    int is_header;                 // this file is such a header
+    struct cl_file_t **headers;    // the headers this file sees (also the
+    size_t header_count;           // ones they include), each once
+    size_t header_cap;
 } cl_file_t;
 
 // The code the tokens point into (never NULL, "" for an empty file).

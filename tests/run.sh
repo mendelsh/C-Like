@@ -106,6 +106,7 @@ for dir in tests/*/; do
     name=$(basename "$dir")
     mkdir -p "$WORK/$name"
     cp "$dir"/*.cl "$WORK/$name/"
+    cp "$dir"/*.h "$WORK/$name/" 2>/dev/null       # C headers, if any
     run_test "$name" "$dir" main
 done
 

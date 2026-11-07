@@ -100,7 +100,7 @@ int macro_translate(const char *path, const char *src, size_t len,
 
         if (!in_block && is_directive(line, line_len, "macro", &after)) {
             if (in_macro) {
-                fprintf(stderr, "%s:%u: error: #macro inside #macro "
+                report("%s:%u: error: #macro inside #macro "
                         "(#macro on line %u has no #endmacro)\n",
                         path, line_no, macro_line);
                 return 0;
@@ -109,7 +109,7 @@ int macro_translate(const char *path, const char *src, size_t len,
             size_t rest = after;
             while (rest < line_len && is_space(line[rest])) rest++;
             if (rest == line_len) {
-                fprintf(stderr, "%s:%u: error: #macro needs a name\n",
+                report("%s:%u: error: #macro needs a name\n",
                         path, line_no);
                 return 0;
             }
@@ -121,7 +121,7 @@ int macro_translate(const char *path, const char *src, size_t len,
 
         } else if (!in_block && is_directive(line, line_len, "endmacro", &after)) {
             if (!in_macro) {
-                fprintf(stderr, "%s:%u: error: #endmacro without #macro\n",
+                report("%s:%u: error: #endmacro without #macro\n",
                         path, line_no);
                 return 0;
             }
@@ -129,7 +129,7 @@ int macro_translate(const char *path, const char *src, size_t len,
             size_t rest = after;
             while (rest < line_len && is_space(line[rest])) rest++;
             if (rest != line_len) {
-                fprintf(stderr, "%s:%u: error: unexpected text after "
+                report("%s:%u: error: unexpected text after "
                         "#endmacro\n", path, line_no);
                 return 0;
             }
@@ -151,7 +151,7 @@ int macro_translate(const char *path, const char *src, size_t len,
     }
 
     if (in_macro) {
-        fprintf(stderr, "%s:%u: error: #macro has no #endmacro\n",
+        report("%s:%u: error: #macro has no #endmacro\n",
                 path, macro_line);
         return 0;
     }

@@ -1,6 +1,7 @@
 // Functions, declarations and statements. Expressions are in expr.c.
 
 #include "parser_internal.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +46,7 @@ void add_kid(node_t *parent, node_t *kid) {
 
 void error_at(const parser_t *p, size_t i, const char *msg) {
     const token_t *t = &p->toks[i];
-    fprintf(stderr, "%s:%u:%u: error: %s\n", p->path, t->line, t->col, msg);
+    report("%s:%u:%u: error: %s\n", p->path, t->line, t->col, msg);
 }
 
 void error_tok(const parser_t *p, size_t i, const char *before,
@@ -734,8 +735,22 @@ node_t *parse(const char *path, const token_list_t *tokens,
     node_t *file = new_node(NODE_FILE, 0, last);
 
     size_t pos = 0;
+    int extern_c = 0;          // open  extern "C" {  blocks
     while (p.toks[pos].kind != TOK_EOF) {
         if (p.toks[pos].kind == TOK_DIRECTIVE) {
+            pos++;
+            continue;
+        }
+        // extern "C" { ... }  (for C++, in headers inside #ifdef
+        // __cplusplus): clc doesn't run #ifdef, so it skips the wrapper
+        if (is_name(&p.toks[pos], "extern") && p.toks[pos + 1].kind == TOK_STRING &&
+            is_punct(&p.toks[pos + 2], "{")) {
+            extern_c++;
+            pos += 3;
+            continue;
+        }
+        if (extern_c > 0 && is_punct(&p.toks[pos], "}")) {
+            extern_c--;
             pos++;
             continue;
         }

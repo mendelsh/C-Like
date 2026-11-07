@@ -69,6 +69,7 @@ void file_free(cl_file_t *f) {
     for (size_t i = 0; i < f->imp_count; i++) free(f->imp_prefixes[i]);
     free(f->imp_prefixes);
     free(f->imp_modules);
+    free(f->headers);
     free(f);
 }
 
@@ -101,6 +102,142 @@ static void add_file(cl_file_t ***list, size_t *count, size_t *cap,
     }
     (*list)[(*count)++] = f;
 }
+
+// ------------------------------------------------------------------
+// C headers: #include "x.h"
+// ------------------------------------------------------------------
+
+// If directive token t is  #include "x.h" , copies x.h into out.
+static int quoted_include(const token_t *t, char *out, size_t size) {
+    const char *c = t->start + 1, *end = t->start + t->len;   // after #
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    if (end - c < 7 || memcmp(c, "include", 7) != 0) return 0;
+    c += 7;
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    if (c >= end || *c != '"') return 0;
+    const char *name = ++c;
+    while (c < end && *c != '"') c++;
+    if (c >= end || (size_t)(c - name) >= size) return 0;
+    memcpy(out, name, (size_t)(c - name));
+    out[c - name] = '\0';
+    return 1;
+}
+
+// Adds header h to f's list, if it's not there yet.
+static void add_header(cl_file_t *f, cl_file_t *h) {
+    if (h == f) return;
+    for (size_t i = 0; i < f->header_count; i++) {
+        if (f->headers[i] == h) return;
+    }
+    add_file(&f->headers, &f->header_count, &f->header_cap, h);
+}
+
+// The typedef names in f's headers (for the parser).
+static void header_type_names(const cl_file_t *f, char ***out, size_t *count) {
+    size_t cap = *count;
+    for (size_t k = 0; k < f->header_count; k++) {
+        const cl_file_t *h = f->headers[k];
+        if (!h->tree) continue;
+        const token_t *toks = h->tokens.items;
+        for (size_t i = 0; i < h->tree->kid_count; i++) {
+            const node_t *d = h->tree->kids[i];
+            if (d->kind != NODE_DECL) continue;
+            int is_typedef = 0;
+            for (size_t j = d->first; j <= d->last; j++) {
+                if (toks[j].kind == TOK_NAME && tok_is(&toks[j], "typedef")) is_typedef = 1;
+            }
+            for (size_t n = 0; is_typedef && n < d->name_count; n++) {
+                const token_t *t = &toks[d->names[n]];
+                if (*count == cap) {
+                    cap = cap ? cap * 2 : 8;
+                    char **l = realloc(*out, cap * sizeof *l);
+                    if (!l) {
+                        fprintf(stderr, "clc: out of memory\n");
+                        exit(1);
+                    }
+                    *out = l;
+                }
+                char *name = malloc(t->len + 1);
+                if (!name) {
+                    fprintf(stderr, "clc: out of memory\n");
+                    exit(1);
+                }
+                memcpy(name, t->start, t->len);
+                name[t->len] = '\0';
+                (*out)[(*count)++] = name;
+            }
+        }
+    }
+}
+
+static cl_file_t *load_header(program_t *prog, const char *path);
+
+// Reads the "..." headers f includes (and what they include) and lists
+// them in f->headers.
+static void load_headers(program_t *prog, cl_file_t *f) {
+    for (size_t i = 0; i < f->tokens.count; i++) {
+        char name[PATH_MAX];
+        const token_t *t = &f->tokens.items[i];
+        if (t->kind != TOK_DIRECTIVE || !quoted_include(t, name, sizeof name)) continue;
+
+        // next to the file, like C does first
+        const char *slash = strrchr(f->path, '/');
+        strbuf_t p = {0};
+        if (slash) strbuf_add(&p, f->path, (size_t)(slash - f->path) + 1);
+        strbuf_add_str(&p, name);
+        cl_file_t *h = load_header(prog, p.data);
+        strbuf_free(&p);
+        if (!h) continue;          // not next to it: the C compiler may find
+                                   // it with -I; clc just learns nothing
+        add_header(f, h);
+        for (size_t k = 0; k < h->header_count; k++) add_header(f, h->headers[k]);
+    }
+}
+
+// Reads one header to learn its types. Errors are quiet: a header clc
+// can't read is just not used (tree stays NULL).
+static cl_file_t *load_header(program_t *prog, const char *path) {
+    char *real = realpath(path, NULL);
+    if (!real) return NULL;
+
+    // Already read (or being read: a.h -> b.h -> a.h is fine in C with
+    // include guards)?
+    for (size_t i = 0; i < prog->count; i++) {
+        if (strcmp(prog->files[i]->real_path, real) == 0) {
+            free(real);
+            return prog->files[i];
+        }
+    }
+
+    quiet_errors++;
+    cl_file_t *h = file_read(path);
+    quiet_errors--;
+    if (!h) {
+        free(real);
+        return NULL;
+    }
+    h->real_path = real;
+    h->is_header = 1;
+    add_file(&prog->files, &prog->count, &prog->cap, h);   // freed with prog
+
+    load_headers(prog, h);                   // the headers it includes first
+
+    char **types = NULL;
+    size_t type_count = 0;
+    header_type_names(h, &types, &type_count);
+    quiet_errors++;
+    h->tree = parse(h->path, &h->tokens, (const char *const *)types, type_count);
+    quiet_errors--;
+    for (size_t i = 0; i < type_count; i++) free(types[i]);
+    free(types);
+
+    h->done = 1;
+    return h;
+}
+
+// ------------------------------------------------------------------
+// .cl files
+// ------------------------------------------------------------------
 
 // Loads one file and its imports. `from` / `from_tok` is the import line
 // that asked for it (NULL for the file given to clc).
@@ -145,6 +282,9 @@ static cl_file_t *load(program_t *prog, const char *path,
     f->real_path = real;
     add_file(&prog->files, &prog->count, &prog->cap, f);   // freed with prog
 
+    // 0. Its "..." C headers, only to learn their types.
+    load_headers(prog, f);
+
     // 1. The imports first: this file needs their names and types.
     import_line_t *imports = NULL;
     size_t import_count = 0;
@@ -167,6 +307,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) ok = merge_module_names(f);
     if (ok) {
         import_type_names(f, &types, &type_count);
+        header_type_names(f, &types, &type_count);
         f->tree = parse(f->path, &f->tokens, (const char *const *)types,
                         type_count);
         ok = f->tree != NULL;
