@@ -1,0 +1,10 @@
+# build output
+*.o
+a.out
+/build/
+
+# editor / os
+.vscode/
+.idea/
+*.swp
+.DS_Store
