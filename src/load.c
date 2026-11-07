@@ -390,6 +390,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) ok = read_module_line(f);
     if (ok) ok = check_open_imports(f);
     if (ok) module_renames(f);
+    if (ok) static_blocks(f);           // static { ... }: static in C
     if (ok) tag_typedefs(f);            // struct point -> also point
     if (ok) ok = generic_versions(f);   // [int]max -> max__int
     if (ok && prog->methods) ok = type_rewrites(f);   // b.set(x), a $f b

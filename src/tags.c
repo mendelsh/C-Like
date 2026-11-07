@@ -135,3 +135,54 @@ static void visit(cl_file_t *f, const node_t *n) {
 void tag_typedefs(cl_file_t *f) {
     visit(f, f->tree);
 }
+
+// Token i is written as text.
+static void set_text(cl_file_t *f, size_t i, const char *text) {
+    strbuf_t b = {0};
+    strbuf_add(&b, text, strlen(text));
+    free(f->replace[i]);
+    f->replace[i] = b.data;
+}
+
+// Does token range first .. end-1 have the word `word` (outside brackets)?
+static int has_word(const token_t *toks, size_t first, size_t end, const char *word) {
+    for (size_t i = first; i < end; i++) {
+        if (is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (is_name(&toks[i], word)) return 1;
+    }
+    return 0;
+}
+
+void static_blocks(cl_file_t *f) {
+    const token_t *toks = f->tokens.items;
+    for (size_t k = 0; k < f->tree->kid_count; k++) {
+        const node_t *n = f->tree->kids[k];
+        if (n->kind == NODE_STATIC_MARK) {
+            if (n->first == n->last) {                    // }
+                set_text(f, n->first, "/* end of static { */");
+            } else {                                      // static {
+                set_text(f, n->first, "/* static");     // the space stays
+                set_text(f, n->last, "{ */");
+            }
+            continue;
+        }
+        if (!n->static_block) continue;
+        size_t end;
+        if (n->kind == NODE_FUNC && n->name != NO_TOKEN) {
+            end = n->name;                                // its head
+        } else if (n->kind == NODE_DECL && n->name_count > 0 &&
+                   !has_word(toks, n->first, n->last, "typedef")) {
+            end = n->last;
+        } else {
+            continue;                                     // types, generics
+        }
+        if (has_word(toks, n->first, end, "static") ||
+            has_word(toks, n->first, end, "extern")) {
+            continue;
+        }
+        wrap_token(f, n->first, "static ", "");
+    }
+}

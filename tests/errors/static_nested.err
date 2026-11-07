@@ -1,0 +1,1 @@
+tests/errors/static_nested.cl:3:5: error: a static { } block can't be inside another one

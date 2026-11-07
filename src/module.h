@@ -57,5 +57,9 @@ int check_open_imports(const cl_file_t *f);
 int read_module_line(cl_file_t *f);
 
 
+// Is the top-level name t of module m private (static, or inside
+// static { })? Then only m itself can use it.
+int module_is_private(const cl_file_t *m, const token_t *t);
+
 // Fills f->replace: the C names for module names (see the top).
 void module_renames(cl_file_t *f);

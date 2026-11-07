@@ -25,6 +25,8 @@ typedef enum {
     NODE_MODULE,    // module name;  (first line of a module file)
     NODE_GENERIC_DEF, // [T] T max(T a, T b) { ... }  kid: the function;
                     // names: the type parameters (T)
+    NODE_STATIC_MARK, // "static {" or its "}": the items between them are
+                    // top-level items with static_block set
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)
@@ -80,6 +82,7 @@ struct node_t {
     size_t op;         // UNARY, POSTFIX, BINARY, TERNARY, MEMBER, SIZEOF,
                        // DESIGNATED: the operator token
     unsigned flags;    // free for later steps (emit.c uses it); 0 here
+    int static_block;  // a top-level item inside  static { ... }
     size_t *names;     // DECL: the names it declares (int a, *b; -> a, b)
     size_t name_count; // FUNC: its parameters' names
     size_t name_cap;   // (token indices)

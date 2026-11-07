@@ -24,3 +24,9 @@
 //
 // Runs after module_renames() (in a module the names are the C names).
 void tag_typedefs(cl_file_t *f);
+
+// static { ... } blocks: each function and variable inside gets "static"
+// in C (types can't be static in C; they are only private to a module).
+// The "static {" and "}" lines become comments. Generic versions from a
+// block are made static by emit.c. Runs before tag_typedefs().
+void static_blocks(cl_file_t *f);

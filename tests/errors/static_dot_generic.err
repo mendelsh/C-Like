@@ -1,0 +1,1 @@
+tests/errors/static_dot_generic.cl:4:22: error: 'same' is private to module priv (it's static)

@@ -97,6 +97,20 @@ static int module_has(const cl_file_t *m, const token_t *t) {
     return 0;
 }
 
+// Same, but only names other files may use (not static ones).
+static int module_has_public(const cl_file_t *m, const token_t *t) {
+    for (size_t i = 0; i < m->top_count; i++) {
+        if (!m->top_is_private[i] && same_text(&m->tokens.items[m->top[i]], t)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int module_is_private(const cl_file_t *m, const token_t *t) {
+    return module_has(m, t) && !module_has_public(m, t);
+}
+
 static char *token_string(const token_t *t) {
     char *c = malloc(t->len + 1);
     if (!c) {
@@ -112,7 +126,7 @@ static char *token_string(const token_t *t) {
 static const token_t *shared_name(const cl_file_t *a, const cl_file_t *b) {
     for (size_t i = 0; i < a->top_count; i++) {
         const token_t *t = &a->tokens.items[a->top[i]];
-        if (module_has(b, t)) return t;
+        if (!a->top_is_private[i] && module_has_public(b, t)) return t;
     }
     return NULL;
 }
@@ -206,6 +220,14 @@ int merge_module_names(cl_file_t *f) {
                     error_at(f, i + 2, msg);
                     return 0;
                 }
+                if (!module_has_public(m, name)) {
+                    char msg[200];
+                    snprintf(msg, sizeof msg, "'%.*s' is private to module %s "
+                             "(it's static)", (int)name->len, name->start,
+                             m->module);
+                    error_at(f, i + 2, msg);
+                    return 0;
+                }
                 t.len = (size_t)(name->start + name->len - t.start);
                 toks[out++] = t;       // one token: "bs.set"
                 i += 2;
@@ -246,7 +268,7 @@ void import_type_names(const cl_file_t *f, char ***out, size_t *count) {
     for (size_t k = 0; k < f->imp_count; k++) {
         const cl_file_t *m = f->imp_modules[k];
         for (size_t i = 0; i < m->top_count; i++) {
-            if (!m->top_is_type[i]) continue;
+            if (!m->top_is_type[i] || m->top_is_private[i]) continue;
             const token_t *t = &m->tokens.items[m->top[i]];
             strbuf_t b = {0};
             if (f->imp_prefixes[k]) {
@@ -264,16 +286,36 @@ void import_type_names(const cl_file_t *f, char ***out, size_t *count) {
 // After parsing
 // ------------------------------------------------------------------
 
-static void add_top(cl_file_t *f, size_t tok, int is_type) {
+static void add_top(cl_file_t *f, size_t tok, int is_type, int is_private) {
     if (f->top_count == f->top_cap) {
         size_t cap = f->top_cap;
         f->top = grow(f->top, &cap, sizeof *f->top);
-        f->top_is_type = grow(f->top_is_type, &f->top_cap,
-                              sizeof *f->top_is_type);
+        cap = f->top_cap;
+        f->top_is_type = grow(f->top_is_type, &cap, sizeof *f->top_is_type);
+        f->top_is_private = grow(f->top_is_private, &f->top_cap,
+                                 sizeof *f->top_is_private);
     }
     f->top[f->top_count] = tok;
     f->top_is_type[f->top_count] = is_type;
+    f->top_is_private[f->top_count] = is_private;
     f->top_count++;
+}
+
+// Is item n private: inside static { }, or written with static
+// (static int count;  static void helper(void) { ... })?
+static int item_is_private(const cl_file_t *f, const node_t *n) {
+    if (n->static_block) return 1;
+    if (n->kind == NODE_GENERIC_DEF) n = n->kids[0];
+    const token_t *toks = f->tokens.items;
+    size_t end = n->kind == NODE_FUNC && n->name != NO_TOKEN ? n->name : n->last;
+    for (size_t i = n->first; i < end; i++) {
+        if (is_open(&toks[i])) {                 // not inside ( ) [ ] { }
+            i = match(toks, i);
+            continue;
+        }
+        if (is_name(&toks[i], "static")) return 1;
+    }
+    return 0;
 }
 
 static int decl_is_typedef(const cl_file_t *f, const node_t *decl) {
@@ -286,7 +328,7 @@ static int decl_is_typedef(const cl_file_t *f, const node_t *decl) {
 // struct / union / enum names declared by top-level declaration d (they
 // are types: struct pair { ... } is usable as pair), and the constants
 // of its enums (enum color { RED, GREEN } -> RED, GREEN).
-static void add_tags(cl_file_t *f, const node_t *d) {
+static void add_tags(cl_file_t *f, const node_t *d, int is_private) {
     const token_t *toks = f->tokens.items;
     for (size_t i = d->first; i < d->last; i++) {
         if (is_open(&toks[i])) {                 // not inside ( ) [ ] { }
@@ -302,7 +344,7 @@ static void add_tags(cl_file_t *f, const node_t *d) {
             // struct pair { ... }   or   struct pair;  (alone)
             if (is_punct(&toks[j + 1], "{") ||
                 (i == d->first && j + 1 == d->last && is_punct(&toks[j + 1], ";"))) {
-                add_top(f, j, 1);
+                add_top(f, j, 1, is_private);
             }
             j++;
         }
@@ -316,7 +358,7 @@ static void add_tags(cl_file_t *f, const node_t *d) {
                 }
                 if (k == close || is_punct(&toks[k], ",")) {
                     size_t name = declarator_name(toks, part, k);
-                    if (name != NO_TOKEN) add_top(f, name, 0);
+                    if (name != NO_TOKEN) add_top(f, name, 0, is_private);
                     part = k + 1;
                 }
             }
@@ -352,18 +394,19 @@ int read_module_line(cl_file_t *f) {
 
     for (size_t i = 0; i < tree->kid_count; i++) {
         node_t *n = tree->kids[i];
+        int priv = item_is_private(f, n);
         if (n->kind == NODE_FUNC && n->name != NO_TOKEN) {
-            add_top(f, n->name, 0);
+            add_top(f, n->name, 0, priv);
         } else if (n->kind == NODE_GENERIC_DEF) {
             // [T] void push(...): push;  [T] struct t { ... }: t (a type)
             const node_t *item = n->kids[0];
             if (item->kind == NODE_FUNC && item->name != NO_TOKEN) {
-                add_top(f, item->name, 0);
+                add_top(f, item->name, 0, priv);
             } else {
                 for (size_t j = item->first; j < item->last; j++) {
                     if (is_name(&f->tokens.items[j], "struct") ||
                         is_name(&f->tokens.items[j], "union")) {
-                        add_top(f, j + 1, 1);
+                        add_top(f, j + 1, 1, priv);
                         break;
                     }
                 }
@@ -371,9 +414,9 @@ int read_module_line(cl_file_t *f) {
         } else if (n->kind == NODE_DECL) {
             int is_type = decl_is_typedef(f, n);
             for (size_t k = 0; k < n->name_count; k++) {
-                add_top(f, n->names[k], is_type);
+                add_top(f, n->names[k], is_type, priv);
             }
-            add_tags(f, n);
+            add_tags(f, n, priv);
         }
     }
     return 1;
@@ -388,7 +431,7 @@ int check_open_imports(const cl_file_t *f) {
             size_t tok = n->kind == NODE_DECL ? n->names[k] : one;
             const token_t *t = &f->tokens.items[tok];
             for (size_t m = 0; m < f->imp_count; m++) {
-                if (f->imp_prefixes[m] || !module_has(f->imp_modules[m], t)) continue;
+                if (f->imp_prefixes[m] || !module_has_public(f->imp_modules[m], t)) continue;
                 char msg[200];
                 snprintf(msg, sizeof msg, "'%.*s' is also in module %s "
                          "(imported as _); rename one, or import it with a "
@@ -454,7 +497,7 @@ static void rename_any(renamer_t *r, size_t i, int scoped) {
         module = r->f->module;
     } else {
         for (size_t k = 0; k < r->f->imp_count && !module; k++) {
-            if (!r->f->imp_prefixes[k] && module_has(r->f->imp_modules[k], t)) {
+            if (!r->f->imp_prefixes[k] && module_has_public(r->f->imp_modules[k], t)) {
                 module = r->f->imp_modules[k]->module;
             }
         }

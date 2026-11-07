@@ -822,6 +822,8 @@ node_t *parse(const char *path, const token_list_t *tokens,
 
     size_t pos = 0;
     int extern_c = 0;          // open  extern "C" {  blocks
+    int in_static = 0;         // inside  static { ... }
+    size_t static_at = 0;      // its "static" token
     while (p.toks[pos].kind != TOK_EOF) {
         if (p.toks[pos].kind == TOK_DIRECTIVE) {
             pos++;
@@ -837,6 +839,28 @@ node_t *parse(const char *path, const token_list_t *tokens,
         }
         if (extern_c > 0 && is_punct(&p.toks[pos], "}")) {
             extern_c--;
+            pos++;
+            continue;
+        }
+        // static { ... }: everything inside is static (private to a module).
+        // The items stay top-level items, marked static_block.
+        if (is_name(&p.toks[pos], "static") && is_punct(&p.toks[pos + 1], "{")) {
+            if (in_static) {
+                error_at(&p, pos, "a static { } block can't be inside another one");
+                node_free(file);
+                free(p.typedefs);
+                free(p.generic_structs);
+                return NULL;
+            }
+            add_kid(file, new_node(NODE_STATIC_MARK, pos, pos + 1));
+            in_static = 1;
+            static_at = pos;
+            pos += 2;
+            continue;
+        }
+        if (in_static && is_punct(&p.toks[pos], "}")) {
+            add_kid(file, new_node(NODE_STATIC_MARK, pos, pos));
+            in_static = 0;
             pos++;
             continue;
         }
@@ -873,9 +897,17 @@ node_t *parse(const char *path, const token_list_t *tokens,
             free(p.generic_structs);
             return NULL;
         }
+        item->static_block = in_static;
         add_kid(file, item);
     }
 
+    if (in_static && quiet_errors == 0) {
+        error_at(&p, static_at, "this static { block is never closed with }");
+        node_free(file);
+        free(p.typedefs);
+        free(p.generic_structs);
+        return NULL;
+    }
     free(p.typedefs);
     free(p.generic_structs);
     return file;
@@ -900,6 +932,7 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_IMPORT:       return "import";
     case NODE_MODULE:       return "module";
     case NODE_GENERIC_DEF:  return "generic";
+    case NODE_STATIC_MARK:  return "static-block";
     case NODE_INSTANCE:     return "instance";
     case NODE_DECL:         return "decl";
     case NODE_BLOCK:        return "block";
@@ -1001,6 +1034,7 @@ static void print_node(const node_t *n, const token_list_t *tokens,
     }
 
     if (n->name != NO_TOKEN) print_token(tokens, n->name);
+    if (n->static_block) printf("  [in static block]");
 
     if (n->kind == NODE_IMPORT && n->name_count) {
         printf(" as");

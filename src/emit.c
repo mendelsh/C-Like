@@ -384,6 +384,17 @@ static void emit_version(emitter_t *e, const instance_t *v, int prototype) {
     if (sub.failed) e->failed = 1;
 }
 
+// Is there "static" or "extern" in tokens first .. end-1?
+static int head_has_static(const emitter_t *e, size_t first, size_t end) {
+    for (size_t i = first; i < end; i++) {
+        const token_t *t = &e->toks[i];
+        if (t->kind == TOK_NAME && (tok_is(t, "static") || tok_is(t, "extern"))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) {
     node_t *item = v->def->kids[0];             // the function or the struct
     const token_t *first = &e->toks[item->first];
@@ -401,6 +412,10 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
         strbuf_add_str(e->out, "; ");
     }
     for (unsigned c = 1; c < first->col; c++) strbuf_add_str(e->out, " ");
+    if (item->kind == NODE_FUNC && v->def->static_block &&
+        !head_has_static(e, item->first, name_tok)) {
+        strbuf_add_str(e->out, "static ");     // from a static { } block
+    }
 
     const char *saved = e->pos;
     e->pos = first->start;

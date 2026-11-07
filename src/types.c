@@ -13,6 +13,7 @@
 
 #include "ctypes.h"
 #include "generics.h"
+#include "module.h"
 #include "parser.h"
 #include "platform.h"
 
@@ -1615,6 +1616,13 @@ static void receiver_call(walker_t *w, const node_t *call) {
     char msg[400];
     expr_text(w, x, xs, sizeof xs);
 
+    if (m != w->f && module_is_private(m, nt)) {
+        snprintf(msg, sizeof msg, "%s.%.*s(): '%.*s' is private to module %s "
+                 "(it's static)", xs, (int)nt->len, nt->start, (int)nt->len,
+                 nt->start, m->module);
+        error_w(w, name, msg);
+        return;
+    }
     if (has_field(xt, nt)) {
         snprintf(msg, sizeof msg, "%s.%.*s is both a field of %s.%.*s and a "
                  "function in module %s; rename one", xs, (int)nt->len,
@@ -1696,6 +1704,13 @@ static void operator_call(walker_t *w, const node_t *n) {
     if (!func) {
         snprintf(msg, sizeof msg, "module %s has no function '%.*s' (for %s)",
                  m->module, (int)fn.len, fn.start, use);
+        error_w(w, n->op, msg);
+        return;
+    }
+    if (m != w->f && module_is_private(m, &fn)) {
+        snprintf(msg, sizeof msg, "'%.*s' is private to module %s (it's "
+                 "static), so it can't be used for %s", (int)fn.len, fn.start,
+                 m->module, use);
         error_w(w, n->op, msg);
         return;
     }

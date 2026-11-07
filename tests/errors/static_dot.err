@@ -1,0 +1,1 @@
+tests/errors/static_dot.cl:4:17: error: 'helper' is private to module priv (it's static)

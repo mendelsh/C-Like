@@ -1,0 +1,1 @@
+tests/errors/static_receiver.cl:5:14: error: x.bump(): 'bump' is private to module priv (it's static)

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "parser.h"
+#include "module.h"
 
 static int same_text(const token_t *a, const token_t *b) {
     return a->len == b->len && memcmp(a->start, b->start, a->len) == 0;
@@ -85,7 +86,7 @@ const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
         const cl_file_t *m = f->imp_modules[k];
         if (f->imp_prefixes[k] || !m->module) continue;
         def = find_generic_kind(m, t, want_struct);
-        if (def) {
+        if (def && !module_is_private(m, t)) {
             *owner = m;
             return def;
         }

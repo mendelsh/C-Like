@@ -67,6 +67,7 @@ typedef struct cl_file_t {
     char *module;        // "bitset" if the file starts with module bitset;
     size_t *top;         // its top-level names (token indices)
     int *top_is_type;    // for each: 1 if it's a typedef name
+    int *top_is_private; // for each: 1 if static (only for this file)
     size_t top_count;
     size_t top_cap;
     char **replace;      // per token: write this instead (NULL: as-is)
