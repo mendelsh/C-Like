@@ -10,7 +10,10 @@ $(BIN): $(SRC) | build
 build:
 	mkdir -p build
 
+test: $(BIN)
+	sh tests/run.sh
+
 clean:
 	rm -rf build
 
-.PHONY: clean
+.PHONY: test clean
