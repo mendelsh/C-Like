@@ -1,0 +1,310 @@
+#include "lexer.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const char *path;
+    const char *src;
+    size_t len;
+    size_t pos;
+    unsigned line;
+    unsigned col;
+    int at_line_start;   // nothing but spaces/comments so far on this line?
+} lexer_t;
+
+// All operators and punctuation, longest first, so "<<<=" wins over "<<<",
+// "<<<" over "<<", and "<<" over "<".
+static const char *puncts[] = {
+    "<<<=", ">>>=",
+    "<<<", ">>>", "<<=", ">>=", "...",
+    "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
+    "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##",
+    "[", "]", "(", ")", "{", "}", ".", "&", "*", "+", "-", "~", "!",
+    "/", "%", "<", ">", "^", "|", "?", ":", ";", "=", ",", "#",
+};
+
+static int is_name_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static int is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static int is_name_char(char c) {
+    return is_name_start(c) || is_digit(c);
+}
+
+// The char at pos + ahead, or '\0' past the end.
+static char peek(const lexer_t *lx, size_t ahead) {
+    size_t i = lx->pos + ahead;
+    return i < lx->len ? lx->src[i] : '\0';
+}
+
+// Moves one char forward, keeping line and col up to date.
+static void advance(lexer_t *lx) {
+    if (lx->src[lx->pos] == '\n') {
+        lx->line++;
+        lx->col = 1;
+        lx->at_line_start = 1;
+    } else {
+        lx->col++;
+    }
+    lx->pos++;
+}
+
+// Is there a "\" + line ending here? Returns its length (2 or 3), or 0.
+static int line_splice(const lexer_t *lx) {
+    if (peek(lx, 0) != '\\') return 0;
+    if (peek(lx, 1) == '\n') return 2;
+    if (peek(lx, 1) == '\r' && peek(lx, 2) == '\n') return 3;
+    return 0;
+}
+
+static void error_at(const lexer_t *lx, unsigned line, unsigned col,
+                     const char *msg) {
+    fprintf(stderr, "%s:%u:%u: error: %s\n", lx->path, line, col, msg);
+}
+
+// Skips spaces, line endings, "\"-line-endings and comments.
+// Returns 0 on an unclosed /* comment.
+static int skip_space(lexer_t *lx) {
+    while (lx->pos < lx->len) {
+        char c = peek(lx, 0);
+        int splice = line_splice(lx);
+
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+            c == '\f' || c == '\v') {
+            advance(lx);
+        } else if (splice) {
+            for (int i = 0; i < splice; i++) advance(lx);
+        } else if (c == '/' && peek(lx, 1) == '/') {
+            // A // comment ends at the line ending, unless "\" continues it.
+            while (lx->pos < lx->len && peek(lx, 0) != '\n') {
+                int s = line_splice(lx);
+                for (int i = 0; i < (s ? s : 1); i++) advance(lx);
+            }
+        } else if (c == '/' && peek(lx, 1) == '*') {
+            unsigned line = lx->line, col = lx->col;
+            advance(lx);
+            advance(lx);
+            while (lx->pos < lx->len &&
+                   !(peek(lx, 0) == '*' && peek(lx, 1) == '/')) {
+                advance(lx);
+            }
+            if (lx->pos >= lx->len) {
+                error_at(lx, line, col, "/* comment is never closed");
+                return 0;
+            }
+            advance(lx);
+            advance(lx);
+        } else {
+            break;
+        }
+    }
+    return 1;
+}
+
+// Reads "..." or '...' starting at the quote. Returns 0 if not closed.
+static int read_quoted(lexer_t *lx, unsigned line, unsigned col) {
+    char quote = peek(lx, 0);
+    advance(lx);
+
+    while (lx->pos < lx->len && peek(lx, 0) != quote) {
+        if (peek(lx, 0) == '\n') break;
+        if (peek(lx, 0) == '\\' && lx->pos + 1 < lx->len) advance(lx);
+        advance(lx);
+    }
+
+    if (peek(lx, 0) != quote) {
+        error_at(lx, line, col, quote == '"' ? "string is never closed"
+                                             : "char literal is never closed");
+        return 0;
+    }
+    advance(lx);
+    return 1;
+}
+
+// Reads a whole # line, including lines joined with "\".
+static void read_directive(lexer_t *lx) {
+    while (lx->pos < lx->len && peek(lx, 0) != '\n') {
+        int splice = line_splice(lx);
+        if (splice) {
+            for (int i = 0; i < splice; i++) advance(lx);
+        } else if (peek(lx, 0) == '/' && peek(lx, 1) == '*') {
+            // a /* comment */ may run over several lines
+            advance(lx);
+            advance(lx);
+            while (lx->pos < lx->len &&
+                   !(peek(lx, 0) == '*' && peek(lx, 1) == '/')) {
+                advance(lx);
+            }
+            if (lx->pos < lx->len) {
+                advance(lx);
+                advance(lx);
+            }
+        } else {
+            advance(lx);
+        }
+    }
+
+    // Don't include a "\r" before the line ending in the token.
+    while (lx->pos > 0 && lx->src[lx->pos - 1] == '\r') {
+        lx->pos--;
+        lx->col--;
+    }
+}
+
+// Reads a number. Like C, this is loose: 0x1F, 1.5e-3, 10ull, 1.0f all
+// become one token; the C compiler checks they make sense.
+static void read_number(lexer_t *lx) {
+    for (;;) {
+        char c = peek(lx, 0);
+        char n = peek(lx, 1);
+        if ((c == 'e' || c == 'E' || c == 'p' || c == 'P') &&
+            (n == '+' || n == '-')) {
+            advance(lx);
+            advance(lx);
+        } else if (is_name_char(c) || c == '.') {
+            advance(lx);
+        } else {
+            break;
+        }
+    }
+}
+
+static void add_token(token_list_t *out, token_t tok) {
+    if (out->count == out->cap) {
+        size_t cap = out->cap ? out->cap * 2 : 256;
+        token_t *items = realloc(out->items, cap * sizeof *items);
+        if (!items) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        out->items = items;
+        out->cap = cap;
+    }
+    out->items[out->count++] = tok;
+}
+
+// Reads one token at the current position (spaces already skipped).
+// Returns 0 on error.
+static int read_token(lexer_t *lx, token_t *tok) {
+    char c = peek(lx, 0);
+    unsigned line = lx->line, col = lx->col;
+    size_t start = lx->pos;
+
+    if (c == '#' && lx->at_line_start) {
+        tok->kind = TOK_DIRECTIVE;
+        read_directive(lx);
+
+    } else if (is_name_start(c)) {
+        while (is_name_char(peek(lx, 0))) advance(lx);
+        tok->kind = TOK_NAME;
+
+        // String or char with a prefix: L"..", u"..", U"..", u8"..", L'..'
+        size_t n = lx->pos - start;
+        const char *s = lx->src + start;
+        char q = peek(lx, 0);
+        int prefix = (n == 1 && (s[0] == 'L' || s[0] == 'u' || s[0] == 'U')) ||
+                     (n == 2 && s[0] == 'u' && s[1] == '8');
+        if (prefix && (q == '"' || q == '\'')) {
+            if (!read_quoted(lx, line, col)) return 0;
+            tok->kind = q == '"' ? TOK_STRING : TOK_CHAR;
+        }
+
+    } else if (is_digit(c) || (c == '.' && is_digit(peek(lx, 1)))) {
+        tok->kind = TOK_NUMBER;
+        read_number(lx);
+
+    } else if (c == '"' || c == '\'') {
+        if (!read_quoted(lx, line, col)) return 0;
+        tok->kind = c == '"' ? TOK_STRING : TOK_CHAR;
+
+    } else if (c == '$') {
+        if (!is_name_start(peek(lx, 1))) {
+            error_at(lx, line, col, "$ must be followed by a name, like $set");
+            return 0;
+        }
+        advance(lx);
+        while (is_name_char(peek(lx, 0))) advance(lx);
+        tok->kind = TOK_OPNAME;
+
+    } else {
+        size_t count = sizeof puncts / sizeof puncts[0];
+        size_t i;
+        for (i = 0; i < count; i++) {
+            size_t n = strlen(puncts[i]);
+            if (lx->len - lx->pos >= n &&
+                memcmp(lx->src + lx->pos, puncts[i], n) == 0) {
+                for (size_t k = 0; k < n; k++) advance(lx);
+                break;
+            }
+        }
+        if (i == count) {
+            char msg[64];
+            if (c >= 33 && c <= 126) {
+                snprintf(msg, sizeof msg, "unexpected character '%c'", c);
+            } else {
+                snprintf(msg, sizeof msg, "unexpected byte 0x%02X",
+                         (unsigned)(unsigned char)c);
+            }
+            error_at(lx, line, col, msg);
+            return 0;
+        }
+        tok->kind = TOK_PUNCT;
+    }
+
+    tok->start = lx->src + start;
+    tok->len = lx->pos - start;
+    tok->line = line;
+    tok->col = col;
+    lx->at_line_start = 0;
+    return 1;
+}
+
+int lex(const char *path, const char *src, size_t len, token_list_t *out) {
+    lexer_t lx = {path, src, len, 0, 1, 1, 1};
+
+    for (;;) {
+        if (!skip_space(&lx)) return 0;
+
+        if (lx.pos >= lx.len) {
+            token_t eof = {TOK_EOF, src + lx.pos, 0, lx.line, lx.col};
+            add_token(out, eof);
+            return 1;
+        }
+
+        token_t tok;
+        if (!read_token(&lx, &tok)) return 0;
+        add_token(out, tok);
+    }
+}
+
+void token_list_free(token_list_t *list) {
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+    list->cap = 0;
+}
+
+int tok_is(const token_t *t, const char *text) {
+    size_t n = strlen(text);
+    return t->len == n && memcmp(t->start, text, n) == 0;
+}
+
+const char *token_kind_name(token_kind_t kind) {
+    switch (kind) {
+    case TOK_EOF:       return "EOF";
+    case TOK_NAME:      return "NAME";
+    case TOK_NUMBER:    return "NUMBER";
+    case TOK_STRING:    return "STRING";
+    case TOK_CHAR:      return "CHAR";
+    case TOK_PUNCT:     return "PUNCT";
+    case TOK_OPNAME:    return "OPNAME";
+    case TOK_DIRECTIVE: return "DIRECTIVE";
+    }
+    return "?";
+}

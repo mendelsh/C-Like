@@ -1,0 +1,49 @@
+#pragma once
+
+#include <stddef.h>
+
+// The lexer splits source text into tokens: names, numbers, strings,
+// operators, ...
+//
+// Spaces and comments are skipped. Tokens point into the source text
+// (they don't copy it), so later steps can copy whatever sits between
+// two tokens — spaces, comments — unchanged into the C output.
+
+typedef enum {
+    TOK_EOF,        // end of the file (always the last token)
+    TOK_NAME,       // foo, int, while  (keywords are names too, for now)
+    TOK_NUMBER,     // 42  0x1F  1.5e3  10u
+    TOK_STRING,     // "hi"  L"hi"  u8"hi"
+    TOK_CHAR,       // 'a'  '\n'
+    TOK_PUNCT,      // +  (  {  <<<  >>>=  ...
+    TOK_OPNAME,     // $set  (namespace function used as an operator)
+    TOK_DIRECTIVE,  // a whole # line, e.g. #include <stdio.h>
+} token_kind_t;
+
+typedef struct {
+    token_kind_t kind;
+    const char *start;   // points into the source text
+    size_t len;
+    unsigned line;
+    unsigned col;
+} token_t;
+
+typedef struct {
+    token_t *items;
+    size_t count;
+    size_t cap;
+} token_list_t;
+
+// Splits src into tokens, added to out (start with: token_list_t t = {0};).
+// The list always ends with a TOK_EOF token.
+// Returns 1 on success. On error prints "path:line:col: error: ..." and
+// returns 0.
+int lex(const char *path, const char *src, size_t len, token_list_t *out);
+
+void token_list_free(token_list_t *list);
+
+// Is this token exactly this text? e.g. tok_is(t, "<<<")
+int tok_is(const token_t *t, const char *text);
+
+// "NAME", "NUMBER", ... for printing.
+const char *token_kind_name(token_kind_t kind);

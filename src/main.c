@@ -4,9 +4,11 @@
 //   clc foo.cl            write foo.c, then run the C compiler to build foo
 //   clc -emit-c foo.cl    only write foo.c
 //   clc -print-c foo.cl   only print the C code (nothing is written)
+//   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
 //
 // Steps from foo.cl to C code:
 //   1. macro_translate: #macro ... #endmacro -> #define
+//   2. lex: split into tokens (not used for the output yet)
 //
 // The C compiler is "cc", or whatever the CC environment variable says.
 
@@ -14,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lexer.h"
 #include "macro.h"
 #include "util.h"
 
@@ -21,6 +24,7 @@ enum clc_mode {
     MODE_BUILD,     // write foo.c and run the C compiler
     MODE_EMIT_C,    // only write foo.c
     MODE_PRINT_C,   // only print the C code
+    MODE_TOKENS,    // only print the tokens
 };
 
 static void usage(void) {
@@ -28,7 +32,17 @@ static void usage(void) {
         "usage: clc [option] <file.cl>\n"
         "  (no option)   write file.c and build the program\n"
         "  -emit-c       only write file.c\n"
-        "  -print-c      only print the C code\n");
+        "  -print-c      only print the C code\n"
+        "  -tokens       only print the tokens\n");
+}
+
+// Prints one token per line: line:col KIND text
+static void print_tokens(const token_list_t *tokens) {
+    for (size_t i = 0; i < tokens->count; i++) {
+        const token_t *t = &tokens->items[i];
+        printf("%4u:%-3u %-9s %.*s\n", t->line, t->col,
+               token_kind_name(t->kind), (int)t->len, t->start);
+    }
 }
 
 // Writes the C code to out. The #line makes C compiler errors point at
@@ -64,6 +78,8 @@ int main(int argc, char **argv) {
             mode = MODE_EMIT_C;
         } else if (strcmp(arg, "-print-c") == 0) {
             mode = MODE_PRINT_C;
+        } else if (strcmp(arg, "-tokens") == 0) {
+            mode = MODE_TOKENS;
         } else if (arg[0] == '-') {
             fprintf(stderr, "clc: unknown option %s\n", arg);
             usage();
@@ -96,6 +112,22 @@ int main(int argc, char **argv) {
 
     strbuf_t c = {0};
     if (!macro_translate(cl_path, source, len, &c)) return 1;
+
+    token_list_t tokens = {0};
+    if (!lex(cl_path, c.data, c.len, &tokens)) return 1;
+
+    if (mode == MODE_TOKENS) {
+        print_tokens(&tokens);
+        token_list_free(&tokens);
+        strbuf_free(&c);
+        free(source);
+        free(base);
+        return 0;
+    }
+
+    // The tokens are not used for the output yet: that comes with the
+    // first feature that needs them.
+    token_list_free(&tokens);
 
     if (mode == MODE_PRINT_C) {
         int ok = write_c(stdout, cl_path, c.data, c.len);
