@@ -8,7 +8,8 @@
 //
 // Steps from foo.cl to C code:
 //   1. macro_translate: #macro ... #endmacro -> #define
-//   2. lex: split into tokens (not used for the output yet)
+//   2. lex: split into tokens
+//   3. emit_c: write the C code from the tokens
 //
 // The C compiler is "cc", or whatever the CC environment variable says.
 
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "emit.h"
 #include "lexer.h"
 #include "macro.h"
 #include "util.h"
@@ -110,24 +112,27 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    strbuf_t c = {0};
-    if (!macro_translate(cl_path, source, len, &c)) return 1;
+    strbuf_t macros_done = {0};
+    if (!macro_translate(cl_path, source, len, &macros_done)) return 1;
+    // An empty file gives no text at all; use "" so we always have a string.
+    const char *code = macros_done.data ? macros_done.data : "";
 
     token_list_t tokens = {0};
-    if (!lex(cl_path, c.data, c.len, &tokens)) return 1;
+    if (!lex(cl_path, code, macros_done.len, &tokens)) return 1;
 
     if (mode == MODE_TOKENS) {
         print_tokens(&tokens);
         token_list_free(&tokens);
-        strbuf_free(&c);
+        strbuf_free(&macros_done);
         free(source);
         free(base);
         return 0;
     }
 
-    // The tokens are not used for the output yet: that comes with the
-    // first feature that needs them.
+    strbuf_t c = {0};
+    emit_c(code, &tokens, &c);
     token_list_free(&tokens);
+    strbuf_free(&macros_done);
 
     if (mode == MODE_PRINT_C) {
         int ok = write_c(stdout, cl_path, c.data, c.len);
