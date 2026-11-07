@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
     }
 
     strbuf_t c = {0};
-    emit_c(cl_path, code, &tokens, tree, &c);
+    if (!emit_c(cl_path, code, &tokens, tree, &c)) return 1;
     node_free(tree);
     token_list_free(&tokens);
     strbuf_free(&macros_done);

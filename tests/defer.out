@@ -1,0 +1,26 @@
+read_then_clear: 42, value now 0
+order: body
+order: 2nd defer, runs first
+order: 1st defer, runs last
+nested: in block
+nested: inner
+nested: after block
+nested: outer
+void_return: early
+void_return: defer
+void_return: late
+void_return: defer
+loop body 0
+loop end 0
+loop end 1
+loop body 2
+loop end 2
+loop end 3
+while: n = 3
+switch: case 1
+switch: case 1 defer
+switch: default
+heap: 14
+rot: defer block
+rot: defer inside defer
+rot: 3

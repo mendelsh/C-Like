@@ -35,6 +35,7 @@ typedef enum {
     NODE_BREAK,
     NODE_CONTINUE,
     NODE_GOTO,      // goto name;  (goto *p; has the expression as kid)
+    NODE_DEFER,     // defer statement;  kid: the statement (runs later)
 
     // --- expressions (expr.c) ---
     NODE_NAME,      // x

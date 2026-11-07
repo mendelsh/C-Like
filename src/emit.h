@@ -19,6 +19,11 @@
 //     a <<< n   ->  cl_rotl_const(a, n)  a >>> n   ->  cl_rotr_const(a, n)
 // The helpers are written at the top of the output, only if used.
 //
+//     defer stmt;   the statement is copied to every place where its
+//                   { } block is left (see defer.c)
+//
 // tree->flags and its nodes' flags are used (changed) while writing.
-void emit_c(const char *path, const char *src, const token_list_t *tokens,
-            node_t *tree, strbuf_t *out);
+// Returns 1 on success. On error prints "path:line:col: error: ..." and
+// returns 0.
+int emit_c(const char *path, const char *src, const token_list_t *tokens,
+           node_t *tree, strbuf_t *out);

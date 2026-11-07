@@ -1,10 +1,9 @@
-#include "emit.h"
+// Writing the C output: copying tokens, and <<< >>> (rotate).
+// defer is in defer.c.
 
-// node->flags used here
-enum {
-    HAS_ROTATE = 1,   // this node or a node inside it is <<< >>> <<<= >>>=
-    NEEDS_CONST = 2,  // C needs a constant here (file level, static, case)
-};
+#include "emit_internal.h"
+
+#include <stdio.h>
 
 // Written at the top of the C output when the file uses <<< or >>>.
 //
@@ -84,13 +83,6 @@ static const char *rotate_helpers =
     "#define cl_rotr_const(x, n) CL_ROT_CONST_(x, n, >>, <<)\n"
     "/* ---- end of c-like helpers ---- */\n";
 
-typedef struct {
-    const char *src;
-    const token_t *toks;
-    strbuf_t *out;
-    const char *pos;   // everything in src before pos is already written
-} emitter_t;
-
 // ------------------------------------------------------------------
 // Step 1: mark the nodes
 // ------------------------------------------------------------------
@@ -117,11 +109,13 @@ static int decl_needs_const(const node_t *decl, const token_t *toks) {
     return 0;
 }
 
-// Sets HAS_ROTATE and NEEDS_CONST on n and everything inside it.
-// Returns 1 if there is a rotate in n.
-static int mark(node_t *n, const token_t *toks, int needs_const) {
+// Sets HAS_ROTATE, HAS_DEFER and NEEDS_CONST on n and everything inside
+// it. Returns the HAS_ROTATE / HAS_DEFER flags found in n.
+static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     if (needs_const) n->flags |= NEEDS_CONST;
-    int found = is_rotate(n, toks);
+    unsigned found = 0;
+    if (is_rotate(n, toks)) found |= HAS_ROTATE;
+    if (n->kind == NODE_DEFER) found |= HAS_DEFER;
 
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
@@ -131,10 +125,10 @@ static int mark(node_t *n, const token_t *toks, int needs_const) {
         if (n->kind == NODE_CASE) kid_const = 1;
         if (n->kind == NODE_DECL && decl_needs_const(n, toks)) kid_const = 1;
 
-        if (mark(kid, toks, kid_const)) found = 1;
+        found |= mark(kid, toks, kid_const);
     }
 
-    if (found) n->flags |= HAS_ROTATE;
+    n->flags |= found;
     return found;
 }
 
@@ -142,23 +136,25 @@ static int mark(node_t *n, const token_t *toks, int needs_const) {
 // Step 2: write the output
 // ------------------------------------------------------------------
 
-// Writes src from pos up to `to`.
-static void copy_to(emitter_t *e, const char *to) {
+void emit_error(emitter_t *e, size_t i, const char *msg) {
+    if (e->failed) return;
+    const token_t *t = &e->toks[i];
+    fprintf(stderr, "%s:%u:%u: error: %s\n", e->path, t->line, t->col, msg);
+    e->failed = 1;
+}
+
+void copy_to(emitter_t *e, const char *to) {
     strbuf_add(e->out, e->pos, (size_t)(to - e->pos));
     e->pos = to;
 }
 
-// Writes tokens first .. end-1, each with the text before it.
-static void copy_tokens(emitter_t *e, size_t first, size_t end) {
+void copy_tokens(emitter_t *e, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
         copy_to(e, e->toks[i].start + e->toks[i].len);
     }
 }
 
-// The text from pos up to `to`: dropped if it is only spaces, else
-// written (so comments and line endings are kept, and line numbers stay
-// right).
-static void skip_spaces_to(emitter_t *e, const char *to) {
+void skip_spaces_to(emitter_t *e, const char *to) {
     for (const char *c = e->pos; c < to; c++) {
         if (*c != ' ' && *c != '\t') {
             copy_to(e, to);
@@ -177,8 +173,6 @@ static int has_brace(const emitter_t *e, const node_t *n) {
     }
     return 0;
 }
-
-static void emit_node(emitter_t *e, node_t *n);
 
 static void emit_arg(emitter_t *e, node_t *n) {
     int wrap = has_brace(e, n);
@@ -218,10 +212,8 @@ static void emit_rotate(emitter_t *e, node_t *n) {
     strbuf_add_str(e->out, ")");
 }
 
-// Writes the tokens of n (with the text before each), rewriting the
-// rotates inside it.
-static void emit_node(emitter_t *e, node_t *n) {
-    if (!(n->flags & HAS_ROTATE)) {
+void emit_node(emitter_t *e, node_t *n) {
+    if (!(n->flags & (HAS_ROTATE | HAS_DEFER))) {
         copy_tokens(e, n->first, n->last + 1);
         return;
     }
@@ -229,12 +221,17 @@ static void emit_node(emitter_t *e, node_t *n) {
         emit_rotate(e, n);
         return;
     }
+    if (n->kind == NODE_FUNC && (n->flags & HAS_DEFER)) {
+        emit_func_with_defer(e, n);
+        return;
+    }
 
-    // Copy the tokens between the kids as-is; go into kids with a rotate.
+    // Copy the tokens between the kids as-is; go into kids that need
+    // rewriting.
     size_t next = n->first;
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
-        if (!(kid->flags & HAS_ROTATE)) continue;
+        if (!(kid->flags & (HAS_ROTATE | HAS_DEFER))) continue;
         copy_tokens(e, next, kid->first);
         emit_node(e, kid);
         next = kid->last + 1;
@@ -242,11 +239,11 @@ static void emit_node(emitter_t *e, node_t *n) {
     copy_tokens(e, next, n->last + 1);
 }
 
-void emit_c(const char *path, const char *src, const token_list_t *tokens,
-            node_t *tree, strbuf_t *out) {
-    emitter_t e = {src, tokens->items, out, src};
+int emit_c(const char *path, const char *src, const token_list_t *tokens,
+           node_t *tree, strbuf_t *out) {
+    emitter_t e = {path, src, tokens->items, out, src, NULL, 0};
 
-    if (mark(tree, tokens->items, 0)) {
+    if (mark(tree, tokens->items, 0) & HAS_ROTATE) {
         strbuf_add_str(out, rotate_helpers);
     }
 
@@ -258,4 +255,5 @@ void emit_c(const char *path, const char *src, const token_list_t *tokens,
     // The file node ends with the EOF token, which sits at the very end
     // of src, so this also writes the text after the last real token.
     emit_node(&e, tree);
+    return !e.failed;
 }

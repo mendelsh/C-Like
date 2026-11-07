@@ -548,6 +548,12 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
             goto fail;
         }
         i = stop + 1;
+    } else if (is_name(t, "defer")) {
+        // defer statement;  — the statement is run when the block ends
+        n = new_node(NODE_DEFER, i, i);
+        i++;
+        if (!add_statement(p, &i, n)) goto fail;
+        n->last = i - 1;     // includes the ; of an expression statement
     } else if (is_name(t, "else")) {
         error_at(p, i, "else without if");
         return NULL;
@@ -665,6 +671,7 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_BREAK:        return "break";
     case NODE_CONTINUE:     return "continue";
     case NODE_GOTO:         return "goto";
+    case NODE_DEFER:        return "defer";
     case NODE_NAME:         return "name";
     case NODE_NUMBER:       return "number";
     case NODE_STRING:       return "string";
