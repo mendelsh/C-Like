@@ -6,6 +6,7 @@
 //   clc -print-c foo.cl   only print the C code (nothing is written)
 //   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
 //   clc -ast foo.cl       only print the tree (to see what the parser does)
+//   clc -types foo.cl     only print every expression with its type
 //   clc -facts            show what clc knows about the platform (type
 //                         sizes, what uint64_t is, ...; see platform.h)
 //   clc -run foo.cl a b   build foo with -O2, then run it with arguments a b
@@ -35,6 +36,7 @@
 #include "load.h"
 #include "parser.h"
 #include "platform.h"
+#include "types.h"
 #include "util.h"
 
 enum clc_mode {
@@ -43,6 +45,7 @@ enum clc_mode {
     MODE_PRINT_C,   // only print the C code
     MODE_TOKENS,    // only print the tokens
     MODE_AST,       // only print the tree
+    MODE_TYPES,     // only print the expressions' types
     MODE_RUN,       // build, then run the program
 };
 
@@ -54,6 +57,7 @@ static void usage(void) {
         "  -print-c      only print the C code\n"
         "  -tokens       only print the tokens\n"
         "  -ast          only print the tree\n"
+        "  -types        only print every expression with its type\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.cl\n"
         "                go to the program\n"
@@ -140,6 +144,8 @@ int main(int argc, char **argv) {
             mode = MODE_TOKENS;
         } else if (strcmp(arg, "-ast") == 0) {
             mode = MODE_AST;
+        } else if (strcmp(arg, "-types") == 0) {
+            mode = MODE_TYPES;
         } else if (arg[0] == '-') {
             fprintf(stderr, "clc: unknown option %s\n", arg);
             usage();
@@ -174,11 +180,19 @@ int main(int argc, char **argv) {
     }
 
     program_t prog = {0};
-    if (!load_program(cl_path, &prog, mode != MODE_AST)) return 1;
+    if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES)) {
+        return 1;
+    }
     cl_file_t *root = prog.files[0];
 
     // -ast: the tree of this file (its imports are loaded, so names like
     // bitset.t are known)
+    if (mode == MODE_TYPES) {
+        print_types(root);
+        program_free(&prog);
+        free(base);
+        return 0;
+    }
     if (mode == MODE_AST) {
         node_print(root->tree, &root->tokens);
         program_free(&prog);

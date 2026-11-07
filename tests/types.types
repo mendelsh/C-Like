@@ -1,0 +1,74 @@
+  13:5   (void)42                             void
+  13:11    42                                 int
+  14:5   (void)2147483648                     void
+  14:11    2147483648                         long
+  15:5   (void)0xFFFFFFFF                     void
+  15:11    0xFFFFFFFF                         unsigned int
+  16:5   (void)10u                            void
+  16:11    10u                                unsigned int
+  17:5   (void)10ul                           void
+  17:11    10ul                               unsigned long
+  18:5   (void)10ll                           void
+  18:11    10ll                               long long
+  19:5   (void)077                            void
+  19:11    077                                int
+  20:5   (void)1.5                            void
+  20:11    1.5                                double
+  21:5   (void)1.5f                           void
+  21:11    1.5f                               float
+  22:5   (void)'a'                            void
+  22:11    'a'                                int
+  23:5   (void)L'a'                           void
+  23:11    L'a'                               wchar_t
+  24:5   (void)"hi"                           void
+  24:11    "hi"                               char *
+  27:24  0                                    int
+  28:22  0                                    int
+  29:21  "x"                                  char *
+  30:20  0                                    int
+  31:16  sizeof big                           size_t
+  31:23    big                                uint64_t
+  32:16  0                                    int
+  33:15  make()                               struct point
+  33:15    make                               ?
+  34:17  &p                                   struct point *
+  34:18    p                                  struct point
+  35:15  RED                                  int
+  36:17  stdout                               ?
+  37:20  0                                    int
+  39:5   (void)uc                             void
+  39:11    uc                                 unsigned char
+  39:15  (void)ld                             void
+  39:21    ld                                 long double
+  39:25  (void)s[0]                           void
+  39:31    s[0]                               char
+  39:31      s                                char *
+  39:33      0                                int
+  39:37  (void)big                            void
+  39:43    big                                uint64_t
+  39:48  (void)n                              void
+  39:54    n                                  size_t
+  39:57  (void)mine                           void
+  39:63    mine                               u64
+  40:5   (void)pp.x                           void
+  40:11    pp.x                               int
+  40:11      pp                               struct point *
+  40:17  (void)c                              void
+  40:23    c                                  enum color
+  40:26  (void)out                            void
+  40:32    out                                FILE *
+  40:37  (void)arr[1]                         void
+  40:43    arr[1]                             int
+  40:43      arr                              int *
+  40:47      1                                int
+  40:51  (void)*pp                            void
+  40:57    *pp                                struct point
+  40:58      pp                               struct point *
+  41:5   (void)(uint8_t)1                     void
+  41:11    (uint8_t)1                         uint8_t
+  41:20      1                                int
+  42:5   (void)(n + 1)                        void
+  42:11    (n + 1)                            ?
+  42:12      n + 1                            ?
+  42:12        n                              size_t
+  42:16        1                              int

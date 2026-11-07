@@ -49,3 +49,7 @@
 // Runs after module_renames() (it uses f->replace). Returns 0 on error
 // (after printing it).
 int type_rewrites(cl_file_t *f);
+
+// clc -types: prints every expression of f with its type ("?" when the
+// compiler can't tell). Changes nothing.
+void print_types(cl_file_t *f);

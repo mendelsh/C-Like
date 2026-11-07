@@ -17,4 +17,5 @@ tests/**
 !tests/**/*.out
 !tests/**/*.ast
 !tests/**/*.err
+!tests/**/*.types
 !tests/run.sh

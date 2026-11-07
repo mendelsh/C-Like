@@ -11,7 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ctypes.h"
 #include "parser.h"
+#include "platform.h"
 
 // ------------------------------------------------------------------
 // Small helpers
@@ -146,19 +148,13 @@ static int find_part(const token_t *toks, size_t first, size_t close,
 // Types
 // ------------------------------------------------------------------
 
-// A type the compiler knows: declared in `file`, named by token `tok`
-// there (a typedef's name, or a struct tag right before its { body }),
-// with `depth` * (t **p -> 2). file NULL: not known.
-typedef struct {
-    const cl_file_t *file;
-    size_t tok;
-    int depth;
-} ctype_t;
-
-static const ctype_t UNKNOWN = {NULL, 0, 0};
+// Types: ctype_t (see ctypes.h). A struct / union / enum / typedef is
+// T_NAMED: declared in `file`, named by token `tok` there (a typedef's
+// name, or a struct tag right before its { body }).
 
 static int same_type(ctype_t a, ctype_t b) {
-    return a.file && a.file == b.file && a.tok == b.tok;
+    return a.base == T_NAMED && b.base == T_NAMED && a.file == b.file &&
+           a.tok == b.tok;
 }
 
 // The files whose top-level types can be seen from f: f itself and the
@@ -167,7 +163,7 @@ static const cl_file_t *seen_file(const cl_file_t *f, size_t k) {
     return k == 0 ? f : f->imp_modules[k - 1];
 }
 
-// The definition of  struct tag { ... }  seen from f: sets *file and
+// The definition of  struct / union / enum tag { ... }  seen from f: sets *file and
 // *tag (the tag token in the definition). Returns 0 if not found.
 static int find_tag(const cl_file_t *f, const token_t *tag,
                     const cl_file_t **file, size_t *tok) {
@@ -178,7 +174,8 @@ static int find_tag(const cl_file_t *f, const token_t *tag,
             const node_t *d = g->tree->kids[i];
             if (d->kind != NODE_DECL) continue;
             for (size_t j = d->first; j + 2 <= d->last; j++) {
-                if ((is_name(&toks[j], "struct") || is_name(&toks[j], "union")) &&
+                if ((is_name(&toks[j], "struct") || is_name(&toks[j], "union") ||
+                     is_name(&toks[j], "enum")) &&
                     same_text(&toks[j + 1], tag) && is_punct(&toks[j + 2], "{")) {
                     *file = g;
                     *tok = j + 1;
@@ -233,22 +230,29 @@ static int typedef_depth(const cl_file_t *g, size_t tok) {
 }
 
 // The type named at token i of file f (depth: the * inside a typedef):
-//   struct tag / union tag   ->  its definition
+//   int, unsigned long, char, ...  ->  built in
+//   struct / union / enum tag       ->  its definition
 //   bitset.t, t (a module type: f->replace has its C name)
 //   t (a typedef at the top of f)
-//   tag (a struct / union name without the word struct)
+//   tag (a struct / union / enum name without the word struct)
+//   uint64_t, size_t, ...           ->  standard (platform facts)
+//   anything else                   ->  unknown (its name kept for messages)
 static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     const token_t *toks = f->tokens.items;
-    ctype_t t = UNKNOWN;
+    ctype_t t = UNKNOWN_TYPE;
     if (i == NO_TOKEN) return t;
 
-    if (is_name(&toks[i], "struct") || is_name(&toks[i], "union")) {
+    if (is_builtin_word(&toks[i])) return builtin_type(toks, i, f->tokens.count);
+
+    if (is_name(&toks[i], "struct") || is_name(&toks[i], "union") ||
+        is_name(&toks[i], "enum")) {
         if (toks[i + 1].kind != TOK_NAME) return t;
         if (is_punct(&toks[i + 2], "{")) {           // defined right here
+            t.base = T_NAMED;
             t.file = f;
             t.tok = i + 1;
-        } else {
-            find_tag(f, &toks[i + 1], &t.file, &t.tok);
+        } else if (find_tag(f, &toks[i + 1], &t.file, &t.tok)) {
+            t.base = T_NAMED;
         }
         return t;
     }
@@ -263,6 +267,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
             for (size_t j = 0; j < m->top_count; j++) {
                 if (m->top_is_type[j] &&
                     is_c_name(c, m->module, &m->tokens.items[m->top[j]])) {
+                    t.base = T_NAMED;
                     t.file = m;
                     t.tok = m->top[j];
                     t.depth = typedef_depth(m, t.tok);
@@ -275,19 +280,28 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
 
     size_t td = find_typedef(f, &toks[i]);
     if (td != NO_TOKEN) {
+        t.base = T_NAMED;
         t.file = f;
         t.tok = td;
         t.depth = typedef_depth(f, td);
         return t;
     }
     // point  ->  struct point { ... }  (struct names work without "struct")
-    find_tag(f, &toks[i], &t.file, &t.tok);
+    if (find_tag(f, &toks[i], &t.file, &t.tok)) {
+        t.base = T_NAMED;
+        return t;
+    }
+    t = std_type(&toks[i]);                          // uint64_t, size_t, ...
+    if (t.base == T_UNKNOWN) {
+        t.name = toks[i].start;                      // FILE: unknown, but
+        t.name_len = toks[i].len;                    // say its name
+    }
     return t;
 }
 
 // Is t one of its module's types (then x.name() looks in that module)?
 static int is_module_type(ctype_t t) {
-    if (!t.file || !t.file->module) return 0;
+    if (t.base != T_NAMED || !t.file->module) return 0;
     for (size_t i = 0; i < t.file->top_count; i++) {
         if (t.file->top[i] == t.tok && t.file->top_is_type[i]) return 1;
     }
@@ -299,7 +313,7 @@ static int is_module_type(ctype_t t) {
 static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
                              size_t name) {
     const token_t *toks = f->tokens.items;
-    if (is_punct(&toks[name + 1], "(")) return UNKNOWN;   // a function
+    if (is_punct(&toks[name + 1], "(")) return UNKNOWN_TYPE;   // a function
     ctype_t t = resolve_type(f, type_token(toks, first, name));
     t.depth += stars(toks, part, name) + array_dims(toks, name);
     return t;
@@ -308,8 +322,10 @@ static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
 // The { body } of struct type t: sets *file, *open, *close.
 static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
                        size_t *close) {
+    if (t.base != T_NAMED) return 0;
     const cl_file_t *g = t.file;
     const token_t *toks = g->tokens.items;
+    if (t.tok > 0 && is_name(&toks[t.tok - 1], "enum")) return 0;   // no fields
 
     if (is_punct(&toks[t.tok + 1], "{")) {             // struct tag { ... }
         *file = g;
@@ -326,15 +342,17 @@ static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
         if (base != NO_TOKEN && !is_name(&toks[base], "struct") &&
             !is_name(&toks[base], "union")) {
             ctype_t b = resolve_type(g, base);
-            return b.file && b.tok != t.tok && struct_body(b, file, open, close);
+            return b.base == T_NAMED && b.tok != t.tok &&
+                   struct_body(b, file, open, close);
         }
         for (size_t j = d->first; j < t.tok; j++) {
             if (!is_name(&toks[j], "struct") && !is_name(&toks[j], "union")) continue;
             size_t k = j + 1;
             if (toks[k].kind == TOK_NAME) {
                 if (!is_punct(&toks[k + 1], "{")) {      // typedef struct tag t;
-                    ctype_t tag = UNKNOWN;
+                    ctype_t tag = UNKNOWN_TYPE;
                     if (!find_tag(g, &toks[k], &tag.file, &tag.tok)) return 0;
+                    tag.base = T_NAMED;
                     return struct_body(tag, file, open, close);
                 }
                 k++;
@@ -349,11 +367,11 @@ static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
     return 0;
 }
 
-// The type of field `field` of struct type t (UNKNOWN if none).
+// The type of field `field` of struct type t (UNKNOWN_TYPE if none).
 static ctype_t field_type(ctype_t t, const token_t *field) {
     const cl_file_t *g;
     size_t open, close;
-    if (!t.file || !struct_body(t, &g, &open, &close)) return UNKNOWN;
+    if (!struct_body(t, &g, &open, &close)) return UNKNOWN_TYPE;
 
     const token_t *toks = g->tokens.items;
     size_t part = open + 1;
@@ -376,14 +394,14 @@ static ctype_t field_type(ctype_t t, const token_t *field) {
             part = i + 1;
         }
     }
-    return UNKNOWN;
+    return UNKNOWN_TYPE;
 }
 
 // Does struct type t have a field with the text of `field`?
 static int has_field(ctype_t t, const token_t *field) {
     const cl_file_t *g;
     size_t open, close;
-    if (!t.file || !struct_body(t, &g, &open, &close)) return 0;
+    if (!struct_body(t, &g, &open, &close)) return 0;
     const token_t *toks = g->tokens.items;
     size_t part = open + 1;
     for (size_t i = open + 1; i <= close; i++) {
@@ -439,7 +457,7 @@ static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
                          int want_function) {
     const token_t *toks = g->tokens.items;
     int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
-    if (is_function != want_function) return UNKNOWN;
+    if (is_function != want_function) return UNKNOWN_TYPE;
 
     size_t part = item->first;
     if (item->kind == NODE_DECL) {
@@ -497,7 +515,7 @@ static int param_part(const token_t *toks, const node_t *func, size_t param,
 
 static ctype_t param_type(const cl_file_t *g, const node_t *func, size_t param) {
     size_t first, end;
-    if (!param_part(g->tokens.items, func, param, &first, &end)) return UNKNOWN;
+    if (!param_part(g->tokens.items, func, param, &first, &end)) return UNKNOWN_TYPE;
     return declared_type(g, first, first, param);
 }
 
@@ -517,6 +535,8 @@ typedef struct {
     size_t count;
     size_t cap;
     int failed;
+    int print;           // clc -types: print types, change nothing
+    int indent;
 } walker_t;
 
 static void add_var(walker_t *w, size_t tok, ctype_t type) {
@@ -539,6 +559,58 @@ static void error_w(walker_t *w, size_t i, const char *msg) {
 }
 
 static ctype_t expr_type(walker_t *w, const node_t *n);
+
+// Is t (with the text `name`) one of the constants in an enum { } at the
+// top of g?
+static int enum_in(const cl_file_t *g, const char *name, size_t len) {
+    const token_t *toks = g->tokens.items;
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *d = g->tree->kids[i];
+        if (d->kind != NODE_DECL) continue;
+        for (size_t j = d->first; j < d->last; j++) {
+            if (!is_name(&toks[j], "enum")) continue;
+            size_t k = j + 1;
+            if (toks[k].kind == TOK_NAME) k++;
+            if (!is_punct(&toks[k], "{")) continue;
+            size_t close = match(toks, k);
+            for (size_t c = k + 1; c < close; c++) {
+                // a constant: a name right after { or ,
+                if (toks[c].kind == TOK_NAME && toks[c].len == len &&
+                    memcmp(toks[c].start, name, len) == 0 &&
+                    (is_punct(&toks[c - 1], "{") || is_punct(&toks[c - 1], ","))) {
+                    return 1;
+                }
+            }
+            j = close;
+        }
+    }
+    return 0;
+}
+
+// Is token i of f an enum constant (RED, geo.RED, or RED from a module
+// imported as _)?
+static int is_enum_constant(const cl_file_t *f, size_t i) {
+    const token_t *t = &f->tokens.items[i];
+    const char *dot = memchr(t->start, '.', t->len);
+    if (dot) {                                       // geo.RED
+        size_t plen = (size_t)(dot - t->start);
+        for (size_t k = 0; k < f->imp_count; k++) {
+            const char *p = f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
+                return enum_in(f->imp_modules[k], dot + 1, t->len - plen - 1);
+            }
+        }
+        return 0;
+    }
+    const char *c = f->replace ? f->replace[i] : NULL;
+    for (size_t k = 0; k <= f->imp_count; k++) {
+        const cl_file_t *g = seen_file(f, k);
+        if (c ? (g->module && is_c_name(c, g->module, t)) : g == f) {
+            return enum_in(g, t->start, t->len);
+        }
+    }
+    return 0;
+}
 
 // x.name(...) where x's type is a module type: the module function
 // `name`, or NULL (then it's plain C: a field or an error for C).
@@ -578,12 +650,18 @@ static const node_t *op_function(walker_t *w, const node_t *n, ctype_t *xt) {
     return item;
 }
 
-// The type of expression n, if it can be worked out (UNKNOWN if not).
+// The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).
 static ctype_t expr_type(walker_t *w, const node_t *n) {
     const token_t *toks = w->toks;
-    ctype_t t = UNKNOWN;
+    ctype_t t = UNKNOWN_TYPE;
 
     switch (n->kind) {
+    case NODE_NUMBER:
+    case NODE_CHAR:
+    case NODE_STRING:
+        return literal_type(&toks[n->first]);
+    case NODE_SIZEOF:                                // sizeof x: size_t
+        return std_type_of(STD_SIZE_T);
     case NODE_NAME: {
         const var_t *v = find_var(w, &toks[n->first]);
         if (v) return v->type;
@@ -592,6 +670,11 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         size_t name;
         if (module_item(w->f, n->first, &m, &item, &name)) {
             return item_type(m, item, name, 0);
+        }
+        if (is_enum_constant(w->f, n->first)) {
+            ctype_t e = UNKNOWN_TYPE;            // enum constants are int
+            e.base = T_INT;
+            return e;
         }
         return t;
     }
@@ -626,7 +709,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     }
     case NODE_INDEX:
         t = expr_type(w, n->kids[0]);
-        if (t.depth == 0) return UNKNOWN;
+        if (t.depth == 0) return UNKNOWN_TYPE;
         t.depth--;
         return t;
     case NODE_UNARY:
@@ -636,9 +719,8 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
             return f ? item_type(xt.file, f, f->name, 1) : t;
         }
         t = expr_type(w, n->kids[0]);
-        if (!t.file) return t;
         if (is_punct(&toks[n->op], "*")) {
-            if (t.depth == 0) return UNKNOWN;
+            if (t.depth == 0) return UNKNOWN_TYPE;
             t.depth--;
             return t;
         }
@@ -646,7 +728,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
             t.depth++;
             return t;
         }
-        return UNKNOWN;
+        return UNKNOWN_TYPE;
     case NODE_CAST:
     case NODE_COMPOUND: {
         const node_t *type = n->kids[0];
@@ -942,7 +1024,38 @@ static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
     return d->first;
 }
 
+static void visit_node(walker_t *w, const node_t *n);
+
+// Expressions whose type -types prints (not type names or { } lists).
+static int is_value(const node_t *n) {
+    return n->kind >= NODE_NAME && n->kind != NODE_TYPE &&
+           n->kind != NODE_INIT_LIST && n->kind != NODE_DESIGNATED &&
+           n->kind != NODE_GENERIC_CASE;
+}
+
+// clc -types: one line per expression: where, the expression, its type.
+static void print_type(walker_t *w, const node_t *n) {
+    char text[64];
+    expr_text(w, n, text, sizeof text);
+    strbuf_t type = {0};
+    type_text(expr_type(w, n), &type);
+    const token_t *t = &w->toks[n->first];
+    printf("%4u:%-3u %*s%-*s %s\n", t->line, t->col, w->indent * 2, "",
+           36 - w->indent * 2 > 8 ? 36 - w->indent * 2 : 8, text, type.data);
+    strbuf_free(&type);
+}
+
 static void visit(walker_t *w, const node_t *n) {
+    int value = w->print && is_value(n);
+    if (value) {
+        print_type(w, n);
+        w->indent++;
+    }
+    visit_node(w, n);
+    if (value) w->indent--;
+}
+
+static void visit_node(walker_t *w, const node_t *n) {
     size_t mark = w->count;
 
     switch (n->kind) {
@@ -956,6 +1069,7 @@ static void visit(walker_t *w, const node_t *n) {
         // in C a name is known right after its declarator, so add first
         for (size_t i = 0; i < n->name_count; i++) {
             size_t name = n->names[i];
+            if (is_punct(&w->toks[name + 1], "(")) continue;   // a function
             add_var(w, name, declared_type(w->f, n->first,
                                            part_start(w->toks, n, name), name));
         }
@@ -971,7 +1085,7 @@ static void visit(walker_t *w, const node_t *n) {
             // (the receiver rewrite handles pointers), so skip the member
             visit(w, callee->kids[0]);
             for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
-            receiver_call(w, n);
+            if (!w->print) receiver_call(w, n);
         } else {
             for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         }
@@ -979,12 +1093,12 @@ static void visit(walker_t *w, const node_t *n) {
     }
     case NODE_MEMBER:
         visit(w, n->kids[0]);
-        dot_on_pointer(w, n);
+        if (!w->print) dot_on_pointer(w, n);
         return;
     case NODE_BINARY:
     case NODE_UNARY:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
-        if (w->toks[n->op].kind == TOK_OPNAME) operator_call(w, n);
+        if (!w->print && w->toks[n->op].kind == TOK_OPNAME) operator_call(w, n);
         return;
     default:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
@@ -994,8 +1108,14 @@ static void visit(walker_t *w, const node_t *n) {
     if (n->kind != NODE_FILE) w->count = mark;   // locals end with the block
 }
 
+void print_types(cl_file_t *f) {
+    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 1, 0};
+    visit(&w, f->tree);
+    free(w.vars);
+}
+
 int type_rewrites(cl_file_t *f) {
-    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0};
+    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 0, 0};
     visit(&w, f->tree);
     free(w.vars);
     return !w.failed;

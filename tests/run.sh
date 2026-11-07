@@ -11,6 +11,9 @@
 #                         what it prints must match this file
 #   NAME.ast / main.ast   clc -ast output must match this file
 #                         (lets us test syntax that can't be compiled yet)
+#   NAME.types            clc -types output must match this file (the
+#                         types depend on the platform: these files are
+#                         for 64-bit Linux / macOS)
 #
 # Error tests: tests/errors/NAME.cl with tests/errors/NAME.err, the exact
 # error output clc must give for it. A .cl file in tests/errors/ without
@@ -21,6 +24,8 @@
 
 CLC=build/clc
 WORK=build/tests
+# platform facts cache for the tests (not ~/.cache/clc)
+export CLC_CACHE=build/cache
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -48,8 +53,9 @@ run_test() {
     work="$WORK/$name"
     ok=1
 
-    if [ ! -f "$dir/$base.out" ] && [ ! -f "$dir/$base.ast" ]; then
-        echo "FAIL $name: needs $dir/$base.out or $dir/$base.ast"
+    if [ ! -f "$dir/$base.out" ] && [ ! -f "$dir/$base.ast" ] &&
+       [ ! -f "$dir/$base.types" ]; then
+        echo "FAIL $name: needs $dir/$base.out, .ast or .types"
         fail=$((fail + 1))
         return
     fi
@@ -69,6 +75,11 @@ run_test() {
         # use the tests/ path, so the tree shows the same file name
         "$CLC" -ast "$dir/$base.cl" > "$work/ast" 2>&1
         check "$name" tree "$dir/$base.ast" "$work/ast" || ok=0
+    fi
+
+    if [ "$ok" -eq 1 ] && [ -f "$dir/$base.types" ]; then
+        "$CLC" -types "$dir/$base.cl" > "$work/types" 2>&1
+        check "$name" types "$dir/$base.types" "$work/types" || ok=0
     fi
 
     if [ "$ok" -eq 1 ]; then
