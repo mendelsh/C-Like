@@ -1,0 +1,7 @@
+file
+  function add  (lines 18-20)
+    block  (lines 18-20)
+  function say  (lines 24-28)
+    block  (lines 24-28)
+  function main  (lines 30-35)
+    block  (lines 30-35)

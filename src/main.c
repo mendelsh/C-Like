@@ -5,11 +5,13 @@
 //   clc -emit-c foo.cl    only write foo.c
 //   clc -print-c foo.cl   only print the C code (nothing is written)
 //   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
+//   clc -ast foo.cl       only print the tree (to see what the parser does)
 //
 // Steps from foo.cl to C code:
 //   1. macro_translate: #macro ... #endmacro -> #define
 //   2. lex: split into tokens
-//   3. emit_c: write the C code from the tokens
+//   3. parse: build a tree from the tokens (not used for the output yet)
+//   4. emit_c: write the C code from the tokens
 //
 // The C compiler is "cc", or whatever the CC environment variable says.
 
@@ -20,6 +22,7 @@
 #include "emit.h"
 #include "lexer.h"
 #include "macro.h"
+#include "parser.h"
 #include "util.h"
 
 enum clc_mode {
@@ -27,6 +30,7 @@ enum clc_mode {
     MODE_EMIT_C,    // only write foo.c
     MODE_PRINT_C,   // only print the C code
     MODE_TOKENS,    // only print the tokens
+    MODE_AST,       // only print the tree
 };
 
 static void usage(void) {
@@ -35,7 +39,8 @@ static void usage(void) {
         "  (no option)   write file.c and build the program\n"
         "  -emit-c       only write file.c\n"
         "  -print-c      only print the C code\n"
-        "  -tokens       only print the tokens\n");
+        "  -tokens       only print the tokens\n"
+        "  -ast          only print the tree\n");
 }
 
 // Prints one token per line: line:col KIND text
@@ -82,6 +87,8 @@ int main(int argc, char **argv) {
             mode = MODE_PRINT_C;
         } else if (strcmp(arg, "-tokens") == 0) {
             mode = MODE_TOKENS;
+        } else if (strcmp(arg, "-ast") == 0) {
+            mode = MODE_AST;
         } else if (arg[0] == '-') {
             fprintf(stderr, "clc: unknown option %s\n", arg);
             usage();
@@ -128,6 +135,22 @@ int main(int argc, char **argv) {
         free(base);
         return 0;
     }
+
+    node_t *tree = parse(cl_path, &tokens);
+    if (!tree) return 1;
+
+    if (mode == MODE_AST) {
+        node_print(tree, &tokens);
+        node_free(tree);
+        token_list_free(&tokens);
+        strbuf_free(&macros_done);
+        free(source);
+        free(base);
+        return 0;
+    }
+
+    // The tree is not used for the output yet: that starts with <<<.
+    node_free(tree);
 
     strbuf_t c = {0};
     emit_c(code, &tokens, &c);
