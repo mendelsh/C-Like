@@ -6,6 +6,11 @@
 //   clc -print-c foo.cl   only print the C code (nothing is written)
 //   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
 //   clc -ast foo.cl       only print the tree (to see what the parser does)
+//   clc -run foo.cl a b   build foo with -O2, then run it with arguments a b
+//                         (clc's exit code is the program's exit code)
+//
+//   -O0 -O1 -O2 -O3 -Os   optimization for the C compiler (default: -O2 with
+//                         -run, the C compiler's own default otherwise)
 //
 // Steps from foo.cl to C code:
 //   1. macro_translate: #macro ... #endmacro -> #define
@@ -19,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #include "emit.h"
 #include "lexer.h"
@@ -32,6 +38,7 @@ enum clc_mode {
     MODE_PRINT_C,   // only print the C code
     MODE_TOKENS,    // only print the tokens
     MODE_AST,       // only print the tree
+    MODE_RUN,       // build, then run the program
 };
 
 static void usage(void) {
@@ -41,7 +48,30 @@ static void usage(void) {
         "  -emit-c       only write file.c\n"
         "  -print-c      only print the C code\n"
         "  -tokens       only print the tokens\n"
-        "  -ast          only print the tree\n");
+        "  -ast          only print the tree\n"
+        "  -run          build with -O2 and run; arguments after file.cl\n"
+        "                go to the program\n"
+        "  -O0 ... -O3, -Os   optimization for the C compiler\n");
+}
+
+// Adds text to a shell command in '...' quotes, so spaces and special
+// characters in file names and arguments are passed as they are.
+static void add_quoted(strbuf_t *cmd, const char *text) {
+    strbuf_add_str(cmd, "'");
+    for (const char *c = text; *c; c++) {
+        if (*c == '\'') strbuf_add_str(cmd, "'\\''");   // ' -> '\''
+        else strbuf_add(cmd, c, 1);
+    }
+    strbuf_add_str(cmd, "'");
+}
+
+// Runs a shell command. Returns its exit code (or 1 if it didn't exit
+// normally, e.g. it crashed).
+static int run_command(const strbuf_t *cmd) {
+    int status = system(cmd->data);
+    if (status == -1) return 1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 1;
 }
 
 // Prints one token per line: line:col KIND text
@@ -75,11 +105,24 @@ static char *strip_cl_ext(const char *path) {
 int main(int argc, char **argv) {
     enum clc_mode mode = MODE_BUILD;
     const char *cl_path = NULL;
+    const char *opt = NULL;      // -O2 etc., or NULL
+    int prog_args = argc;        // -run: argv[prog_args..] go to the program
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
 
-        if (strcmp(arg, "-emit-c") == 0) {
+        if (cl_path && mode == MODE_RUN) {
+            prog_args = i;       // everything after file.cl
+            break;
+        }
+
+        if (strcmp(arg, "-run") == 0) {
+            mode = MODE_RUN;
+        } else if (strcmp(arg, "-O0") == 0 || strcmp(arg, "-O1") == 0 ||
+                   strcmp(arg, "-O2") == 0 || strcmp(arg, "-O3") == 0 ||
+                   strcmp(arg, "-Os") == 0) {
+            opt = arg;
+        } else if (strcmp(arg, "-emit-c") == 0) {
             mode = MODE_EMIT_C;
         } else if (strcmp(arg, "-print-c") == 0) {
             mode = MODE_PRINT_C;
@@ -176,16 +219,46 @@ int main(int argc, char **argv) {
     }
 
     int status = 0;
-    if (mode == MODE_BUILD) {
-        // Run the C compiler: cc -o foo foo.c
+    if (mode == MODE_BUILD || mode == MODE_RUN) {
+        // Run the C compiler: cc [-O2] -o foo foo.c
         const char *cc = getenv("CC");
         if (!cc || !*cc) cc = "cc";
+        if (!opt && mode == MODE_RUN) opt = "-O2";
 
-        size_t cmd_size = strlen(cc) + strlen(base) + strlen(c_path) + 32;
-        char *cmd = malloc(cmd_size);
-        snprintf(cmd, cmd_size, "%s -o \"%s\" \"%s\"", cc, base, c_path);
-        status = system(cmd);
-        free(cmd);
+        strbuf_t cmd = {0};
+        strbuf_add_str(&cmd, cc);
+        if (opt) {
+            strbuf_add_str(&cmd, " ");
+            strbuf_add_str(&cmd, opt);
+        }
+        strbuf_add_str(&cmd, " -o ");
+        add_quoted(&cmd, base);
+        strbuf_add_str(&cmd, " ");
+        add_quoted(&cmd, c_path);
+        status = run_command(&cmd) == 0 ? 0 : 1;
+        strbuf_free(&cmd);
+
+        if (status == 0 && mode == MODE_RUN) {
+            // ./foo args...  ("./" so the shell doesn't search PATH)
+            strbuf_t run = {0};
+            if (!strchr(base, '/')) {
+                strbuf_add_str(&run, "./");
+                strbuf_add_str(&run, base);
+                strbuf_t q = {0};
+                add_quoted(&q, run.data);
+                strbuf_free(&run);
+                run = q;
+            } else {
+                add_quoted(&run, base);
+            }
+            for (int i = prog_args; i < argc; i++) {
+                strbuf_add_str(&run, " ");
+                add_quoted(&run, argv[i]);
+            }
+            fflush(stdout);
+            status = run_command(&run);
+            strbuf_free(&run);
+        }
     }
 
     free(c_path);
@@ -193,5 +266,5 @@ int main(int argc, char **argv) {
     free(source);
     free(base);
 
-    return status == 0 ? 0 : 1;
+    return status;
 }
