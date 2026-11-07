@@ -174,16 +174,29 @@ static int same_type(ctype_t a, ctype_t b) {
 }
 
 // The files whose top-level names can be seen from f: f itself, the
-// modules it imports, and its "..." C headers. seen_file(f, k) for k in
+// other files of its module (a folder module), the modules it imports
+// (all their files), and its "..." C headers. seen_file(f, k) for k in
 // 0 .. seen_count(f) - 1. (A header clc couldn't read has tree NULL.)
 static size_t seen_count(const cl_file_t *f) {
-    return 1 + f->imp_count + f->header_count;
+    size_t n = part_count(f) + f->header_count;
+    for (size_t i = 0; i < f->imp_count; i++) n += part_count(f->imp_modules[i]);
+    return n;
 }
 
 static const cl_file_t *seen_file(const cl_file_t *f, size_t k) {
     if (k == 0) return f;
-    if (k <= f->imp_count) return f->imp_modules[k - 1];
-    return f->headers[k - 1 - f->imp_count];
+    k--;
+    for (size_t p = 0; p < part_count(f); p++) {      // f's module
+        if (part_of(f, p) == f) continue;
+        if (k == 0) return part_of(f, p);
+        k--;
+    }
+    for (size_t i = 0; i < f->imp_count; i++) {
+        size_t n = part_count(f->imp_modules[i]);
+        if (k < n) return part_of(f->imp_modules[i], k);
+        k -= n;
+    }
+    return f->headers[k];
 }
 
 // Is g one of the files where f's plain names (no module prefix) are
@@ -271,6 +284,50 @@ static ctype_t *new_args(size_t n) {
     return a;
 }
 
+// A module type named by token i of f whose C name was replaced by ""
+// (inside [geo.t]list, where the version's name goes on "list"): geo.t,
+// or t of f's own module or of a module imported as _. Sets *t.
+static int module_type_by_text(const cl_file_t *f, size_t i, ctype_t *t) {
+    const char *r = f->replace ? f->replace[i] : NULL;
+    if (!r || r[0] != '\0') return 0;
+    token_t name = f->tokens.items[i];
+    const char *dot = memchr(name.start, '.', name.len);
+    const cl_file_t *mods[64];
+    size_t nm = 0;
+    if (dot) {                                       // geo.t
+        size_t plen = (size_t)(dot - name.start);
+        for (size_t k = 0; k < f->imp_count && nm == 0; k++) {
+            const char *p = f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, name.start, plen) == 0) {
+                mods[nm++] = f->imp_modules[k];
+            }
+        }
+        name.len -= plen + 1;
+        name.start = dot + 1;
+    } else {                                         // t
+        if (f->module) mods[nm++] = f;
+        for (size_t k = 0; k < f->imp_count && nm < 64; k++) {
+            if (!f->imp_prefixes[k]) mods[nm++] = f->imp_modules[k];
+        }
+    }
+    for (size_t k = 0; k < nm; k++) {
+        for (size_t p = 0; p < part_count(mods[k]); p++) {
+            const cl_file_t *g = part_of(mods[k], p);
+            for (size_t j = 0; j < g->top_count; j++) {
+                if (g->top_is_type[j] && same_text(&g->tokens.items[g->top[j]], &name)) {
+                    *t = UNKNOWN_TYPE;
+                    t->base = T_NAMED;
+                    t->file = g;
+                    t->tok = g->top[j];
+                    t->depth = typedef_depth(g, t->tok);
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 // [int, char *]record at token `open`: the generic struct record with
 // arguments int and char *. Unknown if record is not a generic struct.
 static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
@@ -334,6 +391,8 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
         return t;
     }
     if (toks[i].kind != TOK_NAME) return t;
+
+    if (module_type_by_text(f, i, &t)) return t;
 
     const char *c = module_c_name(f, i);
     if (c) {
@@ -580,6 +639,19 @@ static int find_item(const cl_file_t *g, const token_t *t, const node_t **item,
     return found != NULL;
 }
 
+// The same, in any file of m's module: also sets *owner (the file).
+static int module_find_item(const cl_file_t *m, const token_t *t,
+                            const node_t **item, size_t *name,
+                            const cl_file_t **owner) {
+    for (size_t p = 0; p < part_count(m); p++) {
+        if (find_item(part_of(m, p), t, item, name)) {
+            *owner = part_of(m, p);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // The type of the top-level item `name` (declared by `item`) in g: a
 // function gives its return type, a variable its type.
 static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
@@ -616,8 +688,7 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
         for (size_t k = 0; k < f->imp_count; k++) {
             const char *p = f->imp_prefixes[k];
             if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
-                *m = f->imp_modules[k];
-                return find_item(*m, &rest, item, name);
+                return module_find_item(f->imp_modules[k], &rest, item, name, m);
             }
         }
         return 0;
@@ -626,9 +697,9 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
     if (!c) return 0;
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
-        if (g->module && is_c_name(c, g->module, t)) {
-            *m = g;
-            return find_item(g, t, item, name);
+        if (g->module && is_c_name(c, g->module, t) && find_item(g, t, item, name)) {
+            *m = g;                    // (a folder module: the file with it)
+            return 1;
         }
     }
     return 0;
@@ -750,7 +821,11 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
         for (size_t k = 0; k < f->imp_count; k++) {
             const char *p = f->imp_prefixes[k];
             if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
-                return enum_in(f->imp_modules[k], dot + 1, t->len - plen - 1);
+                const cl_file_t *m = f->imp_modules[k];
+                for (size_t q = 0; q < part_count(m); q++) {
+                    if (enum_in(part_of(m, q), dot + 1, t->len - plen - 1)) return 1;
+                }
+                return 0;
             }
         }
         return 0;
@@ -770,26 +845,32 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
 // The module function `name` for a value of module type xt: a plain one
 // (returned), or a generic one ([T] void push(...): its function is
 // returned and *gdef is set). NULL if none.
+// *owner: the file with the function (in a folder module, maybe not the
+// file with the type).
 static const node_t *module_function(const ctype_t *xt, const token_t *name,
-                                     const node_t **gdef) {
+                                     const node_t **gdef,
+                                     const cl_file_t **owner) {
     *gdef = NULL;
     const node_t *item;
     size_t tok;
-    if (find_item(xt->file, name, &item, &tok) && item->kind == NODE_FUNC) return item;
-    const node_t *def = generic_in(xt->file, name, 0);
+    if (module_find_item(xt->file, name, &item, &tok, owner) &&
+        item->kind == NODE_FUNC) {
+        return item;
+    }
+    const node_t *def = generic_in(xt->file, name, 0, owner);
     if (!def) return NULL;
     *gdef = def;
     return def->kids[0];
 }
 
 static const node_t *method_of(walker_t *w, const node_t *callee, ctype_t *xt,
-                               const node_t **gdef) {
+                               const node_t **gdef, const cl_file_t **owner) {
     *gdef = NULL;
     if (callee->kind != NODE_MEMBER) return NULL;
     const node_t *x = callee->kids[0];       // can be bitset.all too
     *xt = expr_type(w, x);             // p->set() is the same as p.set()
     if (!is_module_type(*xt)) return NULL;
-    return module_function(xt, &w->toks[callee->name], gdef);
+    return module_function(xt, &w->toks[callee->name], gdef, owner);
 }
 
 // The name of a $ operator's function: "$set" -> "set".
@@ -802,12 +883,12 @@ static token_t op_name(const token_t *op) {
 
 // a $set b  /  $lsb a: the module function, or NULL (*xt: a's type).
 static const node_t *op_function(walker_t *w, const node_t *n, ctype_t *xt,
-                                 const node_t **gdef) {
+                                 const node_t **gdef, const cl_file_t **owner) {
     *gdef = NULL;
     *xt = expr_type(w, n->kids[0]);
     if (!is_module_type(*xt)) return NULL;
     token_t name = op_name(&w->toks[n->op]);
-    return module_function(xt, &name, gdef);
+    return module_function(xt, &name, gdef, owner);
 }
 
 // ------------------------------------------------------------------
@@ -1285,15 +1366,16 @@ static ctype_t generic_return_type(const cl_file_t *owner, const node_t *def,
 static ctype_t op_result_type(walker_t *w, const node_t *n) {
     ctype_t xt;
     const node_t *gdef;
-    const node_t *f = op_function(w, n, &xt, &gdef);
+    const cl_file_t *fo;
+    const node_t *f = op_function(w, n, &xt, &gdef, &fo);
     if (!f) return UNKNOWN_TYPE;
-    if (!gdef) return item_type(xt.file, f, f->name, 1);
+    if (!gdef) return item_type(fo, f, f->name, 1);
     ctype_t mt[MAX_TYPE_PARAMS];
-    if (!work_out(w, xt.file, gdef, (const node_t *const *)n->kids, n->kid_count,
+    if (!work_out(w, fo, gdef, (const node_t *const *)n->kids, n->kid_count,
                   1, n->op, mt, 0)) {
         return UNKNOWN_TYPE;
     }
-    return generic_return_type(xt.file, gdef, mt);
+    return generic_return_type(fo, gdef, mt);
 }
 
 // The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).
@@ -1339,17 +1421,18 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         }
         ctype_t xt;
         const node_t *mdef;
-        const node_t *method = method_of(w, callee, &xt, &mdef);
+        const cl_file_t *mo;
+        const node_t *method = method_of(w, callee, &xt, &mdef, &mo);
         if (method && mdef) {                        // nums.push(5): generic
             ctype_t mt[MAX_TYPE_PARAMS];
             const node_t *margs[64];
             size_t na = 0;
             margs[na++] = callee->kids[0];
             for (size_t i = 1; i < n->kid_count && na < 64; i++) margs[na++] = n->kids[i];
-            if (!work_out(w, xt.file, mdef, margs, na, 1, callee->name, mt, 0)) return t;
-            return generic_return_type(xt.file, mdef, mt);
+            if (!work_out(w, mo, mdef, margs, na, 1, callee->name, mt, 0)) return t;
+            return generic_return_type(mo, mdef, mt);
         }
-        if (method) return item_type(xt.file, method, method->name, 1);
+        if (method) return item_type(mo, method, method->name, 1);
 
         if (callee->kind != NODE_NAME) return t;
         if (find_var(w, &toks[callee->first])) return t;   // a function pointer
@@ -1603,7 +1686,8 @@ static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
     ctype_t xt;
     const node_t *gdef;
-    const node_t *func = method_of(w, callee, &xt, &gdef);
+    const cl_file_t *fo;                       // the file with the function
+    const node_t *func = method_of(w, callee, &xt, &gdef, &fo);
     if (!func) return;                         // plain C
 
     const node_t *x = callee->kids[0];
@@ -1616,7 +1700,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
     char msg[400];
     expr_text(w, x, xs, sizeof xs);
 
-    if (m != w->f && module_is_private(m, nt)) {
+    if (!same_module(m, w->f) && module_is_private(m, nt)) {
         snprintf(msg, sizeof msg, "%s.%.*s(): '%.*s' is private to module %s "
                  "(it's static)", xs, (int)nt->len, nt->start, (int)nt->len,
                  nt->start, m->module);
@@ -1653,7 +1737,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
     for (size_t i = 1; i < call->kid_count && nargs < 64; i++) args[nargs++] = call->kids[i];
     strbuf_t cname = {0};
     ctype_t pt;
-    int ok = call_target(w, m, func, gdef, nt, args, nargs, name, &cname, &pt) &&
+    int ok = call_target(w, fo, func, gdef, nt, args, nargs, name, &cname, &pt) &&
              start_call(w, m, cname.data, pt, nt, x, xt, name, use);
     strbuf_free(&cname);
     if (!ok) return;
@@ -1700,14 +1784,15 @@ static void operator_call(walker_t *w, const node_t *n) {
     }
     const cl_file_t *m = xt.file;
     const node_t *gdef;
-    const node_t *func = module_function(&xt, &fn, &gdef);
+    const cl_file_t *fo;                       // the file with the function
+    const node_t *func = module_function(&xt, &fn, &gdef, &fo);
     if (!func) {
         snprintf(msg, sizeof msg, "module %s has no function '%.*s' (for %s)",
                  m->module, (int)fn.len, fn.start, use);
         error_w(w, n->op, msg);
         return;
     }
-    if (m != w->f && module_is_private(m, &fn)) {
+    if (!same_module(m, w->f) && module_is_private(m, &fn)) {
         snprintf(msg, sizeof msg, "'%.*s' is private to module %s (it's "
                  "static), so it can't be used for %s", (int)fn.len, fn.start,
                  m->module, use);
@@ -1727,7 +1812,7 @@ static void operator_call(walker_t *w, const node_t *n) {
 
     strbuf_t cname = {0};
     ctype_t pt;
-    int ok = call_target(w, m, func, gdef, &fn, (const node_t *const *)n->kids,
+    int ok = call_target(w, fo, func, gdef, &fn, (const node_t *const *)n->kids,
                          n->kid_count, n->op, &cname, &pt) &&
              start_call(w, m, cname.data, pt, &fn, x, xt, n->op, use);
     strbuf_free(&cname);
@@ -1863,7 +1948,8 @@ static void visit_node(walker_t *w, const node_t *n) {
         ctype_t xt;
         const node_t *gdef;
         const node_t *callee = n->kids[0];
-        if (method_of(w, callee, &xt, &gdef)) {
+        const cl_file_t *fo;
+        if (method_of(w, callee, &xt, &gdef, &fo)) {
             // x.name(...) is a method call: its "." is not a field access
             // (the receiver rewrite handles pointers), so skip the member
             visit(w, callee->kids[0]);

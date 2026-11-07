@@ -54,8 +54,16 @@ static const node_t *find_generic_kind(const cl_file_t *f, const token_t *t,
     return NULL;
 }
 
-const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct) {
-    return find_generic_kind(g, t, want_struct);
+const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct,
+                         const cl_file_t **owner) {
+    for (size_t p = 0; p < part_count(g); p++) {
+        const node_t *def = find_generic_kind(part_of(g, p), t, want_struct);
+        if (def) {
+            *owner = part_of(g, p);
+            return def;
+        }
+    }
+    return NULL;
 }
 
 const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
@@ -70,24 +78,21 @@ const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
         for (size_t k = 0; k < f->imp_count; k++) {
             const char *p = f->imp_prefixes[k];
             if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
-                *owner = f->imp_modules[k];
-                return find_generic_kind(*owner, &rest, want_struct);
+                return generic_in(f->imp_modules[k], &rest, want_struct, owner);
             }
         }
         return NULL;
     }
-    const node_t *def = find_generic_kind(f, t, want_struct);   // in f
-    if (def) {
-        *owner = f;
-        return def;
-    }
+    const node_t *def = generic_in(f, t, want_struct, owner);   // f's module
+    if (def) return def;
     // push from a module imported "as _" (its names are used plainly)
     for (size_t k = 0; k < f->imp_count; k++) {
         const cl_file_t *m = f->imp_modules[k];
         if (f->imp_prefixes[k] || !m->module) continue;
-        def = find_generic_kind(m, t, want_struct);
+        const cl_file_t *o;
+        def = generic_in(m, t, want_struct, &o);
         if (def && !module_is_private(m, t)) {
-            *owner = m;
+            *owner = o;
             return def;
         }
     }

@@ -1,0 +1,1 @@
+tests/errors/folder_both.cl:1:8: error: both tests/errors/fboth.cl and the folder tests/errors/fboth/ are there; keep only one

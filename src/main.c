@@ -213,7 +213,11 @@ int main(int argc, char **argv) {
     int uses_rotate = 0;
     for (size_t i = 0; i < prog.order_count; i++) {
         cl_file_t *f = prog.order[i];
-        if (!emit_files(&f, 1, &body, &uses_rotate)) {
+        // a folder module: all its files together, at its first file
+        if (f->part_count && f != f->parts[0]) continue;
+        cl_file_t **group = f->part_count ? f->parts : &f;
+        size_t n = f->part_count ? f->part_count : 1;
+        if (!emit_files(group, n, &body, &uses_rotate)) {
             return 1;
         }
     }

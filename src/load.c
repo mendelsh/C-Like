@@ -3,10 +3,12 @@
 
 #include "load.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "macro.h"
 #include "generics.h"
@@ -66,6 +68,7 @@ void file_free(cl_file_t *f) {
     free(f->top);
     free(f->top_is_type);
     free(f->top_is_private);
+    if (f->owns_parts) free(f->parts);
     strbuf_free(&f->tag_forward);
     if (f->replace) {
         for (size_t i = 0; i < f->tokens.count; i++) free(f->replace[i]);
@@ -316,6 +319,252 @@ static cl_file_t *load_header(program_t *prog, const char *path) {
 // .cl files
 // ------------------------------------------------------------------
 
+size_t part_count(const cl_file_t *f) {
+    return f->part_count ? f->part_count : 1;
+}
+
+cl_file_t *part_of(const cl_file_t *f, size_t k) {
+    return f->part_count ? f->parts[k] : (cl_file_t *)f;
+}
+
+int same_module(const cl_file_t *a, const cl_file_t *b) {
+    return a == b || (a->parts && a->parts == b->parts);
+}
+
+static int is_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static int is_folder(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int compare_names(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// The .cl files in folder dir ("dir/a.cl", ...), sorted by name. New
+// strings in a new array.
+static char **folder_files(const char *dir, size_t *count) {
+    char **list = NULL;
+    size_t cap = 0;
+    *count = 0;
+    DIR *d = opendir(dir);
+    if (!d) return NULL;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t n = strlen(e->d_name);
+        if (n < 4 || e->d_name[0] == '.' || strcmp(e->d_name + n - 3, ".cl") != 0) {
+            continue;
+        }
+        strbuf_t b = {0};
+        strbuf_add_str(&b, dir);
+        strbuf_add_str(&b, "/");
+        strbuf_add_str(&b, e->d_name);
+        if (!is_file(b.data)) {
+            strbuf_free(&b);
+            continue;
+        }
+        if (*count == cap) {
+            cap = cap ? cap * 2 : 8;
+            char **l = realloc(list, cap * sizeof *l);
+            if (!l) {
+                fprintf(stderr, "clc: out of memory\n");
+                exit(1);
+            }
+            list = l;
+        }
+        list[(*count)++] = b.data;
+    }
+    closedir(d);
+    if (*count) qsort(list, *count, sizeof *list, compare_names);
+    return list;
+}
+
+// Is the file with full path `real` loaded already (or being loaded)?
+// Returns it if done; else NULL, with *err set if it is a cycle.
+static cl_file_t *loaded(program_t *prog, const char *real,
+                         const cl_file_t *from, const token_t *from_tok,
+                         int *err) {
+    *err = 0;
+    for (size_t i = 0; i < prog->count; i++) {
+        cl_file_t *f = prog->files[i];
+        if (strcmp(f->real_path, real) != 0) continue;
+        if (f->done) return f;
+        *err = 1;
+        if (f == from) {
+            error_at(from, from_tok, "a file can't import itself");
+            return NULL;
+        }
+        if (from && same_module(f, from)) {
+            error_at(from, from_tok, "a module can't import itself (its "
+                     "files see each other's names already)");
+            return NULL;
+        }
+        char msg[PATH_MAX + 96];
+        snprintf(msg, sizeof msg, "import cycle: %s imports this file "
+                 "(directly or through other files)", f->path);
+        error_at(from, from_tok, msg);
+        return NULL;
+    }
+    return NULL;
+}
+
+// The typedef names of the other files of f's module ("t", "word"): f
+// can use them before they are parsed. Adds new strings to *out.
+static void part_type_names(const cl_file_t *f, char ***out, size_t *count,
+                            size_t *cap) {
+    for (size_t k = 0; k < f->part_count; k++) {
+        const cl_file_t *g = f->parts[k];
+        if (g == f) continue;
+        const token_t *toks = g->tokens.items;
+        int depth = 0;
+        for (size_t i = 0; i < g->tokens.count && toks[i].kind != TOK_EOF; i++) {
+            const token_t *t = &toks[i];
+            if (t->kind == TOK_PUNCT && (tok_is(t, "{") || tok_is(t, "(") || tok_is(t, "["))) depth++;
+            if (t->kind == TOK_PUNCT && (tok_is(t, "}") || tok_is(t, ")") || tok_is(t, "]"))) depth--;
+            if (depth != 0 || t->kind != TOK_NAME || !tok_is(t, "typedef")) continue;
+            // typedef ... a, *b;  -> a, b
+            size_t part = i + 1;
+            int d = 0;
+            for (size_t j = i + 1; j < g->tokens.count && toks[j].kind != TOK_EOF; j++) {
+                const token_t *u = &toks[j];
+                if (u->kind == TOK_PUNCT && (tok_is(u, "{") || tok_is(u, "(") || tok_is(u, "["))) d++;
+                if (u->kind == TOK_PUNCT && (tok_is(u, "}") || tok_is(u, ")") || tok_is(u, "]"))) d--;
+                if (d != 0 || u->kind != TOK_PUNCT || !(tok_is(u, ",") || tok_is(u, ";"))) continue;
+                size_t name = declarator_name(toks, part, j);
+                if (name != NO_TOKEN) {
+                    if (*count == *cap) {
+                        *cap = *cap ? *cap * 2 : 8;
+                        char **l = realloc(*out, *cap * sizeof *l);
+                        if (!l) {
+                            fprintf(stderr, "clc: out of memory\n");
+                            exit(1);
+                        }
+                        *out = l;
+                    }
+                    (*out)[(*count)++] = copy_string(toks[name].start, toks[name].len);
+                }
+                part = j + 1;
+                if (tok_is(u, ";")) {
+                    i = j;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static cl_file_t *load(program_t *prog, const char *path,
+                       const cl_file_t *from, const token_t *from_tok);
+static cl_file_t *load_folder(program_t *prog, const char *dir,
+                              const cl_file_t *from, const token_t *from_tok);
+
+// import name;  in f: loads name.cl next to f, or else the folder name/.
+static cl_file_t *load_import(program_t *prog, cl_file_t *f,
+                              const token_t *name) {
+    char *p = import_path(f->path, name);
+    cl_file_t *m;
+    size_t len = strlen(p);
+    p[len - 3] = '\0';                              // without ".cl"
+    if (is_folder(p)) {
+        char *cl = copy_string(p, len - 3);
+        p[len - 3] = '.';
+        if (is_file(p)) {
+            char msg[PATH_MAX + 96];
+            snprintf(msg, sizeof msg, "both %s and the folder %s/ are there; "
+                     "keep only one", p, cl);
+            error_at(f, name, msg);
+            free(cl);
+            free(p);
+            return NULL;
+        }
+        m = load_folder(prog, cl, f, name - 1);      // - 1: the "import"
+        free(cl);
+    } else {
+        p[len - 3] = '.';
+        m = load(prog, p, f, name - 1);
+    }
+    free(p);
+    return m;
+}
+
+// Loads files (one file, or all files of a folder module) and their
+// imports, step by step for all of them together: the files of one
+// module see each other's names. Returns 0 on error.
+static int load_group(program_t *prog, cl_file_t **files, size_t n) {
+    int ok = 1;
+
+    // 0. Their "..." C headers, only to learn their types.
+    // 1. The imports first: these files need their names and types.
+    for (size_t k = 0; ok && k < n; k++) {
+        cl_file_t *f = files[k];
+        load_headers(prog, f);
+        import_line_t *imports = NULL;
+        size_t import_count = 0;
+        find_imports(&f->tokens, &imports, &import_count);
+        for (size_t i = 0; ok && i < import_count; i++) {
+            const token_t *name = &f->tokens.items[imports[i].name];
+            cl_file_t *m = load_import(prog, f, name);
+            ok = m && add_import(f, m, imports[i]);
+        }
+        free(imports);
+    }
+
+    // 2. bs . set -> one name token, 3. parse (knowing bs.t is a type),
+    // 4. module line and renames.
+    for (size_t k = 0; ok && k < n; k++) ok = merge_module_names(files[k]);
+    for (size_t k = 0; ok && k < n; k++) {
+        cl_file_t *f = files[k];
+        char **types = NULL;
+        size_t type_count = 0, type_cap = 0;
+        import_type_names(f, &types, &type_count);
+        header_type_names(f, &types, &type_count);
+        type_cap = type_count;
+        part_type_names(f, &types, &type_count, &type_cap);
+        f->tree = parse(f->path, &f->tokens, (const char *const *)types,
+                        type_count);
+        ok = f->tree != NULL;
+        for (size_t i = 0; i < type_count; i++) free(types[i]);
+        free(types);
+    }
+    for (size_t k = 0; ok && k < n; k++) {
+        cl_file_t *f = files[k];
+        ok = read_module_line(f);
+        if (ok && f->part_count && !f->module) {
+            // the folder's name: .../fnoline/b.cl -> fnoline
+            const char *end = strrchr(f->path, '/');
+            const char *start = end;
+            while (start > f->path && start[-1] != '/') start--;
+            fprintf(stderr, "%s: error: every file in a module folder starts "
+                    "with  module %.*s;\n", f->path, (int)(end - start), start);
+            ok = 0;
+        }
+    }
+    for (size_t k = 0; ok && k < n; k++) ok = check_open_imports(files[k]);
+    for (size_t k = 0; ok && k < n; k++) {
+        module_renames(files[k]);
+        static_blocks(files[k]);        // static { ... }: static in C
+        tag_typedefs(files[k]);         // struct point -> also point
+    }
+    for (size_t k = 0; ok && k < n; k++) ok = generic_versions(files[k]);   // [int]max
+    for (size_t k = 0; ok && prog->methods && k < n; k++) {
+        ok = type_rewrites(files[k]);   // b.set(x), a $f b
+    }
+    for (size_t k = 0; ok && prog->methods && k < n; k++) {
+        ok = generic_expand(files[k]);  // generics in generics
+    }
+    if (!ok) return 0;
+
+    for (size_t k = 0; k < n; k++) {
+        files[k]->done = 1;
+        add_file(&prog->order, &prog->order_count, &prog->order_cap, files[k]);
+    }
+    return 1;
+}
+
 // Loads one file and its imports. `from` / `from_tok` is the import line
 // that asked for it (NULL for the file given to clc).
 // Returns the file, or NULL on error.
@@ -324,31 +573,21 @@ static cl_file_t *load(program_t *prog, const char *path,
     char *real = realpath(path, NULL);
     if (!real) {
         if (from) {
-            char msg[PATH_MAX + 64];
-            snprintf(msg, sizeof msg, "can't find %s", path);
+            char msg[2 * PATH_MAX + 64];
+            size_t n = strlen(path);
+            snprintf(msg, sizeof msg, "can't find %s (or a module folder %.*s/)",
+                     path, (int)(n > 3 ? n - 3 : n), path);
             error_at(from, from_tok, msg);
         } else {
             fprintf(stderr, "clc: cannot read %s\n", path);
         }
         return NULL;
     }
-
-    // Already loaded (or being loaded)?
-    for (size_t i = 0; i < prog->count; i++) {
-        cl_file_t *f = prog->files[i];
-        if (strcmp(f->real_path, real) != 0) continue;
+    int err;
+    cl_file_t *done = loaded(prog, real, from, from_tok, &err);
+    if (done || err) {
         free(real);
-        if (f->done) return f;
-
-        if (f == from) {
-            error_at(from, from_tok, "a file can't import itself");
-            return NULL;
-        }
-        char msg[PATH_MAX + 96];
-        snprintf(msg, sizeof msg, "import cycle: %s imports this file "
-                 "(directly or through other files)", f->path);
-        error_at(from, from_tok, msg);
-        return NULL;
+        return done;
     }
 
     cl_file_t *f = file_read(path);
@@ -358,53 +597,68 @@ static cl_file_t *load(program_t *prog, const char *path,
     }
     f->real_path = real;
     add_file(&prog->files, &prog->count, &prog->cap, f);   // freed with prog
+    return load_group(prog, &f, 1) ? f : NULL;
+}
 
-    // 0. Its "..." C headers, only to learn their types.
-    load_headers(prog, f);
-
-    // 1. The imports first: this file needs their names and types.
-    import_line_t *imports = NULL;
-    size_t import_count = 0;
-    find_imports(&f->tokens, &imports, &import_count);
-
+// import bitset;  with a folder bitset/: all its .cl files are one
+// module. Returns its first file (they all have f->parts).
+static cl_file_t *load_folder(program_t *prog, const char *dir,
+                              const cl_file_t *from, const token_t *from_tok) {
+    size_t n;
+    char **paths = folder_files(dir, &n);
+    if (n == 0) {
+        char msg[PATH_MAX + 64];
+        snprintf(msg, sizeof msg, "the folder %s/ has no .cl files", dir);
+        error_at(from, from_tok, msg);
+        free(paths);
+        return NULL;
+    }
+    cl_file_t **parts = calloc(n, sizeof *parts);
+    if (!parts) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    cl_file_t *result = NULL;
     int ok = 1;
-    for (size_t i = 0; ok && i < import_count; i++) {
-        const token_t *name = &f->tokens.items[imports[i].name];
-        char *p = import_path(f->path, name);
-        cl_file_t *m = load(prog, p, f, name - 1);    // - 1: the "import"
-        free(p);
-        ok = m && add_import(f, m, imports[i]);
+    for (size_t k = 0; ok && k < n; k++) {
+        char *real = realpath(paths[k], NULL);
+        if (!real) {
+            fprintf(stderr, "clc: cannot read %s\n", paths[k]);
+            ok = 0;
+            break;
+        }
+        if (k == 0) {
+            int err;
+            cl_file_t *done = loaded(prog, real, from, from_tok, &err);
+            if (done || err) {
+                free(real);
+                result = done;
+                ok = 0;
+                break;
+            }
+        }
+        cl_file_t *f = file_read(paths[k]);
+        if (!f) {
+            free(real);
+            ok = 0;
+            break;
+        }
+        f->real_path = real;
+        f->parts = parts;
+        f->part_count = n;
+        add_file(&prog->files, &prog->count, &prog->cap, f);
+        parts[k] = f;
     }
-    free(imports);
-
-    // 2. bs . set -> one name token, 3. parse (knowing bs.t is a type),
-    // 4. module line and renames.
-    char **types = NULL;
-    size_t type_count = 0;
-    if (ok) ok = merge_module_names(f);
-    if (ok) {
-        import_type_names(f, &types, &type_count);
-        header_type_names(f, &types, &type_count);
-        f->tree = parse(f->path, &f->tokens, (const char *const *)types,
-                        type_count);
-        ok = f->tree != NULL;
+    for (size_t k = 0; k < n; k++) free(paths[k]);
+    free(paths);
+    if (!ok) {
+        // files read so far are freed with prog; the list goes with the first
+        if (parts[0]) parts[0]->owns_parts = 1;
+        else free(parts);
+        return result;
     }
-    if (ok) ok = read_module_line(f);
-    if (ok) ok = check_open_imports(f);
-    if (ok) module_renames(f);
-    if (ok) static_blocks(f);           // static { ... }: static in C
-    if (ok) tag_typedefs(f);            // struct point -> also point
-    if (ok) ok = generic_versions(f);   // [int]max -> max__int
-    if (ok && prog->methods) ok = type_rewrites(f);   // b.set(x), a $f b
-    if (ok && prog->methods) ok = generic_expand(f);  // generics in generics
-
-    for (size_t i = 0; i < type_count; i++) free(types[i]);
-    free(types);
-    if (!ok) return NULL;
-
-    f->done = 1;
-    add_file(&prog->order, &prog->order_count, &prog->order_cap, f);
-    return f;
+    parts[0]->owns_parts = 1;
+    return load_group(prog, parts, n) ? parts[0] : NULL;
 }
 
 int load_program(const char *path, program_t *prog, int methods) {

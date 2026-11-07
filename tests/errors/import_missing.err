@@ -1,1 +1,1 @@
-tests/errors/import_missing.cl:1:1: error: can't find tests/errors/nothere.cl
+tests/errors/import_missing.cl:1:1: error: can't find tests/errors/nothere.cl (or a module folder tests/errors/nothere/)

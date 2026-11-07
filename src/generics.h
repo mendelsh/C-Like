@@ -39,9 +39,11 @@ int generic_versions(cl_file_t *f);
 const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
                              const cl_file_t **owner);
 
-// The generic named like token t in file g itself (want_struct as
-// above), or NULL.
-const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct);
+// The generic named like token t in g's module (g, or any file of a
+// folder module; want_struct as above), or NULL. Sets *owner to the file
+// that has it.
+const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct,
+                         const cl_file_t **owner);
 
 // The C name of generic def's version with these C types: max__int,
 // pair__char_p; in a module cl_module_list_push__int. (owner: the file

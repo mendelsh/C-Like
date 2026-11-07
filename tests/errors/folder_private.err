@@ -1,0 +1,1 @@
+tests/errors/folder_private.cl:3:50: error: 'secret' is private to module fpriv (it's static)

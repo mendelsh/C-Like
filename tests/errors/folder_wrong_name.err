@@ -1,0 +1,1 @@
+tests/errors/fwrong/a.cl:2:8: error: the module name must match the folder name: fwrong/a.cl needs  module fwrong;

@@ -105,8 +105,8 @@ for dir in tests/*/; do
     [ -f "$dir/main.cl" ] || continue
     name=$(basename "$dir")
     mkdir -p "$WORK/$name"
-    cp "$dir"/*.cl "$WORK/$name/"
-    cp "$dir"/*.h "$WORK/$name/" 2>/dev/null       # C headers, if any
+    rm -rf "$WORK/$name"
+    cp -R "$dir" "$WORK/$name"         # all of it: .cl, .h, module folders
     run_test "$name" "$dir" main
 done
 

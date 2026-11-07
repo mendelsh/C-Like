@@ -11,7 +11,10 @@
 //     import bitset;   reads bitset.cl from the same folder as the file
 //                      with the import line. If bitset.cl starts with
 //                      module bitset; its names are used as bitset.x
-//                      (see module.h).
+//                      (see module.h). If there is no bitset.cl but a
+//                      folder bitset/, all .cl files in it are the module
+//                      bitset (each starts with module bitset;). They are
+//                      loaded together and see each other's names.
 //
 //     #include "x.h"   x.h (next to the file) is read only to learn its
 //                      types; if clc can't read it, it is skipped quietly
@@ -93,6 +96,13 @@ typedef struct cl_file_t {
     // to any of them works anywhere.
     strbuf_t tag_forward;
 
+    // A module made of a folder (import bitset; with bitset/a.cl,
+    // bitset/b.cl): every file of it has the same list of all its files.
+    // NULL / 0 for a module (or C file) of one file.
+    struct cl_file_t **parts;
+    size_t part_count;
+    int owns_parts;                // the first file frees the list
+
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
@@ -100,6 +110,14 @@ typedef struct cl_file_t {
     size_t inner_count;
     size_t inner_cap;
 } cl_file_t;
+
+// The files of f's module: all files of a folder module (part_of(f, k)
+// for k < part_count(f)), or just f.
+size_t part_count(const cl_file_t *f);
+cl_file_t *part_of(const cl_file_t *f, size_t k);
+
+// Are a and b files of the same module (or the same file)?
+int same_module(const cl_file_t *a, const cl_file_t *b);
 
 // The code the tokens point into (never NULL, "" for an empty file).
 const char *file_text(const cl_file_t *f);

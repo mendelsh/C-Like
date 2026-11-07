@@ -90,18 +90,25 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
 }
 
 // Does module m have a top-level name with the text of token t?
+// (A folder module: in any of its files.)
 static int module_has(const cl_file_t *m, const token_t *t) {
-    for (size_t i = 0; i < m->top_count; i++) {
-        if (same_text(&m->tokens.items[m->top[i]], t)) return 1;
+    for (size_t p = 0; p < part_count(m); p++) {
+        const cl_file_t *g = part_of(m, p);
+        for (size_t i = 0; i < g->top_count; i++) {
+            if (same_text(&g->tokens.items[g->top[i]], t)) return 1;
+        }
     }
     return 0;
 }
 
 // Same, but only names other files may use (not static ones).
 static int module_has_public(const cl_file_t *m, const token_t *t) {
-    for (size_t i = 0; i < m->top_count; i++) {
-        if (!m->top_is_private[i] && same_text(&m->tokens.items[m->top[i]], t)) {
-            return 1;
+    for (size_t p = 0; p < part_count(m); p++) {
+        const cl_file_t *g = part_of(m, p);
+        for (size_t i = 0; i < g->top_count; i++) {
+            if (!g->top_is_private[i] && same_text(&g->tokens.items[g->top[i]], t)) {
+                return 1;
+            }
         }
     }
     return 0;
@@ -124,9 +131,12 @@ static char *token_string(const token_t *t) {
 
 // A top-level name in both a and b, or NULL.
 static const token_t *shared_name(const cl_file_t *a, const cl_file_t *b) {
-    for (size_t i = 0; i < a->top_count; i++) {
-        const token_t *t = &a->tokens.items[a->top[i]];
-        if (!a->top_is_private[i] && module_has_public(b, t)) return t;
+    for (size_t p = 0; p < part_count(a); p++) {
+        const cl_file_t *g = part_of(a, p);
+        for (size_t i = 0; i < g->top_count; i++) {
+            const token_t *t = &g->tokens.items[g->top[i]];
+            if (!g->top_is_private[i] && module_has_public(b, t)) return t;
+        }
     }
     return NULL;
 }
@@ -266,18 +276,20 @@ int merge_module_names(cl_file_t *f) {
 void import_type_names(const cl_file_t *f, char ***out, size_t *count) {
     size_t cap = *count;
     for (size_t k = 0; k < f->imp_count; k++) {
-        const cl_file_t *m = f->imp_modules[k];
-        for (size_t i = 0; i < m->top_count; i++) {
-            if (!m->top_is_type[i] || m->top_is_private[i]) continue;
-            const token_t *t = &m->tokens.items[m->top[i]];
-            strbuf_t b = {0};
-            if (f->imp_prefixes[k]) {
-                strbuf_add_str(&b, f->imp_prefixes[k]);
-                strbuf_add_str(&b, ".");
+        for (size_t p = 0; p < part_count(f->imp_modules[k]); p++) {
+            const cl_file_t *m = part_of(f->imp_modules[k], p);
+            for (size_t i = 0; i < m->top_count; i++) {
+                if (!m->top_is_type[i] || m->top_is_private[i]) continue;
+                const token_t *t = &m->tokens.items[m->top[i]];
+                strbuf_t b = {0};
+                if (f->imp_prefixes[k]) {
+                    strbuf_add_str(&b, f->imp_prefixes[k]);
+                    strbuf_add_str(&b, ".");
+                }
+                strbuf_add(&b, t->start, t->len);
+                if (*count == cap) *out = grow(*out, &cap, sizeof **out);
+                (*out)[(*count)++] = b.data;
             }
-            strbuf_add(&b, t->start, t->len);
-            if (*count == cap) *out = grow(*out, &cap, sizeof **out);
-            (*out)[(*count)++] = b.data;
         }
     }
 }
@@ -373,13 +385,23 @@ int read_module_line(cl_file_t *f) {
     const token_t *name = &f->tokens.items[tree->kids[0]->name];
 
     // the name must match the file: bitset.cl -> module bitset;
-    const char *base = strrchr(f->path, '/');
-    base = base ? base + 1 : f->path;
-    size_t base_len = strlen(base) - 3;      // without ".cl"
+    // (in a folder module, the folder: bitset/ops.cl -> module bitset;)
+    const char *end = f->path + strlen(f->path) - 3;    // without ".cl"
+    if (f->part_count) {
+        end = strrchr(f->path, '/');                    // the folder
+        if (!end) end = f->path;
+    }
+    const char *base = end;
+    while (base > f->path && base[-1] != '/') base--;
+    size_t base_len = (size_t)(end - base);
+    const char *shown = strrchr(f->path, '/');       // wrongname.cl,
+    shown = shown ? shown + 1 : f->path;             // or bitset/ops.cl
+    if (f->part_count) shown = base;
     if (name->len != base_len || memcmp(name->start, base, base_len) != 0) {
-        char msg[160];
-        snprintf(msg, sizeof msg, "the module name must match the file "
-                 "name: %s needs  module %.*s;", base, (int)base_len, base);
+        char msg[300];
+        snprintf(msg, sizeof msg, "the module name must match the %s "
+                 "name: %s needs  module %.*s;",
+                 f->part_count ? "folder" : "file", shown, (int)base_len, base);
         error_at(f, tree->kids[0]->name, msg);
         return 0;
     }
