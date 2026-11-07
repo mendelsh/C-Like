@@ -68,6 +68,7 @@ typedef struct {
     piece_t *pieces;
     size_t piece_count, piece_cap;
     strbuf_t *out;
+    int header;               // writing a .h for C code (emit_header)
 } order_t;
 
 static void *grow(void *items, size_t *cap, size_t item_size) {
@@ -163,6 +164,26 @@ static int is_conditional(const token_t *t) {
     return opens_if(t) || directive_is(t, "elif") || directive_is(t, "else") ||
            directive_is(t, "elifdef") || directive_is(t, "elifndef") ||
            directive_is(t, "endif");
+}
+
+// Is item n static (private): in a static { } block, or written with
+// static before its name?
+static int item_is_static(const token_t *toks, const node_t *n) {
+    if (n->static_block) return 1;
+    size_t end = n->kind == NODE_FUNC && n->name != NO_TOKEN ? n->name : n->last;
+    for (size_t i = n->first; i < end; i++) {
+        if (toks[i].kind == TOK_PUNCT && (tok_is(&toks[i], "(") ||
+                                          tok_is(&toks[i], "{"))) {
+            break;                       // not in ( ) or a struct body
+        }
+        if (is_name(&toks[i], "static")) return 1;
+    }
+    return 0;
+}
+
+static int version_is_static(const instance_t *v) {
+    return v->def->static_block ||
+           item_is_static(v->owner->tokens.items, v->def->kids[0]);
 }
 
 // --- what a piece declares and uses ---
@@ -432,7 +453,9 @@ static void make_pieces(order_t *o, size_t fi) {
 static void start_at(emitter_t *e, size_t tok) {
     const token_t *t = &e->toks[tok];
     add_line_mark(e, t->line);
-    for (unsigned c = 1; c < t->col; c++) strbuf_add_str(e->out, " ");
+    for (unsigned c = 1; c < t->col && !e->no_line_marks; c++) {
+        strbuf_add_str(e->out, " ");           // same column (C errors)
+    }
     e->pos = t->start;
 }
 
@@ -576,13 +599,114 @@ static int put_sorted(order_t *o, int part) {
     }
 }
 
-int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
-               int *uses_rotate) {
+// In a .h: does # line t belong there (#include, #define)?
+static int header_directive(const token_t *t) {
+    return directive_is(t, "include") || directive_is(t, "define");
+}
+
+// extern int count;  for variable declaration d in a .h
+static void put_extern(emitter_t *e, const node_t *d) {
+    for (size_t i = d->first; i <= d->last; i++) {
+        if (is_name(&e->toks[i], "extern")) {     // already a declaration
+            put_item(e, (node_t *)d);
+            return;
+        }
+    }
+    add_line_mark(e, e->toks[d->first].line);
+    strbuf_add_str(e->out, "extern ");
+    e->pos = e->toks[d->first].start;
+    size_t next = d->first;
+    for (size_t k = 0; k < d->kid_count; k++) {
+        const node_t *v = d->kids[k];
+        if (v->first == 0 || !is_punct(&e->toks[v->first - 1], "=")) continue;
+        copy_tokens(e, next, v->first - 1);
+        const token_t *end = &e->toks[v->last];
+        e->pos = end->start + end->len;
+        next = v->last + 1;
+    }
+    copy_tokens(e, next, d->last + 1);
+}
+
+// The parts of order.h for files (writing a .h if o->header).
+static int write_parts(order_t *o) {
+    cl_file_t **files = o->files;
+    int header = o->header;
+
+    // 1. # lines, import / module lines
+    for (size_t k = 0; k < o->piece_count; k++) {
+        piece_t *p = &o->pieces[k];
+        if (p->part != PART_HEAD) continue;
+        if (header && p->kind == P_ITEM) continue;      // import / module
+        if (header && p->kind == P_DIRECTIVE &&
+            !header_directive(&o->em[p->file].toks[p->tok])) {
+            continue;
+        }
+        put_piece(o, p);
+    }
+    if (header) {               // after the #include lines
+        strbuf_add_str(o->out, "\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+    }
+    // 2. types: typedefs for every struct first, then sorted by use
+    strbuf_add_str(o->out, "\n");
+    for (size_t i = 0; i < o->count; i++) {
+        if (files[i]->tag_forward.len) {
+            strbuf_add(o->out, files[i]->tag_forward.data, files[i]->tag_forward.len);
+        }
+    }
+    for (size_t k = 0; k < o->piece_count; k++) {
+        piece_t *p = &o->pieces[k];
+        if (p->kind == P_VERSION && p->part == PART_TYPE) {
+            emit_version_typedef(&o->em[p->file], p->version);
+        }
+    }
+    if (!put_sorted(o, PART_TYPE)) return 0;
+    // 3. prototypes (in a .h only the public ones)
+    for (size_t k = 0; k < o->piece_count; k++) {
+        piece_t *p = &o->pieces[k];
+        emitter_t *e = &o->em[p->file];
+        int is_static = p->kind == P_ITEM ? item_is_static(e->toks, p->item) :
+                        p->kind == P_VERSION ? version_is_static(p->version) : 0;
+        if (header && is_static) continue;
+        if (p->part == PART_PROTO) {
+            put_piece(o, p);
+        } else if (p->kind == P_ITEM && p->item->kind == NODE_FUNC) {
+            put_prototype(e, p->item);
+        } else if (p->kind == P_VERSION && p->part == PART_FUNC) {
+            emit_version(e, p->version, 1);
+        } else if (p->kind == P_GROUP && p->has_func && !p->has_define &&
+                   !header) {
+            put_group_prototypes(o, p);
+        }
+    }
+    if (header) {
+        // 4. the public variables, as extern declarations
+        for (size_t k = 0; k < o->piece_count; k++) {
+            piece_t *p = &o->pieces[k];
+            if (p->part != PART_VAR || p->kind != P_ITEM) continue;
+            emitter_t *e = &o->em[p->file];
+            if (p->item->kind != NODE_DECL || item_is_static(e->toks, p->item)) continue;
+            if (p->item->name_count == 0) put_item(e, p->item);
+            else put_extern(e, p->item);
+        }
+        return 1;               // no function bodies in a .h
+    }
+    // 4. variables, sorted by use
+    if (!put_sorted(o, PART_VAR)) return 0;
+    // 5. function bodies
+    for (size_t k = 0; k < o->piece_count; k++) {
+        if (o->pieces[k].part == PART_FUNC) put_piece(o, &o->pieces[k]);
+    }
+    return 1;
+}
+
+static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
+                       int *uses_rotate, int header) {
     order_t o;
     memset(&o, 0, sizeof o);
     o.files = files;
     o.count = count;
     o.out = out;
+    o.header = header;
     o.em = calloc(count, sizeof *o.em);
     o.elems = calloc(count, sizeof *o.elems);
     o.elem_count = calloc(count, sizeof *o.elem_count);
@@ -593,48 +717,12 @@ int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
     for (size_t i = 0; i < count; i++) {
         if (emit_mark(files[i]) & HAS_ROTATE) *uses_rotate = 1;
         emitter_init(&o.em[i], files[i], out);
+        o.em[i].no_line_marks = header;
         make_elems(&o, i);
         make_pieces(&o, i);
     }
 
-    // 1. # lines, import / module lines
-    for (size_t k = 0; k < o.piece_count; k++) {
-        if (o.pieces[k].part == PART_HEAD) put_piece(&o, &o.pieces[k]);
-    }
-    // 2. types: typedefs for every struct first, then sorted by use
-    strbuf_add_str(out, "\n");
-    for (size_t i = 0; i < count; i++) {
-        if (files[i]->tag_forward.len) {
-            strbuf_add(out, files[i]->tag_forward.data, files[i]->tag_forward.len);
-        }
-    }
-    for (size_t k = 0; k < o.piece_count; k++) {
-        piece_t *p = &o.pieces[k];
-        if (p->kind == P_VERSION && p->part == PART_TYPE) {
-            emit_version_typedef(&o.em[p->file], p->version);
-        }
-    }
-    int ok = put_sorted(&o, PART_TYPE);
-    // 3. prototypes
-    for (size_t k = 0; ok && k < o.piece_count; k++) {
-        piece_t *p = &o.pieces[k];
-        emitter_t *e = &o.em[p->file];
-        if (p->part == PART_PROTO) {
-            put_piece(&o, p);
-        } else if (p->kind == P_ITEM && p->item->kind == NODE_FUNC) {
-            put_prototype(e, p->item);
-        } else if (p->kind == P_VERSION && p->part == PART_FUNC) {
-            emit_version(e, p->version, 1);
-        } else if (p->kind == P_GROUP && p->has_func && !p->has_define) {
-            put_group_prototypes(&o, p);
-        }
-    }
-    // 4. variables, sorted by use
-    if (ok) ok = put_sorted(&o, PART_VAR);
-    // 5. function bodies
-    for (size_t k = 0; ok && k < o.piece_count; k++) {
-        if (o.pieces[k].part == PART_FUNC) put_piece(&o, &o.pieces[k]);
-    }
+    int ok = write_parts(&o);
     strbuf_add_str(out, "\n");
 
     for (size_t i = 0; i < count; i++) {
@@ -652,5 +740,56 @@ int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
     free(o.em);
     free(o.elems);
     free(o.elem_count);
+    return ok;
+}
+
+int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
+               int *uses_rotate) {
+    return write_group(files, count, out, uses_rotate, 0);
+}
+
+int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
+                int *uses_rotate) {
+    const cl_file_t *m = files[0];
+    strbuf_add_str(out, "/* Module ");
+    strbuf_add_str(out, m->module);
+    strbuf_add_str(out, " (c-like) for C code: its types, its public functions"
+                   "\n   and variables (not the static ones). Made by clc "
+                   "-emit-h; don't edit. */\n");
+    strbuf_t guard = {0};
+    strbuf_add_str(&guard, "CL_MODULE_");
+    for (const char *c = m->module; *c; c++) {
+        char u = *c >= 'a' && *c <= 'z' ? (char)(*c - 'a' + 'A') : *c;
+        strbuf_add(&guard, &u, 1);
+    }
+    strbuf_add_str(&guard, "_H");
+    strbuf_add_str(out, "#ifndef ");
+    strbuf_add_str(out, guard.data);
+    strbuf_add_str(out, "\n#define ");
+    strbuf_add_str(out, guard.data);
+    strbuf_add_str(out, "\n");
+
+    // the modules it imports: their own .h (made the same way)
+    for (size_t i = 0; i < count; i++) {
+        for (size_t k = 0; k < files[i]->imp_count; k++) {
+            const cl_file_t *im = files[i]->imp_modules[k];
+            if (!im->module) continue;
+            int seen = 0;
+            for (size_t j = 0; j <= i && !seen; j++) {
+                size_t end = j < i ? files[j]->imp_count : k;
+                for (size_t q = 0; q < end; q++) {
+                    if (files[j]->imp_modules[q] == im) seen = 1;
+                }
+            }
+            if (seen) continue;
+            strbuf_add_str(out, "#include \"");
+            strbuf_add_str(out, im->module);
+            strbuf_add_str(out, ".h\"\n");
+        }
+    }
+    int ok = write_group(files, count, out, uses_rotate, 1);
+
+    strbuf_add_str(out, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
+    strbuf_free(&guard);
     return ok;
 }

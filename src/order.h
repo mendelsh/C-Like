@@ -36,3 +36,14 @@
 // them uses <<< or >>>. Returns 0 on error (after printing it).
 int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
                int *uses_rotate);
+
+// A .h for plain C code that uses module files[0..count-1] (one module:
+// one file, or all files of a folder module): its #include and #define
+// lines, an #include "x.h" for each module it imports, all its types
+// (C needs them, static ones too), prototypes of its public functions
+// (also generic versions it makes), and extern declarations of its
+// public variables. In an include guard (CL_MODULE_BITSET_H) and
+// extern "C" { } for C++. No #line lines. The C code itself comes from
+// clc -emit-c on the module.
+int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
+                int *uses_rotate);

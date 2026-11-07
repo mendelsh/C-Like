@@ -4,6 +4,10 @@
 //   clc foo.cl            write foo.c, then run the C compiler to build foo
 //   clc -emit-c foo.cl    only write foo.c
 //   clc -print-c foo.cl   only print the C code (nothing is written)
+//   clc -emit-h bitset.cl write bitset.h: module bitset for plain C code
+//                         (with clc -emit-c bitset.cl for its C code; a
+//                         folder module: clc -emit-h bitset, the folder)
+//   clc -print-h bitset.cl  only print the .h
 //   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
 //   clc -ast foo.cl       only print the tree (to see what the parser does)
 //   clc -types foo.cl     only print every expression with its type
@@ -30,12 +34,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include "emit.h"
-#include "order.h"
 #include "lexer.h"
 #include "load.h"
+#include "order.h"
 #include "parser.h"
 #include "platform.h"
 #include "types.h"
@@ -49,6 +54,8 @@ enum clc_mode {
     MODE_AST,       // only print the tree
     MODE_TYPES,     // only print the expressions' types
     MODE_RUN,       // build, then run the program
+    MODE_EMIT_H,    // only write a module's .h (for C code)
+    MODE_PRINT_H,   // only print it
 };
 
 static void usage(void) {
@@ -57,6 +64,9 @@ static void usage(void) {
         "  (no option)   write file.c and build the program\n"
         "  -emit-c       only write file.c\n"
         "  -print-c      only print the C code\n"
+        "  -emit-h       write file.h: a module, for plain C code (a folder\n"
+        "                module: give the folder)\n"
+        "  -print-h      only print the .h\n"
         "  -tokens       only print the tokens\n"
         "  -ast          only print the tree\n"
         "  -types        only print every expression with its type\n"
@@ -142,6 +152,10 @@ int main(int argc, char **argv) {
             mode = MODE_EMIT_C;
         } else if (strcmp(arg, "-print-c") == 0) {
             mode = MODE_PRINT_C;
+        } else if (strcmp(arg, "-emit-h") == 0) {
+            mode = MODE_EMIT_H;
+        } else if (strcmp(arg, "-print-h") == 0) {
+            mode = MODE_PRINT_H;
         } else if (strcmp(arg, "-tokens") == 0) {
             mode = MODE_TOKENS;
         } else if (strcmp(arg, "-ast") == 0) {
@@ -166,6 +180,16 @@ int main(int argc, char **argv) {
     }
 
     char *base = strip_cl_ext(cl_path);
+    struct stat st;
+    if (!base && stat(cl_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        // a folder module: shapes/ -> shapes(.c, .h)
+        size_t n = strlen(cl_path);
+        while (n > 1 && cl_path[n - 1] == '/') n--;
+        base = malloc(n + 1);
+        if (!base) return 1;
+        memcpy(base, cl_path, n);
+        base[n] = '\0';
+    }
     if (!base) {
         fprintf(stderr, "clc: %s: file name must end with .cl\n", cl_path);
         return 1;
@@ -202,10 +226,44 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (root->module) {
+    // -emit-h: the module's .h, for plain C code
+    if (mode == MODE_EMIT_H || mode == MODE_PRINT_H) {
+        if (!root->module) {
+            fprintf(stderr, "%s: error: only a module (a file starting with "
+                    "module x;) gets a .h\n", cl_path);
+            return 1;
+        }
+        strbuf_t h = {0};
+        int rot = 0;
+        cl_file_t **group = root->part_count ? root->parts : &root;
+        size_t n = root->part_count ? root->part_count : 1;
+        int ok = emit_header(group, n, &h, &rot);
+        program_free(&prog);
+        if (ok && mode == MODE_PRINT_H) {
+            ok = write_c(stdout, &h);
+        } else if (ok) {
+            size_t len = strlen(base);
+            char *h_path = malloc(len + 3);
+            if (!h_path) return 1;
+            memcpy(h_path, base, len);
+            memcpy(h_path + len, ".h", 3);
+            FILE *out = fopen(h_path, "wb");
+            ok = out && write_c(out, &h);
+            if (out && fclose(out) != 0) ok = 0;
+            if (!ok) fprintf(stderr, "clc: cannot write %s\n", h_path);
+            free(h_path);
+        }
+        strbuf_free(&h);
+        free(base);
+        return ok ? 0 : 1;
+    }
+
+    // a module has no main: only its C code (-emit-c, for C projects)
+    if (root->module && mode != MODE_EMIT_C && mode != MODE_PRINT_C) {
         fprintf(stderr, "%s: error: this file is a module (module %s;), so "
                 "it can't be built as a program; import it from another "
-                "file\n", cl_path, root->module);
+                "file (or use -emit-c / -emit-h for a C project)\n", cl_path,
+                root->module);
         return 1;
     }
 

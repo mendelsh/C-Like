@@ -214,6 +214,10 @@ unsigned line_after(const emitter_t *e, size_t i) {
 }
 
 void add_line_mark(emitter_t *e, unsigned line) {
+    if (e->no_line_marks) {
+        strbuf_add_str(e->out, "\n");
+        return;
+    }
     char buf[32];
     snprintf(buf, sizeof buf, "\n#line %u \"", line);
     strbuf_add_str(e->out, buf);
@@ -373,7 +377,7 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
 
 void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
     emitter_t z = {f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
+                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0};
     *e = z;
 }
 
@@ -387,6 +391,7 @@ void emit_version(emitter_t *e, const instance_t *v, int prototype) {
     }
     emitter_t sub;
     emitter_init(&sub, o, e->out);
+    sub.no_line_marks = e->no_line_marks;
     emit_version_text(&sub, v, prototype);
     if (sub.failed) e->failed = 1;
 }
@@ -422,7 +427,9 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     const token_t *first = &e->toks[item->first];
     size_t name_tok = version_name_tok(e, item);
     add_line_mark(e, first->line);
-    for (unsigned c = 1; c < first->col; c++) strbuf_add_str(e->out, " ");
+    for (unsigned c = 1; c < first->col && !e->no_line_marks; c++) {
+        strbuf_add_str(e->out, " ");
+    }
     if (item->kind == NODE_FUNC && v->def->static_block &&
         !head_has_static(e, item->first, name_tok)) {
         strbuf_add_str(e->out, "static ");     // from a static { } block

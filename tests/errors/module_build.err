@@ -1,1 +1,0 @@
-tests/errors/module_build.cl: error: this file is a module (module module_build;), so it can't be built as a program; import it from another file

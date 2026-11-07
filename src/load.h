@@ -139,7 +139,8 @@ typedef struct {
 } program_t;
 
 // Loads path and everything it imports (and they import ...): reads,
-// lexes and parses each file, and works out the module names.
+// lexes and parses each file, and works out the module names. path can
+// also be a module folder (all its files: prog->files[0] is the first).
 // prog->files[0] is the file at path.
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.

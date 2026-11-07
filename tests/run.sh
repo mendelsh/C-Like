@@ -14,6 +14,13 @@
 #   NAME.types            clc -types output must match this file (the
 #                         types depend on the platform: these files are
 #                         for 64-bit Linux / macOS)
+#   NAME.h                clc -print-h output must match this file (for a
+#                         module)
+#
+# C project tests: tests/NAME/main.c is plain C that uses c-like modules
+# (NAME/x.cl, or a folder NAME/x/). Each module gets x.c and x.h from
+# clc -emit-c / -emit-h, then cc builds main.c with them and the program's
+# output must match main.out.
 #
 # Error tests: tests/errors/NAME.cl with tests/errors/NAME.err, the exact
 # error output clc must give for it. A .cl file in tests/errors/ without
@@ -54,8 +61,8 @@ run_test() {
     ok=1
 
     if [ ! -f "$dir/$base.out" ] && [ ! -f "$dir/$base.ast" ] &&
-       [ ! -f "$dir/$base.types" ]; then
-        echo "FAIL $name: needs $dir/$base.out, .ast or .types"
+       [ ! -f "$dir/$base.types" ] && [ ! -f "$dir/$base.h" ]; then
+        echo "FAIL $name: needs $dir/$base.out, .ast, .types or .h"
         fail=$((fail + 1))
         return
     fi
@@ -82,6 +89,11 @@ run_test() {
         check "$name" types "$dir/$base.types" "$work/types" || ok=0
     fi
 
+    if [ "$ok" -eq 1 ] && [ -f "$dir/$base.h" ]; then
+        "$CLC" -print-h "$dir/$base.cl" > "$work/h" 2>&1
+        check "$name" ".h" "$dir/$base.h" "$work/h" || ok=0
+    fi
+
     if [ "$ok" -eq 1 ]; then
         echo "ok   $name"
         pass=$((pass + 1))
@@ -104,10 +116,50 @@ for dir in tests/*/; do
     dir=${dir%/}
     [ -f "$dir/main.cl" ] || continue
     name=$(basename "$dir")
-    mkdir -p "$WORK/$name"
     rm -rf "$WORK/$name"
     cp -R "$dir" "$WORK/$name"         # all of it: .cl, .h, module folders
     run_test "$name" "$dir" main
+done
+
+# C project tests: tests/NAME/main.c
+for dir in tests/*/; do
+    dir=${dir%/}
+    [ -f "$dir/main.c" ] || continue
+    name=$(basename "$dir")
+    work="$WORK/$name"
+    rm -rf "$work"
+    cp -R "$dir" "$work"
+    ok=1
+    srcs="$work/main.c"
+    for m in "$work"/*.cl "$work"/*/; do
+        [ -e "$m" ] || continue
+        m=${m%/}
+        if "$CLC" -emit-c "$m" > "$work/log" 2>&1 &&
+           "$CLC" -emit-h "$m" >> "$work/log" 2>&1; then
+            srcs="$srcs ${m%.cl}.c"
+        else
+            echo "FAIL $name: clc failed for $m"
+            sed 's/^/    /' "$work/log"
+            ok=0
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
+        if ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o "$work/main" $srcs \
+               > "$work/log" 2>&1; then
+            "$work/main" > "$work/actual" 2>&1
+            check "$name" output "$dir/main.out" "$work/actual" || ok=0
+        else
+            echo "FAIL $name: the C project does not compile"
+            sed 's/^/    /' "$work/log"
+            ok=0
+        fi
+    fi
+    if [ "$ok" -eq 1 ]; then
+        echo "ok   $name"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
 done
 
 # error tests: tests/errors/NAME.cl + NAME.err

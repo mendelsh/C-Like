@@ -609,7 +609,8 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
     if (n == 0) {
         char msg[PATH_MAX + 64];
         snprintf(msg, sizeof msg, "the folder %s/ has no .cl files", dir);
-        error_at(from, from_tok, msg);
+        if (from) error_at(from, from_tok, msg);
+        else fprintf(stderr, "clc: %s\n", msg);
         free(paths);
         return NULL;
     }
@@ -666,6 +667,14 @@ int load_program(const char *path, program_t *prog, int methods) {
     // A compiler clc hasn't seen before: expand the standard C headers
     // now, once, so programs don't wait for them later.
     if (platform()->fresh) sys_headers_prefill();
+    if (is_folder(path)) {                       // a folder module
+        char *dir = copy_string(path, strlen(path));
+        size_t n = strlen(dir);
+        while (n > 1 && dir[n - 1] == '/') dir[--n] = '\0';
+        int ok = load_folder(prog, dir, NULL, NULL) != NULL;
+        free(dir);
+        return ok;
+    }
     return load(prog, path, NULL, NULL) != NULL;
 }
 

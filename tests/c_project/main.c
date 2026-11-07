@@ -1,0 +1,17 @@
+/* Plain C using two c-like modules, through the .h files clc makes. */
+#include <stdio.h>
+
+#include "counter.h"
+#include "geo.h"
+
+int main(void) {
+    cl_module_counter_t c = {0};
+    cl_module_counter_add(&c, 2);
+    cl_module_counter_add(&c, 3);
+    printf("%d %d\n", c.n, cl_module_counter_total);
+
+    cl_module_geo_point a = cl_module_geo_at(0, 0);
+    struct cl_module_geo_point b = cl_module_geo_at(3, 4);
+    printf("%g\n", cl_module_geo_dist2(a, b));
+    return 0;
+}
