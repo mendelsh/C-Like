@@ -3,65 +3,117 @@ file
   function sum  (line 7)
     block  (line 7)
       return  (line 7)
-        expr  a + b  (line 7)
+        binary +
+          name  a
+          name  b
   function main  (lines 9-49)
     block  (lines 9-49)
       decl  op_t op = sum ;  (line 10)
-        expr  sum  (line 10)
+        name  sum
       decl  size_t n = 3 ;  (line 11)
-        expr  3  (line 11)
+        number  3
       decl  FILE * out = stdout ;  (line 12)
-        expr  stdout  (line 12)
+        name  stdout
       decl  int total = 0 , i ;  (line 13)
-        expr  0  (line 13)
+        number  0
       for  (line 15)
-        expr  i = 0  (line 15)
-        expr  i < ( int ) n  (line 15)
-        expr  i ++  (line 15)
-        expr  total = op ( total , i )  (line 15)
+        binary =
+          name  i
+          number  0
+        binary <
+          name  i
+          cast
+            type  int
+            name  n
+        postfix ++
+          name  i
+        binary =
+          name  total
+          call
+            name  op
+            name  total
+            name  i
       for  (lines 16-18)
         decl  int k = 0 ;  (line 16)
-          expr  0  (line 16)
-        expr  k < 2  (line 16)
-        expr  k ++  (line 16)
+          number  0
+        binary <
+          name  k
+          number  2
+        postfix ++
+          name  k
         block  (lines 16-18)
-          expr  total += k  (line 17)
+          binary +=
+            name  total
+            name  k
       for  (line 19)
         empty  (line 19)
         empty  (line 19)
         empty  (line 19)
         break  (line 19)
       while  (line 21)
-        expr  total > 100  (line 21)
-        expr  total /= 2  (line 21)
+        binary >
+          name  total
+          number  100
+        binary /=
+          name  total
+          number  2
       do  (lines 23-25)
         block  (lines 23-25)
-          expr  total ++  (line 24)
-        expr  total < 10  (line 25)
+          postfix ++
+            name  total
+        binary <
+          name  total
+          number  10
       if  (lines 27-32)
-        expr  total == 10  (line 27)
+        binary ==
+          name  total
+          number  10
         block  (lines 27-29)
-          expr  fprintf ( out , "ten\n" )  (line 28)
+          call
+            name  fprintf
+            name  out
+            string  "ten\n"
         if  (lines 29-32)
-          expr  total > 10  (line 29)
+          binary >
+            name  total
+            number  10
           block  (lines 29-31)
-            expr  fprintf ( out , "more\n" )  (line 30)
-          expr  fprintf ( out , "less\n" )  (line 32)
+            call
+              name  fprintf
+              name  out
+              string  "more\n"
+          call
+            name  fprintf
+            name  out
+            string  "less\n"
       switch  (lines 34-40)
-        expr  total  (line 34)
+        name  total
         block  (lines 34-40)
           case  (line 35)
-            expr  10  (line 35)
-          expr  fprintf ( out , "case 10\n" )  (line 36)
+            number  10
+          call
+            name  fprintf
+            name  out
+            string  "case 10\n"
           break  (line 37)
           default  (line 38)
-          expr  fprintf ( out , "default\n" )  (line 39)
+          call
+            name  fprintf
+            name  out
+            string  "default\n"
       if  (lines 42-43)
-        expr  total  (line 42)
+        name  total
         goto done  (line 43)
       empty  (line 44)
-      expr  fprintf ( out , "skipped\n" )  (line 45)
+      call
+        name  fprintf
+        name  out
+        string  "skipped\n"
       label done  (line 46)
-      expr  fprintf ( out , "done %d\n" , total )  (line 47)
+      call
+        name  fprintf
+        name  out
+        string  "done %d\n"
+        name  total
       return  (line 48)
-        expr  0  (line 48)
+        number  0

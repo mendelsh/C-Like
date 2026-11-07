@@ -1,9 +1,10 @@
 #!/bin/sh
-# Runs every tests/NAME.cl:
-#   1. compiles it with clc
-#   2. runs the program
-#   3. compares what it printed with tests/NAME.out
-#   4. if tests/NAME.ast exists: compares clc -ast output with it
+# Runs every tests/NAME.cl. A test has one or both of:
+#
+#   tests/NAME.out   the program is compiled with clc and run, and what
+#                    it prints must match this file
+#   tests/NAME.ast   clc -ast output must match this file
+#                    (lets us test syntax that can't be compiled yet)
 #
 # Everything generated goes into build/tests/, so tests/ stays clean.
 # Run from the project root (make test does that).
@@ -29,27 +30,27 @@ check() {
 for cl in tests/*.cl; do
     [ -e "$cl" ] || continue          # no .cl files at all
     name=$(basename "$cl" .cl)
-
-    cp "$cl" "$WORK/$name.cl"
-
-    if ! "$CLC" "$WORK/$name.cl" > "$WORK/$name.log" 2>&1; then
-        echo "FAIL $name: does not compile"
-        sed 's/^/    /' "$WORK/$name.log"
-        fail=$((fail + 1))
-        continue
-    fi
-
-    if [ ! -f "tests/$name.out" ]; then
-        echo "FAIL $name: missing tests/$name.out"
-        fail=$((fail + 1))
-        continue
-    fi
-
-    "$WORK/$name" > "$WORK/$name.actual" 2>&1
     ok=1
-    check "$name" output "tests/$name.out" "$WORK/$name.actual" || ok=0
 
-    if [ -f "tests/$name.ast" ]; then
+    if [ ! -f "tests/$name.out" ] && [ ! -f "tests/$name.ast" ]; then
+        echo "FAIL $name: needs tests/$name.out or tests/$name.ast"
+        fail=$((fail + 1))
+        continue
+    fi
+
+    if [ -f "tests/$name.out" ]; then
+        cp "$cl" "$WORK/$name.cl"
+        if "$CLC" "$WORK/$name.cl" > "$WORK/$name.log" 2>&1; then
+            "$WORK/$name" > "$WORK/$name.actual" 2>&1
+            check "$name" output "tests/$name.out" "$WORK/$name.actual" || ok=0
+        else
+            echo "FAIL $name: does not compile"
+            sed 's/^/    /' "$WORK/$name.log"
+            ok=0
+        fi
+    fi
+
+    if [ "$ok" -eq 1 ] && [ -f "tests/$name.ast" ]; then
         # use the tests/ path, so the tree shows the same file name
         "$CLC" -ast "$cl" > "$WORK/$name.ast" 2>&1
         check "$name" tree "tests/$name.ast" "$WORK/$name.ast" || ok=0

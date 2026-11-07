@@ -1,0 +1,550 @@
+// Expressions: builds a tree that follows C's operator precedence, so
+// x + a <<< 3 is (x + a) <<< 3.
+//
+// Precedence, from loosest to tightest:
+//     ,
+//     = += -= ... <<<= >>>=      (right to left)
+//     ? :                        (right to left)
+//     ||
+//     &&
+//     |
+//     ^
+//     &
+//     == !=
+//     < > <= >=
+//     << >> <<< >>>
+//     + - $name                  ($name: namespace function as operator)
+//     * / %
+//     prefix: - ! ~ * & ++ -- $name sizeof (type)
+//     postfix: f() a[i] a.x a->x ++ --
+
+#include "parser_internal.h"
+
+#include <stdio.h>
+
+enum {
+    PREC_NONE = 0,
+    PREC_COMMA,
+    PREC_ASSIGN,
+    PREC_TERNARY,
+    PREC_OR,
+    PREC_AND,
+    PREC_BITOR,
+    PREC_XOR,
+    PREC_BITAND,
+    PREC_EQUAL,
+    PREC_COMPARE,
+    PREC_SHIFT,
+    PREC_ADD,
+    PREC_MUL,
+};
+
+static const struct {
+    const char *op;
+    int prec;
+} binary_ops[] = {
+    {",", PREC_COMMA},
+    {"=", PREC_ASSIGN}, {"+=", PREC_ASSIGN}, {"-=", PREC_ASSIGN},
+    {"*=", PREC_ASSIGN}, {"/=", PREC_ASSIGN}, {"%=", PREC_ASSIGN},
+    {"<<=", PREC_ASSIGN}, {">>=", PREC_ASSIGN}, {"&=", PREC_ASSIGN},
+    {"^=", PREC_ASSIGN}, {"|=", PREC_ASSIGN},
+    {"<<<=", PREC_ASSIGN}, {">>>=", PREC_ASSIGN},
+    {"?", PREC_TERNARY},
+    {"||", PREC_OR},
+    {"&&", PREC_AND},
+    {"|", PREC_BITOR},
+    {"^", PREC_XOR},
+    {"&", PREC_BITAND},
+    {"==", PREC_EQUAL}, {"!=", PREC_EQUAL},
+    {"<", PREC_COMPARE}, {">", PREC_COMPARE},
+    {"<=", PREC_COMPARE}, {">=", PREC_COMPARE},
+    {"<<", PREC_SHIFT}, {">>", PREC_SHIFT},
+    {"<<<", PREC_SHIFT}, {">>>", PREC_SHIFT},
+    {"+", PREC_ADD}, {"-", PREC_ADD},
+    {"*", PREC_MUL}, {"/", PREC_MUL}, {"%", PREC_MUL},
+};
+
+static node_t *parse_binary(parser_t *p, size_t *pos, int min_prec);
+static node_t *parse_unary(parser_t *p, size_t *pos);
+static node_t *parse_initializer(parser_t *p, size_t *pos);
+
+// The precedence of token t as an operator between two values, or
+// PREC_NONE if it is not one.
+static int binary_prec(const token_t *t) {
+    if (t->kind == TOK_OPNAME) return PREC_ADD;   // a $set b
+    if (t->kind != TOK_PUNCT) return PREC_NONE;
+    for (size_t i = 0; i < sizeof binary_ops / sizeof binary_ops[0]; i++) {
+        if (tok_is(t, binary_ops[i].op)) return binary_ops[i].prec;
+    }
+    return PREC_NONE;
+}
+
+static int is_prefix_op(const token_t *t) {
+    if (t->kind == TOK_OPNAME) return 1;          // $lsb b
+    static const char *ops[] = {"+", "-", "!", "~", "*", "&", "++", "--"};
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        if (is_punct(t, ops[i])) return 1;
+    }
+    return 0;
+}
+
+static void error_in_expr(const parser_t *p, size_t i, const char *before) {
+    if (p->toks[i].kind == TOK_DIRECTIVE) {
+        error_at(p, i, "# lines inside an expression are not supported yet");
+    } else {
+        error_tok(p, i, before, "");
+    }
+}
+
+// Is the ( at `open` (closed at `close`) a cast, like (int)x?
+//
+//   (int ...) (struct ...) (const ...) (point_t)   yes: known type words
+//   (name *) (name **)                             yes: only a type ends in *
+//   (name) followed by a value: (size_t)n (uint64_t)1 (T)(x)
+//                                                  yes
+//   (name) followed by - + * &: (a) - b            no: read as a - b
+//
+// Types from #include files (size_t, uint64_t) are not known, so the
+// last two rules guess from the shape.
+static int is_cast(const parser_t *p, size_t open, size_t close) {
+    size_t i = open + 1;
+    if (i == close) return 0;
+    if (starts_type(p, i)) return 1;
+    if (p->toks[i].kind != TOK_NAME) return 0;
+
+    size_t j = i + 1;
+    if (j == close) {
+        const token_t *next = &p->toks[close + 1];
+        return next->kind == TOK_NAME || next->kind == TOK_NUMBER ||
+               next->kind == TOK_STRING || next->kind == TOK_CHAR ||
+               is_punct(next, "(") || is_punct(next, "~") ||
+               is_punct(next, "!") || is_punct(next, "{");
+    }
+    while (j < close && is_punct(&p->toks[j], "*")) j++;
+    return j == close;
+}
+
+// Is a type (not a value) the argument starting at i? For things like
+// va_arg(ap, char *) or offsetof(struct point, x).
+static int arg_is_type(const parser_t *p, size_t i) {
+    if (starts_type(p, i)) return 1;
+    if (p->toks[i].kind != TOK_NAME) return 0;
+
+    size_t j = i + 1;
+    if (!is_punct(&p->toks[j], "*")) return 0;
+    while (is_punct(&p->toks[j], "*")) j++;
+    return is_punct(&p->toks[j], ",") || is_punct(&p->toks[j], ")");
+}
+
+// { a, .x = b, [2] = c, }  at *pos
+static node_t *parse_init_list(parser_t *p, size_t *pos) {
+    size_t open = *pos;
+    size_t close = match_group(p, open);
+    if (close == NO_TOKEN) return NULL;
+
+    node_t *list = new_node(NODE_INIT_LIST, open, close);
+    size_t i = open + 1;
+
+    while (i < close) {
+        node_t *item;
+
+        if ((is_punct(&p->toks[i], ".") && p->toks[i + 1].kind == TOK_NAME) ||
+            is_punct(&p->toks[i], "[")) {
+            // .x = value   [2] = value   .a.b[1] = value
+            size_t eq = find_stop(p, i, "=", ",");
+            if (eq == NO_TOKEN || !expect(p, eq, "=")) goto fail;
+            size_t v = eq + 1;
+            node_t *value = parse_initializer(p, &v);
+            if (!value) goto fail;
+            item = new_node(NODE_DESIGNATED, i, value->last);
+            item->op = eq;
+            add_kid(item, value);
+            i = v;
+        } else {
+            item = parse_initializer(p, &i);
+            if (!item) goto fail;
+        }
+        add_kid(list, item);
+
+        if (i == close) break;
+        if (!expect(p, i, ",")) goto fail;
+        i++;                       // a , right before } is fine too
+    }
+
+    *pos = close + 1;
+    return list;
+
+fail:
+    node_free(list);
+    return NULL;
+}
+
+// A value after =, or inside { }: either { ... } or an expression
+// without top-level commas.
+static node_t *parse_initializer(parser_t *p, size_t *pos) {
+    if (is_punct(&p->toks[*pos], "{")) return parse_init_list(p, pos);
+    return parse_binary(p, pos, PREC_ASSIGN);
+}
+
+// _Generic ( value , type : a , default : b )  at *pos
+static node_t *parse_generic(parser_t *p, size_t *pos) {
+    size_t start = *pos;
+    size_t open = start + 1;
+    if (!is_punct(&p->toks[open], "(")) {
+        error_tok(p, open, "expected '(' after _Generic, found ", "");
+        return NULL;
+    }
+    size_t close = match_group(p, open);
+    if (close == NO_TOKEN) return NULL;
+
+    node_t *g = new_node(NODE_GENERIC, start, close);
+    size_t i = open + 1;
+    node_t *value = parse_binary(p, &i, PREC_ASSIGN);
+    if (!value) goto fail;
+    add_kid(g, value);
+
+    while (i < close) {
+        if (!expect(p, i, ",")) goto fail;
+        i++;
+        size_t case_start = i;
+        node_t *c = new_node(NODE_GENERIC_CASE, i, i);
+        add_kid(g, c);
+
+        if (is_name(&p->toks[i], "default")) {
+            c->name = i;
+            i++;
+        } else {
+            size_t colon = find_stop(p, i, ":", NULL);
+            if (colon == NO_TOKEN || !expect(p, colon, ":")) goto fail;
+            if (colon == i) {
+                error_at(p, colon, "expected a type before ':'");
+                goto fail;
+            }
+            add_kid(c, new_node(NODE_TYPE, i, colon - 1));
+            i = colon;
+        }
+        if (!expect(p, i, ":")) goto fail;
+        i++;
+        node_t *result = parse_binary(p, &i, PREC_ASSIGN);
+        if (!result) goto fail;
+        add_kid(c, result);
+        c->first = case_start;
+        c->last = result->last;
+    }
+
+    *pos = close + 1;
+    return g;
+
+fail:
+    node_free(g);
+    return NULL;
+}
+
+// A single value: name, number, "string", 'c', ( expr ), ({ block }),
+// _Generic(...)
+static node_t *parse_primary(parser_t *p, size_t *pos) {
+    size_t i = *pos;
+    const token_t *t = &p->toks[i];
+
+    if (t->kind == TOK_NAME) {
+        if (tok_is(t, "_Generic")) return parse_generic(p, pos);
+        *pos = i + 1;
+        return new_node(NODE_NAME, i, i);
+    }
+    if (t->kind == TOK_NUMBER || t->kind == TOK_CHAR) {
+        *pos = i + 1;
+        return new_node(t->kind == TOK_NUMBER ? NODE_NUMBER : NODE_CHAR, i, i);
+    }
+    if (t->kind == TOK_STRING) {
+        // "a" "b" is one string, also with a macro between: "%" PRIu64 "\n"
+        size_t j = i;
+        for (;;) {
+            if (p->toks[j + 1].kind == TOK_STRING) {
+                j++;
+            } else if (p->toks[j + 1].kind == TOK_NAME &&
+                       p->toks[j + 2].kind == TOK_STRING) {
+                j += 2;
+            } else {
+                break;
+            }
+        }
+        *pos = j + 1;
+        return new_node(NODE_STRING, i, j);
+    }
+    if (is_punct(t, "(")) {
+        size_t close = match_group(p, i);
+        if (close == NO_TOKEN) return NULL;
+
+        if (is_punct(&p->toks[i + 1], "{")) {
+            // ({ statements })  GNU C statement expression
+            size_t j = i + 1;
+            node_t *block = parse_block(p, &j);
+            if (!block) return NULL;
+            if (!expect(p, j, ")")) {
+                node_free(block);
+                return NULL;
+            }
+            node_t *n = new_node(NODE_STMT_EXPR, i, j);
+            add_kid(n, block);
+            *pos = j + 1;
+            return n;
+        }
+
+        size_t j = i + 1;
+        node_t *inner = parse_binary(p, &j, PREC_COMMA);
+        if (!inner) return NULL;
+        if (j != close) {
+            error_in_expr(p, j, "expected ')' before ");
+            node_free(inner);
+            return NULL;
+        }
+        node_t *n = new_node(NODE_PAREN, i, close);
+        add_kid(n, inner);
+        *pos = close + 1;
+        return n;
+    }
+
+    error_in_expr(p, i, "expected a value before ");
+    return NULL;
+}
+
+// After a value: f(args)  a[i]  a.x  a->x  a++  a--
+static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
+    for (;;) {
+        size_t i = *pos;
+        const token_t *t = &p->toks[i];
+        node_t *outer;
+
+        if (is_punct(t, "[")) {
+            size_t j = i + 1;
+            node_t *index = parse_binary(p, &j, PREC_COMMA);
+            if (!index) goto fail;
+            if (!expect(p, j, "]")) {
+                node_free(index);
+                goto fail;
+            }
+            outer = new_node(NODE_INDEX, n->first, j);
+            add_kid(outer, n);
+            add_kid(outer, index);
+            *pos = j + 1;
+
+        } else if (is_punct(t, "(")) {
+            outer = new_node(NODE_CALL, n->first, i);
+            add_kid(outer, n);
+            n = outer;   // so "fail" frees the call and everything in it
+            size_t j = i + 1;
+
+            while (!is_punct(&p->toks[j], ")")) {
+                node_t *arg;
+                if (arg_is_type(p, j)) {
+                    size_t stop = find_stop(p, j, ",", ")");
+                    if (stop == NO_TOKEN) goto fail;
+                    arg = new_node(NODE_TYPE, j, stop - 1);
+                    j = stop;
+                } else {
+                    arg = parse_binary(p, &j, PREC_ASSIGN);
+                    if (!arg) goto fail;
+                }
+                add_kid(outer, arg);
+
+                if (is_punct(&p->toks[j], ")")) break;
+                if (!expect(p, j, ",")) goto fail;
+                j++;
+                if (is_punct(&p->toks[j], ")")) {       // f(a, )
+                    error_tok(p, j, "expected a value before ", "");
+                    goto fail;
+                }
+            }
+            outer->last = j;
+            *pos = j + 1;
+
+        } else if (is_punct(t, ".") || is_punct(t, "->")) {
+            if (p->toks[i + 1].kind != TOK_NAME) {
+                error_tok(p, i + 1, "expected a member name before ", "");
+                goto fail;
+            }
+            outer = new_node(NODE_MEMBER, n->first, i + 1);
+            outer->op = i;
+            outer->name = i + 1;
+            add_kid(outer, n);
+            *pos = i + 2;
+
+        } else if (is_punct(t, "++") || is_punct(t, "--")) {
+            outer = new_node(NODE_POSTFIX, n->first, i);
+            outer->op = i;
+            add_kid(outer, n);
+            *pos = i + 1;
+
+        } else {
+            return n;
+        }
+
+        n = outer;
+    }
+
+fail:
+    node_free(n);
+    return NULL;
+}
+
+// Prefix operators, sizeof, casts, then a value with its postfix parts.
+static node_t *parse_unary(parser_t *p, size_t *pos) {
+    size_t i = *pos;
+    const token_t *t = &p->toks[i];
+
+    if (is_prefix_op(t)) {
+        *pos = i + 1;
+        node_t *operand = parse_unary(p, pos);
+        if (!operand) return NULL;
+        node_t *n = new_node(NODE_UNARY, i, operand->last);
+        n->op = i;
+        add_kid(n, operand);
+        return n;
+    }
+
+    if (is_name(t, "sizeof") || is_name(t, "_Alignof") ||
+        is_name(t, "alignof") || is_name(t, "__alignof__")) {
+        node_t *n = new_node(NODE_SIZEOF, i, i);
+        n->op = i;
+        size_t j = i + 1;
+
+        if (is_punct(&p->toks[j], "(") && starts_type(p, j + 1)) {
+            size_t close = match_group(p, j);   // sizeof(int)
+            if (close == NO_TOKEN) {
+                node_free(n);
+                return NULL;
+            }
+            add_kid(n, new_node(NODE_TYPE, j + 1, close - 1));
+            n->last = close;
+            *pos = close + 1;
+        } else {
+            node_t *operand = parse_unary(p, &j);   // sizeof x, sizeof(x)
+            if (!operand) {
+                node_free(n);
+                return NULL;
+            }
+            add_kid(n, operand);
+            n->last = operand->last;
+            *pos = j;
+        }
+        return n;
+    }
+
+    if (is_name(t, "__extension__")) {   // GNU: just a marker, skip it
+        *pos = i + 1;
+        return parse_unary(p, pos);
+    }
+
+    if (is_punct(t, "(") && !is_punct(&p->toks[i + 1], "{")) {
+        size_t close = match_group(p, i);
+        if (close == NO_TOKEN) return NULL;
+
+        if (is_cast(p, i, close)) {
+            node_t *type = new_node(NODE_TYPE, i + 1, close - 1);
+            size_t j = close + 1;
+
+            if (is_punct(&p->toks[j], "{")) {
+                // (type){ ... }  compound literal; can have a.x after it
+                node_t *list = parse_init_list(p, &j);
+                if (!list) {
+                    node_free(type);
+                    return NULL;
+                }
+                node_t *n = new_node(NODE_COMPOUND, i, list->last);
+                add_kid(n, type);
+                add_kid(n, list);
+                *pos = j;
+                return parse_postfix(p, pos, n);
+            }
+
+            node_t *operand = parse_unary(p, &j);
+            if (!operand) {
+                node_free(type);
+                return NULL;
+            }
+            node_t *n = new_node(NODE_CAST, i, operand->last);
+            add_kid(n, type);
+            add_kid(n, operand);
+            *pos = j;
+            return n;
+        }
+    }
+
+    node_t *n = parse_primary(p, pos);
+    if (!n) return NULL;
+    return parse_postfix(p, pos, n);
+}
+
+// Operators between two values, with precedence (see the table on top).
+// Only operators with precedence >= min_prec are taken.
+static node_t *parse_binary(parser_t *p, size_t *pos, int min_prec) {
+    node_t *left = parse_unary(p, pos);
+    if (!left) return NULL;
+
+    for (;;) {
+        size_t op = *pos;
+        int prec = binary_prec(&p->toks[op]);
+        if (prec == PREC_NONE || prec < min_prec) break;
+        *pos = op + 1;
+
+        node_t *n;
+        if (prec == PREC_TERNARY) {
+            // a ? b : c   (c can be another ?: , so right to left)
+            node_t *middle = parse_binary(p, pos, PREC_COMMA);
+            if (!middle) goto fail;
+            if (!expect(p, *pos, ":")) {
+                node_free(middle);
+                goto fail;
+            }
+            *pos += 1;
+            node_t *right = parse_binary(p, pos, PREC_TERNARY);
+            if (!right) {
+                node_free(middle);
+                goto fail;
+            }
+            n = new_node(NODE_TERNARY, left->first, right->last);
+            n->op = op;
+            add_kid(n, left);
+            add_kid(n, middle);
+            add_kid(n, right);
+        } else {
+            // a = b = c is a = (b = c): assignment goes right to left.
+            // Everything else goes left to right: a - b - c is (a - b) - c.
+            int next = prec == PREC_ASSIGN ? PREC_ASSIGN : prec + 1;
+            node_t *right = parse_binary(p, pos, next);
+            if (!right) goto fail;
+            n = new_node(NODE_BINARY, left->first, right->last);
+            n->op = op;
+            add_kid(n, left);
+            add_kid(n, right);
+        }
+        left = n;
+    }
+    return left;
+
+fail:
+    node_free(left);
+    return NULL;
+}
+
+// Parses from first and checks that it ends exactly after last.
+static node_t *parse_range(parser_t *p, size_t first, size_t last, int init) {
+    size_t pos = first;
+    node_t *n = init ? parse_initializer(p, &pos)
+                     : parse_binary(p, &pos, PREC_COMMA);
+    if (!n) return NULL;
+    if (pos != last + 1) {
+        error_in_expr(p, pos, "unexpected ");
+        node_free(n);
+        return NULL;
+    }
+    return n;
+}
+
+node_t *parse_expr_range(parser_t *p, size_t first, size_t last) {
+    return parse_range(p, first, last, 0);
+}
+
+node_t *parse_init_range(parser_t *p, size_t first, size_t last) {
+    return parse_range(p, first, last, 1);
+}

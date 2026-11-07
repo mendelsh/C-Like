@@ -1,26 +1,15 @@
-#include "parser.h"
+// Functions, declarations and statements. Expressions are in expr.c.
+
+#include "parser_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    const char *path;
-    const token_t *toks;
-
-    // Names made with typedef in this file (token indices), so that
-    // "point_t p;" is seen as a declaration. Names from #include files
-    // are not known; see looks_like_decl() for how those are handled.
-    size_t *typedefs;
-    size_t typedef_count;
-    size_t typedef_cap;
-} parser_t;
-
 static node_t *parse_statement(parser_t *p, size_t *pos);
-static node_t *parse_block(parser_t *p, size_t *pos);
 
 // ------------------------------------------------------------------
-// Small helpers
+// Small helpers (shared with expr.c through parser_internal.h)
 // ------------------------------------------------------------------
 
 static void *grow(void *items, size_t *cap, size_t item_size) {
@@ -33,7 +22,7 @@ static void *grow(void *items, size_t *cap, size_t item_size) {
     return p;
 }
 
-static node_t *new_node(node_kind_t kind, size_t first, size_t last) {
+node_t *new_node(node_kind_t kind, size_t first, size_t last) {
     node_t *n = calloc(1, sizeof *n);
     if (!n) {
         fprintf(stderr, "clc: out of memory\n");
@@ -43,31 +32,24 @@ static node_t *new_node(node_kind_t kind, size_t first, size_t last) {
     n->first = first;
     n->last = last;
     n->name = NO_TOKEN;
+    n->op = NO_TOKEN;
     return n;
 }
 
-static void add_kid(node_t *parent, node_t *kid) {
+void add_kid(node_t *parent, node_t *kid) {
     if (parent->kid_count == parent->kid_cap) {
         parent->kids = grow(parent->kids, &parent->kid_cap, sizeof *parent->kids);
     }
     parent->kids[parent->kid_count++] = kid;
 }
 
-// The tokens from first to last as an expression, or an EMPTY node at
-// index `at` if there are none (first > last).
-static node_t *expr_or_empty(size_t first, size_t last, size_t at) {
-    if (first > last) return new_node(NODE_EMPTY, at, at);
-    return new_node(NODE_EXPR, first, last);
-}
-
-static void error_at(const parser_t *p, size_t i, const char *msg) {
+void error_at(const parser_t *p, size_t i, const char *msg) {
     const token_t *t = &p->toks[i];
     fprintf(stderr, "%s:%u:%u: error: %s\n", p->path, t->line, t->col, msg);
 }
 
-// Error with the token's text: e.g. "expected ';' before '}'".
-static void error_tok(const parser_t *p, size_t i, const char *before,
-                      const char *after) {
+void error_tok(const parser_t *p, size_t i, const char *before,
+               const char *after) {
     const token_t *t = &p->toks[i];
     char msg[128];
     if (t->kind == TOK_EOF) {
@@ -79,19 +61,19 @@ static void error_tok(const parser_t *p, size_t i, const char *before,
     error_at(p, i, msg);
 }
 
-static int is_punct(const token_t *t, const char *text) {
+int is_punct(const token_t *t, const char *text) {
     return t->kind == TOK_PUNCT && tok_is(t, text);
 }
 
-static int is_name(const token_t *t, const char *text) {
+int is_name(const token_t *t, const char *text) {
     return t->kind == TOK_NAME && tok_is(t, text);
 }
 
-static int is_open(const token_t *t) {
+int is_open(const token_t *t) {
     return is_punct(t, "(") || is_punct(t, "[") || is_punct(t, "{");
 }
 
-static int is_close(const token_t *t) {
+int is_close(const token_t *t) {
     return is_punct(t, ")") || is_punct(t, "]") || is_punct(t, "}");
 }
 
@@ -108,13 +90,20 @@ static int in_list(const token_t *t, const char *const *list, size_t n) {
     return 0;
 }
 
+int expect(const parser_t *p, size_t i, const char *text) {
+    if (is_punct(&p->toks[i], text)) return 1;
+
+    char before[32];
+    snprintf(before, sizeof before, "expected '%s' before ", text);
+    error_tok(p, i, before, "");
+    return 0;
+}
+
 // ------------------------------------------------------------------
 // Brackets
 // ------------------------------------------------------------------
 
-// Finds the token that closes the ( [ or { at index open, skipping
-// everything inside. Returns its index, or NO_TOKEN on error.
-static size_t match_group(const parser_t *p, size_t open) {
+size_t match_group(const parser_t *p, size_t open) {
     const char *close = closer_for(&p->toks[open]);
     size_t i = open + 1;
 
@@ -147,12 +136,8 @@ static size_t match_group(const parser_t *p, size_t open) {
     }
 }
 
-// From i, finds the first token outside any ( ) [ ] { } that is `stop1`
-// or `stop2` (stop2 may be NULL). Also stops at a closing bracket that
-// was not opened here, or at the end of the file; the caller checks
-// what it got. Returns NO_TOKEN on a bracket error.
-static size_t find_stop(const parser_t *p, size_t i, const char *stop1,
-                        const char *stop2) {
+size_t find_stop(const parser_t *p, size_t i, const char *stop1,
+                 const char *stop2) {
     for (;;) {
         const token_t *t = &p->toks[i];
 
@@ -167,21 +152,11 @@ static size_t find_stop(const parser_t *p, size_t i, const char *stop1,
     }
 }
 
-// Checks that token i is `text`; prints an error if not.
-static int expect(const parser_t *p, size_t i, const char *text) {
-    if (is_punct(&p->toks[i], text)) return 1;
-
-    char before[32];
-    snprintf(before, sizeof before, "expected '%s' before ", text);
-    error_tok(p, i, before, "");
-    return 0;
-}
-
 // ------------------------------------------------------------------
-// Declarations
+// Types and declarations
 // ------------------------------------------------------------------
 
-// Words that can start a declaration.
+// Words that can start a declaration or a type name.
 static const char *decl_words[] = {
     "void", "char", "short", "int", "long", "float", "double", "signed",
     "unsigned", "_Bool", "bool", "_Complex", "_Imaginary", "__int128",
@@ -204,6 +179,15 @@ static int is_typedef_name(const parser_t *p, const token_t *t) {
     return 0;
 }
 
+int starts_type(const parser_t *p, size_t i) {
+    const token_t *t = &p->toks[i];
+    if (t->kind != TOK_NAME) return 0;
+    if (in_list(t, decl_words, sizeof decl_words / sizeof decl_words[0])) {
+        return 1;
+    }
+    return is_typedef_name(p, t);
+}
+
 // Does a declaration start at i?
 //
 // Yes if it starts with a word like int / static / struct, or with a
@@ -212,12 +196,8 @@ static int is_typedef_name(const parser_t *p, const token_t *t) {
 //     name name ...      size_t n = 0;
 //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
 static int looks_like_decl(const parser_t *p, size_t i) {
-    const token_t *t = &p->toks[i];
-    if (t->kind != TOK_NAME) return 0;
-    if (in_list(t, decl_words, sizeof decl_words / sizeof decl_words[0])) {
-        return 1;
-    }
-    if (is_typedef_name(p, t)) return 1;
+    if (starts_type(p, i)) return 1;
+    if (p->toks[i].kind != TOK_NAME) return 0;
 
     size_t j = i + 1;
     if (p->toks[j].kind == TOK_NAME) return 1;
@@ -251,6 +231,8 @@ static void add_typedef(parser_t *p, size_t name) {
 //
 // For "typedef", the new type names are remembered, e.g. point_t in
 // typedef struct { ... } point_t;  and fn_t in  typedef int (*fn_t)(int);
+//
+// Not parsed yet: expressions inside enum { }, struct { } and [ ].
 static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
     size_t start = *pos;
     size_t i = start;
@@ -299,7 +281,9 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
                 error_tok(p, stop, "expected a value before ", "");
                 goto fail;
             }
-            add_kid(decl, new_node(NODE_EXPR, i + 1, stop - 1));
+            node_t *value = parse_init_range(p, i + 1, stop - 1);
+            if (!value) goto fail;
+            add_kid(decl, value);
             i = stop;
             continue;
         }
@@ -368,6 +352,14 @@ fail:
 // Statements
 // ------------------------------------------------------------------
 
+// The expression first..last, or an EMPTY node at `at` if there are no
+// tokens (first > last), e.g. the missing parts of for (;;).
+static node_t *expr_or_empty(parser_t *p, size_t first, size_t last,
+                             size_t at) {
+    if (first > last) return new_node(NODE_EMPTY, at, at);
+    return parse_expr_range(p, first, last);
+}
+
 // Reads "( expression )" at *pos, e.g. the condition of if / while.
 static node_t *parse_paren_expr(parser_t *p, size_t *pos, const char *what) {
     size_t open = *pos;
@@ -386,7 +378,7 @@ static node_t *parse_paren_expr(parser_t *p, size_t *pos, const char *what) {
         return NULL;
     }
     *pos = close + 1;
-    return new_node(NODE_EXPR, open + 1, close - 1);
+    return parse_expr_range(p, open + 1, close - 1);
 }
 
 // Reads the statement at *pos and adds it to parent. Returns 0 on error.
@@ -402,6 +394,15 @@ static int add_statement(parser_t *p, size_t *pos, node_t *parent) {
 static int add_paren_expr(parser_t *p, size_t *pos, node_t *parent,
                           const char *what) {
     node_t *e = parse_paren_expr(p, pos, what);
+    if (!e) return 0;
+    add_kid(parent, e);
+    return 1;
+}
+
+// Parses first..last as an expression and adds it to parent.
+// Returns 0 on error.
+static int add_expr(parser_t *p, size_t first, size_t last, node_t *parent) {
+    node_t *e = parse_expr_range(p, first, last);
     if (!e) return 0;
     add_kid(parent, e);
     return 1;
@@ -431,14 +432,16 @@ static node_t *parse_for(parser_t *p, size_t *pos) {
     } else {
         size_t stop = find_stop(p, i, ";", NULL);
         if (stop == NO_TOKEN || !expect(p, stop, ";")) goto fail;
-        add_kid(n, new_node(NODE_EXPR, i, stop - 1));
+        if (!add_expr(p, i, stop - 1, n)) goto fail;
         i = stop + 1;
     }
 
     // condition
     size_t stop = find_stop(p, i, ";", NULL);
     if (stop == NO_TOKEN || !expect(p, stop, ";")) goto fail;
-    add_kid(n, expr_or_empty(i, stop - 1, stop));
+    node_t *cond = expr_or_empty(p, i, stop - 1, stop);
+    if (!cond) goto fail;
+    add_kid(n, cond);
     i = stop + 1;
 
     // step: the rest up to )
@@ -448,7 +451,9 @@ static node_t *parse_for(parser_t *p, size_t *pos) {
         error_at(p, stop, "too many ';' in for ( ; ; )");
         goto fail;
     }
-    add_kid(n, expr_or_empty(i, close - 1, close));
+    node_t *step = expr_or_empty(p, i, close - 1, close);
+    if (!step) goto fail;
+    add_kid(n, step);
 
     i = close + 1;
     if (!add_statement(p, &i, n)) goto fail;
@@ -512,7 +517,7 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
             return NULL;
         }
         n = new_node(NODE_CASE, i, stop);
-        add_kid(n, new_node(NODE_EXPR, i + 1, stop - 1));
+        if (!add_expr(p, i + 1, stop - 1, n)) goto fail;
         i = stop + 1;
     } else if (is_name(t, "default")) {
         if (!expect(p, i + 1, ":")) return NULL;
@@ -522,7 +527,7 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
         size_t stop = find_stop(p, i + 1, ";", NULL);
         if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
         n = new_node(NODE_RETURN, i, stop);
-        if (stop > i + 1) add_kid(n, new_node(NODE_EXPR, i + 1, stop - 1));
+        if (stop > i + 1 && !add_expr(p, i + 1, stop - 1, n)) goto fail;
         i = stop + 1;
     } else if (is_name(t, "break") || is_name(t, "continue")) {
         if (!expect(p, i + 1, ";")) return NULL;
@@ -532,14 +537,15 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
     } else if (is_name(t, "goto")) {
         size_t stop = find_stop(p, i + 1, ";", NULL);
         if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
-        n = new_node(NODE_GOTO, i, stop);
-        if (stop == i + 2 && p->toks[i + 1].kind == TOK_NAME) {
-            n->name = i + 1;                 // goto name;
-        } else if (stop > i + 1) {
-            add_kid(n, new_node(NODE_EXPR, i + 1, stop - 1));   // goto *p;
-        } else {
+        if (stop == i + 1) {
             error_at(p, stop, "goto needs a label");
             return NULL;
+        }
+        n = new_node(NODE_GOTO, i, stop);
+        if (stop == i + 2 && p->toks[i + 1].kind == TOK_NAME) {
+            n->name = i + 1;                                  // goto name;
+        } else if (!add_expr(p, i + 1, stop - 1, n)) {        // goto *p;
+            goto fail;
         }
         i = stop + 1;
     } else if (is_name(t, "else")) {
@@ -560,7 +566,8 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
             return NULL;
         }
         if (!expect(p, stop, ";")) return NULL;
-        n = new_node(NODE_EXPR, i, stop - 1);
+        n = parse_expr_range(p, i, stop - 1);
+        if (!n) return NULL;
         i = stop + 1;
     }
 
@@ -572,8 +579,7 @@ fail:
     return NULL;
 }
 
-// Reads { statements } at *pos.
-static node_t *parse_block(parser_t *p, size_t *pos) {
+node_t *parse_block(parser_t *p, size_t *pos) {
     size_t open = *pos;
     size_t close = match_group(p, open);
     if (close == NO_TOKEN) return NULL;
@@ -642,56 +648,110 @@ void node_free(node_t *n) {
 
 static const char *node_kind_name(node_kind_t kind) {
     switch (kind) {
-    case NODE_FILE:     return "file";
-    case NODE_FUNC:     return "function";
-    case NODE_DECL:     return "decl";
-    case NODE_EXPR:     return "expr";
-    case NODE_BLOCK:    return "block";
-    case NODE_EMPTY:    return "empty";
-    case NODE_IF:       return "if";
-    case NODE_WHILE:    return "while";
-    case NODE_DO:       return "do";
-    case NODE_FOR:      return "for";
-    case NODE_SWITCH:   return "switch";
-    case NODE_CASE:     return "case";
-    case NODE_DEFAULT:  return "default";
-    case NODE_LABEL:    return "label";
-    case NODE_RETURN:   return "return";
-    case NODE_BREAK:    return "break";
-    case NODE_CONTINUE: return "continue";
-    case NODE_GOTO:     return "goto";
+    case NODE_FILE:         return "file";
+    case NODE_FUNC:         return "function";
+    case NODE_DECL:         return "decl";
+    case NODE_BLOCK:        return "block";
+    case NODE_EMPTY:        return "empty";
+    case NODE_IF:           return "if";
+    case NODE_WHILE:        return "while";
+    case NODE_DO:           return "do";
+    case NODE_FOR:          return "for";
+    case NODE_SWITCH:       return "switch";
+    case NODE_CASE:         return "case";
+    case NODE_DEFAULT:      return "default";
+    case NODE_LABEL:        return "label";
+    case NODE_RETURN:       return "return";
+    case NODE_BREAK:        return "break";
+    case NODE_CONTINUE:     return "continue";
+    case NODE_GOTO:         return "goto";
+    case NODE_NAME:         return "name";
+    case NODE_NUMBER:       return "number";
+    case NODE_STRING:       return "string";
+    case NODE_CHAR:         return "char";
+    case NODE_PAREN:        return "paren";
+    case NODE_UNARY:        return "unary";
+    case NODE_POSTFIX:      return "postfix";
+    case NODE_BINARY:       return "binary";
+    case NODE_TERNARY:      return "ternary";
+    case NODE_CALL:         return "call";
+    case NODE_INDEX:        return "index";
+    case NODE_MEMBER:       return "member";
+    case NODE_CAST:         return "cast";
+    case NODE_SIZEOF:       return "sizeof";
+    case NODE_TYPE:         return "type";
+    case NODE_COMPOUND:     return "compound-literal";
+    case NODE_INIT_LIST:    return "init-list";
+    case NODE_DESIGNATED:   return "designated";
+    case NODE_STMT_EXPR:    return "statement-expr";
+    case NODE_GENERIC:      return "_Generic";
+    case NODE_GENERIC_CASE: return "generic-case";
     }
     return "?";
+}
+
+static int is_expr_kind(node_kind_t kind) {
+    return kind >= NODE_NAME;
+}
+
+static void print_token(const token_list_t *tokens, size_t i) {
+    const token_t *t = &tokens->items[i];
+    printf(" %.*s", (int)t->len, t->start);
 }
 
 // Prints the tokens first..last with one space between them, cut off
 // with "..." after about 50 characters.
 static void print_text(const token_list_t *tokens, size_t first, size_t last) {
     size_t printed = 0;
+    printf(" ");
     for (size_t i = first; i <= last; i++) {
         const token_t *t = &tokens->items[i];
         if (printed + t->len > 50) {
             printf(" ...");
             return;
         }
-        printf(i == first ? "%.*s" : " %.*s", (int)t->len, t->start);
+        printf(" %.*s", (int)t->len, t->start);
         printed += t->len + 1;
     }
 }
 
 static void print_node(const node_t *n, const token_list_t *tokens,
                        int depth) {
-    printf("%*s%s", depth * 2, "", node_kind_name(n->kind));
+    printf("%*s", depth * 2, "");
 
-    if (n->name != NO_TOKEN) {
-        const token_t *name = &tokens->items[n->name];
-        printf(" %.*s", (int)name->len, name->start);
+    // sizeof / _Alignof: print the word that was used
+    if (n->kind == NODE_SIZEOF) {
+        printf("%.*s", (int)tokens->items[n->op].len, tokens->items[n->op].start);
+    } else {
+        printf("%s", node_kind_name(n->kind));
     }
-    if (n->kind == NODE_EXPR || n->kind == NODE_DECL) {
-        printf("  ");
+
+    switch (n->kind) {
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_BINARY:
+    case NODE_MEMBER:
+        print_token(tokens, n->op);
+        break;
+    case NODE_DECL:
+    case NODE_NAME:
+    case NODE_NUMBER:
+    case NODE_STRING:
+    case NODE_CHAR:
+    case NODE_TYPE:
         print_text(tokens, n->first, n->last);
+        break;
+    case NODE_DESIGNATED:
+        print_text(tokens, n->first, n->op - 1);
+        break;
+    default:
+        break;
     }
-    if (n->kind != NODE_FILE) {
+
+    if (n->name != NO_TOKEN) print_token(tokens, n->name);
+
+    // Line numbers for statements; expressions are inside one anyway.
+    if (n->kind != NODE_FILE && !is_expr_kind(n->kind)) {
         unsigned first = tokens->items[n->first].line;
         unsigned last = tokens->items[n->last].line;
         if (first == last) printf("  (line %u)", first);

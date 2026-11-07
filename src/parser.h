@@ -7,18 +7,20 @@
 // The parser turns the token list into a tree of nodes (an "AST"), so
 // later steps know what each part of the code is.
 //
-// It is built up in small steps. Right now it understands functions,
-// declarations and statements. Expressions are not looked inside yet:
-// an expression is one NODE_EXPR covering its tokens.
-//
+// It understands functions, declarations, statements and expressions.
 // The tree only describes the code; the C output is still copied from
-// the tokens.
+// the tokens. Every node knows its first and last token, so a later
+// step can replace exactly the tokens of one node (e.g. a <<< b).
+//
+// Files: parser.c   functions, declarations, statements
+//        expr.c     expressions
+//        parser_internal.h   what those two share
 
 typedef enum {
+    // --- top level and statements (parser.c) ---
     NODE_FILE,      // the whole file; kids: functions and declarations
     NODE_FUNC,      // function definition; kid: its body (a block)
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
-    NODE_EXPR,      // an expression (not looked inside yet)
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)
     NODE_IF,        // kids: condition, then, [else]
@@ -33,6 +35,29 @@ typedef enum {
     NODE_BREAK,
     NODE_CONTINUE,
     NODE_GOTO,      // goto name;  (goto *p; has the expression as kid)
+
+    // --- expressions (expr.c) ---
+    NODE_NAME,      // x
+    NODE_NUMBER,    // 42
+    NODE_STRING,    // "a" "b"  (strings next to each other are one node)
+    NODE_CHAR,      // 'a'
+    NODE_PAREN,     // ( x )  kid: x
+    NODE_UNARY,     // op x   (- ! ~ * & ++ -- $name)  kid: x
+    NODE_POSTFIX,   // x op   (++ --)  kid: x
+    NODE_BINARY,    // a op b (+ = , <<< $name ...)  kids: a, b
+    NODE_TERNARY,   // a ? b : c  kids: a, b, c
+    NODE_CALL,      // f(a, b)  kids: f, a, b
+    NODE_INDEX,     // a[i]  kids: a, i
+    NODE_MEMBER,    // a.x  a->x  kid: a; name: x
+    NODE_CAST,      // (type) x  kids: type, x
+    NODE_SIZEOF,    // sizeof x  sizeof(type)  _Alignof(type)  kid: x or type
+    NODE_TYPE,      // a type name, e.g. in a cast (not looked inside)
+    NODE_COMPOUND,  // (type){ ... }  kids: type, init list
+    NODE_INIT_LIST, // { a, .x = b, [2] = c }  kids: the items
+    NODE_DESIGNATED,// .x = b  or  [2] = b  kid: b
+    NODE_STMT_EXPR, // ({ ... })  (GNU C)  kid: the block
+    NODE_GENERIC,   // _Generic(x, int: a, default: b)  kids: x, cases
+    NODE_GENERIC_CASE, // int: a  kids: type, a  (default: a  kid: a)
 } node_kind_t;
 
 #define NO_TOKEN ((size_t)-1)
@@ -42,8 +67,9 @@ struct node_t {
     node_kind_t kind;
     size_t first;      // index of the node's first token
     size_t last;       // index of the node's last token
-    size_t name;       // FUNC, LABEL, GOTO: index of the name token,
-                       // or NO_TOKEN
+    size_t name;       // FUNC, LABEL, GOTO, MEMBER: the name token
+    size_t op;         // UNARY, POSTFIX, BINARY, TERNARY, MEMBER, SIZEOF,
+                       // DESIGNATED: the operator token
     node_t **kids;
     size_t kid_count;
     size_t kid_cap;

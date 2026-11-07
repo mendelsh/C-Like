@@ -3,26 +3,56 @@ file
   decl  struct node { int value ; struct node * next ; } ;  (line 9)
   decl  enum color { RED , GREEN , BLUE } ;  (line 11)
   decl  int numbers [ ] = { 1 , 2 , 3 } ;  (line 13)
-    expr  { 1 , 2 , 3 }  (line 13)
+    init-list
+      number  1
+      number  2
+      number  3
   decl  int * ptr = ( int [ ] ) { 4 , 5 } ;  (line 14)
-    expr  ( int [ ] ) { 4 , 5 }  (line 14)
+    compound-literal
+      type  int [ ]
+      init-list
+        number  4
+        number  5
   decl  int add ( int a , int b ) ;  (line 16)
   function add  (lines 18-20)
     block  (lines 18-20)
       return  (line 19)
-        expr  a + b  (line 19)
+        binary +
+          name  a
+          name  b
   decl  static void say ( const char * s ) __attribute__ ( ...  (line 22)
   function say  (lines 24-28)
     block  (lines 24-28)
       if  (lines 25-27)
-        expr  s  (line 25)
+        name  s
         block  (lines 25-27)
-          expr  printf ( "%s\n" , s )  (line 26)
+          call
+            name  printf
+            string  "%s\n"
+            name  s
   function main  (lines 30-35)
     block  (lines 30-35)
       decl  point_t p = { 1 , 2 } ;  (line 31)
-        expr  { 1 , 2 }  (line 31)
-      expr  say ( "hi" )  (line 32)
-      expr  printf ( "%d %d %d\n" , add ( p . x , p . y ) , ...  (line 33)
+        init-list
+          number  1
+          number  2
+      call
+        name  say
+        string  "hi"
+      call
+        name  printf
+        string  "%d %d %d\n"
+        call
+          name  add
+          member . x
+            name  p
+          member . y
+            name  p
+        index
+          name  numbers
+          number  2
+        index
+          name  ptr
+          number  1
       return  (line 34)
-        expr  0  (line 34)
+        number  0
