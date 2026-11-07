@@ -5,13 +5,16 @@
 //   clc -emit-c foo.cl    only write foo.c
 //   clc -print-c foo.cl   only print the C code (nothing is written)
 //
-// For now the C code is an exact copy of foo.cl, no features yet.
+// Steps from foo.cl to C code:
+//   1. macro_translate: #macro ... #endmacro -> #define
+//
 // The C compiler is "cc", or whatever the CC environment variable says.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "macro.h"
 #include "util.h"
 
 enum clc_mode {
@@ -33,6 +36,7 @@ static void usage(void) {
 static int write_c(FILE *out, const char *cl_path,
                    const char *source, size_t len) {
     fprintf(out, "#line 1 \"%s\"\n", cl_path);
+    if (len == 0) return 1;
     return fwrite(source, 1, len, out) == len;
 }
 
@@ -90,8 +94,12 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    strbuf_t c = {0};
+    if (!macro_translate(cl_path, source, len, &c)) return 1;
+
     if (mode == MODE_PRINT_C) {
-        int ok = write_c(stdout, cl_path, source, len);
+        int ok = write_c(stdout, cl_path, c.data, c.len);
+        strbuf_free(&c);
         free(source);
         free(base);
         return ok ? 0 : 1;
@@ -104,7 +112,7 @@ int main(int argc, char **argv) {
     memcpy(c_path + base_len, ".c", 3);
 
     FILE *out = fopen(c_path, "wb");
-    int ok = out && write_c(out, cl_path, source, len);
+    int ok = out && write_c(out, cl_path, c.data, c.len);
     if (out && fclose(out) != 0) ok = 0;
     if (!ok) {
         fprintf(stderr, "clc: cannot write %s\n", c_path);
@@ -125,6 +133,7 @@ int main(int argc, char **argv) {
     }
 
     free(c_path);
+    strbuf_free(&c);
     free(source);
     free(base);
 

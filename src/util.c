@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Reads a whole file into memory. Returns NULL on error.
 // The result ends with '\0'; its length (without the '\0') goes in *len.
@@ -33,4 +34,34 @@ char *read_file(const char *path, size_t *len) {
     data[size] = '\0';
     *len = (size_t)size;
     return data;
+}
+
+void strbuf_add(strbuf_t *b, const char *s, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 256;
+        while (cap < b->len + n + 1) cap *= 2;
+
+        char *data = realloc(b->data, cap);
+        if (!data) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        b->data = data;
+        b->cap = cap;
+    }
+
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+void strbuf_add_str(strbuf_t *b, const char *s) {
+    strbuf_add(b, s, strlen(s));
+}
+
+void strbuf_free(strbuf_t *b) {
+    free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
 }
