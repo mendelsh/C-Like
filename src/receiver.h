@@ -21,7 +21,10 @@
 //   - A struct type with a field named like a module function is an
 //     error for that name: b.name would mean two things.
 //
-// For now x must be a variable (not b.with(1).count() or a[0].set()).
+// x can be any expression whose type the compiler can work out:
+// b.with(1).count(), arr[0].set(1), h.bits.set(2), make().count(), ...
+// (see expr_type in receiver.c). & is only added to things that have an
+// address: b.with(1).set(3) is an error.
 //
 // Runs after module_renames() (it uses f->replace). Returns 0 on error
 // (after printing it).

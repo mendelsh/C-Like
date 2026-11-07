@@ -1,3 +1,7 @@
+// Receivers: x.name(args) -> cl_module_<m>_name(x, args) when x's type
+// is a type of module m. x can be any expression whose type the
+// compiler can work out (see expr_type below).
+
 #include "receiver.h"
 
 #include <stdio.h>
@@ -22,6 +26,10 @@ static void *grow(void *items, size_t *cap, size_t item_size) {
 
 static int is_punct(const token_t *t, const char *text) {
     return t->kind == TOK_PUNCT && tok_is(t, text);
+}
+
+static int is_name(const token_t *t, const char *text) {
+    return t->kind == TOK_NAME && tok_is(t, text);
 }
 
 static int same_text(const token_t *a, const token_t *b) {
@@ -50,7 +58,7 @@ static void error_at(const cl_file_t *f, size_t i, const char *msg) {
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
 }
 
-// "cl_module_<module>_<name>"
+// Is c the C name "cl_module_<module>_<name>"?
 static int is_c_name(const char *c, const char *module, const token_t *name) {
     size_t mlen = strlen(module);
     return strncmp(c, "cl_module_", 10) == 0 &&
@@ -59,16 +67,12 @@ static int is_c_name(const char *c, const char *module, const token_t *name) {
            memcmp(c + 11 + mlen, name->start, name->len) == 0;
 }
 
-// ------------------------------------------------------------------
-// Types in declarations
-// ------------------------------------------------------------------
-
 // Words before the type that don't change it: static const t *p -> t
 static int is_qualifier(const token_t *t) {
     static const char *words[] = {
         "const", "volatile", "restrict", "__restrict", "static", "extern",
         "register", "auto", "inline", "__inline", "_Thread_local",
-        "thread_local", "constexpr", "_Noreturn", "__extension__",
+        "thread_local", "constexpr", "_Noreturn", "__extension__", "typedef",
     };
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
         if (t->kind == TOK_NAME && tok_is(t, words[i])) return 1;
@@ -76,7 +80,7 @@ static int is_qualifier(const token_t *t) {
     return 0;
 }
 
-// The type's name token in toks[first .. end-1]: the first name that is
+// The type's first token in toks[first .. end-1]: the first name that is
 // not a qualifier (attributes skipped). NO_TOKEN if none.
 static size_t type_token(const token_t *toks, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
@@ -105,49 +109,28 @@ static int stars(const token_t *toks, size_t first, size_t end) {
     return n;
 }
 
-// Is the token a module type? If yes, sets *owner (the module) and
-// *type_tok (the typedef's name token in that module).
-static int module_type(const cl_file_t *f, size_t tok, const cl_file_t **owner,
-                       size_t *type_tok) {
-    const char *c = f->replace ? f->replace[tok] : NULL;
-    if (!c) return 0;
-
-    for (size_t k = 0; k <= f->imp_count; k++) {
-        const cl_file_t *m = k < f->imp_count ? f->imp_modules[k] : f;
-        if (!m->module) continue;
-        for (size_t i = 0; i < m->top_count; i++) {
-            if (!m->top_is_type[i]) continue;
-            if (is_c_name(c, m->module, &m->tokens.items[m->top[i]])) {
-                *owner = m;
-                *type_tok = m->top[i];
-                return 1;
-            }
-        }
-    }
-    return 0;
+// How many [ ] follow token i (int a[2][3] -> 2): arrays count as *.
+static int array_dims(const token_t *toks, size_t i) {
+    int n = 0;
+    for (size_t j = i + 1; is_punct(&toks[j], "["); j = match(toks, j) + 1) n++;
+    return n;
 }
 
-// ------------------------------------------------------------------
-// Module functions (methods)
-// ------------------------------------------------------------------
-
-// The part of a function's ( params ) that holds param token `param`:
-// sets *first and *end. Returns 0 if not found.
-static int param_part(const token_t *toks, const node_t *func, size_t param,
-                      size_t *first, size_t *end) {
-    size_t open = func->name + 1;
-    if (!is_punct(&toks[open], "(")) return 0;
-    size_t close = match(toks, open);
-    size_t part = open + 1;
-    for (size_t i = open + 1; i <= close; i++) {
+// The part of toks[first .. close] holding token `tok`, split at , (and
+// ; if semi). Sets *pfirst / *pend. Returns 0 if not found.
+static int find_part(const token_t *toks, size_t first, size_t close,
+                     size_t tok, int semi, size_t *pfirst, size_t *pend) {
+    size_t part = first;
+    for (size_t i = first; i <= close; i++) {
         if (i < close && is_open(&toks[i])) {
             i = match(toks, i);
             continue;
         }
-        if (i == close || is_punct(&toks[i], ",")) {
-            if (param >= part && param < i) {
-                *first = part;
-                *end = i;
+        if (i == close || is_punct(&toks[i], ",") ||
+            (semi && is_punct(&toks[i], ";"))) {
+            if (tok >= part && tok < i) {
+                *pfirst = part;
+                *pend = i;
                 return 1;
             }
             part = i + 1;
@@ -156,110 +139,351 @@ static int param_part(const token_t *toks, const node_t *func, size_t param,
     return 0;
 }
 
-// The function `name` defined at the top level of module m, or NULL.
-static const node_t *find_function(const cl_file_t *m, const token_t *name) {
-    for (size_t i = 0; i < m->tree->kid_count; i++) {
-        const node_t *n = m->tree->kids[i];
-        if (n->kind == NODE_FUNC && n->name != NO_TOKEN &&
-            same_text(&m->tokens.items[n->name], name)) {
-            return n;
-        }
-    }
-    return NULL;
+// ------------------------------------------------------------------
+// Types
+// ------------------------------------------------------------------
+
+// A type the compiler knows: declared in `file`, named by token `tok`
+// there (a typedef's name, or a struct tag right before its { body }),
+// with `depth` * (t **p -> 2). file NULL: not known.
+typedef struct {
+    const cl_file_t *file;
+    size_t tok;
+    int depth;
+} ctype_t;
+
+static const ctype_t UNKNOWN = {NULL, 0, 0};
+
+static int same_type(ctype_t a, ctype_t b) {
+    return a.file && a.file == b.file && a.tok == b.tok;
 }
 
-// Does module m's type (typedef name token type_tok) have a struct /
-// union field with the text of `field`?
-static int type_has_field(const cl_file_t *m, size_t type_tok,
-                          const token_t *field) {
-    const token_t *toks = m->tokens.items;
-    for (size_t i = 0; i < m->tree->kid_count; i++) {
-        const node_t *d = m->tree->kids[i];
-        if (d->kind != NODE_DECL) continue;
-        int declares = 0;
-        for (size_t k = 0; k < d->name_count; k++) {
-            if (d->names[k] == type_tok) declares = 1;
-        }
-        if (!declares) continue;
+// The files whose top-level types can be seen from f: f itself and the
+// modules it imports (struct tags have no module prefix, so all count).
+static const cl_file_t *seen_file(const cl_file_t *f, size_t k) {
+    return k == 0 ? f : f->imp_modules[k - 1];
+}
 
-        // typedef struct { ... } t;  -> look at the fields
-        for (size_t j = d->first; j < d->last; j++) {
-            if (!is_punct(&toks[j], "{")) continue;
-            size_t close = match(toks, j);
-            size_t part = j + 1;
-            for (size_t k = j + 1; k <= close; k++) {
-                if (k < close && is_open(&toks[k])) {
-                    k = match(toks, k);
-                    continue;
-                }
-                if (k == close || is_punct(&toks[k], ";") ||
-                    is_punct(&toks[k], ",")) {
-                    size_t name = declarator_name(toks, part, k);
-                    if (name != NO_TOKEN && same_text(&toks[name], field)) return 1;
-                    part = k + 1;
+// The definition of  struct tag { ... }  seen from f: sets *file and
+// *tag (the tag token in the definition). Returns 0 if not found.
+static int find_tag(const cl_file_t *f, const token_t *tag,
+                    const cl_file_t **file, size_t *tok) {
+    for (size_t k = 0; k <= f->imp_count; k++) {
+        const cl_file_t *g = seen_file(f, k);
+        const token_t *toks = g->tokens.items;
+        for (size_t i = 0; i < g->tree->kid_count; i++) {
+            const node_t *d = g->tree->kids[i];
+            if (d->kind != NODE_DECL) continue;
+            for (size_t j = d->first; j + 2 <= d->last; j++) {
+                if ((is_name(&toks[j], "struct") || is_name(&toks[j], "union")) &&
+                    same_text(&toks[j + 1], tag) && is_punct(&toks[j + 2], "{")) {
+                    *file = g;
+                    *tok = j + 1;
+                    return 1;
                 }
             }
-            return 0;
+        }
+    }
+    return 0;
+}
+
+// The top-level typedef in g whose name has the text of t, or NO_TOKEN.
+static size_t find_typedef(const cl_file_t *g, const token_t *t) {
+    const token_t *toks = g->tokens.items;
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *d = g->tree->kids[i];
+        if (d->kind != NODE_DECL) continue;
+        int is_typedef = 0;
+        for (size_t j = d->first; j <= d->last; j++) {
+            if (is_name(&toks[j], "typedef")) is_typedef = 1;
+        }
+        if (!is_typedef) continue;
+        for (size_t k = 0; k < d->name_count; k++) {
+            if (same_text(&toks[d->names[k]], t)) return d->names[k];
+        }
+    }
+    return NO_TOKEN;
+}
+
+// The type named at token i of file f (depth 0):
+//   struct tag / union tag   ->  its definition
+//   bitset.t, t (a module type: f->replace has its C name)
+//   t (a typedef at the top of f)
+static ctype_t resolve_type(const cl_file_t *f, size_t i) {
+    const token_t *toks = f->tokens.items;
+    ctype_t t = UNKNOWN;
+    if (i == NO_TOKEN) return t;
+
+    if (is_name(&toks[i], "struct") || is_name(&toks[i], "union")) {
+        if (toks[i + 1].kind != TOK_NAME) return t;
+        if (is_punct(&toks[i + 2], "{")) {           // defined right here
+            t.file = f;
+            t.tok = i + 1;
+        } else {
+            find_tag(f, &toks[i + 1], &t.file, &t.tok);
+        }
+        return t;
+    }
+    if (toks[i].kind != TOK_NAME) return t;
+
+    const char *c = f->replace ? f->replace[i] : NULL;
+    if (c) {
+        // a module type: find which module and its typedef
+        for (size_t k = 0; k <= f->imp_count; k++) {
+            const cl_file_t *m = seen_file(f, k);
+            if (!m->module) continue;
+            for (size_t j = 0; j < m->top_count; j++) {
+                if (m->top_is_type[j] &&
+                    is_c_name(c, m->module, &m->tokens.items[m->top[j]])) {
+                    t.file = m;
+                    t.tok = m->top[j];
+                    return t;
+                }
+            }
+        }
+        return t;
+    }
+
+    size_t td = find_typedef(f, &toks[i]);
+    if (td != NO_TOKEN) {
+        t.file = f;
+        t.tok = td;
+    }
+    return t;
+}
+
+// Is t one of its module's types (then x.name() looks in that module)?
+static int is_module_type(ctype_t t) {
+    if (!t.file || !t.file->module) return 0;
+    for (size_t i = 0; i < t.file->top_count; i++) {
+        if (t.file->top[i] == t.tok && t.file->top_is_type[i]) return 1;
+    }
+    return 0;
+}
+
+// The type of the name declared at token `name` in toks[first .. ],
+// where its part (after the last ,) starts at `part`.
+static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
+                             size_t name) {
+    const token_t *toks = f->tokens.items;
+    if (is_punct(&toks[name + 1], "(")) return UNKNOWN;   // a function
+    ctype_t t = resolve_type(f, type_token(toks, first, name));
+    t.depth = stars(toks, part, name) + array_dims(toks, name);
+    return t;
+}
+
+// The { body } of struct type t: sets *file, *open, *close.
+static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
+                       size_t *close) {
+    const cl_file_t *g = t.file;
+    const token_t *toks = g->tokens.items;
+
+    if (is_punct(&toks[t.tok + 1], "{")) {             // struct tag { ... }
+        *file = g;
+        *open = t.tok + 1;
+        *close = match(toks, *open);
+        return 1;
+    }
+    // typedef struct [tag] { ... } t;   or   typedef struct tag t;
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *d = g->tree->kids[i];
+        if (d->kind != NODE_DECL || t.tok < d->first || t.tok > d->last) continue;
+        for (size_t j = d->first; j < t.tok; j++) {
+            if (!is_name(&toks[j], "struct") && !is_name(&toks[j], "union")) continue;
+            size_t k = j + 1;
+            if (toks[k].kind == TOK_NAME) {
+                if (!is_punct(&toks[k + 1], "{")) {      // typedef struct tag t;
+                    ctype_t tag = UNKNOWN;
+                    if (!find_tag(g, &toks[k], &tag.file, &tag.tok)) return 0;
+                    return struct_body(tag, file, open, close);
+                }
+                k++;
+            }
+            if (!is_punct(&toks[k], "{")) return 0;
+            *file = g;
+            *open = k;
+            *close = match(toks, k);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The type of field `field` of struct type t (UNKNOWN if none).
+static ctype_t field_type(ctype_t t, const token_t *field) {
+    const cl_file_t *g;
+    size_t open, close;
+    if (!t.file || !struct_body(t, &g, &open, &close)) return UNKNOWN;
+
+    const token_t *toks = g->tokens.items;
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (i == close || is_punct(&toks[i], ";") || is_punct(&toks[i], ",")) {
+            size_t name = declarator_name(toks, part, i);
+            if (name != NO_TOKEN && same_text(&toks[name], field)) {
+                // the type is at the start of the field's declaration
+                // (int a, *b; -> both after the last ;)
+                size_t decl = part;
+                while (decl > open + 1 && !is_punct(&toks[decl - 1], ";")) decl--;
+                ctype_t ft = resolve_type(g, type_token(toks, decl, name));
+                ft.depth = stars(toks, part, name) + array_dims(toks, name);
+                return ft;
+            }
+            part = i + 1;
+        }
+    }
+    return UNKNOWN;
+}
+
+// Does struct type t have a field with the text of `field`?
+static int has_field(ctype_t t, const token_t *field) {
+    const cl_file_t *g;
+    size_t open, close;
+    if (!t.file || !struct_body(t, &g, &open, &close)) return 0;
+    const token_t *toks = g->tokens.items;
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (i == close || is_punct(&toks[i], ";") || is_punct(&toks[i], ",")) {
+            size_t name = declarator_name(toks, part, i);
+            if (name != NO_TOKEN && same_text(&toks[name], field)) return 1;
+            part = i + 1;
         }
     }
     return 0;
 }
 
 // ------------------------------------------------------------------
-// Variables and their types
+// Functions and top-level items
+// ------------------------------------------------------------------
+
+// The top-level item (function or declaration) in g that declares a
+// name with the text of t: sets *item and *name. Returns 0 if none.
+static int find_item(const cl_file_t *g, const token_t *t, const node_t **item,
+                     size_t *name) {
+    const token_t *toks = g->tokens.items;
+    const node_t *found = NULL;
+    size_t found_name = NO_TOKEN;
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *n = g->tree->kids[i];
+        if (n->kind == NODE_FUNC && n->name != NO_TOKEN &&
+            same_text(&toks[n->name], t)) {
+            *item = n;                      // a definition wins
+            *name = n->name;
+            return 1;
+        }
+        if (n->kind == NODE_DECL && !found) {
+            for (size_t k = 0; k < n->name_count; k++) {
+                if (same_text(&toks[n->names[k]], t)) {
+                    found = n;
+                    found_name = n->names[k];
+                }
+            }
+        }
+    }
+    *item = found;
+    *name = found_name;
+    return found != NULL;
+}
+
+// The type of the top-level item `name` (declared by `item`) in g: a
+// function gives its return type, a variable its type.
+static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
+                         int want_function) {
+    const token_t *toks = g->tokens.items;
+    int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
+    if (is_function != want_function) return UNKNOWN;
+
+    size_t part = item->first;
+    if (item->kind == NODE_DECL) {
+        size_t end;
+        find_part(toks, item->first, item->last, name, 0, &part, &end);
+    }
+    if (is_function) {
+        ctype_t t = resolve_type(g, type_token(toks, item->first, name));
+        t.depth = stars(toks, part, name);
+        return t;
+    }
+    return declared_type(g, item->first, part, name);
+}
+
+// A module item named by token i of f (bitset.x, or x with a C name from
+// module renames): sets *m and the item. Returns 0 if not a module item.
+static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
+                       const node_t **item, size_t *name) {
+    const token_t *t = &f->tokens.items[i];
+    const char *dot = memchr(t->start, '.', t->len);
+    if (dot) {
+        // bs.x: find the module for the prefix bs
+        size_t plen = (size_t)(dot - t->start);
+        token_t rest = *t;
+        rest.start = dot + 1;
+        rest.len = t->len - plen - 1;
+        for (size_t k = 0; k < f->imp_count; k++) {
+            const char *p = f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
+                *m = f->imp_modules[k];
+                return find_item(*m, &rest, item, name);
+            }
+        }
+        return 0;
+    }
+    const char *c = f->replace ? f->replace[i] : NULL;
+    if (!c) return 0;
+    for (size_t k = 0; k <= f->imp_count; k++) {
+        const cl_file_t *g = seen_file(f, k);
+        if (g->module && is_c_name(c, g->module, t)) {
+            *m = g;
+            return find_item(g, t, item, name);
+        }
+    }
+    return 0;
+}
+
+// The parameters' part holding token `param` in function func of g.
+static int param_part(const token_t *toks, const node_t *func, size_t param,
+                      size_t *first, size_t *end) {
+    size_t open = func->name + 1;
+    if (!is_punct(&toks[open], "(")) return 0;
+    return find_part(toks, open + 1, match(toks, open), param, 0, first, end);
+}
+
+static ctype_t param_type(const cl_file_t *g, const node_t *func, size_t param) {
+    size_t first, end;
+    if (!param_part(g->tokens.items, func, param, &first, &end)) return UNKNOWN;
+    return declared_type(g, first, first, param);
+}
+
+// ------------------------------------------------------------------
+// The walk: variables in scope, types of expressions
 // ------------------------------------------------------------------
 
 typedef struct {
-    size_t tok;              // the variable's name token
-    const cl_file_t *owner;  // module of its type, or NULL: not a module type
-    size_t type_tok;         // the typedef's name token in owner
-    int depth;               // how many * (t *p -> 1)
+    size_t tok;          // the variable's name token
+    ctype_t type;
 } var_t;
 
 typedef struct {
     cl_file_t *f;
     const token_t *toks;
-    var_t *vars;             // the variables in scope, innermost last
+    var_t *vars;         // the variables in scope, innermost last
     size_t count;
     size_t cap;
     int failed;
 } walker_t;
 
-static void add_var(walker_t *w, var_t v) {
+static void add_var(walker_t *w, size_t tok, ctype_t type) {
     if (w->count == w->cap) w->vars = grow(w->vars, &w->cap, sizeof *w->vars);
-    w->vars[w->count++] = v;
-}
-
-// Adds the variable `name` declared in toks[first .. end-1], where the
-// part of its declaration (after the last ,) starts at `part`.
-static void add_declared(walker_t *w, size_t first, size_t part, size_t name) {
-    var_t v = {name, NULL, 0, 0};
-    const token_t *after = &w->toks[name + 1];
-    // arrays and functions can't be receivers (yet): keep them only to
-    // hide outer names
-    if (!is_punct(after, "[") && !is_punct(after, "(")) {
-        size_t type = type_token(w->toks, first, name);
-        if (type != NO_TOKEN && module_type(w->f, type, &v.owner, &v.type_tok)) {
-            v.depth = stars(w->toks, part, name);
-        }
-    }
-    add_var(w, v);
-}
-
-// The start of the part of declaration d (after a , at depth 0) that
-// holds token `name`.
-static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
-    size_t part = d->first;
-    for (size_t i = d->first; i < name; i++) {
-        if (is_open(&toks[i])) {
-            size_t close = match(toks, i);
-            if (close > name) break;          // name is inside ( )
-            i = close;
-            continue;
-        }
-        if (is_punct(&toks[i], ",")) part = i + 1;
-    }
-    return part;
+    w->vars[w->count].tok = tok;
+    w->vars[w->count].type = type;
+    w->count++;
 }
 
 static const var_t *find_var(const walker_t *w, const token_t *name) {
@@ -269,149 +493,303 @@ static const var_t *find_var(const walker_t *w, const token_t *name) {
     return NULL;
 }
 
-// ------------------------------------------------------------------
-// Rewriting x.name(args)
-// ------------------------------------------------------------------
-
-static void set_replace(cl_file_t *f, size_t i, char *text) {
-    free(f->replace[i]);
-    f->replace[i] = text;
-}
-
-static char *copy_str(const char *s) {
-    strbuf_t b = {0};
-    strbuf_add_str(&b, s);
-    if (!b.data) strbuf_add(&b, "", 0);
-    return b.data;
-}
-
 static void error_w(walker_t *w, size_t i, const char *msg) {
     if (!w->failed) error_at(w->f, i, msg);
     w->failed = 1;
 }
 
+static ctype_t expr_type(walker_t *w, const node_t *n);
+
+// x.name(...) where x's type is a module type: the module function
+// `name`, or NULL (then it's plain C: a field or an error for C).
+static const node_t *method_of(walker_t *w, const node_t *callee, ctype_t *xt) {
+    if (callee->kind != NODE_MEMBER) return NULL;
+    const node_t *x = callee->kids[0];       // can be bitset.all too
+    *xt = expr_type(w, x);             // p->set() is the same as p.set()
+    if (!is_module_type(*xt)) return NULL;
+
+    const node_t *item;
+    size_t name;
+    if (!find_item(xt->file, &w->toks[callee->name], &item, &name) ||
+        item->kind != NODE_FUNC) {
+        return NULL;
+    }
+    return item;
+}
+
+// The type of expression n, if it can be worked out (UNKNOWN if not).
+static ctype_t expr_type(walker_t *w, const node_t *n) {
+    const token_t *toks = w->toks;
+    ctype_t t = UNKNOWN;
+
+    switch (n->kind) {
+    case NODE_NAME: {
+        const var_t *v = find_var(w, &toks[n->first]);
+        if (v) return v->type;
+        const cl_file_t *m;
+        const node_t *item;
+        size_t name;
+        if (module_item(w->f, n->first, &m, &item, &name)) {
+            return item_type(m, item, name, 0);
+        }
+        return t;
+    }
+    case NODE_PAREN:
+        return expr_type(w, n->kids[0]);
+    case NODE_CALL: {
+        const node_t *callee = n->kids[0];
+        ctype_t xt;
+        const node_t *method = method_of(w, callee, &xt);
+        if (method) return item_type(xt.file, method, method->name, 1);
+
+        if (callee->kind != NODE_NAME) return t;
+        if (find_var(w, &toks[callee->first])) return t;   // a function pointer
+        const cl_file_t *m;
+        const node_t *item;
+        size_t name;
+        if (module_item(w->f, callee->first, &m, &item, &name)) {
+            return item_type(m, item, name, 1);
+        }
+        if (find_item(w->f, &toks[callee->first], &item, &name)) {
+            return item_type(w->f, item, name, 1);       // a function in f
+        }
+        return t;
+    }
+    case NODE_MEMBER: {
+        ctype_t x = expr_type(w, n->kids[0]);
+        int arrow = is_punct(&toks[n->op], "->");
+        if (x.depth != (arrow ? 1 : 0)) return t;
+        x.depth = 0;
+        return field_type(x, &toks[n->name]);
+    }
+    case NODE_INDEX:
+        t = expr_type(w, n->kids[0]);
+        if (t.depth == 0) return UNKNOWN;
+        t.depth--;
+        return t;
+    case NODE_UNARY:
+        t = expr_type(w, n->kids[0]);
+        if (!t.file) return t;
+        if (is_punct(&toks[n->op], "*")) {
+            if (t.depth == 0) return UNKNOWN;
+            t.depth--;
+            return t;
+        }
+        if (is_punct(&toks[n->op], "&")) {
+            t.depth++;
+            return t;
+        }
+        return UNKNOWN;
+    case NODE_CAST:
+    case NODE_COMPOUND: {
+        const node_t *type = n->kids[0];
+        t = resolve_type(w->f, type_token(toks, type->first, type->last + 1));
+        t.depth = stars(toks, type->first, type->last + 1);
+        return t;
+    }
+    case NODE_TERNARY:
+        return expr_type(w, n->kids[1]);
+    case NODE_BINARY: {
+        const token_t *op = &toks[n->op];
+        if (is_punct(op, ",")) return expr_type(w, n->kids[1]);
+        if (op->len >= 1 && op->start[op->len - 1] == '=' &&
+            !is_punct(op, "==") && !is_punct(op, "!=") &&
+            !is_punct(op, "<=") && !is_punct(op, ">=")) {
+            return expr_type(w, n->kids[0]);        // = += <<<= ...
+        }
+        if (is_punct(op, "<<<") || is_punct(op, ">>>")) {
+            return expr_type(w, n->kids[0]);        // rotate keeps the type
+        }
+        return t;
+    }
+    default:
+        return t;
+    }
+}
+
+// Does n name a place in memory (so & can be taken)?
+static int has_address(const walker_t *w, const node_t *n) {
+    switch (n->kind) {
+    case NODE_NAME:
+    case NODE_INDEX:
+    case NODE_MEMBER:
+    case NODE_COMPOUND:
+        return 1;
+    case NODE_UNARY:
+        return is_punct(&w->toks[n->op], "*");
+    case NODE_PAREN:
+        return has_address(w, n->kids[0]);
+    default:
+        return 0;
+    }
+}
+
+// ------------------------------------------------------------------
+// Rewriting x.name(args)
+// ------------------------------------------------------------------
+
+static const char *tok_text(walker_t *w, size_t i, size_t *len) {
+    if (w->f->replace[i]) {
+        *len = strlen(w->f->replace[i]);
+        return w->f->replace[i];
+    }
+    *len = w->toks[i].len;
+    return w->toks[i].start;
+}
+
+// Token i is written as  before + (its current text) + after.
+static void wrap_token(walker_t *w, size_t i, const char *before,
+                       const char *after) {
+    size_t len;
+    const char *text = tok_text(w, i, &len);
+    strbuf_t b = {0};
+    strbuf_add_str(&b, before);
+    strbuf_add(&b, text, len);
+    strbuf_add_str(&b, after);
+    free(w->f->replace[i]);
+    w->f->replace[i] = b.data;
+}
+
+static void set_token(walker_t *w, size_t i, const char *text) {
+    strbuf_t b = {0};
+    strbuf_add_str(&b, text);
+    if (!b.data) strbuf_add(&b, "", 0);
+    free(w->f->replace[i]);
+    w->f->replace[i] = b.data;
+}
+
+// Prints the tokens first..last into a short text for messages.
+static void expr_text(walker_t *w, const node_t *n, char *buf, size_t size) {
+    size_t used = 0;
+    buf[0] = '\0';
+    for (size_t i = n->first; i <= n->last && used + 1 < size; i++) {
+        const token_t *t = &w->toks[i];
+        int k = snprintf(buf + used, size - used, "%.*s", (int)t->len, t->start);
+        if (k < 0) break;
+        used += (size_t)k;
+    }
+    if (used + 1 >= size && size > 4) strcpy(buf + size - 4, "...");
+}
+
 static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
-    if (callee->kind != NODE_MEMBER || callee->kids[0]->kind != NODE_NAME) return;
+    ctype_t xt;
+    const node_t *func = method_of(w, callee, &xt);
+    if (!func) return;                         // plain C
 
-    size_t x = callee->kids[0]->first;          // b
-    const token_t *xt = &w->toks[x];
-    if (memchr(xt->start, '.', xt->len)) return;   // bitset.x: a module name
-    const var_t *v = find_var(w, xt);
-    if (!v || !v->owner) return;                // not a module type: plain C
-
-    const cl_file_t *m = v->owner;
-    size_t name = callee->name;                 // set
+    const node_t *x = callee->kids[0];
+    const cl_file_t *m = xt.file;
+    size_t name = callee->name;
     const token_t *nt = &w->toks[name];
-    const token_t *type_name = &m->tokens.items[v->type_tok];
+    const token_t *type_name = &m->tokens.items[xt.tok];
     int arrow = is_punct(&w->toks[callee->op], "->");
+    char xs[64];
     char msg[300];
+    expr_text(w, x, xs, sizeof xs);
 
-    const node_t *func = find_function(m, nt);
-    int field = type_has_field(m, v->type_tok, nt);
-    if (!func) return;                          // a field, or a C error
-    if (field) {
-        snprintf(msg, sizeof msg, "%.*s.%.*s is both a field of %s.%.*s and "
-                 "a function in module %s; rename one", (int)xt->len, xt->start,
-                 (int)nt->len, nt->start, m->module, (int)type_name->len,
-                 type_name->start, m->module);
+    if (has_field(xt, nt)) {
+        snprintf(msg, sizeof msg, "%s.%.*s is both a field of %s.%.*s and a "
+                 "function in module %s; rename one", xs, (int)nt->len,
+                 nt->start, m->module, (int)type_name->len, type_name->start,
+                 m->module);
         error_w(w, name, msg);
         return;
     }
-    if (arrow && v->depth == 0) {
-        snprintf(msg, sizeof msg, "%.*s is not a pointer; write %.*s.%.*s",
-                 (int)xt->len, xt->start, (int)xt->len, xt->start,
+    if (arrow && xt.depth == 0) {
+        snprintf(msg, sizeof msg, "%s is not a pointer; write %s.%.*s", xs, xs,
                  (int)nt->len, nt->start);
         error_w(w, callee->op, msg);
         return;
     }
-
-    // The function's first parameter must be the same type.
     if (func->name_count == 0) {
         snprintf(msg, sizeof msg, "%.*s has no parameters, so it can't be "
-                 "used as %.*s.%.*s()", (int)nt->len, nt->start,
-                 (int)xt->len, xt->start, (int)nt->len, nt->start);
+                 "used as %s.%.*s()", (int)nt->len, nt->start, xs,
+                 (int)nt->len, nt->start);
         error_w(w, name, msg);
         return;
     }
-    size_t pfirst, pend;
-    const token_t *mt = m->tokens.items;
-    int ok = func->name_count > 0 &&
-             param_part(mt, func, func->names[0], &pfirst, &pend);
-    size_t ptype = ok ? type_token(mt, pfirst, func->names[0]) : NO_TOKEN;
-    const char *pc = ptype != NO_TOKEN && m->replace ? m->replace[ptype] : NULL;
-    if (!pc || !is_c_name(pc, m->module, type_name)) {
+
+    // The function's first parameter must be the same type.
+    ctype_t pt = param_type(m, func, func->names[0]);
+    if (!same_type(pt, xt)) {
         snprintf(msg, sizeof msg, "%.*s's first parameter is not a %s.%.*s, "
-                 "so it can't be used as %.*s.%.*s(...)", (int)nt->len,
+                 "so it can't be used as %s.%.*s(...)", (int)nt->len,
                  nt->start, m->module, (int)type_name->len, type_name->start,
-                 (int)xt->len, xt->start, (int)nt->len, nt->start);
+                 xs, (int)nt->len, nt->start);
         error_w(w, name, msg);
         return;
     }
 
-    // Pointers: & or * to go from the variable to the parameter.
-    int diff = stars(mt, pfirst, func->names[0]) - v->depth;
+    // Pointers: & or * to go from x to the parameter.
+    int diff = pt.depth - xt.depth;
     if (diff > 1) {
-        snprintf(msg, sizeof msg, "%.*s needs %d more * than %.*s has; only "
-                 "one & can be added", (int)nt->len, nt->start, diff,
-                 (int)xt->len, xt->start);
+        snprintf(msg, sizeof msg, "%.*s needs %d more * than %s has; only "
+                 "one & can be added", (int)nt->len, nt->start, diff, xs);
+        error_w(w, name, msg);
+        return;
+    }
+    if (diff == 1 && !has_address(w, x)) {
+        snprintf(msg, sizeof msg, "%.*s needs a pointer, but %s is a value "
+                 "with no address (store it in a variable first)",
+                 (int)nt->len, nt->start, xs);
         error_w(w, name, msg);
         return;
     }
 
-    // b.set(3)  ->  cl_module_bitset_set(&b, 3)
-    strbuf_t b = {0};
-    strbuf_add_str(&b, "cl_module_");
-    strbuf_add_str(&b, m->module);
-    strbuf_add_str(&b, "_");
-    strbuf_add(&b, nt->start, nt->len);
-    strbuf_add_str(&b, "(");
-    if (diff == 1) strbuf_add_str(&b, "&");
-    for (int i = diff; i < 0; i++) strbuf_add_str(&b, "*");
-    if (w->f->replace[x]) strbuf_add_str(&b, w->f->replace[x]);
-    else strbuf_add(&b, xt->start, xt->len);
-    set_replace(w->f, x, b.data);
+    // x.set(3)  ->  cl_module_m_set(&x, 3)   (x in ( ) when * or & is
+    // added to more than a name)
+    strbuf_t before = {0};
+    strbuf_add_str(&before, "cl_module_");
+    strbuf_add_str(&before, m->module);
+    strbuf_add_str(&before, "_");
+    strbuf_add(&before, nt->start, nt->len);
+    strbuf_add_str(&before, "(");
+    if (diff == 1) strbuf_add_str(&before, "&");
+    for (int i = diff; i < 0; i++) strbuf_add_str(&before, "*");
+    int wrap = diff != 0 && x->kind != NODE_NAME && x->kind != NODE_PAREN;
+    if (wrap) strbuf_add_str(&before, "(");
 
-    set_replace(w->f, callee->op, copy_str(""));          // .
-    set_replace(w->f, name, copy_str(""));                // set
-    set_replace(w->f, callee->last + 1,                   // (
-                copy_str(call->kid_count > 1 ? ", " : ""));
+    wrap_token(w, x->first, before.data, "");
+    if (wrap) wrap_token(w, x->last, "", ")");
+    strbuf_free(&before);
+
+    set_token(w, callee->op, "");                         // .
+    set_token(w, name, "");                               // set
+    set_token(w, callee->last + 1, call->kid_count > 1 ? ", " : "");   // (
+}
+
+// The start of the part of declaration d (after a , at depth 0) that
+// holds token `name`.
+static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
+    size_t first, end;
+    if (find_part(toks, d->first, d->last, name, 0, &first, &end)) return first;
+    return d->first;
 }
 
 static void visit(walker_t *w, const node_t *n) {
     size_t mark = w->count;
 
     switch (n->kind) {
-    case NODE_FUNC: {
-        // the parameters: their types are in the function's ( )
+    case NODE_FUNC:
         for (size_t i = 0; i < n->name_count; i++) {
-            size_t first, end;
-            var_t v = {n->names[i], NULL, 0, 0};
-            if (param_part(w->toks, n, n->names[i], &first, &end) &&
-                !is_punct(&w->toks[n->names[i] + 1], "[") &&
-                !is_punct(&w->toks[n->names[i] + 1], "(")) {
-                size_t type = type_token(w->toks, first, n->names[i]);
-                if (type != NO_TOKEN &&
-                    module_type(w->f, type, &v.owner, &v.type_tok)) {
-                    v.depth = stars(w->toks, first, n->names[i]);
-                }
-            }
-            add_var(w, v);
+            add_var(w, n->names[i], param_type(w->f, n, n->names[i]));
         }
         visit(w, n->kids[0]);
         break;
-    }
     case NODE_DECL:
         // in C a name is known right after its declarator, so add first
         for (size_t i = 0; i < n->name_count; i++) {
             size_t name = n->names[i];
-            add_declared(w, n->first, part_start(w->toks, n, name), name);
+            add_var(w, name, declared_type(w->f, n->first,
+                                           part_start(w->toks, n, name), name));
         }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         return;                  // the names stay for the rest of the block
     case NODE_CALL:
-        receiver_call(w, n);
+        // inner calls first: in b.with(1).count() the outer rewrite goes
+        // around what the inner one wrote
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        receiver_call(w, n);
         return;
     default:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
