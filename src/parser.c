@@ -693,7 +693,8 @@ node_t *parse_block(parser_t *p, size_t *pos) {
 // File
 // ------------------------------------------------------------------
 
-// import name;  or  module name;   (only at the top level of a file)
+// import name;  import name as alias;  module name;
+// (only at the top level of a file)
 static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     size_t i = *pos;
     if (p->toks[i + 1].kind != TOK_NAME) {
@@ -702,10 +703,22 @@ static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
                   : "expected a module name after module, found ", "");
         return NULL;
     }
-    if (!expect(p, i + 2, ";")) return NULL;
-    node_t *n = new_node(kind, i, i + 2);
+    size_t end = i + 2;
+    size_t alias = NO_TOKEN;
+    if (kind == NODE_IMPORT && is_name(&p->toks[end], "as")) {
+        // import bitset as bs;   import bitset as _;
+        if (p->toks[end + 1].kind != TOK_NAME) {
+            error_tok(p, end + 1, "expected a name after as, found ", "");
+            return NULL;
+        }
+        alias = end + 1;
+        end += 2;
+    }
+    if (!expect(p, end, ";")) return NULL;
+    node_t *n = new_node(kind, i, end);
     n->name = i + 1;
-    *pos = i + 3;
+    if (alias != NO_TOKEN) add_name(n, alias);
+    *pos = end + 1;
     return n;
 }
 
@@ -872,8 +885,13 @@ static void print_node(const node_t *n, const token_list_t *tokens,
 
     if (n->name != NO_TOKEN) print_token(tokens, n->name);
 
+    if (n->kind == NODE_IMPORT && n->name_count) {
+        printf(" as");
+        print_token(tokens, n->names[0]);
+    }
+
     // declares: a, b   /   params: x, y
-    if (n->name_count) {
+    if (n->name_count && n->kind != NODE_IMPORT) {
         printf("  [%s:", n->kind == NODE_FUNC ? "params" : "declares");
         for (size_t i = 0; i < n->name_count; i++) {
             print_token(tokens, n->names[i]);

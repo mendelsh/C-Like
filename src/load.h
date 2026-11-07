@@ -19,7 +19,7 @@
 // imports a) is an error.
 
 // One .cl file and everything made from it.
-typedef struct {
+typedef struct cl_file_t {
     char *path;          // the path used in messages and #line
     char *real_path;     // full path, to see if two imports are one file
     char *source;        // the file as read
@@ -35,6 +35,14 @@ typedef struct {
     size_t top_count;
     size_t top_cap;
     char **replace;      // per token: write this instead (NULL: as-is)
+
+    // The modules this file imports: imp_modules[i] is used here as
+    // imp_prefixes[i].name, or with no prefix if imp_prefixes[i] is NULL
+    // (import x as _;).
+    struct cl_file_t **imp_modules;
+    char **imp_prefixes;
+    size_t imp_count;
+    size_t imp_cap;
 } cl_file_t;
 
 // The code the tokens point into (never NULL, "" for an empty file).

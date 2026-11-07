@@ -20,7 +20,8 @@ typedef enum {
     // --- top level and statements (parser.c) ---
     NODE_FILE,      // the whole file; kids: functions and declarations
     NODE_FUNC,      // function definition; kid: its body (a block)
-    NODE_IMPORT,    // import name;  (name: the module name)
+    NODE_IMPORT,    // import name;  import name as alias;
+                    // (name: the module name, names[0]: the alias)
     NODE_MODULE,    // module name;  (first line of a module file)
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements

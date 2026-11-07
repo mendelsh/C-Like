@@ -55,7 +55,8 @@ static void error_at(const cl_file_t *f, size_t i, const char *msg) {
 // Before parsing
 // ------------------------------------------------------------------
 
-void find_imports(const token_list_t *tokens, size_t **out, size_t *count) {
+void find_imports(const token_list_t *tokens, import_line_t **out,
+                  size_t *count) {
     const token_t *toks = tokens->items;
     size_t cap = *count;
     int depth = 0;
@@ -69,11 +70,22 @@ void find_imports(const token_list_t *tokens, size_t **out, size_t *count) {
         int item_start = i == 0 || is_punct(&toks[i - 1], ";") ||
                          is_punct(&toks[i - 1], "}") ||
                          toks[i - 1].kind == TOK_DIRECTIVE;
-        if (item_start && is_name(&toks[i], "import") &&
-            toks[i + 1].kind == TOK_NAME && is_punct(&toks[i + 2], ";")) {
-            if (*count == cap) *out = grow(*out, &cap, sizeof **out);
-            (*out)[(*count)++] = i + 1;
+        if (!item_start || !is_name(&toks[i], "import") ||
+            toks[i + 1].kind != TOK_NAME) {
+            continue;
         }
+
+        import_line_t line = {i + 1, NO_TOKEN};
+        if (is_punct(&toks[i + 2], ";")) {
+            // import name;
+        } else if (is_name(&toks[i + 2], "as") && toks[i + 3].kind == TOK_NAME &&
+                   is_punct(&toks[i + 4], ";")) {
+            line.alias = i + 3;          // import name as alias;
+        } else {
+            continue;                    // the parser will report it
+        }
+        if (*count == cap) *out = grow(*out, &cap, sizeof **out);
+        (*out)[(*count)++] = line;
     }
 }
 
@@ -85,15 +97,98 @@ static int module_has(const cl_file_t *m, const token_t *t) {
     return 0;
 }
 
-int merge_module_names(cl_file_t *f, cl_file_t *const *modules,
-                       size_t module_count) {
+static char *token_string(const token_t *t) {
+    char *c = malloc(t->len + 1);
+    if (!c) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    memcpy(c, t->start, t->len);
+    c[t->len] = '\0';
+    return c;
+}
+
+// A top-level name in both a and b, or NULL.
+static const token_t *shared_name(const cl_file_t *a, const cl_file_t *b) {
+    for (size_t i = 0; i < a->top_count; i++) {
+        const token_t *t = &a->tokens.items[a->top[i]];
+        if (module_has(b, t)) return t;
+    }
+    return NULL;
+}
+
+int add_import(cl_file_t *f, cl_file_t *m, import_line_t line) {
+    const token_t *alias = line.alias != NO_TOKEN
+                           ? &f->tokens.items[line.alias] : NULL;
+    size_t where = line.alias != NO_TOKEN ? line.alias : line.name;
+    char msg[256];
+
+    if (!m->module) {
+        if (alias) {
+            snprintf(msg, sizeof msg, "%s is not a module (it has no "
+                     "'module' line), so it can't be imported with 'as'",
+                     m->path);
+            error_at(f, line.alias, msg);
+            return 0;
+        }
+        return 1;            // a plain C file: its names are just global
+    }
+
+    char *prefix = NULL;     // NULL: import ... as _
+    if (!alias) prefix = token_string(&f->tokens.items[line.name]);
+    else if (!tok_is(alias, "_")) prefix = token_string(alias);
+
+    for (size_t i = 0; i < f->imp_count; i++) {
+        if (prefix && f->imp_prefixes[i] && strcmp(prefix, f->imp_prefixes[i]) == 0) {
+            snprintf(msg, sizeof msg, "'%s' is already used for another "
+                     "import in this file", prefix);
+            error_at(f, where, msg);
+            free(prefix);
+            return 0;
+        }
+        const token_t *both;
+        if (!prefix && !f->imp_prefixes[i] &&
+            (both = shared_name(m, f->imp_modules[i])) != NULL) {
+            snprintf(msg, sizeof msg, "modules %s and %s both have '%.*s'; "
+                     "import one of them with a name", f->imp_modules[i]->module,
+                     m->module, (int)both->len, both->start);
+            error_at(f, where, msg);
+            return 0;
+        }
+    }
+
+    if (f->imp_count == f->imp_cap) {
+        size_t cap = f->imp_cap;
+        f->imp_modules = grow(f->imp_modules, &cap, sizeof *f->imp_modules);
+        f->imp_prefixes = grow(f->imp_prefixes, &f->imp_cap,
+                               sizeof *f->imp_prefixes);
+    }
+    f->imp_modules[f->imp_count] = m;
+    f->imp_prefixes[f->imp_count] = prefix;
+    f->imp_count++;
+    return 1;
+}
+
+// The module imported with prefix t ("bs" in bs.set), or NULL.
+static const cl_file_t *module_for_prefix(const cl_file_t *f,
+                                          const char *start, size_t len) {
+    for (size_t i = 0; i < f->imp_count; i++) {
+        const char *p = f->imp_prefixes[i];
+        if (p && strlen(p) == len && memcmp(p, start, len) == 0) {
+            return f->imp_modules[i];
+        }
+    }
+    return NULL;
+}
+
+int merge_module_names(cl_file_t *f) {
     token_t *toks = f->tokens.items;
     size_t out = 0;
 
     for (size_t i = 0; i < f->tokens.count; i++) {
         token_t t = toks[i];
 
-        // module . name   written together, not after a . or ->
+        // prefix . name   written together, not after a . or ->
         if (t.kind == TOK_NAME && i + 2 < f->tokens.count &&
             toks[i + 1].kind == TOK_PUNCT &&
             tok_is(&toks[i + 1], ".") && toks[i + 2].kind == TOK_NAME &&
@@ -101,10 +196,7 @@ int merge_module_names(cl_file_t *f, cl_file_t *const *modules,
             toks[i + 2].start == toks[i + 1].start + 1 &&
             !(i > 0 && (is_punct(&toks[i - 1], ".") ||
                         is_punct(&toks[i - 1], "->")))) {
-            const cl_file_t *m = NULL;
-            for (size_t k = 0; k < module_count; k++) {
-                if (tok_is(&t, modules[k]->module)) m = modules[k];
-            }
+            const cl_file_t *m = module_for_prefix(f, t.start, t.len);
             if (m) {
                 const token_t *name = &toks[i + 2];
                 if (!module_has(m, name)) {
@@ -115,15 +207,57 @@ int merge_module_names(cl_file_t *f, cl_file_t *const *modules,
                     return 0;
                 }
                 t.len = (size_t)(name->start + name->len - t.start);
-                toks[out++] = t;       // one token: "bitset.set"
+                toks[out++] = t;       // one token: "bs.set"
                 i += 2;
                 continue;
+            }
+            // bitset.set after  import bitset as bs;  -> say so
+            for (size_t k = 0; k < f->imp_count; k++) {
+                const cl_file_t *im = f->imp_modules[k];
+                // (only if the module has that name: a local struct
+                // variable may be called like the module, a.x is fine)
+                if (!tok_is(&t, im->module) || module_for_prefix(f, t.start, t.len) ||
+                    !module_has(im, &toks[i + 2])) {
+                    continue;
+                }
+                char msg[200];
+                if (f->imp_prefixes[k]) {
+                    snprintf(msg, sizeof msg, "module %s is imported as %s "
+                             "here; write %s.%.*s", im->module,
+                             f->imp_prefixes[k], f->imp_prefixes[k],
+                             (int)toks[i + 2].len, toks[i + 2].start);
+                } else {
+                    snprintf(msg, sizeof msg, "module %s is imported as _ "
+                             "here; write just %.*s", im->module,
+                             (int)toks[i + 2].len, toks[i + 2].start);
+                }
+                error_at(f, i, msg);
+                return 0;
             }
         }
         toks[out++] = t;
     }
     f->tokens.count = out;
     return 1;
+}
+
+void import_type_names(const cl_file_t *f, char ***out, size_t *count) {
+    size_t cap = *count;
+    for (size_t k = 0; k < f->imp_count; k++) {
+        const cl_file_t *m = f->imp_modules[k];
+        for (size_t i = 0; i < m->top_count; i++) {
+            if (!m->top_is_type[i]) continue;
+            const token_t *t = &m->tokens.items[m->top[i]];
+            strbuf_t b = {0};
+            if (f->imp_prefixes[k]) {
+                strbuf_add_str(&b, f->imp_prefixes[k]);
+                strbuf_add_str(&b, ".");
+            }
+            strbuf_add(&b, t->start, t->len);
+            if (*count == cap) *out = grow(*out, &cap, sizeof **out);
+            (*out)[(*count)++] = b.data;
+        }
+    }
 }
 
 // ------------------------------------------------------------------
@@ -189,18 +323,27 @@ int read_module_line(cl_file_t *f) {
     return 1;
 }
 
-void module_type_names(const cl_file_t *m, char ***out, size_t *count) {
-    size_t cap = *count;
-    for (size_t i = 0; i < m->top_count; i++) {
-        if (!m->top_is_type[i]) continue;
-        const token_t *t = &m->tokens.items[m->top[i]];
-        strbuf_t b = {0};
-        strbuf_add_str(&b, m->module);
-        strbuf_add_str(&b, ".");
-        strbuf_add(&b, t->start, t->len);
-        if (*count == cap) *out = grow(*out, &cap, sizeof **out);
-        (*out)[(*count)++] = b.data;
+int check_open_imports(const cl_file_t *f) {
+    for (size_t i = 0; i < f->tree->kid_count; i++) {
+        const node_t *n = f->tree->kids[i];
+        size_t one = n->kind == NODE_FUNC ? n->name : NO_TOKEN;
+        size_t count = n->kind == NODE_DECL ? n->name_count : (one != NO_TOKEN);
+        for (size_t k = 0; k < count; k++) {
+            size_t tok = n->kind == NODE_DECL ? n->names[k] : one;
+            const token_t *t = &f->tokens.items[tok];
+            for (size_t m = 0; m < f->imp_count; m++) {
+                if (f->imp_prefixes[m] || !module_has(f->imp_modules[m], t)) continue;
+                char msg[200];
+                snprintf(msg, sizeof msg, "'%.*s' is also in module %s "
+                         "(imported as _); rename one, or import it with a "
+                         "name", (int)t->len, t->start,
+                         f->imp_modules[m]->module);
+                error_at(f, tok, msg);
+                return 0;
+            }
+        }
     }
+    return 1;
 }
 
 // ------------------------------------------------------------------
@@ -232,16 +375,28 @@ static void add_local(renamer_t *r, size_t tok) {
     r->scope[r->scope_count++] = tok;
 }
 
-// Renames token i if it is one of the module's top-level names and no
-// local name hides it.
+// Renames token i if it is a top-level name of this module, or of a
+// module imported "as _", and no local name hides it.
 static void rename_tok(renamer_t *r, size_t i) {
     const token_t *t = &r->toks[i];
     if (t->kind != TOK_NAME || r->f->replace[i]) return;
-    if (!module_has(r->f, t)) return;
+
+    const char *module = NULL;
+    if (r->f->module && module_has(r->f, t)) {
+        module = r->f->module;
+    } else {
+        for (size_t k = 0; k < r->f->imp_count && !module; k++) {
+            if (!r->f->imp_prefixes[k] && module_has(r->f->imp_modules[k], t)) {
+                module = r->f->imp_modules[k]->module;
+            }
+        }
+    }
+    if (!module) return;
+
     for (size_t k = r->scope_count; k > 0; k--) {
         if (same_text(&r->toks[r->scope[k - 1]], t)) return;   // hidden
     }
-    r->f->replace[i] = c_name(r->f->module, t->start, t->len);
+    r->f->replace[i] = c_name(module, t->start, t->len);
 }
 
 static void scan_tokens(renamer_t *r, size_t first, size_t end,
@@ -352,22 +507,24 @@ void module_renames(cl_file_t *f) {
         exit(1);
     }
 
-    // bitset.set  ->  cl_module_bitset_set   (in any file)
+    // bs.set  ->  cl_module_bitset_set   (in any file)
+    int open_imports = 0;
+    for (size_t i = 0; i < f->imp_count; i++) {
+        if (!f->imp_prefixes[i]) open_imports = 1;
+    }
     for (size_t i = 0; i < f->tokens.count; i++) {
         const token_t *t = &f->tokens.items[i];
         const char *dot = t->kind == TOK_NAME ? memchr(t->start, '.', t->len) : NULL;
         if (!dot) continue;
-        char module[128];
-        size_t mlen = (size_t)(dot - t->start);
-        if (mlen >= sizeof module) mlen = sizeof module - 1;
-        memcpy(module, t->start, mlen);
-        module[mlen] = '\0';
-        f->replace[i] = c_name(module, dot + 1,
+        const cl_file_t *m = module_for_prefix(f, t->start,
+                                               (size_t)(dot - t->start));
+        if (!m) continue;
+        f->replace[i] = c_name(m->module, dot + 1,
                                (size_t)(t->start + t->len - dot - 1));
     }
 
-    // In a module file: its own top-level names.
-    if (f->module) {
+    // A module file's own top-level names, and names from "as _" modules.
+    if (f->module || open_imports) {
         renamer_t r = {f, f->tokens.items, NULL, 0, 0, 0};
         visit(&r, f->tree);
         free(r.scope);

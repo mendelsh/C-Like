@@ -64,6 +64,9 @@ void file_free(cl_file_t *f) {
         for (size_t i = 0; i < f->tokens.count; i++) free(f->replace[i]);
         free(f->replace);
     }
+    for (size_t i = 0; i < f->imp_count; i++) free(f->imp_prefixes[i]);
+    free(f->imp_prefixes);
+    free(f->imp_modules);
     free(f);
 }
 
@@ -141,43 +144,37 @@ static cl_file_t *load(program_t *prog, const char *path,
     add_file(&prog->files, &prog->count, &prog->cap, f);   // freed with prog
 
     // 1. The imports first: this file needs their names and types.
-    size_t *imports = NULL;
+    import_line_t *imports = NULL;
     size_t import_count = 0;
     find_imports(&f->tokens, &imports, &import_count);
 
-    cl_file_t **modules = NULL;
-    size_t module_count = 0;
-    size_t module_cap = 0;
     int ok = 1;
     for (size_t i = 0; ok && i < import_count; i++) {
-        const token_t *name = &f->tokens.items[imports[i]];
+        const token_t *name = &f->tokens.items[imports[i].name];
         char *p = import_path(f->path, name);
         cl_file_t *m = load(prog, p, f, name - 1);    // - 1: the "import"
         free(p);
-        if (!m) ok = 0;
-        else if (m->module) add_file(&modules, &module_count, &module_cap, m);
+        ok = m && add_import(f, m, imports[i]);
     }
     free(imports);
 
-    // 2. bitset . set -> one name token, 3. parse (knowing bitset.t is a
-    // type), 4. module line and renames.
+    // 2. bs . set -> one name token, 3. parse (knowing bs.t is a type),
+    // 4. module line and renames.
     char **types = NULL;
     size_t type_count = 0;
-    if (ok) ok = merge_module_names(f, modules, module_count);
+    if (ok) ok = merge_module_names(f);
     if (ok) {
-        for (size_t i = 0; i < module_count; i++) {
-            module_type_names(modules[i], &types, &type_count);
-        }
+        import_type_names(f, &types, &type_count);
         f->tree = parse(f->path, &f->tokens, (const char *const *)types,
                         type_count);
         ok = f->tree != NULL;
     }
     if (ok) ok = read_module_line(f);
+    if (ok) ok = check_open_imports(f);
     if (ok) module_renames(f);
 
     for (size_t i = 0; i < type_count; i++) free(types[i]);
     free(types);
-    free(modules);
     if (!ok) return NULL;
 
     f->done = 1;
