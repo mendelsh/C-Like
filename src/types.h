@@ -2,6 +2,9 @@
 
 #include "load.h"
 
+// Rewrites that need to know types: receivers, $ operators, and . on
+// pointers.
+//
 // Receivers: a module function used like a method.
 //
 //     bitset.t b = 0;
@@ -37,6 +40,12 @@
 // A $ operator has no plain C meaning, so a left side whose type is not
 // a module type is an error.
 //
+// . on pointers:  p.x -> p->x  when p is a pointer (also through
+// typedefs with a *, like typedef node_t *list;). pp.x with pp a pointer
+// to a pointer is an error: . goes through one pointer only.
+//
+// All three need types, so they live together here (types.c).
+//
 // Runs after module_renames() (it uses f->replace). Returns 0 on error
 // (after printing it).
-int receiver_calls(cl_file_t *f);
+int type_rewrites(cl_file_t *f);

@@ -10,7 +10,7 @@
 
 #include "macro.h"
 #include "module.h"
-#include "receiver.h"
+#include "types.h"
 
 static char *copy_string(const char *s, size_t n) {
     char *c = malloc(n + 1);
@@ -173,7 +173,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) ok = read_module_line(f);
     if (ok) ok = check_open_imports(f);
     if (ok) module_renames(f);
-    if (ok && prog->methods) ok = receiver_calls(f);   // b.set(x), a $f b
+    if (ok && prog->methods) ok = type_rewrites(f);   // b.set(x), a $f b
 
     for (size_t i = 0; i < type_count; i++) free(types[i]);
     free(types);

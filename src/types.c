@@ -5,7 +5,7 @@
 // $ operators work the same way: a $set b -> cl_module_<m>_set(a, b),
 // $lsb a -> cl_module_<m>_lsb(a), m from the type of a.
 
-#include "receiver.h"
+#include "types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -208,7 +208,31 @@ static size_t find_typedef(const cl_file_t *g, const token_t *t) {
     return NO_TOKEN;
 }
 
-// The type named at token i of file f (depth 0):
+static ctype_t resolve_type(const cl_file_t *f, size_t i);
+
+// The top-level declaration in g that declares token tok, or NULL.
+static const node_t *decl_of(const cl_file_t *g, size_t tok) {
+    for (size_t i = 0; i < g->tree->kid_count; i++) {
+        const node_t *d = g->tree->kids[i];
+        if (d->kind == NODE_DECL && tok >= d->first && tok <= d->last) return d;
+    }
+    return NULL;
+}
+
+// How many * the typedef named by token tok in g has inside it:
+// typedef node_t *list;  -> 1 (plus node_t's own, if it is a typedef).
+static int typedef_depth(const cl_file_t *g, size_t tok) {
+    const node_t *d = decl_of(g, tok);
+    size_t first, end;
+    if (!d || !find_part(g->tokens.items, d->first, d->last, tok, 0, &first, &end)) {
+        return 0;
+    }
+    int n = stars(g->tokens.items, first, tok);
+    ctype_t base = resolve_type(g, type_token(g->tokens.items, d->first, tok));
+    return n + base.depth;      // a struct tag has depth 0
+}
+
+// The type named at token i of file f (depth: the * inside a typedef):
 //   struct tag / union tag   ->  its definition
 //   bitset.t, t (a module type: f->replace has its C name)
 //   t (a typedef at the top of f)
@@ -240,6 +264,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
                     is_c_name(c, m->module, &m->tokens.items[m->top[j]])) {
                     t.file = m;
                     t.tok = m->top[j];
+                    t.depth = typedef_depth(m, t.tok);
                     return t;
                 }
             }
@@ -251,6 +276,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     if (td != NO_TOKEN) {
         t.file = f;
         t.tok = td;
+        t.depth = typedef_depth(f, td);
     }
     return t;
 }
@@ -271,7 +297,7 @@ static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
     const token_t *toks = f->tokens.items;
     if (is_punct(&toks[name + 1], "(")) return UNKNOWN;   // a function
     ctype_t t = resolve_type(f, type_token(toks, first, name));
-    t.depth = stars(toks, part, name) + array_dims(toks, name);
+    t.depth += stars(toks, part, name) + array_dims(toks, name);
     return t;
 }
 
@@ -291,6 +317,13 @@ static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
     for (size_t i = 0; i < g->tree->kid_count; i++) {
         const node_t *d = g->tree->kids[i];
         if (d->kind != NODE_DECL || t.tok < d->first || t.tok > d->last) continue;
+        // typedef node_t *list;  -> node_t's body
+        size_t base = type_token(toks, d->first, t.tok);
+        if (base != NO_TOKEN && !is_name(&toks[base], "struct") &&
+            !is_name(&toks[base], "union")) {
+            ctype_t b = resolve_type(g, base);
+            return b.file && b.tok != t.tok && struct_body(b, file, open, close);
+        }
         for (size_t j = d->first; j < t.tok; j++) {
             if (!is_name(&toks[j], "struct") && !is_name(&toks[j], "union")) continue;
             size_t k = j + 1;
@@ -333,7 +366,7 @@ static ctype_t field_type(ctype_t t, const token_t *field) {
                 size_t decl = part;
                 while (decl > open + 1 && !is_punct(&toks[decl - 1], ";")) decl--;
                 ctype_t ft = resolve_type(g, type_token(toks, decl, name));
-                ft.depth = stars(toks, part, name) + array_dims(toks, name);
+                ft.depth += stars(toks, part, name) + array_dims(toks, name);
                 return ft;
             }
             part = i + 1;
@@ -411,7 +444,7 @@ static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
     }
     if (is_function) {
         ctype_t t = resolve_type(g, type_token(toks, item->first, name));
-        t.depth = stars(toks, part, name);
+        t.depth += stars(toks, part, name);
         return t;
     }
     return declared_type(g, item->first, part, name);
@@ -582,7 +615,8 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     case NODE_MEMBER: {
         ctype_t x = expr_type(w, n->kids[0]);
         int arrow = is_punct(&toks[n->op], "->");
-        if (x.depth != (arrow ? 1 : 0)) return t;
+        // p->x and p.x (p a pointer), or s.x
+        if (arrow ? x.depth != 1 : x.depth > 1) return t;
         x.depth = 0;
         return field_type(x, &toks[n->name]);
     }
@@ -613,7 +647,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     case NODE_COMPOUND: {
         const node_t *type = n->kids[0];
         t = resolve_type(w->f, type_token(toks, type->first, type->last + 1));
-        t.depth = stars(toks, type->first, type->last + 1);
+        t.depth += stars(toks, type->first, type->last + 1);
         return t;
     }
     case NODE_TERNARY:
@@ -872,6 +906,30 @@ static void operator_call(walker_t *w, const node_t *n) {
     }
 }
 
+// p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
+static void dot_on_pointer(walker_t *w, const node_t *n) {
+    if (!is_punct(&w->toks[n->op], ".")) return;
+    const node_t *x = n->kids[0];
+    // bitset.x is a module name, not a field
+    if (x->kind == NODE_NAME && memchr(w->toks[x->first].start, '.',
+                                       w->toks[x->first].len)) {
+        return;
+    }
+    ctype_t t = expr_type(w, x);
+    if (t.depth == 1) {
+        set_token(w, n->op, "->");
+    } else if (t.depth > 1) {
+        char xs[64];
+        char msg[300];
+        expr_text(w, x, xs, sizeof xs);
+        const token_t *f = &w->toks[n->name];
+        snprintf(msg, sizeof msg, "%s is a pointer to a pointer; . only goes "
+                 "through one pointer (write (*%s).%.*s)", xs, xs,
+                 (int)f->len, f->start);
+        error_w(w, n->op, msg);
+    }
+}
+
 // The start of the part of declaration d (after a , at depth 0) that
 // holds token `name`.
 static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
@@ -899,11 +957,25 @@ static void visit(walker_t *w, const node_t *n) {
         }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         return;                  // the names stay for the rest of the block
-    case NODE_CALL:
-        // inner calls first: in b.with(1).count() the outer rewrite goes
+    case NODE_CALL: {
+        // inner parts first: in b.with(1).count() the outer rewrite goes
         // around what the inner one wrote
-        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
-        receiver_call(w, n);
+        ctype_t xt;
+        const node_t *callee = n->kids[0];
+        if (method_of(w, callee, &xt)) {
+            // x.name(...) is a method call: its "." is not a field access
+            // (the receiver rewrite handles pointers), so skip the member
+            visit(w, callee->kids[0]);
+            for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
+            receiver_call(w, n);
+        } else {
+            for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        }
+        return;
+    }
+    case NODE_MEMBER:
+        visit(w, n->kids[0]);
+        dot_on_pointer(w, n);
         return;
     case NODE_BINARY:
     case NODE_UNARY:
@@ -918,7 +990,7 @@ static void visit(walker_t *w, const node_t *n) {
     if (n->kind != NODE_FILE) w->count = mark;   // locals end with the block
 }
 
-int receiver_calls(cl_file_t *f) {
+int type_rewrites(cl_file_t *f) {
     walker_t w = {f, f->tokens.items, NULL, 0, 0, 0};
     visit(&w, f->tree);
     free(w.vars);

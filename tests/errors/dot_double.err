@@ -1,0 +1,1 @@
+tests/errors/dot_double.cl:8:14: error: pp is a pointer to a pointer; . only goes through one pointer (write (*pp).x)
