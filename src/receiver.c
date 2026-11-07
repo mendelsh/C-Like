@@ -1,6 +1,9 @@
 // Receivers: x.name(args) -> cl_module_<m>_name(x, args) when x's type
 // is a type of module m. x can be any expression whose type the
 // compiler can work out (see expr_type below).
+//
+// $ operators work the same way: a $set b -> cl_module_<m>_set(a, b),
+// $lsb a -> cl_module_<m>_lsb(a), m from the type of a.
 
 #include "receiver.h"
 
@@ -517,6 +520,27 @@ static const node_t *method_of(walker_t *w, const node_t *callee, ctype_t *xt) {
     return item;
 }
 
+// The name of a $ operator's function: "$set" -> "set".
+static token_t op_name(const token_t *op) {
+    token_t t = *op;
+    t.start++;
+    t.len--;
+    return t;
+}
+
+// a $set b  /  $lsb a: the module function, or NULL (*xt: a's type).
+static const node_t *op_function(walker_t *w, const node_t *n, ctype_t *xt) {
+    *xt = expr_type(w, n->kids[0]);
+    if (!is_module_type(*xt)) return NULL;
+    token_t name = op_name(&w->toks[n->op]);
+    const node_t *item;
+    size_t tok;
+    if (!find_item(xt->file, &name, &item, &tok) || item->kind != NODE_FUNC) {
+        return NULL;
+    }
+    return item;
+}
+
 // The type of expression n, if it can be worked out (UNKNOWN if not).
 static ctype_t expr_type(walker_t *w, const node_t *n) {
     const token_t *toks = w->toks;
@@ -568,6 +592,11 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         t.depth--;
         return t;
     case NODE_UNARY:
+        if (toks[n->op].kind == TOK_OPNAME) {          // $lsb a
+            ctype_t xt;
+            const node_t *f = op_function(w, n, &xt);
+            return f ? item_type(xt.file, f, f->name, 1) : t;
+        }
         t = expr_type(w, n->kids[0]);
         if (!t.file) return t;
         if (is_punct(&toks[n->op], "*")) {
@@ -591,6 +620,11 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         return expr_type(w, n->kids[1]);
     case NODE_BINARY: {
         const token_t *op = &toks[n->op];
+        if (op->kind == TOK_OPNAME) {                  // a $set b
+            ctype_t xt;
+            const node_t *f = op_function(w, n, &xt);
+            return f ? item_type(xt.file, f, f->name, 1) : t;
+        }
         if (is_punct(op, ",")) return expr_type(w, n->kids[1]);
         if (op->len >= 1 && op->start[op->len - 1] == '=' &&
             !is_punct(op, "==") && !is_punct(op, "!=") &&
@@ -664,13 +698,77 @@ static void expr_text(walker_t *w, const node_t *n, char *buf, size_t size) {
     buf[0] = '\0';
     for (size_t i = n->first; i <= n->last && used + 1 < size; i++) {
         const token_t *t = &w->toks[i];
-        int k = snprintf(buf + used, size - used, "%.*s", (int)t->len, t->start);
+        // a space where the source has one: "b $with 1", not "b$with1"
+        const token_t *prev = i > n->first ? &w->toks[i - 1] : NULL;
+        const char *sep = prev && t->start > prev->start + prev->len ? " " : "";
+        int k = snprintf(buf + used, size - used, "%s%.*s", sep, (int)t->len,
+                         t->start);
         if (k < 0) break;
         used += (size_t)k;
     }
     if (used + 1 >= size && size > 4) strcpy(buf + size - 4, "...");
 }
 
+// The start of a call to module function func (named nt, in module m)
+// with x (of type xt) as its first argument: checks the first
+// parameter's type, adds & or * as needed, and writes
+// "cl_module_m_name(" + &/* + x on x's tokens. `use` is how the call
+// looks in the source, for messages ("b.set(...)", "b $set ...").
+// Returns 0 on error.
+static int start_call(walker_t *w, const cl_file_t *m, const node_t *func,
+                      const token_t *nt, const node_t *x, ctype_t xt,
+                      size_t err_tok, const char *use) {
+    const token_t *type_name = &m->tokens.items[xt.tok];
+    char xs[64];
+    char msg[400];
+    expr_text(w, x, xs, sizeof xs);
+
+    // The function's first parameter must be the same type.
+    ctype_t pt = param_type(m, func, func->names[0]);
+    if (!same_type(pt, xt)) {
+        snprintf(msg, sizeof msg, "%.*s's first parameter is not a %s.%.*s, "
+                 "so it can't be used as %s", (int)nt->len, nt->start,
+                 m->module, (int)type_name->len, type_name->start, use);
+        error_w(w, err_tok, msg);
+        return 0;
+    }
+
+    // Pointers: & or * to go from x to the parameter.
+    int diff = pt.depth - xt.depth;
+    if (diff > 1) {
+        snprintf(msg, sizeof msg, "%.*s needs %d more * than %s has; only "
+                 "one & can be added", (int)nt->len, nt->start, diff, xs);
+        error_w(w, err_tok, msg);
+        return 0;
+    }
+    if (diff == 1 && !has_address(w, x)) {
+        snprintf(msg, sizeof msg, "%.*s needs a pointer, but %s is a value "
+                 "with no address (store it in a variable first)",
+                 (int)nt->len, nt->start, xs);
+        error_w(w, err_tok, msg);
+        return 0;
+    }
+
+    // cl_module_m_set(&x   (x in ( ) when * or & is added to more than a
+    // name)
+    strbuf_t before = {0};
+    strbuf_add_str(&before, "cl_module_");
+    strbuf_add_str(&before, m->module);
+    strbuf_add_str(&before, "_");
+    strbuf_add(&before, nt->start, nt->len);
+    strbuf_add_str(&before, "(");
+    if (diff == 1) strbuf_add_str(&before, "&");
+    for (int i = diff; i < 0; i++) strbuf_add_str(&before, "*");
+    int wrap = diff != 0 && x->kind != NODE_NAME && x->kind != NODE_PAREN;
+    if (wrap) strbuf_add_str(&before, "(");
+
+    wrap_token(w, x->first, before.data, "");
+    if (wrap) wrap_token(w, x->last, "", ")");
+    strbuf_free(&before);
+    return 1;
+}
+
+// x.set(3)  ->  cl_module_m_set(&x, 3)
 static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
     ctype_t xt;
@@ -684,7 +782,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
     const token_t *type_name = &m->tokens.items[xt.tok];
     int arrow = is_punct(&w->toks[callee->op], "->");
     char xs[64];
-    char msg[300];
+    char msg[400];
     expr_text(w, x, xs, sizeof xs);
 
     if (has_field(xt, nt)) {
@@ -709,53 +807,69 @@ static void receiver_call(walker_t *w, const node_t *call) {
         return;
     }
 
-    // The function's first parameter must be the same type.
-    ctype_t pt = param_type(m, func, func->names[0]);
-    if (!same_type(pt, xt)) {
-        snprintf(msg, sizeof msg, "%.*s's first parameter is not a %s.%.*s, "
-                 "so it can't be used as %s.%.*s(...)", (int)nt->len,
-                 nt->start, m->module, (int)type_name->len, type_name->start,
-                 xs, (int)nt->len, nt->start);
-        error_w(w, name, msg);
-        return;
-    }
-
-    // Pointers: & or * to go from x to the parameter.
-    int diff = pt.depth - xt.depth;
-    if (diff > 1) {
-        snprintf(msg, sizeof msg, "%.*s needs %d more * than %s has; only "
-                 "one & can be added", (int)nt->len, nt->start, diff, xs);
-        error_w(w, name, msg);
-        return;
-    }
-    if (diff == 1 && !has_address(w, x)) {
-        snprintf(msg, sizeof msg, "%.*s needs a pointer, but %s is a value "
-                 "with no address (store it in a variable first)",
-                 (int)nt->len, nt->start, xs);
-        error_w(w, name, msg);
-        return;
-    }
-
-    // x.set(3)  ->  cl_module_m_set(&x, 3)   (x in ( ) when * or & is
-    // added to more than a name)
-    strbuf_t before = {0};
-    strbuf_add_str(&before, "cl_module_");
-    strbuf_add_str(&before, m->module);
-    strbuf_add_str(&before, "_");
-    strbuf_add(&before, nt->start, nt->len);
-    strbuf_add_str(&before, "(");
-    if (diff == 1) strbuf_add_str(&before, "&");
-    for (int i = diff; i < 0; i++) strbuf_add_str(&before, "*");
-    int wrap = diff != 0 && x->kind != NODE_NAME && x->kind != NODE_PAREN;
-    if (wrap) strbuf_add_str(&before, "(");
-
-    wrap_token(w, x->first, before.data, "");
-    if (wrap) wrap_token(w, x->last, "", ")");
-    strbuf_free(&before);
+    char use[160];
+    snprintf(use, sizeof use, "%s.%.*s(...)", xs, (int)nt->len, nt->start);
+    if (!start_call(w, m, func, nt, x, xt, name, use)) return;
 
     set_token(w, callee->op, "");                         // .
     set_token(w, name, "");                               // set
     set_token(w, callee->last + 1, call->kid_count > 1 ? ", " : "");   // (
+}
+
+// a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
+// m is the module of a's type. Unlike x.name(), there is no plain C
+// meaning to fall back to, so anything that doesn't fit is an error.
+static void operator_call(walker_t *w, const node_t *n) {
+    int binary = n->kind == NODE_BINARY;
+    const token_t *op = &w->toks[n->op];
+    token_t fn = op_name(op);
+    const node_t *x = n->kids[0];
+    ctype_t xt = expr_type(w, x);
+    char xs[64];
+    char use[160];
+    char msg[400];
+    expr_text(w, x, xs, sizeof xs);
+    if (binary) {
+        snprintf(use, sizeof use, "%s %.*s ...", xs, (int)op->len, op->start);
+    } else {
+        snprintf(use, sizeof use, "%.*s %s", (int)op->len, op->start, xs);
+    }
+
+    if (!is_module_type(xt)) {
+        snprintf(msg, sizeof msg, "%.*s: the %s must have a module type "
+                 "(like bitset.t), but the type of %s is not known as one",
+                 (int)op->len, op->start, binary ? "left side" : "value", xs);
+        error_w(w, n->op, msg);
+        return;
+    }
+    const cl_file_t *m = xt.file;
+    const node_t *func;
+    size_t tok;
+    if (!find_item(m, &fn, &func, &tok) || func->kind != NODE_FUNC) {
+        snprintf(msg, sizeof msg, "module %s has no function '%.*s' (for %s)",
+                 m->module, (int)fn.len, fn.start, use);
+        error_w(w, n->op, msg);
+        return;
+    }
+    size_t need = binary ? 2 : 1;
+    if (func->name_count != need) {
+        snprintf(msg, sizeof msg, "%.*s has %zu parameter%s, but %s needs a "
+                 "function with %zu (%s)", (int)fn.len, fn.start,
+                 func->name_count, func->name_count == 1 ? "" : "s",
+                 binary ? "an operator between two values" : "a prefix operator",
+                 need, binary ? "a $f b" : "$f a");
+        error_w(w, n->op, msg);
+        return;
+    }
+
+    if (!start_call(w, m, func, &fn, x, xt, n->op, use)) return;
+    if (binary) {
+        set_token(w, n->op, ",");                         // $set -> ,
+        wrap_token(w, n->kids[1]->last, "", ")");
+    } else {
+        set_token(w, n->op, "");                          // $lsb (now before a)
+        wrap_token(w, x->last, "", ")");
+    }
 }
 
 // The start of the part of declaration d (after a , at depth 0) that
@@ -790,6 +904,11 @@ static void visit(walker_t *w, const node_t *n) {
         // around what the inner one wrote
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         receiver_call(w, n);
+        return;
+    case NODE_BINARY:
+    case NODE_UNARY:
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (w->toks[n->op].kind == TOK_OPNAME) operator_call(w, n);
         return;
     default:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);

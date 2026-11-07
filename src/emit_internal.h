@@ -39,7 +39,8 @@ void add_internal(emitter_t *e, const char *rest);
 void copy_to(emitter_t *e, const char *to);
 
 // Writes tokens first .. end-1, each with the text before it (a token
-// with a replace[] text gets that text instead, e.g. a module name).
+// with a replace[] text gets that text instead, e.g. a module name; ""
+// also drops the spaces after it, "," ... the spaces before it).
 void copy_tokens(emitter_t *e, size_t first, size_t end);
 
 // The text from pos up to `to`: dropped if it is only spaces, else

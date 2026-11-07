@@ -1,5 +1,5 @@
 // The new operators: only the tree is checked (no .out file). <<< and
-// >>> compile now (see rotate.cl); $name operators come later.
+// >>> compile (see rotate.cl); $name needs module types (operators/).
 
 void f(void) {
     x = a <<< 3;                 // rotate left

@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
     }
 
     program_t prog = {0};
-    if (!load_program(cl_path, &prog)) return 1;
+    if (!load_program(cl_path, &prog, mode != MODE_AST)) return 1;
     cl_file_t *root = prog.files[0];
 
     // -ast: the tree of this file (its imports are loaded, so names like

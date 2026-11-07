@@ -26,6 +26,17 @@
 // (see expr_type in receiver.c). & is only added to things that have an
 // address: b.with(1).set(3) is an error.
 //
+// $ operators (same type rules, & or * the same way):
+//
+//     b $with 3    ->  cl_module_bitset_with(b, 3)     needs 2 parameters
+//     $lsb b       ->  cl_module_bitset_lsb(b)         needs 1 parameter
+//     b $add 7;    ->  cl_module_bitset_add(&b, 7)     void is fine too
+//
+// They have the precedence of + and - ($lsb like -b), and their result
+// has the function's return type: b $with 1 $with 5, ($lsb b) ... work.
+// A $ operator has no plain C meaning, so a left side whose type is not
+// a module type is an error.
+//
 // Runs after module_renames() (it uses f->replace). Returns 0 on error
 // (after printing it).
 int receiver_calls(cl_file_t *f);

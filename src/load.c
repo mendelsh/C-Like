@@ -173,7 +173,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     if (ok) ok = read_module_line(f);
     if (ok) ok = check_open_imports(f);
     if (ok) module_renames(f);
-    if (ok) ok = receiver_calls(f);     // b.set(x), needs the renames
+    if (ok && prog->methods) ok = receiver_calls(f);   // b.set(x), a $f b
 
     for (size_t i = 0; i < type_count; i++) free(types[i]);
     free(types);
@@ -184,7 +184,8 @@ static cl_file_t *load(program_t *prog, const char *path,
     return f;
 }
 
-int load_program(const char *path, program_t *prog) {
+int load_program(const char *path, program_t *prog, int methods) {
+    prog->methods = methods;
     return load(prog, path, NULL, NULL) != NULL;
 }
 

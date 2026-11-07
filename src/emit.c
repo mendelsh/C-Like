@@ -187,13 +187,19 @@ void copy_to(emitter_t *e, const char *to) {
 void copy_tokens(emitter_t *e, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
         const token_t *t = &e->toks[i];
-        if (e->replace && e->replace[i]) {
-            copy_to(e, t->start);
-            strbuf_add_str(e->out, e->replace[i]);
-            e->pos = t->start + t->len;
-        } else {
+        const char *r = e->replace ? e->replace[i] : NULL;
+        if (!r) {
             copy_to(e, t->start + t->len);
+            continue;
         }
+        // Spaces around a removed token look odd: "lsb( b)", "set(a , b)".
+        // A replacement "" drops the spaces after it, one starting with
+        // "," the spaces before it (line endings and comments stay).
+        if (r[0] == ',') skip_spaces_to(e, t->start);
+        else copy_to(e, t->start);
+        strbuf_add_str(e->out, r);
+        e->pos = t->start + t->len;
+        if (r[0] == '\0' && i + 1 < end) skip_spaces_to(e, e->toks[i + 1].start);
     }
 }
 

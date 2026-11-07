@@ -61,6 +61,7 @@ typedef struct {
     cl_file_t **order;   // the order for the C output: each file after
     size_t order_count;  // the files it imports
     size_t order_cap;
+    int methods;         // see load_program
 } program_t;
 
 // Loads path and everything it imports (and they import ...): reads,
@@ -68,6 +69,8 @@ typedef struct {
 // prog->files[0] is the file at path.
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.
-int load_program(const char *path, program_t *prog);
+// methods: 1 to also rewrite receivers and $ operators (receiver.c); 0
+// for clc -ast, which only shows how the code is parsed.
+int load_program(const char *path, program_t *prog, int methods);
 
 void program_free(program_t *prog);
