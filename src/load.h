@@ -24,6 +24,7 @@
 
 // A version of a generic function used in a file: [int]max (generics.c).
 typedef struct {
+    const struct cl_file_t *owner;  // the file with the generic's text
     const struct node_t *def;  // the generic ([T] T max ...)
     char **types;          // the C text of each type: "int", "char *"
     size_t type_count;
@@ -47,6 +48,7 @@ typedef struct {
     int name_on_first;     // the version's name goes on the first token
                            // (else the last), the rest become ""
     const node_t *target;  // the generic used
+    const struct cl_file_t *target_owner;   // ... and its file
     char **types;          // its types, like "T", "T *", "int"
     size_t type_count;
 } inner_use_t;

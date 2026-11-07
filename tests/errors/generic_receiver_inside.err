@@ -1,0 +1,1 @@
+tests/errors/generic_receiver_inside.cl:4:7: error: inside a generic, call push with its value first, like push(x, ...), not x.push(...)

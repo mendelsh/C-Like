@@ -1,0 +1,1 @@
+tests/errors/generic_receiver_conflict.cl:6:7: error: push: T is int from a but double from d; write which version, like [double]push(...)

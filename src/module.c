@@ -354,6 +354,20 @@ int read_module_line(cl_file_t *f) {
         node_t *n = tree->kids[i];
         if (n->kind == NODE_FUNC && n->name != NO_TOKEN) {
             add_top(f, n->name, 0);
+        } else if (n->kind == NODE_GENERIC_DEF) {
+            // [T] void push(...): push;  [T] struct t { ... }: t (a type)
+            const node_t *item = n->kids[0];
+            if (item->kind == NODE_FUNC && item->name != NO_TOKEN) {
+                add_top(f, item->name, 0);
+            } else {
+                for (size_t j = item->first; j < item->last; j++) {
+                    if (is_name(&f->tokens.items[j], "struct") ||
+                        is_name(&f->tokens.items[j], "union")) {
+                        add_top(f, j + 1, 1);
+                        break;
+                    }
+                }
+            }
         } else if (n->kind == NODE_DECL) {
             int is_type = decl_is_typedef(f, n);
             for (size_t k = 0; k < n->name_count; k++) {

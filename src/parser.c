@@ -202,6 +202,11 @@ static int generic_struct_use(const parser_t *p, size_t i) {
             return 1;
         }
     }
+    // [int]list.t: a type name from an imported module (its generic
+    // struct; generics.c checks it really is one)
+    for (size_t k = 0; k < p->extra_type_count; k++) {
+        if (tok_is(name, p->extra_types[k])) return 1;
+    }
     return 0;
 }
 

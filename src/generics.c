@@ -53,12 +53,44 @@ static const node_t *find_generic_kind(const cl_file_t *f, const token_t *t,
     return NULL;
 }
 
-const node_t *find_generic(const cl_file_t *f, const token_t *t) {
-    return find_generic_kind(f, t, 0);
+const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct) {
+    return find_generic_kind(g, t, want_struct);
 }
 
-const node_t *find_generic_struct(const cl_file_t *f, const token_t *t) {
-    return find_generic_kind(f, t, 1);
+const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
+                             const cl_file_t **owner) {
+    const token_t *t = &f->tokens.items[tok];
+    const char *dot = memchr(t->start, '.', t->len);
+    if (dot) {                                   // list.push
+        size_t plen = (size_t)(dot - t->start);
+        token_t rest = *t;
+        rest.start = dot + 1;
+        rest.len = t->len - plen - 1;
+        for (size_t k = 0; k < f->imp_count; k++) {
+            const char *p = f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
+                *owner = f->imp_modules[k];
+                return find_generic_kind(*owner, &rest, want_struct);
+            }
+        }
+        return NULL;
+    }
+    const node_t *def = find_generic_kind(f, t, want_struct);   // in f
+    if (def) {
+        *owner = f;
+        return def;
+    }
+    // push from a module imported "as _" (its names are used plainly)
+    for (size_t k = 0; k < f->imp_count; k++) {
+        const cl_file_t *m = f->imp_modules[k];
+        if (f->imp_prefixes[k] || !m->module) continue;
+        def = find_generic_kind(m, t, want_struct);
+        if (def) {
+            *owner = m;
+            return def;
+        }
+    }
+    return NULL;
 }
 
 // The C text of a type in [ ]: its tokens with one space between them
@@ -120,7 +152,8 @@ static void version_use(walker_t *w, const node_t *n) {
     const token_t *name = &f->tokens.items[n->name];
     char msg[256];
 
-    const node_t *g = find_generic(f, name);
+    const cl_file_t *owner;
+    const node_t *g = generic_lookup(f, n->name, 0, &owner);
     if (!g) {
         snprintf(msg, sizeof msg, "%.*s is not a generic function "
                  "(one declared with [T] in front)", (int)name->len, name->start);
@@ -143,13 +176,13 @@ static void version_use(walker_t *w, const node_t *n) {
     for (size_t i = 0; i < n->kid_count; i++) types[i] = type_c_text(f, n->kids[i]);
     if (w->in_generic) {
         // [T]max inside a generic: made per version (generic_expand)
-        generic_inner_use(f, f->tree->kids[w->item], n->first, n->last, 1, g,
-                          types, n->kid_count);
+        generic_inner_use(f, f->tree->kids[w->item], n->first, n->last, 1,
+                          owner, g, types, n->kid_count);
         for (size_t i = 0; i < n->kid_count; i++) free(types[i]);
         free(types);
         return;
     }
-    const char *cname = generic_version(f, g, types, w->item);
+    const char *cname = generic_version(f, owner, g, types, w->item);
     for (size_t i = 0; i < n->kid_count; i++) free(types[i]);
     free(types);
 
@@ -158,10 +191,15 @@ static void version_use(walker_t *w, const node_t *n) {
     for (size_t i = n->first + 1; i <= n->last; i++) set_token(f, i, "");
 }
 
-char *generic_version_name(const cl_file_t *f, const node_t *def,
+char *generic_version_name(const cl_file_t *owner, const node_t *def,
                            char *const *types) {
-    const token_t *name = &f->tokens.items[generic_name_token(f, def)];
+    const token_t *name = &owner->tokens.items[generic_name_token(owner, def)];
     strbuf_t cname = {0};
+    if (owner->module) {                         // cl_module_list_push__int
+        strbuf_add_str(&cname, "cl_module_");
+        strbuf_add_str(&cname, owner->module);
+        strbuf_add_str(&cname, "_");
+    }
     strbuf_add(&cname, name->start, name->len);
     for (size_t i = 0; i < def->name_count; i++) {
         strbuf_add_str(&cname, "__");
@@ -170,11 +208,11 @@ char *generic_version_name(const cl_file_t *f, const node_t *def,
     return cname.data;
 }
 
-const char *generic_version(cl_file_t *f, const node_t *def,
-                            char *const *types, size_t item) {
+const char *generic_version(cl_file_t *f, const cl_file_t *owner,
+                            const node_t *def, char *const *types, size_t item) {
     // its C name: max__int, pair__int__char_p
     strbuf_t cname = {0};
-    cname.data = generic_version_name(f, def, types);
+    cname.data = generic_version_name(owner, def, types);
     cname.len = strlen(cname.data);
     for (size_t i = 0; i < f->instance_count; i++) {
         if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
@@ -184,7 +222,7 @@ const char *generic_version(cl_file_t *f, const node_t *def,
         }
     }
 
-    instance_t v = {def, NULL, def->name_count, cname.data, item,
+    instance_t v = {owner, def, NULL, def->name_count, cname.data, item,
                     NULL, NULL, 0, 0, 0};
     v.types = malloc(def->name_count * sizeof *v.types);
     if (!v.types) {
@@ -202,14 +240,15 @@ static void visit(walker_t *w, const node_t *n) {
         return;
     }
     // max(a, b): types.c works out T from the arguments
+    const cl_file_t *owner;
     if (n->kind == NODE_CALL && n->kids[0]->kind == NODE_NAME &&
-        find_generic(w->f, &w->f->tokens.items[n->kids[0]->first])) {
+        generic_lookup(w->f, n->kids[0]->first, 0, &owner)) {
         for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
         return;
     }
     if (n->kind == NODE_NAME) {
         const token_t *t = &w->f->tokens.items[n->first];
-        if (find_generic(w->f, t)) {
+        if (generic_lookup(w->f, n->first, 0, &owner)) {
             char msg[256];
             snprintf(msg, sizeof msg, "%.*s is generic: write which version, "
                      "like [int]%.*s(...)", (int)t->len, t->start,
@@ -239,7 +278,7 @@ static size_t match_bracket(const token_t *toks, size_t open) {
 // adds the version and rewrites the tokens to record__int__char_p.
 // Returns the token after it.
 static size_t struct_use(walker_t *w, size_t open, size_t close,
-                         const node_t *def) {
+                         const cl_file_t *owner, const node_t *def) {
     cl_file_t *f = w->f;
     const token_t *toks = f->tokens.items;
     size_t name = close + 1;
@@ -284,12 +323,12 @@ static size_t struct_use(walker_t *w, size_t open, size_t close,
 
     if (w->in_generic) {
         // [T]pair inside a generic: made per version (generic_expand)
-        generic_inner_use(f, f->tree->kids[w->item], open, name, 0, def,
+        generic_inner_use(f, f->tree->kids[w->item], open, name, 0, owner, def,
                           types, count);
     } else {
         // [int, char *]record  ->  record__int__char_p  (the name on the
         // last token, so the space after it stays: "... r")
-        const char *cname = generic_version(f, def, types, w->item);
+        const char *cname = generic_version(f, owner, def, types, w->item);
         for (size_t i = open; i < name; i++) set_token(f, i, "");
         set_token(f, name, cname);
     }
@@ -321,10 +360,11 @@ int generic_versions(cl_file_t *f) {
         while (i <= item->last) {
             if (toks[i].kind == TOK_PUNCT && tok_is(&toks[i], "[")) {
                 size_t close = match_bracket(toks, i);
+                const cl_file_t *owner = NULL;
                 const node_t *def = toks[close + 1].kind == TOK_NAME
-                    ? find_generic_kind(f, &toks[close + 1], 1) : NULL;
+                    ? generic_lookup(f, close + 1, 1, &owner) : NULL;
                 if (def) {
-                    i = struct_use(&w, i, close, def);
+                    i = struct_use(&w, i, close, owner, def);
                     continue;
                 }
             }
@@ -339,8 +379,8 @@ int generic_versions(cl_file_t *f) {
 // ------------------------------------------------------------------
 
 void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
-                       size_t last, int name_on_first, const node_t *target,
-                       char *const *types, size_t count) {
+                       size_t last, int name_on_first, const cl_file_t *owner,
+                       const node_t *target, char *const *types, size_t count) {
     if (f->inner_count == f->inner_cap) {
         f->inner_cap = f->inner_cap ? f->inner_cap * 2 : 8;
         inner_use_t *l = realloc(f->inner, f->inner_cap * sizeof *l);
@@ -350,7 +390,7 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
         }
         f->inner = l;
     }
-    inner_use_t u = {outer, first, last, name_on_first, target, NULL, count};
+    inner_use_t u = {outer, first, last, name_on_first, target, owner, NULL, count};
     u.types = malloc(count * sizeof *u.types);
     if (!u.types) {
         fprintf(stderr, "clc: out of memory\n");
@@ -431,21 +471,23 @@ int generic_expand(cl_file_t *f) {
             continue;
         }
         int again = 0;                               // something moved before i
-        for (size_t u = 0; u < f->inner_count && !again; u++) {
-            const inner_use_t *use = &f->inner[u];
+        const cl_file_t *o = f->instances[i].owner;  // the generic's file
+        for (size_t u = 0; u < o->inner_count && !again; u++) {
+            const inner_use_t *use = &o->inner[u];
             if (use->outer != f->instances[i].def) continue;
 
             char *types[16];
             size_t n = use->type_count < 16 ? use->type_count : 16;
             for (size_t k = 0; k < n; k++) {
-                types[k] = substitute(f, &f->instances[i], use->types[k]);
+                types[k] = substitute(o, &f->instances[i], use->types[k]);
             }
             size_t item = f->instances[i].first_item;
             char *outer_name = copy_str(f->instances[i].name);
             int is_struct = use->target->kids[0]->kind != NODE_FUNC;
 
             // the name it gets (made if new; added at the end)
-            const char *got = generic_version(f, use->target, types, item);
+            const char *got = generic_version(f, use->target_owner, use->target,
+                                              types, item);
             char *name = copy_str(got);
             for (size_t k = 0; k < n; k++) free(types[k]);
 

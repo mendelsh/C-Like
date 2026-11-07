@@ -4,6 +4,7 @@
 #include "emit_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Written at the top of the C output when the file uses <<< or >>>.
@@ -367,7 +368,23 @@ static void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
 // struct) with T written as int. A #line before it makes errors in the
 // copy point at the generic. `prototype`: only the function's head and a
 // ; (so versions can call each other in any order).
+static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
+
+// A version of a generic from another file (a module): written with that
+// file's text, tokens and rewrites (its #line points there too).
 static void emit_version(emitter_t *e, const instance_t *v, int prototype) {
+    const cl_file_t *o = v->owner;
+    if (o->tokens.items == e->toks) {
+        emit_version_text(e, v, prototype);
+        return;
+    }
+    emitter_t sub = {o->path, file_text(o), o->tokens.items, e->out,
+                     file_text(o), o->replace, NULL, 0, NULL, NULL, NULL, 0, NULL};
+    emit_version_text(&sub, v, prototype);
+    if (sub.failed) e->failed = 1;
+}
+
+static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) {
     node_t *item = v->def->kids[0];             // the function or the struct
     const token_t *first = &e->toks[item->first];
     size_t name_tok = version_name_tok(e, item);
@@ -402,13 +419,49 @@ static void emit_version(emitter_t *e, const instance_t *v, int prototype) {
 // All versions first used in top-level item k, before it: struct
 // versions (in order: a struct before the structs that contain it),
 // then a prototype of every function version, then the functions.
+// The names of the versions written so far, in all files: two files
+// using [int]list.t get one copy (in the first, which comes first in the
+// C output).
+static char **written;
+static size_t written_count, written_cap;
+
+static int already_written(const char *name) {
+    for (size_t i = 0; i < written_count; i++) {
+        if (strcmp(written[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
+static void note_written(const char *name) {
+    if (written_count == written_cap) {
+        written_cap = written_cap ? written_cap * 2 : 16;
+        char **l = realloc(written, written_cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        written = l;
+    }
+    written[written_count++] = (char *)name;     // owned by its file
+}
+
 static void emit_versions_before(emitter_t *e, cl_file_t *f, size_t k,
                                  unsigned resume_line) {
     int any = 0;
+    size_t first_new = written_count;            // this group's, so far none
+    for (size_t i = 0; i < f->instance_count; i++) {
+        const instance_t *v = &f->instances[i];
+        if (v->first_item == k && !already_written(v->name)) note_written(v->name);
+    }
     for (int pass = 0; pass < 3; pass++) {
         for (size_t i = 0; i < f->instance_count; i++) {
             const instance_t *v = &f->instances[i];
             if (v->first_item != k) continue;
+            int mine = 0;                        // written by this group?
+            for (size_t w = first_new; w < written_count; w++) {
+                if (written[w] == v->name) mine = 1;
+            }
+            if (!mine) continue;
             int is_func = v->def->kids[0]->kind == NODE_FUNC;
             if (pass == 0 && is_func) continue;
             if (pass > 0 && !is_func) continue;
