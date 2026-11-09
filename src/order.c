@@ -536,7 +536,7 @@ static void put_prototype(emitter_t *e, const node_t *n) {
         return;                    // old-style: int f(a) int a; { ... }
     }
     start_at(e, n->first);
-    copy_tokens(e, n->first, body->first);
+    copy_head(e, n->first, body->first);           // without "inline"
     strbuf_add_str(e->out, ";");
 }
 

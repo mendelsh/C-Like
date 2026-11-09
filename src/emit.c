@@ -254,6 +254,28 @@ void copy_tokens(emitter_t *e, size_t first, size_t end) {
     }
 }
 
+void copy_head(emitter_t *e, size_t first, size_t end) {
+    size_t from = first;
+    for (size_t i = first; i < end; i++) {
+        const token_t *t = &e->toks[i];
+        if (t->kind != TOK_NAME || token_replacement(e, i) ||
+            !(tok_is(t, "inline") || tok_is(t, "__inline") ||
+              tok_is(t, "__inline__"))) {
+            continue;
+        }
+        copy_tokens(e, from, i);
+        if (i == first) {
+            e->pos = t->start + t->len;              // and the space after
+            if (i + 1 < end) skip_spaces_to(e, e->toks[i + 1].start);
+        } else {
+            skip_spaces_to(e, t->start);             // the space before
+            e->pos = t->start + t->len;
+        }
+        from = i + 1;
+    }
+    copy_tokens(e, from, end);
+}
+
 void skip_spaces_to(emitter_t *e, const char *to) {
     for (const char *c = e->pos; c < to; c++) {
         if (*c != ' ' && *c != '\t') {
@@ -524,7 +546,7 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     e->pos = first->start;
     begin_version(e, v, name_tok);
     if (prototype) {
-        copy_tokens(e, item->first, item->kids[0]->first);   // up to the {
+        copy_head(e, item->first, item->kids[0]->first);     // up to the {
         strbuf_add_str(e->out, ";");
     } else {
         emit_node(e, item);

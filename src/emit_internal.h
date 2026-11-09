@@ -61,6 +61,11 @@ void add_line_mark(emitter_t *e, unsigned line);
 // Writes src from pos up to `to`.
 void copy_to(emitter_t *e, const char *to);
 
+// Writes a function's head (tokens first .. end-1) for a prototype,
+// without "inline": then C also makes one normal copy of a non-static
+// inline function (else nothing links when a call isn't inlined, -O0).
+void copy_head(emitter_t *e, size_t first, size_t end);
+
 // Writes tokens first .. end-1, each with the text before it (a token
 // with a replace[] text gets that text instead, e.g. a module name; ""
 // also drops the spaces after it, "," ... the spaces before it). Hidden

@@ -1,0 +1,11 @@
+// inline functions in a module (step 21): clc's prototypes leave out
+// "inline", so C also makes a normal copy and this links at -O0.
+module nums;
+
+inline int twice(int x) { return x * 2; }
+
+[T] inline T square(T x) { return x * x; }
+
+static inline int helper(int x) { return x + 1; }
+
+int next_twice(int x) { return twice(helper(x)); }

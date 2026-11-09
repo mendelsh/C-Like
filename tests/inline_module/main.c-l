@@ -1,0 +1,11 @@
+// The test runner builds without -O: no call gets inlined there.
+#include <stdio.h>
+
+import nums;
+
+int main(void) {
+    int (*f)(int) = nums.twice;               // its address: a real copy
+    printf("%d %d %g %d\n", nums.twice(4), f(5), nums.square(1.5),
+           nums.next_twice(2));
+    return 0;
+}
