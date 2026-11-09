@@ -1,0 +1,1 @@
+tests/errors/defaults_two_funcs.c-l:1:19: error: write each function with default values in its own declaration

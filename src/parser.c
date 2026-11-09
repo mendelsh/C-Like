@@ -322,6 +322,127 @@ static void add_param_names(const parser_t *p, node_t *func, size_t func_name) {
     }
 }
 
+// Is there a parameter named like t in the list open .. close?
+static int param_named(const parser_t *p, size_t open, size_t close,
+                       const token_t *t) {
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&p->toks[i])) {
+            i = simple_match(p->toks, i);
+            continue;
+        }
+        if (i < close && !is_punct(&p->toks[i], ",")) continue;
+        size_t name = declarator_name(p->toks, part, i);
+        if (name != NO_TOKEN && p->toks[name].len == t->len &&
+            memcmp(p->toks[name].start, t->start, t->len) == 0) {
+            return 1;
+        }
+        part = i + 1;
+    }
+    return 0;
+}
+
+// The parameters of the function whose ( is at `open`: their default
+// values (int b = 2) go into n->defaults. Only the last ones can have
+// one. Returns 0 on error.
+static int parse_params(parser_t *p, node_t *n, size_t open) {
+    size_t close = simple_match(p->toks, open);
+    size_t count = 0;
+    node_t **defaults = NULL;
+    size_t cap = 0;
+    int any = 0;
+    // () and (void): no parameters
+    if (close == open + 1 ||
+        (close == open + 2 && is_name(&p->toks[open + 1], "void"))) {
+        n->param_count = 0;
+        return 1;
+    }
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&p->toks[i])) {
+            i = simple_match(p->toks, i);
+            continue;
+        }
+        if (i < close && !is_punct(&p->toks[i], ",")) continue;
+        if (is_punct(&p->toks[part], "...")) {         // f(int a, ...)
+            part = i + 1;
+            continue;
+        }
+        // one parameter: part .. i-1; its value after an = (not in ( ))
+        size_t eq = NO_TOKEN;
+        for (size_t k = part; k < i; k++) {
+            if (is_open(&p->toks[k])) {
+                k = simple_match(p->toks, k);
+                continue;
+            }
+            if (is_punct(&p->toks[k], "=")) {
+                eq = k;
+                break;
+            }
+        }
+        node_t *value = NULL;
+        if (eq != NO_TOKEN) {
+            if (eq + 1 == i) {
+                error_tok(p, i, "expected a default value before ", "");
+                goto fail;
+            }
+            value = parse_init_range(p, eq + 1, i - 1);    // stops at ,
+            if (!value) goto fail;
+            any = 1;
+        } else if (any) {
+            size_t name = declarator_name(p->toks, part, i);
+            char msg[200];
+            if (name != NO_TOKEN) {
+                snprintf(msg, sizeof msg, "parameter '%.*s' needs a default "
+                         "value too: only the last parameters can have one",
+                         (int)p->toks[name].len, p->toks[name].start);
+            } else {
+                snprintf(msg, sizeof msg, "this parameter needs a default "
+                         "value too: only the last parameters can have one");
+            }
+            error_at(p, name != NO_TOKEN ? name : part, msg);
+            goto fail;
+        }
+        if (count == cap) defaults = grow(defaults, &cap, sizeof *defaults);
+        defaults[count++] = value;
+        part = i + 1;
+    }
+    // A value can't use the parameters: it is worked out at each call,
+    // where they don't exist (f(1) -> f(1, by + 1) would read the
+    // caller's by).
+    for (size_t k = 0; any && k < count; k++) {
+        if (!defaults[k]) continue;
+        for (size_t t = defaults[k]->first; t <= defaults[k]->last; t++) {
+            const token_t *u = &p->toks[t];
+            if (u->kind != TOK_NAME) continue;
+            if (t > 0 && (is_punct(&p->toks[t - 1], ".") ||
+                          is_punct(&p->toks[t - 1], "->"))) {
+                continue;                              // a field: s.by
+            }
+            if (param_named(p, open, close, u)) {
+                char msg[200];
+                snprintf(msg, sizeof msg, "a default value can't use the "
+                         "parameter '%.*s': it is worked out at each call",
+                         (int)u->len, u->start);
+                error_at(p, t, msg);
+                goto fail;
+            }
+        }
+    }
+    n->param_count = count;
+    if (any) {
+        n->defaults = defaults;
+    } else {
+        free(defaults);
+    }
+    return 1;
+
+fail:
+    for (size_t k = 0; k < count; k++) node_free(defaults[k]);
+    free(defaults);
+    return 0;
+}
+
 static void add_typedef(parser_t *p, size_t name) {
     if (p->typedef_count == p->typedef_cap) {
         p->typedefs = grow(p->typedefs, &p->typedef_cap, sizeof *p->typedefs);
@@ -409,6 +530,21 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
                 p->toks[i - 1].kind == TOK_NAME &&
                 !is_not_func_name(&p->toks[i - 1])) {
                 func_name = i - 1;
+                // its parameters' default values (int b = 2)
+                node_t tmp;
+                memset(&tmp, 0, sizeof tmp);
+                if (!parse_params(p, &tmp, i)) goto fail;
+                if (tmp.defaults && decl->defaults) {
+                    error_at(p, func_name, "write each function with default "
+                             "values in its own declaration");
+                    for (size_t k = 0; k < tmp.param_count; k++) node_free(tmp.defaults[k]);
+                    free(tmp.defaults);
+                    goto fail;
+                }
+                if (tmp.defaults || !decl->defaults) {
+                    decl->defaults = tmp.defaults;
+                    decl->param_count = tmp.param_count;
+                }
             }
             size_t close = match_group(p, i);
             if (close == NO_TOKEN) goto fail;
@@ -422,9 +558,15 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
 
             if (allow_func && !saw_assign && i > start &&
                 is_punct(&p->toks[i - 1], ")")) {
+                // the function takes over the parameters' defaults
+                node_t **defaults = decl->defaults;
+                size_t param_count = decl->param_count;
+                decl->defaults = NULL;
                 node_free(decl);
                 node_t *func = new_node(NODE_FUNC, start, close);
                 func->name = func_name;
+                func->defaults = defaults;
+                func->param_count = param_count;
                 if (func_name != NO_TOKEN) add_param_names(p, func, func_name);
                 node_t *body = parse_block(p, &i);
                 if (!body) {
@@ -916,6 +1058,10 @@ node_t *parse(const char *path, const token_list_t *tokens,
 void node_free(node_t *n) {
     if (!n) return;
     for (size_t i = 0; i < n->kid_count; i++) node_free(n->kids[i]);
+    if (n->defaults) {
+        for (size_t i = 0; i < n->param_count; i++) node_free(n->defaults[i]);
+    }
+    free(n->defaults);
     free(n->kids);
     free(n->names);
     free(n);
@@ -1048,6 +1194,19 @@ static void print_node(const node_t *n, const token_list_t *tokens,
         for (size_t i = 0; i < n->name_count; i++) {
             print_token(tokens, n->names[i]);
             if (i + 1 < n->name_count) printf(",");
+        }
+        printf("]");
+    }
+
+    // default values: [defaults: #2 = 8]  (parameter 2's value is 8)
+    if (n->defaults) {
+        printf("  [defaults:");
+        int first = 1;
+        for (size_t i = 0; i < n->param_count; i++) {
+            if (!n->defaults[i]) continue;
+            printf("%s #%zu =", first ? "" : ",", i + 1);
+            print_text(tokens, n->defaults[i]->first, n->defaults[i]->last);
+            first = 0;
         }
         printf("]");
     }

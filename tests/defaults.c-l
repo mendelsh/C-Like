@@ -1,0 +1,18 @@
+// Default parameter values (step 19a): parsed and kept, not written to C.
+// (Calls still pass every argument; filling them in is step 19b.)
+#include <stdio.h>
+
+#define LIMIT 100
+
+int scale(int x, int by = 2, int plus = LIMIT / 10);   // a prototype
+
+[T] T clamp(T x, T lo = 0, T hi = LIMIT) { return x < lo ? lo : x > hi ? hi : x; }
+
+int scale(int x, int by, int plus) { return x * by + plus; }
+
+static int count(int n, ...) { return n; }
+
+int main(void) {
+    printf("%d %d %d\n", scale(1, 2, 3), clamp(150, 0, 100), count(1, 2));
+    return 0;
+}

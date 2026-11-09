@@ -89,6 +89,12 @@ struct node_t {
     node_t **kids;
     size_t kid_count;
     size_t kid_cap;
+
+    // FUNC, or a DECL of a function: the default values of its parameters
+    // (int f(int a, int b = 2)): defaults[i] is parameter i's value (an
+    // expression, not a kid), or NULL. defaults is NULL if none has one.
+    node_t **defaults;
+    size_t param_count;   // how many parameters (... not counted)
 };
 
 // Returns the tree, or NULL on error (after printing

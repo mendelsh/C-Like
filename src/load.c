@@ -68,6 +68,7 @@ void file_free(cl_file_t *f) {
     free(f->top);
     free(f->top_is_type);
     free(f->top_is_private);
+    free(f->hidden);
     if (f->owns_parts) free(f->parts);
     strbuf_free(&f->tag_forward);
     if (f->replace) {
@@ -492,6 +493,28 @@ static cl_file_t *load_import(program_t *prog, cl_file_t *f,
     return m;
 }
 
+// Default values of parameters (int b = 2) are not C: their tokens, from
+// the = on, are hidden in the output (calls get the value instead).
+static void hide_defaults(cl_file_t *f) {
+    for (size_t k = 0; k < f->tree->kid_count; k++) {
+        const node_t *n = f->tree->kids[k];
+        if (n->kind == NODE_GENERIC_DEF) n = n->kids[0];
+        if (!n->defaults) continue;
+        if (!f->hidden) {
+            f->hidden = calloc(f->tokens.count, 1);
+            if (!f->hidden) {
+                fprintf(stderr, "clc: out of memory\n");
+                exit(1);
+            }
+        }
+        for (size_t i = 0; i < n->param_count; i++) {
+            const node_t *d = n->defaults[i];
+            if (!d) continue;
+            for (size_t t = d->first - 1; t <= d->last; t++) f->hidden[t] = 1;
+        }
+    }
+}
+
 // Loads files (one file, or all files of a folder module) and their
 // imports, step by step for all of them together: the files of one
 // module see each other's names. Returns 0 on error.
@@ -528,6 +551,7 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
         f->tree = parse(f->path, &f->tokens, (const char *const *)types,
                         type_count);
         ok = f->tree != NULL;
+        if (ok) hide_defaults(f);
         for (size_t i = 0; i < type_count; i++) free(types[i]);
         free(types);
     }

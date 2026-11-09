@@ -1,0 +1,1 @@
+tests/errors/defaults_uses_param.c-l:1:27: error: a default value can't use the parameter 'size': it is worked out at each call

@@ -1,0 +1,1 @@
+int f(int size, int cap = size * 2) { return size + cap; }

@@ -35,6 +35,7 @@ typedef struct {
     const char *generic_name;   // "max__int"
 
     int no_line_marks;          // a .h for C code: no #line to .c-l files
+    const char *hidden;         // per token: 1 = not written (or NULL)
 } emitter_t;
 
 // Prints "path:line:col: error: msg" at token i (only the first error,
@@ -61,7 +62,8 @@ void copy_to(emitter_t *e, const char *to);
 
 // Writes tokens first .. end-1, each with the text before it (a token
 // with a replace[] text gets that text instead, e.g. a module name; ""
-// also drops the spaces after it, "," ... the spaces before it).
+// also drops the spaces after it, "," ... the spaces before it). Hidden
+// tokens (e->hidden) are left out, with the spaces before them.
 void copy_tokens(emitter_t *e, size_t first, size_t end);
 
 // The text from pos up to `to`: dropped if it is only spaces, else

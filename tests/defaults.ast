@@ -1,0 +1,50 @@
+file
+  decl  int scale ( int x , int by = 2 , int plus = LIMIT ...  [declares: scale]  [defaults: #2 =  2, #3 =  LIMIT / 10]  (line 7)
+  generic  [types: T]  (line 9)
+    function clamp  [params: x, lo, hi]  [defaults: #2 =  0, #3 =  LIMIT]  (line 9)
+      block  (line 9)
+        return  (line 9)
+          ternary
+            binary <
+              name  x
+              name  lo
+            name  lo
+            ternary
+              binary >
+                name  x
+                name  hi
+              name  hi
+              name  x
+  function scale  [params: x, by, plus]  (line 11)
+    block  (line 11)
+      return  (line 11)
+        binary +
+          binary *
+            name  x
+            name  by
+          name  plus
+  function count  [params: n]  (line 13)
+    block  (line 13)
+      return  (line 13)
+        name  n
+  function main  (lines 15-18)
+    block  (lines 15-18)
+      call
+        name  printf
+        string  "%d %d %d\n"
+        call
+          name  scale
+          number  1
+          number  2
+          number  3
+        call
+          name  clamp
+          number  150
+          number  0
+          number  100
+        call
+          name  count
+          number  1
+          number  2
+      return  (line 17)
+        number  0

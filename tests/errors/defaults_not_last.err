@@ -1,0 +1,1 @@
+tests/errors/defaults_not_last.c-l:1:22: error: parameter 'b' needs a default value too: only the last parameters can have one

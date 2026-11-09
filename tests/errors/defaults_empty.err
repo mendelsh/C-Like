@@ -1,0 +1,1 @@
+tests/errors/defaults_empty.c-l:1:22: error: expected a default value before ')'

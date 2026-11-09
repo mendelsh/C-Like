@@ -228,6 +228,12 @@ void add_line_mark(emitter_t *e, unsigned line) {
 void copy_tokens(emitter_t *e, size_t first, size_t end) {
     for (size_t i = first; i < end; i++) {
         const token_t *t = &e->toks[i];
+        if (e->hidden && e->hidden[i]) {
+            // not C (int b = 2: the "= 2"): dropped with the spaces before
+            skip_spaces_to(e, t->start);
+            e->pos = t->start + t->len;
+            continue;
+        }
         const char *r = token_replacement(e, i);
         if (!r) {
             copy_to(e, t->start + t->len);
@@ -377,7 +383,7 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
 
 void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
     emitter_t z = {f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0};
+                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0, f->hidden};
     *e = z;
 }
 

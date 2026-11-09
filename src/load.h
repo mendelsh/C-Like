@@ -74,6 +74,8 @@ typedef struct cl_file_t {
     size_t top_count;
     size_t top_cap;
     char **replace;      // per token: write this instead (NULL: as-is)
+    char *hidden;        // per token: 1 = not written to C (a parameter's
+                         // default value: int b = 2), or NULL for none
 
     // The modules this file imports: imp_modules[i] is used here as
     // imp_prefixes[i].name, or with no prefix if imp_prefixes[i] is NULL
