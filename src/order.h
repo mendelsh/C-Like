@@ -28,9 +28,18 @@
 // functions: 5). Its functions get prototypes in part 3 inside the same
 // #if lines (unless the group has a #define or #undef).
 //
-// Known limits: a #define or #undef between items no longer sits between
-// them (all # lines come first); a tentative definition of a static
-// array with no size (static int a[] = ...;) in a cycle is a C error.
+// Sections: some # lines must stay between the items around them:
+// #pragma (not #pragma once; #pragma pack changes the structs after it),
+// #undef, #line, and a #define of a name defined before. Each of them
+// starts a new section. The 5 parts are sorted inside each section, and
+// the sections stay in the order they are written (like C). Only
+// prototypes move up further: to the first section where the types in
+// their head are known (usually section 0), so a function can still be
+// called above where it is written. A file with none of these # lines is
+// one section (and the files of a folder module share section 0).
+//
+// Known limit: a tentative definition of a static array with no size
+// (static int a[] = ...;) in a cycle is a C error.
 //
 // Writes the files' C code into out. *uses_rotate: set to 1 if any of
 // them uses <<< or >>>. Returns 0 on error (after printing it).

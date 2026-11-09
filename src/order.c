@@ -57,6 +57,9 @@ typedef struct {
     size_t need_count, need_cap;
     int done;                 // written
     int declared;             // a tentative definition is written
+    int pin;                  // P_DIRECTIVE: a # line that starts a section
+    int section;              // see "sections" in order.h
+    int proto_section;        // a function's prototype goes in this one
 } piece_t;
 
 typedef struct {
@@ -69,6 +72,10 @@ typedef struct {
     size_t piece_count, piece_cap;
     strbuf_t *out;
     int header;               // writing a .h for C code (emit_header)
+    int section;              // the section new pieces go in
+    int sections;             // how many there are
+    char **macros;            // the names #defined so far
+    size_t macro_count, macro_cap;
 } order_t;
 
 static void *grow(void *items, size_t *cap, size_t item_size) {
@@ -164,6 +171,49 @@ static int is_conditional(const token_t *t) {
     return opens_if(t) || directive_is(t, "elif") || directive_is(t, "else") ||
            directive_is(t, "elifdef") || directive_is(t, "elifndef") ||
            directive_is(t, "endif");
+}
+
+// The name after the directive word: #define MAX 3 -> MAX. Sets *s, *n
+// (n = 0 if there is none).
+static void directive_arg(const token_t *t, const char **s, size_t *n) {
+    const char *c = t->start + 1;
+    const char *end = t->start + t->len;
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    while (c < end && is_name_char(*c)) c++;          // the directive word
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    *s = c;
+    while (c < end && is_name_char(*c)) c++;
+    *n = (size_t)(c - *s);
+}
+
+// Notes a #define's name. Returns 1 if it was #defined before (then the
+// new one must stay where it is written).
+static int note_macro(order_t *o, const token_t *t) {
+    const char *s;
+    size_t n;
+    directive_arg(t, &s, &n);
+    for (size_t i = 0; i < o->macro_count; i++) {
+        if (strlen(o->macros[i]) == n && memcmp(o->macros[i], s, n) == 0) return 1;
+    }
+    if (o->macro_count == o->macro_cap) {
+        o->macros = grow(o->macros, &o->macro_cap, sizeof *o->macros);
+    }
+    o->macros[o->macro_count++] = dup_text(s, n);
+    return 0;
+}
+
+// Does # line t have to stay between the items around it? #pragma (it
+// can change the code after it: #pragma pack), #undef, #line, and a
+// #define of a name defined before.
+static int is_pin(order_t *o, const token_t *t) {
+    if (directive_is(t, "define")) return note_macro(o, t);
+    if (directive_is(t, "pragma")) {
+        const char *s;
+        size_t n;
+        directive_arg(t, &s, &n);
+        return !(n == 4 && memcmp(s, "once", 4) == 0);
+    }
+    return directive_is(t, "undef") || directive_is(t, "line");
 }
 
 // Is item n static (private): in a static { } block, or written with
@@ -328,6 +378,8 @@ static piece_t *new_piece(order_t *o, piece_kind_t kind, size_t file) {
     p->kind = kind;
     p->file = file;
     p->tok = NO_TOKEN;
+    p->section = o->section;
+    p->proto_section = o->section;
     return p;
 }
 
@@ -394,6 +446,8 @@ static void make_pieces(order_t *o, size_t fi) {
             int part = item_info(e, &tmp, el[j].item);
             if (part == 0) continue;
             piece_t *p = new_piece(o, P_ITEM, fi);
+            tmp.section = p->section;
+            tmp.proto_section = p->section;
             tmp.kind = P_ITEM;
             tmp.file = fi;
             tmp.tok = NO_TOKEN;
@@ -404,9 +458,12 @@ static void make_pieces(order_t *o, size_t fi) {
         }
         const token_t *t = &e->toks[el[j].tok];
         if (!opens_if(t)) {
+            int pin = is_pin(o, t);
+            if (pin) o->section = o->sections++;      // a new section
             piece_t *p = new_piece(o, P_DIRECTIVE, fi);
             p->tok = el[j].tok;
             p->part = PART_HEAD;
+            p->pin = pin;
             continue;
         }
         // #if ... #endif: one piece
@@ -436,6 +493,7 @@ static void make_pieces(order_t *o, size_t fi) {
                 if (directive_is(d, "define") || directive_is(d, "undef")) {
                     tmp.has_define = 1;
                 }
+                if (directive_is(d, "define")) note_macro(o, d);
                 continue;
             }
             int part = item_info(e, &tmp, el[k].item);
@@ -443,6 +501,8 @@ static void make_pieces(order_t *o, size_t fi) {
             if (part > tmp.part) tmp.part = part;
         }
         piece_t *p = new_piece(o, P_GROUP, fi);
+        tmp.section = p->section;
+        tmp.proto_section = p->section;
         *p = tmp;
         j = end;
     }
@@ -539,7 +599,10 @@ static int blocked(const order_t *o, const piece_t *p) {
         const need_t *need = &p->needs[i];
         for (size_t k = 0; k < o->piece_count; k++) {
             const piece_t *q = &o->pieces[k];
-            if (q == p || q->part != p->part || q->done || q->declared) continue;
+            if (q == p || q->part != p->part || q->section != p->section ||
+                q->done || q->declared) {
+                continue;
+            }
             for (size_t m = 0; m < q->name_count; m++) {
                 const name_t *nm = &q->names[m];
                 if (strcmp(nm->text, need->text) != 0) continue;
@@ -552,13 +615,13 @@ static int blocked(const order_t *o, const piece_t *p) {
     return 0;
 }
 
-// Writes the pieces of `part`, each after the ones it uses.
-static int put_sorted(order_t *o, int part) {
+// Writes the pieces of `part` in `section`, each after the ones it uses.
+static int put_sorted(order_t *o, int part, int section) {
     for (;;) {
         piece_t *next = NULL, *first_left = NULL;
         for (size_t k = 0; k < o->piece_count && !next; k++) {
             piece_t *p = &o->pieces[k];
-            if (p->part != part || p->done) continue;
+            if (p->part != part || p->section != section || p->done) continue;
             if (!first_left) first_left = p;
             if (!blocked(o, p)) next = p;
         }
@@ -568,7 +631,10 @@ static int put_sorted(order_t *o, int part) {
             size_t shown = 0;
             for (size_t k = 0; k < o->piece_count; k++) {
                 piece_t *p = &o->pieces[k];
-                if (p->part != part || p->done || p->name_count == 0) continue;
+                if (p->part != part || p->section != section || p->done ||
+                    p->name_count == 0) {
+                    continue;
+                }
                 if (shown++ == 4) break;
                 if (names.len) strbuf_add_str(&names, ", ");
                 strbuf_add_str(&names, p->names[0].text);
@@ -627,15 +693,53 @@ static void put_extern(emitter_t *e, const node_t *d) {
     copy_tokens(e, next, d->last + 1);
 }
 
-// The parts of order.h for files (writing a .h if o->header).
-static int write_parts(order_t *o) {
+// The section for each function's prototype: the first one where the
+// types in its head are declared (usually 0: before all functions).
+static void prototype_sections(order_t *o) {
+    for (size_t k = 0; k < o->piece_count; k++) {
+        piece_t *p = &o->pieces[k];
+        if (p->kind != P_ITEM || p->item->kind != NODE_FUNC) continue;
+        piece_t head;
+        memset(&head, 0, sizeof head);
+        scan_needs(&o->em[p->file], &head, p->item->first,
+                   p->item->kids[0]->first - 1, NULL, 0);
+        int s = 0;
+        for (size_t i = 0; i < head.need_count; i++) {
+            for (size_t m = 0; m < o->piece_count; m++) {
+                const piece_t *q = &o->pieces[m];
+                if (q->section <= s || q->section > p->section) continue;
+                for (size_t n = 0; n < q->name_count; n++) {
+                    int kind = q->names[n].kind;
+                    // (a struct needs nothing: its typedef is in section 0)
+                    if ((kind == N_TYPEDEF || kind == N_ENUM || kind == N_CONST) &&
+                        strcmp(q->names[n].text, head.needs[i].text) == 0) {
+                        s = q->section;
+                    }
+                }
+            }
+        }
+        p->proto_section = s;
+        for (size_t i = 0; i < head.need_count; i++) free(head.needs[i].text);
+        free(head.needs);
+    }
+}
+
+// One section's parts (see order.h); a .h if o->header.
+static int write_section(order_t *o, int section) {
     cl_file_t **files = o->files;
     int header = o->header;
 
-    // 1. # lines, import / module lines
+    // its # line first (#pragma, ...), then 1. # lines, import / module
     for (size_t k = 0; k < o->piece_count; k++) {
         piece_t *p = &o->pieces[k];
-        if (p->part != PART_HEAD) continue;
+        if (p->section == section && p->pin &&
+            !(header && directive_is(&o->em[p->file].toks[p->tok], "line"))) {
+            put_piece(o, p);
+        }
+    }
+    for (size_t k = 0; k < o->piece_count; k++) {
+        piece_t *p = &o->pieces[k];
+        if (p->part != PART_HEAD || p->section != section || p->pin) continue;
         if (header && p->kind == P_ITEM) continue;      // import / module
         if (header && p->kind == P_DIRECTIVE &&
             !header_directive(&o->em[p->file].toks[p->tok])) {
@@ -643,26 +747,29 @@ static int write_parts(order_t *o) {
         }
         put_piece(o, p);
     }
-    if (header) {               // after the #include lines
+    if (header && section == 0) {               // after the #include lines
         strbuf_add_str(o->out, "\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     }
     // 2. types: typedefs for every struct first, then sorted by use
     strbuf_add_str(o->out, "\n");
-    for (size_t i = 0; i < o->count; i++) {
-        if (files[i]->tag_forward.len) {
-            strbuf_add(o->out, files[i]->tag_forward.data, files[i]->tag_forward.len);
+    if (section == 0) {
+        for (size_t i = 0; i < o->count; i++) {
+            if (files[i]->tag_forward.len) {
+                strbuf_add(o->out, files[i]->tag_forward.data, files[i]->tag_forward.len);
+            }
+        }
+        for (size_t k = 0; k < o->piece_count; k++) {
+            piece_t *p = &o->pieces[k];
+            if (p->kind == P_VERSION && p->part == PART_TYPE) {
+                emit_version_typedef(&o->em[p->file], p->version);
+            }
         }
     }
-    for (size_t k = 0; k < o->piece_count; k++) {
-        piece_t *p = &o->pieces[k];
-        if (p->kind == P_VERSION && p->part == PART_TYPE) {
-            emit_version_typedef(&o->em[p->file], p->version);
-        }
-    }
-    if (!put_sorted(o, PART_TYPE)) return 0;
+    if (!put_sorted(o, PART_TYPE, section)) return 0;
     // 3. prototypes (in a .h only the public ones)
     for (size_t k = 0; k < o->piece_count; k++) {
         piece_t *p = &o->pieces[k];
+        if (p->proto_section != section) continue;
         emitter_t *e = &o->em[p->file];
         int is_static = p->kind == P_ITEM ? item_is_static(e->toks, p->item) :
                         p->kind == P_VERSION ? version_is_static(p->version) : 0;
@@ -682,7 +789,9 @@ static int write_parts(order_t *o) {
         // 4. the public variables, as extern declarations
         for (size_t k = 0; k < o->piece_count; k++) {
             piece_t *p = &o->pieces[k];
-            if (p->part != PART_VAR || p->kind != P_ITEM) continue;
+            if (p->part != PART_VAR || p->kind != P_ITEM || p->section != section) {
+                continue;
+            }
             emitter_t *e = &o->em[p->file];
             if (p->item->kind != NODE_DECL || item_is_static(e->toks, p->item)) continue;
             if (p->item->name_count == 0) put_item(e, p->item);
@@ -691,10 +800,19 @@ static int write_parts(order_t *o) {
         return 1;               // no function bodies in a .h
     }
     // 4. variables, sorted by use
-    if (!put_sorted(o, PART_VAR)) return 0;
+    if (!put_sorted(o, PART_VAR, section)) return 0;
     // 5. function bodies
     for (size_t k = 0; k < o->piece_count; k++) {
-        if (o->pieces[k].part == PART_FUNC) put_piece(o, &o->pieces[k]);
+        piece_t *p = &o->pieces[k];
+        if (p->part == PART_FUNC && p->section == section) put_piece(o, p);
+    }
+    return 1;
+}
+
+static int write_parts(order_t *o) {
+    prototype_sections(o);
+    for (int s = 0; s < o->sections; s++) {
+        if (!write_section(o, s)) return 0;
     }
     return 1;
 }
@@ -707,6 +825,7 @@ static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
     o.count = count;
     o.out = out;
     o.header = header;
+    o.sections = 1;                  // section 0: up to the first # pin
     o.em = calloc(count, sizeof *o.em);
     o.elems = calloc(count, sizeof *o.elems);
     o.elem_count = calloc(count, sizeof *o.elem_count);
@@ -719,6 +838,7 @@ static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
         emitter_init(&o.em[i], files[i], out);
         o.em[i].no_line_marks = header;
         make_elems(&o, i);
+        o.section = 0;               // each file starts in section 0
         make_pieces(&o, i);
     }
 
@@ -736,6 +856,8 @@ static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
         free(p->names);
         free(p->needs);
     }
+    for (size_t i = 0; i < o.macro_count; i++) free(o.macros[i]);
+    free(o.macros);
     free(o.pieces);
     free(o.em);
     free(o.elems);
