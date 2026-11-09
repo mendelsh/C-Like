@@ -1,0 +1,2 @@
+#module helper
+size_t twice(size_t n) { return n * 2; }

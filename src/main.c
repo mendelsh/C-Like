@@ -23,6 +23,10 @@
 //   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2
 //                            with -run, the C compiler's own default
 //                            otherwise)
+//   -M dir                   #import also looks in dir: first next to the
+//                            importing file, then in the project root (the
+//                            folder of foo.c-l), then each -M dir, then
+//                            each folder in CLC_PATH (a:b)
 //   -o path                  the program is path (its C code path.c, so
 //                            nothing is written next to the .c-l files);
 //                            with -emit-c / -emit-h: the file to write
@@ -105,6 +109,8 @@ static void usage(void) {
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.c-l\n"
         "                go to the program\n"
+        "  -M dir        #import also looks in dir (after the file's folder\n"
+        "                and the project root; also CLC_PATH=a:b)\n"
         "  -o path       the program (its C code: path.c), or with -emit-c /\n"
         "                -emit-h the file to write\n"
         "  -O0 ... -O3, -Os   optimization for the C compiler\n"
@@ -165,6 +171,8 @@ int main(int argc, char **argv) {
     const char *cl_path = NULL;
     const char *opt = NULL;      // -O2 etc., or NULL
     const char *out_path = NULL; // -o path, or NULL
+    char **lib_dirs = NULL;      // -M dir: where #import also looks
+    size_t lib_count = 0;
     strbuf_t cflags = {0};       // for the C compiler: " -lm -Wall"
     int prog_args = argc;        // -run: argv[prog_args..] go to the program
 
@@ -200,6 +208,17 @@ int main(int argc, char **argv) {
             mode = MODE_AST;
         } else if (strcmp(arg, "-types") == 0) {
             mode = MODE_TYPES;
+        } else if (strncmp(arg, "-M", 2) == 0) {    // -M dir: library folder
+            const char *dir = arg[2] ? arg + 2 : (i + 1 < argc ? argv[++i] : NULL);
+            if (!dir) {
+                fprintf(stderr, "clc: -M needs a folder after it\n");
+                return 1;
+            }
+            lib_dirs = realloc(lib_dirs, (lib_count + 1) * sizeof *lib_dirs);
+            if (!lib_dirs) return 1;
+            lib_dirs[lib_count] = malloc(strlen(dir) + 1);
+            if (!lib_dirs[lib_count]) return 1;
+            strcpy(lib_dirs[lib_count++], dir);
         } else if (strcmp(arg, "-o") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "clc: -o needs a path after it\n");
@@ -267,6 +286,8 @@ int main(int argc, char **argv) {
     }
 
     program_t prog = {0};
+    prog.lib_dirs = lib_dirs;                    // (freed with prog)
+    prog.lib_count = lib_count;
     if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES)) {
         return 1;
     }

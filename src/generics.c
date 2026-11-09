@@ -203,7 +203,7 @@ char *generic_version_name(const cl_file_t *owner, const node_t *def,
     strbuf_t cname = {0};
     if (owner->module) {                         // cl_module_list_push__int
         strbuf_add_str(&cname, "cl_module_");
-        strbuf_add_str(&cname, owner->module);
+        strbuf_add_str(&cname, owner->c_module);
         strbuf_add_str(&cname, "_");
     }
     strbuf_add(&cname, name->start, name->len);

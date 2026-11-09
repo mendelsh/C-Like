@@ -55,6 +55,17 @@ static void error_at(const cl_file_t *f, size_t i, const char *msg) {
 // Before parsing
 // ------------------------------------------------------------------
 
+// A module path at token j: name, or name/name/... on one line. Its last
+// name's token, or NO_TOKEN if there is none.
+static size_t path_end(const token_t *toks, size_t j) {
+    if (toks[j].kind != TOK_NAME) return NO_TOKEN;
+    while (is_punct(&toks[j + 1], "/") && toks[j + 1].line == toks[j].line &&
+           toks[j + 2].kind == TOK_NAME && toks[j + 2].line == toks[j].line) {
+        j += 2;
+    }
+    return j;
+}
+
 void find_imports(const token_list_t *tokens, import_line_t **out,
                   size_t *count) {
     const token_t *toks = tokens->items;
@@ -74,16 +85,17 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
                 unsigned prev = toks[i + 1].line;
                 int ok = 1;
                 while (ok && !is_punct(&toks[j], ")")) {
-                    if (toks[j].kind != TOK_NAME || (j > i + 2 && toks[j].line == prev)) {
+                    size_t e = path_end(toks, j);
+                    if (e == NO_TOKEN || (j > i + 2 && toks[j].line == prev)) {
                         ok = 0;
                         break;
                     }
-                    import_line_t line = {j, NO_TOKEN};
-                    size_t last = j;
-                    if (is_name(&toks[j + 1], "as") && toks[j + 1].line == toks[j].line &&
-                        toks[j + 2].kind == TOK_NAME && toks[j + 2].line == toks[j].line) {
-                        line.alias = j + 2;
-                        last = j + 2;
+                    import_line_t line = {e, NO_TOKEN, j};
+                    size_t last = e;
+                    if (is_name(&toks[e + 1], "as") && toks[e + 1].line == toks[e].line &&
+                        toks[e + 2].kind == TOK_NAME && toks[e + 2].line == toks[e].line) {
+                        line.alias = e + 2;
+                        last = e + 2;
                     }
                     if (pass == 1) {
                         if (*count == cap) *out = grow(*out, &cap, sizeof **out);
@@ -101,12 +113,13 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
             continue;
         }
         unsigned ln = toks[i].line;
-        import_line_t line = {i + 1, NO_TOKEN};
-        size_t last = i + 1;
-        if (is_name(&toks[i + 2], "as") && toks[i + 2].line == ln &&
-            toks[i + 3].kind == TOK_NAME && toks[i + 3].line == ln) {
-            line.alias = i + 3;          // #import name as alias
-            last = i + 3;
+        size_t e = path_end(toks, i + 1);            // #import net/http
+        import_line_t line = {e, NO_TOKEN, i + 1};
+        size_t last = e;
+        if (is_name(&toks[e + 1], "as") && toks[e + 1].line == ln &&
+            toks[e + 2].kind == TOK_NAME && toks[e + 2].line == ln) {
+            line.alias = e + 2;          // #import name as alias
+            last = e + 2;
         }
         if (toks[last + 1].kind != TOK_EOF && toks[last + 1].line == ln) {
             continue;                    // more on the line: the parser says
@@ -506,6 +519,14 @@ int read_module_line(cl_file_t *f) {
     }
     memcpy(f->module, name->start, name->len);
     f->module[name->len] = '\0';
+    if (!f->c_module) {                 // (the loader may set the path)
+        f->c_module = malloc(name->len + 1);
+        if (!f->c_module) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memcpy(f->c_module, f->module, name->len + 1);
+    }
     read_macros(f);
 
     for (size_t i = 0; i < tree->kid_count; i++) {
@@ -621,11 +642,11 @@ static void rename_any(renamer_t *r, size_t i, int scoped) {
 
     const char *module = NULL;
     if (r->f->module && module_has(r->f, t)) {
-        module = r->f->module;
+        module = r->f->c_module;
     } else {
         for (size_t k = 0; k < r->f->imp_count && !module; k++) {
             if (!r->f->imp_prefixes[k] && module_has_public(r->f->imp_modules[k], t)) {
-                module = r->f->imp_modules[k]->module;
+                module = r->f->imp_modules[k]->c_module;
             }
         }
     }
@@ -755,10 +776,10 @@ static char *directive_c_name(const cl_file_t *f, const char *s, size_t n) {
     t.kind = TOK_NAME;
     t.start = s;
     t.len = n;
-    if (f->module && module_has(f, &t)) return c_name(f->module, s, n);
+    if (f->module && module_has(f, &t)) return c_name(f->c_module, s, n);
     for (size_t k = 0; k < f->imp_count; k++) {
         if (!f->imp_prefixes[k] && module_has_public(f->imp_modules[k], &t)) {
-            return c_name(f->imp_modules[k]->module, s, n);
+            return c_name(f->imp_modules[k]->c_module, s, n);
         }
     }
     return NULL;
@@ -823,7 +844,7 @@ static void rename_directive(cl_file_t *f, size_t i) {
             xt.start = x;
             xt.len = (size_t)(xe - x);
             if (m && module_has_public(m, &xt)) {
-                name = c_name(m->module, x, xt.len);
+                name = c_name(m->c_module, x, xt.len);
                 c = xe;
             }
         } else if (!after_member) {
@@ -874,7 +895,7 @@ void module_renames(cl_file_t *f) {
         const cl_file_t *m = module_for_prefix(f, t->start,
                                                (size_t)(dot - t->start));
         if (!m) continue;
-        f->replace[i] = c_name(m->module, dot + 1,
+        f->replace[i] = c_name(m->c_module, dot + 1,
                                (size_t)(t->start + t->len - dot - 1));
     }
 

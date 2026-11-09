@@ -1,0 +1,3 @@
+// found through CLC_PATH
+#module envlib
+int seven(void) { return 7; }

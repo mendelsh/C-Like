@@ -1,0 +1,1 @@
+tests/errors/pa/th.c-l: error: tests/errors/pa_th.c-l and tests/errors/pa/th.c-l both get the C names cl_module_pa_th_...; rename one of them

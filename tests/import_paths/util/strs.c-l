@@ -1,0 +1,3 @@
+#module strs
+#include <string.h>
+size_t count(const char *s) { return strlen(s); }

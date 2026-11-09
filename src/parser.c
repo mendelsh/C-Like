@@ -934,19 +934,36 @@ fail:
 // (only at the top level of a file)
 // #import bitset   #import bitset as bs   #import bitset as _
 // #module bitset    (the line ends it; no ;)
+// A module path at token j: name, or name/name/... (on one line). Its
+// last name's token, or NO_TOKEN after an error.
+static size_t parse_path(parser_t *p, size_t j) {
+    unsigned line = p->toks[j].line;
+    while (is_punct(&p->toks[j + 1], "/") && p->toks[j + 1].line == line) {
+        if (p->toks[j + 2].kind != TOK_NAME || p->toks[j + 2].line != line) {
+            error_at(p, j + 1, "expected a folder or module name after /");
+            return NO_TOKEN;
+        }
+        j += 2;
+    }
+    return j;
+}
+
 static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     size_t i = *pos;
     unsigned line = p->toks[i].line;
     const char *word = kind == NODE_IMPORT ? "#import" : "#module";
     // (the lexer makes #import one token only if a name follows it)
-    size_t last = i + 1;
-    if (kind == NODE_IMPORT && is_name(&p->toks[i + 2], "as") &&
-        p->toks[i + 2].line == line) {
-        if (p->toks[i + 3].kind != TOK_NAME || p->toks[i + 3].line != line) {
-            error_at(p, i + 2, "expected a name after as");
+    size_t name = kind == NODE_IMPORT ? parse_path(p, i + 1) : i + 1;
+    if (name == NO_TOKEN) return NULL;
+    size_t last = name;
+    size_t alias = NO_TOKEN;
+    if (kind == NODE_IMPORT && is_name(&p->toks[name + 1], "as") &&
+        p->toks[name + 1].line == line) {
+        if (p->toks[name + 2].kind != TOK_NAME || p->toks[name + 2].line != line) {
+            error_at(p, name + 1, "expected a name after as");
             return NULL;
         }
-        last = i + 3;
+        alias = last = name + 2;
     }
     const token_t *after = &p->toks[last + 1];
     if (after->kind != TOK_EOF && after->line == line) {
@@ -957,8 +974,8 @@ static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
         return NULL;
     }
     node_t *n = new_node(kind, i, last);
-    n->name = i + 1;
-    if (last == i + 3) add_name(n, i + 3);
+    n->name = name;                       // net/http: http
+    if (alias != NO_TOKEN) add_name(n, alias);
     *pos = last + 1;
     return n;
 }
@@ -1135,17 +1152,20 @@ static int parse_import_group(parser_t *p, node_t *file, size_t *pos) {
             error_at(p, i, "one module per line in #import ( ... )");
             return 0;
         }
-        size_t last = i;
-        if (is_name(&p->toks[i + 1], "as") && p->toks[i + 1].line == t->line) {
-            if (p->toks[i + 2].kind != TOK_NAME || p->toks[i + 2].line != t->line) {
-                error_at(p, i + 1, "expected a name after as");
+        size_t name = parse_path(p, i);              // net/http
+        if (name == NO_TOKEN) return 0;
+        size_t last = name;
+        size_t alias = NO_TOKEN;
+        if (is_name(&p->toks[name + 1], "as") && p->toks[name + 1].line == t->line) {
+            if (p->toks[name + 2].kind != TOK_NAME || p->toks[name + 2].line != t->line) {
+                error_at(p, name + 1, "expected a name after as");
                 return 0;
             }
-            last = i + 2;
+            alias = last = name + 2;
         }
         node_t *n = new_node(NODE_IMPORT, i, last);
-        n->name = i;
-        if (last == i + 2) add_name(n, i + 2);
+        n->name = name;
+        if (alias != NO_TOKEN) add_name(n, alias);
         add_kid(file, n);
         prev_line = t->line;
         first = 0;

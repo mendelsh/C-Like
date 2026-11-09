@@ -1,0 +1,8 @@
+// A module in a sub-folder: helper is found next to it, util/strs in the
+// project root.
+#module inner
+#import (
+    helper
+    util/strs
+)
+size_t twice_len(const char *s) { return helper.twice(strs.count(s)); }

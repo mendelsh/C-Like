@@ -167,11 +167,12 @@ done
 work="$WORK/cli"
 rm -rf "$work"
 mkdir -p "$work"
-if "$CLC" -o "$work/prog" -O0 -lm -DGREETING='"hi"' -Wall tests/cli/flags.c-l \
-       > "$work/log" 2>&1 && [ -f "$work/prog.c" ] && [ ! -e tests/cli/flags.c ]; then
+if CLC_PATH=tests/cli/lib2 "$CLC" -o "$work/prog" -O0 -lm -DGREETING='"hi"' \
+       -Wall -M tests/cli/lib tests/cli/flags.c-l > "$work/log" 2>&1 &&
+   [ -f "$work/prog.c" ] && [ ! -e tests/cli/flags.c ]; then
     "$work/prog" a > "$work/actual" 2>&1
     if check cli output tests/cli/flags.out "$work/actual"; then
-        echo "ok   cli (-o, -lm, -D)"
+        echo "ok   cli (-o, -lm, -D, -M, CLC_PATH)"
         pass=$((pass + 1))
     else
         fail=$((fail + 1))

@@ -1,11 +1,19 @@
-// clc's command line (step 27): run.sh builds this with
-//   clc -o build/tests/cli/prog -O0 -lm -DGREETING='"hi"' -Wall flags.c-l
-// pow with a value only known at run time needs -lm to link.
+// clc's command line (steps 27, 28): run.sh builds this with
+//   CLC_PATH=tests/cli/lib2 clc -o build/tests/cli/prog -O0 -lm
+//       -DGREETING='"hi"' -Wall -M tests/cli/lib flags.c-l
+// pow with a value only known at run time needs -lm to link; shared is
+// found with -M, envlib through CLC_PATH.
 #include <stdio.h>
 #include <math.h>
 
+#import (
+    shared
+    envlib
+)
+
 int main(int argc, char **argv) {
     (void)argv;
-    printf("%g %s\n", pow(2.0, (double)argc + 8), GREETING);
+    printf("%g %s %d %d\n", pow(2.0, (double)argc + 8), GREETING,
+           shared.answer(), envlib.seven());
     return 0;
 }

@@ -432,7 +432,7 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
             if (!m->module) continue;
             for (size_t j = 0; j < m->top_count; j++) {
                 if (m->top_is_type[j] &&
-                    is_c_name(c, m->module, &m->tokens.items[m->top[j]])) {
+                    is_c_name(c, m->c_module, &m->tokens.items[m->top[j]])) {
                     t.base = T_NAMED;
                     t.file = m;
                     t.tok = m->top[j];
@@ -727,7 +727,7 @@ static int module_item(const cl_file_t *f, size_t i, const cl_file_t **m,
     if (!c) return 0;
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
-        if (g->module && is_c_name(c, g->module, t) && find_item(g, t, item, name)) {
+        if (g->module && is_c_name(c, g->c_module, t) && find_item(g, t, item, name)) {
             *m = g;                    // (a folder module: the file with it)
             return 1;
         }
@@ -863,7 +863,7 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
     const char *c = module_c_name(f, i);
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *g = seen_file(f, k);
-        if (c ? (g->module && is_c_name(c, g->module, t)) : plain_names_in(f, g)) {
+        if (c ? (g->module && is_c_name(c, g->c_module, t)) : plain_names_in(f, g)) {
             if (enum_in(g, t->start, t->len)) return 1;
         }
     }
@@ -1148,7 +1148,7 @@ static void type_c_spelling(ctype_t t, strbuf_t *out) {
         const token_t *n = &toks[t.tok];
         if (t.file->module) {
             strbuf_add_str(out, "cl_module_");
-            strbuf_add_str(out, t.file->module);
+            strbuf_add_str(out, t.file->c_module);
             strbuf_add_str(out, "_");
             strbuf_add(out, n->start, n->len);
         } else {
@@ -1722,7 +1722,7 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
                        strbuf_t *cname, ctype_t *pt) {
     if (!gdef) {
         strbuf_add_str(cname, "cl_module_");
-        strbuf_add_str(cname, m->module);
+        strbuf_add_str(cname, m->c_module);
         strbuf_add_str(cname, "_");
         strbuf_add(cname, nt->start, nt->len);
         *pt = param_type(m, func, func->names[0]);
@@ -1797,7 +1797,7 @@ static const node_t *call_defaults(walker_t *w, const node_t *callee,
     if (c) {                                         // a module's name
         for (size_t k = 0; k < seen_count(w->f); k++) {
             const cl_file_t *g = seen_file(w->f, k);
-            if (!g->module || !is_c_name(c, g->module, t)) continue;
+            if (!g->module || !is_c_name(c, g->c_module, t)) continue;
             const node_t *d = defaults_in(g, t, owner);
             if (d) return d;
         }

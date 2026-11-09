@@ -414,9 +414,13 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
         // (load.c puts it before this file). module: only names change.
         // Keep the line as a comment.
         const token_t *name = &e->toks[n->name];
+        // the whole path: net/http (in #import ( ... ) the node starts at it)
+        size_t from = tok_is_hash(&e->toks[n->first], "import") ||
+                      tok_is_hash(&e->toks[n->first], "module") ? n->first + 1 : n->first;
         copy_to(e, e->toks[n->first].start);
         strbuf_add_str(e->out, n->kind == NODE_IMPORT ? "/* #import " : "/* #module ");
-        strbuf_add(e->out, name->start, name->len);
+        strbuf_add(e->out, e->toks[from].start,
+                   (size_t)(name->start + name->len - e->toks[from].start));
         if (n->name_count) {                       // as alias
             const token_t *alias = &e->toks[n->names[0]];
             strbuf_add_str(e->out, " as ");

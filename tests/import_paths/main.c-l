@@ -1,0 +1,18 @@
+// #import paths (step 28): sub-folders, the project root (this folder),
+// and two modules named list in different folders.
+#include <stdio.h>
+
+#import (
+    util/strs
+    util/list
+    other/list as other_list
+    net
+    net/http as h
+    deep/inner
+)
+
+int main(void) {
+    printf("%zu %d %d %d %s %zu\n", strs.count("hello"), list.which(),
+           other_list.which(), net.port(), h.get(), inner.twice_len("abc"));
+    return 0;
+}

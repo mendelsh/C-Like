@@ -1,0 +1,3 @@
+// found with -M tests/cli/lib
+#module shared
+int answer(void) { return 42; }

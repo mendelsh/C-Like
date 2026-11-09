@@ -1,0 +1,6 @@
+#import (
+    pa_th
+    pa/th
+)
+
+int main(void) { return 0; }

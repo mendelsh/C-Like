@@ -1,1 +1,1 @@
-tests/errors/import_missing.c-l:1:1: error: can't find tests/errors/nothere.c-l (or a module folder tests/errors/nothere/)
+tests/errors/import_missing.c-l:1:1: error: can't find nothere: no nothere.c-l or folder nothere/ next to this file, in the project root, or in a -M folder

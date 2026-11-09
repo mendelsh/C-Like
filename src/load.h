@@ -68,6 +68,9 @@ typedef struct cl_file_t {
 
     // Modules (module.c):
     char *module;        // "bitset" if the file starts with #module bitset
+    char *c_module;      // its part of C names: "bitset", or the path
+                         // from the project root / -M folder: net/http ->
+                         // "net_http" (cl_module_net_http_get)
     size_t *top;         // its top-level names (token indices)
     int *top_is_type;    // for each: 1 if it's a typedef name
     int *top_is_private; // for each: 1 if static (only for this file)
@@ -154,6 +157,10 @@ typedef struct {
     size_t order_count;  // the files it imports
     size_t order_cap;
     int methods;         // see load_program
+    char **lib_dirs;     // -M folders, then CLC_PATH's (new strings; set
+    size_t lib_count;    // the -M ones before load_program)
+    char *root_dir;      // the project root: the folder of the file given
+    char *root_real;     // to clc (as given, and its full path)
 } program_t;
 
 // Loads path and everything it imports (and they import ...): reads,

@@ -976,7 +976,7 @@ int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
                    "-emit-h; don't edit. */\n");
     strbuf_t guard = {0};
     strbuf_add_str(&guard, "CL_MODULE_");
-    for (const char *c = m->module; *c; c++) {
+    for (const char *c = m->c_module; *c; c++) {
         char u = *c >= 'a' && *c <= 'z' ? (char)(*c - 'a' + 'A') : *c;
         strbuf_add(&guard, &u, 1);
     }

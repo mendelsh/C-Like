@@ -1,0 +1,2 @@
+#module http
+const char *status(void) { return "200"; }

@@ -22,10 +22,12 @@
 // Not renamed yet: a struct defined inside another struct, and names
 // inside #define.
 
-// One import line: #import name  or  #import name as alias
+// One import line: #import name  or  #import name as alias, where name
+// can be a path: #import net/http
 typedef struct {
-    size_t name;    // token index of the module name
+    size_t name;    // token index of the module name (the path's last part)
     size_t alias;   // token index of the alias, or NO_TOKEN
+    size_t first;   // the path's first token (= name if no /)
 } import_line_t;
 
 // Finds the import lines at the top level of the tokens (before parsing,

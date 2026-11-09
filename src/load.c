@@ -65,6 +65,7 @@ void file_free(cl_file_t *f) {
     token_list_free(&f->tokens);
     node_free(f->tree);
     free(f->module);
+    free(f->c_module);
     free(f->top);
     free(f->top_is_type);
     free(f->top_is_private);
@@ -100,18 +101,6 @@ void file_free(cl_file_t *f) {
     }
     free(f->inner);
     free(f);
-}
-
-// "tests/a/main.c-l" + "bitset" -> "tests/a/bitset.c-l"
-static char *import_path(const char *from, const token_t *name) {
-    const char *slash = strrchr(from, '/');
-    size_t dir_len = slash ? (size_t)(slash - from) + 1 : 0;
-
-    strbuf_t b = {0};
-    strbuf_add(&b, from, dir_len);
-    strbuf_add(&b, name->start, name->len);
-    strbuf_add_str(&b, CL_EXT);
-    return b.data;
 }
 
 static void error_at(const cl_file_t *f, const token_t *t, const char *msg) {
@@ -469,39 +458,132 @@ static void part_type_names(const cl_file_t *f, char ***out, size_t *count,
 }
 
 static cl_file_t *load(program_t *prog, const char *path,
-                       const cl_file_t *from, const token_t *from_tok);
+                       const cl_file_t *from, const token_t *from_tok,
+                       const char *c_module);
 static cl_file_t *load_folder(program_t *prog, const char *dir,
-                              const cl_file_t *from, const token_t *from_tok);
+                              const cl_file_t *from, const token_t *from_tok,
+                              const char *c_module);
 
 // #import name  in f: loads name.c-l next to f, or else the folder name/.
-static cl_file_t *load_import(program_t *prog, cl_file_t *f,
-                              const token_t *name) {
-    // errors point at "#import", or in #import ( ... ) at the name
-    const token_t *at = tok_is_hash(name - 1, "import") ? name - 1 : name;
-    char *p = import_path(f->path, name);
-    cl_file_t *m;
-    size_t len = strlen(p);
-    p[len - CL_EXT_LEN] = '\0';                     // without ".c-l"
-    if (is_folder(p)) {
-        char *cl = copy_string(p, len - CL_EXT_LEN);
-        p[len - CL_EXT_LEN] = CL_EXT[0];
-        if (is_file(p)) {
-            char msg[PATH_MAX + 96];
-            snprintf(msg, sizeof msg, "both %s and the folder %s/ are there; "
-                     "keep only one", p, cl);
-            error_at(f, name, msg);
-            free(cl);
-            free(p);
+// The folder of path ("dir/x.c-l" -> "dir", "x.c-l" -> ""). New string.
+static char *dir_of(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return copy_string(path, slash ? (size_t)(slash - path) : 0);
+}
+
+// The C part of names for the module at `found` (a file, or a folder if
+// is_folder), found in folder `base`: its path from the project root (or
+// from base, outside the project), with _ for /: net/http -> "net_http".
+// NULL if a folder name can't be in a C name (after printing why).
+static char *module_c_id(program_t *prog, const char *found, const char *base,
+                         int is_folder, const cl_file_t *f, const token_t *at) {
+    char *real = realpath(found, NULL);
+    char *rbase = realpath(*base ? base : ".", NULL);
+    const char *rel = NULL;
+    size_t n = prog->root_real ? strlen(prog->root_real) : 0;
+    if (real && n && strncmp(real, prog->root_real, n) == 0 && real[n] == '/') {
+        rel = real + n + 1;                          // in the project
+    } else if (real && rbase && strncmp(real, rbase, strlen(rbase)) == 0 &&
+               real[strlen(rbase)] == '/') {
+        rel = real + strlen(rbase) + 1;              // in a -M folder
+    } else if (real) {
+        rel = strrchr(real, '/') ? strrchr(real, '/') + 1 : real;
+    }
+    char *id = rel ? copy_string(rel, strlen(rel)) : NULL;
+    free(real);
+    free(rbase);
+    if (!id) return NULL;
+    size_t len = strlen(id);
+    if (!is_folder && len > CL_EXT_LEN) id[len - CL_EXT_LEN] = '\0';
+    for (char *c = id; *c; c++) {
+        if (*c == '/') {
+            *c = '_';
+        } else if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                     (*c >= '0' && *c <= '9') || *c == '_')) {
+            char msg[PATH_MAX + 128];
+            snprintf(msg, sizeof msg, "the path %s can't be part of C names: "
+                     "use only letters, digits and _ in its folder names", rel);
+            error_at(f, at, msg);
+            free(id);
             return NULL;
         }
-        m = load_folder(prog, cl, f, at);
-        free(cl);
-    } else {
-        p[len - CL_EXT_LEN] = CL_EXT[0];
-        m = load(prog, p, f, at);
     }
-    free(p);
-    return m;
+    return id;
+}
+
+// #import path in f (tokens first .. name: net/http): loads path.c-l or
+// the folder path/, looking next to f, then in the project root, then in
+// each -M folder (and CLC_PATH).
+static cl_file_t *load_import(program_t *prog, cl_file_t *f,
+                              const token_t *first, const token_t *name) {
+    // errors point at "#import", or in #import ( ... ) at the path
+    const token_t *at = tok_is_hash(first - 1, "import") ? first - 1 : first;
+    strbuf_t rel = {0};                              // net/http
+    for (const token_t *t = first; t <= name; t++) strbuf_add(&rel, t->start, t->len);
+
+    char *here = dir_of(f->path);
+    size_t base_count = 2 + prog->lib_count;
+    for (size_t b = 0; b < base_count; b++) {
+        const char *base = b == 0 ? here : b == 1 ? prog->root_dir : prog->lib_dirs[b - 2];
+        if (b == 1 && strcmp(base, here) == 0) continue;   // the same folder
+        strbuf_t p = {0};
+        if (*base) {
+            strbuf_add_str(&p, base);
+            strbuf_add_str(&p, "/");
+        }
+        strbuf_add(&p, rel.data, rel.len);
+        char *folder = copy_string(p.data, p.len);
+        strbuf_add_str(&p, CL_EXT);
+        int has_file = is_file(p.data), has_folder = is_folder(folder);
+        cl_file_t *m = NULL;
+        int found = has_file || has_folder;
+        if (has_file && has_folder) {
+            char msg[2 * PATH_MAX + 64];
+            snprintf(msg, sizeof msg, "both %s and the folder %s/ are there; "
+                     "keep only one", p.data, folder);
+            error_at(f, name, msg);
+        } else if (found) {
+            char *id = module_c_id(prog, has_file ? p.data : folder, base,
+                                   has_folder, f, at);
+            if (id) {
+                m = has_folder ? load_folder(prog, folder, f, at, id)
+                               : load(prog, p.data, f, at, id);
+            }
+            free(id);
+        }
+        strbuf_free(&p);
+        free(folder);
+        if (found) {
+            free(here);
+            strbuf_free(&rel);
+            return m;
+        }
+    }
+    char msg[PATH_MAX + 256];
+    snprintf(msg, sizeof msg, "can't find %s: no %s%s or folder %s/ next to "
+             "this file, in the project root, or in a -M folder", rel.data,
+             rel.data, CL_EXT, rel.data);
+    error_at(f, at, msg);
+    free(here);
+    strbuf_free(&rel);
+    return NULL;
+}
+
+// Two modules can't have the same C names (cl_module_list_...): a module
+// at another path giving the same c_module. Returns 0 (after printing).
+static int check_c_module(program_t *prog, const cl_file_t *f) {
+    for (size_t i = 0; i < prog->count; i++) {
+        const cl_file_t *g = prog->files[i];
+        if (g == f || !g->c_module || same_module(g, f) ||
+            strcmp(g->c_module, f->c_module) != 0) {
+            continue;
+        }
+        fprintf(stderr, "%s: error: %s and %s both get the C names "
+                "cl_module_%s_...; rename one of them\n", f->path, g->path,
+                f->path, f->c_module);
+        return 0;
+    }
+    return 1;
 }
 
 // Default values of parameters (int b = 2) are not C: their tokens, from
@@ -542,7 +624,8 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
         find_imports(&f->tokens, &imports, &import_count);
         for (size_t i = 0; ok && i < import_count; i++) {
             const token_t *name = &f->tokens.items[imports[i].name];
-            cl_file_t *m = load_import(prog, f, name);
+            const token_t *first = &f->tokens.items[imports[i].first];
+            cl_file_t *m = load_import(prog, f, first, name);
             ok = m && add_import(f, m, imports[i]);
         }
         free(imports);
@@ -605,7 +688,8 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
 // that asked for it (NULL for the file given to clc).
 // Returns the file, or NULL on error.
 static cl_file_t *load(program_t *prog, const char *path,
-                       const cl_file_t *from, const token_t *from_tok) {
+                       const cl_file_t *from, const token_t *from_tok,
+                       const char *c_module) {
     char *real = realpath(path, NULL);
     if (!real) {
         if (from) {
@@ -633,13 +717,18 @@ static cl_file_t *load(program_t *prog, const char *path,
     }
     f->real_path = real;
     add_file(&prog->files, &prog->count, &prog->cap, f);   // freed with prog
+    if (c_module) {
+        f->c_module = copy_string(c_module, strlen(c_module));
+        if (!check_c_module(prog, f)) return NULL;
+    }
     return load_group(prog, &f, 1) ? f : NULL;
 }
 
 // #import bitset  with a folder bitset/: all its .c-l files are one
 // module. Returns its first file (they all have f->parts).
 static cl_file_t *load_folder(program_t *prog, const char *dir,
-                              const cl_file_t *from, const token_t *from_tok) {
+                              const cl_file_t *from, const token_t *from_tok,
+                              const char *c_module) {
     size_t n;
     char **paths = folder_files(dir, &n);
     if (n == 0) {
@@ -685,6 +774,7 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
         f->part_count = n;
         add_file(&prog->files, &prog->count, &prog->cap, f);
         parts[k] = f;
+        if (c_module) f->c_module = copy_string(c_module, strlen(c_module));
     }
     for (size_t k = 0; k < n; k++) free(paths[k]);
     free(paths);
@@ -695,11 +785,38 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
         return result;
     }
     parts[0]->owns_parts = 1;
+    if (c_module && !check_c_module(prog, parts[0])) return NULL;
     return load_group(prog, parts, n) ? parts[0] : NULL;
 }
 
 int load_program(const char *path, program_t *prog, int methods) {
     prog->methods = methods;
+    // the project root: the folder of the file given to clc (of a folder
+    // module given to clc: the folder it is in)
+    {
+        char *p = copy_string(path, strlen(path));
+        size_t n = strlen(p);
+        while (n > 1 && p[n - 1] == '/') p[--n] = '\0';
+        prog->root_dir = dir_of(p);
+        free(p);
+        prog->root_real = realpath(*prog->root_dir ? prog->root_dir : ".", NULL);
+    }
+    // library folders: -M dir (already in lib_dirs), then CLC_PATH (a:b)
+    const char *env = getenv("CLC_PATH");
+    while (env && *env) {
+        const char *end = strchr(env, ':');
+        size_t len = end ? (size_t)(end - env) : strlen(env);
+        if (len) {
+            prog->lib_dirs = realloc(prog->lib_dirs, (prog->lib_count + 1) *
+                                     sizeof *prog->lib_dirs);
+            if (!prog->lib_dirs) {
+                fprintf(stderr, "clc: out of memory\n");
+                exit(1);
+            }
+            prog->lib_dirs[prog->lib_count++] = copy_string(env, len);
+        }
+        env = end ? end + 1 : NULL;
+    }
     // A compiler clc hasn't seen before: expand the standard C headers
     // now, once, so programs don't wait for them later.
     if (platform()->fresh) sys_headers_prefill();
@@ -707,14 +824,22 @@ int load_program(const char *path, program_t *prog, int methods) {
         char *dir = copy_string(path, strlen(path));
         size_t n = strlen(dir);
         while (n > 1 && dir[n - 1] == '/') dir[--n] = '\0';
-        int ok = load_folder(prog, dir, NULL, NULL) != NULL;
+        int ok = load_folder(prog, dir, NULL, NULL, NULL) != NULL;
         free(dir);
         return ok;
     }
-    return load(prog, path, NULL, NULL) != NULL;
+    return load(prog, path, NULL, NULL, NULL) != NULL;
 }
 
 void program_free(program_t *prog) {
+    for (size_t i = 0; i < prog->lib_count; i++) free(prog->lib_dirs[i]);
+    free(prog->lib_dirs);
+    free(prog->root_dir);
+    free(prog->root_real);
+    prog->lib_dirs = NULL;
+    prog->lib_count = 0;
+    prog->root_dir = NULL;
+    prog->root_real = NULL;
     for (size_t i = 0; i < prog->count; i++) file_free(prog->files[i]);
     free(prog->files);
     free(prog->order);
