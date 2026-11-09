@@ -1,0 +1,86 @@
+// A generic module (step 25): #generic Type makes every function and
+// struct that uses Type (or List, which uses it) generic. Inside, plain
+// List means [Type]List.
+#module list
+
+#include <stdlib.h>
+
+#generic Type
+
+struct List {
+    size_t length, capacity;
+    Type *data;
+};
+
+List create(size_t capacity = 8) {
+    Type *data = capacity ? malloc(sizeof(Type) * capacity) : NULL;
+    return {
+        .length = 0,
+        .capacity = data ? capacity : 0,
+        .data = data
+    };
+}
+
+void destroy(List *list) {
+    free(list.data);
+    list.data = NULL;
+    list.length = 0;
+    list.capacity = 0;
+}
+
+static {
+
+    bool grow(List *list) {
+        size_t new_capacity = list.capacity ? list.capacity << 1 : 8;
+        Type *new_data = realloc(list.data, sizeof(Type) * new_capacity);
+        if (!new_data) return false;
+        list.data = new_data;
+        list.capacity = new_capacity;
+        return true;
+    }
+
+    bool grow_if_needed(List *list) {
+        return list.length >= list.capacity ? grow(list) : true;
+    }
+
+    void shrink(List *list) {
+        size_t new_capacity = list.capacity >> 1;
+        if (new_capacity < 8) return;            // keep at least 8
+        Type *new_data = realloc(list.data, sizeof(Type) * new_capacity);
+        if (!new_data) return;                   // the old block still works
+        list.data = new_data;
+        list.capacity = new_capacity;
+    }
+
+    void shrink_if_needed(List *list) {
+        if (list.length <= (list.capacity >> 2)) shrink(list);
+    }
+
+};
+
+bool append(List *list, Type value) {
+    if (!grow_if_needed(list)) return false;
+    list.data[list.length++] = value;
+    return true;
+}
+
+bool drop(List *list) {
+    if (list.length == 0) return false;          // nothing to drop
+    list.length--;
+    shrink_if_needed(list);
+    return true;
+}
+
+inline Type get(List *list, size_t index) {
+    return list.data[index];
+}
+
+inline void set(List *list, size_t index, Type value) {
+    list.data[index] = value;
+}
+
+inline Type *ptr(List *list, size_t index) {
+    return &list.data[index];
+}
+
+int version(void) { return 1; }                 // no Type: a plain function

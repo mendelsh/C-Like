@@ -362,8 +362,31 @@ int generic_versions(cl_file_t *f) {
         w.item = k;
         w.in_generic = item->kind == NODE_GENERIC_DEF;
         size_t i = item->first;
-        if (w.in_generic) i = match_bracket(toks, i) + 1;   // after [K, V]
+        if (w.in_generic && !item->module_generic) {
+            i = match_bracket(toks, i) + 1;                 // after [K, V]
+        }
         while (i <= item->last) {
+            // #generic module: a plain List here is [Type]List
+            if (item->module_generic && toks[i].kind == TOK_NAME &&
+                !(i > 0 && toks[i - 1].kind == TOK_PUNCT &&
+                  (tok_is(&toks[i - 1], "]") || tok_is(&toks[i - 1], ".") ||
+                   tok_is(&toks[i - 1], "->"))) &&
+                !(toks[i + 1].kind == TOK_PUNCT && tok_is(&toks[i + 1], "{"))) {
+                const cl_file_t *owner = NULL;
+                const node_t *def = generic_in(f, &toks[i], 1, &owner);
+                if (def && def->module_generic) {
+                    char *types[16];
+                    size_t n = def->name_count < 16 ? def->name_count : 16;
+                    for (size_t k = 0; k < n; k++) {
+                        const token_t *tn = &owner->tokens.items[def->names[k]];
+                        types[k] = malloc(tn->len + 1);
+                        memcpy(types[k], tn->start, tn->len);
+                        types[k][tn->len] = '\0';
+                    }
+                    generic_inner_use(f, item, i, i, 1, owner, def, types, n);
+                    for (size_t k = 0; k < n; k++) free(types[k]);
+                }
+            }
             if (toks[i].kind == TOK_PUNCT && tok_is(&toks[i], "[")) {
                 size_t close = match_bracket(toks, i);
                 const cl_file_t *owner = NULL;

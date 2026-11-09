@@ -328,6 +328,31 @@ static int module_type_by_text(const cl_file_t *f, size_t i, ctype_t *t) {
     return 0;
 }
 
+// A plain List inside a #generic module (token i of f, not [..]List and
+// not its definition): the generic struct with the module's type names,
+// [Type]List. Sets *t.
+static int module_generic_struct(const cl_file_t *f, size_t i, ctype_t *t) {
+    const token_t *toks = f->tokens.items;
+    if (toks[i].kind != TOK_NAME || (i > 0 && is_punct(&toks[i - 1], "]")) ||
+        is_punct(&toks[i + 1], "{")) {
+        return 0;
+    }
+    const cl_file_t *owner;
+    const node_t *def = generic_in(f, &toks[i], 1, &owner);
+    if (!def || !def->module_generic) return 0;
+    ctype_t *args = new_args(def->name_count);
+    for (size_t k = 0; k < def->name_count; k++) {
+        args[k] = resolve_type(owner, def->names[k]);   // Type: a named type
+    }
+    *t = UNKNOWN_TYPE;
+    t->base = T_NAMED;
+    t->file = owner;
+    t->tok = generic_name_token(owner, def);
+    t->args = args;
+    t->arg_count = def->name_count;
+    return 1;
+}
+
 // [int, char *]record at token `open`: the generic struct record with
 // arguments int and char *. Unknown if record is not a generic struct.
 static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
@@ -377,6 +402,11 @@ static ctype_t resolve_type(const cl_file_t *f, size_t i) {
     if (is_builtin_word(&toks[i])) return builtin_type(toks, i, f->tokens.count);
 
     if (is_punct(&toks[i], "[")) return generic_struct_type(f, i);
+    if ((is_name(&toks[i], "struct") || is_name(&toks[i], "union")) &&
+        module_generic_struct(f, i + 1, &t)) {
+        return t;                                    // struct List: [Type]List
+    }
+    if (module_generic_struct(f, i, &t)) return t;   // List: [Type]List
 
     if (is_name(&toks[i], "struct") || is_name(&toks[i], "union") ||
         is_name(&toks[i], "enum")) {

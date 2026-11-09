@@ -197,8 +197,8 @@ static void add_token(token_list_t *out, token_t tok) {
 static int cl_directive(const lexer_t *lx) {
     size_t i = 1;
     while (peek(lx, i) == ' ' || peek(lx, i) == '\t') i++;
-    const char *words[] = {"module", "import"};
-    for (size_t w = 0; w < 2; w++) {
+    const char *words[] = {"module", "import", "generic"};
+    for (size_t w = 0; w < 3; w++) {
         size_t n = strlen(words[w]);
         int same = 1;
         for (size_t k = 0; k < n && same; k++) {
@@ -224,8 +224,8 @@ static int read_token(lexer_t *lx, token_t *tok) {
 
     int cl = c == '#' && lx->at_line_start ? cl_directive(lx) : 0;
     if (cl < 0) {
-        error_at(lx, line, col, "expected a module name after #module / "
-                 "#import (#import \"x.h\" is C's)");
+        error_at(lx, line, col, "expected a name after #module / #import / "
+                 "#generic (#import \"x.h\" is C's)");
         return 0;
     }
     if (cl > 0) {

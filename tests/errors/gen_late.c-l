@@ -1,0 +1,5 @@
+#module gen_late
+
+int x;
+
+#generic T

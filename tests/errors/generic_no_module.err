@@ -1,0 +1,1 @@
+tests/errors/generic_no_module.c-l:1:1: error: #generic must come right after #module

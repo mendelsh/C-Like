@@ -1,0 +1,22 @@
+#include <stdio.h>
+
+#import list
+
+int main(void) {
+    [int]list.List nums = [int]list.create();
+    for (int i = 0; i < 20; i++) nums.append(i * i);
+    nums.set(0, 100);
+    *nums.ptr(1) += 5;
+    printf("%zu %zu %d %d %d\n", nums.length, nums.capacity, nums.get(0),
+           nums.get(1), nums.get(19));
+    while (nums.length > 3) nums.drop();
+    printf("%zu %zu\n", nums.length, nums.capacity);
+
+    [double]list.List xs = [double]list.create(0);
+    list.append(&xs, 2.5);                       // Type worked out: double
+    printf("%zu %g %d\n", xs.length, xs.get(0), list.version());
+
+    nums.destroy();
+    xs.destroy();
+    return 0;
+}

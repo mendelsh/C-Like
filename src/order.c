@@ -408,6 +408,7 @@ static int item_info(const emitter_t *e, piece_t *p, const node_t *n) {
     case NODE_DECL:
         return decl_info(e, p, n);
     case NODE_GENERIC_DEF:
+    case NODE_GENERIC_LINE:
     case NODE_STATIC_MARK:
         return 0;
     default:

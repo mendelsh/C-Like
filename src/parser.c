@@ -963,6 +963,141 @@ static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     return n;
 }
 
+// Does item n have a name token with the text of one of names[] (token
+// texts in toks)?
+static int uses_name(const parser_t *p, const node_t *n, char **names,
+                     size_t count) {
+    for (size_t i = n->first; i <= n->last; i++) {
+        const token_t *t = &p->toks[i];
+        if (t->kind != TOK_NAME) continue;
+        if (i > n->first && (is_punct(&p->toks[i - 1], ".") ||
+                             is_punct(&p->toks[i - 1], "->"))) {
+            continue;                                // a field: x.Type
+        }
+        for (size_t k = 0; k < count; k++) {
+            if (t->len == strlen(names[k]) && memcmp(t->start, names[k], t->len) == 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// The struct / union name defined by declaration d (struct List { ... }),
+// or NO_TOKEN.
+static size_t struct_defined(const parser_t *p, const node_t *d) {
+    for (size_t i = d->first; i + 2 <= d->last; i++) {
+        if ((is_name(&p->toks[i], "struct") || is_name(&p->toks[i], "union")) &&
+            p->toks[i + 1].kind == TOK_NAME && is_punct(&p->toks[i + 2], "{")) {
+            return i + 1;
+        }
+    }
+    return NO_TOKEN;
+}
+
+// #generic Type: every function and struct of the module that uses Type
+// (or a struct that does, like List) becomes generic, as if written with
+// [Type] in front: wrapped in a GENERIC_DEF (module_generic 1). Returns 0
+// on error (something else uses Type: a typedef, a variable, ...).
+static int wrap_generic_items(parser_t *p, node_t *file, const node_t *line) {
+    char *names[64];
+    size_t count = 0;
+    for (size_t k = 0; k < line->name_count && count < 64; k++) {
+        const token_t *t = &p->toks[line->names[k]];
+        names[count] = malloc(t->len + 1);
+        memcpy(names[count], t->start, t->len);
+        names[count][t->len] = '\0';
+        count++;
+    }
+    size_t params = count;
+    int *marked = calloc(file->kid_count + 1, sizeof *marked);
+    int ok = 1, changed = 1;
+    while (changed) {                        // struct List uses Type, then
+        changed = 0;                         // whatever uses List, ...
+        for (size_t i = 0; i < file->kid_count; i++) {
+            node_t *n = file->kids[i];
+            if (marked[i] || (n->kind != NODE_FUNC && n->kind != NODE_DECL &&
+                              n->kind != NODE_GENERIC_DEF)) {
+                continue;
+            }
+            if (!uses_name(p, n, names, count)) continue;
+            marked[i] = 1;
+            changed = 1;
+            size_t s = n->kind == NODE_DECL ? struct_defined(p, n) : NO_TOKEN;
+            if (s != NO_TOKEN && count < 64) {
+                const token_t *t = &p->toks[s];
+                names[count] = malloc(t->len + 1);
+                memcpy(names[count], t->start, t->len);
+                names[count][t->len] = '\0';
+                count++;
+            }
+        }
+    }
+    for (size_t i = 0; ok && i < file->kid_count; i++) {
+        node_t *n = file->kids[i];
+        if (!marked[i]) continue;
+        int is_struct = n->kind == NODE_DECL && struct_defined(p, n) != NO_TOKEN &&
+                        n->name_count == 0;
+        for (size_t k = n->first; is_struct && k <= n->last; k++) {
+            if (is_name(&p->toks[k], "typedef")) is_struct = 0;
+        }
+        if (n->kind == NODE_GENERIC_DEF) {
+            error_at(p, n->first, "a [ ] generic in a #generic module can't "
+                     "use its #generic types yet");
+            ok = 0;
+        } else if (n->kind == NODE_DECL && !is_struct) {
+            error_at(p, n->first, "only functions and structs can use a "
+                     "#generic type (not a typedef, a variable or a "
+                     "prototype)");
+            ok = 0;
+        } else {
+            node_t *g = new_node(NODE_GENERIC_DEF, n->first, n->last);
+            for (size_t k = 0; k < line->name_count; k++) add_name(g, line->names[k]);
+            g->module_generic = 1;
+            g->static_block = n->static_block;
+            add_kid(g, n);
+            file->kids[i] = g;
+        }
+    }
+    (void)params;
+    for (size_t k = 0; k < count; k++) free(names[k]);
+    free(marked);
+    return ok;
+}
+
+// #generic Type, Other   (right after #module; the line ends it)
+static node_t *parse_generic_line(parser_t *p, size_t *pos, const node_t *file) {
+    size_t i = *pos;
+    unsigned line = p->toks[i].line;
+    if (file->kid_count != 1 || file->kids[0]->kind != NODE_MODULE) {
+        error_at(p, i, "#generic must come right after #module");
+        return NULL;
+    }
+    node_t *n = new_node(NODE_GENERIC_LINE, i, i);
+    size_t k = i + 1;
+    for (;;) {
+        if (p->toks[k].kind != TOK_NAME || p->toks[k].line != line) {
+            error_at(p, k, "expected a type name after #generic");
+            node_free(n);
+            return NULL;
+        }
+        add_name(n, k);
+        add_typedef(p, k);                   // Type is a type in the file
+        n->last = k;
+        if (!is_punct(&p->toks[k + 1], ",") || p->toks[k + 1].line != line) break;
+        k += 2;
+    }
+    const token_t *after = &p->toks[n->last + 1];
+    if (after->kind != TOK_EOF && after->line == line) {
+        error_tok(p, n->last + 1, "nothing else can be on a #generic line, "
+                  "found ", "");
+        node_free(n);
+        return NULL;
+    }
+    *pos = n->last + 1;
+    return n;
+}
+
 // #import (
 //     vec
 //     bitset as bs
@@ -1100,6 +1235,8 @@ node_t *parse(const char *path, const token_list_t *tokens,
             continue;
         } else if (tok_is_hash(&p.toks[pos], "import")) {
             item = parse_import(&p, &pos, NODE_IMPORT);
+        } else if (tok_is_hash(&p.toks[pos], "generic")) {
+            item = parse_generic_line(&p, &pos, file);
         } else if (tok_is_hash(&p.toks[pos], "module")) {
             if (file->kid_count > 0) {
                 error_at(&p, pos, "#module must come before everything "
@@ -1138,6 +1275,14 @@ node_t *parse(const char *path, const token_list_t *tokens,
         free(p.generic_structs);
         return NULL;
     }
+    // #generic Type: its functions and structs that use Type are generic
+    if (file->kid_count > 1 && file->kids[1]->kind == NODE_GENERIC_LINE &&
+        !wrap_generic_items(&p, file, file->kids[1])) {
+        node_free(file);
+        free(p.typedefs);
+        free(p.generic_structs);
+        return NULL;
+    }
     free(p.typedefs);
     free(p.generic_structs);
     return file;
@@ -1166,6 +1311,7 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_IMPORT:       return "import";
     case NODE_MODULE:       return "module";
     case NODE_GENERIC_DEF:  return "generic";
+    case NODE_GENERIC_LINE: return "#generic";
     case NODE_STATIC_MARK:  return "static-block";
     case NODE_INSTANCE:     return "instance";
     case NODE_DECL:         return "decl";
@@ -1278,7 +1424,8 @@ static void print_node(const node_t *n, const token_list_t *tokens,
     // declares: a, b   /   params: x, y
     if (n->name_count && n->kind != NODE_IMPORT) {
         printf("  [%s:", n->kind == NODE_FUNC ? "params" :
-                         n->kind == NODE_GENERIC_DEF ? "types" : "declares");
+                         n->kind == NODE_GENERIC_DEF ||
+                         n->kind == NODE_GENERIC_LINE ? "types" : "declares");
         for (size_t i = 0; i < n->name_count; i++) {
             print_token(tokens, n->names[i]);
             if (i + 1 < n->name_count) printf(",");

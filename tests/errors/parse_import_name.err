@@ -1,1 +1,1 @@
-tests/errors/parse_import_name.c-l:1:1: error: expected a module name after #module / #import (#import "x.h" is C's)
+tests/errors/parse_import_name.c-l:1:1: error: expected a name after #module / #import / #generic (#import "x.h" is C's)
