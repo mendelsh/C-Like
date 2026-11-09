@@ -11,7 +11,7 @@ static {
     int helper(int x) { return x * 10; }
     [T] T twice(T x) { return x + x; }
     struct secret { int v; };
-}
+};                                    // a ; after the block is fine too
 
 static int bumps = 0;                 // static alone is private too
 

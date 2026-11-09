@@ -1001,9 +1001,11 @@ node_t *parse(const char *path, const token_list_t *tokens,
             continue;
         }
         if (in_static && is_punct(&p.toks[pos], "}")) {
-            add_kid(file, new_node(NODE_STATIC_MARK, pos, pos));
+            // }  or  };  (a ; after it is fine too, and is left out)
+            size_t last = is_punct(&p.toks[pos + 1], ";") ? pos + 1 : pos;
+            add_kid(file, new_node(NODE_STATIC_MARK, pos, last));
             in_static = 0;
-            pos++;
+            pos = last + 1;
             continue;
         }
         node_t *item;
