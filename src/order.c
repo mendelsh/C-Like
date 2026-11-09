@@ -740,9 +740,15 @@ static int put_sorted(order_t *o, int part, int section) {
     }
 }
 
-// In a .h: does # line t belong there (#include, #define)?
-static int header_directive(const token_t *t) {
-    return directive_is(t, "include") || directive_is(t, "define");
+// In a .h: does # line t of file g belong there (#include, #define; not
+// a private macro of g's module)?
+static int header_directive(const cl_file_t *g, const token_t *t) {
+    if (directive_is(t, "include")) return 1;
+    if (!directive_is(t, "define")) return 0;
+    token_t name = *t;
+    name.kind = TOK_NAME;
+    directive_arg(t, &name.start, &name.len);
+    return !(g->module && module_is_private(g, &name));
 }
 
 // extern int count;  for variable declaration d in a .h
@@ -817,7 +823,7 @@ static int write_section(order_t *o, int section) {
         if (p->part != PART_HEAD || p->section != section || p->pin) continue;
         if (header && p->kind == P_ITEM) continue;      // import / module
         if (header && p->kind == P_DIRECTIVE &&
-            !header_directive(&o->em[p->file].toks[p->tok])) {
+            !header_directive(o->files[p->file], &o->em[p->file].toks[p->tok])) {
             continue;
         }
         put_piece(o, p);

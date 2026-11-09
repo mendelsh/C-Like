@@ -1,0 +1,5 @@
+#import mac as _
+
+#define SHOWN 5
+
+int main(void) { return SHOWN; }

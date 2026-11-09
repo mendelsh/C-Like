@@ -1,0 +1,1 @@
+tests/errors/macro_private.c-l:3:29: error: 'HIDDEN' is private to module mac (it's static)

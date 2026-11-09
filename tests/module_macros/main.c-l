@@ -1,0 +1,16 @@
+#include <stdio.h>
+
+#import bag
+#import other
+
+#define CAP 7                         // this file's own CAP: no clash either
+
+int main(void) {
+    bag.t b = {0};
+    b.put(5);
+    b.put(6);
+    printf("%d %d %d %d %d %d\n", bag.CAP, CAP, other.CAP, b.first(), b.count,
+           bag.roomy());
+    printf("%d\n", bag.AT(&b, 1));
+    return 0;
+}

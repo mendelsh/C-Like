@@ -1,0 +1,3 @@
+#import mac
+
+int main(void) { return mac.HIDDEN; }

@@ -1,0 +1,7 @@
+// helper module for the macro error tests
+#module mac
+#define SHOWN 1
+static {
+    #define HIDDEN 2
+}
+int use(void) { return SHOWN + HIDDEN; }

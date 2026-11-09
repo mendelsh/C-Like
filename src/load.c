@@ -68,6 +68,8 @@ void file_free(cl_file_t *f) {
     free(f->top);
     free(f->top_is_type);
     free(f->top_is_private);
+    free(f->macros);
+    free(f->macro_private);
     free(f->hidden);
     if (f->owns_parts) free(f->parts);
     strbuf_free(&f->tag_forward);

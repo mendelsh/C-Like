@@ -1,0 +1,1 @@
+tests/errors/macro_open_clash.c-l:3:1: error: 'SHOWN' is also in module mac (imported as _); rename one, or import it with a name

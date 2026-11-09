@@ -71,6 +71,11 @@ typedef struct cl_file_t {
     size_t *top;         // its top-level names (token indices)
     int *top_is_type;    // for each: 1 if it's a typedef name
     int *top_is_private; // for each: 1 if static (only for this file)
+    token_t *macros;     // its #define names (a token for each name, in
+                         // the # line's text); module names too
+    int *macro_private;  // for each: 1 if inside static { }
+    size_t macro_count;
+    size_t macro_cap;
     size_t top_count;
     size_t top_cap;
     char **replace;      // per token: write this instead (NULL: as-is)

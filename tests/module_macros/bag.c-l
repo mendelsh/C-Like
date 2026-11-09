@@ -1,0 +1,20 @@
+// Macros in a module (step 24): module names like functions and types.
+#module bag
+
+#define CAP 4                         // public: bag.CAP outside
+#define AT(b, i) ((b)->items[(i) % CAP])   // uses CAP: renamed in here too
+
+typedef struct { int items[CAP]; int count; } t;
+
+#if CAP > 2                           // # lines see the module's names
+int roomy(void) { return 1; }
+#else
+int roomy(void) { return 0; }
+#endif
+
+static {
+    #define NEXT(n) ((n) + 1)         // private: only for this module
+}
+
+void put(t *b, int x) { AT(b, b->count) = x; b->count = NEXT(b->count); }
+int first(t *b) { return AT(b, 0); }

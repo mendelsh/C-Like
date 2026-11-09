@@ -118,11 +118,15 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
 
 // Does module m have a top-level name with the text of token t?
 // (A folder module: in any of its files.)
+// (A folder module: in any of its files. Its macros count too.)
 static int module_has(const cl_file_t *m, const token_t *t) {
     for (size_t p = 0; p < part_count(m); p++) {
         const cl_file_t *g = part_of(m, p);
         for (size_t i = 0; i < g->top_count; i++) {
             if (same_text(&g->tokens.items[g->top[i]], t)) return 1;
+        }
+        for (size_t i = 0; i < g->macro_count; i++) {
+            if (same_text(&g->macros[i], t)) return 1;
         }
     }
     return 0;
@@ -136,6 +140,9 @@ static int module_has_public(const cl_file_t *m, const token_t *t) {
             if (!g->top_is_private[i] && same_text(&g->tokens.items[g->top[i]], t)) {
                 return 1;
             }
+        }
+        for (size_t i = 0; i < g->macro_count; i++) {
+            if (!g->macro_private[i] && same_text(&g->macros[i], t)) return 1;
         }
     }
     return 0;
@@ -405,9 +412,68 @@ static void add_tags(cl_file_t *f, const node_t *d, int is_private) {
     }
 }
 
+static int is_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+// # line t's directive word and what follows: "#  define MAX 8" -> the
+// word "define"; *rest: after it (spaces skipped).
+static int directive_word(const token_t *t, const char *word, const char **rest) {
+    const char *c = t->start + 1, *end = t->start + t->len;
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    size_t n = strlen(word);
+    if ((size_t)(end - c) < n || memcmp(c, word, n) != 0 ||
+        (c + n < end && is_word_char(c[n]))) {
+        return 0;
+    }
+    c += n;
+    while (c < end && (*c == ' ' || *c == '\t')) c++;
+    *rest = c;
+    return 1;
+}
+
+// A module's #define names: f->macros, private inside static { }.
+static void read_macros(cl_file_t *f) {
+    const token_t *toks = f->tokens.items;
+    size_t block_start = NO_TOKEN;      // the open static { }, if any
+    size_t k = 0;                       // the next top-level item
+    for (size_t i = 0; i < f->tokens.count; i++) {
+        while (k < f->tree->kid_count && f->tree->kids[k]->first <= i) {
+            const node_t *n = f->tree->kids[k++];
+            if (n->kind != NODE_STATIC_MARK) continue;
+            block_start = is_name(&toks[n->first], "static") ? n->first : NO_TOKEN;
+        }
+        const char *name;
+        if (toks[i].kind != TOK_DIRECTIVE || !directive_word(&toks[i], "define", &name)) {
+            continue;
+        }
+        const char *end = toks[i].start + toks[i].len;
+        size_t len = 0;
+        while (name + len < end && is_word_char(name[len])) len++;
+        if (len == 0) continue;
+        if (f->macro_count == f->macro_cap) {
+            size_t cap = f->macro_cap;
+            f->macros = grow(f->macros, &cap, sizeof *f->macros);
+            f->macro_private = grow(f->macro_private, &f->macro_cap,
+                                    sizeof *f->macro_private);
+        }
+        token_t t = toks[i];
+        t.kind = TOK_NAME;
+        t.start = name;
+        t.len = len;
+        f->macros[f->macro_count] = t;
+        f->macro_private[f->macro_count] = block_start != NO_TOKEN;
+        f->macro_count++;
+    }
+}
+
 int read_module_line(cl_file_t *f) {
     node_t *tree = f->tree;
-    if (tree->kid_count == 0 || tree->kids[0]->kind != NODE_MODULE) return 1;
+    if (tree->kid_count == 0 || tree->kids[0]->kind != NODE_MODULE) {
+        read_macros(f);             // (only for check_open_imports)
+        return 1;
+    }
 
     const token_t *name = &f->tokens.items[tree->kids[0]->name];
 
@@ -440,6 +506,7 @@ int read_module_line(cl_file_t *f) {
     }
     memcpy(f->module, name->start, name->len);
     f->module[name->len] = '\0';
+    read_macros(f);
 
     for (size_t i = 0; i < tree->kid_count; i++) {
         node_t *n = tree->kids[i];
@@ -489,6 +556,17 @@ int check_open_imports(const cl_file_t *f) {
                 error_at(f, tok, msg);
                 return 0;
             }
+        }
+    }
+    for (size_t i = 0; i < f->macro_count; i++) {        // #define names
+        const token_t *t = &f->macros[i];
+        for (size_t m = 0; m < f->imp_count; m++) {
+            if (f->imp_prefixes[m] || !module_has_public(f->imp_modules[m], t)) continue;
+            fprintf(stderr, "%s:%u:%u: error: '%.*s' is also in module %s "
+                    "(imported as _); rename one, or import it with a name\n",
+                    f->path, t->line, t->col, (int)t->len, t->start,
+                    f->imp_modules[m]->module);
+            return 0;
         }
     }
     return 1;
@@ -665,6 +743,113 @@ static void visit(renamer_t *r, const node_t *n) {
     r->scope_count = mark;           // locals end with the block
 }
 
+// The C name for the name s (n chars) in a # line of f, or NULL: f's own
+// module name, or a name from a module imported as _.
+static char *directive_c_name(const cl_file_t *f, const char *s, size_t n) {
+    token_t t = {0};
+    t.kind = TOK_NAME;
+    t.start = s;
+    t.len = n;
+    if (f->module && module_has(f, &t)) return c_name(f->module, s, n);
+    for (size_t k = 0; k < f->imp_count; k++) {
+        if (!f->imp_prefixes[k] && module_has_public(f->imp_modules[k], &t)) {
+            return c_name(f->imp_modules[k]->module, s, n);
+        }
+    }
+    return NULL;
+}
+
+// Module names inside # lines (#define MAX 8, #if MAX > 4, list.MAX in a
+// macro's body): their C names, like in the code. Not a macro's own
+// parameters (#define SQ(x) ...), strings, comments, or a.field.
+static void rename_directive(cl_file_t *f, size_t i) {
+    const token_t *t = &f->tokens.items[i];
+    const char *c = t->start, *end = t->start + t->len;
+    const char *rest;
+    if (directive_word(t, "include", &rest) || directive_word(t, "import", &rest) ||
+        directive_word(t, "pragma", &rest) || directive_word(t, "line", &rest) ||
+        directive_word(t, "error", &rest) || directive_word(t, "warning", &rest)) {
+        return;
+    }
+    // #define NAME(a, b): its parameters
+    const char *params = NULL, *params_end = NULL;
+    if (directive_word(t, "define", &rest)) {
+        const char *p = rest;
+        while (p < end && is_word_char(*p)) p++;
+        if (p < end && *p == '(') {
+            params = p + 1;
+            params_end = memchr(p, ')', (size_t)(end - p));
+        }
+    }
+    strbuf_t b = {0};
+    int changed = 0, first_word = 1;
+    while (c < end) {
+        if (*c == '"' || *c == '\'') {                 // a string or char
+            char q = *c;
+            const char *s = c++;
+            while (c < end && *c != q) c += *c == '\\' ? 2 : 1;
+            if (c < end) c++;
+            strbuf_add(&b, s, (size_t)(c - s));
+            continue;
+        }
+        if (c + 1 < end && c[0] == '/' && (c[1] == '*' || c[1] == '/')) {
+            strbuf_add(&b, c, (size_t)(end - c));      // a comment: the rest
+            break;
+        }
+        if (!is_word_char(*c) || (*c >= '0' && *c <= '9')) {
+            strbuf_add(&b, c, 1);
+            c++;
+            continue;
+        }
+        const char *w = c;
+        while (c < end && is_word_char(*c)) c++;
+        size_t n = (size_t)(c - w);
+        char *name = NULL;
+        int after_member = w > t->start && (w[-1] == '.' || (w[-1] == '>' && w > t->start + 1 && w[-2] == '-'));
+        if (first_word) {
+            first_word = 0;                              // define, if, ...
+        } else if (c < end && *c == '.' && c + 1 < end && is_word_char(c[1])) {
+            // list.MAX: an imported module's name
+            const cl_file_t *m = module_for_prefix(f, w, n);
+            const char *x = c + 1;
+            const char *xe = x;
+            while (xe < end && is_word_char(*xe)) xe++;
+            token_t xt = {0};
+            xt.start = x;
+            xt.len = (size_t)(xe - x);
+            if (m && module_has_public(m, &xt)) {
+                name = c_name(m->module, x, xt.len);
+                c = xe;
+            }
+        } else if (!after_member) {
+            int is_param = 0;
+            for (const char *p = params; p && p < params_end; ) {
+                while (p < params_end && !is_word_char(*p)) p++;
+                const char *q = p;
+                while (q < params_end && is_word_char(*q)) q++;
+                if ((size_t)(q - p) == n && n && memcmp(p, w, n) == 0) is_param = 1;
+                p = q;
+            }
+            if (!is_param && !(w > params && w < params_end)) {
+                name = directive_c_name(f, w, n);
+            }
+        }
+        if (name) {
+            strbuf_add_str(&b, name);
+            free(name);
+            changed = 1;
+        } else {
+            strbuf_add(&b, w, (size_t)(c - w));
+        }
+    }
+    if (changed) {
+        free(f->replace[i]);
+        f->replace[i] = b.data;
+    } else {
+        strbuf_free(&b);
+    }
+}
+
 void module_renames(cl_file_t *f) {
     f->replace = calloc(f->tokens.count, sizeof *f->replace);
     if (!f->replace) {
@@ -693,5 +878,12 @@ void module_renames(cl_file_t *f) {
         renamer_t r = {f, f->tokens.items, NULL, 0, 0, 0};
         visit(&r, f->tree);
         free(r.scope);
+    }
+
+    // ... and inside # lines (#define, #if)
+    if (f->module || f->imp_count) {
+        for (size_t i = 0; i < f->tokens.count; i++) {
+            if (f->tokens.items[i].kind == TOK_DIRECTIVE) rename_directive(f, i);
+        }
     }
 }
