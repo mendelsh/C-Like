@@ -1,0 +1,11 @@
+// clc's command line (step 27): run.sh builds this with
+//   clc -o build/tests/cli/prog -O0 -lm -DGREETING='"hi"' -Wall flags.c-l
+// pow with a value only known at run time needs -lm to link.
+#include <stdio.h>
+#include <math.h>
+
+int main(int argc, char **argv) {
+    (void)argv;
+    printf("%g %s\n", pow(2.0, (double)argc + 8), GREETING);
+    return 0;
+}

@@ -23,6 +23,12 @@
 //   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2
 //                            with -run, the C compiler's own default
 //                            otherwise)
+//   -o path                  the program is path (its C code path.c, so
+//                            nothing is written next to the .c-l files);
+//                            with -emit-c / -emit-h: the file to write
+//   -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread
+//   -static                  for the C compiler (before foo.c-l), written
+//                            after foo.c on its command line
 //
 // Steps from foo.c-l to C code:
 //   1. load_program: for foo.c-l and every file it imports (load.c):
@@ -63,6 +69,27 @@ enum clc_mode {
     MODE_PRINT_H,   // only print it
 };
 
+// A flag for the C compiler (written before file.c-l): -lm, -L dir,
+// -I dir, -DNAME=1, -UNAME, -Wall, -fsanitize=address, -march=native,
+// -g, -std=c17, -pthread, -static. Returns how many arguments it takes
+// (1, or 2 for "-I dir"), or 0 if arg is none.
+static int c_flag(const char *arg, int has_next) {
+    static const char *with_value[] = {"-l", "-L", "-I", "-D", "-U"};
+    for (size_t i = 0; i < sizeof with_value / sizeof with_value[0]; i++) {
+        size_t n = strlen(with_value[i]);
+        if (strncmp(arg, with_value[i], n) == 0) {
+            if (arg[n]) return 1;                    // -lm
+            return has_next ? 2 : 0;                 // -I dir
+        }
+    }
+    static const char *prefixes[] = {"-W", "-f", "-m", "-g", "-std="};
+    for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
+        if (strncmp(arg, prefixes[i], strlen(prefixes[i])) == 0) return 1;
+    }
+    if (strcmp(arg, "-pthread") == 0 || strcmp(arg, "-static") == 0) return 1;
+    return 0;
+}
+
 static void usage(void) {
     fprintf(stderr,
         "usage: clc [option] <file.c-l>\n"
@@ -78,7 +105,11 @@ static void usage(void) {
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.c-l\n"
         "                go to the program\n"
-        "  -O0 ... -O3, -Os   optimization for the C compiler\n");
+        "  -o path       the program (its C code: path.c), or with -emit-c /\n"
+        "                -emit-h the file to write\n"
+        "  -O0 ... -O3, -Os   optimization for the C compiler\n"
+        "  -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread\n"
+        "  -static       passed to the C compiler (before file.c-l)\n");
 }
 
 // Adds text to a shell command in '...' quotes, so spaces and special
@@ -133,6 +164,8 @@ int main(int argc, char **argv) {
     enum clc_mode mode = MODE_BUILD;
     const char *cl_path = NULL;
     const char *opt = NULL;      // -O2 etc., or NULL
+    const char *out_path = NULL; // -o path, or NULL
+    strbuf_t cflags = {0};       // for the C compiler: " -lm -Wall"
     int prog_args = argc;        // -run: argv[prog_args..] go to the program
 
     for (int i = 1; i < argc; i++) {
@@ -167,6 +200,19 @@ int main(int argc, char **argv) {
             mode = MODE_AST;
         } else if (strcmp(arg, "-types") == 0) {
             mode = MODE_TYPES;
+        } else if (strcmp(arg, "-o") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "clc: -o needs a path after it\n");
+                return 1;
+            }
+            out_path = argv[++i];
+        } else if (c_flag(arg, i + 1 < argc)) {
+            int n = c_flag(arg, i + 1 < argc);
+            for (int k = 0; k < n; k++) {
+                strbuf_add_str(&cflags, " ");
+                add_quoted(&cflags, argv[i + k]);
+            }
+            i += n - 1;
         } else if (arg[0] == '-') {
             fprintf(stderr, "clc: unknown option %s\n", arg);
             usage();
@@ -181,6 +227,16 @@ int main(int argc, char **argv) {
 
     if (!cl_path) {
         usage();
+        return 1;
+    }
+    int building = mode == MODE_BUILD || mode == MODE_RUN;
+    if (out_path && !building && mode != MODE_EMIT_C && mode != MODE_EMIT_H) {
+        fprintf(stderr, "clc: -o is for building, -emit-c or -emit-h\n");
+        return 1;
+    }
+    if (cflags.len && !building) {
+        fprintf(stderr, "clc: C compiler flags (like -lm) are only used when "
+                "building\n");
         return 1;
     }
 
@@ -252,6 +308,12 @@ int main(int argc, char **argv) {
             if (!h_path) return 1;
             memcpy(h_path, base, len);
             memcpy(h_path + len, ".h", 3);
+            if (out_path) {                          // -o x.h
+                free(h_path);
+                h_path = malloc(strlen(out_path) + 1);
+                if (!h_path) return 1;
+                strcpy(h_path, out_path);
+            }
             FILE *out = fopen(h_path, "wb");
             ok = out && write_c(out, &h);
             if (out && fclose(out) != 0) ok = 0;
@@ -301,11 +363,18 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
 
-    // foo.c-l -> foo.c
-    size_t base_len = strlen(base);
+    // foo.c-l -> foo.c and the program foo; with -o out: out.c and out
+    // (-emit-c -o x.c: x.c)
+    const char *program = out_path ? out_path : base;
+    size_t base_len = strlen(program);
     char *c_path = malloc(base_len + 3);
-    memcpy(c_path, base, base_len);
+    memcpy(c_path, program, base_len);
     memcpy(c_path + base_len, ".c", 3);
+    if (out_path && mode == MODE_EMIT_C) {
+        free(c_path);
+        c_path = malloc(strlen(out_path) + 1);
+        strcpy(c_path, out_path);
+    }
 
     FILE *out = fopen(c_path, "wb");
     int ok = out && write_c(out, &c);
@@ -317,7 +386,8 @@ int main(int argc, char **argv) {
 
     int status = 0;
     if (mode == MODE_BUILD || mode == MODE_RUN) {
-        // Run the C compiler: cc [-O2] -o foo foo.c
+        // Run the C compiler: cc [-O2] -o foo foo.c [-lm ...]  (libraries
+        // after the C file, where the linker needs them)
         const char *cc = getenv("CC");
         if (!cc || !*cc) cc = "cc";
         if (!opt && mode == MODE_RUN) opt = "-O2";
@@ -329,24 +399,25 @@ int main(int argc, char **argv) {
             strbuf_add_str(&cmd, opt);
         }
         strbuf_add_str(&cmd, " -o ");
-        add_quoted(&cmd, base);
+        add_quoted(&cmd, program);
         strbuf_add_str(&cmd, " ");
         add_quoted(&cmd, c_path);
+        if (cflags.len) strbuf_add(&cmd, cflags.data, cflags.len);
         status = run_command(&cmd) == 0 ? 0 : 1;
         strbuf_free(&cmd);
 
         if (status == 0 && mode == MODE_RUN) {
             // ./foo args...  ("./" so the shell doesn't search PATH)
             strbuf_t run = {0};
-            if (!strchr(base, '/')) {
+            if (!strchr(program, '/')) {
                 strbuf_add_str(&run, "./");
-                strbuf_add_str(&run, base);
+                strbuf_add_str(&run, program);
                 strbuf_t q = {0};
                 add_quoted(&q, run.data);
                 strbuf_free(&run);
                 run = q;
             } else {
-                add_quoted(&run, base);
+                add_quoted(&run, program);
             }
             for (int i = prog_args; i < argc; i++) {
                 strbuf_add_str(&run, " ");
@@ -360,6 +431,7 @@ int main(int argc, char **argv) {
 
     free(c_path);
     strbuf_free(&c);
+    strbuf_free(&cflags);
     free(base);
 
     return status;

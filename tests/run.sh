@@ -162,6 +162,26 @@ for dir in tests/*/; do
     fi
 done
 
+# clc's command line: -o (the program and its C code go there, not next
+# to the .c-l file) and flags for the C compiler (-lm, -D, -Wall)
+work="$WORK/cli"
+rm -rf "$work"
+mkdir -p "$work"
+if "$CLC" -o "$work/prog" -O0 -lm -DGREETING='"hi"' -Wall tests/cli/flags.c-l \
+       > "$work/log" 2>&1 && [ -f "$work/prog.c" ] && [ ! -e tests/cli/flags.c ]; then
+    "$work/prog" a > "$work/actual" 2>&1
+    if check cli output tests/cli/flags.out "$work/actual"; then
+        echo "ok   cli (-o, -lm, -D)"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
+else
+    echo "FAIL cli: does not build with -o and C flags (or wrote next to the .c-l)"
+    sed 's/^/    /' "$work/log"
+    fail=$((fail + 1))
+fi
+
 # c-like's lexer in c-like (cl/tokens.c-l): it must print exactly what
 # clc -tokens prints (tokens, errors and exit code) for every .c-l file
 work="$WORK/cl"
