@@ -877,20 +877,55 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
 // returned and *gdef is set). NULL if none.
 // *owner: the file with the function (in a folder module, maybe not the
 // file with the type).
-static const node_t *module_function(const ctype_t *xt, const token_t *name,
+// A typedef keeps its type's functions: typedef [char]list.List text;
+// in another module: text's own module first, then list (*xt becomes
+// the type found there).
+static int is_module_type(ctype_t t);
+static const node_t *decl_of(const cl_file_t *g, size_t tok);
+
+// One typedef step: word.w -> num.t (UNKNOWN_TYPE if t is no typedef).
+static ctype_t typedef_step(ctype_t t) {
+    if (t.base != T_NAMED || t.args) return UNKNOWN_TYPE;
+    const token_t *toks = t.file->tokens.items;
+    if (t.tok > 0 && (is_name(&toks[t.tok - 1], "struct") ||
+                      is_name(&toks[t.tok - 1], "union") ||
+                      is_name(&toks[t.tok - 1], "enum"))) {
+        return UNKNOWN_TYPE;                         // a tag
+    }
+    const node_t *d = decl_of(t.file, t.tok);
+    if (!d) return UNKNOWN_TYPE;
+    ctype_t u = resolve_type(t.file, type_token(toks, d->first, t.tok));
+    u.depth = t.depth;                   // t.depth has the typedef's * already
+    return u;
+}
+
+static const node_t *module_function(ctype_t *xt, const token_t *name,
                                      const node_t **gdef,
                                      const cl_file_t **owner) {
-    *gdef = NULL;
-    const node_t *item;
-    size_t tok;
-    if (module_find_item(xt->file, name, &item, &tok, owner) &&
-        item->kind == NODE_FUNC) {
-        return item;
+    ctype_t first = *xt;
+    for (int step = 0; step < 8; step++) {
+        *gdef = NULL;
+        const node_t *item;
+        size_t tok;
+        if (module_find_item(xt->file, name, &item, &tok, owner) &&
+            item->kind == NODE_FUNC) {
+            return item;
+        }
+        const node_t *def = generic_in(xt->file, name, 0, owner);
+        if (def) {
+            *gdef = def;
+            return def->kids[0];
+        }
+        ctype_t u = typedef_step(*xt);           // the typedef's type
+        while (u.base == T_NAMED && !is_module_type(u)) u = typedef_step(u);
+        if (u.base != T_NAMED) {
+            *xt = first;
+            return NULL;
+        }
+        *xt = u;
     }
-    const node_t *def = generic_in(xt->file, name, 0, owner);
-    if (!def) return NULL;
-    *gdef = def;
-    return def->kids[0];
+    *xt = first;
+    return NULL;
 }
 
 static const node_t *method_of(walker_t *w, const node_t *callee, ctype_t *xt,
@@ -1193,6 +1228,7 @@ static int match_type(const cl_file_t *g, const node_t *def, ctype_t p,
         return 1;
     }
     if (p.args) {                                    // [T]pair *
+        if (!a.args && a.base == T_NAMED) a = underlying(a);   // a typedef
         if (!a.args || a.file != p.file || a.tok != p.tok ||
             a.depth != p.depth || a.arg_count != p.arg_count) {
             return 0;
@@ -1975,6 +2011,7 @@ static void operator_call(walker_t *w, const node_t *n) {
     const node_t *gdef;
     const cl_file_t *fo;                       // the file with the function
     const node_t *func = module_function(&xt, &fn, &gdef, &fo);
+    if (func) m = xt.file;                     // (a typedef's type's module)
     if (!func) {
         snprintf(msg, sizeof msg, "module %s has no function '%.*s' (for %s)",
                  m->module, (int)fn.len, fn.start, use);

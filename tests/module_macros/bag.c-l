@@ -2,6 +2,7 @@
 #module bag
 
 #define CAP 4                         // public: bag.CAP outside
+#define WHO "bag"
 #define AT(b, i) ((b)->items[(i) % CAP])   // uses CAP: renamed in here too
 
 typedef struct { int items[CAP]; int count; } t;
@@ -18,3 +19,4 @@ static {
 
 void put(t *b, int x) { AT(b, b->count) = x; b->count = NEXT(b->count); }
 int first(t *b) { return AT(b, 0); }
+const char *hello(void) { return "hi from " WHO "!"; }   // between strings

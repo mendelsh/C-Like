@@ -11,6 +11,6 @@ int main(void) {
     b.put(6);
     printf("%d %d %d %d %d %d\n", bag.CAP, CAP, other.CAP, b.first(), b.count,
            bag.roomy());
-    printf("%d\n", bag.AT(&b, 1));
+    printf("%d %s\n", bag.AT(&b, 1), bag.hello());
     return 0;
 }

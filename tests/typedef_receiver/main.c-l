@@ -1,0 +1,10 @@
+#include <stdio.h>
+#import word
+int main(void) {
+    word.w x = {5};
+    x.twice();            // num's function, through word's typedef
+    x.add();              // word's own
+    x.add(10);
+    printf("%d\n", x.v);
+    return 0;
+}

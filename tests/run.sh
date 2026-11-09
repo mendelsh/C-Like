@@ -162,6 +162,35 @@ for dir in tests/*/; do
     fi
 done
 
+# c-like's lexer in c-like (cl/tokens.c-l): it must print exactly what
+# clc -tokens prints (tokens, errors and exit code) for every .c-l file
+work="$WORK/cl"
+rm -rf "$work"
+cp -R cl "$work"
+if "$CLC" "$work/tokens.c-l" > "$work/log" 2>&1; then
+    ok=1
+    for f in $(find tests cl -name '*.c-l' | sort); do
+        "$CLC" -tokens "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
+        "$work/tokens" "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
+        if ! cmp -s "$work/a.out" "$work/b.out" ||
+           ! cmp -s "$work/a.err" "$work/b.err" || [ "$ea" != "$eb" ]; then
+            echo "FAIL cl/tokens: differs from clc -tokens for $f"
+            ok=0
+            break
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
+        echo "ok   cl/tokens (same as clc -tokens on every .c-l file)"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
+else
+    echo "FAIL cl/tokens: does not compile"
+    sed 's/^/    /' "$work/log"
+    fail=$((fail + 1))
+fi
+
 # error tests: tests/errors/NAME.c-l + NAME.err
 for err in tests/errors/*.err; do
     [ -e "$err" ] || continue

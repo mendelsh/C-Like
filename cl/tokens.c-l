@@ -1,0 +1,59 @@
+// cl-tokens FILE: prints FILE's tokens like clc -tokens FILE (c-like's
+// lexer written in c-like; make test checks both give the same).
+#include <stdio.h>
+#include <stdlib.h>
+
+#import (
+    list
+    lexer
+    macro
+)
+
+// The whole file as text (with a '\0' after it), or NULL.
+char *read_file(const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    defer fclose(f);
+    if (fseek(f, 0, SEEK_END) != 0) return NULL;
+    long size = ftell(f);
+    if (size < 0 || fseek(f, 0, SEEK_SET) != 0) return NULL;
+    char *data = malloc((size_t)size + 1);
+    if (!data) return NULL;
+    if (fread(data, 1, (size_t)size, f) != (size_t)size) {
+        free(data);
+        return NULL;
+    }
+    data[size] = '\0';
+    *len = (size_t)size;
+    return data;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "usage: cl-tokens <file.c-l>\n");
+        return 1;
+    }
+    const char *path = argv[1];
+    size_t len;
+    char *source = read_file(path, &len);
+    if (!source) {
+        fprintf(stderr, "clc: cannot read %s\n", path);
+        return 1;
+    }
+    defer free(source);
+
+    [char]list.List code = [char]list.create(len + 1);
+    defer code.destroy();
+    if (!macro.translate(path, source, len, &code)) return 1;
+
+    [lexer.token]list.List tokens = [lexer.token]list.create();
+    defer tokens.destroy();
+    if (!lexer.lex(path, code.data, code.length, &tokens)) return 1;
+
+    for (size_t i = 0; i < tokens.length; i++) {
+        lexer.token *t = tokens.ptr(i);
+        printf("%4u:%-3u %-9s %.*s\n", t.line, t.col, lexer.kind_name(t.kind),
+               (int)t.len, t.start);
+    }
+    return 0;
+}

@@ -725,6 +725,11 @@ static void visit(renamer_t *r, const node_t *n) {
     case NODE_NAME:
         rename_tok(r, n->first);
         return;
+    case NODE_STRING:                // "%" PRIu64 "\n": a macro between
+        for (size_t i = n->first; i <= n->last; i++) {
+            if (r->toks[i].kind == TOK_NAME) rename_tok(r, i);
+        }
+        return;
     case NODE_TYPE:
         scan_tokens(r, n->first, n->last + 1, NULL, NO_TOKEN);
         return;

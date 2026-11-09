@@ -21,3 +21,8 @@ tests/**
 !tests/**/*.h
 !tests/*/main.c
 !tests/run.sh
+
+# cl/: c-like programs; clc writes NAME.c and NAME next to them
+/cl/*
+!/cl/*.c-l
+!/cl/*/

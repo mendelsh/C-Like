@@ -1,0 +1,3 @@
+#module num
+typedef struct { int v; } t;
+void twice(t *x) { x.v *= 2; }
