@@ -235,7 +235,7 @@ int main(int argc, char **argv) {
     if (mode == MODE_EMIT_H || mode == MODE_PRINT_H) {
         if (!root->module) {
             fprintf(stderr, "%s: error: only a module (a file starting with "
-                    "module x;) gets a .h\n", cl_path);
+                    "#module x) gets a .h\n", cl_path);
             return 1;
         }
         strbuf_t h = {0};
@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
 
     // a module has no main: only its C code (-emit-c, for C projects)
     if (root->module && mode != MODE_EMIT_C && mode != MODE_PRINT_C) {
-        fprintf(stderr, "%s: error: this file is a module (module %s;), so "
+        fprintf(stderr, "%s: error: this file is a module (#module %s), so "
                 "it can't be built as a program; import it from another "
                 "file (or use -emit-c / -emit-h for a C project)\n", cl_path,
                 root->module);

@@ -1,4 +1,4 @@
-module bitset;
+#module bitset
 
 #include <stdint.h>
 #include <stdio.h>

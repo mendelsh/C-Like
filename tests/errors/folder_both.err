@@ -1,1 +1,1 @@
-tests/errors/folder_both.c-l:1:8: error: both tests/errors/fboth.c-l and the folder tests/errors/fboth/ are there; keep only one
+tests/errors/folder_both.c-l:1:9: error: both tests/errors/fboth.c-l and the folder tests/errors/fboth/ are there; keep only one

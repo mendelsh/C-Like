@@ -66,23 +66,20 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
         if (is_close(&toks[i])) depth--;
         if (depth != 0) continue;
 
-        // a top-level item starts here?
-        int item_start = i == 0 || is_punct(&toks[i - 1], ";") ||
-                         is_punct(&toks[i - 1], "}") ||
-                         toks[i - 1].kind == TOK_DIRECTIVE;
-        if (!item_start || !is_name(&toks[i], "import") ||
-            toks[i + 1].kind != TOK_NAME) {
+        // #import name   (the lexer made "#import" one token)
+        if (!tok_is_hash(&toks[i], "import") || toks[i + 1].kind != TOK_NAME) {
             continue;
         }
-
+        unsigned ln = toks[i].line;
         import_line_t line = {i + 1, NO_TOKEN};
-        if (is_punct(&toks[i + 2], ";")) {
-            // import name;
-        } else if (is_name(&toks[i + 2], "as") && toks[i + 3].kind == TOK_NAME &&
-                   is_punct(&toks[i + 4], ";")) {
-            line.alias = i + 3;          // import name as alias;
-        } else {
-            continue;                    // the parser will report it
+        size_t last = i + 1;
+        if (is_name(&toks[i + 2], "as") && toks[i + 2].line == ln &&
+            toks[i + 3].kind == TOK_NAME && toks[i + 3].line == ln) {
+            line.alias = i + 3;          // #import name as alias
+            last = i + 3;
+        }
+        if (toks[last + 1].kind != TOK_EOF && toks[last + 1].line == ln) {
+            continue;                    // more on the line: the parser says
         }
         if (*count == cap) *out = grow(*out, &cap, sizeof **out);
         (*out)[(*count)++] = line;
@@ -150,7 +147,7 @@ int add_import(cl_file_t *f, cl_file_t *m, import_line_t line) {
     if (!m->module) {
         if (alias) {
             snprintf(msg, sizeof msg, "%s is not a module (it has no "
-                     "'module' line), so it can't be imported with 'as'",
+                     "#module line), so it can't be imported with 'as'",
                      m->path);
             error_at(f, line.alias, msg);
             return 0;
@@ -243,7 +240,7 @@ int merge_module_names(cl_file_t *f) {
                 i += 2;
                 continue;
             }
-            // bitset.set after  import bitset as bs;  -> say so
+            // bitset.set after  #import bitset as bs  -> say so
             for (size_t k = 0; k < f->imp_count; k++) {
                 const cl_file_t *im = f->imp_modules[k];
                 // (only if the module has that name: a local struct
@@ -384,8 +381,8 @@ int read_module_line(cl_file_t *f) {
 
     const token_t *name = &f->tokens.items[tree->kids[0]->name];
 
-    // the name must match the file: bitset.c-l -> module bitset;
-    // (in a folder module, the folder: bitset/ops.c-l -> module bitset;)
+    // the name must match the file: bitset.c-l -> #module bitset
+    // (in a folder module, the folder: bitset/ops.c-l -> #module bitset)
     const char *end = f->path + strlen(f->path) - CL_EXT_LEN;   // no ".c-l"
     if (f->part_count) {
         end = strrchr(f->path, '/');                    // the folder
@@ -400,7 +397,7 @@ int read_module_line(cl_file_t *f) {
     if (name->len != base_len || memcmp(name->start, base, base_len) != 0) {
         char msg[300];
         snprintf(msg, sizeof msg, "the module name must match the %s "
-                 "name: %s needs  module %.*s;",
+                 "name: %s needs  #module %.*s",
                  f->part_count ? "folder" : "file", shown, (int)base_len, base);
         error_at(f, tree->kids[0]->name, msg);
         return 0;

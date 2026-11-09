@@ -1,6 +1,6 @@
-module other;
+#module other
 
-import list as _;                       // t, push, sum without "list."
+#import list as _                       // t, push, sum without "list."
 
 int total(void) {
     [int]t x = { 0 };                   // the same version as in main.c-l

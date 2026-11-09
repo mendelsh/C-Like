@@ -1,1 +1,1 @@
-tests/errors/parse_import_as.c-l:1:12: error: expected a name after as, found ';'
+tests/errors/parse_import_as.c-l:1:11: error: expected a name after as

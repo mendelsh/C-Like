@@ -1,1 +1,1 @@
-tests/errors/import_two_open.c-l:2:14: error: modules m and m2 both have 'set'; import one of them with a name
+tests/errors/import_two_open.c-l:2:15: error: modules m and m2 both have 'set'; import one of them with a name

@@ -930,32 +930,36 @@ fail:
     return NULL;
 }
 
-// import name;  import name as alias;  module name;
+// #import name  #import name as alias  #module name
 // (only at the top level of a file)
+// #import bitset   #import bitset as bs   #import bitset as _
+// #module bitset    (the line ends it; no ;)
 static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     size_t i = *pos;
-    if (p->toks[i + 1].kind != TOK_NAME) {
-        error_tok(p, i + 1, kind == NODE_IMPORT
-                  ? "expected a module name after import, found "
-                  : "expected a module name after module, found ", "");
-        return NULL;
-    }
-    size_t end = i + 2;
-    size_t alias = NO_TOKEN;
-    if (kind == NODE_IMPORT && is_name(&p->toks[end], "as")) {
-        // import bitset as bs;   import bitset as _;
-        if (p->toks[end + 1].kind != TOK_NAME) {
-            error_tok(p, end + 1, "expected a name after as, found ", "");
+    unsigned line = p->toks[i].line;
+    const char *word = kind == NODE_IMPORT ? "#import" : "#module";
+    // (the lexer makes #import one token only if a name follows it)
+    size_t last = i + 1;
+    if (kind == NODE_IMPORT && is_name(&p->toks[i + 2], "as") &&
+        p->toks[i + 2].line == line) {
+        if (p->toks[i + 3].kind != TOK_NAME || p->toks[i + 3].line != line) {
+            error_at(p, i + 2, "expected a name after as");
             return NULL;
         }
-        alias = end + 1;
-        end += 2;
+        last = i + 3;
     }
-    if (!expect(p, end, ";")) return NULL;
-    node_t *n = new_node(kind, i, end);
+    const token_t *after = &p->toks[last + 1];
+    if (after->kind != TOK_EOF && after->line == line) {
+        char msg[120];
+        snprintf(msg, sizeof msg, "nothing else can be on a %s line "
+                 "(found '%.*s')", word, (int)after->len, after->start);
+        error_at(p, last + 1, msg);
+        return NULL;
+    }
+    node_t *n = new_node(kind, i, last);
     n->name = i + 1;
-    if (alias != NO_TOKEN) add_name(n, alias);
-    *pos = end + 1;
+    if (last == i + 3) add_name(n, i + 3);
+    *pos = last + 1;
     return n;
 }
 
@@ -1020,12 +1024,12 @@ node_t *parse(const char *path, const token_list_t *tokens,
         if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[") &&
             !generic_struct_use(&p, pos)) {
             item = parse_generic(&p, &pos);         // [T] ...  ([[ is C23)
-        } else if (is_name(&p.toks[pos], "import")) {
+        } else if (tok_is_hash(&p.toks[pos], "import")) {
             item = parse_import(&p, &pos, NODE_IMPORT);
-        } else if (is_name(&p.toks[pos], "module")) {
+        } else if (tok_is_hash(&p.toks[pos], "module")) {
             if (file->kid_count > 0) {
-                error_at(&p, pos, "module must come before everything else "
-                         "in the file");
+                error_at(&p, pos, "#module must come before everything "
+                         "else in the file");
                 node_free(file);
                 free(p.typedefs);
                 free(p.generic_structs);

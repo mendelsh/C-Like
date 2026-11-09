@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-import shape;
+#import shape
 
 typedef struct node {
     int value;

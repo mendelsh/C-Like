@@ -1,5 +1,5 @@
 // helper module for the error tests
-module m;
+#module m
 
 #include <stdint.h>
 

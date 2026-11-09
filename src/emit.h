@@ -24,10 +24,10 @@
 //     defer stmt;   the statement is copied to every place where its
 //                   { } block is left (see defer.c)
 //
-//     import x;     kept only as a comment: /* import x; */  (load.c puts
+//     #import x     kept only as a comment: /* #import x */  (load.c puts
 //                   x.c-l's code before this file)
 //
-//     module x;     also kept as a comment
+//     #module x     also kept as a comment
 //
 //     [T] T max(...)   left out; each version used ([int]max) is written
 //                      as its own copy max__int (see generics.h)

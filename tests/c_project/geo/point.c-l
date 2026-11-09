@@ -1,5 +1,5 @@
 // geo is a folder module: point.c-l and length.c-l
-module geo;
+#module geo
 
 struct point { double x, y; };
 

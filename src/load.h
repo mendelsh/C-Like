@@ -8,12 +8,12 @@
 
 // Loading .c-l files: the file you give clc, and every file it imports.
 //
-//     import bitset;   reads bitset.c-l from the same folder as the file
+//     #import bitset   reads bitset.c-l from the same folder as the file
 //                      with the import line. If bitset.c-l starts with
-//                      module bitset; its names are used as bitset.x
+//                      #module bitset its names are used as bitset.x
 //                      (see module.h). If there is no bitset.c-l but a
 //                      folder bitset/, all .c-l files in it are the module
-//                      bitset (each starts with module bitset;). They are
+//                      bitset (each starts with #module bitset). They are
 //                      loaded together and see each other's names.
 //
 //     #include "x.h"   x.h (next to the file) is read only to learn its
@@ -67,7 +67,7 @@ typedef struct cl_file_t {
     int done;            // 1 once the file and its imports are loaded
 
     // Modules (module.c):
-    char *module;        // "bitset" if the file starts with module bitset;
+    char *module;        // "bitset" if the file starts with #module bitset
     size_t *top;         // its top-level names (token indices)
     int *top_is_type;    // for each: 1 if it's a typedef name
     int *top_is_private; // for each: 1 if static (only for this file)
@@ -79,7 +79,7 @@ typedef struct cl_file_t {
 
     // The modules this file imports: imp_modules[i] is used here as
     // imp_prefixes[i].name, or with no prefix if imp_prefixes[i] is NULL
-    // (import x as _;).
+    // (#import x as _).
     struct cl_file_t **imp_modules;
     char **imp_prefixes;
     size_t imp_count;
@@ -98,7 +98,7 @@ typedef struct cl_file_t {
     // to any of them works anywhere.
     strbuf_t tag_forward;
 
-    // A module made of a folder (import bitset; with bitset/a.c-l,
+    // A module made of a folder (#import bitset with bitset/a.c-l,
     // bitset/b.c-l): every file of it has the same list of all its files.
     // NULL / 0 for a module (or C file) of one file.
     struct cl_file_t **parts;

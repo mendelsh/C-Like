@@ -415,14 +415,14 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
         // Keep the line as a comment.
         const token_t *name = &e->toks[n->name];
         copy_to(e, e->toks[n->first].start);
-        strbuf_add_str(e->out, n->kind == NODE_IMPORT ? "/* import " : "/* module ");
+        strbuf_add_str(e->out, n->kind == NODE_IMPORT ? "/* #import " : "/* #module ");
         strbuf_add(e->out, name->start, name->len);
         if (n->name_count) {                       // as alias
             const token_t *alias = &e->toks[n->names[0]];
             strbuf_add_str(e->out, " as ");
             strbuf_add(e->out, alias->start, alias->len);
         }
-        strbuf_add_str(e->out, "; */");
+        strbuf_add_str(e->out, " */");
         e->pos = e->toks[n->last].start + e->toks[n->last].len;
         return;
     }

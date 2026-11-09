@@ -1,6 +1,6 @@
 #include <stdio.h>
 
-import bits;                             // also imported by main.c-l
+#import bits                             // also imported by main.c-l
 
 int greet_count = 0;
 

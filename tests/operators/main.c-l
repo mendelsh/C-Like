@@ -2,7 +2,7 @@
 // with 1 parameter as  $f a. The module comes from the type of a.
 #include <stdio.h>
 
-import bitset;
+#import bitset
 
 int main(void) {
     bitset.t b = 0;

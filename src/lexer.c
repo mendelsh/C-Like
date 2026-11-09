@@ -191,6 +191,29 @@ static void add_token(token_list_t *out, token_t tok) {
     out->items[out->count++] = tok;
 }
 
+// At a #: is it c-like's own #module x or #import x (a bare name after
+// it; #import "x.h" and #import <x.h> are the C compilers' own)?
+// 1: yes; 0: no; -1: #module / #import with no name after it (error).
+static int cl_directive(const lexer_t *lx) {
+    size_t i = 1;
+    while (peek(lx, i) == ' ' || peek(lx, i) == '\t') i++;
+    const char *words[] = {"module", "import"};
+    for (size_t w = 0; w < 2; w++) {
+        size_t n = strlen(words[w]);
+        int same = 1;
+        for (size_t k = 0; k < n && same; k++) {
+            if (peek(lx, i + k) != words[w][k]) same = 0;
+        }
+        if (!same || is_name_char(peek(lx, i + n))) continue;
+        size_t j = i + n;
+        while (peek(lx, j) == ' ' || peek(lx, j) == '\t') j++;
+        if (is_name_start(peek(lx, j))) return 1;
+        if (w == 1 && (peek(lx, j) == '"' || peek(lx, j) == '<')) return 0;
+        return -1;
+    }
+    return 0;
+}
+
 // Reads one token at the current position (spaces already skipped).
 // Returns 0 on error.
 static int read_token(lexer_t *lx, token_t *tok) {
@@ -198,7 +221,21 @@ static int read_token(lexer_t *lx, token_t *tok) {
     unsigned line = lx->line, col = lx->col;
     size_t start = lx->pos;
 
-    if (c == '#' && lx->at_line_start) {
+    int cl = c == '#' && lx->at_line_start ? cl_directive(lx) : 0;
+    if (cl < 0) {
+        error_at(lx, line, col, "expected a module name after #module / "
+                 "#import (#import \"x.h\" is C's)");
+        return 0;
+    }
+    if (cl > 0) {
+        // #module x / #import x: the word is one name token ("#import");
+        // the rest of the line is read as normal tokens
+        advance(lx);
+        while (peek(lx, 0) == ' ' || peek(lx, 0) == '\t') advance(lx);
+        while (is_name_char(peek(lx, 0))) advance(lx);
+        tok->kind = TOK_NAME;
+
+    } else if (c == '#' && lx->at_line_start) {
         tok->kind = TOK_DIRECTIVE;
         read_directive(lx);
 
@@ -307,6 +344,14 @@ void token_list_free(token_list_t *list) {
 int tok_is(const token_t *t, const char *text) {
     size_t n = strlen(text);
     return t->len == n && memcmp(t->start, text, n) == 0;
+}
+
+int tok_is_hash(const token_t *t, const char *word) {
+    if (t->kind != TOK_NAME || t->len == 0 || t->start[0] != '#') return 0;
+    size_t i = 1;
+    while (i < t->len && (t->start[i] == ' ' || t->start[i] == '\t')) i++;
+    size_t n = strlen(word);
+    return t->len - i == n && memcmp(t->start + i, word, n) == 0;
 }
 
 const char *token_kind_name(token_kind_t kind) {

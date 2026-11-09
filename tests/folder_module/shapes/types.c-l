@@ -1,4 +1,4 @@
-module shapes;
+#module shapes
 
 #define PI_ISH 3.0
 

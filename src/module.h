@@ -5,7 +5,7 @@
 #include "lexer.h"
 #include "load.h"
 
-// Modules (see plan.c-l). bitset.c-l starts with  module bitset;
+// Modules (see plan.c-l). bitset.c-l starts with  #module bitset
 //
 //   In bitset.c-l: every top-level function, global, typedef, struct /
 //   union / enum name and enum constant gets the C name
@@ -13,16 +13,16 @@
 //   except where a local variable or parameter with the same name hides
 //   it, struct field names (p.set, struct { int set; }) and labels.
 //
-//   In a file with  import bitset;  bitset.set and bitset.t (no spaces)
+//   In a file with  #import bitset  bitset.set and bitset.t (no spaces)
 //   become one name token, written as cl_module_bitset_set.
-//     import bitset as bs;   bs.set instead (bitset.set is not known here)
-//     import bitset as _;    set and t with no prefix; a local name with
+//     #import bitset as bs   bs.set instead (bitset.set is not known here)
+//     #import bitset as _    set and t with no prefix; a local name with
 //                            the same name hides them, like above
 //
 // Not renamed yet: a struct defined inside another struct, and names
 // inside #define.
 
-// One import line: import name;  or  import name as alias;
+// One import line: #import name  or  #import name as alias
 typedef struct {
     size_t name;    // token index of the module name
     size_t alias;   // token index of the alias, or NO_TOKEN
@@ -51,7 +51,7 @@ void import_type_names(const cl_file_t *f, char ***out, size_t *count);
 // "import ... as _" module. Returns 0 on error.
 int check_open_imports(const cl_file_t *f);
 
-// After parsing: if f starts with "module x;", remembers x and the
+// After parsing: if f starts with "#module x", remembers x and the
 // top-level names (f->module, f->top). Checks that x matches the file
 // name. Returns 0 on error.
 int read_module_line(cl_file_t *f);

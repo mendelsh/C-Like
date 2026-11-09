@@ -1,4 +1,4 @@
-module shape;
+#module shape
 
 typedef struct {
     int w, h;

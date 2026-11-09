@@ -1,4 +1,4 @@
-module bits;
+#module bits
 #include <stdint.h>
 typedef uint32_t t;
 int lowest(t x, int from = 0) { for (int i = from; i < 32; i++) if (x >> i & 1) return i; return -1; }

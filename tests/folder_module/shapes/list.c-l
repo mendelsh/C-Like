@@ -1,4 +1,4 @@
-module shapes;
+#module shapes
 
 [T] struct list { T items[8]; int count; };
 

@@ -1,4 +1,4 @@
-module list;
+#module list
 
 #include <stdlib.h>
 

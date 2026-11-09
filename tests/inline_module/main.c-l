@@ -1,7 +1,7 @@
 // The test runner builds without -O: no call gets inlined there.
 #include <stdio.h>
 
-import nums;
+#import nums
 
 int main(void) {
     int (*f)(int) = nums.twice;               // its address: a real copy

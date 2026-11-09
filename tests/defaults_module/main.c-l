@@ -2,8 +2,8 @@
 // own default, written with its C names (private ones too).
 #include <stdio.h>
 #include <stdlib.h>
-import vec;
-import open as _;
+#import vec
+#import open as _
 
 int scale(int x, int by = 2, int plus = 10);     // defaults on the prototype
 int scale(int x, int by, int plus) { return x * by + plus; }

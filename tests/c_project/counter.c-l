@@ -1,5 +1,5 @@
 // A c-like module used from plain C (main.c), with counter.h from clc.
-module counter;
+#module counter
 
 typedef struct {
     int n;

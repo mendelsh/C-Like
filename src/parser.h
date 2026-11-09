@@ -20,9 +20,9 @@ typedef enum {
     // --- top level and statements (parser.c) ---
     NODE_FILE,      // the whole file; kids: functions and declarations
     NODE_FUNC,      // function definition; kid: its body (a block)
-    NODE_IMPORT,    // import name;  import name as alias;
+    NODE_IMPORT,    // #import name  #import name as alias
                     // (name: the module name, names[0]: the alias)
-    NODE_MODULE,    // module name;  (first line of a module file)
+    NODE_MODULE,    // #module name  (first line of a module file)
     NODE_GENERIC_DEF, // [T] T max(T a, T b) { ... }  kid: the function;
                     // names: the type parameters (T)
     NODE_STATIC_MARK, // "static {" or its "}" (or "};"): the items between them are

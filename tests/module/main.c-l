@@ -1,7 +1,7 @@
 // Using the bitset module: bitset.name for everything at its top level.
 #include <stdio.h>
 
-import bitset;
+#import bitset
 
 int main(void) {
     bitset.t b = 0;

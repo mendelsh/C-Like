@@ -1,1 +1,1 @@
-tests/errors/wrongname.c-l:2:8: error: the module name must match the file name: wrongname.c-l needs  module wrongname;
+tests/errors/wrongname.c-l:2:9: error: the module name must match the file name: wrongname.c-l needs  #module wrongname

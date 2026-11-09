@@ -1,8 +1,8 @@
 // import ... as bs: a shorter name.  import ... as _: no prefix at all.
 #include <stdio.h>
 
-import bitset as bs;
-import vec as _;
+#import bitset as bs
+#import vec as _
 
 static int sum(int make) {            // a parameter hides vec's make here
     return make + 1;

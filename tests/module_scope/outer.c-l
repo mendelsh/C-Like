@@ -1,5 +1,5 @@
-module outer;
-import inner;
+#module outer
+#import inner
 typedef int t;
 int value = 100;
 int use(void) {

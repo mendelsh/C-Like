@@ -1,9 +1,9 @@
 // struct / enum names and enum constants in modules get the prefix too.
 #include <stdio.h>
 
-import geo;
-import geo as _;                        // the same module without prefix
-import other;
+#import geo
+#import geo as _                        // the same module without prefix
+#import other
 
 int main(void) {
     geo.shape s = geo.make(geo.SQUARE, 3);

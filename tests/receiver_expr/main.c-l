@@ -1,7 +1,7 @@
 // Receivers on expressions: the compiler works out the expression's type.
 #include <stdio.h>
 
-import bitset;
+#import bitset
 
 struct holder {
     bitset.t bits;

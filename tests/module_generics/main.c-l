@@ -1,8 +1,8 @@
 // Generics from modules: list.t, list.push(...), and receivers on them.
 #include <stdio.h>
 
-import list;
-import other;
+#import list
+#import other
 
 struct point { int x, y; };
 

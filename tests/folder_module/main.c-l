@@ -1,8 +1,8 @@
 // A module made of a folder: shapes/area.c-l, list.c-l and types.c-l are all
-// "module shapes;" and see each other's names.
+// "#module shapes" and see each other's names.
 #include <stdio.h>
 
-import shapes;
+#import shapes
 
 // shapes has a private square(); this one is ours
 static int square(int x) { return x * x * 100; }

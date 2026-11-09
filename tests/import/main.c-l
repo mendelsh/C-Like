@@ -3,8 +3,8 @@
 // only put in once.
 #include <stdio.h>
 
-import greet;
-import bits;
+#import greet
+#import bits
 
 int main(void) {
     word_t w = rotate_word(1u);          // type and function from bits.c-l

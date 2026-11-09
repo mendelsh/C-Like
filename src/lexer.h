@@ -45,5 +45,10 @@ void token_list_free(token_list_t *list);
 // Is this token exactly this text? e.g. tok_is(t, "<<<")
 int tok_is(const token_t *t, const char *text);
 
+// Is t c-like's #word (#module, #import; "# import" too)? The lexer makes
+// these one name token when a bare name follows (#import list), and
+// reads the rest of the line as normal tokens.
+int tok_is_hash(const token_t *t, const char *word);
+
 // "NAME", "NUMBER", ... for printing.
 const char *token_kind_name(token_kind_t kind);

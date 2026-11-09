@@ -1,5 +1,5 @@
 // A module with everything a .h shows (clc -print-h, step 18c).
-module hmod;
+#module hmod
 
 #include <stdint.h>
 

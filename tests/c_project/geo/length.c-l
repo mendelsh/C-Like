@@ -1,4 +1,4 @@
-module geo;
+#module geo
 
 static double sq(double v) { return v * v; }
 

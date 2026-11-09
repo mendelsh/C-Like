@@ -464,7 +464,7 @@ static cl_file_t *load(program_t *prog, const char *path,
 static cl_file_t *load_folder(program_t *prog, const char *dir,
                               const cl_file_t *from, const token_t *from_tok);
 
-// import name;  in f: loads name.c-l next to f, or else the folder name/.
+// #import name  in f: loads name.c-l next to f, or else the folder name/.
 static cl_file_t *load_import(program_t *prog, cl_file_t *f,
                               const token_t *name) {
     char *p = import_path(f->path, name);
@@ -564,7 +564,7 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
             const char *start = end;
             while (start > f->path && start[-1] != '/') start--;
             fprintf(stderr, "%s: error: every file in a module folder starts "
-                    "with  module %.*s;\n", f->path, (int)(end - start), start);
+                    "with  #module %.*s\n", f->path, (int)(end - start), start);
             ok = 0;
         }
     }
@@ -625,7 +625,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     return load_group(prog, &f, 1) ? f : NULL;
 }
 
-// import bitset;  with a folder bitset/: all its .c-l files are one
+// #import bitset  with a folder bitset/: all its .c-l files are one
 // module. Returns its first file (they all have f->parts).
 static cl_file_t *load_folder(program_t *prog, const char *dir,
                               const cl_file_t *from, const token_t *from_tok) {

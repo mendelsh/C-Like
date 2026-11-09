@@ -1,4 +1,4 @@
-module vec;
+#module vec
 
 typedef struct {
     int x, y;

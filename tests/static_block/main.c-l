@@ -1,7 +1,7 @@
 // static { } blocks: private in a module, static in C.
 #include <stdio.h>
 
-import counter as _;
+#import counter as _
 
 // counter has a private helper and total too: no clash with these
 static int helper(int x) { return x + 1; }

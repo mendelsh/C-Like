@@ -1,7 +1,7 @@
 // Default values for receivers, $ operators and generics (step 19c).
 #include <stdio.h>
-import bits;
-import list;
+#import bits
+#import list
 
 [T] T clamp(T x, T lo = (T)0, T hi = (T)100) { return x < lo ? lo : x > hi ? hi : x; }
 

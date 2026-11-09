@@ -1,5 +1,5 @@
 // helper module for the static (private) error tests
-module priv;
+#module priv
 
 typedef int t;
 

@@ -1,2 +1,2 @@
-module open;
+#module open
 int bump(int x, int by = 1) { return x + by; }

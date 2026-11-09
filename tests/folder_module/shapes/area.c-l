@@ -1,5 +1,5 @@
 // one file of the folder module shapes: uses names from the others
-module shapes;
+#module shapes
 
 static double square(double x) { return x * x; }   // private to shapes
 

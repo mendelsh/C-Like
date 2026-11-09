@@ -1,5 +1,5 @@
 // helper module for the error tests: generics
-module glist;
+#module glist
 
 [T] struct t {
     T *items;

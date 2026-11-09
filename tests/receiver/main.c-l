@@ -2,8 +2,8 @@
 // that module's type. & and * are added as needed.
 #include <stdio.h>
 
-import bitset;
-import vec as _;
+#import bitset
+#import vec as _
 
 struct ops {
     int (*run)(int);                    // a normal C function pointer field
