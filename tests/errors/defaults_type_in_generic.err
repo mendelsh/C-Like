@@ -1,0 +1,1 @@
+tests/errors/defaults_type_in_generic.c-l:3:35: error: clamp: a default value that uses a type name can't be filled in inside a generic yet; pass that argument

@@ -1681,6 +1681,153 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
     return 1;
 }
 
+// ------------------------------------------------------------------
+// Default parameter values: int f(int a, int b = 2), then f(1) is f(1, 2)
+// ------------------------------------------------------------------
+
+// The function (or its declaration) named like t that has default values,
+// in g's module (g, or any file of a folder module). Sets *owner.
+static const node_t *defaults_in(const cl_file_t *g, const token_t *t,
+                                 const cl_file_t **owner) {
+    for (size_t p = 0; p < part_count(g); p++) {
+        const cl_file_t *h = part_of(g, p);
+        if (!h->tree) continue;
+        for (size_t i = 0; i < h->tree->kid_count; i++) {
+            const node_t *n = h->tree->kids[i];
+            if (!n->defaults) continue;
+            size_t name = n->kind == NODE_FUNC ? n->name : n->defaults_for;
+            if (name != NO_TOKEN && same_text(&h->tokens.items[name], t)) {
+                *owner = h;
+                return n;
+            }
+        }
+    }
+    return NULL;
+}
+
+// The declaration with default values of the function called as callee
+// (make, vec.make, or a module name), or NULL. Sets *owner.
+static const node_t *call_defaults(walker_t *w, const node_t *callee,
+                                   const cl_file_t **owner) {
+    if (callee->kind != NODE_NAME) return NULL;
+    size_t i = callee->first;
+    const token_t *t = &w->toks[i];
+    if (find_var(w, t)) return NULL;                 // a function pointer
+    const char *dot = memchr(t->start, '.', t->len);
+    if (dot) {                                       // vec.make
+        size_t plen = (size_t)(dot - t->start);
+        token_t rest = *t;
+        rest.start = dot + 1;
+        rest.len = t->len - plen - 1;
+        for (size_t k = 0; k < w->f->imp_count; k++) {
+            const char *p = w->f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
+                return defaults_in(w->f->imp_modules[k], &rest, owner);
+            }
+        }
+        return NULL;
+    }
+    const char *c = module_c_name(w->f, i);
+    if (c) {                                         // a module's name
+        for (size_t k = 0; k < seen_count(w->f); k++) {
+            const cl_file_t *g = seen_file(w->f, k);
+            if (!g->module || !is_c_name(c, g->module, t)) continue;
+            const node_t *d = defaults_in(g, t, owner);
+            if (d) return d;
+        }
+        return NULL;
+    }
+    return defaults_in(w->f, t, owner);              // a C function here
+}
+
+// The C text of default value d (in file g): its tokens with g's C names.
+// In a generic's default (gdef), its type names are written as texts
+// (T -> int); *uses_type is set then.
+static void default_text(const cl_file_t *g, const node_t *d,
+                         const node_t *gdef, char *const *texts, strbuf_t *b,
+                         int *uses_type) {
+    const token_t *toks = g->tokens.items;
+    for (size_t t = d->first; t <= d->last; t++) {
+        const char *r = g->replace ? g->replace[t] : NULL;
+        for (size_t k = 0; gdef && toks[t].kind == TOK_NAME && k < gdef->name_count; k++) {
+            if (same_text(&toks[t], &toks[gdef->names[k]])) {
+                r = texts[k];                        // T -> int
+                *uses_type = 1;
+            }
+        }
+        if (r && !*r) continue;
+        if (t > d->first && toks[t].start > toks[t - 1].start + toks[t - 1].len) {
+            strbuf_add_str(b, " ");
+        }
+        if (r) strbuf_add_str(b, r);
+        else strbuf_add(b, toks[t].start, toks[t].len);
+    }
+}
+
+// The missing arguments of a call with nargs arguments to the function
+// (or declaration) d with default values, in file g: ", 2, 3" into out
+// (nothing if none is missing). For a generic (gdef), gtypes are its
+// types. err_tok: where to report. Returns 0 on error.
+static int defaults_text(walker_t *w, const node_t *d, const cl_file_t *g,
+                         const node_t *gdef, const ctype_t *gtypes,
+                         size_t nargs, size_t err_tok, strbuf_t *out) {
+    if (nargs >= d->param_count) return 1;
+    char *texts[MAX_TYPE_PARAMS];
+    if (gdef) type_texts(gtypes, gdef->name_count, texts);
+    int ok = 1, uses_type = 0;
+    const token_t *name = &w->toks[err_tok];
+    char msg[300];
+    for (size_t k = nargs; k < d->param_count; k++) {
+        if (!d->defaults[k]) {
+            size_t need = 0;                 // the parameters with no default
+            while (need < d->param_count && !d->defaults[need]) need++;
+            snprintf(msg, sizeof msg, "%.*s needs at least %zu argument%s, "
+                     "but this call has %zu", (int)name->len, name->start,
+                     need, need == 1 ? "" : "s", nargs);
+            error_w(w, err_tok, msg);
+            ok = 0;
+            break;
+        }
+        if (k > 0) strbuf_add_str(out, ", ");
+        default_text(g, d->defaults[k], gdef, texts, out, &uses_type);
+    }
+    if (ok && uses_type && w->in_generic) {
+        // its T is the outer generic's T here: one text can't fit every
+        // version (not supported yet)
+        snprintf(msg, sizeof msg, "%.*s: a default value that uses a type "
+                 "name can't be filled in inside a generic yet; pass that "
+                 "argument", (int)name->len, name->start);
+        error_w(w, err_tok, msg);
+        ok = 0;
+    }
+    if (gdef) {
+        for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
+    }
+    return ok;
+}
+
+// f(1) with  int f(int a, int b = 2, int c = 3)  ->  f(1, 2, 3)
+// (also [int]clamp(5) and clamp(5): T worked out from the arguments)
+static void fill_defaults(walker_t *w, const node_t *call) {
+    const node_t *callee = call->kids[0];
+    const cl_file_t *g;
+    const node_t *gdef = NULL, *d;
+    ctype_t types[MAX_TYPE_PARAMS];
+    if (generic_call(w, call, &g, &gdef, types, 0)) {
+        d = gdef->kids[0];
+    } else {
+        gdef = NULL;
+        d = call_defaults(w, callee, &g);
+    }
+    if (!d || !d->defaults) return;
+    size_t name = callee->kind == NODE_INSTANCE ? callee->name : callee->first;
+    strbuf_t b = {0};
+    if (defaults_text(w, d, g, gdef, types, call->kid_count - 1, name, &b) && b.len) {
+        wrap_token(w, call->last, b.data, "");       // before the )
+    }
+    strbuf_free(&b);
+}
+
 // x.set(3)  ->  cl_module_m_set(&x, 3)
 static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
@@ -1745,6 +1892,18 @@ static void receiver_call(walker_t *w, const node_t *call) {
     set_token(w, callee->op, "");                         // .
     set_token(w, name, "");                               // set
     set_token(w, callee->last + 1, call->kid_count > 1 ? ", " : "");   // (
+
+    // default values: v.reserve() with reserve(t *v, size_t n = 8)
+    const cl_file_t *dg = fo;
+    const node_t *d = gdef ? gdef->kids[0] : defaults_in(m, nt, &dg);
+    ctype_t types[MAX_TYPE_PARAMS];
+    if (!d || !d->defaults) return;
+    if (gdef && !work_out(w, fo, gdef, args, nargs, 1, name, types, 0)) return;
+    strbuf_t b = {0};
+    if (defaults_text(w, d, dg, gdef, types, nargs, name, &b) && b.len) {
+        wrap_token(w, call->last, b.data, "");           // before the )
+    }
+    strbuf_free(&b);
 }
 
 // a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
@@ -1800,7 +1959,19 @@ static void operator_call(walker_t *w, const node_t *n) {
         return;
     }
     size_t need = binary ? 2 : 1;
-    if (func->name_count != need) {
+    // more parameters are fine if they have default values ($lsb x with
+    // lsb(t x, int from = 0))
+    const cl_file_t *dg = fo;
+    const node_t *d = gdef ? gdef->kids[0] : defaults_in(m, &fn, &dg);
+    if (d && !d->defaults) d = NULL;
+    int fits = func->name_count == need;
+    if (d && d->param_count > need) {
+        fits = 1;
+        for (size_t k = need; k < d->param_count; k++) {
+            if (!d->defaults[k]) fits = 0;
+        }
+    }
+    if (!fits) {
         snprintf(msg, sizeof msg, "%.*s has %zu parameter%s, but %s needs a "
                  "function with %zu (%s)", (int)fn.len, fn.start,
                  func->name_count, func->name_count == 1 ? "" : "s",
@@ -1817,13 +1988,27 @@ static void operator_call(walker_t *w, const node_t *n) {
              start_call(w, m, cname.data, pt, &fn, x, xt, n->op, use);
     strbuf_free(&cname);
     if (!ok) return;
+    strbuf_t end = {0};                     // the default values, then )
+    if (d) {
+        ctype_t types[MAX_TYPE_PARAMS];
+        if (gdef && !work_out(w, fo, gdef, (const node_t *const *)n->kids,
+                              n->kid_count, 1, n->op, types, 0)) {
+            return;
+        }
+        if (!defaults_text(w, d, dg, gdef, types, need, n->op, &end)) {
+            strbuf_free(&end);
+            return;
+        }
+    }
+    strbuf_add_str(&end, ")");
     if (binary) {
         set_token(w, n->op, ",");                         // $set -> ,
-        wrap_token(w, n->kids[1]->last, "", ")");
+        wrap_token(w, n->kids[1]->last, "", end.data);
     } else {
         set_token(w, n->op, "");                          // $lsb (now before a)
-        wrap_token(w, x->last, "", ")");
+        wrap_token(w, x->last, "", end.data);
     }
+    strbuf_free(&end);
 }
 
 // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
@@ -1881,107 +2066,6 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
         set_token(w, callee->first, cname);
     }
     for (size_t k = 0; k < def->name_count; k++) free(texts[k]);
-}
-
-// ------------------------------------------------------------------
-// Default parameter values: int f(int a, int b = 2), then f(1) is f(1, 2)
-// ------------------------------------------------------------------
-
-// The function (or its declaration) named like t that has default values,
-// in g's module (g, or any file of a folder module). Sets *owner.
-static const node_t *defaults_in(const cl_file_t *g, const token_t *t,
-                                 const cl_file_t **owner) {
-    for (size_t p = 0; p < part_count(g); p++) {
-        const cl_file_t *h = part_of(g, p);
-        if (!h->tree) continue;
-        for (size_t i = 0; i < h->tree->kid_count; i++) {
-            const node_t *n = h->tree->kids[i];
-            if (!n->defaults) continue;
-            size_t name = n->kind == NODE_FUNC ? n->name : n->defaults_for;
-            if (name != NO_TOKEN && same_text(&h->tokens.items[name], t)) {
-                *owner = h;
-                return n;
-            }
-        }
-    }
-    return NULL;
-}
-
-// The declaration with default values of the function called as callee
-// (make, vec.make, or a module name), or NULL. Sets *owner.
-static const node_t *call_defaults(walker_t *w, const node_t *callee,
-                                   const cl_file_t **owner) {
-    if (callee->kind != NODE_NAME) return NULL;
-    size_t i = callee->first;
-    const token_t *t = &w->toks[i];
-    if (find_var(w, t)) return NULL;                 // a function pointer
-    const char *dot = memchr(t->start, '.', t->len);
-    if (dot) {                                       // vec.make
-        size_t plen = (size_t)(dot - t->start);
-        token_t rest = *t;
-        rest.start = dot + 1;
-        rest.len = t->len - plen - 1;
-        for (size_t k = 0; k < w->f->imp_count; k++) {
-            const char *p = w->f->imp_prefixes[k];
-            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
-                return defaults_in(w->f->imp_modules[k], &rest, owner);
-            }
-        }
-        return NULL;
-    }
-    const char *c = module_c_name(w->f, i);
-    if (c) {                                         // a module's name
-        for (size_t k = 0; k < seen_count(w->f); k++) {
-            const cl_file_t *g = seen_file(w->f, k);
-            if (!g->module || !is_c_name(c, g->module, t)) continue;
-            const node_t *d = defaults_in(g, t, owner);
-            if (d) return d;
-        }
-        return NULL;
-    }
-    return defaults_in(w->f, t, owner);              // a C function here
-}
-
-// The C text of default value d (in file g): its tokens with g's C names.
-static void default_text(const cl_file_t *g, const node_t *d, strbuf_t *b) {
-    const token_t *toks = g->tokens.items;
-    for (size_t t = d->first; t <= d->last; t++) {
-        const char *r = g->replace ? g->replace[t] : NULL;
-        if (r && !*r) continue;
-        if (t > d->first && toks[t].start > toks[t - 1].start + toks[t - 1].len) {
-            strbuf_add_str(b, " ");
-        }
-        if (r) strbuf_add_str(b, r);
-        else strbuf_add(b, toks[t].start, toks[t].len);
-    }
-}
-
-// f(1) with  int f(int a, int b = 2, int c = 3)  ->  f(1, 2, 3)
-static void fill_defaults(walker_t *w, const node_t *call) {
-    const cl_file_t *g;
-    const node_t *d = call_defaults(w, call->kids[0], &g);
-    if (!d) return;
-    size_t nargs = call->kid_count - 1;
-    if (nargs >= d->param_count) return;
-    strbuf_t b = {0};
-    for (size_t k = nargs; k < d->param_count; k++) {
-        if (!d->defaults[k]) {
-            const token_t *name = &w->toks[call->kids[0]->first];
-            size_t need = 0;                 // the parameters with no default
-            while (need < d->param_count && !d->defaults[need]) need++;
-            char msg[200];
-            snprintf(msg, sizeof msg, "%.*s needs at least %zu argument%s, "
-                     "but this call has %zu", (int)name->len, name->start,
-                     need, need == 1 ? "" : "s", nargs);
-            error_w(w, call->kids[0]->first, msg);
-            strbuf_free(&b);
-            return;
-        }
-        if (k > 0) strbuf_add_str(&b, ", ");
-        default_text(g, d->defaults[k], &b);
-    }
-    wrap_token(w, call->last, b.data, "");           // before the )
-    strbuf_free(&b);
 }
 
 // The start of the part of declaration d (after a , at depth 0) that

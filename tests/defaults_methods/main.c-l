@@ -1,0 +1,20 @@
+// Default values for receivers, $ operators and generics (step 19c).
+#include <stdio.h>
+import bits;
+import list;
+
+[T] T clamp(T x, T lo = (T)0, T hi = (T)100) { return x < lo ? lo : x > hi ? hi : x; }
+
+int main(void) {
+    bits.t b = 0;
+    b = b.with(3);                 // receiver: with(b, 3, 1)
+    b = b $with 6;                 // operator: with(b, 6, 1)
+    printf("%d %d %d %d\n", $lowest b, b.lowest(4), b.count(), b.count(4));
+    [int]list.t l = {0};
+    l.push(7);
+    l.push(9, 2);
+    list.push(&l, 1);
+    printf("%d %d %d\n", l.count, l.items[2], l.items[3]);
+    printf("%d %g %ld\n", clamp(150), clamp(-2.5), [long]clamp(50, 60));
+    return 0;
+}
