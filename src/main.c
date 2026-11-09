@@ -289,6 +289,7 @@ int main(int argc, char **argv) {
     program_free(&prog);
 
     strbuf_t c = {0};
+    strbuf_add_str(&c, CL_BUILTIN_INCLUDES);     // bool, int32_t, size_t, ...
     if (uses_rotate) emit_helpers(&c);
     if (body.len) strbuf_add(&c, body.data, body.len);
     strbuf_free(&body);

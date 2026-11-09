@@ -978,7 +978,7 @@ int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
     strbuf_add_str(out, guard.data);
     strbuf_add_str(out, "\n#define ");
     strbuf_add_str(out, guard.data);
-    strbuf_add_str(out, "\n");
+    strbuf_add_str(out, "\n\n" CL_BUILTIN_INCLUDES);   // bool, int32_t, ...
 
     // the modules it imports: their own .h (made the same way)
     for (size_t i = 0; i < count; i++) {

@@ -3,6 +3,10 @@
 #ifndef CL_MODULE_HMOD_H
 #define CL_MODULE_HMOD_H
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
 #include <stdint.h>
 #define HMOD_MAX 4
 

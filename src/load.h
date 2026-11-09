@@ -121,7 +121,14 @@ cl_file_t *part_of(const cl_file_t *f, size_t k);
 // Are a and b files of the same module (or the same file)?
 int same_module(const cl_file_t *a, const cl_file_t *b);
 
-// The file ending of c-like files (not .c-l: that is OpenCL's).
+// Headers every .c-l file has without #include (like C23's bool): the C
+// output starts with them, and clc knows their names (bool, int32_t,
+// size_t, NULL, ...).
+#define CL_BUILTIN_INCLUDES \
+    "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n"
+extern const char *const cl_builtin_headers[3];
+
+// The file ending of c-like files (not .cl: that is OpenCL's).
 #define CL_EXT ".c-l"
 #define CL_EXT_LEN 4
 
