@@ -126,6 +126,10 @@ static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     if (is_rotate(n, toks)) found |= HAS_ROTATE;
     if (n->kind == NODE_DEFER) found |= HAS_DEFER;
     if (n->kind == NODE_IMPORT || n->kind == NODE_MODULE) found |= HAS_IMPORT;
+    if (n->kind == NODE_RETURN && n->kid_count &&
+        n->kids[0]->kind == NODE_INIT_LIST) {
+        found |= HAS_RETURN_LIST;
+    }
 
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
@@ -308,7 +312,77 @@ static void emit_rotate(emitter_t *e, node_t *n) {
     strbuf_add_str(e->out, ")");
 }
 
+int return_type_text(emitter_t *e, const node_t *func, strbuf_t *out) {
+    if (!func || func->name == NO_TOKEN) return 0;
+
+    for (size_t i = func->first; i < func->name; i++) {
+        const token_t *t = &e->toks[i];
+
+        if (t->kind == TOK_NAME &&
+            (tok_is(t, "static") || tok_is(t, "inline") ||
+             tok_is(t, "__inline") || tok_is(t, "__inline__") ||
+             tok_is(t, "extern") || tok_is(t, "_Noreturn") ||
+             tok_is(t, "noreturn"))) {
+            continue;
+        }
+        if (t->kind == TOK_NAME &&
+            (tok_is(t, "__attribute__") || tok_is(t, "__declspec"))) {
+            // skip the ( ... ) after it
+            int depth = 0;
+            for (i++; i < func->name; i++) {
+                if (tok_is(&e->toks[i], "(")) depth++;
+                if (tok_is(&e->toks[i], ")") && --depth == 0) break;
+            }
+            continue;
+        }
+        const char *r = token_replacement(e, i);   // T in a generic copy too
+        if (r && strncmp(r, "static ", 7) == 0) r += 7;   // static { } block
+        if (r && !*r) continue;                    // [T] of [T]pair
+        if (!r && t->kind == TOK_PUNCT && !tok_is(t, "*")) return 0;
+
+        if (out->len) strbuf_add_str(out, " ");
+        if (r) strbuf_add_str(out, r);
+        else strbuf_add(out, t->start, t->len);
+    }
+    return out->len > 0;
+}
+
+// return { ... };  ->  return (T){ ... };  with T the function's type
+static void emit_return_list(emitter_t *e, node_t *n) {
+    node_t *list = n->kids[0];
+    copy_tokens(e, n->first, list->first);           // return
+    copy_to(e, e->toks[list->first].start);
+    strbuf_t type = {0};
+    if (!return_type_text(e, e->func, &type)) {
+        emit_error(e, list->first, "can't tell this function's return type "
+                   "for return { ... }; write it: return (type){ ... }");
+    } else if (strcmp(type.data, "void") == 0) {
+        emit_error(e, list->first, "return { ... } in a function that "
+                   "returns void");
+    } else {
+        strbuf_add_str(e->out, "(");
+        strbuf_add(e->out, type.data, type.len);
+        strbuf_add_str(e->out, ")");
+    }
+    strbuf_free(&type);
+    emit_node(e, list);
+    copy_tokens(e, list->last + 1, n->last + 1);     // ;
+}
+
+static void emit_node_inner(emitter_t *e, node_t *n);
+
 void emit_node(emitter_t *e, node_t *n) {
+    if (n->kind != NODE_FUNC) {
+        emit_node_inner(e, n);
+        return;
+    }
+    node_t *outer = e->func;                         // for return { ... }
+    e->func = n;
+    emit_node_inner(e, n);
+    e->func = outer;
+}
+
+static void emit_node_inner(emitter_t *e, node_t *n) {
     if (!(n->flags & NEEDS_REWRITE)) {
         copy_tokens(e, n->first, n->last + 1);
         return;
@@ -336,6 +410,11 @@ void emit_node(emitter_t *e, node_t *n) {
     }
     if (n->kind == NODE_FUNC && (n->flags & HAS_DEFER)) {
         emit_func_with_defer(e, n);
+        return;
+    }
+    if (n->kind == NODE_RETURN && (n->flags & HAS_RETURN_LIST) &&
+        n->kid_count && n->kids[0]->kind == NODE_INIT_LIST) {
+        emit_return_list(e, n);
         return;
     }
 

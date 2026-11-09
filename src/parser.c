@@ -779,7 +779,14 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
         size_t stop = find_stop(p, i + 1, ";", NULL);
         if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
         n = new_node(NODE_RETURN, i, stop);
-        if (stop > i + 1 && !add_expr(p, i + 1, stop - 1, n)) goto fail;
+        if (stop > i + 1 && is_punct(&p->toks[i + 1], "{")) {
+            // return { ... };  (c-like: the type is the function's)
+            node_t *list = parse_init_range(p, i + 1, stop - 1);
+            if (!list) goto fail;
+            add_kid(n, list);
+        } else if (stop > i + 1 && !add_expr(p, i + 1, stop - 1, n)) {
+            goto fail;
+        }
         i = stop + 1;
     } else if (is_name(t, "break") || is_name(t, "continue")) {
         if (!expect(p, i + 1, ";")) return NULL;

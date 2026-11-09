@@ -1,0 +1,1 @@
+tests/errors/return_list_void.c-l:1:23: error: return { ... } in a function that returns void

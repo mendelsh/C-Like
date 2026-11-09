@@ -168,43 +168,6 @@ static void emit_defers(emitter_t *e, const scope_t *s, jump_t jump,
 // Statements
 // ------------------------------------------------------------------
 
-// Writes the function's return type (the tokens before its name, without
-// static / inline / extern / attributes) to out.
-// Returns 0 if it can't tell, e.g. for int (*f(void))(int).
-static int get_return_type(emitter_t *e, strbuf_t *out) {
-    node_t *func = e->func;
-    if (func->name == NO_TOKEN) return 0;
-
-    for (size_t i = func->first; i < func->name; i++) {
-        const token_t *t = &e->toks[i];
-
-        if (t->kind == TOK_NAME &&
-            (tok_is(t, "static") || tok_is(t, "inline") ||
-             tok_is(t, "__inline") || tok_is(t, "__inline__") ||
-             tok_is(t, "extern") || tok_is(t, "_Noreturn") ||
-             tok_is(t, "noreturn"))) {
-            continue;
-        }
-        if (t->kind == TOK_NAME &&
-            (tok_is(t, "__attribute__") || tok_is(t, "__declspec"))) {
-            // skip the ( ... ) after it
-            int depth = 0;
-            for (i++; i < func->name; i++) {
-                if (tok_is(&e->toks[i], "(")) depth++;
-                if (tok_is(&e->toks[i], ")") && --depth == 0) break;
-            }
-            continue;
-        }
-        if (t->kind == TOK_PUNCT && !tok_is(t, "*")) return 0;
-
-        if (out->len) strbuf_add_str(out, " ");
-        const char *r = token_replacement(e, i);   // T in a generic copy too
-        if (r) strbuf_add_str(out, r);
-        else strbuf_add(out, t->start, t->len);
-    }
-    return out->len > 0;
-}
-
 // return;   return x;
 static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
     if (!has_defers_to_run(scope, JUMP_RETURN)) {
@@ -227,7 +190,7 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
     }
 
     strbuf_t type = {0};
-    if (!get_return_type(e, &type)) {
+    if (!return_type_text(e, e->func, &type)) {
         emit_error(e, n->first, "defer: can't tell this function's return "
                    "type, so return with a value isn't supported here");
         strbuf_free(&type);
@@ -244,9 +207,13 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
         strbuf_add_str(e->out, " ");
         add_internal(e, "ret = (");
     }
-    strbuf_free(&type);
-
     e->pos = e->toks[value->first].start;
+    if (value->kind == NODE_INIT_LIST && !is_void) {   // return { ... };
+        strbuf_add_str(e->out, "(");
+        strbuf_add(e->out, type.data, type.len);
+        strbuf_add_str(e->out, ")");
+    }
+    strbuf_free(&type);
     emit_node(e, value);
     skip_spaces_to(e, semi->start);
     strbuf_add_str(e->out, ");");

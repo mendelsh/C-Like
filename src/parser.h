@@ -38,7 +38,7 @@ typedef enum {
     NODE_CASE,      // case X:  kid: X  (the code after it is a sibling)
     NODE_DEFAULT,   // default:
     NODE_LABEL,     // name:
-    NODE_RETURN,    // kid: [value]
+    NODE_RETURN,    // kid: [value]  (return { ... }: an INIT_LIST)
     NODE_BREAK,
     NODE_CONTINUE,
     NODE_GOTO,      // goto name;  (goto *p; has the expression as kid)

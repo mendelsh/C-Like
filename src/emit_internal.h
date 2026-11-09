@@ -11,10 +11,11 @@ enum {
     NEEDS_CONST = 2,  // C needs a constant here (file level, static, case)
     HAS_DEFER = 4,    // this node or a node inside it is a defer
     HAS_IMPORT = 8,   // this node or a node inside it is an import
+    HAS_RETURN_LIST = 16, // ... is a return { ... }  (gets its type)
 };
 
 // Any of these: the node can't simply be copied.
-#define NEEDS_REWRITE (HAS_ROTATE | HAS_DEFER | HAS_IMPORT)
+#define NEEDS_REWRITE (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST)
 
 typedef struct {
     const char *path;
@@ -23,7 +24,7 @@ typedef struct {
     strbuf_t *out;
     const char *pos;   // everything in src before pos is already written
     char *const *replace; // per token: written instead of it (or NULL)
-    node_t *func;      // the function being written (for defer), or NULL
+    node_t *func;      // the function being written, or NULL
     int failed;        // an error was printed
 
     // Writing a copy of a generic function (generics.h): its type names
@@ -72,6 +73,11 @@ void skip_spaces_to(emitter_t *e, const char *to);
 
 // Writes the tokens of n, rewriting what needs rewriting inside it.
 void emit_node(emitter_t *e, node_t *n);
+
+// Writes function func's return type (the tokens before its name, without
+// static / inline / extern / attributes; a generic copy's with its types)
+// to out. Returns 0 if it can't tell, e.g. for int (*f(void))(int).
+int return_type_text(emitter_t *e, const node_t *func, strbuf_t *out);
 
 // --- defer.c ---
 // Writes a function that uses defer.

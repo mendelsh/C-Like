@@ -1,0 +1,26 @@
+// return { ... }: the type is the function's return type (step 20).
+#include <stdio.h>
+
+struct point { int x, y; };
+
+[T] struct pair { T a, b; };
+
+static {
+    point origin(void) { return { 0, 0 }; }
+}
+
+point at(int x, int y) {
+    defer printf("made %d,%d\n", x, y);       // with defer too
+    return { .x = x, .y = y };
+}
+
+[T] [T]pair both(T v) { return { v, v }; }   // each version its own type
+
+unsigned long two(void) { return { 2 }; }
+
+int main(void) {
+    point p = at(3, 4), o = origin();
+    [double]pair d = both(1.5);
+    printf("%d %d %d %g %lu\n", p.x + p.y, o.x, o.y, d.a + d.b, two());
+    return 0;
+}
