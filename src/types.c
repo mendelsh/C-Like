@@ -1883,6 +1883,107 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
     for (size_t k = 0; k < def->name_count; k++) free(texts[k]);
 }
 
+// ------------------------------------------------------------------
+// Default parameter values: int f(int a, int b = 2), then f(1) is f(1, 2)
+// ------------------------------------------------------------------
+
+// The function (or its declaration) named like t that has default values,
+// in g's module (g, or any file of a folder module). Sets *owner.
+static const node_t *defaults_in(const cl_file_t *g, const token_t *t,
+                                 const cl_file_t **owner) {
+    for (size_t p = 0; p < part_count(g); p++) {
+        const cl_file_t *h = part_of(g, p);
+        if (!h->tree) continue;
+        for (size_t i = 0; i < h->tree->kid_count; i++) {
+            const node_t *n = h->tree->kids[i];
+            if (!n->defaults) continue;
+            size_t name = n->kind == NODE_FUNC ? n->name : n->defaults_for;
+            if (name != NO_TOKEN && same_text(&h->tokens.items[name], t)) {
+                *owner = h;
+                return n;
+            }
+        }
+    }
+    return NULL;
+}
+
+// The declaration with default values of the function called as callee
+// (make, vec.make, or a module name), or NULL. Sets *owner.
+static const node_t *call_defaults(walker_t *w, const node_t *callee,
+                                   const cl_file_t **owner) {
+    if (callee->kind != NODE_NAME) return NULL;
+    size_t i = callee->first;
+    const token_t *t = &w->toks[i];
+    if (find_var(w, t)) return NULL;                 // a function pointer
+    const char *dot = memchr(t->start, '.', t->len);
+    if (dot) {                                       // vec.make
+        size_t plen = (size_t)(dot - t->start);
+        token_t rest = *t;
+        rest.start = dot + 1;
+        rest.len = t->len - plen - 1;
+        for (size_t k = 0; k < w->f->imp_count; k++) {
+            const char *p = w->f->imp_prefixes[k];
+            if (p && strlen(p) == plen && memcmp(p, t->start, plen) == 0) {
+                return defaults_in(w->f->imp_modules[k], &rest, owner);
+            }
+        }
+        return NULL;
+    }
+    const char *c = module_c_name(w->f, i);
+    if (c) {                                         // a module's name
+        for (size_t k = 0; k < seen_count(w->f); k++) {
+            const cl_file_t *g = seen_file(w->f, k);
+            if (!g->module || !is_c_name(c, g->module, t)) continue;
+            const node_t *d = defaults_in(g, t, owner);
+            if (d) return d;
+        }
+        return NULL;
+    }
+    return defaults_in(w->f, t, owner);              // a C function here
+}
+
+// The C text of default value d (in file g): its tokens with g's C names.
+static void default_text(const cl_file_t *g, const node_t *d, strbuf_t *b) {
+    const token_t *toks = g->tokens.items;
+    for (size_t t = d->first; t <= d->last; t++) {
+        const char *r = g->replace ? g->replace[t] : NULL;
+        if (r && !*r) continue;
+        if (t > d->first && toks[t].start > toks[t - 1].start + toks[t - 1].len) {
+            strbuf_add_str(b, " ");
+        }
+        if (r) strbuf_add_str(b, r);
+        else strbuf_add(b, toks[t].start, toks[t].len);
+    }
+}
+
+// f(1) with  int f(int a, int b = 2, int c = 3)  ->  f(1, 2, 3)
+static void fill_defaults(walker_t *w, const node_t *call) {
+    const cl_file_t *g;
+    const node_t *d = call_defaults(w, call->kids[0], &g);
+    if (!d) return;
+    size_t nargs = call->kid_count - 1;
+    if (nargs >= d->param_count) return;
+    strbuf_t b = {0};
+    for (size_t k = nargs; k < d->param_count; k++) {
+        if (!d->defaults[k]) {
+            const token_t *name = &w->toks[call->kids[0]->first];
+            size_t need = 0;                 // the parameters with no default
+            while (need < d->param_count && !d->defaults[need]) need++;
+            char msg[200];
+            snprintf(msg, sizeof msg, "%.*s needs at least %zu argument%s, "
+                     "but this call has %zu", (int)name->len, name->start,
+                     need, need == 1 ? "" : "s", nargs);
+            error_w(w, call->kids[0]->first, msg);
+            strbuf_free(&b);
+            return;
+        }
+        if (k > 0) strbuf_add_str(&b, ", ");
+        default_text(g, d->defaults[k], &b);
+    }
+    wrap_token(w, call->last, b.data, "");           // before the )
+    strbuf_free(&b);
+}
+
 // The start of the part of declaration d (after a , at depth 0) that
 // holds token `name`.
 static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
@@ -1958,6 +2059,7 @@ static void visit_node(walker_t *w, const node_t *n) {
         } else {
             for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
             if (!w->print) generic_call_rewrite(w, n);
+            if (!w->print) fill_defaults(w, n);
         }
         return;
     }

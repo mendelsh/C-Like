@@ -544,6 +544,7 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
                 if (tmp.defaults || !decl->defaults) {
                     decl->defaults = tmp.defaults;
                     decl->param_count = tmp.param_count;
+                    decl->defaults_for = func_name;
                 }
             }
             size_t close = match_group(p, i);

@@ -1,0 +1,1 @@
+tests/errors/defaults_too_few.c-l:3:25: error: f needs at least 2 arguments, but this call has 1

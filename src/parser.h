@@ -95,6 +95,7 @@ struct node_t {
     // expression, not a kid), or NULL. defaults is NULL if none has one.
     node_t **defaults;
     size_t param_count;   // how many parameters (... not counted)
+    size_t defaults_for;  // DECL: the name token of that function
 };
 
 // Returns the tree, or NULL on error (after printing

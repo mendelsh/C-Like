@@ -27,24 +27,34 @@ file
     block  (line 13)
       return  (line 13)
         name  n
-  function main  (lines 15-18)
-    block  (lines 15-18)
+  function main  (lines 15-19)
+    block  (lines 15-19)
       call
         name  printf
-        string  "%d %d %d\n"
+        string  "%d %d %d %d\n"
+        call
+          name  scale
+          number  1
+        call
+          name  scale
+          number  1
+          number  3
         call
           name  scale
           number  1
           number  2
           number  3
         call
+          name  count
+          number  1
+          number  2
+      call
+        name  printf
+        string  "%d\n"
+        call
           name  clamp
           number  150
           number  0
           number  100
-        call
-          name  count
-          number  1
-          number  2
-      return  (line 17)
+      return  (line 18)
         number  0

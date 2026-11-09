@@ -1,0 +1,6 @@
+module vec;
+#include <stdlib.h>
+typedef struct { int *items; size_t count, cap; } t;
+static size_t start_cap = 8;                  // private, used in a default
+static size_t twice(size_t n) { return n * 2; }
+t make(size_t cap = twice(start_cap)) { return (t){malloc(cap * sizeof(int)), 0, cap}; }

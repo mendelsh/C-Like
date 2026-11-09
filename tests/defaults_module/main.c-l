@@ -1,0 +1,20 @@
+// Default values from modules (step 19b): vec.make() gets the module's
+// own default, written with its C names (private ones too).
+#include <stdio.h>
+#include <stdlib.h>
+import vec;
+import open as _;
+
+int scale(int x, int by = 2, int plus = 10);     // defaults on the prototype
+int scale(int x, int by, int plus) { return x * by + plus; }
+
+int main(void) {
+    vec.t a = vec.make();
+    vec.t b = vec.make(3);
+    int (*fp)(int, int, int) = scale;
+    printf("%zu %zu %d %d %d %d %d\n", a.cap, b.cap, scale(1), scale(1, 3),
+           scale(scale(1), 1, 0), bump(5), fp(1, 1, 1));
+    free(a.items);
+    free(b.items);
+    return 0;
+}
