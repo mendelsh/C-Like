@@ -1,1 +1,1 @@
-tests/errors/module_no_name.cl:2:27: error: module m has no 'nope'
+tests/errors/module_no_name.c-l:2:27: error: module m has no 'nope'

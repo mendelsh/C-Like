@@ -1,1 +1,1 @@
-tests/errors/op_unknown_left.cl:3:20: error: $lsb: the left side must have a module type (like bitset.t), but the type of nothing is not known
+tests/errors/op_unknown_left.c-l:3:20: error: $lsb: the left side must have a module type (like bitset.t), but the type of nothing is not known

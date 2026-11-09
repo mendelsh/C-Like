@@ -1,1 +1,1 @@
-tests/errors/lex_char.cl:2:14: error: char literal is never closed
+tests/errors/lex_char.c-l:2:14: error: char literal is never closed

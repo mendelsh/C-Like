@@ -1,1 +1,1 @@
-tests/errors/macro_stray.cl:1: error: #endmacro without #macro
+tests/errors/macro_stray.c-l:1: error: #endmacro without #macro

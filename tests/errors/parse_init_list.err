@@ -1,1 +1,1 @@
-tests/errors/parse_init_list.cl:2:20: error: expected ',' before '2'
+tests/errors/parse_init_list.c-l:2:20: error: expected ',' before '2'

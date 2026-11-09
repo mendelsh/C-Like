@@ -1,5 +1,5 @@
 // clc -types for operators: C's arithmetic rules (64-bit Linux / macOS).
-// Checked against gcc's own answers with _Generic (see 16a3 in plan.cl).
+// Checked against gcc's own answers with _Generic (see 16a3 in plan.c-l).
 #include <stdint.h>
 #include <stddef.h>
 

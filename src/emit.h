@@ -25,7 +25,7 @@
 //                   { } block is left (see defer.c)
 //
 //     import x;     kept only as a comment: /* import x; */  (load.c puts
-//                   x.cl's code before this file)
+//                   x.c-l's code before this file)
 //
 //     module x;     also kept as a comment
 //

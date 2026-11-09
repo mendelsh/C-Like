@@ -10,10 +10,10 @@ a.out
 .DS_Store
 
 # tests/: keep only test files. Anything else there is output from
-# running clc by hand (foo.cl -> foo.c and the program foo).
+# running clc by hand (foo.c-l -> foo.c and the program foo).
 tests/**
 !tests/**/
-!tests/**/*.cl
+!tests/**/*.c-l
 !tests/**/*.out
 !tests/**/*.ast
 !tests/**/*.err

@@ -384,9 +384,9 @@ int read_module_line(cl_file_t *f) {
 
     const token_t *name = &f->tokens.items[tree->kids[0]->name];
 
-    // the name must match the file: bitset.cl -> module bitset;
-    // (in a folder module, the folder: bitset/ops.cl -> module bitset;)
-    const char *end = f->path + strlen(f->path) - 3;    // without ".cl"
+    // the name must match the file: bitset.c-l -> module bitset;
+    // (in a folder module, the folder: bitset/ops.c-l -> module bitset;)
+    const char *end = f->path + strlen(f->path) - CL_EXT_LEN;   // no ".c-l"
     if (f->part_count) {
         end = strrchr(f->path, '/');                    // the folder
         if (!end) end = f->path;
@@ -394,8 +394,8 @@ int read_module_line(cl_file_t *f) {
     const char *base = end;
     while (base > f->path && base[-1] != '/') base--;
     size_t base_len = (size_t)(end - base);
-    const char *shown = strrchr(f->path, '/');       // wrongname.cl,
-    shown = shown ? shown + 1 : f->path;             // or bitset/ops.cl
+    const char *shown = strrchr(f->path, '/');       // wrongname.c-l,
+    shown = shown ? shown + 1 : f->path;             // or bitset/ops.c-l
     if (f->part_count) shown = base;
     if (name->len != base_len || memcmp(name->start, base, base_len) != 0) {
         char msg[300];

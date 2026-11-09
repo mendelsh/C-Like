@@ -1,1 +1,1 @@
-tests/errors/recv_field.cl:4:14: error: b.size is both a field of m.box and a function in module m; rename one
+tests/errors/recv_field.c-l:4:14: error: b.size is both a field of m.box and a function in module m; rename one

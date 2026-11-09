@@ -1,4 +1,4 @@
-// A module made of a folder: shapes/area.cl, list.cl and types.cl are all
+// A module made of a folder: shapes/area.c-l, list.c-l and types.c-l are all
 // "module shapes;" and see each other's names.
 #include <stdio.h>
 

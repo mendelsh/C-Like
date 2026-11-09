@@ -1,1 +1,1 @@
-tests/errors/parse_extra_close.cl:3:2: error: unexpected '}'
+tests/errors/parse_extra_close.c-l:3:2: error: unexpected '}'

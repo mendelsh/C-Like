@@ -1,4 +1,4 @@
-// geo is a folder module: point.cl and length.cl
+// geo is a folder module: point.c-l and length.c-l
 module geo;
 
 struct point { double x, y; };

@@ -1,1 +1,1 @@
-tests/errors/parse_call_comma.cl:3:17: error: expected a value before ')'
+tests/errors/parse_call_comma.c-l:3:17: error: expected a value before ')'

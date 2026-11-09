@@ -1,1 +1,1 @@
-tests/errors/recv_param.cl:4:14: error: twice's first parameter is not a m.t, so it can't be used as x.twice(...)
+tests/errors/recv_param.c-l:4:14: error: twice's first parameter is not a m.t, so it can't be used as x.twice(...)

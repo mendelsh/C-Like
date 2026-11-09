@@ -1,1 +1,1 @@
-tests/errors/order_type_cycle.cl:1:1: error: these types hold each other by value, which C can't do: egg, chicken
+tests/errors/order_type_cycle.c-l:1:1: error: these types hold each other by value, which C can't do: egg, chicken

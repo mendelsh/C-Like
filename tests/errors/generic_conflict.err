@@ -1,1 +1,1 @@
-tests/errors/generic_conflict.cl:5:17: error: max: T is int from i but long from l; write which version, like [long]max(...)
+tests/errors/generic_conflict.c-l:5:17: error: max: T is int from i but long from l; write which version, like [long]max(...)

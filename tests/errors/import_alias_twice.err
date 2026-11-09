@@ -1,1 +1,1 @@
-tests/errors/import_alias_twice.cl:2:14: error: 'x' is already used for another import in this file
+tests/errors/import_alias_twice.c-l:2:14: error: 'x' is already used for another import in this file

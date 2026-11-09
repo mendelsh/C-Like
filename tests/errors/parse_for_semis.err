@@ -1,1 +1,1 @@
-tests/errors/parse_for_semis.cl:2:12: error: too many ';' in for ( ; ; )
+tests/errors/parse_for_semis.c-l:2:12: error: too many ';' in for ( ; ; )

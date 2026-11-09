@@ -1,0 +1,14 @@
+// import: greet.c-l and bits.c-l are put into the same C file, before
+// this file. bits.c-l is imported twice (here and by greet.c-l) but is
+// only put in once.
+#include <stdio.h>
+
+import greet;
+import bits;
+
+int main(void) {
+    word_t w = rotate_word(1u);          // type and function from bits.c-l
+    greet("import");                     // function from greet.c-l
+    printf("%x %d\n", w, greet_count);
+    return 0;
+}

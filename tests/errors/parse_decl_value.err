@@ -1,1 +1,1 @@
-tests/errors/parse_decl_value.cl:2:13: error: expected a value before ';'
+tests/errors/parse_decl_value.c-l:2:13: error: expected a value before ';'

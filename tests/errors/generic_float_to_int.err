@@ -1,1 +1,1 @@
-tests/errors/generic_float_to_int.cl:4:12: error: max: T is int (from i), but 2.5 doesn't fit in it
+tests/errors/generic_float_to_int.c-l:4:12: error: max: T is int (from i), but 2.5 doesn't fit in it

@@ -1,1 +1,1 @@
-tests/errors/parse_import_name.cl:1:8: error: expected a module name after import, found ';'
+tests/errors/parse_import_name.c-l:1:8: error: expected a module name after import, found ';'

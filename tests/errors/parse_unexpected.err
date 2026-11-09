@@ -1,1 +1,1 @@
-tests/errors/parse_unexpected.cl:3:11: error: unexpected 'b'
+tests/errors/parse_unexpected.c-l:3:11: error: unexpected 'b'

@@ -1,1 +1,1 @@
-tests/errors/parse_else.cl:2:5: error: else without if
+tests/errors/parse_else.c-l:2:5: error: else without if

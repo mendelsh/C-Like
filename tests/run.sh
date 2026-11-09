@@ -1,11 +1,11 @@
 #!/bin/sh
 # Runs every test. A test is either
 #
-#   tests/NAME.cl         one file, or
-#   tests/NAME/main.cl    a folder, for tests with several files (main.cl
+#   tests/NAME.c-l         one file, or
+#   tests/NAME/main.c-l    a folder, for tests with several files (main.c-l
 #                         imports the others)
 #
-# and has one or both of (next to the .cl file):
+# and has one or both of (next to the .c-l file):
 #
 #   NAME.out / main.out   the program is compiled with clc and run, and
 #                         what it prints must match this file
@@ -18,12 +18,12 @@
 #                         module)
 #
 # C project tests: tests/NAME/main.c is plain C that uses c-like modules
-# (NAME/x.cl, or a folder NAME/x/). Each module gets x.c and x.h from
+# (NAME/x.c-l, or a folder NAME/x/). Each module gets x.c and x.h from
 # clc -emit-c / -emit-h, then cc builds main.c with them and the program's
 # output must match main.out.
 #
-# Error tests: tests/errors/NAME.cl with tests/errors/NAME.err, the exact
-# error output clc must give for it. A .cl file in tests/errors/ without
+# Error tests: tests/errors/NAME.c-l with tests/errors/NAME.err, the exact
+# error output clc must give for it. A .c-l file in tests/errors/ without
 # a .err is a helper (a module the error tests import).
 #
 # Everything generated goes into build/tests/NAME/, so tests/ stays clean.
@@ -50,8 +50,8 @@ check() {
     return 1
 }
 
-# run_test NAME DIR BASE: the test's main file is DIR/BASE.cl, the
-# expected files DIR/BASE.out and DIR/BASE.ast. All .cl files the test
+# run_test NAME DIR BASE: the test's main file is DIR/BASE.c-l, the
+# expected files DIR/BASE.out and DIR/BASE.ast. All .c-l files the test
 # needs are already copied to $WORK/NAME/.
 run_test() {
     name=$1
@@ -68,7 +68,7 @@ run_test() {
     fi
 
     if [ -f "$dir/$base.out" ]; then
-        if "$CLC" "$work/$base.cl" > "$work/log" 2>&1; then
+        if "$CLC" "$work/$base.c-l" > "$work/log" 2>&1; then
             "$work/$base" > "$work/actual" 2>&1
             check "$name" output "$dir/$base.out" "$work/actual" || ok=0
         else
@@ -80,17 +80,17 @@ run_test() {
 
     if [ "$ok" -eq 1 ] && [ -f "$dir/$base.ast" ]; then
         # use the tests/ path, so the tree shows the same file name
-        "$CLC" -ast "$dir/$base.cl" > "$work/ast" 2>&1
+        "$CLC" -ast "$dir/$base.c-l" > "$work/ast" 2>&1
         check "$name" tree "$dir/$base.ast" "$work/ast" || ok=0
     fi
 
     if [ "$ok" -eq 1 ] && [ -f "$dir/$base.types" ]; then
-        "$CLC" -types "$dir/$base.cl" > "$work/types" 2>&1
+        "$CLC" -types "$dir/$base.c-l" > "$work/types" 2>&1
         check "$name" types "$dir/$base.types" "$work/types" || ok=0
     fi
 
     if [ "$ok" -eq 1 ] && [ -f "$dir/$base.h" ]; then
-        "$CLC" -print-h "$dir/$base.cl" > "$work/h" 2>&1
+        "$CLC" -print-h "$dir/$base.c-l" > "$work/h" 2>&1
         check "$name" ".h" "$dir/$base.h" "$work/h" || ok=0
     fi
 
@@ -102,22 +102,22 @@ run_test() {
     fi
 }
 
-# one-file tests: tests/NAME.cl
-for cl in tests/*.cl; do
+# one-file tests: tests/NAME.c-l
+for cl in tests/*.c-l; do
     [ -e "$cl" ] || continue
-    name=$(basename "$cl" .cl)
+    name=$(basename "$cl" .c-l)
     mkdir -p "$WORK/$name"
     cp "$cl" "$WORK/$name/"
     run_test "$name" tests "$name"
 done
 
-# folder tests: tests/NAME/main.cl
+# folder tests: tests/NAME/main.c-l
 for dir in tests/*/; do
     dir=${dir%/}
-    [ -f "$dir/main.cl" ] || continue
+    [ -f "$dir/main.c-l" ] || continue
     name=$(basename "$dir")
     rm -rf "$WORK/$name"
-    cp -R "$dir" "$WORK/$name"         # all of it: .cl, .h, module folders
+    cp -R "$dir" "$WORK/$name"         # all of it: .c-l, .h, module folders
     run_test "$name" "$dir" main
 done
 
@@ -131,12 +131,12 @@ for dir in tests/*/; do
     cp -R "$dir" "$work"
     ok=1
     srcs="$work/main.c"
-    for m in "$work"/*.cl "$work"/*/; do
+    for m in "$work"/*.c-l "$work"/*/; do
         [ -e "$m" ] || continue
         m=${m%/}
         if "$CLC" -emit-c "$m" > "$work/log" 2>&1 &&
            "$CLC" -emit-h "$m" >> "$work/log" 2>&1; then
-            srcs="$srcs ${m%.cl}.c"
+            srcs="$srcs ${m%.c-l}.c"
         else
             echo "FAIL $name: clc failed for $m"
             sed 's/^/    /' "$work/log"
@@ -162,13 +162,13 @@ for dir in tests/*/; do
     fi
 done
 
-# error tests: tests/errors/NAME.cl + NAME.err
+# error tests: tests/errors/NAME.c-l + NAME.err
 for err in tests/errors/*.err; do
     [ -e "$err" ] || continue
     name=errors/$(basename "$err" .err)
     mkdir -p "$WORK/$name"
     # -print-c: no files are written and the C compiler is not run
-    if "$CLC" -print-c "tests/$name.cl" > /dev/null 2> "$WORK/$name/stderr"; then
+    if "$CLC" -print-c "tests/$name.c-l" > /dev/null 2> "$WORK/$name/stderr"; then
         echo "FAIL $name: compiled, but should give an error"
         fail=$((fail + 1))
     elif check "$name" "error message" "$err" "$WORK/$name/stderr"; then

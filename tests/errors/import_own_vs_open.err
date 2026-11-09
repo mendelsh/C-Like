@@ -1,1 +1,1 @@
-tests/errors/import_own_vs_open.cl:2:5: error: 'set' is also in module m2 (imported as _); rename one, or import it with a name
+tests/errors/import_own_vs_open.c-l:2:5: error: 'set' is also in module m2 (imported as _); rename one, or import it with a name

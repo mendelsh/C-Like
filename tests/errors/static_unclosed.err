@@ -1,1 +1,1 @@
-tests/errors/static_unclosed.cl:1:1: error: this static { block is never closed with }
+tests/errors/static_unclosed.c-l:1:1: error: this static { block is never closed with }

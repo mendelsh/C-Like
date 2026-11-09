@@ -1,1 +1,1 @@
-tests/errors/generic_struct_mismatch.cl:5:5: error: put: &i has type int *, but its parameter has type [T]list *
+tests/errors/generic_struct_mismatch.c-l:5:5: error: put: &i has type int *, but its parameter has type [T]list *

@@ -1,1 +1,1 @@
-tests/errors/generic_no_fit.cl:5:12: error: max: T is uint8_t (from u), but 300 doesn't fit in it
+tests/errors/generic_no_fit.c-l:5:12: error: max: T is uint8_t (from u), but 300 doesn't fit in it

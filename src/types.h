@@ -12,7 +12,7 @@
 //     p.count();       ->  cl_module_bitset_count(*p)    (p is a bitset.t *)
 //
 // When a variable's declared type is a module type (bitset.t, or t
-// inside bitset.cl, or t with import bitset as _), x.name(args) calls
+// inside bitset.c-l, or t with import bitset as _), x.name(args) calls
 // that module's function `name` with x as the first argument.
 //
 //   - The function's first parameter must have exactly that type

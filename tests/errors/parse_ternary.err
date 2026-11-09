@@ -1,1 +1,1 @@
-tests/errors/parse_ternary.cl:3:17: error: expected ':' before ';'
+tests/errors/parse_ternary.c-l:3:17: error: expected ':' before ';'

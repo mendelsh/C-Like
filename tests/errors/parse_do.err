@@ -1,1 +1,1 @@
-tests/errors/parse_do.cl:3:13: error: expected 'while' after do { }, found '('
+tests/errors/parse_do.c-l:3:13: error: expected 'while' after do { }, found '('

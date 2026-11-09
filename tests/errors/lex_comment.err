@@ -1,1 +1,1 @@
-tests/errors/lex_comment.cl:1:8: error: /* comment is never closed
+tests/errors/lex_comment.c-l:1:8: error: /* comment is never closed

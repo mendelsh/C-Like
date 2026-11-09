@@ -99,7 +99,7 @@ void file_free(cl_file_t *f) {
     free(f);
 }
 
-// "tests/a/main.cl" + "bitset" -> "tests/a/bitset.cl"
+// "tests/a/main.c-l" + "bitset" -> "tests/a/bitset.c-l"
 static char *import_path(const char *from, const token_t *name) {
     const char *slash = strrchr(from, '/');
     size_t dir_len = slash ? (size_t)(slash - from) + 1 : 0;
@@ -107,7 +107,7 @@ static char *import_path(const char *from, const token_t *name) {
     strbuf_t b = {0};
     strbuf_add(&b, from, dir_len);
     strbuf_add(&b, name->start, name->len);
-    strbuf_add_str(&b, ".cl");
+    strbuf_add_str(&b, CL_EXT);
     return b.data;
 }
 
@@ -316,7 +316,7 @@ static cl_file_t *load_header(program_t *prog, const char *path) {
 }
 
 // ------------------------------------------------------------------
-// .cl files
+// .c-l files
 // ------------------------------------------------------------------
 
 size_t part_count(const cl_file_t *f) {
@@ -345,7 +345,7 @@ static int compare_names(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-// The .cl files in folder dir ("dir/a.cl", ...), sorted by name. New
+// The .c-l files in folder dir ("dir/a.c-l", ...), sorted by name. New
 // strings in a new array.
 static char **folder_files(const char *dir, size_t *count) {
     char **list = NULL;
@@ -356,7 +356,8 @@ static char **folder_files(const char *dir, size_t *count) {
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         size_t n = strlen(e->d_name);
-        if (n < 4 || e->d_name[0] == '.' || strcmp(e->d_name + n - 3, ".cl") != 0) {
+        if (n <= CL_EXT_LEN || e->d_name[0] == '.' ||
+            strcmp(e->d_name + n - CL_EXT_LEN, CL_EXT) != 0) {
             continue;
         }
         strbuf_t b = {0};
@@ -462,16 +463,16 @@ static cl_file_t *load(program_t *prog, const char *path,
 static cl_file_t *load_folder(program_t *prog, const char *dir,
                               const cl_file_t *from, const token_t *from_tok);
 
-// import name;  in f: loads name.cl next to f, or else the folder name/.
+// import name;  in f: loads name.c-l next to f, or else the folder name/.
 static cl_file_t *load_import(program_t *prog, cl_file_t *f,
                               const token_t *name) {
     char *p = import_path(f->path, name);
     cl_file_t *m;
     size_t len = strlen(p);
-    p[len - 3] = '\0';                              // without ".cl"
+    p[len - CL_EXT_LEN] = '\0';                     // without ".c-l"
     if (is_folder(p)) {
-        char *cl = copy_string(p, len - 3);
-        p[len - 3] = '.';
+        char *cl = copy_string(p, len - CL_EXT_LEN);
+        p[len - CL_EXT_LEN] = CL_EXT[0];
         if (is_file(p)) {
             char msg[PATH_MAX + 96];
             snprintf(msg, sizeof msg, "both %s and the folder %s/ are there; "
@@ -484,7 +485,7 @@ static cl_file_t *load_import(program_t *prog, cl_file_t *f,
         m = load_folder(prog, cl, f, name - 1);      // - 1: the "import"
         free(cl);
     } else {
-        p[len - 3] = '.';
+        p[len - CL_EXT_LEN] = CL_EXT[0];
         m = load(prog, p, f, name - 1);
     }
     free(p);
@@ -534,7 +535,7 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
         cl_file_t *f = files[k];
         ok = read_module_line(f);
         if (ok && f->part_count && !f->module) {
-            // the folder's name: .../fnoline/b.cl -> fnoline
+            // the folder's name: .../fnoline/b.c-l -> fnoline
             const char *end = strrchr(f->path, '/');
             const char *start = end;
             while (start > f->path && start[-1] != '/') start--;
@@ -576,7 +577,7 @@ static cl_file_t *load(program_t *prog, const char *path,
             char msg[2 * PATH_MAX + 64];
             size_t n = strlen(path);
             snprintf(msg, sizeof msg, "can't find %s (or a module folder %.*s/)",
-                     path, (int)(n > 3 ? n - 3 : n), path);
+                     path, (int)(n > CL_EXT_LEN ? n - CL_EXT_LEN : n), path);
             error_at(from, from_tok, msg);
         } else {
             fprintf(stderr, "clc: cannot read %s\n", path);
@@ -600,7 +601,7 @@ static cl_file_t *load(program_t *prog, const char *path,
     return load_group(prog, &f, 1) ? f : NULL;
 }
 
-// import bitset;  with a folder bitset/: all its .cl files are one
+// import bitset;  with a folder bitset/: all its .c-l files are one
 // module. Returns its first file (they all have f->parts).
 static cl_file_t *load_folder(program_t *prog, const char *dir,
                               const cl_file_t *from, const token_t *from_tok) {
@@ -608,7 +609,7 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
     char **paths = folder_files(dir, &n);
     if (n == 0) {
         char msg[PATH_MAX + 64];
-        snprintf(msg, sizeof msg, "the folder %s/ has no .cl files", dir);
+        snprintf(msg, sizeof msg, "the folder %s/ has no .c-l files", dir);
         if (from) error_at(from, from_tok, msg);
         else fprintf(stderr, "clc: %s\n", msg);
         free(paths);

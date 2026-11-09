@@ -1,1 +1,1 @@
-tests/errors/parse_case.cl:2:23: error: case needs a value
+tests/errors/parse_case.c-l:2:23: error: case needs a value

@@ -6,13 +6,13 @@
 #include "parser.h"
 #include "util.h"
 
-// Loading .cl files: the file you give clc, and every file it imports.
+// Loading .c-l files: the file you give clc, and every file it imports.
 //
-//     import bitset;   reads bitset.cl from the same folder as the file
-//                      with the import line. If bitset.cl starts with
+//     import bitset;   reads bitset.c-l from the same folder as the file
+//                      with the import line. If bitset.c-l starts with
 //                      module bitset; its names are used as bitset.x
-//                      (see module.h). If there is no bitset.cl but a
-//                      folder bitset/, all .cl files in it are the module
+//                      (see module.h). If there is no bitset.c-l but a
+//                      folder bitset/, all .c-l files in it are the module
 //                      bitset (each starts with module bitset;). They are
 //                      loaded together and see each other's names.
 //
@@ -56,7 +56,7 @@ typedef struct {
     size_t type_count;
 } inner_use_t;
 
-// One .cl file and everything made from it.
+// One .c-l file and everything made from it.
 typedef struct cl_file_t {
     char *path;          // the path used in messages and #line
     char *real_path;     // full path, to see if two imports are one file
@@ -96,8 +96,8 @@ typedef struct cl_file_t {
     // to any of them works anywhere.
     strbuf_t tag_forward;
 
-    // A module made of a folder (import bitset; with bitset/a.cl,
-    // bitset/b.cl): every file of it has the same list of all its files.
+    // A module made of a folder (import bitset; with bitset/a.c-l,
+    // bitset/b.c-l): every file of it has the same list of all its files.
     // NULL / 0 for a module (or C file) of one file.
     struct cl_file_t **parts;
     size_t part_count;
@@ -118,6 +118,10 @@ cl_file_t *part_of(const cl_file_t *f, size_t k);
 
 // Are a and b files of the same module (or the same file)?
 int same_module(const cl_file_t *a, const cl_file_t *b);
+
+// The file ending of c-like files (not .c-l: that is OpenCL's).
+#define CL_EXT ".c-l"
+#define CL_EXT_LEN 4
 
 // The code the tokens point into (never NULL, "" for an empty file).
 const char *file_text(const cl_file_t *f);

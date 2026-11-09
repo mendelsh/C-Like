@@ -1,1 +1,1 @@
-tests/errors/generic_type_count.cl:3:12: error: max takes 1 type in [ ], not 2
+tests/errors/generic_type_count.c-l:3:12: error: max takes 1 type in [ ], not 2

@@ -1,1 +1,1 @@
-tests/errors/fnoline/b.cl: error: every file in a module folder starts with  module fnoline;
+tests/errors/fnoline/b.c-l: error: every file in a module folder starts with  module fnoline;

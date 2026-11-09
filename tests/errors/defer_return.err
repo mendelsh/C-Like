@@ -1,1 +1,1 @@
-tests/errors/defer_return.cl:2:13: error: return can't be used inside defer
+tests/errors/defer_return.c-l:2:13: error: return can't be used inside defer

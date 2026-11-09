@@ -1,1 +1,1 @@
-tests/errors/lex_string.cl:2:15: error: string is never closed
+tests/errors/lex_string.c-l:2:15: error: string is never closed

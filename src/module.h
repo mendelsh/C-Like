@@ -5,9 +5,9 @@
 #include "lexer.h"
 #include "load.h"
 
-// Modules (see plan.cl). bitset.cl starts with  module bitset;
+// Modules (see plan.c-l). bitset.c-l starts with  module bitset;
 //
-//   In bitset.cl: every top-level function, global, typedef, struct /
+//   In bitset.c-l: every top-level function, global, typedef, struct /
 //   union / enum name and enum constant gets the C name
 //   cl_module_bitset_<name>, and its uses in the file are renamed too —
 //   except where a local variable or parameter with the same name hides

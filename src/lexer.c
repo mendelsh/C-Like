@@ -207,7 +207,7 @@ static int read_token(lexer_t *lx, token_t *tok) {
         tok->kind = TOK_NAME;
 
         // Names the compiler adds to the C output start with CL_PREFIX;
-        // they are not allowed in .cl code, so they can't collide.
+        // they are not allowed in .c-l code, so they can't collide.
         size_t name_len = lx->pos - start;
         size_t plen = strlen(CL_PREFIX);
         if (name_len >= plen &&

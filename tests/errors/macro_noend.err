@@ -1,1 +1,1 @@
-tests/errors/macro_noend.cl:2: error: #macro has no #endmacro
+tests/errors/macro_noend.c-l:2: error: #macro has no #endmacro

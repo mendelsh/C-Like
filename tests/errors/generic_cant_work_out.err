@@ -1,1 +1,1 @@
-tests/errors/generic_cant_work_out.cl:3:12: error: zero: T can't be worked out from the arguments; write which version, like [int]zero(...)
+tests/errors/generic_cant_work_out.c-l:3:12: error: zero: T can't be worked out from the arguments; write which version, like [int]zero(...)

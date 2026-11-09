@@ -1,1 +1,1 @@
-tests/errors/import_old_name.cl:2:25: error: module m is imported as x here; write x.only
+tests/errors/import_old_name.c-l:2:25: error: module m is imported as x here; write x.only

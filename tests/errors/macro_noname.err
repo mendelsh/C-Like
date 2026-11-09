@@ -1,1 +1,1 @@
-tests/errors/macro_noname.cl:1: error: #macro needs a name
+tests/errors/macro_noname.c-l:1: error: #macro needs a name

@@ -1,1 +1,1 @@
-tests/errors/recv_deep.cl:4:7: error: deep needs 2 more * than x has; only one & can be added
+tests/errors/recv_deep.c-l:4:7: error: deep needs 2 more * than x has; only one & can be added

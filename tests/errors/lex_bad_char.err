@@ -1,1 +1,1 @@
-tests/errors/lex_bad_char.cl:2:14: error: unexpected character '@'
+tests/errors/lex_bad_char.c-l:2:14: error: unexpected character '@'

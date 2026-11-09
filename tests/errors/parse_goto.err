@@ -1,1 +1,1 @@
-tests/errors/parse_goto.cl:2:10: error: goto needs a label
+tests/errors/parse_goto.c-l:2:10: error: goto needs a label

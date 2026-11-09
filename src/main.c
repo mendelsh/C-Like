@@ -1,26 +1,31 @@
 // clc — the c-like compiler
 //
 // Usage:
-//   clc foo.cl            write foo.c, then run the C compiler to build foo
-//   clc -emit-c foo.cl    only write foo.c
-//   clc -print-c foo.cl   only print the C code (nothing is written)
-//   clc -emit-h bitset.cl write bitset.h: module bitset for plain C code
-//                         (with clc -emit-c bitset.cl for its C code; a
-//                         folder module: clc -emit-h bitset, the folder)
-//   clc -print-h bitset.cl  only print the .h
-//   clc -tokens foo.cl    only print the tokens (to see what the lexer does)
-//   clc -ast foo.cl       only print the tree (to see what the parser does)
-//   clc -types foo.cl     only print every expression with its type
-//   clc -facts            show what clc knows about the platform (type
-//                         sizes, what uint64_t is, ...; see platform.h)
-//   clc -run foo.cl a b   build foo with -O2, then run it with arguments a b
-//                         (clc's exit code is the program's exit code)
+//   clc foo.c-l              write foo.c, then run the C compiler to build
+//                            foo
+//   clc -emit-c foo.c-l      only write foo.c
+//   clc -print-c foo.c-l     only print the C code (nothing is written)
+//   clc -emit-h bitset.c-l   write bitset.h: module bitset for plain C code
+//                            (with clc -emit-c bitset.c-l for its C code; a
+//                            folder module: clc -emit-h bitset, the folder)
+//   clc -print-h bitset.c-l  only print the .h
+//   clc -tokens foo.c-l      only print the tokens (to see what the lexer
+//                            does)
+//   clc -ast foo.c-l         only print the tree (to see what the parser
+//                            does)
+//   clc -types foo.c-l       only print every expression with its type
+//   clc -facts               show what clc knows about the platform (type
+//                            sizes, what uint64_t is, ...; see platform.h)
+//   clc -run foo.c-l a b     build foo with -O2, then run it with arguments
+//                            a b (clc's exit code is the program's exit
+//                            code)
 //
-//   -O0 -O1 -O2 -O3 -Os   optimization for the C compiler (default: -O2 with
-//                         -run, the C compiler's own default otherwise)
+//   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2
+//                            with -run, the C compiler's own default
+//                            otherwise)
 //
-// Steps from foo.cl to C code:
-//   1. load_program: for foo.cl and every file it imports (load.c):
+// Steps from foo.c-l to C code:
+//   1. load_program: for foo.c-l and every file it imports (load.c):
 //        macro_translate: #macro ... #endmacro -> #define
 //        lex: split into tokens
 //        parse: build a tree from the tokens
@@ -60,7 +65,7 @@ enum clc_mode {
 
 static void usage(void) {
     fprintf(stderr,
-        "usage: clc [option] <file.cl>\n"
+        "usage: clc [option] <file.c-l>\n"
         "  (no option)   write file.c and build the program\n"
         "  -emit-c       only write file.c\n"
         "  -print-c      only print the C code\n"
@@ -71,7 +76,7 @@ static void usage(void) {
         "  -ast          only print the tree\n"
         "  -types        only print every expression with its type\n"
         "  -facts        show what clc knows about the platform\n"
-        "  -run          build with -O2 and run; arguments after file.cl\n"
+        "  -run          build with -O2 and run; arguments after file.c-l\n"
         "                go to the program\n"
         "  -O0 ... -O3, -Os   optimization for the C compiler\n");
 }
@@ -111,16 +116,16 @@ static int write_c(FILE *out, const strbuf_t *c) {
     return fwrite(c->data, 1, c->len, out) == c->len;
 }
 
-// Returns a new string: path without its ".cl" ending, or NULL if the
-// path does not end with ".cl".
+// Returns a new string: path without its ".c-l" ending, or NULL if the
+// path does not end with ".c-l".
 static char *strip_cl_ext(const char *path) {
     size_t n = strlen(path);
-    if (n < 4 || strcmp(path + n - 3, ".cl") != 0) return NULL;
+    if (n <= CL_EXT_LEN || strcmp(path + n - CL_EXT_LEN, CL_EXT) != 0) return NULL;
 
-    char *base = malloc(n - 3 + 1);
+    char *base = malloc(n - CL_EXT_LEN + 1);
     if (!base) return NULL;
-    memcpy(base, path, n - 3);
-    base[n - 3] = '\0';
+    memcpy(base, path, n - CL_EXT_LEN);
+    base[n - CL_EXT_LEN] = '\0';
     return base;
 }
 
@@ -134,7 +139,7 @@ int main(int argc, char **argv) {
         const char *arg = argv[i];
 
         if (cl_path && mode == MODE_RUN) {
-            prog_args = i;       // everything after file.cl
+            prog_args = i;       // everything after file.c-l
             break;
         }
 
@@ -191,7 +196,7 @@ int main(int argc, char **argv) {
         base[n] = '\0';
     }
     if (!base) {
-        fprintf(stderr, "clc: %s: file name must end with .cl\n", cl_path);
+        fprintf(stderr, "clc: %s: file name must end with .c-l\n", cl_path);
         return 1;
     }
 
@@ -293,7 +298,7 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
 
-    // foo.cl -> foo.c
+    // foo.c-l -> foo.c
     size_t base_len = strlen(base);
     char *c_path = malloc(base_len + 3);
     memcpy(c_path, base, base_len);

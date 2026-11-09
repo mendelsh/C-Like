@@ -34,7 +34,7 @@ typedef struct {
     size_t generic_name_tok;    // the function's name token
     const char *generic_name;   // "max__int"
 
-    int no_line_marks;          // a .h for C code: no #line to .cl files
+    int no_line_marks;          // a .h for C code: no #line to .c-l files
 } emitter_t;
 
 // Prints "path:line:col: error: msg" at token i (only the first error,

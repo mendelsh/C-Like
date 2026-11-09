@@ -1,1 +1,1 @@
-tests/errors/static_operator.cl:5:12: error: 'bump' is private to module priv (it's static), so it can't be used for $bump x
+tests/errors/static_operator.c-l:5:12: error: 'bump' is private to module priv (it's static), so it can't be used for $bump x
