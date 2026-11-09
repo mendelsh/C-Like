@@ -1,0 +1,13 @@
+// #import ( ... ): several modules, one per line (step 22b).
+#include <stdio.h>
+
+#import (
+    one
+    two as t            // a comment is fine
+    three as _
+)
+
+int main(void) {
+    printf("%d %d %d\n", one.value(), t.value(), three());
+    return 0;
+}

@@ -208,6 +208,7 @@ static int cl_directive(const lexer_t *lx) {
         size_t j = i + n;
         while (peek(lx, j) == ' ' || peek(lx, j) == '\t') j++;
         if (is_name_start(peek(lx, j))) return 1;
+        if (w == 1 && peek(lx, j) == '(') return 1;   // #import ( ... )
         if (w == 1 && (peek(lx, j) == '"' || peek(lx, j) == '<')) return 0;
         return -1;
     }

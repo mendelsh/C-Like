@@ -66,6 +66,36 @@ void find_imports(const token_list_t *tokens, import_line_t **out,
         if (is_close(&toks[i])) depth--;
         if (depth != 0) continue;
 
+        // #import ( name ... ): one per line, then ). A group that isn't
+        // like that is left to the parser (it says what's wrong).
+        if (tok_is_hash(&toks[i], "import") && is_punct(&toks[i + 1], "(")) {
+            for (int pass = 0; pass < 2; pass++) {
+                size_t j = i + 2;
+                unsigned prev = toks[i + 1].line;
+                int ok = 1;
+                while (ok && !is_punct(&toks[j], ")")) {
+                    if (toks[j].kind != TOK_NAME || (j > i + 2 && toks[j].line == prev)) {
+                        ok = 0;
+                        break;
+                    }
+                    import_line_t line = {j, NO_TOKEN};
+                    size_t last = j;
+                    if (is_name(&toks[j + 1], "as") && toks[j + 1].line == toks[j].line &&
+                        toks[j + 2].kind == TOK_NAME && toks[j + 2].line == toks[j].line) {
+                        line.alias = j + 2;
+                        last = j + 2;
+                    }
+                    if (pass == 1) {
+                        if (*count == cap) *out = grow(*out, &cap, sizeof **out);
+                        (*out)[(*count)++] = line;
+                    }
+                    prev = toks[j].line;
+                    j = last + 1;
+                }
+                if (!ok) break;              // the parser will report it
+            }
+            continue;
+        }
         // #import name   (the lexer made "#import" one token)
         if (!tok_is_hash(&toks[i], "import") || toks[i + 1].kind != TOK_NAME) {
             continue;

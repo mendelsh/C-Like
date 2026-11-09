@@ -467,6 +467,8 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
 // #import name  in f: loads name.c-l next to f, or else the folder name/.
 static cl_file_t *load_import(program_t *prog, cl_file_t *f,
                               const token_t *name) {
+    // errors point at "#import", or in #import ( ... ) at the name
+    const token_t *at = tok_is_hash(name - 1, "import") ? name - 1 : name;
     char *p = import_path(f->path, name);
     cl_file_t *m;
     size_t len = strlen(p);
@@ -483,11 +485,11 @@ static cl_file_t *load_import(program_t *prog, cl_file_t *f,
             free(p);
             return NULL;
         }
-        m = load_folder(prog, cl, f, name - 1);      // - 1: the "import"
+        m = load_folder(prog, cl, f, at);
         free(cl);
     } else {
         p[len - CL_EXT_LEN] = CL_EXT[0];
-        m = load(prog, p, f, name - 1);
+        m = load(prog, p, f, at);
     }
     free(p);
     return m;

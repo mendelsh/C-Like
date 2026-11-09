@@ -1,0 +1,1 @@
+tests/errors/import_group_comma.c-l:2:6: error: expected a module name in #import ( ... ), found ','

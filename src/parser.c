@@ -963,6 +963,71 @@ static node_t *parse_import(parser_t *p, size_t *pos, node_kind_t kind) {
     return n;
 }
 
+// #import (
+//     vec
+//     bitset as bs
+// )
+// One import node per line (as if each had its own #import). The #import,
+// ( and ) are not part of any node. Returns 0 on error.
+static int parse_import_group(parser_t *p, node_t *file, size_t *pos) {
+    size_t open = *pos + 1;
+    // never closed? (a group has no ( { ; inside: int main(void) { ...
+    // after it means the ) is missing)
+    for (size_t k = open + 1;; k++) {
+        const token_t *t = &p->toks[k];
+        if (is_punct(t, ")")) break;
+        if (t->kind == TOK_EOF || is_punct(t, "(") || is_punct(t, "{") ||
+            is_punct(t, ";")) {
+            error_at(p, open, "this #import ( is never closed with )");
+            return 0;
+        }
+    }
+    size_t i = open + 1;
+    unsigned prev_line = p->toks[open].line;
+    int first = 1;
+    while (!is_punct(&p->toks[i], ")")) {
+        const token_t *t = &p->toks[i];
+        if (t->kind == TOK_EOF) {
+            error_at(p, open, "this #import ( is never closed with )");
+            return 0;
+        }
+        if (t->kind != TOK_NAME) {
+            error_tok(p, i, "expected a module name in #import ( ... ), "
+                      "found ", "");
+            return 0;
+        }
+        if (!first && t->line == prev_line) {
+            error_at(p, i, "one module per line in #import ( ... )");
+            return 0;
+        }
+        size_t last = i;
+        if (is_name(&p->toks[i + 1], "as") && p->toks[i + 1].line == t->line) {
+            if (p->toks[i + 2].kind != TOK_NAME || p->toks[i + 2].line != t->line) {
+                error_at(p, i + 1, "expected a name after as");
+                return 0;
+            }
+            last = i + 2;
+        }
+        node_t *n = new_node(NODE_IMPORT, i, last);
+        n->name = i;
+        if (last == i + 2) add_name(n, i + 2);
+        add_kid(file, n);
+        prev_line = t->line;
+        first = 0;
+        i = last + 1;
+    }
+    const token_t *after = &p->toks[i + 1];
+    if (after->kind != TOK_EOF && after->line == p->toks[i].line) {
+        char msg[120];
+        snprintf(msg, sizeof msg, "nothing else can be on the line of "
+                 "#import's ) (found '%.*s')", (int)after->len, after->start);
+        error_at(p, i + 1, msg);
+        return 0;
+    }
+    *pos = i + 1;
+    return 1;
+}
+
 node_t *parse(const char *path, const token_list_t *tokens,
               const char *const *types, size_t type_count) {
     parser_t p = {0};
@@ -1024,6 +1089,15 @@ node_t *parse(const char *path, const token_list_t *tokens,
         if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[") &&
             !generic_struct_use(&p, pos)) {
             item = parse_generic(&p, &pos);         // [T] ...  ([[ is C23)
+        } else if (tok_is_hash(&p.toks[pos], "import") &&
+                   is_punct(&p.toks[pos + 1], "(")) {
+            if (!parse_import_group(&p, file, &pos)) {
+                node_free(file);
+                free(p.typedefs);
+                free(p.generic_structs);
+                return NULL;
+            }
+            continue;
         } else if (tok_is_hash(&p.toks[pos], "import")) {
             item = parse_import(&p, &pos, NODE_IMPORT);
         } else if (tok_is_hash(&p.toks[pos], "module")) {

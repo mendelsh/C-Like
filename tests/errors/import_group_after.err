@@ -1,0 +1,1 @@
+tests/errors/import_group_after.c-l:3:3: error: nothing else can be on the line of #import's ) (found 'int')

@@ -1,0 +1,1 @@
+tests/errors/import_group_two.c-l:2:7: error: one module per line in #import ( ... )

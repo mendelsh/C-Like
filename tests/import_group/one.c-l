@@ -1,0 +1,2 @@
+#module one
+int value(void) { return 1; }

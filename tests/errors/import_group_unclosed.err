@@ -1,0 +1,1 @@
+tests/errors/import_group_unclosed.c-l:1:9: error: this #import ( is never closed with )
