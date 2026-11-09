@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "emit_internal.h"
+#include "module.h"
 
 enum { PART_HEAD = 1, PART_TYPE, PART_PROTO, PART_VAR, PART_FUNC };
 
@@ -72,6 +73,7 @@ typedef struct {
     size_t piece_count, piece_cap;
     strbuf_t *out;
     int header;               // writing a .h for C code (emit_header)
+    int library;              // a module's C code for a C project
     int section;              // the section new pieces go in
     int sections;             // how many there are
     char **macros;            // the names #defined so far
@@ -234,6 +236,52 @@ static int item_is_static(const token_t *toks, const node_t *n) {
 static int version_is_static(const instance_t *v) {
     return v->def->static_block ||
            item_is_static(v->owner->tokens.items, v->def->kids[0]);
+}
+
+// Does the head of func (before its name) say inline?
+static int head_has_inline(const token_t *toks, const node_t *func) {
+    if (func->name == NO_TOKEN) return 0;
+    for (size_t i = func->first; i < func->name; i++) {
+        if (is_name(&toks[i], "inline") || is_name(&toks[i], "__inline") ||
+            is_name(&toks[i], "__inline__")) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Does func (in file g) use a private name of g's module? (Then a copy
+// of it in a .h couldn't see that name.)
+static int uses_private(const cl_file_t *g, const node_t *func) {
+    if (!g->module) return 0;
+    const token_t *toks = g->tokens.items;
+    for (size_t i = func->first; i <= func->last; i++) {
+        if (toks[i].kind == TOK_NAME && module_is_private(g, &toks[i])) return 1;
+    }
+    return 0;
+}
+
+// How function func (in file g; is_static: written static or in a
+// static { } block) is written, see emit_internal.h. One C file:
+// static inline. For a C project (library / .h): static inline too, so
+// the .h can have a copy, unless it uses private names: then one normal
+// copy in the module's C code.
+static int inline_way(const order_t *o, const cl_file_t *g, const node_t *func,
+                      int is_static) {
+    if (is_static || !head_has_inline(g->tokens.items, func)) return INLINE_AS_WRITTEN;
+    if (!o->library && !o->header) return INLINE_STATIC;
+    return uses_private(g, func) ? INLINE_ONE_COPY : INLINE_STATIC;
+}
+
+static int item_inline_way(const order_t *o, size_t file, const node_t *n) {
+    if (n->kind != NODE_FUNC) return INLINE_AS_WRITTEN;
+    return inline_way(o, o->files[file], n,
+                      item_is_static(o->files[file]->tokens.items, n));
+}
+
+static int version_inline_way(const order_t *o, const instance_t *v) {
+    if (v->def->kids[0]->kind != NODE_FUNC) return INLINE_AS_WRITTEN;
+    return inline_way(o, v->owner, v->def->kids[0], version_is_static(v));
 }
 
 // --- what a piece declares and uses ---
@@ -529,15 +577,32 @@ static void put_item(emitter_t *e, node_t *n) {
     emit_node(e, n);
 }
 
+// A function's definition, written the way `way` says.
+static void put_func(emitter_t *e, node_t *n, int way) {
+    start_at(e, n->first);
+    if (way == INLINE_STATIC) strbuf_add_str(e->out, "static ");
+    emit_node(e, n);
+}
+
 // int f(int a) { ... }  ->  int f(int a);
-static void put_prototype(emitter_t *e, const node_t *n) {
+static void put_prototype(emitter_t *e, const node_t *n, int way) {
     const node_t *body = n->kids[0];
     if (body->first == 0 || is_punct(&e->toks[body->first - 1], ";")) {
         return;                    // old-style: int f(a) int a; { ... }
     }
     start_at(e, n->first);
-    copy_head(e, n->first, body->first);           // without "inline"
+    if (way == INLINE_STATIC) strbuf_add_str(e->out, "static ");
+    if (way == INLINE_ONE_COPY) copy_head(e, n->first, body->first);
+    else copy_tokens(e, n->first, body->first);
     strbuf_add_str(e->out, ";");
+}
+
+// Version v (a body, or with prototype 1 its prototype), the way `way`
+// says.
+static void put_version(emitter_t *e, const instance_t *v, int prototype, int way) {
+    e->inline_way = way;
+    emit_version(e, v, prototype);
+    e->inline_way = INLINE_AS_WRITTEN;
 }
 
 // int *p = &x, n = 1;  ->  int *p, n;
@@ -561,6 +626,8 @@ static void put_group(order_t *o, const piece_t *p) {
     for (size_t k = p->first; k <= p->last; k++) {
         if (!el[k].item) {
             put_directive(e, el[k].tok);
+        } else if (el[k].item->kind == NODE_FUNC) {
+            put_func(e, el[k].item, item_inline_way(o, p->file, el[k].item));
         } else if (el[k].item->kind != NODE_GENERIC_DEF &&
                    el[k].item->kind != NODE_STATIC_MARK) {
             put_item(e, el[k].item);
@@ -576,7 +643,7 @@ static void put_group_prototypes(order_t *o, const piece_t *p) {
         if (!el[k].item) {
             if (is_conditional(&e->toks[el[k].tok])) put_directive(e, el[k].tok);
         } else if (el[k].item->kind == NODE_FUNC) {
-            put_prototype(e, el[k].item);
+            put_prototype(e, el[k].item, item_inline_way(o, p->file, el[k].item));
         }
     }
 }
@@ -585,9 +652,17 @@ static void put_piece(order_t *o, piece_t *p) {
     emitter_t *e = &o->em[p->file];
     switch (p->kind) {
     case P_DIRECTIVE: put_directive(e, p->tok); break;
-    case P_ITEM:      put_item(e, p->item); break;
+    case P_ITEM:
+        if (p->item->kind == NODE_FUNC) {
+            put_func(e, p->item, item_inline_way(o, p->file, p->item));
+        } else {
+            put_item(e, p->item);
+        }
+        break;
     case P_GROUP:     put_group(o, p); break;
-    case P_VERSION:   emit_version(e, p->version, 0); break;
+    case P_VERSION:
+        put_version(e, p->version, 0, version_inline_way(o, p->version));
+        break;
     }
     p->done = 1;
 }
@@ -777,9 +852,9 @@ static int write_section(order_t *o, int section) {
         if (p->part == PART_PROTO) {
             put_piece(o, p);
         } else if (p->kind == P_ITEM && p->item->kind == NODE_FUNC) {
-            put_prototype(e, p->item);
+            put_prototype(e, p->item, item_inline_way(o, p->file, p->item));
         } else if (p->kind == P_VERSION && p->part == PART_FUNC) {
-            emit_version(e, p->version, 1);
+            put_version(e, p->version, 1, version_inline_way(o, p->version));
         } else if (p->kind == P_GROUP && p->has_func && !p->has_define &&
                    !header) {
             put_group_prototypes(o, p);
@@ -797,7 +872,20 @@ static int write_section(order_t *o, int section) {
             if (p->item->name_count == 0) put_item(e, p->item);
             else put_extern(e, p->item);
         }
-        return 1;               // no function bodies in a .h
+        // 5. only the public inline functions, as static inline copies
+        for (size_t k = 0; k < o->piece_count; k++) {
+            piece_t *p = &o->pieces[k];
+            if (p->part != PART_FUNC || p->section != section) continue;
+            emitter_t *e = &o->em[p->file];
+            if (p->kind == P_ITEM && p->item->kind == NODE_FUNC &&
+                item_inline_way(o, p->file, p->item) == INLINE_STATIC) {
+                put_func(e, p->item, INLINE_STATIC);
+            } else if (p->kind == P_VERSION &&
+                       version_inline_way(o, p->version) == INLINE_STATIC) {
+                put_version(e, p->version, 0, INLINE_STATIC);
+            }
+        }
+        return 1;
     }
     // 4. variables, sorted by use
     if (!put_sorted(o, PART_VAR, section)) return 0;
@@ -818,13 +906,14 @@ static int write_parts(order_t *o) {
 }
 
 static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
-                       int *uses_rotate, int header) {
+                       int *uses_rotate, int header, int library) {
     order_t o;
     memset(&o, 0, sizeof o);
     o.files = files;
     o.count = count;
     o.out = out;
     o.header = header;
+    o.library = library;
     o.sections = 1;                  // section 0: up to the first # pin
     o.em = calloc(count, sizeof *o.em);
     o.elems = calloc(count, sizeof *o.elems);
@@ -866,8 +955,8 @@ static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
 }
 
 int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
-               int *uses_rotate) {
-    return write_group(files, count, out, uses_rotate, 0);
+               int *uses_rotate, int library) {
+    return write_group(files, count, out, uses_rotate, 0, library);
 }
 
 int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
@@ -909,7 +998,7 @@ int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
             strbuf_add_str(out, ".h\"\n");
         }
     }
-    int ok = write_group(files, count, out, uses_rotate, 1);
+    int ok = write_group(files, count, out, uses_rotate, 1, 1);
 
     strbuf_add_str(out, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
     strbuf_free(&guard);

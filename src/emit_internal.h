@@ -37,7 +37,17 @@ typedef struct {
 
     int no_line_marks;          // a .h for C code: no #line to .c-l files
     const char *hidden;         // per token: 1 = not written (or NULL)
+    int inline_way;             // how a function being written that is
+                                // inline but not static is written:
 } emitter_t;
+
+// emitter_t.inline_way (order.h says when each is used):
+enum {
+    INLINE_AS_WRITTEN,  // as it is (also: not inline, or static)
+    INLINE_STATIC,      // static inline (definition and prototype)
+    INLINE_ONE_COPY,    // prototypes without "inline": C makes one normal
+                        // copy (for C projects, see emit_header)
+};
 
 // Prints "path:line:col: error: msg" at token i (only the first error,
 // so one mistake doesn't print a list of follow-up errors).
@@ -64,6 +74,7 @@ void copy_to(emitter_t *e, const char *to);
 // Writes a function's head (tokens first .. end-1) for a prototype,
 // without "inline": then C also makes one normal copy of a non-static
 // inline function (else nothing links when a call isn't inlined, -O0).
+// For INLINE_ONE_COPY.
 void copy_head(emitter_t *e, size_t first, size_t end);
 
 // Writes tokens first .. end-1, each with the text before it (a token

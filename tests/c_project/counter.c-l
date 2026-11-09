@@ -14,3 +14,8 @@ void add(t *c, int x) {
     total += x;
     c.n <<<= 0;                         // c-like inside, plain C outside
 }
+
+// inline (step 21): only public names -> a static inline copy in
+// counter.h; a private name (step) -> one normal copy in counter.c
+inline int value(t *c) { return c.n; }
+inline int scaled(int x) { return step(x); }

@@ -41,17 +41,30 @@
 // Known limit: a tentative definition of a static array with no size
 // (static int a[] = ...;) in a cycle is a C error.
 //
+// inline functions that are not static: in C a function whose
+// declarations all say inline (not static) has no normal copy, so a call
+// that isn't inlined (-O0, or &f) doesn't link. So:
+//   - one C file (a program): written as static inline (c-like's own
+//     rules still decide who can use it);
+//   - for a C project (library: clc -emit-c on a module, and the .h):
+//     static inline too, and the .h gets a copy; but if it uses a private
+//     name of its module, the .h can't see that name: then the .h gets a
+//     plain prototype and the module's C code one normal copy (its
+//     prototypes leave out "inline").
+//
 // Writes the files' C code into out. *uses_rotate: set to 1 if any of
-// them uses <<< or >>>. Returns 0 on error (after printing it).
+// them uses <<< or >>>. library: a module's C code for a C project.
+// Returns 0 on error (after printing it).
 int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
-               int *uses_rotate);
+               int *uses_rotate, int library);
 
 // A .h for plain C code that uses module files[0..count-1] (one module:
 // one file, or all files of a folder module): its #include and #define
 // lines, an #include "x.h" for each module it imports, all its types
 // (C needs them, static ones too), prototypes of its public functions
 // (also generic versions it makes), and extern declarations of its
-// public variables. In an include guard (CL_MODULE_BITSET_H) and
+// public variables, then static inline copies of its public inline
+// functions (see above). In an include guard (CL_MODULE_BITSET_H) and
 // extern "C" { } for C++. No #line lines. The C code itself comes from
 // clc -emit-c on the module.
 int emit_header(cl_file_t **files, size_t count, strbuf_t *out,

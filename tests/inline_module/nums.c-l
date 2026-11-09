@@ -1,5 +1,6 @@
-// inline functions in a module (step 21): clc's prototypes leave out
-// "inline", so C also makes a normal copy and this links at -O0.
+// inline functions in a module (step 21): written as static inline in the
+// one C file, so C makes a copy where one is needed and this links at
+// -O0.
 module nums;
 
 inline int twice(int x) { return x * 2; }

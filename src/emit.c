@@ -484,7 +484,8 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
 
 void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
     emitter_t z = {f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0, f->hidden};
+                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0, f->hidden,
+                   INLINE_AS_WRITTEN};
     *e = z;
 }
 
@@ -499,6 +500,7 @@ void emit_version(emitter_t *e, const instance_t *v, int prototype) {
     emitter_t sub;
     emitter_init(&sub, o, e->out);
     sub.no_line_marks = e->no_line_marks;
+    sub.inline_way = e->inline_way;
     emit_version_text(&sub, v, prototype);
     if (sub.failed) e->failed = 1;
 }
@@ -537,16 +539,19 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     for (unsigned c = 1; c < first->col && !e->no_line_marks; c++) {
         strbuf_add_str(e->out, " ");
     }
-    if (item->kind == NODE_FUNC && v->def->static_block &&
-        !head_has_static(e, item->first, name_tok)) {
-        strbuf_add_str(e->out, "static ");     // from a static { } block
+    if (item->kind == NODE_FUNC && !head_has_static(e, item->first, name_tok) &&
+        (v->def->static_block || e->inline_way == INLINE_STATIC)) {
+        strbuf_add_str(e->out, "static ");     // static { } block, or inline
     }
 
     const char *saved = e->pos;
     e->pos = first->start;
     begin_version(e, v, name_tok);
-    if (prototype) {
-        copy_head(e, item->first, item->kids[0]->first);     // up to the {
+    if (prototype && e->inline_way == INLINE_ONE_COPY) {
+        copy_head(e, item->first, item->kids[0]->first);     // no inline
+        strbuf_add_str(e->out, ";");
+    } else if (prototype) {
+        copy_tokens(e, item->first, item->kids[0]->first);   // up to the {
         strbuf_add_str(e->out, ";");
     } else {
         emit_node(e, item);

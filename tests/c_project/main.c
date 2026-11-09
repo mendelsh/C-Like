@@ -9,6 +9,7 @@ int main(void) {
     cl_module_counter_add(&c, 2);
     cl_module_counter_add(&c, 3);
     printf("%d %d\n", c.n, cl_module_counter_total);
+    printf("%d %d\n", cl_module_counter_value(&c), cl_module_counter_scaled(7));
 
     cl_module_geo_point a = cl_module_geo_at(0, 0);
     struct cl_module_geo_point b = cl_module_geo_at(3, 4);

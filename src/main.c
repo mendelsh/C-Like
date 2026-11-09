@@ -280,7 +280,9 @@ int main(int argc, char **argv) {
         if (f->part_count && f != f->parts[0]) continue;
         cl_file_t **group = f->part_count ? f->parts : &f;
         size_t n = f->part_count ? f->part_count : 1;
-        if (!emit_files(group, n, &body, &uses_rotate)) {
+        // -emit-c of a module: C code for a C project (see order.h)
+        int library = root->module != NULL;
+        if (!emit_files(group, n, &body, &uses_rotate, library)) {
             return 1;
         }
     }
