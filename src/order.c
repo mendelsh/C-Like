@@ -587,19 +587,60 @@ static void start_at(emitter_t *e, size_t tok) {
     e->pos = t->start;
 }
 
+// Like start_at, but with the comment lines right above token tok (not
+// a comment at the end of the line before it, which belongs to that
+// line): written with the item, so comments move along with it.
+static void start_with_comment(emitter_t *e, size_t tok) {
+    const token_t *t = &e->toks[tok];
+    const char *from = e->src;
+    unsigned line = 1;
+    if (tok > 0) {
+        const token_t *prev = &e->toks[tok - 1];
+        const char *gap = prev->start + prev->len;
+        const char *nl = gap < t->start ? memchr(gap, '\n', (size_t)(t->start - gap)) : NULL;
+        if (!nl) {
+            start_at(e, tok);
+            return;
+        }
+        from = nl + 1;
+        line = line_after(e, tok - 1) + 1;
+    }
+    // blank lines first: not needed
+    for (;;) {
+        const char *c = from;
+        while (c < t->start && (*c == ' ' || *c == '\t' || *c == '\r')) c++;
+        if (c < t->start && *c == '\n') {
+            from = c + 1;
+            line++;
+        } else {
+            break;
+        }
+    }
+    int comment = 0;
+    for (const char *c = from; c + 1 < t->start; c++) {
+        if (c[0] == '/' && (c[1] == '*' || c[1] == '/')) comment = 1;
+    }
+    if (!comment) {
+        start_at(e, tok);
+        return;
+    }
+    add_line_mark(e, line);
+    e->pos = from;                       // the comment, then the item
+}
+
 static void put_directive(emitter_t *e, size_t tok) {
-    start_at(e, tok);
+    start_with_comment(e, tok);
     copy_tokens(e, tok, tok + 1);
 }
 
 static void put_item(emitter_t *e, node_t *n) {
-    start_at(e, n->first);
+    start_with_comment(e, n->first);
     emit_node(e, n);
 }
 
 // A function's definition, written the way `way` says.
 static void put_func(emitter_t *e, node_t *n, int way) {
-    start_at(e, n->first);
+    start_with_comment(e, n->first);
     if (way == INLINE_STATIC) strbuf_add_str(e->out, "static ");
     emit_node(e, n);
 }
