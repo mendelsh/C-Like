@@ -47,7 +47,7 @@
   24:23    id + AXIS_Y                        int
   24:23      id                               small_id
   24:28      AXIS_Y                           int
-  24:36    weird_table[0]                     ?
-  24:36      weird_table                      ?
+  24:36    weird_table[0]                     int
+  24:36      weird_table                      int *
   24:48      0                                int
   25:12  0                                    int

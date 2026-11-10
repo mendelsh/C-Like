@@ -1,5 +1,5 @@
-int t[] = {
+int x = 1
 #ifdef X
-    1,
+    + 1
 #endif
-    2 };
+    ;

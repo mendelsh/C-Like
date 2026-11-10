@@ -1,0 +1,39 @@
+// # lines between the items of a { } list or of a call's arguments, like
+// C allows: clc skips them when reading and writes them to C as they are.
+#include <stdio.h>
+
+#define HAVE_GIT 1
+
+struct cmd { const char *name; int id; };
+
+static const struct cmd cmds[] = {
+    { "help", 1 },
+#ifdef HAVE_GIT
+    { "git", 2 },
+#endif
+#ifdef HAVE_SVN
+    { "svn", 3 },
+#endif
+};
+
+static const int mode[] = {
+#if HAVE_GIT
+    10
+#else
+    20
+#endif
+};
+
+static int sum(int a, int b, int c) { return a + b + c; }
+
+int main(void) {
+    printf("%zu %s %d\n", sizeof cmds / sizeof cmds[0], cmds[1].name, mode[0]);
+    printf("%d\n", sum(1,
+#ifdef HAVE_GIT
+                       2,
+#else
+                       0,
+#endif
+                       3));
+    return 0;
+}

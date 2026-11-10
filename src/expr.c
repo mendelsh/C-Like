@@ -20,6 +20,8 @@
 
 #include "parser_internal.h"
 
+#include <string.h>
+
 #include <stdio.h>
 
 enum {
@@ -90,10 +92,31 @@ static int is_prefix_op(const token_t *t) {
 
 static void error_in_expr(const parser_t *p, size_t i, const char *before) {
     if (p->toks[i].kind == TOK_DIRECTIVE) {
-        error_at(p, i, "# lines inside an expression are not supported yet");
+        error_at(p, i, "a # line in the middle of an expression isn't "
+                 "supported yet (only between the items of a { } list or "
+                 "of a call's arguments)");
     } else {
         error_tok(p, i, before, "");
     }
+}
+
+// Skips # lines at *i (an #ifdef around items of a { } list or of a
+// call's arguments; they are written to C as they are). Returns 1 if one
+// was #else / #elif: the next item is then another choice for the same
+// place, so no , is needed before it.
+static int skip_lines(const parser_t *p, size_t *i) {
+    int other = 0;
+    while (p->toks[*i].kind == TOK_DIRECTIVE) {
+        const token_t *t = &p->toks[*i];
+        const char *c = t->start + 1, *end = t->start + t->len;
+        while (c < end && (*c == ' ' || *c == '\t')) c++;
+        if ((end - c >= 4 && memcmp(c, "else", 4) == 0) ||
+            (end - c >= 4 && memcmp(c, "elif", 4) == 0)) {
+            other = 1;
+        }
+        (*i)++;
+    }
+    return other;
 }
 
 // Is the ( at `open` (closed at `close`) a cast, like (int)x?
@@ -145,8 +168,10 @@ static node_t *parse_init_list(parser_t *p, size_t *pos) {
     node_t *list = new_node(NODE_INIT_LIST, open, close);
     size_t i = open + 1;
 
-    while (i < close) {
+    for (;;) {
         node_t *item;
+        skip_lines(p, &i);                     // #ifdef X  before an item
+        if (i >= close) break;
 
         // [2] = x is a designator; [int]max(...) (a name after ]) is a
         // generic's version
@@ -170,7 +195,9 @@ static node_t *parse_init_list(parser_t *p, size_t *pos) {
         }
         add_kid(list, item);
 
+        int other = skip_lines(p, &i);         // #else: another choice
         if (i == close) break;
+        if (other && !is_punct(&p->toks[i], ",")) continue;
         if (!expect(p, i, ",")) goto fail;
         i++;                       // a , right before } is fine too
     }
@@ -376,6 +403,7 @@ static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
             n = outer;   // so "fail" frees the call and everything in it
             size_t j = i + 1;
 
+            skip_lines(p, &j);
             while (!is_punct(&p->toks[j], ")")) {
                 node_t *arg;
                 if (arg_is_type(p, j)) {
@@ -389,9 +417,12 @@ static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
                 }
                 add_kid(outer, arg);
 
+                int other = skip_lines(p, &j);  // #ifdef around an argument
                 if (is_punct(&p->toks[j], ")")) break;
+                if (other && !is_punct(&p->toks[j], ",")) continue;
                 if (!expect(p, j, ",")) goto fail;
                 j++;
+                skip_lines(p, &j);
                 if (is_punct(&p->toks[j], ")")) {       // f(a, )
                     error_tok(p, j, "expected a value before ", "");
                     goto fail;
