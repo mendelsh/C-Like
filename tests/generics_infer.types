@@ -20,7 +20,7 @@
    8:51  items[0]                             T
    8:51    items                              T *
    8:57    0                                  int
-   9:36  (B)a + b                             ?
+   9:36  (B)a + b                             B
    9:36    (B)a                               B
    9:39      a                                A
    9:43    b                                  B

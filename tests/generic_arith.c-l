@@ -1,0 +1,14 @@
+// Inside a generic, T op T and T op 1 are T (bug fix 29g): fact(n - 1)
+// works without writing [T]fact(n - 1).
+#include <stdio.h>
+
+[T] T fact(T n) { return n <= 1 ? 1 : n * fact(n - 1); }
+
+[T] T sum_to(T n) { return n == 0 ? 0 : n + sum_to(n - 1); }
+
+[T] T halve_all(T n) { return n < 2 ? n : halve_all(n / 2); }
+
+int main(void) {
+    printf("%d %ld %g %u\n", fact(5), sum_to(100L), fact(4.0), halve_all(40u));
+    return 0;
+}

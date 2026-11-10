@@ -1086,6 +1086,21 @@ static int is_zero(const walker_t *w, const node_t *n) {
 }
 
 // The type of a op b (binary operators, not = , $ <<<).
+// Is t one of the type names (T) of the generic being walked?
+static int is_type_param(const walker_t *w, ctype_t t) {
+    if (!w->in_generic || t.base != T_UNKNOWN || !t.name || t.depth || t.args) {
+        return 0;
+    }
+    const node_t *def = w->f->tree->kids[w->item];
+    for (size_t k = 0; k < def->name_count; k++) {
+        const token_t *p = &w->toks[def->names[k]];
+        if (p->len == t.name_len && memcmp(p->start, t.name, t.name_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static ctype_t binary_type(walker_t *w, const node_t *n, const token_t *op) {
     // comparisons and logic: always int
     static const char *to_int[] = {"<", ">", "<=", ">=", "==", "!=", "&&", "||"};
@@ -1095,6 +1110,20 @@ static ctype_t binary_type(walker_t *w, const node_t *n, const token_t *op) {
 
     ctype_t a = expr_type(w, n->kids[0]);
     ctype_t b = expr_type(w, n->kids[1]);
+
+    // Inside a generic: T op T and T op 1 are T. In C, n - 1 with a char
+    // n would be an int, but passing it on (fact(n - 1)) turns it back
+    // into T: the same as writing [T]fact(n - 1).
+    int ta = is_type_param(w, a), tb = is_type_param(w, b);
+    if (ta && (tb ? a.name_len == b.name_len &&
+                    memcmp(a.name, b.name, a.name_len) == 0
+                  : b.depth == 0 && is_arith(arith_base(b)))) {
+        return a;
+    }
+    if (tb && !ta && a.depth == 0 && is_arith(arith_base(a)) &&
+        !tok_is(op, "<<") && !tok_is(op, ">>")) {
+        return b;
+    }
 
     if (tok_is(op, "<<") || tok_is(op, ">>")) {      // the left side, promoted
         base_t l = arith_base(a);
