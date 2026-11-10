@@ -1,3 +1,4 @@
+  16:14  8                                    int
   16:19  "hi"                                 char *
   17:5   (void)strlen(buf)                    void
   17:11    strlen(buf)                        size_t

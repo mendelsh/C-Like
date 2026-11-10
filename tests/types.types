@@ -35,6 +35,7 @@
   34:18    p                                  struct point
   35:15  RED                                  int
   36:17  stdout                               FILE *
+  37:13  3                                    int
   37:20  0                                    int
   39:5   (void)uc                             void
   39:11    uc                                 unsigned char

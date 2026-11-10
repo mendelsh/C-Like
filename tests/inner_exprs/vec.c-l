@@ -1,0 +1,3 @@
+#module vec
+typedef struct { int n; } t;
+int count(t *v, int extra = 0) { return v->n + extra; }

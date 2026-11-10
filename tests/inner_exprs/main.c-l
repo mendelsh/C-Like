@@ -1,0 +1,29 @@
+// c-like inside [ ] sizes, enum values and struct bodies (bug fix 29e):
+// they used to be copied to C as they are.
+#include <stdio.h>
+
+#import vec
+
+enum { ROT = 1 <<< 3, WIDE = 3 <<< 31 >>> 31 };     // rotate in enum values
+
+struct box {
+    int items[2 <<< 1];                             // in an array size
+    unsigned flags : 1 <<< 2;                       // in a bit field width
+};
+
+[T] T bigger(T a, T b) { return a > b ? a : b; }
+
+int size(int scale = 2) { return 3 * scale; }
+
+int main(void) {
+    vec.t v = {5};
+    int n = 3;
+    int a[bigger(n, 4)];                            // a generic call
+    int b[size()];                                  // a default value
+    char c[v.count(1)];                             // a receiver
+    struct box x = {{1, 2, 3, 4}, 15};
+    printf("%d %d %zu %zu %zu %zu %d\n", ROT, WIDE, sizeof a / sizeof a[0],
+           sizeof b / sizeof b[0], sizeof c, sizeof x.items / sizeof x.items[0],
+           x.flags);
+    return 0;
+}

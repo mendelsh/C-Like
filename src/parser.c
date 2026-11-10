@@ -450,6 +450,77 @@ static void add_typedef(parser_t *p, size_t name) {
     p->typedefs[p->typedef_count++] = name;
 }
 
+// The expression first .. last (inside [ ], an enum's = value, a bit
+// field's width) as a kid of decl, so c-like's rewrites reach it too.
+// In a C header (quiet) one that can't be read is just left as it is.
+// Returns 0 on error.
+static int add_inner_expr(parser_t *p, node_t *decl, size_t first, size_t last) {
+    if (first > last) return 1;
+    for (size_t k = first; k <= last; k++) {
+        if (p->toks[k].kind == TOK_DIRECTIVE) return quiet_errors > 0;
+    }
+    // (no , inside: an enum's values are separated by , )
+    node_t *e = parse_init_range(p, first, last);
+    if (!e) return quiet_errors > 0;
+    add_kid(decl, e);
+    return 1;
+}
+
+// [ size ] at open (closed at close): its expression, unless it is [],
+// [[attribute]] or [T]name (a generic type).
+static int add_array_size(parser_t *p, node_t *decl, size_t open, size_t close) {
+    if (close == open + 1 || is_punct(&p->toks[open + 1], "[") ||
+        p->toks[close + 1].kind == TOK_NAME) {
+        return 1;
+    }
+    return add_inner_expr(p, decl, open + 1, close - 1);
+}
+
+// The expressions in a struct / union / enum body { ... } (open .. close)
+// of decl: enum values (A = 1 <<< 3), array sizes, bit field widths, and
+// the same in bodies inside it.
+static int add_body_exprs(parser_t *p, node_t *decl, size_t open, size_t close,
+                          int is_enum) {
+    const token_t *toks = p->toks;
+    size_t i = open + 1;
+    while (i < close) {
+        const token_t *t = &toks[i];
+        if (is_punct(t, "{")) {                      // a body inside it
+            size_t c = simple_match(toks, i);
+            int inner_enum = (i >= 1 && is_name(&toks[i - 1], "enum")) ||
+                             (i >= 2 && is_name(&toks[i - 2], "enum") &&
+                              toks[i - 1].kind == TOK_NAME);
+            if (!add_body_exprs(p, decl, i, c, inner_enum)) return 0;
+            i = c + 1;
+        } else if (is_punct(t, "(")) {               // int (*f)(int a[3])
+            i = simple_match(toks, i) + 1;
+        } else if (is_punct(t, "[")) {
+            size_t c = simple_match(toks, i);
+            if (!add_array_size(p, decl, i, c)) return 0;
+            i = c + 1;
+        } else if ((is_enum && is_punct(t, "=")) || (!is_enum && is_punct(t, ":"))) {
+            // A = value  /  unsigned b : width   (up to , ; } or a # line)
+            size_t end = i + 1;
+            int depth = 0;
+            while (end < close) {
+                const token_t *u = &toks[end];
+                if (is_open(u)) depth++;
+                if (is_close(u)) depth--;
+                if (depth == 0 && (is_punct(u, ",") || is_punct(u, ";") ||
+                                   u->kind == TOK_DIRECTIVE)) {
+                    break;
+                }
+                end++;
+            }
+            if (!add_inner_expr(p, decl, i + 1, end - 1)) return 0;
+            i = end;
+        } else {
+            i++;
+        }
+    }
+    return 1;
+}
+
 // Reads a declaration ending with ";", or (if allow_func) a function
 // definition: ... name(params) { body }.
 //
@@ -549,6 +620,7 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
             }
             size_t close = match_group(p, i);
             if (close == NO_TOKEN) goto fail;
+            if (is_punct(t, "[") && !add_array_size(p, decl, i, close)) goto fail;
             i = close + 1;
             continue;
         }
@@ -579,7 +651,12 @@ static node_t *parse_decl(parser_t *p, size_t *pos, int allow_func) {
                 return func;
             }
 
-            i = close + 1;   // struct / union / enum body
+            // struct / union / enum body: the expressions in it
+            int is_enum = (i > start && is_name(&p->toks[i - 1], "enum")) ||
+                          (i > start + 1 && is_name(&p->toks[i - 2], "enum") &&
+                           p->toks[i - 1].kind == TOK_NAME);
+            if (!add_body_exprs(p, decl, i, close, is_enum)) goto fail;
+            i = close + 1;
             continue;
         }
 
