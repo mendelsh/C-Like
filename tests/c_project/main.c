@@ -14,5 +14,9 @@ int main(void) {
     cl_module_geo_point a = cl_module_geo_at(0, 0);
     struct cl_module_geo_point b = cl_module_geo_at(3, 4);
     printf("%g\n", cl_module_geo_dist2(a, b));
+
+    cl_module_base_pair__int s = cl_module_counter_span(&c);
+    cl_module_base_pair__int x = cl_module_geo_box(b);
+    printf("%d %d %d\n", s.b, x.b, cl_module_base_calls);
     return 0;
 }

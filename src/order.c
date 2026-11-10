@@ -72,7 +72,8 @@ typedef struct {
     piece_t *pieces;
     size_t piece_count, piece_cap;
     strbuf_t *out;
-    int header;               // writing a .h for C code (emit_header)
+    int header;               // declarations only: 1 a .h (emit_header), 2
+                              // an imported module in a module's C code
     int library;              // a module's C code for a C project
     int section;              // the section new pieces go in
     int sections;             // how many there are
@@ -284,6 +285,18 @@ static int version_inline_way(const order_t *o, const instance_t *v) {
     return inline_way(o, v->owner, v->def->kids[0], version_is_static(v));
 }
 
+// The same, and in a module's C code for a C project: a version of
+// another module's generic is static (each C file that needs it makes
+// its own; the other module's C code may not have it).
+static int version_way(const order_t *o, const instance_t *v) {
+    int way = version_inline_way(o, v);
+    if (o->library && !o->header && v->def->kids[0]->kind == NODE_FUNC &&
+        !version_is_static(v) && !same_module(v->owner, o->files[0])) {
+        return INLINE_STATIC;                    // (writes "static ")
+    }
+    return way;
+}
+
 // --- what a piece declares and uses ---
 
 // The names used in tokens first .. last of e (not the ones in skip,
@@ -464,6 +477,12 @@ static void add_versions(order_t *o, size_t fi, size_t index) {
     for (size_t i = 0; i < f->instance_count; i++) {
         const instance_t *v = &f->instances[i];
         if (v->first_item != index || already_written(v->name)) continue;
+        // declarations (a .h): not the versions of another module's
+        // generics (their C code makes them static)
+        if (o->header && v->def->kids[0]->kind == NODE_FUNC &&
+            !same_module(v->owner, o->files[0])) {
+            continue;
+        }
         note_written(v->name);
         piece_t *p = new_piece(o, P_VERSION, fi);
         p->version = v;
@@ -643,7 +662,8 @@ static void put_group_prototypes(order_t *o, const piece_t *p) {
     for (size_t k = p->first; k <= p->last; k++) {
         if (!el[k].item) {
             if (is_conditional(&e->toks[el[k].tok])) put_directive(e, el[k].tok);
-        } else if (el[k].item->kind == NODE_FUNC) {
+        } else if (el[k].item->kind == NODE_FUNC &&
+                   !(o->header && item_is_static(e->toks, el[k].item))) {
             put_prototype(e, el[k].item, item_inline_way(o, p->file, el[k].item));
         }
     }
@@ -662,7 +682,18 @@ static void put_piece(order_t *o, piece_t *p) {
         break;
     case P_GROUP:     put_group(o, p); break;
     case P_VERSION:
-        put_version(e, p->version, 0, version_inline_way(o, p->version));
+        if (p->version->def->kids[0]->kind != NODE_FUNC && (o->header || o->library)) {
+            // a struct version can be in several .h files: once only
+            strbuf_add_str(e->out, "\n#ifndef ");
+            strbuf_add_str(e->out, p->version->name);
+            strbuf_add_str(e->out, "_DEFINED\n#define ");
+            strbuf_add_str(e->out, p->version->name);
+            strbuf_add_str(e->out, "_DEFINED");
+            put_version(e, p->version, 0, INLINE_AS_WRITTEN);
+            strbuf_add_str(e->out, "\n#endif");
+        } else {
+            put_version(e, p->version, 0, version_way(o, p->version));
+        }
         break;
     }
     p->done = 1;
@@ -829,7 +860,7 @@ static int write_section(order_t *o, int section) {
         }
         put_piece(o, p);
     }
-    if (header && section == 0) {               // after the #include lines
+    if (header == 1 && section == 0) {          // after the #include lines
         strbuf_add_str(o->out, "\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     }
     // 2. types: typedefs for every struct first, then sorted by use
@@ -861,10 +892,9 @@ static int write_section(order_t *o, int section) {
         } else if (p->kind == P_ITEM && p->item->kind == NODE_FUNC) {
             put_prototype(e, p->item, item_inline_way(o, p->file, p->item));
         } else if (p->kind == P_VERSION && p->part == PART_FUNC) {
-            put_version(e, p->version, 1, version_inline_way(o, p->version));
-        } else if (p->kind == P_GROUP && p->has_func && !p->has_define &&
-                   !header) {
-            put_group_prototypes(o, p);
+            put_version(e, p->version, 1, version_way(o, p->version));
+        } else if (p->kind == P_GROUP && p->has_func && !p->has_define) {
+            put_group_prototypes(o, p);          // (in a .h: the public ones)
         }
     }
     if (header) {
@@ -964,6 +994,11 @@ static int write_group(cl_file_t **files, size_t count, strbuf_t *out,
 int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
                int *uses_rotate, int library) {
     return write_group(files, count, out, uses_rotate, 0, library);
+}
+
+int emit_declarations(cl_file_t **files, size_t count, strbuf_t *out,
+                      int *uses_rotate) {
+    return write_group(files, count, out, uses_rotate, 2, 1);
 }
 
 int emit_header(cl_file_t **files, size_t count, strbuf_t *out,

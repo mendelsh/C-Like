@@ -1,6 +1,11 @@
 // geo is a folder module: point.c-l and length.c-l
 #module geo
 
+#import base
+
 struct point { double x, y; };
 
 point at(double x, double y) { return (point){x, y}; }
+
+// also uses base, and the same [int]base.pair (in geo.h and counter.h)
+[int]base.pair box(point a) { base.tick(); return {0, base.larger((int)a.x, 0)}; }

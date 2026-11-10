@@ -77,3 +77,10 @@ void emit_prelude(cl_file_t **files, size_t count, strbuf_t *out);
 // clc -emit-c on the module.
 int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
                 int *uses_rotate);
+
+// For a module's C code for a C project (clc -emit-c on a module): an
+// imported module's declarations only, like its .h (its own C code is
+// built separately, so two modules sharing an import can be linked
+// together).
+int emit_declarations(cl_file_t **files, size_t count, strbuf_t *out,
+                      int *uses_rotate);

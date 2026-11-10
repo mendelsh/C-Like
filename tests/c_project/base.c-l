@@ -1,0 +1,10 @@
+// Imported by both counter and geo (bug fix 29l): each module's C code has
+// only base's declarations, so all the .c files link together.
+#module base
+
+[T] struct pair { T a, b; };
+
+[T] T larger(T a, T b) { return a > b ? a : b; }
+
+int calls = 0;                          // one variable, in base.c only
+int tick(void) { return ++calls; }

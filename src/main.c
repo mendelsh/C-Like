@@ -367,11 +367,13 @@ int main(int argc, char **argv) {
         if (f->part_count && f != f->parts[0]) continue;
         cl_file_t **group = f->part_count ? f->parts : &f;
         size_t n = f->part_count ? f->part_count : 1;
-        // -emit-c of a module: C code for a C project (see order.h)
+        // -emit-c of a module: C code for a C project (see order.h); the
+        // modules it imports: only their declarations
         int library = root->module != NULL;
-        if (!emit_files(group, n, &body, &uses_rotate, library)) {
-            return 1;
-        }
+        int ok = library && !same_module(f, root)
+                 ? emit_declarations(group, n, &body, &uses_rotate)
+                 : emit_files(group, n, &body, &uses_rotate, library);
+        if (!ok) return 1;
     }
     program_free(&prog);
 

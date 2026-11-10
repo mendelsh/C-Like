@@ -1,6 +1,8 @@
 // A c-like module used from plain C (main.c), with counter.h from clc.
 #module counter
 
+#import base
+
 typedef struct {
     int n;
 } t;
@@ -19,3 +21,6 @@ void add(t *c, int x) {
 // counter.h; a private name (step) -> one normal copy in counter.c
 inline int value(t *c) { return c.n; }
 inline int scaled(int x) { return step(x); }
+
+// uses base: its generic (a static copy here) and its variable
+[int]base.pair span(t *c) { base.tick(); return {0, base.larger(c.n, 1)}; }
