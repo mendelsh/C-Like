@@ -465,6 +465,12 @@ static void read_macros(cl_file_t *f) {
         size_t len = 0;
         while (name + len < end && is_word_char(name[len])) len++;
         if (len == 0) continue;
+        // _GNU_SOURCE, __STDC_WANT_LIB_EXT1__: the system's names (C
+        // reserves them), not the module's
+        if (name[0] == '_' && len > 1 && (name[1] == '_' ||
+                                          (name[1] >= 'A' && name[1] <= 'Z'))) {
+            continue;
+        }
         if (f->macro_count == f->macro_cap) {
             size_t cap = f->macro_cap;
             f->macros = grow(f->macros, &cap, sizeof *f->macros);

@@ -1,0 +1,25 @@
+// _XOPEN_SOURCE and the like before the first #include go to the very top
+// of the C output (C needs them before any #include, also clc's own
+// <stdbool.h> ...).
+#define _XOPEN_SOURCE 700
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#define NDEBUG_STAYS 1          // not a reserved name: stays in its place
+
+#include <stdio.h>
+#include <limits.h>
+#include <stdlib.h>
+
+#import sys
+
+#if defined(__GLIBC__) && !defined(__USE_XOPEN2K8XSI)
+#error "_XOPEN_SOURCE came after the first #include"
+#endif
+
+int main(void) {
+    char *p = realpath(".", NULL);    // POSIX, needs _XOPEN_SOURCE
+    printf("%d %d %d\n", p != NULL, PATH_MAX > 0, sys.has_bits());
+    free(p);
+    return 0;
+}

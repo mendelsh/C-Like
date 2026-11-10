@@ -58,6 +58,14 @@
 int emit_files(cl_file_t **files, size_t count, strbuf_t *out,
                int *uses_rotate, int library);
 
+// The lines that must come before every #include of the C output: in
+// each file, before its first #include and its code, a #define / #undef
+// of a name C reserves for the system (_GNU_SOURCE, _XOPEN_SOURCE,
+// _FILE_OFFSET_BITS), or an #if ... #endif group of only such lines. They
+// are written to out (and left out of the files' own C code). Call it
+// before emit_files.
+void emit_prelude(cl_file_t **files, size_t count, strbuf_t *out);
+
 // A .h for plain C code that uses module files[0..count-1] (one module:
 // one file, or all files of a folder module): its #include and #define
 // lines, an #include "x.h" for each module it imports, all its types

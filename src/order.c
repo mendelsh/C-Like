@@ -1011,3 +1011,72 @@ int emit_header(cl_file_t **files, size_t count, strbuf_t *out,
     strbuf_free(&guard);
     return ok;
 }
+
+// Is t "#define _X" or "#undef _X" with a name C reserves for the system
+// (_ and a capital letter, or __): _GNU_SOURCE, _FILE_OFFSET_BITS?
+static int reserved_define(const token_t *t) {
+    if (!directive_is(t, "define") && !directive_is(t, "undef")) return 0;
+    const char *s;
+    size_t n;
+    directive_arg(t, &s, &n);
+    return n > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
+}
+
+static void hide(cl_file_t *f, size_t tok) {
+    if (!f->hidden) {
+        f->hidden = calloc(f->tokens.count, 1);
+        if (!f->hidden) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+    }
+    f->hidden[tok] = 1;
+}
+
+void emit_prelude(cl_file_t **files, size_t count, strbuf_t *out) {
+    for (size_t k = 0; k < count; k++) {
+        cl_file_t *f = files[k];
+        const token_t *toks = f->tokens.items;
+        // the # lines before the file's first #include and first code
+        // (#module, #import, #generic lines are skipped over)
+        size_t i = 0;
+        for (;;) {
+            if (tok_is_hash(&toks[i], "module") || tok_is_hash(&toks[i], "import") ||
+                tok_is_hash(&toks[i], "generic")) {
+                unsigned line = toks[i].line;
+                if (is_punct(&toks[i + 1], "(")) {           // #import ( ... )
+                    while (toks[i].kind != TOK_EOF && !is_punct(&toks[i], ")")) i++;
+                    if (toks[i].kind != TOK_EOF) i++;
+                } else {
+                    while (toks[i].kind != TOK_EOF && toks[i].line == line) i++;
+                }
+                continue;
+            }
+            if (toks[i].kind != TOK_DIRECTIVE || directive_is(&toks[i], "include")) break;
+            size_t end = i;                          // one line, or a group
+            int movable = reserved_define(&toks[i]);
+            if (opens_if(&toks[i])) {
+                int depth = 0;
+                movable = 1;
+                for (end = i; toks[end].kind == TOK_DIRECTIVE; end++) {
+                    if (opens_if(&toks[end])) depth++;
+                    else if (directive_is(&toks[end], "endif")) {
+                        if (--depth == 0) break;
+                    } else if (!is_conditional(&toks[end]) &&
+                               !reserved_define(&toks[end])) {
+                        movable = 0;                 // something else in it
+                    }
+                }
+                if (toks[end].kind != TOK_DIRECTIVE) break;   // not closed here
+            }
+            if (movable) {
+                for (size_t j = i; j <= end; j++) {
+                    strbuf_add(out, toks[j].start, toks[j].len);
+                    strbuf_add_str(out, "\n");
+                    hide(f, j);
+                }
+            }
+            i = end + 1;
+        }
+    }
+}

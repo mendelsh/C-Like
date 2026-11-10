@@ -355,6 +355,10 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    // _GNU_SOURCE and the like first: C needs them before any #include
+    strbuf_t prelude = {0};
+    emit_prelude(prog.order, prog.order_count, &prelude);
+
     strbuf_t body = {0};
     int uses_rotate = 0;
     for (size_t i = 0; i < prog.order_count; i++) {
@@ -372,6 +376,8 @@ int main(int argc, char **argv) {
     program_free(&prog);
 
     strbuf_t c = {0};
+    if (prelude.len) strbuf_add(&c, prelude.data, prelude.len);
+    strbuf_free(&prelude);
     strbuf_add_str(&c, CL_BUILTIN_INCLUDES);     // bool, int32_t, size_t, ...
     if (uses_rotate) emit_helpers(&c);
     if (body.len) strbuf_add(&c, body.data, body.len);
