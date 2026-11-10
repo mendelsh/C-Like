@@ -839,6 +839,10 @@ static void visit(renamer_t *r, const node_t *n) {
     case NODE_MEMBER:                // a.x: only a
         visit(r, n->kids[0]);
         return;
+    case NODE_UNARY:                 // &&done: a label, not a module name
+        if (tok_is(&r->toks[n->op], "&&")) return;
+        for (size_t i = 0; i < n->kid_count; i++) visit(r, n->kids[i]);
+        return;
     case NODE_LABEL:
     case NODE_IMPORT:
     case NODE_MODULE:

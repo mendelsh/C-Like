@@ -1,0 +1,17 @@
+// GNU C: labels as values (&&name, goto *p), used for fast dispatch.
+#include <stdio.h>
+
+static int run(int op) {
+    static void *table[] = { &&add, &&sub };
+    int x = 10;
+    goto *table[op];
+add:
+    return x + 1;
+sub:
+    return x - 1;
+}
+
+int main(void) {
+    printf("%d %d\n", run(0), run(1));
+    return 0;
+}

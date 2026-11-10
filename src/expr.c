@@ -83,7 +83,8 @@ static int binary_prec(const token_t *t) {
 
 static int is_prefix_op(const token_t *t) {
     if (t->kind == TOK_OPNAME) return 1;          // $lsb b
-    static const char *ops[] = {"+", "-", "!", "~", "*", "&", "++", "--"};
+    // && is GNU C's label address: &&done (for goto *p)
+    static const char *ops[] = {"+", "-", "!", "~", "*", "&", "++", "--", "&&"};
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         if (is_punct(t, ops[i])) return 1;
     }
