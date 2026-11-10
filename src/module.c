@@ -714,6 +714,54 @@ static int macro_meets_local(renamer_t *r, size_t i) {
     return 0;
 }
 
+// Does file g declare the name t at its top level (a function, a
+// variable, a typedef, a struct / enum name or constant)?
+static int top_declares(const cl_file_t *g, const token_t *t) {
+    if (!g->tree) return 0;
+    const token_t *toks = g->tokens.items;
+    for (size_t k = 0; k < g->tree->kid_count; k++) {
+        const node_t *n = g->tree->kids[k];
+        if (n->kind == NODE_GENERIC_DEF) n = n->kids[0];
+        if (n->kind == NODE_FUNC && n->name != NO_TOKEN && same_text(&toks[n->name], t)) {
+            return 1;
+        }
+        if (n->kind != NODE_DECL) continue;
+        for (size_t m = 0; m < n->name_count; m++) {
+            if (same_text(&toks[n->names[m]], t)) return 1;
+        }
+        for (size_t j = n->first; j <= n->last; j++) {      // tags, constants
+            if (same_text(&toks[j], t) && j > n->first &&
+                (is_name(&toks[j - 1], "struct") || is_name(&toks[j - 1], "union") ||
+                 is_name(&toks[j - 1], "enum") || is_punct(&toks[j - 1], "{") ||
+                 is_punct(&toks[j - 1], ","))) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Name t (token i, not a local) is a private name of a module imported as
+// _: an error, unless f or its C headers declare the name themselves.
+// Returns 1 after printing it.
+static int open_private(renamer_t *r, size_t i) {
+    const token_t *t = &r->toks[i];
+    for (size_t k = 0; k < r->f->imp_count; k++) {
+        const cl_file_t *m = r->f->imp_modules[k];
+        if (r->f->imp_prefixes[k] || !module_is_private(m, t)) continue;
+        if (top_declares(r->f, t)) return 0;
+        for (size_t h = 0; h < r->f->header_count; h++) {
+            if (top_declares(r->f->headers[h], t)) return 0;
+        }
+        char msg[200];
+        snprintf(msg, sizeof msg, "'%.*s' is private to module %s (it's "
+                 "static)", (int)t->len, t->start, m->module);
+        error_at(r->f, i, msg);
+        return 1;
+    }
+    return 0;
+}
+
 static void rename_any(renamer_t *r, size_t i, int scoped) {
     const token_t *t = &r->toks[i];
     if (t->kind != TOK_NAME || r->f->replace[i]) return;
@@ -728,7 +776,14 @@ static void rename_any(renamer_t *r, size_t i, int scoped) {
             }
         }
     }
-    if (!module) return;
+    if (!module) {
+        // a private name of a module imported as _ (not hidden by a local)
+        for (size_t k = r->scope_count; k > 0; k--) {
+            if (same_text(&r->toks[r->scope[k - 1]], t)) return;
+        }
+        if (scoped && !r->failed && open_private(r, i)) r->failed = 1;
+        return;
+    }
 
     for (size_t k = r->scope_count; scoped && k > 0; k--) {
         if (same_text(&r->toks[r->scope[k - 1]], t)) return;   // hidden

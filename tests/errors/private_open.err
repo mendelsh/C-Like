@@ -1,0 +1,1 @@
+tests/errors/private_open.c-l:3:38: error: 'secret' is private to module fpriv (it's static)
