@@ -22,8 +22,9 @@
 // in the file (struct timer timer;  or  typedef int point;) no typedef is
 // added.
 //
-// Only for declarations directly in a file or a block (not a struct
-// inside another struct, not in for ( ... )).
+// For declarations in a file or a block, also a struct defined inside
+// another struct (struct outer { struct inner { ... } in; }: in C, inner
+// is a name for the whole file too). Not in for ( ... ).
 //
 // Runs after module_renames() (in a module the names are the C names).
 void tag_typedefs(cl_file_t *f);

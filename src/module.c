@@ -390,7 +390,10 @@ static int decl_is_typedef(const cl_file_t *f, const node_t *decl) {
 static void add_tags(cl_file_t *f, const node_t *d, int is_private) {
     const token_t *toks = f->tokens.items;
     for (size_t i = d->first; i < d->last; i++) {
-        if (is_open(&toks[i])) {                 // not inside ( ) [ ] { }
+        // not inside ( ) [ ]; but inside { }: a struct defined in a
+        // struct (struct outer { struct inner { ... } in; }) is a
+        // file-level name in C too
+        if (is_open(&toks[i]) && !is_punct(&toks[i], "{")) {
             i = match(toks, i);
             continue;
         }

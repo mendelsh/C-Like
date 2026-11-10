@@ -1,0 +1,9 @@
+// A struct and an enum defined inside a struct (bug fix 29m): module
+// names (shape.inner, shape.RIGHT) with automatic typedefs (inner).
+#module shape
+struct outer {
+    struct inner { int x; } in;
+    enum side { LEFT, RIGHT } s;
+    int n;
+};
+int sum(struct outer *o) { struct inner copy = o->in; inner other = copy; return other.x + o->n + (o->s == RIGHT); }

@@ -1,0 +1,12 @@
+// Uses shape's nested struct; this file's own struct inner doesn't clash.
+#include <stdio.h>
+#import shape
+struct inner { double y; };   // the same name here: no clash now
+int main(void) {
+    shape.outer o = { {2}, shape.RIGHT, 3 };
+    struct inner mine = {1.5};
+    printf("%d %g\n", shape.sum(&o), mine.y);
+    shape.inner i2 = {7};
+    printf("%d\n", i2.x);
+    return 0;
+}

@@ -80,7 +80,9 @@ static void decl_typedefs(cl_file_t *f, const node_t *d, int top) {
     const token_t *toks = f->tokens.items;
 
     for (size_t i = d->first; i < d->last; i++) {
-        if (is_open(&toks[i])) {                 // not inside ( ) [ ] { }
+        // not inside ( ) [ ]; inside { } yes: struct outer { struct inner
+        // { ... } in; } makes inner a name for the whole file too
+        if (is_open(&toks[i]) && !is_punct(&toks[i], "{")) {
             i = match(toks, i);
             continue;
         }
