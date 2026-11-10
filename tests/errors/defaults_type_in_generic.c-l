@@ -1,5 +1,0 @@
-[T] T clamp(T x, T hi = (T)100) { return x > hi ? hi : x; }
-
-[T] T twice_clamped(T x) { return clamp(x); }
-
-int main(void) { return twice_clamped(3); }

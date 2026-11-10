@@ -189,6 +189,40 @@ void copy_to(emitter_t *e, const char *to) {
     e->pos = to;
 }
 
+// In a generic's copy: text with each whole word that is one of the
+// generic's type names (T) written as the version's type. A filled-in
+// default value can have one: clamp(x) -> clamp(x, (T)100). The result
+// lives until the next call.
+static const char *substitute_words(const emitter_t *e, const char *text) {
+    static strbuf_t out;
+    int any = 0;
+    out.len = 0;
+    for (const char *c = text; *c;) {
+        if (!is_name_char(*c) || (*c >= '0' && *c <= '9')) {
+            strbuf_add(&out, c, 1);
+            c++;
+            continue;
+        }
+        const char *w = c;
+        while (*c && is_name_char(*c)) c++;
+        size_t n = (size_t)(c - w);
+        const char *with = NULL;
+        for (size_t k = 0; k < e->generic->name_count; k++) {
+            const token_t *p = &e->toks[e->generic->names[k]];
+            if (p->len == n && memcmp(p->start, w, n) == 0) with = e->generic_types[k];
+        }
+        if (with) {
+            strbuf_add_str(&out, with);
+            any = 1;
+        } else {
+            strbuf_add(&out, w, n);
+        }
+    }
+    if (!any) return text;
+    strbuf_add(&out, "", 0);                         // (ends it with '\0')
+    return out.data;
+}
+
 const char *token_replacement(const emitter_t *e, size_t i) {
     if (e->generic) {
         const token_t *t = &e->toks[i];
@@ -205,7 +239,9 @@ const char *token_replacement(const emitter_t *e, size_t i) {
             }
         }
     }
-    return e->replace ? e->replace[i] : NULL;
+    const char *r = e->replace ? e->replace[i] : NULL;
+    if (r && e->generic) return substitute_words(e, r);
+    return r;
 }
 
 unsigned line_after(const emitter_t *e, size_t i) {

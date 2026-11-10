@@ -1,0 +1,12 @@
+// A default value that uses T, filled in inside another generic (bug fix
+// 29i): each version of twice_clamped writes its own type there.
+#include <stdio.h>
+
+[T] T clamp(T x, T hi = (T)100) { return x > hi ? hi : x; }
+
+[T] T twice_clamped(T x) { return clamp(x * 2); }
+
+int main(void) {
+    printf("%d %g %d\n", twice_clamped(30), twice_clamped(70.5), twice_clamped(80));
+    return 0;
+}

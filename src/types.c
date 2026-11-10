@@ -1937,15 +1937,9 @@ static int defaults_text(walker_t *w, const node_t *d, const cl_file_t *g,
         if (k > 0) strbuf_add_str(out, ", ");
         default_text(g, d->defaults[k], gdef, texts, out, &uses_type);
     }
-    if (ok && uses_type && w->in_generic) {
-        // its T is the outer generic's T here: one text can't fit every
-        // version (not supported yet)
-        snprintf(msg, sizeof msg, "%.*s: a default value that uses a type "
-                 "name can't be filled in inside a generic yet; pass that "
-                 "argument", (int)name->len, name->start);
-        error_w(w, err_tok, msg);
-        ok = 0;
-    }
+    // (inside a generic its T is written in the outer generic's names,
+    // like (T)100; each version's copy writes its own type there)
+    (void)uses_type;
     if (gdef) {
         for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
     }
