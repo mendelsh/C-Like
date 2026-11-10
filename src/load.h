@@ -77,6 +77,7 @@ typedef struct cl_file_t {
     token_t *macros;     // its #define names (a token for each name, in
                          // the # line's text); module names too
     int *macro_private;  // for each: 1 if inside static { }
+    size_t *macro_line;  // for each: its #define token
     size_t macro_count;
     size_t macro_cap;
     size_t top_count;

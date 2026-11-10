@@ -1,0 +1,7 @@
+// helper for macro_local: TOTAL means the module's count, but f has a
+// local count where TOTAL is used
+#module maclocal
+int count = 5;
+#define TOTAL (count + 1)
+#define TWICE(count) ((count) * 2)    // a parameter: fine
+int f(void) { int count = 2; return TOTAL + TWICE(count); }

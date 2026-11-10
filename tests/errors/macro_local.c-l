@@ -1,0 +1,3 @@
+#import maclocal
+
+int main(void) { return maclocal.f(); }

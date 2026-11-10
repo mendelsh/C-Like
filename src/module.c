@@ -474,9 +474,12 @@ static void read_macros(cl_file_t *f) {
         if (f->macro_count == f->macro_cap) {
             size_t cap = f->macro_cap;
             f->macros = grow(f->macros, &cap, sizeof *f->macros);
+            cap = f->macro_cap;
+            f->macro_line = grow(f->macro_line, &cap, sizeof *f->macro_line);
             f->macro_private = grow(f->macro_private, &f->macro_cap,
                                     sizeof *f->macro_private);
         }
+        f->macro_line[f->macro_count] = i;
         token_t t = toks[i];
         t.kind = TOK_NAME;
         t.start = name;
@@ -610,6 +613,7 @@ typedef struct {
     size_t scope_count;
     size_t scope_cap;
     int in_function;
+    int failed;           // an error was printed
 } renamer_t;
 
 static char *c_name(const char *module, const char *name, size_t len) {
@@ -642,6 +646,74 @@ static void rename_tag(renamer_t *r, size_t i) {
     rename_any(r, i, 0);
 }
 
+// Macro m of this module (token t) used where locals are in scope: does
+// its body use a module name that a local hides here? In C a macro's
+// names mean what they mean where it is used (here: the local), but clc
+// wrote the module's (#define TOTAL (count + 1) with a local count).
+// Prints an error and returns 1 if so.
+static int macro_meets_local(renamer_t *r, size_t i) {
+    const token_t *t = &r->toks[i];
+    for (size_t p = 0; p < part_count(r->f); p++) {
+        const cl_file_t *g = part_of(r->f, p);
+        for (size_t m = 0; m < g->macro_count; m++) {
+            if (!same_text(&g->macros[m], t)) continue;
+            const token_t *d = &g->tokens.items[g->macro_line[m]];
+            const char *c = g->macros[m].start + g->macros[m].len;
+            const char *end = d->start + d->len;
+            const char *params = NULL, *params_end = NULL;
+            if (c < end && *c == '(') {               // #define F(a, b) ...
+                params = c + 1;
+                params_end = memchr(c, ')', (size_t)(end - c));
+                if (params_end) c = params_end + 1;
+            }
+            while (c < end) {
+                if (*c == '"' || *c == '\'') {           // a string or char
+                    char q = *c++;
+                    while (c < end && *c != q) c += *c == '\\' ? 2 : 1;
+                    c++;
+                    continue;
+                }
+                if (c + 1 < end && c[0] == '/' && (c[1] == '/' || c[1] == '*')) break;
+                if (!is_word_char(*c) || (*c >= '0' && *c <= '9')) {
+                    c++;
+                    continue;
+                }
+                const char *w = c;
+                while (c < end && is_word_char(*c)) c++;
+                if (w > d->start && (w[-1] == '.' || w[-1] == '>')) continue;
+                token_t name = *t;
+                name.start = w;
+                name.len = (size_t)(c - w);
+                int is_param = 0;
+                for (const char *q = params; q && q < params_end; ) {
+                    while (q < params_end && !is_word_char(*q)) q++;
+                    const char *e = q;
+                    while (e < params_end && is_word_char(*e)) e++;
+                    if ((size_t)(e - q) == name.len && memcmp(q, w, name.len) == 0) {
+                        is_param = 1;
+                    }
+                    q = e;
+                }
+                if (is_param || !module_has(r->f, &name)) continue;
+                for (size_t k = r->scope_count; k > 0; k--) {
+                    if (!same_text(&r->toks[r->scope[k - 1]], &name)) continue;
+                    char msg[300];
+                    snprintf(msg, sizeof msg, "macro %.*s uses '%.*s', which "
+                             "in it is module %s's %.*s, but here '%.*s' is a "
+                             "local variable (C would use the local); rename "
+                             "one of them", (int)t->len, t->start,
+                             (int)name.len, w, r->f->module, (int)name.len, w,
+                             (int)name.len, w);
+                    error_at(r->f, i, msg);
+                    return 1;
+                }
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
 static void rename_any(renamer_t *r, size_t i, int scoped) {
     const token_t *t = &r->toks[i];
     if (t->kind != TOK_NAME || r->f->replace[i]) return;
@@ -660,6 +732,10 @@ static void rename_any(renamer_t *r, size_t i, int scoped) {
 
     for (size_t k = r->scope_count; scoped && k > 0; k--) {
         if (same_text(&r->toks[r->scope[k - 1]], t)) return;   // hidden
+    }
+    if (scoped && r->scope_count && module == r->f->c_module &&
+        !r->failed && macro_meets_local(r, i)) {
+        r->failed = 1;
     }
     r->f->replace[i] = c_name(module, t->start, t->len);
 }
@@ -882,7 +958,7 @@ static void rename_directive(cl_file_t *f, size_t i) {
     }
 }
 
-void module_renames(cl_file_t *f) {
+int module_renames(cl_file_t *f) {
     f->replace = calloc(f->tokens.count, sizeof *f->replace);
     if (!f->replace) {
         fprintf(stderr, "clc: out of memory\n");
@@ -906,10 +982,12 @@ void module_renames(cl_file_t *f) {
     }
 
     // A module file's own top-level names, and names from "as _" modules.
+    int failed = 0;
     if (f->module || open_imports) {
-        renamer_t r = {f, f->tokens.items, NULL, 0, 0, 0};
+        renamer_t r = {f, f->tokens.items, NULL, 0, 0, 0, 0};
         visit(&r, f->tree);
         free(r.scope);
+        failed = r.failed;
     }
 
     // ... and inside # lines (#define, #if)
@@ -918,4 +996,5 @@ void module_renames(cl_file_t *f) {
             if (f->tokens.items[i].kind == TOK_DIRECTIVE) rename_directive(f, i);
         }
     }
+    return !failed;
 }

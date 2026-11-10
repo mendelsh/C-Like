@@ -71,6 +71,7 @@ void file_free(cl_file_t *f) {
     free(f->top_is_private);
     free(f->macros);
     free(f->macro_private);
+    free(f->macro_line);
     free(f->hidden);
     if (f->owns_parts) free(f->parts);
     strbuf_free(&f->tag_forward);
@@ -664,7 +665,8 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
     }
     for (size_t k = 0; ok && k < n; k++) ok = check_open_imports(files[k]);
     for (size_t k = 0; ok && k < n; k++) {
-        module_renames(files[k]);
+        ok = module_renames(files[k]);
+        if (!ok) break;
         static_blocks(files[k]);        // static { ... }: static in C
         tag_typedefs(files[k]);         // struct point -> also point
     }

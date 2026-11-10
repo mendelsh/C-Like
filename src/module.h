@@ -64,4 +64,6 @@ int read_module_line(cl_file_t *f);
 int module_is_private(const cl_file_t *m, const token_t *t);
 
 // Fills f->replace: the C names for module names (see the top).
-void module_renames(cl_file_t *f);
+// Returns 0 on error (a module macro whose name meets a local, see
+// module.c).
+int module_renames(cl_file_t *f);
