@@ -419,7 +419,8 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
         }
         f->inner = l;
     }
-    inner_use_t u = {outer, first, last, name_on_first, target, owner, NULL, count};
+    inner_use_t u = {outer, first, last, name_on_first, target, owner, NULL, count,
+                     NULL};
     u.types = malloc(count * sizeof *u.types);
     if (!u.types) {
         fprintf(stderr, "clc: out of memory\n");
@@ -427,6 +428,10 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
     }
     for (size_t i = 0; i < count; i++) u.types[i] = copy_str(types[i]);
     f->inner[f->inner_count++] = u;
+}
+
+void generic_inner_suffix(cl_file_t *f, const char *suffix) {
+    if (f->inner_count) f->inner[f->inner_count - 1].suffix = copy_str(suffix);
 }
 
 // "T *" with T = int -> "int *": each word that is one of def's type
@@ -531,7 +536,19 @@ int generic_expand(cl_file_t *f) {
             instance_t *v = &f->instances[at];
             for (size_t t = use->first; t <= use->last; t++) {
                 int named = use->name_on_first ? t == use->first : t == use->last;
-                map_token(v, t, named ? name : "");
+                if (named && use->suffix) {          // push__int(&x
+                    char *both = malloc(strlen(name) + strlen(use->suffix) + 1);
+                    if (!both) {
+                        fprintf(stderr, "clc: out of memory\n");
+                        exit(1);
+                    }
+                    strcpy(both, name);
+                    strcat(both, use->suffix);
+                    map_token(v, t, both);
+                    free(both);
+                } else {
+                    map_token(v, t, named ? name : "");
+                }
             }
             free(name);
             free(outer_name);

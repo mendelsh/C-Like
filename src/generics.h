@@ -73,3 +73,8 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
 // the rewrites for its copy. Struct versions are ordered so a struct
 // comes before the structs that contain it. Returns 0 on error.
 int generic_expand(cl_file_t *f);
+
+// The last generic_inner_use of f gets text written right after the
+// version's name: for x.push(5) inside a generic, x's first token becomes
+// "push__int" + "(&x".
+void generic_inner_suffix(cl_file_t *f, const char *suffix);

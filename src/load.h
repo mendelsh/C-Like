@@ -54,6 +54,8 @@ typedef struct {
     const struct cl_file_t *target_owner;   // ... and its file
     char **types;          // its types, like "T", "T *", "int"
     size_t type_count;
+    char *suffix;          // written right after the version's name, or
+                           // NULL (a receiver: "(&x" for x.push(5))
 } inner_use_t;
 
 // One .c-l file and everything made from it.

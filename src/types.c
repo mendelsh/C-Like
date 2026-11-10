@@ -785,6 +785,12 @@ typedef struct {
     int indent;
     size_t item;         // the top-level item being walked
     int in_generic;      // inside a [T] generic's body
+    // a receiver / $ call of a generic inside a generic (call_target sets
+    // these, start_call uses them): its version is made per version
+    const node_t *inner_def;
+    const cl_file_t *inner_owner;
+    char *inner_texts[16];
+    size_t inner_count;
 } walker_t;
 
 static void add_var(walker_t *w, size_t tok, ctype_t type) {
@@ -1692,9 +1698,36 @@ static void expr_text(walker_t *w, const node_t *n, char *buf, size_t size) {
 // "cl_module_m_name(" + &/* + x on x's tokens. `use` is how the call
 // looks in the source, for messages ("b.set(...)", "b $set ...").
 // Returns 0 on error.
+static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
+                        ctype_t pt, const token_t *nt, const node_t *x, ctype_t xt,
+                        size_t err_tok, const char *use, const node_t *inner_def,
+                        const cl_file_t *inner_owner, char **inner_texts,
+                        size_t inner_count);
+
+// (call_target's version info for a generic inside a generic is taken out
+// of w here, so an error on the way can't leave it behind)
 static int start_call(walker_t *w, const cl_file_t *m, const char *cname,
                       ctype_t pt, const token_t *nt, const node_t *x, ctype_t xt,
                       size_t err_tok, const char *use) {
+    if (!cname) cname = "";              // (inside a generic: per version)
+    const node_t *inner_def = w->inner_def;
+    const cl_file_t *inner_owner = w->inner_owner;
+    char *texts[16];
+    size_t count = w->inner_count;
+    for (size_t k = 0; k < count; k++) texts[k] = w->inner_texts[k];
+    w->inner_def = NULL;
+    w->inner_count = 0;
+    int ok = start_call_2(w, m, cname, pt, nt, x, xt, err_tok, use, inner_def,
+                          inner_owner, texts, count);
+    for (size_t k = 0; k < count; k++) free(texts[k]);
+    return ok;
+}
+
+static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
+                        ctype_t pt, const token_t *nt, const node_t *x, ctype_t xt,
+                        size_t err_tok, const char *use, const node_t *inner_def,
+                        const cl_file_t *inner_owner, char **inner_texts,
+                        size_t inner_count) {
     const token_t *type_name = &m->tokens.items[xt.tok];
     char xs[64];
     char msg[400];
@@ -1735,7 +1768,21 @@ static int start_call(walker_t *w, const cl_file_t *m, const char *cname,
     int wrap = diff != 0 && x->kind != NODE_NAME && x->kind != NODE_PAREN;
     if (wrap) strbuf_add_str(&before, "(");
 
-    wrap_token(w, x->first, before.data, "");
+    if (inner_def) {
+        // inside a generic: x's first token becomes, in each version,
+        // the version's name + "(&" + x
+        size_t len;
+        const char *text = tok_text(w, x->first, &len);
+        strbuf_t suffix = {0};
+        strbuf_add_str(&suffix, before.data + strlen(cname));
+        strbuf_add(&suffix, text, len);
+        generic_inner_use(w->f, w->f->tree->kids[w->item], x->first, x->first, 1,
+                          inner_owner, inner_def, inner_texts, inner_count);
+        generic_inner_suffix(w->f, suffix.data);
+        strbuf_free(&suffix);
+    } else {
+        wrap_token(w, x->first, before.data, "");
+    }
     if (wrap) wrap_token(w, x->last, "", ")");
     strbuf_free(&before);
     return 1;
@@ -1757,19 +1804,23 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
         *pt = param_type(m, func, func->names[0]);
         return 1;
     }
-    if (w->in_generic) {
-        char msg[200];
-        snprintf(msg, sizeof msg, "inside a generic, call %.*s with its "
-                 "value first, like %.*s(x, ...), not x.%.*s(...)",
-                 (int)nt->len, nt->start, (int)nt->len, nt->start,
-                 (int)nt->len, nt->start);
-        error_w(w, err_tok, msg);
-        return 0;
-    }
     ctype_t types[MAX_TYPE_PARAMS];
     if (!work_out(w, m, gdef, args, nargs, 1, err_tok, types, 1)) return 0;
     char *texts[MAX_TYPE_PARAMS];
     type_texts(types, gdef->name_count, texts);
+    if (w->in_generic) {
+        // its version depends on the outer generic's T: start_call writes
+        // it per version (texts like "T")
+        w->inner_def = gdef;
+        w->inner_owner = m;
+        w->inner_count = gdef->name_count < 16 ? gdef->name_count : 16;
+        for (size_t k = 0; k < gdef->name_count; k++) {
+            if (k < 16) w->inner_texts[k] = texts[k];
+            else free(texts[k]);
+        }
+        *pt = substitute_type(m, gdef, types, param_type(m, func, func->names[0]));
+        return 1;
+    }
     strbuf_add_str(cname, generic_version(w->f, m, gdef, texts, w->item));
     for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
     *pt = substitute_type(m, gdef, types, param_type(m, func, func->names[0]));
@@ -2268,13 +2319,15 @@ static void visit_node(walker_t *w, const node_t *n) {
 }
 
 void print_types(cl_file_t *f) {
-    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 1, 0, 0, 0};
+    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 1, 0, 0, 0, NULL, NULL,
+                  {NULL}, 0};
     visit(&w, f->tree);
     free(w.vars);
 }
 
 int type_rewrites(cl_file_t *f) {
-    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 0, 0, 0, 0};
+    walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 0, 0, 0, 0, NULL, NULL,
+                  {NULL}, 0};
     visit(&w, f->tree);
     free(w.vars);
     return !w.failed;

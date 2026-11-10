@@ -1,0 +1,23 @@
+#include <stdio.h>
+#import list
+// Receivers on a generic type inside another generic (bug fix 29h):
+// l.append(x) inside fill, made per version of fill.
+[T] void fill([T]list.List *l, T x, int n) {
+    for (int i = 0; i < n; i++) l.append(x);
+    l.set(0, x + x);
+}
+[T] T total([T]list.List *l) {
+    T sum = 0;
+    for (size_t i = 0; i < l.length; i++) sum += l.get(i);
+    return sum;
+}
+int main(void) {
+    [int]list.List a = [int]list.create();
+    [double]list.List b = [double]list.create();
+    fill(&a, 3, 4);
+    fill(&b, 0.5, 2);
+    printf("%d %g\n", total(&a), total(&b));
+    a.destroy();
+    b.destroy();
+    return 0;
+}
