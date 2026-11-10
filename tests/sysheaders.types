@@ -30,7 +30,7 @@
   24:5   (void)time(NULL)                     void
   24:11    time(NULL)                         time_t
   24:11      time                             ?
-  24:16      NULL                             ?
+  24:16      NULL                             void *
   25:5   (void)errno                          void
   25:11    errno                              ?
   26:5   (void)abs(-3)                        void
@@ -47,12 +47,12 @@
   28:11    strtoull("1", NULL, 10)            unsigned long long
   28:11      strtoull                         ?
   28:20      "1"                              char *
-  28:25      NULL                             ?
+  28:25      NULL                             void *
   28:31      10                               int
   29:5   (void)UINT64_MAX                     void
-  29:11    UINT64_MAX                         ?
+  29:11    UINT64_MAX                         uint64_t
   30:5   (void)true                           void
-  30:11    true                               ?
+  30:11    true                               int
   31:5   (void)wcslen(L"x")                   void
   31:11    wcslen(L"x")                       size_t
   31:11      wcslen                           ?

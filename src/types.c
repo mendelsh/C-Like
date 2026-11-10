@@ -1479,6 +1479,64 @@ static ctype_t op_result_type(walker_t *w, const node_t *n) {
     return generic_return_type(fo, gdef, mt);
 }
 
+// The type of a standard C macro constant (its value is not seen: clc
+// reads headers for their types, not their macros): INT_MAX int,
+// UINT64_MAX uint64_t, SIZE_MAX size_t, NULL void *, EOF int, ... or
+// UNKNOWN_TYPE.
+static ctype_t macro_constant_type(const token_t *t) {
+    static const struct { const char *name; base_t base; const char *std; } table[] = {
+        // <limits.h> (types after C's promotions: SHRT_MAX is an int)
+        {"CHAR_BIT", T_INT, NULL}, {"SCHAR_MIN", T_INT, NULL},
+        {"SCHAR_MAX", T_INT, NULL}, {"UCHAR_MAX", T_INT, NULL},
+        {"CHAR_MIN", T_INT, NULL}, {"CHAR_MAX", T_INT, NULL},
+        {"SHRT_MIN", T_INT, NULL}, {"SHRT_MAX", T_INT, NULL},
+        {"USHRT_MAX", T_INT, NULL}, {"INT_MIN", T_INT, NULL},
+        {"INT_MAX", T_INT, NULL}, {"UINT_MAX", T_UINT, NULL},
+        {"LONG_MIN", T_LONG, NULL}, {"LONG_MAX", T_LONG, NULL},
+        {"ULONG_MAX", T_ULONG, NULL}, {"LLONG_MIN", T_LLONG, NULL},
+        {"LLONG_MAX", T_LLONG, NULL}, {"ULLONG_MAX", T_ULLONG, NULL},
+        // <stdint.h>: 8 and 16 bit ones are promoted to int
+        {"INT8_MIN", T_INT, NULL}, {"INT8_MAX", T_INT, NULL},
+        {"UINT8_MAX", T_INT, NULL}, {"INT16_MIN", T_INT, NULL},
+        {"INT16_MAX", T_INT, NULL}, {"UINT16_MAX", T_INT, NULL},
+        {"INT32_MIN", T_UNKNOWN, "int32_t"}, {"INT32_MAX", T_UNKNOWN, "int32_t"},
+        {"UINT32_MAX", T_UNKNOWN, "uint32_t"},
+        {"INT64_MIN", T_UNKNOWN, "int64_t"}, {"INT64_MAX", T_UNKNOWN, "int64_t"},
+        {"UINT64_MAX", T_UNKNOWN, "uint64_t"},
+        {"INTPTR_MIN", T_UNKNOWN, "intptr_t"}, {"INTPTR_MAX", T_UNKNOWN, "intptr_t"},
+        {"UINTPTR_MAX", T_UNKNOWN, "uintptr_t"},
+        {"INTMAX_MIN", T_UNKNOWN, "intmax_t"}, {"INTMAX_MAX", T_UNKNOWN, "intmax_t"},
+        {"UINTMAX_MAX", T_UNKNOWN, "uintmax_t"},
+        {"PTRDIFF_MIN", T_UNKNOWN, "ptrdiff_t"}, {"PTRDIFF_MAX", T_UNKNOWN, "ptrdiff_t"},
+        {"SIZE_MAX", T_UNKNOWN, "size_t"},
+        // <stdbool.h> (C11: the ints 1 and 0), <stdio.h>, <stdlib.h>
+        {"true", T_INT, NULL}, {"false", T_INT, NULL}, {"EOF", T_INT, NULL},
+        {"RAND_MAX", T_INT, NULL}, {"EXIT_SUCCESS", T_INT, NULL},
+        {"EXIT_FAILURE", T_INT, NULL},
+        // <float.h>, <math.h>
+        {"FLT_MAX", T_FLOAT, NULL}, {"FLT_MIN", T_FLOAT, NULL},
+        {"FLT_EPSILON", T_FLOAT, NULL}, {"DBL_MAX", T_DOUBLE, NULL},
+        {"DBL_MIN", T_DOUBLE, NULL}, {"DBL_EPSILON", T_DOUBLE, NULL},
+        {"INFINITY", T_FLOAT, NULL}, {"NAN", T_FLOAT, NULL},
+        {"HUGE_VAL", T_DOUBLE, NULL}, {"M_PI", T_DOUBLE, NULL},
+        {"M_E", T_DOUBLE, NULL},
+        {"NULL", T_VOID, NULL},                      // (void *)0
+    };
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        if (!tok_is(t, table[i].name)) continue;
+        if (table[i].std) {
+            token_t name = *t;
+            name.start = table[i].std;
+            name.len = strlen(table[i].std);
+            return std_type(&name);
+        }
+        ctype_t r = base_type(table[i].base);
+        if (table[i].base == T_VOID) r.depth = 1;    // NULL
+        return r;
+    }
+    return UNKNOWN_TYPE;
+}
+
 // The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).
 static ctype_t expr_type(walker_t *w, const node_t *n) {
     const token_t *toks = w->toks;
@@ -1508,7 +1566,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
             e.base = T_INT;
             return e;
         }
-        return t;
+        return macro_constant_type(&toks[n->first]);   // UINT64_MAX, NULL
     }
     case NODE_PAREN:
         return expr_type(w, n->kids[0]);

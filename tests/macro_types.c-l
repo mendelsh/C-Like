@@ -1,0 +1,15 @@
+// clc knows the types of standard macro constants (bug fix 29j), so
+// generic calls work out T from them: no [uint64_t] needed.
+#include <stdio.h>
+#include <limits.h>
+#include <float.h>
+
+[T] T bigger(T a, T b) { return a > b ? a : b; }
+
+int main(void) {
+    uint64_t small = 5;
+    printf("%d %d\n", bigger(small, UINT64_MAX) == UINT64_MAX, bigger(3, INT_MAX) == INT_MAX);
+    printf("%d %d\n", bigger(SIZE_MAX, sizeof(int)) == SIZE_MAX, bigger(1.0, DBL_MAX) == DBL_MAX);
+    printf("%d\n", bigger(EOF, -5));
+    return 0;
+}
