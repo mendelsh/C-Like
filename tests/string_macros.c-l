@@ -1,0 +1,17 @@
+// A string next to a macro, in any order: one string (like C).
+#include <inttypes.h>
+#include <stdio.h>
+
+#define S "s"
+#define STR(x) #x
+
+int main(void) {
+    uint64_t n = 5;
+    printf("n=%" PRIu64 "\n", n);      // macro between strings
+    printf("x=%" PRIu64, n);           // macro at the end
+    puts("");
+    puts(S "a");                       // macro first
+    puts("c" STR(d) "e");              // a function-like macro
+    puts(STR(f) "g");
+    return 0;
+}

@@ -244,6 +244,50 @@ fail:
     return NULL;
 }
 
+// The ) of the ( at token open (or the end of the file).
+static size_t paren_end(const parser_t *p, size_t open) {
+    int depth = 0;
+    for (size_t i = open;; i++) {
+        if (p->toks[i].kind == TOK_EOF) return i;
+        if (is_punct(&p->toks[i], "(")) depth++;
+        if (is_punct(&p->toks[i], ")") && --depth == 0) return i;
+    }
+}
+
+// Strings next to each other are one string, also with macros between,
+// before or after them: "%" PRIu64 "\n",  PREFIX "x",  "x=" FMT,
+// "a" STR(b) "c" (a name right next to a string can only be a macro).
+// The run starting at token i: its last token, or NO_TOKEN if it is no
+// such run (a name with no string next to it).
+static size_t string_run(const parser_t *p, size_t i) {
+    size_t last = NO_TOKEN;
+    int strings = 0;
+    for (size_t j = i;;) {
+        const token_t *t = &p->toks[j];
+        if (t->kind == TOK_STRING) {
+            strings++;
+            last = j++;
+        } else if (t->kind == TOK_NAME && !is_type_word(t) &&
+                   (strings || p->toks[j + 1].kind == TOK_STRING ||
+                    (is_punct(&p->toks[j + 1], "(") &&
+                     p->toks[paren_end(p, j + 1) + 1].kind == TOK_STRING))) {
+            // a macro: NAME, or NAME( ... ) like STR(x)
+            if (is_punct(&p->toks[j + 1], "(")) {
+                size_t close = paren_end(p, j + 1);
+                // only if a string follows, or one came before
+                if (!strings && p->toks[close + 1].kind != TOK_STRING) break;
+                last = close;
+                j = close + 1;
+            } else {
+                last = j++;
+            }
+        } else {
+            break;
+        }
+    }
+    return strings ? last : NO_TOKEN;
+}
+
 // A single value: name, number, "string", 'c', ( expr ), ({ block }),
 // _Generic(...)
 static node_t *parse_primary(parser_t *p, size_t *pos) {
@@ -252,6 +296,11 @@ static node_t *parse_primary(parser_t *p, size_t *pos) {
 
     if (t->kind == TOK_NAME) {
         if (tok_is(t, "_Generic")) return parse_generic(p, pos);
+        size_t run = string_run(p, i);               // PREFIX "x"
+        if (run != NO_TOKEN) {
+            *pos = run + 1;
+            return new_node(NODE_STRING, i, run);
+        }
         *pos = i + 1;
         return new_node(NODE_NAME, i, i);
     }
@@ -260,18 +309,7 @@ static node_t *parse_primary(parser_t *p, size_t *pos) {
         return new_node(t->kind == TOK_NUMBER ? NODE_NUMBER : NODE_CHAR, i, i);
     }
     if (t->kind == TOK_STRING) {
-        // "a" "b" is one string, also with a macro between: "%" PRIu64 "\n"
-        size_t j = i;
-        for (;;) {
-            if (p->toks[j + 1].kind == TOK_STRING) {
-                j++;
-            } else if (p->toks[j + 1].kind == TOK_NAME &&
-                       p->toks[j + 2].kind == TOK_STRING) {
-                j += 2;
-            } else {
-                break;
-            }
-        }
+        size_t j = string_run(p, i);                 // "a" "b", "x=" FMT
         *pos = j + 1;
         return new_node(NODE_STRING, i, j);
     }

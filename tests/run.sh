@@ -29,7 +29,7 @@
 # Everything generated goes into build/tests/NAME/, so tests/ stays clean.
 # Run from the project root (make test does that).
 
-CLC=build/clc
+CLC=${CLC:-build/clc}
 WORK=build/tests
 # platform facts cache for the tests (not ~/.cache/clc)
 export CLC_CACHE=build/cache
@@ -180,6 +180,48 @@ if CLC_PATH=tests/cli/lib2 "$CLC" -o "$work/prog" -O0 -lm -DGREETING='"hi"' \
 else
     echo "FAIL cli: does not build with -o and C flags (or wrote next to the .c-l)"
     sed 's/^/    /' "$work/log"
+    fail=$((fail + 1))
+fi
+
+# Valid C is valid c-like: clc's own C sources (src/), each as a .c-l
+# file, go through clc and are built into a second clc; it must write the
+# same C as clc for every one-file test.
+work="$WORK/validc"
+rm -rf "$work"
+mkdir -p "$work"
+cp src/*.h "$work/"
+ok=1
+for f in src/*.c; do
+    b=$(basename "$f" .c)
+    cp "$f" "$work/$b.c-l"
+    if ! "$CLC" -emit-c "$work/$b.c-l" > "$work/log" 2>&1 ||
+       ! ${CC:-cc} -std=c11 -w -c -I "$work" -o "$work/$b.o" "$work/$b.c" \
+            >> "$work/log" 2>&1; then
+        echo "FAIL validc: clc's $f does not go through clc (or its C fails)"
+        sed 's/^/    /' "$work/log" | head -5
+        ok=0
+        break
+    fi
+done
+if [ "$ok" -eq 1 ] && ${CC:-cc} -o "$work/clc2" "$work"/*.o > "$work/log" 2>&1; then
+    for t in tests/*.c-l; do
+        "$CLC" -print-c "$t" > "$work/a.c" 2>&1
+        "$work/clc2" -print-c "$t" > "$work/b.c" 2>&1
+        if ! cmp -s "$work/a.c" "$work/b.c"; then
+            echo "FAIL validc: clc built through clc writes other C for $t"
+            ok=0
+            break
+        fi
+    done
+elif [ "$ok" -eq 1 ]; then
+    echo "FAIL validc: clc built through clc does not link"
+    sed 's/^/    /' "$work/log" | head -5
+    ok=0
+fi
+if [ "$ok" -eq 1 ]; then
+    echo "ok   validc (clc's own C sources through clc)"
+    pass=$((pass + 1))
+else
     fail=$((fail + 1))
 fi
 
