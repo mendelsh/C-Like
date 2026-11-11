@@ -546,6 +546,12 @@ static int read_one(reader_t *r, size_t first, size_t end, int ctx,
     return !r->failed;
 }
 
+int ty_read_param(const cl_file_t *f, const node_t *generic, size_t first,
+                  size_t end, ty_name_t *out) {
+    reader_t r = {f, f->tokens.items, generic, 0};
+    return read_one(&r, first, end, D_EITHER, out);
+}
+
 type_t *ty_read_type(const cl_file_t *f, const node_t *generic, size_t first,
                      size_t end) {
     reader_t r = {f, f->tokens.items, generic, 0};
@@ -639,15 +645,20 @@ static void print_type(const type_t *t, const char *name, int flags,
 
 // What token i of f is written as: itself, or with TY_C its C text
 // (f->replace). NULL: it is not written (a default value, or replaced
-// by nothing).
+// by nothing). A type alone (no TY_FULL) has all its tokens: one
+// replaced by nothing is written as itself.
 static const char *token_text(const cl_file_t *f, size_t i, int flags,
                               size_t *len) {
     const token_t *t = &f->tokens.items[i];
     if (flags & TY_C) {
-        if (f->hidden && f->hidden[i]) return NULL;
+        int full = flags & TY_FULL;
         const char *r = f->replace ? f->replace[i] : NULL;
-        if (r && (!*r || strcmp(r, CL_GONE) == 0)) return NULL;
-        if (r) {
+        int gone = r && (!*r || strcmp(r, CL_GONE) == 0);
+        if (full && (gone || (f->hidden && f->hidden[i]))) return NULL;
+        if (r && !gone) {
+            // (in static { } an item's first token is "static int": the
+            // static is not the type)
+            if (!full && strncmp(r, "static ", 7) == 0) r += 7;
             *len = strlen(r);
             return r;
         }
@@ -875,8 +886,9 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int flags) {
     int star = 0;            // d starts with a *
     for (;;) {
         int leaf = is_leaf(t, flags);
-        // ( ) as written; (*p)[3] and (*f)(int) need them
-        int parens = t->parens;
+        // ( ) as written (a type alone: only the needed ones);
+        // (*p)[3] and (*f)(int) need them
+        int parens = (flags & TY_FULL) ? t->parens : 0;
         if (!leaf && star && t->kind != TY_POINTER && parens == 0) parens = 1;
         if (leaf && t->kind == TY_SLICE) parens = 0;     // slice__int *p
         for (int k = 0; k < parens; k++) wrap(d, "(", ")");
@@ -889,8 +901,9 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int flags) {
             if ((flags & TY_FULL) && t->file) {
                 add_tokens(&s, t->file, t->first, t->end, flags);
             } else {
+                // (restrict doesn't change a type, and headers differ)
                 strbuf_add_str(&s, "*");
-                add_quals(&s, t->quals);
+                add_quals(&s, t->quals & ~(unsigned)TQ_RESTRICT);
             }
             if (d->len && is_word_char(s.data[s.len - 1])) strbuf_add_str(&s, " ");
             wrap(d, s.data, "");

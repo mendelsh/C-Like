@@ -144,6 +144,12 @@ void ty_decl_free(ty_decl_t *d);
 type_t *ty_read_type(const cl_file_t *f, const node_t *generic, size_t first,
                      size_t end);
 
+// One parameter (int a, char *names[], int (*cmp)(int), int = with or
+// without a name): tokens first .. end - 1. Returns 0 if clc can't
+// read it.
+int ty_read_param(const cl_file_t *f, const node_t *generic, size_t first,
+                  size_t end, ty_name_t *out);
+
 // The declarations in a struct / union body, one per call: start with
 // *pos = the { + 1. Sets *first / *end (like ty_read_decl takes them)
 // and moves *pos on. Returns 0 at the }.

@@ -16,6 +16,7 @@
 #include "module.h"
 #include "parser.h"
 #include "platform.h"
+#include "typetree.h"
 
 // ------------------------------------------------------------------
 // Small helpers
@@ -374,76 +375,92 @@ static ctype_t slice_type(ctype_t elem) {
     return t;
 }
 
-// The [ of the last [..] in toks[first .. end-1] (outside ( )), or
-// NO_TOKEN: const char *[..] s, int[..][..] grid.
-static size_t slice_mark(const token_t *toks, size_t first, size_t end) {
-    size_t found = NO_TOKEN;
-    for (size_t i = first; i < end; i++) {
-        if (is_punct(&toks[i], "[") && i + 2 < end && is_punct(&toks[i + 1], "..") &&
-            is_punct(&toks[i + 2], "]")) {
-            found = i;
-            i += 2;
-        } else if (is_open(&toks[i])) {
-            i = match(toks, i);
-        }
-    }
-    return found;
-}
-
 static ctype_t written_type(const cl_file_t *f, size_t first, size_t end);
 
-// Is there a const before the first * of toks[first .. end-1]? (const
-// char *, char const *: the char is const.)
-static int base_const(const token_t *toks, size_t first, size_t end) {
-    for (size_t i = first; i < end; i++) {
-        if (is_punct(&toks[i], "*") || is_punct(&toks[i], "[")) return 0;
-        if (is_name(&toks[i], "const")) return 1;
+// ------------------------------------------------------------------
+// Declared types: read as trees (typetree.h)
+// ------------------------------------------------------------------
+
+// Keeps a text for the whole run (the same text is the same string).
+static const char *keep_text(strbuf_t *b) {
+    static char **texts;
+    static size_t count, cap;
+    if (!b->data) strbuf_add(b, "", 0);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(texts[i], b->data) == 0) {
+            strbuf_free(b);
+            return texts[i];
+        }
     }
-    return 0;
+    if (count == cap) texts = grow(texts, &cap, sizeof *texts);
+    texts[count++] = b->data;
+    return b->data;
 }
 
-// elem[..] (with the [..] at mark) and the * after it up to end.
-static ctype_t slice_written(const cl_file_t *f, size_t first, size_t mark,
-                             size_t end) {
-    ctype_t t = slice_type(written_type(f, first, mark));
-    if (t.base != T_UNKNOWN) t.depth += stars(f->tokens.items, mark + 3, end);
+// A tree as a ctype_t (expressions still use ctype_t).
+static ctype_t from_tree(const type_t *t) {
+    ctype_t c = UNKNOWN_TYPE;
+    const cl_file_t *f = t->file;
+    switch (t->kind) {
+    case TY_BASE:
+    case TY_GENERIC:
+    case TY_PARAM:
+        c = resolve_type(f, type_token(f->tokens.items, t->first, t->end));
+        c.is_const = (t->quals & TQ_CONST) != 0;
+        return c;
+    case TY_POINTER:
+        if (t->elem->kind == TY_FUNC) {              // void (*)(int)
+            strbuf_t b = {0};
+            ty_print(t->elem, "(*)", TY_C, &b);
+            c.base = T_FUNC;
+            c.name = keep_text(&b);
+            c.name_len = strlen(c.name);
+            return c;
+        }
+        c = from_tree(t->elem);
+        c.depth++;
+        c.arrays = 0;
+        return c;
+    case TY_ARRAY:
+        c = from_tree(t->elem);
+        if (c.base == T_UNKNOWN && !c.name) return c;
+        c.depth++;
+        c.arrays++;
+        return c;
+    case TY_SLICE:
+        if (t->elem->kind == TY_ARRAY) return c;     // int a[..][3]: not yet
+        return slice_type(from_tree(t->elem));
+    default:
+        return c;                                    // a function
+    }
+}
+
+// The tree of the name at token `name`, declared in tokens
+// first .. end - 1 of f. NULL if clc can't read the declaration.
+static const type_t *name_tree(const cl_file_t *f, size_t first, size_t end,
+                               size_t name) {
+    ty_decl_t d;
+    const type_t *t = NULL;
+    if (!ty_read_decl(f, NULL, first, end, &d)) return NULL;
+    for (size_t k = 0; k < d.count; k++) {
+        if (d.names[k].name == name) t = d.names[k].type;
+    }
+    ty_decl_free(&d);
     return t;
 }
 
-// A type written in [ ] (toks[first .. end-1]): int, char *, [int]pair,
-// int[..], or a function pointer void (*)(int).
+// The same for a top-level item (a function: its head, up to the {).
+static const type_t *item_tree(const cl_file_t *g, const node_t *item,
+                               size_t name) {
+    size_t end = item->kind == NODE_FUNC ? item->kids[0]->first : item->last + 1;
+    return name_tree(g, item->first, end, name);
+}
+
+// A type written without a name (toks[first .. end-1]): int, char *,
+// [int]pair, int[..], void (*)(int).
 static ctype_t written_type(const cl_file_t *f, size_t first, size_t end) {
-    const token_t *toks = f->tokens.items;
-    size_t mark = slice_mark(toks, first, end);
-    if (mark != NO_TOKEN) return slice_written(f, first, mark, end);
-    for (size_t i = first; i + 3 < end; i++) {
-        if (is_punct(&toks[i], "(") && is_punct(&toks[i + 1], "*") &&
-            is_punct(&toks[i + 2], ")") && is_punct(&toks[i + 3], "(")) {
-            in_brackets = 1;
-            const char *text = pointer_text(f, first, i, i + 3);
-            in_brackets = 0;
-            if (!text) return UNKNOWN_TYPE;
-            ctype_t t = UNKNOWN_TYPE;
-            t.base = T_FUNC;
-            t.name = text;
-            t.name_len = strlen(text);
-            return t;
-        }
-    }
-    ctype_t t = resolve_type(f, type_token(toks, first, end));
-    t.depth += stars(toks, first, end);
-    t.is_const = base_const(toks, first, end);
-    // (const char *[]){ ... }: an array (its [ ] at the end)
-    for (size_t i = first; i < end; i++) {
-        if (is_punct(&toks[i], "(")) {
-            i = match(toks, i);
-        } else if (is_punct(&toks[i], "[") && i > first) {
-            t.depth++;
-            t.arrays++;
-            i = match(toks, i);
-        }
-    }
-    return t;
+    const type_t *t = ty_read_type(f, NULL, first, end);
+    return t ? from_tree(t) : UNKNOWN_TYPE;
 }
 
 static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
@@ -567,59 +584,6 @@ static int is_module_type(ctype_t t) {
     return 0;
 }
 
-// The type of the name declared at token `name` in toks[first .. ],
-// where its part (after the last ,) starts at `part`.
-static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
-                             size_t name) {
-    const token_t *toks = f->tokens.items;
-    if (is_punct(&toks[name + 1], "(")) return UNKNOWN_TYPE;   // a function
-    // void (*fp)(int): a function pointer (in the first part only)
-    if (name >= 2 && part == first && is_punct(&toks[name - 1], "*") &&
-        is_punct(&toks[name - 2], "(") && is_punct(&toks[name + 1], ")") &&
-        is_punct(&toks[name + 2], "(")) {
-        const char *text = pointer_text(f, first, name - 2, name + 2);
-        if (!text) return UNKNOWN_TYPE;
-        ctype_t t = UNKNOWN_TYPE;
-        t.base = T_FUNC;
-        t.name = text;
-        t.name_len = strlen(text);
-        return t;
-    }
-    ctype_t t = resolve_type(f, type_token(toks, first, name));
-    t.depth += stars(toks, part, name);      // (not the * of (*p): in its ( ))
-    t.is_const = base_const(toks, first, name);
-
-    // after the name: int a[3], int s[..], int rows[3][..], int (*p)[..]
-    size_t j = name + 1;
-    int pointer = is_punct(&toks[j], ")") && is_punct(&toks[j + 1], "[");
-    if (pointer) j++;
-    int sizes = 0, slices = 0;
-    while (is_punct(&toks[j], "[")) {
-        if (is_punct(&toks[j + 1], "..") && is_punct(&toks[j + 2], "]")) {
-            slices++;
-            j += 3;
-        } else {
-            if (slices) return UNKNOWN_TYPE;   // int a[..][3]: not supported
-            sizes++;
-            j = match(toks, j) + 1;
-        }
-    }
-    for (int k = 0; k < slices; k++) t = slice_type(t);   // the last [..] first
-    if (t.base == T_UNKNOWN && !t.name) return t;
-    t.arrays = sizes;
-    t.depth += sizes;
-    if (pointer) {                            // (*p)[3]: a pointer to it
-        for (size_t k = part; k < name; k++) {
-            if (is_punct(&toks[k], "(")) {
-                t.depth += stars(toks, k + 1, name);
-                break;
-            }
-        }
-        t.arrays = 0;
-    }
-    return t;
-}
-
 // The { body } of struct type t: sets *file, *open, *close.
 static int struct_body(ctype_t t, const cl_file_t **file, size_t *open,
                        size_t *close) {
@@ -723,23 +687,19 @@ static ctype_t field_type_raw(ctype_t t, const token_t *field) {
     if (!struct_body(t, &g, &open, &close)) return UNKNOWN_TYPE;
 
     const token_t *toks = g->tokens.items;
-    size_t part = open + 1;
-    for (size_t i = open + 1; i <= close; i++) {
-        if (i < close && is_open(&toks[i])) {
-            i = match(toks, i);
-            continue;
-        }
-        if (i == close || is_punct(&toks[i], ";") || is_punct(&toks[i], ",")) {
-            size_t name = declarator_name(toks, part, i);
+    size_t pos = open + 1, first, end;
+    while (ty_next_field(g, &pos, &first, &end)) {
+        ty_decl_t d;
+        if (!ty_read_decl(g, NULL, first, end, &d)) continue;
+        for (size_t k = 0; k < d.count; k++) {
+            size_t name = d.names[k].name;
             if (name != NO_TOKEN && same_text(&toks[name], field)) {
-                // the type is at the start of the field's declaration
-                // (int a, *b; -> both after the last ;)
-                size_t decl = part;
-                while (decl > open + 1 && !is_punct(&toks[decl - 1], ";")) decl--;
-                return declared_type(g, decl, part, name);   // also int[..], int a[3]
+                ctype_t ft = from_tree(d.names[k].type);
+                ty_decl_free(&d);
+                return ft;
             }
-            part = i + 1;
         }
+        ty_decl_free(&d);
     }
     return UNKNOWN_TYPE;
 }
@@ -819,19 +779,10 @@ static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
     int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
     if (is_function != want_function) return UNKNOWN_TYPE;
 
-    size_t part = item->first;
-    if (item->kind == NODE_DECL) {
-        size_t end;
-        find_part(toks, item->first, item->last, name, 0, &part, &end);
-    }
-    if (is_function) {
-        size_t mark = slice_mark(toks, part, name);          // int[..] f(...)
-        if (mark != NO_TOKEN) return slice_written(g, part, mark, name);
-        ctype_t t = resolve_type(g, type_token(toks, item->first, name));
-        t.depth += stars(toks, part, name);
-        return t;
-    }
-    return declared_type(g, item->first, part, name);
+    const type_t *t = item_tree(g, item, name);
+    if (!t) return UNKNOWN_TYPE;
+    if (!is_function) return from_tree(t);
+    return t->kind == TY_FUNC ? from_tree(t->elem) : UNKNOWN_TYPE;
 }
 
 // Adds token i of g to a type's C text (its C name when renamed; hidden
@@ -986,26 +937,7 @@ static const char *pointer_text(const cl_file_t *g, size_t first, size_t end,
     }
     type_text_add(&b, ")", 1);
 
-    // kept: the same text is the same string
-    static char **texts;
-    static size_t count, cap;
-    for (size_t i = 0; i < count; i++) {
-        if (strcmp(texts[i], b.data) == 0) {
-            strbuf_free(&b);
-            return texts[i];
-        }
-    }
-    if (count == cap) {
-        cap = cap ? cap * 2 : 16;
-        char **l = realloc(texts, cap * sizeof *l);
-        if (!l) {
-            fprintf(stderr, "clc: out of memory\n");
-            exit(1);
-        }
-        texts = l;
-    }
-    texts[count++] = b.data;
-    return b.data;
+    return keep_text(&b);
 }
 
 // The type of function `name` (item of g) used as a value: a pointer to
@@ -1014,7 +946,17 @@ static ctype_t function_type(const cl_file_t *g, const node_t *item, size_t name
     const token_t *toks = g->tokens.items;
     int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
     if (!is_function) return UNKNOWN_TYPE;
-    const char *text = function_pointer_text(g, item, name);
+    const char *text = NULL;
+    if (subst_def) {                     // T written as a version's type
+        text = function_pointer_text(g, item, name);
+    } else {
+        const type_t *tree = item_tree(g, item, name);
+        strbuf_t b = {0};
+        if (tree && tree->kind == TY_FUNC) {
+            ty_print(tree, "(*)", TY_C, &b);
+            text = keep_text(&b);
+        }
+    }
     if (!text) return UNKNOWN_TYPE;
     ctype_t t = UNKNOWN_TYPE;
     t.base = T_FUNC;
@@ -1081,8 +1023,12 @@ static int param_part(const token_t *toks, const node_t *func, size_t param,
 
 static ctype_t param_type(const cl_file_t *g, const node_t *func, size_t param) {
     size_t first, end;
-    if (!param_part(g->tokens.items, func, param, &first, &end)) return UNKNOWN_TYPE;
-    ctype_t t = declared_type(g, first, first, param);
+    ty_name_t p;
+    if (!param_part(g->tokens.items, func, param, &first, &end) ||
+        !ty_read_param(g, NULL, first, end, &p)) {
+        return UNKNOWN_TYPE;
+    }
+    ctype_t t = from_tree(p.type);
     t.arrays = 0;                             // int a[] is a pointer
     return t;
 }
@@ -1306,7 +1252,8 @@ static ctype_t underlying(ctype_t t) {
         }
         const node_t *d = decl_of(t.file, t.tok);
         if (!d) return UNKNOWN_TYPE;
-        ctype_t u = declared_type(t.file, d->first, d->first, t.tok);
+        const type_t *tree = name_tree(t.file, d->first, d->last + 1, t.tok);
+        ctype_t u = tree ? from_tree(tree) : UNKNOWN_TYPE;
         if (u.base != T_FUNC) {                    // not void (*name)(int)
             u = resolve_type(t.file, type_token(toks, d->first, t.tok));
         }
@@ -2647,14 +2594,6 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
     for (size_t k = 0; k < def->name_count; k++) free(texts[k]);
 }
 
-// The start of the part of declaration d (after a , at depth 0) that
-// holds token `name`.
-static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
-    size_t first, end;
-    if (find_part(toks, d->first, d->last, name, 0, &first, &end)) return first;
-    return d->first;
-}
-
 // ------------------------------------------------------------------
 // Slices: s[i], a[lo..hi], an array or a string where a slice is wanted
 // ------------------------------------------------------------------
@@ -2906,9 +2845,9 @@ static ctype_t param_at(const cl_file_t *g, size_t name, size_t j) {
         }
         if (i != close && !is_punct(&toks[i], ",")) continue;
         if (k++ == j) {
-            size_t pn = declarator_name(toks, part, i);
-            ctype_t t = pn != NO_TOKEN ? declared_type(g, part, part, pn)
-                                       : written_type(g, part, i);
+            ty_name_t p;
+            if (!ty_read_param(g, NULL, part, i, &p)) return UNKNOWN_TYPE;
+            ctype_t t = from_tree(p.type);
             t.arrays = 0;
             return t;
         }
@@ -2957,7 +2896,8 @@ static void slice_decl_values(walker_t *w, const node_t *n) {
             }
         }
         if (name == NO_TOKEN) continue;
-        ctype_t t = declared_type(w->f, n->first, part_start(w->toks, n, name), name);
+        const type_t *tree = name_tree(w->f, n->first, n->last + 1, name);
+        ctype_t t = tree ? from_tree(tree) : UNKNOWN_TYPE;
         if (v->kind == NODE_INIT_LIST && is_slice(t)) slice_from_list(w, v, t);
         else slice_from(w, v, t, 1);
     }
@@ -3006,11 +2946,20 @@ static void visit_node(walker_t *w, const node_t *n) {
         break;
     case NODE_DECL:
         // in C a name is known right after its declarator, so add first
-        for (size_t i = 0; i < n->name_count; i++) {
-            size_t name = n->names[i];
-            if (is_punct(&w->toks[name + 1], "(")) continue;   // a function
-            add_var(w, name, declared_type(w->f, n->first,
-                                           part_start(w->toks, n, name), name));
+        {
+            ty_decl_t d;
+            if (ty_read_decl(w->f, NULL, n->first, n->last + 1, &d)) {
+                for (size_t i = 0; i < d.count; i++) {
+                    const type_t *t = d.names[i].type;
+                    if (d.names[i].name == NO_TOKEN || t->kind == TY_FUNC) continue;
+                    add_var(w, d.names[i].name, from_tree(t));
+                }
+                ty_decl_free(&d);
+            } else {                         // (a macro clc can't read)
+                for (size_t i = 0; i < n->name_count; i++) {
+                    add_var(w, n->names[i], UNKNOWN_TYPE);
+                }
+            }
         }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         if (!w->print) slice_decl_values(w, n);
