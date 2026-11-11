@@ -695,11 +695,15 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
         static_blocks(files[k]);        // static { ... }: static in C
         tag_typedefs(files[k]);         // struct point -> also point
     }
-    for (size_t k = 0; ok && k < n; k++) ok = generic_versions(files[k]);   // [int]max
+    for (size_t k = 0; ok && !prog->names_only && k < n; k++) {
+        ok = generic_versions(files[k]);                          // [int]max
+    }
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = type_rewrites(files[k]);   // b.set(x), a $f b
     }
-    for (size_t k = 0; ok && k < n; k++) slice_names(files[k]);   // int[..]
+    for (size_t k = 0; ok && !prog->names_only && k < n; k++) {
+        slice_names(files[k]);                                    // int[..]
+    }
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = generic_expand(files[k]);  // generics in generics
     }

@@ -16,6 +16,8 @@
 #                         for 64-bit Linux / macOS)
 #   NAME.h                clc -print-h output must match this file (for a
 #                         module)
+#   NAME.decls            clc -decls output must match this file (the
+#                         declarations as type trees, in words)
 #
 # C project tests: tests/NAME/main.c is plain C that uses c-like modules
 # (NAME/x.c-l, or a folder NAME/x/). Each module gets x.c and x.h from
@@ -61,8 +63,9 @@ run_test() {
     ok=1
 
     if [ ! -f "$dir/$base.out" ] && [ ! -f "$dir/$base.ast" ] &&
-       [ ! -f "$dir/$base.types" ] && [ ! -f "$dir/$base.h" ]; then
-        echo "FAIL $name: needs $dir/$base.out, .ast, .types or .h"
+       [ ! -f "$dir/$base.types" ] && [ ! -f "$dir/$base.h" ] &&
+       [ ! -f "$dir/$base.decls" ]; then
+        echo "FAIL $name: needs $dir/$base.out, .ast, .types, .h or .decls"
         fail=$((fail + 1))
         return
     fi
@@ -92,6 +95,11 @@ run_test() {
     if [ "$ok" -eq 1 ] && [ -f "$dir/$base.h" ]; then
         "$CLC" -print-h "$dir/$base.c-l" > "$work/h" 2>&1
         check "$name" ".h" "$dir/$base.h" "$work/h" || ok=0
+    fi
+
+    if [ "$ok" -eq 1 ] && [ -f "$dir/$base.decls" ]; then
+        "$CLC" -decls "$dir/$base.c-l" > "$work/decls" 2>&1
+        check "$name" "type trees" "$dir/$base.decls" "$work/decls" || ok=0
     fi
 
     if [ "$ok" -eq 1 ]; then
@@ -242,6 +250,34 @@ if [ "$ok" -eq 1 ]; then
     echo "ok   validc (clc's own C sources through clc)"
     pass=$((pass + 1))
 else
+    fail=$((fail + 1))
+fi
+
+# Type trees: every declaration and type of every .c-l file here and of
+# clc's own C sources is read into a tree and printed back from it, and
+# must be what was written (clc -decls: exit code 2 if one is not; 1 for
+# a file that doesn't load, like most error tests: those are skipped).
+work="$WORK/decls"
+rm -rf "$work"
+mkdir -p "$work"
+ok=1
+count=0
+for f in $(find tests cl -name '*.c-l' | sort) "$WORK"/validc/*.c-l; do
+    "$CLC" -decls "$f" > /dev/null 2> "$work/log"
+    code=$?
+    if [ "$code" -eq 2 ]; then
+        echo "FAIL decls: a declaration of $f reads back differently"
+        sed 's/^/    /' "$work/log" | head -5
+        ok=0
+    elif [ "$code" -eq 0 ]; then
+        count=$((count + 1))
+    fi
+done
+if [ "$ok" -eq 1 ] && [ "$count" -gt 150 ]; then
+    echo "ok   decls (every declaration of $count files reads back the same)"
+    pass=$((pass + 1))
+else
+    [ "$ok" -eq 1 ] && echo "FAIL decls: only $count files could be read"
     fail=$((fail + 1))
 fi
 

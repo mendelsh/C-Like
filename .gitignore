@@ -18,6 +18,7 @@ tests/**
 !tests/**/*.ast
 !tests/**/*.err
 !tests/**/*.types
+!tests/**/*.decls
 !tests/**/*.h
 !tests/*/main.c
 !tests/run.sh

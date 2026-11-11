@@ -14,6 +14,9 @@
 //   clc -ast foo.c-l         only print the tree (to see what the parser
 //                            does)
 //   clc -types foo.c-l       only print every expression with its type
+//   clc -decls foo.c-l       only print every declared name with its type
+//                            as a tree, in words (and check that each
+//                            declaration reads back as it was written)
 //   clc -facts               show what clc knows about the platform (type
 //                            sizes, what uint64_t is, ...; see platform.h)
 //   clc -run foo.c-l a b     build foo with -O2, then run it with arguments
@@ -59,6 +62,7 @@
 #include "parser.h"
 #include "platform.h"
 #include "types.h"
+#include "typetree.h"
 #include "util.h"
 
 enum clc_mode {
@@ -68,6 +72,7 @@ enum clc_mode {
     MODE_TOKENS,    // only print the tokens
     MODE_AST,       // only print the tree
     MODE_TYPES,     // only print the expressions' types
+    MODE_DECLS,     // only print the declarations' type trees
     MODE_RUN,       // build, then run the program
     MODE_EMIT_H,    // only write a module's .h (for C code)
     MODE_PRINT_H,   // only print it
@@ -106,6 +111,7 @@ static void usage(void) {
         "  -tokens       only print the tokens\n"
         "  -ast          only print the tree\n"
         "  -types        only print every expression with its type\n"
+        "  -decls        only print every declared name with its type tree\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.c-l\n"
         "                go to the program\n"
@@ -210,6 +216,8 @@ int main(int argc, char **argv) {
             mode = MODE_AST;
         } else if (strcmp(arg, "-types") == 0) {
             mode = MODE_TYPES;
+        } else if (strcmp(arg, "-decls") == 0) {
+            mode = MODE_DECLS;
         } else if (strcmp(arg, "-checks") == 0) {
             cl_checks = 1;
         } else if (strncmp(arg, "-M", 2) == 0) {    // -M dir: library folder
@@ -292,7 +300,9 @@ int main(int argc, char **argv) {
     program_t prog = {0};
     prog.lib_dirs = lib_dirs;                    // (freed with prog)
     prog.lib_count = lib_count;
-    if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES)) {
+    prog.names_only = mode == MODE_DECLS;
+    if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES &&
+                      mode != MODE_DECLS)) {
         return 1;
     }
     cl_file_t *root = prog.files[0];          // the file given (not a header
@@ -307,6 +317,19 @@ int main(int argc, char **argv) {
         program_free(&prog);
         free(base);
         return 0;
+    }
+    // -decls: exit code 2 if a declaration doesn't read back the same
+    // (its imports and clc's slice code are checked too, not shown)
+    if (mode == MODE_DECLS) {
+        int ok = print_decls(root, 1);
+        for (size_t i = 0; i < prog.count; i++) {
+            const cl_file_t *g = prog.files[i];
+            if (g != root && !g->is_header && g->tree && !print_decls(g, 0)) ok = 0;
+        }
+        if (cl_slices && !print_decls(cl_slices, 0)) ok = 0;
+        program_free(&prog);
+        free(base);
+        return ok ? 0 : 2;
     }
     if (mode == MODE_AST) {
         node_print(root->tree, &root->tokens);

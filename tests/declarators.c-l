@@ -1,0 +1,100 @@
+// Declarations read into type trees (clc -decls): each name with its
+// type in words, read like C reads a declarator, from the name outwards.
+// c-like's types show their C too (=>). Only read, not compiled.
+#include <stdio.h>
+#include <stdarg.h>
+
+[K, V] struct record { K key; V value; };
+[T] struct pair { T a, b; };
+
+// C's declarators
+int *(*f[3])(char);
+int (*p)[3];
+char *(*(*fp)(void))[10];
+void (*handler)(int, const char *, ...);
+void (*signal_like(int sig, void (*func)(int)))(int);
+int (*(*deep)(int (*)(void), char *[]))[5];
+void (*table[2])(int) = {0};
+typedef int (*cmp_t)(const void *, const void *);
+typedef struct point { int x, y; } point_t, *point_p;
+
+// const and friends, on each level
+const char *const names[] = {"a", "b"};
+char const * volatile vp;
+int *const *volatile *restrict pq;
+const volatile int cv = 3;
+
+// several names, values, ( ) that are not needed
+static unsigned long int big = 1, *bp, **bpp;
+unsigned char bytes[4 * 2 + 1] = {0}, more[][2] = {{1, 2}, {3, 4}};
+int (x), (*(y)), ((z))[2];
+long long unsigned weird;
+
+// structs, unions, enums, bit fields
+struct node {
+    struct node *next;
+    int bits : 3, : 0, more : 2;
+    union { int i; float f; } u;
+    int (*cb)(void *, int);
+};
+enum color { RED, GREEN = 2 } c1, *c2;
+struct { int a; struct { int b; } inner; } anon;
+
+// functions
+static inline int add(register int a, const int b) { return a + b; }
+extern int printf2(const char *restrict fmt, ...) __attribute__((format(printf, 1, 2)));
+__attribute__((unused)) static int unused_fn(void);
+int arr_param(int n, int a[static 3], int m[n][n], char *argv[]);
+int with_default(int (cmp)(int), int (size_t), int a, int b = 2);
+int noparams();
+
+// attributes and the like
+_Alignas(16) int aligned;
+typeof(aligned) same;
+int __attribute__((unused)) at1, *__attribute__((unused)) at2;
+[[maybe_unused]] int c23;
+
+// c-like: generic structs
+[int, char *]record r;
+[[int]pair]pair pp;
+const [int]pair cp[2];
+[void (*)(int)]pair handlers;
+
+// c-like: slices
+int s[..];
+const char *words[..];
+int grid[..][..];
+int rows[3][..];
+int of_arrays[..][3];
+int (*ps)[..];
+[int]pair pairs[..];
+static const char name[..] = "clc";
+int sum(int s[..], size_t from = 0);
+
+// a slice type before the name: return types
+int[..] get(void);
+const char *[..] get_names(void);
+int[..] *get_pointer(void);
+
+// in generics: T is a type
+[T] T[..] rest(T s[..], [T]pair *q) {
+    T first = s[0];
+    [T[..]]pair both;
+    return s[1..];
+}
+
+int main(void) {
+    static const struct point origin = {0, 0}, *po = &origin;
+    int n = 3;
+    int vla[n + 1];
+    for (int i = 0, m = 3; i < m; i++) {}
+    point_t pt = (point_t){1, 2};
+    struct point *pp2 = (struct point *)&pt;
+    void *v = (void (*)(int))0;
+    int (*parr)[3] = (int (*)[3])v;
+    va_list ap;
+    int t[..] = s[1..], k = 2;
+    return (int)sizeof(unsigned long long) + (int)sizeof(char *[2]) +
+           (int)sizeof(const char *[..]) + (int)sizeof([int]pair) +
+           (int)sizeof(int[..][3]) + (int)sizeof(int (*)[..]);
+}

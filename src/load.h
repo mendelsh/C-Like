@@ -196,6 +196,9 @@ typedef struct {
     size_t order_count;  // the files it imports
     size_t order_cap;
     int methods;         // see load_program
+    int names_only;      // stop after the module renames: no generics,
+                         // receivers or slices (clc -decls; set before
+                         // load_program)
     char **lib_dirs;     // -M folders, then CLC_PATH's (new strings; set
     size_t lib_count;    // the -M ones before load_program)
     char *root_dir;      // the project root: the folder of the file given
