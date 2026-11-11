@@ -23,5 +23,6 @@ int main(void) {
     slice__const_char words = { "hello world", 11 };
     slice__const_char w = cl_module_text_first_word(words);
     printf("%zu %.*s\n", cl_module_text_count(words, 'o'), (int)w.len, w.ptr);
+    printf("%zu %s\n", cl_module_text_sample.len, cl_module_text_sample_c);
     return 0;
 }

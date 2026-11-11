@@ -1,2 +1,2 @@
-[T] void f(T[..][..] g) { }
+[T] void f(T g[..][..]) { }
 int main() { return 0; }

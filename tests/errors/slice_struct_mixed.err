@@ -1,0 +1,1 @@
+tests/errors/slice_struct_mixed.c-l:1:21: error: write the struct on its own: its declaration has slices and other names

@@ -1,1 +1,1 @@
-tests/errors/slice_in_generic.c-l:1:13: error: a slice of slices inside a generic is not supported yet
+tests/errors/slice_in_generic.c-l:1:14: error: a slice of slices inside a generic is not supported yet

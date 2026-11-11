@@ -1,0 +1,2 @@
+int sum(int[..] s) { return (int)s.len; }
+int main() { return 0; }

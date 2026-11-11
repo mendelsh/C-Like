@@ -1,72 +1,78 @@
-// Slices: int[..] is a pointer and a length (s.ptr, s.len), a view that
-// owns nothing. a[lo..hi] makes one (hi not included; either can be left
-// out), an array or a string passes whole, s[i] is s.ptr[i].
+// Slices: int s[..] is a pointer and a length (s.ptr, s.len), a view that
+// owns nothing. The [..] goes after the name, like an array's size; with
+// no name (casts, sizeof, a return type) it is int[..]. a[lo..hi] makes
+// one (hi not included; either can be left out), an array, a string or a
+// { } list passes whole, s[i] is s.ptr[i].
 #include <stdio.h>
 
 struct point { int x, y; };
-struct bag { point[..] items; };
+struct bag { point items[..]; int n; };
 
-int sum(int[..] s) {
+int sum(int s[..]) {
     int r = 0;
     for (size_t i = 0; i < s.len; i++) r += s[i];
     return r;
 }
 
 // generics: T worked out from a slice, an array or a string
-[T] T biggest(T[..] s) {
+[T] T biggest(T s[..]) {
     T best = s[0];
     for (size_t i = 1; i < s.len; i++) if (s[i] > best) best = s[i];
     return best;
 }
 
-[T] T[..] rest(T[..] s) { return s[1..]; }
+[T] T[..] rest(T s[..]) { return s[1..]; }
 
-[T] size_t count(T[..] s, T x) {
+[T] size_t count(T s[..], T x) {
     size_t n = 0;
     for (size_t i = 0; i < s.len; i++) if (s[i] == x) n++;
     return n;
 }
 
-void say(const char[..] text) { printf("%.*s (%zu)\n", (int)text.len, text.ptr, text.len); }
+void say(const char text[..]) { printf("%.*s (%zu)\n", (int)text.len, text.ptr, text.len); }
 
 int primes[] = {2, 3, 5, 7};
 int[..] get_primes() { return primes; }
 const char[..] greeting() { return "hello"; }
 
 // globals: the length is known when the program starts
-const char[..] name = "clc";
-int[..] all_primes = primes;
+const char name[..] = "clc";
+int all_primes[..] = primes, squares[..] = {1, 4, 9, 16, 25};
+const char words[..][..] = {"one", "two", "three"};
 
 int main() {
     int a[] = {1, 2, 3, 4, 5};
     int *p = a;
-    int[..] s = a[1..4];
+    int s[..] = a[1..4];
     printf("%d %d %zu\n", s[0], s[2], s.len);
     printf("%d %d %d\n", sum(a), sum(s), sum(p[0..2]));
     printf("%d %d\n", sum(a[2..]), sum(a[..2]));
 
-    int[..] t = s[1..];                  // a view: t[0] is a[2]
-    t[0] = 100;
-    printf("%d %d\n", a[2], biggest(a));
+    int t[..] = s[1..], k = 2;           // like C: t is a slice, k an int
+    t[0] = 100;                          // a view: t[0] is a[2]
+    printf("%d %d %d\n", a[2], biggest(a), k);
     printf("%d %zu\n", biggest(rest(s)), rest(rest(s)).len);
     printf("%zu %zu\n", count(a, 100), count("banana", 'a'));
 
     point ps[] = {{1, 2}, {3, 4}};
-    bag b = { ps[0..] };
+    bag b = { ps[0..], 2 };
     printf("%d %zu\n", b.items[1].y, b.items.len);
 
     say(name);
     say("hello world"[6..]);
     say(greeting());
+    say(words[2]);
     s = a;
     printf("%zu %d %zu %d\n", s.len, sum(all_primes), get_primes().len, get_primes()[3]);
 
-    int[..][..] rows;                    // a slice of slices
-    int[..] two[2] = { a[0..2], a[2..] };
-    rows = two;
-    printf("%zu %d\n", rows.len, rows[1][0]);
+    int lits[..] = {10, 20, 30};         // a hidden array and its slice
+    int rows[..][..] = {{1, 2}, {3}, {}};
+    int two[2][..] = { a[0..2], a[2..] };
+    int (*ps2)[..] = &s;
+    printf("%d %zu %zu %d %zu %d\n", sum(lits), rows.len, rows[2].len, rows[1][0],
+           ps2->len, two[1][0] + sum(squares));
 
     double ds[] = {1.5, 2.5};
-    printf("%g\n", biggest(ds));
+    printf("%g %d\n", biggest(ds), sizeof(int[..]) == sizeof(int *) + sizeof(size_t));
     return 0;
 }

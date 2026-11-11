@@ -877,13 +877,29 @@ static void put_extern(emitter_t *e, const node_t *d) {
     strbuf_add_str(e->out, "extern ");
     e->pos = e->toks[d->first].start;
     size_t next = d->first;
-    for (size_t k = 0; k < d->kid_count; k++) {
-        const node_t *v = d->kids[k];
-        if (v->first == 0 || !is_punct(&e->toks[v->first - 1], "=")) continue;
-        copy_tokens(e, next, v->first - 1);
-        const token_t *end = &e->toks[v->last];
-        e->pos = end->start + end->len;
-        next = v->last + 1;
+    for (size_t i = d->first; i <= d->last; i++) {
+        const node_t *v = NULL;                  // a value starts here: left out
+        for (size_t k = 0; k < d->kid_count && !v; k++) {
+            const node_t *kid = d->kids[k];
+            if (kid->first == i && i > 0 && is_punct(&e->toks[i - 1], "=")) v = kid;
+        }
+        if (v) {
+            copy_tokens(e, next, i - 1);
+            const token_t *end = &e->toks[v->last];
+            e->pos = end->start + end->len;
+            next = v->last + 1;
+            i = v->last;
+            continue;
+        }
+        // int a[..], b;  was split (slice__int a; int b;): extern on each
+        const char *r = token_replacement(e, i);
+        if (r && strncmp(r, "; ", 2) == 0 && is_punct(&e->toks[i], ",")) {
+            copy_tokens(e, next, i);
+            strbuf_add_str(e->out, "; extern ");
+            strbuf_add_str(e->out, r + 2);
+            e->pos = e->toks[i].start + e->toks[i].len;
+            next = i + 1;
+        }
     }
     copy_tokens(e, next, d->last + 1);
 }

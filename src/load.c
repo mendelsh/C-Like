@@ -119,7 +119,7 @@ void file_free(cl_file_t *f) {
         free(f->fn_types[i].text);
     }
     free(f->fn_types);
-    for (size_t i = 0; i < f->slice_use_count; i++) free(f->slice_uses[i].name);
+    for (size_t i = 0; i < f->slice_use_count; i++) free(f->slice_uses[i].text);
     free(f->slice_uses);
     for (size_t i = 0; i < f->inner_count; i++) {
         for (size_t k = 0; k < f->inner[i].type_count; k++) free(f->inner[i].types[k]);

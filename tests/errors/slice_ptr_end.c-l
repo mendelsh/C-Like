@@ -1,1 +1,1 @@
-int main() { int *p = 0; int[..] s = p[2..]; return 0; }
+int main() { int *p = 0; int s[..] = p[2..]; return 0; }

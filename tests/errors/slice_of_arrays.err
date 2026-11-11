@@ -1,0 +1,1 @@
+tests/errors/slice_of_arrays.c-l:1:28: error: a slice of arrays (int a[..][3]) is not supported yet

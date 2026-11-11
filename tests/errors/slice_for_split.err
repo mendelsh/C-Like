@@ -1,0 +1,1 @@
+tests/errors/slice_for_split.c-l:1:33: error: declare the slice before the for: here C allows one declaration only

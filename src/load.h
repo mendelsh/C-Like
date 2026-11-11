@@ -43,11 +43,16 @@ typedef struct {
     int expanded;          // its inner uses are done (generic_expand)
 } instance_t;
 
-// A slice type in the code: int[..] (tokens first .. last) is the
-// version name of [int]slice (slice__int), written there at the end.
+// A replacement text: the token is not written, but unlike "" the spaces
+// after it stay (int a[..] = ...: the [..] goes, "a = ..." stays).
+#define CL_GONE "\x01"
+
+// A token's C text for slices (int a[..] -> slice__int a): written into
+// f->replace at the end (after types.c, which reads the tokens as
+// written). A "static " (static { }) or typedef before the token stays.
 typedef struct {
-    size_t first, last;
-    char *name;
+    size_t tok;
+    char *text;
 } slice_use_t;
 
 // A function pointer type used as a generic's type: void (*)(int) is

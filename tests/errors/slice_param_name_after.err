@@ -1,0 +1,1 @@
+tests/errors/slice_param_name_after.c-l:1:12: error: write int s[..]: the [..] goes after the name, like an array's size
