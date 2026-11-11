@@ -1,0 +1,1 @@
+tests/errors/slice_arrays.c-l:1:40: error: a slice of an array of arrays (m) is not supported yet

@@ -1,0 +1,16 @@
+#module text
+
+// Slices in a module's functions: in its .h a slice__const_char is a
+// struct { const char *ptr; size_t len; } that C code fills itself.
+
+size_t count(const char[..] s, char c) {
+    size_t n = 0;
+    for (size_t i = 0; i < s.len; i++) if (s[i] == c) n++;
+    return n;
+}
+
+const char[..] first_word(const char[..] s) {
+    size_t i = 0;
+    while (i < s.len && s[i] != ' ') i++;
+    return s[..i];
+}

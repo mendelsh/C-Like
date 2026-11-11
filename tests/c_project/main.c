@@ -1,8 +1,9 @@
-/* Plain C using two c-like modules, through the .h files clc makes. */
+/* Plain C using c-like modules, through the .h files clc makes. */
 #include <stdio.h>
 
 #include "counter.h"
 #include "geo.h"
+#include "text.h"
 
 int main(void) {
     cl_module_counter_t c = {0};
@@ -18,5 +19,9 @@ int main(void) {
     cl_module_base_pair__int s = cl_module_counter_span(&c);
     cl_module_base_pair__int x = cl_module_geo_box(b);
     printf("%d %d %d\n", s.b, x.b, cl_module_base_calls);
+
+    slice__const_char words = { "hello world", 11 };
+    slice__const_char w = cl_module_text_first_word(words);
+    printf("%zu %.*s\n", cl_module_text_count(words, 'o'), (int)w.len, w.ptr);
     return 0;
 }

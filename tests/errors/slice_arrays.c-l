@@ -1,0 +1,1 @@
+int main() { int m[2][3]; int[..] s = m[0..1]; return 0; }

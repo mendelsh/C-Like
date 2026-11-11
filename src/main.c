@@ -113,6 +113,8 @@ static void usage(void) {
         "                and the project root; also CLC_PATH=a:b)\n"
         "  -o path       the program (its C code: path.c), or with -emit-c /\n"
         "                -emit-h the file to write\n"
+        "  -checks       slices check their bounds: s[i] or a[lo..hi] outside\n"
+        "                them stops the program with file:line\n"
         "  -O0 ... -O3, -Os   optimization for the C compiler\n"
         "  -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread\n"
         "  -static       passed to the C compiler (before file.c-l)\n");
@@ -208,6 +210,8 @@ int main(int argc, char **argv) {
             mode = MODE_AST;
         } else if (strcmp(arg, "-types") == 0) {
             mode = MODE_TYPES;
+        } else if (strcmp(arg, "-checks") == 0) {
+            cl_checks = 1;
         } else if (strncmp(arg, "-M", 2) == 0) {    // -M dir: library folder
             const char *dir = arg[2] ? arg + 2 : (i + 1 < argc ? argv[++i] : NULL);
             if (!dir) {
@@ -291,7 +295,10 @@ int main(int argc, char **argv) {
     if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES)) {
         return 1;
     }
-    cl_file_t *root = prog.files[0];
+    cl_file_t *root = prog.files[0];          // the file given (not a header
+    for (size_t i = 0; i < prog.count && root->is_header; i++) {   // of the slices)
+        root = prog.files[i];
+    }
 
     // -ast: the tree of this file (its imports are loaded, so names like
     // bitset.t are known)
@@ -381,6 +388,7 @@ int main(int argc, char **argv) {
     if (prelude.len) strbuf_add(&c, prelude.data, prelude.len);
     strbuf_free(&prelude);
     strbuf_add_str(&c, CL_BUILTIN_INCLUDES);     // bool, int32_t, size_t, ...
+    if (cl_checks) strbuf_add_str(&c, "#include <stdio.h>\n#include <stdlib.h>\n");   // their messages
     if (uses_rotate) emit_helpers(&c);
     if (body.len) strbuf_add(&c, body.data, body.len);
     strbuf_free(&body);

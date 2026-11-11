@@ -1,0 +1,1 @@
+tests/errors/slice_of_int.c-l:1:38: error: can't make a slice of x (type int): only of an array, a pointer or a slice

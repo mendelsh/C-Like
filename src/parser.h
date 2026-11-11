@@ -59,6 +59,8 @@ typedef enum {
     NODE_TERNARY,   // a ? b : c  kids: a, b, c
     NODE_CALL,      // f(a, b)  kids: f, a, b
     NODE_INDEX,     // a[i]  kids: a, i
+    NODE_SLICE,     // a[lo..hi]  kids: a, lo (if written), hi (if written);
+                    // name: the [, op: the ..
     NODE_MEMBER,    // a.x  a->x  kid: a; name: x
     NODE_CAST,      // (type) x  kids: type, x
     NODE_SIZEOF,    // sizeof x  sizeof(type)  _Alignof(type)  kid: x or type

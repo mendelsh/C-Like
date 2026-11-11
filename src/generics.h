@@ -83,3 +83,14 @@ int generic_expand(cl_file_t *f);
 // version's name: for x.push(5) inside a generic, x's first token becomes
 // "push__int" + "(&x".
 void generic_inner_suffix(cl_file_t *f, const char *suffix);
+
+// Slices: the generic named `name` in clc's slice code (cl_slices):
+// "slice" (the struct), "slice_of", "slice_part", "slice_at".
+const node_t *slice_generic(const char *name);
+
+// The C name of type elem's slice (elem[..]): slice__int. New memory.
+char *slice_version_name(const char *elem);
+
+// Writes the slice types' names (int[..] -> slice__int) into f->replace.
+// After type_rewrites: types.c reads the tokens as written.
+void slice_names(cl_file_t *f);

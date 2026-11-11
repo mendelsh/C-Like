@@ -56,6 +56,24 @@ cl_file_t *file_read(const char *path) {
     return f;
 }
 
+// A file made from text (clc's own c-like code), named path.
+static cl_file_t *file_from_text(const char *path, const char *text) {
+    cl_file_t *f = calloc(1, sizeof *f);
+    if (!f) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    f->path = copy_string(path, strlen(path));
+    f->real_path = copy_string(path, strlen(path));
+    f->source = copy_string(text, strlen(text));
+    if (!macro_translate(path, f->source, strlen(text), &f->code) ||
+        !lex(path, file_text(f), f->code.len, &f->tokens)) {
+        file_free(f);
+        return NULL;
+    }
+    return f;
+}
+
 void file_free(cl_file_t *f) {
     if (!f) return;
     free(f->path);
@@ -101,6 +119,8 @@ void file_free(cl_file_t *f) {
         free(f->fn_types[i].text);
     }
     free(f->fn_types);
+    for (size_t i = 0; i < f->slice_use_count; i++) free(f->slice_uses[i].name);
+    free(f->slice_uses);
     for (size_t i = 0; i < f->inner_count; i++) {
         for (size_t k = 0; k < f->inner[i].type_count; k++) free(f->inner[i].types[k]);
         free(f->inner[i].types);
@@ -679,6 +699,7 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = type_rewrites(files[k]);   // b.set(x), a $f b
     }
+    for (size_t k = 0; ok && k < n; k++) slice_names(files[k]);   // int[..]
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = generic_expand(files[k]);  // generics in generics
     }
@@ -796,6 +817,84 @@ static cl_file_t *load_folder(program_t *prog, const char *dir,
     return load_group(prog, parts, n) ? parts[0] : NULL;
 }
 
+cl_file_t *cl_slices;
+int cl_checks;
+
+// Slices: int[..] is [int]slice, a generic struct of this file (not
+// written to C itself: only the versions the program uses). With
+// -checks the helpers check their bounds.
+static const char *slice_code =
+    "[T] struct slice { T *ptr; size_t len; };\n"
+    "\n"
+    "[T] [T]slice slice_of(T *p, size_t n, size_t lo, size_t hi) {\n"
+    "    if (hi == SIZE_MAX) hi = n;\n"
+    "    return ([T]slice){ p + lo, hi - lo };\n"
+    "}\n"
+    "\n"
+    "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi) {\n"
+    "    if (hi == SIZE_MAX) hi = s.len;\n"
+    "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+    "}\n";
+
+static const char *slice_code_checked =
+    "[T] struct slice { T *ptr; size_t len; };\n"
+    "\n"
+    "[T] [T]slice slice_of(T *p, size_t n, size_t lo, size_t hi, const char *file,\n"
+    "                      int line) {\n"
+    "    if (hi == SIZE_MAX) hi = n;\n"
+    "    if (lo > hi || hi > n) {\n"
+    "        fflush(stdout);              // what came before, then the error\n"
+    "        if (n == SIZE_MAX) {\n"
+    "            fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] ends before it starts\\n\",\n"
+    "                    file, line, lo, hi);\n"
+    "        } else {\n"
+    "            fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] does not fit in %zu items\\n\",\n"
+    "                    file, line, lo, hi, n);\n"
+    "        }\n"
+    "        abort();\n"
+    "    }\n"
+    "    return ([T]slice){ p + lo, hi - lo };\n"
+    "}\n"
+    "\n"
+    "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi, const char *file,\n"
+    "                        int line) {\n"
+    "    if (hi == SIZE_MAX) hi = s.len;\n"
+    "    if (lo > hi || hi > s.len) {\n"
+    "        fflush(stdout);\n"
+    "        fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] does not fit in %zu items\\n\",\n"
+    "                file, line, lo, hi, s.len);\n"
+    "        abort();\n"
+    "    }\n"
+    "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+    "}\n"
+    "\n"
+    "[T] T *slice_at([T]slice s, size_t i, const char *file, int line) {\n"
+    "    if (i >= s.len) {\n"
+    "        fflush(stdout);\n"
+    "        fprintf(stderr, \"%s:%d: error: index %zu is outside the slice (%zu items)\\n\",\n"
+    "                file, line, i, s.len);\n"
+    "        abort();\n"
+    "    }\n"
+    "    return s.ptr + i;\n"
+    "}\n";
+
+static int load_group(program_t *prog, cl_file_t **files, size_t n);
+
+// Loads clc's slice code (cl_slices), not a file of the C output.
+static int load_slices(program_t *prog) {
+    cl_file_t *f = file_from_text(CL_SLICE_PATH, cl_checks ? slice_code_checked : slice_code);
+    if (!f) return 0;
+    size_t order = prog->order_count;
+    int ok = load_group(prog, &f, 1);
+    prog->order_count = order;            // its versions only, with the code using them
+    if (!ok) {
+        file_free(f);
+        return 0;
+    }
+    cl_slices = f;
+    return 1;
+}
+
 int load_program(const char *path, program_t *prog, int methods) {
     prog->methods = methods;
     // the project root: the folder of the file given to clc (of a folder
@@ -827,6 +926,7 @@ int load_program(const char *path, program_t *prog, int methods) {
     // A compiler clc hasn't seen before: expand the standard C headers
     // now, once, so programs don't wait for them later.
     if (platform()->fresh) sys_headers_prefill();
+    if (!cl_slices && !load_slices(prog)) return 0;
     if (is_folder(path)) {                       // a folder module
         char *dir = copy_string(path, strlen(path));
         size_t n = strlen(dir);

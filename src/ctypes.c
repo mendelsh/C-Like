@@ -7,7 +7,7 @@
 
 #include "platform.h"
 
-const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0, 0, NULL, 0, NULL, 0};
+const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0, 0, NULL, 0, NULL, 0, 0, 0};
 
 static ctype_t make(base_t b) {
     ctype_t t = UNKNOWN_TYPE;
@@ -198,6 +198,8 @@ ctype_t literal_type(const token_t *t) {
         ctype_t s = prefixed(t, make(T_CHAR));
         if (s.base == T_UNKNOWN) return s;
         s.depth = 1;
+        s.arrays = 1;
+        s.is_const = 1;                      // its slice: const char[..]
         return s;
     }
     if (t->kind == TOK_CHAR) return prefixed(t, make(T_INT));   // 'a' is int
@@ -337,6 +339,13 @@ static const char *base_names_for_c(base_t b) {
 }
 
 void type_text(ctype_t t, strbuf_t *out) {
+    if (t.args && t.file == cl_slices && t.arg_count == 1) {   // int[..]
+        type_text(t.args[0], out);
+        strbuf_add_str(out, "[..]");
+        if (t.depth) strbuf_add_str(out, " ");
+        for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
+        return;
+    }
     if (t.args) {                                    // [int, char *]record
         strbuf_add_str(out, "[");
         for (size_t i = 0; i < t.arg_count; i++) {

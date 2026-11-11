@@ -210,6 +210,18 @@ static int generic_struct_use(const parser_t *p, size_t i) {
     return 0;
 }
 
+// Is it  [T]  or  [K, V]  in front of a generic: only new names, none of
+// them a type? ([T] size_t count(...) is a generic, [int]pair x; is not.)
+static int generic_header(const parser_t *p, size_t open) {
+    size_t close = simple_match(p->toks, open);
+    for (size_t i = open + 1; i < close; i += 2) {
+        const token_t *t = &p->toks[i];
+        if (t->kind != TOK_NAME || starts_type(p, i)) return 0;
+        if (i + 1 != close && !is_punct(&p->toks[i + 1], ",")) return 0;
+    }
+    return close > open + 1;
+}
+
 int starts_type(const parser_t *p, size_t i) {
     const token_t *t = &p->toks[i];
     if (generic_struct_use(p, i)) return 1;
@@ -274,14 +286,19 @@ size_t declarator_name(const token_t *toks, size_t first, size_t end) {
 // FILE, uint64_t, ...) are not known, so these patterns count too:
 //     name name ...      size_t n = 0;
 //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
+//     name [..]          point[..] ps;  char *[..] names;  (a slice type)
 static int looks_like_decl(const parser_t *p, size_t i) {
     if (starts_type(p, i)) return 1;
     if (p->toks[i].kind != TOK_NAME) return 0;
 
     size_t j = i + 1;
     if (p->toks[j].kind == TOK_NAME) return 1;
-    if (!is_punct(&p->toks[j], "*")) return 0;
     while (is_punct(&p->toks[j], "*")) j++;
+    if (is_punct(&p->toks[j], "[") && is_punct(&p->toks[j + 1], "..") &&
+        is_punct(&p->toks[j + 2], "]")) {
+        return 1;
+    }
+    if (j == i + 1) return 0;
     return p->toks[j].kind == TOK_NAME;
 }
 
@@ -467,9 +484,10 @@ static int add_inner_expr(parser_t *p, node_t *decl, size_t first, size_t last) 
 }
 
 // [ size ] at open (closed at close): its expression, unless it is [],
-// [[attribute]] or [T]name (a generic type).
+// [[attribute]], [T]name (a generic type) or [..] (a slice type).
 static int add_array_size(parser_t *p, node_t *decl, size_t open, size_t close) {
     if (close == open + 1 || is_punct(&p->toks[open + 1], "[") ||
+        (close == open + 2 && is_punct(&p->toks[open + 1], "..")) ||   // int[..]
         p->toks[close + 1].kind == TOK_NAME) {
         return 1;
     }
@@ -1319,7 +1337,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
         }
         node_t *item;
         if (is_punct(&p.toks[pos], "[") && !is_punct(&p.toks[pos + 1], "[") &&
-            !generic_struct_use(&p, pos)) {
+            (generic_header(&p, pos) || !generic_struct_use(&p, pos))) {
             item = parse_generic(&p, &pos);         // [T] ...  ([[ is C23)
         } else if (tok_is_hash(&p.toks[pos], "import") &&
                    is_punct(&p.toks[pos + 1], "(")) {
@@ -1438,6 +1456,7 @@ static const char *node_kind_name(node_kind_t kind) {
     case NODE_TERNARY:      return "ternary";
     case NODE_CALL:         return "call";
     case NODE_INDEX:        return "index";
+    case NODE_SLICE:        return "slice";
     case NODE_MEMBER:       return "member";
     case NODE_CAST:         return "cast";
     case NODE_SIZEOF:       return "sizeof";

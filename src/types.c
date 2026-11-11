@@ -362,10 +362,67 @@ static const char *pointer_text(const cl_file_t *g, size_t first, size_t end,
 // the first. There the tokens are read as written.)
 static int in_brackets;
 
+// Slices: elem[..] is [elem]slice of clc's slice code (cl_slices).
+static int is_slice(ctype_t t) {
+    return t.args && t.file == cl_slices && t.arg_count == 1 && t.depth == 0;
+}
+
+static ctype_t slice_type(ctype_t elem) {
+    ctype_t t = UNKNOWN_TYPE;
+    const node_t *def = slice_generic("slice");
+    if (!def || (elem.base == T_UNKNOWN && !elem.name)) return t;   // (T in a generic)
+    ctype_t *args = new_args(1);
+    args[0] = elem;
+    t.base = T_NAMED;
+    t.file = cl_slices;
+    t.tok = generic_name_token(cl_slices, def);
+    t.args = args;
+    t.arg_count = 1;
+    return t;
+}
+
+// The [ of the last [..] in toks[first .. end-1] (outside ( )), or
+// NO_TOKEN: const char *[..] s, int[..][..] grid.
+static size_t slice_mark(const token_t *toks, size_t first, size_t end) {
+    size_t found = NO_TOKEN;
+    for (size_t i = first; i < end; i++) {
+        if (is_punct(&toks[i], "[") && i + 2 < end && is_punct(&toks[i + 1], "..") &&
+            is_punct(&toks[i + 2], "]")) {
+            found = i;
+            i += 2;
+        } else if (is_open(&toks[i])) {
+            i = match(toks, i);
+        }
+    }
+    return found;
+}
+
+static ctype_t written_type(const cl_file_t *f, size_t first, size_t end);
+
+// Is there a const before the first * of toks[first .. end-1]? (const
+// char *, char const *: the char is const.)
+static int base_const(const token_t *toks, size_t first, size_t end) {
+    for (size_t i = first; i < end; i++) {
+        if (is_punct(&toks[i], "*") || is_punct(&toks[i], "[")) return 0;
+        if (is_name(&toks[i], "const")) return 1;
+    }
+    return 0;
+}
+
+// elem[..] (with the [..] at mark) and the * after it up to end.
+static ctype_t slice_written(const cl_file_t *f, size_t first, size_t mark,
+                             size_t end) {
+    ctype_t t = slice_type(written_type(f, first, mark));
+    if (t.base != T_UNKNOWN) t.depth += stars(f->tokens.items, mark + 3, end);
+    return t;
+}
+
 // A type written in [ ] (toks[first .. end-1]): int, char *, [int]pair,
-// or a function pointer void (*)(int).
+// int[..], or a function pointer void (*)(int).
 static ctype_t written_type(const cl_file_t *f, size_t first, size_t end) {
     const token_t *toks = f->tokens.items;
+    size_t mark = slice_mark(toks, first, end);
+    if (mark != NO_TOKEN) return slice_written(f, first, mark, end);
     for (size_t i = first; i + 3 < end; i++) {
         if (is_punct(&toks[i], "(") && is_punct(&toks[i + 1], "*") &&
             is_punct(&toks[i + 2], ")") && is_punct(&toks[i + 3], "(")) {
@@ -382,6 +439,7 @@ static ctype_t written_type(const cl_file_t *f, size_t first, size_t end) {
     }
     ctype_t t = resolve_type(f, type_token(toks, first, end));
     t.depth += stars(toks, first, end);
+    t.is_const = base_const(toks, first, end);
     return t;
 }
 
@@ -524,8 +582,18 @@ static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
         t.name_len = strlen(text);
         return t;
     }
-    ctype_t t = resolve_type(f, type_token(toks, first, name));
-    t.depth += stars(toks, part, name) + array_dims(toks, name);
+    size_t mark = slice_mark(toks, first, name);
+    ctype_t t;
+    if (mark != NO_TOKEN) {                   // int[..] s, t;  int[..] *p
+        t = slice_written(f, first, mark, mark + 3);
+        if (t.base != T_UNKNOWN) t.depth += stars(toks, mark + 3 > part ? mark + 3 : part, name);
+    } else {
+        t = resolve_type(f, type_token(toks, first, name));
+        t.depth += stars(toks, part, name);
+        t.is_const = base_const(toks, first, name);
+    }
+    t.arrays = array_dims(toks, name);
+    t.depth += t.arrays;
     return t;
 }
 
@@ -645,9 +713,7 @@ static ctype_t field_type_raw(ctype_t t, const token_t *field) {
                 // (int a, *b; -> both after the last ;)
                 size_t decl = part;
                 while (decl > open + 1 && !is_punct(&toks[decl - 1], ";")) decl--;
-                ctype_t ft = resolve_type(g, type_token(toks, decl, name));
-                ft.depth += stars(toks, part, name) + array_dims(toks, name);
-                return ft;
+                return declared_type(g, decl, part, name);   // also int[..], int a[3]
             }
             part = i + 1;
         }
@@ -736,6 +802,8 @@ static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
         find_part(toks, item->first, item->last, name, 0, &part, &end);
     }
     if (is_function) {
+        size_t mark = slice_mark(toks, part, name);          // int[..] f(...)
+        if (mark != NO_TOKEN) return slice_written(g, part, mark, name);
         ctype_t t = resolve_type(g, type_token(toks, item->first, name));
         t.depth += stars(toks, part, name);
         return t;
@@ -991,7 +1059,9 @@ static int param_part(const token_t *toks, const node_t *func, size_t param,
 static ctype_t param_type(const cl_file_t *g, const node_t *func, size_t param) {
     size_t first, end;
     if (!param_part(g->tokens.items, func, param, &first, &end)) return UNKNOWN_TYPE;
-    return declared_type(g, first, first, param);
+    ctype_t t = declared_type(g, first, first, param);
+    t.arrays = 0;                             // int a[] is a pointer
+    return t;
 }
 
 // ------------------------------------------------------------------
@@ -1397,6 +1467,8 @@ static void type_c_spelling(ctype_t t, strbuf_t *out) {
         size_t n = t.arg_count < MAX_TYPE_PARAMS ? t.arg_count : MAX_TYPE_PARAMS;
         for (size_t i = 0; i < n; i++) {
             strbuf_t b = {0};
+            // const char[..]: slice__const_char (const is kept for slices)
+            if (t.file == cl_slices && t.args[i].is_const) strbuf_add_str(&b, "const ");
             type_c_spelling(t.args[i], &b);
             texts[i] = b.data;
         }
@@ -1490,12 +1562,18 @@ static int match_type(const cl_file_t *g, const node_t *def, ctype_t p,
     if (k >= 0) {                                    // T, T *, T **
         if (a.depth < p.depth) return 0;
         a.depth -= p.depth;
+        a.is_const = 0;                              // T is never const
         if (*n < 2 * MAX_TYPE_PARAMS) {
             b[*n].k = k;
             b[*n].type = a;
             (*n)++;
         }
         return 1;
+    }
+    if (p.args && p.file == cl_slices && p.depth == 0 && !a.args && a.arrays) {
+        a.depth--;                                   // sum(a), int a[3]: int[..]
+        a.arrays = 0;
+        a = slice_type(a);
     }
     if (p.args) {                                    // [T]pair *
         if (!a.args && a.base == T_NAMED) a = underlying(a);   // a typedef
@@ -1882,9 +1960,18 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     }
     case NODE_INDEX:
         t = expr_type(w, n->kids[0]);
+        if (is_slice(t)) return t.args[0];           // s[i]
         if (t.depth == 0) return UNKNOWN_TYPE;
         t.depth--;
+        if (t.arrays) t.arrays--;
         return t;
+    case NODE_SLICE:                                 // a[2..5]: elem[..]
+        t = expr_type(w, n->kids[0]);
+        if (is_slice(t)) return t;
+        if (t.depth == 0 || t.arrays > 1) return UNKNOWN_TYPE;
+        t.depth--;
+        t.arrays = 0;
+        return slice_type(t);
     case NODE_UNARY:
         if (toks[n->op].kind == TOK_OPNAME) {          // $lsb a
             return op_result_type(w, n);
@@ -1897,10 +1984,12 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         if (is_punct(&toks[n->op], "*")) {
             if (t.depth == 0) return UNKNOWN_TYPE;
             t.depth--;
+            if (t.arrays) t.arrays--;
             return t;
         }
         if (is_punct(&toks[n->op], "&")) {
             t.depth++;
+            t.arrays = 0;
             return t;
         }
         if (is_punct(&toks[n->op], "!")) return base_type(T_INT);
@@ -1916,9 +2005,7 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     case NODE_CAST:
     case NODE_COMPOUND: {
         const node_t *type = n->kids[0];
-        t = resolve_type(w->f, type_token(toks, type->first, type->last + 1));
-        t.depth += stars(toks, type->first, type->last + 1);
-        return t;
+        return written_type(w->f, type->first, type->last + 1);
     }
     case NODE_TERNARY: {
         // c ? a : b: the common type of a and b
@@ -2545,6 +2632,257 @@ static size_t part_start(const token_t *toks, const node_t *d, size_t name) {
     return d->first;
 }
 
+// ------------------------------------------------------------------
+// Slices: s[i], a[lo..hi], an array or a string where a slice is wanted
+// ------------------------------------------------------------------
+
+// ", __FILE__, __LINE__" with -checks (where it went wrong), else "".
+static const char *check_args(void) {
+    return cl_checks ? ", __FILE__, __LINE__" : "";
+}
+
+// Tokens first..last as they will be written (spaces as in the source).
+static void range_c_text(walker_t *w, size_t first, size_t last, strbuf_t *b) {
+    for (size_t i = first; i <= last; i++) {
+        if (w->f->hidden && w->f->hidden[i]) continue;
+        const token_t *prev = &w->toks[i - (i > first)];
+        if (i > first && w->toks[i].start > prev->start + prev->len) strbuf_add_str(b, " ");
+        size_t len;
+        const char *t = tok_text(w, i, &len);
+        strbuf_add(b, t, len);
+    }
+}
+
+// Token tok becomes  NAME( + its text, NAME the version of slice helper
+// `helper` (slice_of, slice_part, slice_at) for element type elem (in a
+// generic: per version).
+static void slice_helper_at(walker_t *w, const char *helper, ctype_t elem, size_t tok) {
+    const node_t *def = slice_generic(helper);
+    char *texts[1];
+    strbuf_t et = {0};
+    if (elem.is_const) strbuf_add_str(&et, "const ");
+    type_c_spelling(elem, &et);
+    texts[0] = et.data;
+    size_t len;
+    const char *text = tok_text(w, tok, &len);
+    strbuf_t suffix = {0};
+    strbuf_add_str(&suffix, "(");
+    strbuf_add(&suffix, text, len);
+    if (w->in_generic) {
+        generic_inner_use(w->f, w->f->tree->kids[w->item], tok, tok, 1, cl_slices,
+                          def, texts, 1);
+        generic_inner_suffix(w->f, suffix.data);
+    } else {
+        const char *name = generic_version(w->f, cl_slices, def, texts, w->item);
+        strbuf_t b = {0};
+        strbuf_add_str(&b, name);
+        strbuf_add(&b, suffix.data, suffix.len);
+        free(w->f->replace[tok]);
+        w->f->replace[tok] = b.data;
+    }
+    strbuf_free(&suffix);
+    free(texts[0]);
+}
+
+// s[i] with s a slice: s.ptr[i], with -checks slice_at__int(s, i, ...)[0].
+static void slice_index_rewrite(walker_t *w, const node_t *n) {
+    const node_t *base = n->kids[0];
+    ctype_t bt = expr_type(w, base);
+    if (!is_slice(bt)) return;
+    size_t open = base->last + 1;
+    if (!cl_checks) {
+        wrap_token(w, open, ".ptr", "");
+        return;
+    }
+    strbuf_t end = {0};
+    strbuf_add_str(&end, check_args());
+    strbuf_add_str(&end, ")[0]");
+    set_token(w, open, ", ");
+    set_token(w, n->last, end.data);
+    strbuf_free(&end);
+    slice_helper_at(w, "slice_at", bt.args[0], base->first);
+}
+
+// a[lo..hi]: slice_of__int(a, sizeof(a) / sizeof(a)[0], lo, hi) for an
+// array (SIZE_MAX as the size of a pointer's, and for a left out hi);
+// s[lo..hi] of a slice: slice_part__int(s, lo, hi).
+static void slice_rewrite(walker_t *w, const node_t *n) {
+    const node_t *base = n->kids[0];
+    const node_t *hi = NULL;
+    int has_lo = !is_punct(&w->toks[n->name + 1], "..");
+    if (n->kid_count > 1 + (size_t)has_lo) hi = n->kids[1 + has_lo];
+    ctype_t bt = expr_type(w, base);
+    char xs[64], msg[256];
+    expr_text(w, base, xs, sizeof xs);
+
+    const char *helper;
+    ctype_t elem;
+    strbuf_t open = {0};
+    strbuf_add_str(&open, ", ");
+    if (is_slice(bt)) {
+        helper = "slice_part";
+        elem = bt.args[0];
+    } else if (bt.depth >= 1 && bt.arrays <= 1 && (bt.base != T_UNKNOWN || bt.name)) {
+        helper = "slice_of";
+        elem = bt;
+        elem.depth--;
+        elem.arrays = 0;
+        if (bt.arrays) {                                     // int a[3]
+            strbuf_t b = {0};
+            range_c_text(w, base->first, base->last, &b);
+            strbuf_add_str(&open, "sizeof(");
+            strbuf_add_str(&open, b.data);
+            if (base->kind == NODE_STRING) {
+                strbuf_add_str(&open, ") - 1, ");            // "abc": 3, no '\0'
+            } else {
+                strbuf_add_str(&open, ") / sizeof(");
+                strbuf_add_str(&open, b.data);
+                strbuf_add_str(&open, ")[0], ");
+            }
+            strbuf_free(&b);
+        } else if (!hi) {
+            snprintf(msg, sizeof msg, "%s is a pointer: write where the slice "
+                     "ends, like %s[2..n]", xs, xs);
+            error_w(w, n->last, msg);
+            strbuf_free(&open);
+            return;
+        } else {
+            strbuf_add_str(&open, "SIZE_MAX, ");             // a pointer: no size
+        }
+    } else {
+        if (bt.arrays > 1) {
+            snprintf(msg, sizeof msg, "a slice of an array of arrays (%s) is not "
+                     "supported yet", xs);
+        } else if (bt.base == T_UNKNOWN && !bt.name) {
+            snprintf(msg, sizeof msg, "can't make a slice of %s: its type is not "
+                     "known", xs);
+        } else {
+            strbuf_t tt = {0};
+            type_text(bt, &tt);
+            snprintf(msg, sizeof msg, "can't make a slice of %s (type %s): only of an "
+                     "array, a pointer or a slice", xs, tt.data);
+            strbuf_free(&tt);
+        }
+        error_w(w, n->name, msg);
+        strbuf_free(&open);
+        return;
+    }
+    strbuf_t end = {0};
+    if (!hi) strbuf_add_str(&end, "SIZE_MAX");
+    strbuf_add_str(&end, check_args());
+    strbuf_add_str(&end, ")");
+    set_token(w, n->name, open.data);                        // [
+    set_token(w, n->op, has_lo ? ", " : "0, ");              // ..
+    set_token(w, n->last, end.data);                         // ]
+    strbuf_free(&open);
+    strbuf_free(&end);
+    slice_helper_at(w, helper, elem, base->first);
+}
+
+// arg is an array or a string where slice type st is wanted: written as
+// slice_of__int(a, sizeof(a) / sizeof(a)[0], 0, SIZE_MAX), or with brace
+// (an initializer, also of a global) as { a, sizeof(a) / sizeof(a)[0] }.
+// "abc" has length 3 (sizeof("abc") - 1).
+static void slice_from(walker_t *w, const node_t *arg, ctype_t st, int brace) {
+    if (!is_slice(st)) return;
+    ctype_t at = expr_type(w, arg);
+    if (is_slice(at) || at.arrays != 1) return;
+    strbuf_t b = {0}, tail = {0};
+    range_c_text(w, arg->first, arg->last, &b);
+    strbuf_add_str(&tail, ", sizeof(");
+    strbuf_add_str(&tail, b.data);
+    if (arg->kind == NODE_STRING) {
+        strbuf_add_str(&tail, ") - 1");
+    } else {
+        strbuf_add_str(&tail, ") / sizeof(");
+        strbuf_add_str(&tail, b.data);
+        strbuf_add_str(&tail, ")[0]");
+    }
+    strbuf_free(&b);
+    if (brace) {
+        strbuf_add_str(&tail, " }");
+        wrap_token(w, arg->last, "", tail.data);
+        wrap_token(w, arg->first, "{ ", "");
+    } else {
+        strbuf_add_str(&tail, ", 0, SIZE_MAX");
+        strbuf_add_str(&tail, check_args());
+        strbuf_add_str(&tail, ")");
+        wrap_token(w, arg->last, "", tail.data);          // (before the name: in a
+        slice_helper_at(w, "slice_of", st.args[0], arg->first);   // generic it
+    }                                                       // takes the token's text)
+    strbuf_free(&tail);
+}
+
+// The type of parameter j of the function named by token `name` of g
+// (int[..] s; also without a name: int[..]).
+static ctype_t param_at(const cl_file_t *g, size_t name, size_t j) {
+    const token_t *toks = g->tokens.items;
+    size_t open = name + 1;
+    if (!is_punct(&toks[open], "(")) return UNKNOWN_TYPE;
+    size_t close = match(toks, open), part = open + 1, k = 0;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (i != close && !is_punct(&toks[i], ",")) continue;
+        if (k++ == j) {
+            size_t pn = declarator_name(toks, part, i);
+            ctype_t t = pn != NO_TOKEN ? declared_type(g, part, part, pn)
+                                       : written_type(g, part, i);
+            t.arrays = 0;
+            return t;
+        }
+        part = i + 1;
+    }
+    return UNKNOWN_TYPE;
+}
+
+// f(a) with a slice parameter: an array or string argument becomes one.
+static void slice_args(walker_t *w, const node_t *n) {
+    const node_t *callee = n->kids[0];
+    const node_t *def;
+    const cl_file_t *owner;
+    ctype_t types[MAX_TYPE_PARAMS];
+    if (generic_call(w, n, &owner, &def, types, 0)) {          // sum(a)
+        const node_t *func = def->kids[0];
+        for (size_t j = 1; j < n->kid_count; j++) {
+            ctype_t p = param_at(owner, func->name, j - 1);
+            slice_from(w, n->kids[j], substitute_type(owner, def, types, p), 0);
+        }
+        return;
+    }
+    if (callee->kind != NODE_NAME || find_var(w, &w->toks[callee->first])) return;
+    const cl_file_t *m;
+    const node_t *item;
+    size_t name;
+    if (!module_item(w->f, callee->first, &m, &item, &name) &&
+        !plain_item(w->f, callee->first, &m, &item, &name)) {
+        return;
+    }
+    if (item->kind != NODE_FUNC && item->kind != NODE_DECL) return;
+    for (size_t j = 1; j < n->kid_count; j++) {
+        slice_from(w, n->kids[j], param_at(m, name, j - 1), 0);
+    }
+}
+
+// int[..] s = a, t = "abc";  the values (also of globals): { a, ... }
+static void slice_decl_values(walker_t *w, const node_t *n) {
+    for (size_t k = 0; k < n->kid_count; k++) {
+        const node_t *v = n->kids[k];
+        if (v->first == 0 || !is_punct(&w->toks[v->first - 1], "=")) continue;
+        size_t name = NO_TOKEN;
+        for (size_t i = 0; i < n->name_count; i++) {
+            if (n->names[i] < v->first && (name == NO_TOKEN || n->names[i] > name)) {
+                name = n->names[i];
+            }
+        }
+        if (name == NO_TOKEN) continue;
+        ctype_t t = declared_type(w->f, n->first, part_start(w->toks, n, name), name);
+        slice_from(w, v, t, 1);
+    }
+}
+
 static void visit_node(walker_t *w, const node_t *n);
 
 // Expressions whose type -types prints (not type names or { } lists).
@@ -2595,6 +2933,7 @@ static void visit_node(walker_t *w, const node_t *n) {
                                            part_start(w->toks, n, name), name));
         }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (!w->print) slice_decl_values(w, n);
         return;                  // the names stay for the rest of the block
     case NODE_CALL: {
         // inner parts first: in b.with(1).count() the outer rewrite goes
@@ -2611,6 +2950,7 @@ static void visit_node(walker_t *w, const node_t *n) {
             if (!w->print) receiver_call(w, n);
         } else {
             for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+            if (!w->print) slice_args(w, n);
             if (!w->print) generic_call_rewrite(w, n);
             if (!w->print) fill_defaults(w, n);
         }
@@ -2631,6 +2971,27 @@ static void visit_node(walker_t *w, const node_t *n) {
     case NODE_UNARY:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         if (!w->print && w->toks[n->op].kind == TOK_OPNAME) operator_call(w, n);
+        if (!w->print && n->kind == NODE_BINARY && is_punct(&w->toks[n->op], "=")) {
+            slice_from(w, n->kids[1], expr_type(w, n->kids[0]), 0);   // s = a;
+        }
+        return;
+    case NODE_RETURN: {
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        // return a;  in a function that returns a slice
+        const node_t *func = w->f->tree->kids[w->item];
+        if (func->kind == NODE_GENERIC_DEF) func = func->kids[0];
+        if (!w->print && n->kid_count == 1 && func->kind == NODE_FUNC) {
+            slice_from(w, n->kids[0], item_type(w->f, func, func->name, 1), 0);
+        }
+        return;
+    }
+    case NODE_INDEX:
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (!w->print) slice_index_rewrite(w, n);
+        return;
+    case NODE_SLICE:
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (!w->print) slice_rewrite(w, n);
         return;
     default:
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);

@@ -36,6 +36,10 @@ typedef struct ctype_t {
     size_t name_len;        // "uint64_t", "FILE" (or NULL)
     const struct ctype_t *args;  // a generic struct's types: [int]pair ->
     size_t arg_count;            // tok is pair's name, args = { int }
+    int arrays;             // how many of the outer * are arrays (with a
+                            // size clc can write: sizeof): int a[3] -> 1
+    int is_const;           // const char *: the char is const (only used
+                            // for a slice's elements: const char[..])
 } ctype_t;
 
 extern const ctype_t UNKNOWN_TYPE;

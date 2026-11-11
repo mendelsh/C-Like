@@ -43,6 +43,13 @@ typedef struct {
     int expanded;          // its inner uses are done (generic_expand)
 } instance_t;
 
+// A slice type in the code: int[..] (tokens first .. last) is the
+// version name of [int]slice (slice__int), written there at the end.
+typedef struct {
+    size_t first, last;
+    char *name;
+} slice_use_t;
+
 // A function pointer type used as a generic's type: void (*)(int) is
 // written as the typedef fn__void_of_int, so T in a copy is one word.
 typedef struct {
@@ -127,6 +134,9 @@ typedef struct cl_file_t {
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
+    slice_use_t *slice_uses;       // int[..] types (generics.c)
+    size_t slice_use_count;
+    size_t slice_use_cap;
     fn_type_t *fn_types;           // function pointer types of versions
     size_t fn_type_count;
     size_t fn_type_cap;
@@ -149,6 +159,16 @@ int same_module(const cl_file_t *a, const cl_file_t *b);
 #define CL_BUILTIN_INCLUDES \
     "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n"
 extern const char *const cl_builtin_headers[3];
+
+// Slices (int[..]): clc's c-like code with [T] struct slice and its
+// helpers (slice_of, slice_part; slice_at with -checks), loaded by
+// load_program. Its versions go into the C output like any generic's.
+#define CL_SLICE_PATH "<clc slices>"
+extern cl_file_t *cl_slices;
+
+// -checks: slices check their bounds (a bad index stops the program
+// with file:line). Set before load_program.
+extern int cl_checks;
 
 // The file ending of c-like files (not .cl: that is OpenCL's).
 #define CL_EXT ".c-l"

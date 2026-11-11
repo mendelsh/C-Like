@@ -1,0 +1,1 @@
+tests/errors/slice_unknown.c-l:1:33: error: can't make a slice of mystery: its type is not known

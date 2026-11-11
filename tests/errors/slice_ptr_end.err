@@ -1,0 +1,1 @@
+tests/errors/slice_ptr_end.c-l:1:43: error: p is a pointer: write where the slice ends, like p[2..n]

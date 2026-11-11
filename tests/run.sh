@@ -183,6 +183,26 @@ else
     fail=$((fail + 1))
 fi
 
+# -checks: a bad slice index stops the program with file:line
+work="$WORK/checks"
+rm -rf "$work"
+mkdir -p "$work"
+if "$CLC" -checks -o "$work/prog" tests/cli/checks.c-l > "$work/log" 2>&1; then
+    # (it aborts: no core file; the shell's "Aborted" line is not its output)
+    sh -c 'ulimit -c 0; "$1" > "$2" 2>&1; true' sh "$work/prog" "$work/raw" 2>/dev/null
+    grep -v '^Aborted' "$work/raw" > "$work/actual"
+    if check checks output tests/cli/checks.out "$work/actual"; then
+        echo "ok   checks (-checks)"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
+else
+    echo "FAIL checks: does not build with -checks"
+    sed 's/^/    /' "$work/log"
+    fail=$((fail + 1))
+fi
+
 # Valid C is valid c-like: clc's own C sources (src/), each as a .c-l
 # file, go through clc and are built into a second clc; it must write the
 # same C as clc for every one-file test.

@@ -378,6 +378,60 @@ static node_t *parse_primary(parser_t *p, size_t *pos) {
     return NULL;
 }
 
+// Is there a .. directly inside the [ ] at open? (a[2..5], a[..n])
+static int slice_ahead(parser_t *p, size_t open) {
+    int depth = 0;
+    for (size_t i = open; p->toks[i].kind != TOK_EOF; i++) {
+        const token_t *t = &p->toks[i];
+        if (is_punct(t, "(") || is_punct(t, "[") || is_punct(t, "{")) depth++;
+        if (is_punct(t, ")") || is_punct(t, "]") || is_punct(t, "}")) {
+            if (--depth == 0) return 0;
+        }
+        if (depth == 1 && is_punct(t, "..")) return 1;
+    }
+    return 0;
+}
+
+// a[lo..hi] at the [ (*pos), a is n: lo and hi can be left out (a[2..],
+// a[..n]), not both.
+static node_t *parse_slice(parser_t *p, size_t *pos, node_t *n) {
+    size_t open = *pos, j = open + 1;
+    node_t *lo = NULL, *hi = NULL;
+    if (!is_punct(&p->toks[j], "..")) {
+        lo = parse_binary(p, &j, PREC_COMMA);
+        if (!lo) return NULL;
+    }
+    if (!expect(p, j, "..")) {
+        node_free(lo);
+        return NULL;
+    }
+    size_t dots = j++;
+    if (!is_punct(&p->toks[j], "]")) {
+        hi = parse_binary(p, &j, PREC_COMMA);
+        if (!hi) {
+            node_free(lo);
+            return NULL;
+        }
+    } else if (!lo) {
+        error_in_expr(p, dots, "write where it starts, like a[0..] for all "
+                      "of a, not ");
+        return NULL;
+    }
+    if (!expect(p, j, "]")) {
+        node_free(lo);
+        node_free(hi);
+        return NULL;
+    }
+    node_t *s = new_node(NODE_SLICE, n->first, j);
+    s->name = open;
+    s->op = dots;
+    add_kid(s, n);
+    if (lo) add_kid(s, lo);
+    if (hi) add_kid(s, hi);
+    *pos = j + 1;
+    return s;
+}
+
 // After a value: f(args)  a[i]  a.x  a->x  a++  a--
 static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
     for (;;) {
@@ -385,7 +439,11 @@ static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
         const token_t *t = &p->toks[i];
         node_t *outer;
 
-        if (is_punct(t, "[")) {
+        if (is_punct(t, "[") && slice_ahead(p, i)) {        // a[2..5]
+            outer = parse_slice(p, pos, n);
+            if (!outer) goto fail;
+
+        } else if (is_punct(t, "[")) {
             size_t j = i + 1;
             node_t *index = parse_binary(p, &j, PREC_COMMA);
             if (!index) goto fail;

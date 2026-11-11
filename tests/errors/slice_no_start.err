@@ -1,0 +1,1 @@
+tests/errors/slice_no_start.c-l:1:38: error: write where it starts, like a[0..] for all of a, not '..'
