@@ -1,0 +1,4 @@
+[F] F pick(bool first, F a, F b) { return first ? a : b; }
+void show(int v) { }
+int plus(int a, int b) { return a + b; }
+int main() { pick(true, show, plus); }

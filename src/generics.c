@@ -127,6 +127,152 @@ static void add_mangled(strbuf_t *b, const char *type) {
     }
 }
 
+static int is_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+void type_text_add(strbuf_t *b, const char *s, size_t n) {
+    if (n == 0) return;
+    if (b->len) {
+        char last = b->data[b->len - 1];
+        int word = is_word_char(s[0]) || s[0] == '.';
+        if ((is_word_char(last) && (word || s[0] == '*' || s[0] == '(')) ||
+            last == ',') {
+            strbuf_add_str(b, " ");
+        }
+    }
+    strbuf_add(b, s, n);
+}
+
+// text with clc's spaces (see type_text_add): "void ( * ) ( int )" ->
+// "void (*)(int)". New memory.
+static char *spaced_type(const char *text) {
+    strbuf_t b = {0};
+    const char *c = text;
+    while (*c) {
+        size_t n;
+        if (*c == ' ') {
+            c++;
+            continue;
+        }
+        if (is_word_char(*c)) {
+            n = 0;
+            while (is_word_char(c[n])) n++;
+        } else if (strncmp(c, "...", 3) == 0) {
+            n = 3;
+        } else {
+            n = 1;
+        }
+        type_text_add(&b, c, n);
+        c += n;
+    }
+    if (!b.data) strbuf_add(&b, "", 0);
+    return b.data;
+}
+
+// In a type's text with clc's spaces: where "(*)" is (a function
+// pointer: "void (*)(int)"), or NULL.
+static const char *fn_star(const char *text) {
+    return strstr(text, "(*)");
+}
+
+static void add_mangled(strbuf_t *b, const char *type);
+
+// The C name part of function pointer type text (clc's spaces):
+// "int (*)(const void *, int)" -> "fn__int_of_const_void_p_and_int".
+static void add_fn_mangled(strbuf_t *b, const char *text) {
+    const char *star = fn_star(text);
+    size_t rlen = (size_t)(star - text);
+    while (rlen > 0 && text[rlen - 1] == ' ') rlen--;
+    char *ret = malloc(rlen + 1);
+    if (!ret) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    memcpy(ret, text, rlen);
+    ret[rlen] = '\0';
+    strbuf_add_str(b, "fn__");
+    add_mangled(b, ret);
+    free(ret);
+    strbuf_add_str(b, "_of");
+
+    // the parameters: inside the ( ) after (*)
+    const char *p = star + 3;
+    if (*p != '(') return;
+    p++;
+    const char *end = text + strlen(text) - 1;       // the last )
+    int first = 1;
+    while (p < end) {
+        const char *q = p;
+        int depth = 0;
+        while (q < end && !(depth == 0 && *q == ',')) {
+            if (*q == '(') depth++;
+            if (*q == ')') depth--;
+            q++;
+        }
+        while (*p == ' ') p++;
+        size_t len = (size_t)(q - p);
+        char *one = malloc(len + 1);
+        if (!one) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memcpy(one, p, len);
+        one[len] = '\0';
+        strbuf_add_str(b, first ? "_" : "_and_");
+        first = 0;
+        if (fn_star(one)) add_fn_mangled(b, one);
+        else if (strcmp(one, "...") == 0) strbuf_add_str(b, "more");
+        else add_mangled(b, one);
+        free(one);
+        p = q < end ? q + 1 : q;
+    }
+}
+
+// A version's type as one word: a function pointer type's typedef name
+// (fn__void_of_int), else the text itself. New memory.
+static char *type_word(const char *text) {
+    char *spaced = spaced_type(text);
+    if (!fn_star(spaced)) {
+        free(spaced);
+        return copy_str(text);
+    }
+    strbuf_t b = {0};
+    add_fn_mangled(&b, spaced);
+    free(spaced);
+    return b.data;
+}
+
+// The typedef for function pointer type `text`, first used in item
+// `item` of f: added to f->fn_types if new (written with the types).
+static void use_fn_type(cl_file_t *f, const char *text, size_t item) {
+    char *spaced = spaced_type(text);
+    if (!fn_star(spaced)) {
+        free(spaced);
+        return;
+    }
+    char *name = type_word(spaced);
+    for (size_t i = 0; i < f->fn_type_count; i++) {
+        if (strcmp(f->fn_types[i].name, name) == 0) {
+            if (item < f->fn_types[i].first_item) f->fn_types[i].first_item = item;
+            free(name);
+            free(spaced);
+            return;
+        }
+    }
+    if (f->fn_type_count == f->fn_type_cap) {
+        f->fn_type_cap = f->fn_type_cap ? f->fn_type_cap * 2 : 4;
+        fn_type_t *l = realloc(f->fn_types, f->fn_type_cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        f->fn_types = l;
+    }
+    f->fn_types[f->fn_type_count++] = (fn_type_t){name, spaced, item};
+}
+
 static void add_version(cl_file_t *f, instance_t v) {
     if (f->instance_count == f->instance_cap) {
         f->instance_cap = f->instance_cap ? f->instance_cap * 2 : 8;
@@ -209,7 +355,9 @@ char *generic_version_name(const cl_file_t *owner, const node_t *def,
     strbuf_add(&cname, name->start, name->len);
     for (size_t i = 0; i < def->name_count; i++) {
         strbuf_add_str(&cname, "__");
-        add_mangled(&cname, types[i]);
+        char *word = type_word(types[i]);         // void (*)(int): fn__void_of_int
+        add_mangled(&cname, word);
+        free(word);
     }
     return cname.data;
 }
@@ -220,6 +368,7 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
     strbuf_t cname = {0};
     cname.data = generic_version_name(owner, def, types);
     cname.len = strlen(cname.data);
+    for (size_t i = 0; i < def->name_count; i++) use_fn_type(f, types[i], item);
     for (size_t i = 0; i < f->instance_count; i++) {
         if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
             strbuf_free(&cname);
@@ -235,7 +384,7 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
         fprintf(stderr, "clc: out of memory\n");
         exit(1);
     }
-    for (size_t i = 0; i < def->name_count; i++) v.types[i] = copy_str(types[i]);
+    for (size_t i = 0; i < def->name_count; i++) v.types[i] = type_word(types[i]);
     add_version(f, v);
     return f->instances[f->instance_count - 1].name;
 }
@@ -434,24 +583,27 @@ void generic_inner_suffix(cl_file_t *f, const char *suffix) {
     if (f->inner_count) f->inner[f->inner_count - 1].suffix = copy_str(suffix);
 }
 
-// "T *" with T = int -> "int *": each word that is one of def's type
-// names becomes that version's type.
+// "T *" with T = int -> "int *": each name that is one of def's type
+// names becomes that version's type ("T (*)(T, T)" too).
 static char *substitute(const cl_file_t *f, const instance_t *v, const char *text) {
     strbuf_t b = {0};
     const char *c = text;
     while (*c) {
-        size_t n = strcspn(c, " ");
-        const char *word = c;
+        if (!is_word_char(*c)) {
+            strbuf_add(&b, c, 1);
+            c++;
+            continue;
+        }
+        size_t n = 0;
+        while (is_word_char(c[n])) n++;
         const char *with = NULL;
         for (size_t k = 0; k < v->def->name_count; k++) {
             const token_t *p = &f->tokens.items[v->def->names[k]];
-            if (p->len == n && memcmp(p->start, word, n) == 0) with = v->types[k];
+            if (p->len == n && memcmp(p->start, c, n) == 0) with = v->types[k];
         }
-        if (b.len) strbuf_add_str(&b, " ");
         if (with) strbuf_add_str(&b, with);
-        else strbuf_add(&b, word, n);
+        else strbuf_add(&b, c, n);
         c += n;
-        while (*c == ' ') c++;
     }
     if (!b.data) strbuf_add(&b, "", 0);
     return b.data;

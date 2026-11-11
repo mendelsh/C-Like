@@ -29,20 +29,20 @@
   19:32  4                                    int
   20:19  7                                    int
   21:13  vec_add(a, b)                        vec
-  21:13    vec_add                            ?
+  21:13    vec_add                            vec (*)(vec, vec)
   21:21    a                                  vec
   21:24    b                                  vec
   22:5   printf("%g %g %d\n", c.x, vec_len2(a), vec_count) int
-  22:5     printf                             ?
+  22:5     printf                             int (*)(const char *, ...)
   22:12    "%g %g %d\n"                       char *
   22:26    c.x                                real
   22:26      c                                vec
   22:31    vec_len2(a)                        real
-  22:31      vec_len2                         ?
+  22:31      vec_len2                         real (*)(vec)
   22:40      a                                vec
   22:44    vec_count                          int
   24:5   printf("%d %d\n", id + AXIS_Y, weird_table[0]) int
-  24:5     printf                             ?
+  24:5     printf                             int (*)(const char *, ...)
   24:12    "%d %d\n"                          char *
   24:23    id + AXIS_Y                        int
   24:23      id                               small_id

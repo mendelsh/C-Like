@@ -1,0 +1,1 @@
+tests/errors/generic_function_mismatch.c-l:4:14: error: pick: F is void (*)(int) from show but int (*)(int, int) from plus; write which version, like [int (*)(int, int)]pick(...)

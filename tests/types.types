@@ -30,7 +30,7 @@
   31:23    big                                uint64_t
   32:16  0                                    int
   33:15  make()                               struct point
-  33:15    make                               ?
+  33:15    make                               point (*)(void)
   34:17  &p                                   struct point *
   34:18    p                                  struct point
   35:15  RED                                  int

@@ -355,6 +355,36 @@ static int module_generic_struct(const cl_file_t *f, size_t i, ctype_t *t) {
 
 // [int, char *]record at token `open`: the generic struct record with
 // arguments int and char *. Unknown if record is not a generic struct.
+static const char *pointer_text(const cl_file_t *g, size_t first, size_t end,
+                                size_t open);
+
+// (In [ ] the tokens after the first are "": the version's name is on
+// the first. There the tokens are read as written.)
+static int in_brackets;
+
+// A type written in [ ] (toks[first .. end-1]): int, char *, [int]pair,
+// or a function pointer void (*)(int).
+static ctype_t written_type(const cl_file_t *f, size_t first, size_t end) {
+    const token_t *toks = f->tokens.items;
+    for (size_t i = first; i + 3 < end; i++) {
+        if (is_punct(&toks[i], "(") && is_punct(&toks[i + 1], "*") &&
+            is_punct(&toks[i + 2], ")") && is_punct(&toks[i + 3], "(")) {
+            in_brackets = 1;
+            const char *text = pointer_text(f, first, i, i + 3);
+            in_brackets = 0;
+            if (!text) return UNKNOWN_TYPE;
+            ctype_t t = UNKNOWN_TYPE;
+            t.base = T_FUNC;
+            t.name = text;
+            t.name_len = strlen(text);
+            return t;
+        }
+    }
+    ctype_t t = resolve_type(f, type_token(toks, first, end));
+    t.depth += stars(toks, first, end);
+    return t;
+}
+
 static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
     const token_t *toks = f->tokens.items;
     size_t close = match(toks, open);
@@ -372,9 +402,7 @@ static ctype_t generic_struct_type(const cl_file_t *f, size_t open) {
             continue;
         }
         if (i == close || is_punct(&toks[i], ",")) {
-            args[n] = resolve_type(f, type_token(toks, part, i));
-            args[n].depth += stars(toks, part, i);
-            n++;
+            args[n++] = written_type(f, part, i);
             part = i + 1;
         }
     }
@@ -484,6 +512,18 @@ static ctype_t declared_type(const cl_file_t *f, size_t first, size_t part,
                              size_t name) {
     const token_t *toks = f->tokens.items;
     if (is_punct(&toks[name + 1], "(")) return UNKNOWN_TYPE;   // a function
+    // void (*fp)(int): a function pointer (in the first part only)
+    if (name >= 2 && part == first && is_punct(&toks[name - 1], "*") &&
+        is_punct(&toks[name - 2], "(") && is_punct(&toks[name + 1], ")") &&
+        is_punct(&toks[name + 2], "(")) {
+        const char *text = pointer_text(f, first, name - 2, name + 2);
+        if (!text) return UNKNOWN_TYPE;
+        ctype_t t = UNKNOWN_TYPE;
+        t.base = T_FUNC;
+        t.name = text;
+        t.name_len = strlen(text);
+        return t;
+    }
     ctype_t t = resolve_type(f, type_token(toks, first, name));
     t.depth += stars(toks, part, name) + array_dims(toks, name);
     return t;
@@ -701,6 +741,195 @@ static ctype_t item_type(const cl_file_t *g, const node_t *item, size_t name,
         return t;
     }
     return declared_type(g, item->first, part, name);
+}
+
+// Adds token i of g to a type's C text (its C name when renamed; hidden
+// tokens, like a parameter's default value, are left out).
+// While set, add_type_token writes generic def's type names (T) as
+// these C texts: the type of [int]max is int (*)(int, int).
+static const cl_file_t *subst_file;
+static const node_t *subst_def;
+static char **subst_texts;
+
+static void add_type_token(const cl_file_t *g, size_t i, strbuf_t *b) {
+    if (g->hidden && g->hidden[i]) return;
+    const token_t *t = &g->tokens.items[i];
+    if (subst_def && g == subst_file && t->kind == TOK_NAME) {
+        for (size_t k = 0; k < subst_def->name_count; k++) {
+            const token_t *p = &g->tokens.items[subst_def->names[k]];
+            if (p->len == t->len && memcmp(p->start, t->start, t->len) == 0) {
+                type_text_add(b, subst_texts[k], strlen(subst_texts[k]));
+                return;
+            }
+        }
+    }
+    if (g->replace && g->replace[i] && !(in_brackets && !g->replace[i][0])) {
+        const char *r = g->replace[i];
+        if (strncmp(r, "static ", 7) == 0) r += 7;   // in static { }: not the type
+        type_text_add(b, r, strlen(r));
+    } else {
+        type_text_add(b, t->start, t->len);
+    }
+}
+
+// Is token i __attribute__((...)) or __declspec(...)? Then *last is its
+// last token.
+static int skip_attribute(const token_t *toks, size_t i, size_t *last) {
+    const token_t *t = &toks[i];
+    if (t->kind != TOK_NAME || !(tok_is(t, "__attribute__") || tok_is(t, "__declspec"))) {
+        return 0;
+    }
+    *last = is_punct(&toks[i + 1], "(") ? match(toks, i + 1) : i;
+    return 1;
+}
+
+// The parameter's name in part toks[first .. end-1] (int n, const char *s,
+// int (*cmp)(int), int a[]), or NO_TOKEN (int, const char *, struct p).
+static size_t param_name_token(const token_t *toks, size_t first, size_t end) {
+    size_t type = type_token(toks, first, end);
+    size_t last = NO_TOKEN;
+    for (size_t i = first; i < end; i++) {
+        size_t skip;
+        if (skip_attribute(toks, i, &skip)) {
+            i = skip;
+            continue;
+        }
+        if (is_punct(&toks[i], "(") && is_punct(&toks[i + 1], "*")) {
+            // int (*cmp)(int): the name is inside
+            size_t close = match(toks, i);
+            for (size_t j = i + 1; j < close; j++) {
+                if (toks[j].kind == TOK_NAME && !is_qualifier(&toks[j])) return j;
+            }
+            return NO_TOKEN;
+        }
+        if (is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (toks[i].kind == TOK_NAME) last = i;
+    }
+    if (last == NO_TOKEN || last == type || is_type_word(&toks[last]) ||
+        is_qualifier(&toks[last])) {
+        return NO_TOKEN;
+    }
+    if (last > first && toks[last - 1].kind == TOK_NAME &&
+        (tok_is(&toks[last - 1], "struct") || tok_is(&toks[last - 1], "union") ||
+         tok_is(&toks[last - 1], "enum"))) {
+        return NO_TOKEN;                              // struct point
+    }
+    return last;
+}
+
+// The C text of a pointer to function `name` (item of g), like
+// "void (*)(int)" or "char *(*)(const char *, size_t)", made once (kept
+// for the whole run). NULL if clc can't write it.
+static const char *function_pointer_text(const cl_file_t *g, const node_t *item,
+                                         size_t name) {
+    const token_t *toks = g->tokens.items;
+    if (!is_punct(&toks[name + 1], "(")) return NULL;
+    size_t start = item->first;
+    if (item->kind == NODE_DECL) {
+        size_t end;
+        if (!find_part(toks, item->first, item->last, name, 0, &start, &end)) return NULL;
+        if (start != item->first) return NULL;   // int a, f(void);
+    }
+    return pointer_text(g, start, name, name + 1);
+}
+
+// The C text of a function pointer: return type toks[first .. end-1],
+// parameters in the ( ) at open. Kept for the whole run; NULL if clc
+// can't write it.
+static const char *pointer_text(const cl_file_t *g, size_t first, size_t end,
+                                size_t open) {
+    const token_t *toks = g->tokens.items;
+    size_t close = match(toks, open);
+    strbuf_t b = {0};
+
+    // the return type, without static, inline, ...
+    for (size_t i = first; i < end; i++) {
+        const token_t *t = &toks[i];
+        size_t skip;
+        if (skip_attribute(toks, i, &skip)) {
+            i = skip;
+            continue;
+        }
+        if (is_open(t)) {                         // int (*f(void))(int)
+            strbuf_free(&b);
+            return NULL;
+        }
+        if (is_qualifier(t) && !tok_is(t, "const") && !tok_is(t, "volatile")) continue;
+        add_type_token(g, i, &b);
+    }
+    if (!b.len) {
+        strbuf_free(&b);
+        return NULL;
+    }
+    type_text_add(&b, "(*)", 3);
+
+    // the parameters, without their names and default values
+    type_text_add(&b, "(", 1);
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && is_open(&toks[i])) {
+            i = match(toks, i);
+            continue;
+        }
+        if (i != close && !is_punct(&toks[i], ",")) continue;
+        size_t pname = param_name_token(toks, part, i);
+        for (size_t k = part; k < i; k++) {
+            size_t skip;
+            if (skip_attribute(toks, k, &skip)) {
+                k = skip;
+                continue;
+            }
+            const token_t *t = &toks[k];
+            // restrict doesn't change a function's type (and headers differ)
+            if (t->kind == TOK_NAME && (tok_is(t, "restrict") || tok_is(t, "__restrict") ||
+                                        tok_is(t, "__restrict__"))) {
+                continue;
+            }
+            if (k != pname) add_type_token(g, k, &b);
+        }
+        if (i != close) type_text_add(&b, ",", 1);
+        part = i + 1;
+    }
+    type_text_add(&b, ")", 1);
+
+    // kept: the same text is the same string
+    static char **texts;
+    static size_t count, cap;
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(texts[i], b.data) == 0) {
+            strbuf_free(&b);
+            return texts[i];
+        }
+    }
+    if (count == cap) {
+        cap = cap ? cap * 2 : 16;
+        char **l = realloc(texts, cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        texts = l;
+    }
+    texts[count++] = b.data;
+    return b.data;
+}
+
+// The type of function `name` (item of g) used as a value: a pointer to
+// it (T_FUNC), or unknown.
+static ctype_t function_type(const cl_file_t *g, const node_t *item, size_t name) {
+    const token_t *toks = g->tokens.items;
+    int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
+    if (!is_function) return UNKNOWN_TYPE;
+    const char *text = function_pointer_text(g, item, name);
+    if (!text) return UNKNOWN_TYPE;
+    ctype_t t = UNKNOWN_TYPE;
+    t.base = T_FUNC;
+    t.name = text;
+    t.name_len = strlen(text);
+    return t;
 }
 
 // A module item named by token i of f (bitset.x, or x with a C name from
@@ -984,7 +1213,10 @@ static ctype_t underlying(ctype_t t) {
         }
         const node_t *d = decl_of(t.file, t.tok);
         if (!d) return UNKNOWN_TYPE;
-        ctype_t u = resolve_type(t.file, type_token(toks, d->first, t.tok));
+        ctype_t u = declared_type(t.file, d->first, d->first, t.tok);
+        if (u.base != T_FUNC) {                    // not void (*name)(int)
+            u = resolve_type(t.file, type_token(toks, d->first, t.tok));
+        }
         u.depth = t.depth;               // t.depth has the typedef's * already
         t = u;
     }
@@ -1227,6 +1459,9 @@ static int same_c_type(ctype_t a, ctype_t b) {
     if (same_whole_type(a, b)) return 1;
     ctype_t ua = underlying(a), ub = underlying(b);
     if (ua.base == T_UNKNOWN || ua.base != ub.base || ua.depth != ub.depth) return 0;
+    if (ua.base == T_FUNC) {                          // void (*)(int)
+        return ua.name_len == ub.name_len && memcmp(ua.name, ub.name, ua.name_len) == 0;
+    }
     return ua.base != T_NAMED || (ua.file == ub.file && ua.tok == ub.tok);
 }
 
@@ -1443,8 +1678,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
         }
         for (size_t k = 0; k < callee->kid_count; k++) {
             const node_t *t = callee->kids[k];
-            types[k] = resolve_type(w->f, type_token(toks, t->first, t->last + 1));
-            types[k].depth += stars(toks, t->first, t->last + 1);
+            types[k] = written_type(w->f, t->first, t->last + 1);
         }
         return 1;
     }
@@ -1538,6 +1772,36 @@ static ctype_t macro_constant_type(const token_t *t) {
 }
 
 // The type of expression n, if it can be worked out (UNKNOWN_TYPE if not).
+static void type_texts(const ctype_t *types, size_t n, char **texts);
+
+// The type of [int]max used as a value (a pointer to that version), or
+// unknown.
+static ctype_t version_function_type(walker_t *w, const node_t *n) {
+    const cl_file_t *owner;
+    const node_t *def = generic_lookup(w->f, n->name, 0, &owner);
+    if (!def || def->name_count != n->kid_count || n->kid_count > MAX_TYPE_PARAMS) {
+        return UNKNOWN_TYPE;
+    }
+    const node_t *func = def->kids[0];
+    if (func->kind != NODE_FUNC) return UNKNOWN_TYPE;
+    ctype_t types[MAX_TYPE_PARAMS];
+    char *texts[MAX_TYPE_PARAMS];
+    for (size_t k = 0; k < n->kid_count; k++) {
+        const node_t *t = n->kids[k];
+        types[k] = written_type(w->f, t->first, t->last + 1);
+    }
+    type_texts(types, n->kid_count, texts);
+    subst_file = owner;
+    subst_def = def;
+    subst_texts = texts;
+    ctype_t t = function_type(owner, func, func->name);
+    subst_file = NULL;
+    subst_def = NULL;
+    subst_texts = NULL;
+    for (size_t k = 0; k < n->kid_count; k++) free(texts[k]);
+    return t;
+}
+
 static ctype_t expr_type(walker_t *w, const node_t *n) {
     const token_t *toks = w->toks;
     ctype_t t = UNKNOWN_TYPE;
@@ -1555,11 +1819,11 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
         const cl_file_t *m;
         const node_t *item;
         size_t name;
-        if (module_item(w->f, n->first, &m, &item, &name)) {
-            return item_type(m, item, name, 0);
-        }
-        if (plain_item(w->f, n->first, &m, &item, &name)) {   // a global
-            return item_type(m, item, name, 0);
+        if (module_item(w->f, n->first, &m, &item, &name) ||
+            plain_item(w->f, n->first, &m, &item, &name)) {   // a global
+            ctype_t g = item_type(m, item, name, 0);
+            if (g.base == T_UNKNOWN && !g.name) g = function_type(m, item, name);
+            return g;                            // show: void (*)(int)
         }
         if (is_enum_constant(w->f, n->first)) {
             ctype_t e = UNKNOWN_TYPE;            // enum constants are int
@@ -1570,6 +1834,8 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
     }
     case NODE_PAREN:
         return expr_type(w, n->kids[0]);
+    case NODE_INSTANCE:                              // [int]max as a value
+        return version_function_type(w, n);
     case NODE_CALL: {
         const node_t *callee = n->kids[0];
         const node_t *def;
@@ -1624,6 +1890,10 @@ static ctype_t expr_type(walker_t *w, const node_t *n) {
             return op_result_type(w, n);
         }
         t = expr_type(w, n->kids[0]);
+        // &show and *show are still the function
+        if (t.base == T_FUNC && (is_punct(&toks[n->op], "*") || is_punct(&toks[n->op], "&"))) {
+            return t;
+        }
         if (is_punct(&toks[n->op], "*")) {
             if (t.depth == 0) return UNKNOWN_TYPE;
             t.depth--;

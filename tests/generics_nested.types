@@ -37,7 +37,7 @@
   19:9     l.items                            T *
   19:9       l                                [T]list *
   19:19    realloc(l.items, l.cap * sizeof(T)) void *
-  19:19      realloc                          ?
+  19:19      realloc                          void *(*)(void *, size_t)
   19:27      l.items                          T *
   19:27        l                              [T]list *
   19:36      l.cap * sizeof(T)                size_t
@@ -75,12 +75,12 @@
   36:25    n * [T]fact(n - 1)                 T
   36:25      n                                T
   36:29      [T]fact(n - 1)                   T
-  36:29        [T]fact                        ?
+  36:29        [T]fact                        T (*)(T)
   36:37        n - 1                          T
   36:37          n                            T
   36:41          1                            int
   40:5   printf("%d %g\n", max3(3, 9, 4), max3(1.5, 0.5, 2.5)) int
-  40:5     printf                             ?
+  40:5     printf                             int (*)(const char *, ...)
   40:12    "%d %g\n"                          char *
   40:23    max3(3, 9, 4)                      int
   40:23      max3                             ?
@@ -95,7 +95,7 @@
   42:21  4                                    int
   42:24  11                                   int
   43:5   printf("%d\n", bigger(&p))           int
-  43:5     printf                             ?
+  43:5     printf                             int (*)(const char *, ...)
   43:12    "%d\n"                             char *
   43:20    bigger(&p)                         int
   43:20      bigger                           ?
@@ -114,7 +114,7 @@
   46:40      nums                             [int]list
   46:46    i                                  int
   47:5   printf("%d %zu\n", sum(&nums), nums.count) int
-  47:5     printf                             ?
+  47:5     printf                             int (*)(const char *, ...)
   47:12    "%d %zu\n"                         char *
   47:24    sum(&nums)                         int
   47:24      sum                              ?
@@ -134,7 +134,7 @@
   51:11      ds                               [double]list
   51:15    0.5                                double
   52:5   printf("%g\n", sum(&ds))             int
-  52:5     printf                             ?
+  52:5     printf                             int (*)(const char *, ...)
   52:12    "%g\n"                             char *
   52:20    sum(&ds)                           double
   52:20      sum                              ?
@@ -144,7 +144,7 @@
   54:28  1                                    int
   54:31  2                                    int
   55:5   printf("%ld %ld\n", nd.value, nd.range.b) int
-  55:5     printf                             ?
+  55:5     printf                             int (*)(const char *, ...)
   55:12    "%ld %ld\n"                        char *
   55:25    nd.value                           long
   55:25      nd                               [long]node
@@ -152,17 +152,17 @@
   55:35      nd.range                         [long]pair
   55:35        nd                             [long]node
   57:5   printf("%d\n", fact(5))              int
-  57:5     printf                             ?
+  57:5     printf                             int (*)(const char *, ...)
   57:12    "%d\n"                             char *
   57:20    fact(5)                            int
   57:20      fact                             ?
   57:25      5                                int
   58:5   free(nums.items)                     void
-  58:5     free                               ?
+  58:5     free                               void (*)(void *)
   58:10    nums.items                         int *
   58:10      nums                             [int]list
   59:5   free(ds.items)                       void
-  59:5     free                               ?
+  59:5     free                               void (*)(void *)
   59:10    ds.items                           double *
   59:10      ds                               [double]list
   60:12  0                                    int

@@ -43,6 +43,14 @@ typedef struct {
     int expanded;          // its inner uses are done (generic_expand)
 } instance_t;
 
+// A function pointer type used as a generic's type: void (*)(int) is
+// written as the typedef fn__void_of_int, so T in a copy is one word.
+typedef struct {
+    char *name;            // fn__void_of_int
+    char *text;            // void (*)(int)
+    size_t first_item;     // the top-level item that first uses it
+} fn_type_t;
+
 // A use of a generic inside another generic's body, written in terms of
 // its type names: [T]pair, [T]max(...), max(a, b) with T a, b.
 typedef struct {
@@ -119,6 +127,9 @@ typedef struct cl_file_t {
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
+    fn_type_t *fn_types;           // function pointer types of versions
+    size_t fn_type_count;
+    size_t fn_type_cap;
     inner_use_t *inner;            // uses of generics inside generics
     size_t inner_count;
     size_t inner_cap;

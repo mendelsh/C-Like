@@ -329,7 +329,7 @@ static const char *base_names[] = {
     "short", "unsigned short", "int", "unsigned int",
     "long", "unsigned long", "long long", "unsigned long long",
     "float", "double", "long double",
-    "",
+    "", "",
 };
 
 static const char *base_names_for_c(base_t b) {

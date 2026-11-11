@@ -45,6 +45,11 @@ const node_t *generic_lookup(const cl_file_t *f, size_t tok, int want_struct,
 const node_t *generic_in(const cl_file_t *g, const token_t *t, int want_struct,
                          const cl_file_t **owner);
 
+// Adds one token's text (s, n chars) to a type's C text, with the
+// spaces clc always writes: "void (*)(int)", "const char *". The same
+// type written two ways gets the same text (and so the same version).
+void type_text_add(strbuf_t *b, const char *s, size_t n);
+
 // The C name of generic def's version with these C types: max__int,
 // pair__char_p; in a module cl_module_list_push__int. (owner: the file
 // with def.) New memory.

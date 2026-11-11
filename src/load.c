@@ -96,6 +96,11 @@ void file_free(cl_file_t *f) {
         free(f->instances[i].map_text);
     }
     free(f->instances);
+    for (size_t i = 0; i < f->fn_type_count; i++) {
+        free(f->fn_types[i].name);
+        free(f->fn_types[i].text);
+    }
+    free(f->fn_types);
     for (size_t i = 0; i < f->inner_count; i++) {
         for (size_t k = 0; k < f->inner[i].type_count; k++) free(f->inner[i].types[k]);
         free(f->inner[i].types);

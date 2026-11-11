@@ -23,6 +23,8 @@ typedef enum {
     T_LONG, T_ULONG, T_LLONG, T_ULLONG,
     T_FLOAT, T_DOUBLE, T_LDOUBLE,
     T_NAMED,            // a struct / union / enum / typedef: see file, tok
+    T_FUNC,             // a function (as a pointer): name is its C text,
+                        // like "void (*)(int)"
 } base_t;
 
 typedef struct ctype_t {

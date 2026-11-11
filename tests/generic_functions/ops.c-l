@@ -1,0 +1,23 @@
+#module ops
+
+struct num { int v; };
+
+int add(num a, num b) { return a.v + b.v; }
+
+// a default value is not part of the function's type: int (*)(int, int)
+int scaled(int x, int k = 10) { return x * k; }
+
+[F] int apply_all(int *a, size_t n, F f) {
+    int r = 0;
+    for (size_t i = 0; i < n; i++) r += f(a[i]);
+    return r;
+}
+
+static {
+    int twice(int x) { return 2 * x; }
+};
+
+int twice_public(int x) { return twice(x); }
+
+// a private function passed from inside the module
+int sum_twice(int *a, size_t n) { return apply_all(a, n, twice); }

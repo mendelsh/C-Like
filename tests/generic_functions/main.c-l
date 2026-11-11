@@ -1,0 +1,85 @@
+// A function as a generic's type: F is a function pointer type, like
+// void (*)(int), worked out from a function's name (show, &show, a module's
+// function, a header's), a function pointer variable, a typedef, or
+// written in [ ].
+#include <stdio.h>
+#include <string.h>
+
+#import ops
+
+typedef void (*visit_fn)(int);
+
+struct point { int x, y; };
+
+[T, F] void each(T *a, size_t n, F visit) {
+    for (size_t i = 0; i < n; i++) visit(a[i]);
+}
+
+[F] F pick(bool first, F a, F b) { return first ? a : b; }
+
+[F] struct handler { F run; int calls; };
+
+[F] void call_twice([F]handler *h, int x) {
+    h.run(x);
+    h.run(x);
+    h.calls += 2;
+}
+
+// a generic passing F on to another generic
+[T, F] void each_twice(T *a, size_t n, F visit) {
+    each(a, n, visit);
+    each(a, n, visit);
+}
+
+[T, F] T fold(T *a, size_t n, T start, F join) {
+    T r = start;
+    for (size_t i = 0; i < n; i++) r = join(r, a[i]);
+    return r;
+}
+
+[T] T max(T a, T b) { return a > b ? a : b; }
+
+// [T]max inside a generic: int (*)(int, int) in [int]biggest
+[T] T biggest(T *a, size_t n) { return fold(a, n, a[0], [T]max); }
+
+void show(int v) { printf("%d ", v); }
+void show_point(point p) { printf("(%d,%d) ", p.x, p.y); }
+void show_str(char *s) { printf("%s ", s); }
+int plus(int a, int b) { return a + b; }
+
+int main() {
+    int a[] = {3, 1, 2};
+    point ps[] = {{1, 2}, {3, 4}};
+    char *words[] = {"x", "y"};
+
+    each(a, 3, show);
+    each(ps, 2, show_point);
+    each(words, 2, &show_str);
+    printf("\n");
+    each(words, 2, puts);                  // int (*)(const char *)
+
+    pick(false, show, show)(7);
+    [int, void (*)(int)]each(a, 3, show);   // the same version as each(a, 3, show)
+    printf("\n");
+
+    [void (*)(int)]handler h = {show, 0};
+    call_twice(&h, 5);
+    printf("calls %d\n", h.calls);
+
+    each_twice(a, 3, show);
+    printf("\n");
+
+    void (*fp)(int) = show;
+    visit_fn vf = show;
+    each(a, 3, fp);
+    pick(true, vf, show)(8);                // a typedef: the same type
+    printf("\n");
+
+    printf("sum %d max %d %d\n", fold(a, 3, 0, plus), fold(a, 3, a[0], [int]max),
+           biggest(a, 3));
+    printf("ops %d %d %d\n", fold(a, 3, 1, ops.scaled), ops.add((ops.num){1}, (ops.num){2}),
+           ops.sum_twice(a, 3));
+    printf("len %zu\n", pick(true, strlen, strlen)("abcd"));   // size_t (*)(const char *)
+    printf("each %d %d\n", ops.apply_all(a, 3, ops.twice_public), ops.sum_twice(a, 3));
+    return 0;
+}
