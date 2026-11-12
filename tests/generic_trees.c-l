@@ -1,0 +1,92 @@
+// Generics written from type trees: T is replaced in the tree, not as a
+// word, so every type fits where a T is written.
+#include <stdio.h>
+#include <stdlib.h>
+
+[T] struct pair { T a, b; };              // with char *: two pointers
+[T] struct node { T value; [T]node *next; T hist[2]; };
+
+[T] T first([T]pair p) { return p.a; }
+[T] T apply(T x, T (*f)(T)) { return f(x); }
+[T] [T]pair both(T x) { return { x, x }; }
+
+// a pair of pairs, also made from T
+[T] [[T]pair]pair four(T x) {
+    [[T]pair]pair r = { { x, x }, { x, x } };
+    return r;
+}
+
+// T can be a function pointer: T r[2] is void (*r[2])(int)
+[T] T pick(bool second, T a, T b) {
+    T r[2] = { a, b };
+    defer printf("picked\n");
+    return r[second ? 1 : 0];
+}
+
+[T] T *dup(T x) {
+    T *p = (T *)malloc(sizeof(T));
+    *p = x;
+    return p;
+}
+
+// default values with T in their types
+[T] T clamp(T x, T hi = (T)100, size_t size = sizeof(T), [T]pair zero = ([T]pair){ 0, 0 }) {
+    (void)size;
+    return x > hi ? hi : x + zero.a;
+}
+[T] T twice(T x) { return clamp(x) + clamp(x, (T)3); }
+
+// slices of T, also of function pointers
+[T] T total(T s[..]) {
+    T r = 0;
+    for (size_t i = 0; i < s.len; i++) r += s[i];
+    return r;
+}
+[T] T six(T x) {
+    T v[..] = { x, x + 1, x + 2 };
+    T w[..] = { [1] = x };
+    return total(v) + total(w);
+}
+[F] F last(F f, F g) {
+    F fs[..] = { f, g };
+    return fs[fs.len - 1];
+}
+
+static {
+    [int]pair hidden = { 1, 2 };
+    int secret[..] = { 4, 5 };
+}
+
+int twice_int(int x) { return 2 * x; }
+int inc(int x) { return x + 1; }
+void show(int v) { printf("%d\n", v); }
+typedef void (*show_fn)(int);
+
+int main(void) {
+    [char *]pair names = { "one", "two" };
+    [[int]pair]pair pp = { { 1, 2 }, { 3, 4 } };
+    [int]node n = { 3, NULL, { 1, 2 } };
+    [[int]pair]node deep = { { 1, 2 }, NULL, { { 3, 4 }, { 5, 6 } } };
+    [unsigned]pair u = { 5, 6 };
+    [show_fn]pair shows = { show, show };
+
+    printf("%s %s\n", first(names), names.b);
+    printf("%d %d %d\n", pp.b.a, first(first(pp)), four(7).b.a);
+    printf("%d %d %u\n", n.value + n.hist[1], deep.hist[1].b, first(u));
+
+    void (*f)(int) = pick(true, show, show);
+    f(apply(21, twice_int));
+    shows.b((int)sizeof([double]pair) / (int)sizeof(double));
+
+    int *p = dup(7), *q = [int]dup(8);
+    printf("%d %d %d\n", *p, *q, both(9).b);
+    free(p);
+    free(q);
+
+    printf("%d %g %d %d\n", twice(250), twice(2.5), six(1), last(twice_int, inc)(41));
+    printf("%d %d\n", hidden.a + secret[1], clamp(7));
+    for (int s[..] = secret, t[..] = secret[1..]; s.len > t.len; s = s[1..]) {
+        printf("%zu\n", s.len);
+    }
+    return 0;
+}

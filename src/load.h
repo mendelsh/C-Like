@@ -32,7 +32,6 @@ typedef struct {
     const struct cl_file_t *owner;  // the file with the generic's text
     const struct node_t *def;  // the generic ([T] T max ...)
     const struct type_t **args;  // its types, as trees (typetree.h)
-    char **types;          // the C text of each type: "int", "char *"
     size_t type_count;
     char *name;            // the C copy's name: max__int
     size_t first_item;     // the top-level item that first uses it
@@ -50,14 +49,6 @@ typedef struct {
 // after it stay (int a[..] = ...: the [..] goes, "a = ..." stays).
 #define CL_GONE "\x01"
 
-// A function pointer type used as a generic's type: void (*)(int) is
-// written as the typedef fn__void_of_int, so T in a copy is one word.
-typedef struct {
-    char *name;            // fn__void_of_int
-    char *text;            // void (*)(int)
-    size_t first_item;     // the top-level item that first uses it
-} fn_type_t;
-
 // A use of a generic inside another generic's body, written in terms of
 // its type names: [T]pair, [T]max(...), max(a, b) with T a, b.
 typedef struct {
@@ -72,6 +63,20 @@ typedef struct {
     char *suffix;          // written right after the version's name, or
                            // NULL (a receiver: "(&x" for x.push(5))
 } inner_use_t;
+
+// A text with types in it, put into a generic's copies: before (or
+// after) token tok's own text, with its types (in terms of the generic's
+// type names) as each version has them: (T[]) is (int[]). In `text`,
+// CL_TYPE_MARK and a letter ('a' + k) stand for types[k].
+#define CL_TYPE_MARK '\x02'
+typedef struct {
+    const node_t *outer;   // the generic whose body has the token
+    size_t tok;
+    int after;             // after the token's text (else before it)
+    char *text;
+    const struct type_t **types;
+    size_t type_count;
+} inner_text_t;
 
 // One .c-l file and everything made from it.
 typedef struct cl_file_t {
@@ -135,12 +140,12 @@ typedef struct cl_file_t {
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
-    fn_type_t *fn_types;           // function pointer types of versions
-    size_t fn_type_count;
-    size_t fn_type_cap;
     inner_use_t *inner;            // uses of generics inside generics
     size_t inner_count;
     size_t inner_cap;
+    inner_text_t *inner_texts;     // texts with types inside generics
+    size_t inner_text_count;
+    size_t inner_text_cap;
 } cl_file_t;
 
 // The files of f's module: all files of a folder module (part_of(f, k)

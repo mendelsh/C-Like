@@ -192,40 +192,6 @@ void copy_to(emitter_t *e, const char *to) {
     e->pos = to;
 }
 
-// In a generic's copy: text with each whole word that is one of the
-// generic's type names (T) written as the version's type. A filled-in
-// default value can have one: clamp(x) -> clamp(x, (T)100). The result
-// lives until the next call.
-static const char *substitute_words(const emitter_t *e, const char *text) {
-    static strbuf_t out;
-    int any = 0;
-    out.len = 0;
-    for (const char *c = text; *c;) {
-        if (!is_name_char(*c) || (*c >= '0' && *c <= '9')) {
-            strbuf_add(&out, c, 1);
-            c++;
-            continue;
-        }
-        const char *w = c;
-        while (*c && is_name_char(*c)) c++;
-        size_t n = (size_t)(c - w);
-        const char *with = NULL;
-        for (size_t k = 0; k < e->generic->name_count; k++) {
-            const token_t *p = &e->toks[e->generic->names[k]];
-            if (p->len == n && memcmp(p->start, w, n) == 0) with = e->generic_types[k];
-        }
-        if (with) {
-            strbuf_add_str(&out, with);
-            any = 1;
-        } else {
-            strbuf_add(&out, w, n);
-        }
-    }
-    if (!any) return text;
-    strbuf_add(&out, "", 0);                         // (ends it with '\0')
-    return out.data;
-}
-
 const char *token_replacement(const emitter_t *e, size_t i) {
     if (e->generic) {
         if (i == e->generic_name_tok) return e->generic_name;
@@ -233,9 +199,7 @@ const char *token_replacement(const emitter_t *e, size_t i) {
             if (e->version->map_tok[k] == i) return e->version->map_text[k];
         }
     }
-    const char *r = e->replace ? e->replace[i] : NULL;
-    if (r && e->generic) return substitute_words(e, r);
-    return r;
+    return e->replace ? e->replace[i] : NULL;
 }
 
 unsigned line_after(const emitter_t *e, size_t i) {
@@ -773,7 +737,6 @@ size_t version_name_tok(const emitter_t *e, const node_t *item) {
 void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
     e->generic = v->def;
     e->version = v;
-    e->generic_types = v->types;
     e->generic_name_tok = name_tok;
     e->generic_name = v->name;
 }
@@ -787,7 +750,7 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
 
 void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
     emitter_t z = {f, f->path, file_text(f), f->tokens.items, out, file_text(f),
-                   f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0, f->hidden,
+                   f->replace, NULL, 0, NULL, NULL, 0, NULL, 0, f->hidden,
                    INLINE_AS_WRITTEN};
     *e = z;
 }

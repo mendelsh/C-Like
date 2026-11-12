@@ -227,35 +227,6 @@ static char *type_word(const char *text) {
     return b.data;
 }
 
-// The typedef for function pointer type `text`, first used in item
-// `item` of f: added to f->fn_types if new (written with the types).
-static void use_fn_type(cl_file_t *f, const char *text, size_t item) {
-    char *spaced = spaced_type(text);
-    if (!fn_star(spaced)) {
-        free(spaced);
-        return;
-    }
-    char *name = type_word(spaced);
-    for (size_t i = 0; i < f->fn_type_count; i++) {
-        if (strcmp(f->fn_types[i].name, name) == 0) {
-            if (item < f->fn_types[i].first_item) f->fn_types[i].first_item = item;
-            free(name);
-            free(spaced);
-            return;
-        }
-    }
-    if (f->fn_type_count == f->fn_type_cap) {
-        f->fn_type_cap = f->fn_type_cap ? f->fn_type_cap * 2 : 4;
-        fn_type_t *l = realloc(f->fn_types, f->fn_type_cap * sizeof *l);
-        if (!l) {
-            fprintf(stderr, "clc: out of memory\n");
-            exit(1);
-        }
-        f->fn_types = l;
-    }
-    f->fn_types[f->fn_type_count++] = (fn_type_t){name, spaced, item};
-}
-
 const char *generic_version(cl_file_t *f, const cl_file_t *owner,
                             const node_t *def, const type_t *const *args,
                             size_t item);
@@ -352,39 +323,23 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
     for (size_t i = 0; i < count; i++) tree_versions(f, args[i], item);
 
     // its C name: max__int, pair__int__char_p
-    char *texts[MAX_TYPE_PARAMS];
-    for (size_t i = 0; i < count; i++) {
-        strbuf_t b = {0};
-        if (owner == cl_slices) type_elem_c_spelling(args[i], &b);
-        else type_c_spelling(args[i], &b);
-        texts[i] = b.data;
-    }
-    strbuf_t cname = {0};
-    cname.data = generic_version_name(owner, def, texts);
-    cname.len = strlen(cname.data);
-    for (size_t i = 0; i < count; i++) use_fn_type(f, texts[i], item);
+    char *cname = generic_version_name_of(owner, def, args);
     for (size_t i = 0; i < f->instance_count; i++) {
-        if (strcmp(f->instances[i].name, cname.data) == 0) {   // already there
-            strbuf_free(&cname);
-            for (size_t k = 0; k < count; k++) free(texts[k]);
+        if (strcmp(f->instances[i].name, cname) == 0) {   // already there
+            free(cname);
             if (item < f->instances[i].first_item) f->instances[i].first_item = item;
             return f->instances[i].name;
         }
     }
 
-    instance_t v = {owner, def, NULL, NULL, def->name_count, cname.data, item,
+    instance_t v = {owner, def, NULL, def->name_count, cname, item,
                     NULL, NULL, 0, 0, 0};
-    v.types = malloc(def->name_count * sizeof *v.types);
     v.args = malloc(def->name_count * sizeof *v.args);
-    if (!v.types || !v.args) {
+    if (!v.args) {
         fprintf(stderr, "clc: out of memory\n");
         exit(1);
     }
-    for (size_t i = 0; i < count; i++) {
-        v.types[i] = type_word(texts[i]);
-        v.args[i] = args[i];
-        free(texts[i]);
-    }
+    for (size_t i = 0; i < count; i++) v.args[i] = args[i];
     add_version(f, v);
     return f->instances[f->instance_count - 1].name;
 }
@@ -695,6 +650,46 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
     f->inner[f->inner_count++] = u;
 }
 
+char *generic_text(const char *text, const type_t *const *types, size_t count) {
+    strbuf_t b = {0};
+    for (const char *c = text; *c; c++) {
+        size_t k = *c == CL_TYPE_MARK && c[1] ? (size_t)(c[1] - 'a') : count;
+        if (*c != CL_TYPE_MARK) {
+            strbuf_add(&b, c, 1);
+        } else if (k < count && types[k]) {
+            ty_print(types[k], NULL, TY_EMIT, &b);
+            c++;
+        } else {
+            strbuf_add_str(&b, "?");
+            if (c[1]) c++;
+        }
+    }
+    if (!b.data) strbuf_add(&b, "", 0);
+    return b.data;
+}
+
+void generic_inner_text(cl_file_t *f, const node_t *outer, size_t tok, int after,
+                        const char *text, const type_t *const *types,
+                        size_t count) {
+    if (f->inner_text_count == f->inner_text_cap) {
+        f->inner_text_cap = f->inner_text_cap ? f->inner_text_cap * 2 : 8;
+        inner_text_t *l = realloc(f->inner_texts, f->inner_text_cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        f->inner_texts = l;
+    }
+    inner_text_t u = {outer, tok, after, copy_str(text), NULL, count};
+    u.types = malloc((count ? count : 1) * sizeof *u.types);
+    if (!u.types) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    for (size_t i = 0; i < count; i++) u.types[i] = types[i];
+    f->inner_texts[f->inner_text_count++] = u;
+}
+
 void generic_inner_suffix(cl_file_t *f, const char *suffix) {
     if (f->inner_count) f->inner[f->inner_count - 1].suffix = copy_str(suffix);
 }
@@ -851,6 +846,12 @@ int generic_expand(cl_file_t *f) {
                       (const type_t *const *)f->instances[i].args,
                       f->instances[i].first_item, self, 0};
         expand_node(&x, x.def->kids[0]);
+        for (size_t u = 0; u < o->inner_text_count; u++) {   // and its texts'
+            const inner_text_t *it = &o->inner_texts[u];
+            for (size_t k = 0; k < it->type_count && it->outer == x.def; k++) {
+                need_tree(f, with_types(&x, it->types[k]), x.item, self, &x.moved);
+            }
+        }
         free(self);
         int again = x.moved;                         // something moved before i
         for (size_t u = 0; u < o->inner_count && !again; u++) {
@@ -903,6 +904,33 @@ int generic_expand(cl_file_t *f) {
             free(outer_name);
         }
         if (!again) {
+            // the texts with types in them, with this version's types
+            for (size_t u = 0; u < o->inner_text_count; u++) {
+                const inner_text_t *it = &o->inner_texts[u];
+                instance_t *v = &f->instances[i];
+                if (it->outer != v->def) continue;
+                const type_t *types[26];
+                size_t n = it->type_count < 26 ? it->type_count : 26;
+                for (size_t k = 0; k < n; k++) {
+                    types[k] = type_substitute(o, v->def, (const type_t *const *)v->args,
+                                               it->types[k]);
+                }
+                char *text = generic_text(it->text, types, n);
+                // around what the token is written as so far
+                const token_t *t = &o->tokens.items[it->tok];
+                const char *base = o->replace ? o->replace[it->tok] : NULL;
+                for (size_t k = 0; k < v->map_count; k++) {
+                    if (v->map_tok[k] == it->tok) base = v->map_text[k];
+                }
+                strbuf_t b = {0};
+                if (!it->after) strbuf_add_str(&b, text);
+                if (base) strbuf_add_str(&b, base);
+                else strbuf_add(&b, t->start, t->len);
+                if (it->after) strbuf_add_str(&b, text);
+                map_token(v, it->tok, b.data);
+                strbuf_free(&b);
+                free(text);
+            }
             f->instances[i].expanded = 1;
             i++;
         }

@@ -102,10 +102,6 @@ void file_free(cl_file_t *f) {
     free(f->imp_modules);
     free(f->headers);
     for (size_t i = 0; i < f->instance_count; i++) {
-        for (size_t k = 0; k < f->instances[i].type_count; k++) {
-            free(f->instances[i].types[k]);
-        }
-        free(f->instances[i].types);
         free(f->instances[i].args);
         free(f->instances[i].name);
         for (size_t k = 0; k < f->instances[i].map_count; k++) {
@@ -115,11 +111,11 @@ void file_free(cl_file_t *f) {
         free(f->instances[i].map_text);
     }
     free(f->instances);
-    for (size_t i = 0; i < f->fn_type_count; i++) {
-        free(f->fn_types[i].name);
-        free(f->fn_types[i].text);
+    for (size_t i = 0; i < f->inner_text_count; i++) {
+        free(f->inner_texts[i].text);
+        free(f->inner_texts[i].types);
     }
-    free(f->fn_types);
+    free(f->inner_texts);
     for (size_t i = 0; i < f->inner_count; i++) {
         free(f->inner[i].types);
     }

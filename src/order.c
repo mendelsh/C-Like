@@ -39,7 +39,7 @@ typedef struct {
     size_t index;   // the item's index in the file's tree
 } elem_t;
 
-typedef enum { P_DIRECTIVE, P_ITEM, P_GROUP, P_VERSION, P_FN_TYPE } piece_kind_t;
+typedef enum { P_DIRECTIVE, P_ITEM, P_GROUP, P_VERSION } piece_kind_t;
 
 // Something written as one unit.
 typedef struct {
@@ -52,7 +52,6 @@ typedef struct {
     int has_define;           // P_GROUP: a #define / #undef inside
     int has_func;             // P_GROUP: a function inside
     const instance_t *version;// P_VERSION
-    const fn_type_t *fn_type; // P_FN_TYPE: typedef void (*fn__void_of_int)(int);
     name_t *names;            // what it declares
     size_t name_count, name_cap;
     need_t *needs;            // the names it uses
@@ -499,29 +498,9 @@ static void make_elems(order_t *o, size_t fi) {
     o->elem_count[fi] = count;
 }
 
-// Version pieces for the versions file fi first uses in item `index`
-// (and the typedefs of their function pointer types).
+// Version pieces for the versions file fi first uses in item `index`.
 static void add_versions(order_t *o, size_t fi, size_t index) {
     cl_file_t *f = o->files[fi];
-    for (size_t i = 0; i < f->fn_type_count; i++) {
-        const fn_type_t *ft = &f->fn_types[i];
-        if (ft->first_item != index || already_written(ft->name)) continue;
-        note_written(ft->name);
-        piece_t *p = new_piece(o, P_FN_TYPE, fi);
-        p->fn_type = ft;
-        p->part = PART_TYPE;
-        add_name(p, ft->name, strlen(ft->name), N_TYPEDEF);
-        // the type names it uses (size_t, point, ...): declared before it
-        for (const char *c = ft->text; *c;) {
-            size_t n = 0;
-            while ((c[n] >= 'a' && c[n] <= 'z') || (c[n] >= 'A' && c[n] <= 'Z') ||
-                   (c[n] >= '0' && c[n] <= '9') || c[n] == '_') {
-                n++;
-            }
-            if (n) add_needs(p, c, n, 1);
-            c += n ? n : 1;
-        }
-    }
     for (size_t i = 0; i < f->instance_count; i++) {
         const instance_t *v = &f->instances[i];
         if (v->first_item != index || already_written(v->name)) continue;
@@ -776,26 +755,6 @@ static void put_piece(order_t *o, piece_t *p) {
         }
         break;
     case P_GROUP:     put_group(o, p); break;
-    case P_FN_TYPE: {
-        // typedef void (*fn__void_of_int)(int);   (once, in a .h)
-        const fn_type_t *ft = p->fn_type;
-        int guard = o->header || o->library;
-        if (guard) {
-            strbuf_add_str(e->out, "\n#ifndef ");
-            strbuf_add_str(e->out, ft->name);
-            strbuf_add_str(e->out, "_DEFINED\n#define ");
-            strbuf_add_str(e->out, ft->name);
-            strbuf_add_str(e->out, "_DEFINED");
-        }
-        const char *star = strstr(ft->text, "(*)");
-        strbuf_add_str(e->out, "\ntypedef ");
-        strbuf_add(e->out, ft->text, (size_t)(star - ft->text) + 2);
-        strbuf_add_str(e->out, ft->name);
-        strbuf_add_str(e->out, star + 2);
-        strbuf_add_str(e->out, ";");
-        if (guard) strbuf_add_str(e->out, "\n#endif");
-        break;
-    }
     case P_VERSION:
         if (p->version->def->kids[0]->kind != NODE_FUNC && (o->header || o->library)) {
             // a struct version can be in several .h files: once only

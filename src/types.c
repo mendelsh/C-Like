@@ -273,7 +273,6 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                     size_t err_tok, const type_t **types, int report);
 static const type_t *generic_return_type(const cl_file_t *owner, const node_t *def,
                                          const type_t *const *types);
-static void type_texts(const type_t *const *types, size_t n, char **texts);
 
 // Is t (with the text `name`) one of the constants in an enum { } at the
 // top of g?
@@ -1317,27 +1316,121 @@ static const node_t *call_defaults(walker_t *w, const node_t *callee,
     return defaults_in(w->f, t, owner);              // a C function here
 }
 
-// The C text of default value d (in file g): its tokens with g's C names.
-// In a generic's default (gdef), its type names are written as texts
-// (T -> int); *uses_type is set then.
+// A text for the C output with types in it: (T)100, (int[]){1, 2}. A
+// type is kept as a tree (in the text: a mark, see CL_TYPE_MARK), since
+// inside a generic it is written for each version's copy.
+typedef struct {
+    strbuf_t text;
+    const type_t *types[26];
+    size_t count;
+} ttext_t;
+
+static void tt_add(ttext_t *t, const char *s) {
+    strbuf_add_str(&t->text, s);
+}
+
+static void tt_type(ttext_t *t, const type_t *type) {
+    size_t k = 0;
+    while (k < t->count && t->types[k] != type) k++;
+    if (k == 26) {                       // (too many: written as it is now)
+        ty_print(type, NULL, TY_EMIT, &t->text);
+        return;
+    }
+    if (k == t->count) t->types[t->count++] = type;
+    char mark[2] = {CL_TYPE_MARK, (char)('a' + k)};
+    strbuf_add(&t->text, mark, 2);
+}
+
+// Puts `before` before token tok's text and `after` after it (each can
+// be NULL): at once, or inside a generic for each version's copy.
+static void wrap_typed(walker_t *w, size_t tok, const ttext_t *before,
+                       const ttext_t *after) {
+    const ttext_t *both[2] = {before, after};
+    for (int i = 0; i < 2; i++) {
+        const ttext_t *t = both[i];
+        if (!t || !t->text.len) continue;
+        if (w->in_generic && t->count) {
+            generic_inner_text(w->f, w->f->tree->kids[w->item], tok, i == 1,
+                               t->text.data, t->types, t->count);
+            continue;
+        }
+        char *text = generic_text(t->text.data, t->types, t->count);
+        wrap_token(w, tok, i == 0 ? text : "", i == 1 ? text : "");
+        free(text);
+    }
+}
+
+// The node inside n that starts at token tok and is written from its
+// type tree (a type, or [int]max), or NULL.
+static const node_t *typed_node_at(const node_t *n, size_t tok) {
+    if (n->first == tok && (n->flags & NODE_CLIKE) &&
+        (n->kind == NODE_TYPE || n->kind == NODE_INSTANCE)) {
+        return n;
+    }
+    for (size_t i = 0; i < n->kid_count; i++) {
+        const node_t *kid = n->kids[i];
+        if (tok < kid->first || tok > kid->last) continue;
+        const node_t *found = typed_node_at(kid, tok);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+// [int]max as a "type": the printer writes it as its version's name.
+static const type_t *version_as_type(const cl_file_t *g, const node_t *n,
+                                     const node_t *gdef,
+                                     const type_t *const *types) {
+    const cl_file_t *owner;
+    const node_t *def = generic_lookup(g, n->name, 0, &owner);
+    if (!def || def->name_count != n->kid_count) return NULL;
+    type_t *t = ty_base(T_NAMED);
+    t->kind = TY_GENERIC;
+    t->def_file = owner;
+    t->def_tok = generic_name_token(owner, def);
+    t->arg_count = n->kid_count;
+    t->args = calloc(n->kid_count ? n->kid_count : 1, sizeof *t->args);
+    if (!t->args) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    for (size_t k = 0; k < n->kid_count; k++) {
+        const node_t *kid = n->kids[k];
+        t->args[k] = (type_t *)type_substitute(
+            g, gdef, types, type_written(g, kid->first, kid->last + 1));
+        if (!t->args[k]) return NULL;
+    }
+    return t;
+}
+
+// The C text of default value d (in file g) into out: its tokens with
+// g's C names. Its types are written from their trees; in a generic's
+// default (gdef), with its type names as `types`: (T)100 -> (int)100.
 static void default_text(const cl_file_t *g, const node_t *d,
-                         const node_t *gdef, char *const *texts, strbuf_t *b,
-                         int *uses_type) {
+                         const node_t *gdef, const type_t *const *types,
+                         ttext_t *out) {
     const token_t *toks = g->tokens.items;
     for (size_t t = d->first; t <= d->last; t++) {
+        const node_t *typed = typed_node_at(d, t);
+        const type_t *type = NULL;
+        if (typed && typed->kind == NODE_TYPE) {
+            type = type_substitute(g, gdef, types,
+                                   type_written(g, typed->first, typed->last + 1));
+        } else if (typed) {
+            type = version_as_type(g, typed, gdef, types);
+        }
         const char *r = g->replace ? g->replace[t] : NULL;
-        for (size_t k = 0; gdef && toks[t].kind == TOK_NAME && k < gdef->name_count; k++) {
-            if (same_text(&toks[t], &toks[gdef->names[k]])) {
-                r = texts[k];                        // T -> int
-                *uses_type = 1;
-            }
-        }
-        if (r && !*r) continue;
+        if (!type && r && !*r) continue;
         if (t > d->first && toks[t].start > toks[t - 1].start + toks[t - 1].len) {
-            strbuf_add_str(b, " ");
+            tt_add(out, " ");
         }
-        if (r) strbuf_add_str(b, r);
-        else strbuf_add(b, toks[t].start, toks[t].len);
+        if (type) {
+            tt_type(out, type);
+            t = typed->last;
+        } else if (r) {
+            tt_add(out, r);
+        } else {
+            strbuf_add(&out->text, toks[t].start, toks[t].len);
+        }
     }
 }
 
@@ -1347,11 +1440,8 @@ static void default_text(const cl_file_t *g, const node_t *d,
 // types. err_tok: where to report. Returns 0 on error.
 static int defaults_text(walker_t *w, const node_t *d, const cl_file_t *g,
                          const node_t *gdef, const type_t *const *gtypes,
-                         size_t nargs, size_t err_tok, strbuf_t *out) {
+                         size_t nargs, size_t err_tok, ttext_t *out) {
     if (nargs >= d->param_count) return 1;
-    char *texts[MAX_TYPE_PARAMS];
-    if (gdef) type_texts(gtypes, gdef->name_count, texts);
-    int ok = 1, uses_type = 0;
     const token_t *name = &w->toks[err_tok];
     char msg[300];
     for (size_t k = nargs; k < d->param_count; k++) {
@@ -1362,19 +1452,12 @@ static int defaults_text(walker_t *w, const node_t *d, const cl_file_t *g,
                      "but this call has %zu", (int)name->len, name->start,
                      need, need == 1 ? "" : "s", nargs);
             error_w(w, err_tok, msg);
-            ok = 0;
-            break;
+            return 0;
         }
-        if (k > 0) strbuf_add_str(out, ", ");
-        default_text(g, d->defaults[k], gdef, texts, out, &uses_type);
+        if (k > 0) tt_add(out, ", ");
+        default_text(g, d->defaults[k], gdef, gtypes, out);
     }
-    // (inside a generic its T is written in the outer generic's names,
-    // like (T)100; each version's copy writes its own type there)
-    (void)uses_type;
-    if (gdef) {
-        for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
-    }
-    return ok;
+    return 1;
 }
 
 // f(1) with  int f(int a, int b = 2, int c = 3)  ->  f(1, 2, 3)
@@ -1392,11 +1475,11 @@ static void fill_defaults(walker_t *w, const node_t *call) {
     }
     if (!d || !d->defaults) return;
     size_t name = callee->kind == NODE_INSTANCE ? callee->name : callee->first;
-    strbuf_t b = {0};
-    if (defaults_text(w, d, g, gdef, types, call->kid_count - 1, name, &b) && b.len) {
-        wrap_token(w, call->last, b.data, "");       // before the )
+    ttext_t b = {0};
+    if (defaults_text(w, d, g, gdef, types, call->kid_count - 1, name, &b)) {
+        wrap_typed(w, call->last, &b, NULL);         // before the )
     }
-    strbuf_free(&b);
+    strbuf_free(&b.text);
 }
 
 // x.set(3)  ->  cl_module_m_set(&x, 3)
@@ -1470,11 +1553,11 @@ static void receiver_call(walker_t *w, const node_t *call) {
     const type_t *types[MAX_TYPE_PARAMS];
     if (!d || !d->defaults) return;
     if (gdef && !work_out(w, fo, gdef, args, nargs, 1, name, types, 0)) return;
-    strbuf_t b = {0};
-    if (defaults_text(w, d, dg, gdef, types, nargs, name, &b) && b.len) {
-        wrap_token(w, call->last, b.data, "");           // before the )
+    ttext_t b = {0};
+    if (defaults_text(w, d, dg, gdef, types, nargs, name, &b)) {
+        wrap_typed(w, call->last, &b, NULL);             // before the )
     }
-    strbuf_free(&b);
+    strbuf_free(&b.text);
 }
 
 // a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
@@ -1560,7 +1643,7 @@ static void operator_call(walker_t *w, const node_t *n) {
              start_call(w, m, cname.data, pt, &fn, x, xt, n->op, use);
     strbuf_free(&cname);
     if (!ok) return;
-    strbuf_t end = {0};                     // the default values, then )
+    ttext_t end = {0};                      // the default values, then )
     if (d) {
         const type_t *types[MAX_TYPE_PARAMS];
         if (gdef && !work_out(w, fo, gdef, (const node_t *const *)n->kids,
@@ -1568,19 +1651,19 @@ static void operator_call(walker_t *w, const node_t *n) {
             return;
         }
         if (!defaults_text(w, d, dg, gdef, types, need, n->op, &end)) {
-            strbuf_free(&end);
+            strbuf_free(&end.text);
             return;
         }
     }
-    strbuf_add_str(&end, ")");
+    tt_add(&end, ")");
     if (binary) {
         set_token(w, n->op, ",");                         // $set -> ,
-        wrap_token(w, n->kids[1]->last, "", end.data);
+        wrap_typed(w, n->kids[1]->last, NULL, &end);
     } else {
         set_token(w, n->op, "");                          // $lsb (now before a)
-        wrap_token(w, x->last, "", end.data);
+        wrap_typed(w, x->last, NULL, &end);
     }
-    strbuf_free(&end);
+    strbuf_free(&end.text);
 }
 
 // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
@@ -1604,16 +1687,6 @@ static void dot_on_pointer(walker_t *w, const node_t *n) {
                  "through one pointer (write (*%s).%.*s)", xs, xs,
                  (int)f->len, f->start);
         error_w(w, n->op, msg);
-    }
-}
-
-// The C texts of types (how a version's types are written): "int",
-// "char *", "T" inside a generic. Free them with free().
-static void type_texts(const type_t *const *types, size_t n, char **texts) {
-    for (size_t k = 0; k < n; k++) {
-        strbuf_t b = {0};
-        type_c_spelling(types[k], &b);
-        texts[k] = b.data;
     }
 }
 
@@ -1828,10 +1901,9 @@ static void slice_from_list(walker_t *w, const node_t *list, const type_t *st) {
         set_token(w, list->first, "{ 0, 0 ");
         return;
     }
-    strbuf_t type = {0}, open = {0}, close = {0};
-    strbuf_add_str(&type, "(");
-    type_elem_c_spelling(elem, &type);
-    strbuf_add_str(&type, "[])");
+    // (elem[]){ ... }: its type
+    ttext_t open = {0}, close = {0};
+    const type_t *array = ty_array(elem);
     // how many: counted, unless [3] = x or # lines can change it
     int counted = 1;
     for (size_t k = 0; k < list->kid_count; k++) {
@@ -1840,31 +1912,33 @@ static void slice_from_list(walker_t *w, const node_t *list, const type_t *st) {
     for (size_t i = list->first; i <= list->last; i++) {
         if (w->toks[i].kind == TOK_DIRECTIVE) counted = 0;
     }
-    strbuf_add_str(&open, "{ ");
-    strbuf_add_str(&open, type.data);
+    tt_add(&open, "{ (");
+    tt_type(&open, array);
+    tt_add(&open, ")");
     char count[32];
     if (counted) {
         snprintf(count, sizeof count, "%zu", list->kid_count);
-        strbuf_add_str(&close, ", ");
-        strbuf_add_str(&close, count);
-        strbuf_add_str(&close, " }");
+        tt_add(&close, ", ");
+        tt_add(&close, count);
+        tt_add(&close, " }");
     } else {
         strbuf_t items = {0};
         range_c_text(w, list->first, list->last, &items);
-        strbuf_add_str(&close, ", sizeof(");
-        strbuf_add_str(&close, type.data);
-        strbuf_add_str(&close, items.data);
-        strbuf_add_str(&close, ") / sizeof(");
-        strbuf_add_str(&close, type.data);
-        strbuf_add_str(&close, items.data);
-        strbuf_add_str(&close, ")[0] }");
+        tt_add(&close, ", sizeof((");
+        tt_type(&close, array);
+        tt_add(&close, ")");
+        tt_add(&close, items.data);
+        tt_add(&close, ") / sizeof((");
+        tt_type(&close, array);
+        tt_add(&close, ")");
+        tt_add(&close, items.data);
+        tt_add(&close, ")[0] }");
         strbuf_free(&items);
     }
-    wrap_token(w, list->last, "", close.data);
-    wrap_token(w, list->first, open.data, "");
-    strbuf_free(&type);
-    strbuf_free(&open);
-    strbuf_free(&close);
+    wrap_typed(w, list->last, NULL, &close);
+    wrap_typed(w, list->first, &open, NULL);
+    strbuf_free(&open.text);
+    strbuf_free(&close.text);
 }
 
 // The type of parameter j of the function named by token `name` of g

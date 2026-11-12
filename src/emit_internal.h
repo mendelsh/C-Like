@@ -37,11 +37,11 @@ typedef struct {
     node_t *func;      // the function being written, or NULL
     int failed;        // an error was printed
 
-    // Writing a copy of a generic function (generics.h): its type names
-    // (T) are written as the version's types, its name as the copy's.
+    // Writing a copy of a generic (generics.h): its name is the copy's,
+    // its types are written from their trees with T as the version's
+    // type.
     const node_t *generic;      // the [T] definition, or NULL
     const instance_t *version;  // the version being written (its rewrites)
-    char **generic_types;       // "int", ...
     size_t generic_name_tok;    // the function's name token
     const char *generic_name;   // "max__int"
 
@@ -67,8 +67,8 @@ void emit_error(emitter_t *e, size_t i, const char *msg);
 // "cl_<number>_rotl(" (see names.h).
 void add_internal(emitter_t *e, const char *rest);
 
-// The text token i is written as, if not its own: a generic copy's type
-// or name, or f->replace. NULL: the token as it is.
+// The text token i is written as, if not its own: a generic copy's name
+// or one of its rewrites, or f->replace. NULL: the token as it is.
 const char *token_replacement(const emitter_t *e, size_t i);
 
 // The line the output is on after writing token i (a # line can go over

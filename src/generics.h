@@ -86,6 +86,19 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
 // comes before the structs that contain it. Returns 0 on error.
 int generic_expand(cl_file_t *f);
 
+// A text with types in it: CL_TYPE_MARK and a letter ('a' + k) where
+// types[k] goes. Returns its C text (new memory), each type as C writes
+// it: int, void (*)(int), slice__int.
+char *generic_text(const char *text, const struct type_t *const *types,
+                   size_t count);
+
+// Records such a text inside generic `outer`'s body, its types in terms
+// of outer's type names: each version's copy gets it before (or after)
+// token tok's text, with its own types.
+void generic_inner_text(cl_file_t *f, const node_t *outer, size_t tok, int after,
+                        const char *text, const struct type_t *const *types,
+                        size_t count);
+
 // The last generic_inner_use of f gets text written right after the
 // version's name: for x.push(5) inside a generic, x's first token becomes
 // "push__int" + "(&x".
