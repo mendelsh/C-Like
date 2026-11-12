@@ -15,7 +15,7 @@
   24:14  0                                    int
   25:18  2                                    int
   26:17  a                                    int *
-  27:21  &s                                   int[..] *
+  27:21  &s                                   int (*)[..]
   27:22    s                                  int[..]
   28:14  2                                    int
   28:25  a[0..1]                              int[..]
@@ -118,26 +118,26 @@
   40:5   (void)s                              void
   40:11    s                                  int[..]
   40:14  (void)ps                             void
-  40:20    ps                                 int[..] *
+  40:20    ps                                 int (*)[..]
   40:24  (void)*ps                            void
   40:30    *ps                                int[..]
-  40:31      ps                               int[..] *
+  40:31      ps                               int (*)[..]
   40:35  (void)ps.len                         void
   40:41    ps.len                             size_t
-  40:41      ps                               int[..] *
+  40:41      ps                               int (*)[..]
   40:49  (void)s.ptr                          void
   40:55    s.ptr                              int *
   40:55      s                                int[..]
   41:5   (void)rows                           void
-  41:11    rows                               int[..] *
+  41:11    rows                               int (*)[..]
   41:17  (void)rows[0]                        void
   41:23    rows[0]                            int[..]
-  41:23      rows                             int[..] *
+  41:23      rows                             int (*)[..]
   41:28      0                                int
   41:32  (void)rows[0][0]                     void
   41:38    rows[0][0]                         int
   41:38      rows[0]                          int[..]
-  41:38        rows                           int[..] *
+  41:38        rows                           int (*)[..]
   41:43        0                              int
   41:46      0                                int
   42:12  0                                    int

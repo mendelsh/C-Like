@@ -296,8 +296,15 @@ static void emit_with_kids(emitter_t *e, node_t *n, scope_t *scope,
     scope_t m = {marker, scope, NULL, 0, 0};
     scope_t *kid_scope = marker == SCOPE_BLOCK ? scope : &m;
     size_t next = n->first;
+    size_t i = 0;
+    // for (int s[..] = a, i = 0; ...): the declarations before the loop
+    int block = n->kind == NODE_FOR && emit_for_decl(e, n);
+    if (block) {
+        next = n->kids[0]->last + 1;
+        i = 1;
+    }
 
-    for (size_t i = 0; i < n->kid_count; i++) {
+    for (; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
         copy_tokens(e, next, kid->first);
         if ((int)i >= first_stmt_kid && !(n->kind == NODE_DO && i == 1)) {
@@ -308,6 +315,7 @@ static void emit_with_kids(emitter_t *e, node_t *n, scope_t *scope,
         next = kid->last + 1;
     }
     copy_tokens(e, next, n->last + 1);
+    if (block) emit_for_end(e, n);
 }
 
 static void emit_stmt(emitter_t *e, node_t *n, scope_t *scope) {

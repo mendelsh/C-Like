@@ -775,14 +775,8 @@ void type_text(const type_t *t, strbuf_t *out) {
 
 // How type t is written in C, for a generic's version: "int", "char *",
 // "const char *", "uint64_t", "struct point", "cl_module_bitset_t",
-// "pair__int". An array is the pointer it is as a value.
+// "pair__int", "int[3]".
 void type_c_spelling(const type_t *t, strbuf_t *out) {
-    if (!t) strbuf_add_str(out, "?");
-    else ty_print(type_decay(t), NULL, TY_C | TY_MEANT | TY_QUALS, out);
-}
-
-// The same for a slice's element type (an array stays one).
-void type_elem_c_spelling(const type_t *t, strbuf_t *out) {
     if (!t) strbuf_add_str(out, "?");
     else ty_print(t, NULL, TY_C | TY_MEANT | TY_QUALS, out);
 }

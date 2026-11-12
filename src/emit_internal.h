@@ -24,6 +24,8 @@ enum {
     DECL_NO_VALUES = 1,   // without its = values: int *p, n;
     DECL_EXTERN = 2,      // with extern (a .h)
     DECL_NO_INLINE = 4,   // without inline (see INLINE_ONE_COPY)
+    DECL_SPLIT = 8,       // each name as its own declaration, also in a
+                          // for's first part (see emit_for_decl)
 };
 
 typedef struct {
@@ -109,6 +111,15 @@ void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts);
 
 // Writes function func's head (up to its body's {).
 void emit_head(emitter_t *e, node_t *func, int opts);
+
+// A for whose first part is a declaration C can't write as one
+// (for (int s[..] = a, i = 0; ...): a slice and an int): writes
+// "{ slice__int s = a; int i = 0; for (;" and returns 1. The caller then
+// writes the rest of the for (from the token after the declaration) and
+// " }" with emit_for_end. Returns 0 (and writes nothing) for any other
+// for.
+int emit_for_decl(emitter_t *e, node_t *loop);
+void emit_for_end(emitter_t *e, node_t *loop);
 
 // Writes function func's return type (the tokens before its name, without
 // static / inline / extern / attributes; a generic copy's with its types)

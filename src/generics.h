@@ -72,16 +72,17 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
                             const node_t *def,
                             const struct type_t *const *args, size_t item);
 
-// Records a use of generic `target` inside generic `outer`'s body, with
-// types in terms of outer's type names (trees: T, T *, int).
-// Tokens first..last are rewritten in each version's copy.
-void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
-                       size_t last, int name_on_first, const cl_file_t *owner,
-                       const node_t *target,
-                       const struct type_t *const *types, size_t count);
+// Records a call of generic `target` inside generic `outer`'s body, with
+// types in terms of outer's type names (trees: T, T *, int). In each
+// version's copy token tok is the version's name; with `open` (or NULL):
+// the name, open, then the token's own text.
+void generic_inner_use(cl_file_t *f, const node_t *outer, size_t tok,
+                       const cl_file_t *owner, const node_t *target,
+                       const struct type_t *const *types, size_t count,
+                       const char *open);
 
 // For every version (also the ones this makes): makes the versions its
-// body uses, with T replaced ([T]pair in first__int -> pair__int), and
+// body needs, with T replaced ([T]pair in first__int -> pair__int), and
 // the rewrites for its copy. Struct versions are ordered so a struct
 // comes before the structs that contain it. Returns 0 on error.
 int generic_expand(cl_file_t *f);
@@ -98,11 +99,6 @@ char *generic_text(const char *text, const struct type_t *const *types,
 void generic_inner_text(cl_file_t *f, const node_t *outer, size_t tok, int after,
                         const char *text, const struct type_t *const *types,
                         size_t count);
-
-// The last generic_inner_use of f gets text written right after the
-// version's name: for x.push(5) inside a generic, x's first token becomes
-// "push__int" + "(&x".
-void generic_inner_suffix(cl_file_t *f, const char *suffix);
 
 // Slices: the generic named `name` in clc's slice code (cl_slices):
 // "slice" (the struct), "slice_of", "slice_part", "slice_at".

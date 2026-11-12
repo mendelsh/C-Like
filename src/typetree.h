@@ -185,8 +185,7 @@ enum {
     TY_MEANT = 4,   // names by what they mean (types.c filled that in),
                     // not as written: point p is "struct point", t is
                     // "bitset.t", long unsigned is "unsigned long"; with
-                    // TY_C: point, cl_module_bitset_t. No const. A slice is
-                    // elem[..] before the rest (int[..] *). Function
+                    // TY_C: point, cl_module_bitset_t. No const. Function
                     // types stay as written (their C text).
     TY_QUALS = 8,   // with TY_MEANT: const and volatile are written, on
                     // every level (a version's types: const char *)

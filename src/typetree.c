@@ -1043,8 +1043,8 @@ static void add_params(const type_t *t, strbuf_t *d, int flags) {
 // Is t the end of a declarator: written as words before it?
 static int is_leaf(const type_t *t, int flags) {
     if (t->kind == TY_BASE || t->kind == TY_GENERIC || t->kind == TY_PARAM) return 1;
-    if (flags & (TY_C | TY_MEANT)) return t->kind == TY_SLICE;
-    return t->prefix && !(flags & TY_IN_PREFIX);
+    if (flags & TY_C) return t->kind == TY_SLICE;
+    return t->prefix && !(flags & (TY_IN_PREFIX | TY_MEANT));
 }
 
 // Writes t's declarator around d (the name, and what is nearer to it

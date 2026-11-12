@@ -595,7 +595,7 @@ static int match_type(const cl_file_t *g, const node_t *def, const type_t *p,
     if (k >= 0) {                                    // T
         if (*n < 2 * MAX_TYPE_PARAMS) {
             b[*n].k = k;
-            b[*n].type = type_without_const(type_decay(a));    // T is never const
+            b[*n].type = type_without_const(a);      // T is never const
             (*n)++;
         }
         return 1;
@@ -706,6 +706,9 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                 // x.push(5): x adapts with & or * (checked later), so its
                 // *s don't need to match the parameter's
                 if (receiver && j == 0) a = with_depth(a, type_depth(pat));
+                // as a value an array is a pointer (not for T s[..]: an
+                // array is its slice there)
+                if (pat->kind != TY_SLICE) a = type_decay(a);
                 if (!match_type(f, def, pat, a, found, &nfound)) {
                     strbuf_t at = {0};
                     type_text(a, &at);
@@ -1001,7 +1004,6 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
     case NODE_SLICE:                                 // a[2..5]: elem[..]
         t = expr_type(w, n->kids[0]);
         if (type_is_slice(t)) return t;
-        if (type_is_array(type_pointee(t))) return NULL;       // an array of arrays
         return type_slice(type_pointee(t));
     case NODE_UNARY:
         if (toks[n->op].kind == TOK_OPNAME) {          // $lsb a
@@ -1207,15 +1209,9 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
     if (inner_def) {
         // inside a generic: x's first token becomes, in each version,
         // the version's name + "(&" + x
-        size_t len;
-        const char *text = tok_text(w, x->first, &len);
-        strbuf_t suffix = {0};
-        strbuf_add_str(&suffix, before.data + strlen(cname));
-        strbuf_add(&suffix, text, len);
-        generic_inner_use(w->f, w->f->tree->kids[w->item], x->first, x->first, 1,
-                          inner_owner, inner_def, inner_types, inner_count);
-        generic_inner_suffix(w->f, suffix.data);
-        strbuf_free(&suffix);
+        generic_inner_use(w->f, w->f->tree->kids[w->item], x->first, inner_owner,
+                          inner_def, inner_types, inner_count,
+                          before.data + strlen(cname));
     } else {
         wrap_token(w, x->first, before.data, "");
     }
@@ -1702,8 +1698,8 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
 
     if (w->in_generic) {
         // max(a, b) inside a generic: made per version (generic_expand)
-        generic_inner_use(w->f, w->f->tree->kids[w->item], callee->first,
-                          callee->first, 1, owner, def, types, def->name_count);
+        generic_inner_use(w->f, w->f->tree->kids[w->item], callee->first, owner,
+                          def, types, def->name_count, NULL);
     } else {
         const char *cname = generic_version(w->f, owner, def, types, w->item);
         set_token(w, callee->first, cname);
@@ -1738,24 +1734,16 @@ static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
                             size_t tok) {
     const node_t *def = slice_generic(helper);
     const type_t *types[1] = {elem};
-    size_t len;
-    const char *text = tok_text(w, tok, &len);
-    strbuf_t suffix = {0};
-    strbuf_add_str(&suffix, "(");
-    strbuf_add(&suffix, text, len);
     if (w->in_generic) {
-        generic_inner_use(w->f, w->f->tree->kids[w->item], tok, tok, 1, cl_slices,
-                          def, types, 1);
-        generic_inner_suffix(w->f, suffix.data);
-    } else {
-        const char *name = generic_version(w->f, cl_slices, def, types, w->item);
-        strbuf_t b = {0};
-        strbuf_add_str(&b, name);
-        strbuf_add(&b, suffix.data, suffix.len);
-        free(w->f->replace[tok]);
-        w->f->replace[tok] = b.data;
+        generic_inner_use(w->f, w->f->tree->kids[w->item], tok, cl_slices, def,
+                          types, 1, "(");
+        return;
     }
-    strbuf_free(&suffix);
+    strbuf_t before = {0};
+    strbuf_add_str(&before, generic_version(w->f, cl_slices, def, types, w->item));
+    strbuf_add_str(&before, "(");
+    wrap_token(w, tok, before.data, "");
+    strbuf_free(&before);
 }
 
 // s[i] with s a slice: s.ptr[i], with -checks slice_at__int(s, i, ...)[0].
@@ -1796,7 +1784,7 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
     if (type_is_slice(bt)) {
         helper = "slice_part";
         elem = type_slice_elem(bt);
-    } else if (type_pointee(bt) && !type_is_array(type_pointee(bt)) && !type_unknown(bt)) {
+    } else if (type_pointee(bt) && !type_unknown(bt)) {
         helper = "slice_of";
         elem = type_pointee(bt);
         if (type_is_array(bt)) {                                  // int a[3]
@@ -1822,10 +1810,7 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
             strbuf_add_str(&open, "SIZE_MAX, ");             // a pointer: no size
         }
     } else {
-        if (type_is_array(type_pointee(bt))) {
-            snprintf(msg, sizeof msg, "a slice of an array of arrays (%s) is not "
-                     "supported yet", xs);
-        } else if (type_unknown(bt)) {
+        if (type_unknown(bt)) {
             snprintf(msg, sizeof msg, "can't make a slice of %s: its type is not "
                      "known", xs);
         } else {
@@ -1858,7 +1843,9 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
 static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace) {
     if (!type_is_slice(st)) return;
     const type_t *at = expr_type(w, arg);
-    if (!type_is_array(at) || type_is_array(type_pointee(at))) return;
+    if (!type_is_array(at)) return;
+    // (int m[2][3] is a slice of arrays, not of int: left to C)
+    if (type_is_array(type_pointee(at)) && !type_is_array(type_slice_elem(st))) return;
     strbuf_t b = {0}, tail = {0};
     range_c_text(w, arg->first, arg->last, &b);
     strbuf_add_str(&tail, ", sizeof(");

@@ -470,6 +470,82 @@ static void emit_instance(emitter_t *e, node_t *n) {
     free(name);
 }
 
+// The } of the { at token open.
+static size_t match_brace(const token_t *toks, size_t open) {
+    int depth = 0;
+    for (size_t i = open;; i++) {
+        if (toks[i].kind == TOK_EOF) return i;
+        if (toks[i].kind != TOK_PUNCT) continue;
+        if (tok_is(&toks[i], "{")) depth++;
+        if (tok_is(&toks[i], "}") && --depth == 0) return i;
+    }
+}
+
+// Tokens first .. end - 1 of a declaration with the struct / union body
+// of its type (base) in them: copied, each field as a declaration of
+// its own.
+static void emit_with_fields(emitter_t *e, node_t *host, const type_t *base,
+                             size_t first, size_t end) {
+    size_t next = first;
+    if (base->body != NO_TOKEN && base->body >= first && base->body < end &&
+        base->tag != TAG_ENUM) {
+        size_t pos = base->body + 1, ff, fe;
+        while (ty_next_field(e->file, &pos, &ff, &fe)) {
+            emit_range(e, host, next, ff);
+            emit_decl(e, host, ff, fe, 0);
+            next = fe;
+        }
+    }
+    emit_range(e, host, next, end);
+}
+
+// Can declaration d be one C declaration: do all its names have the
+// same words before them (slice__int s, t)? (int s[..], i is a slice and
+// an int.)
+static int one_leaf(emitter_t *e, node_t *host, const ty_decl_t *d) {
+    strbuf_t leaf0 = {0};
+    int same = 1;
+    for (size_t k = 0; k < d->count && same; k++) {
+        strbuf_t leaf = {0}, decl = {0};
+        print_parts(e, host, version_type(e, d->names[k].type), NULL, &leaf, &decl);
+        if (k == 0) strbuf_add(&leaf0, leaf.data ? leaf.data : "", leaf.len);
+        else same = leaf.len == leaf0.len &&
+                    (!leaf.len || memcmp(leaf.data, leaf0.data, leaf.len) == 0);
+        strbuf_free(&leaf);
+        strbuf_free(&decl);
+    }
+    strbuf_free(&leaf0);
+    return same;
+}
+
+int emit_for_decl(emitter_t *e, node_t *loop) {
+    node_t *decl = loop->kid_count ? loop->kids[0] : NULL;
+    if (!decl || decl->kind != NODE_DECL || !(decl->flags & NODE_CLIKE)) return 0;
+    ty_decl_t d;
+    if (!type_read_decl(e->file, decl->first, decl->last + 1, &d)) return 0;
+    int one = one_leaf(e, decl, &d);
+    ty_decl_free(&d);
+    if (one) return 0;
+    // a block around the loop, with the declarations first
+    copy_to(e, e->toks[loop->first].start);
+    strbuf_add_str(e->out, "{ ");
+    e->pos = e->toks[decl->first].start;
+    emit_decl(e, decl, decl->first, decl->last + 1, DECL_SPLIT);
+    strbuf_add_str(e->out, " for (;");
+    e->pos = token_end(e, decl->last);
+    return 1;
+}
+
+void emit_for_end(emitter_t *e, node_t *loop) {
+    // (the ; of a body like  i++;  comes after the for's last token)
+    const node_t *body = loop->kids[loop->kid_count - 1];
+    if (body->last == loop->last && body->kind >= NODE_NAME &&
+        tok_is(&e->toks[loop->last + 1], ";")) {
+        copy_tokens(e, loop->last + 1, loop->last + 2);
+    }
+    strbuf_add_str(e->out, " }");
+}
+
 void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
     const token_t *toks = e->toks;
     ty_decl_t d;
@@ -482,18 +558,8 @@ void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
         if (ty_is_clike(d.names[k].type)) clike = 1;
     }
     if (!clike) {
-        // plain C: copied. The fields of a struct body are declarations
-        // of their own.
-        size_t next = first;
-        if (d.base->body != NO_TOKEN && d.base->tag != TAG_ENUM) {
-            size_t pos = d.base->body + 1, ff, fe;
-            while (ty_next_field(e->file, &pos, &ff, &fe)) {
-                emit_range(e, host, next, ff);
-                emit_decl(e, host, ff, fe, 0);
-                next = fe;
-            }
-        }
-        emit_range(e, host, next, end);
+        // plain C: copied (the fields of a struct body can be c-like)
+        emit_with_fields(e, host, d.base, first, end);
         ty_decl_free(&d);
         return;
     }
@@ -511,11 +577,26 @@ void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
         strbuf_free(&words);
     }
     // for (int s[..] = a, t[..] = b; ...): C allows one declaration there
-    int one = first >= 2 && tok_is(&toks[first - 1], "(") && tok_is(&toks[first - 2], "for");
+    int one = first >= 2 && tok_is(&toks[first - 1], "(") &&
+              tok_is(&toks[first - 2], "for") && !(opts & DECL_SPLIT);
+    // struct p { ... } a[..], b;  the struct first, on its own
+    int body = d.base->body != NO_TOKEN;
+    size_t word = first;
+    if (body) {
+        word = d.base->body;
+        while (word > first && !(tok_is(&toks[word], "struct") || tok_is(&toks[word], "union") ||
+                                 tok_is(&toks[word], "enum"))) {
+            word--;
+        }
+    }
     size_t lead_len = 0;
     const char *lead = token_lead(e, first, &lead_len);
     copy_to(e, toks[first].start);
-    if (lead) strbuf_add(e->out, lead, lead_len);
+    if (lead && !(body && word == first)) strbuf_add(e->out, lead, lead_len);
+    if (body) {                      // (its first token has the lead too)
+        e->pos = toks[word].start;
+        emit_with_fields(e, host, d.base, word, match_brace(toks, d.base->body) + 1);
+    }
 
     for (size_t k = 0; k < d.count; k++) {
         const ty_name_t *n = &d.names[k];
@@ -533,6 +614,8 @@ void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
             e->pos = token_end(e, d.names[k - 1].tail_end);
             skip_spaces_to(e, toks[n->first].start);
             if (e->out->len == before) strbuf_add_str(e->out, " ");
+        } else if (body) {
+            strbuf_add_str(e->out, "; ");
         }
         if (k == 0 || !one) {
             if (storage.len) {
@@ -709,6 +792,18 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
     if (n->kind == NODE_FUNC && (n->flags & NODE_CLIKE)) {
         emit_head(e, n, 0);
         next = n->kids[0]->first;
+    }
+    if (n->kind == NODE_FOR && emit_for_decl(e, n)) {    // { int i; for (; ...
+        next = n->kids[0]->last + 1;
+        for (size_t i = 1; i < n->kid_count; i++) {
+            node_t *kid = n->kids[i];
+            copy_tokens(e, next, kid->first);
+            emit_node(e, kid);
+            next = kid->last + 1;
+        }
+        copy_tokens(e, next, n->last + 1);
+        emit_for_end(e, n);
+        return;
     }
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];

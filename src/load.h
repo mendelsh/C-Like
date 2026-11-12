@@ -49,19 +49,19 @@ typedef struct {
 // after it stay (int a[..] = ...: the [..] goes, "a = ..." stays).
 #define CL_GONE "\x01"
 
-// A use of a generic inside another generic's body, written in terms of
-// its type names: [T]pair, [T]max(...), max(a, b) with T a, b.
+// A call of a generic inside another generic's body, with its types in
+// terms of that one's type names: max(a, b) with T a, b. In each
+// version's copy token tok is written as the version's name; with
+// `open`, the name, then open, then the token's own text (a receiver:
+// push__int + "(&" + x).
 typedef struct {
-    const node_t *outer;   // the generic whose body has the use
-    size_t first, last;    // the tokens to rewrite in each version's copy
-    int name_on_first;     // the version's name goes on the first token
-                           // (else the last), the rest become ""
-    const node_t *target;  // the generic used
+    const node_t *outer;   // the generic whose body has the call
+    size_t tok;
+    const node_t *target;  // the generic called
     const struct cl_file_t *target_owner;   // ... and its file
     const struct type_t **types;  // its types (trees), like T, T *, int
     size_t type_count;
-    char *suffix;          // written right after the version's name, or
-                           // NULL (a receiver: "(&x" for x.push(5))
+    char *open;            // or NULL
 } inner_use_t;
 
 // A text with types in it, put into a generic's copies: before (or
