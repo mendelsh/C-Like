@@ -12,12 +12,22 @@ enum {
     HAS_DEFER = 4,    // this node or a node inside it is a defer
     HAS_IMPORT = 8,   // this node or a node inside it is an import
     HAS_RETURN_LIST = 16, // ... is a return { ... }  (gets its type)
+    HAS_CLIKE = 32,   // ... has c-like types (NODE_CLIKE, see parser.h)
 };
 
 // Any of these: the node can't simply be copied.
-#define NEEDS_REWRITE (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST)
+#define NEEDS_REWRITE \
+    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE)
+
+// How emit_decl writes a declaration.
+enum {
+    DECL_NO_VALUES = 1,   // without its = values: int *p, n;
+    DECL_EXTERN = 2,      // with extern (a .h)
+    DECL_NO_INLINE = 4,   // without inline (see INLINE_ONE_COPY)
+};
 
 typedef struct {
+    const cl_file_t *file;
     const char *path;
     const char *src;
     const token_t *toks;
@@ -90,10 +100,22 @@ void skip_spaces_to(emitter_t *e, const char *to);
 // Writes the tokens of n, rewriting what needs rewriting inside it.
 void emit_node(emitter_t *e, node_t *n);
 
+// Writes the declaration in tokens first .. end - 1 (in node host: a
+// declaration, a function's head): the names with c-like types (a slice,
+// a generic struct, T) from their type trees, each as its own
+// declaration (int a[..], b;  ->  slice__int a; int b;); plain C is
+// copied. opts: DECL_...
+void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts);
+
+// Writes function func's head (up to its body's {).
+void emit_head(emitter_t *e, node_t *func, int opts);
+
 // Writes function func's return type (the tokens before its name, without
 // static / inline / extern / attributes; a generic copy's with its types)
-// to out. Returns 0 if it can't tell, e.g. for int (*f(void))(int).
-int return_type_text(emitter_t *e, const node_t *func, strbuf_t *out);
+// to out; with `name` a declaration of that type: "int name". Returns 0
+// if it can't tell, e.g. for int (*f(void))(int).
+int return_type_text(emitter_t *e, const node_t *func, const char *name,
+                     strbuf_t *out);
 
 // --- defer.c ---
 // Writes a function that uses defer.

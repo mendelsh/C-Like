@@ -120,8 +120,6 @@ void file_free(cl_file_t *f) {
         free(f->fn_types[i].text);
     }
     free(f->fn_types);
-    for (size_t i = 0; i < f->slice_use_count; i++) free(f->slice_uses[i].text);
-    free(f->slice_uses);
     for (size_t i = 0; i < f->inner_count; i++) {
         free(f->inner[i].types);
     }
@@ -700,9 +698,6 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
     }
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = type_rewrites(files[k]);   // b.set(x), a $f b
-    }
-    for (size_t k = 0; ok && !prog->names_only && k < n; k++) {
-        slice_names(files[k]);                                    // int[..]
     }
     for (size_t k = 0; ok && prog->methods && k < n; k++) {
         ok = generic_expand(files[k]);  // generics in generics

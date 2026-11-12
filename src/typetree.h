@@ -190,10 +190,35 @@ enum {
                     // types stay as written (their C text).
     TY_QUALS = 8,   // with TY_MEANT: const and volatile are written, on
                     // every level (a version's types: const char *)
+    TY_EMIT = 16,   // the C declaration that goes into the C output, for
+                    // a tree whose names are filled in: names by what
+                    // they mean, const kept, parameters with their names
+                    // (no default values), slices and generic structs as
+                    // their versions. An array's size is copied from its
+                    // tokens (see ty_set_writer).
 };
+
+// Writing C to emit (TY_EMIT), the printer copies some tokens: an
+// array's size. While a writer is set, it writes them (emit.c: with the
+// rewrites inside them). It returns 0 for tokens it leaves to the
+// printer.
+typedef int ty_writer_fn(void *ctx, const cl_file_t *f, size_t first,
+                         size_t end, strbuf_t *out);
+void ty_set_writer(ty_writer_fn *fn, void *ctx);
 
 // Writes type t with a name (or NULL for none): int (*name)[3].
 void ty_print(const type_t *t, const char *name, int flags, strbuf_t *out);
+
+// The same in two parts: the words before the declarator ("int"), and
+// the declarator ("(*name)[3]"). int a, *b; is one leaf, two
+// declarators.
+void ty_print_parts(const type_t *t, const char *name, int flags,
+                    strbuf_t *leaf, strbuf_t *declarator);
+
+// The words of a declaration that are not its type: static, typedef,
+// inline (not if no_inline), attributes. base: the declaration's
+// (ty_decl_t.base).
+void ty_storage_words(const type_t *base, int no_inline, strbuf_t *out);
 
 // Writes a whole declaration as it was written: static int a = 1, *b;
 void ty_print_decl(const ty_decl_t *d, strbuf_t *out);

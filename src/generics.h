@@ -56,6 +56,10 @@ void type_text_add(strbuf_t *b, const char *s, size_t n);
 char *generic_version_name(const cl_file_t *owner, const node_t *def,
                            char *const *types);
 
+// The same, from its types as trees.
+char *generic_version_name_of(const cl_file_t *owner, const node_t *def,
+                              const struct type_t *const *args);
+
 // The name token of generic def: the function's name, or the struct's
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);
@@ -93,7 +97,3 @@ const node_t *slice_generic(const char *name);
 
 // The C name of type elem's slice (elem[..]): slice__int. New memory.
 char *slice_version_name(const char *elem);
-
-// Writes the slice types' names (int[..] -> slice__int) into f->replace.
-// After type_rewrites: types.c reads the tokens as written.
-void slice_names(cl_file_t *f);

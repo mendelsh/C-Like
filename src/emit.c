@@ -2,6 +2,8 @@
 // defer is in defer.c.
 
 #include "emit_internal.h"
+#include "generics.h"
+#include "typeinfo.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +125,7 @@ static int decl_needs_const(const node_t *decl, const token_t *toks) {
 static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     if (needs_const) n->flags |= NEEDS_CONST;
     unsigned found = 0;
+    if (n->flags & NODE_CLIKE) found |= HAS_CLIKE;
     if (is_rotate(n, toks)) found |= HAS_ROTATE;
     if (n->kind == NODE_DEFER) found |= HAS_DEFER;
     if (n->kind == NODE_IMPORT || n->kind == NODE_MODULE) found |= HAS_IMPORT;
@@ -225,18 +228,9 @@ static const char *substitute_words(const emitter_t *e, const char *text) {
 
 const char *token_replacement(const emitter_t *e, size_t i) {
     if (e->generic) {
-        const token_t *t = &e->toks[i];
         if (i == e->generic_name_tok) return e->generic_name;
         for (size_t k = 0; k < e->version->map_count; k++) {   // [T]pair here
             if (e->version->map_tok[k] == i) return e->version->map_text[k];
-        }
-        if (t->kind == TOK_NAME) {
-            for (size_t k = 0; k < e->generic->name_count; k++) {
-                const token_t *p = &e->toks[e->generic->names[k]];
-                if (p->len == t->len && memcmp(p->start, t->start, t->len) == 0) {
-                    return e->generic_types[k];          // T -> int
-                }
-            }
         }
     }
     const char *r = e->replace ? e->replace[i] : NULL;
@@ -375,8 +369,248 @@ static void emit_rotate(emitter_t *e, node_t *n) {
     strbuf_add_str(e->out, ")");
 }
 
-int return_type_text(emitter_t *e, const node_t *func, strbuf_t *out) {
+// ------------------------------------------------------------------
+// Declarations and types written from their type trees (typetree.h)
+// ------------------------------------------------------------------
+
+// Tokens first .. end - 1 of node host: copied, going into the kids of
+// host (expressions) that need rewriting.
+static void emit_range(emitter_t *e, node_t *host, size_t first, size_t end) {
+    size_t next = first;
+    for (size_t i = 0; host && i < host->kid_count; i++) {
+        node_t *kid = host->kids[i];
+        if (kid->first < next || kid->last >= end) continue;
+        if (!(kid->flags & NEEDS_REWRITE)) continue;
+        copy_tokens(e, next, kid->first);
+        emit_node(e, kid);
+        next = kid->last + 1;
+    }
+    copy_tokens(e, next, end);
+}
+
+// In a generic's copy: t with T as the version's type.
+static const type_t *version_type(const emitter_t *e, const type_t *t) {
+    if (!e->version) return t;
+    return type_substitute(e->version->owner, e->version->def,
+                           (const type_t *const *)e->version->args, t);
+}
+
+// The printer's writer (ty_set_writer): an array's size is written by
+// the emitter, with the rewrites inside it.
+typedef struct writer_t {
+    emitter_t *e;
+    node_t *host;
+    struct writer_t *outer;
+} writer_t;
+
+static writer_t *writing;
+
+static int write_tokens(void *ctx, const cl_file_t *f, size_t first, size_t end,
+                        strbuf_t *out) {
+    writer_t *w = ctx;
+    emitter_t *e = w->e;
+    if (f != e->file) return 0;
+    strbuf_t *saved_out = e->out;
+    const char *saved_pos = e->pos;
+    e->out = out;
+    e->pos = e->toks[first].start;
+    emit_range(e, w->host, first, end);
+    e->out = saved_out;
+    e->pos = saved_pos;
+    return 1;
+}
+
+// The C of type t with a name (or NULL), in two parts (see
+// ty_print_parts).
+static void print_parts(emitter_t *e, node_t *host, const type_t *t,
+                        const char *name, strbuf_t *leaf, strbuf_t *decl) {
+    writer_t w = {e, host, writing};
+    writing = &w;
+    ty_set_writer(write_tokens, &w);
+    ty_print_parts(t, name, TY_EMIT, leaf, decl);
+    writing = w.outer;
+    ty_set_writer(writing ? write_tokens : NULL, writing);
+}
+
+// Adds the two parts as one declaration: "int" + "(*p)[3]".
+static void add_parts(strbuf_t *out, const strbuf_t *leaf, const strbuf_t *decl) {
+    if (leaf->len) strbuf_add(out, leaf->data, leaf->len);
+    if (!decl->len) return;
+    if (leaf->len && decl->data[0] != '[') strbuf_add_str(out, " ");
+    strbuf_add(out, decl->data, decl->len);
+}
+
+// What an earlier step wrote before token i's own text ("static " in a
+// static { } block, "f(&" for a receiver), or NULL. *len: its length.
+static const char *token_lead(const emitter_t *e, size_t i, size_t *len) {
+    const char *r = token_replacement(e, i);
+    const token_t *t = &e->toks[i];
+    size_t rl = r ? strlen(r) : 0;
+    if (rl <= t->len || memcmp(r + rl - t->len, t->start, t->len) != 0) return NULL;
+    if (!strchr(" ;(&*", r[rl - t->len - 1])) return NULL;   // (a module's C name)
+    *len = rl - t->len;
+    return r;
+}
+
+// ... and after it (", 2)" for default values), or NULL.
+static const char *token_trail(const emitter_t *e, size_t i) {
+    const char *r = token_replacement(e, i);
+    const token_t *t = &e->toks[i];
+    size_t rl = r ? strlen(r) : 0;
+    if (rl <= t->len || memcmp(r, t->start, t->len) != 0) return NULL;
+    return r + t->len;
+}
+
+static const char *token_end(const emitter_t *e, size_t i) {
+    return e->toks[i].start + e->toks[i].len;
+}
+
+// A type with no name (a cast, sizeof(T), a type in [ ]).
+static void emit_type(emitter_t *e, node_t *n) {
+    const type_t *t = version_type(e, type_written(e->file, n->first, n->last + 1));
+    if (!t) {
+        copy_tokens(e, n->first, n->last + 1);
+        return;
+    }
+    strbuf_t leaf = {0}, decl = {0};
+    print_parts(e, n, t, NULL, &leaf, &decl);
+    copy_to(e, e->toks[n->first].start);
+    add_parts(e->out, &leaf, &decl);
+    e->pos = token_end(e, n->last);
+    strbuf_free(&leaf);
+    strbuf_free(&decl);
+}
+
+// [int]max  ->  max__int
+static void emit_instance(emitter_t *e, node_t *n) {
+    const cl_file_t *owner;
+    const node_t *def = generic_lookup(e->file, n->name, 0, &owner);
+    const type_t *types[MAX_TYPE_PARAMS];
+    if (!def || n->kid_count != def->name_count || n->kid_count > MAX_TYPE_PARAMS) {
+        copy_tokens(e, n->first, n->last + 1);
+        return;
+    }
+    for (size_t k = 0; k < n->kid_count; k++) {
+        const node_t *kid = n->kids[k];
+        types[k] = version_type(e, type_written(e->file, kid->first, kid->last + 1));
+    }
+    char *name = generic_version_name_of(owner, def, types);
+    size_t len = 0;
+    const char *lead = token_lead(e, n->first, &len);
+    copy_to(e, e->toks[n->first].start);
+    if (lead) strbuf_add(e->out, lead, len);
+    strbuf_add_str(e->out, name);
+    const char *trail = token_trail(e, n->last);
+    if (trail) strbuf_add_str(e->out, trail);
+    e->pos = token_end(e, n->last);
+    free(name);
+}
+
+void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
+    const token_t *toks = e->toks;
+    ty_decl_t d;
+    if (!type_read_decl(e->file, first, end, &d)) {
+        emit_range(e, host, first, end);
+        return;
+    }
+    int clike = 0;
+    for (size_t k = 0; k < d.count; k++) {
+        if (ty_is_clike(d.names[k].type)) clike = 1;
+    }
+    if (!clike) {
+        // plain C: copied. The fields of a struct body are declarations
+        // of their own.
+        size_t next = first;
+        if (d.base->body != NO_TOKEN && d.base->tag != TAG_ENUM) {
+            size_t pos = d.base->body + 1, ff, fe;
+            while (ty_next_field(e->file, &pos, &ff, &fe)) {
+                emit_range(e, host, next, ff);
+                emit_decl(e, host, ff, fe, 0);
+                next = fe;
+            }
+        }
+        emit_range(e, host, next, end);
+        ty_decl_free(&d);
+        return;
+    }
+
+    // static, typedef, attributes: before each name
+    strbuf_t storage = {0};
+    if ((opts & DECL_EXTERN) && !(d.storage & TS_EXTERN)) strbuf_add_str(&storage, "extern");
+    {
+        strbuf_t words = {0};
+        ty_storage_words(d.base, opts & DECL_NO_INLINE, &words);
+        if (words.len) {
+            if (storage.len) strbuf_add_str(&storage, " ");
+            strbuf_add(&storage, words.data, words.len);
+        }
+        strbuf_free(&words);
+    }
+    // for (int s[..] = a, t[..] = b; ...): C allows one declaration there
+    int one = first >= 2 && tok_is(&toks[first - 1], "(") && tok_is(&toks[first - 2], "for");
+    size_t lead_len = 0;
+    const char *lead = token_lead(e, first, &lead_len);
+    copy_to(e, toks[first].start);
+    if (lead) strbuf_add(e->out, lead, lead_len);
+
+    for (size_t k = 0; k < d.count; k++) {
+        const ty_name_t *n = &d.names[k];
+        strbuf_t name = {0}, leaf = {0}, decl = {0};
+        if (n->name != NO_TOKEN) {
+            const char *r = token_replacement(e, n->name);
+            if (r) strbuf_add_str(&name, r);
+            else strbuf_add(&name, toks[n->name].start, toks[n->name].len);
+        }
+        print_parts(e, host, version_type(e, n->type), name.data, &leaf, &decl);
+        if (k > 0) {
+            // the , before it: each name is its own declaration
+            strbuf_add_str(e->out, one ? "," : ";");
+            size_t before = e->out->len;
+            e->pos = token_end(e, d.names[k - 1].tail_end);
+            skip_spaces_to(e, toks[n->first].start);
+            if (e->out->len == before) strbuf_add_str(e->out, " ");
+        }
+        if (k == 0 || !one) {
+            if (storage.len) {
+                strbuf_add(e->out, storage.data, storage.len);
+                strbuf_add_str(e->out, " ");
+            }
+            add_parts(e->out, &leaf, &decl);
+        } else if (decl.len) {
+            strbuf_add(e->out, decl.data, decl.len);
+        }
+        strbuf_free(&name);
+        strbuf_free(&leaf);
+        strbuf_free(&decl);
+
+        // then what follows it: = 1, : 3 (the value, unless left out)
+        size_t tail_end = n->tail_end;
+        if ((opts & DECL_NO_VALUES) && n->value != NO_TOKEN) tail_end = n->value;
+        if (n->end > first) e->pos = token_end(e, n->end - 1);
+        emit_range(e, host, n->end, tail_end);
+        if (tail_end != n->tail_end) e->pos = token_end(e, n->tail_end - 1);
+    }
+    emit_range(e, host, d.names[d.count - 1].tail_end, end);   // the ;
+    strbuf_free(&storage);
+    ty_decl_free(&d);
+}
+
+void emit_head(emitter_t *e, node_t *func, int opts) {
+    size_t end = func->kids[0]->first;
+    if (func->flags & NODE_CLIKE) emit_decl(e, func, func->first, end, opts);
+    else if (opts & DECL_NO_INLINE) copy_head(e, func->first, end);
+    else copy_tokens(e, func->first, end);
+}
+
+int return_type_text(emitter_t *e, const node_t *func, const char *name,
+                     strbuf_t *out) {
     if (!func || func->name == NO_TOKEN) return 0;
+    if (func->flags & NODE_CLIKE) {                  // from its type tree
+        const type_t *t = version_type(e, type_of_item(e->file, func, func->name));
+        if (!t || t->kind != TY_FUNC) return 0;
+        ty_print(t->elem, name, TY_EMIT, out);
+        return out->len > 0;
+    }
 
     for (size_t i = func->first; i < func->name; i++) {
         const token_t *t = &e->toks[i];
@@ -407,7 +641,12 @@ int return_type_text(emitter_t *e, const node_t *func, strbuf_t *out) {
         if (r) strbuf_add_str(out, r);
         else strbuf_add(out, t->start, t->len);
     }
-    return out->len > 0;
+    if (!out->len) return 0;
+    if (name) {
+        strbuf_add_str(out, " ");
+        strbuf_add_str(out, name);
+    }
+    return 1;
 }
 
 // return { ... };  ->  return (T){ ... };  with T the function's type
@@ -416,7 +655,7 @@ static void emit_return_list(emitter_t *e, node_t *n) {
     copy_tokens(e, n->first, list->first);           // return
     copy_to(e, e->toks[list->first].start);
     strbuf_t type = {0};
-    if (!return_type_text(e, e->func, &type)) {
+    if (!return_type_text(e, e->func, NULL, &type)) {
         emit_error(e, list->first, "can't tell this function's return type "
                    "for return { ... }; write it: return (type){ ... }");
     } else if (strcmp(type.data, "void") == 0) {
@@ -484,10 +723,29 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
         emit_return_list(e, n);
         return;
     }
+    // c-like types: written from their type trees
+    if (n->flags & NODE_CLIKE) {
+        if (n->kind == NODE_TYPE) {
+            emit_type(e, n);
+            return;
+        }
+        if (n->kind == NODE_INSTANCE) {
+            emit_instance(e, n);
+            return;
+        }
+        if (n->kind == NODE_DECL) {
+            emit_decl(e, n, n->first, n->last + 1, 0);
+            return;
+        }
+    }
 
     // Copy the tokens between the kids as-is; go into kids that need
     // rewriting.
     size_t next = n->first;
+    if (n->kind == NODE_FUNC && (n->flags & NODE_CLIKE)) {
+        emit_head(e, n, 0);
+        next = n->kids[0]->first;
+    }
     for (size_t i = 0; i < n->kid_count; i++) {
         node_t *kid = n->kids[i];
         if (!(kid->flags & NEEDS_REWRITE)) continue;
@@ -528,7 +786,7 @@ void begin_version(emitter_t *e, const instance_t *v, size_t name_tok) {
 static void emit_version_text(emitter_t *e, const instance_t *v, int prototype);
 
 void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
-    emitter_t z = {f->path, file_text(f), f->tokens.items, out, file_text(f),
+    emitter_t z = {f, f->path, file_text(f), f->tokens.items, out, file_text(f),
                    f->replace, NULL, 0, NULL, NULL, NULL, 0, NULL, 0, f->hidden,
                    INLINE_AS_WRITTEN};
     *e = z;
@@ -538,6 +796,8 @@ void emitter_init(emitter_t *e, const cl_file_t *f, strbuf_t *out) {
 // file's text, tokens and rewrites (its #line points there too).
 void emit_version(emitter_t *e, const instance_t *v, int prototype) {
     const cl_file_t *o = v->owner;
+    // (a generic of a file that is not written here, like clc's slices)
+    if (!o->marked) emit_mark((cl_file_t *)o);
     if (o->tokens.items == e->toks) {
         emit_version_text(e, v, prototype);
         return;
@@ -592,11 +852,8 @@ static void emit_version_text(emitter_t *e, const instance_t *v, int prototype) 
     const char *saved = e->pos;
     e->pos = first->start;
     begin_version(e, v, name_tok);
-    if (prototype && e->inline_way == INLINE_ONE_COPY) {
-        copy_head(e, item->first, item->kids[0]->first);     // no inline
-        strbuf_add_str(e->out, ";");
-    } else if (prototype) {
-        copy_tokens(e, item->first, item->kids[0]->first);   // up to the {
+    if (prototype) {                 // up to the {
+        emit_head(e, item, e->inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
         strbuf_add_str(e->out, ";");
     } else {
         emit_node(e, item);
@@ -633,6 +890,7 @@ void note_written(const char *name) {
 }
 
 unsigned emit_mark(cl_file_t *f) {
+    f->marked = 1;
     return mark(f->tree, f->tokens.items, 0);
 }
 

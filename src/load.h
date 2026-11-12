@@ -50,14 +50,6 @@ typedef struct {
 // after it stay (int a[..] = ...: the [..] goes, "a = ..." stays).
 #define CL_GONE "\x01"
 
-// A token's C text for slices (int a[..] -> slice__int a): written into
-// f->replace at the end (after types.c, which reads the tokens as
-// written). A "static " (static { }) or typedef before the token stays.
-typedef struct {
-    size_t tok;
-    char *text;
-} slice_use_t;
-
 // A function pointer type used as a generic's type: void (*)(int) is
 // written as the typedef fn__void_of_int, so T in a copy is one word.
 typedef struct {
@@ -90,6 +82,7 @@ typedef struct cl_file_t {
     token_list_t tokens;
     node_t *tree;        // NULL until parsed
     int done;            // 1 once the file and its imports are loaded
+    int marked;          // its nodes have the emitter's flags (emit_mark)
 
     // Modules (module.c):
     char *module;        // "bitset" if the file starts with #module bitset
@@ -142,9 +135,6 @@ typedef struct cl_file_t {
     instance_t *instances;         // generic versions used in this file
     size_t instance_count;
     size_t instance_cap;
-    slice_use_t *slice_uses;       // int[..] types (generics.c)
-    size_t slice_use_count;
-    size_t slice_use_cap;
     fn_type_t *fn_types;           // function pointer types of versions
     size_t fn_type_count;
     size_t fn_type_cap;

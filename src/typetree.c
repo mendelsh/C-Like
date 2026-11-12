@@ -671,6 +671,19 @@ int ty_next_field(const cl_file_t *f, size_t *pos, size_t *first, size_t *end) {
 // (only inside the printer) writing a type that is before the name:
 // the int[..] of int[..] f(void)
 #define TY_IN_PREFIX 256
+// (only inside the printer) storage words without inline
+#define TY_NO_INLINE 512
+// (only inside the printer, TY_EMIT) parameters without their names: a
+// function type inside another type
+#define TY_NO_NAMES 1024
+
+static ty_writer_fn *writer;
+static void *writer_ctx;
+
+void ty_set_writer(ty_writer_fn *fn, void *ctx) {
+    writer = fn;
+    writer_ctx = ctx;
+}
 
 static void print_type(const type_t *t, const char *name, int flags,
                        strbuf_t *out);
@@ -736,6 +749,7 @@ static void add_storage_words(strbuf_t *b, const type_t *t, int flags) {
             add_tokens(b, t->file, i, after, flags);
             i = after - 1;
         } else if (storage_flag(&toks[i])) {
+            if ((flags & TY_NO_INLINE) && storage_flag(&toks[i]) == TS_INLINE) continue;
             type_text_add(b, toks[i].start, toks[i].len);
         } else if (is_open(&toks[i])) {
             i = match(toks, i, t->end);
@@ -807,7 +821,7 @@ static int is_tag_word(const token_t *t) {
 // TY_MEANT: a leaf by what its names mean (see typetree.h). b is empty.
 static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
     int c = flags & TY_C;
-    int sub = flags & (TY_C | TY_MEANT | TY_QUALS);  // for the types in it
+    int sub = flags & (TY_C | TY_MEANT | TY_QUALS | TY_EMIT);   // for the types in it
     if (t->kind == TY_SLICE) {                       // int[..], slice__int
         strbuf_t elem = {0};
         print_type(t->elem, NULL, sub, &elem);
@@ -887,7 +901,11 @@ static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
         const token_t *n = &t->file->tokens.items[t->name];
         strbuf_add(b, n->start, n->len);
     } else if (t->base == T_NAMED || t->base == T_UNKNOWN) {
-        strbuf_add_str(b, "?");
+        if ((flags & TY_EMIT) && t->file && t->end > t->first) {
+            add_type_words(b, t, TY_C);              // typeof(x): as written
+        } else {
+            strbuf_add_str(b, "?");
+        }
     } else {                                         // unsigned long
         strbuf_add_str(b, c ? base_c_name(t->base) : base_text(t->base));
     }
@@ -990,12 +1008,22 @@ static void add_tail(const cl_file_t *f, const ty_name_t *n, int flags,
 
 // A function's parameters: (int a, char *b), (void), (int, ...).
 static void add_params(const type_t *t, strbuf_t *d, int flags) {
-    int sub = flags & ~TY_IN_PREFIX;
+    int sub = (flags & ~TY_IN_PREFIX) | TY_NO_NAMES;
     strbuf_add_str(d, "(");
     if (t->void_params) strbuf_add_str(d, "void");
     for (size_t k = 0; k < t->param_count; k++) {
         const ty_name_t *p = &t->params[k];
         if (k) strbuf_add_str(d, ", ");
+        if (flags & TY_EMIT) {                       // with its name
+            strbuf_t name = {0};
+            if (p->name != NO_TOKEN && !(flags & TY_NO_NAMES)) {
+                const token_t *n = &t->file->tokens.items[p->name];
+                strbuf_add(&name, n->start, n->len);
+            }
+            print_type(p->type, name.data, sub, d);
+            strbuf_free(&name);
+            continue;
+        }
         if (!(flags & TY_FULL)) {
             print_type(p->type, NULL, sub, d);
             continue;
@@ -1027,6 +1055,7 @@ static int is_leaf(const type_t *t, int flags) {
 static const type_t *add_declarator(const type_t *t, strbuf_t *d, int *flagp) {
     int star = 0;            // d starts with a *
     int flags = *flagp;
+    const type_t *top = t;
     for (;;) {
         *flagp = flags;
         int leaf = is_leaf(t, flags);
@@ -1047,7 +1076,9 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int *flagp) {
             } else {
                 // (restrict doesn't change a type, and headers differ)
                 strbuf_add_str(&s, "*");
-                if (!(flags & TY_MEANT) || (flags & TY_QUALS)) {
+                if (flags & TY_EMIT) {
+                    add_quals(&s, t->quals);
+                } else if (!(flags & TY_MEANT) || (flags & TY_QUALS)) {
                     add_quals(&s, t->quals & ~(unsigned)TQ_RESTRICT);
                 }
             }
@@ -1058,8 +1089,13 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int *flagp) {
             break;
         }
         case TY_ARRAY:
-            if (t->file) add_tokens(d, t->file, t->first, t->end, flags);
-            else strbuf_add_str(d, "[]");
+            if (!t->file) {
+                strbuf_add_str(d, "[]");
+            } else if (!(flags & TY_EMIT)) {
+                add_tokens(d, t->file, t->first, t->end, flags);
+            } else if (!writer || !writer(writer_ctx, t->file, t->first, t->end, d)) {
+                add_tokens(d, t->file, t->first, t->end, TY_C | TY_FULL);
+            }
             star = 0;
             break;
         case TY_SLICE:
@@ -1067,8 +1103,9 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int *flagp) {
             star = 0;
             break;
         case TY_FUNC:
-            if (flags & TY_MEANT) flags = TY_C;      // as its C text
-            add_params(t, d, flags);
+            if ((flags & TY_MEANT) && !(flags & TY_EMIT)) flags = TY_C;   // as its C text
+            // (only the declared function's parameters have names)
+            add_params(t, d, t == top ? flags : flags | TY_NO_NAMES);
             star = 0;
             break;
         default:
@@ -1097,8 +1134,28 @@ static void print_type(const type_t *t, const char *name, int flags,
     strbuf_free(&d);
 }
 
+static int print_flags(int flags) {
+    flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT;
+    if (flags & TY_EMIT) flags = TY_EMIT | TY_C | TY_MEANT | TY_QUALS;
+    return flags;
+}
+
 void ty_print(const type_t *t, const char *name, int flags, strbuf_t *out) {
-    print_type(t, name, flags & (TY_C | TY_FULL | TY_MEANT | TY_QUALS), out);
+    print_type(t, name, print_flags(flags), out);
+}
+
+void ty_print_parts(const type_t *t, const char *name, int flags,
+                    strbuf_t *leaf, strbuf_t *declarator) {
+    flags = print_flags(flags);
+    if (name) strbuf_add_str(declarator, name);
+    const type_t *l = add_declarator(t, declarator, &flags);
+    add_leaf(l, flags & ~TY_IN_PREFIX, leaf);
+}
+
+void ty_storage_words(const type_t *base, int no_inline, strbuf_t *out) {
+    if (base && base->file) {
+        add_storage_words(out, base, TY_C | TY_FULL | (no_inline ? TY_NO_INLINE : 0));
+    }
 }
 
 void ty_print_decl(const ty_decl_t *d, strbuf_t *out) {

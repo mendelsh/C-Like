@@ -342,6 +342,22 @@ static void scan_needs(const emitter_t *e, piece_t *p, size_t first,
     }
 }
 
+// The names used in C text (what a piece is written as): like
+// scan_needs, on the text's own tokens.
+static void text_needs(piece_t *p, const strbuf_t *text, int is_typedef) {
+    token_list_t list = {0};
+    quiet_errors++;
+    int ok = lex("", text->data ? text->data : "", text->len, &list);
+    quiet_errors--;
+    if (ok && list.count > 1) {
+        emitter_t on_text;
+        memset(&on_text, 0, sizeof on_text);
+        on_text.toks = list.items;
+        scan_needs(&on_text, p, 0, list.count - 2, NULL, is_typedef);
+    }
+    token_list_free(&list);
+}
+
 // Adds what declaration d declares and uses to p. Returns its part.
 static int decl_info(const emitter_t *e, piece_t *p, const node_t *d) {
     const token_t *toks = e->toks;
@@ -396,7 +412,18 @@ static int decl_info(const emitter_t *e, piece_t *p, const node_t *d) {
         add_name(p, s, n, is_typedef ? N_TYPEDEF : func ? N_FUNC : N_VAR);
         skip[t - d->first] = 1;
     }
-    scan_needs(e, p, d->first, d->last, skip, is_typedef);
+    if (d->flags & HAS_CLIKE) {
+        // c-like types: the names its C uses (pair__int for [int]pair)
+        emitter_t sub = *e;
+        strbuf_t text = {0};
+        sub.out = &text;
+        sub.pos = toks[d->first].start;
+        emit_node(&sub, (node_t *)d);
+        text_needs(p, &text, is_typedef);
+        strbuf_free(&text);
+    } else {
+        scan_needs(e, p, d->first, d->last, skip, is_typedef);
+    }
     free(skip);
 
     if (is_typedef || has_body) return PART_TYPE;
@@ -515,11 +542,14 @@ static void add_versions(order_t *o, size_t fi, size_t index) {
         }
         add_name(p, v->name, strlen(v->name), N_TAG);
         p->part = PART_TYPE;
-        // its fields, with T as its type
+        // the names its fields use, with T as its type
         emitter_t sub;
-        emitter_init(&sub, v->owner, o->out);
-        begin_version(&sub, v, version_name_tok(&sub, item));
-        scan_needs(&sub, p, item->first, item->last, NULL, 0);
+        strbuf_t text = {0};
+        emitter_init(&sub, v->owner, &text);
+        sub.no_line_marks = 1;
+        emit_version(&sub, v, 0);
+        text_needs(p, &text, 0);
+        strbuf_free(&text);
     }
 }
 
@@ -674,8 +704,7 @@ static void put_prototype(emitter_t *e, const node_t *n, int way) {
     }
     start_at(e, n->first);
     if (way == INLINE_STATIC) strbuf_add_str(e->out, "static ");
-    if (way == INLINE_ONE_COPY) copy_head(e, n->first, body->first);
-    else copy_tokens(e, n->first, body->first);
+    emit_head(e, (node_t *)n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
     strbuf_add_str(e->out, ";");
 }
 
@@ -690,6 +719,10 @@ static void put_version(emitter_t *e, const instance_t *v, int prototype, int wa
 // int *p = &x, n = 1;  ->  int *p, n;
 static void put_tentative(emitter_t *e, const node_t *d) {
     start_at(e, d->first);
+    if (d->flags & NODE_CLIKE) {                 // from its type trees
+        emit_decl(e, (node_t *)d, d->first, d->last + 1, DECL_NO_VALUES);
+        return;
+    }
     size_t next = d->first;
     for (size_t k = 0; k < d->kid_count; k++) {
         const node_t *v = d->kids[k];
@@ -874,8 +907,12 @@ static void put_extern(emitter_t *e, const node_t *d) {
         }
     }
     add_line_mark(e, e->toks[d->first].line);
-    strbuf_add_str(e->out, "extern ");
     e->pos = e->toks[d->first].start;
+    if (d->flags & NODE_CLIKE) {                 // from its type trees
+        emit_decl(e, (node_t *)d, d->first, d->last + 1, DECL_EXTERN | DECL_NO_VALUES);
+        return;
+    }
+    strbuf_add_str(e->out, "extern ");
     size_t next = d->first;
     for (size_t i = d->first; i <= d->last; i++) {
         const node_t *v = NULL;                  // a value starts here: left out
@@ -890,15 +927,6 @@ static void put_extern(emitter_t *e, const node_t *d) {
             next = v->last + 1;
             i = v->last;
             continue;
-        }
-        // int a[..], b;  was split (slice__int a; int b;): extern on each
-        const char *r = token_replacement(e, i);
-        if (r && strncmp(r, "; ", 2) == 0 && is_punct(&e->toks[i], ",")) {
-            copy_tokens(e, next, i);
-            strbuf_add_str(e->out, "; extern ");
-            strbuf_add_str(e->out, r + 2);
-            e->pos = e->toks[i].start + e->toks[i].len;
-            next = i + 1;
         }
     }
     copy_tokens(e, next, d->last + 1);

@@ -24,11 +24,6 @@ static char *copy_str(const char *s) {
     return b.data;
 }
 
-static void set_token(cl_file_t *f, size_t i, const char *text) {
-    free(f->replace[i]);
-    f->replace[i] = copy_str(text);
-}
-
 size_t generic_name_token(const cl_file_t *f, const node_t *def) {
     const node_t *item = def->kids[0];
     if (item->kind == NODE_FUNC) return item->name;
@@ -290,48 +285,9 @@ static void fail(walker_t *w, size_t tok, const char *msg) {
     w->failed = 1;
 }
 
-// [int]max: checks it, adds the version (once), rewrites it to max__int.
-static void version_use(walker_t *w, const node_t *n) {
-    cl_file_t *f = w->f;
-    const token_t *name = &f->tokens.items[n->name];
-    char msg[256];
-
-    const cl_file_t *owner;
-    const node_t *g = generic_lookup(f, n->name, 0, &owner);
-    if (!g) {
-        snprintf(msg, sizeof msg, "%.*s is not a generic function "
-                 "(one declared with [T] in front)", (int)name->len, name->start);
-        fail(w, n->name, msg);
-        return;
-    }
-    if (n->kid_count != g->name_count) {
-        snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
-                 (int)name->len, name->start, g->name_count,
-                 g->name_count == 1 ? "" : "s", n->kid_count);
-        fail(w, n->first, msg);
-        return;
-    }
-
-    const type_t *types[MAX_TYPE_PARAMS];
-    for (size_t i = 0; i < n->kid_count && i < MAX_TYPE_PARAMS; i++) {
-        types[i] = type_written(f, n->kids[i]->first, n->kids[i]->last + 1);
-        if (!types[i]) {
-            fail(w, n->kids[i]->first, "expected a type in [ ]");
-            return;
-        }
-    }
-    if (w->in_generic) {
-        // [T]max inside a generic: made per version (generic_expand)
-        generic_inner_use(f, f->tree->kids[w->item], n->first, n->last, 1,
-                          owner, g, types, n->kid_count);
-        return;
-    }
-    const char *cname = generic_version(f, owner, g, types, w->item);
-
-    // [int]max  ->  max__int
-    set_token(f, n->first, cname);
-    for (size_t i = n->first + 1; i <= n->last; i++) set_token(f, i, "");
-}
+static void check_types(walker_t *w, const type_t *t, size_t at);
+static void check_name(walker_t *w, const ty_name_t *n, size_t at);
+static void tree_versions(cl_file_t *f, const type_t *t, size_t item);
 
 char *generic_version_name(const cl_file_t *owner, const node_t *def,
                            char *const *types) {
@@ -350,6 +306,21 @@ char *generic_version_name(const cl_file_t *owner, const node_t *def,
         free(word);
     }
     return cname.data;
+}
+
+char *generic_version_name_of(const cl_file_t *owner, const node_t *def,
+                              const type_t *const *args) {
+    char *texts[MAX_TYPE_PARAMS];
+    size_t count = def->name_count < MAX_TYPE_PARAMS ? def->name_count : MAX_TYPE_PARAMS;
+    for (size_t i = 0; i < count; i++) {
+        strbuf_t b = {0};
+        if (owner == cl_slices) type_elem_c_spelling(args[i], &b);
+        else type_c_spelling(args[i], &b);
+        texts[i] = b.data;
+    }
+    char *name = generic_version_name(owner, def, texts);
+    for (size_t i = 0; i < count; i++) free(texts[i]);
+    return name;
 }
 
 // The versions the types in tree t need: [int]pair, int[..] (also
@@ -418,87 +389,6 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
     return f->instances[f->instance_count - 1].name;
 }
 
-static void visit(walker_t *w, const node_t *n) {
-    if (n->kind == NODE_INSTANCE) {
-        version_use(w, n);
-        return;
-    }
-    // max(a, b): types.c works out T from the arguments
-    const cl_file_t *owner;
-    if (n->kind == NODE_CALL && n->kids[0]->kind == NODE_NAME &&
-        generic_lookup(w->f, n->kids[0]->first, 0, &owner)) {
-        for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
-        return;
-    }
-    if (n->kind == NODE_NAME) {
-        const token_t *t = &w->f->tokens.items[n->first];
-        if (generic_lookup(w->f, n->first, 0, &owner)) {
-            char msg[256];
-            snprintf(msg, sizeof msg, "%.*s is generic: write which version, "
-                     "like [int]%.*s(...)", (int)t->len, t->start,
-                     (int)t->len, t->start);
-            fail(w, n->first, msg);
-        }
-        return;
-    }
-    for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
-}
-
-// The token closing the bracket at `open`.
-static size_t match_bracket(const token_t *toks, size_t open) {
-    int depth = 0;
-    for (size_t i = open;; i++) {
-        const token_t *t = &toks[i];
-        if (t->kind == TOK_EOF) return i;
-        if (t->kind != TOK_PUNCT) continue;
-        if (tok_is(t, "(") || tok_is(t, "[") || tok_is(t, "{")) depth++;
-        if ((tok_is(t, ")") || tok_is(t, "]") || tok_is(t, "}")) && --depth == 0) {
-            return i;
-        }
-    }
-}
-
-// [int, char *]record (a generic struct used as a type), at token i:
-// adds the version and rewrites the tokens to record__int__char_p.
-// Returns the token after it.
-static size_t struct_use(walker_t *w, size_t open, size_t close,
-                         const cl_file_t *owner, const node_t *def) {
-    cl_file_t *f = w->f;
-    const token_t *toks = f->tokens.items;
-    size_t name = close + 1;
-    char msg[256];
-
-
-    // [int, char *]record as a tree: its types
-    type_t *t = ty_read_type(f, generic_def_of(f, open), open, name + 1);
-    if (!t || t->kind != TY_GENERIC) {
-        fail(w, open, "expected a type in [ ]");
-        return name + 1;
-    }
-    if (t->arg_count != def->name_count) {
-        snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
-                 (int)toks[name].len, toks[name].start, def->name_count,
-                 def->name_count == 1 ? "" : "s", t->arg_count);
-        fail(w, open, msg);
-        return name + 1;
-    }
-    type_resolve(t);
-    const type_t *const *types = (const type_t *const *)t->args;
-
-    if (w->in_generic) {
-        // [T]pair inside a generic: made per version (generic_expand)
-        generic_inner_use(f, f->tree->kids[w->item], open, name, 0, owner, def,
-                          types, t->arg_count);
-    } else {
-        // [int, char *]record  ->  record__int__char_p  (the name on the
-        // last token, so the space after it stays: "... r")
-        const char *cname = generic_version(f, owner, def, types, w->item);
-        for (size_t i = open; i < name; i++) set_token(f, i, "");
-        set_token(f, name, cname);
-    }
-    return name + 1;
-}
-
 // ------------------------------------------------------------------
 // Slices: T[..] is [T]slice from clc's slice code
 // ------------------------------------------------------------------
@@ -522,583 +412,258 @@ char *slice_version_name(const char *elem) {
     return generic_version_name(cl_slices, def, types);
 }
 
-static int in_words(const token_t *t, const char *const *words, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        if (tok_is(t, words[i])) return 1;
-    }
-    return 0;
-}
-
-// Where the type before the [..] at `open` starts (not before `min`):
-// int, const char *, struct point, unsigned long, ops.num, [int]pair,
-// int[..] (a slice of slices). `open` if there is none.
-static size_t slice_elem_start(const token_t *toks, size_t open, size_t min) {
-    static const char *const type_words[] = {
-        "void", "char", "short", "int", "long", "float", "double", "signed",
-        "unsigned", "_Bool", "bool", "_Complex", "__int128", "struct", "union",
-        "enum", "const", "volatile", "restrict", "__restrict", "_Atomic",
-    };
-    size_t i = open;
-    int names = 0;                  // a typedef / tag / module type name seen
-    while (i > min) {
-        const token_t *t = &toks[i - 1];
-        if (t->kind == TOK_PUNCT && tok_is(t, "*")) {
-            i--;
-        } else if (t->kind == TOK_PUNCT && tok_is(t, "]")) {
-            // [..] before: a slice of slices; [int] before a name: [int]pair
-            size_t o = i - 1;
-            int depth = 0;
-            for (;;) {
-                if (toks[o].kind == TOK_PUNCT && tok_is(&toks[o], "]")) depth++;
-                if (toks[o].kind == TOK_PUNCT && tok_is(&toks[o], "[") && --depth == 0) break;
-                if (o == min) return i;
-                o--;
-            }
-            if (o + 2 == i - 1 && tok_is(&toks[o + 1], "..")) {
-                i = o;
-            } else if (names && toks[i].kind == TOK_NAME) {
-                return o;                            // [int]pair[..]
-            } else {
-                return i;
-            }
-        } else if (t->kind == TOK_NAME) {
-            if (in_words(t, type_words, sizeof type_words / sizeof type_words[0])) {
-                i--;
-            } else if (!names && !is_type_word(t)) {
-                names = 1;                           // point, size_t, ops.num
-                i--;
-            } else {
-                return i;                            // static, a second name
-            }
-        } else {
-            return i;
-        }
-    }
-    return i;
-}
-
-// A token's C text so far: its replacement, or as written.
-static void add_token_text(const cl_file_t *f, size_t i, strbuf_t *b) {
-    const token_t *t = &f->tokens.items[i];
-    const char *r = f->replace ? f->replace[i] : NULL;
-    if (r && !r[0]) return;                          // [int]pair: only "pair__int"
-    if (r) type_text_add(b, r, strlen(r));
-    else type_text_add(b, t->start, t->len);
-}
-
-// Token tok of f gets C text `text` at the end (slice_names).
-static void slice_set(cl_file_t *f, size_t tok, const char *text) {
-    if (f->slice_use_count == f->slice_use_cap) {
-        f->slice_use_cap = f->slice_use_cap ? f->slice_use_cap * 2 : 8;
-        slice_use_t *l = realloc(f->slice_uses, f->slice_use_cap * sizeof *l);
-        if (!l) {
-            fprintf(stderr, "clc: out of memory\n");
-            exit(1);
-        }
-        f->slice_uses = l;
-    }
-    f->slice_uses[f->slice_use_count++] = (slice_use_t){tok, copy_str(text)};
-}
+// ------------------------------------------------------------------
+// The types of a file: its c-like ones are checked, their nodes marked
+// (NODE_CLIKE: emit.c writes them from their trees), their versions made
+// ------------------------------------------------------------------
 
 static int is_punct_tok(const token_t *t, const char *s) {
     return t->kind == TOK_PUNCT && tok_is(t, s);
 }
 
-// [..] at i?
-static int slice_mark_at(const token_t *toks, size_t i) {
-    return is_punct_tok(&toks[i], "[") && is_punct_tok(&toks[i + 1], "..") &&
-           is_punct_tok(&toks[i + 2], "]");
-}
-
-// The slice version for element type elem: its name (owned by f).
-static const char *slice_name_for(walker_t *w, const type_t *elem) {
-    const type_t *types[1] = {elem};
-    return generic_version(w->f, cl_slices, slice_generic("slice"), types, w->item);
-}
-
-// Tokens first..last (a type) are written as the slice of elem: the
-// name on the last one, the rest "". In a generic, per version.
-static void slice_type_tokens(walker_t *w, size_t first, size_t last,
-                              const type_t *elem) {
-    if (w->in_generic) {
-        const type_t *types[1] = {elem};
-        generic_inner_use(w->f, w->f->tree->kids[w->item], first, last, 0, cl_slices,
-                          slice_generic("slice"), types, 1);
-        return;
-    }
-    const char *name = slice_name_for(w, elem);
-    for (size_t i = first; i < last; i++) slice_set(w->f, i, "");
-    slice_set(w->f, last, name);
-}
-
-// A type with no name: elem[..] with the [ at `open` (a cast, sizeof,
-// [int[..]]max, a return type int[..] f()). Its tokens recorded.
-static void slice_use(walker_t *w, size_t open, size_t min) {
+// [int]max: checks it and adds the version (once). emit.c writes it as
+// max__int.
+static void version_use(walker_t *w, node_t *n) {
     cl_file_t *f = w->f;
-    const token_t *toks = f->tokens.items;
-    size_t first = slice_elem_start(toks, open, min);
-    if (first == open) {
-        fail(w, open, "expected a type before [..], like int[..]");
+    const token_t *name = &f->tokens.items[n->name];
+    char msg[256];
+
+    const cl_file_t *owner;
+    const node_t *g = generic_lookup(f, n->name, 0, &owner);
+    if (!g) {
+        snprintf(msg, sizeof msg, "%.*s is not a generic function "
+                 "(one declared with [T] in front)", (int)name->len, name->start);
+        fail(w, n->name, msg);
         return;
     }
+    if (n->kid_count != g->name_count) {
+        snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
+                 (int)name->len, name->start, g->name_count,
+                 g->name_count == 1 ? "" : "s", n->kid_count);
+        fail(w, n->first, msg);
+        return;
+    }
+
+    const type_t *types[MAX_TYPE_PARAMS];
+    for (size_t i = 0; i < n->kid_count && i < MAX_TYPE_PARAMS; i++) {
+        types[i] = type_written(f, n->kids[i]->first, n->kids[i]->last + 1);
+        if (!types[i]) {
+            fail(w, n->kids[i]->first, "expected a type in [ ]");
+            return;
+        }
+        check_types(w, types[i], n->kids[i]->first);
+    }
+    n->flags |= NODE_CLIKE;
+    // (inside a generic: made per version, see generic_expand)
+    if (!w->in_generic && !w->failed) generic_version(f, owner, g, types, w->item);
+}
+
+// The types in tree t (of the name at token `at`, or where it starts):
+// says what is wrong with them, or not supported yet.
+static void check_types(walker_t *w, const type_t *t, size_t at) {
+    const token_t *toks = w->f->tokens.items;
+    char msg[256];
+    for (; t && !w->failed; t = t->elem) {
+        for (size_t k = 0; k < t->param_count; k++) {
+            const ty_name_t *p = &t->params[k];
+            check_name(w, p, p->name != NO_TOKEN ? p->name : t->first);
+        }
+        for (size_t k = 0; k < t->arg_count; k++) check_types(w, t->args[k], at);
+        if (t->kind == TY_GENERIC && !t->def_file && t->file == w->f) {
+            const cl_file_t *owner;
+            const node_t *def = generic_lookup(w->f, t->name, 1, &owner);
+            const token_t *name = &toks[t->name];
+            if (!def) {
+                snprintf(msg, sizeof msg, "%.*s is not a generic struct (one "
+                         "declared with [T] in front)", (int)name->len, name->start);
+                fail(w, t->name, msg);
+            } else {
+                snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
+                         (int)name->len, name->start, def->name_count,
+                         def->name_count == 1 ? "" : "s", t->arg_count);
+                fail(w, t->open, msg);
+            }
+        }
+        if (t->kind != TY_SLICE || !t->elem) continue;
+        const type_t *base = t->elem;
+        while (base->elem) base = base->elem;
+        if (t->elem->kind == TY_ARRAY) {
+            fail(w, at, "a slice of arrays (int a[..][3]) is not supported yet");
+        } else if (w->in_generic && t->elem->kind == TY_SLICE) {
+            fail(w, at, "a slice of slices inside a generic is not supported yet");
+        } else if (w->in_generic && base->kind == TY_GENERIC) {
+            fail(w, at, "a slice of a generic struct inside a generic is not "
+                 "supported yet");
+        }
+    }
+}
+
+// One declared name (or a parameter) and its type.
+static void check_name(walker_t *w, const ty_name_t *n, size_t at) {
+    const token_t *toks = w->f->tokens.items;
+    const type_t *t = n->type;
     // int[..] a: a declaration has the [..] after the name, like an array
-    const token_t *after = &toks[open + 3];
-    if (after->kind == TOK_NAME && !is_punct_tok(&toks[open + 4], "(")) {
+    if (n->name != NO_TOKEN && t->kind == TY_SLICE && t->prefix && t->file == w->f) {
+        const type_t *base = t;
+        while (base->elem) base = base->elem;
         strbuf_t type = {0};
-        for (size_t i = first; i < open; i++) {
+        for (size_t i = base->first; i < t->first; i++) {
+            static const char *const storage[] = {
+                "static", "extern", "typedef", "inline", "__inline", "register",
+                "auto", "_Thread_local", "thread_local", "constexpr", "_Noreturn",
+                "__extension__",
+            };
+            int skip = 0;
+            for (size_t k = 0; k < sizeof storage / sizeof storage[0]; k++) {
+                if (toks[i].kind == TOK_NAME && tok_is(&toks[i], storage[k])) skip = 1;
+            }
+            if (skip) continue;
             if (type.len) strbuf_add_str(&type, " ");
             strbuf_add(&type, toks[i].start, toks[i].len);
         }
         char msg[256];
         snprintf(msg, sizeof msg, "write %s %.*s[..]: the [..] goes after the "
-                 "name, like an array's size", type.data, (int)after->len, after->start);
+                 "name, like an array's size", type.data ? type.data : "",
+                 (int)toks[n->name].len, toks[n->name].start);
         strbuf_free(&type);
-        fail(w, open, msg);
+        fail(w, t->first, msg);
         return;
     }
-
-    for (size_t i = first; i < open && w->in_generic; i++) {
-        if (is_punct_tok(&toks[i], "[")) {
-            fail(w, i, tok_is(&toks[i + 1], "..")
-                 ? "a slice of slices inside a generic is not supported yet"
-                 : "a slice of a generic struct inside a generic is not "
-                   "supported yet");
-            return;
-        }
-    }
-    // elem[..] as a tree: its element type (a [..] inside it: a slice too)
-    const type_t *t = type_written(f, first, open + 3);
-    if (!t || t->kind != TY_SLICE) {
-        fail(w, open, "expected a type before [..], like int[..]");
-        return;
-    }
-    slice_type_tokens(w, first, open + 2, t->elem);
+    check_types(w, t, at);
 }
 
-static int is_storage_word(const token_t *t) {
-    static const char *const words[] = {
-        "static", "extern", "typedef", "inline", "__inline", "register", "auto",
-        "_Thread_local", "thread_local", "constexpr", "_Noreturn", "__extension__",
-    };
-    return t->kind == TOK_NAME && in_words(t, words, sizeof words / sizeof words[0]);
+// The slice a name's type starts with, under its arrays and *: int
+// a[3][..] is an array of slices. NULL if there is none.
+static const type_t *top_slice(const type_t *t) {
+    while (t && (t->kind == TY_ARRAY || t->kind == TY_POINTER)) t = t->elem;
+    return t && t->kind == TY_SLICE ? t : NULL;
 }
 
-static int is_qualifier_word(const token_t *t) {
-    return t->kind == TOK_NAME && (tok_is(t, "const") || tok_is(t, "volatile") ||
-                                   tok_is(t, "restrict") || tok_is(t, "__restrict"));
-}
-
-// One declarator of a declaration: int *a[3][..]  /  int (*p)[..]
-typedef struct {
-    size_t first, end;     // its tokens (after the , before it)
-    size_t name;
-    size_t start;          // where it starts: its * and (
-    size_t stars_end;      // its element's *: start .. stars_end - 1
-    size_t groups;         // its first [ after the name (and the ) of (*p))
-    int slices;            // how many [..] (the last ones)
-    int bad;               // [..] before an array size: int a[..][3]
-} declarator_t;
-
-static void read_declarator(const token_t *toks, size_t first, size_t end,
-                            declarator_t *d) {
-    memset(d, 0, sizeof *d);
-    d->first = first;
-    d->end = end;
-    d->name = declarator_name(toks, first, end);
-    if (d->name == NO_TOKEN) return;
-    size_t i = d->name;
-    while (i > first && (is_punct_tok(&toks[i - 1], "*") || is_punct_tok(&toks[i - 1], "(") ||
-                         is_qualifier_word(&toks[i - 1]))) {
-        i--;
-    }
-    d->start = i;
-    d->stars_end = d->name;
-    for (size_t k = i; k < d->name; k++) {           // int *(*p)[..]: up to the (
-        if (is_punct_tok(&toks[k], "(")) {
-            d->stars_end = k;
-            break;
-        }
-    }
-    size_t j = d->name + 1;
-    while (j < end && is_punct_tok(&toks[j], ")")) j++;
-    d->groups = j;
-    int sized = 0;
-    while (j < end && is_punct_tok(&toks[j], "[")) {
-        if (slice_mark_at(toks, j)) {
-            d->slices++;
-            j += 3;
-        } else {
-            if (d->slices) d->bad = 1;
-            sized = 1;
-            j = match_bracket(toks, j) + 1;
-        }
-    }
-    (void)sized;
-}
-
-static void slice_params(walker_t *w, size_t open, char *done);
-
-// The slice of the name at token `name` in declaration d: int a[3][..]
-// is an array of slices, int (*p)[..] a pointer to one. NULL if none.
-static const type_t *slice_of_name(const ty_decl_t *d, size_t name) {
-    for (size_t k = 0; k < d->count; k++) {
-        if (d->names[k].name != name) continue;
-        const type_t *t = d->names[k].type;
-        while (t && (t->kind == TY_ARRAY || t->kind == TY_POINTER)) t = t->elem;
-        return t && t->kind == TY_SLICE ? t : NULL;
-    }
-    return NULL;
-}
-
-// A declaration toks[first .. end-1] (without its ;). alone: it can't be
-// split into two (a for's first part). Its [..] tokens are marked done.
-static void slice_decl(walker_t *w, size_t first, size_t end, int alone, char *done) {
+// The declaration in tokens first .. end - 1 (in node host: a
+// declaration, a function's head, a struct's field). Returns 1 if it has
+// c-like types.
+static int decl_use(walker_t *w, node_t *host, size_t first, size_t end) {
     cl_file_t *f = w->f;
     const token_t *toks = f->tokens.items;
-    if (first >= end) return;
+    ty_decl_t d;
+    if (!type_read_decl(f, first, end, &d)) return 0;    // (a macro: copied)
 
-    // the declarators, split at , (not inside brackets)
-    declarator_t ds[64];
-    size_t n = 0, part = first;
-    for (size_t i = first; i <= end && n < 64; i++) {
-        if (i < end && toks[i].kind == TOK_PUNCT &&
-            (tok_is(&toks[i], "(") || tok_is(&toks[i], "[") || tok_is(&toks[i], "{"))) {
-            i = match_bracket(toks, i);
-            continue;
-        }
-        if (i == end || is_punct_tok(&toks[i], ",")) {
-            read_declarator(toks, part, i, &ds[n++]);
-            part = i + 1;
+    int clike = 0;
+    for (size_t k = 0; k < d.count && !w->failed; k++) {
+        const ty_name_t *n = &d.names[k];
+        check_name(w, n, n->name != NO_TOKEN ? n->name : first);
+        if (ty_is_clike(n->type)) clike = 1;
+    }
+    // the fields of a struct body are declarations too
+    int fields = 0;
+    if (d.base->body != NO_TOKEN && d.base->tag != TAG_ENUM) {
+        size_t pos = d.base->body + 1, ff, fe;
+        while (!w->failed && ty_next_field(f, &pos, &ff, &fe)) {
+            if (decl_use(w, host, ff, fe)) fields = 1;
         }
     }
-    // struct bodies (struct bag { ... } b;  or no name after it): their
-    // fields
-    for (size_t i = first; i < end; i++) {
-        if (is_punct_tok(&toks[i], "=")) break;            // a value from here
-        if (toks[i].kind == TOK_PUNCT && (tok_is(&toks[i], "(") || tok_is(&toks[i], "["))) {
-            i = match_bracket(toks, i);
-            continue;
-        }
-        if (is_punct_tok(&toks[i], "{")) {
-            size_t close = match_bracket(toks, i), fpart = i + 1;
-            for (size_t k = i + 1; k <= close; k++) {
-                if (k < close && toks[k].kind == TOK_PUNCT &&
-                    (tok_is(&toks[k], "(") || tok_is(&toks[k], "[") || tok_is(&toks[k], "{"))) {
-                    k = match_bracket(toks, k);
-                    continue;
+    size_t at = d.count && d.names[0].name != NO_TOKEN ? d.names[0].name : first;
+    if (clike && !w->failed) {
+        // C writes each name of a c-like declaration on its own
+        // (int a[..], b;  ->  slice__int a; int b;). Where it can't:
+        int in_for = first >= 2 && is_punct_tok(&toks[first - 1], "(") &&
+                     toks[first - 2].kind == TOK_NAME && tok_is(&toks[first - 2], "for");
+        if (d.base->body != NO_TOKEN) {
+            fail(w, at, "write the struct on its own: its declaration has "
+                 "slices and other names");
+        } else if (in_for) {                     // one declaration only
+            strbuf_t leaf0 = {0};
+            for (size_t k = 0; k < d.count && !w->failed; k++) {
+                strbuf_t leaf = {0}, decl = {0};
+                ty_print_parts(d.names[k].type, NULL, TY_EMIT, &leaf, &decl);
+                if (k == 0) {
+                    strbuf_add(&leaf0, leaf.data ? leaf.data : "", leaf.len);
+                } else if (leaf.len != leaf0.len ||
+                           (leaf.len && memcmp(leaf.data, leaf0.data, leaf.len) != 0)) {
+                    fail(w, at, "declare the slice before the for: here C "
+                         "allows one declaration only");
                 }
-                if (k == close || is_punct_tok(&toks[k], ";")) {
-                    slice_decl(w, fpart, k, 0, done);
-                    fpart = k + 1;
-                }
+                strbuf_free(&leaf);
+                strbuf_free(&decl);
             }
-            i = close;
+            strbuf_free(&leaf0);
         }
-    }
-    if (n == 0 || ds[0].name == NO_TOKEN) return;
-    size_t sfirst = first, send = ds[0].start;      // the type: static int
-    int slices = 0, plain = 0;
-    for (size_t k = 0; k < n; k++) {
-        if (ds[k].name == NO_TOKEN) continue;
-        if (is_punct_tok(&toks[ds[k].groups], "(")) {       // a function: f(int s[..])
-            slice_params(w, ds[k].groups, done);
-            plain++;
-            continue;
-        }
-        if (ds[k].slices) slices++;
-        else plain++;
-    }
-    if (!slices) return;
-
-    // each slice declarator: its type's name (slice__int, slice__slice__int)
-    const char *names[64] = {0};
-    const type_t *elem0 = NULL;
-    ty_decl_t trees;
-    if (!type_read_decl(f, first, end, &trees)) memset(&trees, 0, sizeof trees);
-    for (size_t k = 0; k < n; k++) {
-        declarator_t *d = &ds[k];
-        if (!d->slices) continue;
-        for (size_t j = d->groups; j < d->end; j++) {
-            if (slice_mark_at(toks, j)) {
-                done[j] = done[j + 1] = done[j + 2] = 1;
-                j += 2;
-            }
-        }
-        if (d->bad) {
-            fail(w, d->name, "a slice of arrays (int a[..][3]) is not supported yet");
-            ty_decl_free(&trees);
-            return;
-        }
-        const type_t *slice = slice_of_name(&trees, d->name);
-        if (!slice) {
-            fail(w, d->name, "clc can't read this declaration");
-            ty_decl_free(&trees);
-            return;
-        }
-        if (w->in_generic) {
-            if (d->slices > 1 || n > 1) {
-                fail(w, d->name, d->slices > 1
-                     ? "a slice of slices inside a generic is not supported yet"
-                     : "inside a generic, declare each slice on its own");
-                ty_decl_free(&trees);
-                return;
-            }
-            elem0 = slice->elem;
-            break;
-        }
-        names[k] = slice_name_for(w, slice->elem);   // (and the slices in it)
-    }
-    ty_decl_free(&trees);
-
-    // the type's own tokens (not static, typedef ...)
-    size_t tfirst = NO_TOKEN, tlast = NO_TOKEN;
-    for (size_t i = sfirst; i < send; i++) {
-        if (is_storage_word(&toks[i])) continue;
-        if (tfirst == NO_TOKEN) tfirst = i;
-        tlast = i;
-    }
-    if (tfirst == NO_TOKEN) {
-        fail(w, ds[0].name, "expected a type before the name");
-        return;
-    }
-    // what each declarator drops: its element's * and its [..]
-    for (size_t k = 0; k < n; k++) {
-        declarator_t *d = &ds[k];
-        if (!d->slices) continue;
-        for (size_t i = d->start; i < d->stars_end; i++) slice_set(f, i, "");
-        for (size_t j = d->groups; j < d->end; j++) {
-            if (slice_mark_at(toks, j)) {
-                slice_set(f, j, CL_GONE);
-                slice_set(f, j + 1, CL_GONE);
-                slice_set(f, j + 2, CL_GONE);
-                j += 2;
+        for (size_t k = 0; k < d.count && !w->failed && w->in_generic && d.count > 1; k++) {
+            if (top_slice(d.names[k].type)) {
+                fail(w, d.names[k].name != NO_TOKEN ? d.names[k].name : first,
+                     "inside a generic, declare each slice on its own");
             }
         }
     }
-    if (w->in_generic) {                             // T s[..]
-        slice_type_tokens(w, tfirst, tlast, elem0);
-        return;
+    // the versions its types need (inside a generic: per version, see
+    // generic_expand)
+    for (size_t k = 0; k < d.count && !w->failed && !w->in_generic; k++) {
+        tree_versions(f, d.names[k].type, w->item);
     }
-    int same = !plain;
-    for (size_t k = 1; k < n && same; k++) same = strcmp(names[k], names[0]) == 0;
-    if (same) {                                      // int a[..], b[..]
-        for (size_t i = tfirst; i < tlast; i++) {
-            if (!is_storage_word(&toks[i])) slice_set(f, i, "");
-        }
-        slice_set(f, tlast, names[0]);
-        return;
-    }
-
-    // int a[..], b;  ->  slice__int a; int b;
-    char msg[160];
-    if (alone) {
-        fail(w, ds[0].name, "declare the slice before the for: here C allows "
-             "one declaration only");
-        return;
-    }
-    for (size_t i = sfirst; i < send; i++) {
-        if (is_punct_tok(&toks[i], "{")) {
-            snprintf(msg, sizeof msg, "write the struct on its own: its "
-                     "declaration has slices and other names");
-            fail(w, ds[0].name, msg);
-            return;
-        }
-    }
-    strbuf_t storage = {0}, full = {0};
-    for (size_t i = sfirst; i < send; i++) {
-        add_token_text(f, i, &full);
-        if (is_storage_word(&toks[i])) add_token_text(f, i, &storage);
-    }
-    if (names[0]) {
-        for (size_t i = tfirst; i < tlast; i++) {
-            if (!is_storage_word(&toks[i])) slice_set(f, i, "");
-        }
-        slice_set(f, tlast, names[0]);
-    }
-    for (size_t k = 1; k < n; k++) {
-        strbuf_t b = {0};
-        strbuf_add_str(&b, "; ");
-        if (names[k]) {
-            if (storage.data) {
-                strbuf_add_str(&b, storage.data);
-                strbuf_add_str(&b, " ");
-            }
-            strbuf_add_str(&b, names[k]);
-        } else {
-            strbuf_add_str(&b, full.data);
-        }
-        slice_set(f, ds[k].first - 1, b.data);       // the , before it
-        strbuf_free(&b);
-    }
-    strbuf_free(&storage);
-    strbuf_free(&full);
+    ty_decl_free(&d);
+    return clike || fields;
 }
 
-// The parameters in the ( ) at open: each one a declaration.
-static void slice_params(walker_t *w, size_t open, char *done) {
-    const token_t *toks = w->f->tokens.items;
-    size_t close = match_bracket(toks, open), part = open + 1;
-    for (size_t i = open + 1; i <= close; i++) {
-        if (i < close && toks[i].kind == TOK_PUNCT &&
-            (tok_is(&toks[i], "(") || tok_is(&toks[i], "[") || tok_is(&toks[i], "{"))) {
-            i = match_bracket(toks, i);
-            continue;
-        }
-        if (i == close || is_punct_tok(&toks[i], ",")) {
-            slice_decl(w, part, i, 1, done);
-            part = i + 1;
-        }
-    }
-}
-
-// The declarations in n (and below it).
-static void slice_decls(walker_t *w, const node_t *n, char *done) {
-    const token_t *toks = w->f->tokens.items;
+static void visit(walker_t *w, node_t *n) {
+    cl_file_t *f = w->f;
+    if (w->failed) return;
     switch (n->kind) {
-    case NODE_DECL: {
-        size_t end = is_punct_tok(&toks[n->last], ";") ? n->last : n->last + 1;
-        slice_decl(w, n->first, end, 0, done);
+    case NODE_INSTANCE:
+        version_use(w, n);
+        return;
+    case NODE_NAME: {
+        const cl_file_t *owner;
+        const token_t *t = &f->tokens.items[n->first];
+        if (generic_lookup(f, n->first, 0, &owner)) {
+            char msg[256];
+            snprintf(msg, sizeof msg, "%.*s is generic: write which version, "
+                     "like [int]%.*s(...)", (int)t->len, t->start,
+                     (int)t->len, t->start);
+            fail(w, n->first, msg);
+        }
         return;
     }
-    case NODE_FUNC:
-        if (n->name != NO_TOKEN && is_punct_tok(&toks[n->name + 1], "(")) {
-            slice_params(w, n->name + 1, done);
+    case NODE_CALL: {
+        // max(a, b): types.c works out T from the arguments
+        const cl_file_t *owner;
+        if (n->kids[0]->kind == NODE_NAME &&
+            generic_lookup(f, n->kids[0]->first, 0, &owner)) {
+            for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
+            return;
         }
         break;
-    case NODE_FOR:
-        if (n->kid_count && n->kids[0]->kind == NODE_DECL) {   // for (int i = 0; ...)
-            const node_t *d = n->kids[0];
-            size_t end = is_punct_tok(&toks[d->last], ";") ? d->last : d->last + 1;
-            slice_decl(w, d->first, end, 1, done);
-            for (size_t i = 1; i < n->kid_count; i++) slice_decls(w, n->kids[i], done);
-            return;
-        }
+    }
+    case NODE_TYPE: {                    // a cast, sizeof(type), ...
+        const type_t *t = type_written(f, n->first, n->last + 1);
+        if (!t) return;
+        check_types(w, t, n->first);
+        if (ty_is_clike(t)) n->flags |= NODE_CLIKE;
+        if (!w->in_generic && !w->failed) tree_versions(f, t, w->item);
+        return;
+    }
+    case NODE_DECL:
+        if (decl_use(w, n, n->first, n->last + 1)) n->flags |= NODE_CLIKE;
+        break;
+    case NODE_FUNC:                      // its head, up to the body's {
+        if (decl_use(w, n, n->first, n->kids[0]->first)) n->flags |= NODE_CLIKE;
         break;
     default:
         break;
     }
-    for (size_t i = 0; i < n->kid_count; i++) slice_decls(w, n->kids[i], done);
-}
-
-// Keeps what an earlier step put before token i's own text: "static "
-// (static { }), "typedef struct p p; " (tag_typedefs).
-static char *keep_lead(const cl_file_t *f, size_t i, const char *text) {
-    const char *r = f->replace ? f->replace[i] : NULL;
-    const token_t *t = &f->tokens.items[i];
-    strbuf_t b = {0};
-    if (r) {
-        size_t rl = strlen(r);
-        if (rl > t->len && memcmp(r + rl - t->len, t->start, t->len) == 0 &&
-            (r[rl - t->len - 1] == ' ' || r[rl - t->len - 1] == ';')) {
-            strbuf_add(&b, r, rl - t->len);
-        }
-    }
-    strbuf_add_str(&b, text);
-    if (!b.data) strbuf_add(&b, "", 0);
-    return b.data;
-}
-
-void slice_names(cl_file_t *f) {
-    for (size_t k = 0; k < f->slice_use_count; k++) {
-        const slice_use_t *u = &f->slice_uses[k];
-        char *text = keep_lead(f, u->tok, u->text);
-        free(f->replace[u->tok]);
-        f->replace[u->tok] = text;
+    for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+    for (size_t i = 0; n->defaults && i < n->param_count; i++) {
+        if (n->defaults[i]) visit(w, n->defaults[i]);
     }
 }
 
 int generic_versions(cl_file_t *f) {
     walker_t w = {f, 0, 0, 0};
     for (size_t i = 0; i < f->tree->kid_count; i++) {
-        const node_t *item = f->tree->kids[i];
+        node_t *item = f->tree->kids[i];
         w.item = i;
         w.in_generic = item->kind == NODE_GENERIC_DEF;
         visit(&w, item);
     }
-
-    // Generic structs used as types: [int, char *]record. They can be in
-    // any type (declarations, casts, sizeof, parameters), so look at the
-    // tokens of each top-level item.
-    const token_t *toks = f->tokens.items;
-    size_t *marks = NULL, mark_count = 0, mark_cap = 0;     // the [..]
-    for (size_t k = 0; k < f->tree->kid_count && !w.failed; k++) {
-        const node_t *item = f->tree->kids[k];
-        w.item = k;
-        w.in_generic = item->kind == NODE_GENERIC_DEF;
-        size_t i = item->first;
-        if (w.in_generic && !item->module_generic) {
-            i = match_bracket(toks, i) + 1;                 // after [K, V]
-        }
-        while (i <= item->last) {
-            // #generic module: a plain List here is [Type]List
-            if (item->module_generic && toks[i].kind == TOK_NAME &&
-                !(i > 0 && toks[i - 1].kind == TOK_PUNCT &&
-                  (tok_is(&toks[i - 1], "]") || tok_is(&toks[i - 1], ".") ||
-                   tok_is(&toks[i - 1], "->"))) &&
-                !(toks[i + 1].kind == TOK_PUNCT && tok_is(&toks[i + 1], "{"))) {
-                const cl_file_t *owner = NULL;
-                const node_t *def = generic_in(f, &toks[i], 1, &owner);
-                if (def && def->module_generic) {
-                    const type_t *t = type_written(f, i, i + 1);   // [Type]List
-                    if (t && t->kind == TY_GENERIC) {
-                        generic_inner_use(f, item, i, i, 1, owner, def,
-                                          (const type_t *const *)t->args, t->arg_count);
-                    }
-                }
-            }
-            if (slice_mark_at(toks, i)) {                // [..]: after this loop
-                if (mark_count == mark_cap) {
-                    mark_cap = mark_cap ? mark_cap * 2 : 16;
-                    marks = realloc(marks, mark_cap * sizeof *marks);
-                    if (!marks) {
-                        fprintf(stderr, "clc: out of memory\n");
-                        exit(1);
-                    }
-                }
-                marks[mark_count++] = i;
-                i += 3;
-                continue;
-            }
-            if (toks[i].kind == TOK_PUNCT && tok_is(&toks[i], "[")) {
-                size_t close = match_bracket(toks, i);
-                const cl_file_t *owner = NULL;
-                const node_t *def = toks[close + 1].kind == TOK_NAME
-                    ? generic_lookup(f, close + 1, 1, &owner) : NULL;
-                if (def) {
-                    i = struct_use(&w, i, close, owner, def);
-                    continue;
-                }
-            }
-            i++;
-        }
-    }
-
-    // Slices: first in declarations (int a[..], b;  each name's own [..]),
-    // then the ones with no name: (int[..])x, int[..] f()
-    char *done = calloc(f->tokens.count + 3, 1);
-    if (!done) {
-        fprintf(stderr, "clc: out of memory\n");
-        exit(1);
-    }
-    for (size_t k = 0; k < f->tree->kid_count && !w.failed; k++) {
-        const node_t *item = f->tree->kids[k];
-        w.item = k;
-        w.in_generic = item->kind == NODE_GENERIC_DEF;
-        slice_decls(&w, item, done);
-    }
-    size_t m = 0;
-    for (size_t k = 0; k < f->tree->kid_count && !w.failed; k++) {
-        const node_t *item = f->tree->kids[k];
-        w.item = k;
-        w.in_generic = item->kind == NODE_GENERIC_DEF;
-        size_t start = item->first;
-        if (w.in_generic && !item->module_generic) start = match_bracket(toks, start) + 1;
-        for (; m < mark_count && marks[m] <= item->last && !w.failed; m++) {
-            if (!done[marks[m]]) slice_use(&w, marks[m], start);
-        }
-    }
-    free(done);
-    free(marks);
     return !w.failed;
 }
 
@@ -1173,6 +738,104 @@ static void move_version(cl_file_t *f, size_t from, size_t to) {
     f->instances[to] = v;
 }
 
+// Moves version `name` before version `before` if it comes after it (a
+// struct must be written before what holds it). Sets *moved then.
+static void put_before(cl_file_t *f, const char *name, const char *before,
+                       int *moved) {
+    int j = version_index(f, name), at = version_index(f, before);
+    if (at >= 0 && j > at) {
+        move_version(f, (size_t)j, (size_t)at);
+        *moved = 1;
+    }
+}
+
+// The versions the types in tree t need (like tree_versions), each
+// before version `before`.
+static void need_tree(cl_file_t *f, const type_t *t, size_t item,
+                      const char *before, int *moved) {
+    for (; t; t = t->elem) {
+        for (size_t k = 0; k < t->param_count; k++) {
+            need_tree(f, t->params[k].type, item, before, moved);
+        }
+        const node_t *def = NULL;
+        const cl_file_t *owner = NULL;
+        const type_t *const *args = NULL;
+        const type_t *elem[1] = {t->elem};
+        if (t->kind == TY_GENERIC && t->def_file) {
+            owner = t->def_file;
+            def = generic_def_of(owner, t->def_tok);
+            args = (const type_t *const *)t->args;
+        } else if (t->kind == TY_SLICE) {
+            owner = cl_slices;
+            def = slice_generic("slice");
+            args = elem;
+        }
+        if (!def) continue;
+        for (size_t k = 0; k < def->name_count; k++) {
+            need_tree(f, args[k], item, before, moved);
+        }
+        char *name = copy_str(generic_version(f, owner, def, args, item));
+        put_before(f, name, before, moved);
+        free(name);
+        if (t->kind == TY_SLICE) return;         // (its element: done)
+    }
+}
+
+typedef struct {
+    cl_file_t *f;                // the file that gets the versions
+    const cl_file_t *o;          // the generic's file
+    const node_t *def;           // the generic, and this version's types
+    const type_t *const *args;
+    size_t item;
+    const char *before;          // this version's name
+    int moved;
+} expand_t;
+
+static const type_t *with_types(const expand_t *x, const type_t *t) {
+    return type_substitute(x->o, x->def, x->args, t);
+}
+
+static void expand_decl(expand_t *x, size_t first, size_t end) {
+    ty_decl_t d;
+    if (!type_read_decl(x->o, first, end, &d)) return;
+    for (size_t k = 0; k < d.count; k++) {
+        need_tree(x->f, with_types(x, d.names[k].type), x->item, x->before, &x->moved);
+    }
+    if (d.base->body != NO_TOKEN && d.base->tag != TAG_ENUM) {   // its fields
+        size_t pos = d.base->body + 1, ff, fe;
+        while (ty_next_field(x->o, &pos, &ff, &fe)) expand_decl(x, ff, fe);
+    }
+    ty_decl_free(&d);
+}
+
+// The versions the copy of a generic needs for the c-like types in node
+// n (and below it), with T as this version's type: [T]pair is [int]pair.
+static void expand_node(expand_t *x, const node_t *n) {
+    if (n->flags & NODE_CLIKE) {
+        if (n->kind == NODE_TYPE) {
+            const type_t *t = type_written(x->o, n->first, n->last + 1);
+            need_tree(x->f, with_types(x, t), x->item, x->before, &x->moved);
+            return;
+        }
+        if (n->kind == NODE_INSTANCE) {          // [T]max: [int]max
+            const cl_file_t *owner;
+            const node_t *g = generic_lookup(x->o, n->name, 0, &owner);
+            const type_t *types[MAX_TYPE_PARAMS];
+            if (!g || n->kid_count != g->name_count) return;
+            for (size_t k = 0; k < n->kid_count && k < MAX_TYPE_PARAMS; k++) {
+                const node_t *kid = n->kids[k];
+                types[k] = with_types(x, type_written(x->o, kid->first, kid->last + 1));
+                need_tree(x->f, types[k], x->item, x->before, &x->moved);
+            }
+            generic_version(x->f, owner, g, types, x->item);
+            return;
+        }
+        if (n->kind == NODE_DECL) expand_decl(x, n->first, n->last + 1);
+        if (n->kind == NODE_FUNC) expand_decl(x, n->first, n->kids[0]->first);
+    }
+    for (size_t i = 0; i < n->kid_count; i++) expand_node(x, n->kids[i]);
+}
+
 int generic_expand(cl_file_t *f) {
     size_t steps = 0;
     for (size_t i = 0; i < f->instance_count;) {
@@ -1181,8 +844,15 @@ int generic_expand(cl_file_t *f) {
             i++;
             continue;
         }
-        int again = 0;                               // something moved before i
         const cl_file_t *o = f->instances[i].owner;  // the generic's file
+        // the versions its own types need: [T]pair in its body, T[..]
+        char *self = copy_str(f->instances[i].name);
+        expand_t x = {f, o, f->instances[i].def,
+                      (const type_t *const *)f->instances[i].args,
+                      f->instances[i].first_item, self, 0};
+        expand_node(&x, x.def->kids[0]);
+        free(self);
+        int again = x.moved;                         // something moved before i
         for (size_t u = 0; u < o->inner_count && !again; u++) {
             const inner_use_t *use = &o->inner[u];
             if (use->outer != f->instances[i].def) continue;

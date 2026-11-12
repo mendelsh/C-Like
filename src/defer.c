@@ -189,11 +189,13 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
         return;
     }
 
-    strbuf_t type = {0};
-    if (!return_type_text(e, e->func, &type)) {
+    strbuf_t type = {0}, ret = {0};
+    if (!return_type_text(e, e->func, NULL, &type) ||
+        !return_type_text(e, e->func, CL_PREFIX "ret", &ret)) {
         emit_error(e, n->first, "defer: can't tell this function's return "
                    "type, so return with a value isn't supported here");
         strbuf_free(&type);
+        strbuf_free(&ret);
         return;
     }
     int is_void = strcmp(type.data, "void") == 0;
@@ -202,10 +204,9 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
     if (is_void) {
         strbuf_add_str(e->out, "{ (");
     } else {
-        strbuf_add_str(e->out, "{ ");
-        strbuf_add(e->out, type.data, type.len);
-        strbuf_add_str(e->out, " ");
-        add_internal(e, "ret = (");
+        strbuf_add_str(e->out, "{ ");                // { int cl_ret = (
+        strbuf_add(e->out, ret.data, ret.len);
+        strbuf_add_str(e->out, " = (");
     }
     e->pos = e->toks[value->first].start;
     if (value->kind == NODE_INIT_LIST && !is_void) {   // return { ... };
@@ -214,6 +215,7 @@ static void emit_return(emitter_t *e, node_t *n, scope_t *scope) {
         strbuf_add_str(e->out, ")");
     }
     strbuf_free(&type);
+    strbuf_free(&ret);
     emit_node(e, value);
     skip_spaces_to(e, semi->start);
     strbuf_add_str(e->out, ");");
@@ -351,7 +353,7 @@ void emit_func_with_defer(emitter_t *e, node_t *func) {
     node_t *body = func->kids[0];
     check_no_goto(e, body);
 
-    copy_tokens(e, func->first, body->first);
+    emit_head(e, func, 0);
     node_t *outer = e->func;
     e->func = func;
     emit_block(e, body, NULL);

@@ -77,6 +77,12 @@ typedef enum {
 
 #define NO_TOKEN ((size_t)-1)
 
+// In node_t.flags: the node has c-like types (a slice, a generic struct,
+// a generic's T), so it is written from its type trees. On a
+// declaration, a function (its head), a type, [int]max. Set by
+// generics.c, used by emit.c.
+#define NODE_CLIKE 256u
+
 typedef struct node_t node_t;
 struct node_t {
     node_kind_t kind;
