@@ -1,0 +1,4 @@
+#module stack
+[T] struct t { T items[8]; int n; };
+[T] [T]t *push([T]t *s, T x) { s.items[s.n++] = x; return s; }
+[T] T top([T]t *s) { return s.items[s.n - 1]; }

@@ -1,0 +1,1 @@
+tests/errors/slice_enum_body.c-l:1:40: error: write the enum on its own: its declaration has c-like types (like a slice)

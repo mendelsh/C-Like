@@ -1,0 +1,17 @@
+// Receivers one after another inside a generic: each version's copy
+// writes them around each other (s.push(a).push(b)).
+#include <stdio.h>
+#import stack
+
+[T] T pushed3(T a, T b, T c) {
+    [T]stack.t s = { .n = 0 };
+    s.push(a).push(b).push(c);
+    return s.top();
+}
+
+int main(void) {
+    [int]stack.t s = { .n = 0 };
+    s.push(1).push(2);
+    printf("%d %d %g\n", s.top(), pushed3(4, 5, 6), pushed3(1.5, 2.5, 3.5));
+    return 0;
+}

@@ -1,0 +1,1 @@
+int main() { enum color { RED, GREEN } cs[..] = { RED }; return (int)cs.len; }

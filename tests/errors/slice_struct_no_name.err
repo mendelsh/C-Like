@@ -1,0 +1,1 @@
+tests/errors/slice_struct_no_name.c-l:1:32: error: give the struct a name: its declaration has c-like types (like a slice), so C needs it written on its own
