@@ -7,7 +7,7 @@
 
 #include "platform.h"
 
-const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0, 0, NULL, 0, NULL, 0, 0, 0};
+const ctype_t UNKNOWN_TYPE = {T_UNKNOWN, NULL, 0};
 
 static ctype_t make(base_t b) {
     ctype_t t = UNKNOWN_TYPE;
@@ -122,7 +122,6 @@ static ctype_t std_by_index(int i) {
     if (!p->known) return UNKNOWN_TYPE;
     ctype_t t = make(base_from_text(p->std[i]));
     t.name = std_type_name((std_type_t)i);
-    t.name_len = strlen(t.name);
     return t;
 }
 
@@ -198,8 +197,6 @@ ctype_t literal_type(const token_t *t) {
         ctype_t s = prefixed(t, make(T_CHAR));
         if (s.base == T_UNKNOWN) return s;
         s.depth = 1;
-        s.arrays = 1;
-        s.is_const = 1;                      // its slice: const char[..]
         return s;
     }
     if (t->kind == TOK_CHAR) return prefixed(t, make(T_INT));   // 'a' is int
@@ -331,54 +328,13 @@ static const char *base_names[] = {
     "short", "unsigned short", "int", "unsigned int",
     "long", "unsigned long", "long long", "unsigned long long",
     "float", "double", "long double",
-    "", "",
+    "",
 };
 
 static const char *base_names_for_c(base_t b) {
     return base_names[b];
 }
 
-void type_text(ctype_t t, strbuf_t *out) {
-    if (t.args && t.file == cl_slices && t.arg_count == 1) {   // int[..]
-        type_text(t.args[0], out);
-        strbuf_add_str(out, "[..]");
-        if (t.depth) strbuf_add_str(out, " ");
-        for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
-        return;
-    }
-    if (t.args) {                                    // [int, char *]record
-        strbuf_add_str(out, "[");
-        for (size_t i = 0; i < t.arg_count; i++) {
-            if (i) strbuf_add_str(out, ", ");
-            type_text(t.args[i], out);
-        }
-        strbuf_add_str(out, "]");
-        const token_t *n = &t.file->tokens.items[t.tok];
-        strbuf_add(out, n->start, n->len);
-        if (t.depth) strbuf_add_str(out, " ");
-        for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
-        return;
-    }
-    if (t.name) {
-        strbuf_add(out, t.name, t.name_len);         // uint64_t, FILE
-    } else if (t.base == T_NAMED) {
-        const token_t *toks = t.file->tokens.items;
-        const token_t *n = &toks[t.tok];
-        // struct tag: say "struct point"
-        if (t.tok > 0 && toks[t.tok - 1].kind == TOK_NAME &&
-            (tok_is(&toks[t.tok - 1], "struct") || tok_is(&toks[t.tok - 1], "union") ||
-             tok_is(&toks[t.tok - 1], "enum"))) {
-            strbuf_add(out, toks[t.tok - 1].start, toks[t.tok - 1].len);
-            strbuf_add_str(out, " ");
-        }
-        if (t.file->module) {                        // bitset.t
-            strbuf_add_str(out, t.file->module);
-            strbuf_add_str(out, ".");
-        }
-        strbuf_add(out, n->start, n->len);
-    } else {
-        strbuf_add_str(out, base_names[t.base]);
-    }
-    if (t.depth) strbuf_add_str(out, " ");
-    for (int i = 0; i < t.depth; i++) strbuf_add_str(out, "*");
+const char *base_text(base_t b) {
+    return base_names[b];
 }

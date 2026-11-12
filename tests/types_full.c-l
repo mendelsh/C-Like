@@ -1,0 +1,43 @@
+// clc -types with types the old flat type could not hold: pointers to
+// arrays, arrays of arrays, arrays of function pointers, pointers to
+// slices, typedefs of pointers and arrays. An array is shown as the
+// pointer it is as a value (int m[2][3] is int (*)[3]).
+// (Only read by clc -types, not compiled.)
+#include <stdio.h>
+
+typedef struct { int x, y; } point_t;
+typedef int vec3[3];
+typedef struct node { struct node *next; int v; } node_t;
+typedef node_t *list;
+[T] struct pair { T a, b; };
+
+int m[2][3];
+int (*p)[3] = m;
+int *(*f[3])(char);
+const char *names[] = {"a", "b"};
+int (*(*deep)(void))[5];
+
+int main(void) {
+    int a[3] = {1, 2, 3};
+    point_t pt = {1, 2};
+    vec3 v;
+    list l = 0;
+    [int]pair pr[2];
+    int s[..] = a;
+    int (*ps)[..] = &s;
+    int rows[2][..] = { a[0..1], a[1..] };
+
+    (void)m; (void)m[1]; (void)m[1][2];
+    (void)p; (void)*p; (void)(*p)[1];
+    (void)&a; (void)(a + 1); (void)&m;
+    (void)f; (void)f[0];
+    (void)names; (void)names[0]; (void)*names[0];
+    (void)deep; (void)deep();
+    (void)pt.x; (void)&pt;
+    (void)v; (void)v[0];
+    (void)l; (void)*l; (void)l.v; (void)l.next;
+    (void)pr; (void)pr[0]; (void)pr[1].a;
+    (void)s; (void)ps; (void)*ps; (void)ps.len; (void)s.ptr;
+    (void)rows; (void)rows[0]; (void)rows[0][0];
+    return 0;
+}

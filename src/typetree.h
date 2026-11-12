@@ -105,7 +105,25 @@ struct type_t {
     size_t param_count;
     int variadic;            // ends with ...
     int void_params;         // written (void)
+
+    // What the names mean (filled in by types.c, not by the reader):
+    // BASE: the struct / union / enum or typedef it names; GENERIC: its
+    // generic struct; PARAM (the reader does this one): its generic.
+    const cl_file_t *def_file;  // the file that declares it (NULL: none)
+    size_t def_tok;          // its typedef name or tag token there (a
+                             // struct with no tag: NO_TOKEN); PARAM: the
+                             // T in the generic's [ ]
+    const char *text;        // a made BASE's name: "size_t" (or NULL)
 };
+
+// --- making types (not read from a file) ---
+
+type_t *ty_base(base_t b);                        // int
+type_t *ty_named(base_t b, const char *name);     // size_t (name is kept)
+type_t *ty_pointer(const type_t *elem);           // elem *
+type_t *ty_array(const type_t *elem);             // elem[]
+type_t *ty_slice(const type_t *elem);             // elem[..]
+type_t *ty_copy(const type_t *t);                 // to change one node
 
 // What comes before the type in a declaration.
 enum {
@@ -164,6 +182,14 @@ enum {
     TY_FULL = 2,    // everything that was written: static, attributes,
                     // parameter names and default values. Without it only
                     // the type: const char *, int (*)(const char *, ...)
+    TY_MEANT = 4,   // names by what they mean (types.c filled that in),
+                    // not as written: point p is "struct point", t is
+                    // "bitset.t", long unsigned is "unsigned long"; with
+                    // TY_C: point, cl_module_bitset_t. No const. A slice is
+                    // elem[..] before the rest (int[..] *). Function
+                    // types stay as written (their C text).
+    TY_CONST = 8,   // with TY_MEANT: the const of the base is written
+                    // (a slice's element: const char)
 };
 
 // Writes type t with a name (or NULL for none): int (*name)[3].

@@ -1,0 +1,143 @@
+   9:18  3                                    int
+  14:7   2                                    int
+  14:10  3                                    int
+  15:10  3                                    int
+  15:15  m                                    int (*)[3]
+  17:24  "a"                                  char *
+  17:29  "b"                                  char *
+  18:22  5                                    int
+  21:11  3                                    int
+  21:17  1                                    int
+  21:20  2                                    int
+  21:23  3                                    int
+  22:19  1                                    int
+  22:22  2                                    int
+  24:14  0                                    int
+  25:18  2                                    int
+  26:17  a                                    int *
+  27:21  &s                                   int[..] *
+  27:22    s                                  int[..]
+  28:14  2                                    int
+  28:25  a[0..1]                              int[..]
+  28:25    a                                  int *
+  28:27    0                                  int
+  28:30    1                                  int
+  28:34  a[1..]                               int[..]
+  28:34    a                                  int *
+  28:36    1                                  int
+  30:5   (void)m                              void
+  30:11    m                                  int (*)[3]
+  30:14  (void)m[1]                           void
+  30:20    m[1]                               int *
+  30:20      m                                int (*)[3]
+  30:22      1                                int
+  30:26  (void)m[1][2]                        void
+  30:32    m[1][2]                            int
+  30:32      m[1]                             int *
+  30:32        m                              int (*)[3]
+  30:34        1                              int
+  30:37      2                                int
+  31:5   (void)p                              void
+  31:11    p                                  int (*)[3]
+  31:14  (void)*p                             void
+  31:20    *p                                 int *
+  31:21      p                                int (*)[3]
+  31:24  (void)(*p)[1]                        void
+  31:30    (*p)[1]                            int
+  31:30      (*p)                             int *
+  31:31        *p                             int *
+  31:32          p                            int (*)[3]
+  31:35      1                                int
+  32:5   (void)&a                             void
+  32:11    &a                                 int (*)[3]
+  32:12      a                                int *
+  32:15  (void)(a + 1)                        void
+  32:21    (a + 1)                            int *
+  32:22      a + 1                            int *
+  32:22        a                              int *
+  32:26        1                              int
+  32:30  (void)&m                             void
+  32:36    &m                                 int (*)[2][3]
+  32:37      m                                int (*)[3]
+  33:5   (void)f                              void
+  33:11    f                                  int *(**)(char)
+  33:14  (void)f[0]                           void
+  33:20    f[0]                               int *(*)(char)
+  33:20      f                                int *(**)(char)
+  33:22      0                                int
+  34:5   (void)names                          void
+  34:11    names                              char **
+  34:18  (void)names[0]                       void
+  34:24    names[0]                           char *
+  34:24      names                            char **
+  34:30      0                                int
+  34:34  (void)*names[0]                      void
+  34:40    *names[0]                          char
+  34:41      names[0]                         char *
+  34:41        names                          char **
+  34:47        0                              int
+  35:5   (void)deep                           void
+  35:11    deep                               int (*(*)(void))[5]
+  35:17  (void)deep()                         void
+  35:23    deep()                             int (*)[5]
+  35:23      deep                             int (*(*)(void))[5]
+  36:5   (void)pt.x                           void
+  36:11    pt.x                               int
+  36:11      pt                               point_t
+  36:17  (void)&pt                            void
+  36:23    &pt                                point_t *
+  36:24      pt                               point_t
+  37:5   (void)v                              void
+  37:11    v                                  vec3
+  37:14  (void)v[0]                           void
+  37:20    v[0]                               int
+  37:20      v                                vec3
+  37:22      0                                int
+  38:5   (void)l                              void
+  38:11    l                                  list
+  38:14  (void)*l                             void
+  38:20    *l                                 node_t
+  38:21      l                                list
+  38:24  (void)l.v                            void
+  38:30    l.v                                int
+  38:30      l                                list
+  38:35  (void)l.next                         void
+  38:41    l.next                             struct node *
+  38:41      l                                list
+  39:5   (void)pr                             void
+  39:11    pr                                 [int]pair *
+  39:15  (void)pr[0]                          void
+  39:21    pr[0]                              [int]pair
+  39:21      pr                               [int]pair *
+  39:24      0                                int
+  39:28  (void)pr[1].a                        void
+  39:34    pr[1].a                            int
+  39:34      pr[1]                            [int]pair
+  39:34        pr                             [int]pair *
+  39:37        1                              int
+  40:5   (void)s                              void
+  40:11    s                                  int[..]
+  40:14  (void)ps                             void
+  40:20    ps                                 int[..] *
+  40:24  (void)*ps                            void
+  40:30    *ps                                int[..]
+  40:31      ps                               int[..] *
+  40:35  (void)ps.len                         void
+  40:41    ps.len                             size_t
+  40:41      ps                               int[..] *
+  40:49  (void)s.ptr                          void
+  40:55    s.ptr                              int *
+  40:55      s                                int[..]
+  41:5   (void)rows                           void
+  41:11    rows                               int[..] *
+  41:17  (void)rows[0]                        void
+  41:23    rows[0]                            int[..]
+  41:23      rows                             int[..] *
+  41:28      0                                int
+  41:32  (void)rows[0][0]                     void
+  41:38    rows[0][0]                         int
+  41:38      rows[0]                          int[..]
+  41:38        rows                           int[..] *
+  41:43        0                              int
+  41:46      0                                int
+  42:12  0                                    int

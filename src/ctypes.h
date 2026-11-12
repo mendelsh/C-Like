@@ -7,13 +7,12 @@
 #include "platform.h"
 #include "util.h"
 
-// C types, as far as clc knows them (used by types.c).
+// C's built-in types, as far as clc knows them (types.c makes its type
+// trees, typetree.h, from these).
 //
-// Built-in types (int, unsigned long, char *, double, ...) and the
-// standard ones (uint64_t, size_t, ...: their meaning comes from the
-// platform facts, see platform.h) are known exactly. Structs, unions,
-// enums and typedefs are "named": declared in some file at some token.
-// Anything else is unknown: clc never guesses.
+// Built-in types (int, unsigned long, double, ...) and the standard ones
+// (uint64_t, size_t, ...: their meaning comes from the platform facts,
+// see platform.h) are known exactly.
 
 typedef enum {
     T_UNKNOWN,
@@ -22,24 +21,15 @@ typedef enum {
     T_SHORT, T_USHORT, T_INT, T_UINT,
     T_LONG, T_ULONG, T_LLONG, T_ULLONG,
     T_FLOAT, T_DOUBLE, T_LDOUBLE,
-    T_NAMED,            // a struct / union / enum / typedef: see file, tok
-    T_FUNC,             // a function (as a pointer): name is its C text,
-                        // like "void (*)(int)"
+    T_NAMED,            // a struct / union / enum / typedef (in a type
+                        // tree: see type_t.def_file)
 } base_t;
 
+// A built-in or standard type, or a literal's type.
 typedef struct ctype_t {
     base_t base;
-    const cl_file_t *file;  // T_NAMED: the file that declares it
-    size_t tok;             // T_NAMED: its typedef name or struct tag token
-    int depth;              // how many * (arrays count as *): char *s -> 1
-    const char *name;       // how it was written, when that helps:
-    size_t name_len;        // "uint64_t", "FILE" (or NULL)
-    const struct ctype_t *args;  // a generic struct's types: [int]pair ->
-    size_t arg_count;            // tok is pair's name, args = { int }
-    int arrays;             // how many of the outer * are arrays (with a
-                            // size clc can write: sizeof): int a[3] -> 1
-    int is_const;           // const char *: the char is const (only used
-                            // for a slice's elements: const char[..])
+    const char *name;       // a standard type's name: "uint64_t" (or NULL)
+    int depth;              // 1 for a string: "hi" is an array of char
 } ctype_t;
 
 extern const ctype_t UNKNOWN_TYPE;
@@ -71,12 +61,11 @@ int number_fits(const token_t *t, int negative, base_t b);
 // The C spelling of a built-in type: "unsigned long", "_Bool".
 const char *base_c_name(base_t b);
 
+// Its name for people: "unsigned long", "bool", "?" (unknown).
+const char *base_text(base_t b);
+
 // Size in bytes of a built-in type on this platform, 0 if not known.
 int base_size(base_t b);
 
 // Is it signed? (only for integer types)
 int base_signed(base_t b);
-
-// Writes the type for people: "int", "unsigned long *", "uint64_t",
-// "struct point", "bitset.t", "?" (unknown).
-void type_text(ctype_t t, strbuf_t *out);
