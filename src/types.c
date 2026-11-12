@@ -16,6 +16,7 @@
 #include "module.h"
 #include "parser.h"
 #include "platform.h"
+#include "typeinfo.h"
 #include "typetree.h"
 
 // ------------------------------------------------------------------
@@ -66,23 +67,6 @@ static void error_at(const cl_file_t *f, size_t i, const char *msg) {
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
 }
 
-// Token i's module C name (cl_module_...) if module renames gave it one,
-// else NULL. (Other rewrites, like [point]pair -> pair__point, are not
-// module names.)
-static const char *module_c_name(const cl_file_t *f, size_t i) {
-    const char *c = f->replace ? f->replace[i] : NULL;
-    return c && strncmp(c, "cl_module_", 10) == 0 ? c : NULL;
-}
-
-// Is c the C name "cl_module_<module>_<name>"?
-static int is_c_name(const char *c, const char *module, const token_t *name) {
-    size_t mlen = strlen(module);
-    return strncmp(c, "cl_module_", 10) == 0 &&
-           strncmp(c + 10, module, mlen) == 0 && c[10 + mlen] == '_' &&
-           strlen(c + 11 + mlen) == name->len &&
-           memcmp(c + 11 + mlen, name->start, name->len) == 0;
-}
-
 // The part of toks[first .. close] holding token `tok`, split at , (and
 // ; if semi). Sets *pfirst / *pend. Returns 0 if not found.
 static int find_part(const token_t *toks, size_t first, size_t close,
@@ -104,746 +88,6 @@ static int find_part(const token_t *toks, size_t first, size_t close,
         }
     }
     return 0;
-}
-
-// ------------------------------------------------------------------
-// Types
-// ------------------------------------------------------------------
-
-// The most type names a generic can have ([A, B, ...]).
-#define MAX_TYPE_PARAMS 16
-
-// A type is a tree (typetree.h): a const type_t *, NULL when clc can't
-// tell. The reader makes a tree from a declaration's tokens; resolve()
-// here fills in what its names mean: a struct / union / enum / typedef
-// is declared in def_file, named by token def_tok there (a typedef's
-// name, or a struct tag right before its { body }).
-
-// The files whose top-level names can be seen from f: f itself, the
-// other files of its module (a folder module), the modules it imports
-// (all their files), and its "..." C headers. seen_file(f, k) for k in
-// 0 .. seen_count(f) - 1. (A header clc couldn't read has tree NULL.)
-static size_t seen_count(const cl_file_t *f) {
-    size_t n = part_count(f) + f->header_count;
-    for (size_t i = 0; i < f->imp_count; i++) n += part_count(f->imp_modules[i]);
-    return n;
-}
-
-static const cl_file_t *seen_file(const cl_file_t *f, size_t k) {
-    if (k == 0) return f;
-    k--;
-    for (size_t p = 0; p < part_count(f); p++) {      // f's module
-        if (part_of(f, p) == f) continue;
-        if (k == 0) return part_of(f, p);
-        k--;
-    }
-    for (size_t i = 0; i < f->imp_count; i++) {
-        size_t n = part_count(f->imp_modules[i]);
-        if (k < n) return part_of(f->imp_modules[i], k);
-        k -= n;
-    }
-    return f->headers[k];
-}
-
-// Is g one of the files where f's plain names (no module prefix) are
-// declared: f itself or one of its C headers?
-static int plain_names_in(const cl_file_t *f, const cl_file_t *g) {
-    return g->tree && (g == f || g->is_header);
-}
-
-// The definition of  struct / union / enum tag { ... }  seen from f: sets *file and
-// *tag (the tag token in the definition). Returns 0 if not found.
-static int find_tag(const cl_file_t *f, const token_t *tag,
-                    const cl_file_t **file, size_t *tok) {
-    for (size_t k = 0; k < seen_count(f); k++) {
-        const cl_file_t *g = seen_file(f, k);
-        if (!g->tree) continue;
-        const token_t *toks = g->tokens.items;
-        for (size_t i = 0; i < g->tree->kid_count; i++) {
-            const node_t *d = g->tree->kids[i];
-            if (d->kind != NODE_DECL) continue;
-            for (size_t j = d->first; j + 2 <= d->last; j++) {
-                if ((is_name(&toks[j], "struct") || is_name(&toks[j], "union") ||
-                     is_name(&toks[j], "enum")) &&
-                    same_text(&toks[j + 1], tag) && is_punct(&toks[j + 2], "{")) {
-                    *file = g;
-                    *tok = j + 1;
-                    return 1;
-                }
-            }
-        }
-    }
-    return 0;
-}
-
-// The top-level typedef in g whose name has the text of t, or NO_TOKEN.
-static size_t find_typedef(const cl_file_t *g, const token_t *t) {
-    const token_t *toks = g->tokens.items;
-    for (size_t i = 0; i < g->tree->kid_count; i++) {
-        const node_t *d = g->tree->kids[i];
-        if (d->kind != NODE_DECL) continue;
-        int is_typedef = 0;
-        for (size_t j = d->first; j <= d->last; j++) {
-            if (is_name(&toks[j], "typedef")) is_typedef = 1;
-        }
-        if (!is_typedef) continue;
-        for (size_t k = 0; k < d->name_count; k++) {
-            if (same_text(&toks[d->names[k]], t)) return d->names[k];
-        }
-    }
-    return NO_TOKEN;
-}
-
-// The top-level declaration in g that declares token tok, or NULL.
-static const node_t *decl_of(const cl_file_t *g, size_t tok) {
-    for (size_t i = 0; i < g->tree->kid_count; i++) {
-        const node_t *d = g->tree->kids[i];
-        if (d->kind == NODE_DECL && tok >= d->first && tok <= d->last) return d;
-    }
-    return NULL;
-}
-
-// The generic ([T] ...) in g whose definition holds token tok, or NULL.
-static const node_t *generic_def_of(const cl_file_t *g, size_t tok) {
-    for (size_t i = 0; g->tree && i < g->tree->kid_count; i++) {
-        const node_t *d = g->tree->kids[i];
-        if (d->kind == NODE_GENERIC_DEF && tok >= d->first && tok <= d->last) return d;
-    }
-    return NULL;
-}
-
-// Is t not known: NULL, typeof(x), a struct clc can't find (also a
-// pointer to one, a slice of one)? FILE is known, by its name.
-static int unknown(const type_t *t) {
-    while (t && (t->kind == TY_POINTER || t->kind == TY_ARRAY || t->kind == TY_SLICE)) {
-        t = t->elem;
-    }
-    if (!t) return 1;
-    if (t->kind == TY_GENERIC) return !t->def_file;
-    if (t->kind != TY_BASE || t->def_file || t->text) return 0;
-    if (t->base == T_NAMED) return 1;
-    if (t->base != T_UNKNOWN) return 0;
-    return !(t->file && t->name != NO_TOKEN && t->tag == TAG_NONE);
-}
-
-// ------------------------------------------------------------------
-// What a type's names mean
-// ------------------------------------------------------------------
-
-// A module type named by token i of f (bitset.t, or t with a C name
-// from module renames): sets *file and *tok to where it is declared.
-// Returns 1 if found, 0 if i is no module name, -1 if it is one, but
-// not a type.
-static int module_type(const cl_file_t *f, size_t i, const cl_file_t **file,
-                       size_t *tok) {
-    const char *r = f->replace ? f->replace[i] : NULL;
-    if (r && r[0] == '\0') {
-        // its C name was replaced by "" (inside [geo.t]list, where the
-        // version's name goes on "list"): found by its text, geo.t, or
-        // t of f's own module or of a module imported as _
-        token_t name = f->tokens.items[i];
-        const char *dot = memchr(name.start, '.', name.len);
-        const cl_file_t *mods[64];
-        size_t nm = 0;
-        if (dot) {
-            size_t plen = (size_t)(dot - name.start);
-            for (size_t k = 0; k < f->imp_count && nm == 0; k++) {
-                const char *p = f->imp_prefixes[k];
-                if (p && strlen(p) == plen && memcmp(p, name.start, plen) == 0) {
-                    mods[nm++] = f->imp_modules[k];
-                }
-            }
-            name.len -= plen + 1;
-            name.start = dot + 1;
-        } else {
-            if (f->module) mods[nm++] = f;
-            for (size_t k = 0; k < f->imp_count && nm < 64; k++) {
-                if (!f->imp_prefixes[k]) mods[nm++] = f->imp_modules[k];
-            }
-        }
-        for (size_t k = 0; k < nm; k++) {
-            for (size_t p = 0; p < part_count(mods[k]); p++) {
-                const cl_file_t *g = part_of(mods[k], p);
-                for (size_t j = 0; j < g->top_count; j++) {
-                    if (g->top_is_type[j] && same_text(&g->tokens.items[g->top[j]], &name)) {
-                        *file = g;
-                        *tok = g->top[j];
-                        return 1;
-                    }
-                }
-            }
-        }
-    }
-    const char *c = module_c_name(f, i);
-    if (!c) return 0;
-    for (size_t k = 0; k < seen_count(f); k++) {
-        const cl_file_t *m = seen_file(f, k);
-        if (!m->module) continue;
-        for (size_t j = 0; j < m->top_count; j++) {
-            if (m->top_is_type[j] &&
-                is_c_name(c, m->c_module, &m->tokens.items[m->top[j]])) {
-                *file = m;
-                *tok = m->top[j];
-                return 1;
-            }
-        }
-    }
-    return -1;
-}
-
-// A plain List inside a #generic module (token i of f, not [..]List and
-// not its definition) is the generic struct with the module's type
-// names, [Type]List: makes t that. Returns 0 if i is not one.
-static int module_generic_struct(const cl_file_t *f, size_t i, type_t *t) {
-    const token_t *toks = f->tokens.items;
-    if (toks[i].kind != TOK_NAME || (i > 0 && is_punct(&toks[i - 1], "]")) ||
-        is_punct(&toks[i + 1], "{")) {
-        return 0;
-    }
-    const cl_file_t *owner;
-    const node_t *def = generic_in(f, &toks[i], 1, &owner);
-    if (!def || !def->module_generic) return 0;
-    t->kind = TY_GENERIC;
-    t->base = T_NAMED;
-    t->def_file = owner;
-    t->def_tok = generic_name_token(owner, def);
-    t->arg_count = def->name_count;
-    t->args = calloc(def->name_count ? def->name_count : 1, sizeof *t->args);
-    if (!t->args) {
-        fprintf(stderr, "clc: out of memory\n");
-        exit(1);
-    }
-    for (size_t k = 0; k < def->name_count; k++) {   // Type: the module's T
-        type_t *p = ty_base(T_NAMED);
-        p->kind = TY_PARAM;
-        p->file = owner;
-        p->name = p->first = p->def_tok = def->names[k];
-        p->end = p->first + 1;
-        p->index = k;
-        p->def_file = owner;
-        t->args[k] = p;
-    }
-    return 1;
-}
-
-// What a BASE's name means:
-//   struct / union / enum tag       ->  its definition
-//   bitset.t, t (a module type)
-//   t (a typedef at the top of f or of one of its headers)
-//   tag (a struct / union / enum name without the word struct)
-//   uint64_t, size_t, ...           ->  standard (platform facts)
-//   anything else                   ->  not known (FILE: but it has a
-//                                       name)
-static void resolve_base(type_t *t) {
-    const cl_file_t *f = t->file;
-    if (!f || t->base != T_NAMED || t->def_file) return;   // int, typeof(x)
-    const token_t *toks = f->tokens.items;
-    size_t i = t->name;
-    t->base = T_UNKNOWN;                             // until it is found
-    if (i == NO_TOKEN) {                             // struct { ... }
-        if (t->body != NO_TOKEN) {
-            t->base = T_NAMED;
-            t->def_file = f;
-        }
-        return;
-    }
-    if (module_generic_struct(f, i, t)) return;      // List: [Type]List
-    if (t->tag != TAG_NONE) {
-        if (t->body != NO_TOKEN) {                   // defined right here
-            t->def_file = f;
-            t->def_tok = i;
-        } else {
-            find_tag(f, &toks[i], &t->def_file, &t->def_tok);
-        }
-        if (t->def_file) t->base = T_NAMED;
-        return;
-    }
-    int m = module_type(f, i, &t->def_file, &t->def_tok);
-    if (m) {
-        if (m > 0) t->base = T_NAMED;
-        return;
-    }
-    for (size_t k = 0; k < seen_count(f); k++) {     // f, then its headers
-        const cl_file_t *g = seen_file(f, k);
-        if (!plain_names_in(f, g)) continue;
-        size_t td = find_typedef(g, &toks[i]);
-        if (td != NO_TOKEN) {
-            t->base = T_NAMED;
-            t->def_file = g;
-            t->def_tok = td;
-            return;
-        }
-    }
-    // point  ->  struct point { ... }  (struct names work without "struct")
-    if (find_tag(f, &toks[i], &t->def_file, &t->def_tok)) {
-        t->base = T_NAMED;
-        return;
-    }
-    t->base = std_type(&toks[i]).base;               // uint64_t, size_t, ...
-}
-
-static void resolve(type_t *t);
-
-// [int, char *]record: its generic struct. Not known if record is not
-// one (or takes another number of types).
-static void resolve_generic(type_t *t) {
-    for (size_t k = 0; k < t->arg_count; k++) resolve(t->args[k]);
-    const cl_file_t *owner;
-    const node_t *def = generic_lookup(t->file, t->name, 1, &owner);
-    if (!def || def->name_count != t->arg_count) return;
-    t->def_file = owner;
-    t->def_tok = generic_name_token(owner, def);
-    if (owner == cl_slices && def == slice_generic("slice")) {   // T[..]
-        t->kind = TY_SLICE;
-        t->elem = t->args[0];
-    }
-}
-
-// Fills in what the names in tree t mean (def_file, def_tok).
-static void resolve(type_t *t) {
-    for (; t; t = t->elem) {
-        for (size_t k = 0; k < t->param_count; k++) resolve(t->params[k].type);
-        if (t->kind == TY_GENERIC && !t->def_file) resolve_generic(t);
-        else if (t->kind == TY_BASE) resolve_base(t);
-    }
-}
-
-// ------------------------------------------------------------------
-// Reading types (the reader of typetree.h, then resolve)
-// ------------------------------------------------------------------
-
-// A type written without a name (toks[first .. end-1]): int, char *,
-// [int]pair, int[..], void (*)(int). NULL if clc can't read it.
-static const type_t *written_type(const cl_file_t *f, size_t first, size_t end) {
-    type_t *t = ty_read_type(f, generic_def_of(f, first), first, end);
-    resolve(t);
-    return t;
-}
-
-// The declaration in tokens first .. end - 1 of f: a tree for each name.
-// Returns 0 if clc can't read it. (ty_decl_free when done.)
-static int read_decl(const cl_file_t *f, size_t first, size_t end, ty_decl_t *d) {
-    if (!ty_read_decl(f, generic_def_of(f, first), first, end, d)) return 0;
-    for (size_t k = 0; k < d->count; k++) resolve(d->names[k].type);
-    return 1;
-}
-
-// The type of the name at token `name`, declared in tokens
-// first .. end - 1 of f. NULL if clc can't read the declaration.
-static const type_t *name_tree(const cl_file_t *f, size_t first, size_t end,
-                               size_t name) {
-    ty_decl_t d;
-    const type_t *t = NULL;
-    if (!read_decl(f, first, end, &d)) return NULL;
-    for (size_t k = 0; k < d.count; k++) {
-        if (d.names[k].name == name) t = d.names[k].type;
-    }
-    ty_decl_free(&d);
-    return t;
-}
-
-// The same for a top-level item (a function: its head, up to the {).
-static const type_t *item_tree(const cl_file_t *g, const node_t *item,
-                               size_t name) {
-    size_t end = item->kind == NODE_FUNC ? item->kids[0]->first : item->last + 1;
-    return name_tree(g, item->first, end, name);
-}
-
-// ------------------------------------------------------------------
-// Typedefs, pointers, slices
-// ------------------------------------------------------------------
-
-static int is_tag_token(const cl_file_t *g, size_t tok) {
-    const token_t *toks = g->tokens.items;
-    return tok > 0 && (is_name(&toks[tok - 1], "struct") ||
-                       is_name(&toks[tok - 1], "union") ||
-                       is_name(&toks[tok - 1], "enum"));
-}
-
-// Is t a typedef's name (not a struct / union / enum)?
-static int is_typedef_name(const type_t *t) {
-    return t && t->kind == TY_BASE && t->def_file && t->def_tok != NO_TOKEN &&
-           !is_tag_token(t->def_file, t->def_tok);
-}
-
-// What typedef name t is, one step: typedef node_t *list;  -> node_t *.
-// NULL if clc can't read the typedef.
-static const type_t *typedef_type(const type_t *t) {
-    const node_t *d = decl_of(t->def_file, t->def_tok);
-    if (!d) return NULL;
-    return name_tree(t->def_file, d->first, d->last + 1, t->def_tok);
-}
-
-// What a typedef really is: u64 -> unsigned long, bitset.t -> uint64_t,
-// list -> node_t *. A struct / union / enum stays as it is.
-static const type_t *real(const type_t *t) {
-    for (int guard = 0; is_typedef_name(t) && guard < 32; guard++) {
-        t = typedef_type(t);
-    }
-    return t;
-}
-
-static int is_pointer_like(const type_t *t) {
-    return t && (t->kind == TY_POINTER || t->kind == TY_ARRAY);
-}
-
-// Is t a pointer to a function, written out: void (*)(int)? (Like a
-// function's name it counts as a value, not as a pointer.)
-static int is_function_pointer(const type_t *t) {
-    return t && t->kind == TY_POINTER && t->elem && t->elem->kind == TY_FUNC;
-}
-
-// What t points to (or its elements: int a[3]), through typedefs: *p,
-// p[0]. NULL if t is not a pointer.
-static const type_t *pointee(const type_t *t) {
-    t = real(t);
-    return is_pointer_like(t) && !is_function_pointer(t) ? t->elem : NULL;
-}
-
-// How many * deep t is (arrays count, and a typedef's *): char *s -> 1.
-static int depth(const type_t *t) {
-    int n = 0;
-    for (const type_t *e = pointee(t); e && n < 64; e = pointee(e)) n++;
-    return n;
-}
-
-// The type under t's * (no typedef steps): bitset.t ** -> bitset.t.
-static const type_t *under(const type_t *t) {
-    while (is_pointer_like(t) && !is_function_pointer(t)) t = t->elem;
-    return t;
-}
-
-// As a value an array is a pointer to its first element, and a function
-// a pointer to it (also as parameters: int a[], int f(int)).
-static const type_t *decay(const type_t *t) {
-    if (t && (t->kind == TY_ARRAY || t->kind == TY_FUNC)) {
-        return ty_pointer(t->kind == TY_ARRAY ? t->elem : t);
-    }
-    return t;
-}
-
-// Is t an array (int a[3]; not a pointer)?
-static int is_array(const type_t *t) {
-    t = real(t);
-    return t && t->kind == TY_ARRAY;
-}
-
-// Slices: elem[..]. Its element type, or NULL if t is not a slice.
-static const type_t *slice_elem(const type_t *t) {
-    t = real(t);
-    return t && t->kind == TY_SLICE ? t->elem : NULL;
-}
-
-static int is_slice(const type_t *t) {
-    return slice_elem(t) != NULL;
-}
-
-static const type_t *slice_type(const type_t *elem) {
-    if (unknown(elem) || !slice_generic("slice")) return NULL;
-    return ty_slice(elem);
-}
-
-// t without const, on any level (a generic's T is never const).
-static const type_t *without_const(const type_t *t) {
-    if (!t || t->kind == TY_FUNC) return t;
-    const type_t *e = is_pointer_like(t) || t->kind == TY_SLICE ? without_const(t->elem)
-                                                                 : t->elem;
-    if (e == t->elem && !(t->quals & TQ_CONST)) return t;
-    type_t *c = ty_copy(t);
-    c->elem = (type_t *)e;
-    c->quals &= ~(unsigned)TQ_CONST;
-    return c;
-}
-
-// A type from ctypes.c (a literal's, a standard type) as a tree.
-static const type_t *from_ctype(ctype_t c) {
-    if (c.base == T_UNKNOWN) return NULL;
-    type_t *t = c.name ? ty_named(c.base, c.name) : ty_base(c.base);
-    if (c.depth) {                   // "hi": an array of char (its slice
-        t->quals |= TQ_CONST;        // is const char[..])
-        return ty_array(t);
-    }
-    return t;
-}
-
-// ------------------------------------------------------------------
-// The same type?
-// ------------------------------------------------------------------
-
-static const token_t *type_name_token(const type_t *t) {
-    return t->file && t->name != NO_TOKEN ? &t->file->tokens.items[t->name] : NULL;
-}
-
-// Do a and b have the same name (uint64_t, FILE, or both none)?
-static int same_name(const type_t *a, const type_t *b) {
-    const token_t *na = type_name_token(a), *nb = type_name_token(b);
-    const char *sa = na ? na->start : a->text, *sb = nb ? nb->start : b->text;
-    size_t la = na ? na->len : a->text ? strlen(a->text) : 0;
-    size_t lb = nb ? nb->len : b->text ? strlen(b->text) : 0;
-    return la == lb && (la == 0 || memcmp(sa, sb, la) == 0);
-}
-
-// Are a and b the same type? With c_types as C sees it: size_t and
-// unsigned long are one type (a typedef only gives it another name);
-// without, they must be written with the same names. const is not
-// looked at.
-static int same_tree(const type_t *a, const type_t *b, int c_types) {
-    if (c_types) {
-        a = real(a);
-        b = real(b);
-    }
-    if (!a || !b) return 0;
-    if (is_pointer_like(a) || is_pointer_like(b)) {
-        return is_pointer_like(a) && is_pointer_like(b) &&
-               same_tree(a->elem, b->elem, c_types);
-    }
-    if (a->kind != b->kind) return 0;
-    switch (a->kind) {
-    case TY_BASE:
-        if (a->def_file || b->def_file) {
-            return a->def_file == b->def_file && a->def_tok == b->def_tok &&
-                   (a->def_tok != NO_TOKEN || a->body == b->body);
-        }
-        if (a->base != b->base || a->base == T_NAMED) return 0;
-        if (a->base == T_UNKNOWN) {                  // FILE and FILE
-            return !unknown(a) && !unknown(b) && same_name(a, b);
-        }
-        return c_types || same_name(a, b);
-    case TY_PARAM:
-        return a->def_file == b->def_file && a->def_tok == b->def_tok;
-    case TY_GENERIC:                                 // [int]pair, [long]pair
-        if (!a->def_file || a->def_file != b->def_file || a->def_tok != b->def_tok ||
-            a->arg_count != b->arg_count) {
-            return 0;
-        }
-        for (size_t i = 0; i < a->arg_count; i++) {
-            if (!same_tree(a->args[i], b->args[i], 1)) return 0;
-        }
-        return 1;
-    case TY_SLICE:
-        return same_tree(a->elem, b->elem, 1);
-    case TY_FUNC:
-        if (a->param_count != b->param_count || a->variadic != b->variadic ||
-            !same_tree(a->elem, b->elem, c_types)) {
-            return 0;
-        }
-        for (size_t i = 0; i < a->param_count; i++) {
-            if (!same_tree(decay(a->params[i].type), decay(b->params[i].type), c_types)) {
-                return 0;
-            }
-        }
-        return 1;
-    default:
-        return 0;
-    }
-}
-
-static int same_c_type(const type_t *a, const type_t *b) {
-    return same_tree(a, b, 0) || same_tree(a, b, 1);
-}
-
-// Are a and b the same struct / union / enum / typedef, under their *?
-static int same_type(const type_t *a, const type_t *b) {
-    a = under(a);
-    b = under(b);
-    return a && b && a->def_file && a->kind != TY_PARAM && b->kind != TY_PARAM &&
-           a->def_file == b->def_file && a->def_tok == b->def_tok;
-}
-
-// Is t one of its module's types (then x.name() looks in that module)?
-static int is_module_type(const type_t *t) {
-    t = under(t);
-    if (!t || (t->kind != TY_BASE && t->kind != TY_GENERIC) || !t->def_file ||
-        !t->def_file->module) {
-        return 0;
-    }
-    for (size_t i = 0; i < t->def_file->top_count; i++) {
-        if (t->def_file->top[i] == t->def_tok && t->def_file->top_is_type[i]) return 1;
-    }
-    return 0;
-}
-
-// ------------------------------------------------------------------
-// Structs and their fields, generics' type names
-// ------------------------------------------------------------------
-
-// The { body } of struct type t (through typedefs): sets *file, *open,
-// *close.
-static int struct_body(const type_t *t, const cl_file_t **file, size_t *open,
-                       size_t *close) {
-    t = real(t);
-    if (!t) return 0;
-    const cl_file_t *g;
-    size_t o;
-    if (t->kind == TY_SLICE) {                       // s.ptr, s.len
-        const node_t *def = slice_generic("slice");
-        if (!def) return 0;
-        g = cl_slices;
-        o = generic_name_token(g, def) + 1;
-    } else if ((t->kind == TY_BASE || t->kind == TY_GENERIC) && t->def_file) {
-        g = t->def_file;
-        if (t->def_tok == NO_TOKEN) {                // struct { ... } here
-            if (t->body == NO_TOKEN || t->tag == TAG_ENUM) return 0;
-            o = t->body;
-        } else {                                     // struct tag { ... }
-            if (t->def_tok > 0 && is_name(&g->tokens.items[t->def_tok - 1], "enum")) return 0;
-            o = t->def_tok + 1;
-        }
-    } else {
-        return 0;
-    }
-    if (!is_punct(&g->tokens.items[o], "{")) return 0;
-    *file = g;
-    *open = o;
-    *close = match(g->tokens.items, o);
-    return 1;
-}
-
-// Which of def's type names t is (T, written alone), or -1.
-static int param_index(const cl_file_t *g, const node_t *def, const type_t *t) {
-    if (!def || !t || t->kind != TY_PARAM || t->def_file != g ||
-        t->index >= def->name_count || def->names[t->index] != t->def_tok) {
-        return -1;
-    }
-    return (int)t->index;
-}
-
-// Does t use one of def's type names (T, T *, [T]pair, T[..])?
-static int uses_param(const cl_file_t *g, const node_t *def, const type_t *t) {
-    for (; t; t = t->elem) {
-        if (param_index(g, def, t) >= 0) return 1;
-        for (size_t i = 0; i < t->arg_count; i++) {
-            if (uses_param(g, def, t->args[i])) return 1;
-        }
-        for (size_t i = 0; i < t->param_count; i++) {
-            if (uses_param(g, def, t->params[i].type)) return 1;
-        }
-    }
-    return 0;
-}
-
-// t with def's type names replaced by args: T -> int, T * -> int *,
-// [T]pair -> [int]pair, T[..] -> int[..]. NULL if a type it needs is
-// not known.
-static const type_t *substitute(const cl_file_t *g, const node_t *def,
-                                const type_t *const *args, const type_t *t) {
-    if (!t || !def || !uses_param(g, def, t)) return t;
-    int k = param_index(g, def, t);
-    if (k >= 0) {
-        const type_t *r = args[k];
-        if (r && (t->quals & ~r->quals)) {           // const T
-            type_t *c = ty_copy(r);
-            c->quals |= t->quals;
-            r = c;
-        }
-        return r;
-    }
-    type_t *c = ty_copy(t);
-    if (t->elem) {
-        c->elem = (type_t *)substitute(g, def, args, t->elem);
-        if (!c->elem) return NULL;
-    }
-    if (t->arg_count) {
-        c->args = calloc(t->arg_count, sizeof *c->args);
-        if (!c->args) {
-            fprintf(stderr, "clc: out of memory\n");
-            exit(1);
-        }
-        for (size_t i = 0; i < t->arg_count; i++) {
-            c->args[i] = (type_t *)substitute(g, def, args, t->args[i]);
-            if (!c->args[i]) return NULL;
-        }
-    }
-    if (t->param_count) {
-        c->params = calloc(t->param_count, sizeof *c->params);
-        if (!c->params) {
-            fprintf(stderr, "clc: out of memory\n");
-            exit(1);
-        }
-        for (size_t i = 0; i < t->param_count; i++) {
-            c->params[i] = t->params[i];
-            c->params[i].type = (type_t *)substitute(g, def, args, t->params[i].type);
-            if (!c->params[i].type) return NULL;
-        }
-    }
-    return c;
-}
-
-// The type of field `field` of struct type t (NULL if none). For a
-// generic struct ([int]pair) its type names become its types.
-static const type_t *field_type(const type_t *t, const token_t *field) {
-    const cl_file_t *g;
-    size_t open, close;
-    if (!struct_body(t, &g, &open, &close)) return NULL;
-
-    const token_t *toks = g->tokens.items;
-    const type_t *ft = NULL;
-    size_t pos = open + 1, first, end;
-    while (!ft && ty_next_field(g, &pos, &first, &end)) {
-        ty_decl_t d;
-        if (!read_decl(g, first, end, &d)) continue;
-        for (size_t k = 0; k < d.count; k++) {
-            size_t name = d.names[k].name;
-            if (name != NO_TOKEN && same_text(&toks[name], field)) ft = d.names[k].type;
-        }
-        ty_decl_free(&d);
-    }
-    t = real(t);
-    if (ft && t->kind == TY_SLICE) {                 // T *ptr: int *ptr
-        const type_t *args[1] = {t->elem};
-        return substitute(cl_slices, slice_generic("slice"), args, ft);
-    }
-    if (ft && t->kind == TY_GENERIC) {
-        return substitute(t->def_file, generic_def_of(t->def_file, t->def_tok),
-                          (const type_t *const *)t->args, ft);
-    }
-    return ft;
-}
-
-// Does struct type t have a field with the text of `field`?
-static int has_field(const type_t *t, const token_t *field) {
-    const cl_file_t *g;
-    size_t open, close;
-    if (!struct_body(t, &g, &open, &close)) return 0;
-    const token_t *toks = g->tokens.items;
-    size_t part = open + 1;
-    for (size_t i = open + 1; i <= close; i++) {
-        if (i < close && is_open(&toks[i])) {
-            i = match(toks, i);
-            continue;
-        }
-        if (i == close || is_punct(&toks[i], ";") || is_punct(&toks[i], ",")) {
-            size_t name = declarator_name(toks, part, i);
-            if (name != NO_TOKEN && same_text(&toks[name], field)) return 1;
-            part = i + 1;
-        }
-    }
-    return 0;
-}
-
-// ------------------------------------------------------------------
-// Types as text
-// ------------------------------------------------------------------
-
-// Writes t for people: "int", "unsigned long *", "uint64_t",
-// "struct point", "bitset.t", "int[..]", "[int]pair", "int (*)[3]",
-// "?" (not known). An array is shown as the pointer it is as a value.
-static void type_text(const type_t *t, strbuf_t *out) {
-    if (!t) strbuf_add_str(out, "?");
-    else ty_print(decay(t), NULL, TY_MEANT, out);
-}
-
-// How type t is written in C, for a generic's version: "int", "char *",
-// "uint64_t", "struct point", "cl_module_bitset_t", "pair__int".
-static void type_c_spelling(const type_t *t, strbuf_t *out) {
-    if (!t) strbuf_add_str(out, "?");
-    else ty_print(decay(t), NULL, TY_C | TY_MEANT, out);
-}
-
-// The same for a slice's element type: it keeps its const (const char).
-static void elem_c_spelling(const type_t *t, strbuf_t *out) {
-    if (!t) strbuf_add_str(out, "?");
-    else ty_print(t, NULL, TY_C | TY_MEANT | TY_CONST, out);
 }
 
 // ------------------------------------------------------------------
@@ -899,7 +143,7 @@ static const type_t *item_type(const cl_file_t *g, const node_t *item, size_t na
     const token_t *toks = g->tokens.items;
     int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
     if (is_function != want_function) return NULL;
-    const type_t *t = item_tree(g, item, name);
+    const type_t *t = type_of_item(g, item, name);
     if (!t || !is_function) return t;
     return t->kind == TY_FUNC ? t->elem : NULL;
 }
@@ -910,7 +154,7 @@ static const type_t *function_type(const cl_file_t *g, const node_t *item, size_
     const token_t *toks = g->tokens.items;
     int is_function = item->kind == NODE_FUNC || is_punct(&toks[name + 1], "(");
     if (!is_function) return NULL;
-    const type_t *t = item_tree(g, item, name);
+    const type_t *t = type_of_item(g, item, name);
     return t && t->kind == TY_FUNC ? ty_pointer(t) : NULL;
 }
 
@@ -970,19 +214,10 @@ static int param_part(const token_t *toks, const node_t *func, size_t param,
     return find_part(toks, open + 1, match(toks, open), param, 0, first, end);
 }
 
-// One parameter (tokens first .. end - 1 of g), as it is inside the
-// function: int a[] is a pointer.
-static const type_t *read_param(const cl_file_t *g, size_t first, size_t end) {
-    ty_name_t p;
-    if (!ty_read_param(g, generic_def_of(g, first), first, end, &p)) return NULL;
-    resolve(p.type);
-    return decay(p.type);
-}
-
 static const type_t *param_type(const cl_file_t *g, const node_t *func, size_t param) {
     size_t first, end;
     if (!param_part(g->tokens.items, func, param, &first, &end)) return NULL;
-    return read_param(g, first, end);
+    return type_read_param(g, first, end);
 }
 
 // ------------------------------------------------------------------
@@ -1110,14 +345,14 @@ static int is_enum_constant(const cl_file_t *f, size_t i) {
 // t with the typedef under its * taken one step: word.w -> num.t.
 // NULL if that is no typedef.
 static const type_t *typedef_step(const type_t *t) {
-    if (is_pointer_like(t) && !is_function_pointer(t)) {
+    if (type_is_pointer_like(t) && !type_is_function_pointer(t)) {
         const type_t *e = typedef_step(t->elem);
         if (!e) return NULL;
         type_t *c = ty_copy(t);
         c->elem = (type_t *)e;
         return c;
     }
-    return is_typedef_name(t) ? typedef_type(t) : NULL;
+    return type_is_typedef_name(t) ? type_typedef(t) : NULL;
 }
 
 static const node_t *module_function(const type_t **xt, const token_t *name,
@@ -1126,7 +361,7 @@ static const node_t *module_function(const type_t **xt, const token_t *name,
     const type_t *first = *xt;
     for (int step = 0; step < 8; step++) {
         *gdef = NULL;
-        const cl_file_t *m = under(*xt)->def_file;
+        const cl_file_t *m = type_under(*xt)->def_file;
         const node_t *item;
         size_t tok;
         if (module_find_item(m, name, &item, &tok, owner) &&
@@ -1139,7 +374,7 @@ static const node_t *module_function(const type_t **xt, const token_t *name,
             return def->kids[0];
         }
         const type_t *u = typedef_step(*xt);     // the typedef's type
-        while (u && !is_module_type(u)) u = typedef_step(u);
+        while (u && !type_is_module_type(u)) u = typedef_step(u);
         if (!u) break;
         *xt = u;
     }
@@ -1154,7 +389,7 @@ static const node_t *method_of(walker_t *w, const node_t *callee,
     if (callee->kind != NODE_MEMBER) return NULL;
     const node_t *x = callee->kids[0];       // can be bitset.all too
     *xt = expr_type(w, x);             // p->set() is the same as p.set()
-    if (!is_module_type(*xt)) return NULL;
+    if (!type_is_module_type(*xt)) return NULL;
     return module_function(xt, &w->toks[callee->name], gdef, owner);
 }
 
@@ -1171,7 +406,7 @@ static const node_t *op_function(walker_t *w, const node_t *n, const type_t **xt
                                  const node_t **gdef, const cl_file_t **owner) {
     *gdef = NULL;
     *xt = expr_type(w, n->kids[0]);
-    if (!is_module_type(*xt)) return NULL;
+    if (!type_is_module_type(*xt)) return NULL;
     token_t name = op_name(&w->toks[n->op]);
     return module_function(xt, &name, gdef, owner);
 }
@@ -1191,7 +426,7 @@ static int is_arith(base_t b) {
 // The base type for arithmetic, or T_UNKNOWN (a pointer, a struct, an
 // enum variable — gcc and MSVC differ there — or not known).
 static base_t arith_base(const type_t *t) {
-    t = real(t);
+    t = type_real(t);
     return t && t->kind == TY_BASE && is_arith(t->base) ? t->base : T_UNKNOWN;
 }
 
@@ -1289,7 +524,7 @@ static const type_t *binary_type(walker_t *w, const node_t *n, const token_t *op
     // n would be an int, but passing it on (fact(n - 1)) turns it back
     // into T: the same as writing [T]fact(n - 1).
     int ta = is_type_param(w, a), tb = is_type_param(w, b);
-    if (ta && (tb ? same_tree(a, b, 0) : is_arith(arith_base(b)))) return a;
+    if (ta && (tb ? type_same(a, b, 0) : is_arith(arith_base(b)))) return a;
     if (tb && !ta && is_arith(arith_base(a)) &&
         !tok_is(op, "<<") && !tok_is(op, ">>")) {
         return b;
@@ -1302,10 +537,10 @@ static const type_t *binary_type(walker_t *w, const node_t *n, const token_t *op
     }
     if (tok_is(op, "+") || tok_is(op, "-")) {
         // pointers: p + 1, 1 + p, p - 1 are pointers; p - q is ptrdiff_t
-        int pa = depth(a) > 0, pb = depth(b) > 0;
-        if (pa && pb && tok_is(op, "-")) return from_ctype(std_type_of(STD_PTRDIFF_T));
-        if (pa && !pb) return decay(a);
-        if (pb && !pa && tok_is(op, "+")) return decay(b);
+        int pa = type_depth(a) > 0, pb = type_depth(b) > 0;
+        if (pa && pb && tok_is(op, "-")) return type_from_ctype(std_type_of(STD_PTRDIFF_T));
+        if (pa && !pb) return type_decay(a);
+        if (pb && !pa && tok_is(op, "+")) return type_decay(b);
     }
     base_t ab = arith_base(a), bb = arith_base(b);
     if ((tok_is(op, "%") || tok_is(op, "&") || tok_is(op, "|") || tok_is(op, "^")) &&
@@ -1346,7 +581,7 @@ typedef struct {
 // a with n * on its base instead of its own (x.push(5): x adapts with &
 // or *, so its * don't have to match the parameter's).
 static const type_t *with_depth(const type_t *a, int n) {
-    for (int d = depth(a); d > 0; d--) a = pointee(a);
+    for (int d = type_depth(a); d > 0; d--) a = type_pointee(a);
     for (int i = 0; i < n && a; i++) a = ty_pointer(a);
     return a;
 }
@@ -1357,22 +592,22 @@ static const type_t *with_depth(const type_t *a, int n) {
 // what it finds to b[]. Returns 0 if a doesn't fit p.
 static int match_type(const cl_file_t *g, const node_t *def, const type_t *p,
                       const type_t *a, binding_t *b, size_t *n) {
-    int k = param_index(g, def, p);
+    int k = type_param_index(g, def, p);
     if (k >= 0) {                                    // T
         if (*n < 2 * MAX_TYPE_PARAMS) {
             b[*n].k = k;
-            b[*n].type = without_const(decay(a));    // T is never const
+            b[*n].type = type_without_const(type_decay(a));    // T is never const
             (*n)++;
         }
         return 1;
     }
-    if (!uses_param(g, def, p)) return 1;
-    a = real(a);                                     // (a typedef)
+    if (!type_uses_param(g, def, p)) return 1;
+    a = type_real(a);                                     // (a typedef)
     if (!a) return 0;
     switch (p->kind) {
     case TY_POINTER:                                 // T *
     case TY_ARRAY:
-        return is_pointer_like(a) && match_type(g, def, p->elem, a->elem, b, n);
+        return type_is_pointer_like(a) && match_type(g, def, p->elem, a->elem, b, n);
     case TY_SLICE:                                   // T[..]
         // sum(a) with int a[3]: an array where a slice is wanted
         if (a->kind != TY_SLICE && a->kind != TY_ARRAY) return 0;
@@ -1392,8 +627,8 @@ static int match_type(const cl_file_t *g, const node_t *def, const type_t *p,
             return 0;
         }
         for (size_t i = 0; i < p->param_count; i++) {
-            if (!match_type(g, def, decay(p->params[i].type),
-                            decay(a->params[i].type), b, n)) {
+            if (!match_type(g, def, type_decay(p->params[i].type),
+                            type_decay(a->params[i].type), b, n)) {
                 return 0;
             }
         }
@@ -1442,8 +677,8 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
         for (size_t j = 0; j < nargs && j < func->name_count; j++) {
             const node_t *arg = args[j];
             const type_t *pat = param_type(f, func, func->names[j]);   // T, [T]pair *
-            if (!uses_param(f, def, pat)) continue;
-            int bare = param_index(f, def, pat);
+            if (!type_uses_param(f, def, pat)) continue;
+            int bare = type_param_index(f, def, pat);
             size_t ntok;
             int negative;
             int number = bare >= 0 && plain_number(w, arg, &ntok, &negative);
@@ -1454,7 +689,7 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                 const type_t *a = expr_type(w, arg);
                 strbuf_t pt = {0};
                 type_text(pat, &pt);
-                if (unknown(a)) {
+                if (type_unknown(a)) {
                     // "T" for one type name, else "its types"
                     char what[48];
                     const token_t *t0 = &gt[def->names[0]];
@@ -1471,7 +706,7 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                 size_t nfound = 0;
                 // x.push(5): x adapts with & or * (checked later), so its
                 // *s don't need to match the parameter's
-                if (receiver && j == 0) a = with_depth(a, depth(pat));
+                if (receiver && j == 0) a = with_depth(a, type_depth(pat));
                 if (!match_type(f, def, pat, a, found, &nfound)) {
                     strbuf_t at = {0};
                     type_text(a, &at);
@@ -1490,7 +725,7 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                         types[k] = found[m].type;
                         have[k] = 1;
                         source[k] = arg;
-                    } else if (!same_c_type(types[k], found[m].type)) {
+                    } else if (!type_same_c(types[k], found[m].type)) {
                         strbuf_t t1 = {0}, t2 = {0};
                         type_text(types[k], &t1);
                         type_text(found[m].type, &t2);
@@ -1510,7 +745,7 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
 
             // a plain number for a parameter T
             int k = bare;
-            const type_t *natural = from_ctype(literal_type(&w->toks[ntok]));
+            const type_t *natural = type_from_ctype(literal_type(&w->toks[ntok]));
             if (have[k] && !from_number[k]) {
                 base_t b = arith_base(types[k]);
                 // T not known here (inside a generic: T is T): it adapts
@@ -1539,7 +774,7 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
 
     for (size_t k = 0; k < count; k++) {
         // known, or a named type like T (inside a generic)
-        if (have[k] && !unknown(types[k])) continue;
+        if (have[k] && !type_unknown(types[k])) continue;
         const token_t *tn = &gt[def->names[k]];
         snprintf(msg, sizeof msg, "%.*s: %.*s can't be worked out from the "
                  "arguments; write which version, like [%s]%.*s(...)",
@@ -1571,7 +806,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
         }
         for (size_t k = 0; k < callee->kid_count; k++) {
             const node_t *t = callee->kids[k];
-            types[k] = written_type(w->f, t->first, t->last + 1);
+            types[k] = type_written(w->f, t->first, t->last + 1);
         }
         return 1;
     }
@@ -1586,7 +821,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
 static const type_t *generic_return_type(const cl_file_t *owner, const node_t *def,
                                          const type_t *const *types) {
     const node_t *func = def->kids[0];
-    return substitute(owner, def, types, item_type(owner, func, func->name, 1));
+    return type_substitute(owner, def, types, item_type(owner, func, func->name, 1));
 }
 
 // a $f b / $f a: the function's result type (generic ones: T worked out
@@ -1655,7 +890,7 @@ static const type_t *macro_constant_type(const token_t *t) {
             token_t name = *t;
             name.start = table[i].std;
             name.len = strlen(table[i].std);
-            return from_ctype(std_type(&name));
+            return type_from_ctype(std_type(&name));
         }
         const type_t *r = ty_base(table[i].base);
         return table[i].base == T_VOID ? ty_pointer(r) : r;   // NULL
@@ -1676,9 +911,9 @@ static const type_t *version_function_type(walker_t *w, const node_t *n) {
     const type_t *types[MAX_TYPE_PARAMS];
     for (size_t k = 0; k < n->kid_count; k++) {
         const node_t *t = n->kids[k];
-        types[k] = written_type(w->f, t->first, t->last + 1);
+        types[k] = type_written(w->f, t->first, t->last + 1);
     }
-    return substitute(owner, def, types, function_type(owner, func, func->name));
+    return type_substitute(owner, def, types, function_type(owner, func, func->name));
 }
 
 // The type of expression n, if it can be worked out (NULL if not).
@@ -1690,9 +925,9 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
     case NODE_NUMBER:
     case NODE_CHAR:
     case NODE_STRING:
-        return from_ctype(literal_type(&toks[n->first]));
+        return type_from_ctype(literal_type(&toks[n->first]));
     case NODE_SIZEOF:                                // sizeof x: size_t
-        return from_ctype(std_type_of(STD_SIZE_T));
+        return type_from_ctype(std_type_of(STD_SIZE_T));
     case NODE_NAME: {
         const var_t *v = find_var(w, &toks[n->first]);
         if (v) return v->type;
@@ -1702,7 +937,7 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
         if (module_item(w->f, n->first, &m, &item, &name) ||
             plain_item(w->f, n->first, &m, &item, &name)) {   // a global
             const type_t *g = item_type(m, item, name, 0);
-            if (unknown(g)) g = function_type(m, item, name);
+            if (type_unknown(g)) g = function_type(m, item, name);
             return g;                            // show: void (*)(int)
         }
         if (is_enum_constant(w->f, n->first)) return ty_base(T_INT);
@@ -1748,39 +983,39 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
             return t;
         }
         // through a function pointer: fp(1), o.run(3), table[0](x)
-        t = real(expr_type(w, callee));
-        if (t && t->kind == TY_POINTER) t = real(t->elem);
+        t = type_real(expr_type(w, callee));
+        if (t && t->kind == TY_POINTER) t = type_real(t->elem);
         return t && t->kind == TY_FUNC ? t->elem : NULL;
     }
     case NODE_MEMBER: {
         const type_t *x = expr_type(w, n->kids[0]);
         int arrow = is_punct(&toks[n->op], "->");
         // p->x and p.x (p a pointer), or s.x
-        int d = depth(x);
+        int d = type_depth(x);
         if (arrow ? d != 1 : d > 1) return t;
-        return field_type(d ? pointee(x) : x, &toks[n->name]);
+        return type_field(d ? type_pointee(x) : x, &toks[n->name]);
     }
     case NODE_INDEX:
         t = expr_type(w, n->kids[0]);
-        if (is_slice(t)) return slice_elem(t);       // s[i]
-        return pointee(t);
+        if (type_is_slice(t)) return type_slice_elem(t);       // s[i]
+        return type_pointee(t);
     case NODE_SLICE:                                 // a[2..5]: elem[..]
         t = expr_type(w, n->kids[0]);
-        if (is_slice(t)) return t;
-        if (is_array(pointee(t))) return NULL;       // an array of arrays
-        return slice_type(pointee(t));
+        if (type_is_slice(t)) return t;
+        if (type_is_array(type_pointee(t))) return NULL;       // an array of arrays
+        return type_slice(type_pointee(t));
     case NODE_UNARY:
         if (toks[n->op].kind == TOK_OPNAME) {          // $lsb a
             return op_result_type(w, n);
         }
         t = expr_type(w, n->kids[0]);
         // &show and *show are still the function
-        if (is_function_pointer(t) && (is_punct(&toks[n->op], "*") ||
+        if (type_is_function_pointer(t) && (is_punct(&toks[n->op], "*") ||
                                        is_punct(&toks[n->op], "&"))) {
             return t;
         }
-        if (is_punct(&toks[n->op], "*")) return pointee(t);
-        if (is_punct(&toks[n->op], "&")) return unknown(t) ? NULL : ty_pointer(t);
+        if (is_punct(&toks[n->op], "*")) return type_pointee(t);
+        if (is_punct(&toks[n->op], "&")) return type_unknown(t) ? NULL : ty_pointer(t);
         if (is_punct(&toks[n->op], "!")) return ty_base(T_INT);
         if (is_punct(&toks[n->op], "++") || is_punct(&toks[n->op], "--")) return t;
         {
@@ -1794,7 +1029,7 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
     case NODE_CAST:
     case NODE_COMPOUND: {
         const node_t *type = n->kids[0];
-        return written_type(w->f, type->first, type->last + 1);
+        return type_written(w->f, type->first, type->last + 1);
     }
     case NODE_TERNARY: {
         // c ? a : b: the common type of a and b
@@ -1802,9 +1037,9 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
         const type_t *b = expr_type(w, n->kids[2]);
         base_t ab = arith_base(a), bb = arith_base(b);
         if (ab != T_UNKNOWN && bb != T_UNKNOWN) return keep_name(usual(ab, bb), a, b);
-        if (same_tree(a, b, 0)) return a;
-        if (depth(a) && is_zero(w, n->kids[2])) return a;   // p ? q : 0
-        if (depth(b) && is_zero(w, n->kids[1])) return b;
+        if (type_same(a, b, 0)) return a;
+        if (type_depth(a) && is_zero(w, n->kids[2])) return a;   // p ? q : 0
+        if (type_depth(b) && is_zero(w, n->kids[1])) return b;
         return NULL;
     }
     case NODE_BINARY: {
@@ -1932,13 +1167,13 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
                         const type_t *xt, size_t err_tok, const char *use,
                         const node_t *inner_def, const cl_file_t *inner_owner,
                         char **inner_texts, size_t inner_count) {
-    const token_t *type_name = &m->tokens.items[under(xt)->def_tok];
+    const token_t *type_name = &m->tokens.items[type_under(xt)->def_tok];
     char xs[64];
     char msg[400];
     expr_text(w, x, xs, sizeof xs);
 
     // The function's first parameter must be the same type.
-    if (!same_type(pt, xt)) {
+    if (!type_same_named(pt, xt)) {
         snprintf(msg, sizeof msg, "%.*s's first parameter is not a %s.%.*s, "
                  "so it can't be used as %s", (int)nt->len, nt->start,
                  m->module, (int)type_name->len, type_name->start, use);
@@ -1947,7 +1182,7 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
     }
 
     // Pointers: & or * to go from x to the parameter.
-    int diff = depth(pt) - depth(xt);
+    int diff = type_depth(pt) - type_depth(xt);
     if (diff > 1) {
         snprintf(msg, sizeof msg, "%.*s needs %d more * than %s has; only "
                  "one & can be added", (int)nt->len, nt->start, diff, xs);
@@ -2022,12 +1257,12 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
             if (k < 16) w->inner_texts[k] = texts[k];
             else free(texts[k]);
         }
-        *pt = substitute(m, gdef, types, param_type(m, func, func->names[0]));
+        *pt = type_substitute(m, gdef, types, param_type(m, func, func->names[0]));
         return 1;
     }
     strbuf_add_str(cname, generic_version(w->f, m, gdef, texts, w->item));
     for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
-    *pt = substitute(m, gdef, types, param_type(m, func, func->names[0]));
+    *pt = type_substitute(m, gdef, types, param_type(m, func, func->names[0]));
     return 1;
 }
 
@@ -2182,10 +1417,10 @@ static void receiver_call(walker_t *w, const node_t *call) {
     if (!func) return;                         // plain C
 
     const node_t *x = callee->kids[0];
-    const cl_file_t *m = under(xt)->def_file;
+    const cl_file_t *m = type_under(xt)->def_file;
     size_t name = callee->name;
     const token_t *nt = &w->toks[name];
-    const token_t *type_name = &m->tokens.items[under(xt)->def_tok];
+    const token_t *type_name = &m->tokens.items[type_under(xt)->def_tok];
     int arrow = is_punct(&w->toks[callee->op], "->");
     char xs[64];
     char msg[400];
@@ -2198,7 +1433,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
         error_w(w, name, msg);
         return;
     }
-    if (has_field(under(xt), nt)) {
+    if (type_has_field(type_under(xt), nt)) {
         snprintf(msg, sizeof msg, "%s.%.*s is both a field of %s.%.*s and a "
                  "function in module %s; rename one", xs, (int)nt->len,
                  nt->start, m->module, (int)type_name->len, type_name->start,
@@ -2206,7 +1441,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
         error_w(w, name, msg);
         return;
     }
-    if (arrow && depth(xt) == 0) {
+    if (arrow && type_depth(xt) == 0) {
         snprintf(msg, sizeof msg, "%s is not a pointer; write %s.%.*s", xs, xs,
                  (int)nt->len, nt->start);
         error_w(w, callee->op, msg);
@@ -2269,8 +1504,8 @@ static void operator_call(walker_t *w, const node_t *n) {
         snprintf(use, sizeof use, "%.*s %s", (int)op->len, op->start, xs);
     }
 
-    if (!is_module_type(xt)) {
-        if (unknown(xt)) {
+    if (!type_is_module_type(xt)) {
+        if (type_unknown(xt)) {
             snprintf(msg, sizeof msg, "%.*s: the %s must have a module type "
                      "(like bitset.t), but the type of %s is not known",
                      (int)op->len, op->start, binary ? "left side" : "value", xs);
@@ -2285,11 +1520,11 @@ static void operator_call(walker_t *w, const node_t *n) {
         error_w(w, n->op, msg);
         return;
     }
-    const cl_file_t *m = under(xt)->def_file;
+    const cl_file_t *m = type_under(xt)->def_file;
     const node_t *gdef;
     const cl_file_t *fo;                       // the file with the function
     const node_t *func = module_function(&xt, &fn, &gdef, &fo);
-    if (func) m = under(xt)->def_file;         // (a typedef's type's module)
+    if (func) m = type_under(xt)->def_file;         // (a typedef's type's module)
     if (!func) {
         snprintf(msg, sizeof msg, "module %s has no function '%.*s' (for %s)",
                  m->module, (int)fn.len, fn.start, use);
@@ -2365,7 +1600,7 @@ static void dot_on_pointer(walker_t *w, const node_t *n) {
                                        w->toks[x->first].len)) {
         return;
     }
-    int d = depth(expr_type(w, x));
+    int d = type_depth(expr_type(w, x));
     if (d == 1) {
         set_token(w, n->op, "->");
     } else if (d > 1) {
@@ -2442,7 +1677,7 @@ static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
     const node_t *def = slice_generic(helper);
     char *texts[1];
     strbuf_t et = {0};
-    elem_c_spelling(elem, &et);
+    type_elem_c_spelling(elem, &et);
     texts[0] = et.data;
     size_t len;
     const char *text = tok_text(w, tok, &len);
@@ -2469,7 +1704,7 @@ static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
 static void slice_index_rewrite(walker_t *w, const node_t *n) {
     const node_t *base = n->kids[0];
     const type_t *bt = expr_type(w, base);
-    if (!is_slice(bt)) return;
+    if (!type_is_slice(bt)) return;
     size_t open = base->last + 1;
     if (!cl_checks) {
         wrap_token(w, open, ".ptr", "");
@@ -2481,7 +1716,7 @@ static void slice_index_rewrite(walker_t *w, const node_t *n) {
     set_token(w, open, ", ");
     set_token(w, n->last, end.data);
     strbuf_free(&end);
-    slice_helper_at(w, "slice_at", slice_elem(bt), base->first);
+    slice_helper_at(w, "slice_at", type_slice_elem(bt), base->first);
 }
 
 // a[lo..hi]: slice_of__int(a, sizeof(a) / sizeof(a)[0], lo, hi) for an
@@ -2500,13 +1735,13 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
     const type_t *elem;
     strbuf_t open = {0};
     strbuf_add_str(&open, ", ");
-    if (is_slice(bt)) {
+    if (type_is_slice(bt)) {
         helper = "slice_part";
-        elem = slice_elem(bt);
-    } else if (pointee(bt) && !is_array(pointee(bt)) && !unknown(bt)) {
+        elem = type_slice_elem(bt);
+    } else if (type_pointee(bt) && !type_is_array(type_pointee(bt)) && !type_unknown(bt)) {
         helper = "slice_of";
-        elem = pointee(bt);
-        if (is_array(bt)) {                                  // int a[3]
+        elem = type_pointee(bt);
+        if (type_is_array(bt)) {                                  // int a[3]
             strbuf_t b = {0};
             range_c_text(w, base->first, base->last, &b);
             strbuf_add_str(&open, "sizeof(");
@@ -2529,10 +1764,10 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
             strbuf_add_str(&open, "SIZE_MAX, ");             // a pointer: no size
         }
     } else {
-        if (is_array(pointee(bt))) {
+        if (type_is_array(type_pointee(bt))) {
             snprintf(msg, sizeof msg, "a slice of an array of arrays (%s) is not "
                      "supported yet", xs);
-        } else if (unknown(bt)) {
+        } else if (type_unknown(bt)) {
             snprintf(msg, sizeof msg, "can't make a slice of %s: its type is not "
                      "known", xs);
         } else {
@@ -2563,9 +1798,9 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
 // (an initializer, also of a global) as { a, sizeof(a) / sizeof(a)[0] }.
 // "abc" has length 3 (sizeof("abc") - 1).
 static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace) {
-    if (!is_slice(st)) return;
+    if (!type_is_slice(st)) return;
     const type_t *at = expr_type(w, arg);
-    if (!is_array(at) || is_array(pointee(at))) return;
+    if (!type_is_array(at) || type_is_array(type_pointee(at))) return;
     strbuf_t b = {0}, tail = {0};
     range_c_text(w, arg->first, arg->last, &b);
     strbuf_add_str(&tail, ", sizeof(");
@@ -2587,7 +1822,7 @@ static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int bra
         strbuf_add_str(&tail, check_args());
         strbuf_add_str(&tail, ")");
         wrap_token(w, arg->last, "", tail.data);          // (before the name: in a
-        slice_helper_at(w, "slice_of", slice_elem(st), arg->first);   // generic it
+        slice_helper_at(w, "slice_of", type_slice_elem(st), arg->first);   // generic it
     }                                                       // takes the token's text)
     strbuf_free(&tail);
 }
@@ -2596,8 +1831,8 @@ static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int bra
 // { (int[]){1, 5, 9}, 3 } (for globals too: the array is static there).
 // Items for a slice of slices or of strings become slices the same way.
 static void slice_from_list(walker_t *w, const node_t *list, const type_t *st) {
-    const type_t *elem = slice_elem(st);
-    if (is_slice(elem)) {                           // {{1, 2}, {3}}, {"ab", "c"}
+    const type_t *elem = type_slice_elem(st);
+    if (type_is_slice(elem)) {                           // {{1, 2}, {3}}, {"ab", "c"}
         for (size_t k = 0; k < list->kid_count; k++) {
             const node_t *item = list->kids[k];
             if (item->kind == NODE_INIT_LIST) slice_from_list(w, item, elem);
@@ -2610,7 +1845,7 @@ static void slice_from_list(walker_t *w, const node_t *list, const type_t *st) {
     }
     strbuf_t type = {0}, open = {0}, close = {0};
     strbuf_add_str(&type, "(");
-    elem_c_spelling(elem, &type);
+    type_elem_c_spelling(elem, &type);
     strbuf_add_str(&type, "[])");
     // how many: counted, unless [3] = x or # lines can change it
     int counted = 1;
@@ -2660,7 +1895,7 @@ static const type_t *param_at(const cl_file_t *g, size_t name, size_t j) {
             continue;
         }
         if (i != close && !is_punct(&toks[i], ",")) continue;
-        if (k++ == j) return read_param(g, part, i);
+        if (k++ == j) return type_read_param(g, part, i);
         part = i + 1;
     }
     return NULL;
@@ -2676,7 +1911,7 @@ static void slice_args(walker_t *w, const node_t *n) {
         const node_t *func = def->kids[0];
         for (size_t j = 1; j < n->kid_count; j++) {
             const type_t *p = param_at(owner, func->name, j - 1);
-            slice_from(w, n->kids[j], substitute(owner, def, types, p), 0);
+            slice_from(w, n->kids[j], type_substitute(owner, def, types, p), 0);
         }
         return;
     }
@@ -2706,8 +1941,8 @@ static void slice_decl_values(walker_t *w, const node_t *n) {
             }
         }
         if (name == NO_TOKEN) continue;
-        const type_t *t = name_tree(w->f, n->first, n->last + 1, name);
-        if (v->kind == NODE_INIT_LIST && is_slice(t)) slice_from_list(w, v, t);
+        const type_t *t = type_of_name(w->f, n->first, n->last + 1, name);
+        if (v->kind == NODE_INIT_LIST && type_is_slice(t)) slice_from_list(w, v, t);
         else slice_from(w, v, t, 1);
     }
 }
@@ -2757,7 +1992,7 @@ static void visit_node(walker_t *w, const node_t *n) {
         // in C a name is known right after its declarator, so add first
         {
             ty_decl_t d;
-            if (read_decl(w->f, n->first, n->last + 1, &d)) {
+            if (type_read_decl(w->f, n->first, n->last + 1, &d)) {
                 for (size_t i = 0; i < d.count; i++) {
                     const type_t *t = d.names[i].type;
                     if (d.names[i].name == NO_TOKEN || t->kind == TY_FUNC) continue;
