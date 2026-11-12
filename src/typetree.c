@@ -807,10 +807,10 @@ static int is_tag_word(const token_t *t) {
 // TY_MEANT: a leaf by what its names mean (see typetree.h). b is empty.
 static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
     int c = flags & TY_C;
-    int sub = flags & (TY_C | TY_MEANT);             // for the types in it
+    int sub = flags & (TY_C | TY_MEANT | TY_QUALS);  // for the types in it
     if (t->kind == TY_SLICE) {                       // int[..], slice__int
         strbuf_t elem = {0};
-        print_type(t->elem, NULL, sub | TY_CONST, &elem);
+        print_type(t->elem, NULL, sub, &elem);
         strbuf_add(&elem, "", 0);
         if (c && slice_generic("slice")) {
             char *name = slice_version_name(elem.data);
@@ -823,7 +823,10 @@ static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
         strbuf_free(&elem);
         return;
     }
-    if ((flags & TY_CONST) && (t->quals & TQ_CONST)) strbuf_add_str(b, "const ");
+    if ((flags & TY_QUALS) && t->quals) {
+        add_quals(b, t->quals);
+        strbuf_add_str(b, " ");
+    }
     if (t->kind == TY_PARAM) {                       // T
         const token_t *n = &t->file->tokens.items[t->name];
         strbuf_add(b, n->start, n->len);
@@ -1044,7 +1047,7 @@ static const type_t *add_declarator(const type_t *t, strbuf_t *d, int *flagp) {
             } else {
                 // (restrict doesn't change a type, and headers differ)
                 strbuf_add_str(&s, "*");
-                if (!(flags & TY_MEANT)) {
+                if (!(flags & TY_MEANT) || (flags & TY_QUALS)) {
                     add_quals(&s, t->quals & ~(unsigned)TQ_RESTRICT);
                 }
             }
@@ -1095,7 +1098,7 @@ static void print_type(const type_t *t, const char *name, int flags,
 }
 
 void ty_print(const type_t *t, const char *name, int flags, strbuf_t *out) {
-    print_type(t, name, flags & (TY_C | TY_FULL | TY_MEANT | TY_CONST), out);
+    print_type(t, name, flags & (TY_C | TY_FULL | TY_MEANT | TY_QUALS), out);
 }
 
 void ty_print_decl(const ty_decl_t *d, strbuf_t *out) {

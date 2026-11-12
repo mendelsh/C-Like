@@ -106,6 +106,7 @@ void file_free(cl_file_t *f) {
             free(f->instances[i].types[k]);
         }
         free(f->instances[i].types);
+        free(f->instances[i].args);
         free(f->instances[i].name);
         for (size_t k = 0; k < f->instances[i].map_count; k++) {
             free(f->instances[i].map_text[k]);
@@ -122,7 +123,6 @@ void file_free(cl_file_t *f) {
     for (size_t i = 0; i < f->slice_use_count; i++) free(f->slice_uses[i].text);
     free(f->slice_uses);
     for (size_t i = 0; i < f->inner_count; i++) {
-        for (size_t k = 0; k < f->inner[i].type_count; k++) free(f->inner[i].types[k]);
         free(f->inner[i].types);
     }
     free(f->inner);

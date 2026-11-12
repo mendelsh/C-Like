@@ -244,7 +244,7 @@ typedef struct {
     // these, start_call uses them): its version is made per version
     const node_t *inner_def;
     const cl_file_t *inner_owner;
-    char *inner_texts[16];
+    const type_t *inner_types[16];
     size_t inner_count;
 } walker_t;
 
@@ -1141,7 +1141,7 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
                         const type_t *pt, const token_t *nt, const node_t *x,
                         const type_t *xt, size_t err_tok, const char *use,
                         const node_t *inner_def, const cl_file_t *inner_owner,
-                        char **inner_texts, size_t inner_count);
+                        const type_t *const *inner_types, size_t inner_count);
 
 // (call_target's version info for a generic inside a generic is taken out
 // of w here, so an error on the way can't leave it behind)
@@ -1151,22 +1151,20 @@ static int start_call(walker_t *w, const cl_file_t *m, const char *cname,
     if (!cname) cname = "";              // (inside a generic: per version)
     const node_t *inner_def = w->inner_def;
     const cl_file_t *inner_owner = w->inner_owner;
-    char *texts[16];
+    const type_t *types[16];
     size_t count = w->inner_count;
-    for (size_t k = 0; k < count; k++) texts[k] = w->inner_texts[k];
+    for (size_t k = 0; k < count; k++) types[k] = w->inner_types[k];
     w->inner_def = NULL;
     w->inner_count = 0;
-    int ok = start_call_2(w, m, cname, pt, nt, x, xt, err_tok, use, inner_def,
-                          inner_owner, texts, count);
-    for (size_t k = 0; k < count; k++) free(texts[k]);
-    return ok;
+    return start_call_2(w, m, cname, pt, nt, x, xt, err_tok, use, inner_def,
+                        inner_owner, types, count);
 }
 
 static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
                         const type_t *pt, const token_t *nt, const node_t *x,
                         const type_t *xt, size_t err_tok, const char *use,
                         const node_t *inner_def, const cl_file_t *inner_owner,
-                        char **inner_texts, size_t inner_count) {
+                        const type_t *const *inner_types, size_t inner_count) {
     const token_t *type_name = &m->tokens.items[type_under(xt)->def_tok];
     char xs[64];
     char msg[400];
@@ -1216,7 +1214,7 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
         strbuf_add_str(&suffix, before.data + strlen(cname));
         strbuf_add(&suffix, text, len);
         generic_inner_use(w->f, w->f->tree->kids[w->item], x->first, x->first, 1,
-                          inner_owner, inner_def, inner_texts, inner_count);
+                          inner_owner, inner_def, inner_types, inner_count);
         generic_inner_suffix(w->f, suffix.data);
         strbuf_free(&suffix);
     } else {
@@ -1245,23 +1243,17 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
     }
     const type_t *types[MAX_TYPE_PARAMS];
     if (!work_out(w, m, gdef, args, nargs, 1, err_tok, types, 1)) return 0;
-    char *texts[MAX_TYPE_PARAMS];
-    type_texts(types, gdef->name_count, texts);
     if (w->in_generic) {
         // its version depends on the outer generic's T: start_call writes
-        // it per version (texts like "T")
+        // it per version (its types are in terms of T)
         w->inner_def = gdef;
         w->inner_owner = m;
         w->inner_count = gdef->name_count < 16 ? gdef->name_count : 16;
-        for (size_t k = 0; k < gdef->name_count; k++) {
-            if (k < 16) w->inner_texts[k] = texts[k];
-            else free(texts[k]);
-        }
+        for (size_t k = 0; k < w->inner_count; k++) w->inner_types[k] = types[k];
         *pt = type_substitute(m, gdef, types, param_type(m, func, func->names[0]));
         return 1;
     }
-    strbuf_add_str(cname, generic_version(w->f, m, gdef, texts, w->item));
-    for (size_t k = 0; k < gdef->name_count; k++) free(texts[k]);
+    strbuf_add_str(cname, generic_version(w->f, m, gdef, types, w->item));
     *pt = type_substitute(m, gdef, types, param_type(m, func, func->names[0]));
     return 1;
 }
@@ -1635,17 +1627,14 @@ static void generic_call_rewrite(walker_t *w, const node_t *n) {
     const type_t *types[MAX_TYPE_PARAMS];
     if (!generic_call(w, n, &owner, &def, types, 1)) return;
 
-    char *texts[MAX_TYPE_PARAMS];
-    type_texts(types, def->name_count, texts);      // inside a generic: "T"
     if (w->in_generic) {
         // max(a, b) inside a generic: made per version (generic_expand)
         generic_inner_use(w->f, w->f->tree->kids[w->item], callee->first,
-                          callee->first, 1, owner, def, texts, def->name_count);
+                          callee->first, 1, owner, def, types, def->name_count);
     } else {
-        const char *cname = generic_version(w->f, owner, def, texts, w->item);
+        const char *cname = generic_version(w->f, owner, def, types, w->item);
         set_token(w, callee->first, cname);
     }
-    for (size_t k = 0; k < def->name_count; k++) free(texts[k]);
 }
 
 // ------------------------------------------------------------------
@@ -1675,10 +1664,7 @@ static void range_c_text(walker_t *w, size_t first, size_t last, strbuf_t *b) {
 static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
                             size_t tok) {
     const node_t *def = slice_generic(helper);
-    char *texts[1];
-    strbuf_t et = {0};
-    type_elem_c_spelling(elem, &et);
-    texts[0] = et.data;
+    const type_t *types[1] = {elem};
     size_t len;
     const char *text = tok_text(w, tok, &len);
     strbuf_t suffix = {0};
@@ -1686,10 +1672,10 @@ static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
     strbuf_add(&suffix, text, len);
     if (w->in_generic) {
         generic_inner_use(w->f, w->f->tree->kids[w->item], tok, tok, 1, cl_slices,
-                          def, texts, 1);
+                          def, types, 1);
         generic_inner_suffix(w->f, suffix.data);
     } else {
-        const char *name = generic_version(w->f, cl_slices, def, texts, w->item);
+        const char *name = generic_version(w->f, cl_slices, def, types, w->item);
         strbuf_t b = {0};
         strbuf_add_str(&b, name);
         strbuf_add(&b, suffix.data, suffix.len);
@@ -1697,7 +1683,6 @@ static void slice_helper_at(walker_t *w, const char *helper, const type_t *elem,
         w->f->replace[tok] = b.data;
     }
     strbuf_free(&suffix);
-    free(texts[0]);
 }
 
 // s[i] with s a slice: s.ptr[i], with -checks slice_at__int(s, i, ...)[0].

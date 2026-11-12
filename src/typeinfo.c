@@ -482,15 +482,16 @@ const type_t *type_slice(const type_t *elem) {
     return ty_slice(elem);
 }
 
-// t without const, on any level (a generic's T is never const).
+// t without const and volatile, on any level (a generic's T is never
+// const).
 const type_t *type_without_const(const type_t *t) {
     if (!t || t->kind == TY_FUNC) return t;
-    const type_t *e = type_is_pointer_like(t) || t->kind == TY_SLICE ? type_without_const(t->elem)
-                                                                 : t->elem;
-    if (e == t->elem && !(t->quals & TQ_CONST)) return t;
+    const type_t *e = type_is_pointer_like(t) || t->kind == TY_SLICE
+        ? type_without_const(t->elem) : t->elem;
+    if (e == t->elem && !t->quals) return t;
     type_t *c = ty_copy(t);
     c->elem = (type_t *)e;
-    c->quals &= ~(unsigned)TQ_CONST;
+    c->quals = 0;
     return c;
 }
 
@@ -773,16 +774,17 @@ void type_text(const type_t *t, strbuf_t *out) {
 }
 
 // How type t is written in C, for a generic's version: "int", "char *",
-// "uint64_t", "struct point", "cl_module_bitset_t", "pair__int".
+// "const char *", "uint64_t", "struct point", "cl_module_bitset_t",
+// "pair__int". An array is the pointer it is as a value.
 void type_c_spelling(const type_t *t, strbuf_t *out) {
     if (!t) strbuf_add_str(out, "?");
-    else ty_print(type_decay(t), NULL, TY_C | TY_MEANT, out);
+    else ty_print(type_decay(t), NULL, TY_C | TY_MEANT | TY_QUALS, out);
 }
 
-// The same for a slice's element type: it keeps its const (const char).
+// The same for a slice's element type (an array stays one).
 void type_elem_c_spelling(const type_t *t, strbuf_t *out) {
     if (!t) strbuf_add_str(out, "?");
-    else ty_print(t, NULL, TY_C | TY_MEANT | TY_CONST, out);
+    else ty_print(t, NULL, TY_C | TY_MEANT | TY_QUALS, out);
 }
 
 // One parameter (tokens first .. end - 1 of g), as it is inside the

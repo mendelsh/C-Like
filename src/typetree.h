@@ -188,8 +188,8 @@ enum {
                     // TY_C: point, cl_module_bitset_t. No const. A slice is
                     // elem[..] before the rest (int[..] *). Function
                     // types stay as written (their C text).
-    TY_CONST = 8,   // with TY_MEANT: the const of the base is written
-                    // (a slice's element: const char)
+    TY_QUALS = 8,   // with TY_MEANT: const and volatile are written, on
+                    // every level (a version's types: const char *)
 };
 
 // Writes type t with a name (or NULL for none): int (*name)[3].

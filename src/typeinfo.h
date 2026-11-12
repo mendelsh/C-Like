@@ -120,7 +120,8 @@ int type_is_slice(const type_t *t);
 
 const type_t *type_slice(const type_t *elem);
 
-// t without const, on any level (a generic's T is never const).
+// t without const and volatile, on any level (a generic's T is never
+// const).
 const type_t *type_without_const(const type_t *t);
 
 // A type from ctypes.c (a literal's, a standard type) as a tree.
@@ -172,10 +173,11 @@ int type_has_field(const type_t *t, const token_t *field);
 void type_text(const type_t *t, strbuf_t *out);
 
 // How type t is written in C, for a generic's version: "int", "char *",
-// "uint64_t", "struct point", "cl_module_bitset_t", "pair__int".
+// "const char *", "uint64_t", "struct point", "cl_module_bitset_t",
+// "pair__int". An array is the pointer it is as a value.
 void type_c_spelling(const type_t *t, strbuf_t *out);
 
-// The same for a slice's element type: it keeps its const (const char).
+// The same for a slice's element type (an array stays one).
 void type_elem_c_spelling(const type_t *t, strbuf_t *out);
 
 // One parameter (tokens first .. end - 1 of g), as it is inside the

@@ -25,10 +25,13 @@
 // so their declarations come first. An import cycle (a imports b, b
 // imports a) is an error.
 
+struct type_t;
+
 // A version of a generic function used in a file: [int]max (generics.c).
 typedef struct {
     const struct cl_file_t *owner;  // the file with the generic's text
     const struct node_t *def;  // the generic ([T] T max ...)
+    const struct type_t **args;  // its types, as trees (typetree.h)
     char **types;          // the C text of each type: "int", "char *"
     size_t type_count;
     char *name;            // the C copy's name: max__int
@@ -72,7 +75,7 @@ typedef struct {
                            // (else the last), the rest become ""
     const node_t *target;  // the generic used
     const struct cl_file_t *target_owner;   // ... and its file
-    char **types;          // its types, like "T", "T *", "int"
+    const struct type_t **types;  // its types (trees), like T, T *, int
     size_t type_count;
     char *suffix;          // written right after the version's name, or
                            // NULL (a receiver: "(&x" for x.push(5))

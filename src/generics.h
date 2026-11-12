@@ -60,18 +60,21 @@ char *generic_version_name(const cl_file_t *owner, const node_t *def,
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);
 
-// The version of generic def (in file owner) with these C types ("int",
-// "char *"), first used in top-level item `item` of f: added to
-// f->instances if new. Returns its C name (max__int), owned by f.
+// The version of generic def (in file owner) with these types (trees:
+// int, char *), first used in top-level item `item` of f: added to
+// f->instances if new (and the versions its types need: [[int]pair]pair
+// needs [int]pair). Returns its C name (max__int), owned by f.
 const char *generic_version(cl_file_t *f, const cl_file_t *owner,
-                            const node_t *def, char *const *types, size_t item);
+                            const node_t *def,
+                            const struct type_t *const *args, size_t item);
 
 // Records a use of generic `target` inside generic `outer`'s body, with
-// types written in terms of outer's type names ("T", "T *", "int").
+// types in terms of outer's type names (trees: T, T *, int).
 // Tokens first..last are rewritten in each version's copy.
 void generic_inner_use(cl_file_t *f, const node_t *outer, size_t first,
                        size_t last, int name_on_first, const cl_file_t *owner,
-                       const node_t *target, char *const *types, size_t count);
+                       const node_t *target,
+                       const struct type_t *const *types, size_t count);
 
 // For every version (also the ones this makes): makes the versions its
 // body uses, with T replaced ([T]pair in first__int -> pair__int), and
