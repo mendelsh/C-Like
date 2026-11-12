@@ -237,11 +237,6 @@ void copy_tokens(emitter_t *e, size_t first, size_t end) {
             copy_to(e, t->start + t->len);
             continue;
         }
-        if (strcmp(r, CL_GONE) == 0) {              // not written, spaces kept
-            copy_to(e, t->start);
-            e->pos = t->start + t->len;
-            continue;
-        }
         // Spaces around a removed token look odd: "lsb( b)", "set(a , b)".
         // A replacement "" drops the spaces after it, one starting with
         // "," the spaces before it (line endings and comments stay).
@@ -681,7 +676,7 @@ int return_type_text(emitter_t *e, const node_t *func, const char *name,
         }
         const char *r = token_replacement(e, i);   // T in a generic copy too
         if (r && strncmp(r, "static ", 7) == 0) r += 7;   // static { } block
-        if (r && (!*r || strcmp(r, CL_GONE) == 0)) continue;   // [T] of [T]pair
+        if (r && !*r) continue;
         if (!r && t->kind == TOK_PUNCT && !tok_is(t, "*")) return 0;
 
         if (out->len) strbuf_add_str(out, " ");

@@ -27,7 +27,8 @@
 
 struct type_t;
 
-// A version of a generic function used in a file: [int]max (generics.c).
+// A version of a generic used in a file: [int]max, [int]pair, int[..]
+// (generics.c).
 typedef struct {
     const struct cl_file_t *owner;  // the file with the generic's text
     const struct node_t *def;  // the generic ([T] T max ...)
@@ -36,18 +37,15 @@ typedef struct {
     char *name;            // the C copy's name: max__int
     size_t first_item;     // the top-level item that first uses it
 
-    // Rewrites only in this version's copy: a use of another generic in
-    // the body ([T]pair -> pair__int here, pair__double in another).
+    // Rewrites only in this version's copy: what a token is written as
+    // (a call of another generic in the body: max__int here, max__double
+    // in another).
     size_t *map_tok;
     char **map_text;
     size_t map_count;
     size_t map_cap;
-    int expanded;          // its inner uses are done (generic_expand)
+    int expanded;          // what its copy needs is made (generic_expand)
 } instance_t;
-
-// A replacement text: the token is not written, but unlike "" the spaces
-// after it stay (int a[..] = ...: the [..] goes, "a = ..." stays).
-#define CL_GONE "\x01"
 
 // A call of a generic inside another generic's body, with its types in
 // terms of that one's type names: max(a, b) with T a, b. In each

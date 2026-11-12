@@ -177,44 +177,6 @@ int type_unknown(const type_t *t) {
 // not a type.
 static int module_type(const cl_file_t *f, size_t i, const cl_file_t **file,
                        size_t *tok) {
-    const char *r = f->replace ? f->replace[i] : NULL;
-    if (r && r[0] == '\0') {
-        // its C name was replaced by "" (inside [geo.t]list, where the
-        // version's name goes on "list"): found by its text, geo.t, or
-        // t of f's own module or of a module imported as _
-        token_t name = f->tokens.items[i];
-        const char *dot = memchr(name.start, '.', name.len);
-        const cl_file_t *mods[64];
-        size_t nm = 0;
-        if (dot) {
-            size_t plen = (size_t)(dot - name.start);
-            for (size_t k = 0; k < f->imp_count && nm == 0; k++) {
-                const char *p = f->imp_prefixes[k];
-                if (p && strlen(p) == plen && memcmp(p, name.start, plen) == 0) {
-                    mods[nm++] = f->imp_modules[k];
-                }
-            }
-            name.len -= plen + 1;
-            name.start = dot + 1;
-        } else {
-            if (f->module) mods[nm++] = f;
-            for (size_t k = 0; k < f->imp_count && nm < 64; k++) {
-                if (!f->imp_prefixes[k]) mods[nm++] = f->imp_modules[k];
-            }
-        }
-        for (size_t k = 0; k < nm; k++) {
-            for (size_t p = 0; p < part_count(mods[k]); p++) {
-                const cl_file_t *g = part_of(mods[k], p);
-                for (size_t j = 0; j < g->top_count; j++) {
-                    if (g->top_is_type[j] && same_text(&g->tokens.items[g->top[j]], &name)) {
-                        *file = g;
-                        *tok = g->top[j];
-                        return 1;
-                    }
-                }
-            }
-        }
-    }
     const char *c = module_c_name(f, i);
     if (!c) return 0;
     for (size_t k = 0; k < seen_count(f); k++) {

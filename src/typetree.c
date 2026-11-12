@@ -699,7 +699,7 @@ static const char *token_text(const cl_file_t *f, size_t i, int flags,
     if (flags & TY_C) {
         int full = flags & TY_FULL;
         const char *r = f->replace ? f->replace[i] : NULL;
-        int gone = r && (!*r || strcmp(r, CL_GONE) == 0);
+        int gone = r && !*r;
         if (full && (gone || (f->hidden && f->hidden[i]))) return NULL;
         if (r && !gone) {
             // (in static { } an item's first token is "static int": the

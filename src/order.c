@@ -115,7 +115,7 @@ static int is_name_char(char c) {
            (c >= '0' && c <= '9') || c == '_';
 }
 
-// The text token i is written as (a module's C name, T's type, ...).
+// The text token i is written as (a module's C name, ...).
 static void tok_text(const emitter_t *e, size_t i, const char **s, size_t *n) {
     const char *r = token_replacement(e, i);
     if (r) {

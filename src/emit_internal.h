@@ -147,8 +147,8 @@ void emit_version_typedef(emitter_t *e, const instance_t *v);
 // The name token of a generic's item (the function's name, or the tag).
 size_t version_name_tok(const emitter_t *e, const node_t *item);
 
-// Makes e write version v's tokens (T as its type, ...); e->generic and
-// e->version go back to NULL to stop.
+// Makes e write version v's copy (its name, its rewrites, T as its
+// type); e->generic and e->version go back to NULL to stop.
 void begin_version(emitter_t *e, const instance_t *v, size_t name_tok);
 
 // Each version is written once in the whole program.

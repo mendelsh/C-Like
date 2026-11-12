@@ -213,8 +213,8 @@ static void add_fn_mangled(strbuf_t *b, const char *text) {
     }
 }
 
-// A version's type as one word: a function pointer type's typedef name
-// (fn__void_of_int), else the text itself. New memory.
+// A version's type as a word for its name: a function pointer type is
+// fn__void_of_int, else the text itself. New memory.
 static char *type_word(const char *text) {
     char *spaced = spaced_type(text);
     if (!fn_star(spaced)) {

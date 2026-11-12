@@ -10,26 +10,32 @@
 //     [int, char *]record r;      (a type, anywhere a type can be)
 //
 // Each version used ([int]max, [unsigned long]max, ...) becomes its own
-// C copy of the function, with T replaced: max__int, max__unsigned_long.
+// C copy of the function, with T as its type: max__int,
+// max__unsigned_long.
 // A struct version becomes its own struct (with a typedef):
 // record__int__char_p.
 // The generic itself is not written to C (it isn't C). A copy is written
 // right before the top-level item that first uses it (emit.c), so types
 // it is used with are already declared there.
 //
-// This step finds the versions and checks them:
+// This step reads every declaration, type and [int]max of f as a type
+// tree (typetree.h, typeinfo.h) and checks it:
 //   - [int]nope(...)          nope is not a generic function
 //   - [int, long]max(...)     max takes 1 type
 //   - &max                    max is generic: write which version
+//   - int[..] s               write int s[..]
+// A node with c-like types (a slice, a generic struct, a generic's T) is
+// marked NODE_CLIKE: emit.c writes it from its trees. The versions those
+// types need are made here: [int]pair, int[..], [int]max.
 //
 // Generics can use generics: [T] T first([T]pair *p), max(max(a, b), c)
-// inside [T] T max3(...). Those uses are written in terms of T, so they
-// are recorded (generic_inner_use) and turned into versions per version
-// of the outer generic (generic_expand).
+// inside [T] T max3(...). Those are in terms of T, so their versions are
+// made for each version of the outer generic (generic_expand): its
+// marked nodes again with T as its type, and the calls types.c found
+// (generic_inner_use).
 //
-// The use [int]max is rewritten to max__int (f->replace). A plain call
-// max(a, b) is left for types.c, which works out T from the arguments.
-// Returns 0 on error (after printing it).
+// A plain call max(a, b) is left for types.c, which works out T from the
+// arguments. Returns 0 on error (after printing it).
 int generic_versions(cl_file_t *f);
 
 // The generic named by token tok of f (a function if want_struct is 0,
