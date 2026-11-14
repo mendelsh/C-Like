@@ -61,8 +61,14 @@ int starts_type(const parser_t *p, size_t i);
 node_t *parse_block(parser_t *p, size_t *pos);
 
 // --- expr.c ---
+// Is the argument at i a block of statements, { x++; }, given to a
+// macro? (A { } with a ; anywhere in it; { 1, 2 } is a list.)
+int block_arg(const parser_t *p, size_t i);
 // Parse the tokens first..last as one expression (commas allowed).
 node_t *parse_expr_range(parser_t *p, size_t first, size_t last);
 // Same, for the value after = in a declaration: { ... } or an
 // expression without top-level commas.
 node_t *parse_init_range(parser_t *p, size_t first, size_t last);
+// Parse first..last as one call, f(...), and nothing after it (a macro's
+// statement with no ; after it).
+node_t *parse_call_only(parser_t *p, size_t first, size_t last);

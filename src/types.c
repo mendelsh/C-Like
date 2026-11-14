@@ -774,6 +774,25 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
         }
     }
 
+    // inside a #generic module, a call of one of its own items uses the
+    // module's types for what the arguments don't say: make(n) in
+    // twice() is [K, Hash]make(n)
+    const node_t *item = w->f->tree->kids[w->item];
+    if (w->in_generic && def->module_generic && item->module_generic &&
+        owner == w->f && item->name_count == count) {
+        for (size_t k = 0; k < count; k++) {
+            if (have[k] && !type_unknown(types[k])) continue;
+            type_t *p = ty_base(T_NAMED);
+            p->kind = TY_PARAM;
+            p->file = p->def_file = w->f;
+            p->name = p->first = p->def_tok = item->names[k];
+            p->end = p->first + 1;
+            p->index = k;
+            types[k] = p;
+            have[k] = 1;
+        }
+    }
+
     for (size_t k = 0; k < count; k++) {
         // known, or a named type like T (inside a generic)
         if (have[k] && !type_unknown(types[k])) continue;

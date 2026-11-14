@@ -258,11 +258,13 @@ static cl_file_t *load_header(program_t *prog, const char *path);
 
 // Reads the headers f includes ("..." ones and what they include, and
 // <...> system ones) and lists them in f->headers.
-const char *const cl_builtin_headers[3] = {"stdbool.h", "stdint.h", "stddef.h"};
+const char *const cl_builtin_headers[CL_BUILTIN_HEADER_COUNT] = {
+    "stdbool.h", "stdint.h", "stddef.h", "stdalign.h",
+};
 
 static void load_headers(program_t *prog, cl_file_t *f) {
     // a .c-l file always has these (CL_BUILTIN_INCLUDES)
-    for (size_t k = 0; !f->is_header && k < 3; k++) {
+    for (size_t k = 0; !f->is_header && k < CL_BUILTIN_HEADER_COUNT; k++) {
         cl_file_t *h = load_sys_header(prog, cl_builtin_headers[k]);
         if (h) add_header(f, h);
     }

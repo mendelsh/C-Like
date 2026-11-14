@@ -1,0 +1,1 @@
+tests/errors/generic_function_value_type.c-l:1:42: error: Hash is used as a function here, so [ ] must give a function's name for it, not the type long

@@ -1,0 +1,2 @@
+#import macro_mod
+int main(void) { return macro_mod.HIDDEN(1); }

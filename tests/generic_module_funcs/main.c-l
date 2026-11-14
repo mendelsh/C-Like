@@ -1,0 +1,26 @@
+// Functions as a generic module's types, a private #macro given a block,
+// sizeof and alignof of a generic module's struct.
+#include <stdio.h>
+#include <stdlib.h>
+
+#import box
+#import hashes
+
+uint64_t same(const int *k) { return (uint64_t)*k; }
+uint64_t squared(const int *k) { return (uint64_t)*k * (uint64_t)*k; }
+
+int main(void) {
+    [int, same]box.Box *a = [int, same]box.make(3);       // 0 1 2
+    [int, squared]box.Box *b = [int, squared]box.make(3);
+    [int, hashes.triple]box.Box *c = [int, hashes.triple]box.make(3);
+    [int, same]box.Box *d = a.twice();                    // 0 1 2 0 1 2
+    printf("%llu %llu %llu\n", (unsigned long long)a.hash_all(),
+           (unsigned long long)b.hash_all(), (unsigned long long)c.hash_all());
+    printf("%zu %llu\n", d.n, (unsigned long long)d.hash_all());
+    printf("%d\n", [int, same]box.box_align() == alignof(void *));
+    free(a);
+    free(b);
+    free(c);
+    free(d);
+    return 0;
+}

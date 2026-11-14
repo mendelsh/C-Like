@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdalign.h>
 
 #include <stdint.h>
 #define cl_module_hmod_HMOD_MAX 4

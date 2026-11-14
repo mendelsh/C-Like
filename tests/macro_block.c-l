@@ -1,0 +1,32 @@
+// A macro given a block of statements: EACH(n, i, { ... }) needs no ;
+// after it, and c-like works inside the block (p.x on a pointer).
+// alignof and alignas need no #include (like C23).
+#include <stdio.h>
+
+#macro EACH(n, i, code)
+    for (int i = 0; i < (n); i++) {
+        code
+    }
+#endmacro
+
+#macro TWICE(code) code code
+#endmacro
+
+struct point { int x, y; };
+struct wide { char c; long long v; };
+
+int main(void) {
+    struct point pt = { 0, 0 }, *p = &pt;
+    int sum = 0, *s = &sum;
+    EACH(4, i, { p.x += i; sum += i; })
+    *s += 100;                             // not  EACH(...) * s
+    EACH(2, j, {
+        EACH(3, k, { p.y += j * k; })
+    })
+    TWICE({ sum++; })
+    alignas(16) char buf[4];
+    printf("%d %d %d\n", p.x, p.y, sum);
+    printf("%d %d\n", (int)alignof(struct wide) == (int)sizeof(long long) ||
+           (int)alignof(struct wide) == 4, (int)((size_t)buf % 16));
+    return 0;
+}

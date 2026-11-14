@@ -1,0 +1,1 @@
+tests/errors/macro_static_private.c-l:2:35: error: 'HIDDEN' is private to module macro_mod (it's static)

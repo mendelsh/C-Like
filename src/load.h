@@ -154,12 +154,14 @@ cl_file_t *part_of(const cl_file_t *f, size_t k);
 // Are a and b files of the same module (or the same file)?
 int same_module(const cl_file_t *a, const cl_file_t *b);
 
-// Headers every .c-l file has without #include (like C23's bool): the C
-// output starts with them, and clc knows their names (bool, int32_t,
-// size_t, NULL, ...).
+// Headers every .c-l file has without #include (like C23's bool and
+// alignof): the C output starts with them, and clc knows their names
+// (bool, int32_t, size_t, NULL, alignof, ...).
 #define CL_BUILTIN_INCLUDES \
-    "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n"
-extern const char *const cl_builtin_headers[3];
+    "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n" \
+    "#include <stdalign.h>\n"
+#define CL_BUILTIN_HEADER_COUNT 4
+extern const char *const cl_builtin_headers[CL_BUILTIN_HEADER_COUNT];
 
 // Slices (int[..]): clc's c-like code with [T] struct slice and its
 // helpers (slice_of, slice_part; slice_at with -checks), loaded by

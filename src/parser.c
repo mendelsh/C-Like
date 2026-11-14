@@ -8,6 +8,8 @@
 #include <string.h>
 
 static node_t *parse_statement(parser_t *p, size_t *pos);
+static size_t block_macro_call(const parser_t *p, size_t i);
+static int is_define(const token_t *t);
 
 // ------------------------------------------------------------------
 // Small helpers (shared with expr.c through parser_internal.h)
@@ -915,6 +917,13 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
         n = new_node(NODE_LABEL, i, i + 1);
         n->name = i;
         i += 2;
+    } else if (block_macro_call(p, i) != NO_TOKEN) {
+        // EACH(n, i, { ... }): a macro given a block needs no ; after
+        // it (it is a statement of its own, like a for)
+        size_t close = block_macro_call(p, i);
+        n = parse_call_only(p, i, close);
+        if (!n) return NULL;
+        i = close + 1;
     } else if (looks_like_decl(p, i)) {
         return parse_decl(p, pos, 0);
     } else {
@@ -937,6 +946,33 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
 fail:
     node_free(n);
     return NULL;
+}
+
+// Is t a #define line?
+static int is_define(const token_t *t) {
+    if (t->kind != TOK_DIRECTIVE) return 0;
+    size_t i = 1;
+    while (i < t->len && (t->start[i] == ' ' || t->start[i] == '\t')) i++;
+    return t->len - i > 6 && memcmp(t->start + i, "define", 6) == 0 &&
+           (t->start[i + 6] == ' ' || t->start[i + 6] == '\t');
+}
+
+// NAME( ... ) at i with a block among its arguments and no ; after
+// it: the ) (else NO_TOKEN).
+static size_t block_macro_call(const parser_t *p, size_t i) {
+    if (p->toks[i].kind != TOK_NAME || !is_punct(&p->toks[i + 1], "(")) {
+        return NO_TOKEN;
+    }
+    size_t close = match_group(p, i + 1);
+    if (close == NO_TOKEN || is_punct(&p->toks[close + 1], ";")) return NO_TOKEN;
+    for (size_t k = i + 2; k < close; k++) {
+        if (block_arg(p, k)) return close;
+        if (is_open(&p->toks[k])) {
+            k = match_group(p, k);
+            if (k == NO_TOKEN) return NO_TOKEN;
+        }
+    }
+    return NO_TOKEN;
 }
 
 node_t *parse_block(parser_t *p, size_t *pos) {
@@ -1325,6 +1361,13 @@ node_t *parse(const char *path, const token_list_t *tokens,
             in_static = 1;
             static_at = pos;
             pos += 2;
+            continue;
+        }
+        // static #macro NAME ... (or static #define): that one macro is
+        // private to the module. A mark of just the word static.
+        if (is_name(&p.toks[pos], "static") && is_define(&p.toks[pos + 1])) {
+            add_kid(file, new_node(NODE_STATIC_MARK, pos, pos));
+            pos++;
             continue;
         }
         if (in_static && is_punct(&p.toks[pos], "}")) {

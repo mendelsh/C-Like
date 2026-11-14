@@ -544,6 +544,24 @@ static void visit(walker_t *w, node_t *n) {
         }
         break;
     }
+    case NODE_SIZEOF: {
+        // sizeof(List) in a #generic module: the parser can't tell List
+        // is a type (a struct named without the word struct), so it read
+        // a value in ( ). A c-like type there is made a type node.
+        node_t *paren = n->kid_count == 1 ? n->kids[0] : NULL;
+        if (paren && paren->kind == NODE_PAREN && paren->kid_count == 1 &&
+            paren->kids[0]->kind == NODE_NAME) {
+            size_t name = paren->kids[0]->first;
+            const type_t *t = type_written(f, name, name + 1);
+            if (t && ty_is_clike(t)) {
+                node_free(paren->kids[0]);
+                paren->kid_count = 0;
+                paren->kind = NODE_TYPE;
+                paren->first = paren->last = name;
+            }
+        }
+        break;
+    }
     case NODE_TYPE: {                    // a cast, sizeof(type), ...
         const type_t *t = type_written(f, n->first, n->last + 1);
         if (!t) return;
@@ -796,6 +814,62 @@ static void add_token_so_far(const cl_file_t *o, const instance_t *v, size_t tok
     else strbuf_add(b, t->start, t->len);
 }
 
+// The C name of a function given in [ ]: [int, h]map gives h, and
+// [int, ops.hash]map cl_module_ops_hash. NULL if t is not a plain name
+// that is not a type.
+static const char *function_arg(const type_t *t) {
+    if (!t || t->kind != TY_BASE || t->tag != TAG_NONE || t->elem || !t->file ||
+        t->name == NO_TOKEN || t->def_file || t->quals) {
+        return NULL;
+    }
+    const char *r = t->file->replace ? t->file->replace[t->name] : NULL;
+    if (r) return copy_str(r);
+    const token_t *tok = &t->file->tokens.items[t->name];
+    char *s = malloc(tok->len + 1);
+    if (!s) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    memcpy(s, tok->start, tok->len);
+    s[tok->len] = '\0';
+    return s;
+}
+
+// A type name of the generic used as a value in its body, like Hash in
+// Hash(&key): the function given for it in [ ]. Each version writes its
+// function there, so [int, h1]map and [int, h2]map are two versions
+// that call h1 and h2 (and C can inline them).
+static int function_names(cl_file_t *f, instance_t *v, const node_t *n) {
+    const cl_file_t *o = v->owner;
+    const token_t *toks = o->tokens.items;
+    int ok = 1;
+    if (n->kind == NODE_NAME) {
+        for (size_t k = 0; k < v->def->name_count && k < v->type_count; k++) {
+            const token_t *p = &toks[v->def->names[k]];
+            if (!same_text(&toks[n->first], p)) continue;
+            const char *c = function_arg(v->args[k]);
+            if (!c) {
+                char msg[320];
+                strbuf_t got = {0};
+                type_text(v->args[k], &got);
+                snprintf(msg, sizeof msg, "%.*s is used as a function here, so "
+                         "[ ] must give a function's name for it, not the type %s",
+                         (int)p->len, p->start, got.data ? got.data : "?");
+                strbuf_free(&got);
+                error_at(o, n->first, msg);
+                return 0;
+            }
+            map_token(v, n->first, c);
+            free((char *)c);
+        }
+    }
+    for (size_t i = 0; ok && i < n->kid_count; i++) ok = function_names(f, v, n->kids[i]);
+    for (size_t i = 0; ok && n->defaults && i < n->param_count; i++) {
+        if (n->defaults[i]) ok = function_names(f, v, n->defaults[i]);
+    }
+    return ok;
+}
+
 int generic_expand(cl_file_t *f) {
     size_t steps = 0;
     for (size_t i = 0; i < f->instance_count;) {
@@ -867,6 +941,8 @@ int generic_expand(cl_file_t *f) {
             strbuf_free(&b);
             free(text);
         }
+        // 4. its type names used as functions: Hash(&key) -> h(&key)
+        if (!function_names(f, &f->instances[i], def->kids[0])) return 0;
         f->instances[i].expanded = 1;
         i++;
     }

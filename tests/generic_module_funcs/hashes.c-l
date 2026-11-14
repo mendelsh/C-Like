@@ -1,0 +1,3 @@
+#module hashes
+
+uint64_t triple(const int *k) { return (uint64_t)*k * 3; }

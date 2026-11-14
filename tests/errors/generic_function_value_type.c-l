@@ -1,0 +1,2 @@
+[T, Hash] uint64_t hash_of(T x) { return Hash(&x); }
+int main(void) { return (int)[int, long]hash_of(3); }

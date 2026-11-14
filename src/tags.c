@@ -170,7 +170,9 @@ void static_blocks(cl_file_t *f) {
     for (size_t k = 0; k < f->tree->kid_count; k++) {
         const node_t *n = f->tree->kids[k];
         if (n->kind == NODE_STATIC_MARK) {
-            if (is_punct(&f->tokens.items[n->first], "}")) {   // } or };
+            if (n->first == n->last) {                    // static #macro
+                set_text(f, n->first, "");
+            } else if (is_punct(&f->tokens.items[n->first], "}")) {   // } or };
                 set_text(f, n->first, "/* end of static { */");
                 if (n->last != n->first) set_text(f, n->last, "");
             } else {                                      // static {

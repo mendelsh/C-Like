@@ -1,0 +1,45 @@
+// A #generic module whose Hash is a function, given by name in [ ]:
+// [int, h]box.Box. Inside, Hash(...) calls it, make(n) is
+// [K, Hash]make(n) and sizeof(Box) is the version's size.
+#module box
+
+#generic K, Hash
+
+#include <stdlib.h>
+
+struct Box {
+    size_t n;
+    K *items;
+};
+
+static
+#macro EACH_ITEM(b, i, code)
+    for (size_t i = 0; i < (b)->n; i++) {
+        code
+    }
+#endmacro
+
+Box *make(size_t n) {
+    Box *b = malloc(sizeof(Box) + n * sizeof(K));
+    b.n = n;
+    b.items = (K *)(b + 1);
+    EACH_ITEM(b, i, { b.items[i] = (K)i; })
+    return b;
+}
+
+Box *twice(Box *b) {
+    Box *t = make(b.n * 2);
+    EACH_ITEM(b, i, {
+        t.items[i] = b.items[i];
+        t.items[i + b.n] = b.items[i];
+    })
+    return t;
+}
+
+uint64_t hash_all(Box *b) {
+    uint64_t h = 0;
+    EACH_ITEM(b, i, { h = h * 31 + Hash(&b.items[i]); })
+    return h;
+}
+
+size_t box_align(void) { return alignof(Box); }

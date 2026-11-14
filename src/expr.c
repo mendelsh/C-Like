@@ -160,6 +160,18 @@ static int arg_is_type(const parser_t *p, size_t i) {
     return is_punct(&p->toks[j], ",") || is_punct(&p->toks[j], ")");
 }
 
+// Is the argument at i a block of statements, { x++; }, given to a
+// macro? (A { } with a ; anywhere in it: a list, { 1, 2 }, has none.)
+int block_arg(const parser_t *p, size_t i) {
+    if (!is_punct(&p->toks[i], "{")) return 0;
+    size_t close = match_group(p, i);
+    if (close == NO_TOKEN) return 0;
+    for (size_t k = i + 1; k < close; k++) {
+        if (is_punct(&p->toks[k], ";")) return 1;
+    }
+    return 0;
+}
+
 // { a, .x = b, [2] = c, }  at *pos
 static node_t *parse_init_list(parser_t *p, size_t *pos) {
     size_t open = *pos;
@@ -470,6 +482,10 @@ static node_t *parse_postfix(parser_t *p, size_t *pos, node_t *n) {
                     if (stop == NO_TOKEN) goto fail;
                     arg = new_node(NODE_TYPE, j, stop - 1);
                     j = stop;
+                } else if (block_arg(p, j)) {
+                    // EACH(n, i, { sum += i; }): a macro given a block
+                    arg = parse_block(p, &j);
+                    if (!arg) goto fail;
                 } else {
                     arg = parse_binary(p, &j, PREC_ASSIGN);
                     if (!arg) goto fail;
@@ -731,4 +747,16 @@ node_t *parse_expr_range(parser_t *p, size_t first, size_t last) {
 
 node_t *parse_init_range(parser_t *p, size_t first, size_t last) {
     return parse_range(p, first, last, 1);
+}
+
+node_t *parse_call_only(parser_t *p, size_t first, size_t last) {
+    size_t pos = first;
+    node_t *n = parse_unary(p, &pos);
+    if (!n) return NULL;
+    if (pos != last + 1) {
+        error_in_expr(p, pos, "unexpected ");
+        node_free(n);
+        return NULL;
+    }
+    return n;
 }

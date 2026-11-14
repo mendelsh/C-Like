@@ -29,7 +29,9 @@ typedef enum {
                     // module_generic is 1 then, there is no [ ])
     NODE_GENERIC_LINE, // #generic Type, ...  names: the type names
     NODE_STATIC_MARK, // "static {" or its "}" (or "};"): the items between them are
-                    // top-level items with static_block set
+                    // top-level items with static_block set. Or just
+                    // "static" before a #define (#macro): that macro is
+                    // private
     NODE_DECL,      // declaration: int x = 1, y;  kids: the = values
     NODE_BLOCK,     // { ... }  kids: the statements
     NODE_EMPTY,     // nothing: a lone ";", or a missing part of for (;;)

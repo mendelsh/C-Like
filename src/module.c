@@ -449,15 +449,21 @@ static int directive_word(const token_t *t, const char *word, const char **rest)
     return 1;
 }
 
-// A module's #define names: f->macros, private inside static { }.
+// A module's #define names: f->macros, private inside static { } or
+// after the word static (static #macro ...).
 static void read_macros(cl_file_t *f) {
     const token_t *toks = f->tokens.items;
     size_t block_start = NO_TOKEN;      // the open static { }, if any
+    int next_private = 0;               // static right before this #define
     size_t k = 0;                       // the next top-level item
     for (size_t i = 0; i < f->tokens.count; i++) {
         while (k < f->tree->kid_count && f->tree->kids[k]->first <= i) {
             const node_t *n = f->tree->kids[k++];
             if (n->kind != NODE_STATIC_MARK) continue;
+            if (n->first == n->last) {               // static #macro
+                next_private = 1;
+                continue;
+            }
             block_start = is_name(&toks[n->first], "static") ? n->first : NO_TOKEN;
         }
         const char *name;
@@ -488,7 +494,8 @@ static void read_macros(cl_file_t *f) {
         t.start = name;
         t.len = len;
         f->macros[f->macro_count] = t;
-        f->macro_private[f->macro_count] = block_start != NO_TOKEN;
+        f->macro_private[f->macro_count] = block_start != NO_TOKEN || next_private;
+        next_private = 0;
         f->macro_count++;
     }
 }

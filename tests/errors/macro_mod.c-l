@@ -1,0 +1,7 @@
+#module macro_mod
+
+static
+#macro HIDDEN(x) ((x) + 1)
+#endmacro
+
+int one(void) { return HIDDEN(0); }
