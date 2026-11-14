@@ -246,7 +246,36 @@ typedef struct {
     const cl_file_t *inner_owner;
     const type_t *inner_types[16];
     size_t inner_count;
+    // calls whose result goes into a known type (int x = f(), x = f(),
+    // return f(), g(f())): a generic's types not given by its arguments
+    // come from there. Reset for each top-level item.
+    const node_t **want_node;
+    const type_t **want_type;
+    size_t want_count;
+    size_t want_cap;
 } walker_t;
+
+// The value n goes into type t: kept if n is a call (in ( ) or not).
+static void want(walker_t *w, const node_t *n, const type_t *t) {
+    while (n && n->kind == NODE_PAREN && n->kid_count == 1) n = n->kids[0];
+    if (!n || n->kind != NODE_CALL || !t) return;
+    if (w->want_count == w->want_cap) {
+        size_t cap = w->want_cap;
+        w->want_node = grow(w->want_node, &cap, sizeof *w->want_node);
+        w->want_type = grow(w->want_type, &w->want_cap, sizeof *w->want_type);
+    }
+    w->want_node[w->want_count] = n;
+    w->want_type[w->want_count] = t;
+    w->want_count++;
+}
+
+// The type call n's result goes into, or NULL.
+static const type_t *wanted(const walker_t *w, const node_t *n) {
+    for (size_t i = w->want_count; i > 0; i--) {
+        if (w->want_node[i - 1] == n) return w->want_type[i - 1];
+    }
+    return NULL;
+}
 
 static void add_var(walker_t *w, size_t tok, const type_t *type) {
     if (w->count == w->cap) w->vars = grow(w->vars, &w->cap, sizeof *w->vars);
@@ -270,7 +299,8 @@ static void error_w(walker_t *w, size_t i, const char *msg) {
 static const type_t *expr_type(walker_t *w, const node_t *n);
 static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                     const node_t *const *args, size_t nargs, int receiver,
-                    size_t err_tok, const type_t **types, int report);
+                    size_t err_tok, const type_t **types, int report,
+                    const type_t *target);
 static const type_t *generic_return_type(const cl_file_t *owner, const node_t *def,
                                          const type_t *const *types);
 
@@ -660,7 +690,8 @@ static void example_type(walker_t *w, char *buf, size_t size) {
 //     type
 static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                     const node_t *const *args, size_t nargs, int receiver,
-                    size_t err_tok, const type_t **types, int report) {
+                    size_t err_tok, const type_t **types, int report,
+                    const type_t *target) {
     const cl_file_t *f = owner;                  // patterns are in its text
     const token_t *gt = owner->tokens.items;
     const node_t *func = def->kids[0];
@@ -774,6 +805,27 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
         }
     }
 
+    // what the arguments don't give, from the type the result goes into:
+    // [int]list.t *l = list.make()  (make returns [T]t *: T = int). Only
+    // types still missing: int x = max(a, b) keeps T from a and b.
+    if (target && !type_unknown(target)) {
+        int missing = 0;
+        for (size_t k = 0; k < count; k++) {
+            if (!have[k] || type_unknown(types[k])) missing = 1;
+        }
+        const type_t *ret = missing ? item_type(owner, func, func->name, 1) : NULL;
+        binding_t found[2 * MAX_TYPE_PARAMS];
+        size_t nfound = 0;
+        if (ret && match_type(f, def, ret, target, found, &nfound)) {
+            for (size_t m = 0; m < nfound; m++) {
+                int k = found[m].k;
+                if (have[k] && !type_unknown(types[k])) continue;
+                types[k] = found[m].type;
+                have[k] = 1;
+            }
+        }
+    }
+
     // inside a #generic module, a call of one of its own items uses the
     // module's types for what the arguments don't say: make(n) in
     // twice() is [K, Hash]make(n)
@@ -798,7 +850,8 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
         if (have[k] && !type_unknown(types[k])) continue;
         const token_t *tn = &gt[def->names[k]];
         snprintf(msg, sizeof msg, "%.*s: %.*s can't be worked out from the "
-                 "arguments; write which version, like [%s]%.*s(...)",
+                 "arguments or from where the result goes; write which "
+                 "version, like [%s]%.*s(...)",
                  (int)gn->len, gn->start, (int)tn->len, tn->start, ex,
                  (int)gn->len, gn->start);
         goto fail;
@@ -835,7 +888,8 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
     *def = generic_lookup(w->f, callee->first, 0, owner);
     if (!*def) return 0;
     return work_out(w, *owner, *def, (const node_t *const *)n->kids + 1,
-                    n->kid_count - 1, 0, callee->first, types, report);
+                    n->kid_count - 1, 0, callee->first, types, report,
+                    wanted(w, n));
 }
 
 // The return type of a generic call: T replaced by its type.
@@ -856,7 +910,7 @@ static const type_t *op_result_type(walker_t *w, const node_t *n) {
     if (!gdef) return item_type(fo, f, f->name, 1);
     const type_t *mt[MAX_TYPE_PARAMS];
     if (!work_out(w, fo, gdef, (const node_t *const *)n->kids, n->kid_count,
-                  1, n->op, mt, 0)) {
+                  1, n->op, mt, 0, NULL)) {
         return NULL;
     }
     return generic_return_type(fo, gdef, mt);
@@ -986,7 +1040,7 @@ static const type_t *expr_type(walker_t *w, const node_t *n) {
             size_t na = 0;
             margs[na++] = callee->kids[0];
             for (size_t i = 1; i < n->kid_count && na < 64; i++) margs[na++] = n->kids[i];
-            if (!work_out(w, mo, mdef, margs, na, 1, callee->name, mt, 0)) return t;
+            if (!work_out(w, mo, mdef, margs, na, 1, callee->name, mt, 0, NULL)) return t;
             return generic_return_type(mo, mdef, mt);
         }
         if (method) return item_type(mo, method, method->name, 1);
@@ -1256,7 +1310,7 @@ static int call_target(walker_t *w, const cl_file_t *m, const node_t *func,
         return 1;
     }
     const type_t *types[MAX_TYPE_PARAMS];
-    if (!work_out(w, m, gdef, args, nargs, 1, err_tok, types, 1)) return 0;
+    if (!work_out(w, m, gdef, args, nargs, 1, err_tok, types, 1, NULL)) return 0;
     if (w->in_generic) {
         // its version depends on the outer generic's T: start_call writes
         // it per version (its types are in terms of T)
@@ -1567,7 +1621,7 @@ static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *d = gdef ? gdef->kids[0] : defaults_in(m, nt, &dg);
     const type_t *types[MAX_TYPE_PARAMS];
     if (!d || !d->defaults) return;
-    if (gdef && !work_out(w, fo, gdef, args, nargs, 1, name, types, 0)) return;
+    if (gdef && !work_out(w, fo, gdef, args, nargs, 1, name, types, 0, NULL)) return;
     ttext_t b = {0};
     if (defaults_text(w, d, dg, gdef, types, nargs, name, &b)) {
         wrap_typed(w, call->last, &b, NULL);             // before the )
@@ -1662,7 +1716,7 @@ static void operator_call(walker_t *w, const node_t *n) {
     if (d) {
         const type_t *types[MAX_TYPE_PARAMS];
         if (gdef && !work_out(w, fo, gdef, (const node_t *const *)n->kids,
-                              n->kid_count, 1, n->op, types, 0)) {
+                              n->kid_count, 1, n->op, types, 0, NULL)) {
             return;
         }
         if (!defaults_text(w, d, dg, gdef, types, need, n->op, &end)) {
@@ -2012,6 +2066,38 @@ static void slice_decl_values(walker_t *w, const node_t *n) {
     }
 }
 
+// int x = f(), y = g();  each value's call gets its name's type.
+static void want_decl_values(walker_t *w, const node_t *n) {
+    for (size_t k = 0; k < n->kid_count; k++) {
+        const node_t *v = n->kids[k];
+        if (v->first == 0 || !is_punct(&w->toks[v->first - 1], "=")) continue;
+        size_t name = NO_TOKEN;
+        for (size_t i = 0; i < n->name_count; i++) {
+            if (n->names[i] < v->first && (name == NO_TOKEN || n->names[i] > name)) {
+                name = n->names[i];
+            }
+        }
+        if (name != NO_TOKEN) want(w, v, type_of_name(w->f, n->first, n->last + 1, name));
+    }
+}
+
+// f(g()): each argument's call gets its parameter's type (f a plain or
+// module function; for a generic f the types are not known yet).
+static void want_args(walker_t *w, const node_t *n) {
+    const node_t *callee = n->kids[0];
+    if (callee->kind != NODE_NAME || find_var(w, &w->toks[callee->first])) return;
+    const cl_file_t *m;
+    const node_t *item;
+    size_t name;
+    if (generic_lookup(w->f, callee->first, 0, &m)) return;
+    if (!module_item(w->f, callee->first, &m, &item, &name) &&
+        !plain_item(w->f, callee->first, &m, &item, &name)) {
+        return;
+    }
+    if (item->kind != NODE_FUNC && item->kind != NODE_DECL) return;
+    for (size_t j = 1; j < n->kid_count; j++) want(w, n->kids[j], param_at(m, name, j - 1));
+}
+
 static void visit_node(walker_t *w, const node_t *n);
 
 // Expressions whose type -types prints (not type names or { } lists).
@@ -2070,6 +2156,7 @@ static void visit_node(walker_t *w, const node_t *n) {
                 }
             }
         }
+        want_decl_values(w, n);
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         if (!w->print) slice_decl_values(w, n);
         return;                  // the names stay for the rest of the block
@@ -2087,6 +2174,7 @@ static void visit_node(walker_t *w, const node_t *n) {
             for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
             if (!w->print) receiver_call(w, n);
         } else {
+            want_args(w, n);
             for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
             if (!w->print) slice_args(w, n);
             if (!w->print) generic_call_rewrite(w, n);
@@ -2098,6 +2186,7 @@ static void visit_node(walker_t *w, const node_t *n) {
         for (size_t i = 0; i < n->kid_count; i++) {
             w->item = i;                         // for generic versions
             w->in_generic = n->kids[i]->kind == NODE_GENERIC_DEF;
+            w->want_count = 0;
             visit(w, n->kids[i]);
         }
         return;
@@ -2107,6 +2196,9 @@ static void visit_node(walker_t *w, const node_t *n) {
         return;
     case NODE_BINARY:
     case NODE_UNARY:
+        if (n->kind == NODE_BINARY && is_punct(&w->toks[n->op], "=")) {
+            want(w, n->kids[1], expr_type(w, n->kids[0]));        // x = f()
+        }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         if (!w->print && w->toks[n->op].kind == TOK_OPNAME) operator_call(w, n);
         if (!w->print && n->kind == NODE_BINARY && is_punct(&w->toks[n->op], "=")) {
@@ -2114,10 +2206,13 @@ static void visit_node(walker_t *w, const node_t *n) {
         }
         return;
     case NODE_RETURN: {
-        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
-        // return a;  in a function that returns a slice
         const node_t *func = w->f->tree->kids[w->item];
         if (func->kind == NODE_GENERIC_DEF) func = func->kids[0];
+        if (n->kid_count == 1 && func->kind == NODE_FUNC) {      // return f()
+            want(w, n->kids[0], item_type(w->f, func, func->name, 1));
+        }
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        // return a;  in a function that returns a slice
         if (!w->print && n->kid_count == 1 && func->kind == NODE_FUNC) {
             slice_from(w, n->kids[0], item_type(w->f, func, func->name, 1), 0);
         }
@@ -2141,15 +2236,19 @@ static void visit_node(walker_t *w, const node_t *n) {
 
 void print_types(cl_file_t *f) {
     walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 1, 0, 0, 0, NULL, NULL,
-                  {NULL}, 0};
+                  {NULL}, 0, NULL, NULL, 0, 0};
     visit(&w, f->tree);
     free(w.vars);
+    free(w.want_node);
+    free(w.want_type);
 }
 
 int type_rewrites(cl_file_t *f) {
     walker_t w = {f, f->tokens.items, NULL, 0, 0, 0, 0, 0, 0, 0, NULL, NULL,
-                  {NULL}, 0};
+                  {NULL}, 0, NULL, NULL, 0, 0};
     visit(&w, f->tree);
     free(w.vars);
+    free(w.want_node);
+    free(w.want_type);
     return !w.failed;
 }

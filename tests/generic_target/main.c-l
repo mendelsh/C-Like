@@ -1,0 +1,43 @@
+// A generic's types from where its result goes, when the arguments don't
+// give them: a declaration, =, return, a function's argument.
+#include <stdio.h>
+#include <stdlib.h>
+
+#import box
+
+[T] struct pair { T a, b; };
+
+[T] [T]pair same(int x) { return ([T]pair){ (T)x, (T)x }; }
+[T] T zero(void) { return 0; }
+[T] T bigger(T a, T b) { return a > b ? a : b; }
+[A, B] [A]pair first_of(B b) { return ([A]pair){ (A)b, (A)b }; }
+
+typedef [double]box.Box dbox;
+
+size_t count([long]box.Box *b) { return b.n; }
+
+[char]box.Box *chars(void) {
+    return box.make(4);                  // from the return type
+}
+
+int main(void) {
+    [int]box.Box *a = box.make(3);       // from a's type
+    a.items[2] = 7;
+    dbox *d = (box.make(2));             // a typedef, ( ) around it
+    d.items[0] = 1.5;
+    [int]box.Box *b;
+    b = box.make(5);                     // from =
+    size_t n = count(box.make(6));       // from count's parameter
+    [int]box.Box e = box.empty();
+    [short]pair p = same(9);
+    double z = zero();                   // T = double
+    double big = bigger(2, 3);           // T = int from 2 and 3, not double
+    [float]pair q = first_of(2.5);       // B from 2.5, A from q
+    printf("%zu %d %g %zu %zu %zu %zu\n", a.n, a.items[2], d.items[0], b.n, n,
+           chars().n, e.n);
+    printf("%d %g %g %g %zu\n", p.a + p.b, z, big, q.a, sizeof q.a);
+    free(a);
+    free(d);
+    free(b);
+    return 0;
+}

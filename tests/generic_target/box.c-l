@@ -1,0 +1,19 @@
+#module box
+
+#generic T
+
+#include <stdlib.h>
+
+struct Box {
+    size_t n;
+    T *items;
+};
+
+Box *make(size_t n) {
+    Box *b = malloc(sizeof(Box) + n * sizeof(T));
+    b.n = n;
+    b.items = (T *)(b + 1);
+    return b;
+}
+
+Box empty(void) { return (Box){ 0, NULL }; }
