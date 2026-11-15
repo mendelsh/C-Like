@@ -133,22 +133,22 @@ inline List push(List l, T x) {
 // list is empty.
 List pop(List l, T *out = NULL) {
     if (l.len == 0) return l;
+    if (out) *out = l[l.len - 1];
     l.len--;
-    if (out) *out = l.ptr[l.len];
     l = after_take(l);
     return l;
 }
 
 inline T get(List l, size_t i) {
-    return l.ptr[i];
+    return l[i];
 }
 
 inline void set(List l, size_t i, T x) {
-    l.ptr[i] = x;
+    l[i] = x;
 }
 
 inline T *last(List l) {
-    return l.len ? &l.ptr[l.len - 1] : NULL;
+    return l.len ? &l[l.len - 1] : NULL;
 }
 
 // x at index i (0 .. len), the items from i on move up one.
@@ -159,15 +159,15 @@ List insert(List l, size_t i, T x) {
         if (l.len == cap(l)) return l;
     }
     mem.move(l.ptr + i + 1, l.ptr + i, l.len - i);
-    l.ptr[i] = x;
     l.len++;
+    l[i] = x;
     return l;
 }
 
 // The item at i taken out, the ones after it move down (the order stays).
 List remove(List l, size_t i, T *out = NULL) {
     if (i >= l.len) return l;
-    if (out) *out = l.ptr[i];
+    if (out) *out = l[i];
     mem.move(l.ptr + i, l.ptr + i + 1, l.len - i - 1);
     l.len--;
     l = after_take(l);
@@ -178,8 +178,8 @@ List remove(List l, size_t i, T *out = NULL) {
 // changes).
 List swap_remove(List l, size_t i, T *out = NULL) {
     if (i >= l.len) return l;
-    if (out) *out = l.ptr[i];
-    l.ptr[i] = l.ptr[l.len - 1];
+    if (out) *out = l[i];
+    l[i] = l[l.len - 1];
     l.len--;
     l = after_take(l);
     return l;
