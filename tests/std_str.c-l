@@ -1,0 +1,76 @@
+// std/str: strings as slices (str.Str), built ones as lists (str.Buf).
+#include <stdio.h>
+
+#import std/str
+#import std/map
+
+int main(void) {
+    str.Str s = "  key = value  ";
+    str.Str key, value;
+    bool found = s.cut("=", &key, &value);
+    key = key.trim();
+    value = value.trim();
+    str.print("[");
+    str.print(key);
+    str.print("|");
+    str.print(value);
+    str.println("]");
+    printf("%d %d %d %d\n", found, key.eq("key"), str.eq(value, "value"), str.eq("a", "ab"));
+
+    // compare and search on any const char[..]
+    const char text[..] = "banana";
+    printf("%d %d %d %d\n", str.cmp("abc", "abd") < 0, str.cmp("ab", "abc") < 0,
+           str.starts_with(text, "ban"), str.ends_with(text, "nana"));
+    printf("%zu %zu %d %zu %zu\n", str.find(text, "an"), str.find_char(text, 'n'),
+           str.find(text, "x") == str.NONE, str.count(text, "a"), str.count(text, "ana"));
+
+    // split in a loop
+    str.Str rest = "a,b,,c", part;
+    int parts = 0;
+    while (str.next(&rest, ",", &part)) {
+        str.print(part);
+        str.print(";");
+        parts++;
+    }
+    printf(" %d\n", parts);
+
+    // numbers
+    int64_t i;
+    uint64_t u;
+    double d;
+    bool ok1 = str.to_int("-42", &i);
+    bool ok2 = str.to_uint("18446744073709551615", &u);
+    bool ok3 = str.to_float("-2.5e3", &d);
+    printf("%d %lld %d %llu %d %g\n", ok1, (long long)i, ok2, (unsigned long long)u, ok3, d);
+    printf("%d %d %d %d %d\n", str.to_int("4x", &i), str.to_int("9223372036854775808", &i),
+           str.to_int("-9223372036854775808", &i), str.to_uint("", &u),
+           str.to_float("1.5.", &d));
+
+    // build
+    str.Buf b = {};
+    b.add("count: ");
+    b.add_int(-42);
+    b.add_char(' ');
+    b.add_uint(7);
+    b.add(", ");
+    b.add_float(0.1);
+    b.push('!');                         // a list's function on a Buf
+    str.println(b);
+    str.upper(b);                        // a Buf is a char[..] too
+    str.println(b);
+    printf("%s %zu\n", str.c(&b), b.len);    // a C string for C functions
+    printf("%zu\n", str.from_c("four").len);
+    b.free();
+
+    // strings as map keys
+    [str.Str, int]map.Map *m = map.create_map();
+    str.Str one = "one", two = "two";
+    int v1 = 1, v2 = 2;
+    m.add(&one, &v1);
+    m.add(&two, &v2);
+    char other[] = {'t', 'w', 'o'};          // other memory, the same text
+    str.Str k = other;
+    printf("%d\n", *m.get_ptr(&k));
+    m.free();
+    return 0;
+}

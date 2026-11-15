@@ -1,0 +1,291 @@
+// std/str: strings as slices. No C strings (no '\0' to look for): a
+// string knows its length.
+//
+//     #import std/str
+//
+//     str.Str s = "  key = value  ";     // a string: const char[..], a view
+//     str.Str key, value;
+//     if (s.cut("=", &key, &value)) {    // or str.cut(s, "=", ...) on any
+//         key = key.trim();              //    const char[..]
+//         value = value.trim();
+//     }
+//
+//     str.Buf b = {};                    // a string you build: [char]list.List
+//     b.add("count: ");
+//     b.add_int(42);
+//     b.push('!');                       // a list's functions work too
+//     str.println(b);                    // a Buf is a Str wherever one is wanted
+//     b.free();
+//
+// Str is const char[..] and Buf is [char]list.List, so any const char[..]
+// (a literal, a char[..], a list of char) goes where a Str is wanted.
+// Nothing here allocates except the Buf functions.
+//
+// A literal is its chars: "two" is 3. An array is all of its chars, as
+// in C: char a[] = "two" is 4 (its '\0' too), so take a[0..3] or
+// str.from_c(a) for the text.
+//
+//     compare    eq, cmp, starts_with, ends_with, contains
+//     search     find, find_char, count     (find: str.NONE if not there)
+//     cut        trim, trim_start, trim_end, cut, next (split in a loop)
+//     numbers    to_int, to_uint, to_float  (false if it isn't one)
+//     change     lower, upper               (ASCII, in place: char[..])
+//     build      add, add_char, add_int, add_uint, add_float (onto a Buf)
+//     C          from_c (a C string -> Str), c (a Buf -> a C string)
+//     output     print, println, write
+#module str
+
+#import std/list
+#import std/mem
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef const char Str[..];
+typedef [char]list.List Buf;
+
+// find and find_char: not there.
+#define NONE SIZE_MAX
+
+// --- compare ---
+
+bool eq(Str a, Str b) {
+    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);
+}
+
+// < 0, 0 or > 0, like strcmp: by bytes, a shorter one first when the
+// start is the same.
+int cmp(Str a, Str b) {
+    size_t n = a.len < b.len ? a.len : b.len;
+    int c = n ? memcmp(a.ptr, b.ptr, n) : 0;
+    if (c) return c;
+    return a.len < b.len ? -1 : a.len > b.len ? 1 : 0;
+}
+
+bool starts_with(Str s, Str start) {
+    return s.len >= start.len && eq(s[0..start.len], start);
+}
+
+bool ends_with(Str s, Str end) {
+    return s.len >= end.len && eq(s[s.len - end.len..], end);
+}
+
+// --- search ---
+
+// Where `part` first starts in s, or str.NONE.
+size_t find(Str s, Str part) {
+    if (part.len == 0) return 0;
+    if (part.len > s.len) return NONE;
+    for (size_t i = 0; i + part.len <= s.len; i++) {
+        if (s[i] == part[0] && memcmp(s.ptr + i, part.ptr, part.len) == 0) return i;
+    }
+    return NONE;
+}
+
+// Where c first is in s, or str.NONE.
+size_t find_char(Str s, char c) {
+    const char *p = s.len ? memchr(s.ptr, c, s.len) : NULL;
+    return p ? (size_t)(p - s.ptr) : NONE;
+}
+
+bool contains(Str s, Str part) {
+    return find(s, part) != NONE;
+}
+
+// How many times `part` is in s (not overlapping).
+size_t count(Str s, Str part) {
+    if (part.len == 0) return 0;
+    size_t n = 0;
+    for (size_t at = find(s, part); at != NONE; at = find(s, part)) {
+        n++;
+        s = s[at + part.len..];
+    }
+    return n;
+}
+
+// --- cut ---
+
+static {
+
+    inline bool is_space(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+    }
+
+}
+
+Str trim_start(Str s) {
+    size_t i = 0;
+    while (i < s.len && is_space(s[i])) i++;
+    return s[i..];
+}
+
+Str trim_end(Str s) {
+    size_t n = s.len;
+    while (n > 0 && is_space(s[n - 1])) n--;
+    return s[0..n];
+}
+
+Str trim(Str s) {
+    return trim_end(trim_start(s));
+}
+
+// s cut at the first sep: what is before it and after it. false (and
+// *before is s, *after empty) if sep is not there.
+bool cut(Str s, Str sep, Str *before, Str *after) {
+    size_t at = find(s, sep);
+    if (at == NONE) {
+        *before = s;
+        *after = s[s.len..];
+        return false;
+    }
+    *before = s[0..at];
+    *after = s[at + sep.len..];
+    return true;
+}
+
+// Split in a loop: each call takes the next part of *rest up to sep into
+// *part. false when there is nothing left.
+//
+//     str.Str rest = "a,b,,c", part;
+//     while (str.next(&rest, ",", &part)) ...      // a, b, "", c
+bool next(Str *rest, Str sep, Str *part) {
+    if (!rest.ptr) return false;                    // done
+    size_t at = find(*rest, sep);
+    if (at == NONE || sep.len == 0) {
+        *part = *rest;
+        rest.ptr = NULL;                            // the last part
+        rest.len = 0;
+        return true;
+    }
+    *part = (*rest)[0..at];
+    *rest = (*rest)[at + sep.len..];
+    return true;
+}
+
+// --- numbers ---
+
+// A whole number: optional - or +, digits (no spaces). false if s is not
+// one or it doesn't fit.
+bool to_int(Str s, int64_t *out) {
+    bool neg = s.len > 0 && s[0] == '-';
+    Str digits = s.len > 0 && (s[0] == '-' || s[0] == '+') ? s[1..] : s;
+    uint64_t u;
+    if (!to_uint(digits, &u)) return false;
+    if (neg ? u > (uint64_t)INT64_MAX + 1 : u > (uint64_t)INT64_MAX) return false;
+    *out = neg ? (int64_t)(0 - u) : (int64_t)u;
+    return true;
+}
+
+// Digits only (no sign, no spaces). false if s is not one or it doesn't fit.
+bool to_uint(Str s, uint64_t *out) {
+    if (s.len == 0) return false;
+    uint64_t n = 0;
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] < '0' || s[i] > '9') return false;
+        uint64_t d = (uint64_t)(s[i] - '0');
+        if (n > (UINT64_MAX - d) / 10) return false;
+        n = n * 10 + d;
+    }
+    *out = n;
+    return true;
+}
+
+// A number like 1.5, -2e3, 7 (what C's strtod takes, all of s, at most
+// 127 chars).
+bool to_float(Str s, double *out) {
+    char buf[128];
+    if (s.len == 0 || s.len >= sizeof buf) return false;
+    memcpy(buf, s.ptr, s.len);
+    buf[s.len] = '\0';
+    char *end;
+    double d = strtod(buf, &end);
+    if (end != buf + s.len) return false;
+    *out = d;
+    return true;
+}
+
+// --- change (ASCII letters only) ---
+
+void lower(char s[..]) {
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] >= 'A' && s[i] <= 'Z') s[i] += 'a' - 'A';
+    }
+}
+
+void upper(char s[..]) {
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] >= 'a' && s[i] <= 'z') s[i] -= 'a' - 'A';
+    }
+}
+
+// --- build (each gives the Buf back: b.add("x"); is b = add(b, "x");) ---
+
+Buf add(Buf b, Str s) {
+    b.append(s);
+    return b;
+}
+
+Buf add_char(Buf b, char c) {
+    b.push(c);
+    return b;
+}
+
+Buf add_int(Buf b, int64_t n) {
+    char tmp[24];
+    int len = snprintf(tmp, sizeof tmp, "%lld", (long long)n);
+    b.append(tmp[0..(size_t)len]);
+    return b;
+}
+
+Buf add_uint(Buf b, uint64_t n) {
+    char tmp[24];
+    int len = snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)n);
+    b.append(tmp[0..(size_t)len]);
+    return b;
+}
+
+// The shortest text that reads back as the same double (%.17g at most).
+Buf add_float(Buf b, double d) {
+    char tmp[32];
+    int len = 0;
+    for (int digits = 1; digits <= 17; digits++) {
+        len = snprintf(tmp, sizeof tmp, "%.*g", digits, d);
+        if (strtod(tmp, NULL) == d) break;
+    }
+    b.append(tmp[0..(size_t)len]);
+    return b;
+}
+
+// --- C strings ---
+
+// A C string from C code as a Str (its '\0' not in it; NULL: empty).
+Str from_c(const char *p) {
+    Str s = {};
+    if (p) s = p[0..strlen(p)];
+    return s;
+}
+
+// b's text as a C string (for C functions like fopen): a '\0' after its
+// last char, not counted in b.len. NULL if there is no memory. (It is no
+// good after b changes.)
+const char *c(Buf *b) {
+    *b = b.reserve(b.len + 1);
+    if (b.cap() < b.len + 1) return NULL;
+    b.ptr[b.len] = '\0';
+    return b.ptr;
+}
+
+// --- output ---
+
+// s to file f. false if it couldn't all be written.
+bool write(FILE *f, Str s) {
+    return s.len == 0 || fwrite(s.ptr, 1, s.len, f) == s.len;
+}
+
+bool print(Str s) {
+    return write(stdout, s);
+}
+
+bool println(Str s) {
+    return write(stdout, s) && fputc('\n', stdout) != EOF;
+}
