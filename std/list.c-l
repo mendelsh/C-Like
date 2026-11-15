@@ -149,7 +149,7 @@ inline void clear(List *l) {
 // Memory for just len items.
 void shrink(List *l) {
     if (l.len == 0) {
-        mem.release(l.items);
+        mem.free(l.items);
         l.items = NULL;
         l.cap = 0;
         return;
@@ -167,7 +167,7 @@ inline T[..] slice(List *l) {
 }
 
 void destroy(List *l) {
-    mem.release(l.items);
+    mem.free(l.items);
     l.items = NULL;
     l.len = l.cap = 0;
 }

@@ -11,8 +11,13 @@
 //     mem.move(a + 1, a, 9);           // the same, they may overlap
 //     mem.set_zero(a, 10);
 //     bool same = mem.same(a, b, 10);  // the same bytes
-//     mem.release(a);
+//     mem.free(a);
+//
+//     void *raw = mem.alloc_bytes(100);   // bytes, for any pointer type
+//     raw = mem.grow_bytes(raw, 200);
 #module mem
+
+#import c
 
 #include <stdlib.h>
 #include <string.h>
@@ -28,24 +33,39 @@ static {
 
 [T] T *alloc(size_t n) {
     if (!fits(n, sizeof(T))) return NULL;
-    return (T *)malloc(n ? n * sizeof(T) : 1);
+    return (T *)c.malloc(n ? n * sizeof(T) : 1);
 }
 
 [T] T *zero(size_t n) {
     if (!fits(n, sizeof(T))) return NULL;
-    return (T *)calloc(n ? n : 1, sizeof(T));
+    return (T *)c.calloc(n ? n : 1, sizeof(T));
 }
 
 // p (from alloc, zero or grow, or NULL) with room for n items, the old
 // ones kept. NULL if there is no memory: then p still works.
 [T] T *grow(T *p, size_t n) {
     if (!fits(n, sizeof(T))) return NULL;
-    return (T *)realloc(p, n ? n * sizeof(T) : 1);
+    return (T *)c.realloc(p, n ? n * sizeof(T) : 1);
 }
 
-// (not "free": then the module's own name would hide C's free inside it)
-inline void release(void *p) {
-    free(p);
+inline void free(void *p) {
+    c.free(p);
+}
+
+// n bytes (not set). void *: any pointer type takes it, like malloc's.
+inline void *alloc_bytes(size_t n) {
+    return c.malloc(n ? n : 1);
+}
+
+// n bytes, all 0.
+inline void *zero_bytes(size_t n) {
+    return c.calloc(n ? n : 1, 1);
+}
+
+// p with room for n bytes (NULL if there is no memory: then p still
+// works).
+inline void *grow_bytes(void *p, size_t n) {
+    return c.realloc(p, n ? n : 1);
 }
 
 [T] inline void copy(T *to, const T *from, size_t n) {

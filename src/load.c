@@ -106,6 +106,8 @@ void file_free(cl_file_t *f) {
     for (size_t i = 0; i < f->imp_count; i++) free(f->imp_prefixes[i]);
     free(f->imp_prefixes);
     free(f->imp_modules);
+    free(f->c_prefix);
+    free(f->c_global);
     free(f->headers);
     for (size_t i = 0; i < f->instance_count; i++) {
         free(f->instances[i].args);
@@ -693,6 +695,25 @@ static int check_c_module(program_t *prog, const cl_file_t *f) {
     return 1;
 }
 
+// #import c (as x): c.free is C's own free, also where a module has a
+// free of its own. Not a module: no file, nothing else to load.
+static int import_c(cl_file_t *f, import_line_t line) {
+    const token_t *alias = line.alias != NO_TOKEN ? &f->tokens.items[line.alias] : NULL;
+    if (alias && tok_is(alias, "_")) {
+        error_at(f, &f->tokens.items[line.alias], "#import c as _ would change nothing: C's names "
+                 "are already there without a prefix (c.x is for when a "
+                 "module's own x hides C's)");
+        return 0;
+    }
+    if (f->c_prefix) {
+        error_at(f, &f->tokens.items[line.name], "c is imported twice in this file");
+        return 0;
+    }
+    const token_t *t = alias ? alias : &f->tokens.items[line.name];
+    f->c_prefix = copy_string(t->start, t->len);
+    return 1;
+}
+
 // Default values of parameters (int b = 2) are not C: their tokens, from
 // the = on, are hidden in the output (calls get the value instead).
 static void hide_defaults(cl_file_t *f) {
@@ -732,6 +753,10 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
         for (size_t i = 0; ok && i < import_count; i++) {
             const token_t *name = &f->tokens.items[imports[i].name];
             const token_t *first = &f->tokens.items[imports[i].first];
+            if (first == name && tok_is(name, "c")) {   // #import c: C's names
+                ok = import_c(f, imports[i]);
+                continue;
+            }
             cl_file_t *m = load_import(prog, f, first, name);
             ok = m && add_import(f, m, imports[i]);
         }

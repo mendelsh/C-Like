@@ -256,9 +256,32 @@ static const cl_file_t *module_for_prefix(const cl_file_t *f,
 int merge_module_names(cl_file_t *f) {
     token_t *toks = f->tokens.items;
     size_t out = 0;
+    free(f->c_global);
+    f->c_global = NULL;
+    if (f->c_prefix) {
+        f->c_global = calloc(f->tokens.count + 1, 1);
+        if (!f->c_global) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+    }
 
     for (size_t i = 0; i < f->tokens.count; i++) {
         token_t t = toks[i];
+
+        // c.free (#import c): C's own free, one token "free"
+        if (f->c_prefix && t.kind == TOK_NAME && tok_is(&t, f->c_prefix) &&
+            i + 2 < f->tokens.count && toks[i + 1].kind == TOK_PUNCT &&
+            tok_is(&toks[i + 1], ".") && toks[i + 2].kind == TOK_NAME &&
+            toks[i + 1].start == t.start + t.len &&
+            toks[i + 2].start == toks[i + 1].start + 1 &&
+            !(i > 0 && (is_punct(&toks[i - 1], ".") || is_punct(&toks[i - 1], "->")))) {
+            f->c_global[out] = 1;
+            t.len = (size_t)(toks[i + 2].start + toks[i + 2].len - t.start);
+            toks[out++] = t;                   // one token "c.free"
+            i += 2;
+            continue;
+        }
 
         // prefix . name   written together, not after a . or ->
         if (t.kind == TOK_NAME && i + 2 < f->tokens.count &&
@@ -1033,6 +1056,17 @@ int module_renames(cl_file_t *f) {
     if (!f->replace) {
         fprintf(stderr, "clc: out of memory\n");
         exit(1);
+    }
+
+    // c.free: C's own free (nothing renames it)
+    for (size_t i = 0; f->c_global && i < f->tokens.count; i++) {
+        if (f->c_global[i]) {                    // "c.free" -> free
+            token_t t = f->tokens.items[i];
+            const char *dot = memchr(t.start, '.', t.len);
+            t.len -= (size_t)(dot + 1 - t.start);
+            t.start = dot + 1;
+            f->replace[i] = token_string(&t);
+        }
     }
 
     // bs.set  ->  cl_module_bitset_set   (in any file)

@@ -1,0 +1,2 @@
+#import c as _
+int main(void) { return 0; }

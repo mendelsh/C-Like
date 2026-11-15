@@ -1,0 +1,22 @@
+// #import c: c.name is C's own name, also where a module has its own
+// (and "as" gives it another prefix).
+#import out
+#import c as libc
+#include <stdio.h>
+#include <stdlib.h>
+
+#import std/mem
+
+int main(void) {
+    out.printf("hi");
+    int *p = libc.malloc(sizeof *p);
+    *p = 7;
+    out.free(p);
+    char *raw = mem.alloc_bytes(4);       // bytes: any pointer type
+    raw = mem.grow_bytes(raw, 8);
+    long *z = mem.zero_bytes(2 * sizeof(long));
+    libc.printf("%ld %d\n", z[1], raw != NULL);
+    mem.free(raw);
+    mem.free(z);
+    return 0;
+}

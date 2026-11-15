@@ -103,6 +103,9 @@ typedef struct cl_file_t {
     size_t macro_cap;
     size_t top_count;
     size_t top_cap;
+    char *c_prefix;      // #import c (as x): "c" (or "x"), else NULL
+    char *c_global;      // per token (or NULL): 1 if it was c.name, C's
+                         // own global name (module names don't hide it)
     char **replace;      // per token: write this instead (NULL: as-is)
     char *hidden;        // per token: 1 = not written to C (a parameter's
                          // default value: int b = 2), or NULL for none

@@ -197,8 +197,18 @@ static int plain_item(const cl_file_t *f, size_t i, const cl_file_t **g,
                       const node_t **item, size_t *name) {
     const token_t *t = &f->tokens.items[i];
     if (module_c_name(f, i)) return 0;               // a module name
+    int c_only = f->c_global && f->c_global[i];      // c.free: only C's
+    token_t bare;
+    if (c_only) {                                    // its name: free
+        const char *dot = memchr(t->start, '.', t->len);
+        bare = *t;
+        bare.len -= (size_t)(dot + 1 - t->start);
+        bare.start = dot + 1;
+        t = &bare;
+    }
     for (size_t k = 0; k < seen_count(f); k++) {
         const cl_file_t *h = seen_file(f, k);
+        if (c_only && !h->is_header) continue;
         if (plain_names_in(f, h) && find_item(h, t, item, name)) {
             *g = h;
             return 1;

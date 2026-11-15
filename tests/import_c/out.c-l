@@ -1,0 +1,15 @@
+// A module whose own names are C's too: c.printf / c.free are C's.
+#module out
+
+#import c
+#include <stdio.h>
+#include <stdlib.h>
+
+int printf(const char *s) {               // out.printf: not C's
+    return c.printf("[%s]\n", s);
+}
+
+void free(int *p) {
+    c.printf("freeing %d\n", *p);
+    c.free(p);
+}

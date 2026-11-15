@@ -165,7 +165,7 @@ Map *create_map(size_t cap = MIN_CAPACITY) {
 
 void destroy(Map *m) {
     if (!m) return;
-    mem.release(m);
+    mem.free(m);
 }
 
 bool get(const Map *m, const K *key, V *out_value = NULL) {
@@ -266,7 +266,7 @@ static bool grow(Map **m) {
     })
 
     *m = new_map;
-    mem.release(old);
+    mem.free(old);
     return true;
 }
 

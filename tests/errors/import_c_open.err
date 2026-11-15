@@ -1,0 +1,1 @@
+tests/errors/import_c_open.c-l:1:14: error: #import c as _ would change nothing: C's names are already there without a prefix (c.x is for when a module's own x hides C's)

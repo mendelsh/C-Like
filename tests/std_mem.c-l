@@ -19,9 +19,9 @@ int main(void) {
            b[0], b[1], b[2], b[3], p[2].x, p[2].y, mem.same(a, a, 4), huge == NULL);
     double *d = [double]mem.zero(2);
     printf("%g\n", d[1]);
-    mem.release(a);
-    mem.release(b);
-    mem.release(p);
-    mem.release(d);
+    mem.free(a);
+    mem.free(b);
+    mem.free(p);
+    mem.free(d);
     return 0;
 }
