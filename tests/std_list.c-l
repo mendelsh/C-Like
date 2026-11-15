@@ -1,0 +1,53 @@
+// std/list: a growing array; shrinking is chosen when compiling.
+#include <stdio.h>
+
+#import std/list
+
+struct point { int x, y; };
+
+int sum(int s[..]) {
+    int t = 0;
+    for (size_t i = 0; i < s.len; i++) t += s[i];
+    return t;
+}
+
+int main(void) {
+    [int]list.List l = {0};
+    for (int i = 1; i <= 10; i++) l.push(i);
+    int x = 0;
+    l.pop(&x);                                       // 10
+    l.insert(0, 100);                                // 100 1 2 ... 9
+    l.remove(1);                                     // 100 2 3 ... 9
+    l.swap_remove(0);                                // 9 2 3 ... 8
+    l.set(1, 20);
+    printf("%d %zu %zu %d %d %d %d\n", x, l.len, l.cap, l.get(0), l.get(1),
+           *l.last(), sum(l.slice()));
+    int more[] = {7, 7};
+    l.append(more);
+    l.resize(12);                                    // two 0s at the end
+    printf("%zu %d %d %d\n", l.len, l.items[9], l.items[11], sum(l.slice()));
+    l.shrink();
+    size_t len = l.len, cap = l.cap;
+    bool popped = l.pop();
+    printf("%zu %zu %d %zu\n", len, cap, popped, l.len);
+    l.clear();
+    printf("%zu %d\n", l.len, l.pop());
+    l.destroy();
+
+    // shrinks by itself when a quarter full
+    [int, [int]list.shrink_quarter]list.List s = {0};
+    for (int i = 0; i < 1000; i++) s.push(i);
+    size_t big = s.cap;
+    while (s.len > 10) s.pop();
+    printf("%zu %zu\n", big, s.cap);
+    s.destroy();
+
+    [point]list.List pts = {0};
+    pts.push((point){1, 2});
+    pts.push((point){3, 4});
+    point p;
+    pts.pop(&p);
+    printf("%d %d %zu\n", p.x, pts.items[0].y, pts.len);
+    pts.destroy();
+    return 0;
+}

@@ -1,0 +1,21 @@
+// std/bits on several integer sizes.
+#include <stdio.h>
+
+#import std/bits
+
+int main(void) {
+    uint64_t big = 1ull << 40 | 1ull << 3;
+    uint8_t small = 0x90;
+    int8_t neg = -1;
+    printf("%d %d %d %d\n", bits.lsb(big), bits.msb(big), bits.lsb(small), bits.msb(small));
+    printf("%d %d %d %d\n", bits.count(big), bits.count(neg), bits.count(-1), bits.count(0u));
+    printf("%d %d %d %d\n", bits.trailing(0u), bits.leading(0u), bits.leading((uint16_t)1),
+           bits.trailing((uint64_t)0));
+    printf("%d %d %d %d\n", bits.is_pow2(64), bits.is_pow2(65), bits.is_pow2(0),
+           bits.is_pow2((uint8_t)128));
+    printf("%u %u %u %u\n", bits.next_pow2(0u), bits.next_pow2(17u), bits.next_pow2(64u),
+           (unsigned)bits.next_pow2((uint8_t)200));
+    printf("%x %x %llx\n", (unsigned)bits.swap((uint16_t)0x1234), bits.swap(0x11223344u),
+           (unsigned long long)bits.swap(0x0102030405060708ull));
+    return 0;
+}

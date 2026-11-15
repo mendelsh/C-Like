@@ -32,11 +32,8 @@
 #generic K, V, Eq_func = [K]hash.eq, Hash_func = [K]hash.of
 
 #import std/hash
-
-#include <stdlib.h>
-#if defined(_MSC_VER)
-#include <intrin.h>
-#endif
+#import std/bits
+#import std/mem
 
 static {
 
@@ -61,24 +58,6 @@ static {
 
     inline void passed_clear(Map *m, size_t i) {
         m.bits[i >> 6].passed &= ~(1ull << (i & 63));
-    }
-
-    // the index of the lowest 1 bit (x is not 0)
-    inline size_t lsb(uint64_t x) {
-#if defined(__GNUC__) || defined(__clang__)
-        return (size_t)__builtin_ctzll(x);
-#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
-        unsigned long i;
-        _BitScanForward64(&i, x);
-        return i;
-#else
-        size_t i = 0;
-        while (!(x & 1)) {
-            x >>= 1;
-            i++;
-        }
-        return i;
-#endif
     }
 
     inline bool is_power_of_two(size_t x) {
@@ -138,7 +117,7 @@ static bool find(const Map *m, const K *key, uint64_t hash, size_t *out_w_idx) {
         }
 
         while (used != 0) {
-            size_t i = (start + lsb(used)) & mask;
+            size_t i = (start + bits.lsb(used)) & mask;
             if (m.fp[i] == fp && Eq_func(&m.keys[i], key)) {
                 *out_w_idx = i;
                 return true;
@@ -169,7 +148,7 @@ Map *create_map(size_t cap = MIN_CAPACITY) {
     size_t counts_off = fp_off + cap;
     size_t total      = counts_off + cap;
 
-    uint8_t *block = calloc(1, total);
+    uint8_t *block = mem.zero(total);
     if (!block) {
         return NULL;
     }
@@ -186,7 +165,7 @@ Map *create_map(size_t cap = MIN_CAPACITY) {
 
 void destroy(Map *m) {
     if (!m) return;
-    free(m);
+    mem.release(m);
 }
 
 bool get(const Map *m, const K *key, V *out_value = NULL) {
@@ -219,7 +198,7 @@ static
     for (size_t _w_i = 0; _w_i < _nwords; _w_i++) {
         uint64_t _used = m.bits[_w_i].used;
         while (_used) {
-            size_t i = 64 * _w_i + lsb(_used);
+            size_t i = 64 * _w_i + bits.lsb(_used);
             code
             _used &= _used - 1;
         }
@@ -234,7 +213,7 @@ static size_t find_free(const Map *m, size_t home) {
         pair_window(m, (home + base) & mask, &used, &passed);
         uint64_t free = ~used;
         if (free) {
-            return base + lsb(free);
+            return base + bits.lsb(free);
         }
     }
     return ~((size_t)0); // max size_t. unreachable while the load stays under 80%.
@@ -287,7 +266,7 @@ static bool grow(Map **m) {
     })
 
     *m = new_map;
-    free(old);
+    mem.release(old);
     return true;
 }
 

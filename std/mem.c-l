@@ -1,0 +1,65 @@
+// std/mem: memory with types. The type comes from where the result goes
+// (or write it: [int]mem.alloc(10)); sizes are counts, not bytes, and a
+// count too big for memory gives NULL instead of a wrong size.
+//
+//     #import std/mem
+//
+//     int *a = mem.alloc(10);          // 10 ints (not set)
+//     point *p = mem.zero(3);          // 3 points, all 0
+//     a = mem.grow(a, 20);             // 20 ints now (NULL: a is unchanged)
+//     mem.copy(b, a, 10);              // 10 ints from a to b (no overlap)
+//     mem.move(a + 1, a, 9);           // the same, they may overlap
+//     mem.set_zero(a, 10);
+//     bool same = mem.same(a, b, 10);  // the same bytes
+//     mem.release(a);
+#module mem
+
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    // n items of `size` bytes fit in a size_t?
+    inline bool fits(size_t n, size_t size) {
+        return size == 0 || n <= SIZE_MAX / size;
+    }
+
+}
+
+[T] T *alloc(size_t n) {
+    if (!fits(n, sizeof(T))) return NULL;
+    return (T *)malloc(n ? n * sizeof(T) : 1);
+}
+
+[T] T *zero(size_t n) {
+    if (!fits(n, sizeof(T))) return NULL;
+    return (T *)calloc(n ? n : 1, sizeof(T));
+}
+
+// p (from alloc, zero or grow, or NULL) with room for n items, the old
+// ones kept. NULL if there is no memory: then p still works.
+[T] T *grow(T *p, size_t n) {
+    if (!fits(n, sizeof(T))) return NULL;
+    return (T *)realloc(p, n ? n * sizeof(T) : 1);
+}
+
+// (not "free": then the module's own name would hide C's free inside it)
+inline void release(void *p) {
+    free(p);
+}
+
+[T] inline void copy(T *to, const T *from, size_t n) {
+    if (n) memcpy(to, from, n * sizeof(T));
+}
+
+[T] inline void move(T *to, const T *from, size_t n) {
+    if (n) memmove(to, from, n * sizeof(T));
+}
+
+[T] inline void set_zero(T *p, size_t n) {
+    if (n) memset(p, 0, n * sizeof(T));
+}
+
+[T] inline bool same(const T *a, const T *b, size_t n) {
+    return n == 0 || memcmp(a, b, n * sizeof(T)) == 0;
+}

@@ -24,6 +24,11 @@ typedef struct {
     size_t *generic_structs;
     size_t generic_struct_count;
     size_t generic_struct_cap;
+
+    // For each typedef: 1 if it is a generic's type name ([T] ..., or
+    // #generic T): then T(x); is a call (T given a function), not a
+    // declaration of x. (Grows with typedefs.)
+    char *param_typedef;
 } parser_t;
 
 // --- nodes ---

@@ -1,0 +1,118 @@
+// std/bits: bit tricks on any integer type (the size of T decides).
+//
+//     #import std/bits
+//
+//     bits.lsb(x)          the index of the lowest 1 bit (x != 0)
+//     bits.msb(x)          the index of the highest 1 bit (x != 0)
+//     bits.trailing(x)     how many 0 bits below the lowest 1 (all: x == 0)
+//     bits.leading(x)      how many 0 bits above the highest 1 (all: x == 0)
+//     bits.count(x)        how many 1 bits
+//     bits.is_pow2(x)      exactly one 1 bit
+//     bits.next_pow2(x)    the smallest power of two >= x (1 for 0)
+//     bits.swap(x)         the bytes in the other order
+//
+// Rotating is c-like's own: x <<< n, x >>> n.
+//
+// A negative number is looked at as its bits (an int8_t -1 has 8 ones).
+// GCC / Clang builtins, MSVC's intrinsics, else plain C.
+#module bits
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
+static {
+
+    // x as an unsigned number of its own width
+    #define WIDTH(T) (int)(sizeof(T) * 8)
+    #define UBITS(T, x) ((uint64_t)(x) & (sizeof(T) >= 8 ? ~0ull : \
+                         (1ull << (sizeof(T) * 8 % 64)) - 1))
+
+    inline int lsb64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_ctzll(x);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+        unsigned long i;
+        _BitScanForward64(&i, x);
+        return (int)i;
+#else
+        int i = 0;
+        while (!(x & 1)) {
+            x >>= 1;
+            i++;
+        }
+        return i;
+#endif
+    }
+
+    inline int msb64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return 63 - __builtin_clzll(x);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+        unsigned long i;
+        _BitScanReverse64(&i, x);
+        return (int)i;
+#else
+        int i = 0;
+        while (x >>= 1) i++;
+        return i;
+#endif
+    }
+
+    inline int count64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_popcountll(x);
+#else
+        x = x - ((x >> 1) & 0x5555555555555555ull);
+        x = (x & 0x3333333333333333ull) + ((x >> 2) & 0x3333333333333333ull);
+        x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0full;
+        return (int)((x * 0x0101010101010101ull) >> 56);
+#endif
+    }
+
+    inline uint64_t swap64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_bswap64(x);
+#elif defined(_MSC_VER)
+        return _byteswap_uint64(x);
+#else
+        x = ((x & 0x00ff00ff00ff00ffull) << 8) | ((x >> 8) & 0x00ff00ff00ff00ffull);
+        x = ((x & 0x0000ffff0000ffffull) << 16) | ((x >> 16) & 0x0000ffff0000ffffull);
+        return (x << 32) | (x >> 32);
+#endif
+    }
+
+}
+
+[T] inline int lsb(T x) { return lsb64(UBITS(T, x)); }
+
+[T] inline int msb(T x) { return msb64(UBITS(T, x)); }
+
+[T] inline int trailing(T x) {
+    uint64_t u = UBITS(T, x);
+    return u ? lsb64(u) : WIDTH(T);
+}
+
+[T] inline int leading(T x) {
+    uint64_t u = UBITS(T, x);
+    return u ? WIDTH(T) - 1 - msb64(u) : WIDTH(T);
+}
+
+[T] inline int count(T x) { return count64(UBITS(T, x)); }
+
+[T] inline bool is_pow2(T x) {
+    uint64_t u = UBITS(T, x);
+    return u && !(u & (u - 1));
+}
+
+// (0 if it doesn't fit in T)
+[T] inline T next_pow2(T x) {
+    uint64_t u = UBITS(T, x);
+    if (u <= 1) return (T)1;
+    int top = msb64(u - 1) + 1;
+    return top >= WIDTH(T) ? (T)0 : (T)(1ull << top);
+}
+
+[T] inline T swap(T x) {
+    return (T)(swap64(UBITS(T, x)) >> (64 - WIDTH(T)));
+}

@@ -1574,6 +1574,9 @@ static void fill_defaults(walker_t *w, const node_t *call) {
 }
 
 // x.set(3)  ->  cl_module_m_set(&x, 3)
+static const type_t *param_at(const cl_file_t *g, size_t name, size_t j);
+static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace);
+
 static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
     const type_t *xt;
@@ -1637,6 +1640,18 @@ static void receiver_call(walker_t *w, const node_t *call) {
     set_token(w, callee->op, "");                         // .
     set_token(w, name, "");                               // set
     set_token(w, callee->last + 1, call->kid_count > 1 ? ", " : "");   // (
+
+    // an array or a string where a parameter is a slice: l.append(a)
+    {
+        const type_t *st[MAX_TYPE_PARAMS];
+        if (!gdef || work_out(w, fo, gdef, args, nargs, 1, name, st, 0, NULL)) {
+            for (size_t j = 1; j < call->kid_count; j++) {
+                const type_t *p = param_at(fo, func->name, j);
+                if (gdef && p) p = type_substitute(fo, gdef, st, p);
+                if (p) slice_from(w, call->kids[j], p, 0);
+            }
+        }
+    }
 
     // default values: v.reserve() with reserve(t *v, size_t n = 8)
     const cl_file_t *dg = fo;

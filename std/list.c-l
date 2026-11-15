@@ -1,0 +1,173 @@
+// std/list: a growing array, held by value ({0} is an empty list).
+//
+//     #import std/list
+//
+//     [int]list.List l = {0};
+//     l.push(5);                   // false if out of memory
+//     int x;
+//     l.pop(&x);                   // false if empty
+//     l.items[0], l.len, l.cap     // plain fields
+//     int s[..] = l.slice();       // the items as a slice
+//     l.destroy();                 // frees it (empty again)
+//
+// Also: get, set, last, insert, remove (keeps the order), swap_remove
+// (fast, moves the last item there), append (a slice), clear (keeps the
+// memory), reserve, resize (new items are 0), shrink (memory = len).
+//
+// It grows by itself (twice the size) but never shrinks by itself. To
+// shrink when a quarter full, give the second type:
+//
+//     [int, [int]list.shrink_quarter]list.List l = {0};
+//
+// That is decided when compiling: the default (no_shrink) does nothing
+// and costs nothing.
+#module list
+
+#generic T, Shrink = [T]no_shrink
+
+#import std/mem
+
+struct List {
+    T *items;
+    size_t len, cap;
+};
+
+// Shrink policies: called after items are taken out, with the list's
+// parts. Your own can be given the same way: [E] void f(E **items,
+// size_t len, size_t *cap).
+
+// Never shrink (the default; costs nothing).
+[E] inline void no_shrink(E **items, size_t len, size_t *cap) {
+    (void)items;
+    (void)len;
+    (void)cap;
+}
+
+// Half the memory when a quarter is used.
+[E] void shrink_quarter(E **items, size_t len, size_t *cap) {
+    if (*cap > 16 && len <= *cap / 4) {
+        E *smaller = mem.grow(*items, *cap / 2);
+        if (smaller) {
+            *items = smaller;
+            *cap /= 2;
+        }
+    }
+}
+
+// Room for at least n items. false if there is no memory (l is as it was).
+bool reserve(List *l, size_t n) {
+    if (n <= l.cap) return true;
+    size_t cap = l.cap ? l.cap : 8;
+    while (cap < n) cap = cap > SIZE_MAX / 2 ? n : cap * 2;
+    T *items = mem.grow(l.items, cap);
+    if (!items) return false;
+    l.items = items;
+    l.cap = cap;
+    return true;
+}
+
+bool push(List *l, T x) {
+    if (l.len == l.cap && !reserve(l, l.len + 1)) return false;
+    l.items[l.len++] = x;
+    return true;
+}
+
+// The last item into *out (if out is not NULL), taken out.
+bool pop(List *l, T *out = NULL) {
+    if (l.len == 0) return false;
+    l.len--;
+    if (out) *out = l.items[l.len];
+    Shrink(&l.items, l.len, &l.cap);
+    return true;
+}
+
+inline T get(List *l, size_t i) {
+    return l.items[i];
+}
+
+inline void set(List *l, size_t i, T x) {
+    l.items[i] = x;
+}
+
+inline T *last(List *l) {
+    return l.len ? &l.items[l.len - 1] : NULL;
+}
+
+// x at index i (0 .. len), the items from i on move up one.
+bool insert(List *l, size_t i, T x) {
+    if (i > l.len) return false;
+    if (l.len == l.cap && !reserve(l, l.len + 1)) return false;
+    mem.move(l.items + i + 1, l.items + i, l.len - i);
+    l.items[i] = x;
+    l.len++;
+    return true;
+}
+
+// The item at i taken out, the ones after it move down (the order stays).
+bool remove(List *l, size_t i, T *out = NULL) {
+    if (i >= l.len) return false;
+    if (out) *out = l.items[i];
+    mem.move(l.items + i, l.items + i + 1, l.len - i - 1);
+    l.len--;
+    Shrink(&l.items, l.len, &l.cap);
+    return true;
+}
+
+// The item at i taken out, the last one put there (fast; the order
+// changes).
+bool swap_remove(List *l, size_t i, T *out = NULL) {
+    if (i >= l.len) return false;
+    if (out) *out = l.items[i];
+    l.items[i] = l.items[l.len - 1];
+    l.len--;
+    Shrink(&l.items, l.len, &l.cap);
+    return true;
+}
+
+// The items of s added at the end.
+bool append(List *l, T s[..]) {
+    if (!reserve(l, l.len + s.len)) return false;
+    mem.copy(l.items + l.len, s.ptr, s.len);
+    l.len += s.len;
+    return true;
+}
+
+// len n: new items are 0.
+bool resize(List *l, size_t n) {
+    if (!reserve(l, n)) return false;
+    if (n > l.len) mem.set_zero(l.items + l.len, n - l.len);
+    l.len = n;
+    Shrink(&l.items, l.len, &l.cap);
+    return true;
+}
+
+// No items (the memory is kept for new ones).
+inline void clear(List *l) {
+    l.len = 0;
+}
+
+// Memory for just len items.
+void shrink(List *l) {
+    if (l.len == 0) {
+        mem.release(l.items);
+        l.items = NULL;
+        l.cap = 0;
+        return;
+    }
+    T *items = mem.grow(l.items, l.len);
+    if (items) {
+        l.items = items;
+        l.cap = l.len;
+    }
+}
+
+// The items as a slice (it is no good after the list grows or shrinks).
+inline T[..] slice(List *l) {
+    return l.items[0..l.len];
+}
+
+void destroy(List *l) {
+    mem.release(l.items);
+    l.items = NULL;
+    l.len = l.cap = 0;
+}

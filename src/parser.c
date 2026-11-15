@@ -317,8 +317,25 @@ static int call_not_decl(const parser_t *p, size_t i) {
     return 0;
 }
 
+// Is t one of the type names of the generic being parsed (T in [T] ...,
+// or a #generic name)?
+static int is_param_name(const parser_t *p, const token_t *t) {
+    for (size_t i = 0; i < p->typedef_count; i++) {
+        if (!p->param_typedef || !p->param_typedef[i]) continue;
+        const token_t *td = &p->toks[p->typedefs[i]];
+        if (td->len == t->len && memcmp(td->start, t->start, t->len) == 0) return 1;
+    }
+    return 0;
+}
+
 static int looks_like_decl(const parser_t *p, size_t i) {
     if (is_typedef_name(p, &p->toks[i]) && call_not_decl(p, i)) return 0;
+    // Shrink(l); with Shrink a generic's type name: a call (T given a
+    // function). T (*f)(int); is still a declaration.
+    if (is_param_name(p, &p->toks[i]) && is_punct(&p->toks[i + 1], "(") &&
+        !is_punct(&p->toks[i + 2], "*")) {
+        return 0;
+    }
     if (starts_type(p, i)) return 1;
     if (p->toks[i].kind != TOK_NAME) return 0;
 
@@ -494,8 +511,20 @@ fail:
 static void add_typedef(parser_t *p, size_t name) {
     if (p->typedef_count == p->typedef_cap) {
         p->typedefs = grow(p->typedefs, &p->typedef_cap, sizeof *p->typedefs);
+        p->param_typedef = realloc(p->param_typedef, p->typedef_cap);
+        if (!p->param_typedef) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
     }
+    p->param_typedef[p->typedef_count] = 0;
     p->typedefs[p->typedef_count++] = name;
+}
+
+// A generic's type name: a type, and Name(x); is a call (see parser_t).
+static void add_param_typedef(parser_t *p, size_t name) {
+    add_typedef(p, name);
+    p->param_typedef[p->typedef_count - 1] = 1;
 }
 
 // The expression first .. last (inside [ ], an enum's = value, a bit
@@ -1048,7 +1077,7 @@ static node_t *parse_generic(parser_t *p, size_t *pos) {
             goto fail;
         }
         add_name(g, i);
-        add_typedef(p, i);                 // T is a type inside the generic
+        add_param_typedef(p, i);           // T is a type inside the generic
         if (i + 1 < close && !expect(p, i + 1, ",")) goto fail;
     }
     if (g->name_count == 0) {
@@ -1271,7 +1300,7 @@ static node_t *parse_generic_line(parser_t *p, size_t *pos, const node_t *file) 
             return NULL;
         }
         add_name(n, k);
-        add_typedef(p, k);                   // Type is a type in the file
+        add_param_typedef(p, k);             // Type is a type in the file
         n->last = k;
         size_t first = NO_TOKEN, end = NO_TOKEN;
         if (is_punct(&p->toks[k + 1], "=") && p->toks[k + 1].line == line) {
@@ -1439,6 +1468,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
                 error_at(&p, pos, "a static { } block can't be inside another one");
                 node_free(file);
                 free(p.typedefs);
+    free(p.param_typedef);
                 free(p.generic_structs);
                 return NULL;
             }
@@ -1472,6 +1502,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
             if (!parse_import_group(&p, file, &pos)) {
                 node_free(file);
                 free(p.typedefs);
+    free(p.param_typedef);
                 free(p.generic_structs);
                 return NULL;
             }
@@ -1486,6 +1517,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
                          "else in the file");
                 node_free(file);
                 free(p.typedefs);
+    free(p.param_typedef);
                 free(p.generic_structs);
                 return NULL;
             }
@@ -1504,6 +1536,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
         if (!item) {
             node_free(file);
             free(p.typedefs);
+    free(p.param_typedef);
             free(p.generic_structs);
             return NULL;
         }
@@ -1515,6 +1548,7 @@ node_t *parse(const char *path, const token_list_t *tokens,
         error_at(&p, static_at, "this static { block is never closed with }");
         node_free(file);
         free(p.typedefs);
+    free(p.param_typedef);
         free(p.generic_structs);
         return NULL;
     }
@@ -1523,10 +1557,12 @@ node_t *parse(const char *path, const token_list_t *tokens,
         !wrap_generic_items(&p, file, file->kids[1])) {
         node_free(file);
         free(p.typedefs);
+    free(p.param_typedef);
         free(p.generic_structs);
         return NULL;
     }
     free(p.typedefs);
+    free(p.param_typedef);
     free(p.generic_structs);
     return file;
 }
