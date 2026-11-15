@@ -1,0 +1,19 @@
+#module stack
+#generic T
+#import std/mem
+struct Stack { T *items; size_t len, cap; };
+Stack push(Stack s, T x) {
+    if (s.len == s.cap) {
+        s.cap = s.cap ? s.cap * 2 : 4;
+        s.items = mem.grow(s.items, s.cap);
+    }
+    s.items[s.len++] = x;
+    return s;
+}
+Stack copy(Stack s) { Stack c = s; return c; }
+Stack twice(Stack s, T x) {
+    s.push(x);                 // inside a generic: written back too
+    s.push(x);
+    return s;
+}
+int size(Stack s) { return (int)s.len; }

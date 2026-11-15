@@ -1,0 +1,17 @@
+// A receiver call as a statement is written back when the function gives
+// back its first parameter (every return is "return s;"): s.push(1); is
+// s = push(s, 1);. Not in an expression, not for copy() (it returns
+// another variable).
+#import stack
+#include <stdio.h>
+int main(void) {
+    [int]stack.Stack s = {0}, *p = &s;
+    s.push(1);
+    s.push(2);
+    p.push(3);
+    s.twice(9);
+    s.copy();                  // not written back: copy returns another variable
+    [int]stack.Stack t = s.push(100);   // in an expression: no write back
+    printf("%d %d %d %d\n", s.size(), t.size(), s.items[4], t.items[5]);
+    return 0;
+}

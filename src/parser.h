@@ -85,6 +85,10 @@ typedef enum {
 // generics.c, used by emit.c.
 #define NODE_CLIKE 256u
 
+// An expression that is a whole statement (f(x); nothing takes its
+// value). Set by the parser.
+#define NODE_STATEMENT 512u
+
 typedef struct node_t node_t;
 struct node_t {
     node_kind_t kind;

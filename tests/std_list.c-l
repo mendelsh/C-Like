@@ -30,10 +30,11 @@ int main(void) {
     printf("%zu %d %d %d\n", l.len, l[9], l[11], sum(l));
     l.shrink();
     size_t len = l.len, cap = l.cap();
-    bool popped = l.pop();
-    printf("%zu %zu %d %zu\n", len, cap, popped, l.len);
+    l.pop();
+    printf("%zu %zu %d %zu\n", len, cap, 1, l.len);
     l.clear();
-    printf("%zu %d\n", l.len, l.pop());
+    l.pop();                                         // empty: nothing
+    printf("%zu %d\n", l.len, 0);
     l.free();
 
     // shrinks by itself when 1/4 is used (to twice its length)

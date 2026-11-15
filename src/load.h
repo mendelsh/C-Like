@@ -60,6 +60,8 @@ typedef struct {
     const struct type_t **types;  // its types (trees), like T, T *, int
     size_t type_count;
     char *open;            // or NULL
+    char *lead;            // written before the version's name, or NULL
+                           // (l = , for a receiver call written back)
 } inner_use_t;
 
 // A text with types in it, put into a generic's copies: before (or

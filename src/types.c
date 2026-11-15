@@ -1264,13 +1264,16 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
                         const type_t *pt, const token_t *nt, const node_t *x,
                         const type_t *xt, size_t err_tok, const char *use,
                         const node_t *inner_def, const cl_file_t *inner_owner,
-                        const type_t *const *inner_types, size_t inner_count);
+                        const type_t *const *inner_types, size_t inner_count,
+                        const char *lead);
 
 // (call_target's version info for a generic inside a generic is taken out
 // of w here, so an error on the way can't leave it behind)
+// lead: written before it all (l = , see receiver_call), or NULL.
 static int start_call(walker_t *w, const cl_file_t *m, const char *cname,
                       const type_t *pt, const token_t *nt, const node_t *x,
-                      const type_t *xt, size_t err_tok, const char *use) {
+                      const type_t *xt, size_t err_tok, const char *use,
+                      const char *lead) {
     if (!cname) cname = "";              // (inside a generic: per version)
     const node_t *inner_def = w->inner_def;
     const cl_file_t *inner_owner = w->inner_owner;
@@ -1280,14 +1283,15 @@ static int start_call(walker_t *w, const cl_file_t *m, const char *cname,
     w->inner_def = NULL;
     w->inner_count = 0;
     return start_call_2(w, m, cname, pt, nt, x, xt, err_tok, use, inner_def,
-                        inner_owner, types, count);
+                        inner_owner, types, count, lead);
 }
 
 static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
                         const type_t *pt, const token_t *nt, const node_t *x,
                         const type_t *xt, size_t err_tok, const char *use,
                         const node_t *inner_def, const cl_file_t *inner_owner,
-                        const type_t *const *inner_types, size_t inner_count) {
+                        const type_t *const *inner_types, size_t inner_count,
+                        const char *lead) {
     const token_t *type_name = &m->tokens.items[type_under(xt)->def_tok];
     char xs[64];
     char msg[400];
@@ -1334,7 +1338,15 @@ static int start_call_2(walker_t *w, const cl_file_t *m, const char *cname,
         generic_inner_use(w->f, w->f->tree->kids[w->item], x->first, inner_owner,
                           inner_def, inner_types, inner_count,
                           before.data + strlen(cname));
+        if (lead) generic_inner_lead(w->f, lead);
     } else {
+        if (lead) {
+            strbuf_t all = {0};
+            strbuf_add_str(&all, lead);
+            strbuf_add_str(&all, before.data);
+            strbuf_free(&before);
+            before = all;
+        }
         wrap_token(w, x->first, before.data, "");
     }
     if (wrap) wrap_token(w, x->last, "", ")");
@@ -1603,6 +1615,37 @@ static void fill_defaults(walker_t *w, const node_t *call) {
 // x.set(3)  ->  cl_module_m_set(&x, 3)
 static const type_t *param_at(const cl_file_t *g, size_t name, size_t j);
 static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace);
+static void range_c_text(walker_t *w, size_t first, size_t last, strbuf_t *b);
+
+// Does every return in n (and below) give back the first parameter itself
+// (return l;)? *count: how many returns.
+static int returns_param(const token_t *toks, const node_t *n, const token_t *p,
+                         size_t *count) {
+    if (n->kind == NODE_RETURN) {
+        const node_t *v = n->kid_count == 1 ? n->kids[0] : NULL;
+        while (v && v->kind == NODE_PAREN && v->kid_count == 1) v = v->kids[0];
+        (*count)++;
+        return v && v->kind == NODE_NAME && v->first == v->last &&
+               toks[v->first].len == p->len &&
+               memcmp(toks[v->first].start, p->start, p->len) == 0;
+    }
+    for (size_t i = 0; i < n->kid_count; i++) {
+        if (!returns_param(toks, n->kids[i], p, count)) return 0;
+    }
+    return 1;
+}
+
+// Module function func (of file g) gives back its first parameter: every
+// return is  return l;  (l that parameter). Then x.f(...); as a statement
+// writes the result back: x = f(x, ...);
+static int returns_first_param(const cl_file_t *g, const node_t *func) {
+    if (func->kind != NODE_FUNC || func->name_count == 0 || func->kid_count == 0) {
+        return 0;                                // (a prototype: no body)
+    }
+    size_t count = 0;
+    const token_t *toks = g->tokens.items;
+    return returns_param(toks, func->kids[0], &toks[func->names[0]], &count) && count > 0;
+}
 
 static void receiver_call(walker_t *w, const node_t *call) {
     const node_t *callee = call->kids[0];
@@ -1659,8 +1702,19 @@ static void receiver_call(walker_t *w, const node_t *call) {
     for (size_t i = 1; i < call->kid_count && nargs < 64; i++) args[nargs++] = call->kids[i];
     strbuf_t cname = {0};
     const type_t *pt;
-    int ok = call_target(w, fo, func, gdef, nt, args, nargs, name, &cname, &pt) &&
-             start_call(w, m, cname.data, pt, nt, x, xt, name, use);
+    int ok = call_target(w, fo, func, gdef, nt, args, nargs, name, &cname, &pt);
+    // l.push(5); with push(List l, ...) { ... return l; }: l = push(l, 5);
+    strbuf_t lead = {0};
+    if (ok && (call->flags & NODE_STATEMENT) && type_depth(pt) == 0 &&
+        returns_first_param(fo, func)) {
+        for (int d = type_depth(xt); d > 0; d--) strbuf_add_str(&lead, "*");
+        if (type_depth(xt) > 0) strbuf_add_str(&lead, "(");
+        range_c_text(w, x->first, x->last, &lead);
+        if (type_depth(xt) > 0) strbuf_add_str(&lead, ")");
+        strbuf_add_str(&lead, " = ");
+    }
+    ok = ok && start_call(w, m, cname.data, pt, nt, x, xt, name, use, lead.data);
+    strbuf_free(&lead);
     strbuf_free(&cname);
     if (!ok) return;
 
@@ -1773,7 +1827,7 @@ static void operator_call(walker_t *w, const node_t *n) {
     const type_t *pt;
     int ok = call_target(w, fo, func, gdef, &fn, (const node_t *const *)n->kids,
                          n->kid_count, n->op, &cname, &pt) &&
-             start_call(w, m, cname.data, pt, &fn, x, xt, n->op, use);
+             start_call(w, m, cname.data, pt, &fn, x, xt, n->op, use, NULL);
     strbuf_free(&cname);
     if (!ok) return;
     ttext_t end = {0};                      // the default values, then )

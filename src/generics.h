@@ -113,6 +113,10 @@ const char *generic_version(cl_file_t *f, const cl_file_t *owner,
 // types in terms of outer's type names (trees: T, T *, int). In each
 // version's copy token tok is the version's name; with `open` (or NULL):
 // the name, open, then the token's own text.
+// The last generic_inner_use gets `lead` written before the version's
+// name: l = push__int(l, ...).
+void generic_inner_lead(cl_file_t *f, const char *lead);
+
 void generic_inner_use(cl_file_t *f, const node_t *outer, size_t tok,
                        const cl_file_t *owner, const node_t *target,
                        const struct type_t *const *types, size_t count,

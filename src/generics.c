@@ -751,7 +751,7 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t tok,
         f->inner = l;
     }
     inner_use_t u = {outer, tok, target, owner, NULL, count,
-                     open ? copy_str(open) : NULL};
+                     open ? copy_str(open) : NULL, NULL};
     u.types = malloc((count ? count : 1) * sizeof *u.types);
     if (!u.types) {
         fprintf(stderr, "clc: out of memory\n");
@@ -759,6 +759,10 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t tok,
     }
     for (size_t i = 0; i < count; i++) u.types[i] = types[i];
     f->inner[f->inner_count++] = u;
+}
+
+void generic_inner_lead(cl_file_t *f, const char *lead) {
+    if (f->inner_count) f->inner[f->inner_count - 1].lead = copy_str(lead);
 }
 
 char *generic_text(const char *text, const type_t *const *types, size_t count) {
@@ -1103,6 +1107,7 @@ int generic_expand(cl_file_t *f) {
                                                types, item);
             instance_t *v = &f->instances[i];
             strbuf_t b = {0};
+            if (use->lead) strbuf_add_str(&b, use->lead);   // l = push__int(l
             strbuf_add_str(&b, name);
             if (use->open) {                         // push__int(&x
                 strbuf_add_str(&b, use->open);

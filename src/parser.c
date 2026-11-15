@@ -991,6 +991,7 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
         size_t close = block_macro_call(p, i);
         n = parse_call_only(p, i, close);
         if (!n) return NULL;
+        n->flags |= NODE_STATEMENT;
         i = close + 1;
     } else if (looks_like_decl(p, i)) {
         return parse_decl(p, pos, 0);
@@ -1005,6 +1006,7 @@ static node_t *parse_statement(parser_t *p, size_t *pos) {
         if (!expect(p, stop, ";")) return NULL;
         n = parse_expr_range(p, i, stop - 1);
         if (!n) return NULL;
+        n->flags |= NODE_STATEMENT;               // x.f(); (nothing takes it)
         i = stop + 1;
     }
 
