@@ -1,0 +1,25 @@
+// Generic typedefs: [T] typedef ...; [int]name is that type with T = int.
+#include <stdio.h>
+
+[T] typedef T *ptr_to;
+[T] typedef T pair_of[2];
+[T, n] typedef T row[n];
+[T] typedef T view[..];
+
+[T] T total([T]view v) {
+    T t = 0;
+    for (size_t i = 0; i < v.len; i++) t += v[i];
+    return t;
+}
+
+int main(void) {
+    int x = 3;
+    [int]ptr_to p = &x;
+    [double]pair_of d = {1.5, 2.5};
+    [int, 4]row r = {1, 2, 3, 4};
+    int a[] = {5, 6, 7};
+    [int]view v = a;
+    printf("%d %g %zu %d %d %d\n", *p, d[0] + d[1], sizeof r / sizeof r[0], v[2],
+           total(v), total(a));
+    return 0;
+}

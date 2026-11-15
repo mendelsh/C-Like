@@ -1,0 +1,1 @@
+tests/errors/gen_variable.c-l:4:1: error: only functions, structs and typedefs (of one name) can use a #generic type (not a variable or a prototype)

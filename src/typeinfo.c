@@ -385,7 +385,15 @@ static int is_tag_token(const cl_file_t *g, size_t tok) {
 }
 
 // Is t a typedef's name (not a struct / union / enum)?
+// [int]ptr_to with [T] typedef T *ptr_to;: its generic, or NULL.
+static const node_t *generic_typedef(const type_t *t) {
+    if (!t || t->kind != TY_GENERIC || !t->def_file || t->def_tok == NO_TOKEN) return NULL;
+    const node_t *def = generic_def_of(t->def_file, t->def_tok);
+    return def && generic_is_typedef(t->def_file, def) ? def : NULL;
+}
+
 int type_is_typedef_name(const type_t *t) {
+    if (generic_typedef(t)) return 1;
     return t && t->kind == TY_BASE && t->def_file && t->def_tok != NO_TOKEN &&
            !is_tag_token(t->def_file, t->def_tok);
 }
@@ -393,6 +401,13 @@ int type_is_typedef_name(const type_t *t) {
 // What typedef name t is, one step: typedef node_t *list;  -> node_t *.
 // NULL if clc can't read the typedef.
 const type_t *type_typedef(const type_t *t) {
+    const node_t *g = generic_typedef(t);
+    if (g) {                                         // [int]ptr_to: int *
+        const node_t *item = g->kids[0];
+        const type_t *raw = type_of_name(t->def_file, item->first, item->last + 1,
+                                         t->def_tok);
+        return type_substitute(t->def_file, g, (const type_t *const *)t->args, raw);
+    }
     const node_t *d = decl_of(t->def_file, t->def_tok);
     if (!d) return NULL;
     return type_of_name(t->def_file, d->first, d->last + 1, t->def_tok);

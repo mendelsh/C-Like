@@ -1,31 +1,33 @@
-// std/list: a growing array ({0} is an empty list).
+// std/list: a growing array. A list is a slice ({} is an empty list).
 //
 //     #import std/list
 //
-//     [int]list.List l = {0};
+//     [int]list.List l = {};
 //     l.push(5);                   // false if out of memory
 //     int x;
 //     l.pop(&x);                   // false if empty
-//     l.items[0], l.len            // plain fields
+//     l[0], l.len                  // like any slice (l.ptr: the items)
+//     sum(l);                      // a function taking int s[..] takes it
 //     l.cap()                      // how many fit before it grows
-//     int s[..] = l.slice();       // the items as a slice
 //     l.free();                    // frees it (empty again)
 //
 // Also: get, set, last, insert, remove (keeps the order), swap_remove
 // (fast, moves the last item there), append (a slice), clear (keeps the
 // memory), reserve, resize (new items are 0), shrink (memory = len).
 //
-// The list itself is { items, len }: 16 bytes, like a slice, so it goes
-// into registers when passed, and len stays in a register in a loop of
-// pushes. cap is in the list's memory, just before items[0]. (Measured
-// against 5 other ways: the fastest push, see plan.c-l step 44.) Free it
-// with l.free(), never with C's free(l.items).
+// The list is a slice, { ptr, len }: 16 bytes, so it goes into registers
+// when passed, and len stays in a register in a loop of pushes. cap is in
+// the list's memory, just before ptr[0]. (Measured against 5 other ways:
+// the fastest push, see plan.c-l step 44.) {0} would be a slice of one
+// item (0), like any slice: an empty list is {}. Free it with l.free(), never
+// with C's free(l.ptr). A slice taken from it (or a copy of it) is no
+// good after the list grows or shrinks.
 //
 // It grows by itself (twice the size) but never shrinks by itself. To
 // shrink when only a part of its memory is used, say which part:
 //
-//     [int, SHRINK = 4]list.List l = {0};          // at 1/4 used
-//     [int, SHRINK = list.DYNAMIC]list.List l = {0};
+//     [int, SHRINK = 4]list.List l = {};           // at 1/4 used
+//     [int, SHRINK = list.DYNAMIC]list.List l = {};
 //
 // Then its memory becomes twice its length (so it never grows and
 // shrinks back and forth). That is decided when compiling: with the
@@ -36,17 +38,14 @@
 
 #import std/mem
 
-struct List {
-    T *items;
-    size_t len;
-};
+typedef T List[..];
 
 // A shrink that adapts: at 1/4 used.
 #define DYNAMIC 4
 
 static {
 
-    // The bytes before items[0]: cap, and room so items[0] is aligned.
+    // The bytes before ptr[0]: cap, and room so ptr[0] is aligned.
     #define HEAD (alignof(T) > 2 * sizeof(size_t) ? alignof(T) : 2 * sizeof(size_t))
 
     inline size_t *head(T *items) {
@@ -56,17 +55,17 @@ static {
     // Memory for exactly n items (len <= n; 0: none). false if there is
     // no memory (l is as it was).
     bool set_cap(List *l, size_t n) {
-        char *block = l.items ? (char *)head(l.items) : NULL;
+        char *block = l.ptr ? (char *)head(l.ptr) : NULL;
         if (n == 0) {
             mem.free(block);
-            l.items = NULL;
+            l.ptr = NULL;
             return true;
         }
         if (n > (SIZE_MAX - HEAD) / sizeof(T)) return false;
         char *bigger = mem.grow_bytes(block, HEAD + n * sizeof(T));
         if (!bigger) return false;
         *(size_t *)bigger = n;
-        l.items = (T *)(bigger + HEAD);
+        l.ptr = (T *)(bigger + HEAD);
         return true;
     }
 
@@ -102,7 +101,7 @@ static {
 
 // How many items fit before it grows.
 inline size_t cap(List *l) {
-    return l.items ? *head(l.items) : 0;
+    return l.ptr ? *head(l.ptr) : 0;
 }
 
 // Room for at least n items. false if there is no memory (l is as it was).
@@ -116,7 +115,7 @@ bool reserve(List *l, size_t n) {
 
 inline bool push(List *l, T x) {
     if (RARELY(l.len == cap(l)) && !grow_one(l)) return false;
-    l.items[l.len++] = x;
+    l.ptr[l.len++] = x;
     return true;
 }
 
@@ -124,29 +123,29 @@ inline bool push(List *l, T x) {
 bool pop(List *l, T *out = NULL) {
     if (l.len == 0) return false;
     l.len--;
-    if (out) *out = l.items[l.len];
+    if (out) *out = l.ptr[l.len];
     after_take(l);
     return true;
 }
 
 inline T get(List *l, size_t i) {
-    return l.items[i];
+    return l.ptr[i];
 }
 
 inline void set(List *l, size_t i, T x) {
-    l.items[i] = x;
+    l.ptr[i] = x;
 }
 
 inline T *last(List *l) {
-    return l.len ? &l.items[l.len - 1] : NULL;
+    return l.len ? &l.ptr[l.len - 1] : NULL;
 }
 
 // x at index i (0 .. len), the items from i on move up one.
 bool insert(List *l, size_t i, T x) {
     if (i > l.len) return false;
     if (l.len == cap(l) && !reserve(l, l.len + 1)) return false;
-    mem.move(l.items + i + 1, l.items + i, l.len - i);
-    l.items[i] = x;
+    mem.move(l.ptr + i + 1, l.ptr + i, l.len - i);
+    l.ptr[i] = x;
     l.len++;
     return true;
 }
@@ -154,8 +153,8 @@ bool insert(List *l, size_t i, T x) {
 // The item at i taken out, the ones after it move down (the order stays).
 bool remove(List *l, size_t i, T *out = NULL) {
     if (i >= l.len) return false;
-    if (out) *out = l.items[i];
-    mem.move(l.items + i, l.items + i + 1, l.len - i - 1);
+    if (out) *out = l.ptr[i];
+    mem.move(l.ptr + i, l.ptr + i + 1, l.len - i - 1);
     l.len--;
     after_take(l);
     return true;
@@ -165,8 +164,8 @@ bool remove(List *l, size_t i, T *out = NULL) {
 // changes).
 bool swap_remove(List *l, size_t i, T *out = NULL) {
     if (i >= l.len) return false;
-    if (out) *out = l.items[i];
-    l.items[i] = l.items[l.len - 1];
+    if (out) *out = l.ptr[i];
+    l.ptr[i] = l.ptr[l.len - 1];
     l.len--;
     after_take(l);
     return true;
@@ -175,7 +174,7 @@ bool swap_remove(List *l, size_t i, T *out = NULL) {
 // The items of s added at the end.
 bool append(List *l, T s[..]) {
     if (!reserve(l, l.len + s.len)) return false;
-    mem.copy(l.items + l.len, s.ptr, s.len);
+    mem.copy(l.ptr + l.len, s.ptr, s.len);
     l.len += s.len;
     return true;
 }
@@ -183,7 +182,7 @@ bool append(List *l, T s[..]) {
 // len n: new items are 0.
 bool resize(List *l, size_t n) {
     if (!reserve(l, n)) return false;
-    if (n > l.len) mem.set_zero(l.items + l.len, n - l.len);
+    if (n > l.len) mem.set_zero(l.ptr + l.len, n - l.len);
     l.len = n;
     after_take(l);
     return true;
@@ -197,11 +196,6 @@ inline void clear(List *l) {
 // Memory for just len items.
 void shrink(List *l) {
     set_cap(l, l.len);
-}
-
-// The items as a slice (it is no good after the list grows or shrinks).
-inline T[..] slice(List *l) {
-    return l.items[0..l.len];
 }
 
 void free(List *l) {

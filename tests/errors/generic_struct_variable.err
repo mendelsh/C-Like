@@ -1,1 +1,1 @@
-tests/errors/generic_struct_variable.c-l:1:5: error: after [T] comes a function with its { body }, or a struct: [K, V] struct name { ... };
+tests/errors/generic_struct_variable.c-l:1:5: error: after [T] comes a function with its { body }, a struct ([K, V] struct name { ... };) or a typedef of one name ([T] typedef T *ptr_to;)

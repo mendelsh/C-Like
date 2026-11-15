@@ -26,9 +26,16 @@ static char *copy_str(const char *s) {
     return b.data;
 }
 
+int generic_is_typedef(const cl_file_t *f, const node_t *def) {
+    const node_t *item = def->kids[0];
+    return item->kind == NODE_DECL && item->name_count == 1 &&
+           tok_is(&f->tokens.items[item->first], "typedef");
+}
+
 size_t generic_name_token(const cl_file_t *f, const node_t *def) {
     const node_t *item = def->kids[0];
     if (item->kind == NODE_FUNC) return item->name;
+    if (generic_is_typedef(f, def)) return item->names[0];   // typedef ... name;
     const token_t *toks = f->tokens.items;
     for (size_t i = item->first; i < item->last; i++) {   // struct record {
         if (toks[i].kind == TOK_NAME &&

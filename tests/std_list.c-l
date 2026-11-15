@@ -1,4 +1,4 @@
-// std/list: a growing array; shrinking is chosen when compiling.
+// std/list: a growing array (a slice); shrinking is chosen when compiling.
 #include <stdio.h>
 
 #import std/list
@@ -14,7 +14,7 @@ int sum(int s[..]) {
 }
 
 int main(void) {
-    [int]list.List l = {0};
+    [int]list.List l = {};
     for (int i = 1; i <= 10; i++) l.push(i);
     int x = 0;
     l.pop(&x);                                       // 10
@@ -23,11 +23,11 @@ int main(void) {
     l.swap_remove(0);                                // 9 2 3 ... 8
     l.set(1, 20);
     printf("%d %zu %zu %d %d %d %d\n", x, l.len, l.cap(), l.get(0), l.get(1),
-           *l.last(), sum(l.slice()));
+           *l.last(), sum(l));
     int more[] = {7, 7};
     l.append(more);
     l.resize(12);                                    // two 0s at the end
-    printf("%zu %d %d %d\n", l.len, l.items[9], l.items[11], sum(l.slice()));
+    printf("%zu %d %d %d\n", l.len, l[9], l[11], sum(l));
     l.shrink();
     size_t len = l.len, cap = l.cap();
     bool popped = l.pop();
@@ -37,7 +37,7 @@ int main(void) {
     l.free();
 
     // shrinks by itself when 1/4 is used (to twice its length)
-    [int, SHRINK = 4]list.List s = {0};
+    [int, SHRINK = 4]list.List s = {};
     for (int i = 0; i < 1000; i++) s.push(i);
     size_t big = s.cap();
     while (s.len > 100) s.pop();
@@ -45,8 +45,8 @@ int main(void) {
     s.free();
 
     // the same, by position and by name
-    [int, 4]list.List s4 = {0};
-    [int, SHRINK = list.DYNAMIC]list.List sd = {0};
+    [int, 4]list.List s4 = {};
+    [int, SHRINK = list.DYNAMIC]list.List sd = {};
     for (int i = 0; i < 1000; i++) {
         s4.push(i);
         sd.push(i);
@@ -59,18 +59,18 @@ int main(void) {
     s4.free();
     sd.free();
 
-    [point]list.List pts = {0};
+    [point]list.List pts = {};
     pts.push((point){1, 2});
     pts.push((point){3, 4});
     point p;
     pts.pop(&p);
-    printf("%d %d %zu\n", p.x, pts.items[0].y, pts.len);
+    printf("%d %d %zu\n", p.x, pts[0].y, pts.len);
     pts.free();
 
-    ints t = {0};
+    ints t = {};
     t.push(41);
     t.push(1);
-    printf("%d\n", sum(t.slice()));
+    printf("%d\n", sum(t));
     t.free();
     return 0;
 }

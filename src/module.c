@@ -582,6 +582,9 @@ int read_module_line(cl_file_t *f) {
             const node_t *item = n->kids[0];
             if (item->kind == NODE_FUNC && item->name != NO_TOKEN) {
                 add_top(f, item->name, 0, priv);
+            } else if (item->kind == NODE_DECL && decl_is_typedef(f, item) &&
+                       item->name_count == 1) {      // [T] typedef T List[..];
+                add_top(f, item->names[0], 1, priv);
             } else {
                 for (size_t j = item->first; j < item->last; j++) {
                     if (is_name(&f->tokens.items[j], "struct") ||

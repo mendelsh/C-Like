@@ -1,4 +1,0 @@
-#module gen_typedef
-#generic T
-
-typedef T *ptr;

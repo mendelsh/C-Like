@@ -1136,12 +1136,16 @@ static node_t *parse_generic(parser_t *p, size_t *pos) {
         p->toks[i + 1].kind == TOK_NAME && is_punct(&p->toks[i + 2], "{")) {
         tag = i + 1;
     }
+    int is_typedef = is_name(&p->toks[i], "typedef");
     node_t *item = parse_decl(p, &i, 1);
     if (!item) goto fail;
-    if (item->kind != NODE_FUNC && (tag == NO_TOKEN || item->name_count > 0)) {
+    if (is_typedef && item->kind == NODE_DECL && item->name_count == 1) {
+        tag = item->names[0];              // [T] typedef T *ptr_to;
+    } else if (item->kind != NODE_FUNC && (tag == NO_TOKEN || item->name_count > 0)) {
         node_free(item);
         error_at(p, close + 1, "after [T] comes a function with its { body }, "
-                 "or a struct: [K, V] struct name { ... };");
+                 "a struct ([K, V] struct name { ... };) or a typedef of one "
+                 "name ([T] typedef T *ptr_to;)");
         goto fail;
     }
     add_kid(g, item);
@@ -1245,6 +1249,11 @@ static size_t struct_defined(const parser_t *p, const node_t *d) {
     return NO_TOKEN;
 }
 
+// Is declaration n a typedef of one name (typedef T *ptr_to;)?
+static int is_typedef_decl(const parser_t *p, const node_t *n) {
+    return n->name_count == 1 && is_name(&p->toks[n->first], "typedef");
+}
+
 // #generic Type: every function and struct of the module that uses Type
 // (or a struct that does, like List) becomes generic, as if written with
 // [Type] in front: wrapped in a GENERIC_DEF (module_generic 1). Returns 0
@@ -1274,6 +1283,7 @@ static int wrap_generic_items(parser_t *p, node_t *file, const node_t *line) {
             marked[i] = 1;
             changed = 1;
             size_t s = n->kind == NODE_DECL ? struct_defined(p, n) : NO_TOKEN;
+            if (n->kind == NODE_DECL && is_typedef_decl(p, n)) s = n->names[0];
             if (s != NO_TOKEN && count < 64) {
                 const token_t *t = &p->toks[s];
                 names[count] = malloc(t->len + 1);
@@ -1291,13 +1301,14 @@ static int wrap_generic_items(parser_t *p, node_t *file, const node_t *line) {
         for (size_t k = n->first; is_struct && k <= n->last; k++) {
             if (is_name(&p->toks[k], "typedef")) is_struct = 0;
         }
+        if (n->kind == NODE_DECL && is_typedef_decl(p, n)) is_struct = 1;   // typedef T List[..];
         if (n->kind == NODE_GENERIC_DEF) {
             error_at(p, n->first, "a [ ] generic in a #generic module can't "
                      "use its #generic types yet");
             ok = 0;
         } else if (n->kind == NODE_DECL && !is_struct) {
-            error_at(p, n->first, "only functions and structs can use a "
-                     "#generic type (not a typedef, a variable or a "
+            error_at(p, n->first, "only functions, structs and typedefs (of "
+                     "one name) can use a #generic type (not a variable or a "
                      "prototype)");
             ok = 0;
         } else {

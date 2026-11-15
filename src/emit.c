@@ -812,6 +812,10 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
 // struct's tag (after struct / union).
 size_t version_name_tok(const emitter_t *e, const node_t *item) {
     if (item->kind == NODE_FUNC) return item->name;
+    if (item->kind == NODE_DECL && item->name_count == 1 &&
+        tok_is(&e->toks[item->first], "typedef")) {
+        return item->names[0];                       // typedef ... name;
+    }
     for (size_t i = item->first; i < item->last; i++) {
         if (e->toks[i].kind == TOK_NAME && (tok_is(&e->toks[i], "struct") ||
                                              tok_is(&e->toks[i], "union"))) {

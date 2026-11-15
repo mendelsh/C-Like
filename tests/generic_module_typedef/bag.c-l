@@ -1,0 +1,8 @@
+// A #generic module whose type is a typedef of a slice: receivers, [i],
+// .len, and passing it where a slice is wanted all work.
+#module bag
+#generic T
+typedef T Bag[..];
+size_t count(Bag *b) { return b.len; }
+T first(Bag *b) { return (*b)[0]; }
+T at(Bag b, size_t i) { return b[i]; }

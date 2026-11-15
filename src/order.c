@@ -8,6 +8,7 @@
 
 #include "emit_internal.h"
 #include "module.h"
+#include "generics.h"
 
 enum { PART_HEAD = 1, PART_TYPE, PART_PROTO, PART_VAR, PART_FUNC };
 
@@ -519,7 +520,9 @@ static void add_versions(order_t *o, size_t fi, size_t index) {
             p->part = PART_FUNC;
             continue;
         }
-        add_name(p, v->name, strlen(v->name), N_TAG);
+        // (a typedef's version: any use needs it written first)
+        add_name(p, v->name, strlen(v->name),
+                 generic_is_typedef(v->owner, v->def) ? N_TYPEDEF : N_TAG);
         p->part = PART_TYPE;
         // the names its fields use, with T as its type
         emitter_t sub;
@@ -969,7 +972,8 @@ static int write_section(order_t *o, int section) {
         }
         for (size_t k = 0; k < o->piece_count; k++) {
             piece_t *p = &o->pieces[k];
-            if (p->kind == P_VERSION && p->part == PART_TYPE) {
+            if (p->kind == P_VERSION && p->part == PART_TYPE &&
+                !generic_is_typedef(p->version->owner, p->version->def)) {
                 emit_version_typedef(&o->em[p->file], p->version);
             }
         }

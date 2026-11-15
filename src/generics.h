@@ -94,6 +94,9 @@ int generic_instance_args(const cl_file_t *f, const node_t *inst,
                           const cl_file_t *owner, const node_t *def,
                           const struct type_t **types, strbuf_t *why);
 
+// Is generic def (in file f) a typedef: [T] typedef T *ptr_to;?
+int generic_is_typedef(const cl_file_t *f, const node_t *def);
+
 // The name token of generic def: the function's name, or the struct's
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);

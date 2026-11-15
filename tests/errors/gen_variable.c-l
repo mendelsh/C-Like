@@ -1,0 +1,4 @@
+#module gen_variable
+#generic T
+
+T last_value;

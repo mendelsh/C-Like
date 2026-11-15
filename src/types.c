@@ -652,6 +652,26 @@ static int match_type(const cl_file_t *g, const node_t *def, const type_t *p,
         return 1;
     }
     if (!type_uses_param(g, def, p)) return 1;
+    // [T]Bag with [int]Bag, by name (a generic typedef: before it is
+    // looked through; typedef [int]Bag ints; is [int]Bag here)
+    if (p->kind == TY_GENERIC) {
+        for (int k = 0; a && a->kind != TY_GENERIC && type_is_typedef_name(a) && k < 32; k++) {
+            a = type_typedef(a);
+        }
+    }
+    if (p->kind == TY_GENERIC && a && a->kind == TY_GENERIC &&
+        a->def_file == p->def_file && a->def_tok == p->def_tok &&
+        a->arg_count == p->arg_count) {
+        for (size_t i = 0; i < p->arg_count; i++) {
+            if (!match_type(g, def, p->args[i], a->args[i], b, n)) return 0;
+        }
+        return 1;
+    }
+    if (p->kind == TY_GENERIC && type_is_typedef_name(p)) {
+        // [T]view (typedef T view[..]) given an array or int[..]: as T[..]
+        const type_t *rp = type_typedef(p);
+        return rp && match_type(g, def, rp, a, b, n);
+    }
     a = type_real(a);                                     // (a typedef)
     if (!a) return 0;
     switch (p->kind) {
@@ -760,7 +780,8 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
                 if (receiver && j == 0) a = with_depth(a, type_depth(pat));
                 // as a value an array is a pointer (not for T s[..]: an
                 // array is its slice there)
-                if (pat->kind != TY_SLICE) a = type_decay(a);
+                const type_t *rp = type_real(pat);           // (a typedef of T[..])
+                if (pat->kind != TY_SLICE && !(rp && rp->kind == TY_SLICE)) a = type_decay(a);
                 if (!match_type(f, def, pat, a, found, &nfound)) {
                     strbuf_t at = {0};
                     type_text(a, &at);

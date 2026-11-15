@@ -1,1 +1,0 @@
-tests/errors/gen_typedef.c-l:4:1: error: only functions and structs can use a #generic type (not a typedef, a variable or a prototype)
