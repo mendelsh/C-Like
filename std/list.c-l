@@ -12,21 +12,20 @@
 //
 // Also: get, set, last, insert, remove (keeps the order), swap_remove
 // (fast, moves the last item there), append (a slice), clear (keeps the
-// memory), reserve, resize (new items are 0), shrink_to_fit (memory =
-// len).
+// memory), reserve, resize (new items are 0), shrink (memory = len).
 //
 // It grows by itself (twice the size) but never shrinks by itself. To
 // shrink when only a part of its memory is used, say which part:
 //
-//     [int, shrink = 4]list.List l = {0};          // at 1/4 used
-//     [int, shrink = list.DYNAMIC]list.List l = {0};
+//     [int, SHRINK = 4]list.List l = {0};          // at 1/4 used
+//     [int, SHRINK = list.DYNAMIC]list.List l = {0};
 //
 // Then its memory becomes twice its length (so it never grows and
 // shrinks back and forth). That is decided when compiling: with the
-// default (shrink = 0) the check isn't there at all.
+// default (SHRINK = 0) the check isn't there at all.
 #module list
 
-#generic T, shrink = 0
+#generic T, SHRINK = 0
 
 #import std/mem
 
@@ -40,10 +39,10 @@ struct List {
 
 static {
 
-    // After items are taken out: with shrink = n (not 0), memory for
+    // After items are taken out: with SHRINK = n (not 0), memory for
     // twice the items when only 1/n of it is used.
     inline void after_take(List *l) {
-        if (shrink > 0 && l.cap > 16 && l.len <= l.cap / (shrink > 0 ? shrink : 1)) {
+        if (SHRINK > 0 && l.cap > 16 && l.len <= l.cap / (SHRINK > 0 ? SHRINK : 1)) {
             size_t cap = l.len * 2 > 16 ? l.len * 2 : 16;
             T *items = mem.grow(l.items, cap);
             if (items) {
@@ -148,7 +147,7 @@ inline void clear(List *l) {
 }
 
 // Memory for just len items.
-void shrink_to_fit(List *l) {
+void shrink(List *l) {
     if (l.len == 0) {
         mem.free(l.items);
         l.items = NULL;

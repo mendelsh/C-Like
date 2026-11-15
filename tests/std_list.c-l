@@ -28,7 +28,7 @@ int main(void) {
     l.append(more);
     l.resize(12);                                    // two 0s at the end
     printf("%zu %d %d %d\n", l.len, l.items[9], l.items[11], sum(l.slice()));
-    l.shrink_to_fit();
+    l.shrink();
     size_t len = l.len, cap = l.cap;
     bool popped = l.pop();
     printf("%zu %zu %d %zu\n", len, cap, popped, l.len);
@@ -37,7 +37,7 @@ int main(void) {
     l.destroy();
 
     // shrinks by itself when 1/4 is used (to twice its length)
-    [int, shrink = 4]list.List s = {0};
+    [int, SHRINK = 4]list.List s = {0};
     for (int i = 0; i < 1000; i++) s.push(i);
     size_t big = s.cap;
     while (s.len > 100) s.pop();
@@ -46,7 +46,7 @@ int main(void) {
 
     // the same, by position and by name
     [int, 4]list.List s4 = {0};
-    [int, shrink = list.DYNAMIC]list.List sd = {0};
+    [int, SHRINK = list.DYNAMIC]list.List sd = {0};
     for (int i = 0; i < 1000; i++) {
         s4.push(i);
         sd.push(i);
