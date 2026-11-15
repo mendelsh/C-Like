@@ -110,6 +110,13 @@ struct node_t {
     node_t **defaults;
     size_t param_count;   // how many parameters (... not counted)
     size_t defaults_for;  // DECL: the name token of that function
+
+    // GENERIC_LINE, and the GENERIC_DEFs made from it: per type name
+    // (names[k]) its default's tokens, type_default[k] up to
+    // type_default_end[k] - 1 (#generic K, Hash = [K]hash.of), or
+    // NO_TOKEN. NULL if none has one.
+    size_t *type_default;
+    size_t *type_default_end;
 };
 
 // Returns the tree, or NULL on error (after printing

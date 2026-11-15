@@ -160,7 +160,10 @@ int type_unknown(const type_t *t) {
         t = t->elem;
     }
     if (!t) return 1;
-    if (t->kind == TY_GENERIC) return !t->def_file;
+    if (t->kind == TY_GENERIC) {                     // [int]hash.eq: known
+        const cl_file_t *o;
+        return !t->def_file && !(t->file && generic_lookup(t->file, t->name, 0, &o));
+    }
     if (t->kind != TY_BASE || t->def_file || t->text) return 0;
     if (t->base == T_NAMED) return 1;
     if (t->base != T_UNKNOWN) return 0;
@@ -291,7 +294,20 @@ static void resolve_generic(type_t *t) {
     for (size_t k = 0; k < t->arg_count; k++) type_resolve(t->args[k]);
     const cl_file_t *owner;
     const node_t *def = generic_lookup(t->file, t->name, 1, &owner);
-    if (!def || def->name_count != t->arg_count) return;
+    if (!def || !generic_count_ok(def, t->arg_count)) return;
+    if (t->arg_count < def->name_count) {            // the rest: defaults
+        const type_t *types[MAX_TYPE_PARAMS];
+        for (size_t k = 0; k < t->arg_count; k++) types[k] = t->args[k];
+        if (!generic_defaults(owner, def, types, t->arg_count)) return;
+        type_t **args = calloc(def->name_count, sizeof *args);
+        if (!args) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        for (size_t k = 0; k < def->name_count; k++) args[k] = (type_t *)types[k];
+        t->args = args;
+        t->arg_count = def->name_count;
+    }
     t->def_file = owner;
     t->def_tok = generic_name_token(owner, def);
     if (owner == cl_slices && def == slice_generic("slice")) {   // T[..]

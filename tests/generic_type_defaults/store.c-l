@@ -1,0 +1,19 @@
+// A #generic module with default types: V is K unless given, Show is
+// [V]show_default unless given (a generic function as the default).
+#module store
+
+#include <stdio.h>
+
+#generic K, V = K, Show = [V]show_default
+
+[T] void show_default(T v) { printf("%g", (double)v); }
+
+struct Store { K key; V value; };
+
+Store make(K k, V v) { return (Store){ k, v }; }
+
+void print(Store *s) {
+    printf("%g=", (double)s.key);
+    Show(s.value);
+    printf("\n");
+}

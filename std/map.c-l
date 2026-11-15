@@ -6,10 +6,16 @@
 //
 //     #import std/map
 //
-//     bool int_eq(const int *a, const int *b) { return *a == *b; }
-//     uint64_t int_hash(const int *k) { return hash.u64(*k, 0); }
+//     [int, int]map.Map *m = map.create_map();    // keys int, values int
+//     [char *, double]map.Map *prices = map.create_map();   // text keys
 //
-//     [int, int, int_eq, int_hash]map.Map *m = map.create_map();
+// The hash and == of the keys are std/hash's (made by clc for any type:
+// numbers, strings, structs, ...). Your own can be given too:
+//
+//     bool same_id(const user *a, const user *b) { return a.id == b.id; }
+//     uint64_t id_hash(const user *u) { return hash.u64(u.id, 0); }
+//     [user, int, same_id, id_hash]map.Map *m = map.create_map();
+//
 //     m.add(&key, &value);        // false if key is there (or no memory)
 //     m.insert(&key, &value);     // adds or replaces
 //     m.get(&key, &value);        // true if found (value: a copy)
@@ -23,7 +29,9 @@
 // after that; a pointer from get_ptr too).
 #module map
 
-#generic K, V, Eq_func, Hash_func
+#generic K, V, Eq_func = [K]hash.eq, Hash_func = [K]hash.of
+
+#import std/hash
 
 #include <stdlib.h>
 #if defined(_MSC_VER)

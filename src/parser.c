@@ -290,7 +290,35 @@ size_t declarator_name(const token_t *toks, size_t first, size_t end) {
 //     name name ...      size_t n = 0;
 //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
 //     name [..]          point[..] ps;  char *[..] names;  (a slice type)
+// Name ( ... ) at i, with something in the ( ) that a declarator can't
+// have (s.value, 3, "x", &x, a + b): a call, not  T (x);  (Show(s.value)
+// with Show a generic's type name given a function).
+static int call_not_decl(const parser_t *p, size_t i) {
+    if (p->toks[i].kind != TOK_NAME || !is_punct(&p->toks[i + 1], "(")) return 0;
+    size_t close = simple_match(p->toks, i + 1);
+    int square = 0;
+    for (size_t k = i + 2; k < close; k++) {
+        const token_t *t = &p->toks[k];
+        if (is_punct(t, "[")) square++;
+        else if (is_punct(t, "]")) square--;
+        if (square > 0) continue;                    // int (a[3]): sizes
+        if (t->kind == TOK_STRING || t->kind == TOK_CHAR || t->kind == TOK_NUMBER) {
+            return 1;
+        }
+        if (t->kind != TOK_PUNCT) continue;
+        static const char *not_in[] = {
+            ".", "->", "&", "+", "-", "!", "~", "=", "<", ">", "?", "%", "/",
+            "|", "^", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "++", "--",
+        };
+        for (size_t n = 0; n < sizeof not_in / sizeof not_in[0]; n++) {
+            if (tok_is(t, not_in[n])) return 1;
+        }
+    }
+    return 0;
+}
+
 static int looks_like_decl(const parser_t *p, size_t i) {
+    if (is_typedef_name(p, &p->toks[i]) && call_not_decl(p, i)) return 0;
     if (starts_type(p, i)) return 1;
     if (p->toks[i].kind != TOK_NAME) return 0;
 
@@ -1202,6 +1230,18 @@ static int wrap_generic_items(parser_t *p, node_t *file, const node_t *line) {
         } else {
             node_t *g = new_node(NODE_GENERIC_DEF, n->first, n->last);
             for (size_t k = 0; k < line->name_count; k++) add_name(g, line->names[k]);
+            if (line->type_default) {                // the defaults too
+                size_t c = line->name_count;
+                g->type_default = malloc(c * sizeof *g->type_default);
+                g->type_default_end = malloc(c * sizeof *g->type_default_end);
+                if (!g->type_default || !g->type_default_end) {
+                    fprintf(stderr, "clc: out of memory\n");
+                    exit(1);
+                }
+                memcpy(g->type_default, line->type_default, c * sizeof *g->type_default);
+                memcpy(g->type_default_end, line->type_default_end,
+                       c * sizeof *g->type_default_end);
+            }
             g->module_generic = 1;
             g->static_block = n->static_block;
             add_kid(g, n);
@@ -1233,8 +1273,52 @@ static node_t *parse_generic_line(parser_t *p, size_t *pos, const node_t *file) 
         add_name(n, k);
         add_typedef(p, k);                   // Type is a type in the file
         n->last = k;
-        if (!is_punct(&p->toks[k + 1], ",") || p->toks[k + 1].line != line) break;
-        k += 2;
+        size_t first = NO_TOKEN, end = NO_TOKEN;
+        if (is_punct(&p->toks[k + 1], "=") && p->toks[k + 1].line == line) {
+            // Hash = [K]hash.of: its default, up to a , outside brackets
+            first = k + 2;
+            int depth = 0;
+            size_t e = first;
+            while (p->toks[e].kind != TOK_EOF && p->toks[e].line == line &&
+                   !(depth == 0 && is_punct(&p->toks[e], ","))) {
+                if (is_open(&p->toks[e])) depth++;
+                else if (is_close(&p->toks[e])) depth--;
+                e++;
+            }
+            if (e == first) {
+                error_at(p, k + 1, "expected a default type after =");
+                node_free(n);
+                return NULL;
+            }
+            end = e;
+            n->last = e - 1;
+        } else if (n->type_default) {
+            error_at(p, k, "this type name needs a default too: the ones after "
+                     "a default must have one (like a function's)");
+            node_free(n);
+            return NULL;
+        }
+        if (first != NO_TOKEN && !n->type_default) {
+            n->type_default = malloc(64 * sizeof *n->type_default);
+            n->type_default_end = malloc(64 * sizeof *n->type_default_end);
+            if (!n->type_default || !n->type_default_end) {
+                fprintf(stderr, "clc: out of memory\n");
+                exit(1);
+            }
+            for (size_t j = 0; j < 64; j++) n->type_default[j] = NO_TOKEN;
+        }
+        if (n->name_count > 64) {
+            error_at(p, k, "too many type names after #generic");
+            node_free(n);
+            return NULL;
+        }
+        if (n->type_default) {
+            n->type_default[n->name_count - 1] = first;
+            n->type_default_end[n->name_count - 1] = end;
+        }
+        size_t after = n->last + 1;
+        if (!is_punct(&p->toks[after], ",") || p->toks[after].line != line) break;
+        k = after + 1;
     }
     const token_t *after = &p->toks[n->last + 1];
     if (after->kind != TOK_EOF && after->line == line) {
@@ -1454,6 +1538,8 @@ void node_free(node_t *n) {
         for (size_t i = 0; i < n->param_count; i++) node_free(n->defaults[i]);
     }
     free(n->defaults);
+    free(n->type_default);
+    free(n->type_default_end);
     free(n->kids);
     free(n->names);
     free(n);

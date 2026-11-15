@@ -848,7 +848,25 @@ static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
     }
     const node_t *def = t->kind == TY_GENERIC && t->def_file
         ? generic_at(t->def_file, t->def_tok) : NULL;
-    if (t->kind == TY_GENERIC && !def) {
+    if (t->kind == TY_GENERIC && !def && t->file && t->name != NO_TOKEN) {
+        // [double]show: a generic function's version given in [ ]
+        const token_t *n = &t->file->tokens.items[t->name];
+        if (c) {
+            strbuf_add(b, n->start, n->len);
+            for (size_t k = 0; k < t->arg_count; k++) {
+                strbuf_add_str(b, "_");
+                print_type(t->args[k], NULL, sub, b);
+            }
+        } else {
+            strbuf_add_str(b, "[");
+            for (size_t k = 0; k < t->arg_count; k++) {
+                if (k) strbuf_add_str(b, ", ");
+                print_type(t->args[k], NULL, sub, b);
+            }
+            strbuf_add_str(b, "]");
+            strbuf_add(b, n->start, n->len);
+        }
+    } else if (t->kind == TY_GENERIC && !def) {
         strbuf_add_str(b, "?");
     } else if (t->kind == TY_GENERIC && c) {         // pair__int
         char **types = alloc((t->arg_count + 1) * sizeof *types);

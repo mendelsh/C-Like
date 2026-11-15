@@ -1,0 +1,1 @@
+tests/errors/generic_default_after.c-l:2:22: error: this type name needs a default too: the ones after a default must have one (like a function's)

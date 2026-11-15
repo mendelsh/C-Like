@@ -1,0 +1,1 @@
+tests/errors/derive_union.c-l:4:1: error: can't make a hash or == for union num: a union (clc can't tell which of its fields is in use); give your own functions instead

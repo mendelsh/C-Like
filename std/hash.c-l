@@ -197,3 +197,32 @@ uint64_t str(const char *s, uint64_t seed) {
 inline bool str_eq(const char *a, const char *b) {
     return a == b || (a && b && strcmp(a, b) == 0);
 }
+
+// Any type's hash, made by clc field by field (see the top), from seed.
+[T] uint64_t of_seed(const T *x, uint64_t seed) {
+    return __clc_hash(x, seed);
+}
+
+// Any type's hash.
+[T] uint64_t of(const T *x) {
+    return of_seed(x, 0);
+}
+
+// Are *a and *b the same, field by field (see the top)?
+[T] bool eq(const T *a, const T *b) {
+    return __clc_eq(a, b);
+}
+
+// n items at p, after seed.
+[T] uint64_t of_n(const T *p, size_t n, uint64_t seed) {
+    for (size_t i = 0; i < n; i++) seed = of_seed(&p[i], seed);
+    return seed;
+}
+
+// Are the n items at a and at b the same?
+[T] bool eq_n(const T *a, const T *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (!eq(&a[i], &b[i])) return false;
+    }
+    return true;
+}

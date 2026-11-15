@@ -1,0 +1,2 @@
+#module generic_default_after
+#generic K, V = int, W

@@ -1,0 +1,18 @@
+// Default types of a #generic module: the ones not given in [ ] come
+// from #generic K, V = K, Show = [V]show_default.
+#include <stdio.h>
+
+#import store
+
+void stars(int n) { for (int i = 0; i < n; i++) printf("*"); }
+
+int main(void) {
+    [double]store.Store a = store.make(1.5, 2.5);        // V = double
+    [int, long]store.Store b = store.make(2, 30);         // Show = [long]...
+    [int, int, stars]store.Store c = store.make(3, 4);   // all given
+    a.print();
+    b.print();
+    c.print();
+    printf("%zu %zu\n", sizeof a.value, sizeof b.value);
+    return 0;
+}

@@ -808,11 +808,13 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
 
     // what the arguments don't give, from the type the result goes into:
     // [int]list.t *l = list.make()  (make returns [T]t *: T = int). Only
-    // types still missing: int x = max(a, b) keeps T from a and b.
+    // types still missing, or known only from plain numbers (they adapt):
+    // int x = max(a, b) keeps T from a and b; double d = max(2, 3) is
+    // [double]max.
     if (target && !type_unknown(target)) {
         int missing = 0;
         for (size_t k = 0; k < count; k++) {
-            if (!have[k] || type_unknown(types[k])) missing = 1;
+            if (!have[k] || type_unknown(types[k]) || from_number[k]) missing = 1;
         }
         const type_t *ret = missing ? item_type(owner, func, func->name, 1) : NULL;
         binding_t found[2 * MAX_TYPE_PARAMS];
@@ -820,9 +822,10 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
         if (ret && match_type(f, def, ret, target, found, &nfound)) {
             for (size_t m = 0; m < nfound; m++) {
                 int k = found[m].k;
-                if (have[k] && !type_unknown(types[k])) continue;
+                if (have[k] && !type_unknown(types[k]) && !from_number[k]) continue;
                 types[k] = found[m].type;
                 have[k] = 1;
+                from_number[k] = 0;
             }
         }
     }
@@ -843,6 +846,23 @@ static int work_out(walker_t *w, const cl_file_t *owner, const node_t *def,
             p->index = k;
             types[k] = p;
             have[k] = 1;
+        }
+    }
+
+    // what is still missing, from its default (#generic K, Hash =
+    // [K]hash.of): each after the ones before it
+    for (size_t k = 0; k < count; k++) {
+        if (have[k] && !type_unknown(types[k])) continue;
+        int before = 1;
+        for (size_t j = 0; j < k; j++) {
+            if (!have[j] || type_unknown(types[j])) before = 0;
+        }
+        const type_t *tmp[MAX_TYPE_PARAMS];
+        for (size_t j = 0; j < count; j++) tmp[j] = types[j];
+        if (before && def->type_default && def->type_default[k] != NO_TOKEN &&
+            generic_defaults(owner, def, tmp, k)) {
+            types[k] = tmp[k];                   // (only this one: the ones
+            have[k] = 1;                         // after it may be known)
         }
     }
 
@@ -875,7 +895,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
 
     if (callee->kind == NODE_INSTANCE) {         // [int]max: written out
         *def = generic_lookup(w->f, callee->name, 0, owner);
-        if (!*def || (*def)->name_count != callee->kid_count ||
+        if (!*def || !generic_count_ok(*def, callee->kid_count) ||
             callee->kid_count > MAX_TYPE_PARAMS) {
             return 0;
         }
@@ -883,7 +903,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
             const node_t *t = callee->kids[k];
             types[k] = type_written(w->f, t->first, t->last + 1);
         }
-        return 1;
+        return generic_defaults(*owner, *def, types, callee->kid_count);
     }
     if (callee->kind != NODE_NAME || find_var(w, &toks[callee->first])) return 0;
     *def = generic_lookup(w->f, callee->first, 0, owner);
@@ -979,7 +999,7 @@ static const type_t *macro_constant_type(const token_t *t) {
 static const type_t *version_function_type(walker_t *w, const node_t *n) {
     const cl_file_t *owner;
     const node_t *def = generic_lookup(w->f, n->name, 0, &owner);
-    if (!def || def->name_count != n->kid_count || n->kid_count > MAX_TYPE_PARAMS) {
+    if (!def || !generic_count_ok(def, n->kid_count) || n->kid_count > MAX_TYPE_PARAMS) {
         return NULL;
     }
     const node_t *func = def->kids[0];
@@ -989,6 +1009,7 @@ static const type_t *version_function_type(walker_t *w, const node_t *n) {
         const node_t *t = n->kids[k];
         types[k] = type_written(w->f, t->first, t->last + 1);
     }
+    if (!generic_defaults(owner, def, types, n->kid_count)) return NULL;
     return type_substitute(owner, def, types, function_type(owner, func, func->name));
 }
 

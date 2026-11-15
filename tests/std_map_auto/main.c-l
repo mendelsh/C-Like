@@ -1,0 +1,43 @@
+// std/map with the hash and == of std/hash (#generic ... Eq_func =
+// [K]hash.eq, Hash_func = [K]hash.of): only the key and value types.
+#include <stdio.h>
+
+#import std/map
+
+struct point { int x, y; };
+
+int main(void) {
+    [int, int]map.Map *m = map.create_map();
+    for (int i = 0; i < 1000; i++) {
+        int v = i * 3;
+        m.add(&i, &v);
+    }
+    int k = 7, out = 0;
+    bool found = m.get(&k, &out);
+    printf("%zu %d %d\n", m.count, found, out);
+    m.destroy();
+
+    [char *, double]map.Map *prices = map.create_map(16);
+    char *apple = "apple", *pear = "pear";
+    double p = 1.25, q = 0.5;
+    prices.add(&apple, &p);
+    prices.add(&pear, &q);
+    char key[] = "apple";                    // other memory, the same text
+    char *kp = key;
+    printf("%g %zu\n", *prices.get_ptr(&kp), prices.count);
+    prices.destroy();
+
+    [point, char *]map.Map *names = map.create_map();
+    point a = {1, 2}, b = {1, 2}, c = {2, 1};
+    char *home = "home";
+    names.add(&a, &home);
+    printf("%s %d\n", *names.get_ptr(&b), names.get(&c));
+    names.destroy();
+
+    // the types written at the call: the rest are the defaults
+    [int, int]map.Map *same = [int, int]map.create_map();
+    same.add(&k, &k);
+    printf("%zu\n", same.count);
+    same.destroy();
+    return 0;
+}

@@ -7,6 +7,7 @@
 #include "parser.h"
 #include "module.h"
 #include "typeinfo.h"
+#include "derive.h"
 
 static int same_text(const token_t *a, const token_t *b) {
     return a->len == b->len && memcmp(a->start, b->start, a->len) == 0;
@@ -261,6 +262,26 @@ static void check_types(walker_t *w, const type_t *t, size_t at);
 static void check_name(walker_t *w, const ty_name_t *n, size_t at);
 static void tree_versions(cl_file_t *f, const type_t *t, size_t item);
 
+int generic_count_ok(const node_t *def, size_t n) {
+    if (n == def->name_count) return 1;
+    if (n > def->name_count || !def->type_default) return 0;
+    return def->type_default[n] != NO_TOKEN;     // the rest have one too
+}
+
+int generic_defaults(const cl_file_t *owner, const node_t *def,
+                     const type_t **types, size_t given) {
+    for (size_t k = given; k < def->name_count && k < MAX_TYPE_PARAMS; k++) {
+        if (!def->type_default || def->type_default[k] == NO_TOKEN) return 0;
+        type_t *t = ty_read_type(owner, def, def->type_default[k],
+                                 def->type_default_end[k]);
+        if (!t) return 0;
+        type_resolve(t);
+        const type_t *s = type_substitute(owner, def, types, t);
+        types[k] = s ? s : t;
+    }
+    return def->name_count <= MAX_TYPE_PARAMS;
+}
+
 char *generic_version_name(const cl_file_t *owner, const node_t *def,
                            char *const *types) {
     const token_t *name = &owner->tokens.items[generic_name_token(owner, def)];
@@ -387,7 +408,7 @@ static void version_use(walker_t *w, node_t *n) {
         fail(w, n->name, msg);
         return;
     }
-    if (n->kid_count != g->name_count) {
+    if (!generic_count_ok(g, n->kid_count)) {
         snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
                  (int)name->len, name->start, g->name_count,
                  g->name_count == 1 ? "" : "s", n->kid_count);
@@ -404,6 +425,10 @@ static void version_use(walker_t *w, node_t *n) {
         }
         check_types(w, types[i], n->kids[i]->first);
     }
+    if (!generic_defaults(owner, g, types, n->kid_count)) {
+        fail(w, n->first, "can't read a default type of this generic");
+        return;
+    }
     n->flags |= NODE_CLIKE;
     // (inside a generic: made per version, see generic_expand)
     if (!w->in_generic && !w->failed) generic_version(f, owner, g, types, w->item);
@@ -419,7 +444,9 @@ static void check_types(walker_t *w, const type_t *t, size_t at) {
             check_name(w, p, p->name != NO_TOKEN ? p->name : t->first);
         }
         for (size_t k = 0; k < t->arg_count; k++) check_types(w, t->args[k], at);
-        if (t->kind == TY_GENERIC && !t->def_file && t->file == w->f) {
+        const cl_file_t *fo;
+        if (t->kind == TY_GENERIC && !t->def_file && t->file == w->f &&
+            !generic_lookup(w->f, t->name, 0, &fo)) {    // [int]hash.eq: fine
             const cl_file_t *owner;
             const node_t *def = generic_lookup(w->f, t->name, 1, &owner);
             const token_t *name = &toks[t->name];
@@ -536,6 +563,11 @@ static void visit(walker_t *w, node_t *n) {
         return;
     }
     case NODE_CALL: {
+        if (derive_kind(f, n) && !w->in_generic) {
+            fail(w, n->first, "__clc_hash and __clc_eq only work inside a "
+                 "generic (use hash.of and hash.eq from std/hash)");
+            return;
+        }
         // max(a, b): types.c works out T from the arguments
         const cl_file_t *owner;
         if (n->kids[0]->kind == NODE_NAME &&
@@ -787,12 +819,13 @@ static void expand_node(expand_t *x, const node_t *n) {
             const cl_file_t *owner;
             const node_t *g = generic_lookup(x->o, n->name, 0, &owner);
             const type_t *types[MAX_TYPE_PARAMS];
-            if (!g || n->kid_count != g->name_count) return;
+            if (!g || !generic_count_ok(g, n->kid_count)) return;
             for (size_t k = 0; k < n->kid_count && k < MAX_TYPE_PARAMS; k++) {
                 const node_t *kid = n->kids[k];
                 types[k] = with_types(x, type_written(x->o, kid->first, kid->last + 1));
                 need_tree(x->f, types[k], x->item, x->before, &x->moved);
             }
+            if (!generic_defaults(owner, g, types, n->kid_count)) return;
             generic_version(x->f, owner, g, types, x->item);
             return;
         }
@@ -818,7 +851,18 @@ static void add_token_so_far(const cl_file_t *o, const instance_t *v, size_t tok
 // The C name of a function given in [ ]: [int, h]map gives h, and
 // [int, ops.hash]map cl_module_ops_hash. NULL if t is not a plain name
 // that is not a type.
-static const char *function_arg(const type_t *t) {
+static const char *function_arg(cl_file_t *f, size_t item, const type_t *t) {
+    const cl_file_t *owner;
+    const node_t *g;
+    if (t && t->kind == TY_GENERIC && !t->def_file && t->file &&
+        (g = generic_lookup(t->file, t->name, 0, &owner)) != NULL &&
+        generic_count_ok(g, t->arg_count)) {
+        // [K]hash.eq: that version of the generic function
+        const type_t *types[MAX_TYPE_PARAMS];
+        for (size_t k = 0; k < t->arg_count && k < MAX_TYPE_PARAMS; k++) types[k] = t->args[k];
+        if (!generic_defaults(owner, g, types, t->arg_count)) return NULL;
+        return copy_str(generic_version(f, owner, g, types, item));
+    }
     if (!t || t->kind != TY_BASE || t->tag != TAG_NONE || t->elem || !t->file ||
         t->name == NO_TOKEN || t->def_file || t->quals) {
         return NULL;
@@ -840,19 +884,21 @@ static const char *function_arg(const type_t *t) {
 // Hash(&key): the function given for it in [ ]. Each version writes its
 // function there, so [int, h1]map and [int, h2]map are two versions
 // that call h1 and h2 (and C can inline them).
-static int function_names(cl_file_t *f, instance_t *v, const node_t *n) {
-    const cl_file_t *o = v->owner;
+static int function_names(cl_file_t *f, size_t vi, const node_t *n) {
+    const cl_file_t *o = f->instances[vi].owner;
     const token_t *toks = o->tokens.items;
     int ok = 1;
     if (n->kind == NODE_NAME) {
-        for (size_t k = 0; k < v->def->name_count && k < v->type_count; k++) {
-            const token_t *p = &toks[v->def->names[k]];
+        const node_t *def = f->instances[vi].def;
+        for (size_t k = 0; k < def->name_count && k < f->instances[vi].type_count; k++) {
+            const token_t *p = &toks[def->names[k]];
             if (!same_text(&toks[n->first], p)) continue;
-            const char *c = function_arg(v->args[k]);
+            instance_t copy = f->instances[vi];  // (versions may be added)
+            const char *c = function_arg(f, copy.first_item, copy.args[k]);
             if (!c) {
                 char msg[320];
                 strbuf_t got = {0};
-                type_text(v->args[k], &got);
+                type_text(copy.args[k], &got);
                 snprintf(msg, sizeof msg, "%.*s is used as a function here, so "
                          "[ ] must give a function's name for it, not the type %s",
                          (int)p->len, p->start, got.data ? got.data : "?");
@@ -860,15 +906,48 @@ static int function_names(cl_file_t *f, instance_t *v, const node_t *n) {
                 error_at(o, n->first, msg);
                 return 0;
             }
-            map_token(v, n->first, c);
+            map_token(&f->instances[vi], n->first, c);
             free((char *)c);
         }
     }
-    for (size_t i = 0; ok && i < n->kid_count; i++) ok = function_names(f, v, n->kids[i]);
+    for (size_t i = 0; ok && i < n->kid_count; i++) ok = function_names(f, vi, n->kids[i]);
     for (size_t i = 0; ok && n->defaults && i < n->param_count; i++) {
-        if (n->defaults[i]) ok = function_names(f, v, n->defaults[i]);
+        if (n->defaults[i]) ok = function_names(f, vi, n->defaults[i]);
     }
     return ok;
+}
+
+// __clc_hash(x, seed) / __clc_eq(a, b) in generic def's body (node n
+// and below): each version gets its own C for them (derive.h).
+static int derived_calls(cl_file_t *f, size_t i, const node_t *n) {
+    const cl_file_t *o = f->instances[i].owner;
+    if (derive_kind(o, n)) {
+        instance_t copy = f->instances[i];       // (versions may be added)
+        char *args[3] = {NULL, NULL, NULL};
+        for (size_t k = 1; k < n->kid_count && k <= 3; k++) {
+            strbuf_t b = {0};
+            const node_t *a = n->kids[k];
+            for (size_t t = a->first; t <= a->last; t++) {
+                if (b.len) strbuf_add_str(&b, " ");
+                add_token_so_far(o, &copy, t, &b);
+            }
+            args[k - 1] = b.data ? b.data : copy_str("");
+        }
+        strbuf_t text = {0};
+        int ok = derive_text(f, &copy, n, args, &text);
+        for (size_t k = 0; k < 3; k++) free(args[k]);
+        if (ok) {
+            instance_t *v = &f->instances[i];
+            map_token(v, n->first, text.data);
+            for (size_t t = n->first + 1; t <= n->last; t++) map_token(v, t, "");
+        }
+        strbuf_free(&text);
+        return ok;
+    }
+    for (size_t k = 0; k < n->kid_count; k++) {
+        if (!derived_calls(f, i, n->kids[k])) return 0;
+    }
+    return 1;
 }
 
 int generic_expand(cl_file_t *f) {
@@ -943,7 +1022,9 @@ int generic_expand(cl_file_t *f) {
             free(text);
         }
         // 4. its type names used as functions: Hash(&key) -> h(&key)
-        if (!function_names(f, &f->instances[i], def->kids[0])) return 0;
+        if (!function_names(f, i, def->kids[0])) return 0;
+        // 5. a hash or == written by clc: __clc_hash(x, seed)
+        if (!derived_calls(f, i, def->kids[0])) return 0;
         f->instances[i].expanded = 1;
         i++;
     }

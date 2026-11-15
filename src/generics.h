@@ -66,6 +66,16 @@ char *generic_version_name(const cl_file_t *owner, const node_t *def,
 char *generic_version_name_of(const cl_file_t *owner, const node_t *def,
                               const struct type_t *const *args);
 
+// Generic def (in file owner) given only its first `given` types: fills
+// in the rest from their defaults (#generic K, Hash = [K]hash.of), each
+// with the types before it put in. Returns 0 if one has no default.
+int generic_defaults(const cl_file_t *owner, const node_t *def,
+                     const struct type_t **types, size_t given);
+
+// Can generic def be given n types in [ ] (all, or the ones before its
+// defaults)?
+int generic_count_ok(const node_t *def, size_t n);
+
 // The name token of generic def: the function's name, or the struct's
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);

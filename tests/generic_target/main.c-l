@@ -31,11 +31,13 @@ int main(void) {
     [int]box.Box e = box.empty();
     [short]pair p = same(9);
     double z = zero();                   // T = double
-    double big = bigger(2, 3);           // T = int from 2 and 3, not double
+    double big = bigger(2, 3);           // T = double: plain numbers adapt
+    int i = 2;
+    double big2 = bigger(i, 3);          // T = int from i, not double
     [float]pair q = first_of(2.5);       // B from 2.5, A from q
     printf("%zu %d %g %zu %zu %zu %zu\n", a.n, a.items[2], d.items[0], b.n, n,
            chars().n, e.n);
-    printf("%d %g %g %g %zu\n", p.a + p.b, z, big, q.a, sizeof q.a);
+    printf("%d %g %g %g %g %zu\n", p.a + p.b, z, big, big2, q.a, sizeof q.a);
     free(a);
     free(d);
     free(b);

@@ -1,0 +1,50 @@
+// std/hash's of and eq for any type, written by clc field by field.
+#include <stdio.h>
+
+#import std/hash
+
+enum color { RED, GREEN };
+struct point { int x, y; };
+struct shape {
+    struct point corner;               // a struct in it
+    double size;                       // 0.0 and -0.0 are the same
+    const char *name;                  // a C string: by its text
+    enum color color;
+    int tags[3];                       // an array
+    int sides[..];                     // a slice: its length and items
+    unsigned flag : 1;                 // a bit-field
+    void *owner;                       // a pointer: by its address
+};
+[T] struct pair { T a, b; };
+typedef [point]pair segment;
+struct empty_ish { int : 4; };         // only padding: always equal
+
+int main(void) {
+    int sides1[] = {3, 4, 5}, sides2[] = {3, 4, 5}, sides3[] = {3, 4};
+    char name2[] = "box";
+    struct shape s1 = {{1, 2}, 0.0, "box", GREEN, {7, 8, 9}};
+    struct shape s2 = {{1, 2}, -0.0, name2, GREEN, {7, 8, 9}};
+    s1.sides = sides1;
+    s2.sides = sides2;
+    struct shape s3 = s1, s4 = s1;
+    s3.tags[2] = 10;
+    s4.sides = sides3;
+    printf("%d %d %d %d\n", hash.eq(&s1, &s2), hash.of(&s1) == hash.of(&s2),
+           hash.eq(&s1, &s3), hash.eq(&s1, &s4));
+
+    int a = 5, b = 5, c = 6;
+    double d = 1.5, nan = 0.0 / 0.0;
+    const char *w = "hi";
+    [int]pair p = {1, 2}, q = {1, 3};
+    segment s = {{0, 1}, {2, 3}}, t = {{0, 1}, {2, 3}};
+    struct empty_ish e1, e2;
+    printf("%d %d %d %d %d\n", hash.eq(&a, &b), hash.of(&a) == hash.of(&b),
+           hash.of(&a) != hash.of(&c), hash.of(&d) == hash.of_seed(&d, 0),
+           hash.eq(&nan, &nan));
+    printf("%d %d %d %d %d\n", [const char *]hash.of(&w) == hash.str("hi", 0),
+           hash.eq(&p, &q), hash.eq(&s, &t), hash.of(&s) == hash.of(&t),
+           hash.eq(&e1, &e2));
+    int m1[2][2] = {{1, 2}, {3, 4}}, m2[2][2] = {{1, 2}, {3, 4}};
+    printf("%d %d\n", hash.eq_n(m1, m2, 2), hash.of_n(m1, 2, 0) == hash.of_n(m2, 2, 0));
+    return 0;
+}
