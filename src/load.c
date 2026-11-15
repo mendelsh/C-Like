@@ -931,6 +931,13 @@ int cl_checks;
 // Slices: int[..] is [int]slice, a generic struct of this file (not
 // written to C itself: only the versions the program uses). With
 // -checks the helpers check their bounds.
+// T[..] where const T[..] is wanted: the same items, read-only.
+#define SLICE_CONST \
+    "\n" \
+    "[T] [const T]slice slice_const([T]slice s) {\n" \
+    "    return ([const T]slice){ s.ptr, s.len };\n" \
+    "}\n"
+
 static const char *slice_code =
     "[T] struct slice { T *ptr; size_t len; };\n"
     "\n"
@@ -942,7 +949,8 @@ static const char *slice_code =
     "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi) {\n"
     "    if (hi == SIZE_MAX) hi = s.len;\n"
     "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
-    "}\n";
+    "}\n"
+    SLICE_CONST;
 
 static const char *slice_code_checked =
     "[T] struct slice { T *ptr; size_t len; };\n"
@@ -984,7 +992,8 @@ static const char *slice_code_checked =
     "        abort();\n"
     "    }\n"
     "    return s.ptr + i;\n"
-    "}\n";
+    "}\n"
+    SLICE_CONST;
 
 static int load_group(program_t *prog, cl_file_t **files, size_t n);
 

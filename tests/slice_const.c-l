@@ -1,0 +1,21 @@
+// T[..] becomes const T[..] where that is wanted (an argument, =, a
+// declaration, return); never the other way.
+#include <stdio.h>
+#import std/list
+size_t count_a(const char s[..]) { size_t n = 0; for (size_t i = 0; i < s.len; i++) n += s[i] == 'a'; return n; }
+const char[..] first_two(const char s[..]) { return s[0..2]; }
+char buf[] = "banana";
+char[..] mine(void) { return buf; }
+int main(void) {
+    char word[..] = buf;
+    [char]list.List l = {};
+    l.push('a'); l.push('x'); l.push('a');
+    const char view[..] = word;
+    const char v2[..];
+    v2 = l;
+    const char f[..] = first_two(mine());
+    printf("%zu %zu %zu %zu %zu %c%c\n", count_a(word), count_a(l), count_a(view), count_a(v2),
+           count_a("abracadabra"), f[0], f[1]);
+    l.free();
+    return 0;
+}

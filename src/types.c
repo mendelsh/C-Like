@@ -1980,6 +1980,15 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
 static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace) {
     if (!type_is_slice(st)) return;
     const type_t *at = expr_type(w, arg);
+    // char[..] where const char[..] is wanted: slice_const__char(s) (the
+    // other way, const to not const, is left to C: an error there)
+    const type_t *want = type_slice_elem(st), *have = type_slice_elem(at);
+    if (have && want && (want->quals & TQ_CONST) && !(have->quals & TQ_CONST) &&
+        type_same_c(type_without_const(want), have)) {
+        wrap_token(w, arg->last, "", ")");
+        slice_helper_at(w, "slice_const", have, arg->first);
+        return;
+    }
     if (!type_is_array(at)) return;
     // (int m[2][3] is a slice of arrays, not of int: left to C)
     if (type_is_array(type_pointee(at)) && !type_is_array(type_slice_elem(st))) return;
