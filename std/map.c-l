@@ -22,7 +22,7 @@
 //     m.get_ptr(&key);            // a pointer to the value, or NULL
 //     m.remove(&key);
 //     m.count, m.capacity
-//     m.destroy();
+//     m.free();
 //
 // add and insert may grow the map: they take &m (the receiver does that),
 // and the old block is freed (another copy of the old pointer is no good
@@ -163,7 +163,7 @@ Map *create_map(size_t cap = MIN_CAPACITY) {
     return m;
 }
 
-void destroy(Map *m) {
+void free(Map *m) {
     if (!m) return;
     mem.free(m);
 }
@@ -211,9 +211,9 @@ static size_t find_free(const Map *m, size_t home) {
     for (size_t base = 0; base < m.capacity; base += 64) {
         uint64_t used, passed;
         pair_window(m, (home + base) & mask, &used, &passed);
-        uint64_t free = ~used;
-        if (free) {
-            return base + bits.lsb(free);
+        uint64_t empty = ~used;
+        if (empty) {
+            return base + bits.lsb(empty);
         }
     }
     return ~((size_t)0); // max size_t. unreachable while the load stays under 80%.

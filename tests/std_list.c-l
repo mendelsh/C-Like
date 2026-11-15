@@ -34,7 +34,7 @@ int main(void) {
     printf("%zu %zu %d %zu\n", len, cap, popped, l.len);
     l.clear();
     printf("%zu %d\n", l.len, l.pop());
-    l.destroy();
+    l.free();
 
     // shrinks by itself when 1/4 is used (to twice its length)
     [int, SHRINK = 4]list.List s = {0};
@@ -42,7 +42,7 @@ int main(void) {
     size_t big = s.cap();
     while (s.len > 100) s.pop();
     printf("%zu %zu\n", big, s.cap());
-    s.destroy();
+    s.free();
 
     // the same, by position and by name
     [int, 4]list.List s4 = {0};
@@ -56,8 +56,8 @@ int main(void) {
         sd.pop();
     }
     printf("%zu %zu\n", s4.cap(), sd.cap());
-    s4.destroy();
-    sd.destroy();
+    s4.free();
+    sd.free();
 
     [point]list.List pts = {0};
     pts.push((point){1, 2});
@@ -65,12 +65,12 @@ int main(void) {
     point p;
     pts.pop(&p);
     printf("%d %d %zu\n", p.x, pts.items[0].y, pts.len);
-    pts.destroy();
+    pts.free();
 
     ints t = {0};
     t.push(41);
     t.push(1);
     printf("%d\n", sum(t.slice()));
-    t.destroy();
+    t.free();
     return 0;
 }

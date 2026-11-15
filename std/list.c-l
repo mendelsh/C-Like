@@ -9,7 +9,7 @@
 //     l.items[0], l.len            // plain fields
 //     l.cap()                      // how many fit before it grows
 //     int s[..] = l.slice();       // the items as a slice
-//     l.destroy();                 // frees it (empty again)
+//     l.free();                    // frees it (empty again)
 //
 // Also: get, set, last, insert, remove (keeps the order), swap_remove
 // (fast, moves the last item there), append (a slice), clear (keeps the
@@ -19,7 +19,7 @@
 // into registers when passed, and len stays in a register in a loop of
 // pushes. cap is in the list's memory, just before items[0]. (Measured
 // against 5 other ways: the fastest push, see plan.c-l step 44.) Free it
-// with destroy, never with free(l.items).
+// with l.free(), never with C's free(l.items).
 //
 // It grows by itself (twice the size) but never shrinks by itself. To
 // shrink when only a part of its memory is used, say which part:
@@ -204,7 +204,7 @@ inline T[..] slice(List *l) {
     return l.items[0..l.len];
 }
 
-void destroy(List *l) {
+void free(List *l) {
     set_cap(l, 0);
     l.len = 0;
 }

@@ -15,7 +15,7 @@ int main(void) {
     int k = 7, out = 0;
     bool found = m.get(&k, &out);
     printf("%zu %d %d\n", m.count, found, out);
-    m.destroy();
+    m.free();
 
     [char *, double]map.Map *prices = map.create_map(16);
     char *apple = "apple", *pear = "pear";
@@ -25,19 +25,19 @@ int main(void) {
     char key[] = "apple";                    // other memory, the same text
     char *kp = key;
     printf("%g %zu\n", *prices.get_ptr(&kp), prices.count);
-    prices.destroy();
+    prices.free();
 
     [point, char *]map.Map *names = map.create_map();
     point a = {1, 2}, b = {1, 2}, c = {2, 1};
     char *home = "home";
     names.add(&a, &home);
     printf("%s %d\n", *names.get_ptr(&b), names.get(&c));
-    names.destroy();
+    names.free();
 
     // the types written at the call: the rest are the defaults
     [int, int]map.Map *same = [int, int]map.create_map();
     same.add(&k, &k);
     printf("%zu\n", same.count);
-    same.destroy();
+    same.free();
     return 0;
 }

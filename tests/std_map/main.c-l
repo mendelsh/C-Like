@@ -63,7 +63,7 @@ int main(void) {
     // put them back
     for (int i = 0; i < 10000; i += 2) CHECK(m.add(&i, &i));
     CHECK(m.count == 10000);
-    m.destroy();
+    m.free();
 
     // string keys
     [char *, int, str_eq, str_hash]map.Map *s = map.create_map();
@@ -75,7 +75,7 @@ int main(void) {
     CHECK(s.get(&kp, &out) && out == 1);
     kp = "grape";
     CHECK(!s.get(&kp));
-    s.destroy();
+    s.free();
 
     if (failed) printf("%d checks failed\n", failed);
     else printf("all checks passed\n");
