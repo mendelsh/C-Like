@@ -160,6 +160,7 @@ int type_unknown(const type_t *t) {
         t = t->elem;
     }
     if (!t) return 1;
+    if (t->kind == TY_VALUE) return 0;               // [int, 4]: the 4
     if (t->kind == TY_GENERIC) {                     // [int]hash.eq: known
         const cl_file_t *o;
         return !t->def_file && !(t->file && generic_lookup(t->file, t->name, 0, &o));
@@ -294,11 +295,14 @@ static void resolve_generic(type_t *t) {
     for (size_t k = 0; k < t->arg_count; k++) type_resolve(t->args[k]);
     const cl_file_t *owner;
     const node_t *def = generic_lookup(t->file, t->name, 1, &owner);
-    if (!def || !generic_count_ok(def, t->arg_count)) return;
-    if (t->arg_count < def->name_count) {            // the rest: defaults
+    if (!def) return;
+    if (t->arg_count < def->name_count || t->arg_names) {
+        // named ones in their place ([int, shrink = 4]), the rest: defaults
         const type_t *types[MAX_TYPE_PARAMS];
-        for (size_t k = 0; k < t->arg_count; k++) types[k] = t->args[k];
-        if (!generic_defaults(owner, def, types, t->arg_count)) return;
+        if (!generic_place_args(t->file, t->args, t->arg_names, t->arg_count,
+                                owner, def, types, NULL)) {
+            return;
+        }
         type_t **args = calloc(def->name_count, sizeof *args);
         if (!args) {
             fprintf(stderr, "clc: out of memory\n");
@@ -307,6 +311,9 @@ static void resolve_generic(type_t *t) {
         for (size_t k = 0; k < def->name_count; k++) args[k] = (type_t *)types[k];
         t->args = args;
         t->arg_count = def->name_count;
+        t->arg_names = NULL;
+    } else if (t->arg_count != def->name_count) {
+        return;
     }
     t->def_file = owner;
     t->def_tok = generic_name_token(owner, def);
@@ -529,6 +536,15 @@ int type_same(const type_t *a, const type_t *b, int c_types) {
         return c_types || same_name(a, b);
     case TY_PARAM:
         return a->def_file == b->def_file && a->def_tok == b->def_tok;
+    case TY_VALUE: {                                 // [int, 4]: the same text
+        strbuf_t x = {0}, y = {0};
+        ty_value_text(a, 1, &x);
+        ty_value_text(b, 1, &y);
+        int same = x.len == y.len && (!x.len || memcmp(x.data, y.data, x.len) == 0);
+        strbuf_free(&x);
+        strbuf_free(&y);
+        return same;
+    }
     case TY_GENERIC:                                 // [int]pair, [long]pair
         if (!a->def_file || a->def_file != b->def_file || a->def_tok != b->def_tok ||
             a->arg_count != b->arg_count) {

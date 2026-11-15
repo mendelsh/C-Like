@@ -1,0 +1,2 @@
+[T, n = 1] struct box { T items[n]; };
+int main(void) { [n = 2, int]box b; return 0; }

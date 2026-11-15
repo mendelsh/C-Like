@@ -162,9 +162,17 @@ static void walk(checker_t *c, const node_t *n, const node_t *generic) {
     case NODE_DECL:
         check_decl(c, generic, n->first, n->last + 1);
         break;
-    case NODE_TYPE:
-        check_type(c, generic, n->first, n->last + 1);
+    case NODE_TYPE: {
+        // in [ ]: "n = 4" is a name and a value, "4" a value
+        size_t first = n->first;
+        const token_t *toks = c->f->tokens.items;
+        if (n->last > first + 1 && toks[first].kind == TOK_NAME &&
+            toks[first + 1].kind == TOK_PUNCT && tok_is(&toks[first + 1], "=")) {
+            first += 2;
+        }
+        if (!ty_value_start(&toks[first])) check_type(c, generic, first, n->last + 1);
         break;
+    }
     default:
         break;
     }

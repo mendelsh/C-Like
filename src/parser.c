@@ -8,6 +8,8 @@
 #include <string.h>
 
 static node_t *parse_statement(parser_t *p, size_t *pos);
+
+#define MAX_GENERIC_NAMES 64
 static size_t block_macro_call(const parser_t *p, size_t i);
 static int is_define(const token_t *t);
 
@@ -217,10 +219,18 @@ static int generic_struct_use(const parser_t *p, size_t i) {
 // them a type? ([T] size_t count(...) is a generic, [int]pair x; is not.)
 static int generic_header(const parser_t *p, size_t open) {
     size_t close = simple_match(p->toks, open);
-    for (size_t i = open + 1; i < close; i += 2) {
+    for (size_t i = open + 1; i < close;) {
         const token_t *t = &p->toks[i];
         if (t->kind != TOK_NAME || starts_type(p, i)) return 0;
-        if (i + 1 != close && !is_punct(&p->toks[i + 1], ",")) return 0;
+        size_t j = i + 1;
+        if (j != close && is_punct(&p->toks[j], "=")) {     // [T, n = 4]
+            j++;
+            while (j < close && !is_punct(&p->toks[j], ",")) {
+                j = is_open(&p->toks[j]) ? simple_match(p->toks, j) + 1 : j + 1;
+            }
+        }
+        if (j != close && !is_punct(&p->toks[j], ",")) return 0;
+        i = j + 1;
     }
     return close > open + 1;
 }
@@ -319,7 +329,7 @@ static int call_not_decl(const parser_t *p, size_t i) {
 
 // Is t one of the type names of the generic being parsed (T in [T] ...,
 // or a #generic name)?
-static int is_param_name(const parser_t *p, const token_t *t) {
+int is_param_name(const parser_t *p, const token_t *t) {
     for (size_t i = 0; i < p->typedef_count; i++) {
         if (!p->param_typedef || !p->param_typedef[i]) continue;
         const token_t *td = &p->toks[p->typedefs[i]];
@@ -1071,14 +1081,48 @@ static node_t *parse_generic(parser_t *p, size_t *pos) {
 
     node_t *g = new_node(NODE_GENERIC_DEF, open, close);
     size_t old_typedefs = p->typedef_count;
-    for (size_t i = open + 1; i < close; i += 2) {
+    for (size_t i = open + 1; i < close;) {
         if (p->toks[i].kind != TOK_NAME) {
             error_tok(p, i, "expected a type name like T in [ ], found ", "");
             goto fail;
         }
         add_name(g, i);
         add_param_typedef(p, i);           // T is a type inside the generic
-        if (i + 1 < close && !expect(p, i + 1, ",")) goto fail;
+        size_t j = i + 1;
+        size_t first = NO_TOKEN;
+        if (j < close && is_punct(&p->toks[j], "=")) {     // times = 2
+            first = ++j;
+            while (j < close && !is_punct(&p->toks[j], ",")) {
+                j = is_open(&p->toks[j]) ? simple_match(p->toks, j) + 1 : j + 1;
+            }
+            if (j == first) {
+                error_at(p, first - 1, "expected a default type after =");
+                goto fail;
+            }
+        } else if (g->type_default) {
+            error_at(p, i, "this type name needs a default too: the ones after "
+                     "a default must have one (like a function's)");
+            goto fail;
+        }
+        if (first != NO_TOKEN && !g->type_default) {
+            g->type_default = malloc(MAX_GENERIC_NAMES * sizeof *g->type_default);
+            g->type_default_end = malloc(MAX_GENERIC_NAMES * sizeof *g->type_default_end);
+            if (!g->type_default || !g->type_default_end) {
+                fprintf(stderr, "clc: out of memory\n");
+                exit(1);
+            }
+            for (size_t k = 0; k < MAX_GENERIC_NAMES; k++) g->type_default[k] = NO_TOKEN;
+        }
+        if (g->name_count > MAX_GENERIC_NAMES) {
+            error_at(p, i, "too many type names in [ ]");
+            goto fail;
+        }
+        if (g->type_default) {
+            g->type_default[g->name_count - 1] = first;
+            g->type_default_end[g->name_count - 1] = j;
+        }
+        if (j < close && !expect(p, j, ",")) goto fail;
+        i = j + 1;
     }
     if (g->name_count == 0) {
         error_at(p, close, "a generic needs at least one type name in [ ]");

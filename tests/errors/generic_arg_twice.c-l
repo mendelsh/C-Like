@@ -1,0 +1,2 @@
+[T, n = 1] T times(T x) { return x * n; }
+int main(void) { return [int, n = 4, n = 5]times(2); }

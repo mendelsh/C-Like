@@ -1,0 +1,1 @@
+tests/errors/generic_arg_after_name.c-l:2:18: error: box: a type without a name can't come after one with a name

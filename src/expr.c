@@ -133,6 +133,20 @@ static int skip_lines(const parser_t *p, size_t *i) {
 static int is_cast(const parser_t *p, size_t open, size_t close) {
     size_t i = open + 1;
     if (i == close) return 0;
+    if (is_param_name(p, &p->toks[i])) {
+        // a generic's name can be a value too ([int, 4]: shrink): (T *)p
+        // and (T)x are casts, (shrink > 0) and (shrink) + 1 are not
+        size_t j = i + 1;
+        while (j < close && is_punct(&p->toks[j], "*")) j++;
+        if (j != close) return 0;
+        if (j > i + 1) return 1;
+        const token_t *next = &p->toks[close + 1];
+        return next->kind == TOK_NAME || next->kind == TOK_NUMBER ||
+               next->kind == TOK_STRING || next->kind == TOK_CHAR ||
+               is_punct(next, "(") || is_punct(next, "~") || is_punct(next, "!") ||
+               is_punct(next, "{") || is_punct(next, "-") || is_punct(next, "+") ||
+               is_punct(next, "*") || is_punct(next, "&");
+    }
     if (starts_type(p, i)) return 1;
     if (p->toks[i].kind != TOK_NAME) return 0;
 

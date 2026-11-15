@@ -101,6 +101,9 @@ static kind_t kind_of(const type_t *t, const char **why) {
     case TY_PARAM:
         *why = "a generic's type name";
         return K_BAD;
+    case TY_VALUE:
+        *why = "a number is not a type";
+        return K_BAD;
     case TY_BASE:
         break;
     }

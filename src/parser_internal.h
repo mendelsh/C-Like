@@ -64,6 +64,9 @@ int starts_type(const parser_t *p, size_t i);
 
 // --- parser.c ---
 node_t *parse_block(parser_t *p, size_t *pos);
+// Is t a type name of the generic being parsed (T, a #generic name)? It
+// can also be a value there ([int, 4]: shrink is 4).
+int is_param_name(const parser_t *p, const token_t *t);
 
 // --- expr.c ---
 // Is the argument at i a block of statements, { x++; }, given to a

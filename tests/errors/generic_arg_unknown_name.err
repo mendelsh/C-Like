@@ -1,0 +1,1 @@
+tests/errors/generic_arg_unknown_name.c-l:2:25: error: times: it has no type name size

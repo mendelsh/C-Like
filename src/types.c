@@ -915,15 +915,7 @@ static int generic_call(walker_t *w, const node_t *n, const cl_file_t **owner,
 
     if (callee->kind == NODE_INSTANCE) {         // [int]max: written out
         *def = generic_lookup(w->f, callee->name, 0, owner);
-        if (!*def || !generic_count_ok(*def, callee->kid_count) ||
-            callee->kid_count > MAX_TYPE_PARAMS) {
-            return 0;
-        }
-        for (size_t k = 0; k < callee->kid_count; k++) {
-            const node_t *t = callee->kids[k];
-            types[k] = type_written(w->f, t->first, t->last + 1);
-        }
-        return generic_defaults(*owner, *def, types, callee->kid_count);
+        return *def && generic_instance_args(w->f, callee, *owner, *def, types, NULL);
     }
     if (callee->kind != NODE_NAME || find_var(w, &toks[callee->first])) return 0;
     *def = generic_lookup(w->f, callee->first, 0, owner);
@@ -1019,17 +1011,11 @@ static const type_t *macro_constant_type(const token_t *t) {
 static const type_t *version_function_type(walker_t *w, const node_t *n) {
     const cl_file_t *owner;
     const node_t *def = generic_lookup(w->f, n->name, 0, &owner);
-    if (!def || !generic_count_ok(def, n->kid_count) || n->kid_count > MAX_TYPE_PARAMS) {
-        return NULL;
-    }
+    if (!def) return NULL;
     const node_t *func = def->kids[0];
     if (func->kind != NODE_FUNC) return NULL;
     const type_t *types[MAX_TYPE_PARAMS];
-    for (size_t k = 0; k < n->kid_count; k++) {
-        const node_t *t = n->kids[k];
-        types[k] = type_written(w->f, t->first, t->last + 1);
-    }
-    if (!generic_defaults(owner, def, types, n->kid_count)) return NULL;
+    if (!generic_instance_args(w->f, n, owner, def, types, NULL)) return NULL;
     return type_substitute(owner, def, types, function_type(owner, func, func->name));
 }
 

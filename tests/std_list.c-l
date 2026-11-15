@@ -28,7 +28,7 @@ int main(void) {
     l.append(more);
     l.resize(12);                                    // two 0s at the end
     printf("%zu %d %d %d\n", l.len, l.items[9], l.items[11], sum(l.slice()));
-    l.shrink();
+    l.shrink_to_fit();
     size_t len = l.len, cap = l.cap;
     bool popped = l.pop();
     printf("%zu %zu %d %zu\n", len, cap, popped, l.len);
@@ -36,13 +36,28 @@ int main(void) {
     printf("%zu %d\n", l.len, l.pop());
     l.destroy();
 
-    // shrinks by itself when a quarter full
-    [int, [int]list.shrink_quarter]list.List s = {0};
+    // shrinks by itself when 1/4 is used (to twice its length)
+    [int, shrink = 4]list.List s = {0};
     for (int i = 0; i < 1000; i++) s.push(i);
     size_t big = s.cap;
-    while (s.len > 10) s.pop();
+    while (s.len > 100) s.pop();
     printf("%zu %zu\n", big, s.cap);
     s.destroy();
+
+    // the same, by position and by name
+    [int, 4]list.List s4 = {0};
+    [int, shrink = list.DYNAMIC]list.List sd = {0};
+    for (int i = 0; i < 1000; i++) {
+        s4.push(i);
+        sd.push(i);
+    }
+    while (s4.len > 100) {
+        s4.pop();
+        sd.pop();
+    }
+    printf("%zu %zu\n", s4.cap, sd.cap);
+    s4.destroy();
+    sd.destroy();
 
     [point]list.List pts = {0};
     pts.push((point){1, 2});

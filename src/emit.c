@@ -446,18 +446,11 @@ static void emit_instance(emitter_t *e, node_t *n) {
     const cl_file_t *owner;
     const node_t *def = generic_lookup(e->file, n->name, 0, &owner);
     const type_t *types[MAX_TYPE_PARAMS];
-    if (!def || !generic_count_ok(def, n->kid_count) || n->kid_count > MAX_TYPE_PARAMS) {
+    if (!def || !generic_instance_args(e->file, n, owner, def, types, NULL)) {
         copy_tokens(e, n->first, n->last + 1);
         return;
     }
-    for (size_t k = 0; k < n->kid_count; k++) {
-        const node_t *kid = n->kids[k];
-        types[k] = version_type(e, type_written(e->file, kid->first, kid->last + 1));
-    }
-    if (!generic_defaults(owner, def, types, n->kid_count)) {   // the rest
-        copy_tokens(e, n->first, n->last + 1);
-        return;
-    }
+    for (size_t k = 0; k < def->name_count; k++) types[k] = version_type(e, types[k]);
     char *name = generic_version_name_of(owner, def, types);
     size_t len = 0;
     const char *lead = token_lead(e, n->first, &len);

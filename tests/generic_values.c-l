@@ -1,0 +1,32 @@
+// Numbers in [ ] (decided when compiling), by position or by name.
+#include <stdio.h>
+
+[T, n] struct fixed {
+    T items[n];                          // n is the number given
+    size_t len;
+};
+
+[T, n] bool add([T, n]fixed *f, T x) {
+    if (f.len == n) return false;
+    f.items[f.len++] = x;
+    return true;
+}
+
+[T, times = 2] T scale(T x) { return x * times; }
+
+[T, lo = 0, hi = 100] T clamp(T x) { return x < lo ? lo : x > hi ? hi : x; }
+
+#define LIMIT 3
+
+int main(void) {
+    [int, 4]fixed f = {0};
+    for (int i = 0; i < 10; i++) add(&f, i);
+    [double, n = LIMIT]fixed g = {0};
+    add(&g, 1.5);
+    printf("%zu %zu %d %zu\n", f.len, sizeof f.items / sizeof f.items[0], f.items[3],
+           sizeof g.items / sizeof g.items[0]);
+    printf("%d %d %g\n", [int]scale(5), [int, 10]scale(5), [double, times = -1]scale(2.5));
+    printf("%d %d %d %d\n", [int]clamp(500), [int, hi = 50]clamp(500),
+           [int, lo = 10]clamp(-5), [int, hi = (1 << 4), lo = 2]clamp(99));
+    return 0;
+}

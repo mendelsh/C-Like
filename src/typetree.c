@@ -226,24 +226,72 @@ static int type_param(const reader_t *r, const token_t *t) {
 }
 
 // The types in [ ] before a generic struct's name: [int, char *]record.
+int ty_value_start(const token_t *t) {
+    if (t->kind == TOK_NUMBER || t->kind == TOK_CHAR) return 1;
+    return t->kind == TOK_PUNCT && (tok_is(t, "-") || tok_is(t, "+") || tok_is(t, "(") ||
+                                    tok_is(t, "~") || tok_is(t, "!"));
+}
+
+type_t *ty_value(const cl_file_t *f, size_t first, size_t end) {
+    type_t *v = alloc(sizeof *v);
+    v->kind = TY_VALUE;
+    v->file = f;
+    v->first = first;
+    v->end = end;
+    v->name = v->body = v->open = v->def_tok = NO_TOKEN;
+    return v;
+}
+
 static void read_args(reader_t *r, size_t open, size_t close, type_t *base) {
     size_t cap = 0;
     size_t a = open + 1;
     if (a == close) r->failed = 1;
     while (a < close && !r->failed) {
         size_t b = next_comma(r->toks, a, close);
-        ty_name_t arg;
-        if (!read_one(r, a, b, D_ABSTRACT, &arg)) return;
+        size_t name = NO_TOKEN;
+        if (b > a + 2 && r->toks[a].kind == TOK_NAME && is_punct(&r->toks[a + 1], "=")) {
+            name = a;                            // shrink = 4
+            a += 2;
+        }
+        type_t *t;
+        if (ty_value_start(&r->toks[a])) {
+            t = ty_value(r->f, a, b);            // 4, -1, (1 << 10)
+        } else {
+            ty_name_t arg;
+            if (!read_one(r, a, b, D_ABSTRACT, &arg)) return;
+            t = arg.type;
+        }
         if (base->arg_count == cap) {
             cap = cap ? cap * 2 : 4;
             base->args = realloc(base->args, cap * sizeof *base->args);
-            if (!base->args) {
+            base->arg_names = realloc(base->arg_names, cap * sizeof *base->arg_names);
+            if (!base->args || !base->arg_names) {
                 fprintf(stderr, "clc: out of memory\n");
                 exit(1);
             }
         }
-        base->args[base->arg_count++] = arg.type;
+        base->arg_names[base->arg_count] = name;
+        base->args[base->arg_count++] = t;
         a = b + 1;
+    }
+    int named = 0;
+    for (size_t k = 0; k < base->arg_count; k++) {
+        if (base->arg_names[k] != NO_TOKEN) named = 1;
+    }
+    if (!named) {
+        free(base->arg_names);
+        base->arg_names = NULL;
+    }
+}
+
+void ty_value_text(const type_t *t, int c_names, strbuf_t *b) {
+    const token_t *toks = t->file->tokens.items;
+    for (size_t i = t->first; i < t->end; i++) {
+        const char *r = c_names && t->file->replace ? t->file->replace[i] : NULL;
+        int word = toks[i].kind != TOK_PUNCT;
+        if (i > t->first && word && toks[i - 1].kind != TOK_PUNCT) strbuf_add_str(b, " ");
+        if (r) strbuf_add_str(b, r);
+        else strbuf_add(b, toks[i].start, toks[i].len);
     }
 }
 
@@ -846,6 +894,10 @@ static void meant_leaf(const type_t *t, int flags, strbuf_t *b) {
         strbuf_add(b, n->start, n->len);
         return;
     }
+    if (t->kind == TY_VALUE) {                       // 4
+        ty_value_text(t, c, b);
+        return;
+    }
     const node_t *def = t->kind == TY_GENERIC && t->def_file
         ? generic_at(t->def_file, t->def_tok) : NULL;
     if (t->kind == TY_GENERIC && !def && t->file && t->name != NO_TOKEN) {
@@ -959,6 +1011,10 @@ static void leaf_text(const type_t *t, int flags, strbuf_t *b) {
         strbuf_free(&elem);
         return;
     }
+    if (t->kind == TY_VALUE) {                           // 4
+        ty_value_text(t, flags & TY_C, b);
+        return;
+    }
     if (!t->file) {                                      // a made type
         add_quals(b, t->quals);
         const char *name = t->text ? t->text :
@@ -1060,7 +1116,10 @@ static void add_params(const type_t *t, strbuf_t *d, int flags) {
 
 // Is t the end of a declarator: written as words before it?
 static int is_leaf(const type_t *t, int flags) {
-    if (t->kind == TY_BASE || t->kind == TY_GENERIC || t->kind == TY_PARAM) return 1;
+    if (t->kind == TY_BASE || t->kind == TY_GENERIC || t->kind == TY_PARAM ||
+        t->kind == TY_VALUE) {
+        return 1;
+    }
     if (flags & TY_C) return t->kind == TY_SLICE;
     return t->prefix && !(flags & (TY_IN_PREFIX | TY_MEANT));
 }

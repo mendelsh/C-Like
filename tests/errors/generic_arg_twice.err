@@ -1,0 +1,1 @@
+tests/errors/generic_arg_twice.c-l:2:25: error: times: n is given twice

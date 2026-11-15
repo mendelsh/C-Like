@@ -268,18 +268,117 @@ int generic_count_ok(const node_t *def, size_t n) {
     return def->type_default[n] != NO_TOKEN;     // the rest have one too
 }
 
-int generic_defaults(const cl_file_t *owner, const node_t *def,
-                     const type_t **types, size_t given) {
-    for (size_t k = given; k < def->name_count && k < MAX_TYPE_PARAMS; k++) {
+// The empty places in types[] (NULL) from their defaults, in order.
+static int fill_defaults(const cl_file_t *owner, const node_t *def,
+                         const type_t **types) {
+    if (def->name_count > MAX_TYPE_PARAMS) return 0;
+    for (size_t k = 0; k < def->name_count; k++) {
+        if (types[k]) continue;
         if (!def->type_default || def->type_default[k] == NO_TOKEN) return 0;
-        type_t *t = ty_read_type(owner, def, def->type_default[k],
-                                 def->type_default_end[k]);
+        size_t first = def->type_default[k], end = def->type_default_end[k];
+        type_t *t = ty_value_start(&owner->tokens.items[first])
+                    ? ty_value(owner, first, end)        // shrink = 0
+                    : ty_read_type(owner, def, first, end);
         if (!t) return 0;
         type_resolve(t);
         const type_t *s = type_substitute(owner, def, types, t);
         types[k] = s ? s : t;
     }
-    return def->name_count <= MAX_TYPE_PARAMS;
+    return 1;
+}
+
+int generic_defaults(const cl_file_t *owner, const node_t *def,
+                     const type_t **types, size_t given) {
+    for (size_t k = given; k < def->name_count && k < MAX_TYPE_PARAMS; k++) types[k] = NULL;
+    return fill_defaults(owner, def, types);
+}
+
+int generic_place_args(const cl_file_t *f, type_t *const *args, const size_t *names,
+                       size_t count, const cl_file_t *owner, const node_t *def,
+                       const type_t **types, strbuf_t *why) {
+    strbuf_t dummy = {0};
+    if (!why) why = &dummy;
+    int ok = 0;
+    if (def->name_count > MAX_TYPE_PARAMS) goto done;
+    for (size_t k = 0; k < def->name_count; k++) types[k] = NULL;
+    size_t pos = 0;
+    int named = 0;
+    for (size_t i = 0; i < count; i++) {
+        size_t k = pos;
+        if (names && names[i] != NO_TOKEN) {     // shrink = 4
+            const token_t *n = &f->tokens.items[names[i]];
+            named = 1;
+            for (k = 0; k < def->name_count; k++) {
+                if (same_text(&owner->tokens.items[def->names[k]], n)) break;
+            }
+            if (k == def->name_count) {
+                strbuf_add_str(why, "it has no type name ");
+                strbuf_add(why, n->start, n->len);
+                goto done;
+            }
+        } else if (named) {
+            strbuf_add_str(why, "a type without a name can't come after one "
+                           "with a name");
+            goto done;
+        } else {
+            pos++;
+        }
+        if (k >= def->name_count) {
+            char msg[64];
+            snprintf(msg, sizeof msg, "takes %zu type%s in [ ], not %zu",
+                     def->name_count, def->name_count == 1 ? "" : "s", count);
+            strbuf_add_str(why, msg);
+            goto done;
+        }
+        if (types[k]) {
+            const token_t *n = &owner->tokens.items[def->names[k]];
+            strbuf_add(why, n->start, n->len);
+            strbuf_add_str(why, " is given twice");
+            goto done;
+        }
+        types[k] = args[i];
+    }
+    for (size_t k = 0; k < def->name_count; k++) {
+        if (types[k] || (def->type_default && def->type_default[k] != NO_TOKEN)) continue;
+        const token_t *n = &owner->tokens.items[def->names[k]];
+        strbuf_add_str(why, "its type ");
+        strbuf_add(why, n->start, n->len);
+        strbuf_add_str(why, " is not given (and has no default)");
+        goto done;
+    }
+    if (!fill_defaults(owner, def, types)) {
+        strbuf_add_str(why, "clc can't read one of its default types");
+        goto done;
+    }
+    ok = 1;
+done:
+    strbuf_free(&dummy);
+    return ok;
+}
+
+int generic_instance_args(const cl_file_t *f, const node_t *inst,
+                          const cl_file_t *owner, const node_t *def,
+                          const type_t **types, strbuf_t *why) {
+    type_t *args[MAX_TYPE_PARAMS];
+    size_t names[MAX_TYPE_PARAMS];
+    size_t count = inst->kid_count;
+    if (count > MAX_TYPE_PARAMS) return 0;
+    const token_t *toks = f->tokens.items;
+    for (size_t i = 0; i < count; i++) {
+        const node_t *kid = inst->kids[i];
+        size_t first = kid->first, end = kid->last + 1;
+        names[i] = NO_TOKEN;
+        if (end > first + 2 && toks[first].kind == TOK_NAME &&
+            toks[first + 1].kind == TOK_PUNCT && tok_is(&toks[first + 1], "=")) {
+            names[i] = first;
+            first += 2;
+        }
+        args[i] = ty_value_start(&toks[first])
+                  ? ty_value(f, first, end)
+                  : (type_t *)type_written(f, first, end);
+        if (!args[i]) return 0;
+    }
+    return generic_place_args(f, args, names, count, owner, def, types, why);
 }
 
 char *generic_version_name(const cl_file_t *owner, const node_t *def,
@@ -408,26 +507,18 @@ static void version_use(walker_t *w, node_t *n) {
         fail(w, n->name, msg);
         return;
     }
-    if (!generic_count_ok(g, n->kid_count)) {
-        snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
-                 (int)name->len, name->start, g->name_count,
-                 g->name_count == 1 ? "" : "s", n->kid_count);
+    const type_t *types[MAX_TYPE_PARAMS];
+    strbuf_t why = {0};
+    if (!generic_instance_args(f, n, owner, g, types, &why)) {
+        const char *wt = why.data ? why.data : "expected types in [ ]";
+        snprintf(msg, sizeof msg, "%.*s%s%s", (int)name->len, name->start,
+                 strncmp(wt, "takes ", 6) == 0 ? " " : ": ", wt);
+        strbuf_free(&why);
         fail(w, n->first, msg);
         return;
     }
-
-    const type_t *types[MAX_TYPE_PARAMS];
-    for (size_t i = 0; i < n->kid_count && i < MAX_TYPE_PARAMS; i++) {
-        types[i] = type_written(f, n->kids[i]->first, n->kids[i]->last + 1);
-        if (!types[i]) {
-            fail(w, n->kids[i]->first, "expected a type in [ ]");
-            return;
-        }
-        check_types(w, types[i], n->kids[i]->first);
-    }
-    if (!generic_defaults(owner, g, types, n->kid_count)) {
-        fail(w, n->first, "can't read a default type of this generic");
-        return;
+    for (size_t i = 0; i < g->name_count && i < MAX_TYPE_PARAMS; i++) {
+        check_types(w, types[i], n->first);
     }
     n->flags |= NODE_CLIKE;
     // (inside a generic: made per version, see generic_expand)
@@ -455,9 +546,15 @@ static void check_types(walker_t *w, const type_t *t, size_t at) {
                          "declared with [T] in front)", (int)name->len, name->start);
                 fail(w, t->name, msg);
             } else {
-                snprintf(msg, sizeof msg, "%.*s takes %zu type%s in [ ], not %zu",
-                         (int)name->len, name->start, def->name_count,
-                         def->name_count == 1 ? "" : "s", t->arg_count);
+                const type_t *types[MAX_TYPE_PARAMS];
+                strbuf_t why = {0};
+                if (generic_place_args(t->file, t->args, t->arg_names, t->arg_count,
+                                       owner, def, types, &why) || !why.data) {
+                    strbuf_add_str(&why, "clc can't read the types in [ ]");
+                }
+                snprintf(msg, sizeof msg, "%.*s%s%s", (int)name->len, name->start,
+                         strncmp(why.data, "takes ", 6) == 0 ? " " : ": ", why.data);
+                strbuf_free(&why);
                 fail(w, t->open, msg);
             }
         }
@@ -819,13 +916,11 @@ static void expand_node(expand_t *x, const node_t *n) {
             const cl_file_t *owner;
             const node_t *g = generic_lookup(x->o, n->name, 0, &owner);
             const type_t *types[MAX_TYPE_PARAMS];
-            if (!g || !generic_count_ok(g, n->kid_count)) return;
-            for (size_t k = 0; k < n->kid_count && k < MAX_TYPE_PARAMS; k++) {
-                const node_t *kid = n->kids[k];
-                types[k] = with_types(x, type_written(x->o, kid->first, kid->last + 1));
+            if (!g || !generic_instance_args(x->o, n, owner, g, types, NULL)) return;
+            for (size_t k = 0; k < g->name_count && k < MAX_TYPE_PARAMS; k++) {
+                types[k] = with_types(x, types[k]);
                 need_tree(x->f, types[k], x->item, x->before, &x->moved);
             }
-            if (!generic_defaults(owner, g, types, n->kid_count)) return;
             generic_version(x->f, owner, g, types, x->item);
             return;
         }
@@ -854,6 +949,13 @@ static void add_token_so_far(const cl_file_t *o, const instance_t *v, size_t tok
 static const char *function_arg(cl_file_t *f, size_t item, const type_t *t) {
     const cl_file_t *owner;
     const node_t *g;
+    if (t && t->kind == TY_VALUE) {                  // [int, 4]: (4)
+        strbuf_t b = {0};
+        strbuf_add_str(&b, "(");
+        ty_value_text(t, 1, &b);
+        strbuf_add_str(&b, ")");
+        return b.data;
+    }
     if (t && t->kind == TY_GENERIC && !t->def_file && t->file &&
         (g = generic_lookup(t->file, t->name, 0, &owner)) != NULL &&
         generic_count_ok(g, t->arg_count)) {

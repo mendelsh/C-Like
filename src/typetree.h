@@ -38,6 +38,8 @@ typedef enum {
     TY_SLICE,     // elem[..]
     TY_GENERIC,   // [int, char *]record: a generic struct with its types
     TY_PARAM,     // T inside a generic
+    TY_VALUE,     // a number (or constant expression) given in [ ]:
+                  // [int, 4]list.List (its tokens: first .. end - 1)
 } type_kind_t;
 
 // const and friends: each level of the tree has its own
@@ -94,6 +96,9 @@ struct type_t {
 
     // GENERIC
     type_t **args;           // its types: int, char *
+    size_t *arg_names;       // for each: the name it was given with
+                             // ([int, shrink = 4]: shrink's token), or
+                             // NO_TOKEN; NULL if none has one
     size_t arg_count;
     size_t open;             // the [ before them
 
@@ -172,6 +177,18 @@ int ty_read_param(const cl_file_t *f, const node_t *generic, size_t first,
 // *pos = the { + 1. Sets *first / *end (like ty_read_decl takes them)
 // and moves *pos on. Returns 0 at the }.
 int ty_next_field(const cl_file_t *f, size_t *pos, size_t *first, size_t *end);
+
+// --- values in [ ] ---
+
+// Can token t start a value in [ ] (a number, -1, (1 << 4))? (A name
+// is read as a type; a constant's name works as a value too.)
+int ty_value_start(const token_t *t);
+
+// A value's tree: tokens first .. end - 1 of f.
+type_t *ty_value(const cl_file_t *f, size_t first, size_t end);
+
+// A value's text (c_names: with module names as C writes them).
+void ty_value_text(const type_t *t, int c_names, strbuf_t *b);
 
 // --- the printer ---
 

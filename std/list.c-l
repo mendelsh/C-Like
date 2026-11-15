@@ -12,18 +12,21 @@
 //
 // Also: get, set, last, insert, remove (keeps the order), swap_remove
 // (fast, moves the last item there), append (a slice), clear (keeps the
-// memory), reserve, resize (new items are 0), shrink (memory = len).
+// memory), reserve, resize (new items are 0), shrink_to_fit (memory =
+// len).
 //
 // It grows by itself (twice the size) but never shrinks by itself. To
-// shrink when a quarter full, give the second type:
+// shrink when only a part of its memory is used, say which part:
 //
-//     [int, [int]list.shrink_quarter]list.List l = {0};
+//     [int, shrink = 4]list.List l = {0};          // at 1/4 used
+//     [int, shrink = list.DYNAMIC]list.List l = {0};
 //
-// That is decided when compiling: the default (no_shrink) does nothing
-// and costs nothing.
+// Then its memory becomes twice its length (so it never grows and
+// shrinks back and forth). That is decided when compiling: with the
+// default (shrink = 0) the check isn't there at all.
 #module list
 
-#generic T, Shrink = [T]no_shrink
+#generic T, shrink = 0
 
 #import std/mem
 
@@ -32,26 +35,24 @@ struct List {
     size_t len, cap;
 };
 
-// Shrink policies: called after items are taken out, with the list's
-// parts. Your own can be given the same way: [E] void f(E **items,
-// size_t len, size_t *cap).
+// A shrink that adapts: at 1/4 used.
+#define DYNAMIC 4
 
-// Never shrink (the default; costs nothing).
-[E] inline void no_shrink(E **items, size_t len, size_t *cap) {
-    (void)items;
-    (void)len;
-    (void)cap;
-}
+static {
 
-// Half the memory when a quarter is used.
-[E] void shrink_quarter(E **items, size_t len, size_t *cap) {
-    if (*cap > 16 && len <= *cap / 4) {
-        E *smaller = mem.grow(*items, *cap / 2);
-        if (smaller) {
-            *items = smaller;
-            *cap /= 2;
+    // After items are taken out: with shrink = n (not 0), memory for
+    // twice the items when only 1/n of it is used.
+    inline void after_take(List *l) {
+        if (shrink > 0 && l.cap > 16 && l.len <= l.cap / (shrink > 0 ? shrink : 1)) {
+            size_t cap = l.len * 2 > 16 ? l.len * 2 : 16;
+            T *items = mem.grow(l.items, cap);
+            if (items) {
+                l.items = items;
+                l.cap = cap;
+            }
         }
     }
+
 }
 
 // Room for at least n items. false if there is no memory (l is as it was).
@@ -77,7 +78,7 @@ bool pop(List *l, T *out = NULL) {
     if (l.len == 0) return false;
     l.len--;
     if (out) *out = l.items[l.len];
-    Shrink(&l.items, l.len, &l.cap);
+    after_take(l);
     return true;
 }
 
@@ -109,7 +110,7 @@ bool remove(List *l, size_t i, T *out = NULL) {
     if (out) *out = l.items[i];
     mem.move(l.items + i, l.items + i + 1, l.len - i - 1);
     l.len--;
-    Shrink(&l.items, l.len, &l.cap);
+    after_take(l);
     return true;
 }
 
@@ -120,7 +121,7 @@ bool swap_remove(List *l, size_t i, T *out = NULL) {
     if (out) *out = l.items[i];
     l.items[i] = l.items[l.len - 1];
     l.len--;
-    Shrink(&l.items, l.len, &l.cap);
+    after_take(l);
     return true;
 }
 
@@ -137,7 +138,7 @@ bool resize(List *l, size_t n) {
     if (!reserve(l, n)) return false;
     if (n > l.len) mem.set_zero(l.items + l.len, n - l.len);
     l.len = n;
-    Shrink(&l.items, l.len, &l.cap);
+    after_take(l);
     return true;
 }
 
@@ -147,7 +148,7 @@ inline void clear(List *l) {
 }
 
 // Memory for just len items.
-void shrink(List *l) {
+void shrink_to_fit(List *l) {
     if (l.len == 0) {
         mem.free(l.items);
         l.items = NULL;

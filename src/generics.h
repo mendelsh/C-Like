@@ -76,6 +76,24 @@ int generic_defaults(const cl_file_t *owner, const node_t *def,
 // defaults)?
 int generic_count_ok(const node_t *def, size_t n);
 
+// The types given to generic def (in file owner), written in file f:
+// args[0 .. count - 1], names[k] the name token arg k was given with
+// ([int, shrink = 4]) or NO_TOKEN (names may be NULL: none). Puts each in
+// its place in types[0 .. def->name_count - 1] and fills the others from
+// their defaults. Returns 0 if they don't fit (too many, a name def
+// doesn't have, one given twice, one missing with no default); then, if
+// why is not NULL, it gets what is wrong ("it has no type name size").
+int generic_place_args(const cl_file_t *f, struct type_t *const *args,
+                       const size_t *names, size_t count, const cl_file_t *owner,
+                       const node_t *def, const struct type_t **types,
+                       strbuf_t *why);
+
+// The same for [ ... ]name written as an instance node (its kids: one
+// per type, "shrink = 4" too): [int, shrink = 4]list.make.
+int generic_instance_args(const cl_file_t *f, const node_t *inst,
+                          const cl_file_t *owner, const node_t *def,
+                          const struct type_t **types, strbuf_t *why);
+
 // The name token of generic def: the function's name, or the struct's
 // (record in [K, V] struct record { ... }).
 size_t generic_name_token(const cl_file_t *f, const node_t *def);
