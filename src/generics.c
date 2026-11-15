@@ -15,6 +15,7 @@ static int same_text(const token_t *a, const token_t *b) {
 static void error_at(const cl_file_t *f, size_t i, const char *msg) {
     const token_t *t = &f->tokens.items[i];
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
+    macro_note(f->path, t);
 }
 
 static char *copy_str(const char *s) {

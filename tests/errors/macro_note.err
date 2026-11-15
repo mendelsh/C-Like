@@ -1,0 +1,2 @@
+tests/errors/macro_note.c-l:6:12: error: pp is a pointer to a pointer; . only goes through one pointer (write (*pp).x)
+tests/errors/macro_note.c-l:6:12: note: this code comes from the macro GET_X, used here

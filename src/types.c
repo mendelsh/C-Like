@@ -65,6 +65,7 @@ static size_t match(const token_t *toks, size_t open) {
 static void error_at(const cl_file_t *f, size_t i, const char *msg) {
     const token_t *t = &f->tokens.items[i];
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
+    macro_note(f->path, t);
 }
 
 // The part of toks[first .. close] holding token `tok`, split at , (and

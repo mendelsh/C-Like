@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "expand.h"
 #include "macro.h"
 #include "generics.h"
 #include "module.h"
@@ -126,6 +127,7 @@ void file_free(cl_file_t *f) {
 
 static void error_at(const cl_file_t *f, const token_t *t, const char *msg) {
     fprintf(stderr, "%s:%u:%u: error: %s\n", f->path, t->line, t->col, msg);
+    macro_note(f->path, t);
 }
 
 static void add_file(cl_file_t ***list, size_t *count, size_t *cap,
@@ -657,6 +659,7 @@ static int load_group(program_t *prog, cl_file_t **files, size_t n) {
     // 2. bs . set -> one name token, 3. parse (knowing bs.t is a type),
     // 4. module line and renames.
     for (size_t k = 0; ok && k < n; k++) ok = merge_module_names(files[k]);
+    if (ok) ok = expand_macros(files, n);    // macros: c-like inside them
     for (size_t k = 0; ok && k < n; k++) {
         cl_file_t *f = files[k];
         char **types = NULL;

@@ -1,0 +1,7 @@
+struct point { int x, y; };
+#define GET_X(q) q.x
+int main(void) {
+    struct point a = {1, 2}, *p = &a, **pp = &p;
+    return GET_X(a) +
+           GET_X(pp);
+}

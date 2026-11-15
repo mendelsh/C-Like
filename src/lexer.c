@@ -317,22 +317,40 @@ static int read_token(lexer_t *lx, token_t *tok) {
     return 1;
 }
 
-int lex(const char *path, const char *src, size_t len, token_list_t *out) {
-    lexer_t lx = {path, src, len, 0, 1, 1, 1};
-
+static int lex_all(lexer_t *lx, token_list_t *out) {
     for (;;) {
-        if (!skip_space(&lx)) return 0;
+        if (!skip_space(lx)) return 0;
 
-        if (lx.pos >= lx.len) {
-            token_t eof = {TOK_EOF, src + lx.pos, 0, lx.line, lx.col};
+        if (lx->pos >= lx->len) {
+            token_t eof = {TOK_EOF, lx->src + lx->pos, 0, lx->line, lx->col, NULL};
             add_token(out, eof);
             return 1;
         }
 
         token_t tok;
-        if (!read_token(&lx, &tok)) return 0;
+        if (!read_token(lx, &tok)) return 0;
+        tok.macro = NULL;
         add_token(out, tok);
     }
+}
+
+int lex(const char *path, const char *src, size_t len, token_list_t *out) {
+    lexer_t lx = {path, src, len, 0, 1, 1, 1};
+    return lex_all(&lx, out);
+}
+
+int lex_line(const char *src, size_t len, token_list_t *out) {
+    lexer_t lx = {"", src, len, 0, 1, 1, 0};     // not at a line's start
+    quiet_errors++;
+    int ok = lex_all(&lx, out);
+    quiet_errors--;
+    return ok;
+}
+
+void macro_note(const char *path, const token_t *t) {
+    if (!t->macro) return;
+    report("%s:%u:%u: note: this code comes from the macro %s, used here\n",
+           path, t->line, t->col, t->macro);
 }
 
 void token_list_free(token_list_t *list) {

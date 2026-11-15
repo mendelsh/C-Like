@@ -310,6 +310,44 @@ else
     fail=$((fail + 1))
 fi
 
+# Macro expansion (clc -expand): for every .c-l file, the C compiler's
+# own expansion (cc -E) of the file must make the same tokens as cc -E of
+# the file clc expanded first. (# lines that are not macros are taken out
+# of both; a file that says "expand: more than C" uses what C can't do,
+# like a , in a block given to a macro.)
+work="$WORK/expand"
+rm -rf "$work"
+mkdir -p "$work"
+strip_lines() {
+    sed -E 's/^[ \t]*#[ \t]*(include|module|import|generic|pragma|line|error|warning).*$//'
+}
+ok=1
+count=0
+for f in $(find tests cl -name '*.c-l' -not -path 'tests/errors/*' | sort); do
+    grep -q 'expand: more than C' "$f" && continue
+    "$CLC" -expand "$f" > "$work/b.txt" 2> /dev/null || continue
+    CLC_NO_EXPAND=1 "$CLC" -expand "$f" 2> /dev/null | strip_lines > "$work/a.c"
+    strip_lines < "$work/b.txt" > "$work/b.c"
+    for x in a b; do
+        (cd "$work" && cp "$x.c" in.c && cc -E -P -x c in.c > "$x.c-l" 2> /dev/null)
+        "$CLC" -tokens "$work/$x.c-l" 2>&1 | sed -E 's/^ *[0-9]+:[0-9]+ +//' > "$work/$x.tok"
+    done
+    count=$((count + 1))
+    if ! cmp -s "$work/a.tok" "$work/b.tok"; then
+        echo "FAIL expand: clc expands the macros of $f not like cc -E"
+        diff "$work/a.tok" "$work/b.tok" | head -10 | sed 's/^/    /'
+        ok=0
+        break
+    fi
+done
+if [ "$ok" -eq 1 ] && [ "$count" -gt 100 ]; then
+    echo "ok   expand (macros like cc -E on $count .c-l files)"
+    pass=$((pass + 1))
+else
+    [ "$ok" -eq 1 ] && echo "FAIL expand: only $count files could be compared"
+    fail=$((fail + 1))
+fi
+
 # error tests: tests/errors/NAME.c-l + NAME.err
 for err in tests/errors/*.err; do
     [ -e "$err" ] || continue

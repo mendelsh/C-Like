@@ -789,6 +789,17 @@ static int blocked(const order_t *o, const piece_t *p) {
                 if (strcmp(nm->text, need->text) != 0) continue;
                 if (nm->kind == N_FUNC) continue;
                 if (nm->kind == N_TAG && need->pointer) continue;
+                // typedef struct x { ... } x;  the typedef x is the tag's
+                // (written first as "typedef struct x x;"): a pointer to
+                // it needs no more
+                int own_tag = 0;
+                for (size_t z = 0; z < q->name_count; z++) {
+                    if (q->names[z].kind == N_TAG &&
+                        strcmp(q->names[z].text, nm->text) == 0) {
+                        own_tag = 1;
+                    }
+                }
+                if (nm->kind == N_TYPEDEF && need->pointer && own_tag) continue;
                 return 1;
             }
         }

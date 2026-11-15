@@ -26,6 +26,9 @@ typedef struct {
     size_t len;
     unsigned line;
     unsigned col;
+    const char *macro;   // made by this macro's expansion (expand.h): then
+                         // line and col are where the macro is used; else
+                         // NULL
 } token_t;
 
 typedef struct {
@@ -39,6 +42,15 @@ typedef struct {
 // Returns 1 on success. On error prints "path:line:col: error: ..." and
 // returns 0.
 int lex(const char *path, const char *src, size_t len, token_list_t *out);
+
+// The tokens of one line that is not a # line (a macro's body: a # in it
+// is the # operator). No newline in src. Quiet: returns 0 if it can't be
+// read.
+int lex_line(const char *src, size_t len, token_list_t *out);
+
+// After an error at token t: if a macro's expansion made t, says which
+// macro (the error's place is where the macro is used).
+void macro_note(const char *path, const token_t *t);
 
 void token_list_free(token_list_t *list);
 

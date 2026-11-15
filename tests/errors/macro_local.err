@@ -1,1 +1,0 @@
-tests/errors/maclocal.c-l:7:37: error: macro TOTAL uses 'count', which in it is module maclocal's count, but here 'count' is a local variable (C would use the local); rename one of them

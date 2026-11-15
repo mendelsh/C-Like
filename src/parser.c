@@ -49,6 +49,7 @@ void add_kid(node_t *parent, node_t *kid) {
 void error_at(const parser_t *p, size_t i, const char *msg) {
     const token_t *t = &p->toks[i];
     report("%s:%u:%u: error: %s\n", p->path, t->line, t->col, msg);
+    macro_note(p->path, t);
 }
 
 void error_tok(const parser_t *p, size_t i, const char *before,

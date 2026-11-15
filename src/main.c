@@ -73,6 +73,7 @@ enum clc_mode {
     MODE_AST,       // only print the tree
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
+    MODE_EXPAND,    // only print the file with its macros expanded
     MODE_RUN,       // build, then run the program
     MODE_EMIT_H,    // only write a module's .h (for C code)
     MODE_PRINT_H,   // only print it
@@ -112,6 +113,7 @@ static void usage(void) {
         "  -ast          only print the tree\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
+        "  -expand       only print the file with its macros expanded\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.c-l\n"
         "                go to the program\n"
@@ -214,6 +216,8 @@ int main(int argc, char **argv) {
             mode = MODE_TOKENS;
         } else if (strcmp(arg, "-ast") == 0) {
             mode = MODE_AST;
+        } else if (strcmp(arg, "-expand") == 0) {
+            mode = MODE_EXPAND;
         } else if (strcmp(arg, "-types") == 0) {
             mode = MODE_TYPES;
         } else if (strcmp(arg, "-decls") == 0) {
@@ -297,12 +301,23 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    // -expand with CLC_NO_EXPAND: the file as it is before expansion
+    // (#macro lines are #define lines), to compare the two
+    if (mode == MODE_EXPAND && getenv("CLC_NO_EXPAND")) {
+        cl_file_t *f = file_read(cl_path);
+        if (!f) return 1;
+        fputs(file_text(f), stdout);
+        file_free(f);
+        free(base);
+        return 0;
+    }
+
     program_t prog = {0};
     prog.lib_dirs = lib_dirs;                    // (freed with prog)
     prog.lib_count = lib_count;
     prog.names_only = mode == MODE_DECLS;
     if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES &&
-                      mode != MODE_DECLS)) {
+                      mode != MODE_DECLS && mode != MODE_EXPAND)) {
         return 1;
     }
     cl_file_t *root = prog.files[0];          // the file given (not a header
@@ -330,6 +345,12 @@ int main(int argc, char **argv) {
         program_free(&prog);
         free(base);
         return ok ? 0 : 2;
+    }
+    if (mode == MODE_EXPAND) {
+        fputs(file_text(root), stdout);
+        program_free(&prog);
+        free(base);
+        return 0;
     }
     if (mode == MODE_AST) {
         node_print(root->tree, &root->tokens);

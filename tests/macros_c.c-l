@@ -1,0 +1,82 @@
+// Plain C macros, expanded by clc: the result must be what the C compiler
+// itself makes (tests/run.sh compares the two on every test file).
+#include <stdio.h>
+#include <string.h>
+
+#define EMPTY
+#define MAX 8
+#define NEG -1
+#define SQ(x) ((x) * (x))
+#define ADD(a, b) ((a) + (b))
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define CAT(a, b) a ## b
+#define XCAT(a, b) CAT(a, b)
+#define CAT3(x, y, z) x ## y ## z
+#define hash_hash # ## #
+#define mkstr(a) # a
+#define in_between(a) mkstr(a)
+#define join(c, d) in_between(c hash_hash d)
+#define LOG(fmt, ...) printf(fmt, ##__VA_ARGS__)
+#define LOG2(...) printf(__VA_ARGS__)
+#define COUNT(...) (sizeof((int[]){__VA_ARGS__}) / sizeof(int))
+#define SHOW(...) #__VA_ARGS__
+#define FIRST(a, ...) a
+#define REST(a, rest...) rest
+#define ID(x) x
+#define APPLY(m, x) m(x)
+#define LPAREN (
+#define RPAREN )
+#define COMMA ,
+#define PAIR(a, b) a COMMA b
+#define g ID
+#define NOARGS() 7
+#define SELF_USER(x) ADD(x, SQ(x))
+#define TWO_LINES(a, b) \
+    ((a) << 4 | \
+     (b))
+#define LSTR(s) L ## s
+#define NUM(a, b) a ## . ## b
+#define SWAP(t, a, b) do { t tmp_ = (a); (a) = (b); (b) = tmp_; } while (0)
+#define FIELD(s, name) (s).name
+#define DECLARE(type, name, value) type name = value
+#define OP(a, op, b) ((a) op (b))
+#define MINUS(x) -x
+#define ARROW(p, f) p CAT(-, >) f
+
+#macro CLAMP(x, lo, hi)
+    ((x) < (lo) ? (lo) :      // too small
+     (x) > (hi) ? (hi) : (x))
+#endmacro
+
+struct pt { int x, y; };
+
+static int twice(int v) { return 2 * v; }
+
+int main(void) {
+    struct pt p = {3, 4}, *pp = &p;
+    int CAT(va, lue) = SQ(MAX) + NEG;
+    int XCAT(v, MAX) = ADD(1, 2) EMPTY;
+    DECLARE(int, CAT3(a, b, c), CAT3(1, 2, 3));
+    int e[] = { CAT3(1, , 2), CAT3(, 3, ), CAT3(, , 4), PAIR(5, 6) };
+    double d = NUM(1, 5);
+    int a = 1, b = 2;
+    SWAP(int, a, b);
+    printf("%d %d %d %d %d %d %d %g %d %d\n", value, v8, abc, e[0], e[1], e[2],
+           e[4], d, a, b);
+    printf("%s|%s|%s|%s|%s\n", STR(MAX), XSTR(MAX), STR(a  +   b), STR("q\n" 'c'),
+           join(x, y));
+    printf("%s|%s|%s|%d\n", SHOW(1, "two" , three), SHOW(), XSTR(SQ(2)),
+           (int)sizeof(LSTR("wide")) / (int)sizeof(L'a'));
+    LOG("%d %d\n", FIRST(1, 2, 3), REST(1, 2) + (int)COUNT(1, 2, 3));
+    LOG("plain\n");
+    LOG2("%d %d %d\n", g(4), APPLY(twice, 5), ID(ID(6)));
+    printf("%d %d %d %d\n", NOARGS(), SELF_USER(2), TWO_LINES(1, 2),
+           CLAMP(MAX * 2, 0, 10));
+    printf("%d %d %d %d\n", FIELD(p, x), ARROW(pp, y), OP(7, %, 4), MINUS(MINUS(3)));
+    printf("%d %d\n", - NEG, twice LPAREN 4 RPAREN);
+    printf("%d\n", ADD(SQ(ADD(1, 1)),
+                       twice(
+                           MAX)));
+    return 0;
+}

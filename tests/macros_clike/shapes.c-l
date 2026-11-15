@@ -1,0 +1,50 @@
+// A module whose macros use c-like: . on a pointer, a receiver, the
+// module's own functions and private names. expand: more than C (a , in
+// a block given to a macro)
+#module shapes
+
+#include <stdlib.h>
+
+struct List {
+    size_t count, cap;
+    int *items;
+};
+
+#define LIMIT 100                       // public: shapes.LIMIT
+
+static
+#macro EACH(l, i, code)
+    for (size_t i = 0; i < l.count; i++) {
+        code
+    }
+#endmacro
+
+#define LAST(l) l.items[l.count - 1]
+#define GROW(l) (l.cap = l.cap ? l.cap * 2 : 4, \
+                 l.items = realloc(l.items, l.cap * sizeof(int)))
+
+void push(List *l, int v) {
+    if (l.count == l.cap) GROW(l);
+    l.count++;
+    LAST(l) = v;
+}
+
+int sum(List *l) {
+    int s = 0;
+    EACH(l, i, { s += l.items[i]; })
+    return s;
+}
+
+int biggest(List *l) {
+    int big = l.items[0], unused = 0;
+    EACH(l, k, {
+        int v = l.items[k], w = unused;      // a , in a block
+        if (v + w > big) big = v;
+    })
+    return big > LIMIT ? LIMIT : big;
+}
+
+// a macro that uses another function of the module as a receiver
+#define ADD3(l, a, b, c) (l.push(a), l.push(b), l.push(c))
+
+void three(List *l, int from) { ADD3(l, from, from + 1, from + 2); }

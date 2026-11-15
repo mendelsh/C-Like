@@ -1,0 +1,38 @@
+// c-like inside macros (step 35): clc expands them, so the code they make
+// is c-like code. expand: more than C
+#include <stdio.h>
+#include <stdlib.h>
+
+#import shapes
+
+struct point { int x, y; };
+
+[T] T bigger(T a, T b) { return a > b ? a : b; }
+
+#define NORM1(p) (p.x + p.y)                   // p: a point or a point *
+#define ROT(v) (v <<< 4)                       // c-like's rotate
+#define BIG 300
+#define TOP(a) bigger(a, BIG)                  // T from a; BIG is a number
+#define COUNT (count + 1)                      // means the count where used
+#define DEFINE_GETTER(name, field) \
+    int name(point *p) { return p.field; }
+#define MOD_PUSH(m, l, v) m.push(l, v)         // makes shapes.push
+
+DEFINE_GETTER(get_x, x)
+DEFINE_GETTER(get_y, y)
+
+int main(void) {
+    point a = {1, 2}, *p = &a;
+    uint8_t byte = 0x81;
+    short small = 7;
+    int count = 10;
+    printf("%d %d %d %d %d %d\n", NORM1(a), NORM1(p), (uint8_t)ROT(byte),
+           (int)TOP(small), COUNT, get_x(p) + get_y(&a));
+
+    shapes.List l = {0};
+    l.three(5);
+    MOD_PUSH(shapes, &l, 200);
+    printf("%d %d %zu %d\n", l.sum(), l.biggest(), l.count, shapes.LIMIT);
+    free(l.items);
+    return 0;
+}

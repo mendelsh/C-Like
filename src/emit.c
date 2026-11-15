@@ -157,6 +157,7 @@ void emit_error(emitter_t *e, size_t i, const char *msg) {
     if (e->failed) return;
     const token_t *t = &e->toks[i];
     fprintf(stderr, "%s:%u:%u: error: %s\n", e->path, t->line, t->col, msg);
+    macro_note(e->path, t);
     e->failed = 1;
 }
 

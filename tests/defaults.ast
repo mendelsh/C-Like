@@ -1,7 +1,7 @@
 file
-  decl  int scale ( int x , int by = 2 , int plus = LIMIT ...  [declares: scale]  [defaults: #2 =  2, #3 =  LIMIT / 10]  (line 7)
+  decl  int scale ( int x , int by = 2 , int plus = 100 / ...  [declares: scale]  [defaults: #2 =  2, #3 =  100 / 10]  (line 7)
   generic  [types: T]  (line 9)
-    function clamp  [params: x, lo, hi]  [defaults: #2 =  0, #3 =  LIMIT]  (line 9)
+    function clamp  [params: x, lo, hi]  [defaults: #2 =  0, #3 =  100]  (line 9)
       block  (line 9)
         return  (line 9)
           ternary
