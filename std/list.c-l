@@ -1,4 +1,4 @@
-// std/list: a growing array, held by value ({0} is an empty list).
+// std/list: a growing array ({0} is an empty list).
 //
 //     #import std/list
 //
@@ -6,13 +6,20 @@
 //     l.push(5);                   // false if out of memory
 //     int x;
 //     l.pop(&x);                   // false if empty
-//     l.items[0], l.len, l.cap     // plain fields
+//     l.items[0], l.len            // plain fields
+//     l.cap()                      // how many fit before it grows
 //     int s[..] = l.slice();       // the items as a slice
 //     l.destroy();                 // frees it (empty again)
 //
 // Also: get, set, last, insert, remove (keeps the order), swap_remove
 // (fast, moves the last item there), append (a slice), clear (keeps the
 // memory), reserve, resize (new items are 0), shrink (memory = len).
+//
+// The list itself is { items, len }: 16 bytes, like a slice, so it goes
+// into registers when passed, and len stays in a register in a loop of
+// pushes. cap is in the list's memory, just before items[0]. (Measured
+// against 5 other ways: the fastest push, see plan.c-l step 44.) Free it
+// with destroy, never with free(l.items).
 //
 // It grows by itself (twice the size) but never shrinks by itself. To
 // shrink when only a part of its memory is used, say which part:
@@ -31,7 +38,7 @@
 
 struct List {
     T *items;
-    size_t len, cap;
+    size_t len;
 };
 
 // A shrink that adapts: at 1/4 used.
@@ -39,35 +46,76 @@ struct List {
 
 static {
 
+    // The bytes before items[0]: cap, and room so items[0] is aligned.
+    #define HEAD (alignof(T) > 2 * sizeof(size_t) ? alignof(T) : 2 * sizeof(size_t))
+
+    inline size_t *head(T *items) {
+        return (size_t *)((char *)items - HEAD);
+    }
+
+    // Memory for exactly n items (len <= n; 0: none). false if there is
+    // no memory (l is as it was).
+    bool set_cap(List *l, size_t n) {
+        char *block = l.items ? (char *)head(l.items) : NULL;
+        if (n == 0) {
+            mem.free(block);
+            l.items = NULL;
+            return true;
+        }
+        if (n > (SIZE_MAX - HEAD) / sizeof(T)) return false;
+        char *bigger = mem.grow_bytes(block, HEAD + n * sizeof(T));
+        if (!bigger) return false;
+        *(size_t *)bigger = n;
+        l.items = (T *)(bigger + HEAD);
+        return true;
+    }
+
+    // Room for one more: kept out of push (rarely needed), so a loop of
+    // pushes stays small.
+    #if defined(__GNUC__) || defined(__clang__)
+    #define COLD __attribute__((noinline, cold))
+    #define RARELY(x) __builtin_expect(!!(x), 0)
+    #elif defined(_MSC_VER)
+    #define COLD __declspec(noinline)
+    #define RARELY(x) (x)
+    #else
+    #define COLD
+    #define RARELY(x) (x)
+    #endif
+
+    COLD bool grow_one(List *l) {
+        return reserve(l, l.len + 1);
+    }
+
     // After items are taken out: with SHRINK = n (not 0), memory for
     // twice the items when only 1/n of it is used.
     inline void after_take(List *l) {
-        if (SHRINK > 0 && l.cap > 16 && l.len <= l.cap / (SHRINK > 0 ? SHRINK : 1)) {
-            size_t cap = l.len * 2 > 16 ? l.len * 2 : 16;
-            T *items = mem.grow(l.items, cap);
-            if (items) {
-                l.items = items;
-                l.cap = cap;
+        if (SHRINK > 0) {
+            size_t c = cap(l);
+            if (c > 16 && l.len <= c / (SHRINK > 0 ? SHRINK : 1)) {
+                set_cap(l, l.len * 2 > 16 ? l.len * 2 : 16);
             }
         }
     }
 
 }
 
-// Room for at least n items. false if there is no memory (l is as it was).
-bool reserve(List *l, size_t n) {
-    if (n <= l.cap) return true;
-    size_t cap = l.cap ? l.cap : 8;
-    while (cap < n) cap = cap > SIZE_MAX / 2 ? n : cap * 2;
-    T *items = mem.grow(l.items, cap);
-    if (!items) return false;
-    l.items = items;
-    l.cap = cap;
-    return true;
+// How many items fit before it grows.
+inline size_t cap(List *l) {
+    return l.items ? *head(l.items) : 0;
 }
 
-bool push(List *l, T x) {
-    if (l.len == l.cap && !reserve(l, l.len + 1)) return false;
+// Room for at least n items. false if there is no memory (l is as it was).
+bool reserve(List *l, size_t n) {
+    size_t c = cap(l);
+    if (n <= c) return true;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    return set_cap(l, c);
+}
+
+inline bool push(List *l, T x) {
+    if (RARELY(l.len == cap(l)) && !grow_one(l)) return false;
     l.items[l.len++] = x;
     return true;
 }
@@ -96,7 +144,7 @@ inline T *last(List *l) {
 // x at index i (0 .. len), the items from i on move up one.
 bool insert(List *l, size_t i, T x) {
     if (i > l.len) return false;
-    if (l.len == l.cap && !reserve(l, l.len + 1)) return false;
+    if (l.len == cap(l) && !reserve(l, l.len + 1)) return false;
     mem.move(l.items + i + 1, l.items + i, l.len - i);
     l.items[i] = x;
     l.len++;
@@ -148,17 +196,7 @@ inline void clear(List *l) {
 
 // Memory for just len items.
 void shrink(List *l) {
-    if (l.len == 0) {
-        mem.free(l.items);
-        l.items = NULL;
-        l.cap = 0;
-        return;
-    }
-    T *items = mem.grow(l.items, l.len);
-    if (items) {
-        l.items = items;
-        l.cap = l.len;
-    }
+    set_cap(l, l.len);
 }
 
 // The items as a slice (it is no good after the list grows or shrinks).
@@ -167,7 +205,6 @@ inline T[..] slice(List *l) {
 }
 
 void destroy(List *l) {
-    mem.free(l.items);
-    l.items = NULL;
-    l.len = l.cap = 0;
+    set_cap(l, 0);
+    l.len = 0;
 }
