@@ -5,6 +5,8 @@
 
 struct point { int x, y; };
 
+typedef [int]list.List ints;          // receivers work through a typedef
+
 int sum(int s[..]) {
     int t = 0;
     for (size_t i = 0; i < s.len; i++) t += s[i];
@@ -49,5 +51,11 @@ int main(void) {
     pts.pop(&p);
     printf("%d %d %zu\n", p.x, pts.items[0].y, pts.len);
     pts.destroy();
+
+    ints t = {0};
+    t.push(41);
+    t.push(1);
+    printf("%d\n", sum(t.slice()));
+    t.destroy();
     return 0;
 }

@@ -412,14 +412,24 @@ static const node_t *module_function(const type_t **xt, const token_t *name,
     return NULL;
 }
 
+// t, or the module type a typedef of this file stands for (typedef
+// [int]list.List ints;  ->  [int]list.List), or NULL if neither.
+static const type_t *as_module_type(const type_t *t) {
+    for (int step = 0; t && step < 8; step++) {
+        if (type_is_module_type(t)) return t;
+        t = typedef_step(t);
+    }
+    return NULL;
+}
+
 static const node_t *method_of(walker_t *w, const node_t *callee,
                                const type_t **xt, const node_t **gdef,
                                const cl_file_t **owner) {
     *gdef = NULL;
     if (callee->kind != NODE_MEMBER) return NULL;
     const node_t *x = callee->kids[0];       // can be bitset.all too
-    *xt = expr_type(w, x);             // p->set() is the same as p.set()
-    if (!type_is_module_type(*xt)) return NULL;
+    *xt = as_module_type(expr_type(w, x));   // p->set() is the same as p.set()
+    if (!*xt) return NULL;
     return module_function(xt, &w->toks[callee->name], gdef, owner);
 }
 
@@ -435,8 +445,8 @@ static token_t op_name(const token_t *op) {
 static const node_t *op_function(walker_t *w, const node_t *n, const type_t **xt,
                                  const node_t **gdef, const cl_file_t **owner) {
     *gdef = NULL;
-    *xt = expr_type(w, n->kids[0]);
-    if (!type_is_module_type(*xt)) return NULL;
+    *xt = as_module_type(expr_type(w, n->kids[0]));
+    if (!*xt) return NULL;
     token_t name = op_name(&w->toks[n->op]);
     return module_function(xt, &name, gdef, owner);
 }

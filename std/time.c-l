@@ -1,0 +1,45 @@
+// std/time: a clock for measuring (it only goes forward; not the date).
+//
+//     #import std/time
+//
+//     uint64_t start = time.now_ns();
+//     ...
+//     double secs = time.since(start);       // seconds since start
+//     uint64_t ns = time.now_ns() - start;    // or nanoseconds
+#module time
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+// Nanoseconds from some fixed moment (the same for the whole run).
+uint64_t now_ns(void) {
+#if defined(_WIN32)
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    uint64_t whole = (uint64_t)(now.QuadPart / freq.QuadPart);
+    uint64_t part = (uint64_t)(now.QuadPart % freq.QuadPart);
+    return whole * 1000000000ull + part * 1000000000ull / (uint64_t)freq.QuadPart;
+#else
+    struct timespec ts;
+#if defined(CLOCK_MONOTONIC)
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+#elif defined(TIME_MONOTONIC)
+    timespec_get(&ts, TIME_MONOTONIC);
+#else
+    timespec_get(&ts, TIME_UTC);        // (can jump if the date is set)
+#endif
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+// Seconds since start (from now_ns).
+double since(uint64_t start) {
+    return (double)(now_ns() - start) / 1e9;
+}

@@ -1,0 +1,14 @@
+// std/time: the clock goes forward.
+#include <stdio.h>
+
+#import std/time
+
+int main(void) {
+    uint64_t a = time.now_ns();
+    volatile uint64_t x = 0;
+    for (int i = 0; i < 1000000; i++) x += i;
+    uint64_t b = time.now_ns();
+    double s = time.since(a);
+    printf("%d %d %d\n", b > a, s > 0 && s < 10, x > 0);
+    return 0;
+}
