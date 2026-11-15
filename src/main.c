@@ -177,6 +177,7 @@ static char *strip_cl_ext(const char *path) {
 }
 
 int main(int argc, char **argv) {
+    cl_argv0 = argv[0];
     enum clc_mode mode = MODE_BUILD;
     const char *cl_path = NULL;
     const char *opt = NULL;      // -O2 etc., or NULL

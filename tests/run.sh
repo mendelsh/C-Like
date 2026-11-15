@@ -234,7 +234,7 @@ done
 if [ "$ok" -eq 1 ] && ${CC:-cc} -o "$work/clc2" "$work"/*.o > "$work/log" 2>&1; then
     for t in tests/*.c-l; do
         "$CLC" -print-c "$t" > "$work/a.c" 2>&1
-        "$work/clc2" -print-c "$t" > "$work/b.c" 2>&1
+        CLC_HOME=. "$work/clc2" -print-c "$t" > "$work/b.c" 2>&1
         if ! cmp -s "$work/a.c" "$work/b.c"; then
             echo "FAIL validc: clc built through clc writes other C for $t"
             ok=0
@@ -262,7 +262,7 @@ rm -rf "$work"
 mkdir -p "$work"
 ok=1
 count=0
-for f in $(find tests cl -name '*.c-l' | sort) "$WORK"/validc/*.c-l; do
+for f in $(find tests cl std -name '*.c-l' | sort) "$WORK"/validc/*.c-l; do
     "$CLC" -decls "$f" > /dev/null 2> "$work/log"
     code=$?
     if [ "$code" -eq 2 ]; then
@@ -288,7 +288,7 @@ rm -rf "$work"
 cp -R cl "$work"
 if "$CLC" "$work/tokens.c-l" > "$work/log" 2>&1; then
     ok=1
-    for f in $(find tests cl -name '*.c-l' | sort); do
+    for f in $(find tests cl std -name '*.c-l' | sort); do
         "$CLC" -tokens "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
         "$work/tokens" "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
         if ! cmp -s "$work/a.out" "$work/b.out" ||
@@ -323,7 +323,7 @@ strip_lines() {
 }
 ok=1
 count=0
-for f in $(find tests cl -name '*.c-l' -not -path 'tests/errors/*' | sort); do
+for f in $(find tests cl std -name '*.c-l' -not -path 'tests/errors/*' | sort); do
     grep -q 'expand: more than C' "$f" && continue
     "$CLC" -expand "$f" > "$work/b.txt" 2> /dev/null || continue
     CLC_NO_EXPAND=1 "$CLC" -expand "$f" 2> /dev/null | strip_lines > "$work/a.c"

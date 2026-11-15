@@ -3,6 +3,11 @@
 
 #include "load.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <dirent.h>
 #include <limits.h>
 #include <stdio.h>
@@ -536,6 +541,67 @@ static char *module_c_id(program_t *prog, const char *found, const char *base,
     return id;
 }
 
+const char *cl_argv0;
+
+// The clc program's full path, or NULL.
+static char *exe_path(void) {
+#if defined(_WIN32)
+    char buf[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, buf, sizeof buf);
+    if (n > 0 && n < sizeof buf) {
+        for (DWORD i = 0; i < n; i++) {
+            if (buf[i] == '\\') buf[i] = '/';
+        }
+        return copy_string(buf, n);
+    }
+#elif defined(__APPLE__)
+    char buf[PATH_MAX];
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        char *r = realpath(buf, NULL);
+        if (r) return r;
+    }
+#elif defined(__linux__)
+    char *r = realpath("/proc/self/exe", NULL);
+    if (r) return r;
+#endif
+    if (cl_argv0 && strchr(cl_argv0, '/')) return realpath(cl_argv0, NULL);
+    return NULL;
+}
+
+// clc's folder with std/ in it: CLC_HOME, else next to the clc program,
+// one folder up (build/clc in clc's own folder), or ../lib/clc (an
+// installed bin/clc). NULL if none has std/.
+static char *find_home(void) {
+    const char *env = getenv("CLC_HOME");
+    if (env && *env) {
+        char *r = realpath(env, NULL);
+        return r ? r : copy_string(env, strlen(env));
+    }
+    char *exe = exe_path();
+    if (!exe) return NULL;
+    char *dir = dir_of(exe);
+    free(exe);
+    static const char *const tries[] = {"", "/..", "/../lib/clc"};
+    for (size_t k = 0; k < sizeof tries / sizeof tries[0]; k++) {
+        strbuf_t b = {0};
+        strbuf_add_str(&b, dir);
+        strbuf_add_str(&b, tries[k]);
+        size_t base_len = b.len;
+        strbuf_add_str(&b, "/std");
+        if (is_folder(b.data)) {
+            b.data[base_len] = '\0';
+            char *r = realpath(b.data, NULL);
+            strbuf_free(&b);
+            free(dir);
+            return r;
+        }
+        strbuf_free(&b);
+    }
+    free(dir);
+    return NULL;
+}
+
 // #import path in f (tokens first .. name: net/http): loads path.c-l or
 // the folder path/, looking next to f, then in the project root, then in
 // each -M folder (and CLC_PATH).
@@ -547,10 +613,21 @@ static cl_file_t *load_import(program_t *prog, cl_file_t *f,
     for (const token_t *t = first; t <= name; t++) strbuf_add(&rel, t->start, t->len);
 
     char *here = dir_of(f->path);
-    size_t base_count = 2 + prog->lib_count;
+    // std/...: only clc's own (no project can have another std)
+    int is_std = rel.len > 4 && strncmp(rel.data, "std/", 4) == 0;
+    if (is_std && !prog->home) {
+        error_at(f, at, "can't find clc's std folder: it is looked for next "
+                 "to the clc program and one folder up (or set CLC_HOME to "
+                 "the folder that has std/ in it)");
+        free(here);
+        strbuf_free(&rel);
+        return NULL;
+    }
+    size_t base_count = is_std ? 1 : 2 + prog->lib_count;
     for (size_t b = 0; b < base_count; b++) {
-        const char *base = b == 0 ? here : b == 1 ? prog->root_dir : prog->lib_dirs[b - 2];
-        if (b == 1 && strcmp(base, here) == 0) continue;   // the same folder
+        const char *base = is_std ? prog->home : b == 0 ? here : b == 1
+                           ? prog->root_dir : prog->lib_dirs[b - 2];
+        if (!is_std && b == 1 && strcmp(base, here) == 0) continue;   // the same folder
         strbuf_t p = {0};
         if (*base) {
             strbuf_add_str(&p, base);
@@ -584,10 +661,15 @@ static cl_file_t *load_import(program_t *prog, cl_file_t *f,
             return m;
         }
     }
-    char msg[PATH_MAX + 256];
-    snprintf(msg, sizeof msg, "can't find %s: no %s%s or folder %s/ next to "
-             "this file, in the project root, or in a -M folder", rel.data,
-             rel.data, CL_EXT, rel.data);
+    char msg[2 * PATH_MAX + 256];
+    if (is_std) {
+        snprintf(msg, sizeof msg, "can't find %s: clc's std has no %s%s (in %s)",
+                 rel.data, rel.data, CL_EXT, prog->home);
+    } else {
+        snprintf(msg, sizeof msg, "can't find %s: no %s%s or folder %s/ next to "
+                 "this file, in the project root, or in a -M folder", rel.data,
+                 rel.data, CL_EXT, rel.data);
+    }
     error_at(f, at, msg);
     free(here);
     strbuf_free(&rel);
@@ -908,6 +990,7 @@ int load_program(const char *path, program_t *prog, int methods) {
         free(p);
         prog->root_real = realpath(*prog->root_dir ? prog->root_dir : ".", NULL);
     }
+    prog->home = find_home();                    // std/
     // library folders: -M dir (already in lib_dirs), then CLC_PATH (a:b)
     const char *env = getenv("CLC_PATH");
     while (env && *env) {
@@ -940,6 +1023,8 @@ int load_program(const char *path, program_t *prog, int methods) {
 }
 
 void program_free(program_t *prog) {
+    free(prog->home);
+    prog->home = NULL;
     for (size_t i = 0; i < prog->lib_count; i++) free(prog->lib_dirs[i]);
     free(prog->lib_dirs);
     free(prog->root_dir);

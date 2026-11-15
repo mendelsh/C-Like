@@ -199,6 +199,8 @@ typedef struct {
                          // load_program)
     char **lib_dirs;     // -M folders, then CLC_PATH's (new strings; set
     size_t lib_count;    // the -M ones before load_program)
+    char *home;          // clc's folder with std/ in it (or NULL): a
+                         // #import std/x is std/x.c-l there
     char *root_dir;      // the project root: the folder of the file given
     char *root_real;     // to clc (as given, and its full path)
 } program_t;
@@ -214,3 +216,7 @@ typedef struct {
 int load_program(const char *path, program_t *prog, int methods);
 
 void program_free(program_t *prog);
+
+// The path of the clc program (main sets it from argv[0]; the system's
+// own answer is used where there is one). Used to find std/.
+extern const char *cl_argv0;

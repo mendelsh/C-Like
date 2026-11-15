@@ -1,0 +1,21 @@
+// std/hash: rapidhash in c-like (the same numbers as rapidhash.h).
+#include <stdio.h>
+#include <string.h>
+
+#import std/hash
+
+int main(void) {
+    const char *s = "hello world, this is a longer text that goes past 112 "
+                    "bytes so the long loop runs too, and then some more text here!!";
+    printf("%016llx %016llx %016llx %016llx\n",
+           (unsigned long long)hash.bytes("abc", 3, 0),
+           (unsigned long long)hash.str(s, 7),
+           (unsigned long long)hash.bytes("", 0, 0),
+           (unsigned long long)hash.bytes(s, 20, 0));
+    char copy[8] = "apple";
+    printf("%d %d %d %d\n", hash.str_eq("apple", copy), hash.str_eq("apple", "pear"),
+           hash.str_eq(NULL, NULL), hash.str_eq(NULL, "x"));
+    printf("%d %d\n", hash.float_bits(0.0) == hash.float_bits(-0.0),
+           hash.u64(1, 0) != hash.u64(2, 0));
+    return 0;
+}

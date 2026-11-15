@@ -1,0 +1,342 @@
+// std/map: a hash map (by Mendel Shperber), with open addressing: a key
+// goes in the first free slot from its home slot (its hash). Per slot, a
+// "used" bit, a "passed" bit (some key walked past it, so a search can't
+// stop there) and the top 8 bits of its hash (a fingerprint: most other
+// keys are skipped without comparing them).
+//
+//     #import std/map
+//
+//     bool int_eq(const int *a, const int *b) { return *a == *b; }
+//     uint64_t int_hash(const int *k) { return hash.u64(*k, 0); }
+//
+//     [int, int, int_eq, int_hash]map.Map *m = map.create_map();
+//     m.add(&key, &value);        // false if key is there (or no memory)
+//     m.insert(&key, &value);     // adds or replaces
+//     m.get(&key, &value);        // true if found (value: a copy)
+//     m.get_ptr(&key);            // a pointer to the value, or NULL
+//     m.remove(&key);
+//     m.count, m.capacity
+//     m.destroy();
+//
+// add and insert may grow the map: they take &m (the receiver does that),
+// and the old block is freed (another copy of the old pointer is no good
+// after that; a pointer from get_ptr too).
+#module map
+
+#generic K, V, Eq_func, Hash_func
+
+#include <stdlib.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
+static {
+
+    #define MIN_CAPACITY 64
+
+    struct Bit_pair {
+        uint64_t used;     // Bitset to track occupied slots
+        uint64_t passed;   // Bitset to track passed slots (for probing)
+    };
+
+    inline void used_set(Map *m, size_t i) {
+        m.bits[i >> 6].used |= 1ull << (i & 63);
+    }
+
+    inline void used_clear(Map *m, size_t i) {
+        m.bits[i >> 6].used &= ~(1ull << (i & 63));
+    }
+
+    inline void passed_set(Map *m, size_t i) {
+        m.bits[i >> 6].passed |= 1ull << (i & 63);
+    }
+
+    inline void passed_clear(Map *m, size_t i) {
+        m.bits[i >> 6].passed &= ~(1ull << (i & 63));
+    }
+
+    // the index of the lowest 1 bit (x is not 0)
+    inline size_t lsb(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return (size_t)__builtin_ctzll(x);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+        unsigned long i;
+        _BitScanForward64(&i, x);
+        return i;
+#else
+        size_t i = 0;
+        while (!(x & 1)) {
+            x >>= 1;
+            i++;
+        }
+        return i;
+#endif
+    }
+
+    inline bool is_power_of_two(size_t x) {
+        return (x != 0) && ((x & (x - 1)) == 0);
+    }
+
+    inline size_t make_power_of_two(size_t x) {
+        if (x < MIN_CAPACITY) return MIN_CAPACITY;
+        if (is_power_of_two(x)) return x;
+
+        size_t size = sizeof(size_t);
+        for (size_t i = 1; i < size * 8; i <<= 1) {
+            x |= x >> i;
+        }
+        return x + 1;
+    }
+
+}
+
+struct Map {
+    size_t count, capacity;
+    Bit_pair *bits;
+    uint8_t *fp;            // Array to store fingerprints of the hashed keys
+    uint8_t *passed_counts; // Array to track the number of passed slots for each bucket
+    K *keys;
+    V *values;
+};
+
+// Reads 64 bits of both bitsets starting at slot i, wrapping around the end.
+static inline void pair_window(const Map *m, size_t i, uint64_t *used, uint64_t *passed) {
+    size_t w = i >> 6;
+    size_t s = i & 63;
+    const Bit_pair *a = &m.bits[w];
+    *used = a.used >> s;
+    *passed = a.passed >> s;
+    if (s != 0) {
+        size_t nwords = m.capacity >> 6;
+        const Bit_pair *b = &m.bits[(w + 1) & (nwords - 1)];
+        *used |= b.used << (64 - s);
+        *passed |= b.passed << (64 - s);
+    }
+}
+
+static bool find(const Map *m, const K *key, uint64_t hash, size_t *out_w_idx) {
+    size_t mask = m.capacity - 1;
+    size_t home = hash & mask;
+    uint8_t fp = (uint8_t)(hash >> 56); // fingerprint is the top 8 bits of the hash
+
+    for (size_t base = 0; base < m.capacity; base += 64) {
+        size_t start = (home + base) & mask;
+        uint64_t used, passed;
+        pair_window(m, start, &used, &passed);
+
+        uint64_t stop = ~passed;
+        if (stop != 0) {
+            used &= stop ^ (stop - 1); // keep slots up to the first stop
+        }
+
+        while (used != 0) {
+            size_t i = (start + lsb(used)) & mask;
+            if (m.fp[i] == fp && Eq_func(&m.keys[i], key)) {
+                *out_w_idx = i;
+                return true;
+            }
+            used &= used - 1; // clear the lsb
+        }
+
+        if (stop != 0) {
+            return false; // found a stop, so the key is not in the map
+        }
+    }
+
+    return false; // full loop without finding a stop, key not found
+}
+
+static inline size_t align_up(size_t x, size_t a) { // a must be a power of two
+    return (x + a - 1) & ~(a - 1);
+}
+
+Map *create_map(size_t cap = MIN_CAPACITY) {
+    cap = make_power_of_two(cap);
+    size_t nwords = cap >> 6;
+
+    size_t bits_off   = align_up(sizeof(Map), alignof(Bit_pair));
+    size_t keys_off   = align_up(bits_off + sizeof(Bit_pair) * nwords, alignof(K));
+    size_t values_off = align_up(keys_off + sizeof(K) * cap, alignof(V));
+    size_t fp_off     = values_off + sizeof(V) * cap; // bytes need no alignment
+    size_t counts_off = fp_off + cap;
+    size_t total      = counts_off + cap;
+
+    uint8_t *block = calloc(1, total);
+    if (!block) {
+        return NULL;
+    }
+
+    Map *m = (Map *)block;
+    m.capacity = cap;
+    m.bits = (Bit_pair *)(block + bits_off);
+    m.keys = (K *)(block + keys_off);
+    m.values = (V *)(block + values_off);
+    m.fp = block + fp_off;
+    m.passed_counts = block + counts_off;
+    return m;
+}
+
+void destroy(Map *m) {
+    if (!m) return;
+    free(m);
+}
+
+bool get(const Map *m, const K *key, V *out_value = NULL) {
+    uint64_t hash = Hash_func(key);
+    size_t idx;
+    if (find(m, key, hash, &idx)) {
+        if (out_value) {
+            *out_value = m.values[idx];
+        }
+        return true;
+    }
+    return false;
+}
+
+// UNSAFE: returns the pointer to the value in the map, or NULL if not found.
+// the caller must ensure that the map is not modified or grown while using this pointer.
+// for example, calling add() on the map may grow the map and invalidate the pointer returned by get_ptr().
+V *get_ptr(const Map *m, const K *key) {
+    uint64_t hash = Hash_func(key);
+    size_t idx;
+    if (find(m, key, hash, &idx)) {
+        return &m.values[idx];
+    }
+    return NULL;
+}
+
+static
+#macro ITERATE_I(m, i, code)
+    size_t _nwords = m.capacity >> 6;
+    for (size_t _w_i = 0; _w_i < _nwords; _w_i++) {
+        uint64_t _used = m.bits[_w_i].used;
+        while (_used) {
+            size_t i = 64 * _w_i + lsb(_used);
+            code
+            _used &= _used - 1;
+        }
+    }
+#endmacro
+
+// Distance from home to the first free slot.
+static size_t find_free(const Map *m, size_t home) {
+    size_t mask = m.capacity - 1;
+    for (size_t base = 0; base < m.capacity; base += 64) {
+        uint64_t used, passed;
+        pair_window(m, (home + base) & mask, &used, &passed);
+        uint64_t free = ~used;
+        if (free) {
+            return base + lsb(free);
+        }
+    }
+    return ~((size_t)0); // max size_t. unreachable while the load stays under 80%.
+}
+
+// Stores a key that is NOT already in the map. Does no search for it.
+// Returns false if the map has to grow first.
+static bool try_put(Map *m, const K *key, const V *value, uint64_t hash) {
+    if (m.count + 1 > m.capacity - m.capacity / 5) { // if pass 80% load
+        return false;
+    }
+
+    size_t mask = m.capacity - 1;
+    size_t home = hash & mask;
+    size_t dist = find_free(m, home);
+
+    // mark every slot this key walks past
+    for (size_t d = 0; d < dist; d++) {
+        size_t i = (home + d) & mask;
+        if (m.passed_counts[i] != 255) {
+            m.passed_counts[i] += 1;
+        }
+        passed_set(m, i);
+    }
+
+    size_t i = (home + dist) & mask;
+    used_set(m, i);
+    m.fp[i] = (uint8_t)(hash >> 56);
+    m.keys[i] = *key;
+    m.values[i] = *value;
+    m.count += 1;
+    return true;
+}
+
+// Replaces *m with a map of twice the capacity. The old map is freed,
+// so any other copy of the old pointer is invalid after this.
+static bool grow(Map **m) {
+    Map *old = *m;
+    Map *new_map = create_map(old.capacity << 1);
+    if (!new_map) {
+        return false; // old map is left untouched
+    }
+
+    ITERATE_I(old, i, {
+        K *key = &old.keys[i];
+        V *value = &old.values[i];
+        uint64_t h = Hash_func(key);
+
+        try_put(new_map, key, value, h); // cannot fail: new map is at most 40% full
+    })
+
+    *m = new_map;
+    free(old);
+    return true;
+}
+
+static bool put_new(Map **m, const K *key, const V *value, uint64_t h) {
+    if (!try_put(*m, key, value, h)) { // need to grow
+        if (!grow(m)) {
+            return false;
+        }
+        try_put(*m, key, value, h);
+    }
+    return true;
+}
+
+// Returns false if the key already exists (or on out of memory).
+bool add(Map **m, const K *key, const V *value) {
+    uint64_t h = Hash_func(key);
+    size_t idx;
+    if (find(*m, key, h, &idx)) {
+        return false;
+    }
+    return put_new(m, key, value, h);
+}
+
+// Adds the key, or replaces its value if it exists.
+bool insert(Map **m, const K *key, const V *value) {
+    uint64_t h = Hash_func(key);
+    size_t idx;
+    if (find(*m, key, h, &idx)) {
+        (*m).values[idx] = *value;
+        return true;
+    }
+    return put_new(m, key, value, h);
+}
+
+bool remove(Map *m, const K *key) {
+    uint64_t h = Hash_func(key);
+    size_t i;
+    if (!find(m, key, h, &i)) {
+        return false;
+    }
+
+    size_t mask = m.capacity - 1;
+    size_t home = h & mask;
+    size_t dist = (i - home) & mask;
+
+    // unmark the same slots that try_put marked for this key
+    for (size_t d = 0; d < dist; d++) {
+        size_t i = (home + d) & mask;
+        if (m.passed_counts[i] != 255) {
+            m.passed_counts[i] -= 1;
+            if (!m.passed_counts[i]) {
+                passed_clear(m, i);
+            }
+        }
+    }
+
+    used_clear(m, i);
+    m.count -= 1;
+    return true;
+}

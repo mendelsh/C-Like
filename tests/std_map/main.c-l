@@ -1,0 +1,83 @@
+// std/map with its eq and hash given (your own functions)
+#import std/map
+#include <stdio.h>
+#include <string.h>
+
+// --- int keys ---
+bool int_eq(const int *a, const int *b) { return *a == *b; }
+uint64_t int_hash(const int *k) { return (uint64_t)*k * 0x9E3779B97F4A7C15ull; }
+
+// --- string keys ---
+bool str_eq(char *const *a, char *const *b) { return strcmp(*a, *b) == 0; }
+uint64_t str_hash(char *const *k) {
+    uint64_t h = 1469598103934665603ull;            // FNV-1a
+    for (const char *c = *k; *c; c++) h = (h ^ (uint8_t)*c) * 1099511628211ull;
+    return h;
+}
+
+int failed = 0;
+
+#macro CHECK(cond)
+    if (!(cond)) {
+        printf("FAIL line %d: %s\n", __LINE__, #cond);
+        failed++;
+    }
+#endmacro
+
+int main(void) {
+    [int, int, int_eq, int_hash]map.Map *m = map.create_map();
+
+    // add 10000 keys (the map grows on the way)
+    for (int i = 0; i < 10000; i++) {
+        int v = i * 2;
+        CHECK(m.add(&i, &v));
+    }
+    CHECK(m.count == 10000);
+
+    // every key is there, with its value
+    for (int i = 0; i < 10000; i++) {
+        int v = -1;
+        CHECK(m.get(&i, &v) && v == i * 2);
+    }
+
+    // missing keys
+    int k = 10000;
+    CHECK(!m.get(&k));
+    k = -5;
+    CHECK(!m.get(&k));
+
+    // add of a key that is there fails; insert replaces its value
+    k = 7;
+    int v = 123;
+    CHECK(!m.add(&k, &v));
+    CHECK(m.insert(&k, &v));
+    CHECK(*m.get_ptr(&k) == 123);
+
+    // remove the even keys
+    for (int i = 0; i < 10000; i += 2) CHECK(m.remove(&i));
+    CHECK(m.count == 5000);
+    for (int i = 0; i < 10000; i++) CHECK(m.get(&i) == (i % 2 == 1));
+    k = 2;
+    CHECK(!m.remove(&k));                              // already gone
+
+    // put them back
+    for (int i = 0; i < 10000; i += 2) CHECK(m.add(&i, &i));
+    CHECK(m.count == 10000);
+    m.destroy();
+
+    // string keys
+    [char *, int, str_eq, str_hash]map.Map *s = map.create_map();
+    char *words[] = {"apple", "banana", "cherry"};
+    for (int i = 0; i < 3; i++) s.add(&words[i], &i);
+    char key[] = "banana";                             // other memory, same text
+    char *kp = key;
+    int out = -1;
+    CHECK(s.get(&kp, &out) && out == 1);
+    kp = "grape";
+    CHECK(!s.get(&kp));
+    s.destroy();
+
+    if (failed) printf("%d checks failed\n", failed);
+    else printf("all checks passed\n");
+    return failed != 0;
+}
