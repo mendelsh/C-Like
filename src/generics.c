@@ -259,7 +259,31 @@ typedef struct {
     size_t item;          // index of the top-level item being walked
     int in_generic;       // inside a generic's body
     int failed;
+    size_t *locals;       // parameters and local variables in scope (their
+    size_t local_count;   // name tokens): they hide a generic's name
+    size_t local_cap;
+    int in_function;
 } walker_t;
+
+static void add_local(walker_t *w, size_t tok) {
+    if (w->local_count == w->local_cap) {
+        w->local_cap = w->local_cap ? w->local_cap * 2 : 16;
+        w->locals = realloc(w->locals, w->local_cap * sizeof *w->locals);
+        if (!w->locals) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+    }
+    w->locals[w->local_count++] = tok;
+}
+
+static int is_local(const walker_t *w, size_t tok) {
+    const token_t *t = &w->f->tokens.items[tok];
+    for (size_t i = w->local_count; i > 0; i--) {
+        if (same_text(&w->f->tokens.items[w->locals[i - 1]], t)) return 1;
+    }
+    return 0;
+}
 
 static void fail(walker_t *w, size_t tok, const char *msg) {
     if (!w->failed) error_at(w->f, tok, msg);
@@ -679,7 +703,7 @@ static void visit(walker_t *w, node_t *n) {
     case NODE_NAME: {
         const cl_file_t *owner;
         const token_t *t = &f->tokens.items[n->first];
-        if (generic_lookup(f, n->first, 0, &owner)) {
+        if (!is_local(w, n->first) && generic_lookup(f, n->first, 0, &owner)) {
             char msg[256];
             snprintf(msg, sizeof msg, "%.*s is generic: write which version, "
                      "like [int]%.*s(...)", (int)t->len, t->start,
@@ -696,7 +720,7 @@ static void visit(walker_t *w, node_t *n) {
         }
         // max(a, b): types.c works out T from the arguments
         const cl_file_t *owner;
-        if (n->kids[0]->kind == NODE_NAME &&
+        if (n->kids[0]->kind == NODE_NAME && !is_local(w, n->kids[0]->first) &&
             generic_lookup(f, n->kids[0]->first, 0, &owner)) {
             for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
             return;
@@ -731,10 +755,31 @@ static void visit(walker_t *w, node_t *n) {
     }
     case NODE_DECL:
         if (decl_use(w, n, n->first, n->last + 1)) n->flags |= NODE_CLIKE;
-        break;
-    case NODE_FUNC:                      // its head, up to the body's {
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (w->in_function) {                    // its names, from here on
+            for (size_t i = 0; i < n->name_count; i++) add_local(w, n->names[i]);
+        }
+        return;
+    case NODE_FUNC: {                    // its head, up to the body's {
         if (decl_use(w, n, n->first, n->kids[0]->first)) n->flags |= NODE_CLIKE;
-        break;
+        for (size_t i = 0; n->defaults && i < n->param_count; i++) {
+            if (n->defaults[i]) visit(w, n->defaults[i]);
+        }
+        size_t mark = w->local_count;
+        for (size_t i = 0; i < n->name_count; i++) add_local(w, n->names[i]);
+        w->in_function++;
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        w->in_function--;
+        w->local_count = mark;
+        return;
+    }
+    case NODE_BLOCK:
+    case NODE_FOR: {                     // their locals end with them
+        size_t mark = w->local_count;
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        w->local_count = mark;
+        return;
+    }
     default:
         break;
     }
@@ -745,13 +790,14 @@ static void visit(walker_t *w, node_t *n) {
 }
 
 int generic_versions(cl_file_t *f) {
-    walker_t w = {f, 0, 0, 0};
+    walker_t w = {f, 0, 0, 0, NULL, 0, 0, 0};
     for (size_t i = 0; i < f->tree->kid_count; i++) {
         node_t *item = f->tree->kids[i];
         w.item = i;
         w.in_generic = item->kind == NODE_GENERIC_DEF;
         visit(&w, item);
     }
+    free(w.locals);
     return !w.failed;
 }
 

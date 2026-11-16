@@ -1,0 +1,3 @@
+#import m
+#include <stdio.h>
+int main(void) { printf("%d %d\n", m.twice(3), m.other(4)); return 0; }

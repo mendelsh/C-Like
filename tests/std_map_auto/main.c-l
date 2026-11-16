@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #import std/map
+#import std/hash
 
 struct point { int x, y; };
 
@@ -33,6 +34,12 @@ int main(void) {
     names.add(&a, &home);
     printf("%s %d\n", *names.get_ptr(&b), names.get(&c));
     names.free();
+
+    // all four written in the type, the default ones too
+    [int, int, [int]hash.eq, [int]hash.of]map.Map *all = map.create_map();
+    all.add(&k, &k);
+    printf("%zu\n", all.count);
+    all.free();
 
     // the types written at the call: the rest are the defaults
     [int, int]map.Map *same = [int, int]map.create_map();

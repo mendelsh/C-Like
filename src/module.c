@@ -914,6 +914,9 @@ static void visit(renamer_t *r, const node_t *n) {
     switch (n->kind) {
     case NODE_FUNC: {
         const node_t *body = n->kids[0];
+        // its own name first: a parameter named like it (int twice(int
+        // twice)) hides it only inside
+        if (n->name != NO_TOKEN) rename_tok(r, n->name);
         for (size_t i = 0; i < n->name_count; i++) add_local(r, n->names[i]);
         scan_tokens(r, n->first, body->first, NULL, NO_TOKEN);
         r->in_function++;

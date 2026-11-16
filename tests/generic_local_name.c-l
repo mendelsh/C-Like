@@ -1,0 +1,17 @@
+// A local variable or parameter named like a generic function hides it
+// inside its block (no "is generic" error for it).
+#include <stdio.h>
+[T] T biggest(T a, T b) { return a > b ? a : b; }
+int f(int biggest) { return biggest + 1; }
+int main(void) {
+    int x = biggest(2, 5);
+    {
+        double biggest = 1.5;
+        printf("%g ", biggest);
+    }
+    for (int biggest = 0; biggest < 1; biggest++) printf("%d ", biggest);
+    int y = biggest(7, 3);
+    int biggest = x;
+    printf("%d %d %d\n", biggest, f(biggest), y);
+    return 0;
+}

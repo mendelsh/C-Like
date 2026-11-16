@@ -1,0 +1,5 @@
+// A parameter named like its own function (int twice(int twice)): the
+// function is still the module's (renamed), the name inside is the parameter.
+#module m
+int twice(int twice) { return twice * 2; }
+int other(int x) { return twice(x); }
