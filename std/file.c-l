@@ -1,0 +1,146 @@
+// std/file: files. Read and fill take slices (any memory: an array, a
+// list, an arena's); only line() grows a list (a line can be any length).
+//
+//     #import std/file
+//
+//     char data[..] = file.read_all("notes.txt");   // ptr NULL if it can't
+//     ...
+//     mem.free(data.ptr);
+//     file.write_all("out.txt", data);
+//
+//     file.File f = file.open("big.log", "r");      // NULL if it can't
+//     char buf[65536];
+//     char got[..];
+//     while ((got = f.read(buf)).len > 0) ...        // the part of buf filled
+//     f.close();
+//
+//     str.Buf line = {};
+//     while (f.line(&line)) ...                       // one line, no '\n'
+//     line.free();
+//
+//     str.Str part;
+//     while (f.line_into(buf, &part)) ...             // into your memory
+//
+// A File is C's FILE * (with receivers), so C code can use it too.
+// Paths and modes are strings (a literal works); at most 4095 chars.
+#module file
+
+#import std/str
+#import std/mem
+#import c
+#include <stdio.h>
+#include <string.h>
+
+typedef FILE *File;
+
+static {
+
+    #define PATH_LEN 4096
+
+    // s with a '\0' after it, in buf (false if it doesn't fit)
+    bool c_text(const char s[..], char *buf, size_t size) {
+        if (s.len >= size || (s.len && memchr(s.ptr, '\0', s.len))) return false;
+        if (s.len) memcpy(buf, s.ptr, s.len);
+        buf[s.len] = '\0';
+        return true;
+    }
+
+}
+
+// mode: like C's fopen ("r", "w", "a", "rb", ...). NULL if it can't.
+File open(const char path[..], const char mode[..]) {
+    char p[PATH_LEN], m[16];
+    if (!c_text(path, p, sizeof p) || !c_text(mode, m, sizeof m)) return NULL;
+    return c.fopen(p, m);
+}
+
+// false if what was written couldn't all be saved.
+bool close(File f) {
+    return f && c.fclose(f) == 0;
+}
+
+// Up to buf.len bytes into buf: the part filled (empty at the end, or on
+// an error).
+char[..] read(File f, char buf[..]) {
+    size_t n = buf.len ? c.fread(buf.ptr, 1, buf.len, f) : 0;
+    return buf[0..n];
+}
+
+// false if it couldn't all be written.
+bool write(File f, const char s[..]) {
+    return s.len == 0 || c.fwrite(s.ptr, 1, s.len, f) == s.len;
+}
+
+// The next line into *out (its old text is replaced; no '\n', and no
+// '\r' before it). false at the end (when nothing is left).
+bool line(File f, str.Buf *out) {
+    out.clear();
+    int ch;
+    bool any = false;
+    while ((ch = c.getc(f)) != EOF) {
+        any = true;
+        if (ch == '\n') break;
+        out.push((char)ch);
+    }
+    if (out.len > 0 && (*out)[out.len - 1] == '\r') out.pop();
+    return any;
+}
+
+// The next line into buf: *part is the part of buf it is in (no '\n'). false
+// at the end, or if the line doesn't fit (then *part is what fit, and the
+// rest of the line is skipped).
+bool line_into(File f, char buf[..], str.Str *part) {
+    size_t n = 0;
+    int ch;
+    bool any = false, fits = true;
+    while ((ch = c.getc(f)) != EOF) {
+        any = true;
+        if (ch == '\n') break;
+        if (n < buf.len) buf[n++] = (char)ch;
+        else fits = false;
+    }
+    if (n > 0 && buf[n - 1] == '\r') n--;
+    *part = buf[0..n];
+    return any && fits;
+}
+
+// All of a file. Free it with mem.free(data.ptr). ptr NULL if it can't
+// be read.
+char[..] read_all(const char path[..]) {
+    char data[..] = {};
+    File f = open(path, "rb");
+    if (!f) return data;
+    size_t cap = 4096, len = 0;
+    char *p = mem.alloc(cap);
+    while (p) {
+        if (len == cap) {
+            char *bigger = cap <= SIZE_MAX / 2 ? mem.grow(p, cap * 2) : NULL;
+            if (!bigger) {
+                mem.free(p);
+                p = NULL;
+                break;
+            }
+            p = bigger;
+            cap *= 2;
+        }
+        size_t got = c.fread(p + len, 1, cap - len, f);
+        len += got;
+        if (got == 0) break;
+    }
+    bool bad = c.ferror(f) != 0;
+    c.fclose(f);
+    if (!p || bad) {
+        mem.free(p);
+        return data;
+    }
+    data = p[0..len];
+    return data;
+}
+
+// data as the whole file at path (made or replaced). false if it can't.
+bool write_all(const char path[..], const char data[..]) {
+    File f = open(path, "wb");
+    if (!f) return false;
+    bool ok = write(f, data);
+    return close(f) && ok;
+}

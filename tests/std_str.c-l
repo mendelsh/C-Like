@@ -62,6 +62,16 @@ int main(void) {
     printf("%zu\n", str.from_c("four").len);
     b.free();
 
+    // numbers into your own memory
+    char tmp[32], tiny[2];
+    str.Str n1 = str.put_int(tmp, -1234567);
+    str.Str n2 = str.put_float(tmp[16..], 2.5);
+    str.Str n3 = str.put_uint(tiny, 999);              // doesn't fit: empty
+    str.print(n1);
+    str.print(" ");
+    str.println(n2);
+    printf("%zu\n", n3.len);
+
     // strings as map keys
     [str.Str, int]map.Map *m = map.create_map();
     str.Str one = "one", two = "two";

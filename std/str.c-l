@@ -31,6 +31,8 @@
 //     numbers    to_int, to_uint, to_float  (false if it isn't one)
 //     change     lower, upper               (ASCII, in place: char[..])
 //     build      add, add_char, add_int, add_uint, add_float (onto a Buf)
+//     numbers    put_int, put_uint, put_float: into your own char[..], the
+//                part filled (nothing allocated; a Buf's add_int uses it)
 //     C          from_c (a C string -> Str), c (a Buf -> a C string)
 //     output     print, println, write
 #module str
@@ -232,28 +234,59 @@ Buf add_char(Buf b, char c) {
 
 Buf add_int(Buf b, int64_t n) {
     char tmp[24];
-    int len = snprintf(tmp, sizeof tmp, "%lld", (long long)n);
-    b.append(tmp[0..(size_t)len]);
+    b.append(put_int(tmp, n));
     return b;
 }
 
 Buf add_uint(Buf b, uint64_t n) {
     char tmp[24];
-    int len = snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)n);
-    b.append(tmp[0..(size_t)len]);
+    b.append(put_uint(tmp, n));
     return b;
 }
 
-// The shortest text that reads back as the same double (%.17g at most).
+// The shortest text that reads back as the same double.
 Buf add_float(Buf b, double d) {
+    char tmp[32];
+    b.append(put_float(tmp, d));
+    return b;
+}
+
+// --- numbers into your memory (nothing allocated): the part of buf that
+// was filled, or empty if it doesn't fit (24 chars always do; floats 32)
+
+Str put_int(char buf[..], int64_t n) {
+    char tmp[24];
+    int len = snprintf(tmp, sizeof tmp, "%lld", (long long)n);
+    return put_text(buf, tmp, (size_t)len);
+}
+
+Str put_uint(char buf[..], uint64_t n) {
+    char tmp[24];
+    int len = snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)n);
+    return put_text(buf, tmp, (size_t)len);
+}
+
+// The shortest text that reads back as the same double (%.17g at most).
+Str put_float(char buf[..], double d) {
     char tmp[32];
     int len = 0;
     for (int digits = 1; digits <= 17; digits++) {
         len = snprintf(tmp, sizeof tmp, "%.*g", digits, d);
         if (strtod(tmp, NULL) == d) break;
     }
-    b.append(tmp[0..(size_t)len]);
-    return b;
+    return put_text(buf, tmp, (size_t)len);
+}
+
+static {
+
+    // len chars of tmp into buf: the part filled (empty if too small)
+    Str put_text(char buf[..], const char *tmp, size_t len) {
+        Str none = {};
+        if (len > buf.len) return none;
+        memcpy(buf.ptr, tmp, len);
+        return buf[0..len];
+    }
+
 }
 
 // --- C strings ---

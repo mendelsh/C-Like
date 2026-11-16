@@ -1,0 +1,61 @@
+// std/file: whole files, chunks, lines (into a list, or your memory).
+#include <stdio.h>
+
+#import std/file
+#import std/str
+#import std/mem
+
+int main(void) {
+    const char path[..] = "build/std_file_test.txt";
+    printf("%d\n", file.write_all(path, "one\ntwo\r\n\nfour, a longer line\nlast"));
+
+    char data[..] = file.read_all(path);
+    printf("%zu %d\n", data.len, str.ends_with(data, "last"));
+    mem.free(data.ptr);
+
+    file.File f = file.open(path, "r");
+    str.Buf line = {};
+    int n = 0;
+    while (f.line(&line)) {
+        printf("[%.*s]", (int)line.len, line.ptr);
+        n++;
+    }
+    printf(" %d\n", n);
+    line.free();
+    f.close();
+
+    // into a small buffer of your own: a line that doesn't fit is false
+    f = file.open(path, "r");
+    char small[8];
+    str.Str part;
+    for (int i = 0; i < 5; i++) {
+        bool ok = f.line_into(small, &part);
+        printf("%d:%.*s ", ok, (int)part.len, part.ptr);
+    }
+    printf("%d\n", f.line_into(small, &part));
+    f.close();
+
+    // chunks
+    f = file.open(path, "rb");
+    char buf[10];
+    char got[..];
+    size_t total = 0;
+    int chunks = 0;
+    while ((got = f.read(buf)).len > 0) {
+        total += got.len;
+        chunks++;
+    }
+    f.close();
+    printf("%zu %d\n", total, chunks);
+
+    // appending, and what can't be opened
+    f = file.open(path, "a");
+    f.write("\nmore");
+    f.close();
+    data = file.read_all(path);
+    printf("%d %d %d\n", str.ends_with(data, "last\nmore"), file.open("no/such/dir/x", "r") == NULL,
+           file.read_all("no/such/file").ptr == NULL);
+    mem.free(data.ptr);
+    remove("build/std_file_test.txt");
+    return 0;
+}
