@@ -1,0 +1,12 @@
+// A struct with no fields holds nothing: it is not written to C (C has no
+// empty struct), and is used through pointers only.
+#include <stdio.h>
+struct Heap {};
+[A] struct Head { size_t cap; A *alloc; };
+struct box { int n; struct Heap *h; };
+int main(void) {
+    [struct Heap]Head h = { 8 };
+    struct box b = { 1 };
+    printf("%zu %zu %d\n", sizeof h, h.cap, b.n);
+    return 0;
+}

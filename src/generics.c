@@ -620,8 +620,21 @@ static int decl_use(walker_t *w, node_t *host, size_t first, size_t end) {
     int fields = 0;
     if (d.base->body != NO_TOKEN && d.base->tag != TAG_ENUM) {
         size_t pos = d.base->body + 1, ff, fe;
+        int any = 0;
         while (!w->failed && ty_next_field(f, &pos, &ff, &fe)) {
+            any = 1;
             if (decl_use(w, host, ff, fe)) fields = 1;
+        }
+        // struct heap {};  (no fields): not written to C
+        if (!any && d.count == 0 && d.base->tag == TAG_STRUCT) fields = 1;
+    }
+    // a variable (or a field) of a type with no fields: nothing to keep
+    for (size_t k = 0; k < d.count && !w->failed; k++) {
+        const ty_name_t *n = &d.names[k];
+        if (n->name != NO_TOKEN && !(d.storage & TS_TYPEDEF) &&
+            n->type->kind != TY_FUNC && type_is_empty(n->type)) {
+            fail(w, n->name, "a struct with no fields holds nothing (it isn't "
+                 "written to C): use it through a pointer (heap *h), not as a value");
         }
     }
     size_t at = d.count && d.names[0].name != NO_TOKEN ? d.names[0].name : first;

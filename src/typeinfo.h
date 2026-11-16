@@ -160,6 +160,11 @@ int type_uses_param(const cl_file_t *g, const node_t *def, const type_t *t);
 const type_t *type_substitute(const cl_file_t *g, const node_t *def,
                          const type_t *const *args, const type_t *t);
 
+// Is t a struct with no fields (struct heap {};), through typedefs? Such
+// a type holds nothing: it is not written to C (C has no empty struct),
+// and it is only used through pointers.
+int type_is_empty(const type_t *t);
+
 // The type of field `field` of struct type t (NULL if none). For a
 // generic struct ([int]pair) its type names become its types.
 const type_t *type_field(const type_t *t, const token_t *field);

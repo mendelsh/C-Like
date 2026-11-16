@@ -1,0 +1,3 @@
+struct Heap {};
+struct box { struct Heap h; };
+int main(void) { struct Heap x; return 0; }

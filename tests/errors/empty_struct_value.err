@@ -1,0 +1,1 @@
+tests/errors/empty_struct_value.c-l:2:26: error: a struct with no fields holds nothing (it isn't written to C): use it through a pointer (heap *h), not as a value

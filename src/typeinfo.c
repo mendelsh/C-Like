@@ -616,6 +616,22 @@ int type_is_module_type(const type_t *t) {
 // Structs and their fields, generics' type names
 // ------------------------------------------------------------------
 
+int type_is_empty(const type_t *t) {
+    t = type_real(t);
+    if (!t || (t->kind != TY_BASE && t->kind != TY_GENERIC)) return 0;
+    if (t->kind == TY_BASE && t->base != T_NAMED) return 0;
+    if (t->tag == TAG_UNION || t->tag == TAG_ENUM) return 0;
+    const cl_file_t *g;
+    size_t open, close;
+    if (!type_struct_body(t, &g, &open, &close)) return 0;
+    if (!is_name(&g->tokens.items[open - 1], "struct") &&
+        !(open >= 2 && is_name(&g->tokens.items[open - 2], "struct"))) {
+        return 0;                                    // (a union, an enum)
+    }
+    size_t pos = open + 1, ff, fe;
+    return !ty_next_field(g, &pos, &ff, &fe);
+}
+
 // The { body } of struct type t (through typedefs): sets *file, *open,
 // *close.
 int type_struct_body(const type_t *t, const cl_file_t **file, size_t *open,

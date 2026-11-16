@@ -550,6 +550,16 @@ void emit_decl(emitter_t *e, node_t *host, size_t first, size_t end, int opts) {
     for (size_t k = 0; k < d.count; k++) {
         if (ty_is_clike(d.names[k].type)) clike = 1;
     }
+    if (!clike && d.count == 0 && d.base->body != NO_TOKEN && d.base->tag == TAG_STRUCT) {
+        // struct heap {};  no fields: not written (C has no empty struct)
+        size_t pos = d.base->body + 1, ff, fe;
+        if (!ty_next_field(e->file, &pos, &ff, &fe)) {
+            copy_to(e, toks[first].start);
+            e->pos = token_end(e, end - 1);
+            ty_decl_free(&d);
+            return;
+        }
+    }
     if (!clike) {
         // plain C: copied (the fields of a struct body can be c-like)
         emit_with_fields(e, host, d.base, first, end);
