@@ -269,6 +269,19 @@ int merge_module_names(cl_file_t *f) {
     for (size_t i = 0; i < f->tokens.count; i++) {
         token_t t = toks[i];
 
+        // c.free merged already (a second time here, after macros are
+        // expanded): still C's
+        if (f->c_prefix && t.kind == TOK_NAME) {
+            const char *dot = memchr(t.start, '.', t.len);
+            size_t plen = strlen(f->c_prefix);
+            if (dot && (size_t)(dot - t.start) == plen &&
+                memcmp(t.start, f->c_prefix, plen) == 0) {
+                f->c_global[out] = 1;
+                toks[out++] = t;
+                continue;
+            }
+        }
+
         // c.free (#import c): C's own free, one token "free"
         if (f->c_prefix && t.kind == TOK_NAME && tok_is(&t, f->c_prefix) &&
             i + 2 < f->tokens.count && toks[i + 1].kind == TOK_PUNCT &&

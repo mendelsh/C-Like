@@ -1,0 +1,35 @@
+// std/heap: the normal heap (malloc) as an allocator: the default of
+// std's containers. It holds nothing (a struct with no fields), so a
+// container's pointer to it takes no room and is always NULL.
+//
+// Every allocator has these three (std/arena too), and a container calls
+// them through its ALLOC setting: [int, ALLOC = arena.Arena]list.List.
+//
+//     void *alloc(A *a, size_t n)                    n bytes (aligned for anything)
+//     void *grow(A *a, void *p, size_t old, size_t n)  like realloc (p NULL: alloc)
+//     void free(A *a, void *p, size_t n)             (n: its size)
+//
+// All give NULL when there is no memory (grow: p still works then).
+#module heap
+
+#import c
+#include <stdlib.h>
+
+struct Heap {};
+
+void *alloc(Heap *h, size_t n) {
+    (void)h;
+    return c.malloc(n ? n : 1);
+}
+
+void *grow(Heap *h, void *p, size_t old, size_t n) {
+    (void)h;
+    (void)old;
+    return c.realloc(p, n ? n : 1);
+}
+
+void free(Heap *h, void *p, size_t n) {
+    (void)h;
+    (void)n;
+    c.free(p);
+}

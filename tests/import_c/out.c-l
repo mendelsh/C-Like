@@ -9,7 +9,9 @@ int printf(const char *s) {               // out.printf: not C's
     return c.printf("[%s]\n", s);
 }
 
+#define SHOW "freeing %d\n"                  // a macro: the file is expanded
+
 void free(int *p) {
-    c.printf("freeing %d\n", *p);
+    c.printf(SHOW, *p);
     c.free(p);
 }

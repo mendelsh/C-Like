@@ -29,6 +29,12 @@
 // with C's free(l.ptr). A slice taken from it (or a copy of it) is no
 // good after the list grows or shrinks.
 //
+// Its memory comes from the heap; another allocator can be given (see
+// std/heap, std/arena):
+//
+//     arena.Arena a = {};
+//     [int, ALLOC = arena.Arena]list.List l = list.with(&a);
+//
 // It grows by itself (twice the size) but never shrinks by itself. To
 // shrink when only a part of its memory is used, say which part:
 //
@@ -40,9 +46,10 @@
 // default (SHRINK = 0) the check isn't there at all.
 #module list
 
-#generic T, SHRINK = 0
+#generic T, SHRINK = 0, ALLOC = heap.Heap
 
 #import std/mem
+#import std/heap
 
 typedef T List[..];
 
@@ -51,26 +58,42 @@ typedef T List[..];
 
 static {
 
-    // The bytes before ptr[0]: cap, and room so ptr[0] is aligned.
-    #define HEAD (alignof(T) > 2 * sizeof(size_t) ? alignof(T) : 2 * sizeof(size_t))
+    // Before ptr[0]: cap and the allocator (with the heap: nothing, its
+    // pointer takes no room), and room so ptr[0] is aligned.
+    struct Head {
+        size_t cap;
+        ALLOC *alloc;
+    };
 
-    inline size_t *head(T *items) {
-        return (size_t *)((char *)items - HEAD);
+    #define HEAD_ALIGN (alignof(T) > 2 * sizeof(size_t) ? alignof(T) : 2 * sizeof(size_t))
+    #define HEAD ((sizeof(Head) + HEAD_ALIGN - 1) / HEAD_ALIGN * HEAD_ALIGN)
+
+    inline Head *head(T *items) {
+        return (Head *)((char *)items - HEAD);
+    }
+
+    inline ALLOC *alloc_of(List l) {
+        return l.ptr ? head(l.ptr).alloc : NULL;
     }
 
     // Memory for exactly n items (len <= n; 0: none). As it was if there
-    // is no memory.
+    // is no memory. (A list with its own allocator keeps a block even for
+    // 0 items: that is where its allocator is.)
     List set_cap(List l, size_t n) {
+        ALLOC *a = alloc_of(l);
         char *block = l.ptr ? (char *)head(l.ptr) : NULL;
-        if (n == 0) {
-            mem.free(block);
+        size_t old = l.ptr ? HEAD + cap(l) * sizeof(T) : 0;
+        if (n == 0 && !a) {
+            if (block) a.free(block, old);
             l.ptr = NULL;
             return l;
         }
         if (n > (SIZE_MAX - HEAD) / sizeof(T)) return l;
-        char *bigger = mem.grow_bytes(block, HEAD + n * sizeof(T));
+        char *bigger = a.grow(block, old, HEAD + n * sizeof(T));
         if (!bigger) return l;
-        *(size_t *)bigger = n;
+        Head *h = (Head *)bigger;
+        h.cap = n;
+        h.alloc = a;
         l.ptr = (T *)(bigger + HEAD);
         return l;
     }
@@ -110,7 +133,20 @@ static {
 
 // How many items fit before it grows.
 inline size_t cap(List l) {
-    return l.ptr ? *head(l.ptr) : 0;
+    return l.ptr ? head(l.ptr).cap : 0;
+}
+
+// An empty list whose memory comes from allocator a (one with something
+// in it, like an arena: the list has to know where a is before its first
+// push). The heap's lists don't need it: {} is one.
+List with(ALLOC *a) {
+    List l = {};
+    Head *h = a.alloc(HEAD);
+    if (!h) return l;
+    h.cap = 0;
+    h.alloc = a;
+    l.ptr = (T *)((char *)h + HEAD);
+    return l;
 }
 
 // Room for at least n items (as it was if there is no memory).
@@ -216,9 +252,14 @@ List shrink(List l) {
     return l;
 }
 
-// Frees it: l is an empty list again.
+// Frees it: l is an empty list again (with its own allocator: its memory
+// goes back to that allocator, and l is {}).
 List free(List l) {
-    l = set_cap(l, 0);
+    if (l.ptr) {
+        ALLOC *a = alloc_of(l);
+        a.free((char *)head(l.ptr), HEAD + cap(l) * sizeof(T));
+    }
+    l.ptr = NULL;
     l.len = 0;
     return l;
 }

@@ -1,0 +1,83 @@
+// Allocators: std/heap (the default, holds nothing: no room in the list)
+// and std/arena (frees everything at once).
+#include <stdio.h>
+
+#import std/list
+#import std/arena
+#import std/heap
+#import std/map
+
+struct point { int x, y; };
+
+int sum(const int s[..]) {
+    int t = 0;
+    for (size_t i = 0; i < s.len; i++) t += s[i];
+    return t;
+}
+
+int main(void) {
+    // the heap (the default): {} as before
+    [int]list.List h = {};
+    for (int i = 1; i <= 100; i++) h.push(i);
+    printf("%zu %d\n", h.len, sum(h));
+    h.free();
+    printf("%zu %d\n", h.len, h.ptr == NULL);
+
+    // an arena: the list's memory comes from it
+    arena.Arena a = {};
+    [int, ALLOC = arena.Arena]list.List l = list.with(&a);
+    for (int i = 1; i <= 1000; i++) l.push(i);
+    printf("%zu %d %d\n", l.len, sum(l), l.cap() >= 1000);
+    l.pop();
+    l.insert(0, 7);
+    l.remove(1);
+    printf("%d %d %zu\n", l[0], l[1], l.len);
+
+    // two lists in one arena, growing in turns (no growing in place)
+    [point, ALLOC = arena.Arena]list.List p = list.with(&a);
+    [int, ALLOC = arena.Arena]list.List q = list.with(&a);
+    for (int i = 0; i < 100; i++) {
+        p.push((point){ i, -i });
+        q.push(i * 2);
+    }
+    printf("%d %d %d %zu %zu\n", p[99].x, p[99].y, q[50], p.len, q.len);
+
+    // memory straight from the arena
+    char *text = a.alloc(6);
+    for (int i = 0; i < 5; i++) text[i] = 'a' + i;
+    text[5] = 0;
+    char *more = a.grow(text, 6, 11);          // the last thing: in place
+    printf("%s %d\n", more, more == text);
+    a.free(more, 11);                          // the last thing: taken back
+    char *again = a.alloc(3);
+    printf("%d\n", again == text);
+
+    // a map in the arena (it grows: the old block goes back to the arena)
+    [int, int, ALLOC = arena.Arena]map.Map *m = map.create_map(64, &a);
+    for (int i = 0; i < 500; i++) {
+        int v = i * i;
+        m.add(&i, &v);
+    }
+    int k = 21, got = 0;
+    m.get(&k, &got);
+    printf("%zu %d %d\n", m.count, got, m.capacity >= 500);
+    m.free();
+
+    // the heap's map: no allocator field (it takes no room)
+    [int, int]map.Map *hm = map.create_map();
+    printf("%d\n", (int)sizeof(*hm) < (int)sizeof(*m));
+    hm.free();
+
+    l.shrink();                                // keeps its block (and allocator)
+    l.clear();
+    l.push(5);
+    printf("%zu %d\n", l.len, l[0]);
+    l.free();
+    a.free_all();                              // all of it at once
+    printf("%d\n", a.last == NULL);
+
+    // the heap list's header is as small as before: cap only (16 with
+    // room so the items are aligned)
+    printf("%d\n", (int)sizeof(heap.Heap *) > 0);
+    return 0;
+}

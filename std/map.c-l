@@ -9,6 +9,12 @@
 //     [int, int]map.Map *m = map.create_map();    // keys int, values int
 //     [char *, double]map.Map *prices = map.create_map();   // text keys
 //
+// Its memory comes from the heap; give another allocator (std/arena) as
+// ALLOC and to create_map:
+//
+//     arena.Arena ar = {};
+//     [int, int, ALLOC = arena.Arena]map.Map *m = map.create_map(64, &ar);
+//
 // The hash and == of the keys are std/hash's (made by clc for any type:
 // numbers, strings, structs, ...). Your own can be given too:
 //
@@ -29,11 +35,12 @@
 // after that; a pointer from get_ptr too).
 #module map
 
-#generic K, V, Eq_func = [K]hash.eq, Hash_func = [K]hash.of
+#generic K, V, Eq_func = [K]hash.eq, Hash_func = [K]hash.of, ALLOC = heap.Heap
 
 #import std/hash
 #import std/bits
 #import std/mem
+#import std/heap
 
 static {
 
@@ -79,6 +86,7 @@ static {
 
 struct Map {
     size_t count, capacity;
+    ALLOC *alloc;           // where its memory comes from (the heap: no room)
     Bit_pair *bits;
     uint8_t *fp;            // Array to store fingerprints of the hashed keys
     uint8_t *passed_counts; // Array to track the number of passed slots for each bucket
@@ -137,23 +145,40 @@ static inline size_t align_up(size_t x, size_t a) { // a must be a power of two
     return (x + a - 1) & ~(a - 1);
 }
 
-Map *create_map(size_t cap = MIN_CAPACITY) {
-    cap = make_power_of_two(cap);
+// Where each part of a map of capacity cap is in its one block, and the
+// block's size (cap: a power of two, at least MIN_CAPACITY).
+static size_t layout(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
+                     size_t *fp_off, size_t *counts_off) {
     size_t nwords = cap >> 6;
+    *bits_off   = align_up(sizeof(Map), alignof(Bit_pair));
+    *keys_off   = align_up(*bits_off + sizeof(Bit_pair) * nwords, alignof(K));
+    *values_off = align_up(*keys_off + sizeof(K) * cap, alignof(V));
+    *fp_off     = *values_off + sizeof(V) * cap; // bytes need no alignment
+    *counts_off = *fp_off + cap;
+    return *counts_off + cap;
+}
 
-    size_t bits_off   = align_up(sizeof(Map), alignof(Bit_pair));
-    size_t keys_off   = align_up(bits_off + sizeof(Bit_pair) * nwords, alignof(K));
-    size_t values_off = align_up(keys_off + sizeof(K) * cap, alignof(V));
-    size_t fp_off     = values_off + sizeof(V) * cap; // bytes need no alignment
-    size_t counts_off = fp_off + cap;
-    size_t total      = counts_off + cap;
+// m's block's size.
+static size_t block_size(const Map *m) {
+    size_t b, k, v, f, c;
+    return layout(m.capacity, &b, &k, &v, &f, &c);
+}
 
-    uint8_t *block = mem.zero(total);
+// A new map for at least cap keys; its memory from allocator a (the heap
+// by default: give a only for another one, like an arena).
+Map *create_map(size_t cap = MIN_CAPACITY, ALLOC *a = NULL) {
+    cap = make_power_of_two(cap);
+    size_t bits_off, keys_off, values_off, fp_off, counts_off;
+    size_t total = layout(cap, &bits_off, &keys_off, &values_off, &fp_off, &counts_off);
+
+    uint8_t *block = a.alloc(total);
     if (!block) {
         return NULL;
     }
+    mem.set_zero(block, total);
 
     Map *m = (Map *)block;
+    m.alloc = a;
     m.capacity = cap;
     m.bits = (Bit_pair *)(block + bits_off);
     m.keys = (K *)(block + keys_off);
@@ -165,7 +190,7 @@ Map *create_map(size_t cap = MIN_CAPACITY) {
 
 void free(Map *m) {
     if (!m) return;
-    mem.free(m);
+    m.alloc.free(m, block_size(m));
 }
 
 bool get(const Map *m, const K *key, V *out_value = NULL) {
@@ -252,7 +277,7 @@ static bool try_put(Map *m, const K *key, const V *value, uint64_t hash) {
 // so any other copy of the old pointer is invalid after this.
 static bool grow(Map **m) {
     Map *old = *m;
-    Map *new_map = create_map(old.capacity << 1);
+    Map *new_map = create_map(old.capacity << 1, old.alloc);
     if (!new_map) {
         return false; // old map is left untouched
     }
@@ -266,7 +291,7 @@ static bool grow(Map **m) {
     })
 
     *m = new_map;
-    mem.free(old);
+    old.alloc.free(old, block_size(old));
     return true;
 }
 
