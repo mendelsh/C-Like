@@ -1,0 +1,42 @@
+// std/fixed: an allocator over one block you give it; full: NULL.
+#include <stdio.h>
+
+#import std/fixed
+#import std/list
+#import std/map
+
+int main(void) {
+    char buf[256];
+    fixed.Fixed f = fixed.over(buf);
+
+    // a list in buf: it stops growing when buf is full (the list stays
+    // as it was)
+    [int, ALLOC = fixed.Fixed]list.List l = list.with(&f);
+    for (int i = 0; i < 1000; i++) l.push(i);
+    int inside = (char *)l.ptr > buf && (char *)l.ptr < buf + sizeof buf;
+    printf("%d %d %d %d\n", l.len > 0, l.len < 1000, inside, l.len == l.cap());
+    size_t got = l.len;
+    l.push(-1);
+    printf("%d %d\n", l.len == got, l[0] == 0 && l[got - 1] == (int)got - 1);
+
+    // straight from it: aligned, and NULL when it doesn't fit
+    f.reset();
+    char *a = f.alloc(3);
+    char *b = f.alloc(8);
+    printf("%d %d %d\n", ((uintptr_t)b & 15) == 0, f.alloc(1000) == NULL, b > a);
+    char *c = f.grow(b, 8, 40);                    // the last: in place
+    f.free(c, 40);                                 // the last: taken back
+    char *d = f.alloc(4);
+    printf("%d %d\n", c == b, d == b);
+
+    // a map in a bigger block on the stack
+    char big[16384];
+    fixed.Fixed g = fixed.over(big);
+    [int, int, ALLOC = fixed.Fixed]map.Map *m = map.create_map(64, &g);
+    for (int i = 0; i < 40; i++) m.add(&i, &i);
+    int k = 39, v = 0;
+    m.get(&k, &v);
+    printf("%zu %d %d\n", m.count, v, g.left() < sizeof big);
+    m.free();
+    return 0;
+}

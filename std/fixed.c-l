@@ -1,0 +1,84 @@
+// std/fixed: an allocator over one block of memory you give it (an
+// array on the stack, a static one, anything). It never calls malloc:
+// when the block is full, alloc gives NULL. reset gives it all back.
+//
+//     #import std/fixed
+//
+//     char buf[4096];
+//     fixed.Fixed f = fixed.over(buf);
+//     [int, ALLOC = fixed.Fixed]list.List l = list.with(&f);
+//     l.push(1);                          // its memory is in buf
+//     f.reset();                          // all of buf back, at once
+//
+// Like std/arena, free of the last thing given out takes it back, and
+// growing the last thing grows it in place. It has the three functions
+// every allocator has (see std/heap).
+#module fixed
+
+#include <string.h>
+
+struct Fixed {
+    char *buf;             // the block
+    size_t size;           // its bytes
+    size_t used;           // bytes given out (and lost to alignment)
+    char *top;             // the last thing given out (for free and grow)
+};
+
+static {
+
+    #define ALIGN 16
+
+    // bytes to skip at buf + used so the next thing is aligned
+    inline size_t pad(const Fixed *f) {
+        return (size_t)(-(uintptr_t)(f.buf + f.used)) & (ALIGN - 1);
+    }
+
+}
+
+// An allocator over all of buf.
+Fixed over(char buf[..]) {
+    Fixed f = { buf.ptr, buf.len, 0, NULL };
+    return f;
+}
+
+void *alloc(Fixed *f, size_t n) {
+    if (n == 0) n = 1;
+    size_t skip = pad(f);
+    if (f.used + skip > f.size || n > f.size - f.used - skip) return NULL;
+    char *p = f.buf + f.used + skip;
+    f.used += skip + n;
+    f.top = p;
+    return p;
+}
+
+void *grow(Fixed *f, void *p, size_t old, size_t n) {
+    if (!p) return alloc(f, n);
+    // the last thing given out, with room after it: grows in place
+    size_t at = (size_t)((char *)p - f.buf);
+    if (p == f.top && n <= f.size - at) {
+        f.used = at + (n ? n : 1);
+        return p;
+    }
+    void *q = alloc(f, n);
+    if (q) memcpy(q, p, old < n ? old : n);
+    return q;
+}
+
+void free(Fixed *f, void *p, size_t n) {
+    (void)n;
+    if (p && p == f.top) {                           // the last: taken back
+        f.used = (size_t)((char *)p - f.buf);
+        f.top = NULL;
+    }
+}
+
+// All of it back (what was given out is no good after this).
+void reset(Fixed *f) {
+    f.used = 0;
+    f.top = NULL;
+}
+
+// Bytes not given out yet (some may go to alignment).
+size_t left(const Fixed *f) {
+    return f.size - f.used;
+}
