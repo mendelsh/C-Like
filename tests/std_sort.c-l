@@ -1,0 +1,76 @@
+// std/sort: the order clc makes for any type, or your own.
+#include <stdio.h>
+#include <stdlib.h>
+
+#import std/sort
+#import std/list
+#import std/str
+
+struct person { const char *name; int age; };
+struct pair { int a, b; };
+struct outer { struct pair p; double d; };
+
+bool by_age(const person *a, const person *b) { return a.age < b.age; }
+bool desc(const int *a, const int *b) { return *a > *b; }
+
+uint64_t state = 7;
+uint64_t next_random(void) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return state >> 33;
+}
+
+int main(void) {
+    int a[] = {5, 3, 9, 1, 5, 0, -2};
+    sort.sort(a);
+    for (int i = 0; i < 7; i++) printf("%d ", a[i]);
+    int key = 5, missing = 4;
+    printf("| %d %zu %d %zu\n", sort.is_sorted(a), sort.lower(a, &key),
+           sort.find(a, &key) != sort.NONE, sort.lower(a, &missing));
+    printf("%d\n", sort.find(a, &missing) == sort.NONE);
+
+    // your own order
+    [int, desc]sort.sort(a);
+    for (int i = 0; i < 7; i++) printf("%d ", a[i]);
+    printf("| %d %d\n", [int, desc]sort.is_sorted(a), sort.is_sorted(a));
+
+    // doubles, strings, string slices, structs (field by field)
+    double d[] = {2.5, -1, 1e9, 0};
+    char *w[] = {"pear", "apple", "fig", "apple pie"};
+    str.Str ss[] = {"b", "ab", "a", ""};
+    pair ps[] = {{2, 1}, {1, 9}, {2, 0}, {1, 1}};
+    outer os[] = {{{1, 2}, 3.5}, {{1, 2}, 1.5}, {{0, 9}, 9}};
+    sort.sort(d);
+    sort.sort(w);
+    sort.sort(ss);
+    sort.sort(ps);
+    sort.sort(os);
+    printf("%g %g %g %g | %s %s %s %s\n", d[0], d[1], d[2], d[3], w[0], w[1], w[2], w[3]);
+    printf("[%.*s] [%.*s] [%.*s] [%.*s]\n", (int)ss[0].len, ss[0].ptr, (int)ss[1].len, ss[1].ptr,
+           (int)ss[2].len, ss[2].ptr, (int)ss[3].len, ss[3].ptr);
+    printf("%d%d %d%d %d%d %d%d | %d %g %g\n", ps[0].a, ps[0].b, ps[1].a, ps[1].b, ps[2].a,
+           ps[2].b, ps[3].a, ps[3].b, os[0].p.b, os[1].d, os[2].d);
+
+    // a list is a slice
+    person people[] = {{"ann", 31}, {"bob", 25}, {"cy", 40}};
+    [person]list.List l = {};
+    for (int i = 0; i < 3; i++) l.push(people[i]);
+    [person, by_age]sort.sort(l);
+    printf("%s %s %s\n", l[0].name, l[1].name, l[2].name);
+    sort.sort(l);                                // by name (the first field)
+    printf("%s %s %s\n", l[0].name, l[1].name, l[2].name);
+    l.free();
+
+    // big: random, sorted, reversed, all the same (no n * n)
+    for (int kind = 0; kind < 4; kind++) {
+        [int]list.List big = {};
+        for (int i = 0; i < 200000; i++) {
+            int v = kind == 0 ? (int)(next_random() % 1000) : kind == 1 ? i : kind == 2 ? -i : 7;
+            big.push(v);
+        }
+        sort.sort(big);
+        printf("%d ", sort.is_sorted(big));
+        big.free();
+    }
+    printf("\n");
+    return 0;
+}

@@ -27,8 +27,11 @@
 // The names it uses must be in the generic's module, as in std/hash:
 // u64, float_bits, str, str_eq, and the generics of_n and eq_n.
 
-// Is call node n (in file f) __clc_hash(...) or __clc_eq(...)? 1 / 2,
-// else 0.
+// Is call node n (in file f) __clc_hash(...), __clc_eq(...) or
+// __clc_cmp(a, b, r) (r: an int variable it may use; -1 / 0 / 1, for
+// std/sort: numbers by value, strings by bytes, structs field by field,
+// arrays and slices item by item, a nested struct through [F]cmp)? 1 /
+// 2 / 3, else 0.
 int derive_kind(const cl_file_t *f, const node_t *n);
 
 // The C text for call n (derive_kind != 0) in version v of a generic

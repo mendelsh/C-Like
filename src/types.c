@@ -2208,8 +2208,21 @@ static void slice_decl_values(walker_t *w, const node_t *n) {
         }
         if (name == NO_TOKEN) continue;
         const type_t *t = type_of_name(w->f, n->first, n->last + 1, name);
-        if (v->kind == NODE_INIT_LIST && type_is_slice(t)) slice_from_list(w, v, t);
-        else slice_from(w, v, t, 1);
+        const type_t *rt = type_real(t);
+        if (v->kind == NODE_INIT_LIST && type_is_slice(t)) {
+            slice_from_list(w, v, t);
+        } else if (v->kind == NODE_INIT_LIST && rt && rt->kind == TY_ARRAY &&
+                   type_is_slice(rt->elem)) {
+            // str.Str a[] = {"b", "ab"}: each item a slice
+            for (size_t i = 0; i < v->kid_count; i++) {
+                const node_t *item = v->kids[i];
+                if (item->kind == NODE_DESIGNATED) item = item->kids[0];
+                if (item->kind == NODE_INIT_LIST) slice_from_list(w, item, rt->elem);
+                else slice_from(w, item, rt->elem, 1);
+            }
+        } else {
+            slice_from(w, v, t, 1);
+        }
     }
 }
 

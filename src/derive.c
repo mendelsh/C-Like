@@ -17,6 +17,7 @@ int derive_kind(const cl_file_t *f, const node_t *n) {
     const token_t *t = &f->tokens.items[callee->first];
     if (tok_is(t, "__clc_hash")) return 1;
     if (tok_is(t, "__clc_eq")) return 2;
+    if (tok_is(t, "__clc_cmp")) return 3;
     return 0;
 }
 
@@ -391,16 +392,150 @@ static void eq_values(derive_t *d, const type_t *t, const char *a, const char *b
     }
 }
 
+// a < b: -1, a > b: 1, else 0, for two values (C text, lvalues) of type
+// t; r: an int variable the expression may use (for a struct's fields).
+static void cmp_values(derive_t *d, const type_t *t, const char *a, const char *b,
+                       const char *r, strbuf_t *out) {
+    const char *why = "";
+    switch (kind_of(t, &why)) {
+    case K_BAD:
+        fail(d, t, why);
+        return;
+    case K_INT:
+    case K_PTR:
+    case K_FLOAT:
+        strbuf_add_str(out, "((");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ") < (");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ") ? -1 : (");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ") > (");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ") ? 1 : 0)");
+        return;
+    case K_STR:
+        own_name(d, "str_cmp", out);
+        strbuf_add_str(out, "(");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ", ");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ")");
+        return;
+    case K_ARRAY: {                              // item by item
+        const type_t *rt = type_real(t);
+        own_version(d, "cmp_n", rt->elem, out);
+        strbuf_add_str(out, "(");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ", ");
+        array_size(rt, out);
+        strbuf_add_str(out, ", ");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ", ");
+        array_size(rt, out);
+        strbuf_add_str(out, ")");
+        return;
+    }
+    case K_SLICE: {                              // item by item, then length
+        const type_t *e = type_slice_elem(t);
+        own_version(d, "cmp_n", e, out);
+        strbuf_add_str(out, "((");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ").ptr, (");
+        strbuf_add_str(out, a);
+        strbuf_add_str(out, ").len, (");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ").ptr, (");
+        strbuf_add_str(out, b);
+        strbuf_add_str(out, ").len)");
+        return;
+    }
+    case K_STRUCT: {
+        // the first field that differs decides: a nested struct through
+        // [F]cmp (its own r)
+        size_t count = 0;
+        const type_t *real = type_real(t);
+        const cl_file_t *g;
+        size_t open, close;
+        if (!real || !type_struct_body(real, &g, &open, &close)) {
+            fail(d, t, "clc can't find the struct's fields");
+            return;
+        }
+        size_t pos = open + 1, ff, fe;
+        strbuf_t expr = {0};
+        while (!d->failed && ty_next_field(g, &pos, &ff, &fe)) {
+            ty_decl_t decl;
+            if (!type_read_decl(g, ff, fe, &decl)) {
+                fail(d, t, "clc can't read one of its fields");
+                break;
+            }
+            for (size_t k = 0; k < decl.count && !d->failed; k++) {
+                size_t nm = decl.names[k].name;
+                if (nm == NO_TOKEN) continue;
+                const token_t *nt = &g->tokens.items[nm];
+                const type_t *ft = type_field(real, nt);
+                if (!ft || type_takes_no_room(ft)) continue;
+                strbuf_t fa = {0}, fb = {0}, one = {0};
+                strbuf_add_str(&fa, "(");
+                strbuf_add_str(&fa, a);
+                strbuf_add_str(&fa, ").");
+                strbuf_add(&fa, nt->start, nt->len);
+                strbuf_add_str(&fb, "(");
+                strbuf_add_str(&fb, b);
+                strbuf_add_str(&fb, ").");
+                strbuf_add(&fb, nt->start, nt->len);
+                const char *why2 = "";
+                if (kind_of(ft, &why2) == K_STRUCT) {
+                    own_version(d, "cmp", ft, &one);
+                    strbuf_add_str(&one, "(&");
+                    strbuf_add_str(&one, fa.data);
+                    strbuf_add_str(&one, ", &");
+                    strbuf_add_str(&one, fb.data);
+                    strbuf_add_str(&one, ")");
+                } else {
+                    cmp_values(d, ft, fa.data, fb.data, r, &one);
+                }
+                if (count++) strbuf_add_str(&expr, " : ");
+                strbuf_add_str(&expr, "(");
+                strbuf_add_str(&expr, r);
+                strbuf_add_str(&expr, " = ");
+                strbuf_add_str(&expr, one.data ? one.data : "0");
+                strbuf_add_str(&expr, ") != 0 ? ");
+                strbuf_add_str(&expr, r);
+                strbuf_free(&fa);
+                strbuf_free(&fb);
+                strbuf_free(&one);
+            }
+            ty_decl_free(&decl);
+        }
+        if (!d->failed) {
+            strbuf_add_str(out, "(");
+            if (count) {
+                strbuf_add_str(out, expr.data);
+                strbuf_add_str(out, " : 0");
+            } else {
+                strbuf_add_str(out, "0");
+            }
+            strbuf_add_str(out, ")");
+        }
+        strbuf_free(&expr);
+        return;
+    }
+    }
+}
+
 int derive_text(cl_file_t *f, const instance_t *v, const node_t *n,
                 char *const *args, strbuf_t *out) {
     derive_t d = {f, v, v->owner, n, v->first_item, 0};
     int kind = derive_kind(v->owner, n);
     const token_t *at = &v->owner->tokens.items[n->first];
-    if (n->kid_count != 3 || v->type_count == 0) {
-        fprintf(stderr, "%s:%u:%u: error: %s takes 2 arguments, inside a "
+    size_t want = kind == 3 ? 4 : 3;                 // the callee and its arguments
+    if (n->kid_count != want || v->type_count == 0) {
+        fprintf(stderr, "%s:%u:%u: error: %s takes %zu arguments, inside a "
                 "generic: %s\n", v->owner->path, at->line, at->col,
-                kind == 1 ? "__clc_hash" : "__clc_eq",
-                kind == 1 ? "(const T *x, uint64_t seed)" : "(const T *a, const T *b)");
+                kind == 1 ? "__clc_hash" : kind == 2 ? "__clc_eq" : "__clc_cmp",
+                want - 1, kind == 1 ? "(const T *x, uint64_t seed)" :
+                kind == 2 ? "(const T *a, const T *b)" : "(const T *a, const T *b, int r)");
         return 0;
     }
     const type_t *t = v->args[0];
@@ -414,9 +549,16 @@ int derive_text(cl_file_t *f, const instance_t *v, const node_t *n,
         strbuf_add_str(&b, args[1]);
         strbuf_add_str(&b, ")");
     }
+    if (kind == 3) {                             // b is the second value too
+        strbuf_free(&b);
+        strbuf_add_str(&b, "*(");
+        strbuf_add_str(&b, args[1]);
+        strbuf_add_str(&b, ")");
+    }
     strbuf_add_str(out, "(");
     if (kind == 1) hash_value(&d, t, a.data, b.data, out);
-    else eq_values(&d, t, a.data, b.data, out);
+    else if (kind == 2) eq_values(&d, t, a.data, b.data, out);
+    else cmp_values(&d, t, a.data, b.data, args[2], out);
     strbuf_add_str(out, ")");
     strbuf_free(&a);
     strbuf_free(&b);

@@ -1,0 +1,176 @@
+// std/sort: sorting and searching slices (and lists: a list is a slice).
+//
+//     #import std/sort
+//
+//     int a[] = {3, 1, 2};
+//     sort.sort(a);                           // 1 2 3
+//     size_t i = sort.find(a, &key);          // its index, or sort.NONE
+//
+// The order is made by clc for any type (like hash.eq): numbers by value,
+// strings (char *, const char[..]) by their bytes, structs field by field
+// (the first field first), arrays and slices item by item (then the
+// shorter first). A union, or a type clc can't find, is an error. Another
+// order: give a function bool less(const T *a, const T *b) in [ ]:
+//
+//     bool by_age(const person *a, const person *b) { return a.age < b.age; }
+//     [person, by_age]sort.sort(people);
+//
+//     sort        sorts s in place (not stable: equal ones may swap)
+//     is_sorted   true if s is in order
+//     lower       where key would go: the first index not less than key
+//     find        an index of key in a sorted s, or sort.NONE
+//     cmp, less   the order itself (-1 / 0 / 1, and a < b)
+//
+// sort is introsort: quicksort (median of three), insertion sort for
+// short parts, heapsort if the parts get bad (never n * n).
+#module sort
+
+#include <string.h>
+
+// find: not there.
+#define NONE SIZE_MAX
+
+static {
+
+    // short parts: insertion sort
+    #define SMALL 16
+
+}
+
+// a < b: -1, a > b: 1, else 0 (clc writes it for T).
+[T] int cmp(const T *a, const T *b) {
+    int r = 0;
+    (void)r;
+    return __clc_cmp(a, b, r);
+}
+
+[T] bool less(const T *a, const T *b) {
+    return cmp(a, b) < 0;
+}
+
+// Two C strings by their bytes (NULL first).
+int str_cmp(const char *a, const char *b) {
+    if (a == b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    int c = strcmp(a, b);
+    return c < 0 ? -1 : c > 0;
+}
+
+// an items of a and bn of b, item by item, then the shorter first.
+[T] int cmp_n(const T *a, size_t an, const T *b, size_t bn) {
+    size_t n = an < bn ? an : bn;
+    for (size_t i = 0; i < n; i++) {
+        int c = cmp(&a[i], &b[i]);
+        if (c) return c;
+    }
+    return an < bn ? -1 : an > bn;
+}
+
+static {
+
+    [T] inline void swap(T *a, T *b) {
+        T t = *a;
+        *a = *b;
+        *b = t;
+    }
+
+    [T, LESS] void insertion(T *p, size_t n) {
+        for (size_t i = 1; i < n; i++) {
+            T x = p[i];
+            size_t j = i;
+            while (j > 0 && LESS(&x, &p[j - 1])) {
+                p[j] = p[j - 1];
+                j--;
+            }
+            p[j] = x;
+        }
+    }
+
+    [T, LESS] void sift_down(T *p, size_t at, size_t n) {
+        for (;;) {
+            size_t big = at, l = 2 * at + 1, r = l + 1;
+            if (l < n && LESS(&p[big], &p[l])) big = l;
+            if (r < n && LESS(&p[big], &p[r])) big = r;
+            if (big == at) return;
+            [T]swap(&p[at], &p[big]);
+            at = big;
+        }
+    }
+
+    [T, LESS] void heapsort(T *p, size_t n) {
+        for (size_t i = n / 2; i > 0; i--) [T, LESS]sift_down(p, i - 1, n);
+        for (size_t end = n; end > 1; end--) {
+            [T]swap(&p[0], &p[end - 1]);
+            [T, LESS]sift_down(p, 0, end - 1);
+        }
+    }
+
+    // p[0 .. n-1]; depth: how many more halvings before heapsort
+    [T, LESS] void intro(T *p, size_t n, int depth) {
+        while (n > SMALL) {
+            if (depth-- == 0) {
+                [T, LESS]heapsort(p, n);
+                return;
+            }
+            // the median of the first, middle and last to p[0]
+            size_t m = n / 2;
+            if (LESS(&p[m], &p[0])) [T]swap(&p[m], &p[0]);
+            if (LESS(&p[n - 1], &p[0])) [T]swap(&p[n - 1], &p[0]);
+            if (LESS(&p[n - 1], &p[m])) [T]swap(&p[n - 1], &p[m]);
+            [T]swap(&p[0], &p[m]);               // the pivot at p[0]
+            size_t i = 1, j = n - 1;
+            for (;;) {
+                while (i <= j && LESS(&p[i], &p[0])) i++;
+                while (j >= i && LESS(&p[0], &p[j])) j--;
+                if (i >= j) break;
+                [T]swap(&p[i], &p[j]);
+                i++;
+                j--;
+            }
+            [T]swap(&p[0], &p[j]);
+            // the smaller side first (as a call), the bigger one here
+            if (j < n - j - 1) {
+                [T, LESS]intro(p, j, depth);
+                p += j + 1;
+                n -= j + 1;
+            } else {
+                [T, LESS]intro(p + j + 1, n - j - 1, depth);
+                n = j;
+            }
+        }
+        [T, LESS]insertion(p, n);
+    }
+
+}
+
+[T, LESS = [T]less] void sort(T s[..]) {
+    int depth = 0;
+    for (size_t n = s.len; n > 1; n >>= 1) depth += 2;
+    [T, LESS]intro(s.ptr, s.len, depth);
+}
+
+[T, LESS = [T]less] bool is_sorted(const T s[..]) {
+    for (size_t i = 1; i < s.len; i++) {
+        if (LESS(&s[i], &s[i - 1])) return false;
+    }
+    return true;
+}
+
+// Where key would go in sorted s: the first index whose item is not less
+// than key (s.len if all are).
+[T, LESS = [T]less] size_t lower(const T s[..], const T *key) {
+    size_t lo = 0, hi = s.len;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (LESS(&s[mid], key)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+// An index of key in sorted s, or sort.NONE.
+[T, LESS = [T]less] size_t find(const T s[..], const T *key) {
+    size_t i = [T, LESS]lower(s, key);
+    return i < s.len && !LESS(key, &s[i]) ? i : NONE;
+}

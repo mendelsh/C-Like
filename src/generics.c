@@ -690,8 +690,8 @@ static void visit(walker_t *w, node_t *n) {
     }
     case NODE_CALL: {
         if (derive_kind(f, n) && !w->in_generic) {
-            fail(w, n->first, "__clc_hash and __clc_eq only work inside a "
-                 "generic (use hash.of and hash.eq from std/hash)");
+            fail(w, n->first, "__clc_hash, __clc_eq and __clc_cmp only work "
+                 "inside a generic (use std/hash and std/sort)");
             return;
         }
         // max(a, b): types.c works out T from the arguments
@@ -1142,8 +1142,8 @@ static int derived_calls(cl_file_t *f, size_t i, const node_t *n) {
     const cl_file_t *o = f->instances[i].owner;
     if (derive_kind(o, n)) {
         instance_t copy = f->instances[i];       // (versions may be added)
-        char *args[3] = {NULL, NULL, NULL};
-        for (size_t k = 1; k < n->kid_count && k <= 3; k++) {
+        char *args[4] = {NULL, NULL, NULL, NULL};
+        for (size_t k = 1; k < n->kid_count && k <= 4; k++) {
             strbuf_t b = {0};
             const node_t *a = n->kids[k];
             for (size_t t = a->first; t <= a->last; t++) {
@@ -1154,7 +1154,7 @@ static int derived_calls(cl_file_t *f, size_t i, const node_t *n) {
         }
         strbuf_t text = {0};
         int ok = derive_text(f, &copy, n, args, &text);
-        for (size_t k = 0; k < 3; k++) free(args[k]);
+        for (size_t k = 0; k < 4; k++) free(args[k]);
         if (ok) {
             instance_t *v = &f->instances[i];
             map_token(v, n->first, text.data);
