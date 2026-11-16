@@ -1,0 +1,151 @@
+// #macro NAME(...) ... #endmacro -> #define with "\" at each line's end
+// (the lines stay where they are, so line numbers don't change).
+#module text
+
+#import std/str
+#import diag
+#include <string.h>
+
+static {
+
+    inline bool is_blank(char c) { return c == ' ' || c == '\t'; }
+
+    // Is this line "#name" (spaces around the # are fine)? Then *after is
+    // right after the name.
+    bool is_directive(str.Str line, const char *name, size_t *after) {
+        size_t i = 0;
+        while (i < line.len && is_blank(line[i])) i++;
+        if (i == line.len || line[i] != '#') return false;
+        i++;
+        while (i < line.len && is_blank(line[i])) i++;
+        size_t n = strlen(name);
+        if (line.len - i < n || memcmp(line.ptr + i, name, n) != 0) return false;
+        i += n;
+        if (i < line.len && !is_blank(line[i])) return false;   // "#macros"
+        *after = i;
+        return true;
+    }
+
+    // Where a // comment starts in this line of C (strings and /* */
+    // skipped; *in_block: inside a /* */, carried to the next line), or
+    // line.len.
+    size_t line_comment(str.Str s, bool *in_block) {
+        size_t i = 0;
+        while (i < s.len) {
+            if (*in_block) {
+                if (s[i] == '*' && i + 1 < s.len && s[i + 1] == '/') {
+                    *in_block = false;
+                    i += 2;
+                } else {
+                    i++;
+                }
+                continue;
+            }
+            char c = s[i];
+            if (c == '/' && i + 1 < s.len && s[i + 1] == '/') return i;
+            if (c == '/' && i + 1 < s.len && s[i + 1] == '*') {
+                *in_block = true;
+                i += 2;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                i++;
+                while (i < s.len && s[i] != c) {
+                    if (s[i] == '\\') i++;       // \" and the like
+                    i++;
+                }
+            }
+            i++;
+        }
+        return s.len;
+    }
+
+    // One line of a macro, ending with " \" (a // comment goes first: a
+    // "\" at its end would pull the next line into the comment).
+    void macro_line(str.Buf *out, str.Str line, bool *in_block) {
+        size_t len = line_comment(line, in_block);
+        while (len > 0 && is_blank(line[len - 1])) len--;
+        out.add(line[0..len]);
+        if (len == 0 || line[len - 1] != '\\') out.add(len == 0 ? "\\" : " \\");
+    }
+
+    void line_error(diag.Diags *d, str.Str path, unsigned line, const char *msg) {
+        d.error(path, line, 0, str.from_c(msg));
+    }
+
+}
+
+// src with #macro ... #endmacro written as #define, into *out (its text
+// is replaced). false on an error (in d).
+bool translate(str.Str path, str.Str src, str.Buf *out, diag.Diags *d) {
+    out.clear();
+    out.reserve(src.len + 1);
+    bool in_macro = false;          // between #macro and #endmacro?
+    unsigned macro_at = 0;          // the current #macro's line
+    bool in_block = false;          // inside a /* */ comment?
+    unsigned line_no = 0;
+    size_t pos = 0;
+
+    while (pos < src.len) {
+        line_no++;
+        // the line is src[pos .. end); its line ending src[end .. next)
+        size_t end = pos;
+        const char *nl = memchr(src.ptr + pos, '\n', src.len - pos);
+        end = nl ? (size_t)(nl - src.ptr) : src.len;
+        size_t next = end < src.len ? end + 1 : end;
+        if (end > pos && src[end - 1] == '\r') end--;
+        str.Str line = src[pos..end];
+        size_t after;
+
+        if (!in_block && is_directive(line, "macro", &after)) {
+            if (in_macro) {
+                str.Buf m = {};
+                m.add("#macro inside #macro (#macro on line ");
+                m.add_uint(macro_at);
+                m.add(" has no #endmacro)");
+                d.error(path, line_no, 0, m);
+                m.free();
+                return false;
+            }
+            size_t rest = after;
+            while (rest < line.len && is_blank(line[rest])) rest++;
+            if (rest == line.len) {
+                line_error(d, path, line_no, "#macro needs a name");
+                return false;
+            }
+            in_macro = true;
+            macro_at = line_no;
+            out.add("#define");
+            macro_line(out, line[after..], &in_block);
+
+        } else if (!in_block && is_directive(line, "endmacro", &after)) {
+            if (!in_macro) {
+                line_error(d, path, line_no, "#endmacro without #macro");
+                return false;
+            }
+            size_t rest = after;
+            while (rest < line.len && is_blank(line[rest])) rest++;
+            if (rest != line.len) {
+                line_error(d, path, line_no, "unexpected text after #endmacro");
+                return false;
+            }
+            in_macro = false;           // the line before ended with "\"
+
+        } else if (in_macro) {
+            macro_line(out, line, &in_block);
+
+        } else {
+            line_comment(line, &in_block);
+            out.add(line);
+        }
+
+        out.add(src[end..next]);        // the line ending
+        pos = next;
+    }
+
+    if (in_macro) {
+        line_error(d, path, macro_at, "#macro has no #endmacro");
+        return false;
+    }
+    return true;
+}

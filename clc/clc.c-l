@@ -1,0 +1,47 @@
+// clc, the c-like compiler (the new one, being written: see plan.c-l
+// step 59). For now:
+//
+//     clc -tokens file.c-l     the tokens, like the old clc -tokens
+#include <stdio.h>
+#include <string.h>
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#import text
+#import diag
+
+// clc -tokens: one line per token: line:col KIND text
+int print_tokens(const char *path_c) {
+    str.Str path = str.from_c(path_c);
+    char data[..] = file.read_all(path);
+    if (!data.ptr) {
+        fprintf(stderr, "clc: cannot read %s\n", path_c);
+        return 1;
+    }
+    defer mem.free(data.ptr);
+
+    diag.Diags d = {};
+    defer d.free();
+    str.Buf code = {};
+    defer code.free();
+    [text.Token]list.List tokens = {};
+    defer tokens.free();
+    if (!text.translate(path, data, &code, &d) || !text.lex(path, code, &tokens, &d)) {
+        d.print(stderr);
+        return 1;
+    }
+    for (size_t i = 0; i < tokens.len; i++) {
+        text.Token *t = &tokens[i];
+        printf("%4u:%-3u %-9s %.*s\n", t.line, t.col, text.kind_name(t.kind),
+               (int)t.text.len, t.text.ptr);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
+    fprintf(stderr, "usage: clc -tokens <file.c-l>   (the new clc can't do more yet)\n");
+    return 1;
+}

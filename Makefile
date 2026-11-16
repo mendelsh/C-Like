@@ -10,6 +10,8 @@
 #   make test        all tests (also: clc compiles itself to the same C)
 #   make bootstrap   bootstrap/*.c written again from src/*.c-l (do it now
 #                    and then, when the language clc is written in changes)
+#   make new         build/clc-new, the new clc (clc/*.c-l, being written:
+#                    plan.c-l step 59)
 
 CC     ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -g
@@ -31,6 +33,14 @@ build/clc0: $(BOOT) $(HDR) | build
 build/stage1/%.c: src/%.c-l build/clc0 $(HDR) | build/stage1
 	CLC_HOME=. build/clc0 -emit-c -o $@ $<
 
+# the new clc, compiled by the old one
+NEW = $(wildcard clc/*.c-l clc/*/*.c-l)
+
+build/clc-new: $(NEW) $(BIN)
+	CLC_HOME=. $(BIN) -O2 clc/clc.c-l -o $@
+
+new: build/clc-new
+
 build build/stage1:
 	mkdir -p $@
 
@@ -47,4 +57,4 @@ bootstrap: $(BIN)
 clean:
 	rm -rf build
 
-.PHONY: test clean bootstrap
+.PHONY: test clean bootstrap new

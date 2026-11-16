@@ -326,6 +326,36 @@ else
     fail=$((fail + 1))
 fi
 
+# The new clc (clc/, plan.c-l step 59), being written: what it can do so
+# far must come out exactly as the old clc's. Now: -tokens (tokens, errors
+# and exit code) for every .c-l file.
+work="$WORK/clc-new"
+rm -rf "$work"
+mkdir -p "$work"
+if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
+    ok=1
+    for f in $(find tests cl std src clc -name '*.c-l' | sort); do
+        "$CLC" -tokens "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
+        "$work/clc" -tokens "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
+        if ! cmp -s "$work/a.out" "$work/b.out" ||
+           ! cmp -s "$work/a.err" "$work/b.err" || [ "$ea" != "$eb" ]; then
+            echo "FAIL clc-new: -tokens differs from the old clc for $f"
+            ok=0
+            break
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
+        echo "ok   clc-new (-tokens same as the old clc on every .c-l file)"
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+    fi
+else
+    echo "FAIL clc-new: does not compile"
+    sed 's/^/    /' "$work/log"
+    fail=$((fail + 1))
+fi
+
 # Macro expansion (clc -expand): for every .c-l file, the C compiler's
 # own expansion (cc -E) of the file must make the same tokens as cc -E of
 # the file clc expanded first. (# lines that are not macros are taken out

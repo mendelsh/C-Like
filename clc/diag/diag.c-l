@@ -1,0 +1,69 @@
+// diag: errors and notes, collected in a list and printed at the end
+// (not printed where they are found: a part of clc can try something and
+// throw its errors away, with quiet).
+//
+//     diag.Diags d = {};
+//     d.error(path, line, col, "unexpected '}'");
+//     d.print(stderr);
+//     d.free();
+#module diag
+
+#import std/str
+#import std/list
+#include <stdio.h>
+
+struct Note {
+    str.Buf path;          // (copies: the file's text may be gone by then)
+    unsigned line, col;    // col 0: only the line is shown
+    str.Buf msg;
+    bool is_note;          // a note (more about the error before it)
+};
+
+struct Diags {
+    [Note]list.List all;
+    int quiet;             // > 0: errors are not kept (clc is only trying)
+    size_t errors;         // errors kept
+};
+
+static {
+
+    void add(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg,
+             bool is_note) {
+        if (d.quiet > 0) return;
+        Note n = { {}, line, col, {}, is_note };
+        n.path.add(path);
+        n.msg.add(msg);
+        d.all.push(n);
+        if (!is_note) d.errors++;
+    }
+
+}
+
+// An error at path:line:col (col 0: no column).
+void error(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
+    add(d, path, line, col, msg, false);
+}
+
+// More about the error before it.
+void note(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
+    add(d, path, line, col, msg, true);
+}
+
+// path:line:col: error: msg   (the way C compilers write them)
+void print(Diags *d, FILE *f) {
+    for (size_t i = 0; i < d.all.len; i++) {
+        Note *n = &d.all[i];
+        fprintf(f, "%.*s:%u:", (int)n.path.len, n.path.ptr, n.line);
+        if (n.col) fprintf(f, "%u:", n.col);
+        fprintf(f, " %s: %.*s\n", n.is_note ? "note" : "error", (int)n.msg.len, n.msg.ptr);
+    }
+}
+
+void free(Diags *d) {
+    for (size_t i = 0; i < d.all.len; i++) {
+        d.all[i].path.free();
+        d.all[i].msg.free();
+    }
+    d.all.free();
+    d.errors = 0;
+}

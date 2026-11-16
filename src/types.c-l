@@ -2053,6 +2053,13 @@ static void slice_rewrite(walker_t *w, const node_t *n) {
 // "abc" has length 3 (sizeof("abc") - 1).
 static void slice_from(walker_t *w, const node_t *arg, const type_t *st, int brace) {
     if (!type_is_slice(st)) return;
+    // c ? "a" : "bc": each side on its own (sizeof the whole ?: is a
+    // pointer's, not the string's)
+    if (arg->kind == NODE_TERNARY && arg->kid_count == 3) {
+        slice_from(w, arg->kids[1], st, 0);
+        slice_from(w, arg->kids[2], st, 0);
+        return;
+    }
     const type_t *at = expr_type(w, arg);
     // char[..] where const char[..] is wanted: slice_const__char(s) (the
     // other way, const to not const, is left to C: an error there)

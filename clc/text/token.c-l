@@ -1,0 +1,28 @@
+// text: source text, tokens and the lexer.
+#module text
+
+#import std/str
+
+enum Kind { END, NAME, NUMBER, STRING, CHAR, PUNCT, OPNAME, DIRECTIVE };
+
+// A token: its text in the source (no copy), where it starts.
+struct Token {
+    Kind kind;
+    unsigned line, col;
+    str.Str text;
+};
+
+// The names clc -tokens prints.
+const char *kind_name(Kind k) {
+    switch (k) {
+    case END:       return "EOF";
+    case NAME:      return "NAME";
+    case NUMBER:    return "NUMBER";
+    case STRING:    return "STRING";
+    case CHAR:      return "CHAR";
+    case PUNCT:     return "PUNCT";
+    case OPNAME:    return "OPNAME";
+    case DIRECTIVE: return "DIRECTIVE";
+    }
+    return "?";
+}
