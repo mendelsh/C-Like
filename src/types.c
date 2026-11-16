@@ -432,6 +432,26 @@ static const type_t *as_module_type(const type_t *t) {
     return NULL;
 }
 
+static int returns_first_param(const cl_file_t *g, const node_t *func);
+
+int receiver_target(const type_t *xt, const token_t *name, strbuf_t *cname,
+                    const type_t **pt, int *gives_back) {
+    const type_t *t = as_module_type(xt);
+    if (!t) return 0;
+    const node_t *gdef;
+    const cl_file_t *fo;
+    const node_t *func = module_function(&t, name, &gdef, &fo);
+    if (!func || gdef) return 0;
+    const cl_file_t *m = type_under(t)->def_file;
+    strbuf_add_str(cname, "cl_module_");
+    strbuf_add_str(cname, m->c_module);
+    strbuf_add_str(cname, "_");
+    strbuf_add(cname, name->start, name->len);
+    *pt = func->name_count ? param_type(fo, func, func->names[0]) : NULL;
+    *gives_back = returns_first_param(fo, func);
+    return *pt != NULL;
+}
+
 static const node_t *method_of(walker_t *w, const node_t *callee,
                                const type_t **xt, const node_t **gdef,
                                const cl_file_t **owner) {
@@ -2193,6 +2213,92 @@ static void slice_decl_values(walker_t *w, const node_t *n) {
     }
 }
 
+// +=, -=, <<=, ... (not = or ==, !=, <=, >=)
+static int is_compound_assign(const token_t *op) {
+    static const char *const ops[] = {
+        "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=",
+    };
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        if (op->kind == TOK_PUNCT && tok_is(op, ops[i])) return 1;
+    }
+    return 0;
+}
+
+// Might a field of type t take no room (heap *alloc, see emit.c)? Known
+// now, or (inside a generic, t is T or T *) decided per version.
+static int may_take_no_room(walker_t *w, const type_t *t) {
+    if (!t) return 0;
+    if (type_takes_no_room(t)) return 1;
+    if (!w->in_generic) return 0;
+    const node_t *def = w->f->tree->kids[w->item];
+    const type_t *r = t->kind == TY_POINTER ? t->elem : t;
+    return type_param_index(w->f, def, r) >= 0;
+}
+
+// x.f with f a field that may take no room: marked (emit.c writes NULL).
+static void room_member(walker_t *w, node_t *n) {
+    const type_t *ft = expr_type(w, n);
+    if (!may_take_no_room(w, ft)) return;
+    n->room = ft;
+    n->room_kind = ROOM_READ;
+}
+
+// A { } list for type st (a struct, or an array of structs): marked if
+// one of its fields may take no room (emit.c leaves that field's item
+// out); the lists inside it too (a struct in it, an array's items).
+static void room_list(walker_t *w, node_t *list, const type_t *st) {
+    while (list && list->kind == NODE_PAREN && list->kid_count == 1) list = list->kids[0];
+    if (!list || list->kind != NODE_INIT_LIST || !st) return;
+    const type_t *r = type_real(st);
+    if (!r || r->kind == TY_POINTER) return;
+    if (r->kind == TY_ARRAY) {                       // { {...}, {...} }
+        for (size_t i = 0; i < list->kid_count; i++) {
+            node_t *item = list->kids[i];
+            if (item->kind == NODE_DESIGNATED) item = item->kids[0];
+            room_list(w, item, r->elem);
+        }
+        return;
+    }
+    const cl_file_t *g;
+    size_t open, close;
+    if (!type_struct_body(r, &g, &open, &close)) return;
+    size_t names[256];
+    const type_t *types[256];
+    size_t count = 0, pos = open + 1, ff, fe;
+    while (count < 256 && ty_next_field(g, &pos, &ff, &fe)) {
+        ty_decl_t d;
+        if (!type_read_decl(g, ff, fe, &d)) return;
+        for (size_t k = 0; k < d.count && count < 256; k++) {
+            if (d.names[k].name == NO_TOKEN) continue;
+            const type_t *ft = type_field(r, &g->tokens.items[d.names[k].name]);
+            names[count] = d.names[k].name;
+            types[count++] = ft;
+            if (may_take_no_room(w, ft)) {
+                list->room = st;
+                list->room_kind = ROOM_LIST;
+            }
+        }
+        ty_decl_free(&d);
+    }
+    // the lists in it: the same order as emit.c counts
+    size_t at = 0;
+    for (size_t i = 0; i < list->kid_count; i++) {
+        node_t *item = list->kids[i];
+        if (item->kind == NODE_DESIGNATED) {
+            const token_t *d0 = &w->toks[item->first];
+            if (!is_punct(d0, ".") || w->toks[item->first + 1].kind != TOK_NAME) return;
+            size_t k;
+            for (k = 0; k < count; k++) {
+                if (same_text(&g->tokens.items[names[k]], &w->toks[item->first + 1])) break;
+            }
+            at = k;
+            item = item->kids[0];
+        }
+        if (at < count) room_list(w, item, types[at]);
+        at++;
+    }
+}
+
 // int x = f(), y = g();  each value's call gets its name's type.
 static void want_decl_values(walker_t *w, const node_t *n) {
     for (size_t k = 0; k < n->kid_count; k++) {
@@ -2204,7 +2310,10 @@ static void want_decl_values(walker_t *w, const node_t *n) {
                 name = n->names[i];
             }
         }
-        if (name != NO_TOKEN) want(w, v, type_of_name(w->f, n->first, n->last + 1, name));
+        if (name == NO_TOKEN) continue;
+        const type_t *t = type_of_name(w->f, n->first, n->last + 1, name);
+        want(w, v, t);
+        room_list(w, (node_t *)v, t);                // struct box b = { ... }
     }
 }
 
@@ -2294,6 +2403,19 @@ static void visit_node(walker_t *w, const node_t *n) {
         const node_t *gdef;
         const node_t *callee = n->kids[0];
         const cl_file_t *fo;
+        if (w->in_generic && callee->kind == NODE_MEMBER) {
+            // x.name(...) with x a T (or T *): per version (generics.c)
+            const type_t *x0 = expr_type(w, callee->kids[0]);
+            const type_t *u = x0 ? type_under(x0) : NULL;
+            if (u && u->kind == TY_PARAM) {
+                visit(w, callee->kids[0]);
+                for (size_t i = 1; i < n->kid_count; i++) visit(w, n->kids[i]);
+                if (!w->print) {
+                    generic_inner_recv(w->f, w->f->tree->kids[w->item], n, x0);
+                }
+                return;
+            }
+        }
         if (method_of(w, callee, &xt, &gdef, &fo)) {
             // x.name(...) is a method call: its "." is not a field access
             // (the receiver rewrite handles pointers), so skip the member
@@ -2320,6 +2442,14 @@ static void visit_node(walker_t *w, const node_t *n) {
     case NODE_MEMBER:
         visit(w, n->kids[0]);
         if (!w->print) dot_on_pointer(w, n);
+        room_member(w, (node_t *)n);                 // h.alloc: maybe no room
+        return;
+    case NODE_COMPOUND:                              // (struct box){ ... }
+        for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
+        if (n->kid_count == 2) {
+            room_list(w, n->kids[1], type_written(w->f, n->kids[0]->first,
+                                                  n->kids[0]->last + 1));
+        }
         return;
     case NODE_BINARY:
     case NODE_UNARY:
@@ -2331,12 +2461,29 @@ static void visit_node(walker_t *w, const node_t *n) {
         if (!w->print && n->kind == NODE_BINARY && is_punct(&w->toks[n->op], "=")) {
             slice_from(w, n->kids[1], expr_type(w, n->kids[0]), 0);   // s = a;
         }
+        if (n->kind == NODE_BINARY && n->kids[0]->room_kind == ROOM_READ) {
+            if (is_punct(&w->toks[n->op], "=")) {    // h.alloc = x: dropped
+                ((node_t *)n)->room = n->kids[0]->room;
+                ((node_t *)n)->room_kind = ROOM_WRITE;
+            } else if (is_compound_assign(&w->toks[n->op]) &&
+                       type_takes_no_room(n->kids[0]->room)) {
+                error_w(w, n->op, "this field takes no room (a pointer to a "
+                        "struct with no fields is left out of its struct): "
+                        "only = can change it (it does nothing)");
+            }
+        }
+        if (n->kind == NODE_UNARY && is_punct(&w->toks[n->op], "&") &&
+            n->kids[0]->room_kind == ROOM_READ && type_takes_no_room(n->kids[0]->room)) {
+            error_w(w, n->op, "this field takes no room (a pointer to a struct "
+                    "with no fields is left out of its struct): it has no address");
+        }
         return;
     case NODE_RETURN: {
         const node_t *func = w->f->tree->kids[w->item];
         if (func->kind == NODE_GENERIC_DEF) func = func->kids[0];
         if (n->kid_count == 1 && func->kind == NODE_FUNC) {      // return f()
             want(w, n->kids[0], item_type(w->f, func, func->name, 1));
+            room_list(w, n->kids[0], item_type(w->f, func, func->name, 1));
         }
         for (size_t i = 0; i < n->kid_count; i++) visit(w, n->kids[i]);
         // return a;  in a function that returns a slice

@@ -124,6 +124,7 @@ void file_free(cl_file_t *f) {
         free(f->inner_texts[i].types);
     }
     free(f->inner_texts);
+    free(f->inner_recvs);
     for (size_t i = 0; i < f->inner_count; i++) {
         free(f->inner[i].types);
         free(f->inner[i].open);

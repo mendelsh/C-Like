@@ -126,6 +126,7 @@ static unsigned mark(node_t *n, const token_t *toks, int needs_const) {
     if (needs_const) n->flags |= NEEDS_CONST;
     unsigned found = 0;
     if (n->flags & NODE_CLIKE) found |= HAS_CLIKE;
+    if (n->room_kind) found |= HAS_ROOM;
     if (is_rotate(n, toks)) found |= HAS_ROTATE;
     if (n->kind == NODE_DEFER) found |= HAS_DEFER;
     if (n->kind == NODE_IMPORT || n->kind == NODE_MODULE) found |= HAS_IMPORT;
@@ -474,6 +475,19 @@ static size_t match_brace(const token_t *toks, size_t open) {
     }
 }
 
+// Does the field declaration ff .. fe - 1 take no room (all its names
+// are pointers to a struct with no fields, in this version)?
+static int field_takes_no_room(emitter_t *e, size_t ff, size_t fe) {
+    ty_decl_t fd;
+    if (!type_read_decl(e->file, ff, fe, &fd)) return 0;
+    int none = fd.count > 0;
+    for (size_t k = 0; k < fd.count; k++) {
+        if (!type_takes_no_room(version_type(e, fd.names[k].type))) none = 0;
+    }
+    ty_decl_free(&fd);
+    return none;
+}
+
 // Tokens first .. end - 1 of a declaration with the struct / union body
 // of its type (base) in them: copied, each field as a declaration of
 // its own.
@@ -485,7 +499,12 @@ static void emit_with_fields(emitter_t *e, node_t *host, const type_t *base,
         size_t pos = base->body + 1, ff, fe;
         while (ty_next_field(e->file, &pos, &ff, &fe)) {
             emit_range(e, host, next, ff);
-            emit_decl(e, host, ff, fe, 0);
+            if (field_takes_no_room(e, ff, fe)) {   // heap *alloc: left out
+                skip_spaces_to(e, e->toks[ff].start);
+                e->pos = token_end(e, fe - 1);
+            } else {
+                emit_decl(e, host, ff, fe, 0);
+            }
             next = fe;
         }
     }
@@ -734,6 +753,126 @@ void emit_node(emitter_t *e, node_t *n) {
     e->func = outer;
 }
 
+// What an earlier rewrite wrote before token i ("grow__int(" for a
+// receiver), or "".
+static void lead_of(const emitter_t *e, size_t i, strbuf_t *out) {
+    size_t len = 0;
+    const char *lead = token_lead(e, i, &len);
+    if (lead) strbuf_add(out, lead, len);
+}
+
+// A field that takes no room (types.c marked it, node_t.room), in this
+// version: x.f is ((T *)0) (x is not worked out), x.f = v is (void)(v),
+// a { } list leaves out its item. Returns 0 if it has room after all
+// (this version's type isn't empty): then n is written as usual.
+static int emit_room(emitter_t *e, node_t *n) {
+    const type_t *t = version_type(e, n->room);
+    const token_t *toks = e->toks;
+    if (n->room_kind == ROOM_READ || n->room_kind == ROOM_WRITE) {
+        if (!type_takes_no_room(t)) return 0;
+        const type_t *r = type_real(t);
+        if (!r || r->kind != TY_POINTER) {
+            emit_error(e, n->first, "a field that is a struct with no fields "
+                       "holds nothing: use a pointer to it");
+            return 1;
+        }
+        strbuf_t lead = {0};
+        lead_of(e, n->first, &lead);
+        copy_to(e, toks[n->first].start);
+        if (lead.len) strbuf_add(e->out, lead.data, lead.len);
+        strbuf_free(&lead);
+        if (n->room_kind == ROOM_READ) {         // ((heap *)0)
+            strbuf_t c = {0};
+            type_c_spelling(t, &c);
+            strbuf_add_str(e->out, "((");
+            strbuf_add(e->out, c.data ? c.data : "void *", c.len);
+            strbuf_add_str(e->out, ")0)");
+            strbuf_free(&c);
+            const char *trail = token_trail(e, n->last);
+            if (trail) strbuf_add_str(e->out, trail);
+            e->pos = token_end(e, n->last);
+            return 1;
+        }
+        node_t *value = n->kids[1];              // (void)(v)
+        strbuf_add_str(e->out, "(void)(");
+        e->pos = toks[value->first].start;
+        emit_node(e, value);
+        copy_to(e, token_end(e, value->last));
+        strbuf_add_str(e->out, ")");
+        const char *trail = token_trail(e, n->last);
+        if (trail && n->last != value->last) strbuf_add_str(e->out, trail);
+        e->pos = token_end(e, n->last);
+        return 1;
+    }
+
+    // a { } list of a struct: its fields in order, which ones are left out
+    const type_t *r = type_real(t);
+    const cl_file_t *g;
+    size_t open, close;
+    if (!r || !type_struct_body(r, &g, &open, &close)) return 0;
+    char drop[256];
+    size_t names[256];
+    size_t count = 0, pos = open + 1, ff, fe;
+    int any = 0;
+    while (count < 256 && ty_next_field(g, &pos, &ff, &fe)) {
+        ty_decl_t d;
+        if (!type_read_decl(g, ff, fe, &d)) return 0;
+        for (size_t k = 0; k < d.count && count < 256; k++) {
+            if (d.names[k].name == NO_TOKEN) continue;
+            const type_t *ft = type_field(r, &g->tokens.items[d.names[k].name]);
+            names[count] = d.names[k].name;
+            drop[count] = (char)type_takes_no_room(ft);
+            if (drop[count]) any = 1;
+            count++;
+        }
+        ty_decl_free(&d);
+    }
+    if (!any) return 0;
+    size_t next = n->first, at = 0;
+    int lost = 0;                                // a [2] = designator: stop
+    int kept = 0;
+    for (size_t i = 0; i < n->kid_count; i++) {
+        node_t *kid = n->kids[i];
+        if (kid->kind == NODE_DESIGNATED) {
+            const token_t *d0 = &toks[kid->first];
+            if (tok_is(d0, ".") && toks[kid->first + 1].kind == TOK_NAME) {
+                size_t k;
+                for (k = 0; k < count; k++) {
+                    const token_t *nm = &g->tokens.items[names[k]];
+                    if (nm->len == toks[kid->first + 1].len &&
+                        memcmp(nm->start, toks[kid->first + 1].start, nm->len) == 0) {
+                        break;
+                    }
+                }
+                at = k;
+            } else {
+                lost = 1;
+            }
+        }
+        int out = !lost && at < count && drop[at];
+        at++;
+        if (out) {                               // this item is left out
+            copy_tokens(e, next, kid->first);
+            size_t end = kid->last + 1;
+            if (end < n->last && tok_is(&toks[end], ",")) end++;
+            e->pos = token_end(e, end - 1);
+            next = end;
+            continue;
+        }
+        copy_tokens(e, next, kid->first);
+        emit_node(e, kid);
+        next = kid->last + 1;
+        kept = 1;
+    }
+    if (!kept && n->kid_count) {                 // all left out: { 0 }
+        copy_to(e, toks[n->last].start);
+        strbuf_add_str(e->out, "0 ");
+        next = n->last;
+    }
+    copy_tokens(e, next, n->last + 1);
+    return 1;
+}
+
 static void emit_node_inner(emitter_t *e, node_t *n) {
     if (!(n->flags & NEEDS_REWRITE)) {
         copy_tokens(e, n->first, n->last + 1);
@@ -760,6 +899,7 @@ static void emit_node_inner(emitter_t *e, node_t *n) {
         e->pos = e->toks[n->last].start + e->toks[n->last].len;
         return;
     }
+    if (n->room_kind && emit_room(e, n)) return;   // a field with no room
     if (is_rotate(n, e->toks)) {
         emit_rotate(e, n);
         return;

@@ -1,5 +1,6 @@
 // A struct with no fields holds nothing: it is not written to C (C has no
-// empty struct), and is used through pointers only.
+// empty struct), and is used through pointers only; a field that is a
+// pointer to one takes no room ([struct Heap]Head is just its size_t).
 #include <stdio.h>
 struct Heap {};
 [A] struct Head { size_t cap; A *alloc; };

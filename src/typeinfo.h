@@ -165,6 +165,11 @@ const type_t *type_substitute(const cl_file_t *g, const node_t *def,
 // and it is only used through pointers.
 int type_is_empty(const type_t *t);
 
+// Does a field of type t take no room: an empty struct, or a pointer to
+// one (heap *alloc)? Such a field is left out of its struct in C: reading
+// it gives NULL, writing it does nothing.
+int type_takes_no_room(const type_t *t);
+
 // The type of field `field` of struct type t (NULL if none). For a
 // generic struct ([int]pair) its type names become its types.
 const type_t *type_field(const type_t *t, const token_t *field);

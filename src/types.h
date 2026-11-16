@@ -53,3 +53,11 @@ int type_rewrites(cl_file_t *f);
 // clc -types: prints every expression of f with its type ("?" when the
 // compiler can't tell). Changes nothing.
 void print_types(cl_file_t *f);
+
+// For a receiver call x.name(...) with x of type xt (a version's type: a
+// module type, or a typedef of one): the C name of the function to call
+// (cl_module_alloc_grow), its first parameter's type, and whether it
+// gives back its first parameter (return x; see receiver_call). Returns 0
+// if there is none, or it is a generic function (not done here).
+int receiver_target(const struct type_t *xt, const token_t *name, strbuf_t *cname,
+                    const struct type_t **pt, int *gives_back);

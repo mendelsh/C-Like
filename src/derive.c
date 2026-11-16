@@ -191,6 +191,7 @@ static int each_field(derive_t *d, const type_t *t, field_fn fn, void *ctx) {
                 fail(d, t, "clc can't tell the type of one of its fields");
                 break;
             }
+            if (type_takes_no_room(ft)) continue;     // left out in C
             char *fname = malloc(nt->len + 1);
             if (!fname) {
                 fprintf(stderr, "clc: out of memory\n");

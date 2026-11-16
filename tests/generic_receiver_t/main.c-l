@@ -1,0 +1,28 @@
+// A receiver call on a value whose type is a generic's type name: which
+// module's function it is depends on the version (square.area vs
+// circle.area); & is added or taken away as that function needs, and a
+// function that gives back its first parameter is written back.
+#include <stdio.h>
+
+#import square
+#import circle
+
+[T] int area_after(T x) {
+    x.grow();                    // grow(&x): both take a pointer
+    x.bigger();                  // x = bigger(x): it gives x back
+    return x.area();             // square.area(x), circle.area(&x)
+}
+
+[T] int area_of(T *p) {
+    p.grow();                    // grow(p)
+    return p.area();             // square.area(*p), circle.area(p)
+}
+
+int main(void) {
+    square.sq s = { 2 };
+    circle.ci c = { 1 };
+    printf("%d %d\n", area_after(s), area_after(c));   // (2+1)*2=6: 36; (1+1)*2=4: 48
+    int a1 = area_of(&s), a2 = area_of(&c);
+    printf("%d %d %d %d\n", a1, a2, s.side, c.r);   // 9 12 3 2
+    return 0;
+}

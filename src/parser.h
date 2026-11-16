@@ -121,7 +121,17 @@ struct node_t {
     // NO_TOKEN. NULL if none has one.
     size_t *type_default;
     size_t *type_default_end;
+
+    // Set by types.c where a struct field may take no room (a pointer to
+    // a struct with no fields is left out of its struct, see emit.c): a
+    // field read x.f (room_kind ROOM_READ, room: the field's type), x.f =
+    // v (ROOM_WRITE, the field's type), a { } list of a struct (ROOM_LIST,
+    // the struct's type). Inside a generic it is decided per version.
+    const struct type_t *room;
+    int room_kind;
 };
+
+enum { ROOM_READ = 1, ROOM_WRITE, ROOM_LIST };
 
 // Returns the tree, or NULL on error (after printing
 // "path:line:col: error: ...").

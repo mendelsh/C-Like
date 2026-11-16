@@ -8,6 +8,7 @@
 #include "module.h"
 #include "typeinfo.h"
 #include "derive.h"
+#include "types.h"
 
 static int same_text(const token_t *a, const token_t *b) {
     return a->len == b->len && memcmp(a->start, b->start, a->len) == 0;
@@ -624,6 +625,14 @@ static int decl_use(walker_t *w, node_t *host, size_t first, size_t end) {
         while (!w->failed && ty_next_field(f, &pos, &ff, &fe)) {
             any = 1;
             if (decl_use(w, host, ff, fe)) fields = 1;
+            // a field that takes no room (heap *alloc): left out in C
+            ty_decl_t fd;
+            if (type_read_decl(f, ff, fe, &fd)) {
+                for (size_t k = 0; k < fd.count; k++) {
+                    if (type_takes_no_room(fd.names[k].type)) fields = 1;
+                }
+                ty_decl_free(&fd);
+            }
         }
         // struct heap {};  (no fields): not written to C
         if (!any && d.count == 0 && d.base->tag == TAG_STRUCT) fields = 1;
@@ -772,6 +781,21 @@ void generic_inner_use(cl_file_t *f, const node_t *outer, size_t tok,
     }
     for (size_t i = 0; i < count; i++) u.types[i] = types[i];
     f->inner[f->inner_count++] = u;
+}
+
+void generic_inner_recv(cl_file_t *f, const node_t *outer, const node_t *call,
+                        const type_t *xt) {
+    if (f->inner_recv_count == f->inner_recv_cap) {
+        f->inner_recv_cap = f->inner_recv_cap ? f->inner_recv_cap * 2 : 8;
+        inner_recv_t *l = realloc(f->inner_recvs, f->inner_recv_cap * sizeof *l);
+        if (!l) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        f->inner_recvs = l;
+    }
+    inner_recv_t r = {outer, call, xt};
+    f->inner_recvs[f->inner_recv_count++] = r;
 }
 
 void generic_inner_lead(cl_file_t *f, const char *lead) {
@@ -1043,6 +1067,75 @@ static int function_names(cl_file_t *f, size_t vi, const node_t *n) {
     return ok;
 }
 
+// The receiver calls on a T in version i's generic (inner_recv_t): each
+// written as the call of its version's module function.
+static int receivers_on_t(cl_file_t *f, size_t i) {
+    const instance_t v0 = f->instances[i];
+    const cl_file_t *o = v0.owner;
+    const token_t *toks = o->tokens.items;
+    for (size_t u = 0; u < o->inner_recv_count; u++) {
+        const inner_recv_t *r = &o->inner_recvs[u];
+        if (r->outer != v0.def) continue;
+        const node_t *call = r->call, *callee = call->kids[0], *x = callee->kids[0];
+        const token_t *name = &toks[callee->name];
+        const type_t *xv = type_substitute(o, v0.def, (const type_t *const *)v0.args, r->xt);
+        strbuf_t cname = {0};
+        const type_t *pt;
+        int gives_back = 0;
+        if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back)) {
+            strbuf_t ts = {0};
+            type_text(xv, &ts);
+            char msg[300];
+            snprintf(msg, sizeof msg, "in version %s: %.*s() is not a function of "
+                     "the module of %s (a generic one isn't done here)", v0.name,
+                     (int)name->len, name->start, ts.data ? ts.data : "?");
+            strbuf_free(&ts);
+            strbuf_free(&cname);
+            error_at(o, callee->name, msg);
+            return 0;
+        }
+        int diff = type_depth(pt) - type_depth(xv);
+        if (diff > 1 || diff < -1) {
+            char msg[200];
+            snprintf(msg, sizeof msg, "in version %s: %.*s() needs another "
+                     "number of * than this", v0.name, (int)name->len, name->start);
+            strbuf_free(&cname);
+            error_at(o, callee->name, msg);
+            return 0;
+        }
+        instance_t *v = &f->instances[i];
+        int wrap = diff != 0 && x->kind != NODE_NAME && x->kind != NODE_PAREN;
+        strbuf_t first = {0};
+        if ((call->flags & NODE_STATEMENT) && gives_back && diff == 0) {
+            for (size_t t = x->first; t <= x->last; t++) {    // x = f(x, ...)
+                add_token_so_far(o, v, t, &first);
+            }
+            strbuf_add_str(&first, " = ");
+        }
+        strbuf_add(&first, cname.data, cname.len);
+        strbuf_add_str(&first, "(");
+        if (diff == 1) strbuf_add_str(&first, "&");
+        if (diff == -1) strbuf_add_str(&first, "*");
+        if (wrap) strbuf_add_str(&first, "(");
+        add_token_so_far(o, v, x->first, &first);
+        if (wrap && x->first == x->last) strbuf_add_str(&first, ")");
+        map_token(v, x->first, first.data);
+        if (wrap && x->first != x->last) {
+            strbuf_t last = {0};
+            add_token_so_far(o, v, x->last, &last);
+            strbuf_add_str(&last, ")");
+            map_token(v, x->last, last.data);
+            strbuf_free(&last);
+        }
+        map_token(v, callee->op, "");                       // .
+        map_token(v, callee->name, "");                     // grow
+        map_token(v, callee->last + 1, call->kid_count > 1 ? ", " : "");   // (
+        strbuf_free(&first);
+        strbuf_free(&cname);
+    }
+    return 1;
+}
+
 // __clc_hash(x, seed) / __clc_eq(a, b) in generic def's body (node n
 // and below): each version gets its own C for them (derive.h).
 static int derived_calls(cl_file_t *f, size_t i, const node_t *n) {
@@ -1152,6 +1245,8 @@ int generic_expand(cl_file_t *f) {
         if (!function_names(f, i, def->kids[0])) return 0;
         // 5. a hash or == written by clc: __clc_hash(x, seed)
         if (!derived_calls(f, i, def->kids[0])) return 0;
+        // 6. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
+        if (!receivers_on_t(f, i)) return 0;
         f->instances[i].expanded = 1;
         i++;
     }

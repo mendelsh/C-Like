@@ -13,11 +13,13 @@ enum {
     HAS_IMPORT = 8,   // this node or a node inside it is an import
     HAS_RETURN_LIST = 16, // ... is a return { ... }  (gets its type)
     HAS_CLIKE = 32,   // ... has c-like types (NODE_CLIKE, see parser.h)
+    HAS_ROOM = 64,    // ... is marked by types.c: a field that may take
+                      // no room (node_t.room)
 };
 
 // Any of these: the node can't simply be copied.
 #define NEEDS_REWRITE \
-    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE)
+    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM)
 
 // How emit_decl writes a declaration.
 enum {

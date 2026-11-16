@@ -1,0 +1,1 @@
+tests/errors/no_room_compound.c-l:5:9: error: this field takes no room (a pointer to a struct with no fields is left out of its struct): only = can change it (it does nothing)

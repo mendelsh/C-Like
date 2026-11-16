@@ -1,0 +1,3 @@
+struct empty {};
+struct s { int a; struct empty e; };
+int main(void) { return 0; }

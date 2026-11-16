@@ -78,6 +78,15 @@ typedef struct {
     size_t type_count;
 } inner_text_t;
 
+// A receiver call inside a generic on a value whose type is one of the
+// generic's type names (h.alloc.grow(p) with alloc an A *): which module's
+// function it is depends on the version (generic_expand).
+typedef struct {
+    const node_t *outer;   // the generic
+    const node_t *call;    // x.name(...)
+    const struct type_t *xt;   // x's type, with the generic's type names
+} inner_recv_t;
+
 // One .c-l file and everything made from it.
 typedef struct cl_file_t {
     char *path;          // the path used in messages and #line
@@ -149,6 +158,9 @@ typedef struct cl_file_t {
     inner_text_t *inner_texts;     // texts with types inside generics
     size_t inner_text_count;
     size_t inner_text_cap;
+    inner_recv_t *inner_recvs;     // receivers on a T inside generics
+    size_t inner_recv_count;
+    size_t inner_recv_cap;
 } cl_file_t;
 
 // The files of f's module: all files of a folder module (part_of(f, k)

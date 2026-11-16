@@ -1,0 +1,5 @@
+#module square
+struct sq { int side; };
+int area(sq s) { return s.side * s.side; }
+void grow(sq *s) { s.side++; }
+sq bigger(sq s) { s.side *= 2; return s; }

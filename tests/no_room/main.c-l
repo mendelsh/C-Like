@@ -1,0 +1,98 @@
+// A field that is a pointer to a struct with no fields takes no room: it
+// is left out of its struct in C, reading it gives NULL, = does nothing
+// (the value is still worked out), a { } list leaves its item out.
+// Plain structs, generic ones (per version), receivers, hash / ==.
+#include <stdio.h>
+#include <stdlib.h>
+
+#import alloc
+#import std/hash
+
+struct empty {};
+typedef struct empty nothing;
+
+int side_effects = 0;
+alloc.none *some_none(void) { side_effects++; return NULL; }
+
+// plain structs
+struct plain { int a; struct empty *e; int b; };
+struct two { nothing *x, *y; int z; };            // two names, a typedef
+struct outer { struct plain in; struct empty *e2; int last; };
+
+struct plain make_plain(int a, int b) { return (struct plain){ a, NULL, b }; }
+struct plain make_list(int a, int b) { return { .a = a, .e = NULL, .b = b }; }
+
+// generic: the field takes no room only when A is empty
+[A] struct holder { size_t n; A *alloc; int tag; };
+
+[A] void *more([A]holder *h, void *p, size_t n) {
+    h.n++;
+    return h.alloc ? p : p;              // a read (NULL or the pointer)
+}
+
+[A] [A]holder start(A *a) {
+    [A]holder h = { 0, a, 7 };           // positional: the middle item
+    h.alloc = a;                         // a write
+    return h;
+}
+
+[A] int has(const [A]holder *h) { return h.alloc != NULL; }
+
+// a receiver on the field inside a generic: alloc.grow(h.alloc, ...)
+[A] void *use_grow([A]holder *h, void *p, size_t n) {
+    return h.alloc.grow(p, n);
+}
+
+int main(void) {
+    // sizes: the fields are gone
+    printf("%d %d %d %d\n", sizeof(struct plain) == 2 * sizeof(int),
+           sizeof(struct two) == sizeof(int), sizeof(struct outer) == 3 * sizeof(int),
+           sizeof([alloc.none]holder) < sizeof([alloc.counting]holder));
+
+    // reads and writes
+    struct plain p = { 1, NULL, 2 }, *pp = &p;
+    p.e = some_none();                   // dropped, but some_none() runs
+    pp.e = some_none();
+    printf("%d %d %d %d %d\n", p.a, p.b, p.e == NULL, pp.e == NULL, side_effects);
+
+    // lists: designated, positional, nested, compound literal, return
+    struct plain d = { .b = 5, .e = NULL, .a = 4 };
+    struct two t = { NULL, NULL, 9 };
+    struct two t2 = { .z = 8 };
+    struct outer o = { { 1, NULL, 2 }, NULL, 3 };
+    struct plain c = (struct plain){ 6, NULL, 7 };
+    struct plain m = make_plain(10, 11), l = make_list(12, 13);
+    printf("%d %d %d %d %d %d %d %d %d %d %d %d %d\n", d.a, d.b, t.z, t2.z, o.in.a,
+           o.in.b, o.last, c.a, c.b, m.a, m.b, l.a, l.b);
+
+    // generic: none (no room) and counting (a real pointer)
+    alloc.none *nn = NULL;
+    alloc.counting cc = { 0 };
+    [alloc.none]holder h1 = start(nn);
+    [alloc.counting]holder h2 = start(&cc);
+    more(&h1, NULL, 1);
+    more(&h2, NULL, 1);
+    printf("%zu %d %d %zu %d %d\n", h1.n, h1.tag, has(&h1), h2.n, h2.tag, has(&h2));
+
+    // receivers on the field
+    char *s = use_grow(&h1, NULL, 8);
+    char *s2 = h2.alloc.grow2(NULL, 8);
+    printf("%d %d %d\n", s != NULL, s2 != NULL, cc.calls);
+    free(s);
+    free(s2);
+
+    // an array of structs, a struct inside a function, a module's struct
+    struct plain arr[] = { { 1, NULL, 2 }, { .a = 3, .e = NULL, .b = 4 } };
+    struct local { struct empty *e; char c; } loc = { NULL, 'z' };
+    alloc.pool pl = alloc.make_pool(5);
+    alloc.pool pl2 = { 6, NULL, 1 };
+    pl.backing = NULL;
+    printf("%d %d %d %d %c %d %d %d %d\n", arr[0].b, arr[1].a, arr[1].b,
+           (int)sizeof arr == 4 * (int)sizeof(int), loc.c, pl.pool_size(), pl2.size,
+           pl2.used, (int)sizeof(alloc.pool) == 2 * (int)sizeof(int));
+
+    // hash / ==: the field that takes no room is left out
+    struct plain q1 = { 1, NULL, 2 }, q2 = { 1, NULL, 2 }, q3 = { 1, NULL, 3 };
+    printf("%d %d %d\n", hash.eq(&q1, &q2), hash.of(&q1) == hash.of(&q2), hash.eq(&q1, &q3));
+    return 0;
+}

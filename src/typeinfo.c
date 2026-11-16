@@ -632,6 +632,12 @@ int type_is_empty(const type_t *t) {
     return !ty_next_field(g, &pos, &ff, &fe);
 }
 
+int type_takes_no_room(const type_t *t) {
+    const type_t *r = type_real(t);
+    if (r && r->kind == TY_POINTER) return type_is_empty(r->elem);
+    return type_is_empty(t);
+}
+
 // The { body } of struct type t (through typedefs): sets *file, *open,
 // *close.
 int type_struct_body(const type_t *t, const cl_file_t **file, size_t *open,

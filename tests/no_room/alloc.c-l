@@ -1,0 +1,25 @@
+// Two "allocators" for the no_room test: none holds nothing (a struct
+// with no fields), counting holds a count. Both have grow().
+#module alloc
+
+#include <stdlib.h>
+
+struct none {};
+
+void *grow(none *a, void *p, size_t n) {
+    (void)a;                                 // (always NULL: nothing in it)
+    return realloc(p, n);
+}
+
+struct counting { int calls; };
+
+void *grow2(counting *a, void *p, size_t n) {
+    a.calls++;
+    return realloc(p, n);
+}
+
+// a module struct with a field that takes no room
+struct pool { int size; none *backing; int used; };
+
+pool make_pool(int size) { return (pool){ size, NULL, 0 }; }
+int pool_size(pool *p) { return p.backing ? -1 : p.size; }

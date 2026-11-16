@@ -1,0 +1,1 @@
+tests/errors/no_room_address.c-l:5:25: error: this field takes no room (a pointer to a struct with no fields is left out of its struct): it has no address

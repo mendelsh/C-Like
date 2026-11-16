@@ -1,0 +1,7 @@
+struct empty {};
+struct s { int a; struct empty *e; };
+int main(void) {
+    struct s x = { 1 };
+    struct empty **pp = &x.e;
+    return pp != 0;
+}

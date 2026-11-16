@@ -1,0 +1,5 @@
+#module circle
+struct ci { int r; };
+int area(ci *c) { return 3 * c.r * c.r; }
+void grow(ci *c) { c.r++; }
+ci bigger(ci c) { c.r *= 2; return c; }
