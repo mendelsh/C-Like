@@ -1,0 +1,1135 @@
+// emit: the C code of the files.
+//
+// Most tokens are copied as they are, with the text between them
+// (spaces, comments, line endings), so the output looks like the input:
+// same layout, same comments, same line numbers. Nodes that need other C
+// are rewritten. Below, "cl_" is really "cl_<number>_" (see PREFIX), so
+// the names can't collide with yours:
+//     a <<< n   ->  cl_rotl(a, n)        a >>> n   ->  cl_rotr(a, n)
+//     a <<<= n  ->  cl_rotl_set(&(a), n) a >>>= n  ->  cl_rotr_set(&(a), n)
+// and where C needs a constant (file level, static variables, case):
+//     a <<< n   ->  cl_rotl_const(a, n)  a >>> n   ->  cl_rotr_const(a, n)
+// The helpers are written at the top of the output, only if used.
+//
+//     defer stmt;   the statement is copied to every place where its { }
+//                   block is left (defer.c-l)
+//     #import x     kept only as a comment: /* #import x */ (x's code is
+//                   before this file)
+//     #module x     also kept as a comment
+//     [T] T max(...)   left out; each version used ([int]max) is written
+//                      as its own copy max__int
+//
+// The top-level items are written in the order of order.c-l (types,
+// prototypes, variables, functions). File.replace: per token, a text
+// written instead of it (module names, receivers, ...).
+#module emit
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#import types
+#include <stdio.h>
+#include <string.h>
+
+// Every name clc adds to the C output (helpers, temporary variables)
+// starts with this, so it can't collide with names in your code: the
+// lexer rejects .c-l names that start with it. Picked once at random:
+// kept fixed, so the same .c-l file always gives the same C.
+#define PREFIX       "cl_24926735146765970685_"
+#define PREFIX_UPPER "CL_24926735146765970685_"
+
+// node.flags used by the emitter (ast's own are 256 and up)
+enum {
+    HAS_ROTATE = 1,   // this node or a node inside it is <<< >>> <<<= >>>=
+    NEEDS_CONST = 2,  // C needs a constant here (file level, static, case)
+    HAS_DEFER = 4,    // this node or a node inside it is a defer
+    HAS_IMPORT = 8,   // this node or a node inside it is an import
+    HAS_RETURN_LIST = 16, // ... is a return { ... }  (gets its type)
+    HAS_CLIKE = 32,   // ... has c-like types (ast.CLIKE)
+    HAS_ROOM = 64,    // ... is marked as a field that may take no room
+};
+
+// Any of these: the node can't simply be copied.
+#define NEEDS_REWRITE \
+    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM)
+
+// How emit_decl writes a declaration.
+enum {
+    DECL_NO_VALUES = 1,   // without its = values: int *p, n;
+    DECL_EXTERN = 2,      // with extern (a .h)
+    DECL_NO_INLINE = 4,   // without inline (see INLINE_ONE_COPY)
+    DECL_SPLIT = 8,       // each name as its own declaration, also in a
+                          // for's first part (see emit_for_decl)
+};
+
+// How a function that is inline but not static is written (order.c-l
+// says when each is used).
+enum {
+    INLINE_AS_WRITTEN,  // as it is (also: not inline, or static)
+    INLINE_STATIC,      // static inline (definition and prototype)
+    INLINE_ONE_COPY,    // prototypes without "inline": C makes one normal
+                        // copy (for C projects, see emit_header)
+};
+
+struct Emitter {
+    program.File *file;
+    str.Str path;
+    text.Token toks[..];
+    str.Buf *out;
+    const char *pos;           // the text before pos is already written
+    ast.Node *func;            // the function being written, or NULL
+    bool failed;               // an error was given
+    // Writing a copy of a generic: its name is the copy's, its types are
+    // written from their trees with T as the version's type.
+    ast.Node *generic;         // the [T] definition, or NULL
+    types.Instance *version;   // the version being written (its rewrites)
+    size_t generic_name_tok;   // the function's name token
+    const char *generic_name;  // "max__int"
+    bool no_line_marks;        // a .h for C code: no #line to .c-l files
+    int inline_way;            // INLINE_...
+    diag.Diags *d;
+};
+
+static {
+
+    // Written at the top of the C output when the file uses <<< or >>>.
+    // Every name here that starts with cl_ / CL_ gets the number of
+    // PREFIX when it is written (cl_rotl -> cl_<number>_rotl). See the old
+    // clc's emit.c for how it works: CL_ROT_ rotates (shift one way, the
+    // rest the other way, OR them); signed types rotate as the unsigned
+    // type of their size; cl_rotl(x, n) picks the function for x's type
+    // with _Generic (x evaluated once); cl_rotl_const(x, n) is a plain
+    // expression, for where C needs a constant.
+    const char *rotate_helpers =
+        "/* ---- c-like: helpers for <<< and >>> (rotate) ---- */\n"
+        "#ifndef CL_ROTATE_HELPERS\n"
+        "#define CL_ROTATE_HELPERS\n"
+        "#include <limits.h>\n"
+        "#define CL_ROT_(T, x, n, A, B) ((T)(((T)(x) A ((n) & (sizeof(T) * CHAR_BIT - 1))) | ((T)(x) B ((0u - (n)) & (sizeof(T) * CHAR_BIT - 1)))))\n"
+        "#if defined(__GNUC__) || defined(__clang__)\n"
+        "#define CL_UNUSED_ __attribute__((unused))\n"
+        "#else\n"
+        "#define CL_UNUSED_\n"
+        "#endif\n"
+        "#define CL_ROT_FUNCS_(T, s) \\\n"
+        "    static inline CL_UNUSED_ T cl_rotl_##s(T x, unsigned n) { return CL_ROT_(T, x, n, <<, >>); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotr_##s(T x, unsigned n) { return CL_ROT_(T, x, n, >>, <<); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotl_set_##s(T *p, unsigned n) { return *p = cl_rotl_##s(*p, n); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotr_set_##s(T *p, unsigned n) { return *p = cl_rotr_##s(*p, n); }\n"
+        "#define CL_ROT_SIGNED_FUNCS_(T, UT, s, us) \\\n"
+        "    static inline CL_UNUSED_ T cl_rotl_##s(T x, unsigned n) { return (T)cl_rotl_##us((UT)x, n); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotr_##s(T x, unsigned n) { return (T)cl_rotr_##us((UT)x, n); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotl_set_##s(T *p, unsigned n) { return *p = cl_rotl_##s(*p, n); } \\\n"
+        "    static inline CL_UNUSED_ T cl_rotr_set_##s(T *p, unsigned n) { return *p = cl_rotr_##s(*p, n); }\n"
+        "CL_ROT_FUNCS_(unsigned char, uc)\n"
+        "CL_ROT_FUNCS_(unsigned short, us)\n"
+        "CL_ROT_FUNCS_(unsigned int, u)\n"
+        "CL_ROT_FUNCS_(unsigned long, ul)\n"
+        "CL_ROT_FUNCS_(unsigned long long, ull)\n"
+        "CL_ROT_SIGNED_FUNCS_(char, unsigned char, c, uc)\n"
+        "CL_ROT_SIGNED_FUNCS_(signed char, unsigned char, sc, uc)\n"
+        "CL_ROT_SIGNED_FUNCS_(short, unsigned short, s, us)\n"
+        "CL_ROT_SIGNED_FUNCS_(int, unsigned int, i, u)\n"
+        "CL_ROT_SIGNED_FUNCS_(long, unsigned long, l, ul)\n"
+        "CL_ROT_SIGNED_FUNCS_(long long, unsigned long long, ll, ull)\n"
+        "void cl_rotate_needs_an_integer_type(void);\n"
+        "#define CL_ROT_PICK_(x, f) _Generic((x), unsigned char: f##_uc, unsigned short: f##_us, unsigned int: f##_u, unsigned long: f##_ul, unsigned long long: f##_ull, char: f##_c, signed char: f##_sc, short: f##_s, int: f##_i, long: f##_l, long long: f##_ll, default: cl_rotate_needs_an_integer_type)\n"
+        "#define cl_rotl(x, n) CL_ROT_PICK_(x, cl_rotl)((x), (n))\n"
+        "#define cl_rotr(x, n) CL_ROT_PICK_(x, cl_rotr)((x), (n))\n"
+        "#define cl_rotl_set(p, n) CL_ROT_PICK_(*(p), cl_rotl_set)((p), (n))\n"
+        "#define cl_rotr_set(p, n) CL_ROT_PICK_(*(p), cl_rotr_set)((p), (n))\n"
+        "#define CL_ROT_AS_(T, UT, x, n, A, B) ((T)CL_ROT_(UT, x, n, A, B))\n"
+        "#define CL_ROT_CONST_(x, n, A, B) _Generic((x), "
+        "unsigned char: CL_ROT_(unsigned char, x, n, A, B), "
+        "unsigned short: CL_ROT_(unsigned short, x, n, A, B), "
+        "unsigned int: CL_ROT_(unsigned int, x, n, A, B), "
+        "unsigned long: CL_ROT_(unsigned long, x, n, A, B), "
+        "unsigned long long: CL_ROT_(unsigned long long, x, n, A, B), "
+        "char: CL_ROT_AS_(char, unsigned char, x, n, A, B), "
+        "signed char: CL_ROT_AS_(signed char, unsigned char, x, n, A, B), "
+        "short: CL_ROT_AS_(short, unsigned short, x, n, A, B), "
+        "int: CL_ROT_AS_(int, unsigned int, x, n, A, B), "
+        "long: CL_ROT_AS_(long, unsigned long, x, n, A, B), "
+        "long long: CL_ROT_AS_(long long, unsigned long long, x, n, A, B), "
+        "default: cl_rotate_needs_an_integer_type)\n"
+        "#define cl_rotl_const(x, n) CL_ROT_CONST_(x, n, <<, >>)\n"
+        "#define cl_rotr_const(x, n) CL_ROT_CONST_(x, n, >>, <<)\n"
+        "#endif\n"
+        "/* ---- end of c-like helpers ---- */\n";
+
+    // The printer's writer (types.set_writer): an array's size is written
+    // by the emitter, with the rewrites inside it.
+    struct WriterCtx {
+        Emitter *e;
+        ast.Node *host;
+        WriterCtx *outer;
+    };
+
+    WriterCtx *writing;
+
+    // The names of the versions written so far, in all files: two files
+    // using [int]list.t get one copy (in the first, which comes first in
+    // the C output).
+    [char *]list.List written;
+
+    bool is_rotate(ast.Node *n, text.Token toks[..]) {
+        if (n.kind != ast.BINARY) return false;
+        str.Str op = toks[n.op].text;
+        return str.eq(op, "<<<") || str.eq(op, ">>>") || str.eq(op, "<<<=") || str.eq(op, ">>>=");
+    }
+
+    // Is this declaration static (or thread_local / constexpr)? Then its
+    // values must be constants, even inside a function.
+    bool decl_needs_const(ast.Node *decl, text.Token toks[..]) {
+        size_t end = decl.kids.len ? decl.kids[0].first : decl.last;
+        for (size_t i = decl.first; i < end; i++) {
+            const text.Token *t = &toks[i];
+            if (t.kind == text.NAME &&
+                (str.eq(t.text, "static") || str.eq(t.text, "_Thread_local") ||
+                 str.eq(t.text, "thread_local") || str.eq(t.text, "constexpr"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Sets HAS_ROTATE, HAS_DEFER and NEEDS_CONST on n and everything
+    // inside it. The HAS_ROTATE / HAS_DEFER flags found in n.
+    unsigned mark(ast.Node *n, text.Token toks[..], bool needs_const) {
+        if (needs_const) n.flags |= NEEDS_CONST;
+        unsigned found = 0;
+        if (n.flags & ast.CLIKE) found |= HAS_CLIKE;
+        if (n.room_kind) found |= HAS_ROOM;
+        if (is_rotate(n, toks)) found |= HAS_ROTATE;
+        if (n.kind == ast.DEFER) found |= HAS_DEFER;
+        if (n.kind == ast.IMPORT || n.kind == ast.MODULE) found |= HAS_IMPORT;
+        if (n.kind == ast.RETURN && n.kids.len && n.kids[0].kind == ast.INIT_LIST) {
+            found |= HAS_RETURN_LIST;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) {
+            ast.Node *kid = n.kids[i];
+            bool kid_const = needs_const;
+            if (n.kind == ast.UNIT) kid_const = kid.kind == ast.DECL;
+            if (n.kind == ast.CASE) kid_const = true;
+            if (n.kind == ast.DECL && decl_needs_const(n, toks)) kid_const = true;
+            found |= mark(kid, toks, kid_const);
+        }
+        n.flags |= found;
+        return found;
+    }
+
+    inline bool is_name_char(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_';
+    }
+
+    // Writes s, with every name that starts with cl_ or CL_ getting the
+    // number of PREFIX: cl_rotl -> cl_<number>_rotl.
+    void add_with_prefix(str.Buf *out, str.Str s) {
+        for (size_t c = 0; c < s.len; c++) {
+            bool name_start = c == 0 || !is_name_char(s[c - 1]);
+            if (name_start && str.starts_with(s[c..], "cl_")) {
+                out.add(PREFIX);
+                c += 2;
+            } else if (name_start && str.starts_with(s[c..], "CL_")) {
+                out.add(PREFIX_UPPER);
+                c += 2;
+            } else {
+                out.push(s[c]);
+            }
+        }
+    }
+
+    // Does the node have a { in it? Then it gets ( ) around it inside a
+    // helper call (a macro argument can't have a comma inside { }).
+    bool has_brace(Emitter *e, ast.Node *n) {
+        for (size_t i = n.first; i <= n.last; i++) {
+            if (text.is_punct(&e.toks[i], "{")) return true;
+        }
+        return false;
+    }
+
+    void emit_arg(Emitter *e, ast.Node *n) {
+        bool wrap = has_brace(e, n);
+        if (wrap) e.out.push('(');
+        emit_node(e, n);
+        if (wrap) e.out.push(')');
+    }
+
+    // a <<< n  ->  cl_rotl(a, n)
+    void emit_rotate(Emitter *e, ast.Node *n) {
+        str.Str op = e.toks[n.op].text;
+        bool left = op[0] == '<';
+        bool assign = op.len == 4;               // <<<= or >>>=
+        ast.Node *a = n.kids[0];
+        ast.Node *b = n.kids[1];
+        copy_to(e, e.toks[n.first].text.ptr);    // the text before the node
+        if (assign) {
+            add_internal(e, left ? "rotl_set(&(" : "rotr_set(&(");
+            emit_node(e, a);
+            e.out.push(')');
+        } else {
+            if (n.flags & NEEDS_CONST) add_internal(e, left ? "rotl_const(" : "rotr_const(");
+            else add_internal(e, left ? "rotl(" : "rotr(");
+            emit_arg(e, a);
+        }
+        skip_spaces_to(e, op.ptr);               // text between a and <<<
+        e.out.add(", ");
+        e.pos = op.ptr + op.len;                 // the <<< itself is dropped
+        skip_spaces_to(e, e.toks[b.first].text.ptr);
+        emit_arg(e, b);
+        e.out.push(')');
+    }
+
+    // --- declarations and types written from their type trees ---
+
+    // Tokens first .. end - 1 of node host: copied, going into the kids
+    // of host (expressions) that need rewriting.
+    void emit_range(Emitter *e, ast.Node *host, size_t first, size_t end) {
+        size_t next = first;
+        for (size_t i = 0; host && i < host.kids.len; i++) {
+            ast.Node *kid = host.kids[i];
+            if (kid.first < next || kid.last >= end) continue;
+            if (!(kid.flags & NEEDS_REWRITE)) continue;
+            copy_tokens(e, next, kid.first);
+            emit_node(e, kid);
+            next = kid.last + 1;
+        }
+        copy_tokens(e, next, end);
+    }
+
+    // In a generic's copy: t with T as the version's type.
+    types.Type *version_type(Emitter *e, types.Type *t) {
+        if (!e.version) return t;
+        return types.substitute(e.version.owner, e.version.def, e.version.args, t);
+    }
+
+    bool write_tokens(void *ctx, program.File *f, size_t first, size_t end, str.Buf *out) {
+        WriterCtx *w = ctx;
+        Emitter *e = w.e;
+        if (f != e.file) return false;
+        str.Buf *saved_out = e.out;
+        const char *saved_pos = e.pos;
+        e.out = out;
+        e.pos = e.toks[first].text.ptr;
+        emit_range(e, w.host, first, end);
+        e.out = saved_out;
+        e.pos = saved_pos;
+        return true;
+    }
+
+    // The C of type t with a name (or empty), in two parts.
+    void print_parts(Emitter *e, ast.Node *host, types.Type *t, str.Str name, str.Buf *leaf,
+                     str.Buf *decl) {
+        WriterCtx w = { e, host, writing };
+        writing = &w;
+        types.set_writer(write_tokens, &w);
+        types.print_parts(t, name, types.TY_EMIT, leaf, decl);
+        writing = w.outer;
+        types.set_writer(writing ? write_tokens : NULL, writing);
+    }
+
+    // Adds the two parts as one declaration: "int" + "(*p)[3]".
+    void add_parts(str.Buf *out, str.Buf *leaf, str.Buf *decl) {
+        out.add(*leaf);
+        if (!decl.len) return;
+        if (leaf.len && (*decl)[0] != '[') out.push(' ');
+        out.add(*decl);
+    }
+
+    // What an earlier step wrote before token i's own text ("static " in
+    // a static { } block, "f(&" for a receiver): its length, or 0 (*lead:
+    // the text).
+    size_t token_lead(Emitter *e, size_t i, const char **lead) {
+        const char *r = token_replacement(e, i);
+        str.Str t = e.toks[i].text;
+        size_t rl = r ? strlen(r) : 0;
+        if (rl <= t.len || memcmp(r + rl - t.len, t.ptr, t.len) != 0) return 0;
+        if (!strchr(" ;(&*", r[rl - t.len - 1])) return 0;   // (a module's C name)
+        *lead = r;
+        return rl - t.len;
+    }
+
+    // ... and after it (", 2)" for default values), or NULL.
+    const char *token_trail(Emitter *e, size_t i) {
+        const char *r = token_replacement(e, i);
+        str.Str t = e.toks[i].text;
+        size_t rl = r ? strlen(r) : 0;
+        if (rl <= t.len || memcmp(r, t.ptr, t.len) != 0) return NULL;
+        return r + t.len;
+    }
+
+    inline const char *token_end(Emitter *e, size_t i) {
+        return e.toks[i].text.ptr + e.toks[i].text.len;
+    }
+
+    // A type with no name (a cast, sizeof(T), a type in [ ]).
+    void emit_type(Emitter *e, ast.Node *n) {
+        types.Type *t = version_type(e, types.written(e.file, n.first, n.last + 1));
+        if (!t) {
+            copy_tokens(e, n.first, n.last + 1);
+            return;
+        }
+        str.Buf leaf = {}, decl = {};
+        print_parts(e, n, t, "", &leaf, &decl);
+        copy_to(e, e.toks[n.first].text.ptr);
+        add_parts(e.out, &leaf, &decl);
+        e.pos = token_end(e, n.last);
+        leaf.free();
+        decl.free();
+    }
+
+    // [int]max  ->  max__int
+    void emit_instance(Emitter *e, ast.Node *n) {
+        program.File *owner;
+        ast.Node *def = types.generic_lookup(e.file, n.name, false, &owner);
+        types.Type *args[types.MAX_TYPE_PARAMS];
+        if (!def || !types.generic_instance_args(e.file, n, owner, def, args, NULL)) {
+            copy_tokens(e, n.first, n.last + 1);
+            return;
+        }
+        for (size_t k = 0; k < def.names.len; k++) args[k] = version_type(e, args[k]);
+        str.Buf name = {};
+        types.version_name_of_types(owner, def, args[0..def.names.len], &name);
+        const char *lead = NULL;
+        size_t len = token_lead(e, n.first, &lead);
+        copy_to(e, e.toks[n.first].text.ptr);
+        if (len) e.out.add(lead[0..len]);
+        e.out.add(name);
+        const char *trail = token_trail(e, n.last);
+        if (trail) e.out.add(str.from_c(trail));
+        e.pos = token_end(e, n.last);
+        name.free();
+    }
+
+    // The } of the { at token open.
+    size_t match_brace(text.Token toks[..], size_t open) {
+        int depth = 0;
+        for (size_t i = open;; i++) {
+            if (toks[i].kind == text.END) return i;
+            if (toks[i].kind != text.PUNCT) continue;
+            if (str.eq(toks[i].text, "{")) depth++;
+            if (str.eq(toks[i].text, "}") && --depth == 0) return i;
+        }
+    }
+
+    // Does the field declaration ff .. fe - 1 take no room (all its names
+    // are pointers to a struct with no fields, in this version)?
+    bool field_takes_no_room(Emitter *e, size_t ff, size_t fe) {
+        types.TyDecl fd;
+        if (!types.read_decl_resolved(e.file, ff, fe, &fd)) return false;
+        bool none = fd.names.len > 0;
+        for (size_t k = 0; k < fd.names.len; k++) {
+            if (!types.takes_no_room(version_type(e, fd.names[k].type))) none = false;
+        }
+        return none;
+    }
+
+    // Tokens first .. end - 1 of a declaration with the struct / union
+    // body of its type (base) in them: copied, each field as a
+    // declaration of its own.
+    void emit_with_fields(Emitter *e, ast.Node *host, types.Type *base, size_t first, size_t end) {
+        size_t next = first;
+        if (base.body != types.NO_TOKEN && base.body >= first && base.body < end &&
+            base.tag != types.TAG_ENUM) {
+            size_t pos = base.body + 1, ff, fe;
+            while (types.next_field(e.file, &pos, &ff, &fe)) {
+                emit_range(e, host, next, ff);
+                if (field_takes_no_room(e, ff, fe)) {    // heap *alloc: left out
+                    skip_spaces_to(e, e.toks[ff].text.ptr);
+                    e.pos = token_end(e, fe - 1);
+                } else {
+                    emit_decl(e, host, ff, fe, 0);
+                }
+                next = fe;
+            }
+        }
+        emit_range(e, host, next, end);
+    }
+
+    // Can declaration d be one C declaration: do all its names have the
+    // same words before them (slice__int s, t)? (int s[..], i is a slice
+    // and an int.)
+    bool one_leaf(Emitter *e, ast.Node *host, types.TyDecl *d) {
+        str.Buf leaf0 = {};
+        bool same = true;
+        for (size_t k = 0; k < d.names.len && same; k++) {
+            str.Buf leaf = {}, decl = {};
+            print_parts(e, host, version_type(e, d.names[k].type), "", &leaf, &decl);
+            if (k == 0) leaf0.add(leaf);
+            else same = str.eq(leaf, leaf0);
+            leaf.free();
+            decl.free();
+        }
+        leaf0.free();
+        return same;
+    }
+
+    // return { ... };  ->  return (T){ ... };  with T the function's type
+    void emit_return_list(Emitter *e, ast.Node *n) {
+        ast.Node *items = n.kids[0];
+        copy_tokens(e, n.first, items.first);        // return
+        copy_to(e, e.toks[items.first].text.ptr);
+        str.Buf type = {};
+        if (!return_type_text(e, e.func, "", &type)) {
+            emit_error(e, items.first, "can't tell this function's return type for return "
+                       "{ ... }; write it: return (type){ ... }");
+        } else if (str.eq(type, "void")) {
+            emit_error(e, items.first, "return { ... } in a function that returns void");
+        } else {
+            e.out.push('(');
+            e.out.add(type);
+            e.out.push(')');
+        }
+        type.free();
+        emit_node(e, items);
+        copy_tokens(e, items.last + 1, n.last + 1);  // ;
+    }
+
+    // A field that takes no room (marked by types: node.room), in this
+    // version: x.f is ((T *)0) (x is not worked out), x.f = v is (void)(v),
+    // a { } list leaves out its item. false if it has room after all
+    // (this version's type isn't empty): then n is written as usual.
+    bool emit_room(Emitter *e, ast.Node *n) {
+        types.Type *t = version_type(e, (types.Type *)n.room);
+        text.Token toks[..] = e.toks;
+        if (n.room_kind == ast.ROOM_READ || n.room_kind == ast.ROOM_WRITE) {
+            if (!types.takes_no_room(t)) return false;
+            types.Type *r = types.real(t);
+            if (!r || r.kind != types.TY_POINTER) {
+                emit_error(e, n.first, "a field that is a struct with no fields holds nothing: "
+                           "use a pointer to it");
+                return true;
+            }
+            const char *lead = NULL;
+            size_t lead_len = token_lead(e, n.first, &lead);
+            copy_to(e, toks[n.first].text.ptr);
+            if (lead_len) e.out.add(lead[0..lead_len]);
+            if (n.room_kind == ast.ROOM_READ) {      // ((heap *)0)
+                str.Buf c = {};
+                types.c_spelling(t, &c);
+                e.out.add("((");
+                if (c.len) e.out.add(c);
+                else e.out.add("void *");
+                e.out.add(")0)");
+                c.free();
+                const char *trail = token_trail(e, n.last);
+                if (trail) e.out.add(str.from_c(trail));
+                e.pos = token_end(e, n.last);
+                return true;
+            }
+            ast.Node *value = n.kids[1];             // (void)(v)
+            e.out.add("(void)(");
+            e.pos = toks[value.first].text.ptr;
+            emit_node(e, value);
+            copy_to(e, token_end(e, value.last));
+            e.out.push(')');
+            const char *trail = token_trail(e, n.last);
+            if (trail && n.last != value.last) e.out.add(str.from_c(trail));
+            e.pos = token_end(e, n.last);
+            return true;
+        }
+
+        // a { } list of a struct: its fields in order, which ones are left out
+        types.Type *r = types.real(t);
+        program.File *g;
+        size_t open, close;
+        if (!r || !types.struct_body(r, &g, &open, &close)) return false;
+        bool drop[256];
+        size_t field_names[256];
+        size_t count = 0, pos = open + 1, ff, fe;
+        bool any = false;
+        while (count < 256 && types.next_field(g, &pos, &ff, &fe)) {
+            types.TyDecl d;
+            if (!types.read_decl_resolved(g, ff, fe, &d)) return false;
+            for (size_t k = 0; k < d.names.len && count < 256; k++) {
+                if (d.names[k].name == types.NO_TOKEN) continue;
+                types.Type *ft = types.field_type(r, g.tokens[d.names[k].name].text);
+                field_names[count] = d.names[k].name;
+                drop[count] = types.takes_no_room(ft);
+                if (drop[count]) any = true;
+                count++;
+            }
+        }
+        if (!any) return false;
+        size_t next = n.first, at = 0;
+        bool lost = false;                       // a [2] = designator: stop
+        bool kept = false;
+        for (size_t i = 0; i < n.kids.len; i++) {
+            ast.Node *kid = n.kids[i];
+            if (kid.kind == ast.DESIGNATED) {
+                if (text.is_punct(&toks[kid.first], ".") && toks[kid.first + 1].kind == text.NAME) {
+                    size_t k;
+                    for (k = 0; k < count; k++) {
+                        if (str.eq(g.tokens[field_names[k]].text, toks[kid.first + 1].text)) break;
+                    }
+                    at = k;
+                } else {
+                    lost = true;
+                }
+            }
+            bool out = !lost && at < count && drop[at];
+            at++;
+            if (out) {                           // this item is left out
+                copy_tokens(e, next, kid.first);
+                size_t end = kid.last + 1;
+                if (end < n.last && text.is_punct(&toks[end], ",")) end++;
+                e.pos = token_end(e, end - 1);
+                next = end;
+                continue;
+            }
+            copy_tokens(e, next, kid.first);
+            emit_node(e, kid);
+            next = kid.last + 1;
+            kept = true;
+        }
+        if (!kept && n.kids.len) {               // all left out: { 0 }
+            copy_to(e, toks[n.last].text.ptr);
+            e.out.add("0 ");
+            next = n.last;
+        }
+        copy_tokens(e, next, n.last + 1);
+        return true;
+    }
+
+    void emit_node_inner(Emitter *e, ast.Node *n) {
+        if (!(n.flags & NEEDS_REWRITE)) {
+            copy_tokens(e, n.first, n.last + 1);
+            return;
+        }
+        if (n.kind == ast.IMPORT || n.kind == ast.MODULE) {
+            // import: the imported file's code is already in the output.
+            // module: only names change. Keep the line as a comment.
+            str.Str name = e.toks[n.name].text;
+            // the whole path: net/http (in #import ( ... ) the node starts at it)
+            size_t from = text.is_hash(&e.toks[n.first], "import") ||
+                          text.is_hash(&e.toks[n.first], "module") ? n.first + 1 : n.first;
+            copy_to(e, e.toks[n.first].text.ptr);
+            e.out.add(n.kind == ast.IMPORT ? "/* #import " : "/* #module ");
+            const char *path = e.toks[from].text.ptr;
+            e.out.add(path[0..(size_t)(name.ptr + name.len - path)]);
+            if (n.names.len) {                       // as alias
+                e.out.add(" as ");
+                e.out.add(e.toks[n.names[0]].text);
+            }
+            e.out.add(" */");
+            e.pos = token_end(e, n.last);
+            return;
+        }
+        if (n.room_kind && emit_room(e, n)) return;  // a field with no room
+        if (is_rotate(n, e.toks)) {
+            emit_rotate(e, n);
+            return;
+        }
+        if (n.kind == ast.FUNC && (n.flags & HAS_DEFER)) {
+            emit_func_with_defer(e, n);
+            return;
+        }
+        if (n.kind == ast.RETURN && (n.flags & HAS_RETURN_LIST) && n.kids.len &&
+            n.kids[0].kind == ast.INIT_LIST) {
+            emit_return_list(e, n);
+            return;
+        }
+        // c-like types: written from their type trees
+        if (n.flags & ast.CLIKE) {
+            if (n.kind == ast.TYPE) {
+                emit_type(e, n);
+                return;
+            }
+            if (n.kind == ast.INSTANCE) {
+                emit_instance(e, n);
+                return;
+            }
+            if (n.kind == ast.DECL) {
+                emit_decl(e, n, n.first, n.last + 1, 0);
+                return;
+            }
+        }
+        // Copy the tokens between the kids as they are; go into kids that
+        // need rewriting.
+        size_t next = n.first;
+        if (n.kind == ast.FUNC && (n.flags & ast.CLIKE)) {
+            emit_head(e, n, 0);
+            next = n.kids[0].first;
+        }
+        if (n.kind == ast.FOR && emit_for_decl(e, n)) {      // { int i; for (; ...
+            next = n.kids[0].last + 1;
+            for (size_t i = 1; i < n.kids.len; i++) {
+                ast.Node *kid = n.kids[i];
+                copy_tokens(e, next, kid.first);
+                emit_node(e, kid);
+                next = kid.last + 1;
+            }
+            copy_tokens(e, next, n.last + 1);
+            emit_for_end(e, n);
+            return;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) {
+            ast.Node *kid = n.kids[i];
+            if (!(kid.flags & NEEDS_REWRITE)) continue;
+            copy_tokens(e, next, kid.first);
+            emit_node(e, kid);
+            next = kid.last + 1;
+        }
+        copy_tokens(e, next, n.last + 1);
+    }
+
+    // Is there "static" or "extern" in tokens first .. end-1?
+    bool head_has_static(Emitter *e, size_t first, size_t end) {
+        for (size_t i = first; i < end; i++) {
+            if (text.is_name(&e.toks[i], "static") || text.is_name(&e.toks[i], "extern")) return true;
+        }
+        return false;
+    }
+
+    // Writes the C copy of generic version v (max__int): the function (or
+    // struct) with T written as int. A #line before it makes errors in
+    // the copy point at the generic. prototype: only the function's head
+    // and a ; (so versions can call each other in any order). A struct
+    // version's typedef is written by emit_version_typedef.
+    void emit_version_text(Emitter *e, types.Instance *v, bool prototype) {
+        ast.Node *item = v.def.kids[0];          // the function or the struct
+        const text.Token *first = &e.toks[item.first];
+        size_t name_tok = version_name_tok(e, item);
+        add_line_mark(e, first.line);
+        for (unsigned c = 1; c < first.col && !e.no_line_marks; c++) e.out.push(' ');
+        if (item.kind == ast.FUNC && !head_has_static(e, item.first, name_tok) &&
+            (v.def.static_block || e.inline_way == INLINE_STATIC)) {
+            e.out.add("static ");                // static { } block, or inline
+        }
+        const char *saved = e.pos;
+        e.pos = first.text.ptr;
+        begin_version(e, v, name_tok);
+        if (prototype) {                         // up to the {
+            emit_head(e, item, e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
+            e.out.push(';');
+        } else {
+            emit_node(e, item);
+        }
+        e.generic = NULL;
+        e.version = NULL;
+        e.pos = saved;
+    }
+
+}
+
+// "path:line:col: error: msg" at token i (only the first error, so one
+// mistake doesn't give a list of follow-up errors).
+void emit_error(Emitter *e, size_t i, const char *msg) {
+    if (e.failed) return;
+    program.error_at(e.file, i, e.d, str.from_c(msg));
+    e.failed = true;
+}
+
+// Writes an internal name: PREFIX then rest ("rotl(" gives
+// "cl_<number>_rotl(").
+void add_internal(Emitter *e, const char *rest) {
+    e.out.add(PREFIX);
+    e.out.add(str.from_c(rest));
+}
+
+// Writes the text from pos up to to.
+void copy_to(Emitter *e, const char *to) {
+    e.out.add(e.pos[0..(size_t)(to - e.pos)]);
+    e.pos = to;
+}
+
+// The text token i is written as, if not its own: a generic copy's name
+// or one of its rewrites, or File.replace. NULL: the token as it is.
+const char *token_replacement(Emitter *e, size_t i) {
+    if (e.generic) {
+        if (i == e.generic_name_tok) return e.generic_name;
+        for (size_t k = 0; k < e.version.map.len; k++) {   // [T]pair here
+            if (e.version.map[k].tok == i) return e.version.map[k].text;
+        }
+    }
+    return i < e.file.replace.len ? e.file.replace[i] : NULL;
+}
+
+// The line the output is on after writing token i (a # line can go over
+// several lines).
+unsigned line_after(Emitter *e, size_t i) {
+    str.Str t = e.toks[i].text;
+    unsigned line = e.toks[i].line;
+    for (size_t k = 0; k < t.len; k++) {
+        if (t[k] == '\n') line++;
+    }
+    return line;
+}
+
+// Writes "\n#line <line> "<path>"\n": the next output line is that line.
+void add_line_mark(Emitter *e, unsigned line) {
+    if (e.no_line_marks) {
+        e.out.push('\n');
+        return;
+    }
+    e.out.add("\n#line ");
+    e.out.add_uint(line);
+    e.out.add(" \"");
+    e.out.add(e.path);
+    e.out.add("\"\n");
+}
+
+// The text from pos up to to: dropped if it is only spaces, else
+// written (comments and line endings are kept, so lines stay right).
+void skip_spaces_to(Emitter *e, const char *to) {
+    for (const char *c = e.pos; c < to; c++) {
+        if (*c != ' ' && *c != '\t') {
+            copy_to(e, to);
+            return;
+        }
+    }
+    e.pos = to;
+}
+
+// Writes tokens first .. end-1, each with the text before it (a token
+// with a replacement gets that instead, e.g. a module name; "" also drops
+// the spaces after it, "," ... the spaces before it). Hidden tokens are
+// left out, with the spaces before them.
+void copy_tokens(Emitter *e, size_t first, size_t end) {
+    program.File *f = e.file;
+    for (size_t i = first; i < end; i++) {
+        str.Str t = e.toks[i].text;
+        if (i < f.hidden.len && f.hidden[i]) {
+            // not C (int b = 2: the "= 2"): dropped with the spaces before
+            skip_spaces_to(e, t.ptr);
+            e.pos = t.ptr + t.len;
+            continue;
+        }
+        const char *r = token_replacement(e, i);
+        if (!r) {
+            copy_to(e, t.ptr + t.len);
+            continue;
+        }
+        // Spaces around a removed token look odd: "lsb( b)", "set(a , b)".
+        // A replacement "" drops the spaces after it, one starting with ","
+        // the spaces before it (line endings and comments stay).
+        if (r[0] == ',') skip_spaces_to(e, t.ptr);
+        else copy_to(e, t.ptr);
+        e.out.add(str.from_c(r));
+        e.pos = t.ptr + t.len;
+        if (r[0] == '\0' && i + 1 < end) skip_spaces_to(e, e.toks[i + 1].text.ptr);
+    }
+}
+
+// Writes a function's head (tokens first .. end-1) for a prototype,
+// without "inline": then C also makes one normal copy of a non-static
+// inline function. For INLINE_ONE_COPY.
+void copy_head(Emitter *e, size_t first, size_t end) {
+    size_t from = first;
+    for (size_t i = first; i < end; i++) {
+        const text.Token *t = &e.toks[i];
+        if (t.kind != text.NAME || token_replacement(e, i) ||
+            !(str.eq(t.text, "inline") || str.eq(t.text, "__inline") ||
+              str.eq(t.text, "__inline__"))) {
+            continue;
+        }
+        copy_tokens(e, from, i);
+        if (i == first) {
+            e.pos = t.text.ptr + t.text.len;         // and the space after
+            if (i + 1 < end) skip_spaces_to(e, e.toks[i + 1].text.ptr);
+        } else {
+            skip_spaces_to(e, t.text.ptr);           // the space before
+            e.pos = t.text.ptr + t.text.len;
+        }
+        from = i + 1;
+    }
+    copy_tokens(e, from, end);
+}
+
+// A for whose first part is a declaration C can't write as one (for (int
+// s[..] = a, i = 0; ...): a slice and an int): writes "{ slice__int s =
+// a; int i = 0; for (;" and true. The caller then writes the rest of the
+// for (from the token after the declaration) and " }" with emit_for_end.
+// false (nothing written) for any other for.
+bool emit_for_decl(Emitter *e, ast.Node *loop) {
+    ast.Node *decl = loop.kids.len ? loop.kids[0] : NULL;
+    if (!decl || decl.kind != ast.DECL || !(decl.flags & ast.CLIKE)) return false;
+    types.TyDecl d;
+    if (!types.read_decl_resolved(e.file, decl.first, decl.last + 1, &d)) return false;
+    if (one_leaf(e, decl, &d)) return false;
+    // a block around the loop, with the declarations first
+    copy_to(e, e.toks[loop.first].text.ptr);
+    e.out.add("{ ");
+    e.pos = e.toks[decl.first].text.ptr;
+    emit_decl(e, decl, decl.first, decl.last + 1, DECL_SPLIT);
+    e.out.add(" for (;");
+    e.pos = token_end(e, decl.last);
+    return true;
+}
+
+void emit_for_end(Emitter *e, ast.Node *loop) {
+    // (the ; of a body like  i++;  comes after the for's last token)
+    ast.Node *body = loop.kids[loop.kids.len - 1];
+    if (body.last == loop.last && !ast.is_statement(body.kind) &&
+        str.eq(e.toks[loop.last + 1].text, ";")) {
+        copy_tokens(e, loop.last + 1, loop.last + 2);
+    }
+    e.out.add(" }");
+}
+
+// Writes the declaration in tokens first .. end - 1 (in node host: a
+// declaration, a function's head): the names with c-like types (a slice,
+// a generic struct, T) from their type trees, each as its own declaration
+// (int a[..], b;  ->  slice__int a; int b;); plain C is copied. opts:
+// DECL_...
+void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
+    text.Token toks[..] = e.toks;
+    types.TyDecl d;
+    if (!types.read_decl_resolved(e.file, first, end, &d)) {
+        emit_range(e, host, first, end);
+        return;
+    }
+    bool clike = false;
+    for (size_t k = 0; k < d.names.len; k++) {
+        if (types.is_clike(d.names[k].type)) clike = true;
+    }
+    if (!clike && d.names.len == 0 && d.base.body != types.NO_TOKEN && d.base.tag == types.TAG_STRUCT) {
+        // struct heap {};  no fields: not written (C has no empty struct)
+        size_t pos = d.base.body + 1, ff, fe;
+        if (!types.next_field(e.file, &pos, &ff, &fe)) {
+            copy_to(e, toks[first].text.ptr);
+            e.pos = token_end(e, end - 1);
+            return;
+        }
+    }
+    if (!clike) {
+        // plain C: copied (the fields of a struct body can be c-like)
+        emit_with_fields(e, host, d.base, first, end);
+        return;
+    }
+
+    // static, typedef, attributes: before each name
+    str.Buf storage = {};
+    if ((opts & DECL_EXTERN) && !(d.storage & types.TS_EXTERN)) storage.add("extern");
+    str.Buf words = {};
+    types.storage_words(d.base, opts & DECL_NO_INLINE, &words);
+    if (words.len) {
+        if (storage.len) storage.push(' ');
+        storage.add(words);
+    }
+    words.free();
+    // for (int s[..] = a, t[..] = b; ...): C allows one declaration there
+    bool one = first >= 2 && str.eq(toks[first - 1].text, "(") &&
+               str.eq(toks[first - 2].text, "for") && !(opts & DECL_SPLIT);
+    // struct p { ... } a[..], b;  the struct first, on its own
+    bool body = d.base.body != types.NO_TOKEN;
+    size_t word = first;
+    if (body) {
+        word = d.base.body;
+        while (word > first && !(str.eq(toks[word].text, "struct") || str.eq(toks[word].text, "union") ||
+                                 str.eq(toks[word].text, "enum"))) {
+            word--;
+        }
+    }
+    const char *lead = NULL;
+    size_t lead_len = token_lead(e, first, &lead);
+    copy_to(e, toks[first].text.ptr);
+    if (lead_len && !(body && word == first)) e.out.add(lead[0..lead_len]);
+    if (body) {                      // (its first token has the lead too)
+        e.pos = toks[word].text.ptr;
+        emit_with_fields(e, host, d.base, word, match_brace(toks, d.base.body) + 1);
+    }
+
+    for (size_t k = 0; k < d.names.len; k++) {
+        types.TyName *n = &d.names[k];
+        str.Buf name = {}, leaf = {}, decl = {};
+        if (n.name != types.NO_TOKEN) {
+            const char *r = token_replacement(e, n.name);
+            if (r) name.add(str.from_c(r));
+            else name.add(toks[n.name].text);
+        }
+        print_parts(e, host, version_type(e, n.type), name, &leaf, &decl);
+        if (k > 0) {
+            // the , before it: each name is its own declaration
+            e.out.add(one ? "," : ";");
+            size_t before = e.out.len;
+            e.pos = token_end(e, d.names[k - 1].tail_end);
+            skip_spaces_to(e, toks[n.first].text.ptr);
+            if (e.out.len == before) e.out.push(' ');
+        } else if (body) {
+            e.out.add("; ");
+        }
+        if (k == 0 || !one) {
+            if (storage.len) {
+                e.out.add(storage);
+                e.out.push(' ');
+            }
+            add_parts(e.out, &leaf, &decl);
+        } else if (decl.len) {
+            e.out.add(decl);
+        }
+        name.free();
+        leaf.free();
+        decl.free();
+
+        // then what follows it: = 1, : 3 (the value, unless left out)
+        size_t tail_end = n.tail_end;
+        if ((opts & DECL_NO_VALUES) && n.value != types.NO_TOKEN) tail_end = n.value;
+        if (n.end > first) e.pos = token_end(e, n.end - 1);
+        emit_range(e, host, n.end, tail_end);
+        if (tail_end != n.tail_end) e.pos = token_end(e, n.tail_end - 1);
+    }
+    emit_range(e, host, d.names[d.names.len - 1].tail_end, end);   // the ;
+    storage.free();
+}
+
+// Writes function func's head (up to its body's {).
+void emit_head(Emitter *e, ast.Node *func, int opts) {
+    size_t end = func.kids[0].first;
+    if (func.flags & ast.CLIKE) emit_decl(e, func, func.first, end, opts);
+    else if (opts & DECL_NO_INLINE) copy_head(e, func.first, end);
+    else copy_tokens(e, func.first, end);
+}
+
+// Writes function func's return type (the tokens before its name,
+// without static / inline / extern / attributes; a generic copy's with
+// its types) to out; with name a declaration of that type: "int name".
+// false if it can't tell, e.g. for int (*f(void))(int).
+bool return_type_text(Emitter *e, ast.Node *func, str.Str name, str.Buf *out) {
+    if (!func || func.name == types.NO_TOKEN) return false;
+    if (func.flags & ast.CLIKE) {                    // from its type tree
+        types.Type *t = version_type(e, types.type_of_item(e.file, func, func.name));
+        if (!t || t.kind != types.TY_FUNC) return false;
+        types.print(t.elem, name, types.TY_EMIT, out);
+        return out.len > 0;
+    }
+    for (size_t i = func.first; i < func.name; i++) {
+        const text.Token *t = &e.toks[i];
+        if (t.kind == text.NAME &&
+            (str.eq(t.text, "static") || str.eq(t.text, "inline") || str.eq(t.text, "__inline") ||
+             str.eq(t.text, "__inline__") || str.eq(t.text, "extern") ||
+             str.eq(t.text, "_Noreturn") || str.eq(t.text, "noreturn"))) {
+            continue;
+        }
+        if (t.kind == text.NAME && (str.eq(t.text, "__attribute__") || str.eq(t.text, "__declspec"))) {
+            // skip the ( ... ) after it
+            int depth = 0;
+            for (i++; i < func.name; i++) {
+                if (str.eq(e.toks[i].text, "(")) depth++;
+                if (str.eq(e.toks[i].text, ")") && --depth == 0) break;
+            }
+            continue;
+        }
+        const char *r = token_replacement(e, i);   // T in a generic copy too
+        if (r && strncmp(r, "static ", 7) == 0) r += 7;   // static { } block
+        if (r && !*r) continue;
+        if (!r && t.kind == text.PUNCT && !str.eq(t.text, "*")) return false;
+        if (out.len) out.push(' ');
+        if (r) out.add(str.from_c(r));
+        else out.add(t.text);
+    }
+    if (!out.len) return false;
+    if (name.len) {
+        out.push(' ');
+        out.add(name);
+    }
+    return true;
+}
+
+// Writes the tokens of n, rewriting what needs rewriting inside it.
+void emit_node(Emitter *e, ast.Node *n) {
+    if (n.kind != ast.FUNC) {
+        emit_node_inner(e, n);
+        return;
+    }
+    ast.Node *outer = e.func;                        // for return { ... }
+    e.func = n;
+    emit_node_inner(e, n);
+    e.func = outer;
+}
+
+// The name token of a generic's item (the function's name, or the
+// struct's tag after struct / union).
+size_t version_name_tok(Emitter *e, ast.Node *item) {
+    if (item.kind == ast.FUNC) return item.name;
+    if (item.kind == ast.DECL && item.names.len == 1 && str.eq(e.toks[item.first].text, "typedef")) {
+        return item.names[0];                        // typedef ... name;
+    }
+    for (size_t i = item.first; i < item.last; i++) {
+        if (text.is_name(&e.toks[i], "struct") || text.is_name(&e.toks[i], "union")) return i + 1;
+    }
+    return types.NO_TOKEN;
+}
+
+// Makes e write version v's copy (its name, its rewrites, T as its type);
+// generic and version go back to NULL to stop.
+void begin_version(Emitter *e, types.Instance *v, size_t name_tok) {
+    e.generic = v.def;
+    e.version = v;
+    e.generic_name_tok = name_tok;
+    e.generic_name = v.name;
+}
+
+// An emitter for file f, writing into out.
+void init(Emitter *e, program.File *f, str.Buf *out, diag.Diags *d) {
+    memset(e, 0, sizeof *e);
+    e.file = f;
+    e.path = f.path;
+    e.toks = f.tokens;
+    e.out = out;
+    e.pos = f.code.ptr;
+    e.inline_way = INLINE_AS_WRITTEN;
+    e.d = d;
+}
+
+// Writes version v (from any file): its body, or with prototype only its
+// head and a ;. A struct version without its typedef.
+void emit_version(Emitter *e, types.Instance *v, bool prototype) {
+    program.File *o = v.owner;
+    // (a generic of a file that is not written here, like clc's slices)
+    if (!o.marked) mark_file(o);
+    if (o.tokens.ptr == e.toks.ptr) {
+        emit_version_text(e, v, prototype);
+        return;
+    }
+    Emitter sub;
+    init(&sub, o, e.out, e.d);
+    sub.no_line_marks = e.no_line_marks;
+    sub.inline_way = e.inline_way;
+    emit_version_text(&sub, v, prototype);
+    if (sub.failed) e.failed = true;
+}
+
+// "typedef struct pair__int pair__int;" for struct version v.
+void emit_version_typedef(Emitter *e, types.Instance *v) {
+    program.File *o = v.owner;
+    ast.Node *item = v.def.kids[0];
+    Emitter sub;
+    init(&sub, o, e.out, e.d);
+    str.Str kw = sub.toks[version_name_tok(&sub, item) - 1].text;
+    e.out.add("typedef ");
+    e.out.add(kw);
+    e.out.push(' ');
+    e.out.add(str.from_c(v.name));
+    e.out.push(' ');
+    e.out.add(str.from_c(v.name));
+    e.out.add(";\n");
+}
+
+// Each version is written once in the whole program.
+bool already_written(const char *name) {
+    for (size_t i = 0; i < written.len; i++) {
+        if (strcmp(written[i], name) == 0) return true;
+    }
+    return false;
+}
+
+void note_written(const char *name) {
+    written.push((char *)name);
+}
+
+// Sets the flags emit_node needs on f's nodes. The HAS_ROTATE / HAS_DEFER
+// flags found in f.
+unsigned mark_file(program.File *f) {
+    f.marked = true;
+    return mark(f.tree, f.tokens, false);
+}
+
+// The helpers for <<< and >>>.
+void helpers(str.Buf *out) {
+    add_with_prefix(out, str.from_c(rotate_helpers));
+}

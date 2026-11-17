@@ -1,0 +1,1140 @@
+// The order of the C output. A group of files (one file, or all the files
+// of one module) is written in 5 parts:
+//
+//     1. # lines (#include, #define, ...), import / module comments
+//     2. types: first "typedef struct point point;" for every struct and
+//        union, then typedefs, structs, unions and enums, sorted by use
+//        (a struct holding another one by value comes after it)
+//     3. a prototype of every function (its head as written + ;), and the
+//        prototypes written in the code
+//     4. variables, sorted by use (int *p = &x;  -> x first). A cycle (a =
+//        &b, b = &a) gets a declaration without its start value first:
+//        int *b;  (a C "tentative definition")
+//     5. function bodies
+//
+// So a function can be called above where it is written (or in another
+// file of the module), with no hand-written prototype. Generic versions
+// go in too: struct versions with the types, function versions'
+// prototypes with the prototypes, their bodies with the bodies.
+//
+// An #if ... #endif group (at the top level) moves as one piece, to the
+// latest part of what is in it. Its functions get prototypes in part 3
+// inside the same #if lines (unless the group has a #define or #undef).
+//
+// Sections: some # lines must stay between the items around them:
+// #pragma (not #pragma once), #undef, #line, and a #define of a name
+// defined before. Each of them starts a new section. The 5 parts are
+// sorted inside each section, and the sections stay in the order they
+// are written. Only prototypes move up further: to the first section
+// where the types in their head are known.
+//
+// inline functions that are not static: in C a function whose
+// declarations all say inline (not static) has no normal copy, so a call
+// that isn't inlined doesn't link. So: one C file (a program): written as
+// static inline; for a C project (a module's C code, and its .h): static
+// inline too, and the .h gets a copy; but if it uses a private name of its
+// module, the .h gets a plain prototype and the module's C code one
+// normal copy.
+#module emit
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#import names
+#import types
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    enum { PART_HEAD = 1, PART_TYPE, PART_PROTO, PART_VAR, PART_FUNC };
+
+    // What a name declared by a piece is.
+    enum {
+        N_TAG,      // struct / union with a body: "typedef struct x x;"
+                    // comes first, so only a use by value needs the piece
+        N_TYPEDEF,  // typedef ... name;   any use needs the piece
+        N_ENUM,     // enum x { ... }      (its typedef comes after it)
+        N_CONST,    // an enum constant
+        N_VAR,      // a variable
+        N_FUNC,     // a function (all prototypes come before variables)
+    };
+
+    struct PName {
+        str.Str text;
+        int kind;
+    };
+
+    struct Need {
+        str.Str text;
+        bool pointer;      // only a pointer (or inside ( )): needs no full struct
+    };
+
+    // One element of a file's top level: a # line or an item.
+    struct Elem {
+        size_t tok;        // the # line's token, or NO_TOKEN
+        ast.Node *item;    // the item, or NULL
+        size_t index;      // the item's index in the file's tree
+    };
+
+    enum PieceKind { P_DIRECTIVE, P_ITEM, P_GROUP, P_VERSION };
+
+    // Something written as one unit.
+    struct Piece {
+        PieceKind kind;
+        int part;
+        size_t file;              // index in the group's files
+        size_t tok;               // P_DIRECTIVE: its token
+        ast.Node *item;           // P_ITEM
+        size_t first, last;       // P_GROUP: its elements (#if .. #endif)
+        bool has_define;          // P_GROUP: a #define / #undef inside
+        bool has_func;            // P_GROUP: a function inside
+        types.Instance *version;  // P_VERSION
+        [PName]list.List pnames;  // what it declares
+        [Need]list.List needs;    // the names it uses
+        bool done;                // written
+        bool declared;            // a tentative definition is written
+        bool pin;                 // P_DIRECTIVE: a # line that starts a section
+        int section;              // see "sections" above
+        int proto_section;        // a function's prototype goes in this one
+    };
+
+    struct Order {
+        program.File *files[..];
+        [Emitter]list.List em;            // one per file
+        [[Elem]list.List]list.List elems; // per file
+        [Piece]list.List pieces;
+        str.Buf *out;
+        int header;               // declarations only: 1 a .h (emit_header),
+                                  // 2 an imported module in a module's C code
+        bool library;             // a module's C code for a C project
+        int section;              // the section new pieces go in
+        int sections;             // how many there are
+        [str.Str]list.List macros;   // the names #defined so far
+        program.Program *prog;
+        diag.Diags *d;
+    };
+
+    #define NO_TOKEN SIZE_MAX
+
+    // Names keep their text in the program's memory (the pieces live
+    // only while the group is written).
+    str.Str keep_str(Order *o, str.Str s) {
+        char *c = program.keep(o.prog, s);
+        str.Str r = c[0..s.len];
+        return r;
+    }
+
+    // The text token i is written as (a module's C name, ...).
+    str.Str written_text(Emitter *e, size_t i) {
+        const char *r = token_replacement(e, i);
+        if (r) return str.from_c(r);
+        return e.toks[i].text;
+    }
+
+    void add_pname(Order *o, Piece *p, str.Str s, int kind) {
+        if (s.len == 0) return;
+        PName n = { keep_str(o, s), kind };
+        p.pnames.push(n);
+    }
+
+    // Adds every name in text s as a need.
+    void add_needs(Order *o, Piece *p, str.Str s, bool pointer) {
+        if (str.find_char(s, '*') != str.NONE) pointer = true;   // T is "point *"
+        for (size_t i = 0; i < s.len; i++) {
+            if (!is_name_char(s[i]) || (s[i] >= '0' && s[i] <= '9')) continue;
+            size_t start = i;
+            while (i < s.len && is_name_char(s[i])) i++;
+            Need n = { keep_str(o, s[start..i]), pointer };
+            p.needs.push(n);
+        }
+    }
+
+    // --- # lines ---
+
+    // Is # line t the directive word (#  ifdef X -> "ifdef")?
+    bool directive_is(const text.Token *t, const char *word) {
+        str.Str s = t.text;
+        size_t c = 1;                                // after the #
+        while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+        size_t n = strlen(word);
+        return s.len - c >= n && memcmp(s.ptr + c, word, n) == 0 &&
+               (c + n == s.len || !is_name_char(s[c + n]));
+    }
+
+    bool opens_if(const text.Token *t) {
+        return directive_is(t, "if") || directive_is(t, "ifdef") || directive_is(t, "ifndef");
+    }
+
+    bool is_conditional(const text.Token *t) {
+        return opens_if(t) || directive_is(t, "elif") || directive_is(t, "else") ||
+               directive_is(t, "elifdef") || directive_is(t, "elifndef") ||
+               directive_is(t, "endif");
+    }
+
+    // The name after the directive word: #define MAX 3 -> MAX (empty if
+    // there is none).
+    str.Str directive_arg(const text.Token *t) {
+        str.Str s = t.text;
+        size_t c = 1;
+        while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+        while (c < s.len && is_name_char(s[c])) c++;     // the directive word
+        while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+        size_t start = c;
+        while (c < s.len && is_name_char(s[c])) c++;
+        return s[start..c];
+    }
+
+    // Notes a #define's name. true if it was #defined before (then the
+    // new one must stay where it is written).
+    bool note_macro(Order *o, const text.Token *t) {
+        str.Str s = directive_arg(t);
+        for (size_t i = 0; i < o.macros.len; i++) {
+            if (str.eq(o.macros[i], s)) return true;
+        }
+        o.macros.push(s);
+        return false;
+    }
+
+    // Does # line t have to stay between the items around it? #pragma
+    // (it can change the code after it: #pragma pack), #undef, #line, and
+    // a #define of a name defined before.
+    bool is_pin(Order *o, const text.Token *t) {
+        if (directive_is(t, "define")) return note_macro(o, t);
+        if (directive_is(t, "pragma")) return !str.eq(directive_arg(t), "once");
+        return directive_is(t, "undef") || directive_is(t, "line");
+    }
+
+    // Is item n static (private): in a static { } block, or written with
+    // static before its name?
+    bool item_is_static(text.Token toks[..], ast.Node *n) {
+        if (n.static_block) return true;
+        size_t end = n.kind == ast.FUNC && n.name != NO_TOKEN ? n.name : n.last;
+        for (size_t i = n.first; i < end; i++) {
+            if (text.is_punct(&toks[i], "(") || text.is_punct(&toks[i], "{")) break;
+            if (text.is_name(&toks[i], "static")) return true;
+        }
+        return false;
+    }
+
+    bool version_is_static(types.Instance *v) {
+        return v.def.static_block || item_is_static(v.owner.tokens, v.def.kids[0]);
+    }
+
+    // Does the head of func (before its name) say inline?
+    bool head_has_inline(text.Token toks[..], ast.Node *func) {
+        if (func.name == NO_TOKEN) return false;
+        for (size_t i = func.first; i < func.name; i++) {
+            if (text.is_name(&toks[i], "inline") || text.is_name(&toks[i], "__inline") ||
+                text.is_name(&toks[i], "__inline__")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Does func (in file g) use a private name of g's module? (Then a
+    // copy of it in a .h couldn't see that name.)
+    bool uses_private(program.File *g, ast.Node *func) {
+        if (!g.module.len) return false;
+        for (size_t i = func.first; i <= func.last; i++) {
+            if (g.tokens[i].kind == text.NAME && names.module_is_private(g, g.tokens[i].text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int inline_way_of(Order *o, program.File *g, ast.Node *func, bool is_static) {
+        if (is_static || !head_has_inline(g.tokens, func)) return INLINE_AS_WRITTEN;
+        if (!o.library && !o.header) return INLINE_STATIC;
+        return uses_private(g, func) ? INLINE_ONE_COPY : INLINE_STATIC;
+    }
+
+    int item_inline_way(Order *o, size_t file, ast.Node *n) {
+        if (n.kind != ast.FUNC) return INLINE_AS_WRITTEN;
+        return inline_way_of(o, o.files[file], n, item_is_static(o.files[file].tokens, n));
+    }
+
+    int version_inline_way(Order *o, types.Instance *v) {
+        if (v.def.kids[0].kind != ast.FUNC) return INLINE_AS_WRITTEN;
+        return inline_way_of(o, v.owner, v.def.kids[0], version_is_static(v));
+    }
+
+    // The same, and in a module's C code for a C project: a version of
+    // another module's generic is static (each C file that needs it makes
+    // its own; the other module's C code may not have it).
+    int version_way(Order *o, types.Instance *v) {
+        int way = version_inline_way(o, v);
+        if (o.library && !o.header && v.def.kids[0].kind == ast.FUNC && !version_is_static(v) &&
+            !program.same_module(v.owner, o.files[0])) {
+            return INLINE_STATIC;                    // (writes "static ")
+        }
+        return way;
+    }
+
+    // --- what a piece declares and uses ---
+
+    // The names used in tokens first .. last of toks (not the ones in
+    // skip, indexed from first), as e writes them (e NULL: as they are).
+    // Members (a.x) and declared names (int x;) are not uses.
+    void scan_needs(Order *o, Emitter *e, text.Token toks[..], Piece *p, size_t first, size_t last,
+                    const bool *skip, bool is_typedef) {
+        int paren = 0;
+        for (size_t i = first; i <= last; i++) {
+            const text.Token *t = &toks[i];
+            if (text.is_punct(t, "(")) paren++;
+            if (text.is_punct(t, ")")) paren--;
+            if (t.kind != text.NAME || (skip && skip[i - first])) continue;
+            const text.Token *prev = i > first ? &toks[i - 1] : NULL;
+            const text.Token *next = i < last ? &toks[i + 1] : NULL;
+            if (prev && (text.is_punct(prev, ".") || text.is_punct(prev, "->"))) continue;
+            bool tag = prev && (text.is_name(prev, "struct") || text.is_name(prev, "union") ||
+                                text.is_name(prev, "enum"));
+            if (tag && next && (text.is_punct(next, "{") || text.is_punct(next, ";"))) {
+                continue;                    // struct x { ... }  /  struct x;
+            }
+            // a declared name: int x;  char *s,  int a[3]  (not a type)
+            if (!tag && prev && next && (prev.kind == text.NAME || text.is_punct(prev, "*")) &&
+                (text.is_punct(next, ";") || text.is_punct(next, ",") || text.is_punct(next, "[") ||
+                 text.is_punct(next, ":") || text.is_punct(next, "=") || text.is_punct(next, ")"))) {
+                continue;
+            }
+            bool pointer = paren > 0 || (tag && is_typedef);
+            for (size_t k = i + 1; k <= last && !pointer; k++) {
+                if (text.is_name(&toks[k], "const") || text.is_name(&toks[k], "volatile") ||
+                    text.is_name(&toks[k], "restrict")) {
+                    continue;
+                }
+                if (text.is_punct(&toks[k], "*")) pointer = true;
+                break;
+            }
+            add_needs(o, p, e ? written_text(e, i) : t.text, pointer);
+        }
+    }
+
+    // The names used in C text (what a piece is written as): like
+    // scan_needs, on the text's own tokens.
+    void text_needs(Order *o, Piece *p, str.Str s, bool is_typedef) {
+        [text.Token]list.List toks = {};
+        diag.Diags quiet = {};
+        quiet.quiet = 1;
+        bool ok = text.lex("", s, &toks, &quiet);
+        if (ok && toks.len > 1) scan_needs(o, NULL, toks, p, 0, toks.len - 2, NULL, is_typedef);
+        toks.free();
+    }
+
+    // Adds what declaration d declares and uses to p. Its part.
+    int decl_info(Order *o, Emitter *e, Piece *p, ast.Node *d) {
+        text.Token toks[..] = e.toks;
+        bool *skip = o.prog.mem.alloc(d.last - d.first + 1);
+        memset(skip, 0, d.last - d.first + 1);
+        bool is_typedef = false, has_body = false;
+        for (size_t i = d.first; i <= d.last; i++) {
+            if (text.is_name(&toks[i], "typedef")) is_typedef = true;
+            bool is_enum = text.is_name(&toks[i], "enum");
+            if (!is_enum && !text.is_name(&toks[i], "struct") && !text.is_name(&toks[i], "union")) {
+                continue;
+            }
+            size_t j = i + 1;
+            size_t tag = NO_TOKEN;
+            if (j <= d.last && toks[j].kind == text.NAME) tag = j++;
+            if (j > d.last || !text.is_punct(&toks[j], "{")) continue;
+            has_body = true;
+            if (tag != NO_TOKEN) {
+                add_pname(o, p, written_text(e, tag), is_enum ? N_ENUM : N_TAG);
+                skip[tag - d.first] = true;
+            }
+            if (!is_enum) continue;
+            // the constants: the first name of each part between commas
+            int depth = 0;
+            bool want_name = true;
+            for (size_t k = j + 1; k <= d.last; k++) {
+                if (text.is_punct(&toks[k], "(") || text.is_punct(&toks[k], "{")) depth++;
+                if (text.is_punct(&toks[k], ")")) depth--;
+                if (text.is_punct(&toks[k], "}") && depth-- == 0) break;
+                if (depth == 0 && text.is_punct(&toks[k], ",")) want_name = true;
+                if (depth == 0 && want_name && toks[k].kind == text.NAME) {
+                    add_pname(o, p, written_text(e, k), N_CONST);
+                    skip[k - d.first] = true;
+                    want_name = false;
+                }
+            }
+        }
+        bool all_funcs = d.names.len > 0;
+        for (size_t k = 0; k < d.names.len; k++) {
+            size_t t = d.names[k];
+            bool func = !is_typedef && t < d.last && text.is_punct(&toks[t + 1], "(");
+            if (!func) all_funcs = false;
+            add_pname(o, p, written_text(e, t), is_typedef ? N_TYPEDEF : func ? N_FUNC : N_VAR);
+            skip[t - d.first] = true;
+        }
+        if (d.flags & HAS_CLIKE) {
+            // c-like types: the names its C uses (pair__int for [int]pair)
+            Emitter sub = *e;
+            str.Buf s = {};
+            sub.out = &s;
+            sub.pos = toks[d.first].text.ptr;
+            emit_node(&sub, d);
+            text_needs(o, p, s, is_typedef);
+            s.free();
+        } else {
+            scan_needs(o, e, toks, p, d.first, d.last, skip, is_typedef);
+        }
+        if (is_typedef || has_body) return PART_TYPE;
+        if (all_funcs) return PART_PROTO;
+        return PART_VAR;
+    }
+
+    // Adds what top-level item n declares and uses to p. Its part, or 0
+    // if it is not written (a generic, a static { mark).
+    int item_info(Order *o, Emitter *e, Piece *p, ast.Node *n) {
+        switch (n.kind) {
+        case ast.FUNC:
+            if (n.name != NO_TOKEN) add_pname(o, p, written_text(e, n.name), N_FUNC);
+            return PART_FUNC;
+        case ast.IMPORT:
+        case ast.MODULE:
+            return PART_HEAD;
+        case ast.DECL:
+            return decl_info(o, e, p, n);
+        case ast.GENERIC_DEF:
+        case ast.GENERIC_LINE:
+        case ast.STATIC_MARK:
+            return 0;
+        default:
+            return PART_VAR;
+        }
+    }
+
+    // --- making the pieces ---
+
+    Piece *new_piece(Order *o, PieceKind kind, size_t file) {
+        Piece p = {};
+        p.kind = kind;
+        p.file = file;
+        p.tok = NO_TOKEN;
+        p.section = o.section;
+        p.proto_section = o.section;
+        o.pieces.push(p);
+        return &o.pieces[o.pieces.len - 1];
+    }
+
+    // The top level of file fi: its # lines and items, in order.
+    void make_elems(Order *o, size_t fi) {
+        program.File *f = o.files[fi];
+        text.Token toks[..] = f.tokens;
+        [Elem]list.List el = {};
+        size_t k = 0;
+        for (size_t i = 0; i < toks.len && toks[i].kind != text.END; i++) {
+            Elem x = { NO_TOKEN, NULL, 0 };
+            if (k < f.tree.kids.len && i == f.tree.kids[k].first) {
+                x.item = f.tree.kids[k];
+                x.index = k;
+                i = x.item.last;
+                k++;
+            } else if (toks[i].kind == text.DIRECTIVE) {
+                x.tok = i;
+            } else {
+                continue;                    // extern "C" { } around code
+            }
+            el.push(x);
+        }
+        o.elems[fi] = el;
+    }
+
+    // Version pieces for the versions file fi first uses in item index.
+    void add_versions(Order *o, size_t fi, size_t index) {
+        program.File *f = o.files[fi];
+        types.Gen *g = f.gen;
+        for (size_t i = 0; g && i < g.instances.len; i++) {
+            types.Instance *v = &g.instances[i];
+            if (v.first_item != index || already_written(v.name)) continue;
+            // declarations (a .h): not the versions of another module's
+            // generics (their C code makes them static)
+            if (o.header && v.def.kids[0].kind == ast.FUNC && !program.same_module(v.owner, o.files[0])) {
+                continue;
+            }
+            note_written(v.name);
+            Piece *p = new_piece(o, P_VERSION, fi);
+            p.version = v;
+            ast.Node *item = v.def.kids[0];
+            if (item.kind == ast.FUNC) {
+                add_pname(o, p, str.from_c(v.name), N_FUNC);
+                p.part = PART_FUNC;
+                continue;
+            }
+            // (a typedef's version: any use needs it written first)
+            add_pname(o, p, str.from_c(v.name),
+                      types.generic_is_typedef(v.owner, v.def) ? N_TYPEDEF : N_TAG);
+            p.part = PART_TYPE;
+            // the names its fields use, with T as its type
+            Emitter sub;
+            str.Buf s = {};
+            init(&sub, v.owner, &s, o.d);
+            sub.no_line_marks = true;
+            emit_version(&sub, v, false);
+            text_needs(o, p, s, false);
+            s.free();
+        }
+    }
+
+    void make_pieces(Order *o, size_t fi) {
+        Emitter *e = &o.em[fi];
+        [Elem]list.List el = o.elems[fi];
+        size_t count = el.len;
+        for (size_t j = 0; j < count; j++) {
+            if (el[j].item) {
+                add_versions(o, fi, el[j].index);
+                Piece tmp = {};
+                int part = item_info(o, e, &tmp, el[j].item);
+                if (part == 0) {
+                    tmp.pnames.free();
+                    tmp.needs.free();
+                    continue;
+                }
+                Piece *p = new_piece(o, P_ITEM, fi);
+                tmp.section = p.section;
+                tmp.proto_section = p.section;
+                tmp.kind = P_ITEM;
+                tmp.file = fi;
+                tmp.tok = NO_TOKEN;
+                tmp.item = el[j].item;
+                tmp.part = part;
+                *p = tmp;
+                continue;
+            }
+            const text.Token *t = &e.toks[el[j].tok];
+            if (!opens_if(t)) {
+                bool pin = is_pin(o, t);
+                if (pin) o.section = o.sections++;      // a new section
+                Piece *p = new_piece(o, P_DIRECTIVE, fi);
+                p.tok = el[j].tok;
+                p.part = PART_HEAD;
+                p.pin = pin;
+                continue;
+            }
+            // #if ... #endif: one piece
+            size_t end = j;
+            int depth = 0;
+            for (; end < count; end++) {
+                if (el[end].item) continue;
+                const text.Token *dt = &e.toks[el[end].tok];
+                if (opens_if(dt)) depth++;
+                if (directive_is(dt, "endif") && --depth == 0) break;
+            }
+            if (end == count) end = count - 1;      // no #endif: to the end
+            for (size_t k = j; k <= end; k++) {
+                if (el[k].item) add_versions(o, fi, el[k].index);
+            }
+            Piece tmp = {};
+            tmp.kind = P_GROUP;
+            tmp.file = fi;
+            tmp.tok = NO_TOKEN;
+            tmp.first = j;
+            tmp.last = end;
+            tmp.part = PART_HEAD;
+            for (size_t k = j; k <= end; k++) {
+                if (!el[k].item) {
+                    const text.Token *dt = &e.toks[el[k].tok];
+                    if (directive_is(dt, "define") || directive_is(dt, "undef")) tmp.has_define = true;
+                    if (directive_is(dt, "define")) note_macro(o, dt);
+                    continue;
+                }
+                int part = item_info(o, e, &tmp, el[k].item);
+                if (el[k].item.kind == ast.FUNC) tmp.has_func = true;
+                if (part > tmp.part) tmp.part = part;
+            }
+            Piece *p = new_piece(o, P_GROUP, fi);
+            tmp.section = p.section;
+            tmp.proto_section = p.section;
+            *p = tmp;
+            j = end;
+        }
+    }
+
+    // --- writing ---
+
+    void start_at(Emitter *e, size_t tok) {
+        const text.Token *t = &e.toks[tok];
+        add_line_mark(e, t.line);
+        for (unsigned c = 1; c < t.col && !e.no_line_marks; c++) e.out.push(' ');   // same column
+        e.pos = t.text.ptr;
+    }
+
+    // Like start_at, but with the comment lines right above token tok
+    // (not a comment at the end of the line before it, which belongs to
+    // that line): written with the item, so comments move along with it.
+    void start_with_comment(Emitter *e, size_t tok) {
+        const text.Token *t = &e.toks[tok];
+        const char *from = e.file.code.ptr;
+        unsigned line = 1;
+        if (tok > 0) {
+            str.Str prev = e.toks[tok - 1].text;
+            const char *gap = prev.ptr + prev.len;
+            const char *nl = gap < t.text.ptr ? memchr(gap, '\n', (size_t)(t.text.ptr - gap)) : NULL;
+            if (!nl) {
+                start_at(e, tok);
+                return;
+            }
+            from = nl + 1;
+            line = line_after(e, tok - 1) + 1;
+        }
+        // blank lines first: not needed
+        for (;;) {
+            const char *c = from;
+            while (c < t.text.ptr && (*c == ' ' || *c == '\t' || *c == '\r')) c++;
+            if (c < t.text.ptr && *c == '\n') {
+                from = c + 1;
+                line++;
+            } else {
+                break;
+            }
+        }
+        bool comment = false;
+        for (const char *c = from; c + 1 < t.text.ptr; c++) {
+            if (c[0] == '/' && (c[1] == '*' || c[1] == '/')) comment = true;
+        }
+        if (!comment) {
+            start_at(e, tok);
+            return;
+        }
+        add_line_mark(e, line);
+        e.pos = from;                        // the comment, then the item
+    }
+
+    void put_directive(Emitter *e, size_t tok) {
+        start_with_comment(e, tok);
+        copy_tokens(e, tok, tok + 1);
+    }
+
+    void put_item(Emitter *e, ast.Node *n) {
+        start_with_comment(e, n.first);
+        emit_node(e, n);
+    }
+
+    // A function's definition, written the way way says.
+    void put_func(Emitter *e, ast.Node *n, int way) {
+        start_with_comment(e, n.first);
+        if (way == INLINE_STATIC) e.out.add("static ");
+        emit_node(e, n);
+    }
+
+    // int f(int a) { ... }  ->  int f(int a);
+    void put_prototype(Emitter *e, ast.Node *n, int way) {
+        ast.Node *body = n.kids[0];
+        if (body.first == 0 || text.is_punct(&e.toks[body.first - 1], ";")) {
+            return;                    // old-style: int f(a) int a; { ... }
+        }
+        start_at(e, n.first);
+        if (way == INLINE_STATIC) e.out.add("static ");
+        emit_head(e, n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
+        e.out.push(';');
+    }
+
+    // Version v (a body, or with prototype its prototype), the way way says.
+    void put_version(Emitter *e, types.Instance *v, bool prototype, int way) {
+        e.inline_way = way;
+        emit_version(e, v, prototype);
+        e.inline_way = INLINE_AS_WRITTEN;
+    }
+
+    // int *p = &x, n = 1;  ->  int *p, n;
+    void put_tentative(Emitter *e, ast.Node *d) {
+        start_at(e, d.first);
+        if (d.flags & ast.CLIKE) {                   // from its type trees
+            emit_decl(e, d, d.first, d.last + 1, DECL_NO_VALUES);
+            return;
+        }
+        size_t next = d.first;
+        for (size_t k = 0; k < d.kids.len; k++) {
+            ast.Node *v = d.kids[k];
+            if (v.first == 0 || !text.is_punct(&e.toks[v.first - 1], "=")) continue;
+            copy_tokens(e, next, v.first - 1);
+            str.Str end = e.toks[v.last].text;
+            e.pos = end.ptr + end.len;
+            next = v.last + 1;
+        }
+        copy_tokens(e, next, d.last + 1);
+    }
+
+    void put_group(Order *o, Piece *p) {
+        Emitter *e = &o.em[p.file];
+        [Elem]list.List el = o.elems[p.file];
+        for (size_t k = p.first; k <= p.last; k++) {
+            if (!el[k].item) {
+                put_directive(e, el[k].tok);
+            } else if (el[k].item.kind == ast.FUNC) {
+                put_func(e, el[k].item, item_inline_way(o, p.file, el[k].item));
+            } else if (el[k].item.kind != ast.GENERIC_DEF && el[k].item.kind != ast.STATIC_MARK) {
+                put_item(e, el[k].item);
+            }
+        }
+    }
+
+    // The #if lines of group p with the prototypes of its functions.
+    void put_group_prototypes(Order *o, Piece *p) {
+        Emitter *e = &o.em[p.file];
+        [Elem]list.List el = o.elems[p.file];
+        for (size_t k = p.first; k <= p.last; k++) {
+            if (!el[k].item) {
+                if (is_conditional(&e.toks[el[k].tok])) put_directive(e, el[k].tok);
+            } else if (el[k].item.kind == ast.FUNC &&
+                       !(o.header && item_is_static(e.toks, el[k].item))) {
+                put_prototype(e, el[k].item, item_inline_way(o, p.file, el[k].item));
+            }
+        }
+    }
+
+    void put_piece(Order *o, Piece *p) {
+        Emitter *e = &o.em[p.file];
+        switch (p.kind) {
+        case P_DIRECTIVE:
+            put_directive(e, p.tok);
+            break;
+        case P_ITEM:
+            if (p.item.kind == ast.FUNC) put_func(e, p.item, item_inline_way(o, p.file, p.item));
+            else put_item(e, p.item);
+            break;
+        case P_GROUP:
+            put_group(o, p);
+            break;
+        case P_VERSION:
+            if (p.version.def.kids[0].kind != ast.FUNC && (o.header || o.library)) {
+                // a struct version can be in several .h files: once only
+                str.Str name = str.from_c(p.version.name);
+                e.out.add("\n#ifndef ");
+                e.out.add(name);
+                e.out.add("_DEFINED\n#define ");
+                e.out.add(name);
+                e.out.add("_DEFINED");
+                put_version(e, p.version, false, INLINE_AS_WRITTEN);
+                e.out.add("\n#endif");
+            } else {
+                put_version(e, p.version, false, version_way(o, p.version));
+            }
+            break;
+        }
+        p.done = true;
+    }
+
+    // Does p use a name that a piece of the same part, not written yet,
+    // declares?
+    bool blocked(Order *o, Piece *p) {
+        for (size_t i = 0; i < p.needs.len; i++) {
+            Need *need = &p.needs[i];
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                Piece *q = &o.pieces[k];
+                if (q == p || q.part != p.part || q.section != p.section || q.done || q.declared) {
+                    continue;
+                }
+                for (size_t m = 0; m < q.pnames.len; m++) {
+                    PName *nm = &q.pnames[m];
+                    if (!str.eq(nm.text, need.text)) continue;
+                    if (nm.kind == N_FUNC) continue;
+                    if (nm.kind == N_TAG && need.pointer) continue;
+                    // typedef struct x { ... } x;  the typedef x is the
+                    // tag's (written first as "typedef struct x x;"): a
+                    // pointer to it needs no more
+                    bool own_tag = false;
+                    for (size_t z = 0; z < q.pnames.len; z++) {
+                        if (q.pnames[z].kind == N_TAG && str.eq(q.pnames[z].text, nm.text)) {
+                            own_tag = true;
+                        }
+                    }
+                    if (nm.kind == N_TYPEDEF && need.pointer && own_tag) continue;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Writes the pieces of part in section, each after the ones it uses.
+    bool put_sorted(Order *o, int part, int section) {
+        for (;;) {
+            Piece *next = NULL, *first_left = NULL;
+            for (size_t k = 0; k < o.pieces.len && !next; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.part != part || p.section != section || p.done) continue;
+                if (!first_left) first_left = p;
+                if (!blocked(o, p)) next = p;
+            }
+            if (!first_left) return true;
+            if (!next && part == PART_TYPE) {
+                str.Buf names_text = {};
+                size_t shown = 0;
+                for (size_t k = 0; k < o.pieces.len; k++) {
+                    Piece *p = &o.pieces[k];
+                    if (p.part != part || p.section != section || p.done || p.pnames.len == 0) {
+                        continue;
+                    }
+                    if (shown++ == 4) break;
+                    if (names_text.len) names_text.add(", ");
+                    names_text.add(p.pnames[0].text);
+                }
+                char msg[400];
+                snprintf(msg, sizeof msg, "these types hold each other by value, which C can't "
+                         "do: %.*s", names_text.len ? (int)names_text.len : 1,
+                         names_text.len ? names_text.ptr : "?");
+                names_text.free();
+                Emitter *e = &o.em[first_left.file];
+                if (first_left.kind == P_ITEM) {
+                    emit_error(e, first_left.item.first, msg);
+                } else {
+                    o.d.error(e.path, 0, 0, str.from_c(msg));
+                    e.failed = true;
+                }
+                return false;
+            }
+            if (!next) {
+                // a cycle of variables: declare one first (without its value)
+                if (first_left.kind == P_ITEM && !first_left.declared) {
+                    put_tentative(&o.em[first_left.file], first_left.item);
+                    first_left.declared = true;
+                    continue;
+                }
+                next = first_left;
+            }
+            put_piece(o, next);
+        }
+    }
+
+    // In a .h: does # line t of file g belong there (#include, #define;
+    // not a private macro of g's module)?
+    bool header_directive(program.File *g, const text.Token *t) {
+        if (directive_is(t, "include")) return true;
+        if (!directive_is(t, "define")) return false;
+        str.Str name = directive_arg(t);
+        return !(g.module.len && names.module_is_private(g, name));
+    }
+
+    // extern int count;  for variable declaration d in a .h
+    void put_extern(Emitter *e, ast.Node *d) {
+        for (size_t i = d.first; i <= d.last; i++) {
+            if (text.is_name(&e.toks[i], "extern")) {     // already a declaration
+                put_item(e, d);
+                return;
+            }
+        }
+        add_line_mark(e, e.toks[d.first].line);
+        e.pos = e.toks[d.first].text.ptr;
+        if (d.flags & ast.CLIKE) {                   // from its type trees
+            emit_decl(e, d, d.first, d.last + 1, DECL_EXTERN | DECL_NO_VALUES);
+            return;
+        }
+        e.out.add("extern ");
+        size_t next = d.first;
+        for (size_t i = d.first; i <= d.last; i++) {
+            ast.Node *v = NULL;                      // a value starts here: left out
+            for (size_t k = 0; k < d.kids.len && !v; k++) {
+                ast.Node *kid = d.kids[k];
+                if (kid.first == i && i > 0 && text.is_punct(&e.toks[i - 1], "=")) v = kid;
+            }
+            if (v) {
+                copy_tokens(e, next, i - 1);
+                str.Str end = e.toks[v.last].text;
+                e.pos = end.ptr + end.len;
+                next = v.last + 1;
+                i = v.last;
+                continue;
+            }
+        }
+        copy_tokens(e, next, d.last + 1);
+    }
+
+    // The section for each function's prototype: the first one where the
+    // types in its head are declared (usually 0: before all functions).
+    void prototype_sections(Order *o) {
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.kind != P_ITEM || p.item.kind != ast.FUNC) continue;
+            Piece head = {};
+            Emitter *e = &o.em[p.file];
+            scan_needs(o, e, e.toks, &head, p.item.first, p.item.kids[0].first - 1, NULL, false);
+            int s = 0;
+            for (size_t i = 0; i < head.needs.len; i++) {
+                for (size_t m = 0; m < o.pieces.len; m++) {
+                    Piece *q = &o.pieces[m];
+                    if (q.section <= s || q.section > p.section) continue;
+                    for (size_t n = 0; n < q.pnames.len; n++) {
+                        int kind = q.pnames[n].kind;
+                        // (a struct needs nothing: its typedef is in section 0)
+                        if ((kind == N_TYPEDEF || kind == N_ENUM || kind == N_CONST) &&
+                            str.eq(q.pnames[n].text, head.needs[i].text)) {
+                            s = q.section;
+                        }
+                    }
+                }
+            }
+            p.proto_section = s;
+            head.needs.free();
+        }
+    }
+
+    // One section's parts; a .h if o.header.
+    bool write_section(Order *o, int section) {
+        int header = o.header;
+        // its # line first (#pragma, ...), then 1. # lines, import / module
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.section == section && p.pin &&
+                !(header && directive_is(&o.em[p.file].toks[p.tok], "line"))) {
+                put_piece(o, p);
+            }
+        }
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.part != PART_HEAD || p.section != section || p.pin) continue;
+            if (header && p.kind == P_ITEM) continue;      // import / module
+            if (header && p.kind == P_DIRECTIVE &&
+                !header_directive(o.files[p.file], &o.em[p.file].toks[p.tok])) {
+                continue;
+            }
+            put_piece(o, p);
+        }
+        if (header == 1 && section == 0) {          // after the #include lines
+            o.out.add("\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+        }
+        // 2. types: typedefs for every struct first, then sorted by use
+        o.out.push('\n');
+        if (section == 0) {
+            for (size_t i = 0; i < o.files.len; i++) o.out.add(o.files[i].tag_forward);
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.kind == P_VERSION && p.part == PART_TYPE &&
+                    !types.generic_is_typedef(p.version.owner, p.version.def)) {
+                    emit_version_typedef(&o.em[p.file], p.version);
+                }
+            }
+        }
+        if (!put_sorted(o, PART_TYPE, section)) return false;
+        // 3. prototypes (in a .h only the public ones)
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.proto_section != section) continue;
+            Emitter *e = &o.em[p.file];
+            bool is_static = p.kind == P_ITEM ? item_is_static(e.toks, p.item) :
+                             p.kind == P_VERSION ? version_is_static(p.version) : false;
+            if (header && is_static) continue;
+            if (p.part == PART_PROTO) {
+                put_piece(o, p);
+            } else if (p.kind == P_ITEM && p.item.kind == ast.FUNC) {
+                put_prototype(e, p.item, item_inline_way(o, p.file, p.item));
+            } else if (p.kind == P_VERSION && p.part == PART_FUNC) {
+                put_version(e, p.version, true, version_way(o, p.version));
+            } else if (p.kind == P_GROUP && p.has_func && !p.has_define) {
+                put_group_prototypes(o, p);          // (in a .h: the public ones)
+            }
+        }
+        if (header) {
+            // 4. the public variables, as extern declarations
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.part != PART_VAR || p.kind != P_ITEM || p.section != section) continue;
+                Emitter *e = &o.em[p.file];
+                if (p.item.kind != ast.DECL || item_is_static(e.toks, p.item)) continue;
+                if (p.item.names.len == 0) put_item(e, p.item);
+                else put_extern(e, p.item);
+            }
+            // 5. only the public inline functions, as static inline copies
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.part != PART_FUNC || p.section != section) continue;
+                Emitter *e = &o.em[p.file];
+                if (p.kind == P_ITEM && p.item.kind == ast.FUNC &&
+                    item_inline_way(o, p.file, p.item) == INLINE_STATIC) {
+                    put_func(e, p.item, INLINE_STATIC);
+                } else if (p.kind == P_VERSION && version_inline_way(o, p.version) == INLINE_STATIC) {
+                    put_version(e, p.version, false, INLINE_STATIC);
+                }
+            }
+            return true;
+        }
+        // 4. variables, sorted by use
+        if (!put_sorted(o, PART_VAR, section)) return false;
+        // 5. function bodies
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            Piece *p = &o.pieces[k];
+            if (p.part == PART_FUNC && p.section == section) put_piece(o, p);
+        }
+        return true;
+    }
+
+    bool write_group(program.Program *prog, program.File *files[..], str.Buf *out, bool *uses_rotate,
+                     int header, bool library) {
+        Order o = {};
+        o.files = files;
+        o.out = out;
+        o.header = header;
+        o.library = library;
+        o.sections = 1;                  // section 0: up to the first # pin
+        o.prog = prog;
+        o.d = prog.d;
+        o.em.resize(files.len);
+        o.elems.resize(files.len);
+        for (size_t i = 0; i < files.len; i++) {
+            if (mark_file(files[i]) & HAS_ROTATE) *uses_rotate = true;
+            init(&o.em[i], files[i], out, prog.d);
+            o.em[i].no_line_marks = header != 0;
+            make_elems(&o, i);
+            o.section = 0;               // each file starts in section 0
+            make_pieces(&o, i);
+        }
+        prototype_sections(&o);
+        bool ok = true;
+        for (int s = 0; s < o.sections && ok; s++) ok = write_section(&o, s);
+        out.push('\n');
+        for (size_t i = 0; i < files.len; i++) {
+            if (o.em[i].failed) ok = false;
+            o.elems[i].free();
+        }
+        for (size_t k = 0; k < o.pieces.len; k++) {
+            o.pieces[k].pnames.free();
+            o.pieces[k].needs.free();
+        }
+        o.pieces.free();
+        o.em.free();
+        o.elems.free();
+        o.macros.free();
+        return ok;
+    }
+
+    // Is t "#define _X" or "#undef _X" with a name C reserves for the
+    // system (_ and a capital letter, or __): _GNU_SOURCE?
+    bool reserved_define(const text.Token *t) {
+        if (!directive_is(t, "define") && !directive_is(t, "undef")) return false;
+        str.Str s = directive_arg(t);
+        return s.len > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
+    }
+
+    void hide(program.File *f, size_t tok) {
+        if (!f.hidden.len) f.hidden.resize(f.tokens.len);
+        f.hidden[tok] = true;
+    }
+
+}
+
+// Writes the files' C code into out. *uses_rotate: set if any of them
+// uses <<< or >>>. library: a module's C code for a C project. false on
+// an error (in prog.d).
+bool emit_files(program.Program *prog, program.File *files[..], str.Buf *out, bool *uses_rotate,
+                bool library) {
+    return write_group(prog, files, out, uses_rotate, 0, library);
+}
+
+// For a module's C code for a C project (clc -emit-c on a module): an
+// imported module's declarations only, like its .h (its own C code is
+// built separately, so two modules sharing an import can be linked).
+bool emit_declarations(program.Program *prog, program.File *files[..], str.Buf *out,
+                       bool *uses_rotate) {
+    return write_group(prog, files, out, uses_rotate, 2, true);
+}
+
+// A .h for plain C code that uses module files (one module: one file, or
+// all files of a folder module): its #include and #define lines, an
+// #include "x.h" for each module it imports, all its types (C needs them,
+// static ones too), prototypes of its public functions (also generic
+// versions it makes), and extern declarations of its public variables,
+// then static inline copies of its public inline functions. In an
+// include guard (CL_MODULE_BITSET_H) and extern "C" { } for C++. No
+// #line lines. The C code itself comes from clc -emit-c on the module.
+bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, bool *uses_rotate) {
+    program.File *m = files[0];
+    out.add("/* Module ");
+    out.add(m.module);
+    out.add(" (c-like) for C code: its types, its public functions\n   and variables (not "
+            "the static ones). Made by clc -emit-h; don't edit. */\n");
+    str.Buf guard = {};
+    guard.add("CL_MODULE_");
+    for (size_t i = 0; i < m.c_module.len; i++) {
+        char c = m.c_module[i];
+        char u = c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+        guard.push(u);
+    }
+    guard.add("_H");
+    out.add("#ifndef ");
+    out.add(guard);
+    out.add("\n#define ");
+    out.add(guard);
+    out.add("\n\n");
+    out.add(str.from_c(program.BUILTIN_INCLUDES));       // bool, int32_t, ...
+
+    // the modules it imports: their own .h (made the same way)
+    for (size_t i = 0; i < files.len; i++) {
+        for (size_t k = 0; k < files[i].imports.len; k++) {
+            program.File *im = files[i].imports[k].module;
+            if (!im.module.len) continue;
+            bool seen = false;
+            for (size_t j = 0; j <= i && !seen; j++) {
+                size_t end = j < i ? files[j].imports.len : k;
+                for (size_t q = 0; q < end; q++) {
+                    if (files[j].imports[q].module == im) seen = true;
+                }
+            }
+            if (seen) continue;
+            out.add("#include \"");
+            out.add(im.module);
+            out.add(".h\"\n");
+        }
+    }
+    bool ok = write_group(prog, files, out, uses_rotate, 1, true);
+    out.add("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
+    guard.free();
+    return ok;
+}
+
+// The lines that must come before every #include of the C output: in
+// each file, before its first #include and its code, a #define / #undef
+// of a name C reserves for the system (_GNU_SOURCE, _XOPEN_SOURCE), or an
+// #if ... #endif group of only such lines. Written to out (and left out
+// of the files' own C code). Call it before emit_files.
+void emit_prelude(program.File *files[..], str.Buf *out) {
+    for (size_t k = 0; k < files.len; k++) {
+        program.File *f = files[k];
+        text.Token toks[..] = f.tokens;
+        // the # lines before the file's first #include and first code
+        // (#module, #import, #generic lines are skipped over)
+        size_t i = 0;
+        for (;;) {
+            if (text.is_hash(&toks[i], "module") || text.is_hash(&toks[i], "import") ||
+                text.is_hash(&toks[i], "generic")) {
+                unsigned line = toks[i].line;
+                if (text.is_punct(&toks[i + 1], "(")) {           // #import ( ... )
+                    while (toks[i].kind != text.END && !text.is_punct(&toks[i], ")")) i++;
+                    if (toks[i].kind != text.END) i++;
+                } else {
+                    while (toks[i].kind != text.END && toks[i].line == line) i++;
+                }
+                continue;
+            }
+            if (toks[i].kind != text.DIRECTIVE || directive_is(&toks[i], "include")) break;
+            size_t end = i;                          // one line, or a group
+            bool movable = reserved_define(&toks[i]);
+            if (opens_if(&toks[i])) {
+                int depth = 0;
+                movable = true;
+                for (end = i; toks[end].kind == text.DIRECTIVE; end++) {
+                    if (opens_if(&toks[end])) depth++;
+                    else if (directive_is(&toks[end], "endif")) {
+                        if (--depth == 0) break;
+                    } else if (!is_conditional(&toks[end]) && !reserved_define(&toks[end])) {
+                        movable = false;             // something else in it
+                    }
+                }
+                if (toks[end].kind != text.DIRECTIVE) break;   // not closed here
+            }
+            if (movable) {
+                for (size_t j = i; j <= end; j++) {
+                    out.add(toks[j].text);
+                    out.push('\n');
+                    hide(f, j);
+                }
+            }
+            i = end + 1;
+        }
+    }
+}

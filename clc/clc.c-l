@@ -1,175 +1,141 @@
-// clc, the c-like compiler (the new one, being written: see plan.c-l
-// step 59). For now:
+// clc, the c-like compiler.
 //
-//     clc -tokens file.c-l     the tokens, like the old clc -tokens
-//     clc -parse file.c-l      the tree of the file alone (no imports,
-//                              macros not expanded), like the old one's
-//     clc -facts               what clc knows about the platform
-//     clc -names file.c-l      what loading made of every file (to test
-//                              clc: the same as the old one's)
+// Usage:
+//   clc foo.c-l              write foo.c, then run the C compiler to build
+//                            foo
+//   clc -emit-c foo.c-l      only write foo.c
+//   clc -print-c foo.c-l     only print the C code (nothing is written)
+//   clc -emit-h bitset.c-l   write bitset.h: module bitset for plain C code
+//                            (with clc -emit-c bitset.c-l for its C code; a
+//                            folder module: clc -emit-h bitset, the folder)
+//   clc -print-h bitset.c-l  only print the .h
+//   clc -tokens foo.c-l      only print the tokens
+//   clc -ast foo.c-l         only print the tree
+//   clc -types foo.c-l       only print every expression with its type
+//   clc -decls foo.c-l       only print every declared name with its type
+//                            as a tree, in words (and check that each
+//                            declaration reads back as it was written)
+//   clc -facts               what clc knows about the platform
+//   clc -run foo.c-l a b     build foo with -O2, then run it with arguments
+//                            a b (clc's exit code is the program's)
+//
+//   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2
+//                            with -run, the C compiler's own otherwise)
+//   -M dir                   #import also looks in dir: first next to the
+//                            importing file, then in the project root, then
+//                            each -M dir, then each folder in CLC_PATH
+//   -o path                  the program is path (its C code path.c); with
+//                            -emit-c / -emit-h: the file to write
+//   -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread
+//   -static                  for the C compiler (before foo.c-l), written
+//                            after foo.c on its command line
+//
+// To test clc (each the same as the old clc's): -parse (the tree of the
+// file alone), -names (what loading made of every file), -rewrites (the
+// same after every rewrite), -expand.
+//
+// The steps: load (every file: #macro, lexer, imports, macros, parser,
+// module names, types, generics), then emit (the C, in the order of
+// emit/order.c-l). The C compiler is "cc", or what CC says.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #import std/str
 #import std/list
-#import std/file
-#import std/mem
 #import std/arena
 #import text
 #import diag
 #import ast
+#import os
 #import platform
 #import program
 #import load
 #import types
+#import emit
+
+enum Mode {
+    MODE_BUILD,     // write foo.c and run the C compiler
+    MODE_EMIT_C,    // only write foo.c
+    MODE_PRINT_C,   // only print the C code
+    MODE_TOKENS,    // only print the tokens
+    MODE_AST,       // only print the tree
+    MODE_PARSE,     // only print this file's tree, parsed alone
+    MODE_NAMES,     // only print what loading made of every file
+    MODE_REWRITES,  // the same after all rewrites (versions too)
+    MODE_TYPES,     // only print the expressions' types
+    MODE_DECLS,     // only print the declarations' type trees
+    MODE_EXPAND,    // only print the file with its macros expanded
+    MODE_RUN,       // build, then run the program
+    MODE_EMIT_H,    // only write a module's .h (for C code)
+    MODE_PRINT_H,   // only print it
+};
+
+// A flag for the C compiler (written before file.c-l): -lm, -L dir, -I
+// dir, -DNAME=1, -UNAME, -Wall, -fsanitize=address, -march=native, -g,
+// -std=c17, -pthread, -static. How many arguments it takes (1, or 2 for
+// "-I dir"), or 0 if arg is none.
+int c_flag(const char *arg, bool has_next) {
+    const char *const with_value[] = {"-l", "-L", "-I", "-D", "-U"};
+    for (size_t i = 0; i < 5; i++) {
+        size_t n = strlen(with_value[i]);
+        if (strncmp(arg, with_value[i], n) == 0) {
+            if (arg[n]) return 1;                    // -lm
+            return has_next ? 2 : 0;                 // -I dir
+        }
+    }
+    const char *const prefixes[] = {"-W", "-f", "-m", "-g", "-std="};
+    for (size_t i = 0; i < 5; i++) {
+        if (strncmp(arg, prefixes[i], strlen(prefixes[i])) == 0) return 1;
+    }
+    if (strcmp(arg, "-pthread") == 0 || strcmp(arg, "-static") == 0) return 1;
+    return 0;
+}
+
+void usage() {
+    fprintf(stderr,
+        "usage: clc [option] <file.c-l>\n"
+        "  (no option)   write file.c and build the program\n"
+        "  -emit-c       only write file.c\n"
+        "  -print-c      only print the C code\n"
+        "  -emit-h       write file.h: a module, for plain C code (a folder\n"
+        "                module: give the folder)\n"
+        "  -print-h      only print the .h\n"
+        "  -tokens       only print the tokens\n"
+        "  -ast          only print the tree\n"
+        "  -parse        only print the tree of this file alone (no imports,\n"
+        "                macros not expanded)\n"
+        "  -names        only print what loading made of every file (its\n"
+        "                module, imports, names, tree; to test clc)\n"
+        "  -rewrites     the same after every rewrite, with the generics'\n"
+        "                versions (to test clc)\n"
+        "  -types        only print every expression with its type\n"
+        "  -decls        only print every declared name with its type tree\n"
+        "  -expand       only print the file with its macros expanded\n"
+        "  -facts        show what clc knows about the platform\n"
+        "  -run          build with -O2 and run; arguments after file.c-l\n"
+        "                go to the program\n"
+        "  -M dir        #import also looks in dir (after the file's folder\n"
+        "                and the project root; also CLC_PATH=a:b)\n"
+        "  -o path       the program (its C code: path.c), or with -emit-c /\n"
+        "                -emit-h the file to write\n"
+        "  -checks       slices check their bounds: s[i] or a[lo..hi] outside\n"
+        "                them stops the program with file:line\n"
+        "  -O0 ... -O3, -Os   optimization for the C compiler\n"
+        "  -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread\n"
+        "  -static       passed to the C compiler (before file.c-l)\n");
+}
 
 // clc -tokens: one line per token: line:col KIND text
-int print_tokens(const char *path_c) {
-    str.Str path = str.from_c(path_c);
-    char data[..] = file.read_all(path);
-    if (!data.ptr) {
-        fprintf(stderr, "clc: cannot read %s\n", path_c);
-        return 1;
+void print_tokens(text.Token toks[..], str.Buf *out) {
+    for (size_t i = 0; i < toks.len; i++) {
+        text.Token *t = &toks[i];
+        char head[48];
+        snprintf(head, sizeof head, "%4u:%-3u %-9s ", t.line, t.col, text.kind_name(t.kind));
+        out.add(str.from_c(head));
+        out.add(t.text);
+        out.push('\n');
     }
-    defer mem.free(data.ptr);
-
-    diag.Diags d = {};
-    defer d.free();
-    str.Buf code = {};
-    defer code.free();
-    [text.Token]list.List tokens = {};
-    defer tokens.free();
-    if (!text.translate(path, data, &code, &d) || !text.lex(path, code, &tokens, &d)) {
-        d.print(stderr);
-        return 1;
-    }
-    for (size_t i = 0; i < tokens.len; i++) {
-        text.Token *t = &tokens[i];
-        printf("%4u:%-3u %-9s %.*s\n", t.line, t.col, text.kind_name(t.kind),
-               (int)t.text.len, t.text.ptr);
-    }
-    return 0;
-}
-
-// clc -parse: the tree, one node per line
-int print_tree(const char *path_c) {
-    str.Str path = str.from_c(path_c);
-    char data[..] = file.read_all(path);
-    if (!data.ptr) {
-        fprintf(stderr, "clc: cannot read %s\n", path_c);
-        return 1;
-    }
-    defer mem.free(data.ptr);
-
-    diag.Diags d = {};
-    defer d.free();
-    str.Buf code = {};
-    defer code.free();
-    [text.Token]list.List tokens = {};
-    defer tokens.free();
-    arena.Arena nodes = {};
-    defer nodes.free_all();
-    if (!text.translate(path, data, &code, &d) || !text.lex(path, code, &tokens, &d)) {
-        d.print(stderr);
-        return 1;
-    }
-    const str.Str no_types[..] = {};
-    ast.Node *tree = ast.parse(path, tokens, no_types, &d, &nodes);
-    if (!tree) {
-        d.print(stderr);
-        return 1;
-    }
-    str.Buf out = {};
-    defer out.free();
-    ast.print(tree, tokens, &out);
-    fwrite(out.ptr, 1, out.len, stdout);
-    return 0;
-}
-
-// clc -ast: the tree of the file given, after loading (its imports
-// loaded, its macros expanded)
-int print_ast(const char *path, const char *argv0) {
-    diag.Diags d = {};
-    defer d.free();
-    program.Program prog = {};
-    program.init(&prog, &d);
-    prog.argv0 = argv0;
-    bool ok = load.load_program(&prog, str.from_c(path));
-    if (ok) {
-        program.File *root = NULL;
-        for (size_t i = 0; i < prog.files.len && !root; i++) {
-            if (!prog.files[i].is_header) root = prog.files[i];
-        }
-        str.Buf out = {};
-        ast.print(root.tree, root.tokens, &out);
-        fwrite(out.ptr, 1, out.len, stdout);
-        out.free();
-    } else {
-        d.print(stderr);
-    }
-    program.free_file(prog.slices);
-    prog.free();
-    return ok ? 0 : 1;
-}
-
-// clc -decls: every declared name with its type tree in words; exit
-// code 2 if a declaration doesn't read back the same (its imports and
-// clc's slice code are checked too, not shown)
-int print_decls(const char *path, const char *argv0) {
-    diag.Diags d = {};
-    defer d.free();
-    program.Program prog = {};
-    program.init(&prog, &d);
-    prog.argv0 = argv0;
-    prog.names_only = true;
-    types.start(&prog);
-    int status = 1;
-    if (load.load_program(&prog, str.from_c(path))) {
-        program.File *root = NULL;
-        for (size_t i = 0; i < prog.files.len && !root; i++) {
-            if (!prog.files[i].is_header) root = prog.files[i];
-        }
-        str.Buf out = {};
-        bool ok = types.print_decls(root, true, &out, &d);
-        for (size_t i = 0; i < prog.files.len; i++) {
-            program.File *g = prog.files[i];
-            if (g != root && !g.is_header && g.tree && !types.print_decls(g, false, &out, &d)) {
-                ok = false;
-            }
-        }
-        if (prog.slices && !types.print_decls(prog.slices, false, &out, &d)) ok = false;
-        fwrite(out.ptr, 1, out.len, stdout);
-        out.free();
-        status = ok ? 0 : 2;
-    }
-    d.print(stderr);
-    program.free_file(prog.slices);
-    prog.free();
-    return status;
-}
-
-// clc -types: every expression of the file with its type
-int print_types(const char *path, const char *argv0) {
-    diag.Diags d = {};
-    defer d.free();
-    program.Program prog = {};
-    program.init(&prog, &d);
-    prog.argv0 = argv0;
-    bool ok = load.load_program(&prog, str.from_c(path));
-    if (ok) {
-        program.File *root = NULL;
-        for (size_t i = 0; i < prog.files.len && !root; i++) {
-            if (!prog.files[i].is_header) root = prog.files[i];
-        }
-        str.Buf out = {};
-        types.print_types(root, &out);
-        fwrite(out.ptr, 1, out.len, stdout);
-        out.free();
-    }
-    d.print(stderr);
-    program.free_file(prog.slices);
-    prog.free();
-    return ok ? 0 : 1;
 }
 
 // The nodes of the tree under n that have a mark (c-like, no room).
@@ -201,22 +167,7 @@ void add_marks(ast.Node *n, text.Token toks[..], str.Buf *out) {
 
 // clc -names: what loading made of every file; -rewrites: the same after
 // every rewrite, with the generics' versions
-int print_names(const char *path, const char *argv0, bool rewrites) {
-    diag.Diags d = {};
-    defer d.free();
-    program.Program prog = {};
-    program.init(&prog, &d);
-    prog.argv0 = argv0;
-    prog.names_only = !rewrites;
-    prog.methods = rewrites;
-    bool ok = load.load_program(&prog, str.from_c(path));
-    if (!ok) {
-        d.print(stderr);
-        program.free_file(prog.slices);
-        prog.free();
-        return 1;
-    }
-    str.Buf out = {};
+void print_names(program.Program *prog, bool rewrites, str.Buf *out) {
     for (size_t i = 0; i < prog.files.len; i++) {
         program.File *f = prog.files[i];
         out.add("== ");
@@ -246,7 +197,8 @@ int print_names(const char *path, const char *argv0, bool rewrites) {
             out.add("import ");
             out.add(f.imports[k].module.path);
             out.add(" as ");
-            out.add(f.imports[k].open ? "_" : f.imports[k].prefix);
+            if (f.imports[k].open) out.add("_");
+            else out.add(f.imports[k].prefix);
             out.push('\n');
         }
         for (size_t k = 0; k < f.headers.len; k++) {
@@ -269,7 +221,7 @@ int print_names(const char *path, const char *argv0, bool rewrites) {
             out.add_uint(f.tokens[f.macros[k].line_tok].line);
             out.add(")\n");
         }
-        if (f.tree) ast.print(f.tree, f.tokens, &out);
+        if (f.tree) ast.print(f.tree, f.tokens, out);
         else out.add("no tree\n");
         for (size_t k = 0; k < f.tokens.len; k++) {
             text.Token *t = &f.tokens[k];
@@ -299,7 +251,7 @@ int print_names(const char *path, const char *argv0, bool rewrites) {
             out.add("tag_forward:\n");
             out.add(f.tag_forward);
         }
-        if (rewrites && f.tree) add_marks(f.tree, f.tokens, &out);
+        if (rewrites && f.tree) add_marks(f.tree, f.tokens, out);
         types.Gen *g = f.gen;
         for (size_t k = 0; rewrites && g && k < g.instances.len; k++) {
             types.Instance *v = &g.instances[k];
@@ -335,32 +287,380 @@ int print_names(const char *path, const char *argv0, bool rewrites) {
         out.add(prog.order[i].path);
     }
     out.push('\n');
-    fwrite(out.ptr, 1, out.len, stdout);
+}
+
+// Writes s to out (false if it couldn't all be written).
+bool write_out(FILE *out, str.Str s) {
+    if (s.len == 0) return true;
+    return fwrite(s.ptr, 1, s.len, out) == s.len;
+}
+
+// s into the file at path (made or replaced). false if it can't.
+bool write_file(str.Str path, str.Str s) {
+    str.Buf p = {};
+    p.add(path);
+    p.push('\0');
+    FILE *f = fopen(p.ptr, "wb");
+    p.free();
+    bool ok = f && write_out(f, s);
+    if (f && fclose(f) != 0) ok = false;
+    return ok;
+}
+
+// What clc was asked to do.
+struct Run {
+    Mode mode;
+    const char *cl_path;
+    const char *opt;             // -O2 etc., or NULL
+    const char *out_path;        // -o path, or NULL
+    str.Buf cflags;              // for the C compiler: " -lm -Wall"
+    int prog_args;               // -run: argv[prog_args..] go to the program
+    str.Buf base;                // the path without .c-l (a folder: itself)
+    diag.Diags d;
+    program.Program prog;
+};
+
+// After loading: everything but the C (-types, -decls, -expand, -names,
+// -rewrites, -ast): its exit code, or -1 if it is not one of those.
+int print_loaded(Run *r, program.File *root) {
+    str.Buf out = {};
+    int status = -1;
+    if (r.mode == MODE_TYPES) {
+        types.print_types(root, &out);
+        status = 0;
+    } else if (r.mode == MODE_DECLS) {
+        // exit code 2 if a declaration doesn't read back the same (its
+        // imports and clc's slice code are checked too, not shown)
+        bool ok = types.print_decls(root, true, &out, &r.d);
+        for (size_t i = 0; i < r.prog.files.len; i++) {
+            program.File *g = r.prog.files[i];
+            if (g != root && !g.is_header && g.tree && !types.print_decls(g, false, &out, &r.d)) {
+                ok = false;
+            }
+        }
+        if (r.prog.slices && !types.print_decls(r.prog.slices, false, &out, &r.d)) ok = false;
+        status = ok ? 0 : 2;
+    } else if (r.mode == MODE_EXPAND) {
+        out.add(root.code);
+        status = 0;
+    } else if (r.mode == MODE_NAMES || r.mode == MODE_REWRITES) {
+        print_names(&r.prog, r.mode == MODE_REWRITES, &out);
+        status = 0;
+    } else if (r.mode == MODE_AST) {
+        ast.print(root.tree, root.tokens, &out);
+        status = 0;
+    }
+    if (status >= 0) {
+        write_out(stdout, out);
+        r.d.print(stderr);
+    }
     out.free();
-    program.free_file(prog.slices);
-    prog.free();
-    return 0;
+    return status;
+}
+
+// The C of the program (or of a module, for a C project) into *c. false
+// on an error.
+bool make_c(Run *r, program.File *root, str.Buf *c) {
+    // _GNU_SOURCE and the like first: C needs them before any #include
+    str.Buf prelude = {};
+    emit.emit_prelude(r.prog.order, &prelude);
+    str.Buf body = {};
+    bool uses_rotate = false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i];
+        // a folder module: all its files together, at its first file
+        if (f.parts && f != (*f.parts)[0]) continue;
+        program.File *one[1] = {f};
+        program.File *group[..] = one[0..1];
+        if (f.parts) group = *f.parts;
+        // -emit-c of a module: C code for a C project; the modules it
+        // imports: only their declarations
+        bool library = root.module.len > 0;
+        if (library && !program.same_module(f, root)) {
+            ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
+        } else {
+            ok = emit.emit_files(&r.prog, group, &body, &uses_rotate, library);
+        }
+    }
+    if (ok) {
+        c.add(prelude);
+        c.add(str.from_c(program.BUILTIN_INCLUDES));     // bool, int32_t, size_t, ...
+        if (r.prog.checks) c.add("#include <stdio.h>\n#include <stdlib.h>\n");   // their messages
+        if (uses_rotate) emit.helpers(c);
+        c.add(body);
+    }
+    prelude.free();
+    body.free();
+    return ok;
+}
+
+int compile(Run *r, int argc, char **argv) {
+    // -tokens / -parse / -expand with CLC_NO_EXPAND: this file alone
+    if (r.mode == MODE_TOKENS || r.mode == MODE_PARSE ||
+        (r.mode == MODE_EXPAND && getenv("CLC_NO_EXPAND"))) {
+        program.File *f = program.new_file(str.from_c(r.cl_path));
+        int status = 1;
+        if (program.read_file(f, &r.d)) {
+            str.Buf out = {};
+            status = 0;
+            if (r.mode == MODE_TOKENS) {
+                print_tokens(f.tokens, &out);
+            } else if (r.mode == MODE_EXPAND) {
+                out.add(f.code);
+            } else {
+                arena.Arena nodes = {};
+                const str.Str no_types[..] = {};
+                ast.Node *tree = ast.parse(f.path, f.tokens, no_types, &r.d, &nodes);
+                if (tree) ast.print(tree, f.tokens, &out);
+                else status = 1;
+                nodes.free_all();
+            }
+            write_out(stdout, out);
+            out.free();
+        }
+        r.d.print(stderr);
+        program.free_file(f);
+        return status;
+    }
+
+    r.prog.names_only = r.mode == MODE_DECLS || r.mode == MODE_NAMES;
+    r.prog.methods = r.mode != MODE_AST && r.mode != MODE_TYPES && r.mode != MODE_DECLS &&
+                     r.mode != MODE_EXPAND && r.mode != MODE_NAMES;
+    if (!load.load_program(&r.prog, str.from_c(r.cl_path))) {
+        r.d.print(stderr);
+        return 1;
+    }
+    program.File *root = NULL;                   // the file given (not a header)
+    for (size_t i = 0; i < r.prog.files.len && !root; i++) {
+        if (!r.prog.files[i].is_header) root = r.prog.files[i];
+    }
+    int printed = print_loaded(r, root);
+    if (printed >= 0) return printed;
+
+    // -emit-h: the module's .h, for plain C code
+    if (r.mode == MODE_EMIT_H || r.mode == MODE_PRINT_H) {
+        if (!root.module.len) {
+            fprintf(stderr, "%s: error: only a module (a file starting with #module x) gets "
+                    "a .h\n", r.cl_path);
+            return 1;
+        }
+        str.Buf h = {};
+        bool rot = false;
+        program.File *one[1] = {root};
+        program.File *group[..] = one[0..1];
+        if (root.parts) group = *root.parts;
+        bool ok = emit.emit_header(&r.prog, group, &h, &rot);
+        r.d.print(stderr);
+        if (ok && r.mode == MODE_PRINT_H) {
+            ok = write_out(stdout, h);
+        } else if (ok) {
+            str.Buf h_path = {};
+            if (r.out_path) {                        // -o x.h
+                h_path.add(str.from_c(r.out_path));
+            } else {
+                h_path.add(r.base);
+                h_path.add(".h");
+            }
+            ok = write_file(h_path, h);
+            if (!ok) fprintf(stderr, "clc: cannot write %.*s\n", (int)h_path.len, h_path.ptr);
+            h_path.free();
+        }
+        h.free();
+        return ok ? 0 : 1;
+    }
+
+    // a module has no main: only its C code (-emit-c, for C projects)
+    if (root.module.len && r.mode != MODE_EMIT_C && r.mode != MODE_PRINT_C) {
+        fprintf(stderr, "%s: error: this file is a module (#module %.*s), so it can't be "
+                "built as a program; import it from another file (or use -emit-c / -emit-h "
+                "for a C project)\n", r.cl_path, (int)root.module.len, root.module.ptr);
+        return 1;
+    }
+
+    str.Buf c = {};
+    if (!make_c(r, root, &c)) {
+        r.d.print(stderr);
+        c.free();
+        return 1;
+    }
+    r.d.print(stderr);
+    if (r.mode == MODE_PRINT_C) {
+        bool ok = write_out(stdout, c);
+        c.free();
+        return ok ? 0 : 1;
+    }
+
+    // foo.c-l -> foo.c and the program foo; with -o out: out.c and out
+    // (-emit-c -o x.c: x.c)
+    str.Buf program_path = {};
+    if (r.out_path) program_path.add(str.from_c(r.out_path));
+    else program_path.add(r.base);
+    str.Buf c_path = {};
+    if (r.out_path && r.mode == MODE_EMIT_C) {
+        c_path.add(str.from_c(r.out_path));
+    } else {
+        c_path.add(program_path);
+        c_path.add(".c");
+    }
+    if (!write_file(c_path, c)) {
+        fprintf(stderr, "clc: cannot write %.*s\n", (int)c_path.len, c_path.ptr);
+        return 1;
+    }
+    c.free();
+
+    int status = 0;
+    if (r.mode == MODE_BUILD || r.mode == MODE_RUN) {
+        // Run the C compiler: cc [-O2] -o foo foo.c [-lm ...]  (libraries
+        // after the C file, where the linker needs them)
+        const char *cc = getenv("CC");
+        if (!cc || !*cc) cc = "cc";
+        if (!r.opt && r.mode == MODE_RUN) r.opt = "-O2";
+        str.Buf cmd = {};
+        cmd.add(str.from_c(cc));
+        if (r.opt) {
+            cmd.push(' ');
+            cmd.add(str.from_c(r.opt));
+        }
+        cmd.add(" -o ");
+        os.quote(&cmd, program_path);
+        cmd.push(' ');
+        os.quote(&cmd, c_path);
+        cmd.add(r.cflags);
+        status = os.system_status(cmd) == 0 ? 0 : 1;
+        cmd.free();
+
+        if (status == 0 && r.mode == MODE_RUN) {
+            // ./foo args...  ("./" so the shell doesn't search PATH)
+            str.Buf run = {};
+            if (str.find_char(program_path, '/') == str.NONE) {
+                str.Buf here = {};
+                here.add("./");
+                here.add(program_path);
+                os.quote(&run, here);
+                here.free();
+            } else {
+                os.quote(&run, program_path);
+            }
+            for (int i = r.prog_args; i < argc; i++) {
+                run.push(' ');
+                os.quote(&run, str.from_c(argv[i]));
+            }
+            fflush(stdout);
+            status = os.system_status(run);
+            run.free();
+        }
+    }
+    program_path.free();
+    c_path.free();
+    return status;
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && strcmp(argv[1], "-facts") == 0) {
-        platform.print(platform.facts(), stdout);
-        return 0;
+    Run r = {};
+    r.mode = MODE_BUILD;
+    r.prog_args = argc;
+    program.init(&r.prog, &r.d);
+    r.prog.argv0 = argv[0];
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        if (r.cl_path && r.mode == MODE_RUN) {
+            r.prog_args = i;         // everything after file.c-l
+            break;
+        }
+        if (strcmp(arg, "-facts") == 0) {
+            platform.print(platform.facts(), stdout);
+            return 0;
+        }
+        if (strcmp(arg, "-run") == 0) {
+            r.mode = MODE_RUN;
+        } else if (strcmp(arg, "-O0") == 0 || strcmp(arg, "-O1") == 0 || strcmp(arg, "-O2") == 0 ||
+                   strcmp(arg, "-O3") == 0 || strcmp(arg, "-Os") == 0) {
+            r.opt = arg;
+        } else if (strcmp(arg, "-emit-c") == 0) {
+            r.mode = MODE_EMIT_C;
+        } else if (strcmp(arg, "-print-c") == 0) {
+            r.mode = MODE_PRINT_C;
+        } else if (strcmp(arg, "-emit-h") == 0) {
+            r.mode = MODE_EMIT_H;
+        } else if (strcmp(arg, "-print-h") == 0) {
+            r.mode = MODE_PRINT_H;
+        } else if (strcmp(arg, "-tokens") == 0) {
+            r.mode = MODE_TOKENS;
+        } else if (strcmp(arg, "-ast") == 0) {
+            r.mode = MODE_AST;
+        } else if (strcmp(arg, "-parse") == 0) {
+            r.mode = MODE_PARSE;
+        } else if (strcmp(arg, "-names") == 0) {
+            r.mode = MODE_NAMES;
+        } else if (strcmp(arg, "-rewrites") == 0) {
+            r.mode = MODE_REWRITES;
+        } else if (strcmp(arg, "-expand") == 0) {
+            r.mode = MODE_EXPAND;
+        } else if (strcmp(arg, "-types") == 0) {
+            r.mode = MODE_TYPES;
+        } else if (strcmp(arg, "-decls") == 0) {
+            r.mode = MODE_DECLS;
+        } else if (strcmp(arg, "-checks") == 0) {
+            r.prog.checks = true;
+        } else if (strncmp(arg, "-M", 2) == 0) {     // -M dir: a library folder
+            const char *dir = arg[2] ? arg + 2 : (i + 1 < argc ? argv[++i] : NULL);
+            if (!dir) {
+                fprintf(stderr, "clc: -M needs a folder after it\n");
+                return 1;
+            }
+            str.Buf d = {};
+            d.add(str.from_c(dir));
+            r.prog.lib_dirs.push(d);
+        } else if (strcmp(arg, "-o") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "clc: -o needs a path after it\n");
+                return 1;
+            }
+            r.out_path = argv[++i];
+        } else if (c_flag(arg, i + 1 < argc)) {
+            int n = c_flag(arg, i + 1 < argc);
+            for (int k = 0; k < n; k++) {
+                r.cflags.push(' ');
+                os.quote(&r.cflags, str.from_c(argv[i + k]));
+            }
+            i += n - 1;
+        } else if (arg[0] == '-') {
+            fprintf(stderr, "clc: unknown option %s\n", arg);
+            usage();
+            return 1;
+        } else if (r.cl_path) {
+            fprintf(stderr, "clc: only one input file is allowed\n");
+            return 1;
+        } else {
+            r.cl_path = arg;
+        }
     }
-    if (argc == 3 && strcmp(argv[1], "-header") == 0) {     // (to test clc)
-        str.Buf got = {};
-        bool ok = platform.header_text(str.from_c(argv[2]), &got);
-        fwrite(got.ptr, 1, got.len, stdout);
-        got.free();
-        return ok ? 0 : 1;
+    if (!r.cl_path) {
+        usage();
+        return 1;
     }
-    if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "-names") == 0) return print_names(argv[2], argv[0], false);
-    if (argc == 3 && strcmp(argv[1], "-rewrites") == 0) return print_names(argv[2], argv[0], true);
-    if (argc == 3 && strcmp(argv[1], "-ast") == 0) return print_ast(argv[2], argv[0]);
-    if (argc == 3 && strcmp(argv[1], "-decls") == 0) return print_decls(argv[2], argv[0]);
-    if (argc == 3 && strcmp(argv[1], "-types") == 0) return print_types(argv[2], argv[0]);
-    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names|-rewrites|-decls|-types <file.c-l>   (the new clc can't do more yet)\n");
-    return 1;
+    bool building = r.mode == MODE_BUILD || r.mode == MODE_RUN;
+    if (r.out_path && !building && r.mode != MODE_EMIT_C && r.mode != MODE_EMIT_H) {
+        fprintf(stderr, "clc: -o is for building, -emit-c or -emit-h\n");
+        return 1;
+    }
+    if (r.cflags.len && !building) {
+        fprintf(stderr, "clc: C compiler flags (like -lm) are only used when building\n");
+        return 1;
+    }
+    str.Str path = str.from_c(r.cl_path);
+    if (path.len > 4 && str.ends_with(path, ".c-l")) {
+        r.base.add(path[0..path.len - 4]);
+    } else if (os.is_dir(path)) {
+        // a folder module: shapes/ -> shapes(.c, .h)
+        size_t n = path.len;
+        while (n > 1 && path[n - 1] == '/') n--;
+        r.base.add(path[0..n]);
+    } else {
+        fprintf(stderr, "clc: %s: file name must end with .c-l\n", r.cl_path);
+        return 1;
+    }
+    // (the program's memory goes with the process: clc ends here)
+    return compile(&r, argc, argv);
 }

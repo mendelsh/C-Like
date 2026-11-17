@@ -328,7 +328,7 @@ fi
 
 # The new clc (clc/, plan.c-l step 59), being written: what it can do so
 # far must come out exactly as the old clc's (output, errors and exit
-# code) for every .c-l file. Now: -tokens, -parse, -decls, -types and
+# code) for every .c-l file: -tokens, -parse, -decls, -types, -print-c and
 # -rewrites (loading with every rewrite: each file's module, names, tree,
 # C names, the generics' versions); and -facts.
 work="$WORK/clc-new"
@@ -337,7 +337,7 @@ mkdir -p "$work"
 if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
     ok=1
     for f in $(find tests cl std src clc -name '*.c-l' | sort); do
-        for mode in -tokens -parse -decls -types -rewrites; do
+        for mode in -tokens -parse -decls -types -rewrites -print-c; do
             CLC_HOME=. "$CLC" $mode "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
             CLC_HOME=. "$work/clc" $mode "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
             if ! cmp -s "$work/a.out" "$work/b.out" ||
@@ -355,7 +355,7 @@ if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
         ok=0
     fi
     if [ "$ok" -eq 1 ]; then
-        echo "ok   clc-new (-tokens, -parse, -decls, -types, -rewrites same as the old clc on every .c-l file; -facts)"
+        echo "ok   clc-new (-tokens, -parse, -decls, -types, -rewrites, -print-c same as the old clc on every .c-l file; -facts)"
         pass=$((pass + 1))
     else
         fail=$((fail + 1))

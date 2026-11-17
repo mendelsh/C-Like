@@ -18,6 +18,7 @@
 #else
 #include <dirent.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #endif
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -230,4 +231,41 @@ bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
         (*out)[j] = x;
     }
     return true;
+}
+
+// Runs command with the system's shell and waits for it: its exit code
+// (1 if it didn't exit normally, e.g. it crashed).
+int system_status(str.Str command) {
+    str.Buf c = {};
+    c.add(command);
+    c.push('\0');
+    int status = system(c.ptr);
+    c.free();
+    if (status == -1) return 1;
+#if defined(_WIN32)
+    return status;
+#else
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 1;
+#endif
+}
+
+// Adds s to a shell command in quotes, so spaces and special characters
+// in file names and arguments are passed as they are.
+void quote(str.Buf *cmd, str.Str s) {
+#if defined(_WIN32)
+    cmd.push('"');
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] == '"') cmd.add("\\\"");          // " -> \"
+        else cmd.push(s[i]);
+    }
+    cmd.push('"');
+#else
+    cmd.push('\'');
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] == '\'') cmd.add("'\\''");         // ' -> '\''
+        else cmd.push(s[i]);
+    }
+    cmd.push('\'');
+#endif
 }

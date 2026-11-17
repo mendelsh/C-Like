@@ -1,0 +1,320 @@
+// defer: the deferred statement is copied to every place where its { }
+// block is left, in reverse order (the last defer runs first):
+//
+//     end of the block     before the }
+//     return x;            { T cl_ret = (x); <defers> return cl_ret; }
+//                          (cl_ret is really cl_<number>_ret: PREFIX)
+//     break; continue;     { <defers> break; }
+//
+// return x evaluates x first, then runs the defers, then returns the
+// saved value: so  defer free(p); return p->len;  is fine.
+//
+// Each copy starts with a #line, so C errors in it point at the defer
+// line; a #line after the copies goes back to the right line.
+//
+// Not supported yet (an error): goto and labels in a function with defer,
+// defer not directly inside { }, return / goto / break / continue that
+// jump out of the deferred code, and case: after a defer in a switch.
+#module emit
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#include <string.h>
+
+static {
+
+    enum ScopeKind {
+        SCOPE_BLOCK,       // a { } block; has defers
+        SCOPE_LOOP,        // marks a loop: where break / continue stop
+        SCOPE_SWITCH,      // marks a switch: where break stops
+        SCOPE_DEFER_BODY,  // the deferred code itself: nothing goes past it
+    };
+
+    // The blocks we are inside, innermost first (a linked list through
+    // parent, on the C stack).
+    struct Scope {
+        ScopeKind kind;
+        Scope *parent;
+        [ast.Node *]list.List defers;   // SCOPE_BLOCK: the defers so far, in order
+    };
+
+    // goto and labels are not supported together with defer yet.
+    void check_no_goto(Emitter *e, ast.Node *n) {
+        if (n.kind == ast.GOTO || n.kind == ast.LABEL) {
+            emit_error(e, n.first, "goto and labels can't be used in a function with defer "
+                       "(not supported yet)");
+            return;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) check_no_goto(e, n.kids[i]);
+    }
+
+    // The deferred code must not jump out of itself.
+    void check_defer_body(Emitter *e, ast.Node *n, bool in_loop, bool in_switch) {
+        switch (n.kind) {
+        case ast.RETURN:
+            emit_error(e, n.first, "return can't be used inside defer");
+            return;
+        case ast.BREAK:
+            if (!in_loop && !in_switch) emit_error(e, n.first, "break would jump out of the defer");
+            return;
+        case ast.CONTINUE:
+            if (!in_loop) emit_error(e, n.first, "continue would jump out of the defer");
+            return;
+        case ast.WHILE:
+        case ast.DO:
+        case ast.FOR:
+            in_loop = true;
+            break;
+        case ast.SWITCH:
+            in_switch = true;
+            break;
+        default:
+            break;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) check_defer_body(e, n.kids[i], in_loop, in_switch);
+    }
+
+    bool ends_with_jump(ast.Node *n) {
+        return n.kind == ast.RETURN || n.kind == ast.BREAK || n.kind == ast.CONTINUE ||
+               n.kind == ast.GOTO;
+    }
+
+    // Writes one copy of the deferred statement.
+    void emit_copy(Emitter *e, ast.Node *defer) {
+        ast.Node *body = defer.kids[0];
+        const text.Token *first = &e.toks[body.first];
+        // #line so errors in the copy point at the defer, and spaces so
+        // the column is right too
+        add_line_mark(e, first.line);
+        for (unsigned c = 1; c < first.col; c++) e.out.push(' ');
+        const char *saved = e.pos;
+        e.pos = first.text.ptr;
+        Scope root = {};
+        root.kind = SCOPE_DEFER_BODY;
+        emit_stmt(e, body, &root);
+        copy_tokens(e, body.last + 1, defer.last + 1);   // the ; if any
+        e.pos = saved;
+    }
+
+    // Is s where this kind of jump stops? (break: loop or switch,
+    // continue: loop, return: the function)
+    enum Jump { JUMP_END_OF_BLOCK, JUMP_BREAK, JUMP_CONTINUE, JUMP_RETURN };
+
+    bool stops_at(Scope *s, Jump jump) {
+        if (s.kind == SCOPE_DEFER_BODY) return true;
+        if (jump == JUMP_BREAK) return s.kind == SCOPE_LOOP || s.kind == SCOPE_SWITCH;
+        if (jump == JUMP_CONTINUE) return s.kind == SCOPE_LOOP;
+        return false;
+    }
+
+    // Does this jump leave a block that has defers?
+    bool has_defers_to_run(Scope *s, Jump jump) {
+        if (jump == JUMP_END_OF_BLOCK) return s.defers.len > 0;
+        for (; s && !stops_at(s, jump); s = s.parent) {
+            if (s.defers.len) return true;
+        }
+        return false;
+    }
+
+    // Writes the copies for a jump, innermost block first, each block's
+    // defers last-first. Then a #line back to line.
+    void emit_defers(Emitter *e, Scope *s, Jump jump, unsigned line) {
+        for (; s && !stops_at(s, jump); s = s.parent) {
+            for (size_t i = s.defers.len; i > 0; i--) emit_copy(e, s.defers[i - 1]);
+            if (jump == JUMP_END_OF_BLOCK) break;
+        }
+        add_line_mark(e, line);
+    }
+
+    // return;   return x;
+    void emit_defer_return(Emitter *e, ast.Node *n, Scope *scope) {
+        if (!has_defers_to_run(scope, JUMP_RETURN)) {
+            emit_node(e, n);
+            return;
+        }
+        ast.Node *value = n.kids.len ? n.kids[0] : NULL;
+        str.Str semi = e.toks[n.last].text;
+        unsigned line = line_after(e, n.last);
+        copy_to(e, e.toks[n.first].text.ptr);    // the text before "return"
+        if (!value) {
+            e.out.push('{');
+            emit_defers(e, scope, JUMP_RETURN, line);
+            e.out.add("return; }");
+            e.pos = semi.ptr + semi.len;
+            return;
+        }
+        str.Buf type = {}, ret = {};
+        if (!return_type_text(e, e.func, "", &type) ||
+            !return_type_text(e, e.func, str.from_c(PREFIX "ret"), &ret)) {
+            emit_error(e, n.first, "defer: can't tell this function's return type, so return "
+                       "with a value isn't supported here");
+            type.free();
+            ret.free();
+            return;
+        }
+        bool is_void = str.eq(type, "void");
+        // void f(void) { return g(); } is allowed in C: run g() first
+        if (is_void) {
+            e.out.add("{ (");
+        } else {
+            e.out.add("{ ");                     // { int cl_ret = (
+            e.out.add(ret);
+            e.out.add(" = (");
+        }
+        e.pos = e.toks[value.first].text.ptr;
+        if (value.kind == ast.INIT_LIST && !is_void) {   // return { ... };
+            e.out.push('(');
+            e.out.add(type);
+            e.out.push(')');
+        }
+        type.free();
+        ret.free();
+        emit_node(e, value);
+        skip_spaces_to(e, semi.ptr);
+        e.out.add(");");
+        e.pos = semi.ptr + semi.len;
+        emit_defers(e, scope, JUMP_RETURN, line);
+        if (is_void) {
+            e.out.add("return; }");
+        } else {
+            e.out.add("return ");
+            add_internal(e, "ret; }");
+        }
+    }
+
+    // break;  continue;
+    void emit_jump(Emitter *e, ast.Node *n, Scope *scope, Jump jump) {
+        if (!has_defers_to_run(scope, jump)) {
+            emit_node(e, n);
+            return;
+        }
+        copy_to(e, e.toks[n.first].text.ptr);
+        e.out.push('{');
+        emit_defers(e, scope, jump, line_after(e, n.last));
+        e.out.add(jump == JUMP_BREAK ? "break; }" : "continue; }");
+        str.Str last = e.toks[n.last].text;
+        e.pos = last.ptr + last.len;
+    }
+
+    void emit_block(Emitter *e, ast.Node *block, Scope *parent) {
+        Scope s = {};
+        s.kind = SCOPE_BLOCK;
+        s.parent = parent;
+        size_t next = block.first;
+        ast.Node *last_stmt = NULL;
+        for (size_t i = 0; i < block.kids.len; i++) {
+            ast.Node *kid = block.kids[i];
+            copy_tokens(e, next, kid.first);
+            if (kid.kind == ast.DEFER) {
+                check_defer_body(e, kid.kids[0], false, false);
+                s.defers.push(kid);
+                // Remove the defer from here, but keep its line endings so
+                // the lines after it keep their numbers.
+                str.Str lt = e.toks[kid.last].text;
+                const char *end = lt.ptr + lt.len;
+                for (const char *c = e.pos; c < end; c++) {
+                    if (*c == '\n') e.out.push('\n');
+                }
+                e.pos = end;
+            } else {
+                if (s.defers.len && (kid.kind == ast.CASE || kid.kind == ast.DEFAULT)) {
+                    emit_error(e, kid.first, "case/default after a defer in the same block is "
+                               "not supported (put the case's code in its own { })");
+                }
+                emit_stmt(e, kid, &s);
+            }
+            next = kid.last + 1;
+            last_stmt = kid;
+        }
+        // Everything up to the }, then the defers (unless the block ends
+        // with return / break / ..., which already ran them), then the }.
+        copy_tokens(e, next, block.last);
+        if (has_defers_to_run(&s, JUMP_END_OF_BLOCK) && !(last_stmt && ends_with_jump(last_stmt))) {
+            emit_defers(e, &s, JUMP_END_OF_BLOCK, line_after(e, block.last - 1));
+        }
+        copy_tokens(e, block.last, block.last + 1);
+        s.defers.free();
+    }
+
+    // Writes n; kids that are statements go through emit_stmt (inside a
+    // loop / switch marker if marker is not SCOPE_BLOCK), the rest through
+    // emit_node.
+    void emit_with_kids(Emitter *e, ast.Node *n, Scope *scope, size_t first_stmt_kid,
+                        ScopeKind marker) {
+        Scope m = {};
+        m.kind = marker;
+        m.parent = scope;
+        Scope *kid_scope = marker == SCOPE_BLOCK ? scope : &m;
+        size_t next = n.first;
+        size_t i = 0;
+        // for (int s[..] = a, i = 0; ...): the declarations before the loop
+        bool block = n.kind == ast.FOR && emit_for_decl(e, n);
+        if (block) {
+            next = n.kids[0].last + 1;
+            i = 1;
+        }
+        for (; i < n.kids.len; i++) {
+            ast.Node *kid = n.kids[i];
+            copy_tokens(e, next, kid.first);
+            if (i >= first_stmt_kid && !(n.kind == ast.DO && i == 1)) emit_stmt(e, kid, kid_scope);
+            else emit_node(e, kid);
+            next = kid.last + 1;
+        }
+        copy_tokens(e, next, n.last + 1);
+        if (block) emit_for_end(e, n);
+    }
+
+    void emit_stmt(Emitter *e, ast.Node *n, Scope *scope) {
+        switch (n.kind) {
+        case ast.BLOCK:
+            emit_block(e, n, scope);
+            return;
+        case ast.DEFER:
+            emit_error(e, n.first, "defer must be directly inside { } (write: if (x) { defer ...; })");
+            return;
+        case ast.RETURN:
+            emit_defer_return(e, n, scope);
+            return;
+        case ast.BREAK:
+            emit_jump(e, n, scope, JUMP_BREAK);
+            return;
+        case ast.CONTINUE:
+            emit_jump(e, n, scope, JUMP_CONTINUE);
+            return;
+        case ast.IF:                           // if (c) a else b: a, b
+            emit_with_kids(e, n, scope, 1, SCOPE_BLOCK);
+            return;
+        case ast.WHILE:                        // while (c) body
+            emit_with_kids(e, n, scope, 1, SCOPE_LOOP);
+            return;
+        case ast.DO:                           // do body while (c);
+            emit_with_kids(e, n, scope, 0, SCOPE_LOOP);
+            return;
+        case ast.FOR:                          // for (a; b; c) body
+            emit_with_kids(e, n, scope, 3, SCOPE_LOOP);
+            return;
+        case ast.SWITCH:                       // switch (x) body
+            emit_with_kids(e, n, scope, 1, SCOPE_SWITCH);
+            return;
+        default:                               // declarations, expressions, ...
+            emit_node(e, n);
+            return;
+        }
+    }
+
+}
+
+// Writes a function that uses defer.
+void emit_func_with_defer(Emitter *e, ast.Node *func) {
+    ast.Node *body = func.kids[0];
+    check_no_goto(e, body);
+    emit_head(e, func, 0);
+    ast.Node *outer = e.func;
+    e.func = func;
+    emit_block(e, body, NULL);
+    e.func = outer;
+    copy_tokens(e, body.last + 1, func.last + 1);
+}
