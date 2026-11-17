@@ -2,6 +2,8 @@
 // step 59). For now:
 //
 //     clc -tokens file.c-l     the tokens, like the old clc -tokens
+//     clc -parse file.c-l      the tree of the file alone (no imports,
+//                              macros not expanded), like the old one's
 #include <stdio.h>
 #include <string.h>
 
@@ -9,8 +11,10 @@
 #import std/list
 #import std/file
 #import std/mem
+#import std/arena
 #import text
 #import diag
+#import ast
 
 // clc -tokens: one line per token: line:col KIND text
 int print_tokens(const char *path_c) {
@@ -40,8 +44,44 @@ int print_tokens(const char *path_c) {
     return 0;
 }
 
+// clc -parse: the tree, one node per line
+int print_tree(const char *path_c) {
+    str.Str path = str.from_c(path_c);
+    char data[..] = file.read_all(path);
+    if (!data.ptr) {
+        fprintf(stderr, "clc: cannot read %s\n", path_c);
+        return 1;
+    }
+    defer mem.free(data.ptr);
+
+    diag.Diags d = {};
+    defer d.free();
+    str.Buf code = {};
+    defer code.free();
+    [text.Token]list.List tokens = {};
+    defer tokens.free();
+    arena.Arena nodes = {};
+    defer nodes.free_all();
+    if (!text.translate(path, data, &code, &d) || !text.lex(path, code, &tokens, &d)) {
+        d.print(stderr);
+        return 1;
+    }
+    const str.Str no_types[..] = {};
+    ast.Node *tree = ast.parse(path, tokens, no_types, &d, &nodes);
+    if (!tree) {
+        d.print(stderr);
+        return 1;
+    }
+    str.Buf out = {};
+    defer out.free();
+    ast.print(tree, tokens, &out);
+    fwrite(out.ptr, 1, out.len, stdout);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
-    fprintf(stderr, "usage: clc -tokens <file.c-l>   (the new clc can't do more yet)\n");
+    if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
+    fprintf(stderr, "usage: clc -tokens|-parse <file.c-l>   (the new clc can't do more yet)\n");
     return 1;
 }

@@ -6,14 +6,15 @@
 #
 # MODE is what clc is asked to do:
 #   tokens   clc -tokens   (the lexer)
-#   ast      clc -ast      (lexer + parser)
+#   parse    clc -parse    (lexer + parser, the file alone)
+#   ast      clc -ast      (the file with its imports, then the parser)
 #   c        clc -print-c  (everything)
 #
 # The work, each run:
 #   files  every .c-l file of tests/, std/, src/ and cl/, one clc each
 #          (start-up included: what using clc feels like)
 #   big    one file made of clc's own sources (17000 lines: how fast clc
-#          goes through a lot of code; tokens and ast only)
+#          goes through a lot of code; not for c)
 #
 # Run it from the project root, on a computer that is plugged in and not
 # busy (on battery the CPU is slower, and all numbers with it).
@@ -27,9 +28,10 @@ mkdir -p "$WORK"
 
 case "$MODE" in
 tokens) FLAG=-tokens ;;
+parse)  FLAG=-parse ;;
 ast)    FLAG=-ast ;;
 c)      FLAG=-print-c ;;
-*) echo "speed.sh: MODE is tokens, ast or c" >&2; exit 2 ;;
+*) echo "speed.sh: MODE is tokens, parse, ast or c" >&2; exit 2 ;;
 esac
 
 FILES=$(find tests std src cl -name '*.c-l' -not -path 'tests/errors/*' | sort)

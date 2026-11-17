@@ -1,0 +1,291 @@
+// ast: the tree of a file. The parser (parser.c-l, expr.c-l) makes it from
+// the tokens; every node knows its first and last token, so a later part
+// can replace exactly the tokens of one node (a <<< b).
+//
+// Nodes, and the lists in them, are in the arena given to parse: they are
+// freed all at once, with it.
+#module ast
+
+#import std/str
+#import std/list
+#import std/arena
+#import text
+
+// No token (a node without a name, an op, ...).
+#define NO_TOKEN SIZE_MAX
+
+// In Node.flags:
+// the node has c-like types (a slice, a generic struct, a generic's T),
+// so it is written from its type trees (set when the types are known)
+#define CLIKE 256u
+// an expression that is a whole statement (f(x); nothing takes its value)
+#define STATEMENT 512u
+
+typedef const text.Token Tokens[..];
+typedef [Node *, 0, arena.Arena]list.List Kids;
+typedef [size_t, 0, arena.Arena]list.List Names;   // token indices
+
+enum Kind {
+    // --- top level and statements (parser.c-l) ---
+    UNIT,           // the whole file; kids: functions and declarations
+    FUNC,           // function definition; kid: its body (a block)
+    IMPORT,         // #import name  #import name as alias
+                    // (name: the module name, names[0]: the alias)
+    MODULE,         // #module name  (first line of a module file)
+    GENERIC_DEF,    // [T] T max(T a, T b) { ... }  kid: the function;
+                    // names: the type parameters (T) (also made for the
+                    // items of a #generic module: module_generic, no [ ])
+    GENERIC_LINE,   // #generic Type, ...  names: the type names
+    STATIC_MARK,    // "static {" or its "}" (or "};"): the items between
+                    // them have static_block set. Or just "static" before
+                    // a #define (#macro): that macro is private
+    DECL,           // declaration: int x = 1, y;  kids: the = values
+    BLOCK,          // { ... }  kids: the statements
+    EMPTY,          // nothing: a lone ";", or a missing part of for (;;)
+    IF,             // kids: condition, then, [else]
+    WHILE,          // kids: condition, body
+    DO,             // kids: body, condition
+    FOR,            // kids: init, condition, step, body
+    SWITCH,         // kids: value, body
+    CASE,           // case X:  kid: X  (the code after it is a sibling)
+    DEFAULT,        // default:
+    LABEL,          // name:
+    RETURN,         // kid: [value]  (return { ... }: an INIT_LIST)
+    BREAK,
+    CONTINUE,
+    GOTO,           // goto name;  (goto *p; has the expression as kid)
+    DEFER,          // defer statement;  kid: the statement (runs later)
+
+    // --- expressions (expr.c-l) ---
+    NAME,           // x
+    NUMBER,         // 42
+    STRING,         // "a" "b"  (strings next to each other are one node)
+    CHAR,           // 'a'
+    PAREN,          // ( x )  kid: x
+    UNARY,          // op x   (- ! ~ * & ++ -- $name)  kid: x
+    POSTFIX,        // x op   (++ --)  kid: x
+    BINARY,         // a op b (+ = , <<< $name ...)  kids: a, b
+    TERNARY,        // a ? b : c  kids: a, b, c
+    CALL,           // f(a, b)  kids: f, a, b
+    INDEX,          // a[i]  kids: a, i
+    SLICE,          // a[lo..hi]  kids: a, lo (if written), hi (if
+                    // written); name: the [, op: the ..
+    MEMBER,         // a.x  a->x  kid: a; name: x
+    CAST,           // (type) x  kids: type, x
+    SIZEOF,         // sizeof x  sizeof(type)  _Alignof(type)  kid: x or type
+    TYPE,           // a type name, e.g. in a cast (not looked inside)
+    COMPOUND,       // (type){ ... }  kids: type, init list
+    INIT_LIST,      // { a, .x = b, [2] = c }  kids: the items
+    DESIGNATED,     // .x = b  or  [2] = b  kid: b
+    STMT_EXPR,      // ({ ... })  (GNU C)  kid: the block
+    GENERIC,        // _Generic(x, int: a, default: b)  kids: x, cases
+    GENERIC_CASE,   // int: a  kids: type, a  (default: a  kid: a)
+    INSTANCE,       // [int]max: picks a version of generic max
+                    // kids: the types; name: max
+};
+
+struct Node {
+    Kind kind;
+    unsigned flags;        // CLIKE, STATEMENT
+    size_t first;          // the node's first token
+    size_t last;           // its last token
+    size_t name;           // FUNC, IMPORT, MODULE, LABEL, GOTO, MEMBER:
+                           // the name token
+    size_t op;             // UNARY, POSTFIX, BINARY, TERNARY, MEMBER,
+                           // SIZEOF, DESIGNATED: the operator token
+    bool static_block;     // a top-level item inside static { ... }
+    bool module_generic;   // GENERIC_DEF: made by #generic
+    Names names;           // DECL: the names it declares (int a, *b: a,
+                           // b); FUNC: its parameters' names
+    Kids kids;
+
+    // FUNC, or a DECL of a function: the default values of its parameters
+    // (int f(int a, int b = 2)): defaults[i] is parameter i's value (an
+    // expression, not a kid), or NULL. Empty if none has one.
+    Kids defaults;
+    size_t param_count;    // how many parameters (... not counted)
+    size_t defaults_for;   // DECL: the name token of that function
+
+    // GENERIC_LINE, and the GENERIC_DEFs made from it: per type name
+    // (names[k]) its default's tokens, type_default[k] up to
+    // type_default_end[k] - 1 (#generic K, Hash = [K]hash.of), or
+    // NO_TOKEN. Empty if none has one.
+    Names type_default;
+    Names type_default_end;
+};
+
+// Is it a statement or a declaration (not an expression)?
+inline bool is_statement(Kind k) {
+    return k < NAME;
+}
+
+// The names clc -ast prints.
+const char *kind_name(Kind k) {
+    switch (k) {
+    case UNIT:         return "file";
+    case FUNC:         return "function";
+    case IMPORT:       return "import";
+    case MODULE:       return "module";
+    case GENERIC_DEF:  return "generic";
+    case GENERIC_LINE: return "#generic";
+    case STATIC_MARK:  return "static-block";
+    case INSTANCE:     return "instance";
+    case DECL:         return "decl";
+    case BLOCK:        return "block";
+    case EMPTY:        return "empty";
+    case IF:           return "if";
+    case WHILE:        return "while";
+    case DO:           return "do";
+    case FOR:          return "for";
+    case SWITCH:       return "switch";
+    case CASE:         return "case";
+    case DEFAULT:      return "default";
+    case LABEL:        return "label";
+    case RETURN:       return "return";
+    case BREAK:        return "break";
+    case CONTINUE:     return "continue";
+    case GOTO:         return "goto";
+    case DEFER:        return "defer";
+    case NAME:         return "name";
+    case NUMBER:       return "number";
+    case STRING:       return "string";
+    case CHAR:         return "char";
+    case PAREN:        return "paren";
+    case UNARY:        return "unary";
+    case POSTFIX:      return "postfix";
+    case BINARY:       return "binary";
+    case TERNARY:      return "ternary";
+    case CALL:         return "call";
+    case INDEX:        return "index";
+    case SLICE:        return "slice";
+    case MEMBER:       return "member";
+    case CAST:         return "cast";
+    case SIZEOF:       return "sizeof";
+    case TYPE:         return "type";
+    case COMPOUND:     return "compound-literal";
+    case INIT_LIST:    return "init-list";
+    case DESIGNATED:   return "designated";
+    case STMT_EXPR:    return "statement-expr";
+    case GENERIC:      return "_Generic";
+    case GENERIC_CASE: return "generic-case";
+    }
+    return "?";
+}
+
+// --- printing (clc -ast): one node per line, indented ---
+
+static {
+
+    inline void put_token(str.Buf *out, Tokens toks, size_t i) {
+        out.add_char(' ');
+        out.add(toks[i].text);
+    }
+
+    // The tokens first..last with one space between them, cut off with
+    // "..." after about 50 characters.
+    void put_text(str.Buf *out, Tokens toks, size_t first, size_t last) {
+        size_t printed = 0;
+        out.add_char(' ');
+        for (size_t i = first; i <= last; i++) {
+            str.Str t = toks[i].text;
+            if (printed + t.len > 50) {
+                out.add(" ...");
+                return;
+            }
+            out.add_char(' ');
+            out.add(t);
+            printed += t.len + 1;
+        }
+    }
+
+    void put_node(str.Buf *out, Node *n, Tokens toks, size_t depth) {
+        for (size_t i = 0; i < depth * 2; i++) out.add_char(' ');
+
+        // sizeof / _Alignof: the word that was used
+        if (n.kind == SIZEOF) {
+            out.add(toks[n.op].text);
+        } else {
+            out.add(str.from_c(kind_name(n.kind)));
+        }
+
+        switch (n.kind) {
+        case UNARY:
+        case POSTFIX:
+        case BINARY:
+        case MEMBER:
+            put_token(out, toks, n.op);
+            break;
+        case DECL:
+        case NAME:
+        case NUMBER:
+        case STRING:
+        case CHAR:
+        case TYPE:
+            put_text(out, toks, n.first, n.last);
+            break;
+        case DESIGNATED:
+            put_text(out, toks, n.first, n.op - 1);
+            break;
+        default:
+            break;
+        }
+
+        if (n.name != NO_TOKEN) put_token(out, toks, n.name);
+        if (n.static_block) out.add("  [in static block]");
+
+        if (n.kind == IMPORT && n.names.len) {
+            out.add(" as");
+            put_token(out, toks, n.names[0]);
+        }
+
+        // declares: a, b   /   params: x, y
+        if (n.names.len && n.kind != IMPORT) {
+            out.add(n.kind == FUNC ? "  [params:" :
+                    n.kind == GENERIC_DEF || n.kind == GENERIC_LINE ? "  [types:"
+                                                                     : "  [declares:");
+            for (size_t i = 0; i < n.names.len; i++) {
+                put_token(out, toks, n.names[i]);
+                if (i + 1 < n.names.len) out.add_char(',');
+            }
+            out.add_char(']');
+        }
+
+        // default values: [defaults: #2 = 8]  (parameter 2's value is 8)
+        if (n.defaults.len) {
+            out.add("  [defaults:");
+            bool first = true;
+            for (size_t i = 0; i < n.param_count; i++) {
+                Node *v = n.defaults[i];
+                if (!v) continue;
+                out.add(first ? " #" : ", #");
+                out.add_uint(i + 1);
+                out.add(" =");
+                put_text(out, toks, v.first, v.last);
+                first = false;
+            }
+            out.add_char(']');
+        }
+
+        // line numbers for statements (expressions are inside one anyway)
+        if (n.kind != UNIT && is_statement(n.kind)) {
+            unsigned first = toks[n.first].line;
+            unsigned last = toks[n.last].line;
+            out.add(first == last ? "  (line " : "  (lines ");
+            out.add_uint(first);
+            if (first != last) {
+                out.add_char('-');
+                out.add_uint(last);
+            }
+            out.add_char(')');
+        }
+        out.add_char('\n');
+
+        for (size_t i = 0; i < n.kids.len; i++) put_node(out, n.kids[i], toks, depth + 1);
+    }
+
+}
+
+// The tree under n, one node per line, added to *out (clc -ast).
+void print(Node *n, Tokens toks, str.Buf *out) {
+    put_node(out, n, toks, 0);
+}

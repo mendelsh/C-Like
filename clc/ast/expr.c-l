@@ -1,0 +1,729 @@
+// Expressions: a tree that follows C's operator precedence, so x + a <<< 3
+// is (x + a) <<< 3.
+//
+// Precedence, from loosest to tightest:
+//     ,
+//     = += -= ... <<<= >>>=      (right to left)
+//     ? :                        (right to left)
+//     ||
+//     &&
+//     |
+//     ^
+//     &
+//     == !=
+//     < > <= >=
+//     << >> <<< >>>
+//     + - $name                  ($name: a module function as an operator)
+//     * / %
+//     prefix: - ! ~ * & ++ -- $name sizeof (type)
+//     postfix: f() a[i] a.x a->x ++ --
+#module ast
+
+#import std/str
+#import text
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    enum Prec {
+        PREC_NONE = 0,
+        PREC_COMMA,
+        PREC_ASSIGN,
+        PREC_TERNARY,
+        PREC_OR,
+        PREC_AND,
+        PREC_BITOR,
+        PREC_XOR,
+        PREC_BITAND,
+        PREC_EQUAL,
+        PREC_COMPARE,
+        PREC_SHIFT,
+        PREC_ADD,
+        PREC_MUL,
+    };
+
+    // The precedence of token t as an operator between two values, or
+    // PREC_NONE if it is not one.
+    Prec binary_prec(const text.Token *t) {
+        if (t.kind == text.OPNAME) return PREC_ADD;      // a $set b
+        if (t.kind != text.PUNCT) return PREC_NONE;
+        str.Str s = t.text;
+        char c = s[0];
+        switch (s.len) {
+        case 1:
+            switch (c) {
+            case ',': return PREC_COMMA;
+            case '=': return PREC_ASSIGN;
+            case '?': return PREC_TERNARY;
+            case '|': return PREC_BITOR;
+            case '^': return PREC_XOR;
+            case '&': return PREC_BITAND;
+            case '<': case '>': return PREC_COMPARE;
+            case '+': case '-': return PREC_ADD;
+            case '*': case '/': case '%': return PREC_MUL;
+            }
+            return PREC_NONE;
+        case 2:
+            if (s[1] == '=') {
+                switch (c) {
+                case '+': case '-': case '*': case '/': case '%':
+                case '&': case '^': case '|':
+                    return PREC_ASSIGN;
+                case '=': case '!': return PREC_EQUAL;
+                case '<': case '>': return PREC_COMPARE;
+                }
+                return PREC_NONE;
+            }
+            if (c == '|' && s[1] == '|') return PREC_OR;
+            if (c == '&' && s[1] == '&') return PREC_AND;
+            if ((c == '<' || c == '>') && s[1] == c) return PREC_SHIFT;
+            return PREC_NONE;
+        case 3:                                          // <<= <<< >>= >>>
+            if ((c == '<' || c == '>') && s[1] == c) {
+                if (s[2] == '=') return PREC_ASSIGN;
+                if (s[2] == c) return PREC_SHIFT;
+            }
+            return PREC_NONE;
+        case 4:                                          // <<<= >>>=
+            if ((c == '<' || c == '>') && s[1] == c && s[2] == c && s[3] == '=') {
+                return PREC_ASSIGN;
+            }
+            return PREC_NONE;
+        }
+        return PREC_NONE;
+    }
+
+    bool is_prefix_op(const text.Token *t) {
+        if (t.kind == text.OPNAME) return true;          // $lsb b
+        if (t.kind != text.PUNCT) return false;
+        // && is GNU C's label address: &&done (for goto *p)
+        str.Str s = t.text;
+        if (s.len == 1) {
+            char c = s[0];
+            return c == '+' || c == '-' || c == '!' || c == '~' || c == '*' || c == '&';
+        }
+        return s.len == 2 && s[0] == s[1] && (s[0] == '+' || s[0] == '-' || s[0] == '&');
+    }
+
+    void error_in_expr(Parser *p, size_t i, const char *before) {
+        if (kind_at(p, i) == text.DIRECTIVE) {
+            error_at(p, i, "a # line in the middle of an expression isn't "
+                     "supported yet (only between the items of a { } list or "
+                     "of a call's arguments)");
+        } else {
+            error_tok(p, i, before, "");
+        }
+    }
+
+    // Skips # lines at *i (an #ifdef around items of a { } list or of a
+    // call's arguments; they are written to C as they are). true if one
+    // was #else / #elif: the next item is another choice for the same
+    // place, so no , is needed before it.
+    bool skip_lines(Parser *p, size_t *i) {
+        bool other = false;
+        while (kind_at(p, *i) == text.DIRECTIVE) {
+            str.Str s = p.toks[*i].text;
+            size_t c = 1;
+            while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+            str.Str rest = s[c..];
+            if (str.starts_with(rest, "else") || str.starts_with(rest, "elif")) other = true;
+            (*i)++;
+        }
+        return other;
+    }
+
+    // Is the ( at open (closed at close) a cast, like (int)x?
+    //
+    //   (int ...) (struct ...) (const ...) (point_t)   yes: type words
+    //   (name *) (name **)                             yes: only a type ends in *
+    //   (name) followed by a value: (size_t)n (uint64_t)1 (T)(x)
+    //                                                  yes
+    //   (name) followed by - + * &: (a) - b            no: read as a - b
+    //
+    // Types from #include files (size_t, uint64_t) are not known, so the
+    // last two rules guess from the shape.
+    bool is_cast(Parser *p, size_t open, size_t close) {
+        size_t i = open + 1;
+        if (i == close) return false;
+        if (is_param_name(p, &p.toks[i])) {
+            // a generic's name can be a value too ([int, 4]: shrink): (T *)p
+            // and (T)x are casts, (shrink > 0) and (shrink) + 1 are not
+            size_t j = i + 1;
+            while (j < close && punct(p, j, "*")) j++;
+            if (j != close) return false;
+            if (j > i + 1) return true;
+            const text.Token *next = &p.toks[close + 1];
+            return next.kind == text.NAME || next.kind == text.NUMBER ||
+                   next.kind == text.STRING || next.kind == text.CHAR ||
+                   is_punct(next, "(") || is_punct(next, "~") || is_punct(next, "!") ||
+                   is_punct(next, "{") || is_punct(next, "-") || is_punct(next, "+") ||
+                   is_punct(next, "*") || is_punct(next, "&");
+        }
+        if (starts_type(p, i)) return true;
+        if (kind_at(p, i) != text.NAME) return false;
+
+        size_t j = i + 1;
+        if (j == close) {
+            const text.Token *next = &p.toks[close + 1];
+            return next.kind == text.NAME || next.kind == text.NUMBER ||
+                   next.kind == text.STRING || next.kind == text.CHAR ||
+                   is_punct(next, "(") || is_punct(next, "~") ||
+                   is_punct(next, "!") || is_punct(next, "{");
+        }
+        while (j < close && punct(p, j, "*")) j++;
+        return j == close;
+    }
+
+    // Is a type (not a value) the argument starting at i? For things like
+    // va_arg(ap, char *) or offsetof(struct point, x).
+    bool arg_is_type(Parser *p, size_t i) {
+        if (starts_type(p, i)) return true;
+        if (kind_at(p, i) != text.NAME) return false;
+        size_t j = i + 1;
+        if (!punct(p, j, "*")) return false;
+        while (punct(p, j, "*")) j++;
+        return punct(p, j, ",") || punct(p, j, ")");
+    }
+
+    // Is the argument at i a block of statements, { x++; }, given to a
+    // macro? (A { } with a ; anywhere in it: a list, { 1, 2 }, has none.)
+    bool block_arg(Parser *p, size_t i) {
+        if (!punct(p, i, "{")) return false;
+        size_t close = match_group(p, i);
+        if (close == NO_TOKEN) return false;
+        for (size_t k = i + 1; k < close; k++) {
+            if (punct(p, k, ";")) return true;
+        }
+        return false;
+    }
+
+    // { a, .x = b, [2] = c, }  at *pos
+    Node *parse_init_list(Parser *p, size_t *pos) {
+        size_t open = *pos;
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+
+        Node *items = new_node(p, INIT_LIST, open, close);
+        size_t i = open + 1;
+        for (;;) {
+            Node *item;
+            skip_lines(p, &i);                     // #ifdef X  before an item
+            if (i >= close) break;
+
+            // [2] = x is a designator; [int]max(...) (a name after ]) is a
+            // generic's version
+            bool generic = punct(p, i, "[") &&
+                           kind_at(p, match_group(p, i) + 1) == text.NAME;
+            if ((punct(p, i, ".") && kind_at(p, i + 1) == text.NAME) ||
+                (punct(p, i, "[") && !generic)) {
+                // .x = value   [2] = value   .a.b[1] = value
+                size_t eq = find_stop(p, i, "=", ",");
+                if (eq == NO_TOKEN || !expect(p, eq, "=")) return NULL;
+                size_t v = eq + 1;
+                Node *value = parse_initializer(p, &v);
+                if (!value) return NULL;
+                item = new_node(p, DESIGNATED, i, value.last);
+                item.op = eq;
+                add_kid(p, item, value);
+                i = v;
+            } else {
+                item = parse_initializer(p, &i);
+                if (!item) return NULL;
+            }
+            add_kid(p, items, item);
+
+            bool other = skip_lines(p, &i);        // #else: another choice
+            if (i == close) break;
+            if (other && !punct(p, i, ",")) continue;
+            if (!expect(p, i, ",")) return NULL;
+            i++;                       // a , right before } is fine too
+        }
+        *pos = close + 1;
+        return items;
+    }
+
+    // A value after =, or inside { }: either { ... } or an expression
+    // without top-level commas.
+    Node *parse_initializer(Parser *p, size_t *pos) {
+        if (punct(p, *pos, "{")) return parse_init_list(p, pos);
+        return parse_binary(p, pos, PREC_ASSIGN);
+    }
+
+    // _Generic ( value , type : a , default : b )  at *pos
+    Node *parse_generic_select(Parser *p, size_t *pos) {
+        size_t start = *pos;
+        size_t open = start + 1;
+        if (!punct(p, open, "(")) {
+            error_tok(p, open, "expected '(' after _Generic, found ", "");
+            return NULL;
+        }
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+
+        Node *g = new_node(p, GENERIC, start, close);
+        size_t i = open + 1;
+        Node *value = parse_binary(p, &i, PREC_ASSIGN);
+        if (!value) return NULL;
+        add_kid(p, g, value);
+
+        while (i < close) {
+            if (!expect(p, i, ",")) return NULL;
+            i++;
+            size_t case_start = i;
+            Node *c = new_node(p, GENERIC_CASE, i, i);
+            add_kid(p, g, c);
+
+            if (word(p, i, "default")) {
+                c.name = i;
+                i++;
+            } else {
+                size_t colon = find_stop(p, i, ":", NULL);
+                if (colon == NO_TOKEN || !expect(p, colon, ":")) return NULL;
+                if (colon == i) {
+                    error_at(p, colon, "expected a type before ':'");
+                    return NULL;
+                }
+                add_kid(p, c, new_node(p, TYPE, i, colon - 1));
+                i = colon;
+            }
+            if (!expect(p, i, ":")) return NULL;
+            i++;
+            Node *result = parse_binary(p, &i, PREC_ASSIGN);
+            if (!result) return NULL;
+            add_kid(p, c, result);
+            c.first = case_start;
+            c.last = result.last;
+        }
+        *pos = close + 1;
+        return g;
+    }
+
+    // The ) of the ( at token open (or the end of the file).
+    size_t paren_end(Parser *p, size_t open) {
+        int depth = 0;
+        for (size_t i = open;; i++) {
+            if (kind_at(p, i) == text.END) return i;
+            if (punct(p, i, "(")) depth++;
+            if (punct(p, i, ")") && --depth == 0) return i;
+        }
+    }
+
+    // Strings next to each other are one string, also with macros between,
+    // before or after them: "%" PRIu64 "\n",  PREFIX "x",  "x=" FMT,
+    // "a" STR(b) "c" (a name right next to a string can only be a macro).
+    // The run starting at token i: its last token, or NO_TOKEN if it is
+    // no such run (a name with no string next to it).
+    size_t string_run(Parser *p, size_t i) {
+        size_t last = NO_TOKEN;
+        int strings = 0;
+        for (size_t j = i;;) {
+            const text.Token *t = &p.toks[j];
+            if (t.kind == text.STRING) {
+                strings++;
+                last = j++;
+            } else if (t.kind == text.NAME && !is_type_word(t) &&
+                       (strings || kind_at(p, j + 1) == text.STRING ||
+                        (punct(p, j + 1, "(") &&
+                         kind_at(p, paren_end(p, j + 1) + 1) == text.STRING))) {
+                // a macro: NAME, or NAME( ... ) like STR(x)
+                if (punct(p, j + 1, "(")) {
+                    size_t close = paren_end(p, j + 1);
+                    // only if a string follows, or one came before
+                    if (!strings && kind_at(p, close + 1) != text.STRING) break;
+                    last = close;
+                    j = close + 1;
+                } else {
+                    last = j++;
+                }
+            } else {
+                break;
+            }
+        }
+        return strings ? last : NO_TOKEN;
+    }
+
+    // A single value: name, number, "string", 'c', ( expr ), ({ block }),
+    // _Generic(...)
+    Node *parse_primary(Parser *p, size_t *pos) {
+        size_t i = *pos;
+        const text.Token *t = &p.toks[i];
+
+        if (t.kind == text.NAME) {
+            if (str.eq(t.text, "_Generic")) return parse_generic_select(p, pos);
+            size_t run = string_run(p, i);               // PREFIX "x"
+            if (run != NO_TOKEN) {
+                *pos = run + 1;
+                return new_node(p, STRING, i, run);
+            }
+            *pos = i + 1;
+            return new_node(p, NAME, i, i);
+        }
+        if (t.kind == text.NUMBER || t.kind == text.CHAR) {
+            *pos = i + 1;
+            return new_node(p, t.kind == text.NUMBER ? NUMBER : CHAR, i, i);
+        }
+        if (t.kind == text.STRING) {
+            size_t j = string_run(p, i);                 // "a" "b", "x=" FMT
+            *pos = j + 1;
+            return new_node(p, STRING, i, j);
+        }
+        if (is_punct(t, "(")) {
+            size_t close = match_group(p, i);
+            if (close == NO_TOKEN) return NULL;
+
+            if (punct(p, i + 1, "{")) {
+                // ({ statements })  GNU C statement expression
+                size_t j = i + 1;
+                Node *block = parse_block(p, &j);
+                if (!block) return NULL;
+                if (!expect(p, j, ")")) return NULL;
+                Node *n = new_node(p, STMT_EXPR, i, j);
+                add_kid(p, n, block);
+                *pos = j + 1;
+                return n;
+            }
+
+            size_t j = i + 1;
+            Node *inner = parse_binary(p, &j, PREC_COMMA);
+            if (!inner) return NULL;
+            if (j != close) {
+                error_in_expr(p, j, "expected ')' before ");
+                return NULL;
+            }
+            Node *n = new_node(p, PAREN, i, close);
+            add_kid(p, n, inner);
+            *pos = close + 1;
+            return n;
+        }
+
+        error_in_expr(p, i, "expected a value before ");
+        return NULL;
+    }
+
+    // Is there a .. directly inside the [ ] at open? (a[2..5], a[..n])
+    bool slice_ahead(Parser *p, size_t open) {
+        int depth = 0;
+        for (size_t i = open; kind_at(p, i) != text.END; i++) {
+            const text.Token *t = &p.toks[i];
+            if (is_open(t)) depth++;
+            if (is_close(t)) {
+                if (--depth == 0) return false;
+            }
+            if (depth == 1 && is_punct(t, "..")) return true;
+        }
+        return false;
+    }
+
+    // a[lo..hi] at the [ (*pos), a is n: lo and hi can be left out (a[2..],
+    // a[..n]), not both.
+    Node *parse_slice(Parser *p, size_t *pos, Node *n) {
+        size_t open = *pos, j = open + 1;
+        Node *lo = NULL, *hi = NULL;
+        if (!punct(p, j, "..")) {
+            lo = parse_binary(p, &j, PREC_COMMA);
+            if (!lo) return NULL;
+        }
+        if (!expect(p, j, "..")) return NULL;
+        size_t dots = j++;
+        if (!punct(p, j, "]")) {
+            hi = parse_binary(p, &j, PREC_COMMA);
+            if (!hi) return NULL;
+        } else if (!lo) {
+            error_in_expr(p, dots, "write where it starts, like a[0..] for all of a, not ");
+            return NULL;
+        }
+        if (!expect(p, j, "]")) return NULL;
+        Node *s = new_node(p, SLICE, n.first, j);
+        s.name = open;
+        s.op = dots;
+        add_kid(p, s, n);
+        if (lo) add_kid(p, s, lo);
+        if (hi) add_kid(p, s, hi);
+        *pos = j + 1;
+        return s;
+    }
+
+    // After a value: f(args)  a[i]  a.x  a->x  a++  a--
+    Node *parse_postfix(Parser *p, size_t *pos, Node *n) {
+        for (;;) {
+            size_t i = *pos;
+            const text.Token *t = &p.toks[i];
+            Node *outer;
+
+            if (is_punct(t, "[") && slice_ahead(p, i)) {        // a[2..5]
+                outer = parse_slice(p, pos, n);
+                if (!outer) return NULL;
+
+            } else if (is_punct(t, "[")) {
+                size_t j = i + 1;
+                Node *index = parse_binary(p, &j, PREC_COMMA);
+                if (!index) return NULL;
+                if (!expect(p, j, "]")) return NULL;
+                outer = new_node(p, INDEX, n.first, j);
+                add_kid(p, outer, n);
+                add_kid(p, outer, index);
+                *pos = j + 1;
+
+            } else if (is_punct(t, "(")) {
+                outer = new_node(p, CALL, n.first, i);
+                add_kid(p, outer, n);
+                size_t j = i + 1;
+
+                skip_lines(p, &j);
+                while (!punct(p, j, ")")) {
+                    Node *arg;
+                    if (arg_is_type(p, j)) {
+                        size_t stop = find_stop(p, j, ",", ")");
+                        if (stop == NO_TOKEN) return NULL;
+                        arg = new_node(p, TYPE, j, stop - 1);
+                        j = stop;
+                    } else if (block_arg(p, j)) {
+                        // EACH(n, i, { sum += i; }): a macro given a block
+                        arg = parse_block(p, &j);
+                        if (!arg) return NULL;
+                    } else {
+                        arg = parse_binary(p, &j, PREC_ASSIGN);
+                        if (!arg) return NULL;
+                    }
+                    add_kid(p, outer, arg);
+
+                    bool other = skip_lines(p, &j);  // #ifdef around an argument
+                    if (punct(p, j, ")")) break;
+                    if (other && !punct(p, j, ",")) continue;
+                    if (!expect(p, j, ",")) return NULL;
+                    j++;
+                    skip_lines(p, &j);
+                    if (punct(p, j, ")")) {           // f(a, )
+                        error_tok(p, j, "expected a value before ", "");
+                        return NULL;
+                    }
+                }
+                outer.last = j;
+                *pos = j + 1;
+
+            } else if (is_punct(t, ".") || is_punct(t, "->")) {
+                if (kind_at(p, i + 1) != text.NAME) {
+                    error_tok(p, i + 1, "expected a member name before ", "");
+                    return NULL;
+                }
+                outer = new_node(p, MEMBER, n.first, i + 1);
+                outer.op = i;
+                outer.name = i + 1;
+                add_kid(p, outer, n);
+                *pos = i + 2;
+
+            } else if (is_punct(t, "++") || is_punct(t, "--")) {
+                outer = new_node(p, POSTFIX, n.first, i);
+                outer.op = i;
+                add_kid(p, outer, n);
+                *pos = i + 1;
+
+            } else {
+                return n;
+            }
+            n = outer;
+        }
+    }
+
+    // [int]max  or  [int, char *]pair: picks a version of a generic. In C
+    // an expression never starts with [, so this can't mean anything else.
+    Node *parse_instance(Parser *p, size_t *pos) {
+        size_t open = *pos;
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+        if (kind_at(p, close + 1) != text.NAME) {
+            error_tok(p, close + 1, "expected a generic's name after [ ], found ", "");
+            return NULL;
+        }
+        Node *n = new_node(p, INSTANCE, open, close + 1);
+        n.name = close + 1;
+        size_t i = open + 1;
+        while (i < close) {
+            size_t stop = find_stop(p, i, ",", "]");
+            if (stop == NO_TOKEN) return NULL;
+            if (stop == i) {
+                error_tok(p, i, "expected a type before ", "");
+                return NULL;
+            }
+            add_kid(p, n, new_node(p, TYPE, i, stop - 1));
+            i = stop;
+            if (i < close) i++;                          // the ,
+        }
+        if (n.kids.len == 0) {
+            error_at(p, close, "expected a type in [ ]");
+            return NULL;
+        }
+        *pos = close + 2;
+        return n;
+    }
+
+    // Prefix operators, sizeof, casts, then a value with its postfix parts.
+    Node *parse_unary(Parser *p, size_t *pos) {
+        size_t i = *pos;
+        const text.Token *t = &p.toks[i];
+
+        if (is_punct(t, "[")) {
+            Node *inst = parse_instance(p, pos);
+            if (!inst) return NULL;
+            return parse_postfix(p, pos, inst);
+        }
+
+        if (is_prefix_op(t)) {
+            *pos = i + 1;
+            Node *operand = parse_unary(p, pos);
+            if (!operand) return NULL;
+            Node *n = new_node(p, UNARY, i, operand.last);
+            n.op = i;
+            add_kid(p, n, operand);
+            return n;
+        }
+
+        if (is_name(t, "sizeof") || is_name(t, "_Alignof") ||
+            is_name(t, "alignof") || is_name(t, "__alignof__")) {
+            Node *n = new_node(p, SIZEOF, i, i);
+            n.op = i;
+            size_t j = i + 1;
+            if (punct(p, j, "(") && starts_type(p, j + 1)) {
+                size_t close = match_group(p, j);   // sizeof(int)
+                if (close == NO_TOKEN) return NULL;
+                add_kid(p, n, new_node(p, TYPE, j + 1, close - 1));
+                n.last = close;
+                *pos = close + 1;
+            } else {
+                Node *operand = parse_unary(p, &j);   // sizeof x, sizeof(x)
+                if (!operand) return NULL;
+                add_kid(p, n, operand);
+                n.last = operand.last;
+                *pos = j;
+            }
+            return n;
+        }
+
+        if (is_name(t, "__extension__")) {   // GNU: just a marker, skipped
+            *pos = i + 1;
+            return parse_unary(p, pos);
+        }
+
+        if (is_punct(t, "(") && !punct(p, i + 1, "{")) {
+            size_t close = match_group(p, i);
+            if (close == NO_TOKEN) return NULL;
+
+            if (is_cast(p, i, close)) {
+                Node *type = new_node(p, TYPE, i + 1, close - 1);
+                size_t j = close + 1;
+
+                if (punct(p, j, "{")) {
+                    // (type){ ... }  compound literal; can have a.x after it
+                    Node *items = parse_init_list(p, &j);
+                    if (!items) return NULL;
+                    Node *n = new_node(p, COMPOUND, i, items.last);
+                    add_kid(p, n, type);
+                    add_kid(p, n, items);
+                    *pos = j;
+                    return parse_postfix(p, pos, n);
+                }
+
+                Node *operand = parse_unary(p, &j);
+                if (!operand) return NULL;
+                Node *n = new_node(p, CAST, i, operand.last);
+                add_kid(p, n, type);
+                add_kid(p, n, operand);
+                *pos = j;
+                return n;
+            }
+        }
+
+        Node *n = parse_primary(p, pos);
+        if (!n) return NULL;
+        return parse_postfix(p, pos, n);
+    }
+
+    // Operators between two values, with precedence (see the top). Only
+    // operators with precedence >= min_prec are taken.
+    Node *parse_binary(Parser *p, size_t *pos, Prec min_prec) {
+        Node *left = parse_unary(p, pos);
+        if (!left) return NULL;
+
+        for (;;) {
+            size_t op = *pos;
+            Prec prec = binary_prec(&p.toks[op]);
+            if (prec == PREC_NONE || prec < min_prec) break;
+            *pos = op + 1;
+
+            Node *n;
+            if (prec == PREC_TERNARY) {
+                // a ? b : c   (c can be another ?: , so right to left)
+                Node *middle = parse_binary(p, pos, PREC_COMMA);
+                if (!middle) return NULL;
+                if (!expect(p, *pos, ":")) return NULL;
+                *pos += 1;
+                Node *right = parse_binary(p, pos, PREC_TERNARY);
+                if (!right) return NULL;
+                n = new_node(p, TERNARY, left.first, right.last);
+                n.op = op;
+                add_kid(p, n, left);
+                add_kid(p, n, middle);
+                add_kid(p, n, right);
+            } else {
+                // a = b = c is a = (b = c): assignment goes right to left.
+                // The others go left to right: a - b - c is (a - b) - c.
+                Prec next = prec == PREC_ASSIGN ? PREC_ASSIGN : (Prec)(prec + 1);
+                Node *right = parse_binary(p, pos, next);
+                if (!right) return NULL;
+                n = new_node(p, BINARY, left.first, right.last);
+                n.op = op;
+                add_kid(p, n, left);
+                add_kid(p, n, right);
+            }
+            left = n;
+        }
+        return left;
+    }
+
+    // Parses from first and checks that it ends right after last.
+    Node *parse_range(Parser *p, size_t first, size_t last, bool init) {
+        size_t pos = first;
+        Node *n = init ? parse_initializer(p, &pos) : parse_binary(p, &pos, PREC_COMMA);
+        if (!n) return NULL;
+        if (pos != last + 1) {
+            const text.Token *t = &p.toks[pos];
+            if (t.kind != text.DIRECTIVE && pos > first && t.line > p.toks[pos - 1].line) {
+                // the word is on the next line: most likely a missing ;
+                char after[64];
+                snprintf(after, sizeof after, " (is a ';' missing at the end of line %u?)",
+                         p.toks[pos - 1].line);
+                error_tok(p, pos, "unexpected ", after);
+            } else {
+                error_in_expr(p, pos, "unexpected ");
+            }
+            return NULL;
+        }
+        return n;
+    }
+
+    // first..last as one expression (commas allowed).
+    Node *parse_expr_range(Parser *p, size_t first, size_t last) {
+        return parse_range(p, first, last, false);
+    }
+
+    // The same, for the value after = in a declaration: { ... } or an
+    // expression without top-level commas.
+    Node *parse_init_range(Parser *p, size_t first, size_t last) {
+        return parse_range(p, first, last, true);
+    }
+
+    // first..last as one call, f(...), and nothing after it (a macro's
+    // statement with no ; after it).
+    Node *parse_call_only(Parser *p, size_t first, size_t last) {
+        size_t pos = first;
+        Node *n = parse_unary(p, &pos);
+        if (!n) return NULL;
+        if (pos != last + 1) {
+            error_in_expr(p, pos, "unexpected ");
+            return NULL;
+        }
+        return n;
+    }
+
+}

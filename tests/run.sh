@@ -327,25 +327,27 @@ else
 fi
 
 # The new clc (clc/, plan.c-l step 59), being written: what it can do so
-# far must come out exactly as the old clc's. Now: -tokens (tokens, errors
-# and exit code) for every .c-l file.
+# far must come out exactly as the old clc's (output, errors and exit
+# code) for every .c-l file. Now: -tokens and -parse.
 work="$WORK/clc-new"
 rm -rf "$work"
 mkdir -p "$work"
 if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
     ok=1
     for f in $(find tests cl std src clc -name '*.c-l' | sort); do
-        "$CLC" -tokens "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
-        "$work/clc" -tokens "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
-        if ! cmp -s "$work/a.out" "$work/b.out" ||
-           ! cmp -s "$work/a.err" "$work/b.err" || [ "$ea" != "$eb" ]; then
-            echo "FAIL clc-new: -tokens differs from the old clc for $f"
-            ok=0
-            break
-        fi
+        for mode in -tokens -parse; do
+            "$CLC" $mode "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
+            "$work/clc" $mode "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
+            if ! cmp -s "$work/a.out" "$work/b.out" ||
+               ! cmp -s "$work/a.err" "$work/b.err" || [ "$ea" != "$eb" ]; then
+                echo "FAIL clc-new: $mode differs from the old clc for $f"
+                ok=0
+                break 2
+            fi
+        done
     done
     if [ "$ok" -eq 1 ]; then
-        echo "ok   clc-new (-tokens same as the old clc on every .c-l file)"
+        echo "ok   clc-new (-tokens and -parse same as the old clc on every .c-l file)"
         pass=$((pass + 1))
     else
         fail=$((fail + 1))

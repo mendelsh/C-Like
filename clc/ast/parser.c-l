@@ -1,0 +1,1577 @@
+// The parser: tokens -> tree. Functions, declarations and statements are
+// here, expressions in expr.c-l.
+//
+// The tree only describes the code: the C written is still copied from
+// the tokens. Type names from #include files are not known, so some
+// things are guessed from their shape (see looks_like_decl, is_cast).
+#module ast
+
+#import std/str
+#import std/list
+#import std/map
+#import std/arena
+#import text
+#import diag
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    #define MAX_GENERIC_NAMES 64
+
+    // How many type names with this text are known now (typedefs of the
+    // file, a generic's T), and how many of them are a generic's names.
+    struct Count {
+        unsigned all;
+        unsigned params;
+    };
+
+    struct Parser {
+        str.Str path;
+        Tokens toks;
+        diag.Diags *d;
+        arena.Arena *mem;
+
+        // Names made with typedef in this file, and a generic's type
+        // names (T, a #generic name), in order (token indices); per
+        // name, is it a generic's (then T(x); is a call: T given a
+        // function, not a declaration of x).
+        [size_t]list.List typedefs;
+        [bool]list.List param_typedef;
+        [str.Str, Count]map.Map *type_names;       // (the same, by text)
+
+        // More type names, from imported modules (bitset.t).
+        [str.Str, bool]map.Map *extra_types;
+
+        // Generic structs declared so far ([K, V] struct record): [int,
+        // char *]record is a type then.
+        [str.Str, bool]map.Map *generic_structs;
+    };
+
+    // --- nodes ---
+
+    Node *new_node(Parser *p, Kind kind, size_t first, size_t last) {
+        Node *n = p.mem.alloc(sizeof(Node));
+        if (!n) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memset(n, 0, sizeof *n);
+        n.kind = kind;
+        n.first = first;
+        n.last = last;
+        n.name = NO_TOKEN;
+        n.op = NO_TOKEN;
+        return n;
+    }
+
+    void add_kid(Parser *p, Node *parent, Node *kid) {
+        if (!parent.kids.ptr) parent.kids = list.with(p.mem);
+        parent.kids.push(kid);
+    }
+
+    void add_name(Parser *p, Node *n, size_t name) {
+        if (!n.names.ptr) n.names = list.with(p.mem);
+        n.names.push(name);
+    }
+
+    // --- errors: "path:line:col: error: ..." ---
+
+    void error_at(Parser *p, size_t i, const char *msg) {
+        const text.Token *t = &p.toks[i];
+        p.d.error(p.path, t.line, t.col, str.from_c(msg));
+    }
+
+    // with the token's text in the middle: before 'text' after
+    void error_tok(Parser *p, size_t i, const char *before, const char *after) {
+        const text.Token *t = &p.toks[i];
+        char msg[128];
+        if (t.kind == text.END) {
+            snprintf(msg, sizeof msg, "%send of file%s", before, after);
+        } else {
+            snprintf(msg, sizeof msg, "%s'%.*s'%s", before,
+                     (int)(t.text.len > 40 ? 40 : t.text.len), t.text.ptr, after);
+        }
+        error_at(p, i, msg);
+    }
+
+    // --- tokens ---
+
+    inline bool is_punct(const text.Token *t, str.Str s) {
+        return t.kind == text.PUNCT && str.eq(t.text, s);
+    }
+
+    inline bool is_name(const text.Token *t, str.Str s) {
+        return t.kind == text.NAME && str.eq(t.text, s);
+    }
+
+    inline bool same_text(const text.Token *a, const text.Token *b) {
+        return str.eq(a.text, b.text);
+    }
+
+    // ( [ {
+    inline bool is_open(const text.Token *t) {
+        if (t.kind != text.PUNCT || t.text.len != 1) return false;
+        char c = t.text[0];
+        return c == '(' || c == '[' || c == '{';
+    }
+
+    // ) ] }
+    inline bool is_close(const text.Token *t) {
+        if (t.kind != text.PUNCT || t.text.len != 1) return false;
+        char c = t.text[0];
+        return c == ')' || c == ']' || c == '}';
+    }
+
+    // token i is the punctuation s / the word s
+    inline bool punct(Parser *p, size_t i, str.Str s) { return is_punct(&p.toks[i], s); }
+    inline bool word(Parser *p, size_t i, str.Str s) { return is_name(&p.toks[i], s); }
+    inline text.Kind kind_at(Parser *p, size_t i) { return p.toks[i].kind; }
+
+    // Checks that token i is s; "expected 's' before ..." if not.
+    bool expect(Parser *p, size_t i, const char *s) {
+        if (punct(p, i, str.from_c(s))) return true;
+        char before[32];
+        snprintf(before, sizeof before, "expected '%s' before ", s);
+        error_tok(p, i, before, "");
+        return false;
+    }
+
+    // --- brackets ---
+
+    // The token closing the ( [ { at open, or NO_TOKEN (an error).
+    size_t match_group(Parser *p, size_t open) {
+        char close = p.toks[open].text[0] == '(' ? ')' :
+                     p.toks[open].text[0] == '[' ? ']' : '}';
+        size_t i = open + 1;
+        for (;;) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind == text.END) {
+                error_tok(p, open, "this ", " is never closed");
+                return NO_TOKEN;
+            }
+            if (is_open(t)) {
+                i = match_group(p, i);
+                if (i == NO_TOKEN) return NO_TOKEN;
+                i++;
+                continue;
+            }
+            if (is_close(t)) {
+                if (t.text[0] == close) return i;
+                char msg[96];
+                const text.Token *o = &p.toks[open];
+                snprintf(msg, sizeof msg, "'%.*s' does not match the '%.*s' on line %u",
+                         (int)t.text.len, t.text.ptr, (int)o.text.len, o.text.ptr, o.line);
+                error_at(p, i, msg);
+                return NO_TOKEN;
+            }
+            i++;
+        }
+    }
+
+    // The token closing the ( [ { at open, counting only brackets (they
+    // were checked already).
+    size_t simple_match(Tokens toks, size_t open) {
+        int depth = 0;
+        for (size_t i = open;; i++) {
+            if (toks[i].kind == text.END) return i;
+            if (is_open(&toks[i])) depth++;
+            if (is_close(&toks[i]) && --depth == 0) return i;
+        }
+    }
+
+    // From i, the first token outside brackets that is stop1 or stop2
+    // (stop2 may be NULL). Also stops at an unopened closing bracket or
+    // the end. NO_TOKEN on a bracket error.
+    size_t find_stop(Parser *p, size_t i, const char *stop1, const char *stop2) {
+        str.Str s1 = str.from_c(stop1);
+        str.Str s2 = stop2 ? str.from_c(stop2) : s1;
+        for (;;) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind == text.END) return i;
+            if (is_punct(t, s1) || is_punct(t, s2)) return i;
+            if (is_close(t)) return i;
+            if (is_open(t)) {
+                i = match_group(p, i);
+                if (i == NO_TOKEN) return NO_TOKEN;
+            }
+            i++;
+        }
+    }
+
+    // --- type names ---
+
+    void add_typedef(Parser *p, size_t name, bool param) {
+        p.typedefs.push(name);
+        p.param_typedef.push(param);
+        str.Str key = p.toks[name].text;
+        Count *c = p.type_names.get_ptr(&key);
+        if (!c) {
+            Count none = {};
+            p.type_names.insert(&key, &none);
+            c = p.type_names.get_ptr(&key);
+        }
+        c.all++;
+        if (param) c.params++;
+    }
+
+    // Only the first keep typedefs stay known.
+    void drop_typedefs(Parser *p, size_t keep) {
+        while (p.typedefs.len > keep) {
+            size_t name;
+            bool param;
+            p.typedefs.pop(&name);
+            p.param_typedef.pop(&param);
+            str.Str key = p.toks[name].text;
+            Count *c = p.type_names.get_ptr(&key);
+            c.all--;
+            if (param) c.params--;
+        }
+    }
+
+    bool is_typedef_name(Parser *p, const text.Token *t) {
+        str.Str key = t.text;
+        Count *c = p.type_names.get_ptr(&key);
+        if (c && c.all) return true;
+        return p.extra_types.get_ptr(&key) != NULL;
+    }
+
+    // Is t one of the type names of the generic being parsed (T in
+    // [T] ..., or a #generic name)?
+    bool is_param_name(Parser *p, const text.Token *t) {
+        str.Str key = t.text;
+        Count *c = p.type_names.get_ptr(&key);
+        return c && c.params;
+    }
+
+    // Words that can start a declaration or a type name, by first letter.
+    bool in_words(str.Str s, const char *const *words) {
+        for (; *words; words++) {
+            const char *w = *words;
+            size_t n = strlen(w);
+            if (n == s.len && memcmp(w, s.ptr, n) == 0) return true;
+        }
+        return false;
+    }
+
+    // Is it  [ ... ] record  with record a generic struct? (a type)
+    bool generic_struct_use(Parser *p, size_t i) {
+        if (!punct(p, i, "[")) return false;
+        size_t close = simple_match(p.toks, i);
+        const text.Token *name = &p.toks[close + 1];
+        if (name.kind != text.NAME) return false;
+        str.Str key = name.text;
+        if (p.generic_structs.get_ptr(&key)) return true;
+        // [int]list.t: a type name from an imported module (its generic
+        // struct; checked later)
+        return p.extra_types.get_ptr(&key) != NULL;
+    }
+
+    // Does a type name start at i? (int, struct, const, a typedef,
+    // [int, char *]record, ...)
+    bool starts_type(Parser *p, size_t i) {
+        const text.Token *t = &p.toks[i];
+        if (generic_struct_use(p, i)) return true;
+        if (t.kind != text.NAME) return false;
+        if (is_type_word(t)) return true;
+        return is_typedef_name(p, t);
+    }
+
+    // Is it  [T]  or  [K, V]  in front of a generic: only new names, none
+    // of them a type? ([T] size_t count(...) is a generic, [int]pair x;
+    // is not.)
+    bool generic_header(Parser *p, size_t open) {
+        size_t close = simple_match(p.toks, open);
+        for (size_t i = open + 1; i < close;) {
+            if (kind_at(p, i) != text.NAME || starts_type(p, i)) return false;
+            size_t j = i + 1;
+            if (j != close && punct(p, j, "=")) {           // [T, n = 4]
+                j++;
+                while (j < close && !punct(p, j, ",")) {
+                    j = is_open(&p.toks[j]) ? simple_match(p.toks, j) + 1 : j + 1;
+                }
+            }
+            if (j != close && !punct(p, j, ",")) return false;
+            i = j + 1;
+        }
+        return close > open + 1;
+    }
+
+    // Name ( ... ) at i, with something in the ( ) that a declarator
+    // can't have (s.value, 3, "x", &x, a + b): a call, not  T (x);
+    bool call_not_decl(Parser *p, size_t i) {
+        if (kind_at(p, i) != text.NAME || !punct(p, i + 1, "(")) return false;
+        static const char *const not_in[] = {
+            ".", "->", "&", "+", "-", "!", "~", "=", "<", ">", "?", "%", "/",
+            "|", "^", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "++", "--",
+            NULL,
+        };
+        size_t close = simple_match(p.toks, i + 1);
+        int square = 0;
+        for (size_t k = i + 2; k < close; k++) {
+            const text.Token *t = &p.toks[k];
+            if (is_punct(t, "[")) square++;
+            else if (is_punct(t, "]")) square--;
+            if (square > 0) continue;                    // int (a[3]): sizes
+            if (t.kind == text.STRING || t.kind == text.CHAR || t.kind == text.NUMBER) {
+                return true;
+            }
+            if (t.kind == text.PUNCT && in_words(t.text, not_in)) return true;
+        }
+        return false;
+    }
+
+    // Does a declaration start at i?
+    //
+    // Yes if it starts with a word like int / static / struct, or with a
+    // typedef name from this file. Type names from #include files
+    // (size_t, FILE, uint64_t, ...) are not known, so these count too:
+    //     name name ...      size_t n = 0;
+    //     name * name ...    FILE *f;    (as a statement, a * b; does nothing)
+    //     name [..]          point[..] ps;  char *[..] names;  (a slice type)
+    bool looks_like_decl(Parser *p, size_t i) {
+        if (is_typedef_name(p, &p.toks[i]) && call_not_decl(p, i)) return false;
+        // Shrink(l); with Shrink a generic's type name: a call (T given a
+        // function). T (*f)(int); is still a declaration.
+        if (is_param_name(p, &p.toks[i]) && punct(p, i + 1, "(") && !punct(p, i + 2, "*")) {
+            return false;
+        }
+        if (starts_type(p, i)) return true;
+        if (kind_at(p, i) != text.NAME) return false;
+
+        size_t j = i + 1;
+        if (kind_at(p, j) == text.NAME) return true;
+        while (punct(p, j, "*")) j++;
+        if (punct(p, j, "[") && punct(p, j + 1, "..") && punct(p, j + 2, "]")) return true;
+        if (j == i + 1) return false;
+        return kind_at(p, j) == text.NAME;
+    }
+
+    // Names followed by ( that are not a function's name, like
+    // int f(void) __attribute__((noreturn)) { ... }
+    bool is_not_func_name(const text.Token *t) {
+        static const char *const names[] = {
+            "__attribute__", "__declspec", "__asm__", "__asm", "asm",
+            "_Alignas", "alignas", "sizeof", "typeof", "__typeof__", NULL,
+        };
+        return in_words(t.text, names);
+    }
+
+    // The parameter names of a function: func_name ( params )
+    void add_param_names(Parser *p, Node *func, size_t func_name) {
+        size_t open = func_name + 1;
+        if (!punct(p, open, "(")) return;
+        size_t close = simple_match(p.toks, open);
+        size_t part = open + 1;
+        for (size_t i = open + 1; i <= close; i++) {
+            if (is_open(&p.toks[i]) && i < close) {
+                i = simple_match(p.toks, i);
+                continue;
+            }
+            if (i == close || punct(p, i, ",")) {
+                size_t name = declarator_name(p.toks, part, i);
+                if (name != NO_TOKEN) add_name(p, func, name);
+                part = i + 1;
+            }
+        }
+    }
+
+    // Is there a parameter named like t in the list open .. close?
+    bool param_named(Parser *p, size_t open, size_t close, const text.Token *t) {
+        size_t part = open + 1;
+        for (size_t i = open + 1; i <= close; i++) {
+            if (i < close && is_open(&p.toks[i])) {
+                i = simple_match(p.toks, i);
+                continue;
+            }
+            if (i < close && !punct(p, i, ",")) continue;
+            size_t name = declarator_name(p.toks, part, i);
+            if (name != NO_TOKEN && same_text(&p.toks[name], t)) return true;
+            part = i + 1;
+        }
+        return false;
+    }
+
+    // The parameters of the function whose ( is at open: their default
+    // values (int b = 2) go into n.defaults. Only the last ones can have
+    // one. false on an error.
+    bool parse_params(Parser *p, Node *n, size_t open) {
+        size_t close = simple_match(p.toks, open);
+        // () and (void): no parameters
+        if (close == open + 1 || (close == open + 2 && word(p, open + 1, "void"))) {
+            n.param_count = 0;
+            return true;
+        }
+        Kids defaults = list.with(p.mem);
+        bool any = false;
+        size_t part = open + 1;
+        for (size_t i = open + 1; i <= close; i++) {
+            if (i < close && is_open(&p.toks[i])) {
+                i = simple_match(p.toks, i);
+                continue;
+            }
+            if (i < close && !punct(p, i, ",")) continue;
+            if (punct(p, part, "...")) {                     // f(int a, ...)
+                part = i + 1;
+                continue;
+            }
+            // one parameter: part .. i-1; its value after an = (not in ( ))
+            size_t eq = NO_TOKEN;
+            for (size_t k = part; k < i; k++) {
+                if (is_open(&p.toks[k])) {
+                    k = simple_match(p.toks, k);
+                    continue;
+                }
+                if (punct(p, k, "=")) {
+                    eq = k;
+                    break;
+                }
+            }
+            Node *value = NULL;
+            if (eq != NO_TOKEN) {
+                if (eq + 1 == i) {
+                    error_tok(p, i, "expected a default value before ", "");
+                    return false;
+                }
+                value = parse_init_range(p, eq + 1, i - 1);    // stops at ,
+                if (!value) return false;
+                any = true;
+            } else if (any) {
+                size_t name = declarator_name(p.toks, part, i);
+                char msg[200];
+                if (name != NO_TOKEN) {
+                    snprintf(msg, sizeof msg, "parameter '%.*s' needs a default "
+                             "value too: only the last parameters can have one",
+                             (int)p.toks[name].text.len, p.toks[name].text.ptr);
+                } else {
+                    snprintf(msg, sizeof msg, "this parameter needs a default "
+                             "value too: only the last parameters can have one");
+                }
+                error_at(p, name != NO_TOKEN ? name : part, msg);
+                return false;
+            }
+            defaults.push(value);
+            part = i + 1;
+        }
+        // A value can't use the parameters: it is worked out at each
+        // call, where they don't exist (f(1) -> f(1, by + 1) would read
+        // the caller's by).
+        for (size_t k = 0; any && k < defaults.len; k++) {
+            Node *v = defaults[k];
+            if (!v) continue;
+            for (size_t t = v.first; t <= v.last; t++) {
+                const text.Token *u = &p.toks[t];
+                if (u.kind != text.NAME) continue;
+                if (t > 0 && (punct(p, t - 1, ".") || punct(p, t - 1, "->"))) {
+                    continue;                                // a field: s.by
+                }
+                if (param_named(p, open, close, u)) {
+                    char msg[200];
+                    snprintf(msg, sizeof msg, "a default value can't use the "
+                             "parameter '%.*s': it is worked out at each call",
+                             (int)u.text.len, u.text.ptr);
+                    error_at(p, t, msg);
+                    return false;
+                }
+            }
+        }
+        n.param_count = defaults.len;
+        if (any) n.defaults = defaults;
+        return true;
+    }
+
+    // The expression first .. last (inside [ ], an enum's = value, a bit
+    // field's width) as a kid of decl, so c-like's rewrites reach it too.
+    // In a C header (quiet) one that can't be read is left as it is.
+    // false on an error.
+    bool add_inner_expr(Parser *p, Node *decl, size_t first, size_t last) {
+        if (first > last) return true;
+        for (size_t k = first; k <= last; k++) {
+            if (kind_at(p, k) == text.DIRECTIVE) return p.d.quiet > 0;
+        }
+        // (no , inside: an enum's values are separated by , )
+        Node *e = parse_init_range(p, first, last);
+        if (!e) return p.d.quiet > 0;
+        add_kid(p, decl, e);
+        return true;
+    }
+
+    // [ size ] at open (closed at close): its expression, unless it is [],
+    // [[attribute]], [T]name (a generic type) or [..] (a slice type).
+    bool add_array_size(Parser *p, Node *decl, size_t open, size_t close) {
+        if (close == open + 1 || punct(p, open + 1, "[") ||
+            (close == open + 2 && punct(p, open + 1, "..")) ||      // int[..]
+            kind_at(p, close + 1) == text.NAME) {
+            return true;
+        }
+        return add_inner_expr(p, decl, open + 1, close - 1);
+    }
+
+    // The expressions in a struct / union / enum body { ... } (open ..
+    // close) of decl: enum values (A = 1 <<< 3), array sizes, bit field
+    // widths, and the same in bodies inside it.
+    bool add_body_exprs(Parser *p, Node *decl, size_t open, size_t close, bool is_enum) {
+        size_t i = open + 1;
+        while (i < close) {
+            const text.Token *t = &p.toks[i];
+            if (is_punct(t, "{")) {                      // a body inside it
+                size_t c = simple_match(p.toks, i);
+                bool inner_enum = (i >= 1 && word(p, i - 1, "enum")) ||
+                                  (i >= 2 && word(p, i - 2, "enum") &&
+                                   kind_at(p, i - 1) == text.NAME);
+                if (!add_body_exprs(p, decl, i, c, inner_enum)) return false;
+                i = c + 1;
+            } else if (is_punct(t, "(")) {               // int (*f)(int a[3])
+                i = simple_match(p.toks, i) + 1;
+            } else if (is_punct(t, "[")) {
+                size_t c = simple_match(p.toks, i);
+                if (!add_array_size(p, decl, i, c)) return false;
+                i = c + 1;
+            } else if ((is_enum && is_punct(t, "=")) || (!is_enum && is_punct(t, ":"))) {
+                // A = value  /  unsigned b : width   (up to , ; } or a # line)
+                size_t end = i + 1;
+                int depth = 0;
+                while (end < close) {
+                    const text.Token *u = &p.toks[end];
+                    if (is_open(u)) depth++;
+                    if (is_close(u)) depth--;
+                    if (depth == 0 && (is_punct(u, ",") || is_punct(u, ";") ||
+                                       u.kind == text.DIRECTIVE)) {
+                        break;
+                    }
+                    end++;
+                }
+                if (!add_inner_expr(p, decl, i + 1, end - 1)) return false;
+                i = end;
+            } else {
+                i++;
+            }
+        }
+        return true;
+    }
+
+    // A declaration ending with ";", or (if allow_func) a function
+    // definition: ... name(params) { body }.
+    //
+    // A { right after a ) is a function's body, but not after an "=":
+    // int *p = (int[]){1, 2}; is a variable.
+    //
+    // The declared names go into names (see declarator_name). A typedef's
+    // are type names from then on: point_t in typedef struct { ... }
+    // point_t;  and fn_t in  typedef int (*fn_t)(int);
+    Node *parse_decl(Parser *p, size_t *pos, bool allow_func) {
+        size_t start = *pos;
+        size_t i = start;
+        Node *decl = new_node(p, DECL, start, start);
+
+        size_t func_name = NO_TOKEN;   // the last "name(" seen
+        bool saw_assign = false;
+        bool is_typedef = false;
+        size_t part = start;           // where the part before the next ,
+                                       // starts (NO_TOKEN: name recorded)
+        for (;;) {
+            const text.Token *t = &p.toks[i];
+
+            if (t.kind == text.END) {
+                decl.last = i > start ? i - 1 : start;
+                break;
+            }
+
+            // int a = 1, *b;  at "=", "," and ";" a part ends: its name
+            if (is_punct(t, "=") || is_punct(t, ",") || is_punct(t, ";")) {
+                if (part != NO_TOKEN) {
+                    size_t name = declarator_name(p.toks, part, i);
+                    if (name != NO_TOKEN) {
+                        add_name(p, decl, name);
+                        if (is_typedef) add_typedef(p, name, false);
+                    }
+                }
+                part = is_punct(t, ",") ? i + 1 : NO_TOKEN;
+            }
+
+            if (is_punct(t, ";")) {
+                decl.last = i;
+                i++;
+                break;
+            }
+
+            if (is_punct(t, ",")) {
+                i++;
+                continue;
+            }
+
+            if (t.kind == text.NAME) {
+                if (str.eq(t.text, "typedef")) is_typedef = true;
+                i++;
+                continue;
+            }
+
+            if (is_punct(t, "=")) {
+                // the value runs until the next , or ;
+                saw_assign = true;
+                size_t stop = find_stop(p, i + 1, ",", ";");
+                if (stop == NO_TOKEN) return NULL;
+                if (stop == i + 1) {
+                    error_tok(p, stop, "expected a value before ", "");
+                    return NULL;
+                }
+                Node *value = parse_init_range(p, i + 1, stop - 1);
+                if (!value) return NULL;
+                add_kid(p, decl, value);
+                i = stop;
+                continue;
+            }
+
+            if (is_punct(t, "(") || is_punct(t, "[")) {
+                if (is_punct(t, "(") && i > start && kind_at(p, i - 1) == text.NAME &&
+                    !is_not_func_name(&p.toks[i - 1])) {
+                    func_name = i - 1;
+                    // its parameters' default values (int b = 2)
+                    Node tmp = {};
+                    if (!parse_params(p, &tmp, i)) return NULL;
+                    if (tmp.defaults.len && decl.defaults.len) {
+                        error_at(p, func_name, "write each function with default "
+                                 "values in its own declaration");
+                        return NULL;
+                    }
+                    if (tmp.defaults.len || !decl.defaults.len) {
+                        decl.defaults = tmp.defaults;
+                        decl.param_count = tmp.param_count;
+                        decl.defaults_for = func_name;
+                    }
+                }
+                size_t close = match_group(p, i);
+                if (close == NO_TOKEN) return NULL;
+                if (is_punct(t, "[") && !add_array_size(p, decl, i, close)) return NULL;
+                i = close + 1;
+                continue;
+            }
+
+            if (is_punct(t, "{")) {
+                size_t close = match_group(p, i);
+                if (close == NO_TOKEN) return NULL;
+
+                if (allow_func && !saw_assign && i > start && punct(p, i - 1, ")")) {
+                    // the function takes over the parameters' defaults
+                    Node *func = new_node(p, FUNC, start, close);
+                    func.name = func_name;
+                    func.defaults = decl.defaults;
+                    func.param_count = decl.param_count;
+                    if (func_name != NO_TOKEN) add_param_names(p, func, func_name);
+                    Node *body = parse_block(p, &i);
+                    if (!body) return NULL;
+                    add_kid(p, func, body);
+                    *pos = i;
+                    return func;
+                }
+
+                // struct / union / enum body: the expressions in it
+                bool is_enum = (i > start && word(p, i - 1, "enum")) ||
+                               (i > start + 1 && word(p, i - 2, "enum") &&
+                                kind_at(p, i - 1) == text.NAME);
+                if (!add_body_exprs(p, decl, i, close, is_enum)) return NULL;
+                i = close + 1;
+                continue;
+            }
+
+            if (is_close(t)) {
+                if (i == start) error_tok(p, i, "unexpected ", "");
+                else error_tok(p, i, "expected ';' before ", "");
+                return NULL;
+            }
+
+            i++;
+        }
+
+        *pos = i;
+        return decl;
+    }
+
+    // --- statements ---
+
+    // The expression first..last, or an EMPTY node at `at` if there are
+    // no tokens (first > last): the missing parts of for (;;).
+    Node *expr_or_empty(Parser *p, size_t first, size_t last, size_t at) {
+        if (first > last) return new_node(p, EMPTY, at, at);
+        return parse_expr_range(p, first, last);
+    }
+
+    // "( expression )" at *pos: the condition of if / while.
+    Node *parse_paren_expr(Parser *p, size_t *pos, const char *what) {
+        size_t open = *pos;
+        if (!punct(p, open, "(")) {
+            char before[48];
+            snprintf(before, sizeof before, "expected '(' after %s, found ", what);
+            error_tok(p, open, before, "");
+            return NULL;
+        }
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+        if (close == open + 1) {
+            char msg[48];
+            snprintf(msg, sizeof msg, "%s needs a value inside ( )", what);
+            error_at(p, close, msg);
+            return NULL;
+        }
+        *pos = close + 1;
+        return parse_expr_range(p, open + 1, close - 1);
+    }
+
+    // The statement at *pos, added to parent. false on an error.
+    bool add_statement(Parser *p, size_t *pos, Node *parent) {
+        Node *s = parse_statement(p, pos);
+        if (!s) return false;
+        add_kid(p, parent, s);
+        if (s.last > parent.last) parent.last = s.last;
+        return true;
+    }
+
+    // ( expression ) at *pos, added to parent. false on an error.
+    bool add_paren_expr(Parser *p, size_t *pos, Node *parent, const char *what) {
+        Node *e = parse_paren_expr(p, pos, what);
+        if (!e) return false;
+        add_kid(p, parent, e);
+        return true;
+    }
+
+    // first..last as an expression, added to parent. false on an error.
+    bool add_expr(Parser *p, size_t first, size_t last, Node *parent) {
+        Node *e = parse_expr_range(p, first, last);
+        if (!e) return false;
+        add_kid(p, parent, e);
+        return true;
+    }
+
+    // for ( init ; condition ; step ) body
+    Node *parse_for(Parser *p, size_t *pos) {
+        size_t i = *pos + 1;
+        Node *n = new_node(p, FOR, *pos, *pos);
+
+        if (!punct(p, i, "(")) {
+            error_tok(p, i, "expected '(' after for, found ", "");
+            return NULL;
+        }
+        size_t close = match_group(p, i);
+        if (close == NO_TOKEN) return NULL;
+        i++;
+
+        // init: nothing, a declaration, or an expression
+        if (punct(p, i, ";")) {
+            add_kid(p, n, new_node(p, EMPTY, i, i));
+            i++;
+        } else if (looks_like_decl(p, i)) {
+            Node *d = parse_decl(p, &i, false);
+            if (!d) return NULL;
+            add_kid(p, n, d);
+        } else {
+            size_t stop = find_stop(p, i, ";", NULL);
+            if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
+            if (!add_expr(p, i, stop - 1, n)) return NULL;
+            i = stop + 1;
+        }
+
+        // condition
+        size_t stop = find_stop(p, i, ";", NULL);
+        if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
+        Node *cond = expr_or_empty(p, i, stop - 1, stop);
+        if (!cond) return NULL;
+        add_kid(p, n, cond);
+        i = stop + 1;
+
+        // step: the rest up to )
+        stop = find_stop(p, i, ";", NULL);
+        if (stop == NO_TOKEN) return NULL;
+        if (stop != close) {
+            error_at(p, stop, "too many ';' in for ( ; ; )");
+            return NULL;
+        }
+        Node *step = expr_or_empty(p, i, close - 1, close);
+        if (!step) return NULL;
+        add_kid(p, n, step);
+
+        i = close + 1;
+        if (!add_statement(p, &i, n)) return NULL;
+        *pos = i;
+        return n;
+    }
+
+    // Is t a #define line?
+    bool is_define(const text.Token *t) {
+        if (t.kind != text.DIRECTIVE) return false;
+        str.Str s = t.text;
+        size_t i = 1;
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t')) i++;
+        return s.len - i > 6 && memcmp(s.ptr + i, "define", 6) == 0 &&
+               (s[i + 6] == ' ' || s[i + 6] == '\t');
+    }
+
+    // NAME( ... ) at i with a block among its arguments and no ; after
+    // it: the ) (else NO_TOKEN).
+    size_t block_macro_call(Parser *p, size_t i) {
+        if (kind_at(p, i) != text.NAME || !punct(p, i + 1, "(")) return NO_TOKEN;
+        size_t close = match_group(p, i + 1);
+        if (close == NO_TOKEN || punct(p, close + 1, ";")) return NO_TOKEN;
+        for (size_t k = i + 2; k < close; k++) {
+            if (block_arg(p, k)) return close;
+            if (is_open(&p.toks[k])) {
+                k = match_group(p, k);
+                if (k == NO_TOKEN) return NO_TOKEN;
+            }
+        }
+        return NO_TOKEN;
+    }
+
+    // One statement.
+    Node *parse_statement(Parser *p, size_t *pos) {
+        size_t i = *pos;
+        const text.Token *t = &p.toks[i];
+        Node *n = NULL;
+
+        if (is_punct(t, "{")) return parse_block(p, pos);
+
+        if (is_punct(t, ";")) {
+            *pos = i + 1;
+            return new_node(p, EMPTY, i, i);
+        }
+
+        if (is_name(t, "if")) {
+            n = new_node(p, IF, i, i);
+            i++;
+            if (!add_paren_expr(p, &i, n, "if")) return NULL;
+            if (!add_statement(p, &i, n)) return NULL;
+            if (word(p, i, "else")) {
+                i++;
+                if (!add_statement(p, &i, n)) return NULL;
+            }
+        } else if (is_name(t, "while") || is_name(t, "switch")) {
+            bool is_while = is_name(t, "while");
+            n = new_node(p, is_while ? WHILE : SWITCH, i, i);
+            i++;
+            if (!add_paren_expr(p, &i, n, is_while ? "while" : "switch")) return NULL;
+            if (!add_statement(p, &i, n)) return NULL;
+        } else if (is_name(t, "do")) {
+            n = new_node(p, DO, i, i);
+            i++;
+            if (!add_statement(p, &i, n)) return NULL;
+            if (!word(p, i, "while")) {
+                error_tok(p, i, "expected 'while' after do { }, found ", "");
+                return NULL;
+            }
+            i++;
+            if (!add_paren_expr(p, &i, n, "while")) return NULL;
+            if (!expect(p, i, ";")) return NULL;
+            n.last = i;
+            i++;
+        } else if (is_name(t, "for")) {
+            n = parse_for(p, &i);
+            if (!n) return NULL;
+        } else if (is_name(t, "case")) {
+            size_t stop = find_stop(p, i + 1, ":", NULL);
+            if (stop == NO_TOKEN || !expect(p, stop, ":")) return NULL;
+            if (stop == i + 1) {
+                error_at(p, stop, "case needs a value");
+                return NULL;
+            }
+            n = new_node(p, CASE, i, stop);
+            if (!add_expr(p, i + 1, stop - 1, n)) return NULL;
+            i = stop + 1;
+        } else if (is_name(t, "default")) {
+            if (!expect(p, i + 1, ":")) return NULL;
+            n = new_node(p, DEFAULT, i, i + 1);
+            i += 2;
+        } else if (is_name(t, "return")) {
+            size_t stop = find_stop(p, i + 1, ";", NULL);
+            if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
+            n = new_node(p, RETURN, i, stop);
+            if (stop > i + 1 && punct(p, i + 1, "{")) {
+                // return { ... };  (c-like: the type is the function's)
+                Node *items = parse_init_range(p, i + 1, stop - 1);
+                if (!items) return NULL;
+                add_kid(p, n, items);
+            } else if (stop > i + 1 && !add_expr(p, i + 1, stop - 1, n)) {
+                return NULL;
+            }
+            i = stop + 1;
+        } else if (is_name(t, "break") || is_name(t, "continue")) {
+            if (!expect(p, i + 1, ";")) return NULL;
+            n = new_node(p, is_name(t, "break") ? BREAK : CONTINUE, i, i + 1);
+            i += 2;
+        } else if (is_name(t, "goto")) {
+            size_t stop = find_stop(p, i + 1, ";", NULL);
+            if (stop == NO_TOKEN || !expect(p, stop, ";")) return NULL;
+            if (stop == i + 1) {
+                error_at(p, stop, "goto needs a label");
+                return NULL;
+            }
+            n = new_node(p, GOTO, i, stop);
+            if (stop == i + 2 && kind_at(p, i + 1) == text.NAME) {
+                n.name = i + 1;                                   // goto name;
+            } else if (!add_expr(p, i + 1, stop - 1, n)) {        // goto *p;
+                return NULL;
+            }
+            i = stop + 1;
+        } else if (is_name(t, "defer")) {
+            // defer statement;  (the statement runs when the block ends)
+            n = new_node(p, DEFER, i, i);
+            i++;
+            if (!add_statement(p, &i, n)) return NULL;
+            n.last = i - 1;     // with the ; of an expression statement
+        } else if (is_name(t, "else")) {
+            error_at(p, i, "else without if");
+            return NULL;
+        } else if (t.kind == text.NAME && punct(p, i + 1, ":")) {
+            n = new_node(p, LABEL, i, i + 1);
+            n.name = i;
+            i += 2;
+        } else if (block_macro_call(p, i) != NO_TOKEN) {
+            // EACH(n, i, { ... }): a macro given a block needs no ; after
+            // it (it is a statement of its own, like a for)
+            size_t close = block_macro_call(p, i);
+            n = parse_call_only(p, i, close);
+            if (!n) return NULL;
+            n.flags |= STATEMENT;
+            i = close + 1;
+        } else if (looks_like_decl(p, i)) {
+            return parse_decl(p, pos, false);
+        } else {
+            // an expression statement: everything up to ;
+            size_t stop = find_stop(p, i, ";", NULL);
+            if (stop == NO_TOKEN) return NULL;
+            if (stop == i) {
+                error_tok(p, i, "unexpected ", "");
+                return NULL;
+            }
+            if (!expect(p, stop, ";")) return NULL;
+            n = parse_expr_range(p, i, stop - 1);
+            if (!n) return NULL;
+            n.flags |= STATEMENT;                  // x.f(); (nothing takes it)
+            i = stop + 1;
+        }
+
+        *pos = i;
+        return n;
+    }
+
+    Node *parse_block(Parser *p, size_t *pos) {
+        size_t open = *pos;
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+
+        Node *block = new_node(p, BLOCK, open, close);
+        size_t i = open + 1;
+        while (i < close) {
+            if (kind_at(p, i) == text.DIRECTIVE) {      // # lines are skipped
+                i++;
+                continue;
+            }
+            Node *s = parse_statement(p, &i);
+            if (!s) return NULL;
+            add_kid(p, block, s);
+        }
+        *pos = close + 1;
+        return block;
+    }
+
+    // --- the file ---
+
+    // [T] T max(T a, T b) { ... }   (only at the top level of a file)
+    // Inside, T counts as a type name.
+    Node *parse_generic(Parser *p, size_t *pos) {
+        size_t open = *pos;
+        size_t close = match_group(p, open);
+        if (close == NO_TOKEN) return NULL;
+
+        Node *g = new_node(p, GENERIC_DEF, open, close);
+        size_t old_typedefs = p.typedefs.len;
+        for (size_t i = open + 1; i < close;) {
+            if (kind_at(p, i) != text.NAME) {
+                error_tok(p, i, "expected a type name like T in [ ], found ", "");
+                drop_typedefs(p, old_typedefs);
+                return NULL;
+            }
+            add_name(p, g, i);
+            add_typedef(p, i, true);           // T is a type inside the generic
+            size_t j = i + 1;
+            size_t first = NO_TOKEN;
+            if (j < close && punct(p, j, "=")) {               // times = 2
+                first = ++j;
+                while (j < close && !punct(p, j, ",")) {
+                    j = is_open(&p.toks[j]) ? simple_match(p.toks, j) + 1 : j + 1;
+                }
+                if (j == first) {
+                    error_at(p, first - 1, "expected a default type after =");
+                    drop_typedefs(p, old_typedefs);
+                    return NULL;
+                }
+            } else if (g.type_default.ptr) {
+                error_at(p, i, "this type name needs a default too: the ones after "
+                         "a default must have one (like a function's)");
+                drop_typedefs(p, old_typedefs);
+                return NULL;
+            }
+            if (first != NO_TOKEN && !g.type_default.ptr) {
+                // the names before this one have none
+                g.type_default = list.with(p.mem);
+                g.type_default_end = list.with(p.mem);
+                for (size_t k = 0; k + 1 < g.names.len; k++) {
+                    g.type_default.push(NO_TOKEN);
+                    g.type_default_end.push(NO_TOKEN);
+                }
+            }
+            if (g.names.len > MAX_GENERIC_NAMES) {
+                error_at(p, i, "too many type names in [ ]");
+                drop_typedefs(p, old_typedefs);
+                return NULL;
+            }
+            if (g.type_default.ptr) {
+                g.type_default.push(first);
+                g.type_default_end.push(j);
+            }
+            if (j < close && !expect(p, j, ",")) {
+                drop_typedefs(p, old_typedefs);
+                return NULL;
+            }
+            i = j + 1;
+        }
+        if (g.names.len == 0) {
+            error_at(p, close, "a generic needs at least one type name in [ ]");
+            return NULL;
+        }
+
+        size_t i = close + 1;
+        // [K, V] struct record { ... };  the struct's name (record)
+        size_t tag = NO_TOKEN;
+        if ((word(p, i, "struct") || word(p, i, "union")) &&
+            kind_at(p, i + 1) == text.NAME && punct(p, i + 2, "{")) {
+            tag = i + 1;
+        }
+        bool is_typedef = word(p, i, "typedef");
+        Node *item = parse_decl(p, &i, true);
+        if (!item) {
+            drop_typedefs(p, old_typedefs);
+            return NULL;
+        }
+        if (is_typedef && item.kind == DECL && item.names.len == 1) {
+            tag = item.names[0];               // [T] typedef T *ptr_to;
+        } else if (item.kind != FUNC && (tag == NO_TOKEN || item.names.len > 0)) {
+            error_at(p, close + 1, "after [T] comes a function with its { body }, "
+                     "a struct ([K, V] struct name { ... };) or a typedef of one "
+                     "name ([T] typedef T *ptr_to;)");
+            drop_typedefs(p, old_typedefs);
+            return NULL;
+        }
+        add_kid(p, g, item);
+        if (tag != NO_TOKEN) {                 // [int]record is a type from now on
+            str.Str key = p.toks[tag].text;
+            bool yes = true;
+            p.generic_structs.insert(&key, &yes);
+        }
+        g.last = item.last;
+        drop_typedefs(p, old_typedefs);        // T is only a type in there
+        *pos = i;
+        return g;
+    }
+
+    // A module path at token j: name, or name/name/... (on one line). Its
+    // last name's token, or NO_TOKEN after an error.
+    size_t parse_path(Parser *p, size_t j) {
+        unsigned line = p.toks[j].line;
+        while (punct(p, j + 1, "/") && p.toks[j + 1].line == line) {
+            if (kind_at(p, j + 2) != text.NAME || p.toks[j + 2].line != line) {
+                error_at(p, j + 1, "expected a folder or module name after /");
+                return NO_TOKEN;
+            }
+            j += 2;
+        }
+        return j;
+    }
+
+    // #import name  #import name as alias  #module name   (only at the
+    // top level; the line ends it, no ;)
+    Node *parse_import(Parser *p, size_t *pos, Kind kind) {
+        size_t i = *pos;
+        unsigned line = p.toks[i].line;
+        const char *what = kind == IMPORT ? "#import" : "#module";
+        // (the lexer makes #import one token only if a name follows it)
+        size_t name = kind == IMPORT ? parse_path(p, i + 1) : i + 1;
+        if (name == NO_TOKEN) return NULL;
+        size_t last = name;
+        size_t alias = NO_TOKEN;
+        if (kind == IMPORT && word(p, name + 1, "as") && p.toks[name + 1].line == line) {
+            if (kind_at(p, name + 2) != text.NAME || p.toks[name + 2].line != line) {
+                error_at(p, name + 1, "expected a name after as");
+                return NULL;
+            }
+            alias = last = name + 2;
+        }
+        const text.Token *after = &p.toks[last + 1];
+        if (after.kind != text.END && after.line == line) {
+            char msg[120];
+            snprintf(msg, sizeof msg, "nothing else can be on a %s line (found '%.*s')",
+                     what, (int)after.text.len, after.text.ptr);
+            error_at(p, last + 1, msg);
+            return NULL;
+        }
+        Node *n = new_node(p, kind, i, last);
+        n.name = name;                         // net/http: http
+        if (alias != NO_TOKEN) add_name(p, n, alias);
+        *pos = last + 1;
+        return n;
+    }
+
+    // Does item n have a name token with one of these texts (a field,
+    // x.Type, doesn't count)?
+    bool uses_name(Parser *p, Node *n, str.Str names[..]) {
+        for (size_t i = n.first; i <= n.last; i++) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind != text.NAME) continue;
+            if (i > n.first && (punct(p, i - 1, ".") || punct(p, i - 1, "->"))) continue;
+            for (size_t k = 0; k < names.len; k++) {
+                if (str.eq(t.text, names[k])) return true;
+            }
+        }
+        return false;
+    }
+
+    // The struct / union defined by declaration d (struct List { ... }):
+    // its name's token, or NO_TOKEN.
+    size_t struct_defined(Parser *p, Node *d) {
+        for (size_t i = d.first; i + 2 <= d.last; i++) {
+            if ((word(p, i, "struct") || word(p, i, "union")) &&
+                kind_at(p, i + 1) == text.NAME && punct(p, i + 2, "{")) {
+                return i + 1;
+            }
+        }
+        return NO_TOKEN;
+    }
+
+    // Is declaration n a typedef of one name (typedef T *ptr_to;)?
+    bool is_typedef_decl(Parser *p, Node *n) {
+        return n.names.len == 1 && word(p, n.first, "typedef");
+    }
+
+    // #generic Type: every function and struct of the module that uses
+    // Type (or a struct that does, like List) becomes generic, as if
+    // written with [Type] in front: wrapped in a GENERIC_DEF
+    // (module_generic). false on an error (something else uses Type: a
+    // typedef, a variable, ...).
+    bool wrap_generic_items(Parser *p, Node *file, Node *line) {
+        str.Str names_mem[64];
+        size_t count = 0;
+        for (size_t k = 0; k < line.names.len && count < 64; k++) {
+            names_mem[count++] = p.toks[line.names[k]].text;
+        }
+        bool *marked = p.mem.alloc(file.kids.len + 1);
+        memset(marked, 0, file.kids.len + 1);
+        bool ok = true, changed = true;
+        while (changed) {                      // struct List uses Type, then
+            changed = false;                   // whatever uses List, ...
+            for (size_t i = 0; i < file.kids.len; i++) {
+                Node *n = file.kids[i];
+                if (marked[i] || (n.kind != FUNC && n.kind != DECL && n.kind != GENERIC_DEF)) {
+                    continue;
+                }
+                if (!uses_name(p, n, names_mem[0..count])) continue;
+                marked[i] = true;
+                changed = true;
+                size_t s = n.kind == DECL ? struct_defined(p, n) : NO_TOKEN;
+                if (n.kind == DECL && is_typedef_decl(p, n)) s = n.names[0];
+                if (s != NO_TOKEN && count < 64) names_mem[count++] = p.toks[s].text;
+            }
+        }
+        for (size_t i = 0; ok && i < file.kids.len; i++) {
+            Node *n = file.kids[i];
+            if (!marked[i]) continue;
+            bool is_struct = n.kind == DECL && struct_defined(p, n) != NO_TOKEN &&
+                             n.names.len == 0;
+            for (size_t k = n.first; is_struct && k <= n.last; k++) {
+                if (word(p, k, "typedef")) is_struct = false;
+            }
+            if (n.kind == DECL && is_typedef_decl(p, n)) is_struct = true;  // typedef T List[..];
+            if (n.kind == GENERIC_DEF) {
+                error_at(p, n.first, "a [ ] generic in a #generic module can't "
+                         "use its #generic types yet");
+                ok = false;
+            } else if (n.kind == DECL && !is_struct) {
+                error_at(p, n.first, "only functions, structs and typedefs (of "
+                         "one name) can use a #generic type (not a variable or a "
+                         "prototype)");
+                ok = false;
+            } else {
+                Node *g = new_node(p, GENERIC_DEF, n.first, n.last);
+                for (size_t k = 0; k < line.names.len; k++) add_name(p, g, line.names[k]);
+                if (line.type_default.ptr) {             // the defaults too
+                    g.type_default = list.with(p.mem);
+                    g.type_default_end = list.with(p.mem);
+                    g.type_default.append(line.type_default);
+                    g.type_default_end.append(line.type_default_end);
+                }
+                g.module_generic = true;
+                g.static_block = n.static_block;
+                add_kid(p, g, n);
+                file.kids[i] = g;
+            }
+        }
+        return ok;
+    }
+
+    // #generic Type, Other   (right after #module; the line ends it)
+    Node *parse_generic_line(Parser *p, size_t *pos, Node *file) {
+        size_t i = *pos;
+        unsigned line = p.toks[i].line;
+        if (file.kids.len != 1 || file.kids[0].kind != MODULE) {
+            error_at(p, i, "#generic must come right after #module");
+            return NULL;
+        }
+        Node *n = new_node(p, GENERIC_LINE, i, i);
+        size_t k = i + 1;
+        for (;;) {
+            if (kind_at(p, k) != text.NAME || p.toks[k].line != line) {
+                error_at(p, k, "expected a type name after #generic");
+                return NULL;
+            }
+            add_name(p, n, k);
+            add_typedef(p, k, true);             // Type is a type in the file
+            n.last = k;
+            size_t first = NO_TOKEN, end = NO_TOKEN;
+            if (punct(p, k + 1, "=") && p.toks[k + 1].line == line) {
+                // Hash = [K]hash.of: its default, up to a , outside brackets
+                first = k + 2;
+                int depth = 0;
+                size_t e = first;
+                while (kind_at(p, e) != text.END && p.toks[e].line == line &&
+                       !(depth == 0 && punct(p, e, ","))) {
+                    if (is_open(&p.toks[e])) depth++;
+                    else if (is_close(&p.toks[e])) depth--;
+                    e++;
+                }
+                if (e == first) {
+                    error_at(p, k + 1, "expected a default type after =");
+                    return NULL;
+                }
+                end = e;
+                n.last = e - 1;
+            } else if (n.type_default.ptr) {
+                error_at(p, k, "this type name needs a default too: the ones after "
+                         "a default must have one (like a function's)");
+                return NULL;
+            }
+            if (first != NO_TOKEN && !n.type_default.ptr) {
+                n.type_default = list.with(p.mem);
+                n.type_default_end = list.with(p.mem);
+                for (size_t j = 0; j + 1 < n.names.len; j++) {
+                    n.type_default.push(NO_TOKEN);
+                    n.type_default_end.push(NO_TOKEN);
+                }
+            }
+            if (n.names.len > 64) {
+                error_at(p, k, "too many type names after #generic");
+                return NULL;
+            }
+            if (n.type_default.ptr) {
+                n.type_default.push(first);
+                n.type_default_end.push(end);
+            }
+            size_t after = n.last + 1;
+            if (!punct(p, after, ",") || p.toks[after].line != line) break;
+            k = after + 1;
+        }
+        const text.Token *after = &p.toks[n.last + 1];
+        if (after.kind != text.END && after.line == line) {
+            error_tok(p, n.last + 1, "nothing else can be on a #generic line, found ", "");
+            return NULL;
+        }
+        *pos = n.last + 1;
+        return n;
+    }
+
+    // #import (
+    //     vec
+    //     bitset as bs
+    // )
+    // One import node per line (as if each had its own #import). The
+    // #import, ( and ) are in no node. false on an error.
+    bool parse_import_group(Parser *p, Node *file, size_t *pos) {
+        size_t open = *pos + 1;
+        // never closed? (a group has no ( { ; inside: int main(void) {
+        // ... after it means the ) is missing)
+        for (size_t k = open + 1;; k++) {
+            const text.Token *t = &p.toks[k];
+            if (is_punct(t, ")")) break;
+            if (t.kind == text.END || is_punct(t, "(") || is_punct(t, "{") || is_punct(t, ";")) {
+                error_at(p, open, "this #import ( is never closed with )");
+                return false;
+            }
+        }
+        size_t i = open + 1;
+        unsigned prev_line = p.toks[open].line;
+        bool first = true;
+        while (!punct(p, i, ")")) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind == text.END) {
+                error_at(p, open, "this #import ( is never closed with )");
+                return false;
+            }
+            if (t.kind != text.NAME) {
+                error_tok(p, i, "expected a module name in #import ( ... ), found ", "");
+                return false;
+            }
+            if (!first && t.line == prev_line) {
+                error_at(p, i, "one module per line in #import ( ... )");
+                return false;
+            }
+            size_t name = parse_path(p, i);              // net/http
+            if (name == NO_TOKEN) return false;
+            size_t last = name;
+            size_t alias = NO_TOKEN;
+            if (word(p, name + 1, "as") && p.toks[name + 1].line == t.line) {
+                if (kind_at(p, name + 2) != text.NAME || p.toks[name + 2].line != t.line) {
+                    error_at(p, name + 1, "expected a name after as");
+                    return false;
+                }
+                alias = last = name + 2;
+            }
+            Node *n = new_node(p, IMPORT, i, last);
+            n.name = name;
+            if (alias != NO_TOKEN) add_name(p, n, alias);
+            add_kid(p, file, n);
+            prev_line = t.line;
+            first = false;
+            i = last + 1;
+        }
+        const text.Token *after = &p.toks[i + 1];
+        if (after.kind != text.END && after.line == p.toks[i].line) {
+            char msg[120];
+            snprintf(msg, sizeof msg, "nothing else can be on the line of "
+                     "#import's ) (found '%.*s')", (int)after.text.len, after.text.ptr);
+            error_at(p, i + 1, msg);
+            return false;
+        }
+        *pos = i + 1;
+        return true;
+    }
+
+    // Is t c-like's #word (#module, #import; "# import" too)? The lexer
+    // makes these one name token when a name follows.
+    bool is_hash(const text.Token *t, str.Str w) {
+        str.Str s = t.text;
+        if (t.kind != text.NAME || s.len == 0 || s[0] != '#') return false;
+        size_t i = 1;
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t')) i++;
+        return str.eq(s[i..], w);
+    }
+
+    // The whole file (tokens from 0 to the END).
+    Node *parse_file(Parser *p) {
+        size_t last = p.toks.len - 1;          // the END token
+        Node *file = new_node(p, UNIT, 0, last);
+
+        size_t pos = 0;
+        int extern_c = 0;          // open  extern "C" {  blocks
+        bool in_static = false;    // inside  static { ... }
+        size_t static_at = 0;      // its "static" token
+        while (kind_at(p, pos) != text.END) {
+            if (kind_at(p, pos) == text.DIRECTIVE) {
+                pos++;
+                continue;
+            }
+            // extern "C" { ... }  (for C++, in headers inside #ifdef
+            // __cplusplus): clc doesn't run #ifdef, so it skips the wrapper
+            if (word(p, pos, "extern") && kind_at(p, pos + 1) == text.STRING &&
+                punct(p, pos + 2, "{")) {
+                extern_c++;
+                pos += 3;
+                continue;
+            }
+            if (extern_c > 0 && punct(p, pos, "}")) {
+                extern_c--;
+                pos++;
+                continue;
+            }
+            // static { ... }: everything inside is static (private to a
+            // module). The items stay top-level items, marked static_block.
+            if (word(p, pos, "static") && punct(p, pos + 1, "{")) {
+                if (in_static) {
+                    error_at(p, pos, "a static { } block can't be inside another one");
+                    return NULL;
+                }
+                add_kid(p, file, new_node(p, STATIC_MARK, pos, pos + 1));
+                in_static = true;
+                static_at = pos;
+                pos += 2;
+                continue;
+            }
+            // static #macro NAME ... (or static #define): that one macro is
+            // private to the module. A mark of just the word static.
+            if (word(p, pos, "static") && is_define(&p.toks[pos + 1])) {
+                add_kid(p, file, new_node(p, STATIC_MARK, pos, pos));
+                pos++;
+                continue;
+            }
+            if (in_static && punct(p, pos, "}")) {
+                // }  or  };  (a ; after it is fine too, and is left out)
+                size_t end = punct(p, pos + 1, ";") ? pos + 1 : pos;
+                add_kid(p, file, new_node(p, STATIC_MARK, pos, end));
+                in_static = false;
+                pos = end + 1;
+                continue;
+            }
+            Node *item;
+            const text.Token *t = &p.toks[pos];
+            if (is_punct(t, "[") && !punct(p, pos + 1, "[") &&
+                (generic_header(p, pos) || !generic_struct_use(p, pos))) {
+                item = parse_generic(p, &pos);             // [T] ...  ([[ is C23)
+            } else if (is_hash(t, "import") && punct(p, pos + 1, "(")) {
+                if (!parse_import_group(p, file, &pos)) return NULL;
+                continue;
+            } else if (is_hash(t, "import")) {
+                item = parse_import(p, &pos, IMPORT);
+            } else if (is_hash(t, "generic")) {
+                item = parse_generic_line(p, &pos, file);
+            } else if (is_hash(t, "module")) {
+                if (file.kids.len > 0) {
+                    error_at(p, pos, "#module must come before everything else in the file");
+                    return NULL;
+                }
+                item = parse_import(p, &pos, MODULE);
+            } else {
+                item = parse_decl(p, &pos, true);
+            }
+            if (!item && p.d.quiet > 0) {
+                // Reading a C header just to learn its types: skip the one
+                // declaration that can't be read (up to its ;) and go on.
+                size_t stop = find_stop(p, pos, ";", NULL);
+                if (stop == NO_TOKEN || kind_at(p, stop) == text.END) break;
+                pos = stop + 1;
+                continue;
+            }
+            if (!item) return NULL;
+            item.static_block = in_static;
+            add_kid(p, file, item);
+        }
+
+        if (in_static && p.d.quiet == 0) {
+            error_at(p, static_at, "this static { block is never closed with }");
+            return NULL;
+        }
+        // #generic Type: its functions and structs that use Type are generic
+        if (file.kids.len > 1 && file.kids[1].kind == GENERIC_LINE &&
+            !wrap_generic_items(p, file, file.kids[1])) {
+            return NULL;
+        }
+        return file;
+    }
+
+}
+
+// Is t a word like int, const, struct, static, typedef, __attribute__?
+bool is_type_word(const text.Token *t) {
+    if (t.kind != text.NAME || t.text.len < 3) return false;
+    static const char *const v[] = {"void", "volatile", NULL};
+    static const char *const c[] = {"char", "const", "constexpr", NULL};
+    static const char *const s[] = {"short", "signed", "struct", "static",
+                                    "static_assert", NULL};
+    static const char *const i[] = {"int", "inline", NULL};
+    static const char *const l[] = {"long", NULL};
+    static const char *const f[] = {"float", NULL};
+    static const char *const d[] = {"double", NULL};
+    static const char *const u[] = {"unsigned", "union", NULL};
+    static const char *const b[] = {"bool", NULL};
+    static const char *const e[] = {"enum", "extern", NULL};
+    static const char *const t_[] = {"typedef", "thread_local", "typeof",
+                                     "typeof_unqual", NULL};
+    static const char *const r[] = {"restrict", "register", NULL};
+    static const char *const a[] = {"auto", "alignas", NULL};
+    static const char *const under[] = {
+        "_Bool", "_Complex", "_Imaginary", "__int128", "__restrict", "_Atomic",
+        "__inline", "_Noreturn", "_Thread_local", "_Alignas", "__typeof__",
+        "__attribute__", "__declspec", "__extension__", "_Static_assert", NULL,
+    };
+    const char *const *words;
+    switch (t.text[0]) {
+    case 'v': words = v; break;
+    case 'c': words = c; break;
+    case 's': words = s; break;
+    case 'i': words = i; break;
+    case 'l': words = l; break;
+    case 'f': words = f; break;
+    case 'd': words = d; break;
+    case 'u': words = u; break;
+    case 'b': words = b; break;
+    case 'e': words = e; break;
+    case 't': words = t_; break;
+    case 'r': words = r; break;
+    case 'a': words = a; break;
+    case '_': words = under; break;
+    default: return false;
+    }
+    return in_words(t.text, words);
+}
+
+// The name declared in toks[first .. end-1], one part of a declaration
+// (between commas), or NO_TOKEN:
+//     int x[10]  -> x        struct node *next -> next
+//     int (*fp)(int) -> fp   int f(int a)      -> f
+//     const t *const p -> p  int a : 3         -> a
+size_t declarator_name(Tokens toks, size_t first, size_t end) {
+    size_t name = NO_TOKEN;
+    for (size_t i = first; i < end; i++) {
+        const text.Token *t = &toks[i];
+
+        if (is_punct(t, "=") || is_punct(t, ":")) break;   // value, bitfield
+
+        if (is_open(t)) {
+            size_t close = simple_match(toks, i);
+            // int (*fp)(int): the name is inside ( * ... )
+            if (is_punct(t, "(") && i + 1 < close && is_punct(&toks[i + 1], "*")) {
+                size_t inner = declarator_name(toks, i + 1, close);
+                if (inner != NO_TOKEN) return inner;
+            }
+            i = close;
+            continue;
+        }
+
+        // __asm__("fopen64") after a name (system headers): not a name
+        if (t.kind == text.NAME && (str.eq(t.text, "__asm__") || str.eq(t.text, "__asm") ||
+                                    str.eq(t.text, "asm"))) {
+            if (i + 1 < end && is_punct(&toks[i + 1], "(")) i = simple_match(toks, i + 1);
+            continue;
+        }
+        if (t.kind != text.NAME || is_type_word(t)) continue;
+        // struct node / union u / enum color: the tag is not declared here
+        if (i > first && (is_name(&toks[i - 1], "struct") || is_name(&toks[i - 1], "union") ||
+                          is_name(&toks[i - 1], "enum"))) {
+            continue;
+        }
+        name = i;
+    }
+    return name;
+}
+
+// The tree of a file's tokens (the last one is END), its nodes in *mem;
+// NULL on an error (in d). types: more type names the parser should
+// know, like bitset.t from an imported module.
+Node *parse(str.Str path, Tokens toks, const str.Str types[..], diag.Diags *d,
+            arena.Arena *mem) {
+    Parser p = {};
+    p.path = path;
+    p.toks = toks;
+    p.d = d;
+    p.mem = mem;
+    p.type_names = map.create_map();
+    p.extra_types = map.create_map();
+    p.generic_structs = map.create_map();
+    for (size_t i = 0; i < types.len; i++) {
+        str.Str key = types[i];
+        bool yes = true;
+        p.extra_types.insert(&key, &yes);
+    }
+    Node *file = parse_file(&p);
+    p.typedefs.free();
+    p.param_typedef.free();
+    p.type_names.free();
+    p.extra_types.free();
+    p.generic_structs.free();
+    return file;
+}

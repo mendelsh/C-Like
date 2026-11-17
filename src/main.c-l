@@ -71,6 +71,7 @@ enum clc_mode {
     MODE_PRINT_C,   // only print the C code
     MODE_TOKENS,    // only print the tokens
     MODE_AST,       // only print the tree
+    MODE_PARSE,     // only print this file's tree, parsed alone
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
     MODE_EXPAND,    // only print the file with its macros expanded
@@ -111,6 +112,8 @@ static void usage(void) {
         "  -print-h      only print the .h\n"
         "  -tokens       only print the tokens\n"
         "  -ast          only print the tree\n"
+        "  -parse        only print the tree of this file alone (no imports,\n"
+        "                macros not expanded)\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
         "  -expand       only print the file with its macros expanded\n"
@@ -217,6 +220,8 @@ int main(int argc, char **argv) {
             mode = MODE_TOKENS;
         } else if (strcmp(arg, "-ast") == 0) {
             mode = MODE_AST;
+        } else if (strcmp(arg, "-parse") == 0) {
+            mode = MODE_PARSE;
         } else if (strcmp(arg, "-expand") == 0) {
             mode = MODE_EXPAND;
         } else if (strcmp(arg, "-types") == 0) {
@@ -300,6 +305,19 @@ int main(int argc, char **argv) {
         file_free(f);
         free(base);
         return 0;
+    }
+
+    // -parse: this file's tree, without its imports (their type names are
+    // not known) and its macros not expanded
+    if (mode == MODE_PARSE) {
+        cl_file_t *f = file_read(cl_path);
+        if (!f) return 1;
+        node_t *tree = parse(cl_path, &f->tokens, NULL, 0);
+        if (tree) node_print(tree, &f->tokens);
+        node_free(tree);
+        file_free(f);
+        free(base);
+        return tree ? 0 : 1;
     }
 
     // -expand with CLC_NO_EXPAND: the file as it is before expansion
