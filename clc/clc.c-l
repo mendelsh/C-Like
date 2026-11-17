@@ -21,6 +21,7 @@
 #import platform
 #import program
 #import load
+#import types
 
 // clc -tokens: one line per token: line:col KIND text
 int print_tokens(const char *path_c) {
@@ -109,6 +110,42 @@ int print_ast(const char *path, const char *argv0) {
     program.free_file(prog.slices);
     prog.free();
     return ok ? 0 : 1;
+}
+
+// clc -decls: every declared name with its type tree in words; exit
+// code 2 if a declaration doesn't read back the same (its imports and
+// clc's slice code are checked too, not shown)
+int print_decls(const char *path, const char *argv0) {
+    diag.Diags d = {};
+    defer d.free();
+    program.Program prog = {};
+    program.init(&prog, &d);
+    prog.argv0 = argv0;
+    prog.names_only = true;
+    types.start(&prog);
+    int status = 1;
+    if (load.load_program(&prog, str.from_c(path))) {
+        program.File *root = NULL;
+        for (size_t i = 0; i < prog.files.len && !root; i++) {
+            if (!prog.files[i].is_header) root = prog.files[i];
+        }
+        str.Buf out = {};
+        bool ok = types.print_decls(root, true, &out, &d);
+        for (size_t i = 0; i < prog.files.len; i++) {
+            program.File *g = prog.files[i];
+            if (g != root && !g.is_header && g.tree && !types.print_decls(g, false, &out, &d)) {
+                ok = false;
+            }
+        }
+        if (prog.slices && !types.print_decls(prog.slices, false, &out, &d)) ok = false;
+        fwrite(out.ptr, 1, out.len, stdout);
+        out.free();
+        status = ok ? 0 : 2;
+    }
+    d.print(stderr);
+    program.free_file(prog.slices);
+    prog.free();
+    return status;
 }
 
 // clc -names: what loading made of every file
@@ -244,6 +281,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
     if (argc == 3 && strcmp(argv[1], "-names") == 0) return print_names(argv[2], argv[0]);
     if (argc == 3 && strcmp(argv[1], "-ast") == 0) return print_ast(argv[2], argv[0]);
-    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names <file.c-l>   (the new clc can't do more yet)\n");
+    if (argc == 3 && strcmp(argv[1], "-decls") == 0) return print_decls(argv[2], argv[0]);
+    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names|-decls <file.c-l>   (the new clc can't do more yet)\n");
     return 1;
 }

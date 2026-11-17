@@ -1,0 +1,361 @@
+// types: C's types and c-like's, as trees, and what clc does with them.
+// One module of several files (they use each other: a generic's types
+// are trees, a tree's C name needs the generic's version):
+//
+//     ctypes.c-l    C's built-in types (int, unsigned long, size_t, ...)
+//     tree.c-l      the tree, and the reader (a declaration -> trees)
+//     print.c-l     the printer (a tree -> C, or as written, or in words)
+//     generic.c-l   generics: finding them, their versions' names
+//     decls.c-l     clc -decls
+//
+// This file: C's built-in types, as far as clc knows them. Built-in
+// types (int, unsigned long, double, ...) and the standard ones
+// (uint64_t, size_t, ...: their meaning comes from the platform facts)
+// are known exactly.
+#module types
+
+#import std/str
+#import text
+#import platform
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum Base {
+    T_UNKNOWN,
+    T_VOID, T_BOOL,
+    T_CHAR, T_SCHAR, T_UCHAR,
+    T_SHORT, T_USHORT, T_INT, T_UINT,
+    T_LONG, T_ULONG, T_LLONG, T_ULLONG,
+    T_FLOAT, T_DOUBLE, T_LDOUBLE,
+    T_NAMED,            // a struct / union / enum / typedef (in a type
+                        // tree: see Type.def_file)
+};
+
+// A built-in or standard type, or a literal's type.
+struct CType {
+    Base base;
+    const char *name;       // a standard type's name: "uint64_t" (or NULL)
+    int depth;              // 1 for a string: "hi" is an array of char
+};
+
+static {
+
+    inline CType make(Base b) {
+        CType t = { b, NULL, 0 };
+        return t;
+    }
+
+    const char *const builtin_words[] = {
+        "void", "char", "short", "int", "long", "float", "double",
+        "signed", "unsigned", "_Bool", "bool", NULL,
+    };
+
+    const char *const qualifier_words[] = {
+        "const", "volatile", "restrict", "__restrict", "static", "extern",
+        "register", "auto", "inline", "__inline", "_Thread_local",
+        "thread_local", "constexpr", "_Noreturn", "__extension__", "typedef", NULL,
+    };
+
+    // The words of a built-in type, counted.
+    struct Words {
+        bool is_unsigned, is_signed;
+        int shorts, longs;
+        bool has_int, has_char, has_float, has_double, has_void, has_bool;
+        int words;
+    };
+
+    void count_word(Words *w, str.Str s) {
+        if (str.eq(s, "unsigned")) w.is_unsigned = true;
+        else if (str.eq(s, "signed")) w.is_signed = true;
+        else if (str.eq(s, "short")) w.shorts++;
+        else if (str.eq(s, "long")) w.longs++;
+        else if (str.eq(s, "int")) w.has_int = true;
+        else if (str.eq(s, "char")) w.has_char = true;
+        else if (str.eq(s, "float")) w.has_float = true;
+        else if (str.eq(s, "double")) w.has_double = true;
+        else if (str.eq(s, "void")) w.has_void = true;
+        else if (str.eq(s, "_Bool") || str.eq(s, "bool")) w.has_bool = true;
+        else return;
+        w.words++;
+    }
+
+    Base base_of_words(Words *w) {
+        if (!w.words) return T_UNKNOWN;
+        if (w.has_void) return T_VOID;
+        if (w.has_bool) return T_BOOL;
+        if (w.has_char) return w.is_unsigned ? T_UCHAR : w.is_signed ? T_SCHAR : T_CHAR;
+        if (w.has_float) return T_FLOAT;
+        if (w.has_double) return w.longs ? T_LDOUBLE : T_DOUBLE;
+        if (w.shorts) return w.is_unsigned ? T_USHORT : T_SHORT;
+        if (w.longs == 1) return w.is_unsigned ? T_ULONG : T_LONG;
+        if (w.longs >= 2) return w.is_unsigned ? T_ULLONG : T_LLONG;
+        return w.is_unsigned ? T_UINT : T_INT;     // int, signed, unsigned
+    }
+
+    // "long unsigned int" (from the platform facts): T_ULONG
+    Base base_from_text(str.Str s) {
+        Words w = {};
+        str.Str rest = s, word;
+        while (str.next(&rest, " ", &word)) {
+            if (word.len) count_word(&w, word);
+        }
+        return base_of_words(&w);
+    }
+
+    CType std_by_index(size_t i) {
+        platform.Facts *p = platform.facts();
+        if (!p.known) return make(T_UNKNOWN);
+        CType t = make(base_from_text(p.std[i]));
+        t.name = platform.std_name((platform.Std)i);
+        return t;
+    }
+
+    // Does value fit in integer type b? 1 yes, 0 no, -1 not known.
+    int fits(Base b, unsigned long long value) {
+        int size = base_size(b);
+        if (!size) return -1;
+        int bits = size * 8;
+        unsigned long long max;
+        if (base_signed(b)) max = (1ULL << (bits - 1)) - 1;
+        else max = bits >= 64 ? ULLONG_MAX : (1ULL << bits) - 1;
+        return value <= max ? 1 : 0;
+    }
+
+    // String and char prefixes: L u U u8
+    CType prefixed(const text.Token *t, CType plain) {
+        str.Str s = t.text;
+        if (s[0] == 'L') return std_by_index(platform.WCHAR_T);
+        if (s[0] == 'u' && s.len > 1 && s[1] == '8') return make(T_CHAR);
+        if (s[0] == 'u') return std_by_index(platform.CHAR16_T);
+        if (s[0] == 'U') return std_by_index(platform.CHAR32_T);
+        return plain;
+    }
+
+    const char *const base_names[] = {
+        "?", "void", "bool",
+        "char", "signed char", "unsigned char",
+        "short", "unsigned short", "int", "unsigned int",
+        "long", "unsigned long", "long long", "unsigned long long",
+        "float", "double", "long double",
+        "",
+    };
+
+}
+
+// Is s one of the words (a NULL-ended list)?
+bool word_in(str.Str s, const char *const *words) {
+    for (; *words; words++) {
+        size_t n = strlen(*words);
+        if (n == s.len && memcmp(*words, s.ptr, n) == 0) return true;
+    }
+    return false;
+}
+
+// Is t a word that makes a built-in type: int, unsigned, char, long, ...
+bool is_builtin_word(const text.Token *t) {
+    return t.kind == text.NAME && word_in(t.text, builtin_words);
+}
+
+// The built-in type written in toks from first: unsigned long int, const
+// char, long double, ... (qualifiers like const are skipped).
+CType builtin_type(const text.Token toks[..], size_t first, size_t end) {
+    Words w = {};
+    for (size_t i = first; i < end; i++) {
+        const text.Token *t = &toks[i];
+        if (is_builtin_word(t)) {
+            count_word(&w, t.text);
+        } else if (!(t.kind == text.NAME && word_in(t.text, qualifier_words))) {
+            break;
+        }
+    }
+    return make(base_of_words(&w));
+}
+
+// A standard type name (uint64_t, size_t, ...) with its meaning on this
+// platform, or T_UNKNOWN if t is not one (or the platform is unknown).
+CType std_type(const text.Token *t) {
+    if (t.kind != text.NAME) return make(T_UNKNOWN);
+    for (size_t i = 0; i < platform.STD_COUNT; i++) {
+        if (str.eq(t.text, str.from_c(platform.std_name((platform.Std)i)))) {
+            return std_by_index(i);
+        }
+    }
+    return make(T_UNKNOWN);
+}
+
+// The standard type s (platform.SIZE_T, ...) on this platform.
+CType std_type_of(platform.Std s) {
+    return std_by_index(s);
+}
+
+// Size in bytes of a built-in type on this platform, 0 if not known.
+int base_size(Base b) {
+    switch (b) {
+    case T_BOOL: case T_CHAR: case T_SCHAR: case T_UCHAR:
+        return 1;
+    default:
+        break;
+    }
+    platform.Facts *p = platform.facts();
+    if (!p.known) return 0;
+    switch (b) {
+    case T_SHORT: case T_USHORT:  return p.size_short;
+    case T_INT: case T_UINT:      return p.size_int;
+    case T_LONG: case T_ULONG:    return p.size_long;
+    case T_LLONG: case T_ULLONG:  return p.size_long_long;
+    case T_FLOAT:                 return p.size_float;
+    case T_DOUBLE:                return p.size_double;
+    case T_LDOUBLE:               return p.size_long_double;
+    default:                      return 0;
+    }
+}
+
+// Is it signed? (only for integer types)
+bool base_signed(Base b) {
+    switch (b) {
+    case T_CHAR:  return platform.facts().char_signed;
+    case T_SCHAR: case T_SHORT: case T_INT: case T_LONG: case T_LLONG:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The type of a literal: 42, 10u, 0xFFFFFFFF, 1.5f, 'a', L"hi", ... (C's
+// rules; integers depend on the platform's sizes).
+CType literal_type(const text.Token *t) {
+    if (t.kind == text.STRING) {                 // "hi" is a char array: char *
+        CType s = prefixed(t, make(T_CHAR));
+        if (s.base == T_UNKNOWN) return s;
+        s.depth = 1;
+        return s;
+    }
+    if (t.kind == text.CHAR) return prefixed(t, make(T_INT));   // 'a' is int
+    if (t.kind != text.NUMBER) return make(T_UNKNOWN);
+
+    char buf[80];
+    if (t.text.len >= sizeof buf) return make(T_UNKNOWN);
+    memcpy(buf, t.text.ptr, t.text.len);
+    buf[t.text.len] = '\0';
+    size_t len = t.text.len;
+
+    bool hex = buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X');
+    bool bin = buf[0] == '0' && (buf[1] == 'b' || buf[1] == 'B');
+
+    // A floating number: 1.5  1e3  .5f  0x1p4
+    if (hex ? strpbrk(buf, "pP") != NULL : (!bin && strpbrk(buf, ".eE") != NULL)) {
+        char last = buf[len - 1];
+        if (last == 'f' || last == 'F') return make(T_FLOAT);
+        if (last == 'l' || last == 'L') return make(T_LDOUBLE);
+        return make(T_DOUBLE);
+    }
+
+    // An integer: digits, then a suffix of u / l / ll in any order.
+    size_t end = len;
+    bool is_u = false;
+    int longs = 0;
+    while (end > 0 && strchr("uUlL", buf[end - 1])) {
+        char c = buf[--end];
+        if (c == 'u' || c == 'U') is_u = true;
+        else longs++;
+    }
+    buf[end] = '\0';
+
+    unsigned long long value = 0;
+    errno = 0;
+    if (bin) {
+        for (const char *c = buf + 2; *c; c++) {
+            if (value >> 63) return make(T_UNKNOWN);       // too big
+            value = value * 2 + (unsigned long long)(*c - '0');
+        }
+    } else {
+        char *rest;
+        value = strtoull(buf, &rest, 0);
+        if (errno == ERANGE || *rest) return make(T_UNKNOWN);
+    }
+    bool decimal = !hex && !bin && !(buf[0] == '0' && buf[1]);
+
+    // C's list of types to try, in order (C11 6.4.4.1): the first that
+    // fits. Decimal numbers without u never become unsigned.
+    Base list[6];
+    size_t n = 0;
+    if (is_u) {
+        if (longs == 0) list[n++] = T_UINT;
+        if (longs <= 1) list[n++] = T_ULONG;
+        list[n++] = T_ULLONG;
+    } else {
+        if (longs == 0) {
+            list[n++] = T_INT;
+            if (!decimal) list[n++] = T_UINT;
+        }
+        if (longs <= 1) {
+            list[n++] = T_LONG;
+            if (!decimal) list[n++] = T_ULONG;
+        }
+        list[n++] = T_LLONG;
+        if (!decimal) list[n++] = T_ULLONG;
+    }
+    for (size_t i = 0; i < n; i++) {
+        int f = fits(list[i], value);
+        if (f < 0) {
+            // no platform facts: only small numbers are sure (int is at
+            // least 16 bits everywhere)
+            return list[i] == T_INT && value <= 32767 ? make(T_INT) : make(T_UNKNOWN);
+        }
+        if (f) return make(list[i]);
+    }
+    return make(T_UNKNOWN);                      // too big for any type
+}
+
+// Can the number in token t (with a - in front if negative) be used as
+// type b without changing its value? 1 yes, 0 no, -1 can't tell (no
+// platform facts). 300 doesn't fit uint8_t, -1 doesn't fit unsigned,
+// 2.5 doesn't fit int; any number fits double.
+int number_fits(const text.Token *t, bool negative, Base b) {
+    bool to_float = b == T_FLOAT || b == T_DOUBLE || b == T_LDOUBLE;
+    if (!to_float && !(b >= T_BOOL && b <= T_ULLONG)) return 0;
+    if (t.kind == text.CHAR) return 1;           // 'a': small, fits anything
+    if (t.kind != text.NUMBER) return 0;
+
+    CType natural = literal_type(t);
+    bool is_float = natural.base == T_FLOAT || natural.base == T_DOUBLE ||
+                    natural.base == T_LDOUBLE;
+    if (to_float) return 1;
+    if (is_float) return 0;                      // 2.5 into an integer
+
+    // the integer's value
+    char buf[80];
+    if (t.text.len >= sizeof buf) return -1;
+    memcpy(buf, t.text.ptr, t.text.len);
+    buf[t.text.len] = '\0';
+    size_t end = t.text.len;
+    while (end > 0 && strchr("uUlL", buf[end - 1])) end--;
+    buf[end] = '\0';
+    unsigned long long value = 0;
+    if (buf[0] == '0' && (buf[1] == 'b' || buf[1] == 'B')) {
+        for (const char *c = buf + 2; *c; c++) value = value * 2 + (unsigned long long)(*c - '0');
+    } else {
+        errno = 0;
+        value = strtoull(buf, NULL, 0);
+        if (errno == ERANGE) return 0;
+    }
+
+    if (!negative) return fits(b, value);
+    if (value == 0) return 1;                    // -0
+    if (!base_signed(b)) return 0;               // -1 into unsigned
+    int size = base_size(b);
+    if (!size) return -1;
+    return value - 1 <= (1ULL << (size * 8 - 1)) - 1 ? 1 : 0;   // down to -max-1
+}
+
+// The C spelling of a built-in type: "unsigned long", "_Bool".
+const char *base_c_name(Base b) {
+    return b == T_BOOL ? "_Bool" : base_names[b];
+}
+
+// Its name for people: "unsigned long", "bool", "?" (unknown).
+const char *base_text(Base b) {
+    return base_names[b];
+}

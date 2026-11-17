@@ -1,0 +1,186 @@
+// clc -decls: every declaration and type of a file read into type trees,
+// shown in words, and checked: printed back from its tree it must be what
+// was written.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+
+static {
+
+    struct Checker {
+        program.File *f;
+        bool show;           // print the names and their trees
+        bool ok;
+        str.Buf *out;        // what is shown
+        diag.Diags *d;
+    };
+
+    void decl_error(Checker *c, size_t tok, str.Str msg, str.Str what) {
+        const text.Token *t = &c.f.tokens[tok];
+        str.Buf m = {};
+        m.add(msg);
+        m.add(what);
+        c.d.error(c.f.path, t.line, t.col, m);
+        m.free();
+        c.ok = false;
+    }
+
+    // Adds s without its spaces and line ends.
+    void add_squeezed(str.Buf *b, str.Str s) {
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') b.push(s[i]);
+        }
+    }
+
+    // Is s, read as tokens, the same as f's tokens first .. end - 1?
+    // (Spaces and comments don't count.)
+    bool same_tokens(program.File *f, size_t first, size_t end, str.Str s) {
+        str.Buf a = {}, b = {};
+        for (size_t i = first; i < end; i++) add_squeezed(&a, f.tokens[i].text);
+        [text.Token]list.List toks = {};
+        diag.Diags quiet = {};
+        quiet.quiet = 1;
+        bool ok = text.lex("", s, &toks, &quiet);
+        for (size_t i = 0; ok && i < toks.len; i++) add_squeezed(&b, toks[i].text);
+        bool same = ok && str.eq(a, b);
+        toks.free();
+        a.free();
+        b.free();
+        return same;
+    }
+
+    // One line: "12: name: pointer to int", and for c-like types their
+    // C: "  =>  slice__int name".
+    void show_name(Checker *c, size_t at, size_t name, Type *type) {
+        if (!c.show) return;
+        str.Buf *out = c.out;
+        str.Str cname = {};
+        if (name != NO_TOKEN) cname = c.f.tokens[name].text;
+        out.add_uint(c.f.tokens[at].line);
+        out.add(": ");
+        out.add(cname.len ? cname : "(no name)");
+        out.add(": ");
+        describe(type, out);
+        if (is_clike(type)) {
+            out.add("  =>  ");
+            print(type, cname, name != NO_TOKEN ? TY_C | TY_FULL : TY_C, out);
+        }
+        out.push('\n');
+    }
+
+    // The fields of a struct / union body are declarations too.
+    void check_fields(Checker *c, ast.Node *generic, Type *t) {
+        while (t.elem) t = t.elem;
+        if (t.kind != TY_BASE || t.body == NO_TOKEN || t.tag == TAG_ENUM) return;
+        size_t pos = t.body + 1, first, end;
+        while (next_field(c.f, &pos, &first, &end)) check_decl(c, generic, first, end);
+    }
+
+    // EMPTY return 0;  (a macro, then a statement) looks like a
+    // declaration to the parser: name name. Is a statement's word in
+    // first .. end - 1?
+    bool has_statement_word(text.Token toks[..], size_t first, size_t end) {
+        static const char *const words[] = {
+            "return", "if", "else", "while", "for", "do", "switch", "case",
+            "default", "break", "continue", "goto", NULL,
+        };
+        for (size_t i = first; i < end; i++) {
+            if (toks[i].kind == text.NAME && word_in(toks[i].text, words)) return true;
+        }
+        return false;
+    }
+
+    void check_decl(Checker *c, ast.Node *generic, size_t first, size_t end) {
+        text.Token toks[..] = c.f.tokens;
+        if (str.eq(toks[first].text, "_Static_assert") || str.eq(toks[first].text, "static_assert")) {
+            return;
+        }
+        TyDecl d;
+        if (!read_decl(c.f, generic, first, end, &d)) {
+            if (has_statement_word(toks, first, end)) {
+                if (c.show) {
+                    c.out.add_uint(toks[first].line);
+                    c.out.add(": (not a declaration)\n");
+                }
+            } else {
+                decl_error(c, first, "clc can't read this declaration", "");
+            }
+            return;
+        }
+        str.Buf back = {};
+        print_decl(&d, &back);
+        if (!same_tokens(c.f, first, end, back)) {
+            decl_error(c, first, "this declaration reads back as: ", back);
+        }
+        back.free();
+        for (size_t k = 0; k < d.names.len; k++) {
+            show_name(c, d.names[k].name != NO_TOKEN ? d.names[k].name : first, d.names[k].name,
+                 d.names[k].type);
+        }
+        check_fields(c, generic, d.base);
+    }
+
+    // A type with no name: a cast, sizeof(type), a type in [ ].
+    void check_type(Checker *c, ast.Node *generic, size_t first, size_t end) {
+        Type *t = read_type(c.f, generic, first, end);
+        if (!t) {
+            decl_error(c, first, "clc can't read this type", "");
+            return;
+        }
+        str.Buf back = {};
+        print(t, "", TY_FULL, &back);
+        if (!same_tokens(c.f, first, end, back)) {
+            decl_error(c, first, "this type reads back as: ", back);
+        }
+        back.free();
+        show_name(c, first, NO_TOKEN, t);
+        check_fields(c, generic, t);
+    }
+
+    void walk(Checker *c, ast.Node *n, ast.Node *generic) {
+        switch (n.kind) {
+        case ast.GENERIC_DEF:
+            generic = n;
+            break;
+        case ast.FUNC:               // its head, up to the body's {
+            check_decl(c, generic, n.first, n.kids[0].first);
+            break;
+        case ast.DECL:
+            check_decl(c, generic, n.first, n.last + 1);
+            break;
+        case ast.TYPE: {
+            // in [ ]: "n = 4" is a name and a value, "4" a value
+            size_t first = n.first;
+            text.Token toks[..] = c.f.tokens;
+            if (n.last > first + 1 && toks[first].kind == text.NAME &&
+                toks[first + 1].kind == text.PUNCT && str.eq(toks[first + 1].text, "=")) {
+                first += 2;
+            }
+            if (!value_start(&toks[first])) check_type(c, generic, first, n.last + 1);
+            break;
+        }
+        default:
+            break;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) walk(c, n.kids[i], generic);
+        for (size_t i = 0; n.defaults.len && i < n.param_count; i++) {
+            if (n.defaults[i]) walk(c, n.defaults[i], generic);
+        }
+    }
+
+}
+
+// Every declared name of f with its tree in words (if show, into *out),
+// and checks that each declaration and type, printed back from its tree,
+// is what was written. false if one is not (an error in d).
+bool print_decls(program.File *f, bool show_them, str.Buf *out, diag.Diags *d) {
+    Checker c = { f, show_them, true, out, d };
+    walk(&c, f.tree, NULL);
+    return c.ok;
+}

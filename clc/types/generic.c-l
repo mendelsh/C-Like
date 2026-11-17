@@ -1,0 +1,256 @@
+// Generic functions and structs:
+//
+//     [T] T max(T a, T b) { return a > b ? a : b; }
+//     ... [int]max(x, y) ...
+//     [K, V] struct record { K key; V value; };
+//     [int, char *]record r;      (a type, anywhere a type can be)
+//
+// Each version used ([int]max, [unsigned long]max, ...) becomes its own C
+// copy of the function, with T as its type: max__int, max__unsigned_long.
+// A struct version becomes its own struct (with a typedef):
+// record__int__char_p. The generic itself is not written to C.
+//
+// This file (for now): finding a generic by name, and its versions' C
+// names.
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#import names
+#include <string.h>
+
+static {
+
+    // The generic (a function, or with want_struct a struct) named s in
+    // f, or NULL.
+    ast.Node *find_generic_kind(program.File *f, str.Str s, bool want_struct) {
+        for (size_t i = 0; i < f.tree.kids.len; i++) {
+            ast.Node *g = f.tree.kids[i];
+            if (g.kind != ast.GENERIC_DEF) continue;
+            if ((g.kids[0].kind != ast.FUNC) != want_struct) continue;
+            size_t name = generic_name_token(f, g);
+            if (name != NO_TOKEN && str.eq(f.tokens[name].text, s)) return g;
+        }
+        return NULL;
+    }
+
+    // A type as part of a C name: "char *": "char_p", "unsigned long":
+    // "unsigned_long".
+    void add_mangled(str.Buf *b, str.Str type) {
+        for (size_t i = 0; i < type.len; i++) {
+            char c = type[i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_') {
+                b.push(c);
+            } else if (c == '*') {
+                b.push('p');
+            } else {
+                b.push('_');
+            }
+        }
+    }
+
+    // text with clc's spaces (see text_add): "void ( * ) ( int )" ->
+    // "void (*)(int)", into *out.
+    void spaced_type(str.Str s, str.Buf *out) {
+        size_t c = 0;
+        while (c < s.len) {
+            size_t n;
+            if (s[c] == ' ') {
+                c++;
+                continue;
+            }
+            if (is_word_char(s[c])) {
+                n = 0;
+                while (c + n < s.len && is_word_char(s[c + n])) n++;
+            } else if (str.starts_with(s[c..], "...")) {
+                n = 3;
+            } else {
+                n = 1;
+            }
+            text_add(out, s[c..c + n]);
+            c += n;
+        }
+    }
+
+    // In a type's text with clc's spaces: where "(*)" is (a function
+    // pointer: "void (*)(int)"), or str.NONE.
+    size_t fn_star(str.Str s) {
+        return str.find(s, "(*)");
+    }
+
+    // The C name part of function pointer type text (clc's spaces):
+    // "int (*)(const void *, int)": "fn__int_of_const_void_p_and_int".
+    void add_fn_mangled(str.Buf *b, str.Str s) {
+        size_t star = fn_star(s);
+        size_t rlen = star;
+        while (rlen > 0 && s[rlen - 1] == ' ') rlen--;
+        b.add("fn__");
+        add_mangled(b, s[0..rlen]);
+        b.add("_of");
+
+        // the parameters: inside the ( ) after (*)
+        size_t p = star + 3;
+        if (p >= s.len || s[p] != '(') return;
+        p++;
+        size_t end = s.len - 1;                      // the last )
+        bool first = true;
+        while (p < end) {
+            size_t q = p;
+            int depth = 0;
+            while (q < end && !(depth == 0 && s[q] == ',')) {
+                if (s[q] == '(') depth++;
+                if (s[q] == ')') depth--;
+                q++;
+            }
+            while (s[p] == ' ') p++;
+            str.Str one = s[p..(q > p ? q : p)];
+            b.add(first ? "_" : "_and_");
+            first = false;
+            if (fn_star(one) != str.NONE) add_fn_mangled(b, one);
+            else if (str.eq(one, "...")) b.add("more");
+            else add_mangled(b, one);
+            p = q < end ? q + 1 : q;
+        }
+    }
+
+    // A version's type as a word for its name: a function pointer type is
+    // fn__void_of_int, else the text itself; into *out.
+    void type_word(str.Str s, str.Buf *out) {
+        str.Buf spaced = {};
+        spaced_type(s, &spaced);
+        if (fn_star(spaced) == str.NONE) out.add(s);
+        else add_fn_mangled(out, spaced);
+        spaced.free();
+    }
+
+}
+
+// Is generic def (in file f) a typedef: [T] typedef T *ptr_to;?
+bool generic_is_typedef(program.File *f, ast.Node *def) {
+    ast.Node *item = def.kids[0];
+    return item.kind == ast.DECL && item.names.len == 1 &&
+           str.eq(f.tokens[item.first].text, "typedef");
+}
+
+// The name token of generic def: the function's name, or the struct's
+// (record in [K, V] struct record { ... }).
+size_t generic_name_token(program.File *f, ast.Node *def) {
+    ast.Node *item = def.kids[0];
+    if (item.kind == ast.FUNC) return item.name;
+    if (generic_is_typedef(f, def)) return item.names[0];   // typedef ... name;
+    for (size_t i = item.first; i < item.last; i++) {         // struct record {
+        if (f.tokens[i].kind == text.NAME &&
+            (str.eq(f.tokens[i].text, "struct") || str.eq(f.tokens[i].text, "union"))) {
+            return i + 1;
+        }
+    }
+    return NO_TOKEN;
+}
+
+// The generic named s in g's module (g, or any file of a folder module; a
+// function, or with want_struct a struct), or NULL. *owner: its file.
+ast.Node *generic_in(program.File *g, str.Str s, bool want_struct, program.File **owner) {
+    for (size_t p = 0; p < program.part_count(g); p++) {
+        ast.Node *def = find_generic_kind(program.part_of(g, p), s, want_struct);
+        if (def) {
+            *owner = program.part_of(g, p);
+            return def;
+        }
+    }
+    return NULL;
+}
+
+// The generic named by token tok of f (want_struct as above): max in f,
+// list.push / list.t from module list, or push from a module imported
+// "as _". *owner: the file with its text. NULL if there is none.
+ast.Node *generic_lookup(program.File *f, size_t tok, bool want_struct, program.File **owner) {
+    str.Str t = f.tokens[tok].text;
+    size_t dot = str.find_char(t, '.');
+    if (dot != str.NONE) {                       // list.push
+        for (size_t k = 0; k < f.imports.len; k++) {
+            program.Import *im = &f.imports[k];
+            if (!im.open && str.eq(im.prefix, t[0..dot])) {
+                return generic_in(im.module, t[dot + 1..], want_struct, owner);
+            }
+        }
+        return NULL;
+    }
+    ast.Node *def = generic_in(f, t, want_struct, owner);    // f's module
+    if (def) return def;
+    // push from a module imported "as _" (its names are used plainly)
+    for (size_t k = 0; k < f.imports.len; k++) {
+        program.Import *im = &f.imports[k];
+        if (!im.open || !im.module.module.len) continue;
+        program.File *o;
+        def = generic_in(im.module, t, want_struct, &o);
+        if (def && !names.module_is_private(im.module, t)) {
+            *owner = o;
+            return def;
+        }
+    }
+    return NULL;
+}
+
+// Adds one token's text s to a type's C text, with the spaces clc always
+// writes: "void (*)(int)", "const char *". The same type written two ways
+// gets the same text (and so the same version).
+void text_add(str.Buf *b, str.Str s) {
+    if (s.len == 0) return;
+    if (b.len) {
+        char last = (*b)[b.len - 1];
+        bool word = is_word_char(s[0]) || s[0] == '.';
+        if ((is_word_char(last) && (word || s[0] == '*' || s[0] == '(')) || last == ',') {
+            b.push(' ');
+        }
+    }
+    b.add(s);
+}
+
+// The C name of generic def's version with these C types (texts):
+// max__int, pair__char_p; in a module cl_module_list_push__int (owner:
+// the file with def). Added to *out.
+void version_name_of_texts(program.File *owner, ast.Node *def, const str.Buf types[..],
+                           str.Buf *out) {
+    if (owner.module.len) {                      // cl_module_list_push__int
+        out.add("cl_module_");
+        out.add(owner.c_module);
+        out.push('_');
+    }
+    out.add(owner.tokens[generic_name_token(owner, def)].text);
+    for (size_t i = 0; i < def.names.len; i++) {
+        out.add("__");
+        str.Str ty = {};
+        if (i < types.len) ty = types[i];
+        str.Buf word = {};
+        type_word(ty, &word);                    // void (*)(int): fn__void_of_int
+        add_mangled(out, word);
+        word.free();
+    }
+}
+
+// --- slices: T[..] is [T]slice from clc's slice code ---
+
+// clc's slice code's generic called name (slice, slice_of, ...), or NULL.
+ast.Node *slice_generic(const char *name) {
+    program.File *g = the_prog ? the_prog.slices : NULL;
+    if (!g || !g.tree) return NULL;
+    str.Str n = str.from_c(name);
+    for (size_t i = 0; i < g.tree.kids.len; i++) {
+        ast.Node *d = g.tree.kids[i];
+        if (d.kind != ast.GENERIC_DEF) continue;
+        if (str.eq(g.tokens[generic_name_token(g, d)].text, n)) return d;
+    }
+    return NULL;
+}
+
+// The C name of the slice of elem (its C text): slice__int, into *out.
+void slice_version_name(str.Str elem, str.Buf *out) {
+    str.Buf types[1] = {};
+    types[0].add(elem);
+    version_name_of_texts(the_prog.slices, slice_generic("slice"), types[0..1], out);
+    types[0].free();
+}

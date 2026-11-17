@@ -1,0 +1,815 @@
+// A type as a tree, like a C compiler has it:
+//
+//     int *(*f[3])(char)      array [3] of
+//                               pointer to
+//                                 function (char) returning
+//                                   pointer to
+//                                     int
+//
+// C's own types and c-like's (slices, generic structs, T) are all kinds
+// of the same tree, so no feature needs its own way to read a type.
+//
+// The reader: a declaration's tokens -> a tree for each name, read like
+// C reads a declarator (from the name outwards). A tree it makes knows
+// its tokens (file, first, end), so it can be printed back exactly as
+// written. Trees live as long as the program (start / finish).
+#module types
+
+#import std/str
+#import std/list
+#import std/arena
+#import text
+#import ast
+#import program
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum Kind {
+    TY_BASE,      // int, unsigned long, struct point, a type's name
+                  // (size_t, point, bitset.t)
+    TY_POINTER,   // elem *
+    TY_ARRAY,     // elem[3], elem[]
+    TY_FUNC,      // elem(params): elem is what it returns
+    TY_SLICE,     // elem[..]
+    TY_GENERIC,   // [int, char *]record: a generic struct with its types
+    TY_PARAM,     // T inside a generic
+    TY_VALUE,     // a number (or constant expression) given in [ ]:
+                  // [int, 4]list.List (its tokens: first .. end - 1)
+};
+
+// const and friends: each level of the tree has its own (const char
+// *const p: the char and the pointer).
+enum {
+    TQ_CONST = 1,
+    TQ_VOLATILE = 2,
+    TQ_RESTRICT = 4,
+    TQ_ATOMIC = 8,
+};
+
+enum Tag { TAG_NONE, TAG_STRUCT, TAG_UNION, TAG_ENUM };
+
+// What comes before the type in a declaration.
+enum {
+    TS_TYPEDEF = 1,
+    TS_EXTERN = 2,
+    TS_STATIC = 4,
+    TS_INLINE = 8,
+    TS_OTHER = 16,           // register, _Thread_local, _Noreturn, ...
+};
+
+#define NO_TOKEN SIZE_MAX
+
+typedef [Type *, 0, arena.Arena]list.List Types;
+
+// One declared name with its type: a variable, a function, a field, a
+// parameter.
+struct TyName {
+    Type *type;
+    size_t name;       // its name token, or NO_TOKEN (int : 3;  f(int))
+    size_t first;      // its declarator's tokens: *b[3], (*f)(char)
+    size_t end;        // (up to end - 1); after it comes its tail
+    size_t tail_end;   // (= 1, : 3, __attribute__((unused))) up to here
+    size_t value;      // the = in the tail, or NO_TOKEN
+};
+
+typedef [TyName, 0, arena.Arena]list.List TyNames;
+
+struct Type {
+    Kind kind;
+    unsigned quals;          // TQ_...
+    Type *elem;              // POINTER, ARRAY, SLICE: of what; FUNC: what
+                             // it returns
+    program.File *file;      // the file with its tokens (NULL: a type that
+                             // was made, not read)
+    size_t first, end;       // its tokens (first .. end - 1):
+                             //   BASE, GENERIC, PARAM: the words before
+                             //     the name (static const char)
+                             //   POINTER: the * and its const
+                             //   ARRAY, SLICE: [ ... ]
+                             //   FUNC: ( ... )
+    int parens;              // ( ) written around what is inside it:
+                             // int (x): 1 on the int
+    bool prefix;             // written before the name, with the base:
+                             // int[..] f(void)
+
+    // BASE
+    Base base;               // T_INT, ...; T_NAMED: a name or a tag (see
+                             // name); T_UNKNOWN: typeof(x), ...
+    Tag tag;                 // struct / union / enum
+    size_t name;             // BASE: the type's name or tag token (or
+                             // NO_TOKEN: struct { ... }); GENERIC: the
+                             // struct's name; PARAM: the T
+    size_t body;             // the { of a struct / union / enum body, or
+                             // NO_TOKEN
+
+    // GENERIC
+    Types args;              // its types: int, char *
+    [size_t, 0, arena.Arena]list.List arg_names;   // for each: the name it
+                             // was given with ([int, shrink = 4]: shrink's
+                             // token), or NO_TOKEN; empty if none has one
+    size_t open;             // the [ before them
+
+    // PARAM
+    size_t index;            // which of the generic's type names
+
+    // FUNC
+    TyNames params;
+    bool variadic;           // ends with ...
+    bool void_params;        // written (void)
+
+    // What the names mean (filled in later, not by the reader): BASE:
+    // the struct / union / enum or typedef it names; GENERIC: its generic
+    // struct; PARAM (the reader does this one): its generic.
+    program.File *def_file;  // the file that declares it (NULL: none)
+    size_t def_tok;          // its typedef name or tag token there (a
+                             // struct with no tag: NO_TOKEN); PARAM: the T
+                             // in the generic's [ ]
+    const char *text;        // a made BASE's name: "size_t" (or NULL)
+};
+
+// A declaration: static const char *names[3], n = 2;
+struct TyDecl {
+    program.File *file;
+    size_t first, end;       // its tokens (with the ; if it has one)
+    unsigned storage;        // TS_...
+    Type *base;              // the words before the first name (static
+                             // const char)
+    TyNames names;           // each name with its tree
+};
+
+// Where trees are (they live as long as the program).
+static program.Program *the_prog;
+
+static {
+
+    void *alloc(size_t n) {
+        void *p = the_prog.mem.alloc(n);
+        if (!p) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memset(p, 0, n);
+        return p;
+    }
+
+    // static, typedef, inline, ...: TS_..., or 0 if t is none of them.
+    unsigned storage_flag(const text.Token *t) {
+        static const char *const other[] = {
+            "auto", "register", "_Thread_local", "thread_local", "_Noreturn",
+            "constexpr", "__extension__", NULL,
+        };
+        static const char *const inlines[] = {"inline", "__inline", "__inline__", NULL};
+        if (t.kind != text.NAME) return 0;
+        if (str.eq(t.text, "typedef")) return TS_TYPEDEF;
+        if (str.eq(t.text, "extern")) return TS_EXTERN;
+        if (str.eq(t.text, "static")) return TS_STATIC;
+        if (word_in(t.text, inlines)) return TS_INLINE;
+        if (word_in(t.text, other)) return TS_OTHER;
+        return 0;
+    }
+
+    // const, volatile, restrict, _Atomic: TQ_..., or 0.
+    unsigned qual_flag(const text.Token *t) {
+        static const char *const consts[] = {"const", "__const", "__const__", NULL};
+        static const char *const volatiles[] = {"volatile", "__volatile", "__volatile__", NULL};
+        static const char *const restricts[] = {"restrict", "__restrict", "__restrict__", NULL};
+        if (t.kind != text.NAME) return 0;
+        if (word_in(t.text, consts)) return TQ_CONST;
+        if (word_in(t.text, volatiles)) return TQ_VOLATILE;
+        if (word_in(t.text, restricts)) return TQ_RESTRICT;
+        if (str.eq(t.text, "_Atomic")) return TQ_ATOMIC;
+        return 0;
+    }
+
+    // Words with ( ... ) after them that are not part of the type.
+    bool is_attr_word(const text.Token *t) {
+        static const char *const words[] = {
+            "__attribute__", "__attribute", "__declspec", "_Alignas", "alignas",
+            "__asm__", "__asm", "asm", NULL,
+        };
+        return t.kind == text.NAME && word_in(t.text, words);
+    }
+
+    // Words with ( ... ) after them that are a type: typeof(x).
+    bool is_typeof_word(const text.Token *t) {
+        static const char *const words[] = {
+            "typeof", "__typeof__", "__typeof", "typeof_unqual", "_Atomic", "_BitInt", NULL,
+        };
+        return t.kind == text.NAME && word_in(t.text, words);
+    }
+
+    bool is_builtin(const text.Token *t) {
+        static const char *const more[] = {
+            "_Complex", "_Imaginary", "__int128", "__signed__", "__signed", NULL,
+        };
+        return is_builtin_word(t) || (t.kind == text.NAME && word_in(t.text, more));
+    }
+
+    // The token closing the ( [ { at open, or end if it is not closed
+    // before end.
+    size_t match_in(const text.Token toks[..], size_t open, size_t end) {
+        int depth = 0;
+        for (size_t i = open; i < end; i++) {
+            if (text.is_open(&toks[i])) depth++;
+            else if (text.is_close(&toks[i]) && --depth == 0) return i;
+        }
+        return end;
+    }
+
+    // The next , outside brackets in toks[i .. end - 1], or end.
+    size_t next_comma(const text.Token toks[..], size_t i, size_t end) {
+        for (; i < end; i++) {
+            if (text.is_punct(&toks[i], ",")) return i;
+            if (text.is_open(&toks[i])) i = match_in(toks, i, end);
+        }
+        return end;
+    }
+
+    // An attribute at i: __attribute__((...)) or [[...]]. The token after
+    // it, or i if there is none.
+    size_t skip_attr(const text.Token toks[..], size_t i, size_t end) {
+        if (i + 1 < end && is_attr_word(&toks[i]) && text.is_punct(&toks[i + 1], "(")) {
+            size_t close = match_in(toks, i + 1, end);
+            return close < end ? close + 1 : end;
+        }
+        // [[nodiscard]]: the inner ] is right before the outer one (not
+        // so in [[int]pair]pair, a generic struct of a generic struct)
+        if (i + 1 < end && text.is_punct(&toks[i], "[") && text.is_punct(&toks[i + 1], "[")) {
+            size_t close = match_in(toks, i, end);
+            if (close < end && match_in(toks, i + 1, end) == close - 1) return close + 1;
+        }
+        return i;
+    }
+
+    // Does an array's [3] or a slice's [..] start at i (not an attribute)?
+    bool is_bracket(const text.Token toks[..], size_t i, size_t end) {
+        return i < end && text.is_punct(&toks[i], "[") && skip_attr(toks, i, end) == i;
+    }
+
+    inline bool is_word_char(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_';
+    }
+
+    // --- the reader ---
+
+    struct Reader {
+        program.File *f;
+        text.Token toks[..];
+        ast.Node *generic;       // its type names are types (T), or NULL
+        bool failed;             // something clc can't read
+    };
+
+    Type *new_type(Reader *r, Kind kind) {
+        Type *t = alloc(sizeof(Type));
+        t.kind = kind;
+        t.file = r.f;
+        t.name = NO_TOKEN;
+        t.body = NO_TOKEN;
+        t.open = NO_TOKEN;
+        t.def_tok = NO_TOKEN;
+        return t;
+    }
+
+    Type *made(Kind kind, Type *elem) {
+        Type *t = alloc(sizeof(Type));
+        t.kind = kind;
+        t.elem = elem;
+        t.name = NO_TOKEN;
+        t.body = NO_TOKEN;
+        t.open = NO_TOKEN;
+        t.def_tok = NO_TOKEN;
+        return t;
+    }
+
+    // Where a declarator is read, which decides what a ( with no name
+    // before it is: the declarator in ( ), or a function's parameters.
+    enum Ctx {
+        D_ABSTRACT,   // no name: a cast, sizeof, a type in [ ]
+        D_NAMED,      // a declaration, a field
+        D_EITHER,     // a parameter: int (*cmp)(int), int (int)
+    };
+
+    // Which of the generic's type names token t is (T), or -1.
+    int type_param(Reader *r, const text.Token *t) {
+        ast.Node *g = r.generic;
+        for (size_t k = 0; g && k < g.names.len; k++) {
+            if (str.eq(r.toks[g.names[k]].text, t.text)) return (int)k;
+        }
+        return -1;
+    }
+
+    // The types in [ ] before a generic struct's name: [int, char *]record.
+    void read_args(Reader *r, size_t open, size_t close, Type *base) {
+        size_t a = open + 1;
+        if (a == close) r.failed = true;
+        arena.Arena *mem = &the_prog.mem;
+        base.args = list.with(mem);
+        base.arg_names = list.with(mem);
+        while (a < close && !r.failed) {
+            size_t b = next_comma(r.toks, a, close);
+            size_t name = NO_TOKEN;
+            if (b > a + 2 && r.toks[a].kind == text.NAME && text.is_punct(&r.toks[a + 1], "=")) {
+                name = a;                            // shrink = 4
+                a += 2;
+            }
+            Type *t;
+            if (value_start(&r.toks[a])) {
+                t = value(r.f, a, b);                // 4, -1, (1 << 10)
+            } else {
+                TyName arg;
+                if (!read_one(r, a, b, D_ABSTRACT, &arg)) return;
+                t = arg.type;
+            }
+            base.arg_names.push(name);
+            base.args.push(t);
+            a = b + 1;
+        }
+        bool named = false;
+        for (size_t k = 0; k < base.arg_names.len; k++) {
+            if (base.arg_names[k] != NO_TOKEN) named = true;
+        }
+        if (!named) base.arg_names.len = 0;
+    }
+
+    // The words before the first name: static const unsigned long,
+    // struct point { ... }, size_t, [int]pair, T. Fills *base (a BASE,
+    // GENERIC or PARAM) and *storage. Where they end.
+    //
+    // A name is the type's name only if no type was seen before it (clc
+    // doesn't know every typedef: in "size_t n" n is the declared name
+    // because size_t came first).
+    size_t read_specs(Reader *r, size_t first, size_t end, Type *base, unsigned *storage) {
+        text.Token toks[..] = r.toks;
+        text.Token words[8];     // int, unsigned, long, ...
+        size_t word_count = 0;
+        bool have = false;       // a type was seen
+        size_t i = first;
+
+        memset(base, 0, sizeof *base);
+        base.kind = TY_BASE;
+        base.file = r.f;
+        base.first = first;
+        base.name = NO_TOKEN;
+        base.body = NO_TOKEN;
+        base.open = NO_TOKEN;
+        base.def_tok = NO_TOKEN;
+
+        while (i < end) {
+            const text.Token *t = &toks[i];
+            size_t after = skip_attr(toks, i, end);
+            if (after != i) {
+                i = after;
+                continue;
+            }
+            if (!have && text.is_punct(t, "[")) {         // [int, char *]record
+                size_t close = match_in(toks, i, end);
+                if (close + 1 >= end || toks[close + 1].kind != text.NAME) break;
+                base.kind = TY_GENERIC;
+                base.base = T_NAMED;
+                base.open = i;
+                base.name = close + 1;
+                read_args(r, i, close, base);
+                have = true;
+                i = close + 2;
+                continue;
+            }
+            if (t.kind != text.NAME) break;
+
+            unsigned s = storage_flag(t), q = qual_flag(t);
+            bool paren = i + 1 < end && text.is_punct(&toks[i + 1], "(");
+            if (s) {
+                *storage |= s;
+                i++;
+            } else if (q && !(q == TQ_ATOMIC && paren)) {
+                base.quals |= q;
+                i++;
+            } else if (is_builtin(t)) {
+                if (word_count < 8) words[word_count++] = *t;
+                have = true;
+                i++;
+            } else if (str.eq(t.text, "struct") || str.eq(t.text, "union") ||
+                       str.eq(t.text, "enum")) {
+                base.tag = str.eq(t.text, "struct") ? TAG_STRUCT :
+                           str.eq(t.text, "union") ? TAG_UNION : TAG_ENUM;
+                base.base = T_NAMED;
+                i++;
+                while (skip_attr(toks, i, end) != i) i = skip_attr(toks, i, end);
+                if (i < end && toks[i].kind == text.NAME) base.name = i++;
+                if (i < end && text.is_punct(&toks[i], "{")) {
+                    base.body = i;
+                    i = match_in(toks, i, end);
+                    if (i == end) r.failed = true;
+                    else i++;
+                }
+                have = true;
+            } else if (is_typeof_word(t) && paren) {     // typeof(x)
+                i = match_in(toks, i + 1, end);
+                if (i == end) r.failed = true;
+                else i++;
+                have = true;
+            } else if (have) {
+                break;                                   // the declared name
+            } else {
+                // a type's name: size_t, point, bitset.t, or T
+                int k = type_param(r, t);
+                if (k >= 0) {
+                    base.kind = TY_PARAM;
+                    base.index = (size_t)k;
+                    base.def_file = r.f;
+                    base.def_tok = r.generic.names[k];
+                }
+                base.base = T_NAMED;
+                base.name = i++;
+                have = true;
+            }
+        }
+        if (word_count) {
+            base.base = builtin_type(words[0..word_count], 0, word_count).base;
+            if (base.kind == TY_BASE && base.tag == TAG_NONE) base.name = NO_TOKEN;
+        }
+        base.end = i;
+        return i;
+    }
+
+    // const and attributes after a *: where they end.
+    size_t skip_quals(Reader *r, size_t i, size_t end, unsigned *quals) {
+        for (;;) {
+            size_t after = skip_attr(r.toks, i, end);
+            if (after != i) {
+                i = after;
+            } else if (i < end && qual_flag(&r.toks[i])) {
+                *quals |= qual_flag(&r.toks[i]);
+                i++;
+            } else {
+                return i;
+            }
+        }
+    }
+
+    // Is the ( at i a declarator in ( ): (*p), (x)? Else it starts a
+    // function's parameters: (int a), (), (void).
+    bool is_nested(Reader *r, size_t i, size_t end, Ctx ctx) {
+        if (i + 1 >= end) return false;
+        const text.Token *n = &r.toks[i + 1];
+        if (text.is_punct(n, "*") || text.is_punct(n, "(")) return true;
+        if (n.kind != text.NAME) return false;           // () ([int]pair p) (...)
+        if (ast.is_type_word(n) || is_builtin(n) || type_param(r, n) >= 0) return false;
+        if (ctx == D_NAMED) return true;
+        if (ctx == D_ABSTRACT) return false;
+        // int (cmp)(int): a name in ( ); int (size_t): a parameter
+        return i + 2 < end && text.is_punct(&r.toks[i + 2], ")") && std_type(n).base == T_UNKNOWN;
+    }
+
+    // A function's parameters: the ( at open, closed at close.
+    Type *read_params(Reader *r, size_t open, size_t close) {
+        Type *f = new_type(r, TY_FUNC);
+        f.first = open;
+        f.end = close + 1;
+        arena.Arena *mem = &the_prog.mem;
+        f.params = list.with(mem);
+        if (close == open + 1) return f;                             // ()
+        if (close == open + 2 && text.is_name(&r.toks[open + 1], "void")) {   // (void)
+            f.void_params = true;
+            return f;
+        }
+        size_t a = open + 1;
+        while (a <= close && !r.failed) {
+            size_t b = next_comma(r.toks, a, close);
+            if (b == a + 1 && text.is_punct(&r.toks[a], "...")) {
+                f.variadic = true;
+                a = b + 1;
+                continue;
+            }
+            TyName p;
+            if (!read_one(r, a, b, D_EITHER, &p)) break;
+            f.params.push(p);
+            a = b + 1;
+        }
+        return f;
+    }
+
+    // A type written before the name, with the base: int[..] f(void),
+    // const char *[..] names(void). It is there when [ comes right after
+    // the words (and their *). The type (base, if there is none); *after:
+    // where it ends.
+    Type *read_prefix(Reader *r, size_t i, size_t end, Type *base, size_t *after) {
+        text.Token toks[..] = r.toks;
+        unsigned q = 0;
+        size_t j = i;
+        while (j < end && text.is_punct(&toks[j], "*")) j = skip_quals(r, j + 1, end, &q);
+        *after = i;
+        if (!is_bracket(toks, j, end)) return base;
+        Type *t = base;
+        while (i < end && text.is_punct(&toks[i], "*")) {
+            Type *p = new_type(r, TY_POINTER);
+            p.elem = t;
+            p.first = i;
+            p.end = skip_quals(r, i + 1, end, &p.quals);
+            p.prefix = true;
+            i = p.end;
+            t = p;
+        }
+        // [..][3]: the last one is nearest to the base
+        Type *found[16];
+        size_t n = 0;
+        while (n < 16 && is_bracket(toks, i, end)) {
+            size_t close = match_in(toks, i, end);
+            if (close == end) {
+                r.failed = true;
+                break;
+            }
+            bool slice = close == i + 2 && text.is_punct(&toks[i + 1], "..");
+            Type *s = new_type(r, slice ? TY_SLICE : TY_ARRAY);
+            s.first = i;
+            s.end = close + 1;
+            s.prefix = true;
+            found[n++] = s;
+            i = close + 1;
+        }
+        for (size_t k = n; k-- > 0;) {
+            found[k].elem = t;
+            t = found[k];
+        }
+        *after = i;
+        return t;
+    }
+
+    // A declarator from *pos (not past end), for a name of type base:
+    //
+    //     * const        pointers: nearest to the base
+    //     name           or ( declarator ), or nothing
+    //     [3] [..] (int) arrays, slices, parameters: the first is nearest
+    //                    to the name
+    //
+    // A ( declarator ) is read last, with all of that as its base: that
+    // is how int (*p)[3] is a pointer to an array. Sets *name (if there
+    // is one) and moves *pos to where the declarator ends.
+    Type *read_declarator(Reader *r, size_t *pos, size_t end, Type *base, Ctx ctx,
+                          size_t *name) {
+        text.Token toks[..] = r.toks;
+        size_t i = *pos;
+        Type *t = base;
+
+        while (i < end && text.is_punct(&toks[i], "*")) {
+            Type *p = new_type(r, TY_POINTER);
+            p.elem = t;
+            p.first = i;
+            p.end = skip_quals(r, i + 1, end, &p.quals);
+            i = p.end;
+            t = p;
+        }
+
+        size_t open = NO_TOKEN, close = NO_TOKEN;
+        if (i < end && text.is_punct(&toks[i], "(") && is_nested(r, i, end, ctx)) {
+            open = i;
+            close = match_in(toks, i, end);
+            if (close == end) {
+                r.failed = true;
+                return t;
+            }
+            i = close + 1;
+        } else if (i < end && toks[i].kind == text.NAME && !is_attr_word(&toks[i])) {
+            *name = i++;
+        }
+
+        Type *found[16];
+        size_t n = 0;
+        while (i < end && n < 16 && !r.failed) {
+            Type *s;
+            size_t c;
+            if (is_bracket(toks, i, end)) {
+                c = match_in(toks, i, end);
+                if (c == end) break;
+                bool slice = c == i + 2 && text.is_punct(&toks[i + 1], "..");
+                s = new_type(r, slice ? TY_SLICE : TY_ARRAY);
+                s.first = i;
+                s.end = c + 1;
+            } else if (text.is_punct(&toks[i], "(")) {
+                c = match_in(toks, i, end);
+                if (c == end) break;
+                s = read_params(r, i, c);
+            } else {
+                break;
+            }
+            found[n++] = s;
+            i = c + 1;
+        }
+        for (size_t k = n; k-- > 0;) {
+            found[k].elem = t;
+            t = found[k];
+        }
+        *pos = i;
+
+        if (open != NO_TOKEN && !r.failed) {
+            size_t in = open + 1;
+            t.parens++;
+            t = read_declarator(r, &in, close, t, ctx, name);
+            if (in != close) r.failed = true;
+        }
+        return t;
+    }
+
+    // What follows a declarator up to end (its tail): nothing, = value,
+    // : width, or attributes. Sets n.tail_end and n.value. false for
+    // anything else (the declarator was not read to its end).
+    bool read_tail(Reader *r, TyName *n, size_t end) {
+        n.tail_end = end;
+        n.value = NO_TOKEN;
+        if (n.end == end) return true;
+        const text.Token *t = &r.toks[n.end];
+        if (!text.is_punct(t, "=") && !text.is_punct(t, ":") && !is_attr_word(t)) return false;
+        for (size_t i = n.end; i < end; i++) {
+            if (text.is_punct(&r.toks[i], "=")) {
+                n.value = i;
+                break;
+            }
+            if (text.is_open(&r.toks[i])) i = match_in(r.toks, i, end);
+        }
+        return true;
+    }
+
+    // One parameter, or a type with no name: its words, then its
+    // declarator. Tokens first .. end - 1. false if it can't be read.
+    bool read_one(Reader *r, size_t first, size_t end, Ctx ctx, TyName *out) {
+        Type base;
+        unsigned storage = 0;
+        size_t spec_end = read_specs(r, first, end, &base, &storage);
+        if (spec_end == first) r.failed = true;         // no type at all
+        if (r.failed) return false;
+
+        size_t pos;
+        Type *t = read_prefix(r, spec_end, end, copy(&base), &pos);
+        out.name = NO_TOKEN;
+        out.first = pos;
+        out.type = read_declarator(r, &pos, end, t, ctx, &out.name);
+        out.end = pos;
+        if (!read_tail(r, out, end)) r.failed = true;
+        if (ctx == D_ABSTRACT && pos != end) r.failed = true;
+        return !r.failed;
+    }
+
+}
+
+// Trees are made in prog's memory: call before reading any.
+void start(program.Program *prog) {
+    the_prog = prog;
+}
+
+// --- making types (not read from a file) ---
+
+Type *base_type(Base b) {                        // int
+    Type *t = made(TY_BASE, NULL);
+    t.base = b;
+    return t;
+}
+
+Type *named(Base b, const char *name) {          // size_t (name is kept)
+    Type *t = base_type(b);
+    t.text = name;
+    return t;
+}
+
+Type *pointer(Type *elem) { return made(TY_POINTER, elem); }   // elem *
+Type *array(Type *elem) { return made(TY_ARRAY, elem); }       // elem[]
+Type *slice(Type *elem) { return made(TY_SLICE, elem); }       // elem[..]
+
+// A copy of one node (to change it).
+Type *copy(const Type *t) {
+    Type *c = alloc(sizeof(Type));
+    *c = *t;
+    return c;
+}
+
+// --- values in [ ] ---
+
+// Can token t start a value in [ ] (a number, -1, (1 << 4))? (A name is
+// read as a type; a constant's name works as a value too.)
+bool value_start(const text.Token *t) {
+    if (t.kind == text.NUMBER || t.kind == text.CHAR) return true;
+    if (t.kind != text.PUNCT) return false;
+    return str.eq(t.text, "-") || str.eq(t.text, "+") || str.eq(t.text, "(") ||
+           str.eq(t.text, "~") || str.eq(t.text, "!");
+}
+
+// A value's tree: tokens first .. end - 1 of f.
+Type *value(program.File *f, size_t first, size_t end) {
+    Type *v = alloc(sizeof(Type));
+    v.kind = TY_VALUE;
+    v.file = f;
+    v.first = first;
+    v.end = end;
+    v.name = NO_TOKEN;
+    v.body = NO_TOKEN;
+    v.open = NO_TOKEN;
+    v.def_tok = NO_TOKEN;
+    return v;
+}
+
+// A value's text (c_names: with module names as C writes them).
+void value_text(const Type *t, bool c_names, str.Buf *b) {
+    program.File *f = t.file;
+    for (size_t i = t.first; i < t.end; i++) {
+        const char *r = c_names && i < f.replace.len ? f.replace[i] : NULL;
+        bool is_word = f.tokens[i].kind != text.PUNCT;
+        if (i > t.first && is_word && f.tokens[i - 1].kind != text.PUNCT) b.push(' ');
+        if (r) b.add(str.from_c(r));
+        else b.add(f.tokens[i].text);
+    }
+}
+
+// --- the reader ---
+
+// The declaration in tokens first .. end - 1 of f: up to its ; or, for a
+// function with a body, up to the {. generic: the generic it is in (its
+// type names, like T, are types), or NULL. false if clc can't read it.
+bool read_decl(program.File *f, ast.Node *generic, size_t first, size_t end, TyDecl *out) {
+    Reader r = { f, f.tokens, generic, false };
+    text.Token toks[..] = f.tokens;
+    memset(out, 0, sizeof *out);
+    out.file = f;
+    out.first = first;
+    out.end = end;
+    arena.Arena *mem = &the_prog.mem;
+    out.names = list.with(mem);
+
+    Type base;
+    size_t spec_end = read_specs(&r, first, end, &base, &out.storage);
+    if (r.failed) return false;
+    out.base = copy(&base);
+
+    // (a function with a body ends at its {, not with a ;)
+    size_t stop = end > first && text.is_punct(&toks[end - 1], ";") ? end - 1 : end;
+    size_t i = spec_end;
+    while (i < stop) {
+        // each name gets its own tree, on its own copy of the base
+        TyName n;
+        size_t after;
+        Type *t = read_prefix(&r, spec_end, stop, copy(&base), &after);
+        size_t pos = out.names.len == 0 ? after : i;
+        size_t part_end = next_comma(toks, pos, stop);
+        n.name = NO_TOKEN;
+        n.first = pos;
+        n.type = read_declarator(&r, &pos, part_end, t, D_NAMED, &n.name);
+        n.end = pos;
+        if (r.failed || !read_tail(&r, &n, part_end)) {
+            out.names.len = 0;
+            return false;
+        }
+        out.names.push(n);
+        i = part_end + 1;
+    }
+    return true;
+}
+
+// A type written without a name (a cast, sizeof, a type in [ ]): tokens
+// first .. end - 1. NULL if clc can't read it.
+Type *read_type(program.File *f, ast.Node *generic, size_t first, size_t end) {
+    Reader r = { f, f.tokens, generic, false };
+    TyName n;
+    if (!read_one(&r, first, end, D_ABSTRACT, &n)) return NULL;
+    return n.type;
+}
+
+// One parameter (int a, char *names[], int (*cmp)(int), int = with or
+// without a name): tokens first .. end - 1. false if clc can't read it.
+bool read_param(program.File *f, ast.Node *generic, size_t first, size_t end, TyName *out) {
+    Reader r = { f, f.tokens, generic, false };
+    return read_one(&r, first, end, D_EITHER, out);
+}
+
+// The declarations in a struct / union body, one per call: start with
+// *pos = the { + 1. Sets *first / *end (like read_decl takes them) and
+// moves *pos on. false at the }.
+bool next_field(program.File *f, size_t *pos, size_t *first, size_t *end) {
+    text.Token toks[..] = f.tokens;
+    size_t n = toks.len;
+    size_t i = *pos;
+    while (i < n && (toks[i].kind == text.DIRECTIVE || text.is_punct(&toks[i], ";"))) i++;
+    if (i >= n || toks[i].kind == text.END || text.is_punct(&toks[i], "}")) return false;
+    *first = i;
+    for (; i < n && toks[i].kind != text.END; i++) {
+        if (text.is_punct(&toks[i], ";")) {
+            i++;
+            break;
+        }
+        if (text.is_punct(&toks[i], "}")) break;
+        if (text.is_open(&toks[i])) i = match_in(toks, i, n);
+    }
+    *end = i;
+    *pos = i;
+    return true;
+}
+
+// Does t have a c-like type in it: a slice, a generic struct, or a
+// generic's type name (T)?
+bool is_clike(const Type *t) {
+    for (; t; t = t.elem) {
+        if (t.kind == TY_SLICE || t.kind == TY_GENERIC || t.kind == TY_PARAM) return true;
+        for (size_t k = 0; k < t.params.len; k++) {
+            if (is_clike(t.params[k].type)) return true;
+        }
+    }
+    return false;
+}

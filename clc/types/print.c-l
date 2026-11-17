@@ -1,0 +1,602 @@
+// The printer: a tree and a name -> C (int (*p)[3]), or the way it was
+// written, or in words ("pointer to int").
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#include <string.h>
+
+enum {
+    TY_C = 1,       // as C: slices and generic structs are their version
+                    // names (slice__int, pair__int), module names their C
+                    // names; without it: as written (int[..], [int]pair)
+    TY_FULL = 2,    // everything that was written: static, attributes,
+                    // parameter names and default values. Without it only
+                    // the type: const char *, int (*)(const char *, ...)
+    TY_MEANT = 4,   // names by what they mean (filled in), not as
+                    // written: point p is "struct point", t is
+                    // "bitset.t", long unsigned is "unsigned long"; with
+                    // TY_C: point, cl_module_bitset_t. No const. Function
+                    // types stay as written (their C text).
+    TY_QUALS = 8,   // with TY_MEANT: const and volatile are written, on
+                    // every level (a version's types: const char *)
+    TY_EMIT = 16,   // the C declaration that goes into the C output, for a
+                    // tree whose names are filled in: names by what they
+                    // mean, const kept, parameters with their names (no
+                    // default values), slices and generic structs as their
+                    // versions. An array's size is copied from its tokens
+                    // (see set_writer).
+};
+
+// Writing C (TY_EMIT), the printer copies some tokens: an array's size.
+// While a writer is set, it writes them (with the rewrites inside them).
+// It returns false for tokens it leaves to the printer.
+typedef bool Writer(void *ctx, program.File *f, size_t first, size_t end, str.Buf *out);
+
+static {
+
+    // (only inside the printer) writing a type that is before the name:
+    // the int[..] of int[..] f(void)
+    #define TY_IN_PREFIX 256
+    // (only inside the printer) storage words without inline
+    #define TY_NO_INLINE 512
+    // (only inside the printer, TY_EMIT) parameters without their names:
+    // a function type inside another type
+    #define TY_NO_NAMES 1024
+
+    Writer *writer;
+    void *writer_ctx;
+
+    // What token i of f is written as: itself, or with TY_C its C text
+    // (f.replace). false: it is not written (a default value, or replaced
+    // by nothing). A type alone (no TY_FULL) has all its tokens: one
+    // replaced by nothing is written as itself.
+    bool token_text(program.File *f, size_t i, int flags, str.Str *out) {
+        if (flags & TY_C) {
+            bool full = flags & TY_FULL;
+            const char *r = i < f.replace.len ? f.replace[i] : NULL;
+            bool gone = r && !*r;
+            if (full && (gone || (i < f.hidden.len && f.hidden[i]))) return false;
+            if (r && !gone) {
+                // (in static { } an item's first token is "static int":
+                // the static is not the type)
+                if (!full && strncmp(r, "static ", 7) == 0) r += 7;
+                *out = str.from_c(r);
+                return true;
+            }
+        }
+        *out = f.tokens[i].text;
+        return true;
+    }
+
+    // Tokens first .. end - 1 of f as they were written, with the text
+    // between them (spaces, comments).
+    void add_tokens(str.Buf *b, program.File *f, size_t first, size_t end, int flags) {
+        bool any = false;
+        for (size_t i = first; i < end; i++) {
+            str.Str s;
+            if (!token_text(f, i, flags, &s)) continue;
+            if (any) {
+                str.Str prev = f.tokens[i - 1].text;
+                const char *gap = prev.ptr + prev.len;
+                b.add(gap[0..(size_t)(f.tokens[i].text.ptr - gap)]);
+            }
+            b.add(s);
+            any = true;
+        }
+    }
+
+    void add_quals(str.Buf *b, unsigned quals) {
+        if (quals & TQ_CONST) text_add(b, "const");
+        if (quals & TQ_VOLATILE) text_add(b, "volatile");
+        if (quals & TQ_RESTRICT) text_add(b, "restrict");
+        if (quals & TQ_ATOMIC) text_add(b, "_Atomic");
+    }
+
+    // A base's words that are not the type: static, inline, attributes.
+    void add_storage_words(str.Buf *b, const Type *t, int flags) {
+        text.Token toks[..] = t.file.tokens;
+        for (size_t i = t.first; i < t.end; i++) {
+            size_t after = skip_attr(toks, i, t.end);
+            if (after != i) {
+                if (b.len) b.push(' ');
+                add_tokens(b, t.file, i, after, flags);
+                i = after - 1;
+            } else if (storage_flag(&toks[i])) {
+                if ((flags & TY_NO_INLINE) && storage_flag(&toks[i]) == TS_INLINE) continue;
+                text_add(b, toks[i].text);
+            } else if (text.is_open(&toks[i])) {
+                i = match_in(toks, i, t.end);
+            }
+        }
+    }
+
+    // A base's type words alone: unsigned long, struct point, size_t (no
+    // static, const, attributes or struct body).
+    void add_type_words(str.Buf *b, const Type *t, int flags) {
+        text.Token toks[..] = t.file.tokens;
+        for (size_t i = t.first; i < t.end; i++) {
+            const text.Token *k = &toks[i];
+            size_t after = skip_attr(toks, i, t.end);
+            if (after != i) {
+                i = after - 1;
+                continue;
+            }
+            if (storage_flag(k)) continue;
+            if (qual_flag(k) && !(i + 1 < t.end && text.is_punct(&toks[i + 1], "("))) continue;
+            if (text.is_punct(k, "{")) {
+                i = match_in(toks, i, t.end);
+                continue;
+            }
+            str.Str s;
+            if (token_text(t.file, i, flags, &s)) text_add(b, s);
+        }
+    }
+
+    // The base at the end of t's tree (through pointers, arrays, ...).
+    const Type *leaf_of(const Type *t) {
+        while (t.elem) t = t.elem;
+        return t;
+    }
+
+    // The C name of a generic struct's version ([int]pair: pair__int)
+    // into *out, or false if its struct is not found.
+    bool version_name(const Type *t, str.Buf *out) {
+        program.File *owner;
+        ast.Node *def = generic_lookup(t.file, t.name, true, &owner);
+        if (!def || def.names.len != t.args.len) return false;
+        [str.Buf]list.List names = {};
+        for (size_t k = 0; k < t.args.len; k++) {
+            str.Buf b = {};
+            print_type(t.args[k], "", TY_C, &b);
+            names.push(b);
+        }
+        version_name_of_texts(owner, def, names, out);
+        for (size_t k = 0; k < names.len; k++) names[k].free();
+        names.free();
+        return true;
+    }
+
+    // The generic ([T] ...) of g whose definition holds token tok, or NULL.
+    ast.Node *generic_at(program.File *g, size_t tok) {
+        for (size_t i = 0; g.tree && i < g.tree.kids.len; i++) {
+            ast.Node *d = g.tree.kids[i];
+            if (d.kind == ast.GENERIC_DEF && tok >= d.first && tok <= d.last) return d;
+        }
+        return NULL;
+    }
+
+    bool is_tag_word(const text.Token *t) {
+        return text.is_name(t, "struct") || text.is_name(t, "union") || text.is_name(t, "enum");
+    }
+
+    // A slice's C name (slice__int) for its element's C text.
+    void add_slice_name(str.Str elem, str.Buf *b) {
+        str.Buf name = {};
+        slice_version_name(elem, &name);
+        b.add(name);
+        name.free();
+    }
+
+    // TY_MEANT: a leaf by what its names mean. b is empty.
+    void meant_leaf(const Type *t, int flags, str.Buf *b) {
+        bool c = flags & TY_C;
+        int sub = flags & (TY_C | TY_MEANT | TY_QUALS | TY_EMIT);   // for the types in it
+        if (t.kind == TY_SLICE) {                        // int[..], slice__int
+            str.Buf elem = {};
+            print_type(t.elem, "", sub, &elem);
+            if (c && slice_generic("slice")) {
+                add_slice_name(elem, b);
+            } else {
+                b.add(elem);
+                b.add("[..]");
+            }
+            elem.free();
+            return;
+        }
+        if ((flags & TY_QUALS) && t.quals) {
+            add_quals(b, t.quals);
+            b.push(' ');
+        }
+        if (t.kind == TY_PARAM) {                        // T
+            b.add(t.file.tokens[t.name].text);
+            return;
+        }
+        if (t.kind == TY_VALUE) {                        // 4
+            value_text(t, c, b);
+            return;
+        }
+        ast.Node *def = t.kind == TY_GENERIC && t.def_file ? generic_at(t.def_file, t.def_tok) : NULL;
+        if (t.kind == TY_GENERIC && !def && t.file && t.name != NO_TOKEN) {
+            // [double]show: a generic function's version given in [ ]
+            str.Str n = t.file.tokens[t.name].text;
+            if (c) {
+                b.add(n);
+                for (size_t k = 0; k < t.args.len; k++) {
+                    b.push('_');
+                    print_type(t.args[k], "", sub, b);
+                }
+            } else {
+                b.push('[');
+                for (size_t k = 0; k < t.args.len; k++) {
+                    if (k) b.add(", ");
+                    print_type(t.args[k], "", sub, b);
+                }
+                b.push(']');
+                b.add(n);
+            }
+        } else if (t.kind == TY_GENERIC && !def) {
+            b.push('?');
+        } else if (t.kind == TY_GENERIC && c) {          // pair__int
+            [str.Buf]list.List names = {};
+            for (size_t k = 0; k < t.args.len; k++) {
+                str.Buf a = {};
+                print_type(t.args[k], "", sub, &a);
+                names.push(a);
+            }
+            version_name_of_texts(t.def_file, def, names, b);
+            for (size_t k = 0; k < names.len; k++) names[k].free();
+            names.free();
+        } else if (t.kind == TY_GENERIC) {               // [int, char *]record
+            b.push('[');
+            for (size_t k = 0; k < t.args.len; k++) {
+                if (k) b.add(", ");
+                print_type(t.args[k], "", sub, b);
+            }
+            b.push(']');
+            b.add(t.def_file.tokens[t.def_tok].text);
+        } else if (t.def_file && t.def_tok != NO_TOKEN) {
+            // a struct / union / enum or a typedef, by its declaration
+            program.File *g = t.def_file;
+            text.Token toks[..] = g.tokens;
+            str.Str n = toks[t.def_tok].text;
+            const text.Token *word = t.def_tok > 0 && is_tag_word(&toks[t.def_tok - 1])
+                ? &toks[t.def_tok - 1] : NULL;
+            if (c && g.module.len) {                     // cl_module_bitset_t
+                b.add("cl_module_");
+                b.add(g.c_module);
+                b.push('_');
+            } else if (word && (!c || g.is_header)) {
+                // struct point; for C in c-like files the name alone (it
+                // has its typedef)
+                b.add(word.text);
+                b.push(' ');
+            }
+            if (!c && g.module.len) {                    // bitset.t
+                b.add(g.module);
+                b.push('.');
+            }
+            b.add(n);
+        } else if (t.text) {                             // size_t
+            b.add(str.from_c(t.text));
+        } else if (t.file && t.name != NO_TOKEN && t.tag == TAG_NONE && !t.def_file) {
+            b.add(t.file.tokens[t.name].text);           // uint64_t, FILE
+        } else if (t.base == T_NAMED || t.base == T_UNKNOWN) {
+            if ((flags & TY_EMIT) && t.file && t.end > t.first) {
+                add_type_words(b, t, TY_C);              // typeof(x): as written
+            } else {
+                b.push('?');
+            }
+        } else {                                         // unsigned long
+            b.add(str.from_c(c ? base_c_name(t.base) : base_text(t.base)));
+        }
+    }
+
+    // The words before a declarator: the base (const char, struct point,
+    // [int]pair), or what is written in its place: a slice's C name
+    // (slice__int), a type before the name (int[..]). b is empty.
+    void leaf_text(const Type *t, int flags, str.Buf *b) {
+        bool full = flags & TY_FULL;
+        if (flags & TY_MEANT) {
+            meant_leaf(t, flags, b);
+            return;
+        }
+        if (!(flags & TY_C) && t.kind != TY_BASE && t.kind != TY_GENERIC && t.kind != TY_PARAM) {
+            print_type(t, "", flags | TY_IN_PREFIX, b);   // int[..]
+            return;
+        }
+        if (t.kind == TY_SLICE) {                        // slice__int
+            str.Buf elem = {};
+            print_type(t.elem, "", TY_C, &elem);
+            const Type *base = leaf_of(t);
+            if (full && base.file) add_storage_words(b, base, flags);
+            if (slice_generic("slice")) {
+                str.Buf name = {};
+                slice_version_name(elem, &name);
+                text_add(b, name);
+                name.free();
+            } else {
+                text_add(b, "slice__?");
+            }
+            elem.free();
+            return;
+        }
+        if (t.kind == TY_VALUE) {                        // 4
+            value_text(t, flags & TY_C, b);
+            return;
+        }
+        if (!t.file) {                                   // a made type
+            add_quals(b, t.quals);
+            const char *name = t.text ? t.text : t.base == T_UNKNOWN ? "?" : base_c_name(t.base);
+            text_add(b, str.from_c(name));
+            return;
+        }
+        str.Buf version = {};
+        bool has_version = t.kind == TY_GENERIC && (flags & TY_C) && version_name(t, &version);
+        if (has_version) {                               // pair__int
+            if (full) add_storage_words(b, t, flags);
+            add_quals(b, t.quals);
+            text_add(b, version);
+        } else if (full) {
+            add_tokens(b, t.file, t.first, t.end, flags);
+        } else if (t.kind == TY_GENERIC) {               // [int, char *]record
+            add_quals(b, t.quals);
+            if (b.len) b.push(' ');
+            b.push('[');
+            for (size_t k = 0; k < t.args.len; k++) {
+                if (k) b.add(", ");
+                print_type(t.args[k], "", flags & ~TY_IN_PREFIX, b);
+            }
+            b.push(']');
+            b.add(t.file.tokens[t.name].text);
+        } else {
+            add_quals(b, t.quals);
+            add_type_words(b, t, flags);
+        }
+        version.free();
+    }
+
+    void add_leaf(const Type *t, int flags, str.Buf *out) {
+        str.Buf b = {};
+        leaf_text(t, flags, &b);
+        out.add(b);
+        b.free();
+    }
+
+    // Puts before / after around d.
+    void wrap(str.Buf *d, str.Str before, str.Str after) {
+        str.Buf n = {};
+        n.add(before);
+        n.add(*d);
+        n.add(after);
+        d.free();
+        *d = n;
+    }
+
+    // A name's tail: = 1, : 3, attributes (in C: no default value).
+    void add_tail(program.File *f, const TyName *n, int flags, str.Buf *out) {
+        str.Buf tail = {};
+        if (n.tail_end > n.end) add_tokens(&tail, f, n.end, n.tail_end, flags);
+        if (tail.len) {
+            out.push(' ');
+            out.add(tail);
+        }
+        tail.free();
+    }
+
+    // A function's parameters: (int a, char *b), (void), (int, ...).
+    void add_params(const Type *t, str.Buf *d, int flags) {
+        int sub = (flags & ~TY_IN_PREFIX) | TY_NO_NAMES;
+        d.push('(');
+        if (t.void_params) d.add("void");
+        for (size_t k = 0; k < t.params.len; k++) {
+            const TyName *p = &t.params[k];
+            if (k) d.add(", ");
+            if (flags & TY_EMIT) {                       // with its name
+                str.Str name = {};
+                if (p.name != NO_TOKEN && !(flags & TY_NO_NAMES)) name = t.file.tokens[p.name].text;
+                print_type(p.type, name, sub, d);
+                continue;
+            }
+            if (!(flags & TY_FULL)) {
+                print_type(p.type, "", sub, d);
+                continue;
+            }
+            str.Buf pd = {};
+            if (p.name != NO_TOKEN) add_tokens(&pd, t.file, p.name, p.name + 1, sub);
+            int pf = sub;
+            const Type *leaf = add_declarator(p.type, &pd, &pf);
+            add_with_leaf(leaf, &pd, pf, d);
+            add_tail(t.file, p, sub, d);
+            pd.free();
+        }
+        if (t.variadic) d.add(t.params.len ? ", ..." : "...");
+        d.push(')');
+    }
+
+    // Is t the end of a declarator: written as words before it?
+    bool is_leaf(const Type *t, int flags) {
+        if (t.kind == TY_BASE || t.kind == TY_GENERIC || t.kind == TY_PARAM || t.kind == TY_VALUE) {
+            return true;
+        }
+        if (flags & TY_C) return t.kind == TY_SLICE;
+        return t.prefix && !(flags & (TY_IN_PREFIX | TY_MEANT));
+    }
+
+    // Writes t's declarator around d (the name, and what is nearer to it
+    // than t), the reader's steps backwards:
+    //     d = "p", t = pointer to array [3] of int  ->  "(*p)[3]"
+    // The leaf: the type whose words come before the declarator
+    // (*flagp: how to write it; inside a function type TY_MEANT ends).
+    const Type *add_declarator(const Type *t, str.Buf *d, int *flagp) {
+        bool star = false;           // d starts with a *
+        int flags = *flagp;
+        const Type *top = t;
+        for (;;) {
+            *flagp = flags;
+            bool leaf = is_leaf(t, flags);
+            // ( ) as written (a type alone: only the needed ones);
+            // (*p)[3] and (*f)(int) need them
+            int parens = (flags & TY_FULL) ? t.parens : 0;
+            if (!leaf && star && t.kind != TY_POINTER && parens == 0) parens = 1;
+            if (leaf && t.kind == TY_SLICE) parens = 0;     // slice__int *p
+            for (int k = 0; k < parens; k++) wrap(d, "(", ")");
+            if (parens) star = false;
+            if (leaf) return t;
+
+            switch (t.kind) {
+            case TY_POINTER: {
+                str.Buf s = {};
+                if ((flags & TY_FULL) && t.file) {
+                    add_tokens(&s, t.file, t.first, t.end, flags);
+                } else {
+                    // (restrict doesn't change a type, and headers differ)
+                    s.push('*');
+                    if (flags & TY_EMIT) {
+                        add_quals(&s, t.quals);
+                    } else if (!(flags & TY_MEANT) || (flags & TY_QUALS)) {
+                        add_quals(&s, t.quals & ~(unsigned)TQ_RESTRICT);
+                    }
+                }
+                if (d.len && s.len && is_word_char(s[s.len - 1])) s.push(' ');
+                wrap(d, s, "");
+                s.free();
+                star = true;
+                break;
+            }
+            case TY_ARRAY:
+                if (!t.file) {
+                    d.add("[]");
+                } else if (!(flags & TY_EMIT)) {
+                    add_tokens(d, t.file, t.first, t.end, flags);
+                } else if (!writer || !writer(writer_ctx, t.file, t.first, t.end, d)) {
+                    add_tokens(d, t.file, t.first, t.end, TY_C | TY_FULL);
+                }
+                star = false;
+                break;
+            case TY_SLICE:
+                d.add("[..]");
+                star = false;
+                break;
+            case TY_FUNC:
+                if ((flags & TY_MEANT) && !(flags & TY_EMIT)) flags = TY_C;   // as its C text
+                // (only the declared function's parameters have names)
+                add_params(t, d, t == top ? flags : flags | TY_NO_NAMES);
+                star = false;
+                break;
+            default:
+                break;
+            }
+            t = t.elem;
+        }
+    }
+
+    // The leaf's words, then the declarator: "int" + "(*p)[3]".
+    void add_with_leaf(const Type *leaf, str.Buf *d, int flags, str.Buf *out) {
+        size_t start = out.len;
+        add_leaf(leaf, flags, out);
+        if (!d.len) return;
+        if (out.len > start && (*d)[0] != '[') out.push(' ');
+        out.add(*d);
+    }
+
+    void print_type(const Type *t, str.Str name, int flags, str.Buf *out) {
+        str.Buf d = {};
+        d.add(name);
+        const Type *leaf = add_declarator(t, &d, &flags);
+        add_with_leaf(leaf, &d, flags & ~TY_IN_PREFIX, out);
+        d.free();
+    }
+
+    int print_flags(int flags) {
+        flags &= TY_C | TY_FULL | TY_MEANT | TY_QUALS | TY_EMIT;
+        if (flags & TY_EMIT) flags = TY_EMIT | TY_C | TY_MEANT | TY_QUALS;
+        return flags;
+    }
+
+}
+
+void set_writer(Writer *fn, void *ctx) {
+    writer = fn;
+    writer_ctx = ctx;
+}
+
+// Writes type t with a name (empty: none): int (*name)[3].
+void print(const Type *t, str.Str name, int flags, str.Buf *out) {
+    print_type(t, name, print_flags(flags), out);
+}
+
+// The same in two parts: the words before the declarator ("int"), and
+// the declarator ("(*name)[3]"). int a, *b; is one leaf, two declarators.
+void print_parts(const Type *t, str.Str name, int flags, str.Buf *leaf, str.Buf *declarator) {
+    flags = print_flags(flags);
+    declarator.add(name);
+    const Type *l = add_declarator(t, declarator, &flags);
+    add_leaf(l, flags & ~TY_IN_PREFIX, leaf);
+}
+
+// The words of a declaration that are not its type: static, typedef,
+// inline (not if no_inline), attributes. base: the declaration's.
+void storage_words(const Type *base, bool no_inline, str.Buf *out) {
+    if (base && base.file) {
+        add_storage_words(out, base, TY_C | TY_FULL | (no_inline ? TY_NO_INLINE : 0));
+    }
+}
+
+// A whole declaration as it was written: static int a = 1, *b;
+void print_decl(const TyDecl *d, str.Buf *out) {
+    int flags = TY_FULL;
+    if (!d.names.len) add_leaf(d.base, flags, out);
+    for (size_t k = 0; k < d.names.len; k++) {
+        const TyName *n = &d.names[k];
+        str.Buf nd = {};
+        if (n.name != NO_TOKEN) add_tokens(&nd, d.file, n.name, n.name + 1, flags);
+        int nf = flags;
+        const Type *leaf = add_declarator(n.type, &nd, &nf);
+        if (k == 0) {
+            add_with_leaf(leaf, &nd, nf, out);
+        } else {
+            out.add(", ");
+            out.add(nd);
+        }
+        add_tail(d.file, n, flags, out);
+        nd.free();
+    }
+    if (d.end > d.first && text.is_punct(&d.file.tokens[d.end - 1], ";")) out.push(';');
+}
+
+// The tree in words: "array [3] of pointer to function (char) returning
+// pointer to int".
+void describe(const Type *t, str.Buf *out) {
+    for (;;) {
+        switch (t.kind) {
+        case TY_POINTER:
+            if (t.quals) {
+                add_quals(out, t.quals);
+                out.push(' ');
+            }
+            out.add("pointer to ");
+            break;
+        case TY_ARRAY:
+            out.add("array ");
+            if (t.file && t.end > t.first + 2) {
+                add_tokens(out, t.file, t.first, t.end, 0);
+                out.push(' ');
+            }
+            out.add("of ");
+            break;
+        case TY_SLICE:
+            out.add("slice of ");
+            break;
+        case TY_FUNC:
+            out.add("function (");
+            if (t.void_params) out.add("void");
+            for (size_t k = 0; k < t.params.len; k++) {
+                if (k) out.add(", ");
+                describe(t.params[k].type, out);
+            }
+            if (t.variadic) out.add(t.params.len ? ", ..." : "...");
+            out.add(") returning ");
+            break;
+        default: {
+            add_leaf(t, 0, out);
+            if (t.kind == TY_PARAM) out.add(" (a type name)");
+            return;
+        }
+        }
+        t = t.elem;
+    }
+}
