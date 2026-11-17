@@ -4,6 +4,7 @@
 //     clc -tokens file.c-l     the tokens, like the old clc -tokens
 //     clc -parse file.c-l      the tree of the file alone (no imports,
 //                              macros not expanded), like the old one's
+//     clc -facts               what clc knows about the platform
 #include <stdio.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@
 #import text
 #import diag
 #import ast
+#import platform
 
 // clc -tokens: one line per token: line:col KIND text
 int print_tokens(const char *path_c) {
@@ -80,6 +82,17 @@ int print_tree(const char *path_c) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "-facts") == 0) {
+        platform.print(platform.facts(), stdout);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "-header") == 0) {     // (to test clc)
+        str.Buf got = {};
+        bool ok = platform.header_text(str.from_c(argv[2]), &got);
+        fwrite(got.ptr, 1, got.len, stdout);
+        got.free();
+        return ok ? 0 : 1;
+    }
     if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
     if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
     fprintf(stderr, "usage: clc -tokens|-parse <file.c-l>   (the new clc can't do more yet)\n");

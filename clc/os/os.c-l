@@ -1,0 +1,233 @@
+// os: what clc needs from the system that C doesn't have (full paths,
+// folders, file times, running a program), for POSIX systems (Linux,
+// macOS, the BSDs) and Windows. Everything else in clc is plain C.
+//
+// Paths are strings (str.Str); a path given back uses / on every system.
+#module os
+
+#import std/str
+#import std/list
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <direct.h>
+#include <process.h>
+#else
+#include <dirent.h>
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+static {
+
+    #define PATH_LEN 4096
+
+    // s with a '\0' after it, in buf (false if it doesn't fit)
+    bool c_path(str.Str s, char *buf, size_t size) {
+        if (s.len >= size || (s.len && memchr(s.ptr, '\0', s.len))) return false;
+        if (s.len) memcpy(buf, s.ptr, s.len);
+        buf[s.len] = '\0';
+        return true;
+    }
+
+    // C string p into *out (replacing it), with / for \ (Windows).
+    void set_path(str.Buf *out, const char *p) {
+        out.clear();
+        out.add(str.from_c(p));
+        for (size_t i = 0; i < out.len; i++) {
+            if ((*out)[i] == '\\') (*out)[i] = '/';
+        }
+    }
+
+    // 1: a file, 2: a folder, 0: neither (or not there).
+    int what_is(str.Str path) {
+        char p[PATH_LEN];
+        if (!c_path(path, p, sizeof p)) return 0;
+    #if defined(_WIN32)
+        struct _stat64 st;
+        if (_stat64(p, &st) != 0) return 0;
+        if (st.st_mode & _S_IFDIR) return 2;
+        return (st.st_mode & _S_IFREG) ? 1 : 0;
+    #else
+        struct stat st;
+        if (stat(p, &st) != 0) return 0;
+        if (S_ISDIR(st.st_mode)) return 2;
+        return S_ISREG(st.st_mode) ? 1 : 0;
+    #endif
+    }
+
+    // name (in folder dir) into *out if it ends with ending, doesn't
+    // start with . and is a file
+    void add_if_file(str.Str dir, str.Str name, str.Str ending, [str.Buf]list.List *out) {
+        if (name.len <= ending.len || name[0] == '.' || !str.ends_with(name, ending)) return;
+        str.Buf path = {};
+        path.add(dir);
+        path.push('/');
+        path.add(name);
+        bool file = what_is(path) == 1;
+        path.free();
+        if (file) {
+            str.Buf b = {};
+            b.add(name);
+            out.push(b);
+        }
+    }
+
+}
+
+// The full path of path, with no . or .. or links in it, into *out
+// (replacing it). false if there is nothing at path.
+bool real_path(str.Str path, str.Buf *out) {
+    char p[PATH_LEN];
+    if (!c_path(path, p, sizeof p)) return false;
+#if defined(_WIN32)
+    if (!what_is(path)) return false;
+    char full[PATH_LEN];
+    if (!_fullpath(full, p, sizeof full)) return false;
+    set_path(out, full);
+    return true;
+#else
+    char *r = realpath(p, NULL);
+    if (!r) return false;
+    set_path(out, r);
+    free(r);
+    return true;
+#endif
+}
+
+// Is there a file (not a folder) at path?
+bool is_file(str.Str path) {
+    return what_is(path) == 1;
+}
+
+// Is there a folder at path?
+bool is_dir(str.Str path) {
+    return what_is(path) == 2;
+}
+
+// When the file at path was last changed (seconds) and its size. false
+// if it isn't there.
+bool stamp(str.Str path, long long *time, long long *size) {
+    char p[PATH_LEN];
+    if (!c_path(path, p, sizeof p)) return false;
+#if defined(_WIN32)
+    struct _stat64 st;
+    if (_stat64(p, &st) != 0) return false;
+#else
+    struct stat st;
+    if (stat(p, &st) != 0) return false;
+#endif
+    *time = (long long)st.st_mtime;
+    *size = (long long)st.st_size;
+    return true;
+}
+
+// Makes the folder at path (its parent must be there). true if it is
+// there now.
+bool make_dir(str.Str path) {
+    char p[PATH_LEN];
+    if (!c_path(path, p, sizeof p)) return false;
+#if defined(_WIN32)
+    _mkdir(p);
+#else
+    mkdir(p, 0755);
+#endif
+    return is_dir(path);
+}
+
+// This program's process number (for names of temporary files).
+int pid() {
+#if defined(_WIN32)
+    return _getpid();
+#else
+    return (int)getpid();
+#endif
+}
+
+// Runs command (with the system's shell); what it prints is read from
+// the FILE * given back (NULL if it can't run). Finish with run_end.
+FILE *run(str.Str command) {
+    str.Buf c = {};
+    c.add(command);
+    c.push('\0');
+#if defined(_WIN32)
+    FILE *f = _popen(c.ptr, "r");
+#else
+    FILE *f = popen(c.ptr, "r");
+#endif
+    c.free();
+    return f;
+}
+
+// After run: its exit status (0: it went well).
+int run_end(FILE *f) {
+#if defined(_WIN32)
+    return _pclose(f);
+#else
+    return pclose(f);
+#endif
+}
+
+// This program's own full path into *out. false if the system can't
+// tell (argv0: the program's name as it was started, tried last).
+bool exe_path(const char *argv0, str.Buf *out) {
+#if defined(_WIN32)
+    char buf[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, buf, sizeof buf);
+    if (n > 0 && n < sizeof buf) {
+        set_path(out, buf);
+        return true;
+    }
+#elif defined(__APPLE__)
+    char buf[PATH_LEN];
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0 && real_path(str.from_c(buf), out)) {
+        return true;
+    }
+#elif defined(__linux__)
+    if (real_path("/proc/self/exe", out)) return true;
+#endif
+    if (argv0 && strchr(argv0, '/')) return real_path(str.from_c(argv0), out);
+    return false;
+}
+
+// The names of the files in folder dir whose names end with ending (not
+// starting with .), sorted (by their bytes), added to *out. Each is a
+// new Buf (free them). false if the folder can't be read.
+bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
+    size_t first = out.len;
+    char p[PATH_LEN];
+    if (!c_path(dir, p, sizeof p - 4)) return false;
+#if defined(_WIN32)
+    strcat(p, "/*");
+    WIN32_FIND_DATAA e;
+    HANDLE h = FindFirstFileA(p, &e);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        add_if_file(dir, str.from_c(e.cFileName), ending, out);
+    } while (FindNextFileA(h, &e));
+    FindClose(h);
+#else
+    DIR *d = opendir(p);
+    if (!d) return false;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) add_if_file(dir, str.from_c(e.d_name), ending, out);
+    closedir(d);
+#endif
+    // by their bytes (like strcmp): insertion sort, a folder is small
+    for (size_t i = first + 1; i < out.len; i++) {
+        str.Buf x = (*out)[i];
+        size_t j = i;
+        while (j > first && str.cmp((*out)[j - 1], x) > 0) {
+            (*out)[j] = (*out)[j - 1];
+            j--;
+        }
+        (*out)[j] = x;
+    }
+    return true;
+}

@@ -1,0 +1,182 @@
+// System headers: #include <stdio.h> and the like. clc learns their types
+// by asking the C compiler to expand the header (cc -E: all of stdio.h's
+// declarations as plain C) and reading that. The text is cached per
+// compiler and header, with the header files it came from: if one of
+// them changes (time or size), it is expanded again.
+//
+// MSVC is not asked yet (its system types stay unknown).
+#module platform
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#import os
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // The cache file starts with this line, then one line per header file
+    // the text came from ("dep <time> <size> <path>"), then "text", then
+    // the expanded text itself.
+    #define CACHE_VERSION "clc-system-header 1"
+
+    // Only plain header names (no spaces, quotes, ...): they go into a
+    // shell command.
+    bool safe_name(str.Str name) {
+        if (!name.len) return false;
+        for (size_t i = 0; i < name.len; i++) {
+            char c = name[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || (c && strchr("_./-+", c)))) {
+                return false;
+            }
+        }
+        return !str.contains(name, "..");
+    }
+
+    // The cache file for header name, into *out.
+    bool cache_file(Facts *p, str.Str name, str.Buf *out) {
+        if (!cache_dir(out)) return false;
+        str.Buf key = {};
+        key.add(p.key);
+        key.push('|');
+        key.add(name);
+        char leaf[48];
+        snprintf(leaf, sizeof leaf, "/hdr-%016llx.txt", text_hash(key));
+        key.free();
+        out.add(str.from_c(leaf));
+        return true;
+    }
+
+    // The cached text into *out, if every header file it came from is
+    // unchanged.
+    bool read_cache(str.Str path, str.Buf *out) {
+        char data[..] = file.read_all(path);
+        if (!data.ptr) return false;
+        str.Str rest = data;
+        str.Str line;
+        bool ok = str.next(&rest, "\n", &line) && str.eq(line, CACHE_VERSION);
+        while (ok && str.starts_with(rest, "dep ")) {
+            if (!str.next(&rest, "\n", &line)) {
+                ok = false;
+                break;
+            }
+            // dep <time> <size> <path>
+            str.Str fields = line[4..], time_s, size_s;
+            int64_t want_time, want_size;
+            long long time, size;
+            ok = str.cut(fields, " ", &time_s, &fields) &&
+                 str.cut(fields, " ", &size_s, &fields) &&
+                 str.to_int(time_s, &want_time) && str.to_int(size_s, &want_size) &&
+                 os.stamp(fields, &time, &size) && time == want_time && size == want_size;
+        }
+        ok = ok && str.starts_with(rest, "text\n");
+        if (ok) {
+            out.clear();
+            out.add(rest[5..]);
+        }
+        mem.free(data.ptr);
+        return ok;
+    }
+
+    // "# 12 "/usr/include/stdio.h" 2 3": the path into deps (once).
+    void add_dep(str.Buf *deps, str.Str line) {
+        size_t q = str.find_char(line, '"');
+        if (q == str.NONE) return;
+        str.Str after = line[q + 1..];
+        size_t e = str.find_char(after, '"');
+        if (e == str.NONE || (after.len && after[0] == '<')) return;   // <built-in>
+        str.Str path = after[0..e];
+        long long time, size;
+        if (!os.stamp(path, &time, &size)) return;
+        str.Buf dep = {};
+        dep.add("dep ");
+        dep.add_int(time);
+        dep.push(' ');
+        dep.add_int(size);
+        dep.push(' ');
+        dep.add(path);
+        dep.push('\n');
+        if (!str.contains(*deps, dep)) deps.add(dep);
+        dep.free();
+    }
+
+    // Asks the compiler: echo '#include <name>' | cc -E -x c -
+    bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps) {
+        str.Buf cmd = {};
+        cmd.add("printf '#include <%s>\\n' '");
+        cmd.add(name);
+        cmd.add("' | '");
+        cmd.add(p.compiler);
+        cmd.add("' -E -x c - 2>/dev/null");
+        FILE *pipe = os.run(cmd);
+        cmd.free();
+        if (!pipe) return false;
+        char line[4096];
+        while (fgets(line, sizeof line, pipe)) {
+            if (line[0] == '#') {
+                add_dep(deps, str.from_c(line));     // "# 1 "file"": where from
+                text.push('\n');                     // the line count stays
+            } else {
+                text.add(str.from_c(line));
+            }
+        }
+        int status = os.run_end(pipe);
+        return status == 0 && deps.len > 0;          // else: no such header
+    }
+
+    void write_cache(void *what, FILE *f) {
+        str.Buf **parts = what;
+        fprintf(f, "%s\n", CACHE_VERSION);
+        fwrite(parts[0].ptr, 1, parts[0].len, f);    // the deps
+        fprintf(f, "text\n");
+        fwrite(parts[1].ptr, 1, parts[1].len, f);
+    }
+
+}
+
+// The text of system header <name> ("stdio.h") as the C compiler
+// expands it, into *out (replacing it). false if it can't be had (no
+// compiler, no such header, ...).
+bool header_text(str.Str name, str.Buf *out) {
+    Facts *p = facts();
+    if (!p.known || p.msvc || !p.compiler.len || !p.key.len || !safe_name(name)) return false;
+
+    str.Buf cache = {};
+    bool have_file = cache_file(p, name, &cache);
+    if (have_file && read_cache(cache, out)) {
+        cache.free();
+        return true;
+    }
+    str.Buf deps = {};
+    out.clear();
+    bool ok = expand(p, name, out, &deps);
+    if (ok && have_file) {
+        str.Buf *parts[2] = {&deps, out};
+        save(cache, write_cache, parts);
+    }
+    if (!ok) out.clear();
+    deps.free();
+    cache.free();
+    return ok;
+}
+
+// Expands and caches the standard C headers (stdio.h, stdlib.h, ...), so
+// programs never wait for them. Done once, when a compiler is new.
+void prefill() {
+    const char *const standard[] = {
+        "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
+        "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h",
+        "setjmp.h", "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h",
+        "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h",
+        "stdnoreturn.h", "string.h", "tgmath.h", "threads.h", "time.h",
+        "uchar.h", "wchar.h", "wctype.h",
+    };
+    str.Buf text = {};
+    for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++) {
+        header_text(str.from_c(standard[i]), &text);    // a missing one is fine
+    }
+    text.free();
+}

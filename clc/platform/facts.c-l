@@ -1,0 +1,361 @@
+// platform: facts about the target that C leaves open (how big int and
+// long are, whether char is signed, what uint64_t or size_t really is),
+// and the text of system headers. clc never guesses them: it asks the C
+// compiler (gcc / clang list their built-in facts with  cc -dM -E). The
+// answer is cached per compiler in ~/.cache/clc/ (or $CLC_CACHE), so it
+// is asked once; a new compiler (another path, size or time) is asked
+// again.
+//
+// MSVC can't be asked this way; its facts are fixed and known (64-bit
+// Windows), so they are built in.
+#module platform
+
+#import std/str
+#import std/list
+#import os
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The standard type names whose meaning the compiler tells.
+enum Std {
+    SIZE_T, PTRDIFF_T, WCHAR_T, INTMAX_T, UINTMAX_T, INTPTR_T, UINTPTR_T,
+    INT8_T, INT16_T, INT32_T, INT64_T, UINT8_T, UINT16_T, UINT32_T, UINT64_T,
+    CHAR16_T, CHAR32_T,
+    STD_COUNT
+};
+
+struct Facts {
+    bool known;              // false: no C compiler found, nothing is known
+    bool fresh;              // the compiler was asked just now
+    bool msvc;               // MSVC (cl): can't be asked like gcc
+    str.Buf compiler;        // the C compiler's full path (empty: none)
+    str.Buf key;             // names this compiler (path, size, time)
+    const char *source;      // where the facts came from (for -facts)
+    bool char_signed;        // plain char is signed
+    int size_short;          // sizes in bytes
+    int size_int;
+    int size_long;
+    int size_long_long;
+    int size_pointer;
+    int size_float;
+    int size_double;
+    int size_long_double;
+    str.Buf std[STD_COUNT];  // std[UINT64_T]: "long unsigned int"
+};
+
+static {
+
+    // The compiler's built-in macro for each standard type (gcc / clang).
+    const char *const std_names[STD_COUNT] = {
+        "size_t", "ptrdiff_t", "wchar_t", "intmax_t", "uintmax_t", "intptr_t",
+        "uintptr_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t",
+        "uint16_t", "uint32_t", "uint64_t", "char16_t", "char32_t",
+    };
+    const char *const std_macros[STD_COUNT] = {
+        "__SIZE_TYPE__", "__PTRDIFF_TYPE__", "__WCHAR_TYPE__", "__INTMAX_TYPE__",
+        "__UINTMAX_TYPE__", "__INTPTR_TYPE__", "__UINTPTR_TYPE__", "__INT8_TYPE__",
+        "__INT16_TYPE__", "__INT32_TYPE__", "__INT64_TYPE__", "__UINT8_TYPE__",
+        "__UINT16_TYPE__", "__UINT32_TYPE__", "__UINT64_TYPE__", "__CHAR16_TYPE__",
+        "__CHAR32_TYPE__",
+    };
+
+    Facts loaded;
+    bool tried;
+
+    // --- reading facts: "name value" per line, the same for the
+    // compiler's "#define name value" lines and for the cache file ---
+
+    void read_fact(Facts *p, const char *name, const char *value) {
+        const char *const sizes[] = {
+            "__SIZEOF_SHORT__", "__SIZEOF_INT__", "__SIZEOF_LONG__",
+            "__SIZEOF_LONG_LONG__", "__SIZEOF_POINTER__", "__SIZEOF_FLOAT__",
+            "__SIZEOF_DOUBLE__", "__SIZEOF_LONG_DOUBLE__",
+        };
+        int *fields[] = {
+            &p.size_short, &p.size_int, &p.size_long, &p.size_long_long,
+            &p.size_pointer, &p.size_float, &p.size_double, &p.size_long_double,
+        };
+        for (size_t i = 0; i < 8; i++) {
+            if (strcmp(name, sizes[i]) == 0) *fields[i] = atoi(value);
+        }
+        if (strcmp(name, "__CHAR_UNSIGNED__") == 0) p.char_signed = false;
+        for (size_t i = 0; i < STD_COUNT; i++) {
+            if (strcmp(name, std_macros[i]) == 0) {
+                p.std[i].clear();
+                p.std[i].add(str.from_c(value));
+            }
+        }
+    }
+
+    // "name value" lines (or "#define name value") from f
+    void read_facts(Facts *p, FILE *f) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = '\0';
+            char *s = line;
+            if (strncmp(s, "#define ", 8) == 0) s += 8;
+            char *space = strchr(s, ' ');
+            if (space) {
+                *space = '\0';
+                read_fact(p, s, space + 1);
+            } else {
+                read_fact(p, s, "");                 // __CHAR_UNSIGNED__
+            }
+        }
+    }
+
+    // Is everything needed there?
+    bool complete(Facts *p) {
+        if (!p.size_short || !p.size_int || !p.size_long || !p.size_long_long ||
+            !p.size_pointer) {
+            return false;
+        }
+        for (size_t i = 0; i < STD_COUNT; i++) {
+            if (!p.std[i].len) return false;
+        }
+        return true;
+    }
+
+    void write_facts(Facts *p, FILE *f) {
+        fprintf(f, "__SIZEOF_SHORT__ %d\n", p.size_short);
+        fprintf(f, "__SIZEOF_INT__ %d\n", p.size_int);
+        fprintf(f, "__SIZEOF_LONG__ %d\n", p.size_long);
+        fprintf(f, "__SIZEOF_LONG_LONG__ %d\n", p.size_long_long);
+        fprintf(f, "__SIZEOF_POINTER__ %d\n", p.size_pointer);
+        fprintf(f, "__SIZEOF_FLOAT__ %d\n", p.size_float);
+        fprintf(f, "__SIZEOF_DOUBLE__ %d\n", p.size_double);
+        fprintf(f, "__SIZEOF_LONG_DOUBLE__ %d\n", p.size_long_double);
+        if (!p.char_signed) fprintf(f, "__CHAR_UNSIGNED__\n");
+        for (size_t i = 0; i < STD_COUNT; i++) {
+            fprintf(f, "%s %.*s\n", std_macros[i], (int)p.std[i].len, p.std[i].ptr);
+        }
+    }
+
+    // --- finding the compiler ---
+
+    // The full path of program name (looked for in PATH if it has no /),
+    // into *out.
+    bool find_program(str.Str name, str.Buf *out) {
+        if (str.find_char(name, '/') != str.NONE) return os.real_path(name, out);
+    #if defined(_WIN32)
+        char sep = ';';
+    #else
+        char sep = ':';
+    #endif
+        const char *path = getenv("PATH");
+        if (!path) return false;
+        str.Str rest = str.from_c(path);
+        bool found = false;
+        str.Buf b = {};
+        while (rest.len && !found) {
+            size_t n = str.find_char(rest, sep);
+            if (n == str.NONE) n = rest.len;
+            b.clear();
+            b.add(rest[0..n]);
+            b.push('/');
+            b.add(name);
+            found = os.real_path(b, out);
+        #if defined(_WIN32)
+            if (!found) {
+                b.add(".exe");
+                found = os.real_path(b, out);
+            }
+        #endif
+            rest = rest[n < rest.len ? n + 1 : n..];
+        }
+        b.free();
+        return found;
+    }
+
+    // MSVC can't list its facts; on 64-bit Windows they are always these.
+    void msvc_facts(Facts *p) {
+        p.size_short = 2;
+        p.size_int = 4;
+        p.size_long = 4;
+        p.size_long_long = 8;
+        p.size_pointer = 8;
+        p.size_float = 4;
+        p.size_double = 8;
+        p.size_long_double = 8;
+        const char *const types[STD_COUNT] = {
+            "unsigned long long", "long long", "unsigned short", "long long",
+            "unsigned long long", "long long", "unsigned long long",
+            "signed char", "short", "int", "long long",
+            "unsigned char", "unsigned short", "unsigned int", "unsigned long long",
+            "unsigned short", "unsigned int",
+        };
+        for (size_t i = 0; i < STD_COUNT; i++) p.std[i].add(str.from_c(types[i]));
+    }
+
+    // data as the file at path: a temporary file first, then renamed, so
+    // two clc running at the same time never see half a file.
+    void save(str.Str path, void (*write)(void *, FILE *), void *what) {
+        str.Buf tmp = {};
+        tmp.add(path);
+        tmp.add(".");
+        tmp.add_int(os.pid());
+        tmp.add(".tmp");
+        tmp.push('\0');
+        str.Buf final_path = {};
+        final_path.add(path);
+        final_path.push('\0');
+        FILE *f = fopen(tmp.ptr, "w");
+        if (f) {
+            write(what, f);
+            if (fclose(f) == 0) rename(tmp.ptr, final_path.ptr);
+            else remove(tmp.ptr);
+        }
+        tmp.free();
+        final_path.free();
+    }
+
+    void write_facts_to(void *p, FILE *f) {
+        write_facts(p, f);
+    }
+
+}
+
+// A short number for a text (FNV-1a), for cache file names.
+unsigned long long text_hash(str.Str s) {
+    unsigned long long h = 1469598103934665603ULL;
+    for (size_t i = 0; i < s.len; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+// The cache folder ($CLC_CACHE, $XDG_CACHE_HOME/clc or ~/.cache/clc),
+// made if needed, into *out. false if there is none.
+bool cache_dir(str.Buf *out) {
+    const char *env = getenv("CLC_CACHE");
+    const char *xdg = getenv("XDG_CACHE_HOME");
+#if defined(_WIN32)
+    const char *home = getenv("LOCALAPPDATA");
+#else
+    const char *home = getenv("HOME");
+#endif
+    out.clear();
+    if (env && *env) {
+        out.add(str.from_c(env));
+    } else if (xdg && *xdg) {
+        out.add(str.from_c(xdg));
+        out.add("/clc");
+    } else if (home && *home) {
+        out.add(str.from_c(home));
+        out.add("/.cache");
+        os.make_dir(*out);
+        out.add("/clc");
+    } else {
+        return false;
+    }
+    return os.make_dir(*out);
+}
+
+// The name of a standard type: "uint64_t" for UINT64_T.
+const char *std_name(Std t) {
+    return std_names[t];
+}
+
+// The facts for the C compiler clc uses (CC, or "cc"): found the first
+// time, then the same every time.
+Facts *facts() {
+    if (tried) return &loaded;
+    tried = true;
+    Facts *p = &loaded;
+    p.char_signed = true;            // unless __CHAR_UNSIGNED__ says so
+
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "cc";
+    if (!find_program(str.from_c(cc), &p.compiler)) {
+        p.source = "no C compiler found: types that depend on the platform are not known";
+        return p;
+    }
+    size_t slash = p.compiler.len;
+    while (slash > 0 && p.compiler[slash - 1] != '/') slash--;
+    str.Str base = p.compiler[slash..];
+    if (str.eq(base, "cl") || str.eq(base, "cl.exe") || str.eq(base, "CL.EXE")) {
+        msvc_facts(p);
+        p.known = true;
+        p.msvc = true;
+        p.source = "built in (MSVC, 64-bit Windows)";
+        return p;
+    }
+
+    // The cache file's name comes from the compiler's path, size and
+    // time: a new compiler version gets a new file.
+    long long time = 0, size = 0;
+    if (!os.stamp(p.compiler, &time, &size)) time = size = 0;
+    p.key.add(p.compiler);
+    p.key.push('|');
+    p.key.add_int(size);
+    p.key.push('|');
+    p.key.add_int(time);
+
+    str.Buf cache = {};
+    if (cache_dir(&cache)) {
+        char name[64];
+        snprintf(name, sizeof name, "/facts-%016llx.txt", text_hash(p.key));
+        cache.add(str.from_c(name));
+        cache.push('\0');
+        FILE *f = fopen(cache.ptr, "r");
+        cache.len--;
+        if (f) {
+            read_facts(p, f);
+            fclose(f);
+            if (complete(p)) {
+                p.known = true;
+                p.source = "cached (asked the C compiler before)";
+                cache.free();
+                return p;
+            }
+        }
+    } else {
+        cache.free();
+    }
+
+    // Ask the compiler: cc -dM -E lists its built-in macros.
+    str.Buf cmd = {};
+#if defined(_WIN32)
+    cmd.add("\"");
+    cmd.add(p.compiler);
+    cmd.add("\" -dM -E -x c NUL 2>NUL");
+#else
+    cmd.add("'");
+    cmd.add(p.compiler);
+    cmd.add("' -dM -E -x c /dev/null 2>/dev/null");
+#endif
+    FILE *pipe = os.run(cmd);
+    cmd.free();
+    if (pipe) {
+        read_facts(p, pipe);
+        os.run_end(pipe);
+    }
+    if (!complete(p)) {
+        p.source = "the C compiler didn't tell its facts: types that depend on "
+                   "the platform are not known";
+        cache.free();
+        return p;
+    }
+    p.known = true;
+    p.fresh = true;
+    p.source = "asked the C compiler (now cached)";
+    if (cache.len) save(cache, write_facts_to, p);
+    cache.free();
+    return p;
+}
+
+// The facts, for clc -facts.
+void print(Facts *p, FILE *out) {
+    fprintf(out, "source:       %s\n", p.source);
+    if (!p.known) return;
+    fprintf(out, "char:         %s\n", p.char_signed ? "signed" : "unsigned");
+    fprintf(out, "sizes:        short %d, int %d, long %d, long long %d, pointer %d\n",
+            p.size_short, p.size_int, p.size_long, p.size_long_long, p.size_pointer);
+    fprintf(out, "              float %d, double %d, long double %d\n",
+            p.size_float, p.size_double, p.size_long_double);
+    for (size_t i = 0; i < STD_COUNT; i++) {
+        fprintf(out, "%-13s %.*s\n", std_names[i], (int)p.std[i].len, p.std[i].ptr);
+    }
+}

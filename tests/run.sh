@@ -328,7 +328,7 @@ fi
 
 # The new clc (clc/, plan.c-l step 59), being written: what it can do so
 # far must come out exactly as the old clc's (output, errors and exit
-# code) for every .c-l file. Now: -tokens and -parse.
+# code) for every .c-l file. Now: -tokens and -parse; and -facts.
 work="$WORK/clc-new"
 rm -rf "$work"
 mkdir -p "$work"
@@ -346,8 +346,14 @@ if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
             fi
         done
     done
+    "$CLC" -facts > "$work/a.out"
+    "$work/clc" -facts > "$work/b.out"
+    if [ "$ok" -eq 1 ] && ! cmp -s "$work/a.out" "$work/b.out"; then
+        echo "FAIL clc-new: -facts differs from the old clc"
+        ok=0
+    fi
     if [ "$ok" -eq 1 ]; then
-        echo "ok   clc-new (-tokens and -parse same as the old clc on every .c-l file)"
+        echo "ok   clc-new (-tokens and -parse same as the old clc on every .c-l file; -facts)"
         pass=$((pass + 1))
     else
         fail=$((fail + 1))
