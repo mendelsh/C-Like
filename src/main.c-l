@@ -72,6 +72,7 @@ enum clc_mode {
     MODE_TOKENS,    // only print the tokens
     MODE_AST,       // only print the tree
     MODE_PARSE,     // only print this file's tree, parsed alone
+    MODE_NAMES,     // only print what loading made of every file
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
     MODE_EXPAND,    // only print the file with its macros expanded
@@ -101,6 +102,56 @@ static int c_flag(const char *arg, int has_next) {
     return 0;
 }
 
+// clc -names: what loading made of every file (to test the new clc's
+// loading against this one): its module, imports, headers, top-level
+// names, macros, tree, the tokens written differently, and its text.
+static void print_names(const program_t *prog) {
+    for (size_t i = 0; i < prog->count; i++) {
+        const cl_file_t *f = prog->files[i];
+        const token_t *toks = f->tokens.items;
+        printf("== %s%s\n", f->path, f->is_header ? " (header)" : "");
+        if (f->module) printf("module %s\n", f->module);
+        if (f->c_module) printf("c_module %s\n", f->c_module);
+        if (f->c_prefix) printf("c_prefix %s\n", f->c_prefix);
+        if (f->part_count) printf("parts %zu\n", f->part_count);
+        for (size_t k = 0; k < f->imp_count; k++) {
+            printf("import %s as %s\n", f->imp_modules[k]->path,
+                   f->imp_prefixes[k] ? f->imp_prefixes[k] : "_");
+        }
+        for (size_t k = 0; k < f->header_count; k++) printf("header %s\n", f->headers[k]->path);
+        for (size_t k = 0; k < f->top_count; k++) {
+            const token_t *t = &toks[f->top[k]];
+            printf("top %.*s%s%s\n", (int)t->len, t->start, f->top_is_type[k] ? " type" : "",
+                   f->top_is_private[k] ? " private" : "");
+        }
+        for (size_t k = 0; k < f->macro_count; k++) {
+            const token_t *t = &f->macros[k];
+            printf("macro %.*s%s (line %u)\n", (int)t->len, t->start,
+                   f->macro_private[k] ? " private" : "", toks[f->macro_line[k]].line);
+        }
+        if (f->tree) node_print(f->tree, &f->tokens);
+        else printf("no tree\n");
+        for (size_t k = 0; k < f->tokens.count; k++) {
+            const token_t *t = &toks[k];
+            int replaced = f->replace && f->replace[k];
+            int hidden = f->hidden && f->hidden[k];
+            int global = f->c_global && f->c_global[k];
+            if (!replaced && !hidden && !global && !t->macro) continue;
+            printf("  %u:%u %.*s", t->line, t->col, (int)t->len, t->start);
+            if (replaced) printf(" -> %s", f->replace[k]);
+            if (hidden) printf(" hidden");
+            if (global) printf(" c");
+            if (t->macro) printf(" from %s", t->macro);
+            printf("\n");
+        }
+        if (f->tag_forward.len) printf("tag_forward:\n%s", f->tag_forward.data);
+        if (!f->is_header) printf("text:\n%s\n", file_text(f));
+    }
+    printf("order:");
+    for (size_t i = 0; i < prog->order_count; i++) printf(" %s", prog->order[i]->path);
+    printf("\n");
+}
+
 static void usage(void) {
     fprintf(stderr,
         "usage: clc [option] <file.c-l>\n"
@@ -114,6 +165,8 @@ static void usage(void) {
         "  -ast          only print the tree\n"
         "  -parse        only print the tree of this file alone (no imports,\n"
         "                macros not expanded)\n"
+        "  -names        only print what loading made of every file (its\n"
+        "                module, imports, names, tree; to test clc)\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
         "  -expand       only print the file with its macros expanded\n"
@@ -222,6 +275,8 @@ int main(int argc, char **argv) {
             mode = MODE_AST;
         } else if (strcmp(arg, "-parse") == 0) {
             mode = MODE_PARSE;
+        } else if (strcmp(arg, "-names") == 0) {
+            mode = MODE_NAMES;
         } else if (strcmp(arg, "-expand") == 0) {
             mode = MODE_EXPAND;
         } else if (strcmp(arg, "-types") == 0) {
@@ -334,9 +389,9 @@ int main(int argc, char **argv) {
     program_t prog = {0};
     prog.lib_dirs = lib_dirs;                    // (freed with prog)
     prog.lib_count = lib_count;
-    prog.names_only = mode == MODE_DECLS;
+    prog.names_only = mode == MODE_DECLS || mode == MODE_NAMES;
     if (!load_program(cl_path, &prog, mode != MODE_AST && mode != MODE_TYPES &&
-                      mode != MODE_DECLS && mode != MODE_EXPAND)) {
+                      mode != MODE_DECLS && mode != MODE_EXPAND && mode != MODE_NAMES)) {
         return 1;
     }
     cl_file_t *root = prog.files[0];          // the file given (not a header
@@ -364,6 +419,12 @@ int main(int argc, char **argv) {
         program_free(&prog);
         free(base);
         return ok ? 0 : 2;
+    }
+    if (mode == MODE_NAMES) {
+        print_names(&prog);
+        program_free(&prog);
+        free(base);
+        return 0;
     }
     if (mode == MODE_EXPAND) {
         fputs(file_text(root), stdout);

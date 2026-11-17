@@ -1,0 +1,996 @@
+// macro: macros are expanded by clc, so c-like works inside them:
+//
+//     #macro EACH(list, i, code)
+//         for (size_t i = 0; i < list.count; i++) {
+//             code
+//         }
+//     #endmacro
+//
+//     EACH(l, k, { sum += l.items[k]; })      // l can be a pointer here
+//
+// A macro's use is replaced by its body, with the arguments put in, the
+// way the C compiler does it (#, ##, __VA_ARGS__, a macro inside a macro,
+// a macro that is not expanded inside itself), and only then the file is
+// parsed: so the code a macro makes is c-like code like any other.
+//
+// Which macros: one that the files of a module (or the program's file)
+// define once, at the top level, with #define or #macro. Its uses in
+// those files are expanded. Its #define line stays in the C output (for
+// #if lines, and for plain C code that uses the module).
+//
+// Everything else is left to the C compiler (so the macro's body has to
+// be plain C there):
+//   - a macro from a C header, or one that a "..." header of the file
+//     also defines or undefines
+//   - a macro defined inside #if ... #endif, inside a function, more than
+//     once, or with an #undef
+//   - a macro that names itself in its body (also through other macros)
+//   - a macro with __VA_OPT__, or one clc's lexer can't read
+//   - a use clc can't expand: wrong number of arguments, a # line in the
+//     arguments, a ## that makes no token (the C compiler says why)
+//   - a module's macro used from another file (list.MAX, list.EACH(...))
+//
+// One thing is more than C: a , inside { } doesn't split a macro's
+// arguments if the macro would get too many otherwise, so a block given
+// to a macro can have commas: EACH(l, k, { int a = 1, b = 2; ... }).
+//
+// And one is different: a C macro from a system header that uses # or ##
+// on its arguments sees them expanded: assert(n < MAX) says n < 64. (For
+// such a macro from a "..." header, clc knows its body and leaves its
+// arguments as they are.)
+//
+// Lines stay in place: the text of a file after expansion has the same
+// number of lines, a macro's code is on the line of its use, and a
+// multi-line argument keeps its lines. So C errors point at the right
+// line. A token made by a macro has the place of the macro's use and
+// knows the macro (Token.macro), for "note: this code comes from ...".
+#module macro
+
+#import std/str
+#import std/list
+#import std/map
+#import std/arena
+#import text
+#import diag
+#import program
+#import names
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    #define NO_TOKEN SIZE_MAX
+
+    // --- tokens while expanding ---
+
+    // The macros a token must not be expanded as: the ones whose
+    // expansion made it (in C a macro is not expanded inside itself).
+    struct Hide {
+        const Macro *m;
+        const Hide *next;
+    };
+
+    struct XTok {
+        text.Kind kind;
+        str.Str text;
+        unsigned line, col;      // src: its place in the file; else: the
+                                 // place of the macro's use
+        bool space;              // white space before it
+        bool src;                // written in the file (not in a macro's body)
+        bool noexp;              // a macro's name that stays as it is
+        bool paren;              // ... written (name), so C leaves it too
+        bool mark;               // stands for an empty argument next to ##
+        int param;               // in a body: the parameter it names, or -1
+        size_t index;            // read from the file just now: its index
+                                 // there (else NO_TOKEN)
+        const Hide *hide;
+        const char *macro;       // the macro whose body it is from, or NULL
+    };
+
+    typedef [XTok]list.List XList;
+
+    // A macro's argument: its tokens.
+    typedef XTok Arg[..];
+
+    struct Macro {
+        const char *name;
+        bool func;               // NAME(a, b): used with ( )
+        size_t param_count;
+        bool variadic;           // its last parameter takes the rest (...)
+        XList body;
+        bool ops;                // its body has # or ##
+        bool ok;                 // clc can expand it
+    };
+
+    // A name with #define lines.
+    struct Entry {
+        str.Str name;
+        [Macro]list.List defs;   // all its #define lines
+        bool c_only;             // defined in an #if, in a function, in a
+                                 // header; or it has an #undef
+        bool usable;             // clc expands its uses
+        bool raw_args;           // a C macro with # or ## in its body: its
+                                 // arguments are left as written
+        bool visiting;
+    };
+
+    struct Table {
+        [Entry]list.List items;
+        [str.Str, size_t]map.Map *index;   // name -> its item
+        size_t usable;           // how many are
+        arena.Arena *mem;        // what tokens point at (lives with the program)
+    };
+
+    inline bool is_p(const XTok *t, str.Str s) {
+        return t.kind == text.PUNCT && str.eq(t.text, s);
+    }
+
+    // n bytes in the table's memory, zeroed
+    void *keep(Table *tab, size_t n) {
+        void *p = tab.mem.alloc(n ? n : 1);
+        if (!p) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        memset(p, 0, n ? n : 1);
+        return p;
+    }
+
+    str.Str keep_text(Table *tab, str.Str s) {
+        char *c = keep(tab, s.len + 1);
+        if (s.len) memcpy(c, s.ptr, s.len);
+        str.Str r = c[0..s.len];
+        return r;
+    }
+
+    bool hidden(const Hide *h, const Macro *m) {
+        for (; h; h = h.next) {
+            if (h.m == m) return true;
+        }
+        return false;
+    }
+
+    const Hide *hide_add(Table *tab, const Hide *h, const Macro *m) {
+        Hide *n = keep(tab, sizeof(Hide));
+        n.m = m;
+        n.next = h;
+        return n;
+    }
+
+    // The macros in a and in b.
+    const Hide *hide_both(Table *tab, const Hide *a, const Hide *b) {
+        const Hide *r = NULL;
+        for (; a; a = a.next) {
+            if (hidden(b, a.m)) r = hide_add(tab, r, a.m);
+        }
+        return r;
+    }
+
+    // The macros in a or in b.
+    const Hide *hide_either(Table *tab, const Hide *a, const Hide *b) {
+        const Hide *r = b;
+        for (; a; a = a.next) {
+            if (!hidden(b, a.m)) r = hide_add(tab, r, a.m);
+        }
+        return r;
+    }
+
+    // --- the macros of a group of files ---
+
+    Entry *find(Table *tab, str.Str s) {
+        size_t *i = tab.index.get_ptr(&s);
+        return i ? &tab.items[*i] : NULL;
+    }
+
+    Entry *find_or_add(Table *tab, str.Str s) {
+        Entry *e = find(tab, s);
+        if (e) return e;
+        Entry n = {};
+        n.name = keep_text(tab, s);
+        tab.items.push(n);
+        size_t at = tab.items.len - 1;
+        tab.index.insert(&n.name, &at);
+        return &tab.items[at];
+    }
+
+    inline bool word_start(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    }
+
+    inline bool word_char(char c) {
+        return word_start(c) || (c >= '0' && c <= '9');
+    }
+
+    inline bool blank(char c) {
+        return c == ' ' || c == '\t';
+    }
+
+    // A # line's text as one line: "\" + line ending taken out (C joins
+    // the lines first), other line endings (in a /* */ comment) spaces.
+    str.Str one_line(Table *tab, const text.Token *t) {
+        str.Str s = t.text;
+        char *out = keep(tab, s.len + 1);
+        size_t n = 0;
+        for (size_t i = 0; i < s.len; i++) {
+            char c = s[i];
+            if (c == '\\' && i + 1 < s.len && s[i + 1] == '\n') {
+                i++;
+            } else if (c == '\\' && i + 2 < s.len && s[i + 1] == '\r' && s[i + 2] == '\n') {
+                i += 2;
+            } else {
+                out[n++] = c == '\n' || c == '\r' ? ' ' : c;
+            }
+        }
+        str.Str r = out[0..n];
+        return r;
+    }
+
+    // Is the line "#word ..." ("# word" too)? Then *rest: after the word
+    // and the spaces after it.
+    bool line_word(str.Str s, const char *word, str.Str *rest) {
+        size_t i = 0;
+        while (i < s.len && blank(s[i])) i++;
+        if (i == s.len || s[i] != '#') return false;
+        i++;
+        while (i < s.len && blank(s[i])) i++;
+        size_t n = strlen(word);
+        if (s.len - i < n || memcmp(s.ptr + i, word, n) != 0) return false;
+        i += n;
+        if (i < s.len && word_char(s[i])) return false;       // #ifdef is not #if
+        while (i < s.len && blank(s[i])) i++;
+        *rest = s[i..];
+        return true;
+    }
+
+    // Reads a #define: line (kept) starts at its name. m.ok says if clc
+    // can expand it; m.func and m.ops are right either way when the line
+    // can be read at all.
+    void read_define(Table *tab, str.Str line, Macro *m) {
+        memset(m, 0, sizeof *m);
+        size_t n = 0;
+        while (n < line.len && word_char(line[n])) n++;
+        m.name = keep_text(tab, line[0..n]).ptr;
+        m.func = n < line.len && line[n] == '(';
+
+        str.Str rest = line[n..];
+        [text.Token]list.List l = {};
+        if (!text.lex_line(rest, &l)) {
+            // (a body clc's lexer can't read: does it have a # or ##?)
+            m.ops = str.find_char(rest, '#') != str.NONE;
+            l.free();
+            return;
+        }
+        text.Token toks[..] = l;
+        size_t i = 0;
+        str.Str params[64];
+        bool ok = true;
+        if (m.func) {
+            i = 1;                                       // after the (
+            for (;;) {
+                const text.Token *t = &toks[i];
+                if (m.param_count == 64) ok = false;
+                if (!ok) break;
+                if (text.is_punct(t, ")") && m.param_count == 0) {
+                    i++;
+                    break;
+                }
+                if (text.is_punct(t, "...")) {           // (a, ...)
+                    params[m.param_count++] = "__VA_ARGS__";
+                    m.variadic = true;
+                    i++;
+                } else if (t.kind == text.NAME) {
+                    for (size_t k = 0; k < m.param_count; k++) {
+                        if (str.eq(params[k], t.text)) ok = false;    // the same name twice
+                    }
+                    params[m.param_count++] = t.text;
+                    i++;
+                    if (text.is_punct(&toks[i], "...")) {
+                        m.variadic = true;               // (a, rest...): GNU
+                        i++;
+                    }
+                } else {
+                    ok = false;
+                    break;
+                }
+                if (text.is_punct(&toks[i], ")")) {
+                    i++;
+                    break;
+                }
+                if (m.variadic || !text.is_punct(&toks[i], ",")) {
+                    ok = false;
+                    break;
+                }
+                i++;
+            }
+        }
+        for (; ok && toks[i].kind != text.END; i++) {
+            const text.Token *t = &toks[i];
+            XTok x = {};
+            x.kind = t.kind;
+            x.text = t.text;
+            x.space = m.body.len > 0 && t.text.ptr > toks[i - 1].text.ptr + toks[i - 1].text.len;
+            x.param = -1;
+            x.index = NO_TOKEN;
+            if (t.kind == text.NAME) {
+                for (size_t k = 0; k < m.param_count; k++) {
+                    if (str.eq(params[k], t.text)) x.param = (int)k;
+                }
+                // (clc doesn't do __VA_OPT__; __VA_ARGS__ needs a ...)
+                if (str.eq(t.text, "__VA_OPT__") || (x.param < 0 && str.eq(t.text, "__VA_ARGS__"))) {
+                    ok = false;
+                }
+            }
+            if (text.is_punct(t, "##") || (m.func && text.is_punct(t, "#"))) m.ops = true;
+            m.body.push(x);
+        }
+        // a # needs a parameter after it, a ## something on both sides
+        for (size_t k = 0; ok && k < m.body.len; k++) {
+            const XTok *x = &m.body[k];
+            if (m.func && is_p(x, "#") && (k + 1 == m.body.len || m.body[k + 1].param < 0)) {
+                ok = false;
+            }
+            if (is_p(x, "##") && (k == 0 || k + 1 == m.body.len)) ok = false;
+        }
+        if (!ok && !m.ops) m.ops = str.find_char(rest, '#') != str.NONE;
+        m.ok = ok;
+        l.free();
+    }
+
+    void add_define(Table *tab, str.Str line, bool c_only) {
+        size_t n = 0;
+        while (n < line.len && word_char(line[n])) n++;
+        if (n == 0 || !word_start(line[0])) return;
+        Entry *e = find_or_add(tab, line[0..n]);
+        Macro m;
+        read_define(tab, line, &m);
+        e.defs.push(m);
+        if (c_only) e.c_only = true;
+    }
+
+    // The #define and #undef lines of file f. header: a C header (all of
+    // its macros are the C compiler's).
+    void scan_file(Table *tab, program.File *f, bool header) {
+        text.Token toks[..] = f.tokens;
+        int cond = 0;        // inside how many #if ... #endif
+        int depth = 0;       // inside how many { } (of a function, a struct)
+        for (size_t i = 0; i < toks.len; i++) {
+            const text.Token *tok = &toks[i];
+            if (text.is_punct(tok, "{")) {
+                // static { ... } and extern "C" { ... } are still the top level
+                bool outer = depth == 0 && i > 0 &&
+                             (text.is_name(&toks[i - 1], "static") ||
+                              (toks[i - 1].kind == text.STRING && i > 1 &&
+                               text.is_name(&toks[i - 2], "extern")));
+                if (!outer) depth++;
+            } else if (text.is_punct(tok, "}")) {
+                if (depth > 0) depth--;
+            }
+            if (tok.kind != text.DIRECTIVE) continue;
+            str.Str line = one_line(tab, tok);
+            str.Str rest;
+            if (line_word(line, "if", &rest) || line_word(line, "ifdef", &rest) ||
+                line_word(line, "ifndef", &rest)) {
+                cond++;
+            } else if (line_word(line, "endif", &rest)) {
+                if (cond > 0) cond--;
+            } else if (line_word(line, "define", &rest)) {
+                add_define(tab, rest, header || cond > 0 || depth > 0);
+            } else if (line_word(line, "undef", &rest)) {
+                size_t n = 0;
+                while (n < rest.len && word_char(rest[n])) n++;
+                if (n) find_or_add(tab, rest[0..n]).c_only = true;
+            }
+        }
+    }
+
+    // Can entry e's macros reach target through the names in their bodies?
+    bool reaches(Table *tab, size_t e, size_t target) {
+        if (tab.items[e].visiting) return false;
+        tab.items[e].visiting = true;
+        bool found = false;
+        for (size_t d = 0; !found && d < tab.items[e].defs.len; d++) {
+            XList b = tab.items[e].defs[d].body;
+            for (size_t k = 0; !found && k < b.len; k++) {
+                const XTok *x = &b[k];
+                if (x.kind != text.NAME || x.param >= 0) continue;
+                size_t *o = tab.index.get_ptr(&x.text);
+                if (o) found = *o == target || reaches(tab, *o, target);
+            }
+        }
+        tab.items[e].visiting = false;
+        return found;
+    }
+
+    // Names C keeps for the system: _GNU_SOURCE, __STDC_WANT_..., defined.
+    bool system_name(str.Str s) {
+        if (str.eq(s, "defined")) return true;
+        return s.len > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
+    }
+
+    void decide(Table *tab) {
+        for (size_t i = 0; i < tab.items.len; i++) {
+            Entry *e = &tab.items[i];
+            e.usable = !e.c_only && e.defs.len == 1 && e.defs[0].ok && !system_name(e.name);
+        }
+        for (size_t i = 0; i < tab.items.len; i++) {        // names itself?
+            if (tab.items[i].usable && reaches(tab, i, i)) tab.items[i].usable = false;
+        }
+        for (size_t i = 0; i < tab.items.len; i++) {
+            Entry *e = &tab.items[i];
+            if (e.usable) tab.usable++;
+            for (size_t d = 0; !e.usable && d < e.defs.len; d++) {
+                if (e.defs[d].func && e.defs[d].ops) e.raw_args = true;
+            }
+        }
+    }
+
+    // --- the new text of a file ---
+
+    struct Out {
+        program.File *f;
+        str.Buf code;            // the text being made
+        [text.Token]list.List toks;   // its tokens (text: set at the end)
+        [size_t]list.List offs;  // where each starts in code
+        const char *copied;      // the old text is done up to here ...
+        unsigned src_line;       // ... which is on this line
+        unsigned line;           // the line the new text is on
+        bool in_use;             // a macro's use is being replaced
+        bool have_last;          // the last token written:
+        text.Kind last_kind;
+        char last_char;
+        const char *last_end;    // (the end of its text where it came from)
+        bool changed;
+    };
+
+    void put(Out *o, str.Str s) {
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] == '\n') o.line++;
+        }
+        o.code.add(s);
+    }
+
+    void put_token(Out *o, text.Kind kind, str.Str s, unsigned line, unsigned col,
+                   const char *macro) {
+        text.Token t = {};
+        t.kind = kind;
+        t.line = line;
+        t.col = col;
+        t.macro = macro;
+        t.text = s;                  // (its length; ptr set at the end)
+        o.offs.push(o.code.len);
+        o.toks.push(t);
+        put(o, s);
+        o.have_last = s.len > 0;
+        if (s.len > 0) {
+            o.last_kind = kind;
+            o.last_char = s[s.len - 1];
+            o.last_end = s.ptr + s.len;
+        }
+    }
+
+    // Would writing b right after the last token make another token of
+    // the two (- and - a --, x and y a xy)? Then a space goes between.
+    bool glues(Out *o, text.Kind kind, const char *b) {
+        if (!o.have_last) return false;
+        char x = o.last_char, y = b[0];
+        text.Kind a = o.last_kind;
+        if (strchr("()[]{},;~?", x) || strchr("()[]{},;~?", y)) return false;
+        bool aw = a == text.NAME || a == text.NUMBER || a == text.OPNAME;
+        bool bw = kind == text.NAME || kind == text.NUMBER || kind == text.OPNAME;
+        if (aw && bw) return true;
+        if (a == text.NAME && (kind == text.STRING || kind == text.CHAR)) return true;  // L"x"
+        if (a == text.NUMBER && kind == text.PUNCT && (y == '.' || y == '+' || y == '-')) {
+            return true;                                 // 1.  1e+
+        }
+        if (a == text.PUNCT && kind == text.NUMBER && x == '.') return true;   // .5
+        return a == text.PUNCT && kind == text.PUNCT;
+    }
+
+    bool at_space(Out *o) {
+        if (!o.code.len) return true;
+        char c = o.code[o.code.len - 1];
+        return c == ' ' || c == '\t' || c == '\n';
+    }
+
+    // After a macro's use: back to the old text, on its line.
+    void leave_use(Out *o) {
+        if (!o.in_use) return;
+        while (o.line < o.src_line) put(o, "\n");
+        o.in_use = false;
+    }
+
+    // File token i is written as it is, with the spaces and comments
+    // before it.
+    void put_file_token(Out *o, size_t i) {
+        const text.Token *t = &o.f.tokens[i];
+        bool was_use = o.in_use;
+        leave_use(o);
+        if (was_use && o.copied == t.text.ptr && !at_space(o) && glues(o, t.kind, t.text.ptr)) {
+            put(o, " ");
+        }
+        put(o, o.copied[0..(size_t)(t.text.ptr - o.copied)]);
+        put_token(o, t.kind, t.text, t.line, t.col, NULL);
+        o.copied = t.text.ptr + t.text.len;
+        o.src_line = o.line;
+    }
+
+    // File token i is used up by a macro's use: its text is not copied.
+    // first: it is the macro's name (the spaces before it are kept).
+    void use_file_token(Out *o, size_t i, bool first) {
+        const text.Token *t = &o.f.tokens[i];
+        if (first) {
+            leave_use(o);
+            put(o, o.copied[0..(size_t)(t.text.ptr - o.copied)]);
+        }
+        o.in_use = true;
+        o.changed = true;
+        o.copied = t.text.ptr + t.text.len;
+        o.src_line = t.line;
+        for (size_t k = 0; k < t.text.len; k++) {
+            if (t.text[k] == '\n') o.src_line++;
+        }
+    }
+
+    // A token a macro's use made.
+    void put_made(Out *o, const XTok *t) {
+        if (t.src && t.line > o.line) {
+            // an argument's token: on its own line, where it was
+            while (o.line < t.line) put(o, "\n");
+            for (unsigned c = 1; c < t.col && c < 120; c++) put(o, " ");
+        } else if (!at_space(o) &&
+                   (t.space || (t.text.ptr != o.last_end && glues(o, t.kind, t.text.ptr)))) {
+            put(o, " ");
+        }
+        if (t.paren) {
+            put_token(o, text.PUNCT, "(", o.line, t.col, t.macro);
+            put_token(o, t.kind, t.text, o.line, t.col, t.macro);
+            put_token(o, text.PUNCT, ")", o.line, t.col, t.macro);
+            return;
+        }
+        put_token(o, t.kind, t.text, o.line, t.col, t.macro);
+    }
+
+    // --- expanding ---
+
+    struct Stream {
+        Table *tab;
+        XList pend;              // tokens to read before the file's: the next
+                                 // one is the last
+        program.File *f;         // or NULL: only pend (an argument)
+        size_t next;             // the file's next token
+        Out *out;                // (with f)
+        int raw;                 // inside the ( ) of a C macro with # or ##:
+                                 // how deep
+        bool raw_next;           // its ( comes next
+    };
+
+    XTok file_tok(program.File *f, size_t i) {
+        const text.Token *t = &f.tokens[i];
+        XTok x = {};
+        x.kind = t.kind;
+        x.text = t.text;
+        x.line = t.line;
+        x.col = t.col;
+        x.space = i == 0 || t.text.ptr > f.tokens[i - 1].text.ptr + f.tokens[i - 1].text.len;
+        x.src = true;
+        x.param = -1;
+        x.index = i;
+        return x;
+    }
+
+    // The next token, not taken. false: none (the end, or a # line next).
+    bool peek_tok(Stream *s, XTok *t) {
+        if (s.pend.len) {
+            *t = s.pend[s.pend.len - 1];
+            return true;
+        }
+        if (!s.f || s.next >= s.f.tokens.len) return false;
+        *t = file_tok(s.f, s.next);
+        return t.kind != text.END && t.kind != text.DIRECTIVE;
+    }
+
+    bool read_tok(Stream *s, XTok *t) {
+        if (s.pend.len) {
+            *t = s.pend[--s.pend.len];
+            return true;
+        }
+        if (!s.f || s.next >= s.f.tokens.len) return false;
+        *t = file_tok(s.f, s.next++);
+        return true;
+    }
+
+    void push_back(Stream *s, XList l) {
+        for (size_t i = l.len; i > 0; i--) s.pend.push(l[i - 1]);
+    }
+
+    // The tokens toks with every macro in them expanded, added to *out.
+    void expand_list(Table *tab, const XTok toks[..], XList *out) {
+        Stream sub = {};
+        sub.tab = tab;
+        for (size_t i = toks.len; i > 0; i--) sub.pend.push(toks[i - 1]);
+        XTok t;
+        while (next_out(&sub, &t)) out.push(t);
+        sub.pend.free();
+    }
+
+    // #x: the argument's text as a string.
+    XTok stringize(Table *tab, const XTok a[..]) {
+        str.Buf b = {};
+        b.push('"');
+        for (size_t k = 0; k < a.len; k++) {
+            const XTok *t = &a[k];
+            if (k && t.space) b.push(' ');
+            bool quoted = t.kind == text.STRING || t.kind == text.CHAR;
+            for (size_t i = 0; i < t.text.len; i++) {
+                if (quoted && (t.text[i] == '"' || t.text[i] == '\\')) b.push('\\');
+                b.push(t.text[i]);
+            }
+        }
+        b.push('"');
+        XTok s = {};
+        s.kind = text.STRING;
+        s.text = keep_text(tab, b);
+        s.param = -1;
+        s.index = NO_TOKEN;
+        b.free();
+        return s;
+    }
+
+    // left ## right: left becomes the one token their texts make. false
+    // if they make none (or two).
+    bool paste(Table *tab, XTok *left, const XTok *right) {
+        if (left.mark) {
+            bool space = left.space;
+            *left = *right;
+            left.space = space;
+            return true;
+        }
+        size_t len = left.text.len + right.text.len;
+        char *joined = keep(tab, len + 1);
+        if (left.text.len) memcpy(joined, left.text.ptr, left.text.len);
+        if (right.text.len) memcpy(joined + left.text.len, right.text.ptr, right.text.len);
+        [text.Token]list.List l = {};
+        bool ok = text.lex_line(joined[0..len], &l) && l.len == 2 && l[0].text.len == len;
+        if (ok) {
+            left.kind = l[0].kind;
+            left.text = joined[0..len];
+            left.hide = hide_both(tab, left.hide, right.hide);
+            left.src = false;
+            left.noexp = left.paren = false;
+        }
+        l.free();
+        return ok;
+    }
+
+    // The body of m with its arguments put in, added to *out. name: the
+    // macro's name at the use. false if a ## makes no token.
+    bool substitute(Table *tab, const Macro *m, const XTok *name, Arg args[..],
+                    const Hide *hs, XList *out) {
+        XList *full = keep(tab, (m.param_count + 1) * sizeof(XList));   // expanded
+        bool *have = keep(tab, m.param_count + 1);
+        XList b = m.body;
+        size_t n = b.len;
+        bool ok = true;
+
+        for (size_t i = 0; ok && i < n; i++) {
+            XTok t = b[i];
+            t.line = name.line;
+            t.col = name.col;
+            t.macro = m.name;
+
+            if (m.func && is_p(&t, "#") && i + 1 < n && b[i + 1].param >= 0) {
+                XTok s = stringize(tab, args[b[i + 1].param]);
+                s.space = t.space;
+                s.line = t.line;
+                s.col = t.col;
+                s.macro = t.macro;
+                out.push(s);
+                i++;
+                continue;
+            }
+
+            if (is_p(&t, "##") && out.len > 0 && i + 1 < n) {
+                XTok r = b[i + 1];
+                r.line = name.line;
+                r.col = name.col;
+                r.macro = m.name;
+                size_t at = out.len - 1;                 // the left side
+                bool pasted = true;
+                if (r.param >= 0) {
+                    const XTok a[..] = args[r.param];
+                    bool rest = m.variadic && (size_t)r.param == m.param_count - 1;
+                    if (rest && is_p(&b[i - 1], ",") && b[i - 1].param < 0) {
+                        // , ## __VA_ARGS__ (GNU): no arguments, no comma
+                        pasted = false;
+                        if (a.len == 0) out.len--;
+                        for (size_t k = 0; k < a.len; k++) {
+                            XTok x = a[k];
+                            if (k == 0) x.space = r.space;
+                            out.push(x);
+                        }
+                    } else if (a.len > 0) {
+                        ok = paste(tab, &(*out)[at], &a[0]);
+                        for (size_t k = 1; k < a.len; k++) out.push(a[k]);
+                    }
+                    i++;
+                } else if (m.func && is_p(&r, "#") && i + 2 < n && b[i + 2].param >= 0) {
+                    XTok s = stringize(tab, args[b[i + 2].param]);
+                    s.line = r.line;
+                    s.col = r.col;
+                    s.macro = r.macro;
+                    ok = paste(tab, &(*out)[at], &s);
+                    i += 2;
+                } else {
+                    ok = paste(tab, &(*out)[at], &r);
+                    i++;
+                }
+                XTok *left = &(*out)[at];               // (out may have moved)
+                if (ok && pasted && !left.src) {
+                    left.line = name.line;
+                    left.col = name.col;
+                    left.macro = m.name;
+                }
+                continue;
+            }
+
+            if (t.param >= 0) {
+                const XTok a[..] = args[t.param];
+                if (i + 1 < n && is_p(&b[i + 1], "##")) {      // as written
+                    if (a.len == 0) {
+                        XTok mark = {};
+                        mark.mark = true;
+                        mark.space = t.space;
+                        mark.param = -1;
+                        mark.index = NO_TOKEN;
+                        out.push(mark);
+                    }
+                    for (size_t k = 0; k < a.len; k++) {
+                        XTok x = a[k];
+                        if (k == 0) x.space = t.space;
+                        out.push(x);
+                    }
+                    continue;
+                }
+                if (!have[t.param]) {                    // its macros expanded
+                    expand_list(tab, a, &full[t.param]);
+                    have[t.param] = true;
+                }
+                XList e = full[t.param];
+                for (size_t k = 0; k < e.len; k++) {
+                    XTok x = e[k];
+                    if (k == 0) x.space = t.space;
+                    out.push(x);
+                }
+                continue;
+            }
+            out.push(t);
+        }
+
+        size_t count = 0;
+        for (size_t k = 0; k < out.len; k++) {
+            XTok x = (*out)[k];
+            if (x.mark) continue;
+            x.hide = hide_either(tab, x.hide, hs);
+            x.param = -1;
+            x.index = NO_TOKEN;
+            (*out)[count++] = x;
+        }
+        out.len = count;
+        if (count) (*out)[0].space = name.space;
+        for (size_t k = 0; k < m.param_count; k++) full[k].free();
+        return ok;
+    }
+
+    // Reads ( ... ) up to its ), into *all. false: it is not closed
+    // before the end or a # line.
+    bool read_call(Stream *s, XList *all) {
+        int depth = 0;
+        for (;;) {
+            XTok t;
+            if (!peek_tok(s, &t)) return false;
+            read_tok(s, &t);
+            if (t.index != NO_TOKEN) {
+                use_file_token(s.out, t.index, false);
+                t.index = NO_TOKEN;
+            }
+            all.push(t);
+            if (is_p(&t, "(")) depth++;
+            else if (is_p(&t, ")") && --depth == 0) return true;
+        }
+    }
+
+    // The arguments in all ("(" ... ")"): where each starts and ends
+    // (from, to: one more than the last). braces: a , inside { } doesn't
+    // split.
+    size_t split_args(XList all, bool braces, size_t *from, size_t *to) {
+        size_t count = 0, start = 1;
+        int depth = 0, curly = 0;
+        for (size_t i = 1; i + 1 < all.len; i++) {
+            const XTok *t = &all[i];
+            if (is_p(t, "(")) depth++;
+            else if (is_p(t, ")")) depth--;
+            else if (braces && is_p(t, "{")) curly++;
+            else if (braces && is_p(t, "}") && curly > 0) curly--;
+            else if (is_p(t, ",") && depth == 0 && curly == 0) {
+                from[count] = start;
+                to[count++] = i;
+                start = i + 1;
+            }
+        }
+        from[count] = start;
+        to[count++] = all.len - 1;
+        return count;
+    }
+
+    // The arguments of macro m's use, from all, into args. false: not as
+    // many as it takes.
+    bool match_args(Table *tab, const Macro *m, XList all, Arg args[..]) {
+        size_t *from = keep(tab, (all.len + 1) * sizeof(size_t));
+        size_t *to = keep(tab, (all.len + 1) * sizeof(size_t));
+        size_t named = m.param_count - (m.variadic ? 1 : 0);
+        bool ok = false;
+        for (int braces = 0; !ok && braces < 2; braces++) {
+            size_t count = split_args(all, braces, from, to);
+            bool none = count == 1 && from[0] == to[0];      // F()
+            if (m.variadic) ok = count >= named || (none && named == 0);
+            else ok = count == m.param_count || (none && m.param_count == 0);
+            if (!ok) continue;
+            for (size_t k = 0; k < named; k++) args[k] = all[from[k]..to[k]];
+            if (m.variadic) {                            // the rest, commas too
+                if (count > named) args[named] = all[from[named]..to[count - 1]];
+                else args[named] = all[0..0];
+            }
+        }
+        return ok;
+    }
+
+    // The next token that is not a macro's use (uses are replaced on the
+    // way). false: no more.
+    bool next_out(Stream *s, XTok *t) {
+        for (;;) {
+            if (!read_tok(s, t)) return false;
+            if (t.kind == text.DIRECTIVE || t.kind == text.END) {
+                s.raw = 0;
+                s.raw_next = false;
+                return true;
+            }
+            if (s.raw_next) {                            // the ( of a C macro
+                s.raw_next = false;
+                s.raw = 1;
+                return true;
+            }
+            if (s.raw) {
+                if (is_p(t, "(")) s.raw++;
+                else if (is_p(t, ")")) s.raw--;
+                return true;
+            }
+            if (t.kind != text.NAME || t.noexp) return true;
+            Entry *e = find(s.tab, t.text);
+            if (!e) return true;
+            XTok p;
+            if (e.raw_args) {
+                if (peek_tok(s, &p) && is_p(&p, "(")) s.raw_next = true;
+                return true;
+            }
+            if (!e.usable) return true;
+            const Macro *m = &e.defs[0];
+            if (hidden(t.hide, m)) {                     // inside itself
+                t.noexp = true;
+                t.paren = m.func;
+                return true;
+            }
+            if (m.func && !(peek_tok(s, &p) && is_p(&p, "("))) return true;
+
+            XTok name = *t;
+            if (name.index != NO_TOKEN) {
+                use_file_token(s.out, name.index, true);
+                name.index = NO_TOKEN;
+            }
+            XList all = {}, made = {};
+            bool ok;
+            if (!m.func) {
+                Arg none[..] = {};
+                ok = substitute(s.tab, m, &name, none, hide_add(s.tab, name.hide, m), &made);
+            } else {
+                Arg *args = keep(s.tab, (m.param_count + 1) * sizeof(Arg));
+                ok = read_call(s, &all) && match_args(s.tab, m, all, args[0..m.param_count + 1]);
+                if (ok) {
+                    const Hide *hs = hide_both(s.tab, name.hide, all[all.len - 1].hide);
+                    ok = substitute(s.tab, m, &name, args[0..m.param_count + 1],
+                                    hide_add(s.tab, hs, m), &made);
+                }
+            }
+            if (ok) {
+                push_back(s, made);
+            } else {
+                // left as written, for the C compiler (it says what is wrong)
+                push_back(s, all);
+                name.noexp = true;
+                s.pend.push(name);
+            }
+            all.free();
+            made.free();
+        }
+    }
+
+    // Does f use a macro clc expands?
+    bool uses_any(Table *tab, program.File *f) {
+        for (size_t i = 0; i < f.tokens.len; i++) {
+            const text.Token *t = &f.tokens[i];
+            if (t.kind != text.NAME) continue;
+            Entry *e = find(tab, t.text);
+            if (e && e.usable) return true;
+        }
+        return false;
+    }
+
+    // f's text and tokens with the macros expanded (as they were if it
+    // uses none). true if they changed.
+    bool expand_file(Table *tab, program.File *f) {
+        Out o = {};
+        o.f = f;
+        o.copied = f.code.ptr;
+        o.line = o.src_line = 1;
+        Stream s = {};
+        s.tab = tab;
+        s.f = f;
+        s.out = &o;
+
+        XTok t;
+        while (next_out(&s, &t)) {
+            if (t.index != NO_TOKEN) put_file_token(&o, t.index);
+            else put_made(&o, &t);
+            if (t.kind == text.END) break;
+        }
+        s.pend.free();
+        if (!o.changed) {
+            o.code.free();
+            o.toks.free();
+            o.offs.free();
+            return false;
+        }
+        for (size_t i = 0; i < o.toks.len; i++) {
+            o.toks[i].text = o.code[o.offs[i]..o.offs[i] + o.toks[i].text.len];
+        }
+        o.offs.free();
+        f.code.free();
+        f.tokens.free();
+        f.code = o.code;
+        f.tokens = o.toks;
+        return true;
+    }
+
+}
+
+// Expands the macros of a group of files (see the top), after their
+// imports are loaded and their module names are merged, before parsing.
+// It replaces the text and tokens of the files that use such macros.
+// false on an error (in d).
+bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d) {
+    // (to compare with the C compiler's own expansion: tests/run.sh)
+    if (getenv("CLC_NO_EXPAND")) return true;
+    Table tab = {};
+    tab.index = map.create_map();
+    tab.mem = &prog.mem;
+    for (size_t k = 0; k < files.len; k++) {
+        scan_file(&tab, files[k], false);
+        for (size_t h = 0; h < files[k].headers.len; h++) {
+            scan_file(&tab, files[k].headers[h], true);
+        }
+    }
+    decide(&tab);
+    bool ok = true;
+    for (size_t k = 0; ok && tab.usable && k < files.len; k++) {
+        program.File *f = files[k];
+        if (!uses_any(&tab, f)) continue;
+        // a macro can make a module's name: m.f with m an argument
+        if (expand_file(&tab, f)) ok = names.merge_module_names(f, d);
+    }
+    for (size_t i = 0; i < tab.items.len; i++) {
+        for (size_t k = 0; k < tab.items[i].defs.len; k++) tab.items[i].defs[k].body.free();
+        tab.items[i].defs.free();
+    }
+    tab.items.free();
+    tab.index.free();
+    return ok;
+}

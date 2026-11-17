@@ -5,6 +5,8 @@
 //     clc -parse file.c-l      the tree of the file alone (no imports,
 //                              macros not expanded), like the old one's
 //     clc -facts               what clc knows about the platform
+//     clc -names file.c-l      what loading made of every file (to test
+//                              clc: the same as the old one's)
 #include <stdio.h>
 #include <string.h>
 
@@ -17,6 +19,8 @@
 #import diag
 #import ast
 #import platform
+#import program
+#import load
 
 // clc -tokens: one line per token: line:col KIND text
 int print_tokens(const char *path_c) {
@@ -81,6 +85,149 @@ int print_tree(const char *path_c) {
     return 0;
 }
 
+// clc -ast: the tree of the file given, after loading (its imports
+// loaded, its macros expanded)
+int print_ast(const char *path, const char *argv0) {
+    diag.Diags d = {};
+    defer d.free();
+    program.Program prog = {};
+    program.init(&prog, &d);
+    prog.argv0 = argv0;
+    bool ok = load.load_program(&prog, str.from_c(path));
+    if (ok) {
+        program.File *root = NULL;
+        for (size_t i = 0; i < prog.files.len && !root; i++) {
+            if (!prog.files[i].is_header) root = prog.files[i];
+        }
+        str.Buf out = {};
+        ast.print(root.tree, root.tokens, &out);
+        fwrite(out.ptr, 1, out.len, stdout);
+        out.free();
+    } else {
+        d.print(stderr);
+    }
+    program.free_file(prog.slices);
+    prog.free();
+    return ok ? 0 : 1;
+}
+
+// clc -names: what loading made of every file
+int print_names(const char *path, const char *argv0) {
+    diag.Diags d = {};
+    defer d.free();
+    program.Program prog = {};
+    program.init(&prog, &d);
+    prog.argv0 = argv0;
+    prog.names_only = true;
+    bool ok = load.load_program(&prog, str.from_c(path));
+    if (!ok) {
+        d.print(stderr);
+        program.free_file(prog.slices);
+        prog.free();
+        return 1;
+    }
+    str.Buf out = {};
+    for (size_t i = 0; i < prog.files.len; i++) {
+        program.File *f = prog.files[i];
+        out.add("== ");
+        out.add(f.path);
+        out.add(f.is_header ? " (header)\n" : "\n");
+        if (f.module.len) {
+            out.add("module ");
+            out.add(f.module);
+            out.push('\n');
+        }
+        if (f.c_module.len) {
+            out.add("c_module ");
+            out.add(f.c_module);
+            out.push('\n');
+        }
+        if (f.c_prefix.len) {
+            out.add("c_prefix ");
+            out.add(f.c_prefix);
+            out.push('\n');
+        }
+        if (f.parts) {
+            out.add("parts ");
+            out.add_uint(f.parts.len);
+            out.push('\n');
+        }
+        for (size_t k = 0; k < f.imports.len; k++) {
+            out.add("import ");
+            out.add(f.imports[k].module.path);
+            out.add(" as ");
+            out.add(f.imports[k].open ? "_" : f.imports[k].prefix);
+            out.push('\n');
+        }
+        for (size_t k = 0; k < f.headers.len; k++) {
+            out.add("header ");
+            out.add(f.headers[k].path);
+            out.push('\n');
+        }
+        for (size_t k = 0; k < f.top.len; k++) {
+            out.add("top ");
+            out.add(f.tokens[f.top[k].tok].text);
+            if (f.top[k].is_type) out.add(" type");
+            if (f.top[k].is_private) out.add(" private");
+            out.push('\n');
+        }
+        for (size_t k = 0; k < f.macros.len; k++) {
+            out.add("macro ");
+            out.add(f.macros[k].name.text);
+            if (f.macros[k].is_private) out.add(" private");
+            out.add(" (line ");
+            out.add_uint(f.tokens[f.macros[k].line_tok].line);
+            out.add(")\n");
+        }
+        if (f.tree) ast.print(f.tree, f.tokens, &out);
+        else out.add("no tree\n");
+        for (size_t k = 0; k < f.tokens.len; k++) {
+            text.Token *t = &f.tokens[k];
+            bool replaced = k < f.replace.len && f.replace[k];
+            bool hidden = k < f.hidden.len && f.hidden[k];
+            bool global = k < f.c_global.len && f.c_global[k];
+            if (!replaced && !hidden && !global && !t.macro) continue;
+            out.add("  ");
+            out.add_uint(t.line);
+            out.push(':');
+            out.add_uint(t.col);
+            out.push(' ');
+            out.add(t.text);
+            if (replaced) {
+                out.add(" -> ");
+                out.add(str.from_c(f.replace[k]));
+            }
+            if (hidden) out.add(" hidden");
+            if (global) out.add(" c");
+            if (t.macro) {
+                out.add(" from ");
+                out.add(str.from_c(t.macro));
+            }
+            out.push('\n');
+        }
+        if (f.tag_forward.len) {
+            out.add("tag_forward:\n");
+            out.add(f.tag_forward);
+        }
+        if (!f.is_header) {
+            out.add("text:\n");
+            out.add(f.code);
+            out.push('\n');
+        }
+    }
+    out.add("order:");
+    for (size_t i = 0; i < prog.order.len; i++) {
+        out.push(' ');
+        out.add(prog.order[i].path);
+    }
+    out.push('\n');
+    fwrite(out.ptr, 1, out.len, stdout);
+    out.free();
+    program.free_file(prog.slices);
+    prog.free();
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "-facts") == 0) {
         platform.print(platform.facts(), stdout);
@@ -95,6 +242,8 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
     if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
-    fprintf(stderr, "usage: clc -tokens|-parse <file.c-l>   (the new clc can't do more yet)\n");
+    if (argc == 3 && strcmp(argv[1], "-names") == 0) return print_names(argv[2], argv[0]);
+    if (argc == 3 && strcmp(argv[1], "-ast") == 0) return print_ast(argv[2], argv[0]);
+    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names <file.c-l>   (the new clc can't do more yet)\n");
     return 1;
 }

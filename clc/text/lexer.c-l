@@ -307,6 +307,7 @@ static {
         tok.text = lx.src[start..lx.pos];
         tok.line = line;
         tok.col = col;
+        tok.macro = NULL;
         lx.at_line_start = false;
         return true;
     }
@@ -317,6 +318,22 @@ static {
 // END. false on an error (in d).
 bool lex(str.Str path, str.Str src, [Token]list.List *out, diag.Diags *d) {
     Lexer lx = { path, src, 0, 1, 1, true, d };
+    return lex_all(&lx, out);
+}
+
+// The tokens of one line that is not a # line (a macro's body: a # in it
+// is the # operator), added to *out (the last one is END). No line
+// ending in src. Quiet: false if it can't be read.
+bool lex_line(str.Str src, [Token]list.List *out) {
+    diag.Diags quiet = {};
+    quiet.quiet = 1;
+    str.Str no_path = "";
+    Lexer lx = { no_path, src, 0, 1, 1, false, &quiet };
+    return lex_all(&lx, out);
+}
+
+static bool lex_all(Lexer *lx, [Token]list.List *out) {
+    str.Str src = lx.src;
     for (;;) {
         if (!lx.skip_space()) return false;
         if (lx.pos >= src.len) {

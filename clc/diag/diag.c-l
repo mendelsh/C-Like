@@ -12,11 +12,15 @@
 #import std/list
 #include <stdio.h>
 
+enum Level { ERROR, NOTE, PLAIN };
+
 struct Note {
     str.Buf path;          // (copies: the file's text may be gone by then)
-    unsigned line, col;    // col 0: only the line is shown
+    unsigned line, col;    // col 0: only the line is shown; line 0: only
+                           // the path
     str.Buf msg;
-    bool is_note;          // a note (more about the error before it)
+    Level level;           // NOTE: more about the error before it; PLAIN:
+                           // an error printed as it is (no path)
 };
 
 struct Diags {
@@ -28,34 +32,44 @@ struct Diags {
 static {
 
     void add(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg,
-             bool is_note) {
+             Level level) {
         if (d.quiet > 0) return;
-        Note n = { {}, line, col, {}, is_note };
+        Note n = { {}, line, col, {}, level };
         n.path.add(path);
         n.msg.add(msg);
         d.all.push(n);
-        if (!is_note) d.errors++;
+        if (level != NOTE) d.errors++;
     }
 
 }
 
-// An error at path:line:col (col 0: no column).
+// An error at path:line:col (col 0: no column; line 0: only the path).
 void error(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
-    add(d, path, line, col, msg, false);
+    add(d, path, line, col, msg, ERROR);
 }
 
 // More about the error before it.
 void note(Diags *d, str.Str path, unsigned line, unsigned col, str.Str msg) {
-    add(d, path, line, col, msg, true);
+    add(d, path, line, col, msg, NOTE);
+}
+
+// An error printed just as msg (like "clc: cannot read x.c-l").
+void plain(Diags *d, str.Str msg) {
+    add(d, "", 0, 0, msg, PLAIN);
 }
 
 // path:line:col: error: msg   (the way C compilers write them)
 void print(Diags *d, FILE *f) {
     for (size_t i = 0; i < d.all.len; i++) {
         Note *n = &d.all[i];
-        fprintf(f, "%.*s:%u:", (int)n.path.len, n.path.ptr, n.line);
-        if (n.col) fprintf(f, "%u:", n.col);
-        fprintf(f, " %s: %.*s\n", n.is_note ? "note" : "error", (int)n.msg.len, n.msg.ptr);
+        if (n.level == PLAIN) {
+            fprintf(f, "%.*s\n", (int)n.msg.len, n.msg.ptr);
+            continue;
+        }
+        fprintf(f, "%.*s:", (int)n.path.len, n.path.ptr);
+        if (n.line) fprintf(f, "%u:", n.line);
+        if (n.line && n.col) fprintf(f, "%u:", n.col);
+        fprintf(f, " %s: %.*s\n", n.level == NOTE ? "note" : "error", (int)n.msg.len, n.msg.ptr);
     }
 }
 

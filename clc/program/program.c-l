@@ -1,0 +1,277 @@
+// program: the files of a program and what is made from each (tokens,
+// tree, module names, ...), reading them, and C headers.
+//
+// The steps that fill a file are in other modules: names (module names),
+// macro (expansion), load (all of it in order, imports first).
+#module program
+
+#import std/str
+#import std/list
+#import std/map
+#import std/arena
+#import std/file
+#import std/mem
+#import text
+#import diag
+#import ast
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The file ending of c-like files (not .cl: that is OpenCL's).
+#define EXT ".c-l"
+
+// A top-level name of a module file.
+struct Top {
+    size_t tok;            // its token
+    bool is_type;          // a typedef name, struct / union / enum name
+    bool is_private;       // static, or inside static { }
+};
+
+// A #define of a file (its name: a token inside the # line's text).
+struct Macro {
+    text.Token name;
+    size_t line_tok;       // the # line's token
+    bool is_private;       // inside static { }, or static #macro
+};
+
+// An import of a module: used as prefix.name, or (open) with no prefix
+// (#import x as _).
+struct Import {
+    File *module;
+    str.Buf prefix;
+    bool open;
+};
+
+// What a module (all of its files) has, by name.
+struct Has {
+    bool any;              // a top-level name or a macro of it
+    bool public_;          // ... one other files may use (not static)
+};
+
+// One .c-l file (or a C header) and everything made from it.
+struct File {
+    str.Buf path;          // the path used in messages and #line
+    str.Buf real_path;     // the full path: two imports of one file are one
+    str.Buf code;          // its text after #macro (the tokens point into it)
+    [text.Token]list.List tokens;
+    ast.Node *tree;        // NULL until parsed (and for a header that can't be)
+    bool done;             // it and its imports are loaded
+    bool is_header;        // a C header, read only to learn its types
+
+    // modules (see names)
+    str.Buf module;        // "bitset" if the file starts with #module bitset
+    str.Buf c_module;      // its part of C names: "bitset", or the path from
+                           // the project root: net/http -> "net_http"
+    [Top]list.List top;    // its top-level names
+    [Macro]list.List macros;   // its #define names
+    str.Buf c_prefix;      // #import c (as x): "c" (or "x")
+    [bool]list.List c_global;  // per token: it was c.name (C's own name)
+    [char *]list.List replace; // per token: written as this (NULL: as it is)
+    [bool]list.List hidden;    // per token: not written (a parameter's
+                               // default value); empty: none
+    [Import]list.List imports;
+
+    // C headers: #include "x.h" (and <x.h>) lines are read too, only to
+    // learn their types; they stay #include lines in the C output.
+    [File *]list.List headers;     // every header this file sees, once
+
+    // "typedef struct point point;" for its top-level structs (written
+    // before all types, so a pointer to any of them works anywhere)
+    str.Buf tag_forward;
+
+    // A module made of a folder: all of its files (the same list for
+    // each); NULL for a module (or C file) of one file.
+    [File *]list.List *parts;
+
+    // module_has: its module's names (made the first time, on its first
+    // part)
+    [str.Str, Has]map.Map *has;
+};
+
+struct Program {
+    [File *]list.List files;   // every file, in the order they were started
+    [File *]list.List order;   // the order of the C output: each file after
+                               // the files it imports
+    bool methods;              // see load
+    bool names_only;           // stop after the module names
+    bool checks;               // -checks: slices check their bounds
+    [str.Buf]list.List lib_dirs;   // -M folders, then CLC_PATH's
+    str.Buf home;              // clc's folder with std/ in it (empty: none)
+    str.Buf root_dir;          // the project root: the folder of the file
+    str.Buf root_real;         // given to clc (as given, and its full path)
+    File *slices;              // clc's slice code (not a file of the output)
+    const char *argv0;         // how clc was started (to find std/)
+    [str.Str, File *]map.Map *by_path;   // files by real_path
+    arena.Arena mem;           // the trees, texts made for tokens
+    diag.Diags *d;
+};
+
+// --- files ---
+
+// A new, empty file in prog (not in its list yet).
+File *new_file(str.Str path) {
+    File *f = mem.zero_bytes(sizeof(File));
+    if (!f) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    f.path.add(path);
+    return f;
+}
+
+void free_file(File *f) {
+    if (!f) return;
+    f.path.free();
+    f.real_path.free();
+    f.code.free();
+    f.tokens.free();
+    f.module.free();
+    f.c_module.free();
+    f.top.free();
+    f.macros.free();
+    f.c_prefix.free();
+    f.c_global.free();
+    f.replace.free();
+    f.hidden.free();
+    for (size_t i = 0; i < f.imports.len; i++) f.imports[i].prefix.free();
+    f.imports.free();
+    f.headers.free();
+    f.tag_forward.free();
+    if (f.has) f.has.free();             // (f.parts: freed with the program)
+    mem.free(f);
+}
+
+// The code the tokens point into.
+str.Str text_of(File *f) {
+    return f.code;
+}
+
+// f's text (from src) through #macro and the lexer. false on an error
+// (in d).
+bool read_text(File *f, str.Str src, diag.Diags *d) {
+    f.tokens.clear();
+    return text.translate(f.path, src, &f.code, d) && text.lex(f.path, f.code, &f.tokens, d);
+}
+
+// Reads the file at f.path. false on an error (in d).
+bool read_file(File *f, diag.Diags *d) {
+    char src[..] = file.read_all(f.path);
+    if (!src.ptr) {
+        str.Buf msg = {};
+        msg.add("clc: cannot read ");
+        msg.add(f.path);
+        d.plain(msg);
+        msg.free();
+        return false;
+    }
+    bool ok = read_text(f, src, d);
+    mem.free(src.ptr);
+    return ok;
+}
+
+// The files of f's module: all files of a folder module, or just f.
+size_t part_count(File *f) {
+    return f.parts ? f.parts.len : 1;
+}
+
+File *part_of(File *f, size_t k) {
+    return f.parts ? (*f.parts)[k] : f;
+}
+
+// Are a and b files of the same module (or the same file)?
+bool same_module(File *a, File *b) {
+    return a == b || (a.parts && a.parts == b.parts);
+}
+
+// --- the program ---
+
+// Adds f to prog's files.
+void add_file(Program *prog, File *f) {
+    prog.files.push(f);
+    if (f.real_path.len) {
+        str.Str key = f.real_path;
+        prog.by_path.insert(&key, &f);
+    }
+}
+
+// The file with this full path, or NULL.
+File *file_at(Program *prog, str.Str real) {
+    File **f = prog.by_path.get_ptr(&real);
+    return f ? *f : NULL;
+}
+
+// Sets f's full path (after it is in prog: the by_path key is its text).
+void set_real_path(Program *prog, File *f, str.Str real) {
+    f.real_path.clear();
+    f.real_path.add(real);
+    str.Str key = f.real_path;
+    prog.by_path.insert(&key, &f);
+}
+
+void init(Program *prog, diag.Diags *d) {
+    prog.d = d;
+    prog.by_path = map.create_map();
+}
+
+void free(Program *prog) {
+    // a folder module's list of files: once, by its first file
+    for (size_t i = 0; i < prog.files.len; i++) {
+        File *f = prog.files[i];
+        if (f.parts && f.parts.len && (*f.parts)[0] == f) {
+            [File *]list.List *parts = f.parts;
+            for (size_t k = 0; k < parts.len; k++) {
+                if ((*parts)[k]) (*parts)[k].parts = NULL;
+            }
+            parts.free();
+            mem.free(parts);
+        }
+    }
+    for (size_t i = 0; i < prog.files.len; i++) free_file(prog.files[i]);
+    prog.files.free();
+    prog.order.free();
+    for (size_t i = 0; i < prog.lib_dirs.len; i++) prog.lib_dirs[i].free();
+    prog.lib_dirs.free();
+    prog.home.free();
+    prog.root_dir.free();
+    prog.root_real.free();
+    if (prog.by_path) prog.by_path.free();
+    prog.by_path = NULL;
+    prog.mem.free_all();
+}
+
+// A copy of s in prog's memory, with a '\0' after it.
+char *keep(Program *prog, str.Str s) {
+    char *c = prog.mem.alloc(s.len + 1);
+    if (!c) {
+        fprintf(stderr, "clc: out of memory\n");
+        exit(1);
+    }
+    if (s.len) memcpy(c, s.ptr, s.len);
+    c[s.len] = '\0';
+    return c;
+}
+
+// --- errors ---
+
+// "path:line:col: error: msg" at token i of f, and a note if a macro
+// made the token.
+void error_at(File *f, size_t i, diag.Diags *d, str.Str msg) {
+    error_tok(f, &f.tokens[i], d, msg);
+}
+
+void error_tok(File *f, const text.Token *t, diag.Diags *d, str.Str msg) {
+    d.error(f.path, t.line, t.col, msg);
+    macro_note(f, t, d);
+}
+
+// After an error at token t: if a macro's expansion made t, says which.
+void macro_note(File *f, const text.Token *t, diag.Diags *d) {
+    if (!t.macro) return;
+    str.Buf m = {};
+    m.add("this code comes from the macro ");
+    m.add(str.from_c(t.macro));
+    m.add(", used here");
+    d.note(f.path, t.line, t.col, m);
+    m.free();
+}

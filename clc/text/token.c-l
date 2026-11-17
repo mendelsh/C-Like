@@ -10,6 +10,8 @@ struct Token {
     Kind kind;
     unsigned line, col;
     str.Str text;
+    const char *macro;     // made by this macro's expansion: then line and
+                           // col are where the macro is used; else NULL
 };
 
 // The names clc -tokens prints.
@@ -25,4 +27,55 @@ const char *kind_name(Kind k) {
     case DIRECTIVE: return "DIRECTIVE";
     }
     return "?";
+}
+
+// --- tokens: what they are ---
+
+// Is t the punctuation s?
+inline bool is_punct(const Token *t, str.Str s) {
+    return t.kind == PUNCT && str.eq(t.text, s);
+}
+
+// Is t the name (or word) s?
+inline bool is_name(const Token *t, str.Str s) {
+    return t.kind == NAME && str.eq(t.text, s);
+}
+
+inline bool same_text(const Token *a, const Token *b) {
+    return str.eq(a.text, b.text);
+}
+
+// ( [ {
+inline bool is_open(const Token *t) {
+    if (t.kind != PUNCT || t.text.len != 1) return false;
+    char c = t.text[0];
+    return c == '(' || c == '[' || c == '{';
+}
+
+// ) ] }
+inline bool is_close(const Token *t) {
+    if (t.kind != PUNCT || t.text.len != 1) return false;
+    char c = t.text[0];
+    return c == ')' || c == ']' || c == '}';
+}
+
+// The token closing the bracket at open, counting only brackets (they
+// were checked to match by the parser); the END if it isn't closed.
+size_t match(const Token toks[..], size_t open) {
+    int depth = 0;
+    for (size_t i = open;; i++) {
+        if (toks[i].kind == END) return i;
+        if (is_open(&toks[i])) depth++;
+        if (is_close(&toks[i]) && --depth == 0) return i;
+    }
+}
+
+// Is t c-like's #word (#module, #import; "# import" too)? The lexer makes
+// these one name token when a name follows.
+bool is_hash(const Token *t, str.Str word) {
+    str.Str s = t.text;
+    if (t.kind != NAME || s.len == 0 || s[0] != '#') return false;
+    size_t i = 1;
+    while (i < s.len && (s[i] == ' ' || s[i] == '\t')) i++;
+    return str.eq(s[i..], word);
 }

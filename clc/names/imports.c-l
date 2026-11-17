@@ -1,0 +1,344 @@
+// names: module names. bitset.c-l starts with  #module bitset
+//
+//   In bitset.c-l every top-level function, global, typedef, struct /
+//   union / enum name and enum constant gets the C name
+//   cl_module_bitset_<name>, and its uses in the file are renamed too,
+//   except where a local variable or parameter with the same name hides
+//   it, struct field names (p.set, struct { int set; }) and labels.
+//
+//   In a file with  #import bitset  bitset.set and bitset.t (no spaces)
+//   become one name token, written as cl_module_bitset_set.
+//     #import bitset as bs   bs.set instead (bitset.set is not known here)
+//     #import bitset as _    set and t with no prefix; a local name with
+//                            the same name hides them, like above
+//
+// This file: the import lines, and prefix.name made one token (before
+// parsing). module.c-l: the module line and its names (after parsing).
+// renames.c-l: the C names. tags.c-l: struct names as types, static { }.
+#module names
+
+#import std/str
+#import std/list
+#import std/map
+#import text
+#import diag
+#import program
+#include <stdio.h>
+#include <string.h>
+
+// One import line: #import name  or  #import name as alias, where name
+// can be a path: #import net/http
+struct ImportLine {
+    size_t name;           // the module name's token (the path's last part)
+    size_t alias;          // the alias's token, or NO_TOKEN
+    size_t first;          // the path's first token (= name if no /)
+};
+
+#define NO_TOKEN SIZE_MAX
+
+static {
+
+    // A module path at token j: name, or name/name/... on one line. Its
+    // last name's token, or NO_TOKEN if there is none.
+    size_t path_end(const text.Token toks[..], size_t j) {
+        if (toks[j].kind != text.NAME) return NO_TOKEN;
+        while (text.is_punct(&toks[j + 1], "/") && toks[j + 1].line == toks[j].line &&
+               toks[j + 2].kind == text.NAME && toks[j + 2].line == toks[j].line) {
+            j += 2;
+        }
+        return j;
+    }
+
+    // What module m (all of its files) has by name: made the first time.
+    program.Has *find_has(program.File *m, str.Str name) {
+        program.File *first = program.part_of(m, 0);
+        if (!first.has) {
+            first.has = map.create_map();
+            for (size_t p = 0; p < program.part_count(m); p++) {
+                program.File *g = program.part_of(m, p);
+                for (size_t i = 0; i < g.top.len; i++) {
+                    note_has(first, g.tokens[g.top[i].tok].text, !g.top[i].is_private);
+                }
+                for (size_t i = 0; i < g.macros.len; i++) {
+                    note_has(first, g.macros[i].name.text, !g.macros[i].is_private);
+                }
+            }
+        }
+        return first.has.get_ptr(&name);
+    }
+
+    void note_has(program.File *first, str.Str name, bool is_public) {
+        program.Has *h = first.has.get_ptr(&name);
+        if (!h) {
+            program.Has none = {};
+            first.has.insert(&name, &none);
+            h = first.has.get_ptr(&name);
+        }
+        h.any = true;
+        if (is_public) h.public_ = true;
+    }
+
+    // A top-level name in both a and b (that both show), or NULL.
+    const text.Token *shared_name(program.File *a, program.File *b) {
+        for (size_t p = 0; p < program.part_count(a); p++) {
+            program.File *g = program.part_of(a, p);
+            for (size_t i = 0; i < g.top.len; i++) {
+                const text.Token *t = &g.tokens[g.top[i].tok];
+                if (!g.top[i].is_private && module_has_public(b, t.text)) return t;
+            }
+        }
+        return NULL;
+    }
+
+}
+
+// Does module m have a top-level name (or a #define) called name? (A
+// folder module: in any of its files.)
+bool module_has(program.File *m, str.Str name) {
+    program.Has *h = find_has(m, name);
+    return h && h.any;
+}
+
+// Same, but only names other files may use (not static ones).
+bool module_has_public(program.File *m, str.Str name) {
+    program.Has *h = find_has(m, name);
+    return h && h.public_;
+}
+
+// Is name a private name of module m (static: only m can use it)?
+bool module_is_private(program.File *m, str.Str name) {
+    program.Has *h = find_has(m, name);
+    return h && h.any && !h.public_;
+}
+
+// The import lines at the top level of the tokens (before parsing, so
+// imports can be loaded first), added to *out.
+void find_imports(const text.Token toks[..], [ImportLine]list.List *out) {
+    int depth = 0;
+    for (size_t i = 0; toks[i].kind != text.END; i++) {
+        if (text.is_open(&toks[i])) depth++;
+        if (text.is_close(&toks[i])) depth--;
+        if (depth != 0) continue;
+
+        // #import ( name ... ): one per line, then ). A group that isn't
+        // like that is left to the parser (it says what's wrong).
+        if (text.is_hash(&toks[i], "import") && text.is_punct(&toks[i + 1], "(")) {
+            for (int pass = 0; pass < 2; pass++) {
+                size_t j = i + 2;
+                unsigned prev = toks[i + 1].line;
+                bool ok = true;
+                while (ok && !text.is_punct(&toks[j], ")")) {
+                    size_t e = path_end(toks, j);
+                    if (e == NO_TOKEN || (j > i + 2 && toks[j].line == prev)) {
+                        ok = false;
+                        break;
+                    }
+                    ImportLine line = { e, NO_TOKEN, j };
+                    size_t last = e;
+                    if (text.is_name(&toks[e + 1], "as") && toks[e + 1].line == toks[e].line &&
+                        toks[e + 2].kind == text.NAME && toks[e + 2].line == toks[e].line) {
+                        line.alias = e + 2;
+                        last = e + 2;
+                    }
+                    if (pass == 1) out.push(line);
+                    prev = toks[j].line;
+                    j = last + 1;
+                }
+                if (!ok) break;                  // the parser will say
+            }
+            continue;
+        }
+        // #import name   (the lexer made "#import" one token)
+        if (!text.is_hash(&toks[i], "import") || toks[i + 1].kind != text.NAME) continue;
+        unsigned ln = toks[i].line;
+        size_t e = path_end(toks, i + 1);        // #import net/http
+        ImportLine line = { e, NO_TOKEN, i + 1 };
+        size_t last = e;
+        if (text.is_name(&toks[e + 1], "as") && toks[e + 1].line == ln &&
+            toks[e + 2].kind == text.NAME && toks[e + 2].line == ln) {
+            line.alias = e + 2;                  // #import name as alias
+            last = e + 2;
+        }
+        if (toks[last + 1].kind != text.END && toks[last + 1].line == ln) {
+            continue;                            // more on the line: the parser says
+        }
+        out.push(line);
+    }
+}
+
+// Adds the loaded file m (from import line `line`) to f's imports.
+// Checks: 'as' only for modules, no prefix used twice, no name in two
+// "as _" modules. false on an error (in d).
+bool add_import(program.File *f, program.File *m, ImportLine line, diag.Diags *d) {
+    const text.Token *alias = line.alias != NO_TOKEN ? &f.tokens[line.alias] : NULL;
+    size_t where = line.alias != NO_TOKEN ? line.alias : line.name;
+    char msg[256];
+
+    if (!m.module.len) {
+        if (alias) {
+            snprintf(msg, sizeof msg, "%.*s is not a module (it has no #module line), "
+                     "so it can't be imported with 'as'", (int)m.path.len, m.path.ptr);
+            program.error_at(f, line.alias, d, str.from_c(msg));
+            return false;
+        }
+        return true;         // a plain C file: its names are just global
+    }
+
+    program.Import im = {};
+    im.module = m;
+    im.open = alias && str.eq(alias.text, "_");      // import ... as _
+    if (!alias) im.prefix.add(f.tokens[line.name].text);
+    else if (!im.open) im.prefix.add(alias.text);
+
+    for (size_t i = 0; i < f.imports.len; i++) {
+        program.Import *other = &f.imports[i];
+        if (!im.open && !other.open && str.eq(im.prefix, other.prefix)) {
+            snprintf(msg, sizeof msg, "'%.*s' is already used for another import "
+                     "in this file", (int)im.prefix.len, im.prefix.ptr);
+            program.error_at(f, where, d, str.from_c(msg));
+            im.prefix.free();
+            return false;
+        }
+        const text.Token *both;
+        if (im.open && other.open && (both = shared_name(m, other.module)) != NULL) {
+            snprintf(msg, sizeof msg, "modules %.*s and %.*s both have '%.*s'; "
+                     "import one of them with a name",
+                     (int)other.module.module.len, other.module.module.ptr,
+                     (int)m.module.len, m.module.ptr, (int)both.text.len, both.text.ptr);
+            program.error_at(f, where, d, str.from_c(msg));
+            return false;
+        }
+    }
+    f.imports.push(im);
+    return true;
+}
+
+// The module imported with prefix p (bs in bs.set), or NULL.
+program.File *module_for_prefix(program.File *f, str.Str p) {
+    for (size_t i = 0; i < f.imports.len; i++) {
+        if (!f.imports[i].open && str.eq(f.imports[i].prefix, p)) return f.imports[i].module;
+    }
+    return NULL;
+}
+
+// Turns  bs . set  (no spaces, bs the prefix of an imported module) into
+// one name token "bs.set". false on an error (an unknown name, in d).
+bool merge_module_names(program.File *f, diag.Diags *d) {
+    size_t count = f.tokens.len;
+    size_t out = 0;
+    f.c_global.clear();
+    if (f.c_prefix.len) f.c_global.resize(count + 1);    // (all false)
+    str.Str cp = f.c_prefix;
+
+    for (size_t i = 0; i < count; i++) {
+        text.Token t = f.tokens[i];
+
+        // c.free merged already (a second time here, after macros are
+        // expanded): still C's
+        if (cp.len && t.kind == text.NAME) {
+            size_t dot = str.find_char(t.text, '.');
+            if (dot != str.NONE && dot == cp.len && str.starts_with(t.text, cp)) {
+                f.c_global[out] = true;
+                f.tokens[out++] = t;
+                continue;
+            }
+        }
+
+        // prefix . name   written together, not after a . or ->
+        bool after_member = i > 0 && (text.is_punct(&f.tokens[i - 1], ".") ||
+                                      text.is_punct(&f.tokens[i - 1], "->"));
+        bool together = t.kind == text.NAME && i + 2 < count &&
+                        f.tokens[i + 1].kind == text.PUNCT &&
+                        str.eq(f.tokens[i + 1].text, ".") &&
+                        f.tokens[i + 2].kind == text.NAME &&
+                        f.tokens[i + 1].text.ptr == t.text.ptr + t.text.len &&
+                        f.tokens[i + 2].text.ptr == f.tokens[i + 1].text.ptr + 1 &&
+                        !after_member;
+
+        // c.free (#import c): C's own free, one token "c.free"
+        if (cp.len && together && str.eq(t.text, cp)) {
+            f.c_global[out] = true;
+            const text.Token *name = &f.tokens[i + 2];
+            t.text = t.text.ptr[0..(size_t)(name.text.ptr + name.text.len - t.text.ptr)];
+            f.tokens[out++] = t;
+            i += 2;
+            continue;
+        }
+
+        if (together) {
+            program.File *m = module_for_prefix(f, t.text);
+            if (m) {
+                const text.Token *name = &f.tokens[i + 2];
+                char msg[200];
+                if (!module_has(m, name.text)) {
+                    snprintf(msg, 160, "module %.*s has no '%.*s'", (int)m.module.len,
+                             m.module.ptr, (int)name.text.len, name.text.ptr);
+                    program.error_at(f, i + 2, d, str.from_c(msg));
+                    return false;
+                }
+                if (!module_has_public(m, name.text)) {
+                    snprintf(msg, sizeof msg, "'%.*s' is private to module %.*s (it's static)",
+                             (int)name.text.len, name.text.ptr, (int)m.module.len, m.module.ptr);
+                    program.error_at(f, i + 2, d, str.from_c(msg));
+                    return false;
+                }
+                t.text = t.text.ptr[0..(size_t)(name.text.ptr + name.text.len - t.text.ptr)];
+                f.tokens[out++] = t;             // one token: "bs.set"
+                i += 2;
+                continue;
+            }
+            // bitset.set after  #import bitset as bs  -> say so
+            for (size_t k = 0; k < f.imports.len; k++) {
+                program.Import *im = &f.imports[k];
+                // (only if the module has that name: a local struct
+                // variable may be called like the module, a.x is fine)
+                if (!str.eq(t.text, im.module.module) || module_for_prefix(f, t.text) ||
+                    !module_has(im.module, f.tokens[i + 2].text)) {
+                    continue;
+                }
+                char msg[200];
+                str.Str x = f.tokens[i + 2].text;
+                if (!im.open) {
+                    snprintf(msg, sizeof msg, "module %.*s is imported as %.*s here; write %.*s.%.*s",
+                             (int)im.module.module.len, im.module.module.ptr,
+                             (int)im.prefix.len, im.prefix.ptr, (int)im.prefix.len, im.prefix.ptr,
+                             (int)x.len, x.ptr);
+                } else {
+                    snprintf(msg, sizeof msg, "module %.*s is imported as _ here; write just %.*s",
+                             (int)im.module.module.len, im.module.module.ptr, (int)x.len, x.ptr);
+                }
+                program.error_at(f, i, d, str.from_c(msg));
+                return false;
+            }
+        }
+        f.tokens[out++] = t;
+    }
+    f.tokens.len = out;
+    return true;
+}
+
+// The type names f knows from its imports: "bitset.t" (or just "t" for
+// import ... as _), added to *out (texts in prog's memory).
+void import_type_names(program.Program *prog, program.File *f, [str.Str]list.List *out) {
+    for (size_t k = 0; k < f.imports.len; k++) {
+        program.Import *im = &f.imports[k];
+        for (size_t p = 0; p < program.part_count(im.module); p++) {
+            program.File *m = program.part_of(im.module, p);
+            for (size_t i = 0; i < m.top.len; i++) {
+                if (!m.top[i].is_type || m.top[i].is_private) continue;
+                str.Str name = m.tokens[m.top[i].tok].text;
+                if (im.open) {
+                    out.push(name);
+                    continue;
+                }
+                str.Buf b = {};
+                b.add(im.prefix);
+                b.push('.');
+                b.add(name);
+                char *kept = program.keep(prog, b);
+                out.push(kept[0..b.len]);
+                b.free();
+            }
+        }
+    }
+}

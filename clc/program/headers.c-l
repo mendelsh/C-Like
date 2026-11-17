@@ -1,0 +1,188 @@
+// C headers: #include "x.h" (next to the file) and #include <x.h> (the
+// system's, as the C compiler expands it) are read only to learn their
+// types. Errors in them are quiet: one clc can't read is just not used
+// (the C compiler still reads it normally).
+#module program
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import os
+#import platform
+#include <string.h>
+
+// Headers every .c-l file has without #include (like C23's bool and
+// alignof): the C output starts with them, and clc knows their names.
+#define BUILTIN_INCLUDES \
+    "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n" \
+    "#include <stdalign.h>\n"
+
+static {
+
+    const char *const builtin_headers[] = {
+        "stdbool.h", "stdint.h", "stddef.h", "stdalign.h",
+    };
+
+    // Is directive t  #include "x.h"  or  #include <x.h> ? Then *name is
+    // x.h and it gives '"' or '<'; else 0.
+    char include_line(const text.Token *t, str.Str *name) {
+        str.Str s = t.text;
+        size_t c = 1;                                    // after the #
+        while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+        if (!str.starts_with(s[c..], "include")) return 0;
+        c += 7;
+        while (c < s.len && (s[c] == ' ' || s[c] == '\t')) c++;
+        if (c >= s.len || (s[c] != '"' && s[c] != '<')) return 0;
+        char open = s[c], close = open == '<' ? '>' : '"';
+        size_t from = ++c;
+        while (c < s.len && s[c] != close) c++;
+        if (c >= s.len || c - from >= 4096) return 0;
+        *name = s[from..c];
+        return open;
+    }
+
+    // Adds header h to f's list, if it's not there yet.
+    void add_header(File *f, File *h) {
+        if (h == f) return;
+        for (size_t i = 0; i < f.headers.len; i++) {
+            if (f.headers[i] == h) return;
+        }
+        f.headers.push(h);
+    }
+
+    // A system header <name>: its text from the C compiler, read like a
+    // header. NULL if there is none.
+    File *load_sys_header(Program *prog, str.Str name) {
+        str.Buf key = {};                    // its "path": <stdio.h>
+        key.push('<');
+        key.add(name);
+        key.push('>');
+        File *had = file_at(prog, key);
+        if (had) {
+            key.free();
+            return had;
+        }
+        str.Buf src = {};
+        if (!platform.header_text(name, &src)) {
+            key.free();
+            src.free();
+            return NULL;
+        }
+        File *h = new_file(key);
+        h.is_header = true;
+        add_file(prog, h);
+        set_real_path(prog, h, key);
+        key.free();
+
+        // One whole piece of C (the compiler put all its own includes
+        // in), so it needs nothing else. Errors are quiet.
+        prog.d.quiet++;
+        h.code = src;                        // (no #macro in it)
+        if (text.lex(h.path, h.code, &h.tokens, prog.d)) {
+            const str.Str none[..] = {};
+            h.tree = ast.parse(h.path, h.tokens, none, prog.d, &prog.mem);
+        }
+        prog.d.quiet--;
+        h.done = true;
+        return h;
+    }
+
+    // Reads one header to learn its types (the headers it includes
+    // first). NULL if there is none.
+    File *load_header(Program *prog, str.Str path) {
+        str.Buf real = {};
+        if (!os.real_path(path, &real)) {
+            real.free();
+            return NULL;
+        }
+        // read already (or being read: a.h -> b.h -> a.h is fine in C
+        // with include guards)?
+        File *had = file_at(prog, real);
+        if (had) {
+            real.free();
+            return had;
+        }
+        File *h = new_file(path);
+        prog.d.quiet++;
+        bool ok = read_file(h, prog.d);
+        prog.d.quiet--;
+        if (!ok) {
+            free_file(h);
+            real.free();
+            return NULL;
+        }
+        h.is_header = true;
+        add_file(prog, h);
+        set_real_path(prog, h, real);
+        real.free();
+
+        load_headers(prog, h);
+
+        [str.Str]list.List types = {};
+        header_type_names(h, &types);
+        prog.d.quiet++;
+        h.tree = ast.parse(h.path, h.tokens, types, prog.d, &prog.mem);
+        prog.d.quiet--;
+        types.free();
+        h.done = true;
+        return h;
+    }
+
+}
+
+// The typedef names in f's headers (for the parser), added to *out.
+void header_type_names(File *f, [str.Str]list.List *out) {
+    for (size_t k = 0; k < f.headers.len; k++) {
+        File *h = f.headers[k];
+        if (!h.tree) continue;
+        for (size_t i = 0; i < h.tree.kids.len; i++) {
+            ast.Node *d = h.tree.kids[i];
+            if (d.kind != ast.DECL) continue;
+            bool is_typedef = false;
+            for (size_t j = d.first; j <= d.last; j++) {
+                const text.Token *t = &h.tokens[j];
+                if (t.kind == text.NAME && str.eq(t.text, "typedef")) is_typedef = true;
+            }
+            for (size_t n = 0; is_typedef && n < d.names.len; n++) {
+                out.push(h.tokens[d.names[n]].text);
+            }
+        }
+    }
+}
+
+// Reads the headers f includes ("..." ones and what they include, and
+// <...> system ones) and lists them in f.headers.
+void load_headers(Program *prog, File *f) {
+    // a .c-l file always has these (BUILTIN_INCLUDES)
+    for (size_t k = 0; !f.is_header && k < 4; k++) {
+        File *h = load_sys_header(prog, str.from_c(builtin_headers[k]));
+        if (h) add_header(f, h);
+    }
+    for (size_t i = 0; i < f.tokens.len; i++) {
+        const text.Token *t = &f.tokens[i];
+        if (t.kind != text.DIRECTIVE) continue;
+        str.Str name;
+        char kind = include_line(t, &name);
+        if (!kind) continue;
+
+        if (kind == '<') {                       // a system header
+            File *h = load_sys_header(prog, name);
+            if (h) add_header(f, h);
+            continue;
+        }
+        // next to the file, like C does first
+        size_t slash = f.path.len;
+        while (slash > 0 && f.path[slash - 1] != '/') slash--;
+        str.Buf p = {};
+        p.add(f.path[0..slash]);
+        p.add(name);
+        File *h = load_header(prog, p);
+        p.free();
+        if (!h) continue;          // not next to it: the C compiler may find
+                                   // it with -I; clc just learns nothing
+        add_header(f, h);
+        for (size_t k = 0; k < h.headers.len; k++) add_header(f, h.headers[k]);
+    }
+}

@@ -1,0 +1,442 @@
+// The C names: f.replace for module names (see imports.c-l).
+#module names
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    struct Renamer {
+        program.Program *prog;
+        program.File *f;
+        text.Token toks[..];
+        diag.Diags *d;
+        [size_t]list.List scope;   // local names (token indices), innermost last
+        int in_function;
+        bool failed;               // an error was given
+    };
+
+    // cl_module_<module>_<name>, in prog's memory
+    char *c_name(program.Program *prog, str.Str module, str.Str name) {
+        str.Buf b = {};
+        b.add("cl_module_");
+        b.add(module);
+        b.push('_');
+        b.add(name);
+        char *c = program.keep(prog, b);
+        b.free();
+        return c;
+    }
+
+    // Is name t hidden by a local (from the innermost out)?
+    bool is_local(Renamer *r, str.Str t) {
+        for (size_t k = r.scope.len; k > 0; k--) {
+            if (str.eq(r.toks[r.scope[k - 1]].text, t)) return true;
+        }
+        return false;
+    }
+
+    // Macro m of this module (token i) used where locals are in scope:
+    // does its body use a module name that a local hides here? In C a
+    // macro's names mean what they mean where it is used (here: the
+    // local), but clc wrote the module's (#define TOTAL (count + 1) with
+    // a local count). Gives an error and true if so.
+    bool macro_meets_local(Renamer *r, size_t i) {
+        str.Str t = r.toks[i].text;
+        for (size_t p = 0; p < program.part_count(r.f); p++) {
+            program.File *g = program.part_of(r.f, p);
+            for (size_t m = 0; m < g.macros.len; m++) {
+                if (!str.eq(g.macros[m].name.text, t)) continue;
+                str.Str line = g.tokens[g.macros[m].line_tok].text;
+                str.Str mname = g.macros[m].name.text;
+                // the body: after the name (and its (params))
+                size_t c = (size_t)(mname.ptr + mname.len - line.ptr);
+                size_t end = line.len;
+                size_t params = SIZE_MAX, params_end = SIZE_MAX;
+                if (c < end && line[c] == '(') {            // #define F(a, b) ...
+                    params = c + 1;
+                    size_t close = str.find_char(line[c..], ')');
+                    if (close != str.NONE) {
+                        params_end = c + close;
+                        c = params_end + 1;
+                    }
+                }
+                while (c < end) {
+                    if (line[c] == '"' || line[c] == '\'') {     // a string or char
+                        char q = line[c++];
+                        while (c < end && line[c] != q) c += line[c] == '\\' ? 2 : 1;
+                        c++;
+                        continue;
+                    }
+                    if (c + 1 < end && line[c] == '/' && (line[c + 1] == '/' || line[c + 1] == '*')) break;
+                    if (!is_word_char(line[c]) || (line[c] >= '0' && line[c] <= '9')) {
+                        c++;
+                        continue;
+                    }
+                    size_t w = c;
+                    while (c < end && is_word_char(line[c])) c++;
+                    if (w > 0 && (line[w - 1] == '.' || line[w - 1] == '>')) continue;
+                    str.Str name = line[w..c];
+                    bool is_param = false;
+                    for (size_t q = params; params_end != SIZE_MAX && q < params_end;) {
+                        while (q < params_end && !is_word_char(line[q])) q++;
+                        size_t e = q;
+                        while (e < params_end && is_word_char(line[e])) e++;
+                        if (str.eq(line[q..e], name)) is_param = true;
+                        q = e;
+                    }
+                    if (is_param || !module_has(r.f, name)) continue;
+                    if (!is_local(r, name)) continue;
+                    char msg[300];
+                    snprintf(msg, sizeof msg, "macro %.*s uses '%.*s', which in it is module "
+                             "%.*s's %.*s, but here '%.*s' is a local variable (C would use the "
+                             "local); rename one of them", (int)t.len, t.ptr,
+                             (int)name.len, name.ptr, (int)r.f.module.len, r.f.module.ptr,
+                             (int)name.len, name.ptr, (int)name.len, name.ptr);
+                    program.error_at(r.f, i, r.d, str.from_c(msg));
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    // Does file g declare the name t at its top level (a function, a
+    // variable, a typedef, a struct / enum name or constant)?
+    bool top_declares(program.File *g, str.Str t) {
+        if (!g.tree) return false;
+        text.Token toks[..] = g.tokens;
+        for (size_t k = 0; k < g.tree.kids.len; k++) {
+            ast.Node *n = g.tree.kids[k];
+            if (n.kind == ast.GENERIC_DEF) n = n.kids[0];
+            if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN && str.eq(toks[n.name].text, t)) {
+                return true;
+            }
+            if (n.kind != ast.DECL) continue;
+            for (size_t m = 0; m < n.names.len; m++) {
+                if (str.eq(toks[n.names[m]].text, t)) return true;
+            }
+            for (size_t j = n.first; j <= n.last; j++) {       // tags, constants
+                if (str.eq(toks[j].text, t) && j > n.first &&
+                    (text.is_name(&toks[j - 1], "struct") || text.is_name(&toks[j - 1], "union") ||
+                     text.is_name(&toks[j - 1], "enum") || text.is_punct(&toks[j - 1], "{") ||
+                     text.is_punct(&toks[j - 1], ","))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Name t (token i, not a local) is a private name of a module
+    // imported as _: an error, unless f or its C headers declare the name
+    // themselves. true after giving it.
+    bool open_private(Renamer *r, size_t i) {
+        str.Str t = r.toks[i].text;
+        for (size_t k = 0; k < r.f.imports.len; k++) {
+            program.Import *im = &r.f.imports[k];
+            if (!im.open || !module_is_private(im.module, t)) continue;
+            if (top_declares(r.f, t)) return false;
+            for (size_t h = 0; h < r.f.headers.len; h++) {
+                if (top_declares(r.f.headers[h], t)) return false;
+            }
+            char msg[200];
+            snprintf(msg, sizeof msg, "'%.*s' is private to module %.*s (it's static)",
+                     (int)t.len, t.ptr, (int)im.module.module.len, im.module.module.ptr);
+            program.error_at(r.f, i, r.d, str.from_c(msg));
+            return true;
+        }
+        return false;
+    }
+
+    // Renames token i if it is a top-level name of this module, or of a
+    // module imported "as _", and (scoped) no local name hides it.
+    void rename_any(Renamer *r, size_t i, bool scoped) {
+        const text.Token *t = &r.toks[i];
+        if (t.kind != text.NAME || r.f.replace[i]) return;
+
+        program.File *from = NULL;              // the module whose name it is
+        if (r.f.module.len && module_has(r.f, t.text)) {
+            from = r.f;
+        } else {
+            for (size_t k = 0; k < r.f.imports.len && !from; k++) {
+                program.Import *im = &r.f.imports[k];
+                if (im.open && module_has_public(im.module, t.text)) from = im.module;
+            }
+        }
+        if (!from) {
+            // a private name of a module imported as _ (not hidden by a local)
+            if (is_local(r, t.text)) return;
+            if (scoped && !r.failed && open_private(r, i)) r.failed = true;
+            return;
+        }
+        if (scoped && is_local(r, t.text)) return;           // hidden
+        if (scoped && r.scope.len && from == r.f && !r.failed && macro_meets_local(r, i)) {
+            r.failed = true;
+        }
+        r.f.replace[i] = c_name(r.prog, from.c_module, t.text);
+    }
+
+    // struct { t set; int with : 3; }: field names are not renamed, types are
+    void scan_struct_body(Renamer *r, size_t open, size_t close) {
+        size_t part = open + 1;
+        for (size_t i = open + 1; i <= close; i++) {
+            if (i < close && text.is_open(&r.toks[i])) {
+                i = text.match(r.toks, i);
+                continue;
+            }
+            if (i == close || text.is_punct(&r.toks[i], ";") || text.is_punct(&r.toks[i], ",")) {
+                size_t field = ast.declarator_name(r.toks, part, i);
+                scan_tokens(r, part, i, NULL, field);
+                part = i + 1;
+            }
+        }
+    }
+
+    // Renames the names in tokens first .. end-1, skipping the ranges of
+    // skip_kids' kids (they are visited as nodes) and the token skip_tok.
+    void scan_tokens(Renamer *r, size_t first, size_t end, ast.Node *skip_kids, size_t skip_tok) {
+        size_t k = 0;
+        for (size_t i = first; i < end; i++) {
+            const text.Token *t = &r.toks[i];
+            if (skip_kids) {
+                while (k < skip_kids.kids.len && skip_kids.kids[k].last < i) k++;
+                if (k < skip_kids.kids.len && skip_kids.kids[k].first <= i) {
+                    i = skip_kids.kids[k].last;
+                    continue;
+                }
+            }
+            if (i == skip_tok || t.kind != text.NAME) continue;
+
+            // struct tag { ... }   enum tag { ... }
+            if (str.eq(t.text, "struct") || str.eq(t.text, "union") || str.eq(t.text, "enum")) {
+                size_t j = i + 1;
+                if (r.toks[j].kind == text.NAME) rename_any(r, j++, false);   // the tag
+                if (text.is_punct(&r.toks[j], "{")) {
+                    size_t close = text.match(r.toks, j);
+                    if (str.eq(t.text, "enum")) {
+                        // enum constants (RED) and names in their values
+                        for (size_t e = j + 1; e < close; e++) rename_any(r, e, true);
+                    } else {
+                        scan_struct_body(r, j, close);
+                    }
+                    i = close;
+                } else {
+                    i = j - 1;
+                }
+                continue;
+            }
+            if (i > 0 && (text.is_punct(&r.toks[i - 1], ".") || text.is_punct(&r.toks[i - 1], "->"))) {
+                continue;                                     // a.field
+            }
+            rename_any(r, i, true);
+        }
+    }
+
+    void visit(Renamer *r, ast.Node *n) {
+        size_t mark = r.scope.len;
+        switch (n.kind) {
+        case ast.FUNC: {
+            ast.Node *body = n.kids[0];
+            // its own name first: a parameter named like it (int
+            // twice(int twice)) hides it only inside
+            if (n.name != ast.NO_TOKEN) rename_any(r, n.name, true);
+            for (size_t i = 0; i < n.names.len; i++) r.scope.push(n.names[i]);
+            scan_tokens(r, n.first, body.first, NULL, ast.NO_TOKEN);
+            r.in_function++;
+            visit(r, body);
+            r.in_function--;
+            break;
+        }
+        case ast.DECL:
+            // A local's name hides a module name from here on (in C,
+            // already in its own = value).
+            if (r.in_function) {
+                for (size_t i = 0; i < n.names.len; i++) r.scope.push(n.names[i]);
+            }
+            scan_tokens(r, n.first, n.last + 1, n, ast.NO_TOKEN);
+            for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);
+            return;                  // the locals stay for the rest of the block
+        case ast.NAME:
+            rename_any(r, n.first, true);
+            return;
+        case ast.STRING:             // "%" PRIu64 "\n": a macro between
+            for (size_t i = n.first; i <= n.last; i++) {
+                if (r.toks[i].kind == text.NAME) rename_any(r, i, true);
+            }
+            return;
+        case ast.TYPE:
+            scan_tokens(r, n.first, n.last + 1, NULL, ast.NO_TOKEN);
+            return;
+        case ast.MEMBER:             // a.x: only a
+            visit(r, n.kids[0]);
+            return;
+        case ast.UNARY:              // &&done: a label, not a module name
+            if (str.eq(r.toks[n.op].text, "&&")) return;
+            for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);
+            return;
+        case ast.LABEL:
+        case ast.IMPORT:
+        case ast.MODULE:
+            return;
+        default:                     // blocks, for, ...: their own scope
+            for (size_t i = 0; i < n.kids.len; i++) visit(r, n.kids[i]);
+            break;
+        }
+        r.scope.len = mark;          // locals end with the block
+    }
+
+    // The C name for the name s in a # line of f, or NULL: f's own module
+    // name, or a name from a module imported as _.
+    char *directive_c_name(program.Program *prog, program.File *f, str.Str s) {
+        if (f.module.len && module_has(f, s)) return c_name(prog, f.c_module, s);
+        for (size_t k = 0; k < f.imports.len; k++) {
+            program.Import *im = &f.imports[k];
+            if (im.open && module_has_public(im.module, s)) return c_name(prog, im.module.c_module, s);
+        }
+        return NULL;
+    }
+
+    // Module names inside # lines (#define MAX 8, #if MAX > 4, list.MAX
+    // in a macro's body): their C names, like in the code. Not a macro's
+    // own parameters (#define SQ(x) ...), strings, comments, or a.field.
+    void rename_directive(program.Program *prog, program.File *f, size_t i) {
+        const text.Token *t = &f.tokens[i];
+        str.Str s = t.text;
+        str.Str rest;
+        if (directive_word(t, "include", &rest) || directive_word(t, "import", &rest) ||
+            directive_word(t, "pragma", &rest) || directive_word(t, "line", &rest) ||
+            directive_word(t, "error", &rest) || directive_word(t, "warning", &rest)) {
+            return;
+        }
+        // #define NAME(a, b): its parameters
+        size_t params = SIZE_MAX, params_end = SIZE_MAX;
+        if (directive_word(t, "define", &rest)) {
+            size_t p = (size_t)(rest.ptr - s.ptr);
+            while (p < s.len && is_word_char(s[p])) p++;
+            if (p < s.len && s[p] == '(') {
+                params = p + 1;
+                size_t close = str.find_char(s[p..], ')');
+                params_end = close == str.NONE ? SIZE_MAX : p + close;
+            }
+        }
+        str.Buf b = {};
+        bool changed = false, first_word = true;
+        size_t c = 0, end = s.len;
+        while (c < end) {
+            if (s[c] == '"' || s[c] == '\'') {               // a string or char
+                char q = s[c];
+                size_t from = c++;
+                while (c < end && s[c] != q) c += s[c] == '\\' ? 2 : 1;
+                if (c < end) c++;
+                b.add(s[from..(c < end ? c : end)]);
+                continue;
+            }
+            if (c + 1 < end && s[c] == '/' && (s[c + 1] == '*' || s[c + 1] == '/')) {
+                b.add(s[c..]);                               // a comment: the rest
+                break;
+            }
+            if (!is_word_char(s[c]) || (s[c] >= '0' && s[c] <= '9')) {
+                b.push(s[c]);
+                c++;
+                continue;
+            }
+            size_t w = c;
+            while (c < end && is_word_char(s[c])) c++;
+            str.Str word = s[w..c];
+            char *name = NULL;
+            bool after_member = w > 0 && (s[w - 1] == '.' || (s[w - 1] == '>' && w > 1 && s[w - 2] == '-'));
+            if (first_word) {
+                first_word = false;                          // define, if, ...
+            } else if (c < end && s[c] == '.' && c + 1 < end && is_word_char(s[c + 1])) {
+                // list.MAX: an imported module's name
+                program.File *m = module_for_prefix(f, word);
+                size_t xe = c + 1;
+                while (xe < end && is_word_char(s[xe])) xe++;
+                str.Str x = s[c + 1..xe];
+                if (m && module_has_public(m, x)) {
+                    name = c_name(prog, m.c_module, x);
+                    c = xe;
+                }
+            } else if (!after_member) {
+                bool is_param = false;
+                for (size_t p = params; params_end != SIZE_MAX && p < params_end;) {
+                    while (p < params_end && !is_word_char(s[p])) p++;
+                    size_t q = p;
+                    while (q < params_end && is_word_char(s[q])) q++;
+                    if (q > p && str.eq(s[p..q], word)) is_param = true;
+                    p = q;
+                }
+                bool in_params = params != SIZE_MAX && w >= params && w < params_end;
+                if (!is_param && !in_params) name = directive_c_name(prog, f, word);
+            }
+            if (name) {
+                b.add(str.from_c(name));
+                changed = true;
+            } else {
+                b.add(word);
+            }
+        }
+        if (changed) f.replace[i] = program.keep(prog, b);
+        b.free();
+    }
+
+}
+
+// Fills f.replace: the C names for module names (see imports.c-l).
+// false on an error (a module macro whose name meets a local, in d).
+bool module_renames(program.Program *prog, program.File *f, diag.Diags *d) {
+    f.replace.clear();
+    f.replace.resize(f.tokens.len);              // (all NULL)
+
+    // c.free: C's own free (nothing renames it)
+    for (size_t i = 0; i < f.c_global.len && i < f.tokens.len; i++) {
+        if (!f.c_global[i]) continue;
+        str.Str t = f.tokens[i].text;            // "c.free" -> free
+        size_t dot = str.find_char(t, '.');
+        f.replace[i] = program.keep(prog, t[dot + 1..]);
+    }
+
+    // bs.set  ->  cl_module_bitset_set   (in any file)
+    bool open_imports = false;
+    for (size_t i = 0; i < f.imports.len; i++) {
+        if (f.imports[i].open) open_imports = true;
+    }
+    for (size_t i = 0; i < f.tokens.len; i++) {
+        const text.Token *t = &f.tokens[i];
+        if (t.kind != text.NAME) continue;
+        size_t dot = str.find_char(t.text, '.');
+        if (dot == str.NONE) continue;
+        program.File *m = module_for_prefix(f, t.text[0..dot]);
+        if (!m) continue;
+        f.replace[i] = c_name(prog, m.c_module, t.text[dot + 1..]);
+    }
+
+    // a module file's own top-level names, and names from "as _" modules
+    bool failed = false;
+    if (f.module.len || open_imports) {
+        Renamer r = {};
+        r.prog = prog;
+        r.f = f;
+        r.toks = f.tokens;
+        r.d = d;
+        visit(&r, f.tree);
+        r.scope.free();
+        failed = r.failed;
+    }
+
+    // ... and inside # lines (#define, #if)
+    if (f.module.len || f.imports.len) {
+        for (size_t i = 0; i < f.tokens.len; i++) {
+            if (f.tokens[i].kind == text.DIRECTIVE) rename_directive(prog, f, i);
+        }
+    }
+    return !failed;
+}

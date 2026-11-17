@@ -1,0 +1,188 @@
+// struct / union / enum names are usable without the word struct:
+//
+//     struct point { int x, y; };   ->  point p;   works too
+//
+// In C this is a typedef with the same name, written next to the
+// definition:
+//
+//     typedef struct point point; struct point { ... };    (before: so
+//                         struct node { node *next; } works; at the top
+//                         level of a file it goes in f.tag_forward,
+//                         written before all types)
+//     enum color { ... }; typedef enum color color;        (after: C needs
+//                         the enum's values first)
+//     struct node;   ->  also gets the typedef
+//
+// Valid C stays valid: when the name is already used for something else
+// in the file (struct timer timer;  or  typedef int point;) no typedef is
+// added. Also for a struct defined inside another struct (in C, inner is
+// a name for the whole file too). Not in for ( ... ).
+//
+// And static { ... } blocks: each function and variable inside gets
+// "static" in C (types can't be static in C: they are only private to a
+// module).
+#module names
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+
+static {
+
+    // Is the name tag already used at the top of f for something else?
+    // (a variable, a function, or a typedef that is not "struct tag")
+    bool name_taken(program.File *f, str.Str tag) {
+        text.Token toks[..] = f.tokens;
+        for (size_t i = 0; i < f.tree.kids.len; i++) {
+            ast.Node *n = f.tree.kids[i];
+            if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN && str.eq(toks[n.name].text, tag)) {
+                return true;
+            }
+            if (n.kind != ast.DECL) continue;
+            for (size_t k = 0; k < n.names.len; k++) {
+                if (!str.eq(toks[n.names[k]].text, tag)) continue;
+                // typedef struct point point;  is the same typedef: fine
+                bool same = false, is_typedef = false;
+                for (size_t j = n.first; j < n.last; j++) {
+                    if (text.is_name(&toks[j], "typedef")) is_typedef = true;
+                    if ((text.is_name(&toks[j], "struct") || text.is_name(&toks[j], "union") ||
+                         text.is_name(&toks[j], "enum")) && str.eq(toks[j + 1].text, tag)) {
+                        same = true;
+                    }
+                }
+                if (!(is_typedef && same)) return true;
+            }
+        }
+        return false;
+    }
+
+    // Token i is written as  before + (its current text) + after.
+    void wrap_token(program.Program *prog, program.File *f, size_t i, str.Str before,
+                    str.Str after) {
+        str.Buf b = {};
+        b.add(before);
+        if (f.replace[i]) b.add(str.from_c(f.replace[i]));
+        else b.add(f.tokens[i].text);
+        b.add(after);
+        f.replace[i] = program.keep(prog, b);
+        b.free();
+    }
+
+    // The struct / union / enum definitions directly in declaration d.
+    void decl_typedefs(program.Program *prog, program.File *f, ast.Node *d, bool top) {
+        text.Token toks[..] = f.tokens;
+        for (size_t i = d.first; i < d.last; i++) {
+            // not inside ( ) [ ]; inside { } yes: struct outer { struct
+            // inner { ... } in; } makes inner a name for the whole file too
+            if (text.is_open(&toks[i]) && !text.is_punct(&toks[i], "{")) {
+                i = text.match(toks, i);
+                continue;
+            }
+            bool is_enum = text.is_name(&toks[i], "enum");
+            if (!is_enum && !text.is_name(&toks[i], "struct") && !text.is_name(&toks[i], "union")) {
+                continue;
+            }
+            size_t tag = i + 1;
+            if (toks[tag].kind != text.NAME) continue;
+            bool body = text.is_punct(&toks[tag + 1], "{");
+            bool alone = i == d.first && tag + 1 == d.last;    // struct node;
+            if (!body && !alone) continue;
+            if (is_enum && !body) continue;        // C has no enum forward declaration
+            if (name_taken(f, toks[tag].text)) continue;
+
+            // the name as written in C (a module's C name, if renamed)
+            str.Str name = f.replace[tag] ? str.from_c(f.replace[tag]) : toks[tag].text;
+            str.Buf td = {};
+            td.add(is_enum ? " typedef enum " :
+                   text.is_name(&toks[i], "union") ? "typedef union " : "typedef struct ");
+            td.add(name);
+            td.push(' ');
+            td.add(name);
+            td.push(';');
+            if (is_enum) {
+                wrap_token(prog, f, d.last, "", td);              // after the ;
+            } else if (top) {
+                f.tag_forward.add(td);                            // before all types
+                f.tag_forward.push('\n');
+            } else {
+                td.push(' ');
+                wrap_token(prog, f, d.first, td, "");             // before it all
+            }
+            td.free();
+        }
+    }
+
+    void visit_tags(program.Program *prog, program.File *f, ast.Node *n) {
+        if (n.kind == ast.GENERIC_DEF) return;     // its versions get their own
+        if (n.kind == ast.DECL) {
+            decl_typedefs(prog, f, n, false);
+            return;
+        }
+        if (n.kind == ast.FOR) {                   // not for ( decl; ...)
+            visit_tags(prog, f, n.kids[n.kids.len - 1]);
+            return;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) visit_tags(prog, f, n.kids[i]);
+    }
+
+    // Does token range first .. end-1 have the word `word` (outside
+    // brackets)?
+    bool has_word(text.Token toks[..], size_t first, size_t end, str.Str word) {
+        for (size_t i = first; i < end; i++) {
+            if (text.is_open(&toks[i])) {
+                i = text.match(toks, i);
+                continue;
+            }
+            if (text.is_name(&toks[i], word)) return true;
+        }
+        return false;
+    }
+
+}
+
+// The typedefs for struct / union / enum names (see the top). After
+// module_renames (in a module the names are the C names).
+void tag_typedefs(program.Program *prog, program.File *f) {
+    for (size_t i = 0; i < f.tree.kids.len; i++) {
+        ast.Node *n = f.tree.kids[i];
+        if (n.kind == ast.DECL) decl_typedefs(prog, f, n, true);
+        else visit_tags(prog, f, n);
+    }
+}
+
+// static { ... } blocks (see the top). The "static {" and "}" lines
+// become comments. Before tag_typedefs.
+void static_blocks(program.Program *prog, program.File *f) {
+    text.Token toks[..] = f.tokens;
+    for (size_t k = 0; k < f.tree.kids.len; k++) {
+        ast.Node *n = f.tree.kids[k];
+        if (n.kind == ast.STATIC_MARK) {
+            if (n.first == n.last) {                         // static #macro
+                f.replace[n.first] = program.keep(prog, "");
+            } else if (text.is_punct(&toks[n.first], "}")) {     // } or };
+                f.replace[n.first] = program.keep(prog, "/* end of static { */");
+                if (n.last != n.first) f.replace[n.last] = program.keep(prog, "");
+            } else {                                         // static {
+                f.replace[n.first] = program.keep(prog, "/* static");   // the space stays
+                f.replace[n.last] = program.keep(prog, "{ */");
+            }
+            continue;
+        }
+        if (!n.static_block) continue;
+        size_t end;
+        if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN) {
+            end = n.name;                                    // its head
+        } else if (n.kind == ast.DECL && n.names.len > 0 &&
+                   !has_word(toks, n.first, n.last, "typedef")) {
+            end = n.last;
+        } else {
+            continue;                                        // types, generics
+        }
+        if (has_word(toks, n.first, end, "static") || has_word(toks, n.first, end, "extern")) {
+            continue;
+        }
+        wrap_token(prog, f, n.first, "static ", "");
+    }
+}
