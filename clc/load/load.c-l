@@ -25,6 +25,7 @@
 #import program
 #import names
 #import macro
+#import types
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,12 +435,12 @@ static {
         if (ok) ok = macro.expand_macros(prog, files, d);      // c-like inside them
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
-            [str.Str]list.List types = {};
-            names.import_type_names(prog, f, &types);
-            program.header_type_names(f, &types);
-            part_type_names(f, &types);
-            f.tree = ast.parse(f.path, f.tokens, types, d, &prog.mem);
-            types.free();
+            [str.Str]list.List type_names = {};
+            names.import_type_names(prog, f, &type_names);
+            program.header_type_names(f, &type_names);
+            part_type_names(f, &type_names);
+            f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
+            type_names.free();
             ok = f.tree != NULL;
             if (ok) hide_defaults(f);
         }
@@ -468,7 +469,15 @@ static {
             names.static_blocks(prog, files[k]);      // static { ... }: static in C
             names.tag_typedefs(prog, files[k]);       // struct point -> also point
         }
-        // (generic versions, receivers and the rest: plan step 59d)
+        for (size_t k = 0; ok && !prog.names_only && k < files.len; k++) {
+            ok = types.generic_versions(files[k]);           // [int]max
+        }
+        for (size_t k = 0; ok && prog.methods && k < files.len; k++) {
+            ok = types.type_rewrites(files[k]);              // b.set(x), a $f b
+        }
+        for (size_t k = 0; ok && prog.methods && k < files.len; k++) {
+            ok = types.generic_expand(files[k]);             // generics in generics
+        }
         if (!ok) return false;
 
         for (size_t k = 0; k < files.len; k++) {
@@ -625,6 +634,7 @@ static {
 // also be a module folder (all its files). prog.files[...] has them all.
 // false on an error (in prog.d).
 bool load_program(program.Program *prog, str.Str path) {
+    types.start(prog);                               // (its trees live in prog)
     // the project root: the folder of the file given to clc (of a folder
     // module: the folder it is in)
     str.Buf p = {};

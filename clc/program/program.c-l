@@ -87,6 +87,10 @@ struct File {
     // module_has: its module's names (made the first time, on its first
     // part)
     [str.Str, Has]map.Map *has;
+
+    // What the types module keeps for the file (types.Gen: its generic
+    // versions, generics used inside generics); NULL until it does.
+    void *gen;
 };
 
 struct Program {

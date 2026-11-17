@@ -148,14 +148,67 @@ int print_decls(const char *path, const char *argv0) {
     return status;
 }
 
-// clc -names: what loading made of every file
-int print_names(const char *path, const char *argv0) {
+// clc -types: every expression of the file with its type
+int print_types(const char *path, const char *argv0) {
     diag.Diags d = {};
     defer d.free();
     program.Program prog = {};
     program.init(&prog, &d);
     prog.argv0 = argv0;
-    prog.names_only = true;
+    bool ok = load.load_program(&prog, str.from_c(path));
+    if (ok) {
+        program.File *root = NULL;
+        for (size_t i = 0; i < prog.files.len && !root; i++) {
+            if (!prog.files[i].is_header) root = prog.files[i];
+        }
+        str.Buf out = {};
+        types.print_types(root, &out);
+        fwrite(out.ptr, 1, out.len, stdout);
+        out.free();
+    }
+    d.print(stderr);
+    program.free_file(prog.slices);
+    prog.free();
+    return ok ? 0 : 1;
+}
+
+// The nodes of the tree under n that have a mark (c-like, no room).
+void add_marks(ast.Node *n, text.Token toks[..], str.Buf *out) {
+    const text.Token *t = &toks[n.first];
+    if (n.flags & ast.CLIKE) {
+        out.add("  clike ");
+        out.add_uint(t.line);
+        out.push(':');
+        out.add_uint(t.col);
+        out.push('\n');
+    }
+    if (n.room_kind) {
+        out.add("  room ");
+        out.add_int(n.room_kind);
+        out.push(' ');
+        out.add_uint(t.line);
+        out.push(':');
+        out.add_uint(t.col);
+        out.push(' ');
+        types.type_text(n.room, out);
+        out.push('\n');
+    }
+    for (size_t i = 0; i < n.kids.len; i++) add_marks(n.kids[i], toks, out);
+    for (size_t i = 0; n.defaults.len && i < n.param_count; i++) {
+        if (n.defaults[i]) add_marks(n.defaults[i], toks, out);
+    }
+}
+
+// clc -names: what loading made of every file; -rewrites: the same after
+// every rewrite, with the generics' versions
+int print_names(const char *path, const char *argv0, bool rewrites) {
+    diag.Diags d = {};
+    defer d.free();
+    program.Program prog = {};
+    program.init(&prog, &d);
+    prog.argv0 = argv0;
+    prog.names_only = !rewrites;
+    prog.methods = rewrites;
     bool ok = load.load_program(&prog, str.from_c(path));
     if (!ok) {
         d.print(stderr);
@@ -246,6 +299,30 @@ int print_names(const char *path, const char *argv0) {
             out.add("tag_forward:\n");
             out.add(f.tag_forward);
         }
+        if (rewrites && f.tree) add_marks(f.tree, f.tokens, &out);
+        types.Gen *g = f.gen;
+        for (size_t k = 0; rewrites && g && k < g.instances.len; k++) {
+            types.Instance *v = &g.instances[k];
+            out.add("version ");
+            out.add(str.from_c(v.name));
+            out.add(" of ");
+            out.add(v.owner.path);
+            out.add(" item ");
+            out.add_uint(v.first_item);
+            out.push('\n');
+            for (size_t m = 0; m < v.map.len; m++) {
+                text.Token *t = &v.owner.tokens[v.map[m].tok];
+                out.add("  ");
+                out.add_uint(t.line);
+                out.push(':');
+                out.add_uint(t.col);
+                out.push(' ');
+                out.add(t.text);
+                out.add(" => ");
+                out.add(str.from_c(v.map[m].text));
+                out.push('\n');
+            }
+        }
         if (!f.is_header) {
             out.add("text:\n");
             out.add(f.code);
@@ -279,9 +356,11 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "-tokens") == 0) return print_tokens(argv[2]);
     if (argc == 3 && strcmp(argv[1], "-parse") == 0) return print_tree(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "-names") == 0) return print_names(argv[2], argv[0]);
+    if (argc == 3 && strcmp(argv[1], "-names") == 0) return print_names(argv[2], argv[0], false);
+    if (argc == 3 && strcmp(argv[1], "-rewrites") == 0) return print_names(argv[2], argv[0], true);
     if (argc == 3 && strcmp(argv[1], "-ast") == 0) return print_ast(argv[2], argv[0]);
     if (argc == 3 && strcmp(argv[1], "-decls") == 0) return print_decls(argv[2], argv[0]);
-    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names|-decls <file.c-l>   (the new clc can't do more yet)\n");
+    if (argc == 3 && strcmp(argv[1], "-types") == 0) return print_types(argv[2], argv[0]);
+    fprintf(stderr, "usage: clc -tokens|-parse|-ast|-names|-rewrites|-decls|-types <file.c-l>   (the new clc can't do more yet)\n");
     return 1;
 }

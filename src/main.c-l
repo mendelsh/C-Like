@@ -62,6 +62,7 @@
 #include "parser.h"
 #include "platform.h"
 #include "types.h"
+#include "typeinfo.h"
 #include "typetree.h"
 #include "util.h"
 
@@ -73,6 +74,7 @@ enum clc_mode {
     MODE_AST,       // only print the tree
     MODE_PARSE,     // only print this file's tree, parsed alone
     MODE_NAMES,     // only print what loading made of every file
+    MODE_REWRITES,  // the same after all rewrites (versions too)
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
     MODE_EXPAND,    // only print the file with its macros expanded
@@ -105,7 +107,23 @@ static int c_flag(const char *arg, int has_next) {
 // clc -names: what loading made of every file (to test the new clc's
 // loading against this one): its module, imports, headers, top-level
 // names, macros, tree, the tokens written differently, and its text.
-static void print_names(const program_t *prog) {
+// The nodes of the tree under n that have a mark (c-like, no room).
+static void print_marks(const node_t *n, const token_list_t *tokens) {
+    const token_t *t = &tokens->items[n->first];
+    if (n->flags & NODE_CLIKE) printf("  clike %u:%u\n", t->line, t->col);
+    if (n->room_kind) {
+        strbuf_t b = {0};
+        type_text(n->room, &b);
+        printf("  room %d %u:%u %s\n", n->room_kind, t->line, t->col, b.data ? b.data : "");
+        strbuf_free(&b);
+    }
+    for (size_t i = 0; i < n->kid_count; i++) print_marks(n->kids[i], tokens);
+    for (size_t i = 0; n->defaults && i < n->param_count; i++) {
+        if (n->defaults[i]) print_marks(n->defaults[i], tokens);
+    }
+}
+
+static void print_names(const program_t *prog, int rewrites) {
     for (size_t i = 0; i < prog->count; i++) {
         const cl_file_t *f = prog->files[i];
         const token_t *toks = f->tokens.items;
@@ -145,6 +163,16 @@ static void print_names(const program_t *prog) {
             printf("\n");
         }
         if (f->tag_forward.len) printf("tag_forward:\n%s", f->tag_forward.data);
+        if (rewrites && f->tree) print_marks(f->tree, &f->tokens);
+        for (size_t k = 0; rewrites && k < f->instance_count; k++) {
+            const instance_t *v = &f->instances[k];
+            printf("version %s of %s item %zu\n", v->name, v->owner->path, v->first_item);
+            for (size_t m = 0; m < v->map_count; m++) {
+                const token_t *t = &v->owner->tokens.items[v->map_tok[m]];
+                printf("  %u:%u %.*s => %s\n", t->line, t->col, (int)t->len, t->start,
+                       v->map_text[m]);
+            }
+        }
         if (!f->is_header) printf("text:\n%s\n", file_text(f));
     }
     printf("order:");
@@ -167,6 +195,8 @@ static void usage(void) {
         "                macros not expanded)\n"
         "  -names        only print what loading made of every file (its\n"
         "                module, imports, names, tree; to test clc)\n"
+        "  -rewrites     the same after every rewrite, with the generics'\n"
+        "                versions (to test clc)\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
         "  -expand       only print the file with its macros expanded\n"
@@ -277,6 +307,8 @@ int main(int argc, char **argv) {
             mode = MODE_PARSE;
         } else if (strcmp(arg, "-names") == 0) {
             mode = MODE_NAMES;
+        } else if (strcmp(arg, "-rewrites") == 0) {
+            mode = MODE_REWRITES;
         } else if (strcmp(arg, "-expand") == 0) {
             mode = MODE_EXPAND;
         } else if (strcmp(arg, "-types") == 0) {
@@ -420,8 +452,8 @@ int main(int argc, char **argv) {
         free(base);
         return ok ? 0 : 2;
     }
-    if (mode == MODE_NAMES) {
-        print_names(&prog);
+    if (mode == MODE_NAMES || mode == MODE_REWRITES) {
+        print_names(&prog, mode == MODE_REWRITES);
         program_free(&prog);
         free(base);
         return 0;

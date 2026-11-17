@@ -9,6 +9,7 @@
 #   parse    clc -parse    (lexer + parser, the file alone)
 #   ast      clc -ast      (the file with its imports, then the parser)
 #   names    clc -names    (the same, and every file's names printed)
+#   rewrites clc -rewrites (loading with every rewrite, all printed)
 #   c        clc -print-c  (everything)
 #
 # The work, each run:
@@ -32,8 +33,9 @@ tokens) FLAG=-tokens ;;
 parse)  FLAG=-parse ;;
 ast)    FLAG=-ast ;;
 names)  FLAG=-names ;;
+rewrites) FLAG=-rewrites ;;
 c)      FLAG=-print-c ;;
-*) echo "speed.sh: MODE is tokens, parse, ast, names or c" >&2; exit 2 ;;
+*) echo "speed.sh: MODE is tokens, parse, ast, names, rewrites or c" >&2; exit 2 ;;
 esac
 
 FILES=$(find tests std src cl -name '*.c-l' -not -path 'tests/errors/*' | sort)

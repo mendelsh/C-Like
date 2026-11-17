@@ -1,0 +1,769 @@
+// What the names in a type tree mean, and what follows from that:
+// typedefs, pointers, fields, the same type or not.
+//
+// A type is a tree: a Type *, NULL when clc can't tell. The reader makes
+// a tree from a declaration's tokens; resolve() here fills in what its
+// names mean: a struct / union / enum / typedef is declared in def_file,
+// named by token def_tok there (a typedef's name, or a struct tag right
+// before its { body }). The readers here (written, read_decl_resolved,
+// ...) do both.
+#module types
+
+#import std/str
+#import std/list
+#import std/arena
+#import text
+#import ast
+#import program
+#import names
+#include <string.h>
+
+// The most type names a generic can have ([A, B, ...]).
+#define MAX_TYPE_PARAMS 16
+
+static {
+
+    bool is_tag_token(program.File *g, size_t tok) {
+        return tok > 0 && (text.is_name(&g.tokens[tok - 1], "struct") ||
+                           text.is_name(&g.tokens[tok - 1], "union") ||
+                           text.is_name(&g.tokens[tok - 1], "enum"));
+    }
+
+    // A module type named by token i of f (bitset.t, or t with a C name
+    // from module renames): sets *file and *tok to where it is declared.
+    // 1 if found, 0 if i is no module name, -1 if it is one, but not a
+    // type.
+    int module_type(program.File *f, size_t i, program.File **file, size_t *tok) {
+        const char *c = module_c_name(f, i);
+        if (!c) return 0;
+        size_t n = seen_count(f);
+        for (size_t k = 0; k < n; k++) {
+            program.File *m = seen_file(f, k);
+            if (!m.module.len) continue;
+            for (size_t j = 0; j < m.top.len; j++) {
+                if (m.top[j].is_type && is_c_name(c, m.c_module, m.tokens[m.top[j].tok].text)) {
+                    *file = m;
+                    *tok = m.top[j].tok;
+                    return 1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    // A plain List inside a #generic module (token i of f, not [..]List
+    // and not its definition) is the generic struct with the module's
+    // type names, [Type]List: makes t that. false if i is not one.
+    bool module_generic_struct(program.File *f, size_t i, Type *t) {
+        text.Token toks[..] = f.tokens;
+        if (toks[i].kind != text.NAME || (i > 0 && text.is_punct(&toks[i - 1], "]")) ||
+            text.is_punct(&toks[i + 1], "{")) {
+            return false;
+        }
+        program.File *owner;
+        ast.Node *def = generic_in(f, toks[i].text, true, &owner);
+        if (!def || !def.module_generic) return false;
+        t.kind = TY_GENERIC;
+        t.base = T_NAMED;
+        t.def_file = owner;
+        t.def_tok = generic_name_token(owner, def);
+        arena.Arena *mem = &the_prog.mem;
+        t.args = list.with(mem);
+        t.arg_names.len = 0;
+        for (size_t k = 0; k < def.names.len; k++) {     // Type: the module's T
+            Type *p = base_type(T_NAMED);
+            p.kind = TY_PARAM;
+            p.file = owner;
+            p.name = p.first = p.def_tok = def.names[k];
+            p.end = p.first + 1;
+            p.index = k;
+            p.def_file = owner;
+            t.args.push(p);
+        }
+        return true;
+    }
+
+    // What a BASE's name means:
+    //   struct / union / enum tag       its definition
+    //   bitset.t, t (a module type)
+    //   t (a typedef at the top of f or of one of its headers)
+    //   tag (a struct / union / enum name without the word struct)
+    //   uint64_t, size_t, ...           standard (platform facts)
+    //   anything else                   not known (FILE: but it has a name)
+    void resolve_base(Type *t) {
+        program.File *f = t.file;
+        if (!f || t.base != T_NAMED || t.def_file) return;    // int, typeof(x)
+        text.Token toks[..] = f.tokens;
+        size_t i = t.name;
+        t.base = T_UNKNOWN;                              // until it is found
+        if (i == NO_TOKEN) {                             // struct { ... }
+            if (t.body != NO_TOKEN) {
+                t.base = T_NAMED;
+                t.def_file = f;
+            }
+            return;
+        }
+        if (module_generic_struct(f, i, t)) return;      // List: [Type]List
+        if (t.tag != TAG_NONE) {
+            if (t.body != NO_TOKEN) {                    // defined right here
+                t.def_file = f;
+                t.def_tok = i;
+            } else {
+                find_tag(f, toks[i].text, &t.def_file, &t.def_tok);
+            }
+            if (t.def_file) t.base = T_NAMED;
+            return;
+        }
+        int m = module_type(f, i, &t.def_file, &t.def_tok);
+        if (m) {
+            if (m > 0) t.base = T_NAMED;
+            return;
+        }
+        size_t n = seen_count(f);
+        for (size_t k = 0; k < n; k++) {                 // f, then its headers
+            program.File *g = seen_file(f, k);
+            if (!plain_names_in(f, g)) continue;
+            size_t td = find_typedef(g, toks[i].text);
+            if (td != NO_TOKEN) {
+                t.base = T_NAMED;
+                t.def_file = g;
+                t.def_tok = td;
+                return;
+            }
+        }
+        // point -> struct point { ... }  (struct names work without "struct")
+        if (find_tag(f, toks[i].text, &t.def_file, &t.def_tok)) {
+            t.base = T_NAMED;
+            return;
+        }
+        t.base = std_type(&toks[i]).base;                // uint64_t, size_t, ...
+    }
+
+    // [int, char *]record: its generic struct. Not known if record is not
+    // one (or takes another number of types).
+    void resolve_generic(Type *t) {
+        for (size_t k = 0; k < t.args.len; k++) resolve(t.args[k]);
+        program.File *owner;
+        ast.Node *def = generic_lookup(t.file, t.name, true, &owner);
+        if (!def) return;
+        if (t.args.len < def.names.len || t.arg_names.len) {
+            // named ones in their place ([int, shrink = 4]), the rest: defaults
+            Type *placed[MAX_TYPE_PARAMS];
+            if (!generic_place_args(t.file, t.args, t.arg_names, owner, def, placed, NULL)) {
+                return;
+            }
+            arena.Arena *mem = &the_prog.mem;
+            Types args = list.with(mem);
+            for (size_t k = 0; k < def.names.len; k++) args.push(placed[k]);
+            t.args = args;
+            t.arg_names.len = 0;
+        } else if (t.args.len != def.names.len) {
+            return;
+        }
+        t.def_file = owner;
+        t.def_tok = generic_name_token(owner, def);
+        if (owner == the_prog.slices && def == slice_generic("slice")) {   // T[..]
+            t.kind = TY_SLICE;
+            t.elem = t.args[0];
+        }
+    }
+
+    // Do a and b have the same name (uint64_t, FILE, or both none)?
+    bool same_name(const Type *a, const Type *b) {
+        str.Str sa = {}, sb = {};
+        const text.Token *na = name_token(a), *nb = name_token(b);
+        if (na) sa = na.text;
+        else if (a.text) sa = str.from_c(a.text);
+        if (nb) sb = nb.text;
+        else if (b.text) sb = str.from_c(b.text);
+        return str.eq(sa, sb);
+    }
+
+    // [int]ptr_to with [T] typedef T *ptr_to;: its generic, or NULL.
+    ast.Node *generic_typedef(const Type *t) {
+        if (!t || t.kind != TY_GENERIC || !t.def_file || t.def_tok == NO_TOKEN) return NULL;
+        ast.Node *def = generic_def_of(t.def_file, t.def_tok);
+        return def && generic_is_typedef(t.def_file, def) ? def : NULL;
+    }
+
+}
+
+// --- names: what a file can see ---
+
+// Token i's module C name (cl_module_...) if module renames gave it one,
+// else NULL. (Other rewrites, like [point]pair -> pair__point, are not
+// module names.)
+const char *module_c_name(program.File *f, size_t i) {
+    const char *c = i < f.replace.len ? f.replace[i] : NULL;
+    return c && strncmp(c, "cl_module_", 10) == 0 ? c : NULL;
+}
+
+// Is c the C name "cl_module_<module>_<name>"?
+bool is_c_name(const char *c, str.Str module, str.Str name) {
+    str.Str s = str.from_c(c);
+    if (!str.starts_with(s, "cl_module_")) return false;
+    s = s[10..];
+    return str.starts_with(s, module) && s.len > module.len && s[module.len] == '_' &&
+           str.eq(s[module.len + 1..], name);
+}
+
+// The files whose top-level names can be seen from f: f itself, the
+// other files of its module (a folder module), the modules it imports
+// (all their files), and its "..." C headers: seen_file(f, k) for k in
+// 0 .. seen_count(f) - 1. (A header clc couldn't read has tree NULL.)
+size_t seen_count(program.File *f) {
+    size_t n = program.part_count(f) + f.headers.len;
+    for (size_t i = 0; i < f.imports.len; i++) n += program.part_count(f.imports[i].module);
+    return n;
+}
+
+program.File *seen_file(program.File *f, size_t k) {
+    if (k == 0) return f;
+    k--;
+    for (size_t p = 0; p < program.part_count(f); p++) {     // f's module
+        if (program.part_of(f, p) == f) continue;
+        if (k == 0) return program.part_of(f, p);
+        k--;
+    }
+    for (size_t i = 0; i < f.imports.len; i++) {
+        size_t n = program.part_count(f.imports[i].module);
+        if (k < n) return program.part_of(f.imports[i].module, k);
+        k -= n;
+    }
+    return f.headers[k];
+}
+
+// Is g one of the files where f's plain names (no module prefix) are
+// declared: f itself or one of its C headers?
+bool plain_names_in(program.File *f, program.File *g) {
+    return g.tree && (g == f || g.is_header);
+}
+
+// The definition of  struct / union / enum tag { ... }  seen from f: sets
+// *file and *tok (the tag token in the definition). false if not found.
+bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
+    size_t n = seen_count(f);
+    for (size_t k = 0; k < n; k++) {
+        program.File *g = seen_file(f, k);
+        if (!g.tree) continue;
+        text.Token toks[..] = g.tokens;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *d = g.tree.kids[i];
+            if (d.kind != ast.DECL) continue;
+            for (size_t j = d.first; j + 2 <= d.last; j++) {
+                if ((text.is_name(&toks[j], "struct") || text.is_name(&toks[j], "union") ||
+                     text.is_name(&toks[j], "enum")) &&
+                    str.eq(toks[j + 1].text, tag) && text.is_punct(&toks[j + 2], "{")) {
+                    *file = g;
+                    *tok = j + 1;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// The top-level typedef in g whose name is t, or NO_TOKEN.
+size_t find_typedef(program.File *g, str.Str t) {
+    text.Token toks[..] = g.tokens;
+    for (size_t i = 0; i < g.tree.kids.len; i++) {
+        ast.Node *d = g.tree.kids[i];
+        if (d.kind != ast.DECL) continue;
+        bool is_typedef = false;
+        for (size_t j = d.first; j <= d.last; j++) {
+            if (text.is_name(&toks[j], "typedef")) is_typedef = true;
+        }
+        if (!is_typedef) continue;
+        for (size_t k = 0; k < d.names.len; k++) {
+            if (str.eq(toks[d.names[k]].text, t)) return d.names[k];
+        }
+    }
+    return NO_TOKEN;
+}
+
+// The top-level declaration in g that declares token tok, or NULL.
+ast.Node *decl_of(program.File *g, size_t tok) {
+    for (size_t i = 0; i < g.tree.kids.len; i++) {
+        ast.Node *d = g.tree.kids[i];
+        if (d.kind == ast.DECL && tok >= d.first && tok <= d.last) return d;
+    }
+    return NULL;
+}
+
+// The generic ([T] ...) in g whose definition holds token tok, or NULL.
+ast.Node *generic_def_of(program.File *g, size_t tok) {
+    for (size_t i = 0; g.tree && i < g.tree.kids.len; i++) {
+        ast.Node *d = g.tree.kids[i];
+        if (d.kind == ast.GENERIC_DEF && tok >= d.first && tok <= d.last) return d;
+    }
+    return NULL;
+}
+
+// Is t not known: NULL, typeof(x), a struct clc can't find (also a
+// pointer to one, a slice of one)? FILE is known, by its name.
+bool unknown(const Type *t) {
+    while (t && (t.kind == TY_POINTER || t.kind == TY_ARRAY || t.kind == TY_SLICE)) t = t.elem;
+    if (!t) return true;
+    if (t.kind == TY_VALUE) return false;            // [int, 4]: the 4
+    if (t.kind == TY_GENERIC) {                      // [int]hash.eq: known
+        program.File *o;
+        return !t.def_file && !(t.file && generic_lookup(t.file, t.name, false, &o));
+    }
+    if (t.kind != TY_BASE || t.def_file || t.text) return false;
+    if (t.base == T_NAMED) return true;
+    if (t.base != T_UNKNOWN) return false;
+    return !(t.file && t.name != NO_TOKEN && t.tag == TAG_NONE);
+}
+
+// Fills in what the names in tree t mean (def_file, def_tok).
+void resolve(Type *t) {
+    for (; t; t = t.elem) {
+        for (size_t k = 0; k < t.params.len; k++) resolve(t.params[k].type);
+        if (t.kind == TY_GENERIC && !t.def_file) resolve_generic(t);
+        else if (t.kind == TY_BASE) resolve_base(t);
+    }
+}
+
+// --- reading types (the reader, then resolve) ---
+
+// A type written without a name (toks[first .. end-1]): int, char *,
+// [int]pair, int[..], void (*)(int). NULL if clc can't read it.
+Type *written(program.File *f, size_t first, size_t end) {
+    Type *t = read_type(f, generic_def_of(f, first), first, end);
+    resolve(t);
+    return t;
+}
+
+// The declaration in tokens first .. end - 1 of f: a tree for each name,
+// resolved. false if clc can't read it.
+bool read_decl_resolved(program.File *f, size_t first, size_t end, TyDecl *d) {
+    if (!read_decl(f, generic_def_of(f, first), first, end, d)) return false;
+    for (size_t k = 0; k < d.names.len; k++) resolve(d.names[k].type);
+    return true;
+}
+
+// The type of the name at token name, declared in tokens first .. end -
+// 1 of f. NULL if clc can't read the declaration.
+Type *type_of_name(program.File *f, size_t first, size_t end, size_t name) {
+    TyDecl d;
+    Type *t = NULL;
+    if (!read_decl_resolved(f, first, end, &d)) return NULL;
+    for (size_t k = 0; k < d.names.len; k++) {
+        if (d.names[k].name == name) t = d.names[k].type;
+    }
+    return t;
+}
+
+// The same for a top-level item (a function: its head, up to the {).
+Type *type_of_item(program.File *g, ast.Node *item, size_t name) {
+    size_t end = item.kind == ast.FUNC ? item.kids[0].first : item.last + 1;
+    return type_of_name(g, item.first, end, name);
+}
+
+// --- typedefs, pointers, slices ---
+
+// Is t a typedef's name (not a struct / union / enum)?
+bool is_typedef_name(const Type *t) {
+    if (generic_typedef(t)) return true;
+    return t && t.kind == TY_BASE && t.def_file && t.def_tok != NO_TOKEN &&
+           !is_tag_token(t.def_file, t.def_tok);
+}
+
+// What typedef name t is, one step: typedef node_t *list;  -> node_t *.
+// NULL if clc can't read the typedef.
+Type *typedef_of(const Type *t) {
+    ast.Node *g = generic_typedef(t);
+    if (g) {                                         // [int]ptr_to: int *
+        ast.Node *item = g.kids[0];
+        Type *raw = type_of_name(t.def_file, item.first, item.last + 1, t.def_tok);
+        return substitute(t.def_file, g, t.args, raw);
+    }
+    ast.Node *d = decl_of(t.def_file, t.def_tok);
+    if (!d) return NULL;
+    return type_of_name(t.def_file, d.first, d.last + 1, t.def_tok);
+}
+
+// What a typedef really is: u64 -> unsigned long, bitset.t -> uint64_t,
+// list -> node_t *. A struct / union / enum stays as it is.
+Type *real(const Type *t) {
+    for (int guard = 0; is_typedef_name(t) && guard < 32; guard++) t = typedef_of(t);
+    return (Type *)t;
+}
+
+bool is_pointer_like(const Type *t) {
+    return t && (t.kind == TY_POINTER || t.kind == TY_ARRAY);
+}
+
+// Is t a pointer to a function, written out: void (*)(int)? (Like a
+// function's name it counts as a value, not as a pointer.)
+bool is_function_pointer(const Type *t) {
+    return t && t.kind == TY_POINTER && t.elem && t.elem.kind == TY_FUNC;
+}
+
+// What t points to (or its elements: int a[3]), through typedefs: *p,
+// p[0]. NULL if t is not a pointer.
+Type *pointee(const Type *t) {
+    t = real(t);
+    return is_pointer_like(t) && !is_function_pointer(t) ? t.elem : NULL;
+}
+
+// How many * deep t is (arrays count, and a typedef's *): char *s -> 1.
+int depth(const Type *t) {
+    int n = 0;
+    for (const Type *e = pointee(t); e && n < 64; e = pointee(e)) n++;
+    return n;
+}
+
+// The type under t's * (no typedef steps): bitset.t ** -> bitset.t.
+Type *under(const Type *t) {
+    while (is_pointer_like(t) && !is_function_pointer(t)) t = t.elem;
+    return (Type *)t;
+}
+
+// As a value an array is a pointer to its first element, and a function
+// a pointer to it (also as parameters: int a[], int f(int)).
+Type *decay(const Type *t) {
+    if (t && (t.kind == TY_ARRAY || t.kind == TY_FUNC)) {
+        return pointer(t.kind == TY_ARRAY ? t.elem : (Type *)t);
+    }
+    return (Type *)t;
+}
+
+// Is t an array (int a[3]; not a pointer)?
+bool is_array(const Type *t) {
+    t = real(t);
+    return t && t.kind == TY_ARRAY;
+}
+
+// Slices: elem[..]. Its element type, or NULL if t is not a slice.
+Type *slice_elem(const Type *t) {
+    t = real(t);
+    return t && t.kind == TY_SLICE ? t.elem : NULL;
+}
+
+bool is_slice(const Type *t) {
+    return slice_elem(t) != NULL;
+}
+
+// The slice of elem (NULL if elem is not known).
+Type *slice_of(Type *elem) {
+    if (unknown(elem) || !slice_generic("slice")) return NULL;
+    return slice(elem);
+}
+
+// t without const and volatile, on any level (a generic's T is never
+// const).
+Type *without_const(const Type *t) {
+    if (!t || t.kind == TY_FUNC) return (Type *)t;
+    Type *e = is_pointer_like(t) || t.kind == TY_SLICE ? without_const(t.elem) : t.elem;
+    if (e == t.elem && !t.quals) return (Type *)t;
+    Type *c = copy(t);
+    c.elem = e;
+    c.quals = 0;
+    return c;
+}
+
+// A type from ctypes.c-l (a literal's, a standard type) as a tree.
+Type *from_ctype(CType c) {
+    if (c.base == T_UNKNOWN) return NULL;
+    Type *t = c.name ? named(c.base, c.name) : base_type(c.base);
+    if (c.depth) {                   // "hi": an array of char (its slice
+        t.quals |= TQ_CONST;         // is const char[..])
+        return array(t);
+    }
+    return t;
+}
+
+// --- the same type? ---
+
+const text.Token *name_token(const Type *t) {
+    return t.file && t.name != NO_TOKEN ? &t.file.tokens[t.name] : NULL;
+}
+
+// Are a and b the same type? With c_types as C sees it: size_t and
+// unsigned long are one type (a typedef only gives it another name);
+// without, they must be written with the same names. const is not looked
+// at.
+bool same(const Type *a, const Type *b, bool c_types) {
+    if (c_types) {
+        a = real(a);
+        b = real(b);
+    }
+    if (!a || !b) return false;
+    if (is_pointer_like(a) || is_pointer_like(b)) {
+        return is_pointer_like(a) && is_pointer_like(b) && same(a.elem, b.elem, c_types);
+    }
+    if (a.kind != b.kind) return false;
+    switch (a.kind) {
+    case TY_BASE:
+        if (a.def_file || b.def_file) {
+            return a.def_file == b.def_file && a.def_tok == b.def_tok &&
+                   (a.def_tok != NO_TOKEN || a.body == b.body);
+        }
+        if (a.base != b.base || a.base == T_NAMED) return false;
+        if (a.base == T_UNKNOWN) {                   // FILE and FILE
+            return !unknown(a) && !unknown(b) && same_name(a, b);
+        }
+        return c_types || same_name(a, b);
+    case TY_PARAM:
+        return a.def_file == b.def_file && a.def_tok == b.def_tok;
+    case TY_VALUE: {                                 // [int, 4]: the same text
+        str.Buf x = {}, y = {};
+        value_text(a, true, &x);
+        value_text(b, true, &y);
+        bool is_same = str.eq(x, y);
+        x.free();
+        y.free();
+        return is_same;
+    }
+    case TY_GENERIC:                                 // [int]pair, [long]pair
+        if (!a.def_file || a.def_file != b.def_file || a.def_tok != b.def_tok ||
+            a.args.len != b.args.len) {
+            return false;
+        }
+        for (size_t i = 0; i < a.args.len; i++) {
+            if (!same(a.args[i], b.args[i], true)) return false;
+        }
+        return true;
+    case TY_SLICE:
+        return same(a.elem, b.elem, true);
+    case TY_FUNC:
+        if (a.params.len != b.params.len || a.variadic != b.variadic ||
+            !same(a.elem, b.elem, c_types)) {
+            return false;
+        }
+        for (size_t i = 0; i < a.params.len; i++) {
+            if (!same(decay(a.params[i].type), decay(b.params[i].type), c_types)) return false;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool same_c(const Type *a, const Type *b) {
+    return same(a, b, false) || same(a, b, true);
+}
+
+// Are a and b the same struct / union / enum / typedef, under their *?
+bool same_named(const Type *a, const Type *b) {
+    a = under(a);
+    b = under(b);
+    return a && b && a.def_file && a.kind != TY_PARAM && b.kind != TY_PARAM &&
+           a.def_file == b.def_file && a.def_tok == b.def_tok;
+}
+
+// Is t one of its module's types (then x.name() looks in that module)?
+bool is_module_type(const Type *t) {
+    t = under(t);
+    if (!t || (t.kind != TY_BASE && t.kind != TY_GENERIC) || !t.def_file ||
+        !t.def_file.module.len) {
+        return false;
+    }
+    program.File *g = t.def_file;
+    for (size_t i = 0; i < g.top.len; i++) {
+        if (g.top[i].tok == t.def_tok && g.top[i].is_type) return true;
+    }
+    return false;
+}
+
+// --- structs and their fields, generics' type names ---
+
+// Is t a struct with no fields (struct heap {};), through typedefs? Such
+// a type holds nothing: it is not written to C (C has no empty struct),
+// and it is only used through pointers.
+bool is_empty(const Type *t) {
+    t = real(t);
+    if (!t || (t.kind != TY_BASE && t.kind != TY_GENERIC)) return false;
+    if (t.kind == TY_BASE && t.base != T_NAMED) return false;
+    if (t.tag == TAG_UNION || t.tag == TAG_ENUM) return false;
+    program.File *g;
+    size_t open, close;
+    if (!struct_body(t, &g, &open, &close)) return false;
+    if (!text.is_name(&g.tokens[open - 1], "struct") &&
+        !(open >= 2 && text.is_name(&g.tokens[open - 2], "struct"))) {
+        return false;                                // (a union, an enum)
+    }
+    size_t pos = open + 1, ff, fe;
+    return !next_field(g, &pos, &ff, &fe);
+}
+
+// Does a field of type t take no room: an empty struct, or a pointer to
+// one (heap *alloc)? Such a field is left out of its struct in C: reading
+// it gives NULL, writing it does nothing.
+bool takes_no_room(const Type *t) {
+    Type *r = real(t);
+    if (r && r.kind == TY_POINTER) return is_empty(r.elem);
+    return is_empty(t);
+}
+
+// The { body } of struct type t (through typedefs): sets *file, *open,
+// *close.
+bool struct_body(const Type *t, program.File **file, size_t *open, size_t *close) {
+    t = real(t);
+    if (!t) return false;
+    program.File *g;
+    size_t o;
+    if (t.kind == TY_SLICE) {                        // s.ptr, s.len
+        ast.Node *def = slice_generic("slice");
+        if (!def) return false;
+        g = the_prog.slices;
+        o = generic_name_token(g, def) + 1;
+    } else if ((t.kind == TY_BASE || t.kind == TY_GENERIC) && t.def_file) {
+        g = t.def_file;
+        if (t.def_tok == NO_TOKEN) {                 // struct { ... } here
+            if (t.body == NO_TOKEN || t.tag == TAG_ENUM) return false;
+            o = t.body;
+        } else {                                     // struct tag { ... }
+            if (t.def_tok > 0 && text.is_name(&g.tokens[t.def_tok - 1], "enum")) return false;
+            o = t.def_tok + 1;
+        }
+    } else {
+        return false;
+    }
+    if (!text.is_punct(&g.tokens[o], "{")) return false;
+    *file = g;
+    *open = o;
+    *close = text.match(g.tokens, o);
+    return true;
+}
+
+// Which of def's type names t is (T, written alone), or -1.
+int param_index(program.File *g, ast.Node *def, const Type *t) {
+    if (!def || !t || t.kind != TY_PARAM || t.def_file != g || t.index >= def.names.len ||
+        def.names[t.index] != t.def_tok) {
+        return -1;
+    }
+    return (int)t.index;
+}
+
+// Does t use one of def's type names (T, T *, [T]pair, T[..])?
+bool uses_param(program.File *g, ast.Node *def, const Type *t) {
+    for (; t; t = t.elem) {
+        if (param_index(g, def, t) >= 0) return true;
+        for (size_t i = 0; i < t.args.len; i++) {
+            if (uses_param(g, def, t.args[i])) return true;
+        }
+        for (size_t i = 0; i < t.params.len; i++) {
+            if (uses_param(g, def, t.params[i].type)) return true;
+        }
+    }
+    return false;
+}
+
+// t with def's type names replaced by args: T -> int, T * -> int *,
+// [T]pair -> [int]pair, T[..] -> int[..]. NULL if a type it needs is not
+// known.
+Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) {
+    if (!t || !def || !uses_param(g, def, t)) return (Type *)t;
+    int k = param_index(g, def, t);
+    if (k >= 0) {
+        Type *r = args[k];
+        if (r && (t.quals & ~r.quals)) {             // const T
+            Type *c = copy(r);
+            c.quals |= t.quals;
+            r = c;
+        }
+        return r;
+    }
+    Type *c = copy(t);
+    arena.Arena *mem = &the_prog.mem;
+    if (t.elem) {
+        c.elem = substitute(g, def, args, t.elem);
+        if (!c.elem) return NULL;
+    }
+    if (t.args.len) {
+        c.args = list.with(mem);
+        for (size_t i = 0; i < t.args.len; i++) {
+            Type *a = substitute(g, def, args, t.args[i]);
+            if (!a) return NULL;
+            c.args.push(a);
+        }
+    }
+    if (t.params.len) {
+        c.params = list.with(mem);
+        for (size_t i = 0; i < t.params.len; i++) {
+            TyName p = t.params[i];
+            p.type = substitute(g, def, args, t.params[i].type);
+            if (!p.type) return NULL;
+            c.params.push(p);
+        }
+    }
+    return c;
+}
+
+// The type of field `field` of struct type t (NULL if none). For a
+// generic struct ([int]pair) its type names become its types.
+Type *field_type(const Type *t, str.Str field) {
+    program.File *g;
+    size_t open, close;
+    if (!struct_body(t, &g, &open, &close)) return NULL;
+    Type *ft = NULL;
+    size_t pos = open + 1, first, end;
+    while (!ft && next_field(g, &pos, &first, &end)) {
+        TyDecl d;
+        if (!read_decl_resolved(g, first, end, &d)) continue;
+        for (size_t k = 0; k < d.names.len; k++) {
+            size_t name = d.names[k].name;
+            if (name != NO_TOKEN && str.eq(g.tokens[name].text, field)) ft = d.names[k].type;
+        }
+    }
+    t = real(t);
+    if (ft && t.kind == TY_SLICE) {                  // T *ptr: int *ptr
+        Type *args[1] = {t.elem};
+        return substitute(the_prog.slices, slice_generic("slice"), args[0..1], ft);
+    }
+    if (ft && t.kind == TY_GENERIC) {
+        return substitute(t.def_file, generic_def_of(t.def_file, t.def_tok), t.args, ft);
+    }
+    return ft;
+}
+
+// Does struct type t have a field called field?
+bool has_field(const Type *t, str.Str field) {
+    program.File *g;
+    size_t open, close;
+    if (!struct_body(t, &g, &open, &close)) return false;
+    text.Token toks[..] = g.tokens;
+    size_t part = open + 1;
+    for (size_t i = open + 1; i <= close; i++) {
+        if (i < close && text.is_open(&toks[i])) {
+            i = text.match(toks, i);
+            continue;
+        }
+        if (i == close || text.is_punct(&toks[i], ";") || text.is_punct(&toks[i], ",")) {
+            size_t name = ast.declarator_name(toks, part, i);
+            if (name != NO_TOKEN && str.eq(toks[name].text, field)) return true;
+            part = i + 1;
+        }
+    }
+    return false;
+}
+
+// --- types as text ---
+
+// t for people: "int", "unsigned long *", "uint64_t", "struct point",
+// "bitset.t", "int[..]", "[int]pair", "int (*)[3]", "?" (not known). An
+// array is shown as the pointer it is as a value.
+void type_text(const Type *t, str.Buf *out) {
+    if (!t) out.push('?');
+    else print(decay(t), "", TY_MEANT, out);
+}
+
+// How type t is written in C, for a generic's version: "int", "char *",
+// "const char *", "uint64_t", "struct point", "cl_module_bitset_t",
+// "pair__int", "int[3]".
+void c_spelling(const Type *t, str.Buf *out) {
+    if (!t) out.push('?');
+    else print(t, "", TY_C | TY_MEANT | TY_QUALS, out);
+}
+
+// One parameter (tokens first .. end - 1 of g), as it is inside the
+// function: int a[] is a pointer.
+Type *read_param_decayed(program.File *g, size_t first, size_t end) {
+    TyName p;
+    if (!read_param(g, generic_def_of(g, first), first, end, &p)) return NULL;
+    resolve(p.type);
+    return decay(p.type);
+}

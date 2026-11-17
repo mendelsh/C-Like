@@ -1,0 +1,1071 @@
+// Generics' versions: which ones a file uses, the checks of c-like types,
+// and generics used inside generics.
+//
+// generic_versions reads every declaration, type and [int]max of a file
+// as a type tree and checks it:
+//   - [int]nope(...)          nope is not a generic function
+//   - [int, long]max(...)     max takes 1 type
+//   - &max                    max is generic: write which version
+//   - int[..] s               write int s[..]
+// A node with c-like types (a slice, a generic struct, a generic's T) is
+// marked ast.CLIKE: the emitter writes it from its trees. The versions
+// those types need are made here: [int]pair, int[..], [int]max.
+//
+// Generics can use generics: [T] T first([T]pair *p), max(max(a, b), c)
+// inside [T] T max3(...). Those are in terms of T, so their versions are
+// made for each version of the outer generic (generic_expand): its marked
+// nodes again with T as its type, and the calls the expression types
+// found (inner_use).
+//
+// A plain call max(a, b) is left to the expression types, which work out
+// T from the arguments.
+#module types
+
+#import std/str
+#import std/list
+#import std/arena
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// A text with types in it (InnerText): TYPE_MARK and a letter ('a' + k)
+// stand for types[k].
+#define TYPE_MARK '\x02'
+
+// In a version's copy, token tok is written as text.
+struct MapEntry {
+    size_t tok;
+    const char *text;
+};
+
+// A version of a generic used in a file: [int]max, [int]pair, int[..].
+struct Instance {
+    program.File *owner;   // the file with the generic's text
+    ast.Node *def;         // the generic ([T] T max ...)
+    Types args;            // its types, as trees
+    const char *name;      // the C copy's name: max__int
+    size_t first_item;     // the top-level item that first uses it
+    [MapEntry]list.List map;   // rewrites only in this version's copy (a
+                           // call of another generic in the body:
+                           // max__int here, max__double in another)
+    bool expanded;         // what its copy needs is made (generic_expand)
+};
+
+// A call of a generic inside another generic's body, with its types in
+// terms of that one's type names: max(a, b) with T a, b. In each
+// version's copy token tok is written as the version's name; with open,
+// the name, then open, then the token's own text (a receiver: push__int
+// + "(&" + x).
+struct InnerUse {
+    ast.Node *outer;       // the generic whose body has the call
+    size_t tok;
+    ast.Node *target;      // the generic called
+    program.File *target_owner;   // ... and its file
+    Types types;           // its types (trees), like T, T *, int
+    const char *open;      // or NULL
+    const char *lead;      // written before the version's name, or NULL
+                           // (l = , for a receiver call written back)
+};
+
+// A text with types in it, put into a generic's copies: before (or
+// after) token tok's own text, with its types (in terms of the generic's
+// type names) as each version has them: (T[]) is (int[]).
+struct InnerText {
+    ast.Node *outer;
+    size_t tok;
+    bool after;            // after the token's text (else before it)
+    const char *text;
+    Types types;
+};
+
+// A receiver call inside a generic on a value whose type is one of the
+// generic's type names (h.alloc.grow(p) with alloc an A *): which
+// module's function it is depends on the version (generic_expand).
+struct InnerRecv {
+    ast.Node *outer;
+    ast.Node *call;        // x.name(...)
+    Type *xt;              // x's type, with the generic's type names
+};
+
+// What the types module keeps per file.
+struct Gen {
+    [Instance]list.List instances;   // generic versions used in this file
+    [InnerUse]list.List inner;       // uses of generics inside generics
+    [InnerText]list.List inner_texts;   // texts with types inside generics
+    [InnerRecv]list.List inner_recvs;   // receivers on a T inside generics
+};
+
+static {
+
+    struct Walker {
+        program.File *f;
+        size_t item;               // the top-level item being walked
+        bool in_generic;           // inside a generic's body
+        bool failed;
+        [size_t]list.List locals;  // parameters and locals in scope (their
+                                   // name tokens): they hide a generic's name
+        int in_function;
+    };
+
+    char *keep_c(str.Str s) {
+        return program.keep(the_prog, s);
+    }
+
+    Types new_types() {
+        arena.Arena *mem = &the_prog.mem;
+        Types t = list.with(mem);
+        return t;
+    }
+
+    void gen_error(program.File *f, size_t i, str.Str msg) {
+        program.error_at(f, i, the_prog.d, msg);
+    }
+
+    bool is_local(Walker *w, size_t tok) {
+        str.Str t = w.f.tokens[tok].text;
+        for (size_t i = w.locals.len; i > 0; i--) {
+            if (str.eq(w.f.tokens[w.locals[i - 1]].text, t)) return true;
+        }
+        return false;
+    }
+
+    void fail(Walker *w, size_t tok, str.Str msg) {
+        if (!w.failed) gen_error(w.f, tok, msg);
+        w.failed = true;
+    }
+
+    // The empty places in types[] (NULL) from their defaults, in order.
+    bool fill_defaults(program.File *owner, ast.Node *def, Type **types) {
+        if (def.names.len > MAX_TYPE_PARAMS) return false;
+        for (size_t k = 0; k < def.names.len; k++) {
+            if (types[k]) continue;
+            if (!def.type_default.len || def.type_default[k] == NO_TOKEN) return false;
+            size_t first = def.type_default[k], end = def.type_default_end[k];
+            Type *t = value_start(&owner.tokens[first])
+                      ? value(owner, first, end)          // shrink = 0
+                      : read_type(owner, def, first, end);
+            if (!t) return false;
+            resolve(t);
+            Type *s = substitute(owner, def, types[0..def.names.len], t);
+            types[k] = s ? s : t;
+        }
+        return true;
+    }
+
+    // The versions the types in tree t need: [int]pair, int[..] (also
+    // inside pointers, parameters, other generics' types).
+    void tree_versions(program.File *f, const Type *t, size_t item) {
+        for (; t; t = t.elem) {
+            for (size_t k = 0; k < t.params.len; k++) tree_versions(f, t.params[k].type, item);
+            if (t.kind == TY_GENERIC && t.def_file) {
+                ast.Node *def = generic_def_of(t.def_file, t.def_tok);
+                if (def) generic_version(f, t.def_file, def, t.args, item);
+            } else if (t.kind == TY_SLICE && slice_generic("slice")) {
+                Type *args[1] = {t.elem};
+                generic_version(f, the_prog.slices, slice_generic("slice"), args[0..1], item);
+                return;                              // (its element: done there)
+            }
+        }
+    }
+
+    // [int]max: checks it and adds the version (once). The emitter writes
+    // it as max__int.
+    void version_use(Walker *w, ast.Node *n) {
+        program.File *f = w.f;
+        str.Str name = f.tokens[n.name].text;
+        char msg[256];
+        program.File *owner;
+        ast.Node *g = generic_lookup(f, n.name, false, &owner);
+        if (!g) {
+            snprintf(msg, sizeof msg, "%.*s is not a generic function (one declared with "
+                     "[T] in front)", (int)name.len, name.ptr);
+            fail(w, n.name, str.from_c(msg));
+            return;
+        }
+        Type *types[MAX_TYPE_PARAMS];
+        str.Buf why = {};
+        if (!generic_instance_args(f, n, owner, g, types, &why)) {
+            str.Str wt = why.len ? why : "expected types in [ ]";
+            snprintf(msg, sizeof msg, "%.*s%s%.*s", (int)name.len, name.ptr,
+                     str.starts_with(wt, "takes ") ? " " : ": ", (int)wt.len, wt.ptr);
+            why.free();
+            fail(w, n.first, str.from_c(msg));
+            return;
+        }
+        why.free();
+        for (size_t i = 0; i < g.names.len && i < MAX_TYPE_PARAMS; i++) {
+            check_types(w, types[i], n.first);
+        }
+        n.flags |= ast.CLIKE;
+        // (inside a generic: made per version, see generic_expand)
+        if (!w.in_generic && !w.failed) {
+            generic_version(f, owner, g, types[0..g.names.len], w.item);
+        }
+    }
+
+    // The types in tree t: says what is wrong with them.
+    void check_types(Walker *w, const Type *t, size_t at) {
+        char msg[256];
+        for (; t && !w.failed; t = t.elem) {
+            for (size_t k = 0; k < t.params.len; k++) {
+                const TyName *p = &t.params[k];
+                check_name(w, p, p.name != NO_TOKEN ? p.name : t.first);
+            }
+            for (size_t k = 0; k < t.args.len; k++) check_types(w, t.args[k], at);
+            program.File *fo;
+            if (t.kind == TY_GENERIC && !t.def_file && t.file == w.f &&
+                !generic_lookup(w.f, t.name, false, &fo)) {     // [int]hash.eq: fine
+                program.File *owner;
+                ast.Node *def = generic_lookup(w.f, t.name, true, &owner);
+                str.Str name = w.f.tokens[t.name].text;
+                if (!def) {
+                    snprintf(msg, sizeof msg, "%.*s is not a generic struct (one declared "
+                             "with [T] in front)", (int)name.len, name.ptr);
+                    fail(w, t.name, str.from_c(msg));
+                } else {
+                    Type *types[MAX_TYPE_PARAMS];
+                    str.Buf why = {};
+                    if (generic_place_args(t.file, t.args, t.arg_names, owner, def, types,
+                                           &why) || !why.len) {
+                        why.add("clc can't read the types in [ ]");
+                    }
+                    snprintf(msg, sizeof msg, "%.*s%s%.*s", (int)name.len, name.ptr,
+                             str.starts_with(why, "takes ") ? " " : ": ", (int)why.len, why.ptr);
+                    why.free();
+                    fail(w, t.open, str.from_c(msg));
+                }
+            }
+        }
+    }
+
+    // One declared name (or a parameter) and its type.
+    void check_name(Walker *w, const TyName *n, size_t at) {
+        text.Token toks[..] = w.f.tokens;
+        const Type *t = n.type;
+        // int[..] a: a declaration has the [..] after the name, like an array
+        if (n.name != NO_TOKEN && t.kind == TY_SLICE && t.prefix && t.file == w.f) {
+            const Type *base = t;
+            while (base.elem) base = base.elem;
+            static const char *const storage[] = {
+                "static", "extern", "typedef", "inline", "__inline", "register",
+                "auto", "_Thread_local", "thread_local", "constexpr", "_Noreturn",
+                "__extension__", NULL,
+            };
+            str.Buf type = {};
+            for (size_t i = base.first; i < t.first; i++) {
+                if (toks[i].kind == text.NAME && word_in(toks[i].text, storage)) continue;
+                if (type.len) type.push(' ');
+                type.add(toks[i].text);
+            }
+            char msg[256];
+            str.Str nm = toks[n.name].text;
+            snprintf(msg, sizeof msg, "write %.*s %.*s[..]: the [..] goes after the name, "
+                     "like an array's size", (int)type.len, type.len ? type.ptr : "",
+                     (int)nm.len, nm.ptr);
+            type.free();
+            fail(w, t.first, str.from_c(msg));
+            return;
+        }
+        check_types(w, t, at);
+    }
+
+    // The declaration in tokens first .. end - 1 (in node host: a
+    // declaration, a function's head, a struct's field). true if it has
+    // c-like types.
+    bool decl_use(Walker *w, ast.Node *host, size_t first, size_t end) {
+        program.File *f = w.f;
+        TyDecl d;
+        if (!read_decl_resolved(f, first, end, &d)) return false;    // (a macro: copied)
+
+        bool clike = false;
+        for (size_t k = 0; k < d.names.len && !w.failed; k++) {
+            const TyName *n = &d.names[k];
+            check_name(w, n, n.name != NO_TOKEN ? n.name : first);
+            if (is_clike(n.type)) clike = true;
+        }
+        // the fields of a struct body are declarations too
+        bool fields = false;
+        if (d.base.body != NO_TOKEN && d.base.tag != TAG_ENUM) {
+            size_t pos = d.base.body + 1, ff, fe;
+            bool any = false;
+            while (!w.failed && next_field(f, &pos, &ff, &fe)) {
+                any = true;
+                if (decl_use(w, host, ff, fe)) fields = true;
+                // a field that takes no room (heap *alloc): left out in C
+                TyDecl fd;
+                if (read_decl_resolved(f, ff, fe, &fd)) {
+                    for (size_t k = 0; k < fd.names.len; k++) {
+                        if (takes_no_room(fd.names[k].type)) fields = true;
+                    }
+                }
+            }
+            // struct heap {};  (no fields): not written to C
+            if (!any && d.names.len == 0 && d.base.tag == TAG_STRUCT) fields = true;
+        }
+        // a variable (or a field) of a type with no fields: nothing to keep
+        for (size_t k = 0; k < d.names.len && !w.failed; k++) {
+            const TyName *n = &d.names[k];
+            if (n.name != NO_TOKEN && !(d.storage & TS_TYPEDEF) && n.type.kind != TY_FUNC &&
+                is_empty(n.type)) {
+                fail(w, n.name, "a struct with no fields holds nothing (it isn't written to "
+                     "C): use it through a pointer (heap *h), not as a value");
+            }
+        }
+        size_t at = d.names.len && d.names[0].name != NO_TOKEN ? d.names[0].name : first;
+        if (clike && !w.failed) {
+            // C writes each name of a c-like declaration on its own (int
+            // a[..], b;  ->  slice__int a; int b;). Where it can't:
+            if (d.base.body != NO_TOKEN && d.base.tag == TAG_ENUM) {
+                fail(w, at, "write the enum on its own: its declaration has c-like types "
+                     "(like a slice)");
+            } else if (d.base.body != NO_TOKEN && d.base.name == NO_TOKEN) {
+                fail(w, at, "give the struct a name: its declaration has c-like types (like "
+                     "a slice), so C needs it written on its own");
+            }
+        }
+        // the versions its types need (inside a generic: per version)
+        for (size_t k = 0; k < d.names.len && !w.failed && !w.in_generic; k++) {
+            tree_versions(f, d.names[k].type, w.item);
+        }
+        return clike || fields;
+    }
+
+    void walk_versions(Walker *w, ast.Node *n) {
+        program.File *f = w.f;
+        if (w.failed) return;
+        switch (n.kind) {
+        case ast.INSTANCE:
+            version_use(w, n);
+            return;
+        case ast.NAME: {
+            program.File *owner;
+            str.Str t = f.tokens[n.first].text;
+            if (!is_local(w, n.first) && generic_lookup(f, n.first, false, &owner)) {
+                char msg[256];
+                snprintf(msg, sizeof msg, "%.*s is generic: write which version, like "
+                         "[int]%.*s(...)", (int)t.len, t.ptr, (int)t.len, t.ptr);
+                fail(w, n.first, str.from_c(msg));
+            }
+            return;
+        }
+        case ast.CALL: {
+            if (derive_kind(f, n) && !w.in_generic) {
+                fail(w, n.first, "__clc_hash, __clc_eq and __clc_cmp only work inside a "
+                     "generic (use std/hash and std/sort)");
+                return;
+            }
+            // max(a, b): the expression types work out T from the arguments
+            program.File *owner;
+            if (n.kids[0].kind == ast.NAME && !is_local(w, n.kids[0].first) &&
+                generic_lookup(f, n.kids[0].first, false, &owner)) {
+                for (size_t i = 1; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+                return;
+            }
+            break;
+        }
+        case ast.SIZEOF: {
+            // sizeof(List) in a #generic module: the parser can't tell
+            // List is a type (a struct named without the word struct), so
+            // it read a value in ( ). A c-like type there is made a type
+            // node.
+            ast.Node *paren = n.kids.len == 1 ? n.kids[0] : NULL;
+            if (paren && paren.kind == ast.PAREN && paren.kids.len == 1 &&
+                paren.kids[0].kind == ast.NAME) {
+                size_t name = paren.kids[0].first;
+                Type *t = written(f, name, name + 1);
+                if (t && is_clike(t)) {
+                    paren.kids.len = 0;
+                    paren.kind = ast.TYPE;
+                    paren.first = paren.last = name;
+                }
+            }
+            break;
+        }
+        case ast.TYPE: {                     // a cast, sizeof(type), ...
+            Type *t = written(f, n.first, n.last + 1);
+            if (!t) return;
+            check_types(w, t, n.first);
+            if (is_clike(t)) n.flags |= ast.CLIKE;
+            if (!w.in_generic && !w.failed) tree_versions(f, t, w.item);
+            return;
+        }
+        case ast.DECL:
+            if (decl_use(w, n, n.first, n.last + 1)) n.flags |= ast.CLIKE;
+            for (size_t i = 0; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+            if (w.in_function) {                     // its names, from here on
+                for (size_t i = 0; i < n.names.len; i++) w.locals.push(n.names[i]);
+            }
+            return;
+        case ast.FUNC: {                     // its head, up to the body's {
+            if (decl_use(w, n, n.first, n.kids[0].first)) n.flags |= ast.CLIKE;
+            for (size_t i = 0; n.defaults.len && i < n.param_count; i++) {
+                if (n.defaults[i]) walk_versions(w, n.defaults[i]);
+            }
+            size_t mark = w.locals.len;
+            for (size_t i = 0; i < n.names.len; i++) w.locals.push(n.names[i]);
+            w.in_function++;
+            for (size_t i = 0; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+            w.in_function--;
+            w.locals.len = mark;
+            return;
+        }
+        case ast.BLOCK:
+        case ast.FOR: {                      // their locals end with them
+            size_t mark = w.locals.len;
+            for (size_t i = 0; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+            w.locals.len = mark;
+            return;
+        }
+        default:
+            break;
+        }
+        for (size_t i = 0; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+        for (size_t i = 0; n.defaults.len && i < n.param_count; i++) {
+            if (n.defaults[i]) walk_versions(w, n.defaults[i]);
+        }
+    }
+
+    // --- generics inside generics ---
+
+    int version_index(Gen *g, str.Str name) {
+        for (size_t i = 0; i < g.instances.len; i++) {
+            if (str.eq(str.from_c(g.instances[i].name), name)) return (int)i;
+        }
+        return -1;
+    }
+
+    // In version v's copy, token tok is written as s.
+    void map_token(Instance *v, size_t tok, str.Str s) {
+        for (size_t i = 0; i < v.map.len; i++) {
+            if (v.map[i].tok == tok) {
+                v.map[i].text = keep_c(s);
+                return;
+            }
+        }
+        MapEntry e = { tok, keep_c(s) };
+        v.map.push(e);
+    }
+
+    // Moves version from to place to (to < from), keeping the rest in
+    // order.
+    void move_version(Gen *g, size_t from, size_t to) {
+        Instance v = g.instances[from];
+        memmove(&g.instances[to + 1], &g.instances[to], (from - to) * sizeof(Instance));
+        g.instances[to] = v;
+    }
+
+    // Moves version name before version before if it comes after it (a
+    // struct must be written before what holds it). Sets *moved then.
+    void put_before(Gen *g, str.Str name, str.Str before, bool *moved) {
+        int j = version_index(g, name), at = version_index(g, before);
+        if (at >= 0 && j > at) {
+            move_version(g, (size_t)j, (size_t)at);
+            *moved = true;
+        }
+    }
+
+    // The versions the types in tree t need (like tree_versions), each
+    // before version before.
+    void need_tree(program.File *f, const Type *t, size_t item, str.Str before, bool *moved) {
+        for (; t; t = t.elem) {
+            for (size_t k = 0; k < t.params.len; k++) {
+                need_tree(f, t.params[k].type, item, before, moved);
+            }
+            ast.Node *def = NULL;
+            program.File *owner = NULL;
+            Type *elem[1] = {t.elem};
+            Type *args[..] = {};
+            if (t.kind == TY_GENERIC && t.def_file) {
+                owner = t.def_file;
+                def = generic_def_of(owner, t.def_tok);
+                args = t.args;
+            } else if (t.kind == TY_SLICE) {
+                owner = the_prog.slices;
+                def = slice_generic("slice");
+                args = elem[0..1];
+            }
+            if (!def) continue;
+            for (size_t k = 0; k < def.names.len && k < args.len; k++) {
+                need_tree(f, args[k], item, before, moved);
+            }
+            str.Str name = str.from_c(generic_version(f, owner, def, args, item));
+            put_before(gen_of(f), name, before, moved);
+            if (t.kind == TY_SLICE) return;          // (its element: done)
+        }
+    }
+
+    struct Expand {
+        program.File *f;             // the file that gets the versions
+        program.File *o;             // the generic's file
+        ast.Node *def;               // the generic, and this version's types
+        Types args;
+        size_t item;
+        str.Str before;              // this version's name
+        bool moved;
+    };
+
+    Type *with_types(Expand *x, const Type *t) {
+        return substitute(x.o, x.def, x.args, t);
+    }
+
+    void expand_decl(Expand *x, size_t first, size_t end) {
+        TyDecl d;
+        if (!read_decl_resolved(x.o, first, end, &d)) return;
+        for (size_t k = 0; k < d.names.len; k++) {
+            need_tree(x.f, with_types(x, d.names[k].type), x.item, x.before, &x.moved);
+        }
+        if (d.base.body != NO_TOKEN && d.base.tag != TAG_ENUM) {   // its fields
+            size_t pos = d.base.body + 1, ff, fe;
+            while (next_field(x.o, &pos, &ff, &fe)) expand_decl(x, ff, fe);
+        }
+    }
+
+    // The versions the copy of a generic needs for the c-like types in
+    // node n (and below it), with T as this version's type: [T]pair is
+    // [int]pair.
+    void expand_node(Expand *x, ast.Node *n) {
+        if (n.flags & ast.CLIKE) {
+            if (n.kind == ast.TYPE) {
+                Type *t = written(x.o, n.first, n.last + 1);
+                need_tree(x.f, with_types(x, t), x.item, x.before, &x.moved);
+                return;
+            }
+            if (n.kind == ast.INSTANCE) {            // [T]max: [int]max
+                program.File *owner;
+                ast.Node *g = generic_lookup(x.o, n.name, false, &owner);
+                Type *types[MAX_TYPE_PARAMS];
+                if (!g || !generic_instance_args(x.o, n, owner, g, types, NULL)) return;
+                for (size_t k = 0; k < g.names.len && k < MAX_TYPE_PARAMS; k++) {
+                    types[k] = with_types(x, types[k]);
+                    need_tree(x.f, types[k], x.item, x.before, &x.moved);
+                }
+                generic_version(x.f, owner, g, types[0..g.names.len], x.item);
+                return;
+            }
+            if (n.kind == ast.DECL) expand_decl(x, n.first, n.last + 1);
+            if (n.kind == ast.FUNC) expand_decl(x, n.first, n.kids[0].first);
+        }
+        for (size_t i = 0; i < n.kids.len; i++) expand_node(x, n.kids[i]);
+    }
+
+    // What token tok is written as in version v's copy so far: an earlier
+    // rewrite of this version, else the file's, else its own text.
+    void add_token_so_far(program.File *o, Instance *v, size_t tok, str.Buf *b) {
+        const char *s = tok < o.replace.len ? o.replace[tok] : NULL;
+        for (size_t k = 0; k < v.map.len; k++) {
+            if (v.map[k].tok == tok) s = v.map[k].text;
+        }
+        if (s) b.add(str.from_c(s));
+        else b.add(o.tokens[tok].text);
+    }
+
+    // The C name of a function given in [ ]: [int, h]map gives h, and
+    // [int, ops.hash]map cl_module_ops_hash. NULL if t is not a plain name
+    // that is not a type.
+    const char *function_arg(program.File *f, size_t item, Type *t) {
+        program.File *owner;
+        ast.Node *g;
+        if (t && t.kind == TY_VALUE) {               // [int, 4]: (4)
+            str.Buf b = {};
+            b.push('(');
+            value_text(t, true, &b);
+            b.push(')');
+            const char *c = keep_c(b);
+            b.free();
+            return c;
+        }
+        if (t && t.kind == TY_GENERIC && !t.def_file && t.file &&
+            (g = generic_lookup(t.file, t.name, false, &owner)) != NULL &&
+            generic_count_ok(g, t.args.len)) {
+            // [K]hash.eq: that version of the generic function
+            Type *types[MAX_TYPE_PARAMS];
+            for (size_t k = 0; k < t.args.len && k < MAX_TYPE_PARAMS; k++) types[k] = t.args[k];
+            if (!generic_defaults(owner, g, types, t.args.len)) return NULL;
+            return generic_version(f, owner, g, types[0..g.names.len], item);
+        }
+        if (!t || t.kind != TY_BASE || t.tag != TAG_NONE || t.elem || !t.file ||
+            t.name == NO_TOKEN || t.def_file || t.quals) {
+            return NULL;
+        }
+        const char *r = t.name < t.file.replace.len ? t.file.replace[t.name] : NULL;
+        if (r) return r;
+        return keep_c(t.file.tokens[t.name].text);
+    }
+
+    // A type name of the generic used as a value in its body, like Hash
+    // in Hash(&key): the function given for it in [ ]. Each version
+    // writes its function there, so [int, h1]map and [int, h2]map are two
+    // versions that call h1 and h2 (and C can inline them).
+    bool function_names(program.File *f, size_t vi, ast.Node *n) {
+        Gen *gen = gen_of(f);
+        program.File *o = gen.instances[vi].owner;
+        bool ok = true;
+        if (n.kind == ast.NAME) {
+            ast.Node *def = gen.instances[vi].def;
+            for (size_t k = 0; k < def.names.len && k < gen.instances[vi].args.len; k++) {
+                str.Str p = o.tokens[def.names[k]].text;
+                if (!str.eq(o.tokens[n.first].text, p)) continue;
+                Instance copy_v = gen.instances[vi];     // (versions may be added)
+                const char *c = function_arg(f, copy_v.first_item, copy_v.args[k]);
+                if (!c) {
+                    char msg[320];
+                    str.Buf got = {};
+                    type_text(copy_v.args[k], &got);
+                    snprintf(msg, sizeof msg, "%.*s is used as a function here, so [ ] must "
+                             "give a function's name for it, not the type %.*s",
+                             (int)p.len, p.ptr, (int)got.len, got.ptr);
+                    got.free();
+                    gen_error(o, n.first, str.from_c(msg));
+                    return false;
+                }
+                map_token(&gen_of(f).instances[vi], n.first, str.from_c(c));
+            }
+        }
+        for (size_t i = 0; ok && i < n.kids.len; i++) ok = function_names(f, vi, n.kids[i]);
+        for (size_t i = 0; ok && n.defaults.len && i < n.param_count; i++) {
+            if (n.defaults[i]) ok = function_names(f, vi, n.defaults[i]);
+        }
+        return ok;
+    }
+
+    // The receiver calls on a T in version i's generic (InnerRecv): each
+    // written as the call of its version's module function.
+    bool receivers_on_t(program.File *f, size_t i) {
+        Instance v0 = gen_of(f).instances[i];
+        program.File *o = v0.owner;
+        Gen *og = gen_of(o);
+        for (size_t u = 0; u < og.inner_recvs.len; u++) {
+            InnerRecv *r = &og.inner_recvs[u];
+            if (r.outer != v0.def) continue;
+            ast.Node *call = r.call, *callee = call.kids[0], *x = callee.kids[0];
+            str.Str name = o.tokens[callee.name].text;
+            Type *xv = substitute(o, v0.def, v0.args, r.xt);
+            str.Buf cname = {};
+            Type *pt;
+            bool gives_back = false;
+            if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back)) {
+                str.Buf ts = {};
+                type_text(xv, &ts);
+                char msg[300];
+                snprintf(msg, sizeof msg, "in version %s: %.*s() is not a function of the "
+                         "module of %.*s (a generic one isn't done here)", v0.name,
+                         (int)name.len, name.ptr, (int)ts.len, ts.ptr);
+                ts.free();
+                cname.free();
+                gen_error(o, callee.name, str.from_c(msg));
+                return false;
+            }
+            int diff = depth(pt) - depth(xv);
+            if (diff > 1 || diff < -1) {
+                char msg[200];
+                snprintf(msg, sizeof msg, "in version %s: %.*s() needs another number of * "
+                         "than this", v0.name, (int)name.len, name.ptr);
+                cname.free();
+                gen_error(o, callee.name, str.from_c(msg));
+                return false;
+            }
+            Instance *v = &gen_of(f).instances[i];
+            bool wrap_x = diff != 0 && x.kind != ast.NAME && x.kind != ast.PAREN;
+            str.Buf first = {};
+            if ((call.flags & ast.STATEMENT) && gives_back && diff == 0) {
+                for (size_t t = x.first; t <= x.last; t++) add_token_so_far(o, v, t, &first);   // x = f(x, ...)
+                first.add(" = ");
+            }
+            first.add(cname);
+            first.push('(');
+            if (diff == 1) first.push('&');
+            if (diff == -1) first.push('*');
+            if (wrap_x) first.push('(');
+            add_token_so_far(o, v, x.first, &first);
+            if (wrap_x && x.first == x.last) first.push(')');
+            map_token(v, x.first, first);
+            if (wrap_x && x.first != x.last) {
+                str.Buf last = {};
+                add_token_so_far(o, v, x.last, &last);
+                last.push(')');
+                map_token(v, x.last, last);
+                last.free();
+            }
+            map_token(v, callee.op, "");                        // .
+            map_token(v, callee.name, "");                      // grow
+            map_token(v, callee.last + 1, call.kids.len > 1 ? ", " : "");   // (
+            first.free();
+            cname.free();
+        }
+        return true;
+    }
+
+    // __clc_hash(x, seed) / __clc_eq(a, b) in generic def's body (node n
+    // and below): each version gets its own C for them.
+    bool derived_calls(program.File *f, size_t i, ast.Node *n) {
+        program.File *o = gen_of(f).instances[i].owner;
+        if (derive_kind(o, n)) {
+            Instance copy_v = gen_of(f).instances[i];    // (versions may be added)
+            str.Buf args[4] = {};
+            for (size_t k = 1; k < n.kids.len && k <= 4; k++) {
+                ast.Node *a = n.kids[k];
+                for (size_t t = a.first; t <= a.last; t++) {
+                    if (args[k - 1].len) args[k - 1].push(' ');
+                    add_token_so_far(o, &copy_v, t, &args[k - 1]);
+                }
+            }
+            str.Buf out = {};
+            bool ok = derive_text(f, &copy_v, n, args[0..4], &out);
+            for (size_t k = 0; k < 4; k++) args[k].free();
+            if (ok) {
+                Instance *v = &gen_of(f).instances[i];
+                map_token(v, n.first, out);
+                for (size_t t = n.first + 1; t <= n.last; t++) map_token(v, t, "");
+            }
+            out.free();
+            return ok;
+        }
+        for (size_t k = 0; k < n.kids.len; k++) {
+            if (!derived_calls(f, i, n.kids[k])) return false;
+        }
+        return true;
+    }
+
+}
+
+// What the types module keeps for file f (made the first time).
+Gen *gen_of(program.File *f) {
+    if (!f.gen) {
+        Gen *g = the_prog.mem.alloc(sizeof(Gen));
+        memset(g, 0, sizeof(Gen));
+        f.gen = g;
+    }
+    return f.gen;
+}
+
+// Can generic def be given n types in [ ] (all, or the ones before its
+// defaults)?
+bool generic_count_ok(ast.Node *def, size_t n) {
+    if (n == def.names.len) return true;
+    if (n > def.names.len || !def.type_default.len) return false;
+    return def.type_default[n] != NO_TOKEN;      // the rest have one too
+}
+
+// Generic def (in file owner) given only its first `given` types: fills
+// in the rest from their defaults (#generic K, Hash = [K]hash.of), each
+// with the types before it put in. false if one has no default.
+bool generic_defaults(program.File *owner, ast.Node *def, Type **types, size_t given) {
+    for (size_t k = given; k < def.names.len && k < MAX_TYPE_PARAMS; k++) types[k] = NULL;
+    return fill_defaults(owner, def, types);
+}
+
+// The types given to generic def (in file owner), written in file f:
+// args, names[k] the name token arg k was given with ([int, shrink = 4])
+// or NO_TOKEN (names empty: none). Puts each in its place in types[0 ..
+// def.names.len - 1] and fills the others from their defaults. false if
+// they don't fit (too many, a name def doesn't have, one given twice, one
+// missing with no default); then, if why is not NULL, it gets what is
+// wrong ("it has no type name size").
+bool generic_place_args(program.File *f, Type *args[..], const size_t names[..],
+                        program.File *owner, ast.Node *def, Type **types, str.Buf *why) {
+    str.Buf dummy = {};
+    if (!why) why = &dummy;
+    bool ok = false;
+    if (def.names.len > MAX_TYPE_PARAMS) {
+        dummy.free();
+        return false;
+    }
+    for (size_t k = 0; k < def.names.len; k++) types[k] = NULL;
+    size_t pos = 0;
+    bool named_any = false;
+    for (size_t i = 0; i < args.len; i++) {
+        size_t k = pos;
+        if (names.len && names[i] != NO_TOKEN) {     // shrink = 4
+            str.Str n = f.tokens[names[i]].text;
+            named_any = true;
+            for (k = 0; k < def.names.len; k++) {
+                if (str.eq(owner.tokens[def.names[k]].text, n)) break;
+            }
+            if (k == def.names.len) {
+                why.add("it has no type name ");
+                why.add(n);
+                dummy.free();
+                return false;
+            }
+        } else if (named_any) {
+            why.add("a type without a name can't come after one with a name");
+            dummy.free();
+            return false;
+        } else {
+            pos++;
+        }
+        if (k >= def.names.len) {
+            char msg[64];
+            snprintf(msg, sizeof msg, "takes %zu type%s in [ ], not %zu", def.names.len,
+                     def.names.len == 1 ? "" : "s", args.len);
+            why.add(str.from_c(msg));
+            dummy.free();
+            return false;
+        }
+        if (types[k]) {
+            why.add(owner.tokens[def.names[k]].text);
+            why.add(" is given twice");
+            dummy.free();
+            return false;
+        }
+        types[k] = args[i];
+    }
+    for (size_t k = 0; k < def.names.len; k++) {
+        if (types[k] || (def.type_default.len && def.type_default[k] != NO_TOKEN)) continue;
+        why.add("its type ");
+        why.add(owner.tokens[def.names[k]].text);
+        why.add(" is not given (and has no default)");
+        dummy.free();
+        return false;
+    }
+    if (!fill_defaults(owner, def, types)) {
+        why.add("clc can't read one of its default types");
+        dummy.free();
+        return false;
+    }
+    ok = true;
+    dummy.free();
+    return ok;
+}
+
+// The same for [ ... ]name written as an instance node (its kids: one per
+// type, "shrink = 4" too): [int, shrink = 4]list.make.
+bool generic_instance_args(program.File *f, ast.Node *inst, program.File *owner, ast.Node *def,
+                           Type **types, str.Buf *why) {
+    Type *args[MAX_TYPE_PARAMS];
+    size_t names[MAX_TYPE_PARAMS];
+    size_t count = inst.kids.len;
+    if (count > MAX_TYPE_PARAMS) return false;
+    text.Token toks[..] = f.tokens;
+    for (size_t i = 0; i < count; i++) {
+        ast.Node *kid = inst.kids[i];
+        size_t first = kid.first, end = kid.last + 1;
+        names[i] = NO_TOKEN;
+        if (end > first + 2 && toks[first].kind == text.NAME &&
+            toks[first + 1].kind == text.PUNCT && str.eq(toks[first + 1].text, "=")) {
+            names[i] = first;
+            first += 2;
+        }
+        args[i] = value_start(&toks[first]) ? value(f, first, end) : written(f, first, end);
+        if (!args[i]) return false;
+    }
+    return generic_place_args(f, args[0..count], names[0..count], owner, def, types, why);
+}
+
+// The C name of generic def's version with these types (trees), added to
+// *out: max__int, pair__int__char_p.
+void version_name_of_types(program.File *owner, ast.Node *def, Type *args[..], str.Buf *out) {
+    [str.Buf]list.List texts = {};
+    size_t count = def.names.len < MAX_TYPE_PARAMS ? def.names.len : MAX_TYPE_PARAMS;
+    for (size_t i = 0; i < count; i++) {
+        str.Buf b = {};
+        c_spelling(i < args.len ? args[i] : NULL, &b);
+        texts.push(b);
+    }
+    version_name_of_texts(owner, def, texts, out);
+    for (size_t i = 0; i < texts.len; i++) texts[i].free();
+    texts.free();
+}
+
+// The version of generic def (in file owner) with these types (trees:
+// int, char *), first used in top-level item `item` of f: added to f's
+// versions if new (and the versions its types need: [[int]pair]pair
+// needs [int]pair). Its C name (max__int).
+const char *generic_version(program.File *f, program.File *owner, ast.Node *def, Type *args[..],
+                            size_t item) {
+    // the versions its types need come first
+    size_t count = def.names.len < MAX_TYPE_PARAMS ? def.names.len : MAX_TYPE_PARAMS;
+    for (size_t i = 0; i < count && i < args.len; i++) tree_versions(f, args[i], item);
+
+    // its C name: max__int, pair__int__char_p
+    str.Buf cname = {};
+    version_name_of_types(owner, def, args, &cname);
+    Gen *g = gen_of(f);
+    for (size_t i = 0; i < g.instances.len; i++) {
+        if (str.eq(str.from_c(g.instances[i].name), cname)) {   // already there
+            cname.free();
+            if (item < g.instances[i].first_item) g.instances[i].first_item = item;
+            return g.instances[i].name;
+        }
+    }
+    Instance v = {};
+    v.owner = owner;
+    v.def = def;
+    v.args = new_types();
+    for (size_t i = 0; i < count; i++) {
+        Type *a = NULL;
+        if (i < args.len) a = args[i];
+        v.args.push(a);
+    }
+    v.name = keep_c(cname);
+    v.first_item = item;
+    cname.free();
+    g.instances.push(v);
+    return v.name;
+}
+
+// Checks the c-like types of f, marks their nodes (ast.CLIKE) and makes
+// the versions they need. false on an error.
+bool generic_versions(program.File *f) {
+    Walker w = {};
+    w.f = f;
+    for (size_t i = 0; i < f.tree.kids.len; i++) {
+        ast.Node *item = f.tree.kids[i];
+        w.item = i;
+        w.in_generic = item.kind == ast.GENERIC_DEF;
+        walk_versions(&w, item);
+    }
+    w.locals.free();
+    return !w.failed;
+}
+
+// Records a call of generic target inside generic outer's body, with
+// types in terms of outer's type names (trees: T, T *, int). In each
+// version's copy token tok is the version's name; with open (or NULL):
+// the name, open, then the token's own text.
+void inner_use(program.File *f, ast.Node *outer, size_t tok, program.File *owner,
+               ast.Node *target, Type *types[..], const char *open) {
+    InnerUse u = {};
+    u.outer = outer;
+    u.tok = tok;
+    u.target = target;
+    u.target_owner = owner;
+    u.types = new_types();
+    for (size_t i = 0; i < types.len; i++) u.types.push(types[i]);
+    u.open = open ? keep_c(str.from_c(open)) : NULL;
+    gen_of(f).inner.push(u);
+}
+
+// A receiver call inside generic outer on a value of type xt (a T or T
+// *): resolved for each version (see InnerRecv).
+void inner_recv(program.File *f, ast.Node *outer, ast.Node *call, Type *xt) {
+    InnerRecv r = { outer, call, xt };
+    gen_of(f).inner_recvs.push(r);
+}
+
+// The last inner_use gets lead written before the version's name: l =
+// push__int(l, ...).
+void inner_lead(program.File *f, const char *lead) {
+    Gen *g = gen_of(f);
+    if (g.inner.len) g.inner[g.inner.len - 1].lead = keep_c(str.from_c(lead));
+}
+
+// A text with types in it: TYPE_MARK and a letter ('a' + k) where
+// types[k] goes. Its C text into *out, each type as C writes it: int,
+// void (*)(int), slice__int.
+void generic_text(str.Str s, Type *types[..], str.Buf *out) {
+    for (size_t c = 0; c < s.len; c++) {
+        size_t k = s[c] == TYPE_MARK && c + 1 < s.len ? (size_t)(s[c + 1] - 'a') : types.len;
+        if (s[c] != TYPE_MARK) {
+            out.push(s[c]);
+        } else if (k < types.len && types[k]) {
+            print(types[k], "", TY_EMIT, out);
+            c++;
+        } else {
+            out.push('?');
+            if (c + 1 < s.len) c++;
+        }
+    }
+}
+
+// Records a text with types in generic outer's copies: before (or after)
+// token tok's own text.
+void inner_text(program.File *f, ast.Node *outer, size_t tok, bool after, const char *s,
+                Type *types[..]) {
+    InnerText u = {};
+    u.outer = outer;
+    u.tok = tok;
+    u.after = after;
+    u.text = keep_c(str.from_c(s));
+    u.types = new_types();
+    for (size_t i = 0; i < types.len; i++) u.types.push(types[i]);
+    gen_of(f).inner_texts.push(u);
+}
+
+// For every version (also the ones this makes): makes the versions its
+// body needs, with T replaced ([T]pair in first__int -> pair__int), and
+// the rewrites for its copy. Struct versions are ordered so a struct
+// comes before the structs that contain it. false on an error.
+bool generic_expand(program.File *f) {
+    size_t steps = 0;
+    for (size_t i = 0; i < gen_of(f).instances.len;) {
+        if (++steps > 100000) break;                 // a cycle: stop
+        Gen *g = gen_of(f);
+        if (g.instances[i].expanded) {
+            i++;
+            continue;
+        }
+        program.File *o = g.instances[i].owner;      // the generic's file
+        ast.Node *def = g.instances[i].def;
+        Types args = g.instances[i].args;
+        size_t item = g.instances[i].first_item;
+        Gen *og = gen_of(o);
+
+        // 1. the versions its own types need: [T]pair in its body, T[..]
+        //    (a struct comes before what holds it: if one moved before
+        //    place i, that one is looked at first)
+        str.Str self = str.from_c(g.instances[i].name);
+        Expand x = { f, o, def, args, item, self, false };
+        expand_node(&x, def.kids[0]);
+        for (size_t u = 0; u < og.inner_texts.len; u++) {     // and its texts'
+            InnerText *it = &og.inner_texts[u];
+            for (size_t k = 0; k < it.types.len && it.outer == def; k++) {
+                need_tree(f, with_types(&x, it.types[k]), item, self, &x.moved);
+            }
+        }
+        if (x.moved) continue;
+
+        // 2. the calls of generics in its body: their versions, and their
+        //    names in this copy (in the order they were found: a later
+        //    one goes around an earlier one on the same token)
+        for (size_t u = 0; u < og.inner.len; u++) {
+            InnerUse *use = &og.inner[u];
+            if (use.outer != def) continue;
+            Type *types[MAX_TYPE_PARAMS];
+            size_t n = use.types.len < MAX_TYPE_PARAMS ? use.types.len : MAX_TYPE_PARAMS;
+            for (size_t k = 0; k < n; k++) types[k] = substitute(o, def, args, use.types[k]);
+            const char *name = generic_version(f, use.target_owner, use.target, types[0..n], item);
+            Instance *v = &gen_of(f).instances[i];
+            str.Buf b = {};
+            if (use.lead) b.add(str.from_c(use.lead));       // l = push__int(l
+            b.add(str.from_c(name));
+            if (use.open) {                                  // push__int(&x
+                b.add(str.from_c(use.open));
+                add_token_so_far(o, v, use.tok, &b);
+            }
+            map_token(v, use.tok, b);
+            b.free();
+        }
+        // 3. the texts with types in them, with this version's types
+        for (size_t u = 0; u < og.inner_texts.len; u++) {
+            InnerText *it = &og.inner_texts[u];
+            if (it.outer != def) continue;
+            Instance *v = &gen_of(f).instances[i];
+            Type *types[26];
+            size_t n = it.types.len < 26 ? it.types.len : 26;
+            for (size_t k = 0; k < n; k++) types[k] = substitute(o, def, args, it.types[k]);
+            str.Buf t = {};
+            generic_text(str.from_c(it.text), types[0..n], &t);
+            str.Buf b = {};
+            if (!it.after) b.add(t);
+            add_token_so_far(o, v, it.tok, &b);
+            if (it.after) b.add(t);
+            map_token(v, it.tok, b);
+            b.free();
+            t.free();
+        }
+        // 4. its type names used as functions: Hash(&key) -> h(&key)
+        if (!function_names(f, i, def.kids[0])) return false;
+        // 5. a hash or == written by clc: __clc_hash(x, seed)
+        if (!derived_calls(f, i, def.kids[0])) return false;
+        // 6. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
+        if (!receivers_on_t(f, i)) return false;
+        gen_of(f).instances[i].expanded = true;
+        i++;
+    }
+    return true;
+}

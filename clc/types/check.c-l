@@ -1,0 +1,1534 @@
+// The types of expressions, and the rewrites that need them:
+//
+// Receivers: a module function used like a method.
+//
+//     bitset.t b = 0;
+//     b.set(3);        ->  cl_module_bitset_set(&b, 3)
+//     p.count();       ->  cl_module_bitset_count(*p)    (p is a bitset.t *)
+//
+// When a variable's type is a module type (bitset.t, or t inside
+// bitset.c-l, or t with import bitset as _), x.name(args) calls that
+// module's function name with x as the first argument. Its first
+// parameter must have exactly that type; pointers adapt (& or *, one &);
+// p->set() is the same as p.set(); other values are plain C. x can be any
+// expression whose type clc can work out.
+//
+// $ operators (the same type rules): b $with 3 -> cl_module_bitset_with(b,
+// 3), $lsb b -> cl_module_bitset_lsb(b). They have the precedence of +
+// and -, and their result has the function's return type.
+//
+// . on pointers: p.x -> p->x when p is a pointer.
+//
+// This file: the walk, the types of expressions, generics' types worked
+// out from the arguments, receivers and operators. rewrites.c-l: slices,
+// default values, fields with no room, and the walk's visits.
+#module types
+
+#import std/str
+#import std/list
+#import std/arena
+#import text
+#import diag
+#import ast
+#import program
+#import names
+#import platform
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // --- small helpers ---
+
+    // The part of toks[first .. close] holding token tok, split at , (and
+    // ; if semi). Sets *pfirst / *pend. false if not found.
+    bool find_part(text.Token toks[..], size_t first, size_t close, size_t tok, bool semi,
+                   size_t *pfirst, size_t *pend) {
+        size_t part = first;
+        for (size_t i = first; i <= close; i++) {
+            if (i < close && text.is_open(&toks[i])) {
+                i = text.match(toks, i);
+                continue;
+            }
+            if (i == close || text.is_punct(&toks[i], ",") || (semi && text.is_punct(&toks[i], ";"))) {
+                if (tok >= part && tok < i) {
+                    *pfirst = part;
+                    *pend = i;
+                    return true;
+                }
+                part = i + 1;
+            }
+        }
+        return false;
+    }
+
+    // --- functions and top-level items ---
+
+    // The top-level item (function or declaration) in g that declares a
+    // name t: sets *item and *name. false if none.
+    bool find_item(program.File *g, str.Str t, ast.Node **item, size_t *name) {
+        text.Token toks[..] = g.tokens;
+        ast.Node *found = NULL;
+        size_t found_name = NO_TOKEN;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *n = g.tree.kids[i];
+            if (n.kind == ast.FUNC && n.name != NO_TOKEN && str.eq(toks[n.name].text, t)) {
+                *item = n;                      // a definition wins
+                *name = n.name;
+                return true;
+            }
+            if (n.kind == ast.DECL && !found) {
+                for (size_t k = 0; k < n.names.len; k++) {
+                    if (str.eq(toks[n.names[k]].text, t)) {
+                        found = n;
+                        found_name = n.names[k];
+                    }
+                }
+            }
+        }
+        *item = found;
+        *name = found_name;
+        return found != NULL;
+    }
+
+    // The same, in any file of m's module: also sets *owner (the file).
+    bool module_find_item(program.File *m, str.Str t, ast.Node **item, size_t *name,
+                          program.File **owner) {
+        for (size_t p = 0; p < program.part_count(m); p++) {
+            if (find_item(program.part_of(m, p), t, item, name)) {
+                *owner = program.part_of(m, p);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The type of the top-level item name (declared by item) in g: a
+    // function gives its return type, a variable its type.
+    Type *item_type(program.File *g, ast.Node *item, size_t name, bool want_function) {
+        bool is_function = item.kind == ast.FUNC || text.is_punct(&g.tokens[name + 1], "(");
+        if (is_function != want_function) return NULL;
+        Type *t = type_of_item(g, item, name);
+        if (!t || !is_function) return t;
+        return t.kind == TY_FUNC ? t.elem : NULL;
+    }
+
+    // The type of function name (item of g) used as a value: a pointer to
+    // it, void (*)(int). NULL if it is not a function.
+    Type *function_type(program.File *g, ast.Node *item, size_t name) {
+        bool is_function = item.kind == ast.FUNC || text.is_punct(&g.tokens[name + 1], "(");
+        if (!is_function) return NULL;
+        Type *t = type_of_item(g, item, name);
+        return t && t.kind == TY_FUNC ? pointer(t) : NULL;
+    }
+
+    // A module item named by token i of f (bitset.x, or x with a C name
+    // from module renames): sets *m and the item. false if not one.
+    bool module_item(program.File *f, size_t i, program.File **m, ast.Node **item, size_t *name) {
+        str.Str t = f.tokens[i].text;
+        size_t dot = str.find_char(t, '.');
+        if (dot != str.NONE) {
+            // bs.x: the module for the prefix bs
+            for (size_t k = 0; k < f.imports.len; k++) {
+                program.Import *im = &f.imports[k];
+                if (!im.open && str.eq(im.prefix, t[0..dot])) {
+                    return module_find_item(im.module, t[dot + 1..], item, name, m);
+                }
+            }
+            return false;
+        }
+        const char *c = module_c_name(f, i);
+        if (!c) return false;
+        size_t n = seen_count(f);
+        for (size_t k = 0; k < n; k++) {
+            program.File *g = seen_file(f, k);
+            if (g.module.len && is_c_name(c, g.c_module, t) && find_item(g, t, item, name)) {
+                *m = g;                    // (a folder module: the file with it)
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A top-level item named by token i (no module prefix) in f or one of
+    // its C headers: sets *g and the item. false if none.
+    bool plain_item(program.File *f, size_t i, program.File **g, ast.Node **item, size_t *name) {
+        str.Str t = f.tokens[i].text;
+        if (module_c_name(f, i)) return false;                 // a module name
+        bool c_only = i < f.c_global.len && f.c_global[i];     // c.free: only C's
+        if (c_only) t = t[str.find_char(t, '.') + 1..];        // its name: free
+        size_t n = seen_count(f);
+        for (size_t k = 0; k < n; k++) {
+            program.File *h = seen_file(f, k);
+            if (c_only && !h.is_header) continue;
+            if (plain_names_in(f, h) && find_item(h, t, item, name)) {
+                *g = h;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The parameters' part holding token param in function func of g.
+    bool param_part(text.Token toks[..], ast.Node *func, size_t param, size_t *first, size_t *end) {
+        size_t open = func.name + 1;
+        if (!text.is_punct(&toks[open], "(")) return false;
+        return find_part(toks, open + 1, text.match(toks, open), param, false, first, end);
+    }
+
+    Type *param_type(program.File *g, ast.Node *func, size_t param) {
+        size_t first, end;
+        if (!param_part(g.tokens, func, param, &first, &end)) return NULL;
+        return read_param_decayed(g, first, end);
+    }
+
+    // --- the walk: variables in scope, types of expressions ---
+
+    struct Var {
+        size_t tok;          // the variable's name token
+        Type *type;
+    };
+
+    struct Typer {
+        program.File *f;
+        text.Token toks[..];
+        [Var]list.List vars;     // the variables in scope, innermost last
+        bool failed;
+        bool print;              // clc -types: print types, change nothing
+        str.Buf *out;            // (where they are printed)
+        int indent;
+        size_t item;             // the top-level item being walked
+        bool in_generic;         // inside a [T] generic's body
+        // a receiver / $ call of a generic inside a generic (call_target
+        // sets these, start_call uses them): its version is made per
+        // version
+        ast.Node *inner_def;
+        program.File *inner_owner;
+        Type *inner_types[16];
+        size_t inner_count;
+        // calls whose result goes into a known type (int x = f(), x =
+        // f(), return f(), g(f())): a generic's types not given by its
+        // arguments come from there. Reset for each top-level item.
+        [ast.Node *]list.List want_node;
+        [Type *]list.List want_type;
+    };
+
+    // The value n goes into type t: kept if n is a call (in ( ) or not).
+    void want(Typer *w, ast.Node *n, Type *t) {
+        while (n && n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (!n || n.kind != ast.CALL || !t) return;
+        w.want_node.push(n);
+        w.want_type.push(t);
+    }
+
+    // The type call n's result goes into, or NULL.
+    Type *wanted(Typer *w, ast.Node *n) {
+        for (size_t i = w.want_node.len; i > 0; i--) {
+            if (w.want_node[i - 1] == n) return w.want_type[i - 1];
+        }
+        return NULL;
+    }
+
+    void add_var(Typer *w, size_t tok, Type *type) {
+        Var v = { tok, type };
+        w.vars.push(v);
+    }
+
+    Var *find_var(Typer *w, str.Str name) {
+        for (size_t i = w.vars.len; i > 0; i--) {
+            if (str.eq(w.toks[w.vars[i - 1].tok].text, name)) return &w.vars[i - 1];
+        }
+        return NULL;
+    }
+
+    void error_w(Typer *w, size_t i, const char *msg) {
+        if (!w.failed) program.error_at(w.f, i, the_prog.d, str.from_c(msg));
+        w.failed = true;
+    }
+
+    // Is a constant called name in an enum { } at the top of g?
+    bool enum_in(program.File *g, str.Str name) {
+        text.Token toks[..] = g.tokens;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *d = g.tree.kids[i];
+            if (d.kind != ast.DECL) continue;
+            for (size_t j = d.first; j < d.last; j++) {
+                if (!text.is_name(&toks[j], "enum")) continue;
+                size_t k = j + 1;
+                if (toks[k].kind == text.NAME) k++;
+                if (!text.is_punct(&toks[k], "{")) continue;
+                size_t close = text.match(toks, k);
+                for (size_t c = k + 1; c < close; c++) {
+                    // a constant: a name right after { or ,
+                    if (toks[c].kind == text.NAME && str.eq(toks[c].text, name) &&
+                        (text.is_punct(&toks[c - 1], "{") || text.is_punct(&toks[c - 1], ","))) {
+                        return true;
+                    }
+                }
+                j = close;
+            }
+        }
+        return false;
+    }
+
+    // Is token i of f an enum constant (RED, geo.RED, or RED from a module
+    // imported as _)?
+    bool is_enum_constant(program.File *f, size_t i) {
+        str.Str t = f.tokens[i].text;
+        size_t dot = str.find_char(t, '.');
+        if (dot != str.NONE) {                       // geo.RED
+            for (size_t k = 0; k < f.imports.len; k++) {
+                program.Import *im = &f.imports[k];
+                if (!im.open && str.eq(im.prefix, t[0..dot])) {
+                    program.File *m = im.module;
+                    for (size_t q = 0; q < program.part_count(m); q++) {
+                        if (enum_in(program.part_of(m, q), t[dot + 1..])) return true;
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
+        const char *c = module_c_name(f, i);
+        size_t n = seen_count(f);
+        for (size_t k = 0; k < n; k++) {
+            program.File *g = seen_file(f, k);
+            if (c ? (g.module.len && is_c_name(c, g.c_module, t)) : plain_names_in(f, g)) {
+                if (enum_in(g, t)) return true;
+            }
+        }
+        return false;
+    }
+
+    // t with the typedef under its * taken one step: word.w -> num.t.
+    // NULL if that is no typedef.
+    Type *typedef_step(const Type *t) {
+        if (is_pointer_like(t) && !is_function_pointer(t)) {
+            Type *e = typedef_step(t.elem);
+            if (!e) return NULL;
+            Type *c = copy(t);
+            c.elem = e;
+            return c;
+        }
+        return is_typedef_name(t) ? typedef_of(t) : NULL;
+    }
+
+    // The module function name for a value of module type *xt: a plain
+    // one (given back), or a generic one ([T] void push(...): its function
+    // is given back and *gdef is set). NULL if none. *owner: the file with
+    // the function. A typedef keeps its type's functions: typedef
+    // [char]list.List text; in another module: text's own module first,
+    // then list (*xt becomes the type found there).
+    ast.Node *module_function(Type **xt, str.Str name, ast.Node **gdef, program.File **owner) {
+        Type *first = *xt;
+        for (int step = 0; step < 8; step++) {
+            *gdef = NULL;
+            program.File *m = under(*xt).def_file;
+            ast.Node *item;
+            size_t tok;
+            if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) return item;
+            ast.Node *def = generic_in(m, name, false, owner);
+            if (def) {
+                *gdef = def;
+                return def.kids[0];
+            }
+            Type *u = typedef_step(*xt);             // the typedef's type
+            while (u && !is_module_type(u)) u = typedef_step(u);
+            if (!u) break;
+            *xt = u;
+        }
+        *xt = first;
+        return NULL;
+    }
+
+    // t, or the module type a typedef of this file stands for (typedef
+    // [int]list.List ints;  ->  [int]list.List), or NULL if neither.
+    Type *as_module_type(Type *t) {
+        for (int step = 0; t && step < 8; step++) {
+            if (is_module_type(t)) return t;
+            t = typedef_step(t);
+        }
+        return NULL;
+    }
+
+    ast.Node *method_of(Typer *w, ast.Node *callee, Type **xt, ast.Node **gdef, program.File **owner) {
+        *gdef = NULL;
+        if (callee.kind != ast.MEMBER) return NULL;
+        ast.Node *x = callee.kids[0];                // can be bitset.all too
+        *xt = as_module_type(expr_type(w, x));       // p->set() is the same as p.set()
+        if (!*xt) return NULL;
+        return module_function(xt, w.toks[callee.name].text, gdef, owner);
+    }
+
+    // a $set b  /  $lsb a: the module function, or NULL (*xt: a's type).
+    ast.Node *op_function(Typer *w, ast.Node *n, Type **xt, ast.Node **gdef, program.File **owner) {
+        *gdef = NULL;
+        *xt = as_module_type(expr_type(w, n.kids[0]));
+        if (!*xt) return NULL;
+        str.Str name = w.toks[n.op].text[1..];       // $set: set
+        return module_function(xt, name, gdef, owner);
+    }
+
+    // --- C's arithmetic rules (C11 6.3.1) ---
+
+    inline bool is_integer(Base b) {
+        return b >= T_BOOL && b <= T_ULLONG;
+    }
+
+    inline bool is_arith(Base b) {
+        return b >= T_BOOL && b <= T_LDOUBLE;
+    }
+
+    // The base type for arithmetic, or T_UNKNOWN (a pointer, a struct, an
+    // enum variable (gcc and MSVC differ there) or not known).
+    Base arith_base(const Type *t) {
+        t = real(t);
+        return t && t.kind == TY_BASE && is_arith(t.base) ? t.base : T_UNKNOWN;
+    }
+
+    // bool < char < short < int < long < long long
+    int rank(Base b) {
+        switch (b) {
+        case T_BOOL:                              return 0;
+        case T_CHAR: case T_SCHAR: case T_UCHAR:  return 1;
+        case T_SHORT: case T_USHORT:              return 2;
+        case T_INT: case T_UINT:                  return 3;
+        case T_LONG: case T_ULONG:                return 4;
+        default:                                  return 5;   // long long
+        }
+    }
+
+    // Integer promotion: types smaller than int become int (or unsigned
+    // int if int can't hold all their values). T_UNKNOWN if sizes are not
+    // known.
+    Base promote(Base b) {
+        if (!is_integer(b) || rank(b) >= 3) return b;
+        int size = base_size(b), int_size = base_size(T_INT);
+        if (!size || !int_size) return T_UNKNOWN;
+        if (size < int_size || base_signed(b)) return T_INT;
+        return T_UINT;                     // e.g. unsigned short as big as int
+    }
+
+    Base unsigned_of(Base b) {
+        switch (b) {
+        case T_INT:   return T_UINT;
+        case T_LONG:  return T_ULONG;
+        case T_LLONG: return T_ULLONG;
+        default:      return b;
+        }
+    }
+
+    // The usual arithmetic conversions: the common type of a op b.
+    Base usual(Base a, Base b) {
+        if (a == T_UNKNOWN || b == T_UNKNOWN) return T_UNKNOWN;
+        if (a == T_LDOUBLE || b == T_LDOUBLE) return T_LDOUBLE;
+        if (a == T_DOUBLE || b == T_DOUBLE) return T_DOUBLE;
+        if (a == T_FLOAT || b == T_FLOAT) return T_FLOAT;
+        a = promote(a);
+        b = promote(b);
+        if (a == T_UNKNOWN || b == T_UNKNOWN) return T_UNKNOWN;
+        if (a == b) return a;
+        bool sa = base_signed(a), sb = base_signed(b);
+        if (sa == sb) return rank(a) > rank(b) ? a : b;
+        Base s = sa ? a : b, u = sa ? b : a;         // signed, unsigned
+        if (rank(u) >= rank(s)) return u;
+        int ss = base_size(s), us = base_size(u);
+        if (!ss || !us) return T_UNKNOWN;
+        if (ss > us) return s;                 // s can hold every value of u
+        return unsigned_of(s);
+    }
+
+    // The result type with base r: keeps a typedef's name when the result
+    // is exactly that type (size_t n; n + 1 -> size_t), else the plain
+    // type (int, unsigned long, ...).
+    Type *keep_name(Base r, Type *a, Type *b) {
+        if (r == T_UNKNOWN) return NULL;
+        Type *both[2] = {a, b};
+        for (int i = 0; i < 2; i++) {
+            Type *t = both[i];
+            if (t && t.kind == TY_BASE && (t.def_file || t.text || name_token(t)) &&
+                arith_base(t) == r) {
+                return t;
+            }
+        }
+        return base_type(r);
+    }
+
+    // Is n the number 0 (a null pointer in  p ? q : 0 )?
+    bool is_zero(Typer *w, ast.Node *n) {
+        while (n.kind == ast.PAREN) n = n.kids[0];
+        return n.kind == ast.NUMBER && str.eq(w.toks[n.first].text, "0");
+    }
+
+    // Is t one of the type names (T) of the generic being walked?
+    bool is_type_param(Typer *w, const Type *t) {
+        return w.in_generic && t && t.kind == TY_PARAM;
+    }
+
+    // The type of a op b (binary operators, not = , $ <<<).
+    Type *binary_type(Typer *w, ast.Node *n, const text.Token *op) {
+        // comparisons and logic: always int
+        static const char *const to_int[] = {"<", ">", "<=", ">=", "==", "!=", "&&", "||", NULL};
+        if (word_in(op.text, to_int)) return base_type(T_INT);
+
+        Type *a = expr_type(w, n.kids[0]);
+        Type *b = expr_type(w, n.kids[1]);
+
+        // Inside a generic: T op T and T op 1 are T. In C, n - 1 with a
+        // char n would be an int, but passing it on (fact(n - 1)) turns it
+        // back into T: the same as writing [T]fact(n - 1).
+        bool ta = is_type_param(w, a), tb = is_type_param(w, b);
+        if (ta && (tb ? same(a, b, false) : is_arith(arith_base(b)))) return a;
+        if (tb && !ta && is_arith(arith_base(a)) && !str.eq(op.text, "<<") &&
+            !str.eq(op.text, ">>")) {
+            return b;
+        }
+        if (str.eq(op.text, "<<") || str.eq(op.text, ">>")) {    // the left side, promoted
+            Base l = arith_base(a);
+            if (!is_integer(l)) return NULL;
+            return keep_name(promote(l), a, NULL);
+        }
+        if (str.eq(op.text, "+") || str.eq(op.text, "-")) {
+            // pointers: p + 1, 1 + p, p - 1 are pointers; p - q is ptrdiff_t
+            bool pa = depth(a) > 0, pb = depth(b) > 0;
+            if (pa && pb && str.eq(op.text, "-")) return from_ctype(std_type_of(platform.PTRDIFF_T));
+            if (pa && !pb) return decay(a);
+            if (pb && !pa && str.eq(op.text, "+")) return decay(b);
+        }
+        Base ab = arith_base(a), bb = arith_base(b);
+        if ((str.eq(op.text, "%") || str.eq(op.text, "&") || str.eq(op.text, "|") ||
+             str.eq(op.text, "^")) && (!is_integer(ab) || !is_integer(bb))) {
+            return NULL;                             // integers only
+        }
+        return keep_name(usual(ab, bb), a, b);       // + - * / % & | ^
+    }
+
+    // --- generics: working out T from the arguments ---
+
+    // Is n a plain number (5, -5, 2.5, 'a', (5))? Sets its token and sign.
+    bool plain_number(Typer *w, ast.Node *n, size_t *tok, bool *negative) {
+        *negative = false;
+        while (n.kind == ast.PAREN ||
+               (n.kind == ast.UNARY && (text.is_punct(&w.toks[n.op], "-") ||
+                                        text.is_punct(&w.toks[n.op], "+")))) {
+            if (n.kind == ast.UNARY && text.is_punct(&w.toks[n.op], "-")) *negative = !*negative;
+            n = n.kids[0];
+        }
+        if (n.kind != ast.NUMBER && n.kind != ast.CHAR) return false;
+        *tok = n.first;
+        return true;
+    }
+
+    struct Binding {
+        int k;               // which type name
+        Type *type;          // what it is here
+    };
+
+    // a with n * on its base instead of its own (x.push(5): x adapts with
+    // & or *, so its * don't have to match the parameter's).
+    Type *with_depth(Type *a, int n) {
+        for (int d = depth(a); d > 0; d--) a = pointee(a);
+        for (int i = 0; i < n && a; i++) a = pointer(a);
+        return a;
+    }
+
+    // Matches parameter type p (written with def's type names) with
+    // argument type a: T * with int * gives T = int, [T]pair * with
+    // [int]pair * gives T = int, T[..] with int[..] (or an array of int)
+    // gives T = int. Adds what it finds to b. false if a doesn't fit p.
+    bool match_type(program.File *g, ast.Node *def, Type *p, Type *a, Binding *b, size_t *n) {
+        int k = param_index(g, def, p);
+        if (k >= 0) {                                // T
+            if (*n < 2 * MAX_TYPE_PARAMS) {
+                b[*n].k = k;
+                b[*n].type = without_const(a);       // T is never const
+                (*n)++;
+            }
+            return true;
+        }
+        if (!uses_param(g, def, p)) return true;
+        // [T]Bag with [int]Bag, by name (a generic typedef: before it is
+        // looked through; typedef [int]Bag ints; is [int]Bag here)
+        if (p.kind == TY_GENERIC) {
+            for (int s = 0; a && a.kind != TY_GENERIC && is_typedef_name(a) && s < 32; s++) {
+                a = typedef_of(a);
+            }
+        }
+        if (p.kind == TY_GENERIC && a && a.kind == TY_GENERIC && a.def_file == p.def_file &&
+            a.def_tok == p.def_tok && a.args.len == p.args.len) {
+            for (size_t i = 0; i < p.args.len; i++) {
+                if (!match_type(g, def, p.args[i], a.args[i], b, n)) return false;
+            }
+            return true;
+        }
+        if (p.kind == TY_GENERIC && is_typedef_name(p)) {
+            // [T]view (typedef T view[..]) given an array or int[..]: as T[..]
+            Type *rp = typedef_of(p);
+            return rp && match_type(g, def, rp, a, b, n);
+        }
+        a = real(a);                                 // (a typedef)
+        if (!a) return false;
+        switch (p.kind) {
+        case TY_POINTER:                             // T *
+        case TY_ARRAY:
+            return is_pointer_like(a) && match_type(g, def, p.elem, a.elem, b, n);
+        case TY_SLICE:                               // T[..]
+            // sum(a) with int a[3]: an array where a slice is wanted
+            if (a.kind != TY_SLICE && a.kind != TY_ARRAY) return false;
+            return match_type(g, def, p.elem, a.elem, b, n);
+        case TY_GENERIC:                             // [T]pair
+            if (a.kind != TY_GENERIC || a.def_file != p.def_file || a.def_tok != p.def_tok ||
+                a.args.len != p.args.len) {
+                return false;
+            }
+            for (size_t i = 0; i < p.args.len; i++) {
+                if (!match_type(g, def, p.args[i], a.args[i], b, n)) return false;
+            }
+            return true;
+        case TY_FUNC:                                // void (*)(T)
+            if (a.kind != TY_FUNC || a.params.len != p.params.len ||
+                !match_type(g, def, p.elem, a.elem, b, n)) {
+                return false;
+            }
+            for (size_t i = 0; i < p.params.len; i++) {
+                if (!match_type(g, def, decay(p.params[i].type), decay(a.params[i].type), b, n)) {
+                    return false;
+                }
+            }
+            return true;
+        default:
+            return true;
+        }
+    }
+
+    // How a type name is suggested in messages: [int]max(...), or
+    // [T]max(...) inside a generic (where T is the generic's own name).
+    void example_type(Typer *w, char *buf, size_t size) {
+        ast.Node *item = w.f.tree.kids[w.item];
+        if (w.in_generic && item.names.len) {
+            str.Str t = w.toks[item.names[0]].text;
+            snprintf(buf, size, "%.*s", (int)t.len, t.ptr);
+        } else {
+            snprintf(buf, size, "int");
+        }
+    }
+
+    // The text of a type for a message (as old clc's type_text), into a
+    // C string buffer.
+    void type_c_str(const Type *t, str.Buf *b) {
+        type_text(t, b);
+        b.push('\0');
+        b.len--;
+    }
+
+    // Works out the types of generic def's type names (T, ...) from the
+    // arguments args, into types. report: say what's wrong (else stay
+    // quiet). true if every type name got a type.
+    //
+    //   real arguments first: each parameter's type is a pattern (T a,
+    //     T *p, [T]pair *p) matched with the argument's type; they must
+    //     agree
+    //   then plain numbers: for a parameter T they take T if they fit
+    //     (max(x, 0) with uint64_t x: 0 fits); numbers alone use C's
+    //     common type
+    bool work_out(Typer *w, program.File *owner, ast.Node *def, ast.Node *args[..], bool receiver,
+                  size_t err_tok, Type **types, bool report, Type *target) {
+        program.File *f = owner;                     // patterns are in its text
+        text.Token gt[..] = owner.tokens;
+        ast.Node *func = def.kids[0];
+        str.Str gn = gt[func.name].text;
+        size_t count = def.names.len;
+        bool have[MAX_TYPE_PARAMS] = {}, from_number[MAX_TYPE_PARAMS] = {};
+        ast.Node *source[MAX_TYPE_PARAMS] = {};
+        char msg[400], xs[64], ts[64], us[64], ex[32];
+        if (count > MAX_TYPE_PARAMS) return false;
+        example_type(w, ex, sizeof ex);
+
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t j = 0; j < args.len && j < func.names.len; j++) {
+                ast.Node *arg = args[j];
+                Type *pat = param_type(f, func, func.names[j]);   // T, [T]pair *
+                if (!uses_param(f, def, pat)) continue;
+                int bare = param_index(f, def, pat);
+                size_t ntok;
+                bool negative;
+                bool number = bare >= 0 && plain_number(w, arg, &ntok, &negative);
+                if ((int)number != pass) continue;       // real ones in pass 0
+                expr_text(w, arg, xs, sizeof xs);
+
+                if (!number) {
+                    Type *a = expr_type(w, arg);
+                    str.Buf pt = {};
+                    type_c_str(pat, &pt);
+                    if (unknown(a)) {
+                        // "T" for one type name, else "its types"
+                        char what[48];
+                        str.Str t0 = gt[def.names[0]].text;
+                        if (count == 1) snprintf(what, sizeof what, "%.*s", (int)t0.len, t0.ptr);
+                        else snprintf(what, sizeof what, "its types");
+                        snprintf(msg, sizeof msg, "%.*s: can't work out %s from %s (its type "
+                                 "is not known); write which version, like [%s]%.*s(...)",
+                                 (int)gn.len, gn.ptr, what, xs, ex, (int)gn.len, gn.ptr);
+                        pt.free();
+                        if (report) error_w(w, err_tok, msg);
+                        return false;
+                    }
+                    Binding found[2 * MAX_TYPE_PARAMS];
+                    size_t nfound = 0;
+                    // x.push(5): x adapts with & or * (checked later), so
+                    // its *s don't need to match the parameter's
+                    if (receiver && j == 0) a = with_depth(a, depth(pat));
+                    // as a value an array is a pointer (not for T s[..]:
+                    // an array is its slice there)
+                    Type *rp = real(pat);                // (a typedef of T[..])
+                    if (pat.kind != TY_SLICE && !(rp && rp.kind == TY_SLICE)) a = decay(a);
+                    if (!match_type(f, def, pat, a, found, &nfound)) {
+                        str.Buf at = {};
+                        type_c_str(a, &at);
+                        snprintf(msg, sizeof msg, "%.*s: %s has type %s, but its parameter "
+                                 "has type %s", (int)gn.len, gn.ptr, xs, at.ptr, pt.ptr);
+                        at.free();
+                        pt.free();
+                        if (report) error_w(w, err_tok, msg);
+                        return false;
+                    }
+                    pt.free();
+                    for (size_t m = 0; m < nfound; m++) {
+                        int k = found[m].k;
+                        str.Str tn = gt[def.names[k]].text;
+                        if (!have[k]) {
+                            types[k] = found[m].type;
+                            have[k] = true;
+                            source[k] = arg;
+                        } else if (!same_c(types[k], found[m].type)) {
+                            str.Buf t1 = {}, t2 = {};
+                            type_c_str(types[k], &t1);
+                            type_c_str(found[m].type, &t2);
+                            expr_text(w, source[k], us, sizeof us);
+                            snprintf(msg, sizeof msg, "%.*s: %.*s is %s from %s but %s from %s; "
+                                     "write which version, like [%s]%.*s(...)",
+                                     (int)gn.len, gn.ptr, (int)tn.len, tn.ptr, t1.ptr, us,
+                                     t2.ptr, xs, t2.ptr, (int)gn.len, gn.ptr);
+                            t1.free();
+                            t2.free();
+                            if (report) error_w(w, err_tok, msg);
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+
+                // a plain number for a parameter T
+                int k = bare;
+                Type *natural = from_ctype(literal_type(&w.toks[ntok]));
+                if (have[k] && !from_number[k]) {
+                    Base b = arith_base(types[k]);
+                    // T not known here (inside a generic: T is T): it adapts
+                    if (b != T_UNKNOWN && number_fits(&w.toks[ntok], negative, b) == 0) {
+                        str.Str tn = gt[def.names[k]].text;
+                        str.Buf t1 = {};
+                        type_c_str(types[k], &t1);
+                        expr_text(w, source[k], us, sizeof us);
+                        snprintf(ts, sizeof ts, "%s", t1.ptr);
+                        t1.free();
+                        snprintf(msg, sizeof msg, "%.*s: %.*s is %s (from %s), but %s doesn't "
+                                 "fit in it", (int)gn.len, gn.ptr, (int)tn.len, tn.ptr, ts, us, xs);
+                        if (report) error_w(w, err_tok, msg);
+                        return false;
+                    }
+                } else if (!have[k]) {
+                    types[k] = natural;
+                    have[k] = true;
+                    from_number[k] = true;
+                    source[k] = arg;
+                } else {                             // numbers only: common type
+                    types[k] = base_type(usual(arith_base(types[k]), arith_base(natural)));
+                }
+            }
+        }
+
+        // what the arguments don't give, from the type the result goes
+        // into: [int]list.t *l = list.make()  (make returns [T]t *: T =
+        // int). Only types still missing, or known only from plain numbers
+        // (they adapt): int x = max(a, b) keeps T from a and b; double d =
+        // max(2, 3) is [double]max.
+        if (target && !unknown(target)) {
+            bool missing = false;
+            for (size_t k = 0; k < count; k++) {
+                if (!have[k] || unknown(types[k]) || from_number[k]) missing = true;
+            }
+            Type *ret = missing ? item_type(owner, func, func.name, true) : NULL;
+            Binding found[2 * MAX_TYPE_PARAMS];
+            size_t nfound = 0;
+            if (ret && match_type(f, def, ret, target, found, &nfound)) {
+                for (size_t m = 0; m < nfound; m++) {
+                    int k = found[m].k;
+                    if (have[k] && !unknown(types[k]) && !from_number[k]) continue;
+                    types[k] = found[m].type;
+                    have[k] = true;
+                    from_number[k] = false;
+                }
+            }
+        }
+
+        // inside a #generic module, a call of one of its own items uses
+        // the module's types for what the arguments don't say: make(n) in
+        // twice() is [K, Hash]make(n)
+        ast.Node *item = w.f.tree.kids[w.item];
+        if (w.in_generic && def.module_generic && item.module_generic && owner == w.f &&
+            item.names.len == count) {
+            for (size_t k = 0; k < count; k++) {
+                if (have[k] && !unknown(types[k])) continue;
+                Type *p = base_type(T_NAMED);
+                p.kind = TY_PARAM;
+                p.file = p.def_file = w.f;
+                p.name = p.first = p.def_tok = item.names[k];
+                p.end = p.first + 1;
+                p.index = k;
+                types[k] = p;
+                have[k] = true;
+            }
+        }
+
+        // what is still missing, from its default (#generic K, Hash =
+        // [K]hash.of): each after the ones before it
+        for (size_t k = 0; k < count; k++) {
+            if (have[k] && !unknown(types[k])) continue;
+            bool before = true;
+            for (size_t j = 0; j < k; j++) {
+                if (!have[j] || unknown(types[j])) before = false;
+            }
+            Type *tmp[MAX_TYPE_PARAMS];
+            for (size_t j = 0; j < count; j++) tmp[j] = types[j];
+            if (before && def.type_default.len && def.type_default[k] != NO_TOKEN &&
+                generic_defaults(owner, def, tmp, k)) {
+                types[k] = tmp[k];                   // (only this one: the ones
+                have[k] = true;                      // after it may be known)
+            }
+        }
+
+        for (size_t k = 0; k < count; k++) {
+            // known, or a named type like T (inside a generic)
+            if (have[k] && !unknown(types[k])) continue;
+            str.Str tn = gt[def.names[k]].text;
+            snprintf(msg, sizeof msg, "%.*s: %.*s can't be worked out from the arguments or "
+                     "from where the result goes; write which version, like [%s]%.*s(...)",
+                     (int)gn.len, gn.ptr, (int)tn.len, tn.ptr, ex, (int)gn.len, gn.ptr);
+            if (report) error_w(w, err_tok, msg);
+            return false;
+        }
+        return true;
+    }
+
+    // A generic function's call: [int]max(a, b) or max(a, b) (or
+    // list.push, a module's). Sets *owner, *def and the types of its type
+    // names. false if n is not one (or T can't be worked out; report: say
+    // why).
+    bool generic_call(Typer *w, ast.Node *n, program.File **owner, ast.Node **def, Type **types,
+                      bool report) {
+        if (n.kind != ast.CALL) return false;
+        ast.Node *callee = n.kids[0];
+        if (callee.kind == ast.INSTANCE) {           // [int]max: written out
+            *def = generic_lookup(w.f, callee.name, false, owner);
+            return *def && generic_instance_args(w.f, callee, *owner, *def, types, NULL);
+        }
+        if (callee.kind != ast.NAME || find_var(w, w.toks[callee.first].text)) return false;
+        *def = generic_lookup(w.f, callee.first, false, owner);
+        if (!*def) return false;
+        return work_out(w, *owner, *def, n.kids[1..], false, callee.first, types, report,
+                        wanted(w, n));
+    }
+
+    // The return type of a generic call: T replaced by its type.
+    Type *generic_return_type(program.File *owner, ast.Node *def, Type **types) {
+        ast.Node *func = def.kids[0];
+        return substitute(owner, def, types[0..def.names.len], item_type(owner, func, func.name, true));
+    }
+
+    // a $f b / $f a: the function's result type (generic ones: T worked
+    // out from a and b).
+    Type *op_result_type(Typer *w, ast.Node *n) {
+        Type *xt;
+        ast.Node *gdef;
+        program.File *fo;
+        ast.Node *f = op_function(w, n, &xt, &gdef, &fo);
+        if (!f) return NULL;
+        if (!gdef) return item_type(fo, f, f.name, true);
+        Type *mt[MAX_TYPE_PARAMS];
+        if (!work_out(w, fo, gdef, n.kids, true, n.op, mt, false, NULL)) return NULL;
+        return generic_return_type(fo, gdef, mt);
+    }
+
+    // The type of a standard C macro constant (its value is not seen: clc
+    // reads headers for their types, not their macros): INT_MAX int,
+    // UINT64_MAX uint64_t, SIZE_MAX size_t, NULL void *, EOF int, ... or
+    // NULL.
+    struct MacroType {
+        const char *name;
+        Base base;
+        const char *std;
+    };
+
+    Type *macro_constant_type(const text.Token *t) {
+        static const MacroType table[] = {
+            // <limits.h> (types after C's promotions: SHRT_MAX is an int)
+            {"CHAR_BIT", T_INT, NULL}, {"SCHAR_MIN", T_INT, NULL},
+            {"SCHAR_MAX", T_INT, NULL}, {"UCHAR_MAX", T_INT, NULL},
+            {"CHAR_MIN", T_INT, NULL}, {"CHAR_MAX", T_INT, NULL},
+            {"SHRT_MIN", T_INT, NULL}, {"SHRT_MAX", T_INT, NULL},
+            {"USHRT_MAX", T_INT, NULL}, {"INT_MIN", T_INT, NULL},
+            {"INT_MAX", T_INT, NULL}, {"UINT_MAX", T_UINT, NULL},
+            {"LONG_MIN", T_LONG, NULL}, {"LONG_MAX", T_LONG, NULL},
+            {"ULONG_MAX", T_ULONG, NULL}, {"LLONG_MIN", T_LLONG, NULL},
+            {"LLONG_MAX", T_LLONG, NULL}, {"ULLONG_MAX", T_ULLONG, NULL},
+            // <stdint.h>: 8 and 16 bit ones are promoted to int
+            {"INT8_MIN", T_INT, NULL}, {"INT8_MAX", T_INT, NULL},
+            {"UINT8_MAX", T_INT, NULL}, {"INT16_MIN", T_INT, NULL},
+            {"INT16_MAX", T_INT, NULL}, {"UINT16_MAX", T_INT, NULL},
+            {"INT32_MIN", T_UNKNOWN, "int32_t"}, {"INT32_MAX", T_UNKNOWN, "int32_t"},
+            {"UINT32_MAX", T_UNKNOWN, "uint32_t"},
+            {"INT64_MIN", T_UNKNOWN, "int64_t"}, {"INT64_MAX", T_UNKNOWN, "int64_t"},
+            {"UINT64_MAX", T_UNKNOWN, "uint64_t"},
+            {"INTPTR_MIN", T_UNKNOWN, "intptr_t"}, {"INTPTR_MAX", T_UNKNOWN, "intptr_t"},
+            {"UINTPTR_MAX", T_UNKNOWN, "uintptr_t"},
+            {"INTMAX_MIN", T_UNKNOWN, "intmax_t"}, {"INTMAX_MAX", T_UNKNOWN, "intmax_t"},
+            {"UINTMAX_MAX", T_UNKNOWN, "uintmax_t"},
+            {"PTRDIFF_MIN", T_UNKNOWN, "ptrdiff_t"}, {"PTRDIFF_MAX", T_UNKNOWN, "ptrdiff_t"},
+            {"SIZE_MAX", T_UNKNOWN, "size_t"},
+            // <stdbool.h> (C11: the ints 1 and 0), <stdio.h>, <stdlib.h>
+            {"true", T_INT, NULL}, {"false", T_INT, NULL}, {"EOF", T_INT, NULL},
+            {"RAND_MAX", T_INT, NULL}, {"EXIT_SUCCESS", T_INT, NULL},
+            {"EXIT_FAILURE", T_INT, NULL},
+            // <float.h>, <math.h>
+            {"FLT_MAX", T_FLOAT, NULL}, {"FLT_MIN", T_FLOAT, NULL},
+            {"FLT_EPSILON", T_FLOAT, NULL}, {"DBL_MAX", T_DOUBLE, NULL},
+            {"DBL_MIN", T_DOUBLE, NULL}, {"DBL_EPSILON", T_DOUBLE, NULL},
+            {"INFINITY", T_FLOAT, NULL}, {"NAN", T_FLOAT, NULL},
+            {"HUGE_VAL", T_DOUBLE, NULL}, {"M_PI", T_DOUBLE, NULL},
+            {"M_E", T_DOUBLE, NULL},
+            {"NULL", T_VOID, NULL},                  // (void *)0
+        };
+        for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+            if (!str.eq(t.text, str.from_c(table[i].name))) continue;
+            if (table[i].std) {
+                text.Token name = *t;
+                name.text = str.from_c(table[i].std);
+                return from_ctype(std_type(&name));
+            }
+            Type *r = base_type(table[i].base);
+            return table[i].base == T_VOID ? pointer(r) : r;   // NULL
+        }
+        return NULL;
+    }
+
+    // The type of [int]max used as a value (a pointer to that version),
+    // or NULL.
+    Type *version_function_type(Typer *w, ast.Node *n) {
+        program.File *owner;
+        ast.Node *def = generic_lookup(w.f, n.name, false, &owner);
+        if (!def) return NULL;
+        ast.Node *func = def.kids[0];
+        if (func.kind != ast.FUNC) return NULL;
+        Type *types[MAX_TYPE_PARAMS];
+        if (!generic_instance_args(w.f, n, owner, def, types, NULL)) return NULL;
+        return substitute(owner, def, types[0..def.names.len], function_type(owner, func, func.name));
+    }
+
+    // The type of expression n, if it can be worked out (NULL if not).
+    Type *expr_type(Typer *w, ast.Node *n) {
+        text.Token toks[..] = w.toks;
+        Type *t = NULL;
+
+        switch (n.kind) {
+        case ast.NUMBER:
+        case ast.CHAR:
+        case ast.STRING:
+            return from_ctype(literal_type(&toks[n.first]));
+        case ast.SIZEOF:                             // sizeof x: size_t
+            return from_ctype(std_type_of(platform.SIZE_T));
+        case ast.NAME: {
+            Var *v = find_var(w, toks[n.first].text);
+            if (v) return v.type;
+            program.File *m;
+            ast.Node *item;
+            size_t name;
+            if (module_item(w.f, n.first, &m, &item, &name) ||
+                plain_item(w.f, n.first, &m, &item, &name)) {   // a global
+                Type *g = item_type(m, item, name, false);
+                if (unknown(g)) g = function_type(m, item, name);
+                return g;                            // show: void (*)(int)
+            }
+            if (is_enum_constant(w.f, n.first)) return base_type(T_INT);
+            return macro_constant_type(&toks[n.first]);   // UINT64_MAX, NULL
+        }
+        case ast.PAREN:
+            return expr_type(w, n.kids[0]);
+        case ast.INSTANCE:                           // [int]max as a value
+            return version_function_type(w, n);
+        case ast.CALL: {
+            ast.Node *callee = n.kids[0];
+            ast.Node *def;
+            program.File *gowner;
+            Type *gtypes[MAX_TYPE_PARAMS];
+            if (generic_call(w, n, &gowner, &def, gtypes, false)) {   // max(a, b)
+                return generic_return_type(gowner, def, gtypes);
+            }
+            Type *xt;
+            ast.Node *mdef;
+            program.File *mo;
+            ast.Node *method = method_of(w, callee, &xt, &mdef, &mo);
+            if (method && mdef) {                    // nums.push(5): generic
+                Type *mt[MAX_TYPE_PARAMS];
+                ast.Node *margs[64];
+                size_t na = 0;
+                margs[na++] = callee.kids[0];
+                for (size_t i = 1; i < n.kids.len && na < 64; i++) margs[na++] = n.kids[i];
+                if (!work_out(w, mo, mdef, margs[0..na], true, callee.name, mt, false, NULL)) {
+                    return t;
+                }
+                return generic_return_type(mo, mdef, mt);
+            }
+            if (method) return item_type(mo, method, method.name, true);
+
+            program.File *m;
+            ast.Node *item;
+            size_t name;
+            if (callee.kind == ast.NAME && !find_var(w, toks[callee.first].text)) {
+                if (module_item(w.f, callee.first, &m, &item, &name)) {
+                    return item_type(m, item, name, true);
+                }
+                if (plain_item(w.f, callee.first, &m, &item, &name)) {
+                    return item_type(m, item, name, true);   // a function in f or a header
+                }
+                return t;
+            }
+            // through a function pointer: fp(1), o.run(3), table[0](x)
+            t = real(expr_type(w, callee));
+            if (t && t.kind == TY_POINTER) t = real(t.elem);
+            return t && t.kind == TY_FUNC ? t.elem : NULL;
+        }
+        case ast.MEMBER: {
+            Type *x = expr_type(w, n.kids[0]);
+            bool arrow = text.is_punct(&toks[n.op], "->");
+            // p->x and p.x (p a pointer), or s.x
+            int d = depth(x);
+            if (arrow ? d != 1 : d > 1) return t;
+            return field_type(d ? pointee(x) : x, toks[n.name].text);
+        }
+        case ast.INDEX:
+            t = expr_type(w, n.kids[0]);
+            if (is_slice(t)) return slice_elem(t);  // s[i]
+            return pointee(t);
+        case ast.SLICE:                              // a[2..5]: elem[..]
+            t = expr_type(w, n.kids[0]);
+            if (is_slice(t)) return t;
+            return slice_of(pointee(t));
+        case ast.UNARY: {
+            if (toks[n.op].kind == text.OPNAME) return op_result_type(w, n);   // $lsb a
+            t = expr_type(w, n.kids[0]);
+            str.Str op = toks[n.op].text;
+            // &show and *show are still the function
+            if (is_function_pointer(t) && (str.eq(op, "*") || str.eq(op, "&"))) return t;
+            if (str.eq(op, "*")) return pointee(t);
+            if (str.eq(op, "&")) return unknown(t) ? NULL : pointer(t);
+            if (str.eq(op, "!")) return base_type(T_INT);
+            if (str.eq(op, "++") || str.eq(op, "--")) return t;
+            // + - ~ : promoted (~ only for integers)
+            Base b = arith_base(t);
+            if (str.eq(op, "~") && !is_integer(b)) return NULL;
+            return keep_name(promote(b), t, NULL);
+        }
+        case ast.POSTFIX:                            // x++  x--
+            return expr_type(w, n.kids[0]);
+        case ast.CAST:
+        case ast.COMPOUND: {
+            ast.Node *type = n.kids[0];
+            return written(w.f, type.first, type.last + 1);
+        }
+        case ast.TERNARY: {
+            // c ? a : b: the common type of a and b
+            Type *a = expr_type(w, n.kids[1]);
+            Type *b = expr_type(w, n.kids[2]);
+            Base ab = arith_base(a), bb = arith_base(b);
+            if (ab != T_UNKNOWN && bb != T_UNKNOWN) return keep_name(usual(ab, bb), a, b);
+            if (same(a, b, false)) return a;
+            if (depth(a) && is_zero(w, n.kids[2])) return a;   // p ? q : 0
+            if (depth(b) && is_zero(w, n.kids[1])) return b;
+            return NULL;
+        }
+        case ast.BINARY: {
+            const text.Token *op = &toks[n.op];
+            if (op.kind == text.OPNAME) return op_result_type(w, n);   // a $set b
+            str.Str o = op.text;
+            if (str.eq(o, ",")) return expr_type(w, n.kids[1]);
+            if (o.len >= 1 && o[o.len - 1] == '=' && !str.eq(o, "==") && !str.eq(o, "!=") &&
+                !str.eq(o, "<=") && !str.eq(o, ">=")) {
+                return expr_type(w, n.kids[0]);     // = += <<<= ...
+            }
+            if (str.eq(o, "<<<") || str.eq(o, ">>>")) return expr_type(w, n.kids[0]);
+            return binary_type(w, n, op);
+        }
+        default:
+            return t;
+        }
+    }
+
+    // Does n name a place in memory (so & can be taken)?
+    bool has_address(Typer *w, ast.Node *n) {
+        switch (n.kind) {
+        case ast.NAME:
+        case ast.INDEX:
+        case ast.MEMBER:
+        case ast.COMPOUND:
+            return true;
+        case ast.UNARY:
+            return text.is_punct(&w.toks[n.op], "*");
+        case ast.PAREN:
+            return has_address(w, n.kids[0]);
+        default:
+            return false;
+        }
+    }
+
+    // --- rewriting x.name(args) ---
+
+    str.Str tok_text(Typer *w, size_t i) {
+        if (w.f.replace[i]) return str.from_c(w.f.replace[i]);
+        return w.toks[i].text;
+    }
+
+    // Token i is written as  before + (its current text) + after.
+    void tw_wrap(Typer *w, size_t i, str.Str before, str.Str after) {
+        str.Buf b = {};
+        b.add(before);
+        b.add(tok_text(w, i));
+        b.add(after);
+        w.f.replace[i] = program.keep(the_prog, b);
+        b.free();
+    }
+
+    void tw_set(Typer *w, size_t i, str.Str s) {
+        w.f.replace[i] = program.keep(the_prog, s);
+    }
+
+    // The tokens first..last into a short text for messages.
+    void expr_text(Typer *w, ast.Node *n, char *buf, size_t size) {
+        size_t used = 0;
+        buf[0] = '\0';
+        for (size_t i = n.first; i <= n.last && used + 1 < size; i++) {
+            str.Str t = w.toks[i].text;
+            // a space where the source has one: "b $with 1", not "b$with1"
+            const char *sep = "";
+            if (i > n.first) {
+                str.Str prev = w.toks[i - 1].text;
+                if (t.ptr > prev.ptr + prev.len) sep = " ";
+            }
+            int k = snprintf(buf + used, size - used, "%s%.*s", sep, (int)t.len, t.ptr);
+            if (k < 0) break;
+            used += (size_t)k;
+        }
+        if (used + 1 >= size && size > 4) strcpy(buf + size - 4, "...");
+    }
+
+    // The start of a call to module function func (named nt, in module m)
+    // with x (of type xt) as its first argument: checks the first
+    // parameter's type, adds & or * as needed, and writes
+    // "cl_module_m_name(" + &/* + x on x's tokens. use is how the call
+    // looks in the source, for messages ("b.set(...)", "b $set ...").
+    // (call_target's version info for a generic inside a generic is taken
+    // out of w here, so an error on the way can't leave it behind.) lead:
+    // written before it all (l = , see receiver_call), or empty. false on
+    // an error.
+    bool start_call(Typer *w, program.File *m, str.Str cname, Type *pt, str.Str nt, ast.Node *x,
+                    Type *xt, size_t err_tok, const char *use, str.Str lead) {
+        ast.Node *inner_def = w.inner_def;
+        program.File *inner_owner = w.inner_owner;
+        Type *types[16];
+        size_t count = w.inner_count;
+        for (size_t k = 0; k < count; k++) types[k] = w.inner_types[k];
+        w.inner_def = NULL;
+        w.inner_count = 0;
+
+        str.Str type_name = m.tokens[under(xt).def_tok].text;
+        char xs[64];
+        char msg[400];
+        expr_text(w, x, xs, sizeof xs);
+
+        // The function's first parameter must be the same type.
+        if (!same_named(pt, xt)) {
+            snprintf(msg, sizeof msg, "%.*s's first parameter is not a %.*s.%.*s, so it can't "
+                     "be used as %s", (int)nt.len, nt.ptr, (int)m.module.len, m.module.ptr,
+                     (int)type_name.len, type_name.ptr, use);
+            error_w(w, err_tok, msg);
+            return false;
+        }
+
+        // Pointers: & or * to go from x to the parameter.
+        int diff = depth(pt) - depth(xt);
+        if (diff > 1) {
+            snprintf(msg, sizeof msg, "%.*s needs %d more * than %s has; only one & can be "
+                     "added", (int)nt.len, nt.ptr, diff, xs);
+            error_w(w, err_tok, msg);
+            return false;
+        }
+        if (diff == 1 && !has_address(w, x)) {
+            snprintf(msg, sizeof msg, "%.*s needs a pointer, but %s is a value with no address "
+                     "(store it in a variable first)", (int)nt.len, nt.ptr, xs);
+            error_w(w, err_tok, msg);
+            return false;
+        }
+
+        // cl_module_m_set(&x   (x in ( ) when * or & is added to more
+        // than a name)
+        str.Buf before = {};
+        before.add(cname);
+        before.push('(');
+        if (diff == 1) before.push('&');
+        for (int i = diff; i < 0; i++) before.push('*');
+        bool wrap_x = diff != 0 && x.kind != ast.NAME && x.kind != ast.PAREN;
+        if (wrap_x) before.push('(');
+
+        if (inner_def) {
+            // inside a generic: x's first token becomes, in each version,
+            // the version's name + "(&" + x
+            str.Buf open = {};
+            open.add(before[cname.len..]);
+            open.push('\0');
+            inner_use(w.f, w.f.tree.kids[w.item], x.first, inner_owner, inner_def,
+                      types[0..count], open.ptr);
+            open.free();
+            if (lead.len) {
+                str.Buf l = {};
+                l.add(lead);
+                l.push('\0');
+                inner_lead(w.f, l.ptr);
+                l.free();
+            }
+        } else {
+            if (lead.len) {
+                str.Buf all = {};
+                all.add(lead);
+                all.add(before);
+                before.free();
+                before = all;
+            }
+            tw_wrap(w, x.first, before, "");
+        }
+        if (wrap_x) tw_wrap(w, x.last, "", ")");
+        before.free();
+        return true;
+    }
+
+    // The C name to call and its first parameter's type, for module
+    // function func (of module m) called on x: cl_module_m_set; for a
+    // generic one the version for the types worked out from x and the
+    // other arguments (cl_module_list_push__int). false on an error.
+    bool call_target(Typer *w, program.File *m, ast.Node *func, ast.Node *gdef, str.Str nt,
+                     ast.Node *args[..], size_t err_tok, str.Buf *cname, Type **pt) {
+        if (!gdef) {
+            cname.add("cl_module_");
+            cname.add(m.c_module);
+            cname.push('_');
+            cname.add(nt);
+            *pt = param_type(m, func, func.names[0]);
+            return true;
+        }
+        Type *types[MAX_TYPE_PARAMS];
+        if (!work_out(w, m, gdef, args, true, err_tok, types, true, NULL)) return false;
+        Type *p0 = param_type(m, func, func.names[0]);
+        if (w.in_generic) {
+            // its version depends on the outer generic's T: start_call
+            // writes it per version (its types are in terms of T)
+            w.inner_def = gdef;
+            w.inner_owner = m;
+            w.inner_count = gdef.names.len < 16 ? gdef.names.len : 16;
+            for (size_t k = 0; k < w.inner_count; k++) w.inner_types[k] = types[k];
+            *pt = substitute(m, gdef, types[0..gdef.names.len], p0);
+            return true;
+        }
+        cname.add(str.from_c(generic_version(w.f, m, gdef, types[0..gdef.names.len], w.item)));
+        *pt = substitute(m, gdef, types[0..gdef.names.len], p0);
+        return true;
+    }
+
+    // Does every return in n (and below) give back the first parameter
+    // itself (return l;)? *count: how many returns.
+    bool returns_param(text.Token toks[..], ast.Node *n, str.Str p, size_t *count) {
+        if (n.kind == ast.RETURN) {
+            ast.Node *v = n.kids.len == 1 ? n.kids[0] : NULL;
+            while (v && v.kind == ast.PAREN && v.kids.len == 1) v = v.kids[0];
+            (*count)++;
+            return v && v.kind == ast.NAME && v.first == v.last && str.eq(toks[v.first].text, p);
+        }
+        for (size_t i = 0; i < n.kids.len; i++) {
+            if (!returns_param(toks, n.kids[i], p, count)) return false;
+        }
+        return true;
+    }
+
+    // Module function func (of file g) gives back its first parameter:
+    // every return is  return l;  (l that parameter). Then x.f(...); as a
+    // statement writes the result back: x = f(x, ...);
+    bool returns_first_param(program.File *g, ast.Node *func) {
+        if (func.kind != ast.FUNC || func.names.len == 0 || func.kids.len == 0) {
+            return false;                            // (a prototype: no body)
+        }
+        size_t count = 0;
+        return returns_param(g.tokens, func.kids[0], g.tokens[func.names[0]].text, &count) &&
+               count > 0;
+    }
+
+    // x.set(3)  ->  cl_module_m_set(&x, 3)
+    void receiver_call(Typer *w, ast.Node *call) {
+        ast.Node *callee = call.kids[0];
+        Type *xt;
+        ast.Node *gdef;
+        program.File *fo;                        // the file with the function
+        ast.Node *func = method_of(w, callee, &xt, &gdef, &fo);
+        if (!func) return;                       // plain C
+
+        ast.Node *x = callee.kids[0];
+        program.File *m = under(xt).def_file;
+        size_t name = callee.name;
+        str.Str nt = w.toks[name].text;
+        str.Str type_name = m.tokens[under(xt).def_tok].text;
+        bool arrow = text.is_punct(&w.toks[callee.op], "->");
+        char xs[64];
+        char msg[400];
+        expr_text(w, x, xs, sizeof xs);
+
+        if (!program.same_module(m, w.f) && names.module_is_private(m, nt)) {
+            snprintf(msg, sizeof msg, "%s.%.*s(): '%.*s' is private to module %.*s (it's static)",
+                     xs, (int)nt.len, nt.ptr, (int)nt.len, nt.ptr, (int)m.module.len, m.module.ptr);
+            error_w(w, name, msg);
+            return;
+        }
+        if (has_field(under(xt), nt)) {
+            snprintf(msg, sizeof msg, "%s.%.*s is both a field of %.*s.%.*s and a function in "
+                     "module %.*s; rename one", xs, (int)nt.len, nt.ptr, (int)m.module.len,
+                     m.module.ptr, (int)type_name.len, type_name.ptr, (int)m.module.len, m.module.ptr);
+            error_w(w, name, msg);
+            return;
+        }
+        if (arrow && depth(xt) == 0) {
+            snprintf(msg, sizeof msg, "%s is not a pointer; write %s.%.*s", xs, xs, (int)nt.len, nt.ptr);
+            error_w(w, callee.op, msg);
+            return;
+        }
+        if (func.names.len == 0) {
+            snprintf(msg, sizeof msg, "%.*s has no parameters, so it can't be used as %s.%.*s()",
+                     (int)nt.len, nt.ptr, xs, (int)nt.len, nt.ptr);
+            error_w(w, name, msg);
+            return;
+        }
+
+        char use[160];
+        snprintf(use, sizeof use, "%s.%.*s(...)", xs, (int)nt.len, nt.ptr);
+        ast.Node *args[64];
+        size_t nargs = 0;
+        args[nargs++] = x;
+        for (size_t i = 1; i < call.kids.len && nargs < 64; i++) args[nargs++] = call.kids[i];
+        str.Buf cname = {};
+        Type *pt;
+        bool ok = call_target(w, fo, func, gdef, nt, args[0..nargs], name, &cname, &pt);
+        // l.push(5); with push(List l, ...) { ... return l; }: l = push(l, 5);
+        str.Buf lead = {};
+        if (ok && (call.flags & ast.STATEMENT) && depth(pt) == 0 && returns_first_param(fo, func)) {
+            for (int d = depth(xt); d > 0; d--) lead.push('*');
+            if (depth(xt) > 0) lead.push('(');
+            range_c_text(w, x.first, x.last, &lead);
+            if (depth(xt) > 0) lead.push(')');
+            lead.add(" = ");
+        }
+        ok = ok && start_call(w, m, cname, pt, nt, x, xt, name, use, lead);
+        lead.free();
+        cname.free();
+        if (!ok) return;
+
+        tw_set(w, callee.op, "");                                 // .
+        tw_set(w, name, "");                                      // set
+        tw_set(w, callee.last + 1, call.kids.len > 1 ? ", " : "");   // (
+
+        // an array or a string where a parameter is a slice: l.append(a)
+        Type *st[MAX_TYPE_PARAMS];
+        if (!gdef || work_out(w, fo, gdef, args[0..nargs], true, name, st, false, NULL)) {
+            for (size_t j = 1; j < call.kids.len; j++) {
+                Type *p = param_at(fo, func.name, j);
+                if (gdef && p) p = substitute(fo, gdef, st[0..gdef.names.len], p);
+                if (p) slice_from(w, call.kids[j], p, false);
+            }
+        }
+
+        // default values: v.reserve() with reserve(t *v, size_t n = 8)
+        program.File *dg = fo;
+        ast.Node *d = gdef ? gdef.kids[0] : defaults_in(m, nt, &dg);
+        Type *types[MAX_TYPE_PARAMS];
+        if (!d || !d.defaults.len) return;
+        if (gdef && !work_out(w, fo, gdef, args[0..nargs], true, name, types, false, NULL)) return;
+        TText b = {};
+        if (defaults_text(w, d, dg, gdef, types, nargs, name, &b)) {
+            wrap_typed(w, call.last, &b, NULL);              // before the )
+        }
+        b.text.free();
+    }
+
+    // a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
+    // m is the module of a's type. Unlike x.name(), there is no plain C
+    // meaning to fall back to, so anything that doesn't fit is an error.
+    void operator_call(Typer *w, ast.Node *n) {
+        bool binary = n.kind == ast.BINARY;
+        str.Str op = w.toks[n.op].text;
+        str.Str fn = op[1..];
+        ast.Node *x = n.kids[0];
+        Type *xt = expr_type(w, x);
+        char xs[64];
+        char use[160];
+        char msg[400];
+        expr_text(w, x, xs, sizeof xs);
+        if (binary) snprintf(use, sizeof use, "%s %.*s ...", xs, (int)op.len, op.ptr);
+        else snprintf(use, sizeof use, "%.*s %s", (int)op.len, op.ptr, xs);
+
+        if (!is_module_type(xt)) {
+            if (unknown(xt)) {
+                snprintf(msg, sizeof msg, "%.*s: the %s must have a module type (like bitset.t), "
+                         "but the type of %s is not known", (int)op.len, op.ptr,
+                         binary ? "left side" : "value", xs);
+            } else {
+                str.Buf tt = {};
+                type_c_str(xt, &tt);
+                snprintf(msg, sizeof msg, "%.*s: the %s must have a module type (like bitset.t), "
+                         "but %s has type %s", (int)op.len, op.ptr,
+                         binary ? "left side" : "value", xs, tt.ptr);
+                tt.free();
+            }
+            error_w(w, n.op, msg);
+            return;
+        }
+        program.File *m = under(xt).def_file;
+        ast.Node *gdef;
+        program.File *fo;                        // the file with the function
+        ast.Node *func = module_function(&xt, fn, &gdef, &fo);
+        if (func) m = under(xt).def_file;        // (a typedef's type's module)
+        if (!func) {
+            snprintf(msg, sizeof msg, "module %.*s has no function '%.*s' (for %s)",
+                     (int)m.module.len, m.module.ptr, (int)fn.len, fn.ptr, use);
+            error_w(w, n.op, msg);
+            return;
+        }
+        if (!program.same_module(m, w.f) && names.module_is_private(m, fn)) {
+            snprintf(msg, sizeof msg, "'%.*s' is private to module %.*s (it's static), so it "
+                     "can't be used for %s", (int)fn.len, fn.ptr, (int)m.module.len, m.module.ptr, use);
+            error_w(w, n.op, msg);
+            return;
+        }
+        size_t need = binary ? 2 : 1;
+        // more parameters are fine if they have default values ($lsb x
+        // with lsb(t x, int from = 0))
+        program.File *dg = fo;
+        ast.Node *d = gdef ? gdef.kids[0] : defaults_in(m, fn, &dg);
+        if (d && !d.defaults.len) d = NULL;
+        bool fits = func.names.len == need;
+        if (d && d.param_count > need) {
+            fits = true;
+            for (size_t k = need; k < d.param_count; k++) {
+                if (!d.defaults[k]) fits = false;
+            }
+        }
+        if (!fits) {
+            snprintf(msg, sizeof msg, "%.*s has %zu parameter%s, but %s needs a function with "
+                     "%zu (%s)", (int)fn.len, fn.ptr, func.names.len,
+                     func.names.len == 1 ? "" : "s",
+                     binary ? "an operator between two values" : "a prefix operator", need,
+                     binary ? "a $f b" : "$f a");
+            error_w(w, n.op, msg);
+            return;
+        }
+
+        str.Buf cname = {};
+        Type *pt;
+        bool ok = call_target(w, fo, func, gdef, fn, n.kids, n.op, &cname, &pt) &&
+                  start_call(w, m, cname, pt, fn, x, xt, n.op, use, "");
+        cname.free();
+        if (!ok) return;
+        TText end = {};                          // the default values, then )
+        if (d) {
+            Type *types[MAX_TYPE_PARAMS];
+            if (gdef && !work_out(w, fo, gdef, n.kids, true, n.op, types, false, NULL)) return;
+            if (!defaults_text(w, d, dg, gdef, types, need, n.op, &end)) {
+                end.text.free();
+                return;
+            }
+        }
+        end.text.add(")");
+        if (binary) {
+            tw_set(w, n.op, ",");                            // $set -> ,
+            wrap_typed(w, n.kids[1].last, NULL, &end);
+        } else {
+            tw_set(w, n.op, "");                             // $lsb (now before a)
+            wrap_typed(w, x.last, NULL, &end);
+        }
+        end.text.free();
+    }
+
+    // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
+    void dot_on_pointer(Typer *w, ast.Node *n) {
+        if (!text.is_punct(&w.toks[n.op], ".")) return;
+        ast.Node *x = n.kids[0];
+        // bitset.x is a module name, not a field
+        if (x.kind == ast.NAME && str.find_char(w.toks[x.first].text, '.') != str.NONE) return;
+        int d = depth(expr_type(w, x));
+        if (d == 1) {
+            tw_set(w, n.op, "->");
+        } else if (d > 1) {
+            char xs[64];
+            char msg[300];
+            expr_text(w, x, xs, sizeof xs);
+            str.Str f = w.toks[n.name].text;
+            snprintf(msg, sizeof msg, "%s is a pointer to a pointer; . only goes through one "
+                     "pointer (write (*%s).%.*s)", xs, xs, (int)f.len, f.ptr);
+            error_w(w, n.op, msg);
+        }
+    }
+
+    // max(a, b)  ->  max__int(a, b): T worked out from the arguments.
+    void generic_call_rewrite(Typer *w, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        if (callee.kind != ast.NAME || find_var(w, w.toks[callee.first].text)) return;
+        program.File *owner;
+        ast.Node *def = generic_lookup(w.f, callee.first, false, &owner);
+        if (!def) return;
+        Type *types[MAX_TYPE_PARAMS];
+        if (!generic_call(w, n, &owner, &def, types, true)) return;
+        if (w.in_generic) {
+            // max(a, b) inside a generic: made per version (generic_expand)
+            inner_use(w.f, w.f.tree.kids[w.item], callee.first, owner, def,
+                      types[0..def.names.len], NULL);
+        } else {
+            tw_set(w, callee.first,
+                   str.from_c(generic_version(w.f, owner, def, types[0..def.names.len], w.item)));
+        }
+    }
+
+}
+
+// For a receiver call x.name(...) with x of type xt (a version's type: a
+// module type, or a typedef of one): the C name of the function to call
+// (cl_module_alloc_grow, added to *cname), its first parameter's type,
+// and whether it gives back its first parameter (return x;). false if
+// there is none, or it is a generic function (not done here).
+bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gives_back) {
+    Type *t = as_module_type(xt);
+    if (!t) return false;
+    ast.Node *gdef;
+    program.File *fo;
+    ast.Node *func = module_function(&t, name, &gdef, &fo);
+    if (!func || gdef) return false;
+    program.File *m = under(t).def_file;
+    cname.add("cl_module_");
+    cname.add(m.c_module);
+    cname.push('_');
+    cname.add(name);
+    *pt = func.names.len ? param_type(fo, func, func.names[0]) : NULL;
+    *gives_back = returns_first_param(fo, func);
+    return *pt != NULL;
+}

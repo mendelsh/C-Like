@@ -112,7 +112,18 @@ struct Node {
     // NO_TOKEN. Empty if none has one.
     Names type_default;
     Names type_default_end;
+
+    // Set where a struct field may take no room (a pointer to a struct
+    // with no fields is left out of its struct): a field read x.f
+    // (room_kind ROOM_READ, room: the field's type), x.f = v (ROOM_WRITE,
+    // the field's type), a { } list of a struct (ROOM_LIST, the struct's
+    // type). Inside a generic it is decided per version. (room is a
+    // types.Type *: types knows the trees, ast doesn't.)
+    const void *room;
+    int room_kind;
 };
+
+enum { ROOM_READ = 1, ROOM_WRITE, ROOM_LIST };
 
 // Is it a statement or a declaration (not an expression)?
 inline bool is_statement(Kind k) {
