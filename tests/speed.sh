@@ -13,9 +13,9 @@
 #   c        clc -print-c  (everything)
 #
 # The work, each run:
-#   files  every .c-l file of tests/, std/, src/ and cl/, one clc each
+#   files  every .c-l file of tests/, std/, clc/ and cl/, one clc each
 #          (start-up included: what using clc feels like)
-#   big    one file made of clc's own sources (17000 lines: how fast clc
+#   big    one file made of the old clc's sources (17000 lines: how fast clc
 #          goes through a lot of code; not for c)
 #
 # Run it from the project root, on a computer that is plugged in and not
@@ -38,11 +38,11 @@ c)      FLAG=-print-c ;;
 *) echo "speed.sh: MODE is tokens, parse, ast, names, rewrites or c" >&2; exit 2 ;;
 esac
 
-FILES=$(find tests std src cl -name '*.c-l' -not -path 'tests/errors/*' | sort)
+FILES=$(find tests std clc cl -name '*.c-l' -not -path 'tests/errors/*' | sort)
 BIG="$WORK/big.c-l"
 if [ ! -f "$BIG" ]; then
     : > "$BIG"
-    for f in src/*.c-l; do
+    for f in old/src/*.c-l; do
         grep -v '^#include "' "$f" >> "$BIG"
     done
 fi

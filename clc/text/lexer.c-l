@@ -337,7 +337,7 @@ static bool lex_all(Lexer *lx, [Token]list.List *out) {
     for (;;) {
         if (!lx.skip_space()) return false;
         if (lx.pos >= src.len) {
-            Token end = { END, lx.line, lx.col, src[src.len..] };
+            Token end = { END, lx.line, lx.col, src[src.len..], NULL };
             out.push(end);
             return true;
         }

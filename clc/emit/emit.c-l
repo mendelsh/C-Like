@@ -97,12 +97,30 @@ static {
 
     // Written at the top of the C output when the file uses <<< or >>>.
     // Every name here that starts with cl_ / CL_ gets the number of
-    // PREFIX when it is written (cl_rotl -> cl_<number>_rotl). See the old
-    // clc's emit.c for how it works: CL_ROT_ rotates (shift one way, the
-    // rest the other way, OR them); signed types rotate as the unsigned
-    // type of their size; cl_rotl(x, n) picks the function for x's type
-    // with _Generic (x evaluated once); cl_rotl_const(x, n) is a plain
-    // expression, for where C needs a constant.
+    // PREFIX when it is written (cl_rotl -> cl_<number>_rotl), see
+    // add_with_prefix. The #ifndef keeps it from being defined twice if
+    // two generated files end up in one .c file.
+    //
+    // CL_ROT_ is the rotate itself: shift one way, shift the rest the
+    // other way, OR them. "& (bits - 1)" keeps the count in range, so
+    // rotating by 0, by the full width, or by -1 is fine. gcc and clang
+    // turn this into a single rotate instruction.
+    //
+    // Signed types (and plain char) rotate their bits as the unsigned type
+    // of the same size, and the result goes back to the signed type: with
+    // 32-bit int, 1 <<< 31 is INT_MIN and -1 <<< 1 is -1. Like C's shifts,
+    // the value is not promoted first: a uint8_t rotates in 8 bits.
+    //
+    // CL_UNUSED_: clang warns about helper functions a file doesn't use.
+    //
+    // cl_rotl(x, n) picks the helper function for x's type with _Generic,
+    // so x is evaluated only once (x++ <<< 1 is fine). Only integer types
+    // are allowed; anything else picks cl_rotate_needs_an_integer_type,
+    // which gives a compile error with that name in it.
+    //
+    // cl_rotl_const(x, n) is the same as a plain expression, for places
+    // where C needs a constant. x and n are used more than once there,
+    // which is fine: C does not allow x++, calls or = in a constant anyway.
     const char *rotate_helpers =
         "/* ---- c-like: helpers for <<< and >>> (rotate) ---- */\n"
         "#ifndef CL_ROTATE_HELPERS\n"

@@ -81,6 +81,14 @@ static {
     void error_at(Parser *p, size_t i, const char *msg) {
         const text.Token *t = &p.toks[i];
         p.d.error(p.path, t.line, t.col, str.from_c(msg));
+        if (t.macro) {                       // a macro's expansion made it
+            str.Buf m = {};
+            m.add("this code comes from the macro ");
+            m.add(str.from_c(t.macro));
+            m.add(", used here");
+            p.d.note(p.path, t.line, t.col, m);
+            m.free();
+        }
     }
 
     // with the token's text in the middle: before 'text' after
@@ -219,8 +227,8 @@ static {
     // Only the first keep typedefs stay known.
     void drop_typedefs(Parser *p, size_t keep) {
         while (p.typedefs.len > keep) {
-            size_t name;
-            bool param;
+            size_t name = 0;
+            bool param = false;
             p.typedefs.pop(&name);
             p.param_typedef.pop(&param);
             str.Str key = p.toks[name].text;

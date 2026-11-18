@@ -30,9 +30,9 @@
 //   -static                  for the C compiler (before foo.c-l), written
 //                            after foo.c on its command line
 //
-// To test clc (each the same as the old clc's): -parse (the tree of the
-// file alone), -names (what loading made of every file), -rewrites (the
-// same after every rewrite), -expand.
+// To look inside clc: -parse (the tree of the file alone), -names (what
+// loading made of every file), -rewrites (the same after every rewrite),
+// -expand (the file with its macros expanded).
 //
 // The steps: load (every file: #macro, lexer, imports, macros, parser,
 // module names, types, generics), then emit (the C, in the order of

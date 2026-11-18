@@ -1,0 +1,9 @@
+// A syntax error in the code a macro made says which macro it was.
+#macro TWO_VALUES(x)
+    x 2
+#endmacro
+
+int main(void) {
+    int y = TWO_VALUES(1);
+    return y;
+}

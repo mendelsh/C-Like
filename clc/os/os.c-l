@@ -5,6 +5,9 @@
 // Paths are strings (str.Str); a path given back uses / on every system.
 #module os
 
+// realpath, popen, stat, mkdir, getpid are POSIX, not plain C.
+#define _XOPEN_SOURCE 700
+
 #import std/str
 #import std/list
 #include <stdio.h>

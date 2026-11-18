@@ -211,43 +211,34 @@ else
     fail=$((fail + 1))
 fi
 
-# clc compiles itself: its sources (src/*.c-l) through clc give stage 2
-# C, built into clc2; clc2 compiles them again (stage 3), and that must
-# be the same C as stage 2. clc2 must also write the same C as clc for
-# every one-file test. (bootstrap/ is checked too: it must build.)
+# clc compiles itself: its sources (clc/) through clc give stage 2 C,
+# built into clc2; clc2 compiles them again (stage 3), and that must be
+# the same C as stage 2. clc2 must also write the same C as clc for every
+# one-file test. bootstrap/clc.c must build, and compile clc's sources.
 work="$WORK/selfhost"
 rm -rf "$work"
-mkdir -p "$work/s2" "$work/s3"
+mkdir -p "$work"
 ok=1
-for f in src/*.c-l; do
-    b=$(basename "$f" .c-l)
-    if ! CLC_HOME=. "$CLC" -emit-c -o "$work/s2/$b.c" "$f" > "$work/log" 2>&1; then
-        echo "FAIL selfhost: clc can't compile its own $f"
-        sed 's/^/    /' "$work/log" | head -5
-        ok=0
-        break
-    fi
-done
-if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -I src -o "$work/clc2" "$work"/s2/*.c \
-        > "$work/log" 2>&1; then
+if ! CLC_HOME=. "$CLC" -emit-c -o "$work/s2.c" clc/clc.c-l > "$work/log" 2>&1; then
+    echo "FAIL selfhost: clc can't compile itself"
+    sed 's/^/    /' "$work/log" | head -5
+    ok=0
+fi
+if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -o "$work/clc2" "$work/s2.c" > "$work/log" 2>&1; then
     echo "FAIL selfhost: clc built by clc does not build"
     sed 's/^/    /' "$work/log" | head -5
     ok=0
 fi
 if [ "$ok" -eq 1 ]; then
-    for f in src/*.c-l; do
-        b=$(basename "$f" .c-l)
-        CLC_HOME=. "$work/clc2" -emit-c -o "$work/s3/$b.c" "$f" > /dev/null 2>&1
-        if ! cmp -s "$work/s2/$b.c" "$work/s3/$b.c"; then
-            echo "FAIL selfhost: clc built by clc writes other C for its own $f"
-            ok=0
-            break
-        fi
-    done
+    CLC_HOME=. "$work/clc2" -emit-c -o "$work/s3.c" clc/clc.c-l > /dev/null 2>&1
+    if ! cmp -s "$work/s2.c" "$work/s3.c"; then
+        echo "FAIL selfhost: clc built by clc writes other C for clc"
+        ok=0
+    fi
 fi
 if [ "$ok" -eq 1 ]; then
     for t in tests/*.c-l; do
-        "$CLC" -print-c "$t" > "$work/a.c" 2>&1
+        CLC_HOME=. "$CLC" -print-c "$t" > "$work/a.c" 2>&1
         CLC_HOME=. "$work/clc2" -print-c "$t" > "$work/b.c" 2>&1
         if ! cmp -s "$work/a.c" "$work/b.c"; then
             echo "FAIL selfhost: clc built by clc writes other C for $t"
@@ -256,14 +247,18 @@ if [ "$ok" -eq 1 ]; then
         fi
     done
 fi
-if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -I src -o "$work/clc0" bootstrap/*.c \
-        > "$work/log" 2>&1; then
-    echo "FAIL selfhost: bootstrap/*.c does not build"
+if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -o "$work/clc0" bootstrap/clc.c > "$work/log" 2>&1; then
+    echo "FAIL selfhost: bootstrap/clc.c does not build"
+    sed 's/^/    /' "$work/log" | head -5
+    ok=0
+fi
+if [ "$ok" -eq 1 ] && ! CLC_HOME=. "$work/clc0" -emit-c -o "$work/s0.c" clc/clc.c-l > "$work/log" 2>&1; then
+    echo "FAIL selfhost: bootstrap/clc.c can't compile clc (make bootstrap?)"
     sed 's/^/    /' "$work/log" | head -5
     ok=0
 fi
 if [ "$ok" -eq 1 ]; then
-    echo "ok   selfhost (clc compiles itself to the same C; bootstrap builds)"
+    echo "ok   selfhost (clc compiles itself to the same C; bootstrap works)"
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
@@ -278,7 +273,7 @@ rm -rf "$work"
 mkdir -p "$work"
 ok=1
 count=0
-for f in $(find tests cl std src -name '*.c-l' | sort); do
+for f in $(find tests cl std clc -name '*.c-l' | sort); do
     "$CLC" -decls "$f" > /dev/null 2> "$work/log"
     code=$?
     if [ "$code" -eq 2 ]; then
@@ -304,7 +299,7 @@ rm -rf "$work"
 cp -R cl "$work"
 if "$CLC" "$work/tokens.c-l" > "$work/log" 2>&1; then
     ok=1
-    for f in $(find tests cl std src -name '*.c-l' | sort); do
+    for f in $(find tests cl std clc -name '*.c-l' | sort); do
         "$CLC" -tokens "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
         "$work/tokens" "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
         if ! cmp -s "$work/a.out" "$work/b.out" ||
@@ -326,46 +321,6 @@ else
     fail=$((fail + 1))
 fi
 
-# The new clc (clc/, plan.c-l step 59), being written: what it can do so
-# far must come out exactly as the old clc's (output, errors and exit
-# code) for every .c-l file: -tokens, -parse, -decls, -types, -print-c and
-# -rewrites (loading with every rewrite: each file's module, names, tree,
-# C names, the generics' versions); and -facts.
-work="$WORK/clc-new"
-rm -rf "$work"
-mkdir -p "$work"
-if "$CLC" clc/clc.c-l -o "$work/clc" > "$work/log" 2>&1; then
-    ok=1
-    for f in $(find tests cl std src clc -name '*.c-l' | sort); do
-        for mode in -tokens -parse -decls -types -rewrites -print-c; do
-            CLC_HOME=. "$CLC" $mode "$f" > "$work/a.out" 2> "$work/a.err"; ea=$?
-            CLC_HOME=. "$work/clc" $mode "$f" > "$work/b.out" 2> "$work/b.err"; eb=$?
-            if ! cmp -s "$work/a.out" "$work/b.out" ||
-               ! cmp -s "$work/a.err" "$work/b.err" || [ "$ea" != "$eb" ]; then
-                echo "FAIL clc-new: $mode differs from the old clc for $f"
-                ok=0
-                break 2
-            fi
-        done
-    done
-    "$CLC" -facts > "$work/a.out"
-    "$work/clc" -facts > "$work/b.out"
-    if [ "$ok" -eq 1 ] && ! cmp -s "$work/a.out" "$work/b.out"; then
-        echo "FAIL clc-new: -facts differs from the old clc"
-        ok=0
-    fi
-    if [ "$ok" -eq 1 ]; then
-        echo "ok   clc-new (-tokens, -parse, -decls, -types, -rewrites, -print-c same as the old clc on every .c-l file; -facts)"
-        pass=$((pass + 1))
-    else
-        fail=$((fail + 1))
-    fi
-else
-    echo "FAIL clc-new: does not compile"
-    sed 's/^/    /' "$work/log"
-    fail=$((fail + 1))
-fi
-
 # Macro expansion (clc -expand): for every .c-l file, the C compiler's
 # own expansion (cc -E) of the file must make the same tokens as cc -E of
 # the file clc expanded first. (# lines that are not macros are taken out
@@ -379,7 +334,7 @@ strip_lines() {
 }
 ok=1
 count=0
-for f in $(find tests cl std src -name '*.c-l' -not -path 'tests/errors/*' | sort); do
+for f in $(find tests cl std clc -name '*.c-l' -not -path 'tests/errors/*' | sort); do
     grep -q 'expand: more than C' "$f" && continue
     "$CLC" -expand "$f" > "$work/b.txt" 2> /dev/null || continue
     CLC_NO_EXPAND=1 "$CLC" -expand "$f" 2> /dev/null | strip_lines > "$work/a.c"

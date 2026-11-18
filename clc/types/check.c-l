@@ -613,8 +613,8 @@ static {
         }
     }
 
-    // The text of a type for a message (as old clc's type_text), into a
-    // C string buffer.
+    // The text of a type for a message, in *b, with a '\0' after it (for
+    // %s).
     void type_c_str(const Type *t, str.Buf *b) {
         type_text(t, b);
         b.push('\0');

@@ -1,0 +1,2 @@
+tests/errors/macro_syntax_note.c-l:7:13: error: unexpected '2'
+tests/errors/macro_syntax_note.c-l:7:13: note: this code comes from the macro TWO_VALUES, used here
