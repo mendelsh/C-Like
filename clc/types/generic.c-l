@@ -27,14 +27,9 @@ static {
     // The generic (a function, or with want_struct a struct) named s in
     // f, or NULL.
     ast.Node *find_generic_kind(program.File *f, str.Str s, bool want_struct) {
-        for (size_t i = 0; i < f.tree.kids.len; i++) {
-            ast.Node *g = f.tree.kids[i];
-            if (g.kind != ast.GENERIC_DEF) continue;
-            if ((g.kids[0].kind != ast.FUNC) != want_struct) continue;
-            size_t name = generic_name_token(f, g);
-            if (name != NO_TOKEN && str.eq(f.tokens[name].text, s)) return g;
-        }
-        return NULL;
+        Index *x = index_of(f);
+        ast.Node **at = want_struct ? x.generic_structs.get_ptr(&s) : x.generic_funcs.get_ptr(&s);
+        return at ? *at : NULL;
     }
 
     // A type as part of a C name: "char *": "char_p", "unsigned long":

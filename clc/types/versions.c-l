@@ -97,6 +97,7 @@ struct Gen {
     [InnerUse]list.List inner;       // uses of generics inside generics
     [InnerText]list.List inner_texts;   // texts with types inside generics
     [InnerRecv]list.List inner_recvs;   // receivers on a T inside generics
+    Index *index;                    // its top-level names (index_of)
 };
 
 static {

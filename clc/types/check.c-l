@@ -1273,9 +1273,14 @@ static {
         if (func.kind != ast.FUNC || func.names.len == 0 || func.kids.len == 0) {
             return false;                            // (a prototype: no body)
         }
+        Index *x = index_of(g);
+        int *known = x.gives_back.get_ptr(&func);
+        if (known) return *known;
         size_t count = 0;
-        return returns_param(g.tokens, func.kids[0], g.tokens[func.names[0]].text, &count) &&
-               count > 0;
+        int yes = returns_param(g.tokens, func.kids[0], g.tokens[func.names[0]].text, &count) &&
+                  count > 0;
+        x.gives_back.add(&func, &yes);
+        return yes;
     }
 
     // x.set(3)  ->  cl_module_m_set(&x, 3)

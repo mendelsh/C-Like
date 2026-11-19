@@ -246,19 +246,11 @@ bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
     for (size_t k = 0; k < n; k++) {
         program.File *g = seen_file(f, k);
         if (!g.tree) continue;
-        text.Token toks[..] = g.tokens;
-        for (size_t i = 0; i < g.tree.kids.len; i++) {
-            ast.Node *d = g.tree.kids[i];
-            if (d.kind != ast.DECL) continue;
-            for (size_t j = d.first; j + 2 <= d.last; j++) {
-                if ((text.is_name(&toks[j], "struct") || text.is_name(&toks[j], "union") ||
-                     text.is_name(&toks[j], "enum")) &&
-                    str.eq(toks[j + 1].text, tag) && text.is_punct(&toks[j + 2], "{")) {
-                    *file = g;
-                    *tok = j + 1;
-                    return true;
-                }
-            }
+        size_t *at = index_of(g).tags.get_ptr(&tag);
+        if (at) {
+            *file = g;
+            *tok = *at;
+            return true;
         }
     }
     return false;
@@ -266,20 +258,8 @@ bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
 
 // The top-level typedef in g whose name is t, or NO_TOKEN.
 size_t find_typedef(program.File *g, str.Str t) {
-    text.Token toks[..] = g.tokens;
-    for (size_t i = 0; i < g.tree.kids.len; i++) {
-        ast.Node *d = g.tree.kids[i];
-        if (d.kind != ast.DECL) continue;
-        bool is_typedef = false;
-        for (size_t j = d.first; j <= d.last; j++) {
-            if (text.is_name(&toks[j], "typedef")) is_typedef = true;
-        }
-        if (!is_typedef) continue;
-        for (size_t k = 0; k < d.names.len; k++) {
-            if (str.eq(toks[d.names[k]].text, t)) return d.names[k];
-        }
-    }
-    return NO_TOKEN;
+    size_t *at = index_of(g).typedefs.get_ptr(&t);
+    return at ? *at : NO_TOKEN;
 }
 
 // The top-level declaration in g that declares token tok, or NULL.
@@ -293,11 +273,18 @@ ast.Node *decl_of(program.File *g, size_t tok) {
 
 // The generic ([T] ...) in g whose definition holds token tok, or NULL.
 ast.Node *generic_def_of(program.File *g, size_t tok) {
-    for (size_t i = 0; g.tree && i < g.tree.kids.len; i++) {
-        ast.Node *d = g.tree.kids[i];
-        if (d.kind == ast.GENERIC_DEF && tok >= d.first && tok <= d.last) return d;
+    if (!g.tree) return NULL;
+    Index *x = index_of(g);
+    size_t lo = 0;
+    size_t hi = x.generics.len;              // the last one starting at or
+    while (lo < hi) {                        // before tok: generics[lo - 1]
+        size_t mid = lo + (hi - lo) / 2;
+        if (x.generics[mid].first <= tok) lo = mid + 1;
+        else hi = mid;
     }
-    return NULL;
+    if (lo == 0) return NULL;
+    ast.Node *d = x.generics[lo - 1];
+    return tok <= d.last ? d : NULL;
 }
 
 // Is t not known: NULL, typeof(x), a struct clc can't find (also a
