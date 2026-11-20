@@ -1,0 +1,36 @@
+// Macros clc expands by C's rules (macro.c-l): one defined again after
+// #undef, one defined inside a function, one with __VA_OPT__, and a
+// module's macro used from here (bag.EACH). Their bodies are c-like (a
+// receiver call, a slice): the C compiler couldn't.
+#import std/list
+#import bag
+#include <stdio.h>
+
+#define ADD(l, x) (l).push(x)
+static void first([int]list.List *l) { ADD(*l, 1); }
+#undef ADD
+#define ADD(l, x) (l).push((x) * 10)              // again, its own way
+static void second([int]list.List *l) { ADD(*l, 2); }
+
+// __VA_OPT__( ... ): only when the ... got something
+#define PUSH_ALL(l, ...) do { __VA_OPT__((l).push(__VA_ARGS__);) } while (0)
+
+int main(void) {
+    [int]list.List l = {};
+    first(&l);
+    second(&l);
+#define LAST(l) (l)[(l).len - 1]                  // inside a function
+    PUSH_ALL(l, 7);
+    PUSH_ALL(l);
+    printf("%d %d %zu\n", l[0], LAST(l), l.len);
+
+    bag.Bag b = {};
+    b.push(4);
+    b.push(5);
+    int sum = 0;
+    bag.EACH(b, v, { sum += v; });
+    printf("%d %d\n", sum, bag.TOTAL(b));
+    b.free();
+    l.free();
+    return 0;
+}

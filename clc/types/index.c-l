@@ -2,6 +2,8 @@
 // struct / union / enum tags, typedefs, generics, and which module
 // functions give back their first parameter. Made the first time a file
 // is asked (its tree doesn't change after it's parsed); kept in its Gen.
+// Of a name declared more than once, the first one in an #if branch the
+// C compiler reads (not ast.DEAD) wins, else the first one.
 #module types
 
 #import std/str
@@ -13,6 +15,15 @@
 #import program
 #include <string.h>
 
+// A top-level item declaring a name (find_item): its node, the name's
+// token, and how good it is (0 best: a definition, then a declaration;
+// one in an #if branch the C compiler skips after those).
+struct ItemRef {
+    ast.Node *node;
+    size_t name;
+    int rank;
+};
+
 struct Index {
     // tag -> its token in  struct tag {  (the first one in the file)
     [str.Str, size_t, ALLOC = arena.Arena]map.Map *tags;
@@ -23,6 +34,8 @@ struct Index {
     [str.Str, ast.Node *, ALLOC = arena.Arena]map.Map *generic_structs;
     // every GENERIC_DEF, in the file's order (for generic_def_of)
     [ast.Node *, 0, arena.Arena]list.List generics;
+    // name -> the best item declaring it (functions and declarations)
+    [str.Str, ItemRef, ALLOC = arena.Arena]map.Map *items;
     // module function -> 1 if it gives back its first parameter, 0 if not
     [ast.Node *, int, ALLOC = arena.Arena]map.Map *gives_back;
 };
@@ -49,8 +62,30 @@ static {
         }
     }
 
+    void index_item(Index *x, str.Str name, ast.Node *n, size_t tok, int rank) {
+        ItemRef *had = x.items.get_ptr(&name);
+        if (had && had.rank <= rank) return;     // (the first of a rank wins)
+        ItemRef r = { n, tok, rank };
+        x.items.insert(&name, &r);
+    }
+
+    // g's top-level functions and declarations, for find_item
+    void index_items(program.File *g, Index *x) {
+        text.Token toks[..] = g.tokens;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *n = g.tree.kids[i];
+            int dead = (n.flags & ast.DEAD) ? 2 : 0;
+            if (n.kind == ast.FUNC && n.name != NO_TOKEN) {
+                index_item(x, toks[n.name].text, n, n.name, dead);
+            } else if (n.kind == ast.DECL) {
+                for (size_t k = 0; k < n.names.len; k++) {
+                    index_item(x, toks[n.names[k]].text, n, n.names[k], dead + 1);
+                }
+            }
+        }
+    }
+
     void index_generic(program.File *g, Index *x, ast.Node *d) {
-        x.generics.push(d);
         size_t name = generic_name_token(g, d);
         if (name == NO_TOKEN) return;
         if (d.kids[0].kind == ast.FUNC) {
@@ -74,12 +109,22 @@ Index *index_of(program.File *g) {
     x.generic_funcs = map.create_map(64, mem);
     x.generic_structs = map.create_map(64, mem);
     x.gives_back = map.create_map(64, mem);
+    x.items = map.create_map(64, mem);
     x.generics = list.with(mem);
-    for (size_t i = 0; i < g.tree.kids.len; i++) {
-        ast.Node *d = g.tree.kids[i];
-        if (d.kind == ast.DECL) index_decl(g, x, d);
-        else if (d.kind == ast.GENERIC_DEF) index_generic(g, x, d);
+    // the items in #if branches the C compiler reads first, then the
+    // others (DEAD): of a name, the first of those wins
+    for (int dead = 0; dead < 2; dead++) {
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *d = g.tree.kids[i];
+            if (((d.flags & ast.DEAD) != 0) != (dead == 1)) continue;
+            if (d.kind == ast.DECL) index_decl(g, x, d);
+            else if (d.kind == ast.GENERIC_DEF) index_generic(g, x, d);
+        }
     }
+    for (size_t i = 0; i < g.tree.kids.len; i++) {
+        if (g.tree.kids[i].kind == ast.GENERIC_DEF) x.generics.push(g.tree.kids[i]);
+    }
+    index_items(g, x);
     gen.index = x;
     return x;
 }

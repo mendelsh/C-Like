@@ -18,9 +18,12 @@
 static {
 
     // The cache file starts with this line, then one line per header file
-    // the text came from ("dep <time> <size> <path>"), then "text", then
-    // the expanded text itself.
-    #define CACHE_VERSION "clc-system-header 1"
+    // the text came from ("dep <time> <size> <path>"), then "macros yes"
+    // (its macros are in the file next to it, .dm: cc -dM -E's "#define
+    // NAME value" lines, sorted by name: sort_defines) or "macros none"
+    // (MSVC: it can't list them), then "text", then the expanded text
+    // itself. (The macros apart: only a file with #if lines reads them.)
+    #define CACHE_VERSION "clc-system-header 4"
 
     // Only plain header names (no spaces, quotes, ...): they go into a
     // shell command.
@@ -50,9 +53,9 @@ static {
         return true;
     }
 
-    // The cached text into *out, if every header file it came from is
-    // unchanged.
-    bool read_cache(str.Str path, str.Buf *out) {
+    // The cached text into *out (*known: its macros are in the .dm file),
+    // if every header file it came from is unchanged.
+    bool read_cache(str.Str path, str.Buf *out, bool *known) {
         char data[..] = file.read_all(path);
         if (!data.ptr) return false;
         str.Str rest = data;
@@ -71,6 +74,13 @@ static {
                  str.cut(fields, " ", &size_s, &fields) &&
                  str.to_int(time_s, &want_time) && str.to_int(size_s, &want_size) &&
                  os.stamp(fields, &time, &size) && time == want_time && size == want_size;
+        }
+        // macros yes, or macros none
+        *known = false;
+        if (ok && str.next(&rest, "\n", &line) && str.starts_with(line, "macros ")) {
+            *known = str.eq(line[7..], "yes");
+        } else {
+            ok = false;
         }
         ok = ok && str.starts_with(rest, "text\n");
         if (ok) {
@@ -156,7 +166,7 @@ static {
     // Asks the compiler: cc -E on a file that is just  #include <name>
     // (a temporary file in the cache folder, or the system's temporary
     // folder: a pipe would need a POSIX shell).
-    bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps) {
+    bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps, str.Buf *macros) {
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-header-%d.c", os.pid());
         str.Buf code = {};
@@ -176,7 +186,6 @@ static {
         os.quote(&cmd, src);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
-        cmd.free();
         int status = 1;
         if (pipe) {
             char line[4096];
@@ -190,6 +199,21 @@ static {
             }
             status = os.run_end(pipe);
         }
+        if (!p.msvc && status == 0) {                // its macros: cc -dM -E
+            cmd.clear();
+            os.quote(&cmd, p.compiler);
+            cmd.add(" -dM -E ");
+            os.quote(&cmd, src);
+            os.hide_errors(&cmd);
+            pipe = os.run(cmd);
+            if (pipe) {
+                char line[4096];
+                while (fgets(line, sizeof line, pipe)) macros.add(str.from_c(line));
+                if (os.run_end(pipe) != 0) status = 1;
+                sort_defines(macros);
+            }
+        }
+        cmd.free();
         src.push('\0');
         remove(src.ptr);
         src.free();
@@ -198,38 +222,76 @@ static {
     }
 
     void write_cache(void *what, FILE *f) {
-        str.Buf **parts = what;
+        str.Buf **parts = what;                      // deps, text
         fprintf(f, "%s\n", CACHE_VERSION);
-        fwrite(parts[0].ptr, 1, parts[0].len, f);    // the deps
+        fwrite(parts[0].ptr, 1, parts[0].len, f);
+        fprintf(f, "macros %s\n", facts().msvc ? "none" : "yes");
         fprintf(f, "text\n");
         fwrite(parts[1].ptr, 1, parts[1].len, f);
+    }
+
+    void write_macros(void *what, FILE *f) {
+        str.Buf *m = what;
+        fwrite(m.ptr, 1, m.len, f);
     }
 
 }
 
 // The text of system header <name> ("stdio.h") as the C compiler
-// expands it, into *out (replacing it). false if it can't be had (no
-// compiler, no such header, ...).
-bool header_text(str.Str name, str.Buf *out) {
+// expands it, into *out (replacing it). *macros_known: header_macros can
+// give its macros (false: the compiler can't list them, MSVC). false if
+// it can't be had (no compiler, no such header, ...).
+bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
     Facts *p = facts();
+    *macros_known = false;
     if (!p.known || !p.compiler.len || !p.key.len || !safe_name(name)) return false;
 
     str.Buf cache = {};
     bool have_file = cache_file(p, name, &cache);
-    if (have_file && read_cache(cache, out)) {
+    if (have_file && read_cache(cache, out, macros_known)) {
         cache.free();
         return true;
     }
-    str.Buf deps = {};
+    str.Buf deps = {}, macros = {};
     out.clear();
-    bool ok = expand(p, name, out, &deps);
+    bool ok = expand(p, name, out, &deps, &macros);
     if (ok && have_file) {
         str.Buf *parts[2] = {&deps, out};
+        if (!p.msvc) {                           // (the .dm first: then the
+            str.Buf dm = {};                     //  text says it is there)
+            dm.add(cache);
+            dm.add(".dm");
+            save(dm, write_macros, &macros);
+            dm.free();
+        }
         save(cache, write_cache, parts);
     }
     if (!ok) out.clear();
+    *macros_known = ok && !p.msvc;
     deps.free();
+    macros.free();
     cache.free();
+    return ok;
+}
+
+// The macros after system header <name> (cc -dM -E: "#define NAME value"
+// lines, sorted by name, the compiler's own too) into *out, from its
+// cache. false if there are none (see header_text).
+bool header_macros(str.Str name, str.Buf *out) {
+    Facts *p = facts();
+    str.Buf dm = {};
+    out.clear();
+    bool ok = p.known && !p.msvc && cache_file(p, name, &dm);
+    if (ok) {
+        dm.add(".dm");
+        char data[..] = file.read_all(dm);
+        ok = data.ptr != NULL;
+        if (ok) {
+            out.add(data);
+            mem.free(data.ptr);
+        }
+    }
+    dm.free();
     return ok;
 }
 
@@ -245,8 +307,9 @@ void prefill() {
         "uchar.h", "wchar.h", "wctype.h",
     };
     str.Buf text = {};
+    bool known;
     for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++) {
-        header_text(str.from_c(standard[i]), &text);    // a missing one is fine
+        header_text(str.from_c(standard[i]), &text, &known);   // a missing one is fine
     }
     text.free();
 }

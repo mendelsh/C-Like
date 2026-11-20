@@ -18,8 +18,11 @@ static {
     // is f(1, 2) ---
 
     // The function (or its declaration) named t that has default values,
-    // in g's module (g, or any file of a folder module). Sets *owner.
+    // in g's module (g, or any file of a folder module). Sets *owner. One
+    // in an #if branch the C compiler skips (ast.DEAD) only if no other.
     ast.Node *defaults_in(program.File *g, str.Str t, program.File **owner) {
+        ast.Node *dead = NULL;
+        program.File *dead_owner = NULL;
         for (size_t p = 0; p < program.part_count(g); p++) {
             program.File *h = program.part_of(g, p);
             if (!h.tree) continue;
@@ -27,13 +30,19 @@ static {
                 ast.Node *n = h.tree.kids[i];
                 if (!n.defaults.len) continue;
                 size_t name = n.kind == ast.FUNC ? n.name : n.defaults_for;
-                if (name != NO_TOKEN && str.eq(h.tokens[name].text, t)) {
+                if (name == NO_TOKEN || !str.eq(h.tokens[name].text, t)) continue;
+                if (!(n.flags & ast.DEAD)) {
                     *owner = h;
                     return n;
                 }
+                if (!dead) {
+                    dead = n;
+                    dead_owner = h;
+                }
             }
         }
-        return NULL;
+        if (dead) *owner = dead_owner;
+        return dead;
     }
 
     // The declaration with default values of the function called as

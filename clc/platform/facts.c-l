@@ -45,6 +45,8 @@ struct Facts {
     int size_double;
     int size_long_double;
     str.Buf std[STD_COUNT];  // std[UINT64_T]: "long unsigned int"
+    str.Buf macros;          // its own macros: "#define NAME value" lines
+                             // (gcc / clang: all; MSVC: the common ones)
 };
 
 static {
@@ -94,11 +96,15 @@ static {
 
     // "name value" lines (or "#define name value") from f
     void read_facts(Facts *p, FILE *f) {
-        char line[512];
+        char line[4096];
         while (fgets(line, sizeof line, f)) {
             line[strcspn(line, "\r\n")] = '\0';
             char *s = line;
-            if (strncmp(s, "#define ", 8) == 0) s += 8;
+            if (strncmp(s, "#define ", 8) == 0) {        // a macro (also kept)
+                p.macros.add(str.from_c(s));
+                p.macros.push('\n');
+                s += 8;
+            }
             char *space = strchr(s, ' ');
             if (space) {
                 *space = '\0';
@@ -132,6 +138,7 @@ static {
         fprintf(f, "__SIZEOF_LONG_DOUBLE__ %d\n", p.size_long_double);
         if (!p.char_signed) fprintf(f, "__CHAR_UNSIGNED__\n");
         if (p.msvc_lib) fprintf(f, "_MSC_VER 1\n");
+        fwrite(p.macros.ptr, 1, p.macros.len, f);    // ("#define NAME value")
         for (size_t i = 0; i < STD_COUNT; i++) {
             fprintf(f, "%s %.*s\n", std_macros[i], (int)p.std[i].len, p.std[i].ptr);
         }
@@ -207,23 +214,42 @@ static {
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-probe-%d.c", os.pid());
         str.Buf path = {};
+        // (and its other common macros, for #if: as "clc_m NAME VALUE")
         const char *probe = "clc_x64 _M_X64\nclc_arm64 _M_ARM64\nclc_x86 _M_IX86\n"
-                            "clc_uchar _CHAR_UNSIGNED\n";
+                            "clc_uchar _CHAR_UNSIGNED\n"
+                            "clc_m _MSC_VER _MSC_VER\nclc_m _MSC_FULL_VER _MSC_FULL_VER\n"
+                            "clc_m _WIN32 _WIN32\nclc_m _WIN64 _WIN64\nclc_m _M_X64 _M_X64\n"
+                            "clc_m _M_AMD64 _M_AMD64\nclc_m _M_ARM64 _M_ARM64\n"
+                            "clc_m _M_IX86 _M_IX86\nclc_m _CHAR_UNSIGNED _CHAR_UNSIGNED\n"
+                            "clc_m __STDC__ __STDC__\nclc_m __STDC_VERSION__ __STDC_VERSION__\n"
+                            "clc_m __STDC_HOSTED__ __STDC_HOSTED__\nclc_m _MT _MT\n"
+                            "clc_m _DLL _DLL\nclc_m _DEBUG _DEBUG\n"
+                            "clc_m _INTEGRAL_MAX_BITS _INTEGRAL_MAX_BITS\n";
         if (!temp_c_file(str.from_c(probe), str.from_c(leaf), &path)) {
             path.free();
             return false;
         }
         str.Buf cmd = {};
         os.quote(&cmd, p.compiler);
-        cmd.add(" /nologo /EP ");
+        cmd.add(" /nologo /std:c11 /EP ");          // (as clc builds: C11)
         os.quote(&cmd, path);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
         cmd.free();
         bool x64 = false, arm64 = false, x86 = false, uchar = false;
         if (pipe) {
-            char line[256], name[64], value[64];
+            char line[256], name[64], value[64], macro[64];
             while (fgets(line, sizeof line, pipe)) {
+                if (sscanf(line, "clc_m %63s %63s", macro, value) == 2) {
+                    if (strcmp(macro, value) != 0) {     // (defined: not its name)
+                        p.macros.add("#define ");
+                        p.macros.add(str.from_c(macro));
+                        p.macros.push(' ');
+                        p.macros.add(str.from_c(value));
+                        p.macros.push('\n');
+                    }
+                    continue;
+                }
                 if (sscanf(line, "%63s %63s", name, value) != 2) continue;
                 bool defined = value[0] != '_';      // (not: still its name)
                 if (strcmp(name, "clc_x64") == 0) x64 = defined;
@@ -279,6 +305,38 @@ static {
         write_facts(p, f);
     }
 
+}
+
+// The name a "#define NAME value" line defines.
+str.Str define_key(str.Str line) {
+    str.Str s = line.len > 8 ? line[8..] : line[line.len..];
+    size_t n = 0;
+    while (n < s.len && s[n] != ' ' && s[n] != '(' && s[n] != '\n') n++;
+    str.Str key = s[0..n];
+    return key;
+}
+
+static int by_define_key(const void *a, const void *b) {
+    return str.cmp(define_key(*(const str.Str *)a), define_key(*(const str.Str *)b));
+}
+
+// "#define NAME value" lines sorted by NAME (their bytes), so a name is
+// found by a binary search (macro/cond.c-l).
+void sort_defines(str.Buf *lines) {
+    [str.Str]list.List all = {};
+    str.Str rest = *lines, line;
+    while (rest.len && str.next(&rest, "\n", &line)) {
+        if (line.len) all.push(line);
+    }
+    qsort(all.ptr, all.len, sizeof(str.Str), by_define_key);
+    str.Buf sorted = {};
+    for (size_t i = 0; i < all.len; i++) {
+        sorted.add(all[i]);
+        sorted.push('\n');
+    }
+    all.free();
+    lines.free();
+    *lines = sorted;
 }
 
 // A short number for a text (FNV-1a), for cache file names.
@@ -362,8 +420,8 @@ Facts *facts() {
     str.Buf cache = {};
     if (cache_dir(&cache)) {
         char name[64];
-        // (facts2: _MSC_VER is kept too; an older clc's file doesn't have it)
-        snprintf(name, sizeof name, "/facts2-%016llx.txt", text_hash(p.key));
+        // (facts4: with all macros, sorted; an older clc's file isn't so)
+        snprintf(name, sizeof name, "/facts4-%016llx.txt", text_hash(p.key));
         cache.add(str.from_c(name));
         cache.push('\0');
         FILE *f = fopen(cache.ptr, "r");
@@ -401,6 +459,7 @@ Facts *facts() {
             os.run_end(pipe);
         }
     }
+    sort_defines(&p.macros);
     if (!complete(p)) {
         p.source = "the C compiler didn't tell its facts: types that depend on "
                    "the platform are not known";

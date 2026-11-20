@@ -13,23 +13,37 @@
 // a macro that is not expanded inside itself), and only then the file is
 // parsed: so the code a macro makes is c-like code like any other.
 //
-// Which macros: one that the files of a module (or the program's file)
-// define once, at the top level, with #define or #macro. Its uses in
-// those files are expanded. Its #define line stays in the C output (for
-// #if lines, and for plain C code that uses the module).
+// Which macros: the ones the files of a module (or the program's file)
+// define with #define or #macro, by C's rules:
+//   - one defined once, outside #if and functions, with no #undef: for
+//     the uses after it in its file, and all in the module's other files
+//   - else (defined again, with #undef, in a function, in an #if branch):
+//     a use gets the last #define before it in its file, until an #undef
+//     or another #define of the name, or the end of its #if branch
+//   - a module's macro used from a file that imports it: list.EACH(...)
+//     (one defined once, as above); the names of the module in its body
+//     (its functions, types, macros) mean the module's (list.name)
+//   - __VA_OPT__( x ) is x if the ... got tokens
+// Its #define line stays in the C output (for #if lines, and for plain C
+// code that uses the module).
+//
+// A #define inside an #if branch is for the uses in that branch: there
+// the C compiler only reads the use together with that #define, on every
+// platform (also a branch the C compiler skips here: the C is compiled
+// on other platforms too). A use outside the branch is the C compiler's:
+// expanding it would write one platform's code into the C for all.
 //
 // Everything else is left to the C compiler (so the macro's body has to
 // be plain C there):
 //   - a macro from a C header, or one that a "..." header of the file
 //     also defines or undefines
-//   - a macro defined inside #if ... #endif, inside a function, more than
-//     once, or with an #undef
-//   - a macro that names itself in its body (also through other macros)
-//   - a macro with __VA_OPT__, or one clc's lexer can't read
+//   - a macro that names itself in its body (also through other macros):
+//     what clc would make still has its name, and the C compiler, which
+//     sees its #define, would expand that again
+//   - # __VA_OPT__, or a body clc's lexer can't read
 //   - a use clc can't expand: wrong number of arguments, a # line in the
 //     arguments, a ## that makes no token (the C compiler says why)
-//   - a module's macro used from another file (list.MAX, list.EACH(...))
-//
+
 // One thing is more than C: a , inside { } doesn't split a macro's
 // arguments if the macro would get too many otherwise, so a block given
 // to a macro can have commas: EACH(l, k, { int a = 1, b = 2; ... }).
@@ -101,15 +115,24 @@ static {
         XList body;
         bool ops;                // its body has # or ##
         bool ok;                 // clc can expand it
+        bool regional;           // defined inside an #if branch
+        bool in_function;        // ... inside a function
+        bool va_opt;             // its body has __VA_OPT__
+        program.File *file;      // for the uses in file between token start
+        size_t start, end;       // (its #define) and end (see def_for)
     };
 
     // A name with #define lines.
     struct Entry {
         str.Str name;
         [Macro]list.List defs;   // all its #define lines
-        bool c_only;             // defined in an #if, in a function, in a
-                                 // header; or it has an #undef
-        bool usable;             // clc expands its uses
+        size_t regionals;        // how many of them are inside #if branches
+        size_t undefs;           // its #undef lines
+        size_t last;             // the #define read last (in last_file)
+        program.File *last_file;
+        bool c_only;             // defined (or undefined) in a C header
+        bool usable;             // clc expands its uses (some of them:
+                                 // def_for says which)
         bool raw_args;           // a C macro with # or ## in its body: its
                                  // arguments are left as written
         bool visiting;
@@ -120,6 +143,9 @@ static {
         [str.Str, size_t]map.Map *index;   // name -> its item
         size_t usable;           // how many are
         arena.Arena *mem;        // what tokens point at (lives with the program)
+        program.File *at_file;   // the file being expanded, and the token
+        size_t at;               // read last (where a use is)
+        bool only_modules;       // only modules' macros (CLC_NO_EXPAND)
     };
 
     inline bool is_p(const XTok *t, str.Str s) {
@@ -320,9 +346,15 @@ static {
                 for (size_t k = 0; k < m.param_count; k++) {
                     if (str.eq(params[k], t.text)) x.param = (int)k;
                 }
-                // (clc doesn't do __VA_OPT__; __VA_ARGS__ needs a ...)
-                if (str.eq(t.text, "__VA_OPT__") || (x.param < 0 && str.eq(t.text, "__VA_ARGS__"))) {
-                    ok = false;
+                // __VA_ARGS__ and __VA_OPT__( ) need a ... (and # __VA_OPT__
+                // is not done)
+                if (x.param < 0 && str.eq(t.text, "__VA_ARGS__")) ok = false;
+                if (str.eq(t.text, "__VA_OPT__")) {
+                    if (!m.variadic || !text.is_punct(&toks[i + 1], "(") ||
+                        (m.body.len && is_p(&m.body[m.body.len - 1], "#"))) {
+                        ok = false;
+                    }
+                    m.va_opt = true;
                 }
             }
             if (text.is_punct(t, "##") || (m.func && text.is_punct(t, "#"))) m.ops = true;
@@ -341,23 +373,83 @@ static {
         l.free();
     }
 
-    void add_define(Table *tab, str.Str line, bool c_only) {
+    // A #define line of file f, at token at (f NULL: everywhere). Its
+    // entry's index (or NO_TOKEN). The #define of the same name before it
+    // in f ends here. region: inside an #if branch (its end is set at the
+    // branch's end); in_function: inside a function. prefix: a module's
+    // macro used from a file that imports it (list.EACH): its name and
+    // the module's names in its body get prefix + "." (module m).
+    size_t add_define(Table *tab, str.Str line, bool c_only, bool region, bool in_function,
+                      program.File *f, size_t at, str.Str prefix, program.File *m) {
         size_t n = 0;
         while (n < line.len && word_char(line[n])) n++;
-        if (n == 0 || !word_start(line[0])) return;
-        Entry *e = find_or_add(tab, line[0..n]);
-        Macro m;
-        read_define(tab, line, &m);
-        e.defs.push(m);
+        if (n == 0 || !word_start(line[0])) return NO_TOKEN;
+        str.Str name = line[0..n];
+        if (prefix.len) name = qualified(tab, prefix, name);
+        Entry *e = find_or_add(tab, name);
+        size_t ei = *tab.index.get_ptr(&e.name);
+        Macro d;
+        read_define(tab, line, &d);
+        if (prefix.len) qualify_body(tab, &d, prefix, m);
+        d.regional = region;
+        d.in_function = in_function;
+        d.file = f;
+        d.start = at;
+        d.end = f ? f.tokens.len : 0;            // (until a later #define, #undef,
+        end_last(tab, ei, f, at);                //  or its branch's end)
+        e = &tab.items[ei];
+        e.defs.push(d);
+        e.last = e.defs.len - 1;
+        e.last_file = f;
+        if (region) e.regionals++;
         if (c_only) e.c_only = true;
+        return ei;
     }
 
+    // The #define of entry ei last read in file f ends at token at.
+    void end_last(Table *tab, size_t ei, program.File *f, size_t at) {
+        Entry *e = &tab.items[ei];
+        if (!f || e.last_file != f || e.last >= e.defs.len) return;
+        Macro *d = &e.defs[e.last];
+        if (d.end > at) d.end = at;
+    }
+
+    // "prefix.name", kept.
+    str.Str qualified(Table *tab, str.Str prefix, str.Str name) {
+        char *p = keep(tab, prefix.len + 1 + name.len + 1);
+        memcpy(p, prefix.ptr, prefix.len);
+        p[prefix.len] = '.';
+        memcpy(p + prefix.len + 1, name.ptr, name.len);
+        str.Str q = p[0..prefix.len + 1 + name.len];
+        return q;
+    }
+
+    // The names in d's body that are module m's (its functions, types,
+    // macros): prefix.name, so they mean m's names where it's used.
+    void qualify_body(Table *tab, Macro *d, str.Str prefix, program.File *m) {
+        for (size_t k = 0; k < d.body.len; k++) {
+            XTok *x = &d.body[k];
+            if (x.kind != text.NAME || x.param >= 0) continue;
+            if (k > 0 && (is_p(&d.body[k - 1], ".") || is_p(&d.body[k - 1], "->"))) continue;
+            if (names.module_has(m, x.text)) x.text = qualified(tab, prefix, x.text);
+        }
+    }
+
+    // An #if branch being read: where it starts, and its #define lines
+    // (from mark on in the pending list) whose end is its end.
+    struct Branch {
+        size_t start;
+        size_t mark;
+    };
+
     // The #define and #undef lines of file f. header: a C header (all of
-    // its macros are the C compiler's).
-    void scan_file(Table *tab, program.File *f, bool header) {
+    // its macros are the C compiler's). prefix: f is a module's file read
+    // for one that imports it (module m, see add_define).
+    void scan_file(Table *tab, program.File *f, bool header, str.Str prefix, program.File *m) {
         text.Token toks[..] = f.tokens;
-        int cond = 0;        // inside how many #if ... #endif
         int depth = 0;       // inside how many { } (of a function, a struct)
+        [Branch]list.List open = {};
+        [size_t]list.List pending = {};   // entry, def: pairs
         for (size_t i = 0; i < toks.len; i++) {
             const text.Token *tok = &toks[i];
             if (text.is_punct(tok, "{")) {
@@ -373,19 +465,69 @@ static {
             if (tok.kind != text.DIRECTIVE) continue;
             str.Str line = one_line(tab, tok);
             str.Str rest;
-            if (line_word(line, "if", &rest) || line_word(line, "ifdef", &rest) ||
-                line_word(line, "ifndef", &rest)) {
-                cond++;
-            } else if (line_word(line, "endif", &rest)) {
-                if (cond > 0) cond--;
+            bool opens = line_word(line, "if", &rest) || line_word(line, "ifdef", &rest) ||
+                         line_word(line, "ifndef", &rest);
+            bool turns = line_word(line, "elif", &rest) || line_word(line, "else", &rest) ||
+                         line_word(line, "elifdef", &rest) || line_word(line, "elifndef", &rest);
+            if ((turns || line_word(line, "endif", &rest)) && open.len) {
+                Branch *b = &open[open.len - 1];         // its #define lines end here
+                for (size_t k = b.mark; k + 1 < pending.len; k += 2) {
+                    Macro *d = &tab.items[pending[k]].defs[pending[k + 1]];
+                    if (d.end > i) d.end = i;
+                }
+                pending.len = b.mark;
+                if (turns) b.start = i;
+                else open.len--;
+            } else if (opens) {
+                Branch b = { i, pending.len };
+                open.push(b);
             } else if (line_word(line, "define", &rest)) {
-                add_define(tab, rest, header || cond > 0 || depth > 0);
+                bool region = open.len > 0;
+                size_t e = add_define(tab, rest, header, region, depth > 0, f, i, prefix, m);
+                if (region && e != NO_TOKEN) {
+                    pending.push(e);
+                    pending.push(tab.items[e].defs.len - 1);
+                }
             } else if (line_word(line, "undef", &rest)) {
                 size_t n = 0;
                 while (n < rest.len && word_char(rest[n])) n++;
-                if (n) find_or_add(tab, rest[0..n]).c_only = true;
+                if (!n) continue;
+                str.Str name = prefix.len ? qualified(tab, prefix, rest[0..n]) : rest[0..n];
+                Entry *e = find_or_add(tab, name);
+                if (header) e.c_only = true;
+                e.undefs++;
+                end_last(tab, *tab.index.get_ptr(&e.name), f, i);
             }
         }
+        open.free();
+        pending.free();
+    }
+
+    // The #define of entry e for a use at token pos of file f, or NULL
+    // (then the C compiler expands it). One #define outside #if and
+    // functions, and no #undef: it is for the uses after it in its file,
+    // and every use in the module's other files. Else C's rule: the last
+    // #define before the use in its file, until an #undef, another
+    // #define, or the end of its #if branch.
+    const Macro *def_for(Entry *e, program.File *f, size_t pos) {
+        if (e.defs.len == 1 && !e.regionals && !e.defs[0].in_function && !e.undefs) {
+            const Macro *d = &e.defs[0];
+            if (d.file == f && pos < d.start) return NULL;    // (before it: C's)
+            return d.ok ? d : NULL;
+        }
+        const Macro *best = NULL;
+        for (size_t d = 0; d < e.defs.len; d++) {
+            const Macro *m = &e.defs[d];
+            if (m.file != f || !(m.start < pos && pos < m.end)) continue;
+            if (!best || m.start > best.start) best = m;
+        }
+        return best && best.ok ? best : NULL;
+    }
+
+    // Names C keeps for the system: _GNU_SOURCE, __STDC_WANT_..., defined.
+    bool system_name(str.Str s) {
+        if (str.eq(s, "defined")) return true;
+        return s.len > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
     }
 
     // Can entry e's macros reach target through the names in their bodies?
@@ -406,16 +548,16 @@ static {
         return found;
     }
 
-    // Names C keeps for the system: _GNU_SOURCE, __STDC_WANT_..., defined.
-    bool system_name(str.Str s) {
-        if (str.eq(s, "defined")) return true;
-        return s.len > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
-    }
-
+    // (A macro that names itself, also through other macros, is the C
+    // compiler's: what clc would make of it still has its name, and the
+    // C compiler, which sees its #define, would expand that once more.)
     void decide(Table *tab) {
         for (size_t i = 0; i < tab.items.len; i++) {
             Entry *e = &tab.items[i];
-            e.usable = !e.c_only && e.defs.len == 1 && e.defs[0].ok && !system_name(e.name);
+            bool any = false;
+            for (size_t d = 0; d < e.defs.len; d++) any = any || e.defs[d].ok;
+            e.usable = !e.c_only && any && !system_name(e.name);
+            if (tab.only_modules && str.find_char(e.name, '.') == str.NONE) e.usable = false;
         }
         for (size_t i = 0; i < tab.items.len; i++) {        // names itself?
             if (tab.items[i].usable && reaches(tab, i, i)) tab.items[i].usable = false;
@@ -423,7 +565,7 @@ static {
         for (size_t i = 0; i < tab.items.len; i++) {
             Entry *e = &tab.items[i];
             if (e.usable) tab.usable++;
-            for (size_t d = 0; !e.usable && d < e.defs.len; d++) {
+            for (size_t d = 0; d < e.defs.len; d++) {    // (for its C uses)
                 if (e.defs[d].func && e.defs[d].ops) e.raw_args = true;
             }
         }
@@ -600,6 +742,8 @@ static {
             return true;
         }
         if (!s.f || s.next >= s.f.tokens.len) return false;
+        s.tab.at_file = s.f;                     // (where a use is: def_for)
+        s.tab.at = s.next;
         *t = file_tok(s.f, s.next++);
         return true;
     }
@@ -669,11 +813,58 @@ static {
 
     // The body of m with its arguments put in, added to *out. name: the
     // macro's name at the use. false if a ## makes no token.
+    // m's body with each __VA_OPT__( x ) as x if its ... got tokens (after
+    // their macros: as gcc does), else as nothing (a placemarker next to
+    // ##), into *out. false if a ( isn't closed.
+    bool va_opt(Table *tab, const Macro *m, Arg args[..], XList *out) {
+        XList rest = {};
+        expand_list(tab, args[m.param_count - 1], &rest);
+        bool some = rest.len > 0;
+        rest.free();
+        XList b = m.body;
+        for (size_t i = 0; i < b.len; i++) {
+            if (b[i].kind != text.NAME || b[i].param >= 0 || !str.eq(b[i].text, "__VA_OPT__")) {
+                out.push(b[i]);
+                continue;
+            }
+            size_t j = i + 1;                    // its )
+            int depth = 0;
+            for (; j < b.len; j++) {
+                if (is_p(&b[j], "(")) depth++;
+                else if (is_p(&b[j], ")") && --depth == 0) break;
+            }
+            if (j >= b.len) return false;
+            if (some) {
+                for (size_t k = i + 2; k < j; k++) {
+                    XTok x = b[k];
+                    if (k == i + 2) x.space = b[i].space;
+                    out.push(x);
+                }
+            } else if ((i > 0 && is_p(&b[i - 1], "##")) || (j + 1 < b.len && is_p(&b[j + 1], "##"))) {
+                XTok mark = {};
+                mark.mark = true;
+                mark.param = -1;
+                mark.index = NO_TOKEN;
+                out.push(mark);
+            }
+            i = j;
+        }
+        return true;
+    }
+
     bool substitute(Table *tab, const Macro *m, const XTok *name, Arg args[..],
                     const Hide *hs, XList *out) {
         XList *full = keep(tab, (m.param_count + 1) * sizeof(XList));   // expanded
         bool *have = keep(tab, m.param_count + 1);
         XList b = m.body;
+        XList opt = {};
+        if (m.va_opt) {
+            if (!va_opt(tab, m, args, &opt)) {
+                opt.free();
+                return false;
+            }
+            b = opt;
+        }
         size_t n = b.len;
         bool ok = true;
 
@@ -783,6 +974,7 @@ static {
         out.len = count;
         if (count) (*out)[0].space = name.space;
         for (size_t k = 0; k < m.param_count; k++) full[k].free();
+        opt.free();
         return ok;
     }
 
@@ -873,12 +1065,12 @@ static {
             Entry *e = find(s.tab, t.text);
             if (!e) return true;
             XTok p;
-            if (e.raw_args) {
-                if (peek_tok(s, &p) && is_p(&p, "(")) s.raw_next = true;
+            size_t pos = t.index != NO_TOKEN ? t.index : s.tab.at;
+            const Macro *m = e.usable ? def_for(e, s.tab.at_file, pos) : NULL;
+            if (!m) {                                    // the C compiler's
+                if (e.raw_args && peek_tok(s, &p) && is_p(&p, "(")) s.raw_next = true;
                 return true;
             }
-            if (!e.usable) return true;
-            const Macro *m = &e.defs[0];
             if (hidden(t.hide, m)) {                     // inside itself
                 t.noexp = true;
                 t.paren = m.func;
@@ -972,17 +1164,40 @@ static {
 // It replaces the text and tokens of the files that use such macros.
 // false on an error (in d).
 bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d) {
-    // (to compare with the C compiler's own expansion: tests/runner)
-    if (getenv("CLC_NO_EXPAND")) return true;
     Table tab = {};
+    // (to compare with the C compiler's own expansion, tests/runner: the
+    // file's own macros left to it; a module's, list.EACH, it can't do)
+    tab.only_modules = getenv("CLC_NO_EXPAND") != NULL;
     tab.index = map.create_map();
     tab.mem = &prog.mem;
+    str.Str no_prefix = {};
+    [program.File *]list.List read = {};         // imported modules' files read,
+    [str.Str]list.List read_as = {};             // and as which prefix
     for (size_t k = 0; k < files.len; k++) {
-        scan_file(&tab, files[k], false);
+        scan_file(&tab, files[k], false, no_prefix, NULL);
         for (size_t h = 0; h < files[k].headers.len; h++) {
-            scan_file(&tab, files[k].headers[h], true);
+            scan_file(&tab, files[k].headers[h], true, no_prefix, NULL);
+        }
+        // the macros of the modules it imports, for list.EACH(...)
+        for (size_t i = 0; i < files[k].imports.len; i++) {
+            program.Import *im = &files[k].imports[i];
+            if (im.open || !im.module || !im.prefix.len) continue;
+            for (size_t p = 0; p < program.part_count(im.module); p++) {
+                program.File *g = program.part_of(im.module, p);
+                bool had = false;
+                for (size_t r = 0; r < read.len && !had; r++) {
+                    had = read[r] == g && str.eq(read_as[r], im.prefix);
+                }
+                if (had || g == files[k]) continue;
+                read.push(g);
+                str.Str as = im.prefix;
+                read_as.push(as);
+                scan_file(&tab, g, false, im.prefix, im.module);
+            }
         }
     }
+    read.free();
+    read_as.free();
     decide(&tab);
     bool ok = true;
     for (size_t k = 0; ok && tab.usable && k < files.len; k++) {

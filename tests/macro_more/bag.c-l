@@ -1,0 +1,17 @@
+// A module with macros, used from another file as bag.EACH and
+// bag.TOTAL: the module's names in their bodies (total) mean the
+// module's there too.
+#module bag
+
+#import std/list
+
+typedef [int]list.List Bag;
+
+int total(Bag b) {
+    int sum = 0;
+    for (size_t i = 0; i < b.len; i++) sum += b[i];
+    return sum;
+}
+
+#define EACH(b, x, code) for (size_t x##_i = 0; x##_i < (b).len; x##_i++) { int x = (b)[x##_i]; code }
+#define TOTAL(b) total(b)

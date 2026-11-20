@@ -58,6 +58,9 @@ struct File {
     ast.Node *tree;        // NULL until parsed (and for a header that can't be)
     bool done;             // it and its imports are loaded
     bool is_header;        // a C header, read only to learn its types
+    str.Buf sys_macros;    // a system header: its macros after it (cc -dM:
+    bool has_sys_macros;   // "#define NAME value" lines: sys_macros); false:
+    bool sys_macros_read;  // unknown
 
     // modules (see names)
     str.Buf module;        // "bitset" if the file starts with #module bitset
@@ -101,7 +104,10 @@ struct Program {
                                // the files it imports
     bool methods;              // see load
     bool names_only;           // stop after the module names
+    bool expand_only;          // the file given: stop after its macros (-expand)
     bool checks;               // -checks: slices check their bounds
+    [str.Buf]list.List flag_macros;  // -D and -U: "NAME value" ("NAME 1"
+                               // for -DNAME), or "-NAME" for -UNAME
     [str.Buf]list.List lib_dirs;   // -M folders, then CLC_PATH's
     str.Buf home;              // clc's folder with std/ in it (empty: none)
     str.Buf root_dir;          // the project root: the folder of the file
@@ -144,6 +150,7 @@ void free_file(File *f) {
     f.imports.free();
     f.headers.free();
     f.tag_forward.free();
+    f.sys_macros.free();
     if (f.has) f.has.free();             // (f.parts: freed with the program)
     mem.free(f);
 }
@@ -238,6 +245,8 @@ void free(Program *prog) {
     prog.order.free();
     for (size_t i = 0; i < prog.lib_dirs.len; i++) prog.lib_dirs[i].free();
     prog.lib_dirs.free();
+    for (size_t i = 0; i < prog.flag_macros.len; i++) prog.flag_macros[i].free();
+    prog.flag_macros.free();
     prog.home.free();
     prog.root_dir.free();
     prog.root_real.free();

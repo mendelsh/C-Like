@@ -20,6 +20,9 @@
 #define CLIKE 256u
 // an expression that is a whole statement (f(x); nothing takes its value)
 #define STATEMENT 512u
+// a top-level item in an #if branch the C compiler skips (it stays in the
+// C; a name declared here is used only if no other declaration has it)
+#define DEAD 1024u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

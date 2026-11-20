@@ -65,13 +65,15 @@ static {
             return had;
         }
         str.Buf src = {};
-        if (!platform.header_text(name, &src)) {
+        bool known;
+        if (!platform.header_text(name, &src, &known)) {
             key.free();
             src.free();
             return NULL;
         }
         File *h = new_file(key);
         h.is_header = true;
+        h.has_sys_macros = known;
         add_file(prog, h);
         set_real_path(prog, h, key);
         key.free();
@@ -150,6 +152,17 @@ void header_type_names(File *f, [str.Str]list.List *out) {
             }
         }
     }
+}
+
+// System header h's macros ("#define NAME value" lines, sorted by name;
+// read the first time they're asked for). Empty if they can't be had.
+str.Str sys_macros(File *h) {
+    if (h.has_sys_macros && !h.sys_macros_read) {
+        h.sys_macros_read = true;
+        str.Str name = h.path.len > 2 ? h.path[1..h.path.len - 1] : h.path;    // <x.h>
+        if (!platform.header_macros(name, &h.sys_macros)) h.has_sys_macros = false;
+    }
+    return h.sys_macros;
 }
 
 // Reads the headers f includes ("..." ones and what they include, and

@@ -65,30 +65,14 @@ static {
     // --- functions and top-level items ---
 
     // The top-level item (function or declaration) in g that declares a
-    // name t: sets *item and *name. false if none.
+    // name t: sets *item and *name. false if none. A definition wins over
+    // a declaration, one in an #if branch the C compiler reads over one in
+    // a branch it skips (ast.DEAD), else the first.
     bool find_item(program.File *g, str.Str t, ast.Node **item, size_t *name) {
-        text.Token toks[..] = g.tokens;
-        ast.Node *found = NULL;
-        size_t found_name = NO_TOKEN;
-        for (size_t i = 0; i < g.tree.kids.len; i++) {
-            ast.Node *n = g.tree.kids[i];
-            if (n.kind == ast.FUNC && n.name != NO_TOKEN && str.eq(toks[n.name].text, t)) {
-                *item = n;                      // a definition wins
-                *name = n.name;
-                return true;
-            }
-            if (n.kind == ast.DECL && !found) {
-                for (size_t k = 0; k < n.names.len; k++) {
-                    if (str.eq(toks[n.names[k]].text, t)) {
-                        found = n;
-                        found_name = n.names[k];
-                    }
-                }
-            }
-        }
-        *item = found;
-        *name = found_name;
-        return found != NULL;
+        ItemRef *r = g.tree ? index_of(g).items.get_ptr(&t) : NULL;   // (index.c-l)
+        *item = r ? r.node : NULL;
+        *name = r ? r.name : NO_TOKEN;
+        return r != NULL;
     }
 
     // The same, in any file of m's module: also sets *owner (the file).

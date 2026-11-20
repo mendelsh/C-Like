@@ -1,0 +1,51 @@
+// #if: clc works out which branches the C compiler reads (macro/cond.c-l)
+// and uses what is declared there: a name declared again in a branch
+// the C compiler skips is not used. A macro defined inside an #if branch
+// is expanded by clc where it's used in that branch (so c-like works
+// inside it), in every branch (the C is for other platforms too).
+#import std/list
+#include <stdio.h>
+#include <limits.h>
+
+#define LEVEL 3
+
+#if LEVEL > 5
+int pick(int x = 1) { return x; }
+#elif LEVEL > 2
+int pick(int x = 2) { return x; }            // this one
+#else
+int pick(int x = 3) { return x; }
+#endif
+
+#ifdef NOT_DEFINED_ANYWHERE                    // (C: not defined, so 0)
+int other(int x = 10) { return x; }
+#else
+int other(int x = 20) { return x; }
+#endif
+
+#if defined(CHAR_BIT) && CHAR_BIT == 8         // a system header's macro
+#define ADD(l, x) (l).push(x)                   // c-like: clc expands it here
+void add_five([int]list.List *l) { ADD(*l, 5); }
+#else
+#define ADD(l, x) (l).push(-(x))
+void add_five([int]list.List *l) { ADD(*l, 5); }
+#endif
+
+#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 201112L
+#error "C11 or newer"
+#endif
+
+#ifndef LEVEL
+struct point { double x, y; };
+#else
+struct point { int x, y; };                    // this one
+#endif
+
+int main(void) {
+    [int]list.List l = {};
+    add_five(&l);
+    struct point p = { 7, 8 };
+    printf("%d %d %d %d\n", pick(), other(), l[0], p.x + p.y);
+    l.free();
+    return 0;
+}

@@ -1,0 +1,659 @@
+// #if, #ifdef, #elif, #else: which branches the C compiler reads. clc
+// works it out like the C compiler, from what it knows at each line:
+//
+//   - the compiler's own macros (platform.facts: gcc / clang list all of
+//     them; for MSVC the common ones)
+//   - -D and -U given to clc
+//   - the macros of the system headers included before the line (cc -dM
+//     -E of each, cached with its text), and of the "..." headers (read
+//     here, with their own #if lines)
+//   - the file's own #define and #undef lines before it
+//
+// A name defined nowhere is 0, as in C. What clc can't work out (a
+// function-like macro, __has_include(...), a macro of an MSVC header,
+// a name a branch clc can't decide defines) leaves the branch MAYBE.
+//
+// The C output keeps every branch (it is compiled for other platforms
+// too). clc uses this only for its own choices: a name declared in a DEAD
+// branch is used only if there is no other (ast.DEAD), and a macro
+// defined in a DEAD branch is not one clc expands.
+#module macro
+
+#import std/str
+#import std/list
+#import std/map
+#import text
+#import program
+#import platform
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+// What #if says about a token (the marks of branches()).
+enum Live { LIVE, DEAD, MAYBE };
+
+static {
+
+    // What a name is at a line.
+    enum { M_DEFINED, M_UNDEFINED, M_UNKNOWN };
+
+    struct MDef {
+        int state;
+        str.Str value;           // M_DEFINED: its text
+        bool func;               // NAME(...) value
+    };
+
+    typedef [str.Str, MDef]map.Map Defs;
+
+    // One #if ... #endif: what the branches so far say.
+    struct Level {
+        int outer;               // Live of the lines around it
+        int cur;                 // Live of the branch now (its condition)
+        int taken;               // LIVE: a branch was true; DEAD: none was;
+                                 // MAYBE: can't tell
+    };
+
+    struct State {
+        program.Program *prog;
+        Defs *own;               // the file's #define / #undef (and -D / -U)
+        [program.File *]list.List headers;   // the system headers included
+                                 // (their macros: find_define)
+        bool all_known;          // every included header listed its macros
+        [program.File *]list.List seen;   // "..." headers read (once)
+        [Level]list.List stack;
+    };
+
+    // One #define's text after "define" (NAME value, or NAME(a, b) value)
+    // read: its name into *name. false if there is none.
+    bool read_def(str.Str s, int state, str.Str *name, MDef *m) {
+        s = str.trim_start(s);
+        size_t n = 0;
+        while (n < s.len && word_char(s[n])) n++;
+        if (!n) return false;
+        memset(m, 0, sizeof *m);
+        m.state = state;
+        m.func = n < s.len && s[n] == '(';
+        size_t v = n;
+        if (m.func) {
+            while (v < s.len && s[v] != ')') v++;
+            if (v < s.len) v++;
+        }
+        m.value = str.trim(s[v..]);
+        *name = s[0..n];
+        return true;
+    }
+
+    void define_name(Defs **d, str.Str s, int state) {
+        str.Str name;
+        MDef m;
+        if (read_def(s, state, &name, &m)) d.insert(&name, &m);
+    }
+
+    // (word_char: macro.c-l's)
+
+    Defs *new_defs() {
+        Defs *d = map.create_map();
+        if (!d) {
+            fprintf(stderr, "clc: out of memory\n");
+            exit(1);
+        }
+        return d;
+    }
+
+    // name in "#define NAME value" lines sorted by NAME (a system
+    // header's, the compiler's: platform.sort_defines), by a binary search:
+    // into *m. false if it isn't there.
+    bool find_define(str.Str lines, str.Str name, MDef *m) {
+        size_t lo = 0, hi = lines.len;           // whole lines in [lo, hi)
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            size_t start = mid, end = mid;
+            while (start > lo && lines[start - 1] != '\n') start--;
+            while (end < hi && lines[end] != '\n') end++;
+            str.Str line = lines[start..end];
+            int c = str.cmp(name, platform.define_key(line));
+            if (c == 0) {
+                str.Str got;
+                return read_def(line[8..], M_DEFINED, &got, m);
+            }
+            if (c < 0) hi = start;
+            else lo = end + 1;
+        }
+        return false;
+    }
+
+    // What name is at this point.
+    MDef lookup(State *s, str.Str name) {
+        MDef *m = s.own.get_ptr(&name);
+        if (m) return *m;
+        MDef found;
+        for (size_t i = s.headers.len; i > 0; i--) {
+            if (find_define(program.sys_macros(s.headers[i - 1]), name, &found)) return found;
+        }
+        if (find_define(platform.facts().macros, name, &found)) return found;
+        MDef none = {};
+        // not found: undefined (C: 0), if clc knows every macro there is
+        none.state = s.all_known && platform.facts().known ? M_UNDEFINED : M_UNKNOWN;
+        return none;
+    }
+
+    // --- #if's expression ---
+
+    enum { V_KNOWN, V_UNKNOWN };
+
+    struct Val {
+        int k;
+        long long v;
+        bool u;                  // unsigned
+    };
+
+    inline Val known(long long v, bool u) {
+        Val x = { V_KNOWN, v, u };
+        return x;
+    }
+
+    inline Val unknown() {
+        Val x = { V_UNKNOWN, 0, false };
+        return x;
+    }
+
+    // A #if line's tokens (just enough: names, numbers, chars, operators).
+    enum { T_END, T_NAME, T_NUM, T_OP };
+
+    struct Tok {
+        int kind;
+        str.Str text;
+        Val val;                 // T_NUM
+    };
+
+    #define MAX_NESTED 32
+
+    struct Expr {
+        State *s;
+        [Tok]list.List toks;
+        size_t at;
+        str.Str expanding[MAX_NESTED];   // the macros being expanded (a
+        int nexp;                        // macro isn't, inside itself)
+    };
+
+    // The value of a number or char literal.
+    Val number(str.Str t) {
+        if (t.len && t[0] == '\'') {                 // 'a', '\n', '\0'
+            if (t.len >= 3 && t[1] != '\\') return known((unsigned char)t[1], false);
+            if (t.len >= 4) {
+                char c = t[2];
+                long long v = c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' :
+                              c == '0' ? 0 : c == '\\' ? '\\' : c == '\'' ? '\'' : -1;
+                if (v >= 0) return known(v, false);
+            }
+            return unknown();
+        }
+        char buf[64];
+        if (t.len >= sizeof buf) return unknown();
+        memcpy(buf, t.ptr, t.len);
+        buf[t.len] = '\0';
+        char *end;
+        unsigned long long v = strtoull(buf, &end, 0);
+        bool u = false;
+        for (; *end; end++) {                        // suffixes: u, l, ll
+            if (*end == 'u' || *end == 'U') u = true;
+            else if (*end != 'l' && *end != 'L') return unknown();
+        }
+        return known((long long)v, u || v > (unsigned long long)INT64_MAX);
+    }
+
+    void if_tokens(str.Str line, [Tok]list.List *out) {
+        size_t i = 0;
+        while (i < line.len) {
+            char c = line[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\\') {
+                i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < line.len && line[i + 1] == '/') break;
+            if (c == '/' && i + 1 < line.len && line[i + 1] == '*') {
+                i += 2;
+                while (i + 1 < line.len && !(line[i] == '*' && line[i + 1] == '/')) i++;
+                i += 2;
+                continue;
+            }
+            Tok t = {};
+            size_t start = i;
+            if (word_char(c) && !(c >= '0' && c <= '9')) {
+                while (i < line.len && word_char(line[i])) i++;
+                t.kind = T_NAME;
+            } else if (c >= '0' && c <= '9') {
+                while (i < line.len && (word_char(line[i]) || line[i] == '.')) i++;
+                t.kind = T_NUM;
+            } else if (c == '\'') {
+                i++;
+                while (i < line.len && line[i] != '\'') i += line[i] == '\\' ? 2 : 1;
+                i++;
+                if (i > line.len) i = line.len;
+                t.kind = T_NUM;
+            } else {
+                const char *const two[] = {"<<", ">>", "<=", ">=", "==", "!=", "&&", "||"};
+                size_t n = 1;
+                for (size_t k = 0; k < 8; k++) {
+                    if (str.starts_with(line[i..], str.from_c(two[k]))) n = 2;
+                }
+                i += n;
+                t.kind = T_OP;
+            }
+            t.text = line[start..i];
+            if (t.kind == T_NUM) t.val = number(t.text);
+            out.push(t);
+        }
+        Tok end = {};
+        out.push(end);
+    }
+
+    inline Tok *peek(Expr *e) {
+        return &e.toks[e.at];
+    }
+
+    inline bool is_op(Expr *e, const char *op) {
+        Tok *t = peek(e);
+        return t.kind == T_OP && str.eq(t.text, str.from_c(op));
+    }
+
+    // Skips a ( ... ) at the next token (a function-like macro's call,
+    // __has_include(...)), if there is one.
+    void skip_parens(Expr *e) {
+        if (!is_op(e, "(")) return;
+        int depth = 0;
+        while (peek(e).kind != T_END) {
+            if (is_op(e, "(")) depth++;
+            if (is_op(e, ")") && --depth == 0) {
+                e.at++;
+                return;
+            }
+            e.at++;
+        }
+    }
+
+    Val defined_op(Expr *e) {
+        bool paren = is_op(e, "(");
+        if (paren) e.at++;
+        Tok *t = peek(e);
+        if (t.kind != T_NAME) return unknown();
+        MDef m = lookup(e.s, t.text);
+        e.at++;
+        if (paren) {
+            if (!is_op(e, ")")) return unknown();
+            e.at++;
+        }
+        return m.state == M_UNKNOWN ? unknown() : known(m.state == M_DEFINED, false);
+    }
+
+    // The value of macro text (a macro's body), as an expression.
+    Val macro_value(Expr *e, str.Str name, str.Str body) {
+        for (int i = 0; i < e.nexp; i++) {
+            if (str.eq(e.expanding[i], name)) return unknown();   // (itself)
+        }
+        if (e.nexp >= MAX_NESTED || !body.len) return unknown();
+        Expr sub = {};
+        sub.s = e.s;
+        for (int i = 0; i < e.nexp; i++) sub.expanding[i] = e.expanding[i];
+        sub.expanding[e.nexp] = name;
+        sub.nexp = e.nexp + 1;
+        if_tokens(body, &sub.toks);
+        Val v = cond_expr(&sub);
+        if (peek(&sub).kind != T_END) v = unknown();   // (not a whole expression)
+        sub.toks.free();
+        return v;
+    }
+
+    Val primary(Expr *e) {
+        Tok *t = peek(e);
+        if (t.kind == T_NUM) {
+            e.at++;
+            return t.val;
+        }
+        if (t.kind == T_OP && str.eq(t.text, "(")) {
+            e.at++;
+            Val v = cond_expr(e);
+            if (!is_op(e, ")")) return unknown();
+            e.at++;
+            return v;
+        }
+        if (t.kind == T_OP) {
+            str.Str op = t.text;
+            e.at++;
+            Val v = unary(e);
+            if (v.k != V_KNOWN) return v;
+            if (str.eq(op, "!")) return known(!v.v, false);
+            if (str.eq(op, "-")) return known(-v.v, v.u);
+            if (str.eq(op, "+")) return v;
+            if (str.eq(op, "~")) return known(~v.v, v.u);
+            return unknown();
+        }
+        if (t.kind != T_NAME) return unknown();
+        str.Str name = t.text;
+        e.at++;
+        if (str.eq(name, "defined")) return defined_op(e);
+        if (str.starts_with(name, "__has_")) {           // __has_include(...)
+            skip_parens(e);
+            return unknown();
+        }
+        MDef m = lookup(e.s, name);
+        if (m.state == M_UNKNOWN) {
+            skip_parens(e);
+            return unknown();
+        }
+        if (m.state == M_UNDEFINED) return known(0, false);   // (C: 0)
+        if (m.func) {
+            if (!is_op(e, "(")) return known(0, false);  // its name alone: 0
+            skip_parens(e);
+            return unknown();
+        }
+        return macro_value(e, name, m.value);
+    }
+
+    Val unary(Expr *e) {
+        return primary(e);
+    }
+
+    // Binary operators, by C's precedence (higher number: binds tighter).
+    int precedence(str.Str op) {
+        const char *const ops[] = {"||", "&&", "|", "^", "&", "==", "!=", "<", ">", "<=", ">=",
+                                   "<<", ">>", "+", "-", "*", "/", "%"};
+        const int prec[] = {1, 2, 3, 4, 5, 6, 6, 7, 7, 7, 7, 8, 8, 9, 9, 10, 10, 10};
+        for (size_t i = 0; i < 18; i++) {
+            if (str.eq(op, str.from_c(ops[i]))) return prec[i];
+        }
+        return 0;
+    }
+
+    Val apply(str.Str op, Val a, Val b) {
+        if (str.eq(op, "&&")) {
+            if ((a.k == V_KNOWN && !a.v) || (b.k == V_KNOWN && !b.v)) return known(0, false);
+            if (a.k == V_KNOWN && b.k == V_KNOWN) return known(1, false);
+            return unknown();
+        }
+        if (str.eq(op, "||")) {
+            if ((a.k == V_KNOWN && a.v) || (b.k == V_KNOWN && b.v)) return known(1, false);
+            if (a.k == V_KNOWN && b.k == V_KNOWN) return known(0, false);
+            return unknown();
+        }
+        if (a.k != V_KNOWN || b.k != V_KNOWN) return unknown();
+        bool u = a.u || b.u;
+        unsigned long long x = (unsigned long long)a.v, y = (unsigned long long)b.v;
+        long long p = a.v, q = b.v;
+        char c0 = op[0];
+        char c1 = op.len > 1 ? op[1] : 0;
+        switch (c0) {
+        case '*': return known(u ? (long long)(x * y) : p * q, u);
+        case '/':
+            if (!y) return unknown();
+            return known(u ? (long long)(x / y) : p / q, u);
+        case '%':
+            if (!y) return unknown();
+            return known(u ? (long long)(x % y) : p % q, u);
+        case '+': return known(u ? (long long)(x + y) : p + q, u);
+        case '-': return known(u ? (long long)(x - y) : p - q, u);
+        case '<':
+            if (c1 == '<') return known((long long)(x << (y & 63)), a.u);
+            if (c1 == '=') return known(u ? x <= y : p <= q, false);
+            return known(u ? x < y : p < q, false);
+        case '>':
+            if (c1 == '>') return known(a.u ? (long long)(x >> (y & 63)) : p >> (q & 63), a.u);
+            if (c1 == '=') return known(u ? x >= y : p >= q, false);
+            return known(u ? x > y : p > q, false);
+        case '=': return known(x == y, false);
+        case '!': return known(x != y, false);
+        case '&': return known((long long)(x & y), u);
+        case '^': return known((long long)(x ^ y), u);
+        case '|': return known((long long)(x | y), u);
+        default: return unknown();
+        }
+    }
+
+    // a op b op c ..., with ops binding at least min
+    Val binary(Expr *e, int min) {
+        Val a = unary(e);
+        for (;;) {
+            Tok *t = peek(e);
+            int p = t.kind == T_OP ? precedence(t.text) : 0;
+            if (!p || p < min) return a;
+            str.Str op = t.text;
+            e.at++;
+            Val b = binary(e, p + 1);
+            a = apply(op, a, b);
+        }
+    }
+
+    // c ? x : y (and the rest)
+    Val cond_expr(Expr *e) {
+        Val c = binary(e, 1);
+        if (!is_op(e, "?")) return c;
+        e.at++;
+        Val x = cond_expr(e);
+        if (!is_op(e, ":")) return unknown();
+        e.at++;
+        Val y = cond_expr(e);
+        if (c.k == V_KNOWN) return c.v ? x : y;
+        if (x.k == V_KNOWN && y.k == V_KNOWN && x.v == y.v) return x;
+        return unknown();
+    }
+
+    // The condition after #if / #elif (LIVE: true, DEAD: false, MAYBE).
+    int eval(State *s, str.Str line) {
+        Expr e = {};
+        e.s = s;
+        if_tokens(line, &e.toks);
+        Val v = cond_expr(&e);
+        int r = v.k != V_KNOWN || peek(&e).kind != T_END ? MAYBE : v.v ? LIVE : DEAD;
+        e.toks.free();
+        return r;
+    }
+
+    // #ifdef NAME / #ifndef NAME
+    int eval_defined(State *s, str.Str line, bool want) {
+        line = str.trim(line);
+        size_t n = 0;
+        while (n < line.len && word_char(line[n])) n++;
+        if (!n) return MAYBE;
+        MDef m = lookup(s, line[0..n]);
+        if (m.state == M_UNKNOWN) return MAYBE;
+        return (m.state == M_DEFINED) == want ? LIVE : DEAD;
+    }
+
+    // --- branches ---
+
+    inline int both(int a, int b) {          // a and b (DEAD wins, then MAYBE)
+        if (a == DEAD || b == DEAD) return DEAD;
+        if (a == MAYBE || b == MAYBE) return MAYBE;
+        return LIVE;
+    }
+
+    inline int either(int a, int b) {        // a or b (LIVE wins, then MAYBE)
+        if (a == LIVE || b == LIVE) return LIVE;
+        if (a == MAYBE || b == MAYBE) return MAYBE;
+        return DEAD;
+    }
+
+    inline int negate(int a) {
+        return a == LIVE ? DEAD : a == DEAD ? LIVE : MAYBE;
+    }
+
+    int now(State *s) {
+        if (!s.stack.len) return LIVE;
+        Level *l = &s.stack[s.stack.len - 1];
+        return both(l.outer, l.cur);
+    }
+
+    // A # line's word (if, define, ...) and the text after it.
+    bool directive(str.Str line, str.Str *word, str.Str *rest) {
+        size_t i = 0;
+        while (i < line.len && (line[i] == ' ' || line[i] == '\t')) i++;
+        if (i >= line.len || line[i] != '#') return false;
+        i++;
+        while (i < line.len && (line[i] == ' ' || line[i] == '\t')) i++;
+        size_t start = i;
+        while (i < line.len && word_char(line[i])) i++;
+        *word = line[start..i];
+        *rest = line[i..];
+        return true;
+    }
+
+    // #include "x.h": its file (read already, with f's headers), or NULL.
+    program.File *local_header(program.File *f, str.Str name) {
+        for (size_t i = 0; i < f.headers.len; i++) {
+            program.File *h = f.headers[i];
+            str.Str p = h.path;
+            if (h.has_sys_macros || !str.ends_with(p, name)) continue;
+            if (p.len == name.len || p[p.len - name.len - 1] == '/') return h;
+        }
+        return NULL;
+    }
+
+    program.File *system_header(program.File *f, str.Str name) {
+        for (size_t i = 0; i < f.headers.len; i++) {
+            program.File *h = f.headers[i];
+            str.Str p = h.path;                  // "<stdio.h>"
+            if (p.len == name.len + 2 && p[0] == '<' && str.eq(p[1..p.len - 1], name)) return h;
+        }
+        return NULL;
+    }
+
+    void include(State *s, program.File *f, str.Str rest) {
+        rest = str.trim(rest);
+        if (rest.len < 2) return;
+        char close = rest[0] == '<' ? '>' : rest[0] == '"' ? '"' : 0;
+        if (!close) {
+            s.all_known = false;                 // #include MACRO
+            return;
+        }
+        size_t e = str.find_char(rest[1..], close);
+        if (e == str.NONE) return;
+        str.Str name = rest[1..e + 1];
+        if (close == '>') {
+            program.File *h = system_header(f, name);
+            if (h && h.has_sys_macros) s.headers.push(h);
+            else s.all_known = false;            // (MSVC's, or not found)
+            return;
+        }
+        program.File *h = local_header(f, name);
+        if (!h) {
+            s.all_known = false;                 // (found with -I by the C compiler)
+            return;
+        }
+        for (size_t i = 0; i < s.seen.len; i++) {
+            if (s.seen[i] == h) return;          // (read once: its guard)
+        }
+        s.seen.push(h);
+        walk(s, h, NULL);                        // its lines, as if here
+    }
+
+    // f's # lines in order: the state, and the marks (if marks).
+    void walk(State *s, program.File *f, [uint8_t]list.List *marks) {
+        size_t base = s.stack.len;
+        text.Token toks[..] = f.tokens;
+        for (size_t i = 0; i < toks.len; i++) {
+            if (toks[i].kind != text.DIRECTIVE) {
+                if (marks) (*marks)[i] = (uint8_t)now(s);
+                continue;
+            }
+            str.Str word, rest;
+            int live = now(s);
+            if (marks) (*marks)[i] = (uint8_t)live;
+            if (!directive(toks[i].text, &word, &rest)) continue;
+            if (str.eq(word, "if") || str.eq(word, "ifdef") || str.eq(word, "ifndef")) {
+                int c = live == DEAD ? DEAD :
+                        str.eq(word, "if") ? eval(s, rest) :
+                        eval_defined(s, rest, str.eq(word, "ifdef"));
+                Level l = { live, c, c };
+                s.stack.push(l);
+            } else if (str.eq(word, "elif") || str.eq(word, "elifdef") ||
+                       str.eq(word, "elifndef")) {
+                if (s.stack.len <= base) continue;
+                Level *l = &s.stack[s.stack.len - 1];
+                if (l.taken == LIVE || l.outer == DEAD) {
+                    l.cur = DEAD;
+                } else {
+                    int c = str.eq(word, "elif") ? eval(s, rest) :
+                            eval_defined(s, rest, str.eq(word, "elifdef"));
+                    l.cur = l.taken == DEAD ? c : c == DEAD ? DEAD : MAYBE;
+                    l.taken = either(l.taken, c);
+                }
+            } else if (str.eq(word, "else")) {
+                if (s.stack.len <= base) continue;
+                Level *l = &s.stack[s.stack.len - 1];
+                l.cur = negate(l.taken);
+                l.taken = LIVE;
+            } else if (str.eq(word, "endif")) {
+                if (s.stack.len > base) s.stack.len--;
+            } else if (live == DEAD) {
+                continue;                        // (a dead branch's lines do nothing)
+            } else if (str.eq(word, "define")) {
+                define_name(&s.own, rest, live == LIVE ? M_DEFINED : M_UNKNOWN);
+            } else if (str.eq(word, "undef")) {
+                str.Str r = str.trim(rest);
+                size_t n = 0;
+                while (n < r.len && word_char(r[n])) n++;
+                if (n) {
+                    MDef m = {};
+                    m.state = live == LIVE ? M_UNDEFINED : M_UNKNOWN;
+                    str.Str name = r[0..n];
+                    s.own.insert(&name, &m);
+                }
+            } else if (str.eq(word, "include")) {
+                include(s, f, rest);
+            }
+        }
+        s.stack.len = base;                      // (an #if not closed in it)
+    }
+
+}
+
+// Does f have an #if (#ifdef, #ifndef)? (Most files don't: nothing to
+// work out.)
+static bool has_if(program.File *f) {
+    for (size_t i = 0; i < f.tokens.len; i++) {
+        const text.Token *t = &f.tokens[i];
+        if (t.kind != text.DIRECTIVE) continue;
+        str.Str word, rest;
+        if (directive(t.text, &word, &rest) && str.starts_with(word, "if")) return true;
+    }
+    return false;
+}
+
+// What #if says about each token of file f (its tokens now): LIVE, DEAD
+// or MAYBE, into *marks (one per token).
+void branches(program.Program *prog, program.File *f, [uint8_t]list.List *marks) {
+    marks.clear();
+    marks.resize(f.tokens.len);                  // (all LIVE)
+    if (!has_if(f)) return;
+    platform.Facts *p = platform.facts();
+    State s = {};
+    s.prog = prog;
+    s.own = new_defs();
+    s.all_known = p.known && !p.msvc;            // (MSVC lists only its common ones)
+    for (size_t i = 0; i < prog.flag_macros.len; i++) {   // -D, -U
+        str.Str m = prog.flag_macros[i];
+        if (m.len && m[0] == '-') {
+            MDef u = {};
+            u.state = M_UNDEFINED;
+            str.Str name = m[1..];
+            s.own.insert(&name, &u);
+        } else {
+            define_name(&s.own, m, M_DEFINED);
+        }
+    }
+    // the headers every .c-l file has (stdbool.h, stdint.h, ...)
+    for (size_t i = 0; i < f.headers.len; i++) {
+        program.File *h = f.headers[i];
+        if (!h.has_sys_macros || h.path.len < 3 || h.path[0] != '<') continue;
+        str.Str name = h.path[1..h.path.len - 1];
+        if (str.eq(name, "stdbool.h") || str.eq(name, "stdint.h") || str.eq(name, "stddef.h") ||
+            str.eq(name, "stdalign.h")) {
+            s.headers.push(h);
+        }
+    }
+    walk(&s, f, marks);
+    s.own.free();
+    s.headers.free();
+    s.seen.free();
+    s.stack.free();
+}

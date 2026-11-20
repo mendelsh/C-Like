@@ -96,6 +96,28 @@ int c_flag(const char *arg, bool has_next) {
     return 0;
 }
 
+// -DNAME, -DNAME=value or -UNAME (what is D or U): kept for #if, as
+// "NAME value" ("NAME 1" for -DNAME) or "-NAME".
+void flag_macro(program.Program *prog, char what, const char *text) {
+    str.Buf m = {};
+    str.Str t = str.from_c(text);
+    if (what == 'U') {
+        m.push('-');
+        m.add(t);
+    } else {
+        str.Str name, value;
+        if (str.cut(t, "=", &name, &value)) {
+            m.add(name);
+            m.push(' ');
+            m.add(value);
+        } else {
+            m.add(t);
+            m.add(" 1");
+        }
+    }
+    prog.flag_macros.push(m);
+}
+
 // A C flag (gcc's way: -I dir, -lfoo, -Wall) for MSVC's cl: into
 // r.msvc_flags or r.msvc_link (after /link). value: the flag's next
 // argument (-I dir), or NULL. One MSVC has no equal for is left out, with
@@ -504,9 +526,9 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
 }
 
 int compile(Run *r, int argc, char **argv) {
-    // -tokens / -parse / -expand with CLC_NO_EXPAND: this file alone
-    if (r.mode == MODE_TOKENS || r.mode == MODE_PARSE ||
-        (r.mode == MODE_EXPAND && getenv("CLC_NO_EXPAND"))) {
+    // -tokens / -parse: this file alone (-expand with CLC_NO_EXPAND: only
+    // modules' macros expanded, list.EACH; see macro.c-l)
+    if (r.mode == MODE_TOKENS || r.mode == MODE_PARSE) {
         program.File *f = program.new_file(str.from_c(r.cl_path));
         int status = 1;
         if (program.read_file(f, &r.d)) {
@@ -514,8 +536,6 @@ int compile(Run *r, int argc, char **argv) {
             status = 0;
             if (r.mode == MODE_TOKENS) {
                 print_tokens(f.tokens, &out);
-            } else if (r.mode == MODE_EXPAND) {
-                out.add(f.code);
             } else {
                 arena.Arena nodes = {};
                 const str.Str no_types[..] = {};
@@ -533,6 +553,7 @@ int compile(Run *r, int argc, char **argv) {
     }
 
     r.prog.names_only = r.mode == MODE_DECLS || r.mode == MODE_NAMES;
+    r.prog.expand_only = r.mode == MODE_EXPAND;
     r.prog.methods = r.mode != MODE_AST && r.mode != MODE_TYPES && r.mode != MODE_DECLS &&
                      r.mode != MODE_EXPAND && r.mode != MODE_NAMES;
     if (!load.load_program(&r.prog, str.from_c(r.cl_path))) {
@@ -735,7 +756,12 @@ int main(int argc, char **argv) {
             r.out_path = argv[i];
         } else if (c_flag(arg, i + 1 < argc)) {
             int n = c_flag(arg, i + 1 < argc);
-            r.any_cflags = true;
+            bool d_or_u = strncmp(arg, "-D", 2) == 0 || strncmp(arg, "-U", 2) == 0;
+            if (d_or_u) {                        // (for #if, in every mode)
+                flag_macro(&r.prog, arg[1], n == 2 ? argv[i + 1] : arg + 2);
+            } else {
+                r.any_cflags = true;
+            }
             if (strcmp(arg, "-lm") == 0 && platform.facts().msvc_lib) {
                 continue;                        // Microsoft's C library has the math
             }
@@ -767,7 +793,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (r.any_cflags && !building) {
-        fprintf(stderr, "clc: C compiler flags (like -lm) are only used when building\n");
+        fprintf(stderr, "clc: C compiler flags (like -lm) are only used when building "
+                        "(-D and -U also say which #if branches clc reads)\n");
         return 1;
     }
     str.Str path = str.from_c(r.cl_path);

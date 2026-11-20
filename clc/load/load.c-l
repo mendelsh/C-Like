@@ -302,6 +302,20 @@ static {
         return true;
     }
 
+    // The top-level items of f in an #if branch the C compiler skips: DEAD
+    // (see macro/cond.c-l).
+    void mark_dead(program.Program *prog, program.File *f) {
+        [uint8_t]list.List marks = {};
+        macro.branches(prog, f, &marks);
+        for (size_t k = 0; k < f.tree.kids.len; k++) {
+            ast.Node *n = f.tree.kids[k];
+            if (n.first >= marks.len || marks[n.first] != macro.DEAD) continue;
+            n.flags |= ast.DEAD;
+            if (n.kind == ast.GENERIC_DEF && n.kids.len) n.kids[0].flags |= ast.DEAD;
+        }
+        marks.free();
+    }
+
     // Default values of parameters (int b = 2) are not C: their tokens,
     // from the = on, are hidden in the output (calls get the value
     // instead).
@@ -406,7 +420,8 @@ static {
     // Loads files (one file, or all files of a folder module) and their
     // imports, step by step for all of them together: the files of one
     // module see each other's names. false on an error.
-    bool load_group(program.Program *prog, program.File *files[..]) {
+    // root: the file (or folder) given to clc
+    bool load_group(program.Program *prog, program.File *files[..], bool root) {
         bool ok = true;
         diag.Diags *d = prog.d;
 
@@ -433,6 +448,7 @@ static {
         // type), 4. module line and renames
         for (size_t k = 0; ok && k < files.len; k++) ok = names.merge_module_names(files[k], d);
         if (ok) ok = macro.expand_macros(prog, files, d);      // c-like inside them
+        if (ok && root && prog.expand_only) return true;      // (-expand)
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
             [str.Str]list.List type_names = {};
@@ -443,6 +459,7 @@ static {
             type_names.free();
             ok = f.tree != NULL;
             if (ok) hide_defaults(f);
+            if (ok) mark_dead(prog, f);
         }
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
@@ -531,7 +548,7 @@ static {
             if (!check_c_module(prog, f)) return NULL;
         }
         program.File *one[1] = {f};
-        return load_group(prog, one[0..1]) ? f : NULL;
+        return load_group(prog, one[0..1], from == NULL) ? f : NULL;
     }
 
     // #import bitset  with a folder bitset/: all its .c-l files are one
@@ -603,7 +620,7 @@ static {
         real.free();
         if (!ok) return result;
         if (c_module.len && !check_c_module(prog, (*parts)[0])) return NULL;
-        return load_group(prog, *parts) ? (*parts)[0] : NULL;
+        return load_group(prog, *parts, from == NULL) ? (*parts)[0] : NULL;
     }
 
     // Loads clc's slice code (prog.slices), not a file of the C output.
@@ -617,7 +634,7 @@ static {
         }
         size_t order = prog.order.len;
         program.File *one[1] = {f};
-        bool ok = load_group(prog, one[0..1]);
+        bool ok = load_group(prog, one[0..1], false);
         prog.order.len = order;            // its versions only, with the code using them
         if (!ok) {
             program.free_file(f);

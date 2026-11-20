@@ -49,15 +49,18 @@ fi
 
 now_ns() { date +%s%N; }
 
-# time_once CLC WHAT: nanoseconds for one run of WHAT (files or big)
+# time_once CLC WHAT: nanoseconds for one run of WHAT (files or big). Each
+# clc gets its own cache folder: two versions of clc may write their cache
+# files in different ways, and must not keep replacing each other's.
 time_once() {
+    cache="$WORK/cache-$(echo "$1" | tr '/.' '__')"
     start=$(now_ns)
     if [ "$2" = files ]; then
         for f in $FILES; do
-            CLC_HOME=. "$1" $FLAG "$f" > /dev/null 2>&1
+            CLC_CACHE="$cache" CLC_HOME=. "$1" $FLAG "$f" > /dev/null 2>&1
         done
     else
-        CLC_HOME=. "$1" $FLAG "$BIG" > /dev/null 2>&1
+        CLC_CACHE="$cache" CLC_HOME=. "$1" $FLAG "$BIG" > /dev/null 2>&1
     fi
     end=$(now_ns)
     echo $((end - start))
