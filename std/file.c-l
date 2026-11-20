@@ -23,6 +23,8 @@
 //
 // A File is C's FILE * (with receivers), so C code can use it too.
 // Paths and modes are strings (a literal works); at most 4095 chars.
+// A file is bytes, the same on every system: open adds the 'b' (on
+// Windows C's text mode would make \n \r\n); line() drops a '\r'.
 #module file
 
 #import std/str
@@ -47,10 +49,18 @@ static {
 
 }
 
-// mode: like C's fopen ("r", "w", "a", "rb", ...). NULL if it can't.
+// mode: like C's fopen ("r", "w", "a", "r+", ...). NULL if it can't. A
+// file is always bytes: the 'b' is added if it isn't there (on Windows
+// C's text mode would write \n as \r\n, and read it back as \n).
 File open(const char path[..], const char mode[..]) {
     char p[PATH_LEN], m[16];
-    if (!c_text(path, p, sizeof p) || !c_text(mode, m, sizeof m)) return NULL;
+    if (!c_text(path, p, sizeof p) || !c_text(mode, m, sizeof m - 1)) return NULL;
+    if (!memchr(m, 'b', mode.len)) {
+        size_t at = mode.len;
+        if (at && m[at - 1] == 'x') at--;          // "wx": "wbx" (x stays last)
+        memmove(m + at + 1, m + at, mode.len - at + 1);
+        m[at] = 'b';
+    }
     return c.fopen(p, m);
 }
 

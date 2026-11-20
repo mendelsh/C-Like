@@ -15,14 +15,14 @@ int main(void) {
     int i = 3, j = 7;
     uint64_t big = 5;
     size_t n = 4;
-    unsigned long ul = 9;
+    uintptr_t up = 9;
     double d = 1.5;
     point p = { 1, 2 }, q = { 3, 4 };
     int arr[3] = { 8, 9, 10 };
 
     printf("%d\n", max(i, j));                              // T = int
     printf("%llu\n", (unsigned long long)max(big, 0));      // 0 adapts
-    printf("%zu\n", max(n, ul));        // size_t, unsigned long: one C type
+    printf("%zu\n", max(n, up));        // size_t, uintptr_t: one C type
     printf("%g\n", max(1, 2.5));        // numbers alone: C's common type
     printf("%g\n", max(d, 2));          // 2 adapts to double
     swap(&p, &q);                       // T *a with point * -> T = point

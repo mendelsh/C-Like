@@ -159,7 +159,8 @@ static {
             "auto", "register", "_Thread_local", "thread_local", "_Noreturn",
             "constexpr", "__extension__", NULL,
         };
-        static const char *const inlines[] = {"inline", "__inline", "__inline__", NULL};
+        static const char *const inlines[] = {"inline", "__inline", "__inline__",
+                                              "__forceinline", NULL};      // (MSVC's)
         if (t.kind != text.NAME) return 0;
         if (str.eq(t.text, "typedef")) return TS_TYPEDEF;
         if (str.eq(t.text, "extern")) return TS_EXTERN;
@@ -226,9 +227,24 @@ static {
         return end;
     }
 
-    // An attribute at i: __attribute__((...)) or [[...]]. The token after
-    // it, or i if there is none.
+    // Words with nothing after them that are not part of the type: MSVC's
+    // calling conventions and pointer notes (int __cdecl puts(...), in
+    // the Windows headers; also in a declarator: int (__cdecl *f)(void)).
+    bool is_bare_attr_word(const text.Token *t) {
+        static const char *const words[] = {
+            "__cdecl", "_cdecl", "__stdcall", "_stdcall", "__fastcall", "_fastcall",
+            "__vectorcall", "__thiscall", "__clrcall", "__ptr32", "__ptr64",
+            "__unaligned", "__w64", NULL,
+        };
+        // (skip_attr asks for nearly every token: most aren't _ words)
+        if (t.kind != text.NAME || t.text.len < 5 || t.text[0] != '_') return false;
+        return word_in(t.text, words);
+    }
+
+    // An attribute at i: __attribute__((...)), [[...]] or __cdecl. The
+    // token after it, or i if there is none.
     size_t skip_attr(const text.Token toks[..], size_t i, size_t end) {
+        if (i < end && is_bare_attr_word(&toks[i])) return i + 1;
         if (i + 1 < end && is_attr_word(&toks[i]) && text.is_punct(&toks[i + 1], "(")) {
             size_t close = match_in(toks, i + 1, end);
             return close < end ? close + 1 : end;
@@ -454,6 +470,7 @@ static {
         if (i + 1 >= end) return false;
         const text.Token *n = &r.toks[i + 1];
         if (text.is_punct(n, "*") || text.is_punct(n, "(")) return true;
+        if (is_bare_attr_word(n)) return true;           // (__cdecl *f)
         if (n.kind != text.NAME) return false;           // () ([int]pair p) (...)
         if (ast.is_type_word(n) || is_builtin(n) || type_param(r, n) >= 0) return false;
         if (ctx == D_NAMED) return true;
@@ -552,12 +569,15 @@ static {
         size_t i = *pos;
         Type *t = base;
 
+        // (__cdecl *f): the first * starts at the __cdecl (it prints back so)
+        size_t lead = i;
+        while (skip_attr(toks, i, end) != i) i = skip_attr(toks, i, end);
         while (i < end && text.is_punct(&toks[i], "*")) {
             Type *p = new_type(r, TY_POINTER);
             p.elem = t;
-            p.first = i;
+            p.first = lead;
             p.end = skip_quals(r, i + 1, end, &p.quals);
-            i = p.end;
+            i = lead = p.end;
             t = p;
         }
 

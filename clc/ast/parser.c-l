@@ -1494,7 +1494,11 @@ bool is_type_word(const text.Token *t) {
     static const char *const under[] = {
         "_Bool", "_Complex", "_Imaginary", "__int128", "__restrict", "_Atomic",
         "__inline", "_Noreturn", "_Thread_local", "_Alignas", "__typeof__",
-        "__attribute__", "__declspec", "__extension__", "_Static_assert", NULL,
+        "__attribute__", "__declspec", "__extension__", "_Static_assert",
+        "__int8", "__int16", "__int32", "__int64",              // (MSVC's)
+        "__cdecl", "_cdecl", "__stdcall", "_stdcall", "__fastcall", "_fastcall",
+        "__vectorcall", "__thiscall", "__clrcall", "__ptr32", "__ptr64",
+        "__unaligned", "__w64", "__forceinline", NULL,
     };
     const char *const *words;
     switch (t.text[0]) {

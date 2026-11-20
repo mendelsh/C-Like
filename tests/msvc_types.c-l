@@ -1,0 +1,23 @@
+// Words of MSVC's that the Windows headers use, read as the C types they
+// are: sized integers (size_t is unsigned __int64 there), calling
+// conventions (int __cdecl puts(const char *)), __forceinline. Only the
+// types are checked (gcc on Linux doesn't know these words).
+typedef unsigned __int64 u64;
+typedef __int32 i32;
+u64 a = 1;
+i32 b = 2;
+unsigned __int16 c = 3;
+__int8 d = 4;
+signed __int64 e = 5;
+unsigned long long f = 6;
+
+__declspec(dllimport) int __cdecl show(const char *s);
+int (__stdcall *handler)(int code);
+static __forceinline int twice(int x) { return 2 * x; }
+void *__ptr64 far_away;
+
+int main(void) {
+    u64 x = a + f;
+    int (*p)(const char *) = show;
+    return (int)(x + b + c + d + e) + p("x") + handler(1) + twice(3) + (far_away != 0);
+}

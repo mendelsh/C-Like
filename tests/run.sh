@@ -40,11 +40,23 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 pass=0
 fail=0
+skipped=0
+
+# The .types files are for 64-bit Linux / macOS: long is 8 bytes, char is
+# signed. Elsewhere (64-bit Windows: long is 4) they are skipped.
+types_here=0
+if "$CLC" -facts 2>/dev/null | grep -q 'int 4, long 8, long long 8, pointer 8' &&
+   "$CLC" -facts 2>/dev/null | grep -q 'char: *signed'; then
+    types_here=1
+fi
 
 # check NAME WHAT EXPECTED ACTUAL: compares two files, prints the diff.
-# Returns 0 if they are the same.
+# Returns 0 if they are the same. Line ends don't count: on Windows a
+# program writes \r\n (and git may check out the expected files so).
 check() {
-    if diff -u "$3" "$4" > "$WORK/$1.diff"; then
+    tr -d '\r' < "$3" > "$WORK/$1.want"
+    tr -d '\r' < "$4" > "$WORK/$1.got"
+    if diff -u "$WORK/$1.want" "$WORK/$1.got" > "$WORK/$1.diff"; then
         return 0
     fi
     echo "FAIL $1: wrong $2"
@@ -87,7 +99,9 @@ run_test() {
         check "$name" tree "$dir/$base.ast" "$work/ast" || ok=0
     fi
 
-    if [ "$ok" -eq 1 ] && [ -f "$dir/$base.types" ]; then
+    if [ "$ok" -eq 1 ] && [ -f "$dir/$base.types" ] && [ "$types_here" -eq 0 ]; then
+        skipped=$((skipped + 1))
+    elif [ "$ok" -eq 1 ] && [ -f "$dir/$base.types" ]; then
         "$CLC" -types "$dir/$base.c-l" > "$work/types" 2>&1
         check "$name" types "$dir/$base.types" "$work/types" || ok=0
     fi
@@ -376,5 +390,9 @@ for err in tests/errors/*.err; do
     fi
 done
 
-echo "$pass passed, $fail failed"
+if [ "$skipped" -gt 0 ]; then
+    echo "$pass passed, $fail failed ($skipped .types checks skipped: they are for 64-bit Linux / macOS)"
+else
+    echo "$pass passed, $fail failed"
+fi
 [ "$fail" -eq 0 ]

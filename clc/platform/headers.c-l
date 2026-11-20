@@ -81,16 +81,25 @@ static {
         return ok;
     }
 
-    // "# 12 "/usr/include/stdio.h" 2 3": the path into deps (once).
-    void add_dep(str.Buf *deps, str.Str line) {
+    // "# 12 "/usr/include/stdio.h" 2 3": the path into deps (once). Not
+    // the file clc made to ask (its name ends with mine).
+    void add_dep(str.Buf *deps, str.Str line, str.Str mine) {
         size_t q = str.find_char(line, '"');
         if (q == str.NONE) return;
         str.Str after = line[q + 1..];
         size_t e = str.find_char(after, '"');
         if (e == str.NONE || (after.len && after[0] == '<')) return;   // <built-in>
-        str.Str path = after[0..e];
+        // the name as written in C: \\ for \ (Windows paths)
+        str.Buf path = {};
+        for (size_t i = 0; i < e; i++) {
+            if (after[i] == '\\' && i + 1 < e && after[i + 1] == '\\') i++;
+            path.push(after[i]);
+        }
         long long time, size;
-        if (!os.stamp(path, &time, &size)) return;
+        if (str.ends_with(path, mine) || !os.stamp(path, &time, &size)) {
+            path.free();
+            return;
+        }
         str.Buf dep = {};
         dep.add("dep ");
         dep.add_int(time);
@@ -101,29 +110,55 @@ static {
         dep.push('\n');
         if (!str.contains(*deps, dep)) deps.add(dep);
         dep.free();
+        path.free();
     }
 
-    // Asks the compiler: echo '#include <name>' | cc -E -x c -
+    // Asks the compiler: cc -E on a file that is just  #include <name>
+    // (a temporary file in the cache folder, or the system's temporary
+    // folder: a pipe would need a POSIX shell).
     bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps) {
+        str.Buf src = {};
+        if (!cache_dir(&src) && !os.temp_dir(&src)) {
+            src.free();
+            return false;
+        }
+        char leaf[48];
+        snprintf(leaf, sizeof leaf, "clc-header-%d.c", os.pid());
+        src.push('/');
+        src.add(str.from_c(leaf));
+        str.Buf code = {};
+        code.add("#include <");
+        code.add(name);
+        code.add(">\n");
+        bool wrote = file.write_all(src, code);
+        code.free();
+        if (!wrote) {
+            src.free();
+            return false;
+        }
         str.Buf cmd = {};
-        cmd.add("printf '#include <%s>\\n' '");
-        cmd.add(name);
-        cmd.add("' | '");
-        cmd.add(p.compiler);
-        cmd.add("' -E -x c - 2>/dev/null");
+        os.quote(&cmd, p.compiler);
+        cmd.add(" -E ");
+        os.quote(&cmd, src);
+        os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
         cmd.free();
-        if (!pipe) return false;
-        char line[4096];
-        while (fgets(line, sizeof line, pipe)) {
-            if (line[0] == '#') {
-                add_dep(deps, str.from_c(line));     // "# 1 "file"": where from
-                text.push('\n');                     // the line count stays
-            } else {
-                text.add(str.from_c(line));
+        int status = 1;
+        if (pipe) {
+            char line[4096];
+            while (fgets(line, sizeof line, pipe)) {
+                if (line[0] == '#') {
+                    add_dep(deps, str.from_c(line), str.from_c(leaf));   // "# 1 "file""
+                    text.push('\n');                 // the line count stays
+                } else {
+                    text.add(str.from_c(line));
+                }
             }
+            status = os.run_end(pipe);
         }
-        int status = os.run_end(pipe);
+        src.push('\0');
+        remove(src.ptr);
+        src.free();
         return status == 0 && deps.len > 0;          // else: no such header
     }
 

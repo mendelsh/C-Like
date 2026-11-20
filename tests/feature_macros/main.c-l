@@ -18,8 +18,16 @@
 #endif
 
 int main(void) {
-    char *p = realpath(".", NULL);    // POSIX, needs _XOPEN_SOURCE
-    printf("%d %d %d\n", p != NULL, PATH_MAX > 0, sys.has_bits());
+    char *p = NULL;
+    int max_ok = 0;
+#if defined(_WIN32)
+    p = _fullpath(NULL, ".", 0);      // (Windows has no realpath, PATH_MAX)
+    max_ok = _MAX_PATH > 0;
+#else
+    p = realpath(".", NULL);          // POSIX, needs _XOPEN_SOURCE
+    max_ok = PATH_MAX > 0;
+#endif
+    printf("%d %d %d\n", p != NULL, max_ok, sys.has_bits());
     free(p);
     return 0;
 }

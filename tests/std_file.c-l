@@ -55,6 +55,8 @@ int main(void) {
     data = file.read_all(path);
     printf("%d %d %d\n", str.ends_with(data, "last\nmore"), file.open("no/such/dir/x", "r") == NULL,
            file.read_all("no/such/file").ptr == NULL);
+    // "wx" (C11: only a new file) gets its 'b' before the x
+    printf("%d\n", file.open(path, "wx") == NULL);
     mem.free(data.ptr);
     remove("build/std_file_test.txt");
     return 0;

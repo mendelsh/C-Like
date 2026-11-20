@@ -8,7 +8,7 @@ void stars(int n) { for (int i = 0; i < n; i++) printf("*"); }
 
 int main(void) {
     [double]store.Store a = store.make(1.5, 2.5);        // V = double
-    [int, long]store.Store b = store.make(2, 30);         // Show = [long]...
+    [int, long long]store.Store b = store.make(2, 30);    // Show = [long long]...
     [int, int, stars]store.Store c = store.make(3, 4);   // all given
     a.print();
     b.print();

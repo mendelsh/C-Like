@@ -29,6 +29,8 @@ struct Facts {
     bool known;              // false: no C compiler found, nothing is known
     bool fresh;              // the compiler was asked just now
     bool msvc;               // MSVC (cl): can't be asked like gcc
+    bool msvc_lib;           // Microsoft's C library (_MSC_VER: MSVC, or clang
+                             // for it): math is in it, there is no -lm
     str.Buf compiler;        // the C compiler's full path (empty: none)
     str.Buf key;             // names this compiler (path, size, time)
     const char *source;      // where the facts came from (for -facts)
@@ -80,6 +82,7 @@ static {
             if (strcmp(name, sizes[i]) == 0) *fields[i] = atoi(value);
         }
         if (strcmp(name, "__CHAR_UNSIGNED__") == 0) p.char_signed = false;
+        if (strcmp(name, "_MSC_VER") == 0) p.msvc_lib = true;
         for (size_t i = 0; i < STD_COUNT; i++) {
             if (strcmp(name, std_macros[i]) == 0) {
                 p.std[i].clear();
@@ -127,6 +130,7 @@ static {
         fprintf(f, "__SIZEOF_DOUBLE__ %d\n", p.size_double);
         fprintf(f, "__SIZEOF_LONG_DOUBLE__ %d\n", p.size_long_double);
         if (!p.char_signed) fprintf(f, "__CHAR_UNSIGNED__\n");
+        if (p.msvc_lib) fprintf(f, "_MSC_VER 1\n");
         for (size_t i = 0; i < STD_COUNT; i++) {
             fprintf(f, "%s %.*s\n", std_macros[i], (int)p.std[i].len, p.std[i].ptr);
         }
@@ -226,7 +230,8 @@ unsigned long long text_hash(str.Str s) {
     return h;
 }
 
-// The cache folder ($CLC_CACHE, $XDG_CACHE_HOME/clc or ~/.cache/clc),
+// The cache folder ($CLC_CACHE, $XDG_CACHE_HOME/clc, ~/.cache/clc, or on
+// Windows %LOCALAPPDATA%\clc),
 // made if needed, into *out. false if there is none.
 bool cache_dir(str.Buf *out) {
     const char *env = getenv("CLC_CACHE");
@@ -244,8 +249,10 @@ bool cache_dir(str.Buf *out) {
         out.add("/clc");
     } else if (home && *home) {
         out.add(str.from_c(home));
-        out.add("/.cache");
+    #if !defined(_WIN32)
+        out.add("/.cache");                  // (Windows: LOCALAPPDATA/clc)
         os.make_dir(*out);
+    #endif
         out.add("/clc");
     } else {
         return false;
@@ -268,7 +275,10 @@ Facts *facts() {
 
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
-    if (!find_program(str.from_c(cc), &p.compiler)) {
+    char cc_path[4096];
+    snprintf(cc_path, sizeof cc_path, "%s", cc);
+    os.slashes(cc_path);                     // CC=C:\mingw\bin\gcc.exe
+    if (!find_program(str.from_c(cc_path), &p.compiler)) {
         p.source = "no C compiler found: types that depend on the platform are not known";
         return p;
     }
@@ -279,6 +289,7 @@ Facts *facts() {
         msvc_facts(p);
         p.known = true;
         p.msvc = true;
+        p.msvc_lib = true;
         p.source = "built in (MSVC, 64-bit Windows)";
         return p;
     }
@@ -296,7 +307,8 @@ Facts *facts() {
     str.Buf cache = {};
     if (cache_dir(&cache)) {
         char name[64];
-        snprintf(name, sizeof name, "/facts-%016llx.txt", text_hash(p.key));
+        // (facts2: _MSC_VER is kept too; an older clc's file doesn't have it)
+        snprintf(name, sizeof name, "/facts2-%016llx.txt", text_hash(p.key));
         cache.add(str.from_c(name));
         cache.push('\0');
         FILE *f = fopen(cache.ptr, "r");
@@ -317,15 +329,13 @@ Facts *facts() {
 
     // Ask the compiler: cc -dM -E lists its built-in macros.
     str.Buf cmd = {};
+    os.quote(&cmd, p.compiler);
 #if defined(_WIN32)
-    cmd.add("\"");
-    cmd.add(p.compiler);
-    cmd.add("\" -dM -E -x c NUL 2>NUL");
+    cmd.add(" -dM -E -x c NUL");
 #else
-    cmd.add("'");
-    cmd.add(p.compiler);
-    cmd.add("' -dM -E -x c /dev/null 2>/dev/null");
+    cmd.add(" -dM -E -x c /dev/null");
 #endif
+    os.hide_errors(&cmd);
     FILE *pipe = os.run(cmd);
     cmd.free();
     if (pipe) {

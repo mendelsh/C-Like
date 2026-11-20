@@ -49,7 +49,8 @@ static {
 
     const char *const builtin_words[] = {
         "void", "char", "short", "int", "long", "float", "double",
-        "signed", "unsigned", "_Bool", "bool", NULL,
+        "signed", "unsigned", "_Bool", "bool",
+        "__int8", "__int16", "__int32", "__int64", NULL,    // MSVC's (Windows headers)
     };
 
     const char *const qualifier_words[] = {
@@ -77,6 +78,11 @@ static {
         else if (str.eq(s, "double")) w.has_double = true;
         else if (str.eq(s, "void")) w.has_void = true;
         else if (str.eq(s, "_Bool") || str.eq(s, "bool")) w.has_bool = true;
+        // MSVC's sized ones (unsigned __int64: unsigned long long)
+        else if (str.eq(s, "__int8")) w.has_char = true;
+        else if (str.eq(s, "__int16")) w.shorts++;
+        else if (str.eq(s, "__int32")) w.has_int = true;
+        else if (str.eq(s, "__int64")) w.longs += 2;
         else return;
         w.words++;
     }

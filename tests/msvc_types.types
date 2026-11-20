@@ -1,0 +1,41 @@
+   7:9   1                                    int
+   8:9   2                                    int
+   9:22  3                                    int
+  10:12  4                                    int
+  11:20  5                                    int
+  12:24  6                                    int
+  16:48  2 * x                                int
+  16:48    2                                  int
+  16:52    x                                  int
+  20:13  a + f                                u64
+  20:13    a                                  u64
+  20:17    f                                  unsigned long long
+  21:30  show                                 int (*)(const char *)
+  22:12  (int)(x + b + c + d + e) + p("x") + handler(1) + twice(3) + ... int
+  22:12    (int)(x + b + c + d + e) + p("x") + handler(1) + twice(3) int
+  22:12      (int)(x + b + c + d + e) + p("x") + handler(1) int
+  22:12        (int)(x + b + c + d + e) + p("x") int
+  22:12          (int)(x + b + c + d + e)     int
+  22:17            (x + b + c + d + e)        u64
+  22:18              x + b + c + d + e        u64
+  22:18                x + b + c + d          u64
+  22:18                  x + b + c            u64
+  22:18                    x + b              u64
+  22:18                      x                u64
+  22:22                      b                i32
+  22:26                    c                  unsigned short
+  22:30                  d                    char
+  22:34                e                      long long
+  22:39          p("x")                       int
+  22:39            p                          int (*)(const char *)
+  22:41            "x"                        char *
+  22:48        handler(1)                     int
+  22:48          handler                      int (*)(int)
+  22:56          1                            int
+  22:61      twice(3)                         int
+  22:61        twice                          int (*)(int)
+  22:67        3                              int
+  22:72    (far_away != 0)                    int
+  22:73      far_away != 0                    int
+  22:73        far_away                       void *
+  22:85        0                              int

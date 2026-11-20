@@ -28,7 +28,8 @@
 //                            -emit-c / -emit-h: the file to write
 //   -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread
 //   -static                  for the C compiler (before foo.c-l), written
-//                            after foo.c on its command line
+//                            after foo.c on its command line (-lm is left
+//                            out for Microsoft's C library: it has the math)
 //
 // To look inside clc: -parse (the tree of the file alone), -names (what
 // loading made of every file), -rewrites (the same after every rewrite),
@@ -123,7 +124,8 @@ void usage() {
         "                them stops the program with file:line\n"
         "  -O0 ... -O3, -Os   optimization for the C compiler\n"
         "  -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread\n"
-        "  -static       passed to the C compiler (before file.c-l)\n");
+        "  -static       passed to the C compiler (before file.c-l; -lm is left\n"
+        "                out for Microsoft's C library, which has the math)\n");
 }
 
 // clc -tokens: one line per token: line:col KIND text
@@ -314,6 +316,7 @@ struct Run {
     const char *opt;             // -O2 etc., or NULL
     const char *out_path;        // -o path, or NULL
     str.Buf cflags;              // for the C compiler: " -lm -Wall"
+    bool any_cflags;             // C flags were given (-lm too, if left out)
     int prog_args;               // -run: argv[prog_args..] go to the program
     str.Buf base;                // the path without .c-l (a folder: itself)
     diag.Diags d;
@@ -387,6 +390,11 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
         c.add(prelude);
         c.add(str.from_c(program.BUILTIN_INCLUDES));     // bool, int32_t, size_t, ...
         if (r.prog.checks) c.add("#include <stdio.h>\n#include <stdlib.h>\n");   // their messages
+        if (str.contains(body, "CL_UNUSED_")) {      // static copies of inline functions
+            c.add("#if defined(__GNUC__) || defined(__clang__)\n"
+                  "#define CL_UNUSED_ __attribute__((unused))\n"
+                  "#else\n#define CL_UNUSED_\n#endif\n");
+        }
         if (uses_rotate) emit.helpers(c);
         c.add(body);
     }
@@ -604,11 +612,12 @@ int main(int argc, char **argv) {
         } else if (strcmp(arg, "-checks") == 0) {
             r.prog.checks = true;
         } else if (strncmp(arg, "-M", 2) == 0) {     // -M dir: a library folder
-            const char *dir = arg[2] ? arg + 2 : (i + 1 < argc ? argv[++i] : NULL);
+            char *dir = arg[2] ? argv[i] + 2 : (i + 1 < argc ? argv[++i] : NULL);
             if (!dir) {
                 fprintf(stderr, "clc: -M needs a folder after it\n");
                 return 1;
             }
+            os.slashes(dir);                     // (Windows: \ -> /)
             str.Buf d = {};
             d.add(str.from_c(dir));
             r.prog.lib_dirs.push(d);
@@ -617,9 +626,14 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "clc: -o needs a path after it\n");
                 return 1;
             }
-            r.out_path = argv[++i];
+            os.slashes(argv[++i]);
+            r.out_path = argv[i];
         } else if (c_flag(arg, i + 1 < argc)) {
             int n = c_flag(arg, i + 1 < argc);
+            r.any_cflags = true;
+            if (strcmp(arg, "-lm") == 0 && platform.facts().msvc_lib) {
+                continue;                        // Microsoft's C library has the math
+            }
             for (int k = 0; k < n; k++) {
                 r.cflags.push(' ');
                 os.quote(&r.cflags, str.from_c(argv[i + k]));
@@ -633,7 +647,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "clc: only one input file is allowed\n");
             return 1;
         } else {
-            r.cl_path = arg;
+            os.slashes(argv[i]);                 // clc\main.c-l: clc/main.c-l
+            r.cl_path = argv[i];
         }
     }
     if (!r.cl_path) {
@@ -645,7 +660,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "clc: -o is for building, -emit-c or -emit-h\n");
         return 1;
     }
-    if (r.cflags.len && !building) {
+    if (r.any_cflags && !building) {
         fprintf(stderr, "clc: C compiler flags (like -lm) are only used when building\n");
         return 1;
     }

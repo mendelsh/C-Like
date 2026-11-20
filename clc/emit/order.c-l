@@ -616,11 +616,20 @@ static {
         emit_node(e, n);
     }
 
+    // What makes an inline function a static copy in a .c: the file may
+    // not call it, and clang warns about an unused static function there
+    // (CL_UNUSED_ is __attribute__((unused)), defined at the top of the C
+    // when used; a .h's copies need none).
+    #define STATIC_COPY "static CL_UNUSED_ "
+
     // A function's definition, written the way way says.
     void put_func(Emitter *e, ast.Node *n, int way) {
         start_with_comment(e, n.first);
-        if (way == INLINE_STATIC) e.out.add("static ");
+        if (way == INLINE_STATIC) e.out.add(e.header ? "static " : STATIC_COPY);
+        int saved = e.inline_way;
+        if (way == INLINE_ONE_COPY) e.inline_way = way;      // (its head without inline)
         emit_node(e, n);
+        e.inline_way = saved;
     }
 
     // int f(int a) { ... }  ->  int f(int a);
@@ -630,7 +639,7 @@ static {
             return;                    // old-style: int f(a) int a; { ... }
         }
         start_at(e, n.first);
-        if (way == INLINE_STATIC) e.out.add("static ");
+        if (way == INLINE_STATIC) e.out.add(e.header ? "static " : STATIC_COPY);
         emit_head(e, n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
         e.out.push(';');
     }
@@ -980,6 +989,7 @@ static {
             if (mark_file(files[i]) & HAS_ROTATE) *uses_rotate = true;
             init(&o.em[i], files[i], out, prog.d);
             o.em[i].no_line_marks = header != 0;
+            o.em[i].header = header != 0;
             make_elems(&o, i);
             o.section = 0;               // each file starts in section 0
             make_pieces(&o, i);

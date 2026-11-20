@@ -48,6 +48,22 @@ static {
         }
     }
 
+    // command as the system's shell is given it, with a '\0' after it,
+    // into *out. Windows' cmd /c takes away the first and the last " of a
+    // command that starts with one ("a b" "c" would lose them), so there
+    // the whole command goes in one more pair.
+    void shell_line(str.Str command, str.Buf *out) {
+        out.clear();
+    #if defined(_WIN32)
+        out.push('"');
+        out.add(command);
+        out.push('"');
+    #else
+        out.add(command);
+    #endif
+        out.push('\0');
+    }
+
     // 1: a file, 2: a folder, 0: neither (or not there).
     int what_is(str.Str path) {
         char p[PATH_LEN];
@@ -92,6 +108,25 @@ bool real_path(str.Str path, str.Buf *out) {
 #if defined(_WIN32)
     if (!what_is(path)) return false;
     char full[PATH_LEN];
+    // The name as the file system has it (its case, links followed):
+    // a.c-l and A.c-l are one file, so one path.
+    HANDLE h = CreateFileA(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD n = GetFinalPathNameByHandleA(h, full, sizeof full,
+                                            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        CloseHandle(h);
+        if (n > 0 && n < sizeof full) {
+            if (strncmp(full, "\\\\?\\UNC\\", 8) == 0) {         // \\?\UNC\server\share
+                char unc[PATH_LEN];
+                snprintf(unc, sizeof unc, "//%s", full + 8);
+                set_path(out, unc);
+            } else {
+                set_path(out, strncmp(full, "\\\\?\\", 4) == 0 ? full + 4 : full);
+            }
+            return true;
+        }
+    }
     if (!_fullpath(full, p, sizeof full)) return false;
     set_path(out, full);
     return true;
@@ -157,8 +192,7 @@ int pid() {
 // the FILE * given back (NULL if it can't run). Finish with run_end.
 FILE *run(str.Str command) {
     str.Buf c = {};
-    c.add(command);
-    c.push('\0');
+    shell_line(command, &c);
 #if defined(_WIN32)
     FILE *f = _popen(c.ptr, "r");
 #else
@@ -240,8 +274,7 @@ bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
 // (1 if it didn't exit normally, e.g. it crashed).
 int system_status(str.Str command) {
     str.Buf c = {};
-    c.add(command);
-    c.push('\0');
+    shell_line(command, &c);
     int status = system(c.ptr);
     c.free();
     if (status == -1) return 1;
@@ -257,11 +290,20 @@ int system_status(str.Str command) {
 // in file names and arguments are passed as they are.
 void quote(str.Buf *cmd, str.Str s) {
 #if defined(_WIN32)
+    // As a Windows program reads its arguments: " -> \", and the \ just
+    // before a " (or before the closing one) doubled.
     cmd.push('"');
+    size_t backslashes = 0;
     for (size_t i = 0; i < s.len; i++) {
-        if (s[i] == '"') cmd.add("\\\"");          // " -> \"
-        else cmd.push(s[i]);
+        if (s[i] == '"') {
+            for (size_t k = 0; k < backslashes + 1; k++) cmd.push('\\');
+            backslashes = 0;
+        } else {
+            backslashes = s[i] == '\\' ? backslashes + 1 : 0;
+        }
+        cmd.push(s[i]);
     }
+    for (size_t k = 0; k < backslashes; k++) cmd.push('\\');
     cmd.push('"');
 #else
     cmd.push('\'');
@@ -270,5 +312,44 @@ void quote(str.Buf *cmd, str.Str s) {
         else cmd.push(s[i]);
     }
     cmd.push('\'');
+#endif
+}
+
+// Adds what hides a command's error output to it: " 2>NUL" on Windows,
+// " 2>/dev/null" elsewhere.
+void hide_errors(str.Buf *cmd) {
+#if defined(_WIN32)
+    cmd.add(" 2>NUL");
+#else
+    cmd.add(" 2>/dev/null");
+#endif
+}
+
+// A folder for temporary files into *out (replacing it): Windows' TEMP
+// folder, else TMPDIR or /tmp. false if there is none.
+bool temp_dir(str.Buf *out) {
+#if defined(_WIN32)
+    char buf[MAX_PATH + 1];
+    DWORD n = GetTempPathA(sizeof buf, buf);
+    if (n == 0 || n >= sizeof buf) return false;
+    set_path(out, buf);
+#else
+    const char *t = getenv("TMPDIR");
+    out.clear();
+    out.add(str.from_c(t && *t ? t : "/tmp"));
+#endif
+    while (out.len > 1 && (*out)[out.len - 1] == '/') out.len--;
+    return is_dir(*out);
+}
+
+// A path as clc writes paths: on Windows \ becomes / (C:\a\b.c-l ->
+// C:/a/b.c-l); elsewhere \ is just a character of a name.
+void slashes(char *path) {
+#if defined(_WIN32)
+    for (; *path; path++) {
+        if (*path == '\\') *path = '/';
+    }
+#else
+    (void)path;
 #endif
 }

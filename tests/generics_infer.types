@@ -31,7 +31,7 @@
   15:20  7                                    int
   16:20  5                                    int
   17:16  4                                    int
-  18:24  9                                    int
+  18:20  9                                    int
   19:16  1.5                                  double
   20:17  1                                    int
   20:20  2                                    int
@@ -56,13 +56,13 @@
   24:42        max                            ?
   24:46        big                            uint64_t
   24:51        0                              int
-  25:5   printf("%zu\n", max(n, ul))          int
+  25:5   printf("%zu\n", max(n, up))          int
   25:5     printf                             int (*)(const char *, ...)
   25:12    "%zu\n"                            char *
-  25:21    max(n, ul)                         size_t
+  25:21    max(n, up)                         size_t
   25:21      max                              ?
   25:25      n                                size_t
-  25:28      ul                               unsigned long
+  25:28      up                               uintptr_t
   26:5   printf("%g\n", max(1, 2.5))          int
   26:5     printf                             int (*)(const char *, ...)
   26:12    "%g\n"                             char *

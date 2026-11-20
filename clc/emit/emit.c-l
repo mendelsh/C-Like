@@ -70,8 +70,10 @@ enum {
 enum {
     INLINE_AS_WRITTEN,  // as it is (also: not inline, or static)
     INLINE_STATIC,      // static inline (definition and prototype)
-    INLINE_ONE_COPY,    // prototypes without "inline": C makes one normal
-                        // copy (for C projects, see emit_header)
+    INLINE_ONE_COPY,    // one normal copy: written without "inline" (also
+                        // the definition: with MSVC's rules, clang's on
+                        // Windows too, an inline definition is no copy)
+                        // (for C projects, see emit_header)
 };
 
 struct Emitter {
@@ -89,6 +91,8 @@ struct Emitter {
     size_t generic_name_tok;   // the function's name token
     const char *generic_name;  // "max__int"
     bool no_line_marks;        // a .h for C code: no #line to .c-l files
+    bool header;               // writing a .h (its static inline copies
+                               // need no CL_UNUSED_: they're in a header)
     int inline_way;            // INLINE_...
     diag.Diags *d;
 };
@@ -614,6 +618,11 @@ static {
     }
 
     void emit_node_inner(Emitter *e, ast.Node *n) {
+        if (n.kind == ast.FUNC && e.inline_way == INLINE_ONE_COPY && !(n.flags & NEEDS_REWRITE)) {
+            emit_head(e, n, DECL_NO_INLINE);         // the one copy: no inline
+            copy_tokens(e, n.kids[0].first, n.last + 1);
+            return;
+        }
         if (!(n.flags & NEEDS_REWRITE)) {
             copy_tokens(e, n.first, n.last + 1);
             return;
@@ -669,8 +678,8 @@ static {
         // Copy the tokens between the kids as they are; go into kids that
         // need rewriting.
         size_t next = n.first;
-        if (n.kind == ast.FUNC && (n.flags & ast.CLIKE)) {
-            emit_head(e, n, 0);
+        if (n.kind == ast.FUNC && ((n.flags & ast.CLIKE) || e.inline_way == INLINE_ONE_COPY)) {
+            emit_head(e, n, head_opts(e));
             next = n.kids[0].first;
         }
         if (n.kind == ast.FOR && emit_for_decl(e, n)) {      // { int i; for (; ...
@@ -993,6 +1002,12 @@ void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
     }
     emit_range(e, host, d.names[d.names.len - 1].tail_end, end);   // the ;
     storage.free();
+}
+
+// The options for a function definition's head: without inline for
+// INLINE_ONE_COPY.
+int head_opts(Emitter *e) {
+    return e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0;
 }
 
 // Writes function func's head (up to its body's {).

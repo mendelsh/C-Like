@@ -1,4 +1,10 @@
 #module sys
 #define _FILE_OFFSET_BITS 64     // reserved: not renamed, moved to the top
 #include <sys/types.h>
-int has_bits(void) { return sizeof(off_t) == 8; }
+int has_bits(void) {
+#if defined(_MSC_VER)
+    return 1;      // Microsoft's C library: off_t is 32 bits, whatever this says
+#else
+    return sizeof(off_t) == 8;
+#endif
+}
