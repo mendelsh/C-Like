@@ -1,0 +1,1108 @@
+// The test runner: every test of tests/ (see below), on all processors at
+// once, with no shell: clc and the C compiler are run directly (proc.run).
+// It replaces tests/run.sh, which needed a POSIX shell and was slow on
+// Windows (each program a shell starts there is a slow fork).
+//
+//     make test        (builds it as build/runtests, runs it from the root)
+//
+// Environment: CLC (default build/clc), CC (default cc; cl is MSVC), JOBS
+// (how many at once; default: the processors).
+//
+// A test is either tests/NAME.c-l (one file) or tests/NAME/main.c-l (a
+// folder, for tests with several files), with one or more of (next to the
+// .c-l file):
+//
+//   NAME.out / main.out   the program is compiled with clc and run, and
+//                         what it prints must match this file
+//   NAME.ast              clc -ast output must match this file
+//   NAME.types            clc -types output must match this file (for
+//                         64-bit Linux / macOS: skipped elsewhere)
+//   NAME.h                clc -print-h output must match this file
+//   NAME.decls            clc -decls output must match this file
+//
+// A test whose .c-l file has a line "// needs: gnu" or "// needs: vla" is
+// not built with MSVC (no GNU C, no VLAs).
+//
+// C project tests: tests/NAME/main.c is plain C that uses c-like modules
+// (NAME/x.c-l, or a folder NAME/x/). Each module gets x.c and x.h from
+// clc -emit-c / -emit-h, then the C compiler builds main.c with them and
+// the program's output must match main.out.
+//
+// Error tests: tests/errors/NAME.c-l with tests/errors/NAME.err, the exact
+// error output clc must give for it. A .c-l file in tests/errors/ without
+// a .err is a helper (a module the error tests import).
+//
+// And: cli (clc's command line), checks (-checks), selfhost (clc compiles
+// itself to the same C; bootstrap/clc.c works), decls (every declaration
+// of every .c-l file reads back the same), cl/tokens (the lexer in c-like
+// prints what clc -tokens prints), expand (clc expands macros like the C
+// compiler).
+//
+// Everything made goes into build/tests/, so tests/ stays clean. Line
+// ends don't count (\r\n is \n). The results come out in the same order
+// every time, whatever finishes first.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#import proc
+
+enum {
+    K_TEST,          // tests/NAME.c-l or tests/NAME/main.c-l
+    K_PROJECT,       // tests/NAME/main.c
+    K_CLI,
+    K_CHECKS,
+    K_SELFHOST,
+    K_DECLS,         // one file of decls
+    K_TOKENS_BUILD,  // cl/tokens.c-l built
+    K_TOKENS,        // one file of cl/tokens
+    K_EXPAND,        // one file of expand
+    K_ERROR,         // tests/errors/NAME
+    K_SUMMARY,       // the line of a group (decls, cl/tokens, expand)
+};
+
+enum { R_NONE, R_PASS, R_FAIL };
+enum { G_NONE, G_DECLS, G_TOKENS, G_EXPAND };
+
+struct Job {
+    int kind;
+    int group;           // G_..., for a group's parts and its summary
+    int phase;           // 1, 2 (after all of 1: cl/tokens' files), 0: none
+    str.Buf name;        // the test's name, or the file
+    str.Buf dir;         // a test's folder (tests, tests/NAME)
+    str.Buf base;        // its main file, without .c-l
+    bool folder;         // a folder test
+    size_t index;        // its number (work files of a group's part)
+    str.Buf out;         // what it prints
+    int result;          // R_...
+    int code;            // a group's part: 0 counted, 1 not counted, 2 failed
+    bool done;
+};
+
+// (top-level statics: clc doesn't know a global's type inside static { })
+static [Job]list.List jobs;
+static [size_t]list.List order;          // which job runs first
+static size_t next_job;                  // in order
+static int phase_now;
+static size_t printed;
+static int passed, failed, types_skipped, needs_skipped;
+static str.Buf clc;                      // CLC
+static [char *]list.List cc;             // CC, its words
+static bool msvc;
+static bool types_here;
+static bool tokens_built;
+static char *no_env[..];
+
+#define WORK "build/tests"
+
+static {
+
+    // printf into b
+    void addf(str.Buf *b, const char *fmt, ...) {
+        char fixed[2048];
+        va_list ap;
+        va_start(ap, fmt);
+        int n = vsnprintf(fixed, sizeof fixed, fmt, ap);
+        va_end(ap);
+        if (n < 0) return;
+        if ((size_t)n < sizeof fixed) {
+            b.add(fixed[0..(size_t)n]);
+            return;
+        }
+        char *big = mem.alloc((size_t)n + 1);
+        va_start(ap, fmt);
+        vsnprintf(big, (size_t)n + 1, fmt, ap);
+        va_end(ap);
+        b.add(big[0..(size_t)n]);
+        mem.free(big);
+    }
+
+    // A path made of parts, into a new Buf (as a C string: str.c).
+    str.Buf path_of(const char *fmt, ...) {
+        char p[4096];
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(p, sizeof p, fmt, ap);
+        va_end(ap);
+        str.Buf b = {};
+        b.add(str.from_c(p));
+        str.c(&b);
+        return b;
+    }
+
+    // A file's text with no \r (empty if it isn't there). Free with
+    // .free().
+    str.Buf text_of(const char *path) {
+        str.Buf b = {};
+        char data[..] = file.read_all(str.from_c(path));
+        for (size_t i = 0; i < data.len; i++) {
+            if (data[i] != '\r') b.push(data[i]);
+        }
+        if (data.ptr) mem.free(data.ptr);
+        return b;
+    }
+
+    bool write_text(const char *path, str.Str s) {
+        return file.write_all(str.from_c(path), s);
+    }
+
+    // The file at path, each line with 4 spaces before it, into out (at
+    // most limit lines, 0: all).
+    void add_indented(str.Buf *out, const char *path, size_t limit) {
+        str.Buf t = text_of(path);
+        str.Str rest = t, line;
+        size_t n = 0;
+        while (str.next(&rest, "\n", &line)) {
+            if (limit && n++ >= limit) break;
+            if (!line.len && !rest.len) break;           // (the last \n)
+            out.add("    ");
+            out.add(line);
+            out.push('\n');
+        }
+        t.free();
+    }
+
+    // s's lines into *lines (no \n)
+    void split_lines(str.Str s, [str.Str]list.List *lines) {
+        str.Str rest = s, line;
+        while (rest.len && str.next(&rest, "\n", &line)) lines.push(line);
+    }
+
+    // The lines that differ between want and got, like diff -u, each
+    // with 4 spaces before it, into out.
+    void add_diff(str.Buf *out, const char *want_path, str.Str want, const char *got_path,
+                  str.Str got, size_t limit) {
+        [str.Str]list.List a = {}, b = {};
+        split_lines(want, &a);
+        split_lines(got, &b);
+        size_t first = 0;
+        while (first < a.len && first < b.len && str.eq(a[first], b[first])) first++;
+        size_t ea = a.len, eb = b.len;
+        while (ea > first && eb > first && str.eq(a[ea - 1], b[eb - 1])) {
+            ea--;
+            eb--;
+        }
+        addf(out, "    --- %s\n    +++ %s\n    @@ -%zu +%zu @@\n", want_path, got_path,
+             first + 1, first + 1);
+        size_t shown = 0;
+        for (size_t i = first; i < ea && (!limit || shown < limit); i++, shown++) {
+            addf(out, "    -%.*s\n", (int)a[i].len, a[i].ptr);
+        }
+        for (size_t i = first; i < eb && (!limit || shown < limit); i++, shown++) {
+            addf(out, "    +%.*s\n", (int)b[i].len, b[i].ptr);
+        }
+        a.free();
+        b.free();
+    }
+
+    // Is the file at want the same as the one at got (\r not counted)?
+    // If not: "FAIL name: wrong what" and the diff into j.out.
+    bool check(Job *j, const char *what, const char *want_path, const char *got_path) {
+        str.Buf want = text_of(want_path), got = text_of(got_path);
+        bool same = str.eq(want, got);
+        if (!same) {
+            addf(&j.out, "FAIL %s: wrong %s\n", str.c(&j.name), what);
+            add_diff(&j.out, want_path, want, got_path, got, 0);
+        }
+        want.free();
+        got.free();
+        return same;
+    }
+
+    // Are the files at a and b the same, byte for byte?
+    bool same_files(const char *a, const char *b) {
+        char x[..] = file.read_all(str.from_c(a));
+        char y[..] = file.read_all(str.from_c(b));
+        bool same = x.ptr && y.ptr && str.eq(x, y);
+        if (x.ptr) mem.free(x.ptr);
+        if (y.ptr) mem.free(y.ptr);
+        return same;
+    }
+
+    // --- running programs ---
+
+    void arg([char *]list.List *args, const char *s) {
+        args.push((char *)s);
+    }
+
+    // clc with arguments (up to a NULL), output into out, errors into
+    // err (see proc.run), with env. Its exit code.
+    int run_clc(char *env[..], const char *out, const char *err, ...) {
+        [char *]list.List args = {};
+        arg(&args, str.c(&clc));
+        va_list ap;
+        va_start(ap, err);
+        for (const char *a = va_arg(ap, const char *); a; a = va_arg(ap, const char *)) {
+            arg(&args, a);
+        }
+        va_end(ap);
+        int code = proc.run(args, env, out, err);
+        args.free();
+        return code;
+    }
+
+    // A program (a path, or a name in PATH) with arguments (up to a NULL).
+    int run_prog(const char *out, const char *err, const char *prog, ...) {
+        [char *]list.List args = {};
+        arg(&args, prog);
+        va_list ap;
+        va_start(ap, prog);
+        for (const char *a = va_arg(ap, const char *); a; a = va_arg(ap, const char *)) {
+            arg(&args, a);
+        }
+        va_end(ap);
+        int code = proc.run(args, no_env, out, out == err ? out : err);
+        args.free();
+        return code;
+    }
+
+    // Builds program out from the C files srcs (strict: warnings are
+    // errors; else none), the compiler's messages into log. true if it
+    // built. (MSVC with its own flags.)
+    bool cc_build(bool strict, const char *out, char *srcs[..], const char *log) {
+        [char *]list.List args = {};
+        str.Buf fe = {}, fo = {}, exe = {};
+        if (msvc) {
+            arg(&args, "cl");
+            arg(&args, "-nologo");
+            arg(&args, "-std:c11");
+            if (strict) {
+                arg(&args, "-W4");
+                arg(&args, "-WX");
+            } else {
+                arg(&args, "-w");
+            }
+            fe.add("-Fe");
+            fe.add(str.from_c(out));
+            arg(&args, str.c(&fe));
+            fo.add("-Fo");                           // (its .obj files: next to it)
+            str.Str o = str.from_c(out);
+            size_t slash = o.len;
+            while (slash > 0 && o[slash - 1] != '/') slash--;
+            fo.add(o[0..slash]);
+            arg(&args, str.c(&fo));
+        } else {
+            for (size_t i = 0; i < cc.len; i++) arg(&args, cc[i]);
+            arg(&args, "-std=c11");
+            if (strict) {
+                arg(&args, "-Wall");
+                arg(&args, "-Wextra");
+                arg(&args, "-Werror");
+            } else {
+                arg(&args, "-w");
+            }
+            arg(&args, "-o");
+            exe.add(str.from_c(out));
+        #if defined(_WIN32)
+            exe.add(".exe");                         // (clang doesn't add it)
+        #endif
+            arg(&args, str.c(&exe));
+        }
+        for (size_t i = 0; i < srcs.len; i++) arg(&args, srcs[i]);
+        int code = proc.run(args, no_env, log, log);
+        args.free();
+        fe.free();
+        fo.free();
+        exe.free();
+        return code == 0;
+    }
+
+    // The C compiler's expansion of file in's macros (no line marks) into
+    // file out. (MSVC: its newer preprocessor, the one that does C's.)
+    void cc_expand(const char *in, const char *out) {
+        [char *]list.List args = {};
+        if (msvc) {
+            arg(&args, "cl");
+            arg(&args, "-nologo");
+            arg(&args, "-EP");
+            arg(&args, "-Zc:preprocessor");
+        } else {
+            for (size_t i = 0; i < cc.len; i++) arg(&args, cc[i]);
+            arg(&args, "-E");
+            arg(&args, "-P");
+            arg(&args, "-x");
+            arg(&args, "c");
+        }
+        arg(&args, in);
+        proc.run(args, no_env, out, NULL);
+        args.free();
+    }
+
+    // Does the text of the file at path have a line that starts with
+    // start?
+    bool has_line_start(const char *path, const char *start) {
+        str.Buf t = text_of(path);
+        str.Str rest = t, line;
+        bool found = false;
+        while (!found && str.next(&rest, "\n", &line)) {
+            found = str.starts_with(line, str.from_c(start));
+        }
+        t.free();
+        return found;
+    }
+
+    bool contains_text(const char *path, const char *part) {
+        str.Buf t = text_of(path);
+        bool found = str.contains(t, str.from_c(part));
+        t.free();
+        return found;
+    }
+
+    // --- the tests ---
+
+    void pass_fail(Job *j, bool ok) {
+        j.result = ok ? R_PASS : R_FAIL;
+        if (ok) addf(&j.out, "ok   %s\n", str.c(&j.name));
+    }
+
+    // tests/NAME.c-l or tests/NAME/main.c-l
+    void do_test(Job *j) {
+        const char *name = str.c(&j.name);
+        const char *dir = str.c(&j.dir);
+        const char *base = str.c(&j.base);
+        str.Buf work = path_of(WORK "/%s", name);
+        str.Buf src = path_of("%s/%s.c-l", dir, base);
+        str.Buf want_out = path_of("%s/%s.out", dir, base);
+        str.Buf want_ast = path_of("%s/%s.ast", dir, base);
+        str.Buf want_types = path_of("%s/%s.types", dir, base);
+        str.Buf want_h = path_of("%s/%s.h", dir, base);
+        str.Buf want_decls = path_of("%s/%s.decls", dir, base);
+        str.Buf log = path_of("%s/log", work.ptr);
+        str.Buf got = path_of("%s/got", work.ptr);
+        bool ok = true;
+        if (j.folder) {
+            proc.copy_tree(dir, work.ptr);
+        } else {
+            proc.make_dirs(work.ptr);
+            str.Buf to = path_of("%s/%s.c-l", work.ptr, base);
+            proc.copy_file(src.ptr, to.ptr);
+            to.free();
+        }
+        if (!proc.is_file(want_out.ptr) && !proc.is_file(want_ast.ptr) &&
+            !proc.is_file(want_types.ptr) && !proc.is_file(want_h.ptr) &&
+            !proc.is_file(want_decls.ptr)) {
+            addf(&j.out, "FAIL %s: needs %s/%s.out, .ast, .types, .h or .decls\n", name, dir, base);
+            ok = false;
+        } else if (proc.is_file(want_out.ptr) && msvc &&
+                   (has_line_start(src.ptr, "// needs: gnu") ||
+                    has_line_start(src.ptr, "// needs: vla"))) {
+            proc.lock();
+            needs_skipped++;                 // (MSVC: no GNU C, no VLAs)
+            proc.unlock();
+        } else if (proc.is_file(want_out.ptr)) {
+            str.Buf copy = path_of("%s/%s.c-l", work.ptr, base);
+            str.Buf prog = path_of("%s/%s", work.ptr, base);
+            if (run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL) == 0) {
+                run_prog(got.ptr, got.ptr, prog.ptr, NULL);
+                ok = check(j, "output", want_out.ptr, got.ptr);
+            } else {
+                addf(&j.out, "FAIL %s: does not compile\n", name);
+                add_indented(&j.out, log.ptr, 0);
+                ok = false;
+            }
+            copy.free();
+            prog.free();
+        }
+        if (ok && proc.is_file(want_ast.ptr)) {
+            run_clc(no_env, got.ptr, got.ptr, "-ast", src.ptr, NULL);   // (the tests/ path)
+            ok = check(j, "tree", want_ast.ptr, got.ptr);
+        }
+        if (ok && proc.is_file(want_types.ptr)) {
+            if (!types_here) {
+                proc.lock();
+                types_skipped++;
+                proc.unlock();
+            } else {
+                run_clc(no_env, got.ptr, got.ptr, "-types", src.ptr, NULL);
+                ok = check(j, "types", want_types.ptr, got.ptr);
+            }
+        }
+        if (ok && proc.is_file(want_h.ptr)) {
+            run_clc(no_env, got.ptr, got.ptr, "-print-h", src.ptr, NULL);
+            ok = check(j, ".h", want_h.ptr, got.ptr);
+        }
+        if (ok && proc.is_file(want_decls.ptr)) {
+            run_clc(no_env, got.ptr, got.ptr, "-decls", src.ptr, NULL);
+            ok = check(j, "type trees", want_decls.ptr, got.ptr);
+        }
+        pass_fail(j, ok);
+        work.free();
+        src.free();
+        want_out.free();
+        want_ast.free();
+        want_types.free();
+        want_h.free();
+        want_decls.free();
+        log.free();
+        got.free();
+    }
+
+    // tests/NAME/main.c with modules NAME/x.c-l and NAME/x/
+    void do_project(Job *j) {
+        const char *name = str.c(&j.name);
+        str.Buf work = path_of(WORK "/%s", name);
+        proc.copy_tree(str.c(&j.dir), work.ptr);
+        str.Buf log = path_of("%s/log", work.ptr);
+        str.Buf got = path_of("%s/got", work.ptr);
+        [str.Buf]list.List srcs = {};
+        str.Buf main_c = path_of("%s/main.c", work.ptr);   // (a local: see plan, step 63)
+        srcs.push(main_c);
+        [proc.Entry]list.List entries = {};
+        proc.list_dir(work.ptr, &entries);
+        bool ok = true;
+        for (int dirs = 0; dirs < 2 && ok; dirs++) {         // the .c-l files, then folders
+            for (size_t i = 0; i < entries.len && ok; i++) {
+                proc.Entry *e = &entries[i];
+                if (e.is_dir != (dirs == 1)) continue;
+                if (!e.is_dir && !str.ends_with(e.name, ".c-l")) continue;
+                str.Buf m = path_of("%s/%.*s", work.ptr, (int)e.name.len, e.name.ptr);
+                str.Buf log2 = path_of("%s/log2", work.ptr);
+                if (run_clc(no_env, log.ptr, log.ptr, "-emit-c", m.ptr, NULL) == 0 &&
+                    run_clc(no_env, log2.ptr, log2.ptr, "-emit-h", m.ptr, NULL) == 0) {
+                    size_t n = e.is_dir ? m.len : m.len - 4;     // x.c-l -> x.c
+                    str.Buf c_file = path_of("%.*s.c", (int)n, m.ptr);
+                    srcs.push(c_file);
+                } else {
+                    addf(&j.out, "FAIL %s: clc failed for %s\n", name, m.ptr);
+                    add_indented(&j.out, log.ptr, 0);
+                    add_indented(&j.out, log2.ptr, 0);
+                    ok = false;
+                }
+                m.free();
+                log2.free();
+            }
+        }
+        if (ok) {
+            [char *]list.List names = {};
+            for (size_t i = 0; i < srcs.len; i++) names.push((char *)str.c(&srcs[i]));
+            str.Buf prog = path_of("%s/main", work.ptr);
+            str.Buf want = path_of("%s/main.out", str.c(&j.dir));
+            if (cc_build(true, prog.ptr, names, log.ptr)) {
+                run_prog(got.ptr, got.ptr, prog.ptr, NULL);
+                ok = check(j, "output", want.ptr, got.ptr);
+            } else {
+                addf(&j.out, "FAIL %s: the C project does not compile\n", name);
+                add_indented(&j.out, log.ptr, 0);
+                ok = false;
+            }
+            names.free();
+            prog.free();
+            want.free();
+        }
+        pass_fail(j, ok);
+        for (size_t i = 0; i < srcs.len; i++) srcs[i].free();
+        srcs.free();
+        proc.free_entries(&entries);
+        work.free();
+        log.free();
+        got.free();
+    }
+
+    // clc's command line: -o (the program and its C code go there, not
+    // next to the .c-l file) and flags for the C compiler (-lm, -D, -Wall)
+    void do_cli(Job *j) {
+        proc.make_dirs(WORK "/cli");
+        const char *log = WORK "/cli/log", *got = WORK "/cli/got";
+        char *env[] = { (char *)"CLC_PATH=tests/cli/lib2" };
+        bool built = run_clc(env, log, log, "-o", WORK "/cli/prog", "-O0", "-lm",
+                             "-DGREETING=\"hi\"", "-Wall", "-M", "tests/cli/lib",
+                             "tests/cli/flags.c-l", NULL) == 0 &&
+                     proc.is_file(WORK "/cli/prog.c") && !proc.is_file("tests/cli/flags.c");
+        if (built) {
+            run_prog(got, got, WORK "/cli/prog", "a", NULL);
+            if (check(j, "output", "tests/cli/flags.out", got)) {
+                addf(&j.out, "ok   cli (-o, -lm, -D, -M, CLC_PATH)\n");
+                j.result = R_PASS;
+            } else {
+                j.result = R_FAIL;
+            }
+        } else {
+            addf(&j.out, "FAIL cli: does not build with -o and C flags (or wrote next to the .c-l)\n");
+            add_indented(&j.out, log, 0);
+            j.result = R_FAIL;
+        }
+    }
+
+    // -checks: a bad slice index stops the program with file:line
+    void do_checks(Job *j) {
+        proc.make_dirs(WORK "/checks");
+        const char *log = WORK "/checks/log", *raw = WORK "/checks/raw";
+        const char *got = WORK "/checks/got";
+        if (run_clc(no_env, log, log, "-checks", "-o", WORK "/checks/prog",
+                    "tests/cli/checks.c-l", NULL) != 0) {
+            addf(&j.out, "FAIL checks: does not build with -checks\n");
+            add_indented(&j.out, log, 0);
+            j.result = R_FAIL;
+            return;
+        }
+        run_prog(raw, raw, WORK "/checks/prog", NULL);      // (it aborts)
+        str.Buf t = text_of(raw), keep = {};
+        str.Str rest = t, line;
+        while (rest.len && str.next(&rest, "\n", &line)) {
+            if (str.starts_with(line, "Aborted")) continue;  // (a shell's line)
+            keep.add(line);
+            keep.push('\n');
+        }
+        write_text(got, keep);
+        t.free();
+        keep.free();
+        if (check(j, "output", "tests/cli/checks.out", got)) {
+            addf(&j.out, "ok   checks (-checks)\n");
+            j.result = R_PASS;
+        } else {
+            j.result = R_FAIL;
+        }
+    }
+
+    // clc compiles itself: its sources (clc/) through clc give stage 2 C,
+    // built into clc2; clc2 compiles them again (stage 3), and that must be
+    // the same C as stage 2. clc2 must also write the same C as clc for
+    // every one-file test. bootstrap/clc.c must build, and compile clc's
+    // sources.
+    void do_selfhost(Job *j) {
+        const char *w = WORK "/selfhost";
+        proc.make_dirs(w);
+        const char *log = WORK "/selfhost/log";
+        char *env[] = { (char *)"CLC_HOME=." };
+        bool ok = true;
+        if (run_clc(env, log, log, "-emit-c", "-o", WORK "/selfhost/s2.c", "clc/clc.c-l", NULL) != 0) {
+            addf(&j.out, "FAIL selfhost: clc can't compile itself\n");
+            add_indented(&j.out, log, 5);
+            ok = false;
+        }
+        char *s2[] = { (char *)WORK "/selfhost/s2.c" };
+        if (ok && !cc_build(false, WORK "/selfhost/clc2", s2, log)) {
+            addf(&j.out, "FAIL selfhost: clc built by clc does not build\n");
+            add_indented(&j.out, log, 5);
+            ok = false;
+        }
+        if (ok) {
+            [char *]list.List args = {};
+            arg(&args, WORK "/selfhost/clc2");
+            arg(&args, "-emit-c");
+            arg(&args, "-o");
+            arg(&args, WORK "/selfhost/s3.c");
+            arg(&args, "clc/clc.c-l");
+            proc.run(args, env, NULL, NULL);
+            args.free();
+            if (!same_files(WORK "/selfhost/s2.c", WORK "/selfhost/s3.c")) {
+                addf(&j.out, "FAIL selfhost: clc built by clc writes other C for clc\n");
+                ok = false;
+            }
+        }
+        if (ok) {
+            [proc.Entry]list.List entries = {};
+            proc.list_dir("tests", &entries);
+            for (size_t i = 0; i < entries.len && ok; i++) {
+                if (entries[i].is_dir || !str.ends_with(entries[i].name, ".c-l")) continue;
+                str.Buf t = path_of("tests/%.*s", (int)entries[i].name.len, entries[i].name.ptr);
+                const char *a = WORK "/selfhost/a.c", *b = WORK "/selfhost/b.c";
+                run_clc(env, a, a, "-print-c", t.ptr, NULL);
+                [char *]list.List args = {};
+                arg(&args, WORK "/selfhost/clc2");
+                arg(&args, "-print-c");
+                arg(&args, t.ptr);
+                proc.run(args, env, b, b);
+                args.free();
+                if (!same_files(a, b)) {
+                    addf(&j.out, "FAIL selfhost: clc built by clc writes other C for %s\n", t.ptr);
+                    ok = false;
+                }
+                t.free();
+            }
+            proc.free_entries(&entries);
+        }
+        char *boot[] = { (char *)"bootstrap/clc.c" };
+        if (ok && !cc_build(false, WORK "/selfhost/clc0", boot, log)) {
+            addf(&j.out, "FAIL selfhost: bootstrap/clc.c does not build\n");
+            add_indented(&j.out, log, 5);
+            ok = false;
+        }
+        if (ok) {
+            [char *]list.List args = {};
+            arg(&args, WORK "/selfhost/clc0");
+            arg(&args, "-emit-c");
+            arg(&args, "-o");
+            arg(&args, WORK "/selfhost/s0.c");
+            arg(&args, "clc/clc.c-l");
+            int code = proc.run(args, env, log, log);
+            args.free();
+            if (code != 0) {
+                addf(&j.out, "FAIL selfhost: bootstrap/clc.c can't compile clc (make bootstrap?)\n");
+                add_indented(&j.out, log, 5);
+                ok = false;
+            }
+        }
+        if (ok) addf(&j.out, "ok   selfhost (clc compiles itself to the same C; bootstrap works)\n");
+        j.result = ok ? R_PASS : R_FAIL;
+    }
+
+    // Type trees: every declaration and type of the file is read into a
+    // tree and printed back from it, and must be what was written (clc
+    // -decls: exit code 2 if one is not; 1 for a file that doesn't load).
+    void do_decls(Job *j) {
+        str.Buf log = path_of(WORK "/decls/%zu.log", j.index);
+        int code = run_clc(no_env, NULL, log.ptr, "-decls", str.c(&j.name), NULL);
+        if (code == 2) {
+            addf(&j.out, "FAIL decls: a declaration of %s reads back differently\n", str.c(&j.name));
+            add_indented(&j.out, log.ptr, 5);
+        }
+        j.code = code == 0 ? 0 : code == 2 ? 2 : 1;
+        log.free();
+    }
+
+    // c-like's lexer in c-like (cl/tokens.c-l)
+    void do_tokens_build(Job *j) {
+        const char *log = WORK "/cl/log";
+        proc.copy_tree("cl", WORK "/cl");
+        if (run_clc(no_env, log, log, WORK "/cl/tokens.c-l", NULL) == 0) {
+            tokens_built = true;
+            j.result = R_NONE;
+        } else {
+            addf(&j.out, "FAIL cl/tokens: does not compile\n");
+            add_indented(&j.out, log, 0);
+            j.result = R_FAIL;
+        }
+    }
+
+    // ... must print exactly what clc -tokens prints (tokens, errors and
+    // exit code) for the file
+    void do_tokens(Job *j) {
+        if (!tokens_built) {
+            j.code = 1;
+            return;
+        }
+        const char *f = str.c(&j.name);
+        str.Buf ao = path_of(WORK "/cl/%zu.a.out", j.index), ae = path_of(WORK "/cl/%zu.a.err", j.index);
+        str.Buf bo = path_of(WORK "/cl/%zu.b.out", j.index), be = path_of(WORK "/cl/%zu.b.err", j.index);
+        int ea = run_clc(no_env, ao.ptr, ae.ptr, "-tokens", f, NULL);
+        int eb = run_prog(bo.ptr, be.ptr, WORK "/cl/tokens", f, NULL);
+        bool same = same_files(ao.ptr, bo.ptr) && same_files(ae.ptr, be.ptr) && ea == eb;
+        j.code = same ? 0 : 2;
+        ao.free();
+        ae.free();
+        bo.free();
+        be.free();
+    }
+
+    // A line clc and the C compiler both leave out: # include, module,
+    // import, generic, pragma, line, error, warning (made empty).
+    bool other_hash_line(str.Str line) {
+        size_t i = 0;
+        while (i < line.len && (line[i] == ' ' || line[i] == '\t')) i++;
+        if (i >= line.len || line[i] != '#') return false;
+        i++;
+        while (i < line.len && (line[i] == ' ' || line[i] == '\t')) i++;
+        const char *const words[] = {
+            "include", "module", "import", "generic", "pragma", "line", "error", "warning",
+        };
+        for (size_t k = 0; k < 8; k++) {
+            if (str.starts_with(line[i..], str.from_c(words[k]))) return true;
+        }
+        return false;
+    }
+
+    // The file at from, with those lines empty, into the file at to.
+    void strip_lines(const char *from, const char *to) {
+        char data[..] = file.read_all(str.from_c(from));
+        str.Buf out = {};
+        str.Str rest = data, line;
+        while (rest.len && str.next(&rest, "\n", &line)) {
+            if (!other_hash_line(line)) out.add(line);
+            out.push('\n');
+        }
+        write_text(to, out);
+        out.free();
+        if (data.ptr) mem.free(data.ptr);
+    }
+
+    // clc -tokens of the file at from, without each line's line:col, into
+    // the file at to.
+    void tokens_of(const char *from, const char *to, const char *raw) {
+        run_clc(no_env, raw, raw, "-tokens", from, NULL);
+        str.Buf t = text_of(raw), out = {};
+        str.Str rest = t, line;
+        while (rest.len && str.next(&rest, "\n", &line)) {
+            size_t i = 0;
+            while (i < line.len && line[i] == ' ') i++;
+            size_t d = i;
+            while (i < line.len && line[i] >= '0' && line[i] <= '9') i++;
+            if (i > d && i < line.len && line[i] == ':') {
+                size_t e = ++i;
+                while (i < line.len && line[i] >= '0' && line[i] <= '9') i++;
+                size_t s = i;
+                while (i < line.len && line[i] == ' ') i++;
+                if (i > e && i > s) line = line[i..];    // ^ *[0-9]+:[0-9]+ +
+            }
+            out.add(line);
+            out.push('\n');
+        }
+        write_text(to, out);
+        t.free();
+        out.free();
+    }
+
+    // Macro expansion (clc -expand): the C compiler's own expansion of the
+    // file must make the same tokens as its expansion of the file clc
+    // expanded first. (A file that says "expand: more than C" uses what C
+    // can't do, like a , in a block given to a macro.)
+    void do_expand(Job *j) {
+        const char *f = str.c(&j.name);
+        j.code = 1;
+        if (contains_text(f, "expand: more than C")) return;
+        str.Buf w = path_of(WORK "/expand/%zu", j.index);
+        proc.make_dirs(w.ptr);
+        str.Buf b_txt = path_of("%s/b.txt", w.ptr), a_raw = path_of("%s/a.raw", w.ptr);
+        if (run_clc(no_env, b_txt.ptr, NULL, "-expand", f, NULL) != 0) {
+            w.free();
+            b_txt.free();
+            a_raw.free();
+            return;
+        }
+        char *env[] = { (char *)"CLC_NO_EXPAND=1" };
+        run_clc(env, a_raw.ptr, NULL, "-expand", f, NULL);
+        str.Buf in = path_of("%s/in.c", w.ptr), raw = path_of("%s/raw", w.ptr);
+        str.Buf tok[2];
+        for (int x = 0; x < 2; x++) {
+            const char *name = x == 0 ? "a" : "b";
+            strip_lines(x == 0 ? a_raw.ptr : b_txt.ptr, in.ptr);
+            str.Buf cl = path_of("%s/%s.c-l", w.ptr, name);
+            cc_expand(in.ptr, cl.ptr);
+            tok[x] = path_of("%s/%s.tok", w.ptr, name);
+            tokens_of(cl.ptr, tok[x].ptr, raw.ptr);
+            cl.free();
+        }
+        j.code = 0;
+        if (!same_files(tok[0].ptr, tok[1].ptr)) {
+            j.code = 2;
+            addf(&j.out, "FAIL expand: clc expands the macros of %s not like cc -E\n", f);
+            str.Buf a = text_of(tok[0].ptr), b = text_of(tok[1].ptr);
+            add_diff(&j.out, tok[0].ptr, a, tok[1].ptr, b, 10);
+            a.free();
+            b.free();
+        }
+        w.free();
+        b_txt.free();
+        a_raw.free();
+        in.free();
+        raw.free();
+        tok[0].free();
+        tok[1].free();
+    }
+
+    // tests/errors/NAME.c-l: -print-c (no files written, no C compiler)
+    // must fail with exactly NAME.err
+    void do_error(Job *j) {
+        const char *name = str.c(&j.name);
+        str.Buf w = path_of(WORK "/%s", name);
+        proc.make_dirs(w.ptr);
+        str.Buf src = path_of("tests/%s.c-l", name), want = path_of("tests/%s.err", name);
+        str.Buf got = path_of("%s/stderr", w.ptr);
+        if (run_clc(no_env, NULL, got.ptr, "-print-c", src.ptr, NULL) == 0) {
+            addf(&j.out, "FAIL %s: compiled, but should give an error\n", name);
+            j.result = R_FAIL;
+        } else {
+            pass_fail(j, check(j, "error message", want.ptr, got.ptr));
+        }
+        w.free();
+        src.free();
+        want.free();
+        got.free();
+    }
+
+    void do_job(Job *j) {
+        switch (j.kind) {
+        case K_TEST: do_test(j); break;
+        case K_PROJECT: do_project(j); break;
+        case K_CLI: do_cli(j); break;
+        case K_CHECKS: do_checks(j); break;
+        case K_SELFHOST: do_selfhost(j); break;
+        case K_DECLS: do_decls(j); break;
+        case K_TOKENS_BUILD: do_tokens_build(j); break;
+        case K_TOKENS: do_tokens(j); break;
+        case K_EXPAND: do_expand(j); break;
+        case K_ERROR: do_error(j); break;
+        default: break;
+        }
+    }
+
+    void worker(void *unused) {
+        (void)unused;
+        for (;;) {
+            proc.lock();
+            while (next_job < order.len && jobs[order[next_job]].phase != phase_now) next_job++;
+            if (next_job >= order.len) {
+                proc.unlock();
+                return;
+            }
+            Job *j = &jobs[order[next_job++]];
+            proc.unlock();
+            do_job(j);
+            proc.lock();
+            j.done = true;
+            proc.unlock();
+        }
+    }
+
+    // A group's line (decls, cl/tokens, expand), from its parts before it.
+    void summarize(Job *s, size_t at) {
+        size_t counted = 0;
+        bool ok = true;
+        Job *first_bad = NULL;
+        for (size_t i = 0; i < at; i++) {
+            Job *p = &jobs[i];
+            if (p.group != s.group || p.kind == K_SUMMARY || p.kind == K_TOKENS_BUILD) continue;
+            if (p.code == 0) counted++;
+            if (p.code == 2) {
+                ok = false;
+                if (!first_bad) first_bad = p;
+            }
+        }
+        if (s.group == G_DECLS) {               // (each bad file said so itself)
+            if (ok && counted > 150) {
+                addf(&s.out, "ok   decls (every declaration of %zu files reads back the same)\n", counted);
+            } else if (ok) {
+                addf(&s.out, "FAIL decls: only %zu files could be read\n", counted);
+            }
+            s.result = ok && counted > 150 ? R_PASS : R_FAIL;
+        } else if (s.group == G_TOKENS) {
+            if (!tokens_built) {
+                s.result = R_NONE;              // (the build said FAIL)
+            } else if (ok) {
+                addf(&s.out, "ok   cl/tokens (same as clc -tokens on every .c-l file)\n");
+                s.result = R_PASS;
+            } else {
+                addf(&s.out, "FAIL cl/tokens: differs from clc -tokens for %s\n", str.c(&first_bad.name));
+                s.result = R_FAIL;
+            }
+        } else {
+            if (!ok) {
+                s.out.add(first_bad.out);
+            } else if (counted > 100) {
+                addf(&s.out, "ok   expand (macros like cc -E on %zu .c-l files)\n", counted);
+            } else {
+                addf(&s.out, "FAIL expand: only %zu files could be compared\n", counted);
+            }
+            s.result = ok && counted > 100 ? R_PASS : R_FAIL;
+        }
+    }
+
+    // Prints the jobs that are done, in order (up to the first not done).
+    void print_ready() {
+        proc.lock();
+        while (printed < jobs.len && jobs[printed].done) {
+            Job *j = &jobs[printed];
+            if (j.kind == K_SUMMARY) summarize(j, printed);
+            if ((j.group != G_TOKENS && j.group != G_EXPAND) || j.kind == K_SUMMARY ||
+                j.kind == K_TOKENS_BUILD) {
+                str.print(j.out);                // (a part of those says it in the summary)
+            }
+            if (j.result == R_PASS) passed++;
+            if (j.result == R_FAIL) failed++;
+            printed++;
+        }
+        fflush(stdout);
+        proc.unlock();
+    }
+
+    Job *add_job(int kind, int group, int phase, str.Str name) {
+        Job j = {};
+        j.kind = kind;
+        j.group = group;
+        j.phase = phase;
+        j.name.add(name);
+        j.index = jobs.len;
+        j.done = phase == 0;
+        jobs.push(j);
+        return &jobs[jobs.len - 1];
+    }
+
+    // Every .c-l file in folder dir and the ones in it, into *out.
+    void find_cl(const char *dir, [str.Buf]list.List *out) {
+        [proc.Entry]list.List entries = {};
+        proc.list_dir(dir, &entries);
+        for (size_t i = 0; i < entries.len; i++) {
+            str.Buf p = path_of("%s/%.*s", dir, (int)entries[i].name.len, entries[i].name.ptr);
+            if (entries[i].is_dir) {
+                find_cl(p.ptr, out);
+                p.free();
+            } else if (str.ends_with(entries[i].name, ".c-l")) {
+                out.push(p);
+            } else {
+                p.free();
+            }
+        }
+        proc.free_entries(&entries);
+    }
+
+    int by_path(const void *a, const void *b) {
+        return str.cmp(*(const str.Buf *)a, *(const str.Buf *)b);
+    }
+
+    void make_jobs() {
+        [proc.Entry]list.List tests = {};
+        proc.list_dir("tests", &tests);
+        // one-file tests
+        for (size_t i = 0; i < tests.len; i++) {
+            proc.Entry *e = &tests[i];
+            if (e.is_dir || !str.ends_with(e.name, ".c-l")) continue;
+            Job *j = add_job(K_TEST, G_NONE, 1, e.name[0..e.name.len - 4]);
+            j.dir.add("tests");
+            j.base.add(j.name);
+        }
+        // folder tests and C projects
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t i = 0; i < tests.len; i++) {
+                proc.Entry *e = &tests[i];
+                if (!e.is_dir) continue;
+                str.Buf mainf = path_of("tests/%.*s/%s", (int)e.name.len, e.name.ptr,
+                                        pass == 0 ? "main.c-l" : "main.c");
+                if (proc.is_file(mainf.ptr)) {
+                    Job *j = add_job(pass == 0 ? K_TEST : K_PROJECT, G_NONE, 1, e.name);
+                    j.dir.add("tests/");
+                    j.dir.add(e.name);
+                    j.base.add("main");
+                    j.folder = true;
+                }
+                mainf.free();
+            }
+        }
+        proc.free_entries(&tests);
+        add_job(K_CLI, G_NONE, 1, "cli");
+        add_job(K_CHECKS, G_NONE, 1, "checks");
+        add_job(K_SELFHOST, G_NONE, 1, "selfhost");
+
+        [str.Buf]list.List all = {};
+        find_cl("tests", &all);
+        find_cl("cl", &all);
+        find_cl("std", &all);
+        find_cl("clc", &all);
+        qsort(all.ptr, all.len, sizeof(str.Buf), by_path);
+        proc.make_dirs(WORK "/decls");
+        for (size_t i = 0; i < all.len; i++) add_job(K_DECLS, G_DECLS, 1, all[i]);
+        add_job(K_SUMMARY, G_DECLS, 0, "decls");
+        add_job(K_TOKENS_BUILD, G_TOKENS, 1, "cl/tokens");
+        for (size_t i = 0; i < all.len; i++) add_job(K_TOKENS, G_TOKENS, 2, all[i]);
+        add_job(K_SUMMARY, G_TOKENS, 0, "cl/tokens");
+        for (size_t i = 0; i < all.len; i++) {
+            if (str.starts_with(all[i], "tests/errors/")) continue;
+            add_job(K_EXPAND, G_EXPAND, 1, all[i]);
+        }
+        add_job(K_SUMMARY, G_EXPAND, 0, "expand");
+        for (size_t i = 0; i < all.len; i++) all[i].free();
+        all.free();
+
+        // error tests
+        [proc.Entry]list.List errs = {};
+        proc.list_dir("tests/errors", &errs);
+        for (size_t i = 0; i < errs.len; i++) {
+            str.Str n = errs[i].name;
+            if (errs[i].is_dir || !str.ends_with(n, ".err")) continue;
+            str.Buf name = path_of("errors/%.*s", (int)(n.len - 4), n.ptr);
+            add_job(K_ERROR, G_NONE, 1, name);
+            name.free();
+        }
+        proc.free_entries(&errs);
+
+        // the slow ones first (they run while the rest do)
+        for (int k = 0; k < 2; k++) {
+            for (size_t i = 0; i < jobs.len; i++) {
+                int kind = jobs[i].kind;
+                bool slow = kind == K_SELFHOST || kind == K_TOKENS_BUILD || kind == K_PROJECT ||
+                            kind == K_CLI || kind == K_CHECKS;
+                if (slow == (k == 0)) order.push(i);
+            }
+        }
+    }
+
+    // Are the .types files' platform's facts (64-bit Linux / macOS) this
+    // compiler's?
+    bool facts_here() {
+        const char *f = WORK "/facts.txt";
+        run_clc(no_env, f, f, "-facts", NULL);
+        str.Buf t = text_of(f);
+        bool sizes = str.contains(t, "int 4, long 8, long long 8, pointer 8");
+        bool sign = false;
+        size_t at = str.find(t, "char:");
+        if (at != str.NONE) {
+            str.Str rest = str.trim_start(t[at + 5..]);
+            sign = str.starts_with(rest, "signed");
+        }
+        t.free();
+        return sizes && sign;
+    }
+
+    // Runs the jobs of phase p, printing what is done as it goes.
+    void run_phase(int p, int threads) {
+        bool any = false;
+        for (size_t i = 0; i < jobs.len; i++) any = any || jobs[i].phase == p;
+        if (!any) return;
+        phase_now = p;
+        next_job = 0;
+        if (!proc.start_threads(threads, worker, NULL)) {
+            worker(NULL);                        // (no threads: here)
+        } else {
+            for (;;) {
+                print_ready();
+                proc.lock();
+                bool all_done = true;
+                for (size_t i = 0; i < jobs.len && all_done; i++) {
+                    if (jobs[i].phase == p && !jobs[i].done) all_done = false;
+                }
+                proc.unlock();
+                if (all_done) break;
+                proc.sleep_ms(20);
+            }
+            proc.join_threads();
+        }
+        print_ready();
+    }
+
+}
+
+int main(void) {
+    proc.quiet_crashes();
+    proc.set_env("CLC_CACHE", "build/cache");    // (not ~/.cache/clc)
+    const char *c = getenv("CLC");
+    clc.add(str.from_c(c && *c ? c : "build/clc"));
+    const char *cc_env = getenv("CC");
+    static char cc_words[1024];
+    snprintf(cc_words, sizeof cc_words, "%s", cc_env && *cc_env ? cc_env : "cc");
+    for (char *w = strtok(cc_words, " "); w; w = strtok(NULL, " ")) cc.push(w);
+    str.Str first = str.from_c(cc[0]);
+    size_t slash = first.len;
+    while (slash > 0 && first[slash - 1] != '/' && first[slash - 1] != '\\') slash--;
+    str.Str base = first[slash..];
+    msvc = str.eq(base, "cl") || str.eq(base, "cl.exe") || str.eq(base, "CL.EXE");
+
+    proc.remove_tree(WORK);
+    proc.make_dirs(WORK);
+    types_here = facts_here();               // (and the facts cached, first)
+    make_jobs();
+    const char *n_env = getenv("JOBS");
+    int threads = n_env && atoi(n_env) > 0 ? atoi(n_env) : proc.cpus();
+    run_phase(1, threads);
+    run_phase(2, threads);
+    print_ready();
+
+    str.Buf notes = {};
+    if (types_skipped) {
+        addf(&notes, "%d .types checks skipped: they are for 64-bit Linux / macOS", types_skipped);
+    }
+    if (needs_skipped) {
+        if (notes.len) notes.add("; ");
+        addf(&notes, "%d programs not built: they need GNU C or VLAs, MSVC has neither", needs_skipped);
+    }
+    if (notes.len) {
+        printf("%d passed, %d failed (%.*s)\n", passed, failed, (int)notes.len, notes.ptr);
+    } else {
+        printf("%d passed, %d failed\n", passed, failed);
+    }
+    notes.free();
+    return failed ? 1 : 0;
+}

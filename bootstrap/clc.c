@@ -11975,7 +11975,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__size_t__hash_eq_c
 // It replaces the text and tokens of the files that use such macros.
 // false on an error (in d).
 _Bool cl_module_macro_expand_macros(cl_module_program_Program *prog, slice__cl_module_program_File_p files, cl_module_diag_Diags *d) {
-    // (to compare with the C compiler's own expansion: tests/run.sh)
+    // (to compare with the C compiler's own expansion: tests/runner)
     if (getenv("CLC_NO_EXPAND")) return true;
     cl_module_macro_Table tab = {};
     tab.index = cl_module_std_map_create_map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(64, NULL);
@@ -25724,7 +25724,7 @@ enum Mode {
     MODE_EMIT_H,    // only write a module's .h (for C code)
     MODE_PRINT_H,   // only print it
 }; typedef enum Mode Mode;
-#line 396 "clc/clc.c-l"
+#line 409 "clc/clc.c-l"
 // What clc was asked to do.
 struct Run {
     Mode mode;
@@ -25745,27 +25745,29 @@ struct Run {
 int c_flag(const char *arg, bool has_next);
 #line 103 "clc/clc.c-l"
 void msvc_flag(Run *r, const char *flag, const char *value);
-#line 151 "clc/clc.c-l"
+#line 150 "clc/clc.c-l"
+void add_exe(cl_module_std_str_Buf *path);
+#line 163 "clc/clc.c-l"
 void msvc_command(Run *r, cl_module_std_str_Str program_path, cl_module_std_str_Str c_path, cl_module_std_str_Buf *cmd);
-#line 180 "clc/clc.c-l"
+#line 193 "clc/clc.c-l"
 void usage();
-#line 216 "clc/clc.c-l"
+#line 229 "clc/clc.c-l"
 void print_tokens(slice__cl_module_text_Token toks, cl_module_std_str_Buf *out);
-#line 228 "clc/clc.c-l"
+#line 241 "clc/clc.c-l"
 void add_marks(cl_module_ast_Node *n, slice__cl_module_text_Token toks, cl_module_std_str_Buf *out);
-#line 256 "clc/clc.c-l"
+#line 269 "clc/clc.c-l"
 void print_names(cl_module_program_Program *prog, bool rewrites, cl_module_std_str_Buf *out);
-#line 379 "clc/clc.c-l"
+#line 392 "clc/clc.c-l"
 bool write_out(FILE *out, cl_module_std_str_Str s);
-#line 385 "clc/clc.c-l"
+#line 398 "clc/clc.c-l"
 bool write_file(cl_module_std_str_Str path, cl_module_std_str_Str s);
-#line 415 "clc/clc.c-l"
+#line 428 "clc/clc.c-l"
 int print_loaded(Run *r, cl_module_program_File *root);
-#line 453 "clc/clc.c-l"
+#line 466 "clc/clc.c-l"
 bool make_c(Run *r, cl_module_program_File *root, cl_module_std_str_Buf *c);
-#line 493 "clc/clc.c-l"
+#line 506 "clc/clc.c-l"
 int compile(Run *r, int argc, char **argv);
-#line 658 "clc/clc.c-l"
+#line 672 "clc/clc.c-l"
 int main(int argc, char **argv);
 #line 78 "clc/clc.c-l"
 // A flag for the C compiler (written before file.c-l): -lm, -L dir, -I
@@ -25838,6 +25840,18 @@ void msvc_flag(Run *r, const char *flag, const char *value) {
     arg = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(arg);
 }
 #line 148 "clc/clc.c-l"
+// On Windows a program's file is name.exe, and clang doesn't add the .exe
+// (gcc and MSVC do): path gets it if its name has no extension.
+void add_exe(cl_module_std_str_Buf *path) {
+#if defined(_WIN32)
+    size_t i = path->len;
+    while (i > 0 && (*path).ptr[i - 1] != '/' && (*path).ptr[i - 1] != '.') i--;
+    if (i == 0 || (*path).ptr[i - 1] != '.') *(path) = cl_module_std_str_add(*path, slice_of__const_char(".exe", sizeof(".exe") - 1, 0, SIZE_MAX));
+#else
+    (void)path;
+#endif
+}
+#line 160 "clc/clc.c-l"
 // The rest of MSVC's command after cl: cl /nologo /std:c11 /O2 ...
 // /Fe:foo /Fo:foo.obj foo.c foo.lib /link ... (cl's names for gcc's -o
 // and -O2; foo becomes foo.exe).
@@ -25857,7 +25871,8 @@ void msvc_command(Run *r, cl_module_std_str_Str program_path, cl_module_std_str_
     cl_module_os_quote(cmd, slice_const__char(a));
     a = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(a);
     a = cl_module_std_str_add(a, slice_of__const_char("/Fo:", sizeof("/Fo:") - 1, 0, SIZE_MAX));
-    a = cl_module_std_str_add(a, program_path);
+    bool exe = cl_module_std_str_ends_with(program_path, slice_of__const_char(".exe", sizeof(".exe") - 1, 0, SIZE_MAX));
+    a = cl_module_std_str_add(a, slice_part__const_char(program_path, 0, exe ? program_path.len - 4 : program_path.len));
     a = cl_module_std_str_add(a, slice_of__const_char(".obj", sizeof(".obj") - 1, 0, SIZE_MAX));
     *(cmd) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*cmd, ' ');
     cl_module_os_quote(cmd, slice_const__char(a));
@@ -25869,7 +25884,7 @@ void msvc_command(Run *r, cl_module_std_str_Str program_path, cl_module_std_str_
         *(cmd) = cl_module_std_str_add(*cmd, slice_const__char(r->msvc_link));
     }
 }
-#line 180 "clc/clc.c-l"
+#line 193 "clc/clc.c-l"
 void usage() {
     fprintf(stderr,
         "usage: clc [option] <file.c-l>\n"
@@ -25904,7 +25919,7 @@ void usage() {
         "  -static       passed to the C compiler (before file.c-l; -lm is left\n"
         "                out for Microsoft's C library, which has the math)\n");
 }
-#line 215 "clc/clc.c-l"
+#line 228 "clc/clc.c-l"
 // clc -tokens: one line per token: line:col KIND text
 void print_tokens(slice__cl_module_text_Token toks, cl_module_std_str_Buf *out) {
     for (size_t i = 0; i < toks.len; i++) {
@@ -25916,7 +25931,7 @@ void print_tokens(slice__cl_module_text_Token toks, cl_module_std_str_Buf *out) 
         *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, '\n');
     }
 }
-#line 227 "clc/clc.c-l"
+#line 240 "clc/clc.c-l"
 // The nodes of the tree under n that have a mark (c-like, no room).
 void add_marks(cl_module_ast_Node *n, slice__cl_module_text_Token toks, cl_module_std_str_Buf *out) {
     const cl_module_text_Token *t = &toks.ptr[n->first];
@@ -25943,7 +25958,7 @@ void add_marks(cl_module_ast_Node *n, slice__cl_module_text_Token toks, cl_modul
         if (n->defaults.ptr[i]) add_marks(n->defaults.ptr[i], toks, out);
     }
 }
-#line 254 "clc/clc.c-l"
+#line 267 "clc/clc.c-l"
 // clc -names: what loading made of every file; -rewrites: the same after
 // every rewrite, with the generics' versions
 void print_names(cl_module_program_Program *prog, bool rewrites, cl_module_std_str_Buf *out) {
@@ -26067,13 +26082,13 @@ void print_names(cl_module_program_Program *prog, bool rewrites, cl_module_std_s
     }
     *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, '\n');
 }
-#line 378 "clc/clc.c-l"
+#line 391 "clc/clc.c-l"
 // Writes s to out (false if it couldn't all be written).
 bool write_out(FILE *out, cl_module_std_str_Str s) {
     if (s.len == 0) return true;
     return fwrite(s.ptr, 1, s.len, out) == s.len;
 }
-#line 384 "clc/clc.c-l"
+#line 397 "clc/clc.c-l"
 // s into the file at path (made or replaced). false if it can't.
 bool write_file(cl_module_std_str_Str path, cl_module_std_str_Str s) {
     cl_module_std_str_Buf p = { 0, 0 };
@@ -26085,7 +26100,7 @@ bool write_file(cl_module_std_str_Str path, cl_module_std_str_Str s) {
     if (f && fclose(f) != 0) ok = false;
     return ok;
 }
-#line 413 "clc/clc.c-l"
+#line 426 "clc/clc.c-l"
 // After loading: everything but the C (-types, -decls, -expand, -names,
 // -rewrites, -ast): its exit code, or -1 if it is not one of those.
 int print_loaded(Run *r, cl_module_program_File *root) {
@@ -26123,7 +26138,7 @@ int print_loaded(Run *r, cl_module_program_File *root) {
     out = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(out);
     return status;
 }
-#line 451 "clc/clc.c-l"
+#line 464 "clc/clc.c-l"
 // The C of the program (or of a module, for a C project) into *c. false
 // on an error.
 bool make_c(Run *r, cl_module_program_File *root, cl_module_std_str_Buf *c) {
@@ -26165,7 +26180,7 @@ bool make_c(Run *r, cl_module_program_File *root, cl_module_std_str_Buf *c) {
     body = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(body);
     return ok;
 }
-#line 493 "clc/clc.c-l"
+#line 506 "clc/clc.c-l"
 int compile(Run *r, int argc, char **argv) {
     // -tokens / -parse / -expand with CLC_NO_EXPAND: this file alone
     if (r->mode == MODE_TOKENS || r->mode == MODE_PARSE ||
@@ -26279,6 +26294,7 @@ int compile(Run *r, int argc, char **argv) {
         return 1;
     }
     c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
+    if (r->mode == MODE_BUILD || r->mode == MODE_RUN) add_exe(&program_path);
 
     int status = 0;
     if (r->mode == MODE_BUILD || r->mode == MODE_RUN) {
@@ -26330,7 +26346,7 @@ int compile(Run *r, int argc, char **argv) {
     c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c_path);
     return status;
 }
-#line 658 "clc/clc.c-l"
+#line 672 "clc/clc.c-l"
 int main(int argc, char **argv) {
     Run r = {};
     r.mode = MODE_BUILD;

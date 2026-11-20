@@ -1,5 +1,5 @@
 // Plain C macros, expanded by clc: the result must be what the C compiler
-// itself makes (tests/run.sh compares the two on every test file).
+// itself makes (tests/runner compares the two on every test file).
 #include <stdio.h>
 #include <string.h>
 

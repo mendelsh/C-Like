@@ -972,7 +972,7 @@ static {
 // It replaces the text and tokens of the files that use such macros.
 // false on an error (in d).
 bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d) {
-    // (to compare with the C compiler's own expansion: tests/run.sh)
+    // (to compare with the C compiler's own expansion: tests/runner)
     if (getenv("CLC_NO_EXPAND")) return true;
     Table tab = {};
     tab.index = map.create_map();

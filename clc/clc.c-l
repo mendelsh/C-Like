@@ -145,6 +145,18 @@ void msvc_flag(Run *r, const char *flag, const char *value) {
     arg.free();
 }
 
+// On Windows a program's file is name.exe, and clang doesn't add the .exe
+// (gcc and MSVC do): path gets it if its name has no extension.
+void add_exe(str.Buf *path) {
+#if defined(_WIN32)
+    size_t i = path.len;
+    while (i > 0 && (*path)[i - 1] != '/' && (*path)[i - 1] != '.') i--;
+    if (i == 0 || (*path)[i - 1] != '.') path.add(".exe");
+#else
+    (void)path;
+#endif
+}
+
 // The rest of MSVC's command after cl: cl /nologo /std:c11 /O2 ...
 // /Fe:foo /Fo:foo.obj foo.c foo.lib /link ... (cl's names for gcc's -o
 // and -O2; foo becomes foo.exe).
@@ -164,7 +176,8 @@ void msvc_command(Run *r, str.Str program_path, str.Str c_path, str.Buf *cmd) {
     os.quote(cmd, a);
     a.clear();
     a.add("/Fo:");
-    a.add(program_path);
+    bool exe = str.ends_with(program_path, ".exe");
+    a.add(program_path[0..exe ? program_path.len - 4 : program_path.len]);
     a.add(".obj");
     cmd.push(' ');
     os.quote(cmd, a);
@@ -603,6 +616,7 @@ int compile(Run *r, int argc, char **argv) {
         return 1;
     }
     c.free();
+    if (r.mode == MODE_BUILD || r.mode == MODE_RUN) add_exe(&program_path);
 
     int status = 0;
     if (r.mode == MODE_BUILD || r.mode == MODE_RUN) {

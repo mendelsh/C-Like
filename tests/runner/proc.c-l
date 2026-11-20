@@ -1,0 +1,503 @@
+// proc: what the test runner needs from the system, for POSIX systems
+// (Linux, macOS, the BSDs) and Windows: running a program without a shell
+// (its output into files), worker threads and a lock, and files and
+// folders (list, copy, remove).
+#module proc
+
+// posix_spawn, nanosleep, setenv are POSIX, not plain C.
+#define _XOPEN_SOURCE 700
+// MSVC calls fopen, getenv "unsafe" (warning C4996); they're C's.
+#define _CRT_SECURE_NO_WARNINGS
+
+#import std/str
+#import std/list
+#import std/file
+#import std/mem
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <process.h>
+#include <direct.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <pthread.h>
+#include <dirent.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <sys/resource.h>
+#endif
+
+typedef void (*Work)(void *arg);
+
+// A name in a folder (list_dir).
+struct Entry {
+    str.Buf name;
+    bool is_dir;
+};
+
+#define MAX_THREADS 64
+
+// (top-level statics: clc doesn't know a global's type inside static { })
+static Work thread_work;
+static void *thread_arg;
+static int thread_count;
+#if defined(_WIN32)
+static HANDLE threads[MAX_THREADS];
+static SRWLOCK the_lock = SRWLOCK_INIT;
+#else
+static pthread_t threads[MAX_THREADS];
+static pthread_mutex_t the_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static {
+
+    // Is name (up to its =) the same as entry's name (before its =)?
+    // Windows' names don't care about case.
+    bool same_name(const char *entry, const char *name) {
+        size_t n = strcspn(name, "=");
+        if (strncmp(entry, name, n) != 0 && !same_letters(entry, name, n)) return false;
+        return entry[n] == '=';
+    }
+
+    bool same_letters(const char *a, const char *b, size_t n) {
+    #if defined(_WIN32)
+        for (size_t i = 0; i < n; i++) {
+            char x = a[i], y = b[i];
+            if (x >= 'a' && x <= 'z') x = (char)(x - 'a' + 'A');
+            if (y >= 'a' && y <= 'z') y = (char)(y - 'a' + 'A');
+            if (x != y || !x) return false;
+        }
+        return true;
+    #else
+        (void)a;
+        (void)b;
+        (void)n;
+        return false;
+    #endif
+    }
+
+    // Is entry ("NAME=value") replaced by one of env?
+    bool replaced(const char *entry, char *env[..]) {
+        for (size_t i = 0; i < env.len; i++) {
+            if (same_name(entry, env[i])) return true;
+        }
+        return false;
+    }
+
+#if defined(_WIN32)
+    // s as one argument of a Windows command line (how a program reads
+    // its arguments: " -> \", the \ just before a " doubled).
+    void quote(str.Buf *cmd, const char *s) {
+        cmd.push('"');
+        size_t backslashes = 0;
+        for (; *s; s++) {
+            if (*s == '"') {
+                for (size_t k = 0; k < backslashes + 1; k++) cmd.push('\\');
+                backslashes = 0;
+            } else {
+                backslashes = *s == '\\' ? backslashes + 1 : 0;
+            }
+            cmd.push(*s);
+        }
+        for (size_t k = 0; k < backslashes; k++) cmd.push('\\');
+        cmd.push('"');
+    }
+
+    int by_name(const void *a, const void *b) {
+        return _stricmp(*(char *const *)a, *(char *const *)b);
+    }
+
+    // The environment block for CreateProcess: ours, with env's names
+    // replaced (sorted, as Windows wants it), into *block.
+    void env_block(char *env[..], str.Buf *block) {
+        [char *]list.List all = {};
+        char *strings = GetEnvironmentStringsA();
+        for (char *e = strings; e && *e; e += strlen(e) + 1) {
+            if (e[0] == '=' || !replaced(e, env)) all.push(e);   // (=C: lines stay)
+        }
+        for (size_t i = 0; i < env.len; i++) all.push(env[i]);
+        qsort(all.ptr, all.len, sizeof(char *), by_name);
+        for (size_t i = 0; i < all.len; i++) {
+            block.add(str.from_c(all[i]));
+            block.push('\0');
+        }
+        block.push('\0');
+        all.free();
+        FreeEnvironmentStringsA(strings);
+    }
+
+    // A file as a handle a child process gets (NULL path: NUL).
+    HANDLE open_for(const char *path, bool write) {
+        SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+        return CreateFileA(path ? path : "NUL", write ? GENERIC_WRITE : GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa,
+                           write && path ? CREATE_ALWAYS : OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+
+    unsigned __stdcall thread_main(void *arg) {
+        (void)arg;
+        thread_work(thread_arg);
+        return 0;
+    }
+#else
+    void *thread_main(void *arg) {
+        (void)arg;
+        thread_work(thread_arg);
+        return NULL;
+    }
+#endif
+
+}
+
+// Runs program argv[0] (looked for in PATH if it has no /) with the
+// arguments argv[1..], and env ("NAME=value" each) added to (or replacing
+// in) the environment. Its output goes into file out, its errors into
+// file err (the same path: both into one file; NULL: thrown away); it
+// reads nothing. Waits for it: its exit code (128 + the signal if a
+// signal ended it, POSIX), or -1 if it couldn't start.
+int run(char *argv[..], char *env[..], const char *out, const char *err) {
+    if (!argv.len) return -1;
+    bool together = out && err && strcmp(out, err) == 0;
+#if defined(_WIN32)
+    str.Buf cmd = {};
+    for (size_t i = 0; i < argv.len; i++) {
+        if (i) cmd.push(' ');
+        quote(&cmd, argv[i]);
+    }
+    str.c(&cmd);
+    str.Buf block = {};
+    if (env.len) env_block(env, &block);
+    HANDLE in = open_for(NULL, false);
+    HANDLE o = open_for(out, true);
+    HANDLE e = together ? o : open_for(err, true);
+    // The child gets exactly these handles: not every inheritable one this
+    // program has open just now (C's fopen makes them so, in other
+    // threads too; a file a child keeps open can't be written again).
+    HANDLE inherit[3] = { in, o, e };
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = mem.alloc_bytes(size);
+    InitializeProcThreadAttributeList(attrs, 1, 0, &size);
+    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                              (together ? 2 : 3) * sizeof(HANDLE), NULL, NULL);
+    STARTUPINFOEXA si;
+    memset(&si, 0, sizeof si);
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in;
+    si.StartupInfo.hStdOutput = o;
+    si.StartupInfo.hStdError = e;
+    si.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi;
+    BOOL started = CreateProcessA(NULL, cmd.ptr, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+                                  env.len ? block.ptr : NULL, NULL, &si.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(attrs);
+    mem.free(attrs);
+    CloseHandle(in);
+    CloseHandle(o);
+    if (!together) CloseHandle(e);
+    cmd.free();
+    block.free();
+    if (!started) return -1;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)code;
+#else
+    char **args = mem.alloc((argv.len + 1) * sizeof(char *));
+    for (size_t i = 0; i < argv.len; i++) args[i] = argv[i];
+    args[argv.len] = NULL;
+    extern char **environ;                   // (C's own: a local name keeps it)
+    [char *]list.List envs = {};
+    for (char **e = environ; *e; e++) {
+        if (!replaced(*e, env)) envs.push(*e);
+    }
+    for (size_t i = 0; i < env.len; i++) envs.push(env[i]);
+    char *end = NULL;
+    envs.push(end);
+
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, out ? out : "/dev/null",
+                                     O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (together) {
+        posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    } else {
+        posix_spawn_file_actions_addopen(&fa, 2, err ? err : "/dev/null",
+                                         O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
+    pid_t pid;
+    int failed = posix_spawnp(&pid, args[0], &fa, NULL, args, envs.ptr);
+    posix_spawn_file_actions_destroy(&fa);
+    mem.free(args);
+    envs.free();
+    if (failed) return -1;
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
+#endif
+}
+
+// One lock for the whole program (lock ... unlock).
+void lock() {
+#if defined(_WIN32)
+    AcquireSRWLockExclusive(&the_lock);
+#else
+    pthread_mutex_lock(&the_lock);
+#endif
+}
+
+void unlock() {
+#if defined(_WIN32)
+    ReleaseSRWLockExclusive(&the_lock);
+#else
+    pthread_mutex_unlock(&the_lock);
+#endif
+}
+
+// Starts n threads (at most 64) that each run work(arg); join_threads
+// waits for them. false if none could start.
+bool start_threads(int n, Work work, void *arg) {
+    thread_work = work;
+    thread_arg = arg;
+    thread_count = 0;
+    if (n > MAX_THREADS) n = MAX_THREADS;
+    for (int i = 0; i < n; i++) {
+    #if defined(_WIN32)
+        uintptr_t h = _beginthreadex(NULL, 0, thread_main, NULL, 0, NULL);
+        if (!h) break;
+        threads[thread_count++] = (HANDLE)h;
+    #else
+        if (pthread_create(&threads[thread_count], NULL, thread_main, NULL) != 0) break;
+        thread_count++;
+    #endif
+    }
+    return thread_count > 0;
+}
+
+void join_threads() {
+    for (int i = 0; i < thread_count; i++) {
+    #if defined(_WIN32)
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    #else
+        pthread_join(threads[i], NULL);
+    #endif
+    }
+    thread_count = 0;
+}
+
+// How many processors (at least 1).
+int cpus() {
+#if defined(_WIN32)
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    int n = (int)si.dwNumberOfProcessors;
+#else
+    int n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    return n > 0 ? n : 1;
+}
+
+void sleep_ms(int ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
+    struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&t, NULL);
+#endif
+}
+
+// Sets an environment variable for this program and the ones it runs.
+void set_env(const char *name, const char *value) {
+#if defined(_WIN32)
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+// A program that crashes (abort) writes no core file (POSIX) and shows
+// no dialog (Windows); also for the programs this one runs.
+void quiet_crashes() {
+#if defined(_WIN32)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#else
+    struct rlimit none = { 0, 0 };
+    setrlimit(RLIMIT_CORE, &none);
+#endif
+}
+
+// --- files and folders (paths use /, also on Windows) ---
+
+// 1: a file, 2: a folder, 0: neither.
+int what_is(const char *path) {
+#if defined(_WIN32)
+    DWORD a = GetFileAttributesA(path);
+    if (a == INVALID_FILE_ATTRIBUTES) return 0;
+    return (a & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (S_ISDIR(st.st_mode)) return 2;
+    return S_ISREG(st.st_mode) ? 1 : 0;
+#endif
+}
+
+bool is_file(const char *path) {
+    return what_is(path) == 1;
+}
+
+bool is_dir(const char *path) {
+    return what_is(path) == 2;
+}
+
+int by_entry_name(const void *a, const void *b) {
+    const Entry *x = a, *y = b;
+    return str.cmp(x.name, y.name);
+}
+
+// The names in folder dir (not . and ..), sorted by their bytes, into
+// *out (each a new Buf: free_entries). false if it can't be read.
+bool list_dir(const char *dir, [Entry]list.List *out) {
+    str.Buf path = {};
+#if defined(_WIN32)
+    path.add(str.from_c(dir));
+    path.add("/*");
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(str.c(&path), &fd);
+    path.free();
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        Entry e = {};
+        e.name.add(str.from_c(fd.cFileName));
+        e.is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        out.push(e);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
+    DIR *d = opendir(dir);
+    if (!d) return false;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de.d_name, ".") == 0 || strcmp(de.d_name, "..") == 0) continue;
+        Entry e = {};
+        e.name.add(str.from_c(de.d_name));
+        path.clear();
+        path.add(str.from_c(dir));
+        path.push('/');
+        path.add(e.name);
+        e.is_dir = is_dir(str.c(&path));
+        out.push(e);
+    }
+    closedir(d);
+    path.free();
+#endif
+    qsort(out.ptr, out.len, sizeof(Entry), by_entry_name);
+    return true;
+}
+
+void free_entries([Entry]list.List *entries) {
+    for (size_t i = 0; i < entries.len; i++) (*entries)[i].name.free();
+    entries.free();
+}
+
+// Makes folder path and the ones above it it needs. true if it is there.
+bool make_dirs(const char *path) {
+    if (is_dir(path)) return true;
+    str.Buf p = {};
+    p.add(str.from_c(path));
+    for (size_t i = 1; i < p.len; i++) {
+        if (p[i] != '/') continue;
+        p[i] = '\0';
+        if (!is_dir(p.ptr)) make_one_dir(p.ptr);
+        p[i] = '/';
+    }
+    make_one_dir(str.c(&p));
+    p.free();
+    return is_dir(path);
+}
+
+void make_one_dir(const char *path) {
+#if defined(_WIN32)
+    _mkdir(path);
+#else
+    mkdir(path, 0755);
+#endif
+}
+
+// Removes path: a file, or a folder with all in it (nothing if it isn't
+// there).
+void remove_tree(const char *path) {
+    int what = what_is(path);
+    if (what == 1) {
+        remove(path);
+        return;
+    }
+    if (what != 2) return;
+    [Entry]list.List entries = {};
+    list_dir(path, &entries);
+    str.Buf p = {};
+    for (size_t i = 0; i < entries.len; i++) {
+        p.clear();
+        p.add(str.from_c(path));
+        p.push('/');
+        p.add(entries[i].name);
+        remove_tree(str.c(&p));
+    }
+    p.free();
+    free_entries(&entries);
+#if defined(_WIN32)
+    RemoveDirectoryA(path);
+#else
+    rmdir(path);
+#endif
+}
+
+// Copies file from to file to. false if it can't.
+bool copy_file(const char *from, const char *to) {
+    char data[..] = file.read_all(str.from_c(from));
+    if (!data.ptr) return false;
+    bool ok = file.write_all(str.from_c(to), data);
+    mem.free(data.ptr);
+    return ok;
+}
+
+// Copies folder from (all in it) to folder to (made).
+bool copy_tree(const char *from, const char *to) {
+    if (!make_dirs(to)) return false;
+    [Entry]list.List entries = {};
+    if (!list_dir(from, &entries)) return false;
+    bool ok = true;
+    str.Buf a = {}, b = {};
+    for (size_t i = 0; i < entries.len && ok; i++) {
+        a.clear();
+        a.add(str.from_c(from));
+        a.push('/');
+        a.add(entries[i].name);
+        b.clear();
+        b.add(str.from_c(to));
+        b.push('/');
+        b.add(entries[i].name);
+        ok = entries[i].is_dir ? copy_tree(str.c(&a), str.c(&b)) : copy_file(str.c(&a), str.c(&b));
+    }
+    a.free();
+    b.free();
+    free_entries(&entries);
+    return ok;
+}

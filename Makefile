@@ -30,8 +30,12 @@ build/stage1/clc.c: $(SRC) build/clc0 | build/stage1
 build build/stage1:
 	mkdir -p $@
 
-test: $(BIN)
-	sh tests/run.sh
+# the test runner (tests/runner/): built by clc, runs everything at once
+build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l $(BIN)
+	CLC_HOME=. $(BIN) -O2 -pthread -o $@ tests/runner/runner.c-l
+
+test: build/runtests
+	build/runtests
 
 # bootstrap/ from the current sources, by the current compiler (the #line
 # paths of std/ without this folder: the file is the same everywhere)
