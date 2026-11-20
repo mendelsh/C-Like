@@ -152,9 +152,11 @@ static {
 
 // Is s one of the words (a NULL-ended list)?
 bool word_in(str.Str s, const char *const *words) {
+    if (!s.len) return false;
     for (; *words; words++) {
-        size_t n = strlen(*words);
-        if (n == s.len && memcmp(*words, s.ptr, n) == 0) return true;
+        const char *w = *words;              // (the first char first: most
+        if (w[0] != s[0]) continue;          // words are out without strlen)
+        if (strncmp(w, s.ptr, s.len) == 0 && w[s.len] == '\0') return true;
     }
     return false;
 }

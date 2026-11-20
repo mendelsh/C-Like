@@ -6,12 +6,13 @@
 // is asked once; a new compiler (another path, size or time) is asked
 // again.
 //
-// MSVC can't be asked this way; its facts are fixed and known (64-bit
-// Windows), so they are built in.
+// MSVC can't be asked this way: one cl /EP of a few of its macros tells
+// its target (x64, ARM64 or x86) and the rest is known from that.
 #module platform
 
 #import std/str
 #import std/list
+#import std/file
 #import os
 #include <stdio.h>
 #include <stdlib.h>
@@ -172,24 +173,84 @@ static {
         return found;
     }
 
-    // MSVC can't list its facts; on 64-bit Windows they are always these.
-    void msvc_facts(Facts *p) {
+    // MSVC's facts for a target whose pointers have pointer bytes (8: x64
+    // and ARM64, 4: x86): long is 4 bytes on all of them.
+    void msvc_facts(Facts *p, int pointer) {
         p.size_short = 2;
         p.size_int = 4;
         p.size_long = 4;
         p.size_long_long = 8;
-        p.size_pointer = 8;
+        p.size_pointer = pointer;
         p.size_float = 4;
         p.size_double = 8;
         p.size_long_double = 8;
+        bool b64 = pointer == 8;
         const char *const types[STD_COUNT] = {
-            "unsigned long long", "long long", "unsigned short", "long long",
-            "unsigned long long", "long long", "unsigned long long",
+            b64 ? "unsigned long long" : "unsigned int",       // size_t
+            b64 ? "long long" : "int",                         // ptrdiff_t
+            "unsigned short", "long long", "unsigned long long",
+            b64 ? "long long" : "int",                         // intptr_t
+            b64 ? "unsigned long long" : "unsigned int",       // uintptr_t
             "signed char", "short", "int", "long long",
             "unsigned char", "unsigned short", "unsigned int", "unsigned long long",
             "unsigned short", "unsigned int",
         };
-        for (size_t i = 0; i < STD_COUNT; i++) p.std[i].add(str.from_c(types[i]));
+        for (size_t i = 0; i < STD_COUNT; i++) {
+            p.std[i].clear();
+            p.std[i].add(str.from_c(types[i]));
+        }
+    }
+
+    // MSVC can't list its built-in macros (like gcc's -dM); one cl /EP of
+    // a few tells its target and whether char is unsigned (/J).
+    bool ask_msvc(Facts *p) {
+        char leaf[48];
+        snprintf(leaf, sizeof leaf, "clc-probe-%d.c", os.pid());
+        str.Buf path = {};
+        const char *probe = "clc_x64 _M_X64\nclc_arm64 _M_ARM64\nclc_x86 _M_IX86\n"
+                            "clc_uchar _CHAR_UNSIGNED\n";
+        if (!temp_c_file(str.from_c(probe), str.from_c(leaf), &path)) {
+            path.free();
+            return false;
+        }
+        str.Buf cmd = {};
+        os.quote(&cmd, p.compiler);
+        cmd.add(" /nologo /EP ");
+        os.quote(&cmd, path);
+        os.hide_errors(&cmd);
+        FILE *pipe = os.run(cmd);
+        cmd.free();
+        bool x64 = false, arm64 = false, x86 = false, uchar = false;
+        if (pipe) {
+            char line[256], name[64], value[64];
+            while (fgets(line, sizeof line, pipe)) {
+                if (sscanf(line, "%63s %63s", name, value) != 2) continue;
+                bool defined = value[0] != '_';      // (not: still its name)
+                if (strcmp(name, "clc_x64") == 0) x64 = defined;
+                if (strcmp(name, "clc_arm64") == 0) arm64 = defined;
+                if (strcmp(name, "clc_x86") == 0) x86 = defined;
+                if (strcmp(name, "clc_uchar") == 0) uchar = defined;
+            }
+            os.run_end(pipe);
+        }
+        path.push('\0');
+        remove(path.ptr);
+        path.free();
+        if (!x64 && !arm64 && !x86) return false;
+        msvc_facts(p, x86 ? 4 : 8);
+        p.char_signed = !uchar;
+        p.msvc_lib = true;
+        return true;
+    }
+
+    // A temporary C file with code in it, named leaf, in the cache folder
+    // (or the system's temporary one): its path into *path. Asking the
+    // compiler about a file works with every shell (a pipe needs POSIX).
+    bool temp_c_file(str.Str code, str.Str leaf, str.Buf *path) {
+        if (!cache_dir(path) && !os.temp_dir(path)) return false;
+        path.push('/');
+        path.add(leaf);
+        return file.write_all(*path, code);
     }
 
     // data as the file at path: a temporary file first, then renamed, so
@@ -285,14 +346,8 @@ Facts *facts() {
     size_t slash = p.compiler.len;
     while (slash > 0 && p.compiler[slash - 1] != '/') slash--;
     str.Str base = p.compiler[slash..];
-    if (str.eq(base, "cl") || str.eq(base, "cl.exe") || str.eq(base, "CL.EXE")) {
-        msvc_facts(p);
-        p.known = true;
-        p.msvc = true;
-        p.msvc_lib = true;
-        p.source = "built in (MSVC, 64-bit Windows)";
-        return p;
-    }
+    // MSVC (cl): asked another way (ask_msvc), and it builds with /Fe ...
+    p.msvc = str.eq(base, "cl") || str.eq(base, "cl.exe") || str.eq(base, "CL.EXE");
 
     // The cache file's name comes from the compiler's path, size and
     // time: a new compiler version gets a new file.
@@ -327,20 +382,24 @@ Facts *facts() {
         cache.free();
     }
 
-    // Ask the compiler: cc -dM -E lists its built-in macros.
-    str.Buf cmd = {};
-    os.quote(&cmd, p.compiler);
-#if defined(_WIN32)
-    cmd.add(" -dM -E -x c NUL");
-#else
-    cmd.add(" -dM -E -x c /dev/null");
-#endif
-    os.hide_errors(&cmd);
-    FILE *pipe = os.run(cmd);
-    cmd.free();
-    if (pipe) {
-        read_facts(p, pipe);
-        os.run_end(pipe);
+    if (p.msvc) {
+        ask_msvc(p);
+    } else {
+        // Ask the compiler: cc -dM -E lists its built-in macros.
+        str.Buf cmd = {};
+        os.quote(&cmd, p.compiler);
+    #if defined(_WIN32)
+        cmd.add(" -dM -E -x c NUL");
+    #else
+        cmd.add(" -dM -E -x c /dev/null");
+    #endif
+        os.hide_errors(&cmd);
+        FILE *pipe = os.run(cmd);
+        cmd.free();
+        if (pipe) {
+            read_facts(p, pipe);
+            os.run_end(pipe);
+        }
     }
     if (!complete(p)) {
         p.source = "the C compiler didn't tell its facts: types that depend on "

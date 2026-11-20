@@ -27,6 +27,9 @@
 // Windows C's text mode would make \n \r\n); line() drops a '\r'.
 #module file
 
+// MSVC calls fopen "unsafe" (warning C4996: use fopen_s); it is C's own.
+#define _CRT_SECURE_NO_WARNINGS
+
 #import std/str
 #import std/mem
 #import c

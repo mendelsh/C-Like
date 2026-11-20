@@ -4,7 +4,7 @@
 // compiler and header, with the header files it came from: if one of
 // them changes (time or size), it is expanded again.
 //
-// MSVC is not asked yet (its system types stay unknown).
+// MSVC: cl /E, which writes #line 12 "x.h" (gcc: # 12 "x.h").
 #module platform
 
 #import std/str
@@ -113,24 +113,58 @@ static {
         path.free();
     }
 
+    // __pragma(pack(push, 8)) and _Pragma("...") in an expanded header
+    // (MSVC leaves them in the text; gcc and clang make #pragma lines):
+    // blanked (the new lines stay). They don't change a type clc reads.
+    void blank_pragmas(str.Buf *text) {
+        for (size_t i = 0; i < text.len; i++) {
+            char c = (*text)[i];
+            if (c != '_' || (i > 0 && is_name_char((*text)[i - 1]))) continue;
+            str.Str rest = (*text)[i..];
+            size_t n = str.starts_with(rest, "__pragma") ? 8 : str.starts_with(rest, "_Pragma") ? 7 : 0;
+            if (!n || (i + n < text.len && is_name_char((*text)[i + n]))) continue;
+            size_t j = i + n;
+            while (j < text.len && ((*text)[j] == ' ' || (*text)[j] == '\t')) j++;
+            if (j >= text.len || (*text)[j] != '(') continue;
+            int depth = 0;
+            char quote = 0;
+            for (; j < text.len; j++) {             // to its ) (strings skipped)
+                char d = (*text)[j];
+                if (quote) {
+                    if (d == '\\') j++;
+                    else if (d == quote) quote = 0;
+                } else if (d == '"' || d == '\'') {
+                    quote = d;
+                } else if (d == '(') {
+                    depth++;
+                } else if (d == ')' && --depth == 0) {
+                    break;
+                }
+            }
+            if (j >= text.len) return;               // not closed: leave the rest
+            for (size_t k = i; k <= j; k++) {
+                if ((*text)[k] != '\n') (*text)[k] = ' ';
+            }
+            i = j;
+        }
+    }
+
+    inline bool is_name_char(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
     // Asks the compiler: cc -E on a file that is just  #include <name>
     // (a temporary file in the cache folder, or the system's temporary
     // folder: a pipe would need a POSIX shell).
     bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps) {
-        str.Buf src = {};
-        if (!cache_dir(&src) && !os.temp_dir(&src)) {
-            src.free();
-            return false;
-        }
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-header-%d.c", os.pid());
-        src.push('/');
-        src.add(str.from_c(leaf));
         str.Buf code = {};
         code.add("#include <");
         code.add(name);
         code.add(">\n");
-        bool wrote = file.write_all(src, code);
+        str.Buf src = {};
+        bool wrote = temp_c_file(code, str.from_c(leaf), &src);
         code.free();
         if (!wrote) {
             src.free();
@@ -138,7 +172,7 @@ static {
         }
         str.Buf cmd = {};
         os.quote(&cmd, p.compiler);
-        cmd.add(" -E ");
+        cmd.add(p.msvc ? " /nologo /E " : " -E ");   // (MSVC writes #line 12 "x.h")
         os.quote(&cmd, src);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
@@ -159,6 +193,7 @@ static {
         src.push('\0');
         remove(src.ptr);
         src.free();
+        blank_pragmas(text);
         return status == 0 && deps.len > 0;          // else: no such header
     }
 
@@ -177,7 +212,7 @@ static {
 // compiler, no such header, ...).
 bool header_text(str.Str name, str.Buf *out) {
     Facts *p = facts();
-    if (!p.known || p.msvc || !p.compiler.len || !p.key.len || !safe_name(name)) return false;
+    if (!p.known || !p.compiler.len || !p.key.len || !safe_name(name)) return false;
 
     str.Buf cache = {};
     bool have_file = cache_file(p, name, &cache);

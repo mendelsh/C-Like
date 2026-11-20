@@ -80,3 +80,5 @@ int main(void) {
                            MAX)));
     return 0;
 }
+
+// needs: gnu (rest... in a macro)

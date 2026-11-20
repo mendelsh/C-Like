@@ -255,10 +255,11 @@ static {
 
     // Words that can start a declaration or a type name, by first letter.
     bool in_words(str.Str s, const char *const *words) {
+        if (!s.len) return false;
         for (; *words; words++) {
-            const char *w = *words;
-            size_t n = strlen(w);
-            if (n == s.len && memcmp(w, s.ptr, n) == 0) return true;
+            const char *w = *words;          // (the first char first)
+            if (w[0] != s[0]) continue;
+            if (strncmp(w, s.ptr, s.len) == 0 && w[s.len] == '\0') return true;
         }
         return false;
     }

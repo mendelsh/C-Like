@@ -41,6 +41,7 @@ mkdir -p "$WORK"
 pass=0
 fail=0
 skipped=0
+needs_skipped=0
 
 # The .types files are for 64-bit Linux / macOS: long is 8 bytes, char is
 # signed. Elsewhere (64-bit Windows: long is 4) they are skipped.
@@ -49,6 +50,35 @@ if "$CLC" -facts 2>/dev/null | grep -q 'int 4, long 8, long long 8, pointer 8' &
    "$CLC" -facts 2>/dev/null | grep -q 'char: *signed'; then
     types_here=1
 fi
+
+# The C compiler: CC (or cc), with gcc's flags, or MSVC's cl with its own.
+CC=${CC:-cc}
+case "$(basename "$CC")" in cl|cl.exe|CL.EXE) msvc=1 ;; *) msvc=0 ;; esac
+
+# cc_build strict|quiet OUT SRC...: builds program OUT (strict: warnings
+# are errors; quiet: no warnings).
+cc_build() {
+    how=$1
+    out=$2
+    shift 2
+    if [ "$msvc" -eq 1 ]; then
+        if [ "$how" = strict ]; then w="-W4 -WX"; else w="-w"; fi
+        cl -nologo -std:c11 $w "-Fe$out" "-Fo$(dirname "$out")/" "$@"
+    else
+        if [ "$how" = strict ]; then w="-Wall -Wextra -Werror"; else w="-w"; fi
+        $CC -std=c11 $w -o "$out" "$@"
+    fi
+}
+
+# cc_expand FILE: the C compiler's expansion of FILE's macros (no line
+# marks), to stdout. (MSVC: its newer preprocessor, the one that does C's.)
+cc_expand() {
+    if [ "$msvc" -eq 1 ]; then
+        cl -nologo -EP -Zc:preprocessor "$1" 2> /dev/null
+    else
+        $CC -E -P -x c "$1" 2> /dev/null
+    fi
+}
 
 # check NAME WHAT EXPECTED ACTUAL: compares two files, prints the diff.
 # Returns 0 if they are the same. Line ends don't count: on Windows a
@@ -82,7 +112,10 @@ run_test() {
         return
     fi
 
-    if [ -f "$dir/$base.out" ]; then
+    if [ -f "$dir/$base.out" ] && [ "$msvc" -eq 1 ] &&
+       grep -q '^// needs: \(gnu\|vla\)' "$dir/$base.c-l"; then
+        needs_skipped=$((needs_skipped + 1))        # (MSVC: no GNU C, no VLAs)
+    elif [ -f "$dir/$base.out" ]; then
         if "$CLC" "$work/$base.c-l" > "$work/log" 2>&1; then
             "$work/$base" > "$work/actual" 2>&1
             check "$name" output "$dir/$base.out" "$work/actual" || ok=0
@@ -166,8 +199,7 @@ for dir in tests/*/; do
         fi
     done
     if [ "$ok" -eq 1 ]; then
-        if ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o "$work/main" $srcs \
-               > "$work/log" 2>&1; then
+        if cc_build strict "$work/main" $srcs > "$work/log" 2>&1; then
             "$work/main" > "$work/actual" 2>&1
             check "$name" output "$dir/main.out" "$work/actual" || ok=0
         else
@@ -238,7 +270,7 @@ if ! CLC_HOME=. "$CLC" -emit-c -o "$work/s2.c" clc/clc.c-l > "$work/log" 2>&1; t
     sed 's/^/    /' "$work/log" | head -5
     ok=0
 fi
-if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -o "$work/clc2" "$work/s2.c" > "$work/log" 2>&1; then
+if [ "$ok" -eq 1 ] && ! cc_build quiet "$work/clc2" "$work/s2.c" > "$work/log" 2>&1; then
     echo "FAIL selfhost: clc built by clc does not build"
     sed 's/^/    /' "$work/log" | head -5
     ok=0
@@ -261,7 +293,7 @@ if [ "$ok" -eq 1 ]; then
         fi
     done
 fi
-if [ "$ok" -eq 1 ] && ! ${CC:-cc} -std=c11 -w -o "$work/clc0" bootstrap/clc.c > "$work/log" 2>&1; then
+if [ "$ok" -eq 1 ] && ! cc_build quiet "$work/clc0" bootstrap/clc.c > "$work/log" 2>&1; then
     echo "FAIL selfhost: bootstrap/clc.c does not build"
     sed 's/^/    /' "$work/log" | head -5
     ok=0
@@ -354,7 +386,7 @@ for f in $(find tests cl std clc -name '*.c-l' -not -path 'tests/errors/*' | sor
     CLC_NO_EXPAND=1 "$CLC" -expand "$f" 2> /dev/null | strip_lines > "$work/a.c"
     strip_lines < "$work/b.txt" > "$work/b.c"
     for x in a b; do
-        (cd "$work" && cp "$x.c" in.c && cc -E -P -x c in.c > "$x.c-l" 2> /dev/null)
+        (cd "$work" && cp "$x.c" in.c && cc_expand in.c > "$x.c-l")
         "$CLC" -tokens "$work/$x.c-l" 2>&1 | sed -E 's/^ *[0-9]+:[0-9]+ +//' > "$work/$x.tok"
     done
     count=$((count + 1))
@@ -390,8 +422,16 @@ for err in tests/errors/*.err; do
     fi
 done
 
+notes=""
 if [ "$skipped" -gt 0 ]; then
-    echo "$pass passed, $fail failed ($skipped .types checks skipped: they are for 64-bit Linux / macOS)"
+    notes="$skipped .types checks skipped: they are for 64-bit Linux / macOS"
+fi
+if [ "$needs_skipped" -gt 0 ]; then
+    [ -n "$notes" ] && notes="$notes; "
+    notes="${notes}$needs_skipped programs not built: they need GNU C or VLAs, MSVC has neither"
+fi
+if [ -n "$notes" ]; then
+    echo "$pass passed, $fail failed ($notes)"
 else
     echo "$pass passed, $fail failed"
 fi

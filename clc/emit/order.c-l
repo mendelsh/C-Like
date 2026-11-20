@@ -622,10 +622,21 @@ static {
     // when used; a .h's copies need none).
     #define STATIC_COPY "static CL_UNUSED_ "
 
+    // An inline function's static copy as a .c has it (static CL_UNUSED_),
+    // or as a .h has it; a .c's makes wrote_unused_mark true.
+    void add_static_copy(Emitter *e) {
+        if (e.header) {
+            e.out.add("static ");
+        } else {
+            e.out.add(STATIC_COPY);
+            unused_mark = true;
+        }
+    }
+
     // A function's definition, written the way way says.
     void put_func(Emitter *e, ast.Node *n, int way) {
         start_with_comment(e, n.first);
-        if (way == INLINE_STATIC) e.out.add(e.header ? "static " : STATIC_COPY);
+        if (way == INLINE_STATIC) add_static_copy(e);
         int saved = e.inline_way;
         if (way == INLINE_ONE_COPY) e.inline_way = way;      // (its head without inline)
         emit_node(e, n);
@@ -639,7 +650,7 @@ static {
             return;                    // old-style: int f(a) int a; { ... }
         }
         start_at(e, n.first);
-        if (way == INLINE_STATIC) e.out.add(e.header ? "static " : STATIC_COPY);
+        if (way == INLINE_STATIC) add_static_copy(e);
         emit_head(e, n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
         e.out.push(';');
     }
@@ -1097,6 +1108,23 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
     return ok;
 }
 
+// Some C written since the program started has CL_UNUSED_ (then the C
+// must define it, see add_static_copy).
+static bool unused_mark;
+
+bool wrote_unused_mark() {
+    return unused_mark;
+}
+
+// Is line (without its '\n') one of text's lines?
+static bool has_line(str.Str text, str.Str line) {
+    str.Str rest = text, l;
+    while (str.next(&rest, "\n", &l)) {
+        if (str.eq(l, line)) return true;
+    }
+    return false;
+}
+
 // The lines that must come before every #include of the C output: in
 // each file, before its first #include and its code, a #define / #undef
 // of a name C reserves for the system (_GNU_SOURCE, _XOPEN_SOURCE), or an
@@ -1139,8 +1167,10 @@ void emit_prelude(program.File *files[..], str.Buf *out) {
             }
             if (movable) {
                 for (size_t j = i; j <= end; j++) {
-                    out.add(toks[j].text);
-                    out.push('\n');
+                    if (!(end == i && has_line(*out, toks[j].text))) {   // (once)
+                        out.add(toks[j].text);
+                        out.push('\n');
+                    }
                     hide(f, j);
                 }
             }
