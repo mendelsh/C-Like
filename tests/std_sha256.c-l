@@ -1,0 +1,36 @@
+// std/sha256: the standard examples (FIPS 180-2, appendix B), the same
+// message in pieces, and multi.
+#include <stdio.h>
+#include <string.h>
+#import std/sha256
+
+static void put(const uint8_t d[32]) {
+    for (int i = 0; i < 32; i++) printf("%02x", d[i]);
+    printf("\n");
+}
+
+static const uint8_t *bytes(const char *s) { return (const uint8_t *)s; }
+
+int main(void) {
+    uint8_t d[32];
+    const char *two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    sha256.of(bytes("")[0..0], d);
+    put(d);
+    sha256.of(bytes("abc")[0..3], d);
+    put(d);
+    sha256.of(bytes(two)[0..strlen(two)], d);
+    put(d);
+    static uint8_t a[1000000];                 // a million 'a', in pieces of 999
+    memset(a, 'a', sizeof a);
+    sha256.Ctx c;
+    c.init();
+    for (size_t at = 0; at < sizeof a; at += 999) {
+        size_t end = at + 999 < sizeof a ? at + 999 : sizeof a;
+        c.update(a[at..end]);
+    }
+    c.final(d);
+    put(d);
+    sha256.multi({bytes("ab")[0..2], bytes("c")[0..1]}, d);   // = "abc"
+    put(d);
+    return 0;
+}
