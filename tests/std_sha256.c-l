@@ -14,11 +14,11 @@ static const uint8_t *bytes(const char *s) { return (const uint8_t *)s; }
 int main(void) {
     uint8_t d[32];
     const char *two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
-    sha256.of(bytes("")[0..0], d);
+    sha256.of(d, bytes("")[0..0]);
     put(d);
-    sha256.of(bytes("abc")[0..3], d);
+    sha256.of(d, bytes("abc")[0..3]);
     put(d);
-    sha256.of(bytes(two)[0..strlen(two)], d);
+    sha256.of(d, bytes(two)[0..strlen(two)]);
     put(d);
     static uint8_t a[1000000];                 // a million 'a', in pieces of 999
     memset(a, 'a', sizeof a);
@@ -30,7 +30,7 @@ int main(void) {
     }
     c.final(d);
     put(d);
-    sha256.multi({bytes("ab")[0..2], bytes("c")[0..1]}, d);   // = "abc"
+    sha256.multi(d, {bytes("ab")[0..2], bytes("c")[0..1]});   // = "abc"
     put(d);
     return 0;
 }

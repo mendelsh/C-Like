@@ -3,8 +3,8 @@
 //     #import std/sha256
 //
 //     uint8_t digest[32];
-//     sha256.of(data, digest);                  // a slice of bytes
-//     sha256.multi({head, body, tail}, digest); // several, as one message
+//     sha256.of(digest, data);                  // a slice of bytes
+//     sha256.multi(digest, {head, body, tail}); // several, as one message
 //
 //     sha256.Ctx c;                             // or in pieces (a file, a
 //     c.init();                                 // stream):
@@ -12,11 +12,13 @@
 //     c.update(part2);
 //     c.final(digest);                          // (then init again to reuse c)
 //
-// update hashes whole 64-byte blocks straight from the data; only what is
-// left over waits in the buffer. Plain C, the same on every machine (the
-// bytes are read big-endian by hand).
+// update fills the buffer with as much as fits at a time (not byte by
+// byte), and hashes it when it is full. Plain C, the same on every
+// machine (the bytes are read big-endian by hand). The digest comes first,
+// like memcpy's destination.
 #module sha256
 
+#import std/math
 #include <string.h>
 
 /// The hashing so far: give it to init, update (any number of times), final.
@@ -82,8 +84,9 @@ static {
         0x5be0cd19
     };
 
-    // one 64-byte block into ctx.state
-    inline void transform(Ctx *ctx, const uint8_t *block) {
+    // the full block in ctx.buffer into ctx.state
+    inline void transform(Ctx *ctx) {
+        const uint8_t *block = ctx.buffer;
         uint32_t W[64];
 
         for (int t = 0; t < 16; t++) {
@@ -139,21 +142,17 @@ void init(Ctx *ctx) {
 
 /// Adds data to the message.
 void update(Ctx *ctx, const uint8_t data[..]) {
-    size_t i = 0;
-    ctx.bitlen += (uint64_t)data.len * 8;
-    if (ctx.datalen) {                       // fill the waiting block first
-        size_t n = 64 - ctx.datalen;
-        if (n > data.len) n = data.len;
-        memcpy(ctx.buffer + ctx.datalen, data.ptr, n);
-        ctx.datalen += (uint32_t)n;
-        i = n;
-        if (ctx.datalen < 64) return;
-        ctx.transform(ctx.buffer);
-        ctx.datalen = 0;
+    for (size_t i = 0; i < data.len;) {
+        size_t n = math.min(64 - ctx.datalen, data.len - i);   // what fits in the buffer
+        memcpy(ctx.buffer + ctx.datalen, data.ptr + i, n);
+        ctx.datalen += n;
+        i += n;
+        if (ctx.datalen == 64) {
+            ctx.transform();
+            ctx.datalen = 0;
+        }
     }
-    for (; data.len - i >= 64; i += 64) ctx.transform(data.ptr + i);   // whole blocks
-    memcpy(ctx.buffer, data.ptr + i, data.len - i);                    // the rest waits
-    ctx.datalen = (uint32_t)(data.len - i);
+    ctx.bitlen += (uint64_t)data.len * 8;
 }
 
 /// Ends the message and writes its hash into digest.
@@ -162,7 +161,7 @@ void final(Ctx *ctx, uint8_t digest[32]) {
 
     if (ctx.datalen > 56) {
         memset(ctx.buffer + ctx.datalen, 0, 64 - ctx.datalen);
-        ctx.transform(ctx.buffer);
+        ctx.transform();
         ctx.datalen = 0;
     }
 
@@ -177,7 +176,7 @@ void final(Ctx *ctx, uint8_t digest[32]) {
     ctx.buffer[62] = (uint8_t)(ctx.bitlen >> 8);
     ctx.buffer[63] = (uint8_t)ctx.bitlen;
 
-    ctx.transform(ctx.buffer);
+    ctx.transform();
 
     for (unsigned i = 0; i < 8; i++) {
         uint32_t x = ctx.state[i];
@@ -189,7 +188,7 @@ void final(Ctx *ctx, uint8_t digest[32]) {
 }
 
 /// The hash of data.
-void of(const uint8_t data[..], uint8_t digest[32]) {
+void of(uint8_t digest[32], const uint8_t data[..]) {
     Ctx ctx;
     ctx.init();
     ctx.update(data);
@@ -197,8 +196,8 @@ void of(const uint8_t data[..], uint8_t digest[32]) {
 }
 
 /// The hash of the parts one after another, as one message:
-/// sha256.multi({head, body}, digest).
-void multi(const uint8_t parts[..][..], uint8_t digest[32]) {
+/// sha256.multi(digest, {head, body}).
+void multi(uint8_t digest[32], const uint8_t parts[..][..]) {
     Ctx ctx;
     ctx.init();
     for (size_t i = 0; i < parts.len; i++) ctx.update(parts[i]);
