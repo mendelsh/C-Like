@@ -1,0 +1,2 @@
+// a string is read-only: a slice of it that could write is an error
+int main(void) { char s[..] = "abc"; return (int)s.len; }

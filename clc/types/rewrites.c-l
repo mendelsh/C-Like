@@ -490,9 +490,16 @@ static {
             return;
         }
         Type *at = expr_type(w, arg);
+        Type *want_e = slice_elem(st), *have = slice_elem(at);
+        // "abc" can't be written to (C keeps it in read-only memory): only a
+        // const slice of it
+        if (arg.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST)) {
+            error_w(w, arg.first, "a string can't be changed, so only a const slice can "
+                    "point at it (const char s[..])");
+            return;
+        }
         // char[..] where const char[..] is wanted: slice_const__char(s)
         // (the other way, const to not const, is left to C: an error there)
-        Type *want_e = slice_elem(st), *have = slice_elem(at);
         if (have && want_e && (want_e.quals & TQ_CONST) && !(have.quals & TQ_CONST) &&
             same_c(without_const(want_e), have)) {
             tw_wrap(w, arg.last, "", ")");

@@ -1,0 +1,1 @@
+tests/errors/string_slice_arg.c-l:3:22: error: a string can't be changed, so only a const slice can point at it (const char s[..])
