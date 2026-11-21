@@ -1,0 +1,23 @@
+// A # line in the middle of an expression (C allows them between any
+// tokens): before an operator, after it, at the end.
+#include <stdio.h>
+#define BIG 1
+
+int main(void) {
+    int x = 1
+#ifdef BIG
+        + 100
+#else
+        + 200
+#endif
+        ;
+    int y = 2 *
+#if BIG
+        3
+#else
+        4
+#endif
+        ;
+    printf("%d %d\n", x, y);
+    return 0;
+}

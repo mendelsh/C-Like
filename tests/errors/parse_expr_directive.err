@@ -1,1 +1,0 @@
-tests/errors/parse_expr_directive.c-l:2:1: error: a # line in the middle of an expression isn't supported yet (only between the items of a { } list or of a call's arguments)

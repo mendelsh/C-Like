@@ -1,0 +1,2 @@
+#import std/str
+int main(void) { return (int)str . from_c("ab").len; }

@@ -1,5 +1,0 @@
-int x = 1
-#ifdef X
-    + 1
-#endif
-    ;

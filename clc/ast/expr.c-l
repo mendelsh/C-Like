@@ -650,6 +650,21 @@ static {
     Node *parse_power(Parser *p, size_t *pos) {
         Node *base = parse_unary(p, pos);
         if (!base) return NULL;
+        // 3 #else 4 #endif: another choice for the same operand (C reads
+        // one of them). It is kept in the operand's tokens, copied as
+        // written (c-like rewrites only in the first choice).
+        for (;;) {
+            size_t j = *pos;
+            if (!skip_lines(p, &j) || binary_prec(&p.toks[j]) != PREC_NONE ||
+                punct(p, j, ")") || punct(p, j, "]") || punct(p, j, ";") ||
+                punct(p, j, "}") || kind_at(p, j) == text.END) {
+                break;
+            }
+            Node *other = parse_unary(p, &j);
+            if (!other) return NULL;
+            base.last = other.last;
+            *pos = j;
+        }
         size_t op = *pos;
         if (!punct(p, op, "^^")) return base;
         *pos = op + 1;
@@ -669,10 +684,14 @@ static {
         if (!left) return NULL;
 
         for (;;) {
+            // # lines before an operator (x = 1 #ifdef BIG + 100 #endif):
+            // C has them anywhere between tokens; they stay as written
             size_t op = *pos;
+            skip_lines(p, &op);
             Prec prec = binary_prec(&p.toks[op]);
             if (prec == PREC_NONE || prec < min_prec) break;
             *pos = op + 1;
+            skip_lines(p, pos);                          // (and after it)
 
             Node *n;
             if (prec == PREC_TERNARY) {
@@ -709,6 +728,9 @@ static {
         size_t pos = first;
         Node *n = init ? parse_initializer(p, &pos) : parse_binary(p, &pos, PREC_COMMA);
         if (!n) return NULL;
+        size_t after = pos;                              // # lines after it (#endif)
+        skip_lines(p, &after);
+        if (after == last + 1) pos = after;
         if (pos != last + 1) {
             const text.Token *t = &p.toks[pos];
             if (t.kind != text.DIRECTIVE && pos > first && t.line > p.toks[pos - 1].line) {

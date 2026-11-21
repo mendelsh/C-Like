@@ -1,0 +1,1 @@
+tests/errors/module_spaces.c-l:2:34: error: write str.from_c without spaces: a module's name is one word

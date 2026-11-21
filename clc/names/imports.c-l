@@ -159,6 +159,7 @@ void find_imports(const text.Token toks[..], [ImportLine]list.List *out) {
             line.alias = e + 2;                  // #import name as alias
             last = e + 2;
         }
+        if (text.is_punct(&toks[last + 1], ";") && toks[last + 1].line == ln) last++;   // (a ;)
         if (toks[last + 1].kind != text.END && toks[last + 1].line == ln) {
             continue;                            // more on the line: the parser says
         }
@@ -254,6 +255,19 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                         f.tokens[i + 1].text.ptr == t.text.ptr + t.text.len &&
                         f.tokens[i + 2].text.ptr == f.tokens[i + 1].text.ptr + 1 &&
                         !after_member;
+
+        // bag . n with spaces, bag an import's prefix: say how (the
+        // name is one token, a slice of the source, for the emitter)
+        if (!together && t.kind == text.NAME && i + 2 < count && !after_member &&
+            text.is_punct(&f.tokens[i + 1], ".") && f.tokens[i + 2].kind == text.NAME &&
+            module_for_prefix(f, t.text)) {
+            char msg[200];
+            snprintf(msg, sizeof msg, "write %.*s.%.*s without spaces: a module's name is one "
+                     "word", (int)t.text.len, t.text.ptr, (int)f.tokens[i + 2].text.len,
+                     f.tokens[i + 2].text.ptr);
+            program.error_at(f, i + 1, d, str.from_c(msg));
+            return false;
+        }
 
         // c.free (#import c): C's own free, one token "c.free"
         if (cp.len && together && str.eq(t.text, cp)) {

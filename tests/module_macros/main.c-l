@@ -1,7 +1,7 @@
 #include <stdio.h>
 
 #import bag
-#import other
+#import other;
 
 #define CAP 7                         // this file's own CAP: no clash either
 

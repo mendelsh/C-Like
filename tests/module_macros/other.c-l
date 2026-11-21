@@ -1,4 +1,4 @@
 // Another module with its own CAP: no clash with bag's.
-#module other
+#module other;                         // (a ; after it is fine)
 #define CAP 100
 int cap(void) { return CAP; }

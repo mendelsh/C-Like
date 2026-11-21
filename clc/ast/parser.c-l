@@ -1114,18 +1114,20 @@ static {
             }
             alias = last = name + 2;
         }
-        const text.Token *after = &p.toks[last + 1];
+        size_t end = last;                     // #import list;  (a ; is fine: C habit)
+        if (punct(p, last + 1, ";") && p.toks[last + 1].line == line) end = last + 1;
+        const text.Token *after = &p.toks[end + 1];
         if (after.kind != text.END && after.line == line) {
             char msg[120];
             snprintf(msg, sizeof msg, "nothing else can be on a %s line (found '%.*s')",
                      what, (int)after.text.len, after.text.ptr);
-            error_at(p, last + 1, msg);
+            error_at(p, end + 1, msg);
             return NULL;
         }
-        Node *n = new_node(p, kind, i, last);
+        Node *n = new_node(p, kind, i, end);
         n.name = name;                         // net/http: http
         if (alias != NO_TOKEN) add_name(p, n, alias);
-        *pos = last + 1;
+        *pos = end + 1;
         return n;
     }
 

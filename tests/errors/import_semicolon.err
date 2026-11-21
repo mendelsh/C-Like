@@ -1,1 +1,0 @@
-tests/errors/import_semicolon.c-l:1:10: error: nothing else can be on a #import line (found ';')
