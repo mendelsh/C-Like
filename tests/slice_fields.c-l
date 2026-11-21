@@ -1,0 +1,24 @@
+// A { } list sets a slice field from an array (step 74): in order, by
+// .name =, in an array of structs, in a compound literal, in a global.
+#include <stdio.h>
+
+struct shape { const char *name; int sides[..]; };
+struct pair { struct shape a, b; };
+
+static int g_sides[4] = {1, 2, 3, 4};
+static struct shape g = { "global", g_sides };
+
+static size_t len_of(struct shape s) { return s.sides.len; }
+
+int main(void) {
+    int a[3] = {3, 4, 5};
+    struct shape s = { "tri", a };
+    struct shape t = { .sides = a, .name = "des" };
+    struct shape u[2] = { { "x", a }, { .sides = a[1..] } };
+    struct pair p = { { "p", a }, { .name = "q", .sides = g_sides } };
+    printf("%s %zu %d | %s %zu | %zu %zu\n", s.name, s.sides.len, s.sides[2], t.name, t.sides.len,
+           u[0].sides.len, u[1].sides.len);
+    printf("%zu %zu %zu %zu\n", p.a.sides.len, p.b.sides.len, g.sides.len,
+           len_of((struct shape){ "lit", a }));
+    return 0;
+}

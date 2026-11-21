@@ -707,6 +707,38 @@ Type *field_type(const Type *t, str.Str field) {
     return ft;
 }
 
+// The name of field number k of struct type t (in the order written; a
+// declarator with no name, like an unnamed bit-field, isn't counted), or
+// false if there is none.
+bool field_name_at(const Type *t, size_t k, str.Str *name) {
+    program.File *g;
+    size_t open, close;
+    if (!struct_body(t, &g, &open, &close)) return false;
+    size_t pos = open + 1, first, end, n = 0;
+    while (next_field(g, &pos, &first, &end)) {
+        TyDecl d;
+        if (!read_decl_resolved(g, first, end, &d)) return false;   // (can't count on)
+        for (size_t j = 0; j < d.names.len; j++) {
+            if (d.names[j].name == NO_TOKEN) continue;
+            if (n++ == k) {
+                *name = g.tokens[d.names[j].name].text;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The number of field `field` of struct type t (as field_name_at counts),
+// or str.NONE.
+size_t field_number(const Type *t, str.Str field) {
+    str.Str name;
+    for (size_t k = 0; field_name_at(t, k, &name); k++) {
+        if (str.eq(name, field)) return k;
+    }
+    return str.NONE;
+}
+
 // Does struct type t have a field called field?
 bool has_field(const Type *t, str.Str field) {
     program.File *g;

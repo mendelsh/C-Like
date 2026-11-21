@@ -550,6 +550,49 @@ static {
         close.text.free();
     }
 
+    // { ... } for a value of type t: its items that are arrays or strings
+    // where a slice is wanted become slices, also inside (a struct's
+    // fields, an array's items, nested lists). Items in order, or by
+    // .name = / [k] = (one designator; a.b.c = is left to C).
+    void list_slices(Typer *w, ast.Node *items, Type *t) {
+        if (is_slice(t)) {
+            slice_from_list(w, items, t);
+            return;
+        }
+        Type *rt = real(t);
+        if (!rt) return;
+        bool arr = rt.kind == TY_ARRAY;
+        size_t next = 0;                                 // the next field, in order
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *item = items.kids[k];
+            Type *it = NULL;
+            if (item.kind == ast.DESIGNATED) {
+                size_t d = item.first;
+                bool one = item.op == d + 2 || (text.is_punct(&w.toks[d], "[") &&
+                                                text.is_punct(&w.toks[item.op - 1], "]") &&
+                                                text.match(w.toks, d) == item.op - 1);
+                if (!one) continue;
+                if (!arr && text.is_punct(&w.toks[d], ".")) {
+                    str.Str field = w.toks[d + 1].text;
+                    it = field_type(rt, field);
+                    size_t at = field_number(rt, field);
+                    if (at != str.NONE) next = at + 1;
+                } else if (arr && text.is_punct(&w.toks[d], "[")) {
+                    it = rt.elem;
+                }
+                item = item.kids[0];
+            } else if (arr) {
+                it = rt.elem;
+            } else {
+                str.Str field;
+                if (field_name_at(rt, next++, &field)) it = field_type(rt, field);
+            }
+            if (!it) continue;
+            if (item.kind == ast.INIT_LIST) list_slices(w, item, it);
+            else slice_from(w, item, it, true);
+        }
+    }
+
     // The type of parameter j of the function named by token name of g
     // (int[..] s; also without a name: int[..]).
     Type *param_at(program.File *g, size_t name, size_t j) {
@@ -613,17 +656,10 @@ static {
             size_t name = value_name(w, n, v);
             if (name == NO_TOKEN) continue;
             Type *t = type_of_name(w.f, n.first, n.last + 1, name);
-            Type *rt = real(t);
-            if (v.kind == ast.INIT_LIST && is_slice(t)) {
-                slice_from_list(w, v, t);
-            } else if (v.kind == ast.INIT_LIST && rt && rt.kind == TY_ARRAY && is_slice(rt.elem)) {
-                // str.Str a[] = {"b", "ab"}: each item a slice
-                for (size_t i = 0; i < v.kids.len; i++) {
-                    ast.Node *item = v.kids[i];
-                    if (item.kind == ast.DESIGNATED) item = item.kids[0];
-                    if (item.kind == ast.INIT_LIST) slice_from_list(w, item, rt.elem);
-                    else slice_from(w, item, rt.elem, true);
-                }
+            if (v.kind == ast.INIT_LIST) {
+                // int a[..] = {1, 2}, str.Str a[] = {"b", "ab"}, struct
+                // shape s = { "tri", a } with a slice field: list_slices
+                list_slices(w, v, t);
             } else {
                 slice_from(w, v, t, true);
             }
@@ -862,7 +898,9 @@ static {
         case ast.COMPOUND:                           // (struct box){ ... }
             visit_kids(w, n, 0);
             if (n.kids.len == 2) {
-                room_list(w, n.kids[1], written(w.f, n.kids[0].first, n.kids[0].last + 1));
+                Type *ct = written(w.f, n.kids[0].first, n.kids[0].last + 1);
+                room_list(w, n.kids[1], ct);
+                if (!w.print && !is_slice(ct)) list_slices(w, n.kids[1], ct);   // its slice fields
             }
             return;
         case ast.BINARY:
