@@ -8,3 +8,4 @@
 case ok
 1024 0.25 2.25 8 9 16
 9 2.25 32 9 27
+hard doubles: 10 of 10 exact, 10 of 10 the same at run time

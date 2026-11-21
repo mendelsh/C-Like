@@ -17,6 +17,24 @@ int scaled(int x, int by = 2 ^^ 5) { return x * by; }
 
 static bool same_bits(float a, float b) { return memcmp(&a, &b, sizeof a) == 0; }
 
+// doubles where glibc's pow is off in the last bit; want: the correctly
+// rounded value (from MPFR). ^^ 3, 4, -2, -3, -4 of a double are exact.
+struct Hard { uint64_t x; int n; uint64_t want; };
+static const struct Hard hard[] = {
+    {0x3f81283fe1392113ull, 3, 0x3ea3ba9413bc2525ull},
+    {0x3fd8f5ccb4f84370ull, 3, 0x3fae5f34646fb841ull},
+    {0x3fac823b500538a2ull, 4, 0x3ee4289b4afccebbull},
+    {0x3faad96db32972c6ull, 4, 0x3edfb7f58cb3dcaaull},
+    {0x403baf658fed8e81ull, -2, 0x3f5560415912cd15ull},
+    {0x3f84d477ed2e8294ull, -2, 0x40c2e167dac84317ull},
+    {0x3f915fb3fa9d52b7ull, -3, 0x4108fe44a5e92083ull},
+    {0x3fb5cce288e5a72aull, -3, 0x40994d3fb7ab0e13ull},
+    {0x4066d220199ad407ull, -4, 0x3e0eedd4bf95796bull},
+    {0x40134f7b063494e3ull, -4, 0x3f5e29f9ac59540dull},
+};
+static double from_bits(uint64_t u) { double d; memcpy(&d, &u, sizeof d); return d; }
+static uint64_t bits_of(double d) { uint64_t u; memcpy(&u, &d, sizeof u); return u; }
+
 int main(int argc, char **argv) {
     (void)argv;
     int x = argc + 2;                      // 3, not a constant
@@ -52,5 +70,20 @@ int main(int argc, char **argv) {
     printf("%d %g %g %d %d %d\n", kilo, quarter, sq, (int)(sizeof table / sizeof table[0]), NINE,
            (int)(sizeof local / sizeof local[0]));
     printf("%d %g %d %d %ld\n", square(x), square(1.5), scaled(1), scaled(1, 3 ^^ 2), from_name);
+    // exact doubles, with the power known and at run time
+    int exact = 0, same_at_run_time = 0;
+    for (size_t i = 0; i < sizeof hard / sizeof hard[0]; i++) {
+        double h = from_bits(hard[i].x), got;
+        switch (hard[i].n) {
+        case 3: got = h ^^ 3; break;
+        case 4: got = h ^^ 4; break;
+        case -2: got = h ^^ -2; break;
+        case -3: got = h ^^ -3; break;
+        default: got = h ^^ -4; break;
+        }
+        if (bits_of(got) == hard[i].want) exact++;
+        if (bits_of(h ^^ hard[i].n) == bits_of(got)) same_at_run_time++;
+    }
+    printf("hard doubles: %d of 10 exact, %d of 10 the same at run time\n", exact, same_at_run_time);
     return 0;
 }
