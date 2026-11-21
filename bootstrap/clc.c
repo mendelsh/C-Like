@@ -1157,11 +1157,11 @@ struct cl_module_text_Token {
     static int cl_module_text_cl_directive(cl_module_text_Lexer *lx);
 #line 184 "clc/text/lexer.c-l"
     static size_t cl_module_text_punct_len(const char *s, size_t avail);
-#line 229 "clc/text/lexer.c-l"
+#line 231 "clc/text/lexer.c-l"
     static bool cl_module_text_read_token(cl_module_text_Lexer *lx, cl_module_text_Token *tok);
-#line 322 "clc/text/lexer.c-l"
+#line 324 "clc/text/lexer.c-l"
 _Bool cl_module_text_lex(cl_module_std_str_Str path, cl_module_std_str_Str src, cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap *out, cl_module_diag_Diags *d);
-#line 330 "clc/text/lexer.c-l"
+#line 332 "clc/text/lexer.c-l"
 _Bool cl_module_text_lex_line(cl_module_std_str_Str src, cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap *out);
 #line 162 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l, cl_module_text_Token x);
@@ -1177,7 +1177,7 @@ cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_mod
     static cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l);
-#line 338 "clc/text/lexer.c-l"
+#line 340 "clc/text/lexer.c-l"
 static _Bool cl_module_text_lex_all(cl_module_text_Lexer *lx, cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap *out);
 #line 11 "clc/text/source.c-l"
     static inline bool cl_module_text_is_blank(char c);
@@ -1382,6 +1382,7 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
         static const char *const pct[] = {"%=", "%", NULL};
         static const char *const hat[] = {"^^=", "^^", "^=", "^", NULL};
         static const char *const hash[] = {"##", "#", NULL};
+        static const char *const at[] = {"@=", "@", NULL};   // (c-like: the matrix product)
         switch (s[0]) {
         case '<': c = lt; break;
         case '>': c = gt; break;
@@ -1397,6 +1398,7 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
         case '%': c = pct; break;
         case '^': c = hat; break;
         case '#': c = hash; break;
+        case '@': c = at; break;
         case '[': case ']': case '(': case ')': case '{': case '}':
         case '~': case '?': case ':': case ';': case ',':
             return 1;
@@ -1409,7 +1411,7 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
         }
         return 0;
     }
-#line 228 "clc/text/lexer.c-l"
+#line 230 "clc/text/lexer.c-l"
     // One token here (spaces skipped). false on an error.
     static bool cl_module_text_read_token(cl_module_text_Lexer *lx, cl_module_text_Token *tok) {
         char c = cl_module_text_peek(lx, 0);
@@ -1499,14 +1501,14 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
         lx->at_line_start = false;
         return true;
     }
-#line 320 "clc/text/lexer.c-l"
+#line 322 "clc/text/lexer.c-l"
 // src (from file path) split into tokens, added to *out; the last one is
 // END. false on an error (in d).
 _Bool cl_module_text_lex(cl_module_std_str_Str path, cl_module_std_str_Str src, cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap *out, cl_module_diag_Diags *d) {
     cl_module_text_Lexer lx = { path, src, 0, 1, 1, true, d };
     return cl_module_text_lex_all(&lx, out);
 }
-#line 327 "clc/text/lexer.c-l"
+#line 329 "clc/text/lexer.c-l"
 // The tokens of one line that is not a # line (a macro's body: a # in it
 // is the # operator), added to *out (the last one is END). No line
 // ending in src. Quiet: false if it can't be read.
@@ -1579,7 +1581,7 @@ cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_mod
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 338 "clc/text/lexer.c-l"
+#line 340 "clc/text/lexer.c-l"
 static _Bool cl_module_text_lex_all(cl_module_text_Lexer *lx, cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap *out) {
     cl_module_std_str_Str src = lx->src;
     for (;;) {
@@ -2229,7 +2231,7 @@ static inline size_t cl_module_std_map_align_up(size_t x, size_t a) { // a must 
 //     < > <= >=
 //     << >> <<< >>>
 //     + - $name                  ($name: a module function as an operator)
-//     * / %
+//     * / % @                    (@: the matrix product, std/vec)
 //     prefix: - + ! ~            (they take a ^^: -x ^^ 2 is -(x ^^ 2))
 //     ^^                         (power, right to left: 2 ^^ 3 ^^ 2 is 2 ^^ 9)
 //     prefix: * & ++ -- $name sizeof (type)
@@ -2534,51 +2536,51 @@ struct cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_st
     struct slice__const_cl_module_std_str_Str { const cl_module_std_str_Str *ptr; size_t len; };
 #line 50 "clc/ast/expr.c-l"
     static cl_module_ast_Prec cl_module_ast_binary_prec(const cl_module_text_Token *t);
-#line 100 "clc/ast/expr.c-l"
+#line 101 "clc/ast/expr.c-l"
     static bool cl_module_ast_is_prefix_op(const cl_module_text_Token *t);
-#line 112 "clc/ast/expr.c-l"
+#line 113 "clc/ast/expr.c-l"
     static void cl_module_ast_error_in_expr(cl_module_ast_Parser *p, size_t i, const char *before);
-#line 126 "clc/ast/expr.c-l"
+#line 127 "clc/ast/expr.c-l"
     static bool cl_module_ast_skip_lines(cl_module_ast_Parser *p, size_t *i);
-#line 149 "clc/ast/expr.c-l"
+#line 150 "clc/ast/expr.c-l"
     static bool cl_module_ast_is_cast(cl_module_ast_Parser *p, size_t open, size_t close);
-#line 183 "clc/ast/expr.c-l"
+#line 184 "clc/ast/expr.c-l"
     static bool cl_module_ast_arg_is_type(cl_module_ast_Parser *p, size_t i);
-#line 194 "clc/ast/expr.c-l"
+#line 195 "clc/ast/expr.c-l"
     static bool cl_module_ast_block_arg(cl_module_ast_Parser *p, size_t i);
-#line 205 "clc/ast/expr.c-l"
+#line 206 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_init_list(cl_module_ast_Parser *p, size_t *pos);
-#line 251 "clc/ast/expr.c-l"
+#line 252 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_initializer(cl_module_ast_Parser *p, size_t *pos);
-#line 257 "clc/ast/expr.c-l"
+#line 258 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic_select(cl_module_ast_Parser *p, size_t *pos);
-#line 306 "clc/ast/expr.c-l"
+#line 307 "clc/ast/expr.c-l"
     static size_t cl_module_ast_paren_end(cl_module_ast_Parser *p, size_t open);
-#line 320 "clc/ast/expr.c-l"
+#line 321 "clc/ast/expr.c-l"
     static size_t cl_module_ast_string_run(cl_module_ast_Parser *p, size_t i);
-#line 351 "clc/ast/expr.c-l"
+#line 352 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_primary(cl_module_ast_Parser *p, size_t *pos);
-#line 408 "clc/ast/expr.c-l"
+#line 409 "clc/ast/expr.c-l"
     static bool cl_module_ast_slice_ahead(cl_module_ast_Parser *p, size_t open);
-#line 423 "clc/ast/expr.c-l"
+#line 424 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_slice(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n);
-#line 451 "clc/ast/expr.c-l"
+#line 452 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_postfix(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n);
-#line 539 "clc/ast/expr.c-l"
+#line 540 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_instance(cl_module_ast_Parser *p, size_t *pos);
-#line 570 "clc/ast/expr.c-l"
+#line 571 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_unary(cl_module_ast_Parser *p, size_t *pos);
-#line 655 "clc/ast/expr.c-l"
+#line 656 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_power(cl_module_ast_Parser *p, size_t *pos);
-#line 695 "clc/ast/expr.c-l"
+#line 696 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_binary(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Prec min_prec);
-#line 742 "clc/ast/expr.c-l"
+#line 743 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_range(cl_module_ast_Parser *p, size_t first, size_t last, bool init);
-#line 766 "clc/ast/expr.c-l"
+#line 767 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_expr_range(cl_module_ast_Parser *p, size_t first, size_t last);
-#line 772 "clc/ast/expr.c-l"
+#line 773 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_init_range(cl_module_ast_Parser *p, size_t first, size_t last);
-#line 778 "clc/ast/expr.c-l"
+#line 779 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_call_only(cl_module_ast_Parser *p, size_t first, size_t last);
 #line 134 "clc/ast/node.c-l"
 static CL_UNUSED_ inline bool cl_module_ast_is_statement(cl_module_ast_Kind k);
@@ -2886,13 +2888,14 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             case '<': case '>': return cl_module_ast_PREC_COMPARE;
             case '+': case '-': return cl_module_ast_PREC_ADD;
             case '*': case '/': case '%': return cl_module_ast_PREC_MUL;
+            case '@': return cl_module_ast_PREC_MUL;                  // a @ b: the matrix product
             }
             return cl_module_ast_PREC_NONE;
         case 2:
             if (s.ptr[1] == '=') {
                 switch (c) {
                 case '+': case '-': case '*': case '/': case '%':
-                case '&': case '^': case '|':
+                case '&': case '^': case '|': case '@':
                     return cl_module_ast_PREC_ASSIGN;
                 case '=': case '!': return cl_module_ast_PREC_EQUAL;
                 case '<': case '>': return cl_module_ast_PREC_COMPARE;
@@ -2918,7 +2921,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return cl_module_ast_PREC_NONE;
     }
-#line 100 "clc/ast/expr.c-l"
+#line 101 "clc/ast/expr.c-l"
     static bool cl_module_ast_is_prefix_op(const cl_module_text_Token *t) {
         if (t->kind == cl_module_text_OPNAME) return true;          // $lsb b
         if (t->kind != cl_module_text_PUNCT) return false;
@@ -2930,7 +2933,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return s.len == 2 && s.ptr[0] == s.ptr[1] && (s.ptr[0] == '+' || s.ptr[0] == '-' || s.ptr[0] == '&');
     }
-#line 112 "clc/ast/expr.c-l"
+#line 113 "clc/ast/expr.c-l"
     static void cl_module_ast_error_in_expr(cl_module_ast_Parser *p, size_t i, const char *before) {
         if (cl_module_ast_kind_at(p, i) == cl_module_text_DIRECTIVE) {
             cl_module_ast_error_at(p, i, "a # line in the middle of an expression isn't "
@@ -2940,7 +2943,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             cl_module_ast_error_tok(p, i, before, "");
         }
     }
-#line 122 "clc/ast/expr.c-l"
+#line 123 "clc/ast/expr.c-l"
     // Skips # lines at *i (an #ifdef around items of a { } list or of a
     // call's arguments; they are written to C as they are). true if one
     // was #else / #elif: the next item is another choice for the same
@@ -2957,7 +2960,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return other;
     }
-#line 139 "clc/ast/expr.c-l"
+#line 140 "clc/ast/expr.c-l"
     // Is the ( at open (closed at close) a cast, like (int)x?
     //
     //   (int ...) (struct ...) (const ...) (point_t)   yes: type words
@@ -2999,7 +3002,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         while (j < close && cl_module_ast_punct(p, j, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) j++;
         return j == close;
     }
-#line 181 "clc/ast/expr.c-l"
+#line 182 "clc/ast/expr.c-l"
     // Is a type (not a value) the argument starting at i? For things like
     // va_arg(ap, char *) or offsetof(struct point, x).
     static bool cl_module_ast_arg_is_type(cl_module_ast_Parser *p, size_t i) {
@@ -3010,7 +3013,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         while (cl_module_ast_punct(p, j, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) j++;
         return cl_module_ast_punct(p, j, slice_of__const_char(",", sizeof(",") - 1, 0, SIZE_MAX)) || cl_module_ast_punct(p, j, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
     }
-#line 192 "clc/ast/expr.c-l"
+#line 193 "clc/ast/expr.c-l"
     // Is the argument at i a block of statements, { x++; }, given to a
     // macro? (A { } with a ; anywhere in it: a list, { 1, 2 }, has none.)
     static bool cl_module_ast_block_arg(cl_module_ast_Parser *p, size_t i) {
@@ -3022,7 +3025,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return false;
     }
-#line 204 "clc/ast/expr.c-l"
+#line 205 "clc/ast/expr.c-l"
     // { a, .x = b, [2] = c, }  at *pos
     static cl_module_ast_Node *cl_module_ast_parse_init_list(cl_module_ast_Parser *p, size_t *pos) {
         size_t open = *pos;
@@ -3067,14 +3070,14 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 1;
         return items;
     }
-#line 249 "clc/ast/expr.c-l"
+#line 250 "clc/ast/expr.c-l"
     // A value after =, or inside { }: either { ... } or an expression
     // without top-level commas.
     static cl_module_ast_Node *cl_module_ast_parse_initializer(cl_module_ast_Parser *p, size_t *pos) {
         if (cl_module_ast_punct(p, *pos, slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX))) return cl_module_ast_parse_init_list(p, pos);
         return cl_module_ast_parse_binary(p, pos, cl_module_ast_PREC_ASSIGN);
     }
-#line 256 "clc/ast/expr.c-l"
+#line 257 "clc/ast/expr.c-l"
     // _Generic ( value , type : a , default : b )  at *pos
     static cl_module_ast_Node *cl_module_ast_parse_generic_select(cl_module_ast_Parser *p, size_t *pos) {
         size_t start = *pos;
@@ -3123,7 +3126,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 1;
         return g;
     }
-#line 305 "clc/ast/expr.c-l"
+#line 306 "clc/ast/expr.c-l"
     // The ) of the ( at token open (or the end of the file).
     static size_t cl_module_ast_paren_end(cl_module_ast_Parser *p, size_t open) {
         int depth = 0;
@@ -3133,7 +3136,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             if (cl_module_ast_punct(p, i, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX)) && --depth == 0) return i;
         }
     }
-#line 315 "clc/ast/expr.c-l"
+#line 316 "clc/ast/expr.c-l"
     // Strings next to each other are one string, also with macros between,
     // before or after them: "%" PRIu64 "\n",  PREFIX "x",  "x=" FMT,
     // "a" STR(b) "c" (a name right next to a string can only be a macro).
@@ -3167,7 +3170,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return strings ? last : SIZE_MAX;
     }
-#line 349 "clc/ast/expr.c-l"
+#line 350 "clc/ast/expr.c-l"
     // A single value: name, number, "string", 'c', ( expr ), ({ block }),
     // _Generic(...)
     static cl_module_ast_Node *cl_module_ast_parse_primary(cl_module_ast_Parser *p, size_t *pos) {
@@ -3225,7 +3228,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_ast_error_in_expr(p, i, "expected a value before ");
         return NULL;
     }
-#line 407 "clc/ast/expr.c-l"
+#line 408 "clc/ast/expr.c-l"
     // Is there a .. directly inside the [ ] at open? (a[2..5], a[..n])
     static bool cl_module_ast_slice_ahead(cl_module_ast_Parser *p, size_t open) {
         int depth = 0;
@@ -3239,7 +3242,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return false;
     }
-#line 421 "clc/ast/expr.c-l"
+#line 422 "clc/ast/expr.c-l"
     // a[lo..hi] at the [ (*pos), a is n: lo and hi can be left out (a[2..],
     // a[..n]), not both.
     static cl_module_ast_Node *cl_module_ast_parse_slice(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n) {
@@ -3268,7 +3271,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = j + 1;
         return s;
     }
-#line 450 "clc/ast/expr.c-l"
+#line 451 "clc/ast/expr.c-l"
     // After a value: f(args)  a[i]  a.x  a->x  a++  a--
     static cl_module_ast_Node *cl_module_ast_parse_postfix(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n) {
         for (;;) {
@@ -3355,7 +3358,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             n = outer;
         }
     }
-#line 537 "clc/ast/expr.c-l"
+#line 538 "clc/ast/expr.c-l"
     // [int]max  or  [int, char *]pair: picks a version of a generic. In C
     // an expression never starts with [, so this can't mean anything else.
     static cl_module_ast_Node *cl_module_ast_parse_instance(cl_module_ast_Parser *p, size_t *pos) {
@@ -3387,7 +3390,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 2;
         return n;
     }
-#line 569 "clc/ast/expr.c-l"
+#line 570 "clc/ast/expr.c-l"
     // Prefix operators, sizeof, casts, then a value with its postfix parts.
     static cl_module_ast_Node *cl_module_ast_parse_unary(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos;
@@ -3471,7 +3474,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         if (!n) return NULL;
         return cl_module_ast_parse_postfix(p, pos, n);
     }
-#line 653 "clc/ast/expr.c-l"
+#line 654 "clc/ast/expr.c-l"
     // A value with its ^^ power, if any: a ^^ b, right to left (the power
     // can have - in front: x ^^ -1).
     static cl_module_ast_Node *cl_module_ast_parse_power(cl_module_ast_Parser *p, size_t *pos) {
@@ -3511,7 +3514,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_ast_add_kid(p, n, power);
         return n;
     }
-#line 693 "clc/ast/expr.c-l"
+#line 694 "clc/ast/expr.c-l"
     // Operators between two values, with precedence (see the top). Only
     // operators with precedence >= min_prec are taken.
     static cl_module_ast_Node *cl_module_ast_parse_binary(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Prec min_prec) {
@@ -3559,7 +3562,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return left;
     }
-#line 741 "clc/ast/expr.c-l"
+#line 742 "clc/ast/expr.c-l"
     // Parses from first and checks that it ends right after last.
     static cl_module_ast_Node *cl_module_ast_parse_range(cl_module_ast_Parser *p, size_t first, size_t last, bool init) {
         size_t pos = first;
@@ -3583,18 +3586,18 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return n;
     }
-#line 765 "clc/ast/expr.c-l"
+#line 766 "clc/ast/expr.c-l"
     // first..last as one expression (commas allowed).
     static cl_module_ast_Node *cl_module_ast_parse_expr_range(cl_module_ast_Parser *p, size_t first, size_t last) {
         return cl_module_ast_parse_range(p, first, last, false);
     }
-#line 770 "clc/ast/expr.c-l"
+#line 771 "clc/ast/expr.c-l"
     // The same, for the value after = in a declaration: { ... } or an
     // expression without top-level commas.
     static cl_module_ast_Node *cl_module_ast_parse_init_range(cl_module_ast_Parser *p, size_t first, size_t last) {
         return cl_module_ast_parse_range(p, first, last, true);
     }
-#line 776 "clc/ast/expr.c-l"
+#line 777 "clc/ast/expr.c-l"
     // first..last as one call, f(...), and nothing after it (a macro's
     // statement with no ; after it).
     static cl_module_ast_Node *cl_module_ast_parse_call_only(cl_module_ast_Parser *p, size_t first, size_t last) {
@@ -15490,13 +15493,13 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
     static const char *cl_module_types_vec_op_name(cl_module_std_str_Str op);
 #line 1765 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_vec_op_type(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1781 "clc/types/check.c-l"
+#line 1790 "clc/types/check.c-l"
     static void cl_module_types_vec_operator(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1860 "clc/types/check.c-l"
+#line 1912 "clc/types/check.c-l"
     static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1880 "clc/types/check.c-l"
+#line 1932 "clc/types/check.c-l"
     static void cl_module_types_generic_call_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1905 "clc/types/check.c-l"
+#line 1957 "clc/types/check.c-l"
 bool cl_module_types_receiver_target(cl_module_types_Type *xt, cl_module_std_str_Str name, cl_module_std_str_Buf *cname, cl_module_types_Type **pt, bool *gives_back);
 #line 45 "clc/types/ctypes.c-l"
     static inline cl_module_types_CType cl_module_types_make(cl_module_types_Base b);
@@ -18436,19 +18439,34 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
             if (!cl_module_std_str_eq(op, slice_of__const_char("-", sizeof("-") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(op, slice_of__const_char("+", sizeof("+") - 1, 0, SIZE_MAX))) return NULL;
             return cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[0]));
         }
-        if (n->kind != cl_module_ast_BINARY || n->kids.len != 2 || !cl_module_types_vec_op_name(op)) return NULL;
+        if (n->kind != cl_module_ast_BINARY || n->kids.len != 2) return NULL;
+        if (cl_module_std_str_eq(op, slice_of__const_char("@", sizeof("@") - 1, 0, SIZE_MAX))) {                       // v @ w: a number (the dot product)
+            cl_module_types_Type *v = cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[0]));
+            return v ? v->args.ptr[1] : NULL;
+        }
+        if (cl_module_std_str_eq(op, slice_of__const_char("==", sizeof("==") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char("!=", sizeof("!=") - 1, 0, SIZE_MAX))) {  // one bool
+            if (!cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[0])) && !cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[1]))) return NULL;
+            return cl_module_types_base_type(cl_module_types_T_BOOL);
+        }
+        if (!cl_module_types_vec_op_name(op)) return NULL;
         cl_module_types_Type *va = cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[0]));
         if (va) return va;
         return op.len == 1 ? cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[1])) : NULL;
     }
-#line 1778 "clc/types/check.c-l"
+#line 1787 "clc/types/check.c-l"
     // a + b  ->  cl_..._add__3__float(a, b);  v * 2  ->  mul_n(v, 2);
     // 2 * v  ->  n_mul(2, v);  -v  ->  neg(v);  v += w  ->  add_set(&(v), w)
     // (std/vec's functions, item by item; v read once).
     static void cl_module_types_vec_operator(cl_module_types_Typer *w, cl_module_ast_Node *n) {
-        if (!cl_module_types_vec_loaded()) return;
         cl_module_std_str_Str op = w->toks.ptr[n->op].text;
         char msg[400];
+        if (n->kind == cl_module_ast_BINARY && (cl_module_std_str_eq(op, slice_of__const_char("@", sizeof("@") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char("@=", sizeof("@=") - 1, 0, SIZE_MAX))) && n->kids.len == 2 &&
+            !cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[0])) && !cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[1]))) {
+            cl_module_types_error_w(w, n->op, "@ is the matrix product (and the dot product of two vectors): "
+                    "for std/vec's vectors and matrices (#import std/vec)");
+            return;
+        }
+        if (!cl_module_types_vec_loaded()) return;
         if (n->kind == cl_module_ast_UNARY) {
             if (!cl_module_std_str_eq(op, slice_of__const_char("-", sizeof("-") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(op, slice_of__const_char("+", sizeof("+") - 1, 0, SIZE_MAX))) return;
             cl_module_ast_Node *x = n->kids.ptr[0];
@@ -18458,16 +18476,53 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
             if (op.ptr[0] == '-') cl_module_types_vec_call(w, "neg", vt, x->first, x->last, "(");
             return;
         }
-        const char *name = cl_module_types_vec_op_name(op);
-        if (n->kind != cl_module_ast_BINARY || n->kids.len != 2 || !name) return;
+        if (n->kind != cl_module_ast_BINARY || n->kids.len != 2) return;
         cl_module_ast_Node *a = n->kids.ptr[0], *b = n->kids.ptr[1];
         cl_module_types_Type *at = cl_module_types_expr_type(w, a), *bt = cl_module_types_expr_type(w, b);
         cl_module_types_Type *va = cl_module_types_vec_generic(at), *vb = cl_module_types_vec_generic(bt);
         if (!va && !vb) return;
-        bool set = op.len == 2;
         char as[64], bs[64];
         cl_module_types_expr_text(w, a, as, sizeof as);
         cl_module_types_expr_text(w, b, bs, sizeof bs);
+        bool at_op = cl_module_std_str_eq(op, slice_of__const_char("@", sizeof("@") - 1, 0, SIZE_MAX)), equal = cl_module_std_str_eq(op, slice_of__const_char("==", sizeof("==") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char("!=", sizeof("!=") - 1, 0, SIZE_MAX));
+        bool order = cl_module_std_str_eq(op, slice_of__const_char("<", sizeof("<") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char(">", sizeof(">") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char("<=", sizeof("<=") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(op, slice_of__const_char(">=", sizeof(">=") - 1, 0, SIZE_MAX));
+        if (cl_module_std_str_eq(op, slice_of__const_char("@=", sizeof("@=") - 1, 0, SIZE_MAX))) {
+            snprintf(msg, sizeof msg, "%s @= %s: the @ of two vectors is a number (their dot "
+                     "product), so it can't be stored back in the vector", as, bs);
+            cl_module_types_error_w(w, n->op, msg);
+            return;
+        }
+        if (order) {
+            const char *fn = op.ptr[0] == '<' ? (op.len == 2 ? "less_eq" : "less")
+                                          : (op.len == 2 ? "greater_eq" : "greater");
+            snprintf(msg, sizeof msg, "%s %.*s %s: vectors have no order; compare items (%s.x "
+                     "%.*s %s.x), or vec.%s(%s, %s) for each item (a bvec; then vec.all, "
+                     "vec.any)", as, (int)op.len, op.ptr, bs, as, (int)op.len, op.ptr, bs, fn,
+                     as, bs);
+            cl_module_types_error_w(w, n->op, msg);
+            return;
+        }
+        if ((at_op || equal) && !(va && vb && cl_module_types_same(va, vb, false))) {
+            cl_module_std_str_Buf x = { 0, 0 }, y = { 0, 0 };
+            cl_module_types_type_c_str(at, &x);
+            cl_module_types_type_c_str(bt, &y);
+            snprintf(msg, sizeof msg, "%s %.*s %s: %s needs two vectors of the same type, but %s "
+                     "is %s and %s is %s", as, (int)op.len, op.ptr, bs,
+                     at_op ? "@ (here: the dot product)" : "comparing", as, x.ptr, bs, y.ptr);
+            x = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(x);
+            y = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(y);
+            cl_module_types_error_w(w, n->op, msg);
+            return;
+        }
+        if (at_op || equal) {                        // dot(a, b), same(a, b), differs(a, b)
+            const char *fn = at_op ? "dot" : op.ptr[0] == '=' ? "same" : "differs";
+            if (!cl_module_types_vec_call(w, fn, va, a->first, b->last, "(")) return;
+            cl_module_types_tw_set(w, n->op, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
+            return;
+        }
+        const char *name = cl_module_types_vec_op_name(op);
+        if (!name) return;
+        bool set = op.len == 2;
         char fn[24];
         cl_module_types_Type *vt = va ? va : vb;
         if (va && vb) {
@@ -18522,7 +18577,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         if (!cl_module_types_vec_call(w, fn, vt, a->first, b->last, set ? "(&(" : "(")) return;
         cl_module_types_tw_set(w, n->op, set ? slice_of__const_char("), ", sizeof("), ") - 1, 0, SIZE_MAX) : slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
     }
-#line 1859 "clc/types/check.c-l"
+#line 1911 "clc/types/check.c-l"
     // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
     static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         if (!cl_module_text_is_punct(&w->toks.ptr[n->op], slice_of__const_char(".", sizeof(".") - 1, 0, SIZE_MAX))) return;
@@ -18542,7 +18597,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
             cl_module_types_error_w(w, n->op, msg);
         }
     }
-#line 1879 "clc/types/check.c-l"
+#line 1931 "clc/types/check.c-l"
     // max(a, b)  ->  max__int(a, b): T worked out from the arguments.
     static void cl_module_types_generic_call_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         cl_module_ast_Node *callee = n->kids.ptr[0];
@@ -18561,7 +18616,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
                    cl_module_std_str_from_c(cl_module_types_generic_version(w->f, owner, def, slice_of__cl_module_types_Type_p(types, sizeof(types) / sizeof(types)[0], 0, def->names.len), w->item)));
         }
     }
-#line 1900 "clc/types/check.c-l"
+#line 1952 "clc/types/check.c-l"
 // For a receiver call x.name(...) with x of type xt (a version's type: a
 // module type, or a typedef of one): the C name of the function to call
 // (cl_module_alloc_grow, added to *cname), its first parameter's type,
@@ -22606,7 +22661,7 @@ void cl_module_types_describe(const cl_module_types_Type *t, cl_module_std_str_B
     // +=, -=, <<=, ... (not = or ==, !=, <=, >=)
     static bool cl_module_types_is_compound_assign(const cl_module_text_Token *op) {
         static const char *const ops[] = {
-            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", "^^=",
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", "^^=", "@=",
             NULL,
         };
         return op->kind == cl_module_text_PUNCT && cl_module_types_word_in(op->text, ops);

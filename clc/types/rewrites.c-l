@@ -818,7 +818,7 @@ static {
     // +=, -=, <<=, ... (not = or ==, !=, <=, >=)
     bool is_compound_assign(const text.Token *op) {
         static const char *const ops[] = {
-            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", "^^=",
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", "^^=", "@=",
             NULL,
         };
         return op.kind == text.PUNCT && word_in(op.text, ops);

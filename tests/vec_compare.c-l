@@ -1,0 +1,18 @@
+// std/vec: v @ w (the dot product), == and != (the whole vector), less ..
+// not_equal item by item (a bvec), any, all, none
+#include <stdio.h>
+#import std/vec
+[n, T] T sq([n, T]vec.vec v) { return v @ v; }
+int main(void) {
+    vec.vec3 a = {1, 2, 3}, b = {4, 5, 6}, c = {1, 2, 3};
+    printf("%g %g %g\n", a @ b, a @ b * 2, 1 + a @ b);
+    printf("%g\n", (a + b) @ c);
+    printf("%d %d %d %d\n", a == c, a != c, a == b, a != b);
+    if (a == c && !(a != c)) printf("same\n");
+    [bool]vec.vec3 l = vec.less(a, b);
+    printf("%d %d %d\n", vec.all(l), vec.any(vec.greater(a, b)), vec.none(vec.not_equal(a, c)));
+    printf("%g\n", sq(b));
+    [int]vec.vec2 p = {3, 4};
+    printf("%d\n", p @ p);
+    return 0;
+}

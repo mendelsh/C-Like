@@ -26,7 +26,12 @@
 // functions below (add, add_n, n_add, add_set, ...), which the C
 // compiler inlines: a vec4 a * b + c is one mulps and one addps. A
 // vector of whole numbers with a floating number is an error (it would
-// be cut). length, distance and normalize take the C library's sqrt.
+// be cut). a @ b of two vectors is their dot product (a number; @ is
+// the matrix product, for matrices later). a == b and a != b compare
+// the whole vector (one bool: same, differs); vectors have no order, so
+// a < b is an error: less(a, b) .. not_equal(a, b) compare item by item
+// into a bvec ([bool]vec3), and any, all, none read one. length,
+// distance and normalize take the C library's sqrt.
 #module vec
 
 #include <math.h>
@@ -193,7 +198,76 @@ static {
 }
 
 
-/// The dot product: a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
+/// a == b: every item the same (what == and != are written as).
+[n, T] bool same([n, T]vec a, [n, T]vec b) {
+    for (int i = 0; i < n; i++) {
+        if (a.at[i] != b.at[i]) return false;
+    }
+    return true;
+}
+
+[n, T] bool differs([n, T]vec a, [n, T]vec b) {
+    return !same(a, b);
+}
+
+/// Item by item, as a vector of bools (a bvec, [n, bool]vec): vectors
+/// have no order of their own, so a < b is an error and these say which
+/// items are less, ... (GLSL's lessThan, ...). any, all, none: of a bvec.
+[n, T] [n, bool]vec less([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] < b.at[i];
+    return r;
+}
+
+[n, T] [n, bool]vec less_eq([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] <= b.at[i];
+    return r;
+}
+
+[n, T] [n, bool]vec greater([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] > b.at[i];
+    return r;
+}
+
+[n, T] [n, bool]vec greater_eq([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] >= b.at[i];
+    return r;
+}
+
+[n, T] [n, bool]vec equal([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] == b.at[i];
+    return r;
+}
+
+[n, T] [n, bool]vec not_equal([n, T]vec a, [n, T]vec b) {
+    [n, bool]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] != b.at[i];
+    return r;
+}
+
+[n] bool any([n, bool]vec b) {
+    for (int i = 0; i < n; i++) {
+        if (b.at[i]) return true;
+    }
+    return false;
+}
+
+[n] bool all([n, bool]vec b) {
+    for (int i = 0; i < n; i++) {
+        if (!b.at[i]) return false;
+    }
+    return true;
+}
+
+[n] bool none([n, bool]vec b) {
+    return !any(b);
+}
+
+/// The dot product (a @ b): a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
 [n, T] T dot([n, T]vec a, [n, T]vec b) {
     T r = 0;
     for (int i = 0; i < n; i++) r += a.at[i] * b.at[i];

@@ -1,0 +1,1 @@
+tests/errors/vec_at_sizes.c-l:3:75: error: a @ b: @ (here: the dot product) needs two vectors of the same type, but a is [float]vec3 and b is [float]vec2

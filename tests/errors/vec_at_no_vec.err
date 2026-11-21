@@ -1,0 +1,1 @@
+tests/errors/vec_at_no_vec.c-l:3:70: error: @ is the matrix product (and the dot product of two vectors): for std/vec's vectors and matrices (#import std/vec)

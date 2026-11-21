@@ -1,0 +1,1 @@
+tests/errors/vec_order.c-l:3:55: error: a < b: vectors have no order; compare items (a.x < b.x), or vec.less(a, b) for each item (a bvec; then vec.all, vec.any)

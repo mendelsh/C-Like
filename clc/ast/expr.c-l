@@ -14,7 +14,7 @@
 //     < > <= >=
 //     << >> <<< >>>
 //     + - $name                  ($name: a module function as an operator)
-//     * / %
+//     * / % @                    (@: the matrix product, std/vec)
 //     prefix: - + ! ~            (they take a ^^: -x ^^ 2 is -(x ^^ 2))
 //     ^^                         (power, right to left: 2 ^^ 3 ^^ 2 is 2 ^^ 9)
 //     prefix: * & ++ -- $name sizeof (type)
@@ -64,13 +64,14 @@ static {
             case '<': case '>': return PREC_COMPARE;
             case '+': case '-': return PREC_ADD;
             case '*': case '/': case '%': return PREC_MUL;
+            case '@': return PREC_MUL;                  // a @ b: the matrix product
             }
             return PREC_NONE;
         case 2:
             if (s[1] == '=') {
                 switch (c) {
                 case '+': case '-': case '*': case '/': case '%':
-                case '&': case '^': case '|':
+                case '&': case '^': case '|': case '@':
                     return PREC_ASSIGN;
                 case '=': case '!': return PREC_EQUAL;
                 case '<': case '>': return PREC_COMPARE;

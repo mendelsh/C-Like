@@ -197,6 +197,7 @@ static {
         static const char *const pct[] = {"%=", "%", NULL};
         static const char *const hat[] = {"^^=", "^^", "^=", "^", NULL};
         static const char *const hash[] = {"##", "#", NULL};
+        static const char *const at[] = {"@=", "@", NULL};   // (c-like: the matrix product)
         switch (s[0]) {
         case '<': c = lt; break;
         case '>': c = gt; break;
@@ -212,6 +213,7 @@ static {
         case '%': c = pct; break;
         case '^': c = hat; break;
         case '#': c = hash; break;
+        case '@': c = at; break;
         case '[': case ']': case '(': case ')': case '{': case '}':
         case '~': case '?': case ':': case ';': case ',':
             return 1;
