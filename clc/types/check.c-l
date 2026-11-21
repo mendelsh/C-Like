@@ -464,8 +464,16 @@ static {
         bool ta = is_type_param(w, a), tb = is_type_param(w, b);
         if (ta && (tb ? same(a, b, false) : is_arith(arith_base(b)))) return a;
         if (tb && !ta && is_arith(arith_base(a)) && !str.eq(op.text, "<<") &&
-            !str.eq(op.text, ">>")) {
+            !str.eq(op.text, ">>") && !str.eq(op.text, "^^")) {
             return b;
+        }
+        if (str.eq(op.text, "^^")) {
+            // two integers: the base, promoted (-2 ^^ 3u is an int); a
+            // floating side: C's usual conversions (2 ^^ 0.5 is a double)
+            Base l = arith_base(a), r = arith_base(b);
+            if (!is_arith(l) || !is_arith(r)) return NULL;
+            if (is_integer(l) && is_integer(r)) return keep_name(promote(l), a, NULL);
+            return keep_name(usual(l, r), a, b);
         }
         if (str.eq(op.text, "<<") || str.eq(op.text, ">>")) {    // the left side, promoted
             Base l = arith_base(a);

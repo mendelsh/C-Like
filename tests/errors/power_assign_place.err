@@ -1,0 +1,1 @@
+tests/errors/power_assign_place.c-l:4:12: error: a ^^= b is written a = a ^^ b, so its left side must be a simple place: a name, a.x, p->x, *p or a[i], with no call, ++, -- or = in it

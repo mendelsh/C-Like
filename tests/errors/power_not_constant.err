@@ -1,0 +1,1 @@
+tests/errors/power_not_constant.c-l:2:18: error: here C needs a constant, so the power must be a whole number written out, from -64 to 64 (x ^^ 3)

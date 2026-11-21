@@ -1,0 +1,1 @@
+tests/errors/power_double_constant.c-l:1:27: error: here C needs a constant, but this ^^ is only exact at run time (a constant float takes a power from -4 to 4, a double from -1 to 2)

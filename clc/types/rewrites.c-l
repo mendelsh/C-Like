@@ -162,12 +162,13 @@ static {
     // The C text of default value d (in file g) into out: its tokens with
     // g's C names. Its types are written from their trees; in a generic's
     // default (gdef), with its type names as types: (T)100 -> (int)100.
-    // The outermost a <<< n (or >>>, <<<=, >>>=) in n that starts at
+    // The outermost a <<< n (or >>>, <<<=, >>>=, ^^) in n that starts at
     // token tok, or NULL.
     ast.Node *rotate_at(program.File *g, ast.Node *n, size_t tok) {
         if (n.first == tok && n.kind == ast.BINARY && n.kids.len == 2) {
             str.Str op = g.tokens[n.op].text;
-            if (str.eq(op, "<<<") || str.eq(op, ">>>") || str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
+            if (str.eq(op, "<<<") || str.eq(op, ">>>") || str.eq(op, "<<<=") || str.eq(op, ">>>=") ||
+                str.eq(op, "^^")) {
                 return n;
             }
         }
@@ -191,13 +192,18 @@ static {
                 str.Str op = toks[rot.op].text;
                 bool assign = op.len == 4;
                 tt_add(out, text.PREFIX);
-                tt_add(out, op[0] == '<' ? "rotl" : "rotr");
-                tt_add(out, assign ? "_set(&(" : "((");
+                if (op[0] == '^') {                  // a ^^ n  ->  cl_pow(a, n)
+                    tt_add(out, g.in_std ? "pow_std((" : "pow((");
+                    the_prog.uses_pow = true;
+                } else {
+                    tt_add(out, op[0] == '<' ? "rotl" : "rotr");
+                    tt_add(out, assign ? "_set(&(" : "((");
+                }
                 default_text(g, rot.kids[0], gdef, types, out);
                 tt_add(out, "), (");
                 default_text(g, rot.kids[1], gdef, types, out);
                 tt_add(out, "))");
-                out.rotate = true;
+                if (op[0] != '^') out.rotate = true;
                 t = rot.last;
                 continue;
             }
@@ -627,7 +633,8 @@ static {
     // +=, -=, <<=, ... (not = or ==, !=, <=, >=)
     bool is_compound_assign(const text.Token *op) {
         static const char *const ops[] = {
-            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", NULL,
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<<=", ">>>=", "^^=",
+            NULL,
         };
         return op.kind == text.PUNCT && word_in(op.text, ops);
     }

@@ -195,7 +195,7 @@ static {
         static const char *const star[] = {"*=", "*", NULL};
         static const char *const slash[] = {"/=", "/", NULL};
         static const char *const pct[] = {"%=", "%", NULL};
-        static const char *const hat[] = {"^=", "^", NULL};
+        static const char *const hat[] = {"^^=", "^^", "^=", "^", NULL};
         static const char *const hash[] = {"##", "#", NULL};
         switch (s[0]) {
         case '<': c = lt; break;

@@ -1,0 +1,9 @@
+// clc -checks: an integer ^^ too big for its type stops the program
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+    int ten = argc + 9;                      // 10
+    printf("%d\n", ten ^^ 9);                // fits in int
+    printf("%d\n", ten ^^ 10);               // doesn't
+    return 0;
+}

@@ -15,7 +15,9 @@
 //     << >> <<< >>>
 //     + - $name                  ($name: a module function as an operator)
 //     * / %
-//     prefix: - ! ~ * & ++ -- $name sizeof (type)
+//     prefix: - + ! ~            (they take a ^^: -x ^^ 2 is -(x ^^ 2))
+//     ^^                         (power, right to left: 2 ^^ 3 ^^ 2 is 2 ^^ 9)
+//     prefix: * & ++ -- $name sizeof (type)
 //     postfix: f() a[i] a.x a->x ++ --
 #module ast
 
@@ -79,7 +81,8 @@ static {
             if (c == '&' && s[1] == '&') return PREC_AND;
             if ((c == '<' || c == '>') && s[1] == c) return PREC_SHIFT;
             return PREC_NONE;
-        case 3:                                          // <<= <<< >>= >>>
+        case 3:                                          // <<= <<< >>= >>> ^^=
+            if (c == '^' && s[1] == '^' && s[2] == '=') return PREC_ASSIGN;
             if ((c == '<' || c == '>') && s[1] == c) {
                 if (s[2] == '=') return PREC_ASSIGN;
                 if (s[2] == c) return PREC_SHIFT;
@@ -571,7 +574,10 @@ static {
 
         if (is_prefix_op(t)) {
             *pos = i + 1;
-            Node *operand = parse_unary(p, pos);
+            // - + ! ~ take a power: -x ^^ 2 is -(x ^^ 2); * & ++ -- don't
+            bool loose = t.kind == text.PUNCT && t.text.len == 1 && t.text[0] != '*' &&
+                         t.text[0] != '&';
+            Node *operand = loose ? parse_power(p, pos) : parse_unary(p, pos);
             if (!operand) return NULL;
             Node *n = new_node(p, UNARY, i, operand.last);
             n.op = i;
@@ -639,10 +645,27 @@ static {
         return parse_postfix(p, pos, n);
     }
 
+    // A value with its ^^ power, if any: a ^^ b, right to left (the power
+    // can have - in front: x ^^ -1).
+    Node *parse_power(Parser *p, size_t *pos) {
+        Node *base = parse_unary(p, pos);
+        if (!base) return NULL;
+        size_t op = *pos;
+        if (!punct(p, op, "^^")) return base;
+        *pos = op + 1;
+        Node *power = parse_power(p, pos);
+        if (!power) return NULL;
+        Node *n = new_node(p, BINARY, base.first, power.last);
+        n.op = op;
+        add_kid(p, n, base);
+        add_kid(p, n, power);
+        return n;
+    }
+
     // Operators between two values, with precedence (see the top). Only
     // operators with precedence >= min_prec are taken.
     Node *parse_binary(Parser *p, size_t *pos, Prec min_prec) {
-        Node *left = parse_unary(p, pos);
+        Node *left = parse_power(p, pos);
         if (!left) return NULL;
 
         for (;;) {

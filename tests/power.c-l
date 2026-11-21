@@ -1,0 +1,56 @@
+// ^^ (step 66): a to the power b. Integers exact (the base's type),
+// floating numbers exact where a fast exact way is known, else pow.
+#include <stdio.h>
+#include <string.h>
+
+static int kilo = 2 ^^ 10;                 // where C needs a constant
+static const float quarter = 2.0f ^^ -2;
+static double sq = 1.5 ^^ 2;
+int table[2 ^^ 3];
+enum { NINE = 3 ^^ 2 };
+enum { BASE = 3 };
+static long from_name = BASE ^^ 3;         // a constant, not a number: by its type
+
+[T] T square(T x) { return x ^^ 2; }
+
+int scaled(int x, int by = 2 ^^ 5) { return x * by; }
+
+static bool same_bits(float a, float b) { return memcmp(&a, &b, sizeof a) == 0; }
+
+int main(int argc, char **argv) {
+    (void)argv;
+    int x = argc + 2;                      // 3, not a constant
+    unsigned three = 3;
+    // precedence: tighter than *, right to left, under a - on its left
+    printf("%d %d %d %d %g\n", -x ^^ 2, 2 ^^ 3 ^^ 2, 2 * x ^^ 2, x ^^ -1 + 1, (double)x ^^ 2);
+    // integers: the base's type; a negative power is 1 / x^n in integers
+    printf("%d %d %d %d %d %d\n", (-2) ^^ three, 2 ^^ -1, 1 ^^ -5, (-1) ^^ -3, 0 ^^ 0, x ^^ 0);
+    printf("%u %lld %d\n", 2u ^^ 31, 3LL ^^ 39, (unsigned char)200 ^^ 2);
+    printf("%d %d %d\n", (int)sizeof(2 ^^ 0.5), (int)sizeof(2.0f ^^ x), (int)sizeof((char)2 ^^ 3LL));
+    // floating: like Python for a floating power
+    printf("%g %g %g %g\n", 2 ^^ 0.5, 2.0 ^^ -2, x ^^ 2.0, 10.0 ^^ x);
+    // the same result for a power known or not, and written as a float
+    float f = 1.1f;
+    int m2 = -argc - 1;                    // -2
+    float fm2 = (float)m2;
+    printf("%d %d %d\n", same_bits(f ^^ -2, f ^^ m2), same_bits(f ^^ -2, f ^^ -2.0f),
+           same_bits(f ^^ m2, f ^^ fm2));
+    // ^^=
+    int y = 2;
+    y ^^= 5;
+    int a[3] = {1, 2, 3};
+    a[1] ^^= 3;
+    double d = 2;
+    d ^^= -1;
+    printf("%d %d %g\n", y, a[1], d);
+    // constants, also in a function: a local array's size
+    int local[2 ^^ 4];
+    switch (x) {
+    case 3 ^^ 1: printf("case ok\n"); break;
+    default: printf("case wrong\n");
+    }
+    printf("%d %g %g %d %d %d\n", kilo, quarter, sq, (int)(sizeof table / sizeof table[0]), NINE,
+           (int)(sizeof local / sizeof local[0]));
+    printf("%d %g %d %d %ld\n", square(x), square(1.5), scaled(1), scaled(1, 3 ^^ 2), from_name);
+    return 0;
+}

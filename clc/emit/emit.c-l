@@ -32,6 +32,7 @@
 #import program
 #import types
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Every name clc adds to the C output (helpers, temporary variables)
@@ -50,11 +51,12 @@ enum {
     HAS_RETURN_LIST = 16, // ... is a return { ... }  (gets its type)
     HAS_CLIKE = 32,   // ... has c-like types (ast.CLIKE)
     HAS_ROOM = 64,    // ... is marked as a field that may take no room
+    HAS_POW = 128,    // ... is ^^ or ^^=
 };
 
 // Any of these: the node can't simply be copied.
 #define NEEDS_REWRITE \
-    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM)
+    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM | HAS_POW)
 
 // How emit_decl writes a declaration.
 enum {
@@ -184,6 +186,158 @@ static {
         "#endif\n"
         "/* ---- end of c-like helpers ---- */\n";
 
+    // Written at the top of the C output when the program uses ^^ (step
+    // 66; tested as C first: gcc and clang, -Wall -Wextra -pedantic).
+    // cl_pow(x, y) picks the helper for x's type (promoted) and y's kind
+    // with _Generic: x and y are evaluated once. Integers: by squaring in
+    // the unsigned type (wraps: no undefined behavior), a power 0..4
+    // written out (a constant power inlines to x * x * x). Floating: the
+    // exact answer where a fast exact way is known (a float to -4 .. 4,
+    // in double, rounded once: tested on all 2^32 floats; a double or
+    // long double to -1 .. 2), else the C library's pow. With -checks
+    // (CL_POW_CHECKED_) the helpers get the file and line, and a result
+    // too big for its type is an error. cl_pow_std: the same, in std (its
+    // line negative: see check_helpers).
+    const char *pow_helper_text =
+        "/* ---- c-like: helpers for ^^ (power) ---- */\n"
+        "#ifndef CL_POW_HELPERS\n"
+        "#define CL_POW_HELPERS\n"
+        "#include <limits.h>\n"
+        "#if defined(__GNUC__) || defined(__clang__)\n"
+        "#define CL_POW_UNUSED_ __attribute__((unused))\n"
+        "#define CL_POWF_(x, y) __builtin_powf(x, y)\n"
+        "#define CL_POWD_(x, y) __builtin_pow(x, y)\n"
+        "#define CL_POWL_(x, y) __builtin_powl(x, y)\n"
+        "#else\n"
+        "#include <math.h>\n"
+        "#define CL_POW_UNUSED_\n"
+        "#define CL_POWF_(x, y) powf(x, y)\n"
+        "#define CL_POWD_(x, y) pow(x, y)\n"
+        "#define CL_POWL_(x, y) powl(x, y)\n"
+        "#endif\n"
+        "#ifdef CL_POW_CHECKED_\n"
+        "#define CL_POW_AT_ , const char *file, int line\n"
+        "#define CL_POW_PASS_ , file, line\n"
+        "#define CL_POW_HERE_ , __FILE__, __LINE__\n"
+        "#define CL_POW_HERE_STD_ , __FILE__, -__LINE__\n"
+        "#define CL_POW_NOT_AT_ (void)file; (void)line;\n"
+        "#else\n"
+        "#define CL_POW_AT_\n"
+        "#define CL_POW_PASS_\n"
+        "#define CL_POW_HERE_\n"
+        "#define CL_POW_HERE_STD_\n"
+        "#define CL_POW_NOT_AT_\n"
+        "#endif\n"
+        "/* integers: by squaring, in the unsigned type (wraps, no undefined\n"
+        "   behavior); with -checks, too big is an error */\n"
+        "#ifdef CL_POW_CHECKED_\n"
+        "#define CL_POW_FITS_(UT, m, n, lim, show) \\\n"
+        "    { UT mr = 1, mb = (m); unsigned long long k = (n); \\\n"
+        "      while (k) { \\\n"
+        "          if (k & 1) { if (mb && mr > (lim) / mb) show; mr *= mb; } \\\n"
+        "          k >>= 1; \\\n"
+        "          if (k) { if (mb > 1 && mb > (lim) / mb) show; mb *= mb; } } }\n"
+        "#define CL_POW_SHOW_S_(T) cl_check_failed(file, line, \"%lld ^^ %llu does not fit in \" #T, (long long)x, n)\n"
+        "#define CL_POW_SHOW_U_(T) cl_check_failed(file, line, \"%llu ^^ %llu does not fit in \" #T, (unsigned long long)x, n)\n"
+        "#define CL_POW_CHECK_S_(T, UT, MAX) \\\n"
+        "    CL_POW_FITS_(UT, x < 0 ? (UT)0 - (UT)x : (UT)x, n, (x < 0 && (n & 1)) ? (UT)(MAX) + 1 : (UT)(MAX), CL_POW_SHOW_S_(T))\n"
+        "#define CL_POW_CHECK_U_(T, UT, MAX) CL_POW_FITS_(UT, x, n, (UT)(MAX), CL_POW_SHOW_U_(T))\n"
+        "#define CL_POW_ZERO_(x, n) if (x == 0) cl_check_failed(file, line, \"0 ^^ %lld divides by zero\", n);\n"
+        "#else\n"
+        "#define CL_POW_CHECK_S_(T, UT, MAX)\n"
+        "#define CL_POW_CHECK_U_(T, UT, MAX)\n"
+        "#define CL_POW_ZERO_(x, n)\n"
+        "#endif\n"
+        "#define CL_POW_LOOP_(T, UT) \\\n"
+        "    UT r = 1, b = (UT)x; \\\n"
+        "    switch (n) { \\\n"
+        "    case 0: return 1; \\\n"
+        "    case 1: return x; \\\n"
+        "    case 2: return (T)(b * b); \\\n"
+        "    case 3: return (T)(b * b * b); \\\n"
+        "    case 4: { UT s = b * b; return (T)(s * s); } } \\\n"
+        "    while (n) { if (n & 1) r *= b; n >>= 1; if (n) b *= b; } \\\n"
+        "    return (T)r;\n"
+        "#define CL_POW_SIGNED_(T, UT, MAX, s) \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_u(T x, unsigned long long n CL_POW_AT_) { \\\n"
+        "        CL_POW_CHECK_S_(T, UT, MAX) CL_POW_LOOP_(T, UT) } \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_s(T x, long long n CL_POW_AT_) { \\\n"
+        "        if (n >= 0) return cl_pow_##s##_u(x, (unsigned long long)n CL_POW_PASS_); \\\n"
+        "        if (x == 1) return 1; \\\n"
+        "        if (x == -1) return (n & 1) ? -1 : 1; \\\n"
+        "        CL_POW_ZERO_(x, n) \\\n"
+        "        return 0; }\n"
+        "#define CL_POW_UNSIGNED_(T, MAX, s) \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_u(T x, unsigned long long n CL_POW_AT_) { \\\n"
+        "        CL_POW_CHECK_U_(T, T, MAX) CL_POW_LOOP_(T, T) } \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_s(T x, long long n CL_POW_AT_) { \\\n"
+        "        if (n >= 0) return cl_pow_##s##_u(x, (unsigned long long)n CL_POW_PASS_); \\\n"
+        "        if (x == 1) return 1; \\\n"
+        "        CL_POW_ZERO_(x, n) \\\n"
+        "        return 0; }\n"
+        "CL_POW_SIGNED_(int, unsigned int, INT_MAX, i)\n"
+        "CL_POW_SIGNED_(long, unsigned long, LONG_MAX, l)\n"
+        "CL_POW_SIGNED_(long long, unsigned long long, LLONG_MAX, ll)\n"
+        "CL_POW_UNSIGNED_(unsigned int, UINT_MAX, u)\n"
+        "CL_POW_UNSIGNED_(unsigned long, ULONG_MAX, ul)\n"
+        "CL_POW_UNSIGNED_(unsigned long long, ULLONG_MAX, ull)\n"
+        "/* floating: the exact answer where a fast exact way is known (a float\n"
+        "   to -4 .. 4: in double, rounded once; a double or long double to -1 ..\n"
+        "   2), else the C library's pow. A whole power given as a floating\n"
+        "   number is the same as the integer. */\n"
+        "static inline CL_POW_UNUSED_ float cl_pow_f_s(float x, long long n CL_POW_AT_) {\n"
+        "    double d = x;\n"
+        "    CL_POW_NOT_AT_\n"
+        "    switch (n) {\n"
+        "    case 0: return 1.0f;\n"
+        "    case 1: return x;\n"
+        "    case 2: return (float)(d * d);\n"
+        "    case 3: return (float)(d * d * d);\n"
+        "    case 4: { double s = d * d; return (float)(s * s); }\n"
+        "    case -1: return 1.0f / x;\n"
+        "    case -2: return (float)(1.0 / (d * d));\n"
+        "    case -3: return (float)(1.0 / (d * d * d));\n"
+        "    case -4: { double s = d * d; return (float)(1.0 / (s * s)); }\n"
+        "    }\n"
+        "    if (n >= -16777216 && n <= 16777216) return CL_POWF_(x, (float)n);\n"
+        "    { float r = CL_POWF_(x < 0 ? -x : x, (float)n); return x < 0 && (n & 1) ? -r : r; }\n"
+        "}\n"
+        "#define CL_POW_FLOATING_(T, s, one, P, BIG) \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_s(T x, long long n CL_POW_AT_) { \\\n"
+        "        CL_POW_NOT_AT_ \\\n"
+        "        switch (n) { \\\n"
+        "        case 0: return one; \\\n"
+        "        case 1: return x; \\\n"
+        "        case 2: return x * x; \\\n"
+        "        case -1: return one / x; } \\\n"
+        "        if (n >= -(BIG) && n <= (BIG)) return P(x, (T)n); \\\n"
+        "        { T r = P(x < 0 ? -x : x, (T)n); return x < 0 && (n & 1) ? -r : r; } }\n"
+        "CL_POW_FLOATING_(double, d, 1.0, CL_POWD_, 9007199254740992LL)\n"
+        "CL_POW_FLOATING_(long double, ld, 1.0L, CL_POWL_, 9007199254740992LL)\n"
+        "#define CL_POW_FLOATING_MORE_(T, s, P, LO, HI) \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_u(T x, unsigned long long n CL_POW_AT_) { \\\n"
+        "        if (n <= 9007199254740992ULL) return cl_pow_##s##_s(x, (long long)n CL_POW_PASS_); \\\n"
+        "        { T r = P(x < 0 ? -x : x, (T)n); return x < 0 && (n & 1) ? -r : r; } } \\\n"
+        "    static inline CL_POW_UNUSED_ T cl_pow_##s##_f(T x, T y CL_POW_AT_) { \\\n"
+        "        if (y >= LO && y <= HI && y == (T)(int)y) return cl_pow_##s##_s(x, (int)y CL_POW_PASS_); \\\n"
+        "        CL_POW_NOT_AT_ \\\n"
+        "        return P(x, y); }\n"
+        "CL_POW_FLOATING_MORE_(float, f, CL_POWF_, -4.0f, 4.0f)\n"
+        "CL_POW_FLOATING_MORE_(double, d, CL_POWD_, -1.0, 2.0)\n"
+        "CL_POW_FLOATING_MORE_(long double, ld, CL_POWL_, -1.0L, 2.0L)\n"
+        "/* cl_pow(x, y) picks the helper for x's type (promoted) and y's kind:\n"
+        "   signed, unsigned, or floating (then C's usual conversions). Anything\n"
+        "   else picks cl_pow_needs_numbers: a compile error with that name. */\n"
+        "void cl_pow_needs_numbers(void);\n"
+        "extern const int cl_pow_needs_a_constant_power_here;\n"
+        "#define CL_POW_BASE_(x, k) _Generic((x) + 0, int: cl_pow_i_##k, long: cl_pow_l_##k, long long: cl_pow_ll_##k, unsigned int: cl_pow_u_##k, unsigned long: cl_pow_ul_##k, unsigned long long: cl_pow_ull_##k, float: cl_pow_f_##k, double: cl_pow_d_##k, long double: cl_pow_ld_##k, default: cl_pow_needs_numbers)\n"
+        "#define CL_POW_FLOAT_(x, y) _Generic((x) + (y), float: cl_pow_f_f, double: cl_pow_d_f, long double: cl_pow_ld_f, default: cl_pow_needs_numbers)\n"
+        "#define CL_POW_PICK_(x, y) _Generic((y) + 0, float: CL_POW_FLOAT_(x, y), double: CL_POW_FLOAT_(x, y), long double: CL_POW_FLOAT_(x, y), unsigned int: CL_POW_BASE_(x, u), unsigned long: CL_POW_BASE_(x, u), unsigned long long: CL_POW_BASE_(x, u), default: CL_POW_BASE_(x, s))\n"
+        "#define cl_pow(x, y) CL_POW_PICK_(x, y)((x), (y) CL_POW_HERE_)\n"
+        "#define cl_pow_std(x, y) CL_POW_PICK_(x, y)((x), (y) CL_POW_HERE_STD_)\n"
+        "#endif\n"
+        "/* ---- end of c-like helpers ---- */\n";
+
     // The printer's writer (types.set_writer): an array's size is written
     // by the emitter, with the rewrites inside it.
     struct WriterCtx {
@@ -228,6 +382,7 @@ static {
         if (n.flags & ast.CLIKE) found |= HAS_CLIKE;
         if (n.room_kind) found |= HAS_ROOM;
         if (is_rotate(n, toks)) found |= HAS_ROTATE;
+        if (is_pow(n, toks)) found |= HAS_POW;
         if (n.kind == ast.DEFER) found |= HAS_DEFER;
         if (n.kind == ast.IMPORT || n.kind == ast.MODULE) found |= HAS_IMPORT;
         if (n.kind == ast.RETURN && n.kids.len && n.kids[0].kind == ast.INIT_LIST) {
@@ -303,6 +458,318 @@ static {
         skip_spaces_to(e, op.ptr);               // text between a and <<<
         e.out.add(", ");
         e.pos = op.ptr + op.len;                 // the <<< itself is dropped
+        skip_spaces_to(e, e.toks[b.first].text.ptr);
+        emit_arg(e, b);
+        e.out.push(')');
+    }
+
+    bool is_pow(ast.Node *n, text.Token toks[..]) {
+        if (n.kind != ast.BINARY) return false;
+        str.Str op = toks[n.op].text;
+        return str.eq(op, "^^") || str.eq(op, "^^=");
+    }
+
+    // Can place n be written twice (x ^^= 2 is x = x ^^ 2)? A name, a.x,
+    // p->x, *p, a[i], with no call, ++, -- or = in it.
+    bool simple_place(Emitter *e, ast.Node *n) {
+        switch (n.kind) {
+        case ast.NAME:
+        case ast.NUMBER:
+        case ast.CHAR:
+            return true;
+        case ast.PAREN:
+        case ast.MEMBER:
+            return simple_place(e, n.kids[0]);
+        case ast.INDEX:
+            return simple_place(e, n.kids[0]) && simple_place(e, n.kids[1]);
+        case ast.UNARY: {
+            str.Str op = e.toks[n.op].text;
+            return op.len == 1 && op[0] != '&' && simple_place(e, n.kids[0]);
+        }
+        case ast.BINARY: {
+            str.Str op = e.toks[n.op].text;
+            bool assign = op[op.len - 1] == '=' && !str.eq(op, "==") && !str.eq(op, "!=") &&
+                          !str.eq(op, "<=") && !str.eq(op, ">=");
+            return !assign && !str.eq(op, ",") && simple_place(e, n.kids[0]) &&
+                   simple_place(e, n.kids[1]);
+        }
+        default:
+            return false;
+        }
+    }
+
+    // The C of node n (with its rewrites) into *out; e itself goes on
+    // where it was.
+    void node_text(Emitter *e, ast.Node *n, str.Buf *out) {
+        Emitter sub = *e;
+        sub.out = out;
+        sub.pos = e.toks[n.first].text.ptr;
+        emit_node(&sub, n);
+        if (sub.failed) e.failed = true;
+    }
+
+    // n without the ( ) and - + around it; *negative if an odd number of -.
+    ast.Node *bare_number(Emitter *e, ast.Node *n, bool *negative) {
+        *negative = false;
+        for (;;) {
+            if (n.kind == ast.PAREN) {
+                n = n.kids[0];
+            } else if (n.kind == ast.UNARY && (text.is_punct(&e.toks[n.op], "-") ||
+                                               text.is_punct(&e.toks[n.op], "+"))) {
+                if (text.is_punct(&e.toks[n.op], "-")) *negative = !*negative;
+                n = n.kids[0];
+            } else {
+                return n.kind == ast.NUMBER ? n : NULL;
+            }
+        }
+    }
+
+    // What kind of number literal n is (-2, (3), 2.5f): 'i' an integer,
+    // 'f' float, 'd' double, 'l' long double; 0 if n isn't one. *value:
+    // its value.
+    char number_kind(Emitter *e, ast.Node *n, double *value) {
+        bool negative;
+        ast.Node *num = bare_number(e, n, &negative);
+        if (!num) return 0;
+        str.Str t = e.toks[num.first].text;
+        char buf[80];
+        if (t.len >= sizeof buf) return 0;
+        memcpy(buf, t.ptr, t.len);
+        buf[t.len] = '\0';
+        bool hex = t.len > 1 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X');
+        bool floating = false;
+        for (size_t c = 0; c < t.len; c++) {
+            char ch = t[c];
+            if (ch == '.' || (!hex && (ch == 'e' || ch == 'E')) || (hex && (ch == 'p' || ch == 'P'))) {
+                floating = true;
+            }
+        }
+        char kind = 'i';
+        if (floating) {
+            char last = t[t.len - 1];
+            kind = last == 'f' || last == 'F' ? 'f' : last == 'l' || last == 'L' ? 'l' : 'd';
+            *value = strtod(buf, NULL);
+        } else {
+            *value = (double)strtoull(buf, NULL, 0);
+        }
+        if (negative) *value = -*value;
+        return kind;
+    }
+
+    // A ^^ written as a constant expression: for each type of the base x
+    // (_Generic), the exact form for the whole power k (see
+    // pow_helper_text). exp: the power's C, when it was written as a
+    // floating number (then C's usual conversions pick the type). A
+    // floating form that isn't known exact: the helper call (call), or
+    // where C needs a constant, a name that makes the C compiler stop.
+    void pow_form(str.Buf *o, char kind, str.Str x, long long k, str.Str call) {
+        long long m = k < 0 ? -k : k;
+        if (kind == 'i') {
+            if (k == 0) {
+                o.add("(1 + 0 * ");
+                o.add(x);
+                o.push(')');
+                return;
+            }
+            o.add(k < 0 ? "(1 / (" : "(");
+            if (m == 1) o.push('+');
+            for (long long i = 0; i < m; i++) {
+                if (i) o.add(" * ");
+                o.add(x);
+            }
+            o.add(k < 0 ? "))" : ")");
+            return;
+        }
+        const char *cast = kind == 'f' ? "(float)" : kind == 'd' ? "(double)" : "(long double)";
+        const char *one = kind == 'f' ? "1.0f" : kind == 'd' ? "1.0" : "1.0L";
+        if (k == 0 || k == 1 || k == -1) {
+            o.push('(');
+            if (k == 0) o.add(str.from_c(one));
+            if (k == -1) {
+                o.add(str.from_c(one));
+                o.add(" / ");
+            }
+            if (k != 0) {
+                o.add(str.from_c(cast));
+                o.add(x);
+            }
+            o.push(')');
+            return;
+        }
+        if (kind == 'f' && m <= 4) {             // in double, rounded once
+            str.Buf d = {};
+            d.add("(double)");
+            d.add(x);
+            str.Buf p = {};
+            if (m == 4) {
+                p.add("(");
+                p.add(d);
+                p.add(" * ");
+                p.add(d);
+                p.add(") * (");
+                p.add(d);
+                p.add(" * ");
+                p.add(d);
+                p.add(")");
+            } else {
+                for (long long i = 0; i < m; i++) {
+                    if (i) p.add(" * ");
+                    p.add(d);
+                }
+            }
+            o.add("((float)(");
+            if (k < 0) {
+                o.add("1.0 / (");
+                o.add(p);
+                o.push(')');
+            } else {
+                o.add(p);
+            }
+            o.add("))");
+            d.free();
+            p.free();
+            return;
+        }
+        if (kind != 'f' && k == 2) {
+            o.push('(');
+            o.add(str.from_c(cast));
+            o.add(x);
+            o.add(" * ");
+            o.add(str.from_c(cast));
+            o.add(x);
+            o.push(')');
+            return;
+        }
+        o.add(call);                              // not known exact here
+    }
+
+    // Is a power k exact as a constant for a result of kind 'i' 'f' 'd' 'l'?
+    bool pow_form_exact(char kind, long long k) {
+        if (kind == 'i') return true;
+        if (kind == 'f') return k >= -4 && k <= 4;
+        return k >= -1 && k <= 2;
+    }
+
+    // a ^^ b  ->  cl_pow(a, b); where C needs a constant (or a and b are
+    // both numbers): a constant expression (pow_form). a ^^= b  ->  (a =
+    // cl_pow(a, b)).
+    void emit_pow(Emitter *e, ast.Node *n) {
+        pow_used = true;
+        str.Str op = e.toks[n.op].text;
+        ast.Node *a = n.kids[0];
+        ast.Node *b = n.kids[1];
+        const char *call = e.file.in_std ? "pow_std(" : "pow(";
+        copy_to(e, e.toks[n.first].text.ptr);    // the text before the node
+        if (op.len == 3) {                       // ^^=
+            if (!simple_place(e, a)) {
+                emit_error(e, n.op, "a ^^= b is written a = a ^^ b, so its left side must "
+                           "be a simple place: a name, a.x, p->x, *p or a[i], with no "
+                           "call, ++, -- or = in it");
+                return;
+            }
+            str.Buf at = {};
+            node_text(e, a, &at);
+            e.out.push('(');
+            e.out.add(at);
+            e.out.add(" = ");
+            add_internal(e, call);
+            e.out.add(at);
+            e.out.add(", ");
+            e.pos = op.ptr + op.len;
+            skip_spaces_to(e, e.toks[b.first].text.ptr);
+            emit_arg(e, b);
+            e.out.add("))");
+            at.free();
+            return;
+        }
+        double kv = 0, av = 0;
+        char kk = number_kind(e, b, &kv);
+        bool whole = kk && kv == (double)(long long)kv && kv >= -64 && kv <= 64;
+        long long k = whole ? (long long)kv : 0;
+        char ak = number_kind(e, a, &av);
+        bool need_const = (n.flags & NEEDS_CONST) != 0;
+        char msg[300];
+        if (need_const && !whole) {
+            emit_error(e, n.op, "here C needs a constant, so the power must be a whole number "
+                       "written out, from -64 to 64 (x ^^ 3)");
+            return;
+        }
+        if (whole && ak == 'i' && av == 0 && k < 0) {
+            snprintf(msg, sizeof msg, "0 ^^ %lld divides by zero", k);
+            emit_error(e, n.op, msg);
+            return;
+        }
+        // the result's kind, if the base is a number: a floating power
+        // takes C's usual conversions
+        char rk = ak;
+        if (ak && kk && kk != 'i') {
+            const char *order = "ifdl";
+            rk = strchr(order, kk) > strchr(order, ak) ? kk : ak;
+        }
+        if (need_const && ak && !pow_form_exact(rk, k)) {
+            snprintf(msg, sizeof msg, "here C needs a constant, but this ^^ is only exact at "
+                     "run time (a constant float takes a power from -4 to 4, a double from "
+                     "-1 to 2)");
+            emit_error(e, n.op, msg);
+            return;
+        }
+        if (whole && (need_const || (ak && pow_form_exact(rk, k)))) {
+            str.Buf x = {}, ex = {}, xp = {}, c = {};
+            node_text(e, a, &x);
+            node_text(e, b, &ex);
+            xp.push('(');
+            xp.add(x);
+            xp.push(')');
+            if (need_const) {
+                c.add(PREFIX);
+                c.add("pow_needs_a_constant_power_here");
+            } else {
+                c.add(PREFIX);
+                c.add(str.from_c(call));
+                c.add(xp);
+                c.add(", (");
+                c.add(ex);
+                c.add("))");
+            }
+            if (ak) {                            // a number: its type is known
+                pow_form(e.out, rk, xp, k, c);
+                e.pos = token_end(e, b.last);
+                x.free();
+                ex.free();
+                xp.free();
+                c.free();
+                return;
+            }
+            e.out.add("_Generic(");
+            e.out.add(xp);
+            if (kk == 'i') {
+                e.out.add(" + 0");
+            } else {
+                e.out.add(" + (");
+                e.out.add(ex);
+                e.out.push(')');
+            }
+            e.out.add(", float: ");
+            pow_form(e.out, 'f', xp, k, c);
+            e.out.add(", double: ");
+            pow_form(e.out, 'd', xp, k, c);
+            e.out.add(", long double: ");
+            pow_form(e.out, 'l', xp, k, c);
+            e.out.add(", default: ");
+            pow_form(e.out, 'i', xp, k, c);
+            e.out.push(')');
+            e.pos = token_end(e, b.last);
+            x.free();
+            ex.free();
+            xp.free();
+            c.free();
+            return;
+        }
+        add_internal(e, call);
+        emit_arg(e, a);
+        skip_spaces_to(e, op.ptr);               // text between a and ^^
+        e.out.add(", ");
+        e.pos = op.ptr + op.len;                 // the ^^ itself is dropped
         skip_spaces_to(e, e.toks[b.first].text.ptr);
         emit_arg(e, b);
         e.out.push(')');
@@ -651,6 +1118,10 @@ static {
         if (n.room_kind && emit_room(e, n)) return;  // a field with no room
         if (is_rotate(n, e.toks)) {
             emit_rotate(e, n);
+            return;
+        }
+        if (is_pow(n, e.toks)) {
+            emit_pow(e, n);
             return;
         }
         if (n.kind == ast.FUNC && (n.flags & HAS_DEFER)) {
@@ -1183,6 +1654,20 @@ unsigned mark_file(program.File *f) {
 // The helpers for <<< and >>>.
 void helpers(str.Buf *out) {
     add_with_prefix(out, str.from_c(rotate_helpers));
+}
+
+// Some C written so far has ^^ (see emit_pow).
+static bool pow_used;
+
+// Did the C written so far use ^^ (so it needs power_helpers)?
+bool wrote_pow() {
+    return pow_used;
+}
+
+// The helpers for ^^ (with -checks: their checked kind).
+void power_helpers(str.Buf *out, bool checks) {
+    if (checks) add_with_prefix(out, "#define CL_POW_CHECKED_ 1\n");
+    add_with_prefix(out, str.from_c(pow_helper_text));
 }
 
 // With -checks, at the top of the C: where the last call from the program

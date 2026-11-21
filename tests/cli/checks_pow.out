@@ -1,0 +1,2 @@
+1000000000
+tests/cli/checks_pow.c-l:7: error: 10 ^^ 10 does not fit in int

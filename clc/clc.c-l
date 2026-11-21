@@ -521,6 +521,7 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
                   "#else\n#define CL_UNUSED_\n#endif\n");
         }
         if (uses_rotate) emit.helpers(c);
+        if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
         c.add(body);
     }
     prelude.free();
@@ -663,6 +664,8 @@ int compile(Run *r, int argc, char **argv) {
             cmd.push(' ');
             os.quote(&cmd, c_path);
             cmd.add(r.cflags);
+            // ^^ may call pow (Microsoft's C library has the math)
+            if ((emit.wrote_pow() || r.prog.uses_pow) && !platform.facts().msvc_lib) cmd.add(" -lm");
         }
         status = os.system_status(cmd) == 0 ? 0 : 1;
         cmd.free();
