@@ -15,11 +15,11 @@
 // update hashes a whole block right where it is in the data (no copy),
 // and fills the buffer with what is left over (as much as fits at a time). Plain C, the same on every
 // machine (the bytes are read big-endian by hand). The digest comes first,
-// like memcpy's destination.
+// like mem.copy's destination.
 #module sha256
 
 #import std/math
-#include <string.h>
+#import std/mem
 
 /// The hashing so far: give it to init, update (any number of times), final.
 struct Ctx {
@@ -134,7 +134,7 @@ static {
 
 /// Starts (or starts again): nothing hashed yet.
 void init(Ctx *ctx) {
-    memcpy(ctx.state, H0, sizeof(H0));
+    mem.copy(ctx.state, H0, 8);
     ctx.bitlen = 0;
     ctx.datalen = 0;
 }
@@ -148,7 +148,7 @@ void update(Ctx *ctx, const uint8_t data[..]) {
             continue;
         }
         size_t n = math.min(64 - ctx.datalen, data.len - i);   // else what fits in the buffer
-        memcpy(ctx.buffer + ctx.datalen, data.ptr + i, n);
+        mem.copy(ctx.buffer + ctx.datalen, data.ptr + i, n);
         ctx.datalen += n;
         i += n;
         if (ctx.datalen == 64) {
@@ -164,12 +164,12 @@ void final(Ctx *ctx, uint8_t digest[32]) {
     ctx.buffer[ctx.datalen++] = 0x80;
 
     if (ctx.datalen > 56) {
-        memset(ctx.buffer + ctx.datalen, 0, 64 - ctx.datalen);
+        mem.set_zero(ctx.buffer + ctx.datalen, 64 - ctx.datalen);
         ctx.transform(ctx.buffer);
         ctx.datalen = 0;
     }
 
-    memset(ctx.buffer + ctx.datalen, 0, 56 - ctx.datalen);
+    mem.set_zero(ctx.buffer + ctx.datalen, 56 - ctx.datalen);
 
     ctx.buffer[56] = (uint8_t)(ctx.bitlen >> 56);
     ctx.buffer[57] = (uint8_t)(ctx.bitlen >> 48);
