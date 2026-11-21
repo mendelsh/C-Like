@@ -395,6 +395,7 @@ static {
 bool module_renames(program.Program *prog, program.File *f, diag.Diags *d) {
     f.replace.clear();
     f.replace.resize(f.tokens.len);              // (all NULL)
+    f.lead.resize(f.tokens.len);
 
     // c.free: C's own free (nothing renames it)
     for (size_t i = 0; i < f.c_global.len && i < f.tokens.len; i++) {

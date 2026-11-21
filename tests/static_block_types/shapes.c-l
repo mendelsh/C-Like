@@ -1,0 +1,2 @@
+#module shapes
+struct N { int v; };

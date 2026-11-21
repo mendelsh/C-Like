@@ -453,8 +453,7 @@ static {
         str.Buf log = path_of("%s/log", work.ptr);
         str.Buf got = path_of("%s/got", work.ptr);
         [str.Buf]list.List srcs = {};
-        str.Buf main_c = path_of("%s/main.c", work.ptr);   // (a local: see plan, step 63)
-        srcs.push(main_c);
+        srcs.push(path_of("%s/main.c", work.ptr));    // (static { } fixed: step 77)
         [proc.Entry]list.List entries = {};
         proc.list_dir(work.ptr, &entries);
         bool ok = true;

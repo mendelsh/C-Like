@@ -1,0 +1,29 @@
+// static { } items whose head starts with another module's type (step
+// 77): the "static" clc writes before them is a lead, apart from the
+// type's own text, so the types still read it (they read it as a C name
+// before: false "T is str.Buf from l but str.Buf from make()", a function
+// with a slice parameter left out of the C, a global with no type).
+#include <stdio.h>
+#import shapes
+#import std/str
+#import std/list
+
+static {
+    shapes.N *pick(shapes.N *n, int xs[..]) { return xs.len ? n : NULL; }
+    str.Buf make(void) { str.Buf b = {}; b.add("hi"); return b; }
+    str.Buf kept;
+}
+
+int main(void) {
+    shapes.N n = {3};
+    int a[2] = {1, 2};
+    int s[..] = a;
+    [str.Buf]list.List l = {};
+    l.push(make());
+    kept.add("abc");
+    printf("%d %zu %zu\n", pick(&n, s).v, l[0].len, kept.len);
+    l[0].free();
+    l.free();
+    kept.free();
+    return 0;
+}

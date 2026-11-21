@@ -1213,6 +1213,11 @@ static {
     // a static { } block, "f(&" for a receiver): its length, or 0 (*lead:
     // the text).
     size_t token_lead(Emitter *e, size_t i, const char **lead) {
+        const char *ld = i < e.file.lead.len ? e.file.lead[i] : NULL;
+        if (ld) {                                    // (static { }'s "static ")
+            *lead = ld;
+            return strlen(ld);
+        }
         const char *r = token_replacement(e, i);
         str.Str t = e.toks[i].text;
         size_t rl = r ? strlen(r) : 0;
@@ -1677,6 +1682,11 @@ void copy_tokens(Emitter *e, size_t first, size_t end) {
             e.pos = t.ptr + t.len;
             continue;
         }
+        const char *ld = i < f.lead.len ? f.lead[i] : NULL;
+        if (ld) {                                    // written before it (static)
+            copy_to(e, t.ptr);
+            e.out.add(str.from_c(ld));
+        }
         const char *r = token_replacement(e, i);
         if (!r) {
             copy_to(e, t.ptr + t.len);
@@ -1707,6 +1717,11 @@ void copy_head(Emitter *e, size_t first, size_t end) {
         }
         copy_tokens(e, from, i);
         if (i == first) {
+            const char *ld = i < e.file.lead.len ? e.file.lead[i] : NULL;
+            if (ld) {                                // (its lead stays: static)
+                copy_to(e, t.text.ptr);
+                e.out.add(str.from_c(ld));
+            }
             e.pos = t.text.ptr + t.text.len;         // and the space after
             if (i + 1 < end) skip_spaces_to(e, e.toks[i + 1].text.ptr);
         } else {

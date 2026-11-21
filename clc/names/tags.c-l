@@ -183,6 +183,8 @@ void static_blocks(program.Program *prog, program.File *f) {
         if (has_word(toks, n.first, end, "static") || has_word(toks, n.first, end, "extern")) {
             continue;
         }
-        wrap_token(prog, f, n.first, "static ", "");
+        // (a lead, not part of the token's text: a type like str.Buf
+        // there must stay one the types can read, step 77)
+        f.lead[n.first] = program.keep(prog, "static ");
     }
 }
