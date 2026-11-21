@@ -445,7 +445,11 @@ static {
             emit_block(e, n, scope);
             return;
         case ast.DEFER:
-            emit_error(e, n.first, "defer must be directly inside { } (write: if (x) { defer ...; })");
+            // (C makes an if's or loop's statement a block of its own, so
+            // the defer would run right away: almost surely not what's meant)
+            emit_error(e, n.first, "this defer's block would be just this statement, so it "
+                       "would run right away: to run it now, write it without defer; at the "
+                       "end of the outer block only if the condition held: defer if (...) ...;");
             return;
         case ast.RETURN:
             emit_defer_return(e, n, scope);

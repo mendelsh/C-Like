@@ -1,1 +1,1 @@
-tests/errors/defer_not_in_block.c-l:3:12: error: defer must be directly inside { } (write: if (x) { defer ...; })
+tests/errors/defer_not_in_block.c-l:3:12: error: this defer's block would be just this statement, so it would run right away: to run it now, write it without defer; at the end of the outer block only if the condition held: defer if (...) ...;

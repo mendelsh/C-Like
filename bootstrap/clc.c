@@ -25676,7 +25676,7 @@ cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_m
 static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l);
 #line 244 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l);
-#line 492 "clc/emit/defer.c-l"
+#line 496 "clc/emit/defer.c-l"
 void cl_module_emit_emit_func_with_defer(cl_module_emit_Emitter *e, cl_module_ast_Node *func);
 #line 734 "clc/emit/emit.c-l"
     static _Bool cl_module_emit_is_rotate(cl_module_ast_Node *n, slice__cl_module_text_Token toks);
@@ -26021,13 +26021,13 @@ bool cl_module_emit_wrote_unused_mark();
 static bool cl_module_emit_has_line(cl_module_std_str_Str text, cl_module_std_str_Str line);
 #line 1214 "clc/emit/order.c-l"
 void cl_module_emit_emit_prelude(slice__cl_module_program_File_p files, cl_module_std_str_Buf *out);
-#line 485 "clc/emit/defer.c-l"
+#line 489 "clc/emit/defer.c-l"
 // The function's labels (emit_func_with_defer fills them), its defers
 // with flags, and a count for the flags' names.
 static cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_emit_labels;
-#line 488 "clc/emit/defer.c-l"
+#line 492 "clc/emit/defer.c-l"
 static cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_emit_flagged;
-#line 489 "clc/emit/defer.c-l"
+#line 493 "clc/emit/defer.c-l"
 static int cl_module_emit_flag_count;
 #line 106 "clc/emit/emit.c-l"
     // Written at the top of the C output when the file uses <<< or >>>.
@@ -27152,7 +27152,11 @@ cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_m
             cl_module_emit_emit_block(e, n, scope);
             return;
         case cl_module_ast_DEFER:
-            cl_module_emit_emit_error(e, n->first, "defer must be directly inside { } (write: if (x) { defer ...; })");
+            // (C makes an if's or loop's statement a block of its own, so
+            // the defer would run right away: almost surely not what's meant)
+            cl_module_emit_emit_error(e, n->first, "this defer's block would be just this statement, so it "
+                       "would run right away: to run it now, write it without defer; at the "
+                       "end of the outer block only if the condition held: defer if (...) ...;");
             return;
         case cl_module_ast_RETURN:
             cl_module_emit_emit_defer_return(e, n, scope);
@@ -27196,7 +27200,7 @@ static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_
     l.len = 0;
     return l;
 }
-#line 491 "clc/emit/defer.c-l"
+#line 495 "clc/emit/defer.c-l"
 // Writes a function that uses defer.
 void cl_module_emit_emit_func_with_defer(cl_module_emit_Emitter *e, cl_module_ast_Node *func) {
     cl_module_ast_Node *body = func->kids.ptr[0];
