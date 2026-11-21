@@ -1,0 +1,16 @@
+// A function-like macro that names itself (step 79): clc expands it (so
+// c-like works in its body) and writes the inner name as (puts), which
+// the C compiler, seeing the #define, doesn't expand again. (expand: more than C:
+// c-like in a macro body)
+#include <stdio.h>
+
+static int calls[1];
+#define puts(s) (calls[0..1][0]++, puts(s))           // a slice: c-like only
+#define SAY(s) puts(puts(s) > 0 ? "again" : "no")     // through another macro
+
+int main(void) {
+    puts("hi");
+    SAY("x");
+    printf("%d\n", calls[0]);
+    return 0;
+}

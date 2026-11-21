@@ -525,6 +525,17 @@ static {
             if (m.file != f || !(m.start < pos && pos < m.end)) continue;
             if (!best || m.start > best.start) best = m;
         }
+        if (!best) {
+            // a use in another file (a module's macro, defined more than
+            // once): the #define still on at the end of its file, as C has
+            // it there (not one in an #if branch or a function: those are
+            // C's; an #undef last: none, step 79)
+            for (size_t d = 0; d < e.defs.len; d++) {
+                const Macro *m = &e.defs[d];
+                if (m.file == f || !m.file || m.regional || m.in_function) continue;
+                if (m.end == m.file.tokens.len) best = m;
+            }
+        }
         return best && best.ok ? best : NULL;
     }
 
@@ -534,27 +545,42 @@ static {
         return s.len > 1 && s[0] == '_' && (s[1] == '_' || (s[1] >= 'A' && s[1] <= 'Z'));
     }
 
-    // Can entry e's macros reach target through the names in their bodies?
-    bool reaches(Table *tab, size_t e, size_t target) {
+    // Are all of entry e's #defines function-like?
+    bool func_only(Table *tab, size_t e) {
+        for (size_t d = 0; d < tab.items[e].defs.len; d++) {
+            if (!tab.items[e].defs[d].func) return false;
+        }
+        return true;
+    }
+
+    // Can entry e reach target; *object: a way there passes a macro that
+    // isn't function-like.
+    bool reaches_how(Table *tab, size_t e, size_t target, bool *object) {
         if (tab.items[e].visiting) return false;
         tab.items[e].visiting = true;
         bool found = false;
-        for (size_t d = 0; !found && d < tab.items[e].defs.len; d++) {
+        for (size_t d = 0; d < tab.items[e].defs.len; d++) {
             XList b = tab.items[e].defs[d].body;
-            for (size_t k = 0; !found && k < b.len; k++) {
+            for (size_t k = 0; k < b.len; k++) {
                 const XTok *x = &b[k];
                 if (x.kind != text.NAME || x.param >= 0) continue;
                 size_t *o = tab.index.get_ptr(&x.text);
-                if (o) found = *o == target || reaches(tab, *o, target);
+                if (!o) continue;
+                bool here = *o == target || reaches_how(tab, *o, target, object);
+                if (here && !func_only(tab, e)) *object = true;
+                found = found || here;
             }
         }
         tab.items[e].visiting = false;
         return found;
     }
 
-    // (A macro that names itself, also through other macros, is the C
-    // compiler's: what clc would make of it still has its name, and the
-    // C compiler, which sees its #define, would expand that once more.)
+    // A macro that names itself, also through other macros (#define
+    // puts(s) (calls++, puts(s))): clc's expansion still has its name, and
+    // the C compiler, which sees the #define, would expand that once more.
+    // So the inner name is written (puts): C expands a function-like
+    // macro's name only right before a ( (step 79). Through an object-like
+    // macro there is no such way: those stay the C compiler's.
     void decide(Table *tab) {
         for (size_t i = 0; i < tab.items.len; i++) {
             Entry *e = &tab.items[i];
@@ -564,7 +590,11 @@ static {
             if (tab.only_modules && str.find_char(e.name, '.') == str.NONE) e.usable = false;
         }
         for (size_t i = 0; i < tab.items.len; i++) {        // names itself?
-            if (tab.items[i].usable && reaches(tab, i, i)) tab.items[i].usable = false;
+            bool object = false;
+            if (tab.items[i].usable && reaches_how(tab, i, i, &object) &&
+                (object || !func_only(tab, i))) {
+                tab.items[i].usable = false;
+            }
         }
         for (size_t i = 0; i < tab.items.len; i++) {
             Entry *e = &tab.items[i];
