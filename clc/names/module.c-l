@@ -100,10 +100,10 @@ static {
             while (k < tree.kids.len && tree.kids[k].first <= i) {
                 ast.Node *n = tree.kids[k++];
                 if (n.kind != ast.STATIC_MARK) continue;
-                if (n.first == n.last) {                 // static #macro
-                    next_private = true;
+                if (n.first == n.last && text.is_name(&toks[n.first], "static")) {
+                    next_private = true;                 // static #macro
                     continue;
-                }
+                }                                        // (a lone }: the block's end)
                 block_start = text.is_name(&toks[n.first], "static") ? n.first : ast.NO_TOKEN;
             }
             str.Str rest;

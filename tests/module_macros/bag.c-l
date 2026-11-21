@@ -17,6 +17,8 @@ static {
     #define NEXT(n) ((n) + 1)         // private: only for this module
 }
 
+#define TWICE(n) ((n) * 2)            // public again after the static { } block
+
 void put(t *b, int x) { AT(b, b->count) = x; b->count = NEXT(b->count); }
 int first(t *b) { return AT(b, 0); }
 const char *hello(void) { return "hi from " WHO "!"; }   // between strings

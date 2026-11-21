@@ -1,0 +1,117 @@
+// std/math: abs, max and min for every number type, as fast as the
+// machine allows: each is one or a few instructions with no branch (a
+// branch on a coin toss, like the sign of random numbers, costs more
+// than the work; step 69 measured it).
+//
+//     #import std/math
+//
+//     math.abs(x)      |x|
+//     math.max(a, b)   the larger
+//     math.min(a, b)   the smaller
+//
+// The type is the one a + b (or x + 0) has in C: math.max(2, 2.5) is the
+// double 2.5, a char's abs is an int. Each argument is evaluated once.
+// Mixing signed and unsigned is C's: math.max(-1, 1u) is UINT_MAX (as
+// -1 < 1u is false).
+//
+// The rules where numbers get odd (the same on every machine):
+//   - abs of the most negative integer (INT_MIN) is itself: the true
+//     value doesn't fit, and it wraps (no undefined behavior).
+//   - max(a, b) is a > b ? a : b, min(a, b) is a < b ? a : b. So with a
+//     NaN, or two zeros (-0 and +0), the answer is b, the second
+//     argument. (The CPU's own max / min instructions do exactly this,
+//     so it is one instruction; a NaN-proof max costs 1.5-3x.)
+//   - abs(-0.0) is +0.0, abs of a NaN is a NaN.
+//
+// How each compiles (gcc / clang, x86-64): integer max / min: cmp +
+// cmov; integer abs: neg + cmov; float max / min: maxsd / minsd; float
+// abs: andpd. Not x < 0 ? -x : x for a float: that is not fabs (-0
+// stays -0), so the compiler can't use andpd, and it branches.
+#module math
+
+#if !defined(__GNUC__) && !defined(__clang__)
+#include <math.h>
+#endif
+
+static {
+
+    // --- abs ---
+    // integers: negated in the unsigned type (INT_MIN wraps to itself)
+    inline int abs_i(int x) {
+        unsigned u = (unsigned)x;
+        return (int)(x < 0 ? 0u - u : u);
+    }
+    inline long abs_l(long x) {
+        unsigned long u = (unsigned long)x;
+        return (long)(x < 0 ? 0ul - u : u);
+    }
+    inline long long abs_ll(long long x) {
+        unsigned long long u = (unsigned long long)x;
+        return (long long)(x < 0 ? 0ull - u : u);
+    }
+    inline unsigned abs_u(unsigned x) { return x; }
+    inline unsigned long abs_ul(unsigned long x) { return x; }
+    inline unsigned long long abs_ull(unsigned long long x) { return x; }
+    inline float abs_f(float x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_fabsf(x);
+#else
+        return fabsf(x);
+#endif
+    }
+    inline double abs_d(double x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_fabs(x);
+#else
+        return fabs(x);
+#endif
+    }
+    inline long double abs_ld(long double x) {
+#if defined(__GNUC__) || defined(__clang__)
+        return __builtin_fabsl(x);
+#else
+        return fabsl(x);
+#endif
+    }
+
+    // --- max / min: a > b ? a : b, a < b ? a : b (one instruction each) ---
+    inline int max_i(int a, int b) { return a > b ? a : b; }
+    inline int min_i(int a, int b) { return a < b ? a : b; }
+    inline unsigned max_u(unsigned a, unsigned b) { return a > b ? a : b; }
+    inline unsigned min_u(unsigned a, unsigned b) { return a < b ? a : b; }
+    inline long max_l(long a, long b) { return a > b ? a : b; }
+    inline long min_l(long a, long b) { return a < b ? a : b; }
+    inline unsigned long max_ul(unsigned long a, unsigned long b) { return a > b ? a : b; }
+    inline unsigned long min_ul(unsigned long a, unsigned long b) { return a < b ? a : b; }
+    inline long long max_ll(long long a, long long b) { return a > b ? a : b; }
+    inline long long min_ll(long long a, long long b) { return a < b ? a : b; }
+    inline unsigned long long max_ull(unsigned long long a, unsigned long long b) { return a > b ? a : b; }
+    inline unsigned long long min_ull(unsigned long long a, unsigned long long b) { return a < b ? a : b; }
+    inline float max_f(float a, float b) { return a > b ? a : b; }
+    inline float min_f(float a, float b) { return a < b ? a : b; }
+    inline double max_d(double a, double b) { return a > b ? a : b; }
+    inline double min_d(double a, double b) { return a < b ? a : b; }
+    inline long double max_ld(long double a, long double b) { return a > b ? a : b; }
+    inline long double min_ld(long double a, long double b) { return a < b ? a : b; }
+
+}
+
+// not a number (a pointer, a struct): a C error with this name in it
+// (declared, never defined: not static, so the C compiler doesn't warn)
+void abs_max_min_need_numbers(void);
+
+// x's type (promoted) picks the function
+#define abs(x) _Generic((x) + 0, int: abs_i, unsigned: abs_u, long: abs_l, \
+    unsigned long: abs_ul, long long: abs_ll, unsigned long long: abs_ull, \
+    float: abs_f, double: abs_d, long double: abs_ld, \
+    default: abs_max_min_need_numbers)(x)
+
+// the type of a + b picks the function
+#define max(a, b) _Generic((a) + (b), int: max_i, unsigned: max_u, long: max_l, \
+    unsigned long: max_ul, long long: max_ll, unsigned long long: max_ull, \
+    float: max_f, double: max_d, long double: max_ld, \
+    default: abs_max_min_need_numbers)((a), (b))
+#define min(a, b) _Generic((a) + (b), int: min_i, unsigned: min_u, long: min_l, \
+    unsigned long: min_ul, long long: min_ll, unsigned long long: min_ull, \
+    float: min_f, double: min_d, long double: min_ld, \
+    default: abs_max_min_need_numbers)((a), (b))

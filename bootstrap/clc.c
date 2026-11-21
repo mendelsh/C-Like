@@ -9791,10 +9791,10 @@ cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_
             while (k < tree->kids.len && tree->kids.ptr[k]->first <= i) {
                 cl_module_ast_Node *n = tree->kids.ptr[k++];
                 if (n->kind != cl_module_ast_STATIC_MARK) continue;
-                if (n->first == n->last) {                 // static #macro
-                    next_private = true;
+                if (n->first == n->last && cl_module_text_is_name(&toks.ptr[n->first], slice_of__const_char("static", sizeof("static") - 1, 0, SIZE_MAX))) {
+                    next_private = true;                 // static #macro
                     continue;
-                }
+                }                                        // (a lone }: the block's end)
                 block_start = cl_module_text_is_name(&toks.ptr[n->first], slice_of__const_char("static", sizeof("static") - 1, 0, SIZE_MAX)) ? n->first : SIZE_MAX;
             }
             cl_module_std_str_Str rest;

@@ -1,0 +1,26 @@
+// std/math (step 69): abs, max, min for every number type.
+#include <stdio.h>
+#include <limits.h>
+#import std/math
+
+static int calls = 0;
+static int next(void) { return ++calls; }
+
+int main(void) {
+    printf("%d %d %ld %lld %u\n", math.abs(-5), math.abs(7), math.abs(-9L), math.abs(-3LL),
+           math.abs(4u));
+    printf("%g %g %g %d\n", math.abs(-2.5), (double)math.abs(-1.5f), math.abs(-0.0),
+           math.abs(INT_MIN) == INT_MIN);
+    printf("%d %d %g %g\n", math.max(3, 9), math.min(3, 9), math.max(2, 2.5), math.min(-1.5f, 2.0f));
+    char c = -4;
+    printf("%d %d\n", (int)sizeof(math.abs(c)), math.abs(c));            // an int, like c + 0
+    printf("%d\n", (int)sizeof(math.max(1, 2.5)));                        // a double
+    // NaN or two zeros: the second argument
+    double nan = 0.0 / 0.0;
+    double r = math.max(1.0, nan);
+    printf("%g %d %g\n", math.max(nan, 1.0), r != r, math.max(-0.0, 0.0));   // (r != r: a NaN)
+    // each argument once
+    int m = math.max(next(), next());
+    printf("%d %d\n", m, calls);
+    return 0;
+}
