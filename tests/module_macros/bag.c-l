@@ -19,6 +19,9 @@ static {
 
 #define TWICE(n) ((n) * 2)            // public again after the static { } block
 
+static { int item_one(void) { return 11; } }
+#define CALL(s) item_##s()            // a name made by ##: bag's (its private one)
+
 void put(t *b, int x) { AT(b, b->count) = x; b->count = NEXT(b->count); }
 int first(t *b) { return AT(b, 0); }
 const char *hello(void) { return "hi from " WHO "!"; }   // between strings

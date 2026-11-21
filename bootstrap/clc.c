@@ -10880,12 +10880,14 @@ typedef slice__cl_module_macro_XTok cl_module_std_list_List__cl_module_macro_XTo
         bool va_opt;             // its body has __VA_OPT__
         cl_module_program_File *file;      // for the uses in file between token start
         size_t start, end;       // (its #define) and end (see def_for)
+        cl_module_std_str_Str prefix;          // a module's macro used from another file:
+        cl_module_program_File *module;    // the prefix, and the module (qualify_body)
     };
 #line 1 "<clc slices>"
     struct slice__cl_module_macro_Macro { cl_module_macro_Macro *ptr; size_t len; };
 #line 54 "std/list.c-l"
 typedef slice__cl_module_macro_Macro cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap;
-#line 125 "clc/macro/macro.c-l"
+#line 127 "clc/macro/macro.c-l"
     // A name with #define lines.
     struct cl_module_macro_Entry {
         cl_module_std_str_Str name;
@@ -10915,7 +10917,7 @@ struct cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_s
     cl_module_std_str_Str *keys;
     size_t *values;
 };
-#line 141 "clc/macro/macro.c-l"
+#line 143 "clc/macro/macro.c-l"
     struct cl_module_macro_Table {
         cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap items;
         cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *index;   // name -> its item
@@ -10940,7 +10942,7 @@ struct cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_s
         size_t cap;
         
     };
-#line 438 "clc/macro/macro.c-l"
+#line 442 "clc/macro/macro.c-l"
     // An #if branch being read: where it starts, and its #define lines
     // (from mark on in the pending list) whose end is its end.
     struct cl_module_macro_Branch {
@@ -10956,7 +10958,7 @@ typedef slice__cl_module_macro_Branch cl_module_std_list_List__cl_module_macro_B
         size_t cap;
         
     };
-#line 574 "clc/macro/macro.c-l"
+#line 578 "clc/macro/macro.c-l"
     // --- the new text of a file ---
 
     struct cl_module_macro_Out {
@@ -10974,7 +10976,7 @@ typedef slice__cl_module_macro_Branch cl_module_std_list_List__cl_module_macro_B
         const char *last_end;    // (the end of its text where it came from)
         bool changed;
     };
-#line 700 "clc/macro/macro.c-l"
+#line 704 "clc/macro/macro.c-l"
     // --- expanding ---
 
     struct cl_module_macro_Stream {
@@ -11135,19 +11137,19 @@ static inline size_t cl_module_std_list_cap__uint8_t__0__cl_module_std_heap_Heap
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l);
 #line 624 "clc/macro/cond.c-l"
 void cl_module_macro_branches(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap *marks);
-#line 151 "clc/macro/macro.c-l"
+#line 153 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_is_p(const cl_module_macro_XTok *t, cl_module_std_str_Str s);
-#line 156 "clc/macro/macro.c-l"
+#line 158 "clc/macro/macro.c-l"
     static void *cl_module_macro_keep(cl_module_macro_Table *tab, size_t n);
-#line 166 "clc/macro/macro.c-l"
+#line 168 "clc/macro/macro.c-l"
     static cl_module_std_str_Str cl_module_macro_keep_text(cl_module_macro_Table *tab, cl_module_std_str_Str s);
-#line 177 "clc/macro/macro.c-l"
+#line 179 "clc/macro/macro.c-l"
     static bool cl_module_macro_hidden(const cl_module_macro_Hide *h, const cl_module_macro_Macro *m);
-#line 184 "clc/macro/macro.c-l"
+#line 186 "clc/macro/macro.c-l"
     static const cl_module_macro_Hide *cl_module_macro_hide_add(cl_module_macro_Table *tab, const cl_module_macro_Hide *h, const cl_module_macro_Macro *m);
-#line 192 "clc/macro/macro.c-l"
+#line 194 "clc/macro/macro.c-l"
     static const cl_module_macro_Hide *cl_module_macro_hide_both(cl_module_macro_Table *tab, const cl_module_macro_Hide *a, const cl_module_macro_Hide *b);
-#line 201 "clc/macro/macro.c-l"
+#line 203 "clc/macro/macro.c-l"
     static const cl_module_macro_Hide *cl_module_macro_hide_either(cl_module_macro_Table *tab, const cl_module_macro_Hide *a, const cl_module_macro_Hide *b);
 #line 211 "std/map.c-l"
 size_t *cl_module_std_map_get_ptr__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key);
@@ -11155,7 +11157,7 @@ size_t *cl_module_std_map_get_ptr__cl_module_std_str_Str__size_t__hash_eq_cl_mod
 static _Bool cl_module_std_map_find__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key, uint64_t hash, size_t *out_w_idx);
 #line 98 "std/map.c-l"
 static inline void cl_module_std_map_pair_window__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i, uint64_t *used, uint64_t *passed);
-#line 211 "clc/macro/macro.c-l"
+#line 213 "clc/macro/macro.c-l"
     static cl_module_macro_Entry *cl_module_macro_find(cl_module_macro_Table *tab, cl_module_std_str_Str s);
 #line 162 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_macro_Entry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap l, cl_module_macro_Entry x);
@@ -11189,17 +11191,17 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__size_t__hash_e
     static inline void cl_module_std_map_passed_set__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
 #line 54 "std/map.c-l"
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
-#line 216 "clc/macro/macro.c-l"
+#line 218 "clc/macro/macro.c-l"
     static cl_module_macro_Entry *cl_module_macro_find_or_add(cl_module_macro_Table *tab, cl_module_std_str_Str s);
-#line 227 "clc/macro/macro.c-l"
+#line 229 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_word_start(char c);
-#line 231 "clc/macro/macro.c-l"
+#line 233 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_word_char(char c);
-#line 235 "clc/macro/macro.c-l"
+#line 237 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_blank(char c);
-#line 241 "clc/macro/macro.c-l"
+#line 243 "clc/macro/macro.c-l"
     static cl_module_std_str_Str cl_module_macro_one_line(cl_module_macro_Table *tab, const cl_module_text_Token *t);
-#line 261 "clc/macro/macro.c-l"
+#line 263 "clc/macro/macro.c-l"
     static bool cl_module_macro_line_word(cl_module_std_str_Str s, const char *word, cl_module_std_str_Str *rest);
 #line 162 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l, cl_module_macro_XTok x);
@@ -11215,7 +11217,7 @@ static inline size_t cl_module_std_list_cap__cl_module_macro_XTok__0__cl_module_
 cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l, size_t n);
-#line 279 "clc/macro/macro.c-l"
+#line 281 "clc/macro/macro.c-l"
     static void cl_module_macro_read_define(cl_module_macro_Table *tab, cl_module_std_str_Str line, cl_module_macro_Macro *m);
 #line 162 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l, cl_module_macro_Macro x);
@@ -11231,14 +11233,14 @@ static inline size_t cl_module_std_list_cap__cl_module_macro_Macro__0__cl_module
 cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l, size_t n);
-#line 382 "clc/macro/macro.c-l"
+#line 384 "clc/macro/macro.c-l"
     static size_t cl_module_macro_add_define(cl_module_macro_Table *tab, cl_module_std_str_Str line, bool c_only, bool region, bool in_function,
                       cl_module_program_File *f, size_t at, cl_module_std_str_Str prefix, cl_module_program_File *m);
-#line 410 "clc/macro/macro.c-l"
+#line 414 "clc/macro/macro.c-l"
     static void cl_module_macro_end_last(cl_module_macro_Table *tab, size_t ei, cl_module_program_File *f, size_t at);
-#line 418 "clc/macro/macro.c-l"
+#line 422 "clc/macro/macro.c-l"
     static cl_module_std_str_Str cl_module_macro_qualified(cl_module_macro_Table *tab, cl_module_std_str_Str prefix, cl_module_std_str_Str name);
-#line 429 "clc/macro/macro.c-l"
+#line 433 "clc/macro/macro.c-l"
     static void cl_module_macro_qualify_body(cl_module_macro_Table *tab, cl_module_macro_Macro *d, cl_module_std_str_Str prefix, cl_module_program_File *m);
 #line 162 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l, cl_module_macro_Branch x);
@@ -11256,70 +11258,70 @@ static inline size_t cl_module_std_list_cap__cl_module_macro_Branch__0__cl_modul
 cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l, size_t n);
-#line 448 "clc/macro/macro.c-l"
+#line 452 "clc/macro/macro.c-l"
     static void cl_module_macro_scan_file(cl_module_macro_Table *tab, cl_module_program_File *f, bool header, cl_module_std_str_Str prefix, cl_module_program_File *m);
-#line 512 "clc/macro/macro.c-l"
+#line 516 "clc/macro/macro.c-l"
     static const cl_module_macro_Macro *cl_module_macro_def_for(cl_module_macro_Entry *e, cl_module_program_File *f, size_t pos);
-#line 528 "clc/macro/macro.c-l"
+#line 532 "clc/macro/macro.c-l"
     static bool cl_module_macro_system_name(cl_module_std_str_Str s);
-#line 534 "clc/macro/macro.c-l"
+#line 538 "clc/macro/macro.c-l"
     static bool cl_module_macro_reaches(cl_module_macro_Table *tab, size_t e, size_t target);
-#line 554 "clc/macro/macro.c-l"
+#line 558 "clc/macro/macro.c-l"
     static void cl_module_macro_decide(cl_module_macro_Table *tab);
-#line 592 "clc/macro/macro.c-l"
+#line 596 "clc/macro/macro.c-l"
     static void cl_module_macro_put(cl_module_macro_Out *o, cl_module_std_str_Str s);
-#line 599 "clc/macro/macro.c-l"
+#line 603 "clc/macro/macro.c-l"
     static void cl_module_macro_put_token(cl_module_macro_Out *o, cl_module_text_Kind kind, cl_module_std_str_Str s, unsigned line, unsigned col,
                    const char *macro);
-#line 620 "clc/macro/macro.c-l"
+#line 624 "clc/macro/macro.c-l"
     static bool cl_module_macro_glues(cl_module_macro_Out *o, cl_module_text_Kind kind, const char *b);
-#line 636 "clc/macro/macro.c-l"
+#line 640 "clc/macro/macro.c-l"
     static bool cl_module_macro_at_space(cl_module_macro_Out *o);
-#line 643 "clc/macro/macro.c-l"
+#line 647 "clc/macro/macro.c-l"
     static void cl_module_macro_leave_use(cl_module_macro_Out *o);
-#line 651 "clc/macro/macro.c-l"
+#line 655 "clc/macro/macro.c-l"
     static void cl_module_macro_put_file_token(cl_module_macro_Out *o, size_t i);
-#line 666 "clc/macro/macro.c-l"
+#line 670 "clc/macro/macro.c-l"
     static void cl_module_macro_use_file_token(cl_module_macro_Out *o, size_t i, bool first);
-#line 682 "clc/macro/macro.c-l"
+#line 686 "clc/macro/macro.c-l"
     static void cl_module_macro_put_made(cl_module_macro_Out *o, const cl_module_macro_XTok *t);
-#line 714 "clc/macro/macro.c-l"
+#line 718 "clc/macro/macro.c-l"
     static cl_module_macro_XTok cl_module_macro_file_tok(cl_module_program_File *f, size_t i);
-#line 729 "clc/macro/macro.c-l"
+#line 733 "clc/macro/macro.c-l"
     static bool cl_module_macro_peek_tok(cl_module_macro_Stream *s, cl_module_macro_XTok *t);
-#line 739 "clc/macro/macro.c-l"
+#line 743 "clc/macro/macro.c-l"
     static bool cl_module_macro_read_tok(cl_module_macro_Stream *s, cl_module_macro_XTok *t);
-#line 752 "clc/macro/macro.c-l"
+#line 756 "clc/macro/macro.c-l"
     static void cl_module_macro_push_back(cl_module_macro_Stream *s, cl_module_macro_XList l);
 #line 257 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l);
-#line 757 "clc/macro/macro.c-l"
+#line 761 "clc/macro/macro.c-l"
     static void cl_module_macro_expand_list(cl_module_macro_Table *tab, slice__const_cl_module_macro_XTok toks, cl_module_macro_XList *out);
-#line 767 "clc/macro/macro.c-l"
+#line 771 "clc/macro/macro.c-l"
     cl_module_macro_XTok cl_module_macro_stringize(cl_module_macro_Table *tab, slice__const_cl_module_macro_XTok a);
-#line 791 "clc/macro/macro.c-l"
+#line 795 "clc/macro/macro.c-l"
     static bool cl_module_macro_paste(cl_module_macro_Table *tab, cl_module_macro_XTok *left, const cl_module_macro_XTok *right);
 #line 13 "<clc slices>"
     slice__const_cl_module_macro_XTok slice_const__cl_module_macro_XTok(slice__cl_module_macro_XTok s);
-#line 820 "clc/macro/macro.c-l"
+#line 824 "clc/macro/macro.c-l"
     static _Bool cl_module_macro_va_opt(cl_module_macro_Table *tab, const cl_module_macro_Macro *m, slice__cl_module_macro_Arg args, cl_module_macro_XList *out);
-#line 856 "clc/macro/macro.c-l"
+#line 860 "clc/macro/macro.c-l"
     static _Bool cl_module_macro_substitute(cl_module_macro_Table *tab, const cl_module_macro_Macro *m, const cl_module_macro_XTok *name, slice__cl_module_macro_Arg args, const cl_module_macro_Hide *hs, cl_module_macro_XList *out);
-#line 985 "clc/macro/macro.c-l"
+#line 995 "clc/macro/macro.c-l"
     static bool cl_module_macro_read_call(cl_module_macro_Stream *s, cl_module_macro_XList *all);
-#line 1004 "clc/macro/macro.c-l"
+#line 1014 "clc/macro/macro.c-l"
     static size_t cl_module_macro_split_args(cl_module_macro_XList all, bool braces, size_t *from, size_t *to);
 #line 8 "<clc slices>"
     slice__cl_module_macro_XTok slice_part__cl_module_macro_XTok(slice__cl_module_macro_XTok s, size_t lo, size_t hi);
-#line 1026 "clc/macro/macro.c-l"
+#line 1036 "clc/macro/macro.c-l"
     static _Bool cl_module_macro_match_args(cl_module_macro_Table *tab, const cl_module_macro_Macro *m, cl_module_macro_XList all, slice__cl_module_macro_Arg args);
 #line 3 "<clc slices>"
     slice__cl_module_macro_Arg slice_of__cl_module_macro_Arg(cl_module_macro_Arg *p, size_t n, size_t lo, size_t hi);
-#line 1048 "clc/macro/macro.c-l"
+#line 1058 "clc/macro/macro.c-l"
     static bool cl_module_macro_next_out(cl_module_macro_Stream *s, cl_module_macro_XTok *t);
-#line 1116 "clc/macro/macro.c-l"
+#line 1126 "clc/macro/macro.c-l"
     static bool cl_module_macro_uses_any(cl_module_macro_Table *tab, cl_module_program_File *f);
-#line 1128 "clc/macro/macro.c-l"
+#line 1138 "clc/macro/macro.c-l"
     static bool cl_module_macro_expand_file(cl_module_macro_Table *tab, cl_module_program_File *f);
 #line 257 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l);
@@ -11330,8 +11332,8 @@ void cl_module_std_map_free__cl_module_std_str_Str__size_t__hash_eq_cl_module_st
 #line 150 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
                      size_t *fp_off, size_t *counts_off);
-#line 1168 "clc/macro/macro.c-l"
-_Bool cl_module_macro_expand_macros(cl_module_program_Program *prog, slice__cl_module_program_File_p files, cl_module_diag_Diags *d);
+#line 1179 "clc/macro/macro.c-l"
+_Bool cl_module_macro_expand_macros(cl_module_program_Program *prog, slice__cl_module_program_File_p files, cl_module_diag_Diags *d, _Bool root);
 #line 66 "clc/macro/cond.c-l"
     // One #define's text after "define" (NAME value, or NAME(a, b) value)
     // read: its name into *name. false if there is none.
@@ -12268,11 +12270,11 @@ void cl_module_macro_branches(cl_module_program_Program *prog, cl_module_program
     s.seen = cl_module_std_list_free__cl_module_program_File_p__0__cl_module_std_heap_Heap(s.seen);
     s.stack = cl_module_std_list_free__cl_module_macro_Level__0__cl_module_std_heap_Heap(s.stack);
 }
-#line 151 "clc/macro/macro.c-l"
+#line 153 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_is_p(const cl_module_macro_XTok *t, cl_module_std_str_Str s) {
         return t->kind == cl_module_text_PUNCT && cl_module_std_str_eq(t->text, s);
     }
-#line 155 "clc/macro/macro.c-l"
+#line 157 "clc/macro/macro.c-l"
     // n bytes in the table's memory, zeroed
     static void *cl_module_macro_keep(cl_module_macro_Table *tab, size_t n) {
         void *p = cl_module_std_arena_alloc(tab->mem, n ? n : 1);
@@ -12283,7 +12285,7 @@ void cl_module_macro_branches(cl_module_program_Program *prog, cl_module_program
         memset(p, 0, n ? n : 1);
         return p;
     }
-#line 166 "clc/macro/macro.c-l"
+#line 168 "clc/macro/macro.c-l"
     static cl_module_std_str_Str cl_module_macro_keep_text(cl_module_macro_Table *tab, cl_module_std_str_Str s) {
         if (s.len == SIZE_MAX) {                 // (s.len + 1 would be 0)
             fprintf(stderr, "clc: out of memory\n");
@@ -12294,21 +12296,21 @@ void cl_module_macro_branches(cl_module_program_Program *prog, cl_module_program
         cl_module_std_str_Str r = slice_const__char(slice_of__char(c, SIZE_MAX, 0, s.len));
         return r;
     }
-#line 177 "clc/macro/macro.c-l"
+#line 179 "clc/macro/macro.c-l"
     static bool cl_module_macro_hidden(const cl_module_macro_Hide *h, const cl_module_macro_Macro *m) {
         for (; h; h = h->next) {
             if (h->m == m) return true;
         }
         return false;
     }
-#line 184 "clc/macro/macro.c-l"
+#line 186 "clc/macro/macro.c-l"
     static const cl_module_macro_Hide *cl_module_macro_hide_add(cl_module_macro_Table *tab, const cl_module_macro_Hide *h, const cl_module_macro_Macro *m) {
         cl_module_macro_Hide *n = cl_module_macro_keep(tab, sizeof(cl_module_macro_Hide));
         n->m = m;
         n->next = h;
         return n;
     }
-#line 191 "clc/macro/macro.c-l"
+#line 193 "clc/macro/macro.c-l"
     // The macros in a and in b.
     static const cl_module_macro_Hide *cl_module_macro_hide_both(cl_module_macro_Table *tab, const cl_module_macro_Hide *a, const cl_module_macro_Hide *b) {
         const cl_module_macro_Hide *r = NULL;
@@ -12317,7 +12319,7 @@ void cl_module_macro_branches(cl_module_program_Program *prog, cl_module_program
         }
         return r;
     }
-#line 200 "clc/macro/macro.c-l"
+#line 202 "clc/macro/macro.c-l"
     // The macros in a or in b.
     static const cl_module_macro_Hide *cl_module_macro_hide_either(cl_module_macro_Table *tab, const cl_module_macro_Hide *a, const cl_module_macro_Hide *b) {
         const cl_module_macro_Hide *r = b;
@@ -12381,7 +12383,7 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str__size_t_
         *passed |= b->passed << (64 - s);
     }
 }
-#line 209 "clc/macro/macro.c-l"
+#line 211 "clc/macro/macro.c-l"
     // --- the macros of a group of files ---
 
     static cl_module_macro_Entry *cl_module_macro_find(cl_module_macro_Table *tab, cl_module_std_str_Str s) {
@@ -12554,7 +12556,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__size_t__hash_e
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i) {
         m->bits[i >> 6].used |= 1ull << (i & 63);
     }
-#line 216 "clc/macro/macro.c-l"
+#line 218 "clc/macro/macro.c-l"
     static cl_module_macro_Entry *cl_module_macro_find_or_add(cl_module_macro_Table *tab, cl_module_std_str_Str s) {
         cl_module_macro_Entry *e = cl_module_macro_find(tab, s);
         if (e) return e;
@@ -12565,19 +12567,19 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__size_t__hash_e
         cl_module_std_map_insert__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(&(tab->index), &n.name, &at);
         return &tab->items.ptr[at];
     }
-#line 227 "clc/macro/macro.c-l"
+#line 229 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_word_start(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
     }
-#line 231 "clc/macro/macro.c-l"
+#line 233 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_word_char(char c) {
         return cl_module_macro_word_start(c) || (c >= '0' && c <= '9');
     }
-#line 235 "clc/macro/macro.c-l"
+#line 237 "clc/macro/macro.c-l"
     static inline bool cl_module_macro_blank(char c) {
         return c == ' ' || c == '\t';
     }
-#line 239 "clc/macro/macro.c-l"
+#line 241 "clc/macro/macro.c-l"
     // A # line's text as one line: "\" + line ending taken out (C joins
     // the lines first), other line endings (in a /* */ comment) spaces.
     static cl_module_std_str_Str cl_module_macro_one_line(cl_module_macro_Table *tab, const cl_module_text_Token *t) {
@@ -12597,7 +12599,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__size_t__hash_e
         cl_module_std_str_Str r = slice_const__char(slice_of__char(out, SIZE_MAX, 0, n));
         return r;
     }
-#line 259 "clc/macro/macro.c-l"
+#line 261 "clc/macro/macro.c-l"
     // Is the line "#word ..." ("# word" too)? Then *rest: after the word
     // and the spaces after it.
     static bool cl_module_macro_line_word(cl_module_std_str_Str s, const char *word, cl_module_std_str_Str *rest) {
@@ -12665,7 +12667,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         l.ptr = (cl_module_macro_XTok *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_macro_XTok__0__cl_module_std_heap_Heap) + (alignof(cl_module_macro_XTok) > 2 * sizeof(size_t) ? alignof(cl_module_macro_XTok) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_macro_XTok) > 2 * sizeof(size_t) ? alignof(cl_module_macro_XTok) : 2 * sizeof(size_t)) * (alignof(cl_module_macro_XTok) > 2 * sizeof(size_t) ? alignof(cl_module_macro_XTok) : 2 * sizeof(size_t))));
         return l;
     }
-#line 276 "clc/macro/macro.c-l"
+#line 278 "clc/macro/macro.c-l"
     // Reads a #define: line (kept) starts at its name. m.ok says if clc
     // can expand it; m.func and m.ops are right either way when the line
     // can be read at all.
@@ -12816,7 +12818,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
         l.ptr = (cl_module_macro_Macro *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_macro_Macro__0__cl_module_std_heap_Heap) + (alignof(cl_module_macro_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Macro) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_macro_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Macro) : 2 * sizeof(size_t)) * (alignof(cl_module_macro_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Macro) : 2 * sizeof(size_t))));
         return l;
     }
-#line 376 "clc/macro/macro.c-l"
+#line 378 "clc/macro/macro.c-l"
     // A #define line of file f, at token at (f NULL: everywhere). Its
     // entry's index (or NO_TOKEN). The #define of the same name before it
     // in f ends here. region: inside an #if branch (its end is set at the
@@ -12835,6 +12837,8 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
         cl_module_macro_Macro d;
         cl_module_macro_read_define(tab, line, &d);
         if (prefix.len) cl_module_macro_qualify_body(tab, &d, prefix, m);
+        d.prefix = prefix;
+        d.module = m;
         d.regional = region;
         d.in_function = in_function;
         d.file = f;
@@ -12849,7 +12853,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
         if (c_only) e->c_only = true;
         return ei;
     }
-#line 409 "clc/macro/macro.c-l"
+#line 413 "clc/macro/macro.c-l"
     // The #define of entry ei last read in file f ends at token at.
     static void cl_module_macro_end_last(cl_module_macro_Table *tab, size_t ei, cl_module_program_File *f, size_t at) {
         cl_module_macro_Entry *e = &tab->items.ptr[ei];
@@ -12857,7 +12861,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
         cl_module_macro_Macro *d = &e->defs.ptr[e->last];
         if (d->end > at) d->end = at;
     }
-#line 417 "clc/macro/macro.c-l"
+#line 421 "clc/macro/macro.c-l"
     // "prefix.name", kept.
     static cl_module_std_str_Str cl_module_macro_qualified(cl_module_macro_Table *tab, cl_module_std_str_Str prefix, cl_module_std_str_Str name) {
         char *p = cl_module_macro_keep(tab, prefix.len + 1 + name.len + 1);
@@ -12867,7 +12871,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
         cl_module_std_str_Str q = slice_const__char(slice_of__char(p, SIZE_MAX, 0, prefix.len + 1 + name.len));
         return q;
     }
-#line 427 "clc/macro/macro.c-l"
+#line 431 "clc/macro/macro.c-l"
     // The names in d's body that are module m's (its functions, types,
     // macros): prefix.name, so they mean m's names where it's used.
     static void cl_module_macro_qualify_body(cl_module_macro_Table *tab, cl_module_macro_Macro *d, cl_module_std_str_Str prefix, cl_module_program_File *m) {
@@ -12939,7 +12943,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         l.ptr = (cl_module_macro_Branch *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_macro_Branch__0__cl_module_std_heap_Heap) + (alignof(cl_module_macro_Branch) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Branch) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_macro_Branch) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Branch) : 2 * sizeof(size_t)) * (alignof(cl_module_macro_Branch) > 2 * sizeof(size_t) ? alignof(cl_module_macro_Branch) : 2 * sizeof(size_t))));
         return l;
     }
-#line 445 "clc/macro/macro.c-l"
+#line 449 "clc/macro/macro.c-l"
     // The #define and #undef lines of file f. header: a C header (all of
     // its macros are the C compiler's). prefix: f is a module's file read
     // for one that imports it (module m, see add_define).
@@ -13000,7 +13004,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         open = cl_module_std_list_free__cl_module_macro_Branch__0__cl_module_std_heap_Heap(open);
         pending = cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(pending);
     }
-#line 506 "clc/macro/macro.c-l"
+#line 510 "clc/macro/macro.c-l"
     // The #define of entry e for a use at token pos of file f, or NULL
     // (then the C compiler expands it). One #define outside #if and
     // functions, and no #undef: it is for the uses after it in its file,
@@ -13021,13 +13025,13 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         }
         return best && best->ok ? best : NULL;
     }
-#line 527 "clc/macro/macro.c-l"
+#line 531 "clc/macro/macro.c-l"
     // Names C keeps for the system: _GNU_SOURCE, __STDC_WANT_..., defined.
     static bool cl_module_macro_system_name(cl_module_std_str_Str s) {
         if (cl_module_std_str_eq(s, slice_of__const_char("defined", sizeof("defined") - 1, 0, SIZE_MAX))) return true;
         return s.len > 1 && s.ptr[0] == '_' && (s.ptr[1] == '_' || (s.ptr[1] >= 'A' && s.ptr[1] <= 'Z'));
     }
-#line 533 "clc/macro/macro.c-l"
+#line 537 "clc/macro/macro.c-l"
     // Can entry e's macros reach target through the names in their bodies?
     static bool cl_module_macro_reaches(cl_module_macro_Table *tab, size_t e, size_t target) {
         if (tab->items.ptr[e].visiting) return false;
@@ -13045,7 +13049,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         tab->items.ptr[e].visiting = false;
         return found;
     }
-#line 551 "clc/macro/macro.c-l"
+#line 555 "clc/macro/macro.c-l"
     // (A macro that names itself, also through other macros, is the C
     // compiler's: what clc would make of it still has its name, and the
     // C compiler, which sees its #define, would expand that once more.)
@@ -13068,14 +13072,14 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
             }
         }
     }
-#line 592 "clc/macro/macro.c-l"
+#line 596 "clc/macro/macro.c-l"
     static void cl_module_macro_put(cl_module_macro_Out *o, cl_module_std_str_Str s) {
         for (size_t i = 0; i < s.len; i++) {
             if (s.ptr[i] == '\n') o->line++;
         }
         o->code = cl_module_std_str_add(o->code, s);
     }
-#line 599 "clc/macro/macro.c-l"
+#line 603 "clc/macro/macro.c-l"
     static void cl_module_macro_put_token(cl_module_macro_Out *o, cl_module_text_Kind kind, cl_module_std_str_Str s, unsigned line, unsigned col,
                    const char *macro) {
         cl_module_text_Token t = {};
@@ -13094,7 +13098,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
             o->last_end = s.ptr + s.len;
         }
     }
-#line 618 "clc/macro/macro.c-l"
+#line 622 "clc/macro/macro.c-l"
     // Would writing b right after the last token make another token of
     // the two (- and - a --, x and y a xy)? Then a space goes between.
     static bool cl_module_macro_glues(cl_module_macro_Out *o, cl_module_text_Kind kind, const char *b) {
@@ -13112,20 +13116,20 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         if (a == cl_module_text_PUNCT && kind == cl_module_text_NUMBER && x == '.') return true;   // .5
         return a == cl_module_text_PUNCT && kind == cl_module_text_PUNCT;
     }
-#line 636 "clc/macro/macro.c-l"
+#line 640 "clc/macro/macro.c-l"
     static bool cl_module_macro_at_space(cl_module_macro_Out *o) {
         if (!o->code.len) return true;
         char c = o->code.ptr[o->code.len - 1];
         return c == ' ' || c == '\t' || c == '\n';
     }
-#line 642 "clc/macro/macro.c-l"
+#line 646 "clc/macro/macro.c-l"
     // After a macro's use: back to the old text, on its line.
     static void cl_module_macro_leave_use(cl_module_macro_Out *o) {
         if (!o->in_use) return;
         while (o->line < o->src_line) cl_module_macro_put(o, slice_of__const_char("\n", sizeof("\n") - 1, 0, SIZE_MAX));
         o->in_use = false;
     }
-#line 649 "clc/macro/macro.c-l"
+#line 653 "clc/macro/macro.c-l"
     // File token i is written as it is, with the spaces and comments
     // before it.
     static void cl_module_macro_put_file_token(cl_module_macro_Out *o, size_t i) {
@@ -13140,7 +13144,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         o->copied = t->text.ptr + t->text.len;
         o->src_line = o->line;
     }
-#line 664 "clc/macro/macro.c-l"
+#line 668 "clc/macro/macro.c-l"
     // File token i is used up by a macro's use: its text is not copied.
     // first: it is the macro's name (the spaces before it are kept).
     static void cl_module_macro_use_file_token(cl_module_macro_Out *o, size_t i, bool first) {
@@ -13157,7 +13161,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
             if (t->text.ptr[k] == '\n') o->src_line++;
         }
     }
-#line 681 "clc/macro/macro.c-l"
+#line 685 "clc/macro/macro.c-l"
     // A token a macro's use made.
     static void cl_module_macro_put_made(cl_module_macro_Out *o, const cl_module_macro_XTok *t) {
         if (t->src && t->line > o->line) {
@@ -13176,7 +13180,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         }
         cl_module_macro_put_token(o, t->kind, t->text, o->line, t->col, t->macro);
     }
-#line 714 "clc/macro/macro.c-l"
+#line 718 "clc/macro/macro.c-l"
     static cl_module_macro_XTok cl_module_macro_file_tok(cl_module_program_File *f, size_t i) {
         const cl_module_text_Token *t = &f->tokens.ptr[i];
         cl_module_macro_XTok x = {};
@@ -13190,7 +13194,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         x.index = i;
         return x;
     }
-#line 728 "clc/macro/macro.c-l"
+#line 732 "clc/macro/macro.c-l"
     // The next token, not taken. false: none (the end, or a # line next).
     static bool cl_module_macro_peek_tok(cl_module_macro_Stream *s, cl_module_macro_XTok *t) {
         if (s->pend.len) {
@@ -13201,7 +13205,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         *t = cl_module_macro_file_tok(s->f, s->next);
         return t->kind != cl_module_text_END && t->kind != cl_module_text_DIRECTIVE;
     }
-#line 739 "clc/macro/macro.c-l"
+#line 743 "clc/macro/macro.c-l"
     static bool cl_module_macro_read_tok(cl_module_macro_Stream *s, cl_module_macro_XTok *t) {
         if (s->pend.len) {
             *t = s->pend.ptr[s->pend.len - 1];         // (not pend[--len]: with -checks the
@@ -13214,7 +13218,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
         *t = cl_module_macro_file_tok(s->f, s->next++);
         return true;
     }
-#line 752 "clc/macro/macro.c-l"
+#line 756 "clc/macro/macro.c-l"
     static void cl_module_macro_push_back(cl_module_macro_Stream *s, cl_module_macro_XList l) {
         for (size_t i = l.len; i > 0; i--) s->pend = cl_module_std_list_push__cl_module_macro_XTok__0__cl_module_std_heap_Heap(s->pend, l.ptr[i - 1]);
     }
@@ -13228,7 +13232,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
     l.len = 0;
     return l;
 }
-#line 756 "clc/macro/macro.c-l"
+#line 760 "clc/macro/macro.c-l"
     // The tokens toks with every macro in them expanded, added to *out.
     static void cl_module_macro_expand_list(cl_module_macro_Table *tab, slice__const_cl_module_macro_XTok toks, cl_module_macro_XList *out) {
         cl_module_macro_Stream sub = {};
@@ -13238,7 +13242,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         while (cl_module_macro_next_out(&sub, &t)) *(out) = cl_module_std_list_push__cl_module_macro_XTok__0__cl_module_std_heap_Heap(*out, t);
         sub.pend = cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(sub.pend);
     }
-#line 766 "clc/macro/macro.c-l"
+#line 770 "clc/macro/macro.c-l"
     // #x: the argument's text as a string.
     cl_module_macro_XTok cl_module_macro_stringize(cl_module_macro_Table *tab, slice__const_cl_module_macro_XTok a) {
         cl_module_std_str_Buf b = { 0, 0 };
@@ -13261,7 +13265,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
         return s;
     }
-#line 789 "clc/macro/macro.c-l"
+#line 793 "clc/macro/macro.c-l"
     // left ## right: left becomes the one token their texts make. false
     // if they make none (or two).
     static bool cl_module_macro_paste(cl_module_macro_Table *tab, cl_module_macro_XTok *left, const cl_module_macro_XTok *right) {
@@ -13291,7 +13295,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
     slice__const_cl_module_macro_XTok slice_const__cl_module_macro_XTok(slice__cl_module_macro_XTok s) {
     return (slice__const_cl_module_macro_XTok){ s.ptr, s.len };
 }
-#line 815 "clc/macro/macro.c-l"
+#line 819 "clc/macro/macro.c-l"
     // The body of m with its arguments put in, added to *out. name: the
     // macro's name at the use. false if a ## makes no token.
     // m's body with each __VA_OPT__( x ) as x if its ... got tokens (after
@@ -13332,7 +13336,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         }
         return true;
     }
-#line 856 "clc/macro/macro.c-l"
+#line 860 "clc/macro/macro.c-l"
     static _Bool cl_module_macro_substitute(cl_module_macro_Table *tab, const cl_module_macro_Macro *m, const cl_module_macro_XTok *name, slice__cl_module_macro_Arg args, const cl_module_macro_Hide *hs, cl_module_macro_XList *out) {
         cl_module_macro_XList *full = cl_module_macro_keep(tab, (m->param_count + 1) * sizeof(cl_module_macro_XList));   // expanded
         bool *have = cl_module_macro_keep(tab, m->param_count + 1);
@@ -13407,6 +13411,12 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
                     left->col = name->col;
                     left->macro = m->name;
                 }
+                // a name ## makes in a module's macro, used from another
+                // file (max_##s -> max_i): the module's, like its body's
+                if (left && m->prefix.len && left->kind == cl_module_text_NAME &&
+                    cl_module_names_module_has(m->module, left->text)) {
+                    left->text = cl_module_macro_qualified(tab, m->prefix, left->text);
+                }
                 continue;
             }
 
@@ -13458,7 +13468,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         opt = cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(opt);
         return ok;
     }
-#line 983 "clc/macro/macro.c-l"
+#line 993 "clc/macro/macro.c-l"
     // Reads ( ... ) up to its ), into *all. false: it is not closed
     // before the end or a # line.
     static bool cl_module_macro_read_call(cl_module_macro_Stream *s, cl_module_macro_XList *all) {
@@ -13476,7 +13486,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
             else if (cl_module_macro_is_p(&t, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX)) && --depth == 0) return true;
         }
     }
-#line 1001 "clc/macro/macro.c-l"
+#line 1011 "clc/macro/macro.c-l"
     // The arguments in all ("(" ... ")"): where each starts and ends
     // (from, to: one more than the last). braces: a , inside { } doesn't
     // split.
@@ -13504,7 +13514,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
     if (hi == SIZE_MAX) hi = s.len;
     return (slice__cl_module_macro_XTok){ s.ptr + lo, hi - lo };
 }
-#line 1024 "clc/macro/macro.c-l"
+#line 1034 "clc/macro/macro.c-l"
     // The arguments of macro m's use, from all, into args. false: not as
     // many as it takes.
     static _Bool cl_module_macro_match_args(cl_module_macro_Table *tab, const cl_module_macro_Macro *m, cl_module_macro_XList all, slice__cl_module_macro_Arg args) {
@@ -13531,7 +13541,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
     if (hi == SIZE_MAX) hi = n;
     return (slice__cl_module_macro_Arg){ p + lo, hi - lo };
 }
-#line 1046 "clc/macro/macro.c-l"
+#line 1056 "clc/macro/macro.c-l"
     // The next token that is not a macro's use (uses are replaced on the
     // way). false: no more.
     static bool cl_module_macro_next_out(cl_module_macro_Stream *s, cl_module_macro_XTok *t) {
@@ -13600,7 +13610,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
             made = cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(made);
         }
     }
-#line 1115 "clc/macro/macro.c-l"
+#line 1125 "clc/macro/macro.c-l"
     // Does f use a macro clc expands?
     static bool cl_module_macro_uses_any(cl_module_macro_Table *tab, cl_module_program_File *f) {
         for (size_t i = 0; i < f->tokens.len; i++) {
@@ -13611,7 +13621,7 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
         }
         return false;
     }
-#line 1126 "clc/macro/macro.c-l"
+#line 1136 "clc/macro/macro.c-l"
     // f's text and tokens with the macros expanded (as they were if it
     // uses none). true if they changed.
     static bool cl_module_macro_expand_file(cl_module_macro_Table *tab, cl_module_program_File *f) {
@@ -13683,16 +13693,19 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__size_t__hash_eq_c
     *counts_off = *fp_off + cap;
     return *counts_off + cap;
 }
-#line 1164 "clc/macro/macro.c-l"
+#line 1174 "clc/macro/macro.c-l"
 // Expands the macros of a group of files (see the top), after their
 // imports are loaded and their module names are merged, before parsing.
 // It replaces the text and tokens of the files that use such macros.
-// false on an error (in d).
-_Bool cl_module_macro_expand_macros(cl_module_program_Program *prog, slice__cl_module_program_File_p files, cl_module_diag_Diags *d) {
+// false on an error (in d). root: the file clc was given (not a module
+// it imports).
+_Bool cl_module_macro_expand_macros(cl_module_program_Program *prog, slice__cl_module_program_File_p files, cl_module_diag_Diags *d, _Bool root) {
     cl_module_macro_Table tab = {};
     // (to compare with the C compiler's own expansion, tests/runner: the
-    // file's own macros left to it; a module's, list.EACH, it can't do)
-    tab.only_modules = getenv("CLC_NO_EXPAND") != NULL;
+    // file's own macros left to it; a module's, list.EACH, it can't do.
+    // Only for the file itself: an imported module needs its own macros
+    // expanded to be read at all, like top-level items one makes.)
+    tab.only_modules = root && getenv("CLC_NO_EXPAND") != NULL;
     tab.index = cl_module_std_map_create_map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(64, NULL);
     tab.mem = &prog->mem;
     cl_module_std_str_Str no_prefix = { 0, 0 };
@@ -23984,7 +23997,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
         // 2. bs . set -> one name token, 3. parse (knowing bs.t is a
         // type), 4. module line and renames
         for (size_t k = 0; ok && k < files.len; k++) ok = cl_module_names_merge_module_names(files.ptr[k], d);
-        if (ok) ok = cl_module_macro_expand_macros(prog, files, d);      // c-like inside them
+        if (ok) ok = cl_module_macro_expand_macros(prog, files, d, root);   // c-like inside them
         if (ok && root && prog->expand_only) return true;      // (-expand)
         for (size_t k = 0; ok && k < files.len; k++) {
             cl_module_program_File *f = files.ptr[k];

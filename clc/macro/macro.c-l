@@ -120,6 +120,8 @@ static {
         bool va_opt;             // its body has __VA_OPT__
         program.File *file;      // for the uses in file between token start
         size_t start, end;       // (its #define) and end (see def_for)
+        str.Str prefix;          // a module's macro used from another file:
+        program.File *module;    // the prefix, and the module (qualify_body)
     };
 
     // A name with #define lines.
@@ -391,6 +393,8 @@ static {
         Macro d;
         read_define(tab, line, &d);
         if (prefix.len) qualify_body(tab, &d, prefix, m);
+        d.prefix = prefix;
+        d.module = m;
         d.regional = region;
         d.in_function = in_function;
         d.file = f;
@@ -928,6 +932,12 @@ static {
                     left.col = name.col;
                     left.macro = m.name;
                 }
+                // a name ## makes in a module's macro, used from another
+                // file (max_##s -> max_i): the module's, like its body's
+                if (left && m.prefix.len && left.kind == text.NAME &&
+                    names.module_has(m.module, left.text)) {
+                    left.text = qualified(tab, m.prefix, left.text);
+                }
                 continue;
             }
 
@@ -1164,12 +1174,15 @@ static {
 // Expands the macros of a group of files (see the top), after their
 // imports are loaded and their module names are merged, before parsing.
 // It replaces the text and tokens of the files that use such macros.
-// false on an error (in d).
-bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d) {
+// false on an error (in d). root: the file clc was given (not a module
+// it imports).
+bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d, bool root) {
     Table tab = {};
     // (to compare with the C compiler's own expansion, tests/runner: the
-    // file's own macros left to it; a module's, list.EACH, it can't do)
-    tab.only_modules = getenv("CLC_NO_EXPAND") != NULL;
+    // file's own macros left to it; a module's, list.EACH, it can't do.
+    // Only for the file itself: an imported module needs its own macros
+    // expanded to be read at all, like top-level items one makes.)
+    tab.only_modules = root && getenv("CLC_NO_EXPAND") != NULL;
     tab.index = map.create_map();
     tab.mem = &prog.mem;
     str.Str no_prefix = {};

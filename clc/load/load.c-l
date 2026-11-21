@@ -444,7 +444,7 @@ static {
         // 2. bs . set -> one name token, 3. parse (knowing bs.t is a
         // type), 4. module line and renames
         for (size_t k = 0; ok && k < files.len; k++) ok = names.merge_module_names(files[k], d);
-        if (ok) ok = macro.expand_macros(prog, files, d);      // c-like inside them
+        if (ok) ok = macro.expand_macros(prog, files, d, root);   // c-like inside them
         if (ok && root && prog.expand_only) return true;      // (-expand)
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];

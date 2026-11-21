@@ -26,7 +26,8 @@
 // How each compiles (gcc / clang, x86-64): integer max / min: cmp +
 // cmov; integer abs: neg + cmov; float max / min: maxsd / minsd; float
 // abs: andpd. Not x < 0 ? -x : x for a float: that is not fabs (-0
-// stays -0), so the compiler can't use andpd, and it branches.
+// stays -0), so the compiler can't use andpd, and it branches. (The
+// types are listed once, NUMBERS: an X macro.)
 #module math
 
 #if !defined(__GNUC__) && !defined(__clang__)
@@ -35,23 +36,27 @@
 
 static {
 
-    // --- abs ---
-    // integers: negated in the unsigned type (INT_MIN wraps to itself)
-    inline int abs_i(int x) {
-        unsigned u = (unsigned)x;
-        return (int)(x < 0 ? 0u - u : u);
-    }
-    inline long abs_l(long x) {
-        unsigned long u = (unsigned long)x;
-        return (long)(x < 0 ? 0ul - u : u);
-    }
-    inline long long abs_ll(long long x) {
-        unsigned long long u = (unsigned long long)x;
-        return (long long)(x < 0 ? 0ull - u : u);
-    }
-    inline unsigned abs_u(unsigned x) { return x; }
-    inline unsigned long abs_ul(unsigned long x) { return x; }
-    inline unsigned long long abs_ull(unsigned long long x) { return x; }
+    // every type C's arithmetic gives (x + 0, a + b), with a short name
+    #define NUMBERS(X) \
+        X(int, i) X(unsigned, u) X(long, l) X(unsigned long, ul) \
+        X(long long, ll) X(unsigned long long, ull) \
+        X(float, f) X(double, d) X(long double, ld)
+
+    // max / min: one instruction each (cmov, maxsd, minsd)
+    #define MAX_MIN(T, s) \
+        inline T max_##s(T a, T b) { return a > b ? a : b; } \
+        inline T min_##s(T a, T b) { return a < b ? a : b; }
+    NUMBERS(MAX_MIN)
+
+    // abs: a signed integer negated in its unsigned type (INT_MIN wraps
+    // to itself), an unsigned one as it is, a float by fabs (andpd)
+    #define ABS_SIGNED(T, s) \
+        inline T abs_##s(T x) { unsigned T u = (unsigned T)x; return (T)(x < 0 ? 0 - u : u); }
+    #define ABS_UNSIGNED(T, s) inline T abs_##s(T x) { return x; }
+    ABS_SIGNED(int, i) ABS_SIGNED(long, l) ABS_SIGNED(long long, ll)
+    ABS_UNSIGNED(unsigned, u) ABS_UNSIGNED(unsigned long, ul) ABS_UNSIGNED(unsigned long long, ull)
+    // (written out: a macro defined in an #if is expanded only in its
+    // branch, step 64, so the #if is inside)
     inline float abs_f(float x) {
 #if defined(__GNUC__) || defined(__clang__)
         return __builtin_fabsf(x);
@@ -74,25 +79,10 @@ static {
 #endif
     }
 
-    // --- max / min: a > b ? a : b, a < b ? a : b (one instruction each) ---
-    inline int max_i(int a, int b) { return a > b ? a : b; }
-    inline int min_i(int a, int b) { return a < b ? a : b; }
-    inline unsigned max_u(unsigned a, unsigned b) { return a > b ? a : b; }
-    inline unsigned min_u(unsigned a, unsigned b) { return a < b ? a : b; }
-    inline long max_l(long a, long b) { return a > b ? a : b; }
-    inline long min_l(long a, long b) { return a < b ? a : b; }
-    inline unsigned long max_ul(unsigned long a, unsigned long b) { return a > b ? a : b; }
-    inline unsigned long min_ul(unsigned long a, unsigned long b) { return a < b ? a : b; }
-    inline long long max_ll(long long a, long long b) { return a > b ? a : b; }
-    inline long long min_ll(long long a, long long b) { return a < b ? a : b; }
-    inline unsigned long long max_ull(unsigned long long a, unsigned long long b) { return a > b ? a : b; }
-    inline unsigned long long min_ull(unsigned long long a, unsigned long long b) { return a < b ? a : b; }
-    inline float max_f(float a, float b) { return a > b ? a : b; }
-    inline float min_f(float a, float b) { return a < b ? a : b; }
-    inline double max_d(double a, double b) { return a > b ? a : b; }
-    inline double min_d(double a, double b) { return a < b ? a : b; }
-    inline long double max_ld(long double a, long double b) { return a > b ? a : b; }
-    inline long double min_ld(long double a, long double b) { return a < b ? a : b; }
+    // the _Generic lists: "int: max_i, unsigned: max_u, ..."
+    #define PICK_ABS(T, s) T: abs_##s,
+    #define PICK_MAX(T, s) T: max_##s,
+    #define PICK_MIN(T, s) T: min_##s,
 
 }
 
@@ -100,18 +90,7 @@ static {
 // (declared, never defined: not static, so the C compiler doesn't warn)
 void abs_max_min_need_numbers(void);
 
-// x's type (promoted) picks the function
-#define abs(x) _Generic((x) + 0, int: abs_i, unsigned: abs_u, long: abs_l, \
-    unsigned long: abs_ul, long long: abs_ll, unsigned long long: abs_ull, \
-    float: abs_f, double: abs_d, long double: abs_ld, \
-    default: abs_max_min_need_numbers)(x)
-
-// the type of a + b picks the function
-#define max(a, b) _Generic((a) + (b), int: max_i, unsigned: max_u, long: max_l, \
-    unsigned long: max_ul, long long: max_ll, unsigned long long: max_ull, \
-    float: max_f, double: max_d, long double: max_ld, \
-    default: abs_max_min_need_numbers)((a), (b))
-#define min(a, b) _Generic((a) + (b), int: min_i, unsigned: min_u, long: min_l, \
-    unsigned long: min_ul, long long: min_ll, unsigned long long: min_ull, \
-    float: min_f, double: min_d, long double: min_ld, \
-    default: abs_max_min_need_numbers)((a), (b))
+// x's type (promoted) picks the function; a + b's type for max / min
+#define abs(x) _Generic((x) + 0, NUMBERS(PICK_ABS) default: abs_max_min_need_numbers)(x)
+#define max(a, b) _Generic((a) + (b), NUMBERS(PICK_MAX) default: abs_max_min_need_numbers)((a), (b))
+#define min(a, b) _Generic((a) + (b), NUMBERS(PICK_MIN) default: abs_max_min_need_numbers)((a), (b))
