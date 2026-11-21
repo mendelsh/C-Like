@@ -570,9 +570,30 @@ static {
         return check(j, "output", want, got);
     }
 
+    // A C compiler's error inside a generic's copy gets clc's note with
+    // the use that made the copy (step 80; the compiler's own words
+    // differ, so only the note is looked for).
+    bool generic_note_case(Job *j) {
+        const char *log = WORK "/checks/generic_note.log";
+        if (run_clc(no_env, log, log, "-o", WORK "/checks/generic_note",
+                    "tests/cli/generic_note.c-l", NULL) == 0) {
+            addf(&j.out, "FAIL checks: generic_note.c-l compiled (it has a C error)\n");
+            return false;
+        }
+        if (!contains_text(log, "generic_note.c-l:12: note: the error is in the copy of the "
+                           "generic made for this use") &&
+            !contains_text(log, "the error is in a copy of the generic; its uses: ")) {
+            addf(&j.out, "FAIL checks: no note for the error in a generic's copy\n");
+            add_indented(&j.out, log, 0);
+            return false;
+        }
+        return true;
+    }
+
     void do_checks(Job *j) {
         proc.make_dirs(WORK "/checks");
         bool ok = checks_case(j, "checks");
+        if (!generic_note_case(j)) ok = false;
         if (!checks_case(j, "checks_std")) ok = false;
         if (!checks_case(j, "checks_pow")) ok = false;
         if (!checks_case(j, "checks_order")) ok = false;

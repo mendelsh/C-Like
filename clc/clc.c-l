@@ -529,6 +529,180 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
     return ok;
 }
 
+// A version of a generic, for explain_c_messages.
+struct Copy {
+    const char *name;            // max__int
+    types.Instance *v;
+};
+
+// "file:line" of token tok of f into *out.
+void place_of(program.File *f, size_t tok, str.Buf *out) {
+    out.add(f.path);
+    char n[24];
+    snprintf(n, sizeof n, ":%u", f.tokens[tok].line);
+    out.add(str.from_c(n));
+}
+
+// s without its color codes (ESC [ ... m).
+void without_colors(str.Str s, str.Buf *out) {
+    for (size_t i = 0; i < s.len; i++) {
+        if (s[i] == 27 && i + 1 < s.len && s[i + 1] == '[') {
+            while (i < s.len && s[i] != 'm') i++;
+            continue;
+        }
+        out.push(s[i]);
+    }
+}
+
+// The number at the start of s (digits only).
+unsigned number_in(str.Str s) {
+    unsigned n = 0;
+    for (size_t i = 0; i < s.len && s[i] >= '0' && s[i] <= '9'; i++) n = n * 10 + (unsigned)(s[i] - '0');
+    return n;
+}
+
+// The file and line an error line names ("a.c-l:3:5: error:", MSVC's
+// "a.c-l(3): error C2440:"): false if it names none.
+bool error_place(str.Str line, str.Str *file, unsigned *at) {
+    size_t e = str.find(line, ": error");
+    if (e == str.NONE) return false;
+    str.Str head = line[0..e];
+    if (head.len && head[head.len - 1] == ')') {                 // MSVC: file(line)
+        size_t open = str.find_char(head, '(');
+        if (open == str.NONE) return false;
+        *file = head[0..open];
+        *at = number_in(head[open + 1..]);
+        return true;
+    }
+    size_t c2 = head.len;                                        // file:line:col
+    while (c2 > 0 && head[c2 - 1] != ':') c2--;
+    if (c2 == 0) return false;
+    size_t c1 = c2 - 1;
+    while (c1 > 0 && head[c1 - 1] != ':') c1--;
+    if (c1 == 0) return false;
+    *file = head[0..c1 - 1];
+    *at = number_in(head[c1..]);
+    return *at > 0;
+}
+
+// The C compiler's messages (in file path), printed to stderr; after the
+// first error in a generic's copy, a note: the use that made the copy. gcc
+// says which function ("In function 'max__int'"); for the others, the
+// error's line in a generic's body (all its copies' uses, up to 3).
+void explain_c_messages(program.Program *prog, const char *path) {
+    FILE *in = fopen(path, "rb");
+    if (!in) return;
+    str.Buf all = {};
+    char buf[4096];
+    size_t got;
+    while ((got = fread(buf, 1, sizeof buf, in)) > 0) all.add(buf[0..got]);
+    fclose(in);
+    [Copy]list.List copies = {};
+    for (size_t i = 0; i < prog.order.len; i++) {
+        types.Gen *g = types.gen_of(prog.order[i]);
+        for (size_t k = 0; g && k < g.instances.len; k++) {
+            types.Instance *v = &g.instances[k];
+            bool seen = false;
+            for (size_t j = 0; j < copies.len && !seen; j++) seen = strcmp(copies[j].name, v.name) == 0;
+            if (!seen && v.use_file) {
+                Copy c = { v.name, v };
+                copies.push(c);
+            }
+        }
+    }
+    [const char *]list.List noted = {};             // (once per generic)
+    const char *in_function = NULL;                 // gcc's "In function 'x'"
+    str.Buf note = {};                              // said after the error's code lines
+    bool color = os.errors_on_terminal();
+    str.Str rest = all, line;
+    while (rest.len && str.next(&rest, "\n", &line)) {
+        if (note.len && line.len && line[0] != ' ') {   // (a new message: the note first)
+            fprintf(stderr, "%.*s", (int)note.len, note.ptr);
+            note.clear();
+        }
+        fprintf(stderr, "%.*s\n", (int)line.len, line.ptr);
+        if (!copies.len) continue;
+        str.Buf plain = {};
+        without_colors(line, &plain);
+        size_t f = str.find(plain, "In function ");
+        if (f != str.NONE) {
+            str.Str name = plain[f + 12..];
+            while (name.len && !(name[0] == '_' || (name[0] >= 'a' && name[0] <= 'z') ||
+                                 (name[0] >= 'A' && name[0] <= 'Z'))) {
+                name = name[1..];                    // ' or the UTF-8 quote
+            }
+            size_t end = 0;
+            while (end < name.len && (name[end] == '_' || (name[end] >= 'a' && name[end] <= 'z') ||
+                                      (name[end] >= 'A' && name[end] <= 'Z') ||
+                                      (name[end] >= '0' && name[end] <= '9'))) {
+                end++;
+            }
+            in_function = NULL;
+            for (size_t j = 0; j < copies.len; j++) {
+                if (str.eq(str.from_c(copies[j].name), name[0..end])) in_function = copies[j].name;
+            }
+        } else if (str.find(plain, "At top level") != str.NONE) {
+            in_function = NULL;
+        }
+        str.Str efile;
+        unsigned eline;
+        if (!error_place(plain, &efile, &eline)) {
+            plain.free();
+            continue;
+        }
+        // the copies this error can be in
+        str.Buf uses = {};
+        size_t count = 0;
+        ast.Node *def = NULL;
+        for (size_t j = 0; j < copies.len; j++) {
+            types.Instance *v = copies[j].v;
+            bool hit;
+            if (in_function) {
+                hit = strcmp(copies[j].name, in_function) == 0;
+            } else {
+                text.Token toks[..] = v.owner.tokens;
+                hit = str.ends_with(efile, v.owner.path) && eline >= toks[v.def.first].line &&
+                      eline <= toks[v.def.last].line;
+            }
+            if (!hit || (def && v.def != def)) continue;
+            def = v.def;
+            if (count < 3) {
+                if (count) uses.add(", ");
+                place_of(v.use_file, v.use_tok, &uses);
+            }
+            count++;
+        }
+        // once per copy where the C compiler says which (gcc), else once
+        // per generic
+        const char *key = in_function ? in_function : (const char *)def;
+        bool done = false;
+        for (size_t j = 0; j < noted.len && !done; j++) done = noted[j] == key;
+        if (def && !done) {
+            noted.push(key);
+            const char *word = color ? "\033[01;36mnote:\033[m" : "note:";   // (gcc's color)
+            if (count == 1) {
+                note.add(uses);
+                note.add(": ");
+                note.add(str.from_c(word));
+                note.add(" the error is in the copy of the generic made for this use\n");
+            } else {
+                note.add(str.from_c(word));
+                note.add(" the error is in a copy of the generic; its uses: ");
+                note.add(uses);
+                if (count > 3) note.add(", ...");
+                note.push('\n');
+            }
+        }
+        uses.free();
+        plain.free();
+    }
+    if (note.len) fprintf(stderr, "%.*s", (int)note.len, note.ptr);
+    note.free();
+    noted.free();
+    copies.free();
+    all.free();
+}
+
 int compile(Run *r, int argc, char **argv) {
     // -tokens / -parse: this file alone (-expand with CLC_NO_EXPAND: only
     // modules' macros expanded, list.EACH; see macro.c-l)
@@ -667,8 +841,19 @@ int compile(Run *r, int argc, char **argv) {
             // ^^ may call pow (Microsoft's C library has the math)
             if ((emit.wrote_pow() || r.prog.uses_pow) && !platform.facts().msvc_lib) cmd.add(" -lm");
         }
+        // its messages through a file: an error inside a generic's copy
+        // gets a note with the use that made the copy (step 80)
+        bool gnu = !platform.facts().msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
+        if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
+        str.Buf messages = {};
+        messages.add(c_path);
+        messages.add(".messages");
+        os.output_to(&cmd, messages);
         status = os.system_status(cmd) == 0 ? 0 : 1;
         cmd.free();
+        explain_c_messages(&r.prog, str.c(&messages));
+        remove(str.c(&messages));
+        messages.free();
 
         if (status == 0 && r.mode == MODE_RUN) {
             // ./foo args...  ("./" so the shell doesn't search PATH)

@@ -49,6 +49,9 @@ struct Instance {
     Types args;            // its types, as trees
     const char *name;      // the C copy's name: max__int
     size_t first_item;     // the top-level item that first uses it
+    program.File *use_file;   // where it was first asked for: a call the
+    size_t use_tok;           // program wrote (for the C compiler's errors
+                              // in its copy, step 80); NULL: not known
     [MapEntry]list.List map;   // rewrites only in this version's copy (a
                            // call of another generic in the body:
                            // max__int here, max__double in another)
@@ -338,6 +341,10 @@ static {
     void walk_versions(Walker *w, ast.Node *n) {
         program.File *f = w.f;
         if (w.failed) return;
+        if (!w.in_generic) {                         // (for Instance.use_tok)
+            use_file_now = f;
+            use_tok_now = n.first;
+        }
         switch (n.kind) {
         case ast.INSTANCE:
             version_use(w, n);
@@ -904,10 +911,17 @@ const char *generic_version(program.File *f, program.File *owner, ast.Node *def,
     }
     v.name = keep_c(cname);
     v.first_item = item;
+    v.use_file = use_file_now;
+    v.use_tok = use_tok_now;
     cname.free();
     g.instances.push(v);
     return v.name;
 }
+
+// Where the program asks for a version now (the version walker's node;
+// in generic_expand: the version being expanded's own place).
+static program.File *use_file_now;
+static size_t use_tok_now;
 
 // Checks the c-like types of f, marks their nodes (ast.CLIKE) and makes
 // the versions they need. false on an error.
@@ -1004,6 +1018,8 @@ bool generic_expand(program.File *f) {
         ast.Node *def = g.instances[i].def;
         Types args = g.instances[i].args;
         size_t item = g.instances[i].first_item;
+        use_file_now = g.instances[i].use_file;      // (versions it needs: its place)
+        use_tok_now = g.instances[i].use_tok;
         Gen *og = gen_of(o);
 
         // 1. the versions its own types need: [T]pair in its body, T[..]

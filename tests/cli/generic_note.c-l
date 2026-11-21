@@ -1,0 +1,15 @@
+// A C error inside a generic's copy (step 80): the C compiler names the
+// generic's line; clc adds a note with the use that made the copy (line
+// 12). The test runner looks only for that note.
+#include <stdio.h>
+
+[T] T biggest(T a, T b) { return a > b ? a : b; }    // > on a struct: C's error
+
+struct S { int v; };
+
+int main(void) {
+    struct S s = {1}, t = {2};
+    struct S u = biggest(s, t);
+    printf("%d\n", u.v);
+    return 0;
+}

@@ -18,6 +18,7 @@
 #include <windows.h>
 #include <direct.h>
 #include <process.h>
+#include <io.h>
 #else
 #include <dirent.h>
 #include <unistd.h>
@@ -284,6 +285,23 @@ int system_status(str.Str command) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 1;
 #endif
+}
+
+// Is the error output (stderr) a terminal (so colors can be used)?
+bool errors_on_terminal() {
+#if defined(_WIN32)
+    return _isatty(_fileno(stderr)) != 0;
+#else
+    return isatty(2) != 0;
+#endif
+}
+
+// Adds what sends a command's output and error output into file path:
+// " >path 2>&1" (MSVC writes its errors to the output, gcc to errors).
+void output_to(str.Buf *cmd, str.Str path) {
+    cmd.add(" >");
+    quote(cmd, path);
+    cmd.add(" 2>&1");
 }
 
 // Adds s to a shell command in quotes, so spaces and special characters
