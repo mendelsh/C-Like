@@ -1065,6 +1065,7 @@ static {
             if (assign) want(w, n.kids[1], expr_type(w, n.kids[0]));      // x = f()
             visit_kids(w, n, 0);
             if (!w.print && w.toks[n.op].kind == text.OPNAME) operator_call(w, n);
+            if (!w.print) vec_operator(w, n);        // v + w, -v (std/vec)
             if (!w.print && (assign || is_compound_assign(&w.toks[n.op]) ||
                              (n.kind == ast.UNARY && (text.is_punct(&w.toks[n.op], "&") ||
                                                       text.is_punct(&w.toks[n.op], "++") ||

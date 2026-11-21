@@ -1,0 +1,1 @@
+tests/errors/vec_op_types.c-l:3:89: error: a + b: the two vectors must have the same type, but a is [float]vec3 and b is [double]vec3

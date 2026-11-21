@@ -10,7 +10,7 @@ int main(void) {
     put(vec.mul(a, b));
     put(vec.div(b, a));
     put(vec.neg(a));
-    put(vec.scale(a, 2));
+    put(vec.mul_n(a, 2));
     put(vec.cross(a, b));
     put(vec.mix(a, b, 0.5f));
     printf("%g %g %g\n", vec.dot(a, b), vec.length(d), vec.distance(a, b));

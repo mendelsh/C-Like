@@ -1084,6 +1084,8 @@ static {
             return slice_of(pointee(t));
         case ast.UNARY: {
             if (toks[n.op].kind == text.OPNAME) return op_result_type(w, n);   // $lsb a
+            Type *vr = vec_op_type(w, n);             // -v (std/vec)
+            if (vr) return vr;
             t = expr_type(w, n.kids[0]);
             str.Str op = toks[n.op].text;
             // &show and *show are still the function
@@ -1118,6 +1120,8 @@ static {
         case ast.BINARY: {
             const text.Token *op = &toks[n.op];
             if (op.kind == text.OPNAME) return op_result_type(w, n);   // a $set b
+            Type *vr = vec_op_type(w, n);             // v + w, 2 * v (std/vec)
+            if (vr) return vr;
             str.Str o = op.text;
             if (str.eq(o, ",")) return expr_type(w, n.kids[1]);
             if (o.len >= 1 && o[o.len - 1] == '=' && !str.eq(o, "==") && !str.eq(o, "!=") &&
@@ -1560,28 +1564,36 @@ static {
     // its n (*count; inside a generic, where n is a name: 4, as many as a
     // swizzle can name, and C checks the version) and T (*elem).
     bool vec_type(const Type *t, size_t *count, Type **elem) {
-        if (!vec_loaded()) return false;
+        Type *v = vec_generic(t);
+        if (!v) return false;
+        str.Buf b = {};
+        value_text(v.args[0], true, &b);
+        size_t k = 0;
+        bool whole = b.len > 0;
+        for (size_t i = 0; i < b.len; i++) {
+            whole = whole && b[i] >= '0' && b[i] <= '9';
+            if (whole) k = k * 10 + (size_t)(b[i] - '0');
+        }
+        b.free();
+        *count = whole ? k : 4;
+        *elem = v.args[1];
+        return true;
+    }
+
+    // The std/vec [n, T]vec that t is (through typedefs), or NULL (also
+    // for a pointer to one).
+    Type *vec_generic(const Type *t) {
+        if (!vec_loaded()) return NULL;
         for (int s = 0; t && s < 32; s++) {
             if (t.kind == TY_GENERIC && t.def_file && t.def_file.in_std &&
                 str.eq(t.def_file.module, "vec") && t.def_tok != NO_TOKEN &&
                 str.eq(t.def_file.tokens[t.def_tok].text, "vec") && t.args.len == 2) {
-                str.Buf b = {};
-                value_text(t.args[0], true, &b);
-                size_t k = 0;
-                bool whole = b.len > 0;
-                for (size_t i = 0; i < b.len; i++) {
-                    whole = whole && b[i] >= '0' && b[i] <= '9';
-                    if (whole) k = k * 10 + (size_t)(b[i] - '0');
-                }
-                b.free();
-                *count = whole ? k : 4;
-                *elem = t.args[1];
-                return true;
+                return (Type *)t;
             }
-            if (!is_typedef_name(t)) return false;
+            if (!is_typedef_name(t)) return NULL;
             t = typedef_of(t);
         }
-        return false;
+        return NULL;
     }
 
     // name as a swizzle of a vector with count items: x y z w (or r g b
@@ -1711,6 +1723,137 @@ static {
         error_w(w, err_tok, "a swizzle of more than one item (v.xy) is a new vector, not a place "
                 "in v: it can't be changed or have its address taken (write the items: v.x = "
                 "..., v.y = ...)");
+    }
+
+    // --- std/vec's operators: + - * / item by item ---
+
+    // A call of std/vec's generic fn for vector type vt ([n, T]vec: its
+    // n and T) around tokens first .. last: the version's name and open
+    // before first (inside a generic: per version), ")" after last.
+    bool vec_call(Typer *w, const char *fn, Type *vt, size_t first, size_t last, const char *open) {
+        program.File *owner;
+        ast.Node *def = generic_in(vt.def_file, str.from_c(fn), false, &owner);
+        if (!def || def.names.len != 2) return false;
+        Type *types[2] = {vt.args[0], vt.args[1]};
+        if (w.in_generic) {
+            inner_use(w.f, w.f.tree.kids[w.item], first, owner, def, types[0..2], open);
+        } else {
+            str.Buf b = {};
+            b.add(str.from_c(generic_version(w.f, owner, def, types[0..2], w.item)));
+            b.add(str.from_c(open));
+            tw_wrap(w, first, b, "");
+            b.free();
+        }
+        tw_wrap(w, last, "", ")");
+        return true;
+    }
+
+    // + - * / (and += ...) with a vector on a side: its name in std/vec
+    // ("add"), or NULL.
+    const char *vec_op_name(str.Str op) {
+        const char *ops[4][2] = {{"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}};
+        bool set = op.len == 2 && op[1] == '=';
+        if (op.len != 1 && !set) return NULL;
+        for (int i = 0; i < 4; i++) {
+            if (op[0] == ops[i][0][0]) return ops[i][1];
+        }
+        return NULL;
+    }
+
+    // The type of a + b, -a, a += b with a vector (std/vec), or NULL if
+    // it isn't one.
+    Type *vec_op_type(Typer *w, ast.Node *n) {
+        if (!vec_loaded()) return NULL;
+        str.Str op = w.toks[n.op].text;
+        if (n.kind == ast.UNARY) {
+            if (!str.eq(op, "-") && !str.eq(op, "+")) return NULL;
+            return vec_generic(expr_type(w, n.kids[0]));
+        }
+        if (n.kind != ast.BINARY || n.kids.len != 2 || !vec_op_name(op)) return NULL;
+        Type *va = vec_generic(expr_type(w, n.kids[0]));
+        if (va) return va;
+        return op.len == 1 ? vec_generic(expr_type(w, n.kids[1])) : NULL;
+    }
+
+    // a + b  ->  cl_..._add__3__float(a, b);  v * 2  ->  mul_n(v, 2);
+    // 2 * v  ->  n_mul(2, v);  -v  ->  neg(v);  v += w  ->  add_set(&(v), w)
+    // (std/vec's functions, item by item; v read once).
+    void vec_operator(Typer *w, ast.Node *n) {
+        if (!vec_loaded()) return;
+        str.Str op = w.toks[n.op].text;
+        char msg[400];
+        if (n.kind == ast.UNARY) {
+            if (!str.eq(op, "-") && !str.eq(op, "+")) return;
+            ast.Node *x = n.kids[0];
+            Type *vt = vec_generic(expr_type(w, x));
+            if (!vt) return;
+            tw_set(w, n.op, "");
+            if (op[0] == '-') vec_call(w, "neg", vt, x.first, x.last, "(");
+            return;
+        }
+        const char *name = vec_op_name(op);
+        if (n.kind != ast.BINARY || n.kids.len != 2 || !name) return;
+        ast.Node *a = n.kids[0], *b = n.kids[1];
+        Type *at = expr_type(w, a), *bt = expr_type(w, b);
+        Type *va = vec_generic(at), *vb = vec_generic(bt);
+        if (!va && !vb) return;
+        bool set = op.len == 2;
+        char as[64], bs[64];
+        expr_text(w, a, as, sizeof as);
+        expr_text(w, b, bs, sizeof bs);
+        char fn[24];
+        Type *vt = va ? va : vb;
+        if (va && vb) {
+            if (!same(va, vb, false)) {
+                str.Buf x = {}, y = {};
+                type_c_str(at, &x);
+                type_c_str(bt, &y);
+                snprintf(msg, sizeof msg, "%s %.*s %s: the two vectors must have the same type, "
+                         "but %s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as, x.ptr, bs, y.ptr);
+                x.free();
+                y.free();
+                error_w(w, n.op, msg);
+                return;
+            }
+            snprintf(fn, sizeof fn, set ? "%s_set" : "%s", name);
+        } else {
+            if (set && !va) {
+                snprintf(msg, sizeof msg, "%s %.*s %s: %s is a number, so it can't hold %s %c "
+                         "%s (a vector)", as, (int)op.len, op.ptr, bs, as, as, op[0], bs);
+                error_w(w, n.op, msg);
+                return;
+            }
+            ast.Node *num = va ? b : a;
+            Base nb = arith_base(va ? bt : at), eb = arith_base(vt.args[1]);
+            char ns[64];
+            expr_text(w, num, ns, sizeof ns);
+            Type *nt = va ? bt : at;
+            bool param = nt && under(nt) && under(nt).kind == TY_PARAM;   // T k in a generic
+            if (!is_arith(nb) && !param) {
+                snprintf(msg, sizeof msg, "%s %.*s %s: the other side of a vector must be a "
+                         "vector of the same type or a number, and %s is neither", as,
+                         (int)op.len, op.ptr, bs, ns);
+                error_w(w, n.op, msg);
+                return;
+            }
+            if (is_arith(eb) && is_integer(eb) && !is_integer(nb)) {
+                snprintf(msg, sizeof msg, "%s %.*s %s: a vector of whole numbers with a "
+                         "floating number (it would be cut to a whole one): convert one of "
+                         "them first", as, (int)op.len, op.ptr, bs);
+                error_w(w, n.op, msg);
+                return;
+            }
+            if (va) snprintf(fn, sizeof fn, set ? "%s_n_set" : "%s_n", name);
+            else snprintf(fn, sizeof fn, "n_%s", name);
+        }
+        if (set && !has_address(w, a)) {
+            snprintf(msg, sizeof msg, "%s %.*s %s: the left side must be a place in memory (a "
+                     "variable, a field, *p, a[i])", as, (int)op.len, op.ptr, bs);
+            error_w(w, n.op, msg);
+            return;
+        }
+        if (!vec_call(w, fn, vt, a.first, b.last, set ? "(&(" : "(")) return;
+        tw_set(w, n.op, set ? "), " : ", ");
     }
 
     // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.

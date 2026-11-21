@@ -1,0 +1,1 @@
+tests/errors/vec_op_sizes.c-l:3:64: error: a + b.xy: the two vectors must have the same type, but a is [float]vec3 and b.xy is [float]vec2

@@ -1,0 +1,1 @@
+tests/errors/vec_op_number_set.c-l:3:57: error: s += a: s is a number, so it can't hold s + a (a vector)

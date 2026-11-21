@@ -1,0 +1,1 @@
+tests/errors/vec_op_not_number.c-l:3:70: error: a + ip: the other side of a vector must be a vector of the same type or a number, and ip is neither
