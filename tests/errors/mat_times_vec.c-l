@@ -1,0 +1,3 @@
+// m * v: the product is @
+#import std/vec
+int main(void) { vec.mat2 m = {1, 2, 3, 4}; vec.vec2 v = {1, 1}; vec.vec2 w = m * v; (void)w; return 0; }

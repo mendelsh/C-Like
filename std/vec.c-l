@@ -10,6 +10,11 @@
 //     float x = vec.dot(a, b);                 // 32
 //     vec.vec3 n = vec.normalize(vec.cross(a, b));
 //
+//     vec.mat4 m = vec.identity();             // matrices, column-major
+//     m[3] = (vec.vec4){{1, 2, 3, 1}};         // column 3: a move
+//     vec.vec4 p = m @ (vec.vec4){{0, 0, 0, 1}};   // @: the product
+//     vec.mat4 both = m @ vec.inverse(m);
+//
 // One type underneath: [n, T = float]vec (n items of T), and vec2,
 // vec3, vec4 its sizes. Code for every size: [n, T] T sum([n, T]vec v).
 // In memory it is n T's one after another, nothing more (a vec3 is 12
@@ -32,6 +37,15 @@
 // a < b is an error: less(a, b) .. not_equal(a, b) compare item by item
 // into a bvec ([bool]vec3), and any, all, none read one. length,
 // distance and normalize take the C library's sqrt.
+//
+// Matrices: [c, r, T = float]mat, c columns of [r, T]vec (mat2, mat3,
+// mat4 square). m[i] is column i, m[i][j] its item j (row j). + - * /
+// -m and += ... are item by item as for vectors (* too: a matrix *
+// a vector is an error, the product is @). @ is the matrix product: m @
+// v (v moved by m), v @ m (a row vector), a @ b (b first, then a, as
+// transforms), a @= b (square); == and != the whole matrix. The sizes
+// must fit (m @ v: v has as many items as m has columns), checked by
+// clc where they are written out.
 #module vec
 
 #include <math.h>
@@ -302,5 +316,268 @@ static {
 [n, T] [n, T]vec mix([n, T]vec a, [n, T]vec b, T t) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = a.at[i] + (b.at[i] - a.at[i]) * t;
+    return r;
+}
+
+// ---- matrices ----
+
+/// c columns of r items each, column-major (like OpenGL, Vulkan and
+/// GLSL): m[i] is column i (an [r, T]vec), m[i][j] its item j (row j).
+/// In memory: the columns one after another (a mat4 is 16 floats).
+[c, r, T = float] struct mat {
+    [r, T]vec col[c];
+};
+
+/// Square ones: float by default ([double]mat4, ...).
+[T = float] typedef [2, 2, T]mat mat2;
+[T = float] typedef [3, 3, T]mat mat3;
+[T = float] typedef [4, 4, T]mat mat4;
+
+/// Item by item, like the vectors' (what + - * / -m and += ... are
+/// written as for matrices; * is item by item too: @ is the product).
+[c, r, T] [c, r, T]mat mat_add([c, r, T]mat a, [c, r, T]mat b) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = add(a.col[i], b.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_add_n([c, r, T]mat a, T s) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = add_n(a.col[i], s);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_n_add(T s, [c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = n_add(s, a.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_add_set([c, r, T]mat *a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) add_set(&a.col[i], b.col[i]);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_add_n_set([c, r, T]mat *a, T s) {
+    for (int i = 0; i < c; i++) add_n_set(&a.col[i], s);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_sub([c, r, T]mat a, [c, r, T]mat b) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = sub(a.col[i], b.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_sub_n([c, r, T]mat a, T s) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = sub_n(a.col[i], s);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_n_sub(T s, [c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = n_sub(s, a.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_sub_set([c, r, T]mat *a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) sub_set(&a.col[i], b.col[i]);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_sub_n_set([c, r, T]mat *a, T s) {
+    for (int i = 0; i < c; i++) sub_n_set(&a.col[i], s);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_mul([c, r, T]mat a, [c, r, T]mat b) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = mul(a.col[i], b.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_mul_n([c, r, T]mat a, T s) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = mul_n(a.col[i], s);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_n_mul(T s, [c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = n_mul(s, a.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_mul_set([c, r, T]mat *a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) mul_set(&a.col[i], b.col[i]);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_mul_n_set([c, r, T]mat *a, T s) {
+    for (int i = 0; i < c; i++) mul_n_set(&a.col[i], s);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_div([c, r, T]mat a, [c, r, T]mat b) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = div(a.col[i], b.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_div_n([c, r, T]mat a, T s) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = div_n(a.col[i], s);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_n_div(T s, [c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = n_div(s, a.col[i]);
+    return m;
+}
+
+[c, r, T] [c, r, T]mat mat_div_set([c, r, T]mat *a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) div_set(&a.col[i], b.col[i]);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_div_n_set([c, r, T]mat *a, T s) {
+    for (int i = 0; i < c; i++) div_n_set(&a.col[i], s);
+    return *a;
+}
+
+[c, r, T] [c, r, T]mat mat_neg([c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = neg(a.col[i]);
+    return m;
+}
+
+/// a == b: every item the same (== and != for matrices).
+[c, r, T] bool mat_same([c, r, T]mat a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) {
+        if (!same(a.col[i], b.col[i])) return false;
+    }
+    return true;
+}
+
+[c, r, T] bool mat_differs([c, r, T]mat a, [c, r, T]mat b) {
+    return !mat_same(a, b);
+}
+
+/// a @ v: the matrix times a column vector (v's items times a's columns,
+/// added): v moved by the transform a. v has c items, the result r.
+[c, r, T] [r, T]vec mat_vec([c, r, T]mat a, [c, T]vec v) {
+    [r, T]vec out;
+    for (int j = 0; j < r; j++) {
+        T s = 0;
+        for (int i = 0; i < c; i++) s += a.col[i].at[j] * v.at[i];
+        out.at[j] = s;
+    }
+    return out;
+}
+
+/// v @ a: a row vector times the matrix (v with each column: dot). v has
+/// r items, the result c.
+[c, r, T] [c, T]vec vec_mat([r, T]vec v, [c, r, T]mat a) {
+    [c, T]vec out;
+    for (int i = 0; i < c; i++) out.at[i] = dot(v, a.col[i]);
+    return out;
+}
+
+/// a @ b: the matrix product (as transforms: b first, then a). a has k
+/// columns, b k rows.
+[k, r, c, T] [c, r, T]mat mat_product([k, r, T]mat a, [c, k, T]mat b) {
+    [c, r, T]mat out;
+    for (int i = 0; i < c; i++) out.col[i] = mat_vec(a, b.col[i]);
+    return out;
+}
+
+/// a @= b (a square).
+[n, T] [n, n, T]mat mat_product_set([n, n, T]mat *a, [n, n, T]mat b) {
+    *a = mat_product(*a, b);
+    return *a;
+}
+
+/// Rows become columns: [c, r]mat -> [r, c]mat.
+[c, r, T] [r, c, T]mat transpose([c, r, T]mat a) {
+    [r, c, T]mat t;
+    for (int i = 0; i < c; i++) {
+        for (int j = 0; j < r; j++) t.col[j].at[i] = a.col[i].at[j];
+    }
+    return t;
+}
+
+/// 1 on the diagonal, 0 elsewhere: vec.mat4 m = vec.identity(); (its
+/// size from where it goes; or [4]vec.identity()).
+[n, T = float] [n, n, T]mat identity(void) {
+    [n, n, T]mat m;
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) m.col[i].at[j] = i == j ? 1 : 0;
+    }
+    return m;
+}
+
+/// The determinant (Gaussian elimination with the largest pivot; for
+/// float and double matrices).
+[n, T] T determinant([n, n, T]mat a) {
+    T d = 1;
+    for (int k = 0; k < n; k++) {
+        int p = k;                                   // the largest pivot in column k
+        for (int j = k + 1; j < n; j++) {
+            T x = a.col[k].at[j], y = a.col[k].at[p];
+            if ((x < 0 ? -x : x) > (y < 0 ? -y : y)) p = j;
+        }
+        if (a.col[k].at[p] == 0) return 0;
+        if (p != k) {                                // swap rows p and k
+            for (int i = 0; i < n; i++) {
+                T t = a.col[i].at[p];
+                a.col[i].at[p] = a.col[i].at[k];
+                a.col[i].at[k] = t;
+            }
+            d = -d;
+        }
+        d *= a.col[k].at[k];
+        for (int j = k + 1; j < n; j++) {
+            T f = a.col[k].at[j] / a.col[k].at[k];
+            for (int i = k; i < n; i++) a.col[i].at[j] -= f * a.col[i].at[k];
+        }
+    }
+    return d;
+}
+
+/// The inverse: inverse(a) @ a is the identity (Gauss-Jordan with the
+/// largest pivot; float and double). A matrix with no inverse
+/// (determinant 0) gives infinities or NaNs, as in GLSL.
+[n, T] [n, n, T]mat inverse([n, n, T]mat a) {
+    [n, n, T]mat r = [n, T]identity();
+    for (int k = 0; k < n; k++) {
+        int p = k;
+        for (int j = k + 1; j < n; j++) {
+            T x = a.col[k].at[j], y = a.col[k].at[p];
+            if ((x < 0 ? -x : x) > (y < 0 ? -y : y)) p = j;
+        }
+        for (int i = 0; i < n; i++) {                // swap rows p and k
+            T t = a.col[i].at[p];
+            a.col[i].at[p] = a.col[i].at[k];
+            a.col[i].at[k] = t;
+            t = r.col[i].at[p];
+            r.col[i].at[p] = r.col[i].at[k];
+            r.col[i].at[k] = t;
+        }
+        T inv = 1 / a.col[k].at[k];
+        for (int i = 0; i < n; i++) {                // row k / its pivot
+            a.col[i].at[k] *= inv;
+            r.col[i].at[k] *= inv;
+        }
+        for (int j = 0; j < n; j++) {                // row k out of the others
+            if (j == k) continue;
+            T f = a.col[k].at[j];
+            for (int i = 0; i < n; i++) {
+                a.col[i].at[j] -= f * a.col[i].at[k];
+                r.col[i].at[j] -= f * r.col[i].at[k];
+            }
+        }
+    }
     return r;
 }

@@ -1,0 +1,1 @@
+tests/errors/mat_at_set_square.c-l:3:58: error: r @= r: the left matrix's columns must be as many as the right one's rows (here 3 and 2)

@@ -1,0 +1,1 @@
+tests/errors/mat_vec_size.c-l:3:83: error: m @ v: the vector must have as many items as the matrix has columns (here 3 and 2)

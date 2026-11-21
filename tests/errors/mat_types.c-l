@@ -1,0 +1,3 @@
+// two matrix types
+#import std/vec
+int main(void) { vec.mat2 m = {1, 2, 3, 4}; [double]vec.mat2 d = {1, 2, 3, 4}; vec.mat2 s = m + d; (void)s; return 0; }

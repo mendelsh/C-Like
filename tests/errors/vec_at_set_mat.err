@@ -1,0 +1,1 @@
+tests/errors/vec_at_set_mat.c-l:3:68: error: v @= m: @ takes a matrix with a matrix or a vector (m @ v, v @ m, a @ b); v @= m isn't there (write v = v @ m)

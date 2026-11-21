@@ -1,0 +1,28 @@
+// std/vec matrices: the functions (product, transpose, identity from where
+// it goes, determinant, inverse)
+#include <stdio.h>
+#import std/vec
+static void putm(const char *s, vec.mat2 m) { printf("%s [%g %g | %g %g]\n", s, m.col[0].x, m.col[0].y, m.col[1].x, m.col[1].y); }
+int main(void) {
+    vec.mat2 a = {1, 2, 3, 4};               // columns (1, 2) and (3, 4)
+    vec.mat2 b = {5, 6, 7, 8};
+    putm("a", a);
+    putm("add", vec.mat_add(a, b));
+    putm("mul", vec.mat_mul(a, b));
+    putm("prod", vec.mat_product(a, b));
+    putm("T", vec.transpose(a));
+    vec.mat2 id = vec.identity();
+    putm("id", id);
+    printf("det %g\n", vec.determinant(a));
+    putm("inv", vec.inverse(a));
+    putm("inv@a", vec.mat_product(vec.inverse(a), a));
+    vec.vec2 v = {1, 1};
+    vec.vec2 mv = vec.mat_vec(a, v), vm = vec.vec_mat(v, a);
+    printf("a@v %g %g  v@a %g %g\n", mv.x, mv.y, vm.x, vm.y);
+    vec.mat4 m4 = vec.identity();
+    printf("%zu %g %d\n", sizeof m4, vec.determinant(m4), vec.mat_same(a, a));
+    [3, 2]vec.mat r = {1, 2, 3, 4, 5, 6};    // 3 columns of 2
+    [2, 3]vec.mat rt = vec.transpose(r);
+    printf("%g %g %g\n", rt.col[0].x, rt.col[0].y, rt.col[0].z);
+    return 0;
+}

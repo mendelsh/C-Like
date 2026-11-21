@@ -1,0 +1,3 @@
+// m @ v: v needs as many items as m has columns
+#import std/vec
+int main(void) { vec.mat3 m = vec.identity(); vec.vec2 v = {1, 1}; vec.vec3 w = m @ v; (void)w; return 0; }

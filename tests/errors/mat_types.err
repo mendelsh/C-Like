@@ -1,0 +1,1 @@
+tests/errors/mat_types.c-l:3:95: error: m + d: the two matrices must have the same type, but m is [float]mat2 and d is [double]mat2

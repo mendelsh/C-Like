@@ -369,6 +369,10 @@ static {
             tw_wrap(w, base.last, "", ".at");        // v[i] (std/vec)  ->  v.at[i]
             return;
         }
+        if (vec_loaded() && !depth(bt) && !is_slice(bt) && mat_generic(bt)) {
+            tw_wrap(w, base.last, "", ".col");       // m[i]  ->  m.col[i] (a column)
+            return;
+        }
         if (!is_slice(bt)) return;
         size_t open = base.last + 1;
         if (!the_prog.checks) {

@@ -1,0 +1,1 @@
+tests/errors/mat_times_vec.c-l:3:81: error: m * v: a matrix and a vector: for the product write @ (m @ v); * is item by item

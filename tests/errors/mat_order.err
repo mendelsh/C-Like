@@ -1,0 +1,1 @@
+tests/errors/mat_order.c-l:3:51: error: m < m: matrices have no order (compare items: m[i][j])

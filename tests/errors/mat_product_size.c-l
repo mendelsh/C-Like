@@ -1,0 +1,3 @@
+// a @ b: columns of a, rows of b
+#import std/vec
+int main(void) { vec.mat2 m = {1, 2, 3, 4}; vec.mat3 k = vec.identity(); vec.mat2 s = m @ k; (void)s; return 0; }

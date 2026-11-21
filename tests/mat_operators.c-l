@@ -1,0 +1,44 @@
+// std/vec matrices: m[i], m[i][j], + - * / item by item, @ (m @ v, v @ m,
+// a @ b, @=), == !=, inside generics too
+#include <stdio.h>
+#import std/vec
+static void putm(const char *s, vec.mat2 m) { printf("%s [%g %g | %g %g]\n", s, m[0][0], m[0][1], m[1].x, m[1].y); }
+[n, T] [n, n, T]vec.mat square([n, n, T]vec.mat m) { return m @ m; }
+int main(void) {
+    vec.mat2 a = {1, 2, 3, 4}, b = {5, 6, 7, 8};
+    putm("a+b", a + b);
+    putm("a-b", a - b);
+    putm("a*b", a * b);
+    putm("b/a", b / a);
+    putm("a@b", a @ b);
+    putm("a*2", a * 2);
+    putm("2*a", 2 * a);
+    putm("1-a", 1 - a);
+    putm("-a", -a);
+    putm("a@b+a", a @ b + a);
+    vec.vec2 v = {1, 1};
+    vec.vec2 mv = a @ v, vm = v @ a;
+    printf("a@v %g %g  v@a %g %g\n", mv.x, mv.y, vm.x, vm.y);
+    printf("%g\n", (a @ v) @ v);
+    vec.mat2 c = a;
+    c += b;
+    c *= 2;
+    c @= a;
+    putm("c", c);
+    printf("%d %d\n", a == a, a != b);
+    a[1][0] = 9;
+    a[0].y += 1;
+    putm("a", a);
+    putm("sq", square(b));
+    putm("inv@a", vec.inverse(a) @ a);
+    [3, 2]vec.mat r = {1, 2, 3, 4, 5, 6};
+    vec.vec3 x = {1, 0, 1};
+    vec.vec2 rx = r @ x;
+    printf("%g %g\n", rx.x, rx.y);
+    vec.mat4 t = vec.identity();
+    t[3] = (vec.vec4){{5, 6, 7, 1}};
+    vec.vec4 p = {1, 1, 1, 1};
+    vec.vec4 q = t @ p;
+    printf("%g %g %g %g\n", q.x, q.y, q.z, q.w);
+    return 0;
+}

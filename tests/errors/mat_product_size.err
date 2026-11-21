@@ -1,0 +1,1 @@
+tests/errors/mat_product_size.c-l:3:89: error: m @ k: the left matrix's columns must be as many as the right one's rows (here 2 and 3)
