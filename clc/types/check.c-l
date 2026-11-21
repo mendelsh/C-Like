@@ -514,6 +514,7 @@ static {
     struct Binding {
         int k;               // which type name
         Type *type;          // what it is here
+        bool loose;          // from a value (T x): its own const doesn't count
     };
 
     // a with n * on its base instead of its own (x.push(5): x adapts with
@@ -528,12 +529,29 @@ static {
     // argument type a: T * with int * gives T = int, [T]pair * with
     // [int]pair * gives T = int, T[..] with int[..] (or an array of int)
     // gives T = int. Adds what it finds to b. false if a doesn't fit p.
+    // under: p is behind a pointer, array, slice or a generic's types
+    // (step 78): there T is exactly what a has (T *a with const int *: T is
+    // const int, or the copy couldn't take it); a value (T x) leaves out
+    // only its own const (const int: int; const char *: const char *).
     bool match_type(program.File *g, ast.Node *def, Type *p, Type *a, Binding *b, size_t *n) {
+        return match_under(g, def, p, a, b, n, false);
+    }
+
+    bool match_under(program.File *g, ast.Node *def, Type *p, Type *a, Binding *b, size_t *n,
+                     bool under) {
         int k = param_index(g, def, p);
         if (k >= 0) {                                // T
             if (*n < 2 * MAX_TYPE_PARAMS) {
+                Type *bt = under ? a : without_top_const(a);
+                // const T * with const int *: T is int (the const is the
+                // pattern's own)
+                if (bt && (p.quals & bt.quals)) {
+                    bt = copy(bt);
+                    bt.quals &= ~p.quals;
+                }
                 b[*n].k = k;
-                b[*n].type = without_const(a);       // T is never const
+                b[*n].type = bt;
+                b[*n].loose = !under;
                 (*n)++;
             }
             return true;
@@ -549,41 +567,41 @@ static {
         if (p.kind == TY_GENERIC && a && a.kind == TY_GENERIC && a.def_file == p.def_file &&
             a.def_tok == p.def_tok && a.args.len == p.args.len) {
             for (size_t i = 0; i < p.args.len; i++) {
-                if (!match_type(g, def, p.args[i], a.args[i], b, n)) return false;
+                if (!match_under(g, def, p.args[i], a.args[i], b, n, true)) return false;
             }
             return true;
         }
         if (p.kind == TY_GENERIC && is_typedef_name(p)) {
             // [T]view (typedef T view[..]) given an array or int[..]: as T[..]
             Type *rp = typedef_of(p);
-            return rp && match_type(g, def, rp, a, b, n);
+            return rp && match_under(g, def, rp, a, b, n, under);
         }
         a = real(a);                                 // (a typedef)
         if (!a) return false;
         switch (p.kind) {
         case TY_POINTER:                             // T *
         case TY_ARRAY:
-            return is_pointer_like(a) && match_type(g, def, p.elem, a.elem, b, n);
+            return is_pointer_like(a) && match_under(g, def, p.elem, a.elem, b, n, true);
         case TY_SLICE:                               // T[..]
             // sum(a) with int a[3]: an array where a slice is wanted
             if (a.kind != TY_SLICE && a.kind != TY_ARRAY) return false;
-            return match_type(g, def, p.elem, a.elem, b, n);
+            return match_under(g, def, p.elem, a.elem, b, n, true);
         case TY_GENERIC:                             // [T]pair
             if (a.kind != TY_GENERIC || a.def_file != p.def_file || a.def_tok != p.def_tok ||
                 a.args.len != p.args.len) {
                 return false;
             }
             for (size_t i = 0; i < p.args.len; i++) {
-                if (!match_type(g, def, p.args[i], a.args[i], b, n)) return false;
+                if (!match_under(g, def, p.args[i], a.args[i], b, n, true)) return false;
             }
             return true;
         case TY_FUNC:                                // void (*)(T)
             if (a.kind != TY_FUNC || a.params.len != p.params.len ||
-                !match_type(g, def, p.elem, a.elem, b, n)) {
+                !match_under(g, def, p.elem, a.elem, b, n, false)) {
                 return false;
             }
             for (size_t i = 0; i < p.params.len; i++) {
-                if (!match_type(g, def, decay(p.params[i].type), decay(a.params[i].type), b, n)) {
+                if (!match_under(g, def, decay(p.params[i].type), decay(a.params[i].type), b, n, false)) {
                     return false;
                 }
             }
@@ -631,6 +649,7 @@ static {
         str.Str gn = gt[func.name].text;
         size_t count = def.names.len;
         bool have[MAX_TYPE_PARAMS] = {}, from_number[MAX_TYPE_PARAMS] = {};
+        bool loose[MAX_TYPE_PARAMS] = {};             // only from values so far
         ast.Node *source[MAX_TYPE_PARAMS] = {};
         char msg[400], xs[64], ts[64], us[64], ex[32];
         if (count > MAX_TYPE_PARAMS) return false;
@@ -691,7 +710,18 @@ static {
                         if (!have[k]) {
                             types[k] = found[m].type;
                             have[k] = true;
+                            loose[k] = found[m].loose;
                             source[k] = arg;
+                        } else if ((loose[k] || found[m].loose) &&
+                                   same_c(without_top_const(types[k]),
+                                          without_top_const(found[m].type))) {
+                            // count(a, n, x): const int from a, int from x
+                            // (a value): the exact one counts
+                            if (loose[k] && !found[m].loose) {
+                                types[k] = found[m].type;
+                                loose[k] = false;
+                                source[k] = arg;
+                            }
                         } else if (!same_c(types[k], found[m].type)) {
                             str.Buf t1 = {}, t2 = {};
                             type_c_str(types[k], &t1);

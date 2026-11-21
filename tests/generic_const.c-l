@@ -1,0 +1,24 @@
+// const in generic types (step 78): T behind a pointer or slice keeps
+// const (T *a with const int *: T is const int, a is const int *a); T
+// used directly leaves its own const out (T s = 0 can change, a T result
+// isn't const int).
+#include <stdio.h>
+
+[T] T sum(T *a, size_t n) { T s = 0; for (size_t i = 0; i < n; i++) s += a[i]; return s; }
+[T] size_t count(T *a, size_t n, T x) { size_t c = 0; for (size_t i = 0; i < n; i++) if (a[i] == x) c++; return c; }
+[T] T first(T *a) { return a[0]; }
+[T] T sum_s(T a[..]) { T s = 0; for (size_t i = 0; i < a.len; i++) s += a[i]; return s; }
+[T] T peek(const T *a) { return a[0]; }
+
+int main(void) {
+    const char *w[] = {"a", "b", "a"};
+    char *v[] = {"x", "y"};
+    const int ci[3] = {1, 2, 3};
+    int mi[2] = {5, 6};
+    int k = 1;
+    const int cs[..] = ci;
+    printf("%zu %s %s %d\n", count(w, 3, w[0]), first(w), first(v), first(ci));
+    printf("%d %d %zu %d %d %d\n", sum(ci, 3), sum(mi, 2), count(ci, 3, k), sum_s(cs), peek(ci),
+           peek(mi));
+    return 0;
+}

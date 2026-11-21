@@ -451,6 +451,15 @@ Type *without_const(const Type *t) {
     return c;
 }
 
+// t without its own const / volatile (not what it points to): const int
+// -> int, const char * -> const char *, char *const -> char *.
+Type *without_top_const(const Type *t) {
+    if (!t || !t.quals) return (Type *)t;
+    Type *c = copy(t);
+    c.quals = 0;
+    return c;
+}
+
 // A type from ctypes.c-l (a literal's, a standard type) as a tree.
 Type *from_ctype(CType c) {
     if (c.base == T_UNKNOWN) return NULL;
@@ -642,11 +651,21 @@ bool uses_param(program.File *g, ast.Node *def, const Type *t) {
 // t with def's type names replaced by args: T -> int, T * -> int *,
 // [T]pair -> [int]pair, T[..] -> int[..]. NULL if a type it needs is not
 // known.
+//
+// A T used directly (a variable, a value parameter, a return type, an
+// array's items) leaves out its own const: with T = const int (from a
+// const int * argument), T s is int s, so it can change; behind a pointer
+// or a slice it stays: T *a is const int *a (step 78).
 Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) {
+    return substitute_at(g, def, args, t, true);
+}
+
+Type *substitute_at(program.File *g, ast.Node *def, Type *args[..], const Type *t, bool top) {
     if (!t || !def || !uses_param(g, def, t)) return (Type *)t;
     int k = param_index(g, def, t);
     if (k >= 0) {
         Type *r = args[k];
+        if (top) r = without_top_const(r);
         if (r && (t.quals & ~r.quals)) {             // const T
             Type *c = copy(r);
             c.quals |= t.quals;
@@ -657,13 +676,16 @@ Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) 
     Type *c = copy(t);
     arena.Arena *mem = &the_prog.mem;
     if (t.elem) {
-        c.elem = substitute(g, def, args, t.elem);
+        // behind a pointer or in a slice: exactly T; an array's items, a
+        // function's result: like the thing itself
+        bool elem_top = t.kind == TY_ARRAY ? top : t.kind == TY_FUNC;
+        c.elem = substitute_at(g, def, args, t.elem, elem_top);
         if (!c.elem) return NULL;
     }
     if (t.args.len) {
         c.args = list.with(mem);
         for (size_t i = 0; i < t.args.len; i++) {
-            Type *a = substitute(g, def, args, t.args[i]);
+            Type *a = substitute_at(g, def, args, t.args[i], false);
             if (!a) return NULL;
             c.args.push(a);
         }
@@ -672,7 +694,7 @@ Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) 
         c.params = list.with(mem);
         for (size_t i = 0; i < t.params.len; i++) {
             TyName p = t.params[i];
-            p.type = substitute(g, def, args, t.params[i].type);
+            p.type = substitute_at(g, def, args, t.params[i].type, true);
             if (!p.type) return NULL;
             c.params.push(p);
         }
