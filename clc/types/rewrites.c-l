@@ -363,6 +363,12 @@ static {
     void slice_index_rewrite(Typer *w, ast.Node *n) {
         ast.Node *base = n.kids[0];
         Type *bt = expr_type(w, base);
+        size_t count;
+        Type *elem;
+        if (vec_loaded() && !depth(bt) && !is_slice(bt) && vec_type(bt, &count, &elem)) {
+            tw_wrap(w, base.last, "", ".at");        // v[i] (std/vec)  ->  v.at[i]
+            return;
+        }
         if (!is_slice(bt)) return;
         size_t open = base.last + 1;
         if (!the_prog.checks) {
@@ -1042,6 +1048,7 @@ static {
         case ast.MEMBER:
             type_visit(w, n.kids[0]);
             if (!w.print) dot_on_pointer(w, n);
+            if (!w.print) swizzle_rewrite(w, n);     // v.x, v.zyx (std/vec)
             room_member(w, n);                       // h.alloc: maybe no room
             return;
         case ast.COMPOUND:                           // (struct box){ ... }
@@ -1058,6 +1065,12 @@ static {
             if (assign) want(w, n.kids[1], expr_type(w, n.kids[0]));      // x = f()
             visit_kids(w, n, 0);
             if (!w.print && w.toks[n.op].kind == text.OPNAME) operator_call(w, n);
+            if (!w.print && (assign || is_compound_assign(&w.toks[n.op]) ||
+                             (n.kind == ast.UNARY && (text.is_punct(&w.toks[n.op], "&") ||
+                                                      text.is_punct(&w.toks[n.op], "++") ||
+                                                      text.is_punct(&w.toks[n.op], "--"))))) {
+                swizzle_place_error(w, n.kids[0], n.op);     // v.xy = p
+            }
             if (!w.print && assign && n.kids[1].kind == ast.INIT_LIST) {   // x = {1, 2}
                 typed_list(w, n.kids[1], expr_type(w, n.kids[0]));
             } else if (!w.print && assign) {
@@ -1096,8 +1109,12 @@ static {
         }
         case ast.INDEX:
             visit_kids(w, n, 0);
-            if (!w.print) slice_index_rewrite(w, n);
+            if (!w.print) slice_index_rewrite(w, n);   // (and v[i], std/vec)
             return;
+        case ast.POSTFIX:                            // v.xy++: not a place
+            visit_kids(w, n, 0);
+            if (!w.print) swizzle_place_error(w, n.kids[0], n.op);
+            break;
         case ast.SLICE:
             visit_kids(w, n, 0);
             if (!w.print) slice_rewrite(w, n);

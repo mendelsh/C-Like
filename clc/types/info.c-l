@@ -131,7 +131,6 @@ static {
             return;
         }
         if (module_generic_struct(f, i, t)) return;      // List: [Type]List
-        if (defaults_generic(f, i, t)) return;           // vec3: [float]vec3
         if (t.tag != TAG_NONE) {
             if (t.body != NO_TOKEN) {                    // defined right here
                 t.def_file = f;
@@ -145,6 +144,14 @@ static {
         int m = module_type(f, i, &t.def_file, &t.def_tok);
         if (m) {
             if (m > 0) t.base = T_NAMED;
+            // shape.vec3, a module's generic with all defaults: [float]shape.vec3
+            if (m > 0 && generic_def_of(t.def_file, t.def_tok)) {
+                program.File *df = t.def_file;
+                size_t dt = t.def_tok;
+                if (defaults_generic(f, i, t)) return;
+                t.def_file = df;
+                t.def_tok = dt;
+            }
             return;
         }
         size_t n = seen_count(f);
@@ -164,7 +171,10 @@ static {
             t.base = T_NAMED;
             return;
         }
-        t.base = std_type(&toks[i]).base;                // uint64_t, size_t, ...
+        Base sb = std_type(&toks[i]).base;               // uint64_t, size_t, ...
+        // vec3: [float]vec3 (last: few names are one, and looking costs)
+        if (sb == T_UNKNOWN && defaults_generic(f, i, t)) return;
+        t.base = sb;
     }
 
     // [int, char *]record: its generic struct. Not known if record is not

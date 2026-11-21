@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_assign.c-l:3:68: error: a swizzle of more than one item (v.xy) is a new vector, not a place in v: it can't be changed or have its address taken (write the items: v.x = ..., v.y = ...)

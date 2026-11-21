@@ -1064,12 +1064,20 @@ static {
             // p->x and p.x (p a pointer), or s.x
             int d = depth(x);
             if (arrow ? d != 1 : d > 1) return t;
+            size_t at[4], k;
+            Type *elem;
+            Type *vt = swizzle_member(w, n, x, at, &k, &elem);
+            if (vt) return k == 1 ? elem : small_vec(vt, k, elem);   // v.x, v.zyx
             return field_type(d ? pointee(x) : x, toks[n.name].text);
         }
-        case ast.INDEX:
+        case ast.INDEX: {
             t = expr_type(w, n.kids[0]);
             if (is_slice(t)) return slice_elem(t);  // s[i]
+            size_t count;
+            Type *elem;
+            if (vec_loaded() && !depth(t) && vec_type(t, &count, &elem)) return elem;   // v[i]
             return pointee(t);
+        }
         case ast.SLICE:                              // a[2..5]: elem[..]
             t = expr_type(w, n.kids[0]);
             if (is_slice(t)) return t;
@@ -1528,6 +1536,181 @@ static {
             wrap_typed(w, x.last, NULL, &end);
         }
         end.text.free();
+    }
+
+    // --- std/vec's vectors: v[i], v.x, v.zyx ---
+
+    // Is std/vec in the program? (If not there is nothing to look for: it
+    // is asked at every x[i] and x.y, before anything that costs.)
+    bool vec_loaded() {
+        static bool found;
+        static size_t files_seen;
+        if (files_seen != the_prog.files.len) {
+            files_seen = the_prog.files.len;
+            found = false;
+            for (size_t i = 0; i < the_prog.files.len; i++) {
+                program.File *g = the_prog.files[i];
+                if (g.in_std && str.eq(g.module, "vec")) found = true;
+            }
+        }
+        return found;
+    }
+
+    // t (through typedefs: vec3 is [3, float]vec) is std/vec's [n, T]vec:
+    // its n (*count; inside a generic, where n is a name: 4, as many as a
+    // swizzle can name, and C checks the version) and T (*elem).
+    bool vec_type(const Type *t, size_t *count, Type **elem) {
+        if (!vec_loaded()) return false;
+        for (int s = 0; t && s < 32; s++) {
+            if (t.kind == TY_GENERIC && t.def_file && t.def_file.in_std &&
+                str.eq(t.def_file.module, "vec") && t.def_tok != NO_TOKEN &&
+                str.eq(t.def_file.tokens[t.def_tok].text, "vec") && t.args.len == 2) {
+                str.Buf b = {};
+                value_text(t.args[0], true, &b);
+                size_t k = 0;
+                bool whole = b.len > 0;
+                for (size_t i = 0; i < b.len; i++) {
+                    whole = whole && b[i] >= '0' && b[i] <= '9';
+                    if (whole) k = k * 10 + (size_t)(b[i] - '0');
+                }
+                b.free();
+                *count = whole ? k : 4;
+                *elem = t.args[1];
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
+    // name as a swizzle of a vector with count items: x y z w (or r g b
+    // a, not mixed), one to four, each within the vector. The items'
+    // indexes into at; how many (0: not a swizzle).
+    size_t swizzle_of(str.Str name, size_t count, size_t at[4]) {
+        if (name.len < 1 || name.len > 4) return 0;
+        const char *sets[2] = {"xyzw", "rgba"};
+        for (int s = 0; s < 2; s++) {
+            size_t k = 0;
+            for (; k < name.len; k++) {
+                const char *p = strchr(sets[s], name[k]);
+                if (!p || !name[k] || (size_t)(p - sets[s]) >= count) break;
+                at[k] = (size_t)(p - sets[s]);
+            }
+            if (k == name.len) return k;
+        }
+        return 0;
+    }
+
+    // std/vec's [T]vecK (K from 2 to 4), with the same file as vector type
+    // vt.
+    Type *small_vec(const Type *vt, size_t k, Type *elem) {
+        for (int s = 0; vt && vt.kind != TY_GENERIC && s < 32; s++) vt = typedef_of(vt);
+        while (vt && is_typedef_name(vt) && !(vt.def_file && str.eq(vt.def_file.tokens[vt.def_tok].text, "vec"))) {
+            vt = typedef_of(vt);
+        }
+        if (!vt || !vt.def_file) return NULL;
+        char name[8];
+        snprintf(name, sizeof name, "vec%zu", k);
+        program.File *owner;
+        ast.Node *def = generic_in(vt.def_file, str.from_c(name), true, &owner);
+        if (!def) return NULL;
+        Type *t = base_type(T_NAMED);
+        t.kind = TY_GENERIC;
+        t.def_file = owner;
+        t.def_tok = generic_name_token(owner, def);
+        t.args = new_types();
+        t.args.push(elem);
+        return t;
+    }
+
+    // The vector a member n (v.x, p->zyx) reads from, if it is a swizzle:
+    // its type (the vector's, not behind a pointer), how many items, which.
+    // x: the type of n's left side (known already: expr_type isn't run
+    // again, a.b.c would double at each step). Quick no for names that
+    // aren't one (most fields).
+    Type *swizzle_member(Typer *w, ast.Node *n, Type *x, size_t at[4], size_t *k, Type **elem) {
+        if (!vec_loaded() || !swizzle_of(w.toks[n.name].text, 4, at)) return NULL;
+        bool arrow = text.is_punct(&w.toks[n.op], "->");
+        int d = depth(x);
+        if (arrow ? d != 1 : d > 1) return NULL;
+        Type *vt = d ? pointee(x) : x;
+        size_t count;
+        if (!vt || !vec_type(vt, &count, elem)) return NULL;
+        *k = swizzle_of(w.toks[n.name].text, count, at);
+        return *k ? vt : NULL;
+    }
+
+    // v.x  ->  v.at[0];  v.zyx  ->  cl_..._pick3__3__float(v, 2, 1, 0)
+    // (std/vec's pick3: v is read once, like any call).
+    void swizzle_rewrite(Typer *w, ast.Node *n) {
+        size_t at[4], k;
+        Type *elem;
+        if (!vec_loaded() || !swizzle_of(w.toks[n.name].text, 4, at)) return;
+        Type *x = expr_type(w, n.kids[0]);
+        Type *vt = swizzle_member(w, n, x, at, &k, &elem);
+        if (!vt) {
+            // v.z with a vec2: letters of a swizzle, past the end
+            Type *t = depth(x) == 1 ? pointee(x) : x;
+            size_t count;
+            str.Str name = w.toks[n.name].text;
+            if (t && vec_type(t, &count, &elem) && swizzle_of(name, 4, at)) {
+                char msg[200];
+                snprintf(msg, sizeof msg, "this vector has %zu items, so .%.*s names an item past "
+                         "its end (x y z w are items 0 to 3)", count, (int)name.len, name.ptr);
+                error_w(w, n.name, msg);
+            }
+            return;
+        }
+        char s[48];
+        if (k == 1) {
+            snprintf(s, sizeof s, "at[%zu]", at[0]);
+            tw_set(w, n.name, str.from_c(s));
+            return;
+        }
+        ast.Node *xn = n.kids[0];
+        Type *xt = x;
+        Type *mt = vt;
+        char fn[8];
+        snprintf(fn, sizeof fn, "pick%zu", k);
+        ast.Node *gdef;
+        program.File *fo;
+        ast.Node *func = module_function(&mt, str.from_c(fn), &gdef, &fo);
+        if (!func) return;
+        char xs[64], use[100];
+        expr_text(w, xn, xs, sizeof xs);
+        str.Str sw = w.toks[n.name].text;
+        snprintf(use, sizeof use, "%s.%.*s", xs, (int)sw.len, sw.ptr);
+        str.Buf cname = {};
+        Type *pt;
+        ast.Node *args[1] = {xn};
+        bool ok = call_target(w, fo, func, gdef, str.from_c(fn), args[0..1], n.name, &cname, &pt) &&
+                  start_call(w, under(mt).def_file, cname, pt, str.from_c(fn), xn, xt, n.name, use, "");
+        cname.free();
+        if (!ok) return;
+        tw_set(w, n.op, ", ");
+        str.Buf idx = {};
+        for (size_t i = 0; i < k; i++) {
+            snprintf(s, sizeof s, i ? ", %zu" : "%zu", at[i]);
+            idx.add(str.from_c(s));
+        }
+        idx.push(')');
+        tw_set(w, n.name, idx);
+        idx.free();
+    }
+
+    // v.xy = p, &v.xy, v.xy++: a swizzle of more than one item is a new
+    // value, not a place (not yet)
+    void swizzle_place_error(Typer *w, ast.Node *place, size_t err_tok) {
+        while (place.kind == ast.PAREN) place = place.kids[0];
+        if (place.kind != ast.MEMBER) return;
+        size_t at[4], k;
+        Type *elem;
+        if (!vec_loaded() || !swizzle_of(w.toks[place.name].text, 4, at)) return;
+        if (!swizzle_member(w, place, expr_type(w, place.kids[0]), at, &k, &elem) || k == 1) return;
+        error_w(w, err_tok, "a swizzle of more than one item (v.xy) is a new vector, not a place "
+                "in v: it can't be changed or have its address taken (write the items: v.x = "
+                "..., v.y = ...)");
     }
 
     // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.

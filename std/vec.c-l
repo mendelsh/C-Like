@@ -14,8 +14,11 @@
 // In memory it is n T's one after another, nothing more (a vec3 is 12
 // bytes), so it goes to C libraries and GPU buffers as it is.
 //
-// The items are v.at[0] ... (v[i], v.x and the operators come next).
-// length, distance and normalize take the C library's sqrt.
+// The items: v[i], or v.x v.y v.z v.w (also v.r v.g v.b v.a), places
+// you can change (v.x = 1, p->y += 2); in C they are v.at[i]. Two to
+// four of them make a new vector: v.zyx, v.xy, v.xxyy, c.bgr (pick2 ..
+// pick4; not a place yet: v.xy = p is an error). The operators come
+// next. length, distance and normalize take the C library's sqrt.
 #module vec
 
 #include <math.h>
@@ -35,6 +38,23 @@ static {
     // sqrt in T's own precision (a float stays a float)
     #define SQRT(x) _Generic((x), float: sqrtf, long double: sqrtl, default: sqrt)(x)
 
+}
+
+/// Items i, j (k, l) of v as a new vector: what v.yx, v.zyx and v.xxyy
+/// are written as (pick2(v, 1, 0), ...).
+[n, T] [2, T]vec pick2([n, T]vec v, int i, int j) {
+    [2, T]vec r = {{v.at[i], v.at[j]}};
+    return r;
+}
+
+[n, T] [3, T]vec pick3([n, T]vec v, int i, int j, int k) {
+    [3, T]vec r = {{v.at[i], v.at[j], v.at[k]}};
+    return r;
+}
+
+[n, T] [4, T]vec pick4([n, T]vec v, int i, int j, int k, int l) {
+    [4, T]vec r = {{v.at[i], v.at[j], v.at[k], v.at[l]}};
+    return r;
 }
 
 /// a + b, item by item.

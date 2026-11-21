@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_past_end.c-l:3:53: error: this vector has 2 items, so .z names an item past its end (x y z w are items 0 to 3)

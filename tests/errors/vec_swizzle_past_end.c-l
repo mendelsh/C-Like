@@ -1,0 +1,3 @@
+// a vec2 has no .z
+#import std/vec
+int main(void) { vec.vec2 a = {1, 2}; return (int)a.z; }

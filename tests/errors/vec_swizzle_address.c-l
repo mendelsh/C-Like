@@ -1,0 +1,3 @@
+// v.xy is a new vector: it has no address
+#import std/vec
+int main(void) { vec.vec3 a = {1, 2, 3}; vec.vec2 *p = &a.xy; return p != 0; }

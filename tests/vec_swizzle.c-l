@@ -1,0 +1,26 @@
+// std/vec: v[i], v.x (a place: v.x = 1), v.zyx and v.bgr (new vectors), also
+// through a pointer and inside generics
+#include <stdio.h>
+#import std/vec
+[n, T] T last([n, T]vec.vec v) { return v[n - 1]; }
+[n, T] [2, T]vec.vec first_two([n, T]vec.vec v) { return v.xy; }
+int main(void) {
+    vec.vec4 a = {1, 2, 3, 4};
+    a.x = 10;
+    a[1] += 5;
+    vec.vec4 *p = &a;
+    p.z = 30;
+    p->w = 40;
+    printf("%g %g %g %g\n", a.x, a[1], p.z, p->w);
+    vec.vec3 b = a.zyx;
+    vec.vec2 c = p.xw;
+    vec.vec4 d = a.xxyy;
+    printf("%g %g %g / %g %g / %g %g %g %g\n", b.x, b.y, b.z, c.x, c.y, d[0], d[1], d[2], d[3]);
+    printf("%g %g\n", a.zyx.x, a.wz[1]);
+    vec.vec3 col = {0.25f, 0.5f, 1};
+    printf("%g %g\n", col.r, col.bgr.x);
+    [int]vec.vec3 iv = {7, 8, 9};
+    printf("%d %d %d\n", last(iv), first_two(iv).y, vec.dot(iv.xy, iv.yz));
+    printf("%g\n", vec.length(a.xy));
+    return 0;
+}
