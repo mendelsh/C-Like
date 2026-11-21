@@ -1,0 +1,27 @@
+// { ... } typed from where it goes (step 83): an argument gets its
+// parameter's type (a slice, a struct, an array parameter, a generic's
+// version, a receiver call), x = { ... } gets x's type.
+#include <stdio.h>
+#import std/list
+struct point { int x, y; };
+struct shape { const char *name; int sides[..]; };
+static int sum(int n[..]) { int s = 0; for (size_t i = 0; i < n.len; i++) s += n[i]; return s; }
+static int dist2(struct point p) { return p.x * p.x + p.y * p.y; }
+static int first(const int *a) { return a[0]; }
+static size_t sides_of(struct shape s) { return s.sides.len; }
+[T] T biggest(T a[..]) { T b = a[0]; for (size_t i = 1; i < a.len; i++) if (a[i] > b) b = a[i]; return b; }
+int main(void) {
+    int three[3] = {1, 2, 3};
+    printf("%d %d %d %d\n", sum({1, 2, 3, 4}), sum({}), dist2({3, 4}), dist2({.y = 2, .x = 1}));
+    printf("%d %zu %g\n", first({7, 8}), sides_of({"tri", three}), [double]biggest({2.5, 9.0, 1.0}));
+    struct point p;
+    p = {5, 6};
+    int s[..] = three;
+    s = {9, 8};
+    [struct point]list.List l = {};
+    l.push({1, 1});
+    l.push({.x = 2, .y = 3});
+    printf("%d %d %zu %d %d\n", p.x, p.y, s.len, l[1].y, sum({three[0], three[2]}));
+    l.free();
+    return 0;
+}

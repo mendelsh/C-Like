@@ -1,0 +1,1 @@
+tests/errors/typed_list_generic.c-l:2:38: error: biggest: its types can't come from a { ... } (it has no type of its own): write which version, like [int]biggest(...)

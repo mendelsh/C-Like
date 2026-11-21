@@ -665,6 +665,7 @@ static {
                 bool negative;
                 bool number = bare >= 0 && plain_number(w, arg, &ntok, &negative);
                 if ((int)number != pass) continue;       // real ones in pass 0
+                if (arg.kind == ast.INIT_LIST) continue;  // {1, 2}: no type of its own
                 expr_text(w, arg, xs, sizeof xs);
 
                 if (!number) {

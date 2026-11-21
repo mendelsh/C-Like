@@ -627,6 +627,100 @@ static {
         }
     }
 
+    // { ... } where a value of type t goes (an argument, x = { ... }): a C
+    // compound literal of it (step 83): (struct point){ ... }; a slice:
+    // (slice__int){ (int[]){1, 2}, 2 }; a pointer (an array parameter is
+    // one): (int[]){ ... }. Slice fields inside: as in a declaration.
+    void typed_list(Typer *w, ast.Node *items, Type *t) {
+        Type *rt = real(t);
+        if (!t || !rt || unknown(t)) {
+            error_w(w, items.first, "can't tell the type of this { ... }: write it as (type){ ... }");
+            return;
+        }
+        Type *lit = t;
+        if (rt.kind == TY_POINTER) {
+            if (!rt.elem || (real(rt.elem) && real(rt.elem).kind == TY_FUNC) ||
+                arith_base(rt.elem) == T_VOID) {
+                error_w(w, items.first, "a { ... } can't be made for this pointer: write it as "
+                        "(type[]){ ... }");
+                return;
+            }
+            lit = array(rt.elem);
+        }
+        if (is_slice(t)) slice_from_list(w, items, t);
+        else list_slices(w, items, lit);
+        TText open = {};
+        tt_add(&open, "(");
+        tt_type(&open, lit);
+        tt_add(&open, ")");
+        wrap_typed(w, items.first, &open, NULL);
+        open.text.free();
+    }
+
+    // f(n, {1, 2, 3}): each { ... } argument gets its parameter's type (a
+    // plain, module, generic or receiver call).
+    void list_args(Typer *w, ast.Node *n) {
+        bool any = false;
+        for (size_t j = 1; j < n.kids.len; j++) any = any || n.kids[j].kind == ast.INIT_LIST;
+        if (!any) return;
+        ast.Node *callee = n.kids[0];
+        program.File *owner;
+        ast.Node *def;
+        Type *types[MAX_TYPE_PARAMS];
+        Type *xt;
+        ast.Node *mdef;
+        program.File *mo;
+        ast.Node *method = NULL;
+        program.File *m = NULL;
+        ast.Node *item = NULL;
+        size_t name = NO_TOKEN;
+        int how = 0;                                 // 1 generic, 2 receiver, 3 plain
+        Type *mt[MAX_TYPE_PARAMS];
+        if (generic_call(w, n, &owner, &def, types, false)) {
+            how = 1;
+        } else if ((method = method_of(w, callee, &xt, &mdef, &mo)) != NULL) {
+            how = 2;
+            if (mdef) {                              // l.push({1, 2}): the version's types
+                ast.Node *margs[64];
+                size_t na = 0;
+                margs[na++] = callee.kids[0];
+                for (size_t i = 1; i < n.kids.len && na < 64; i++) margs[na++] = n.kids[i];
+                if (!work_out(w, mo, mdef, margs[0..na], true, callee.name, mt, false, NULL)) {
+                    mdef = NULL;
+                    method = NULL;
+                }
+            }
+        } else if (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text) &&
+                   (module_item(w.f, callee.first, &m, &item, &name) ||
+                    plain_item(w.f, callee.first, &m, &item, &name))) {
+            how = 3;
+        }
+        for (size_t j = 1; j < n.kids.len; j++) {
+            ast.Node *arg = n.kids[j];
+            if (arg.kind != ast.INIT_LIST) continue;
+            Type *pt = NULL;
+            if (how == 1) {
+                ast.Node *func = def.kids[0];
+                pt = substitute(owner, def, types[0..def.names.len], param_at(owner, func.name, j - 1));
+            } else if (how == 2 && method) {
+                pt = param_at(mo, method.name, j);   // (the receiver is parameter 0)
+                if (mdef) pt = substitute(mo, mdef, mt[0..mdef.names.len], pt);
+            } else if (how == 3 && (item.kind == ast.FUNC || item.kind == ast.DECL)) {
+                pt = param_at(m, name, j - 1);
+            } else if (how == 0 && callee.kind == ast.NAME &&
+                       generic_lookup(w.f, callee.first, false, &m)) {
+                str.Str g = w.toks[callee.first].text;
+                char msg[300];
+                snprintf(msg, sizeof msg, "%.*s: its types can't come from a { ... } (it has no "
+                         "type of its own): write which version, like [int]%.*s(...)", (int)g.len,
+                         g.ptr, (int)g.len, g.ptr);
+                error_w(w, arg.first, msg);
+                continue;
+            }
+            typed_list(w, arg, pt);
+        }
+    }
+
     // The type of parameter j of the function named by token name of g
     // (int[..] s; also without a name: int[..]).
     Type *param_at(program.File *g, size_t name, size_t j) {
@@ -908,10 +1002,12 @@ static {
                 // the member
                 type_visit(w, callee.kids[0]);
                 visit_kids(w, n, 1);
+                if (!w.print) list_args(w, n);
                 if (!w.print) receiver_call(w, n);
             } else {
                 want_args(w, n);
                 visit_kids(w, n, 0);
+                if (!w.print) list_args(w, n);
                 if (!w.print) slice_args(w, n);
                 if (!w.print) generic_call_rewrite(w, n);
                 if (!w.print) fill_call_defaults(w, n);
@@ -947,7 +1043,11 @@ static {
             if (assign) want(w, n.kids[1], expr_type(w, n.kids[0]));      // x = f()
             visit_kids(w, n, 0);
             if (!w.print && w.toks[n.op].kind == text.OPNAME) operator_call(w, n);
-            if (!w.print && assign) slice_from(w, n.kids[1], expr_type(w, n.kids[0]), false);   // s = a;
+            if (!w.print && assign && n.kids[1].kind == ast.INIT_LIST) {   // x = {1, 2}
+                typed_list(w, n.kids[1], expr_type(w, n.kids[0]));
+            } else if (!w.print && assign) {
+                slice_from(w, n.kids[1], expr_type(w, n.kids[0]), false);  // s = a;
+            }
             if (n.kind == ast.BINARY && n.kids[0].room_kind == ast.ROOM_READ) {
                 if (assign) {                            // h.alloc = x: dropped
                     n.room = n.kids[0].room;

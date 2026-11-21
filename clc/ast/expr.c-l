@@ -485,6 +485,11 @@ static {
                         // EACH(n, i, { sum += i; }): a macro given a block
                         arg = parse_block(p, &j);
                         if (!arg) return NULL;
+                    } else if (punct(p, j, "{")) {
+                        // f(n, {1, 2, 3}): a value of the parameter's type
+                        // (types: list_args, step 83)
+                        arg = parse_init_list(p, &j);
+                        if (!arg) return NULL;
                     } else {
                         arg = parse_binary(p, &j, PREC_ASSIGN);
                         if (!arg) return NULL;
@@ -719,7 +724,9 @@ static {
                 // a = b = c is a = (b = c): assignment goes right to left.
                 // The others go left to right: a - b - c is (a - b) - c.
                 Prec next = prec == PREC_ASSIGN ? PREC_ASSIGN : (Prec)(prec + 1);
-                Node *right = parse_binary(p, pos, next);
+                // x = {1, 2}: a value of x's type (step 83)
+                Node *right = punct(p, op, "=") && punct(p, *pos, "{") ? parse_init_list(p, pos)
+                                                                     : parse_binary(p, pos, next);
                 if (!right) return NULL;
                 n = new_node(p, BINARY, left.first, right.last);
                 n.op = op;
