@@ -83,6 +83,33 @@ static {
         return true;
     }
 
+    // A generic type whose types all have defaults, named with no [ ]:
+    // [T = float] typedef [3, T]vec vec3;  vec3 v;  is [float]vec3 (not
+    // inside its own generic, where the name is the one being made).
+    bool defaults_generic(program.File *f, size_t i, Type *t) {
+        text.Token toks[..] = f.tokens;
+        if (toks[i].kind != text.NAME || (i > 0 && text.is_punct(&toks[i - 1], "]")) ||
+            text.is_punct(&toks[i + 1], "{")) {
+            return false;
+        }
+        program.File *owner;
+        ast.Node *def = generic_lookup(f, i, true, &owner);
+        if (!def || def.module_generic || (owner == f && i >= def.first && i <= def.last)) return false;
+        Type *placed[MAX_TYPE_PARAMS];
+        Type *none[1];
+        size_t no_names[1];
+        if (!generic_place_args(f, none[0..0], no_names[0..0], owner, def, placed, NULL)) return false;
+        t.kind = TY_GENERIC;
+        t.base = T_NAMED;
+        t.def_file = owner;
+        t.def_tok = generic_name_token(owner, def);
+        arena.Arena *mem = &the_prog.mem;
+        t.args = list.with(mem);
+        t.arg_names.len = 0;
+        for (size_t k = 0; k < def.names.len; k++) t.args.push(placed[k]);
+        return true;
+    }
+
     // What a BASE's name means:
     //   struct / union / enum tag       its definition
     //   bitset.t, t (a module type)
@@ -104,6 +131,7 @@ static {
             return;
         }
         if (module_generic_struct(f, i, t)) return;      // List: [Type]List
+        if (defaults_generic(f, i, t)) return;           // vec3: [float]vec3
         if (t.tag != TAG_NONE) {
             if (t.body != NO_TOKEN) {                    // defined right here
                 t.def_file = f;

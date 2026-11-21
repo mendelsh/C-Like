@@ -1,0 +1,10 @@
+#module shape
+[n, T = float] struct vec { T at[n]; };
+[T = float] typedef [3, T]vec vec3;
+[T = int] struct box { T v; };
+[n, T] [n, T]vec add([n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + b.at[i];
+    return r;
+}
+[n, T] T first([n, T]vec a) { return a.at[0]; }

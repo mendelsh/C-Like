@@ -1,0 +1,16 @@
+// A generic whose types all have defaults, named with no [ ]: vec3 is
+// [float]vec3, box is [int]box. A generic typedef is looked through when
+// working out types (vec3 for [n, T]vec) and for a $f b.
+#include <stdio.h>
+#import shape
+int main(void) {
+    shape.vec3 a = {{1, 2, 3}}, b = {{4, 5, 6}};
+    [double]shape.vec3 d = {{0.5, 0, 0}};
+    shape.box x = {7};
+    shape.vec3 c = shape.add(a, b);
+    shape.vec3 e = a $add b;
+    printf("%zu %zu %zu\n", sizeof a, sizeof d, sizeof x);
+    printf("%g %g %g / %g / %g %g\n", c.at[0], c.at[1], c.at[2], e.at[2], shape.first(d), shape.first(a));
+    printf("%d\n", x.v);
+    return 0;
+}

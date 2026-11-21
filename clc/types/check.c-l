@@ -558,10 +558,15 @@ static {
         }
         if (!uses_param(g, def, p)) return true;
         // [T]Bag with [int]Bag, by name (a generic typedef: before it is
-        // looked through; typedef [int]Bag ints; is [int]Bag here)
+        // looked through; typedef [int]Bag ints; is [int]Bag here, and so
+        // is a generic typedef of another name: [T = float] typedef
+        // [3, T]vec vec3, vec3 is [3, float]vec for [n, T]vec)
         if (p.kind == TY_GENERIC) {
-            for (int s = 0; a && a.kind != TY_GENERIC && is_typedef_name(a) && s < 32; s++) {
-                a = typedef_of(a);
+            for (int s = 0; a && is_typedef_name(a) && s < 32; s++) {
+                if (a.kind == TY_GENERIC && a.def_file == p.def_file && a.def_tok == p.def_tok) break;
+                Type *u = typedef_of(a);
+                if (!u) break;
+                a = u;
             }
         }
         if (p.kind == TY_GENERIC && a && a.kind == TY_GENERIC && a.def_file == p.def_file &&
@@ -1178,7 +1183,11 @@ static {
         char msg[400];
         expr_text(w, x, xs, sizeof xs);
 
-        // The function's first parameter must be the same type.
+        // The function's first parameter must be the same type (or what
+        // x's typedef stands for: vec3 for a [n, T]vec parameter).
+        Type *xs_t = xt;
+        for (int step = 0; xs_t && !same_named(pt, xs_t) && step < 8; step++) xs_t = typedef_step(xs_t);
+        if (xs_t) xt = xs_t;
         if (!same_named(pt, xt)) {
             snprintf(msg, sizeof msg, "%.*s's first parameter is not a %.*s.%.*s, so it can't "
                      "be used as %s", (int)nt.len, nt.ptr, (int)m.module.len, m.module.ptr,
