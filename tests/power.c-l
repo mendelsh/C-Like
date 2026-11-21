@@ -2,6 +2,7 @@
 // floating numbers exact where a fast exact way is known, else pow.
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 static int kilo = 2 ^^ 10;                 // where C needs a constant
 static const float quarter = 2.0f ^^ -2;
@@ -85,5 +86,14 @@ int main(int argc, char **argv) {
         if (bits_of(h ^^ hard[i].n) == bits_of(got)) same_at_run_time++;
     }
     printf("hard doubles: %d of 10 exact, %d of 10 the same at run time\n", exact, same_at_run_time);
+    // the choice table's rows (step 71): y = 0.5 is sqrt; C's special
+    // values kept; a constant and a run-time power give the same bits
+    double half = 0.5, seven = 7, v = 1.7;
+    printf("sqrt %d %d, -0 ^^ 0.5 = %g (sign %d), -inf ^^ 0.5 = %g, 0 ^^ -0.5 = %g\n",
+           bits_of(v ^^ 0.5) == bits_of(sqrt(v)), bits_of(2.0 ^^ 0.5) == bits_of(sqrt(2.0)),
+           (-0.0) ^^ 0.5, signbit((-0.0) ^^ 0.5) != 0, (-INFINITY) ^^ 0.5, 0.0 ^^ -0.5);
+    printf("same at run time: %d %d %d %d\n", bits_of(v ^^ 0.5) == bits_of(v ^^ half),
+           bits_of(v ^^ 7) == bits_of(v ^^ seven), bits_of(v ^^ 1.5) == bits_of(v ^^ (half * 3)),
+           bits_of(v ^^ -0.5) == bits_of(v ^^ -half));
     return 0;
 }
