@@ -1,0 +1,23 @@
+// a string to a slice that is not const: a copy (like C's char s[] = "abc"),
+// written to freely; a const slice points at the string itself
+#include <stdio.h>
+char g[..] = "global";
+void put(char s[..]) { s[0] = 'X'; printf("%zu %.*s\n", s.len, (int)s.len, s.ptr); }
+void all(char p[..][..]) { for (size_t i = 0; i < p.len; i++) put(p[i]); }
+void bytes(uint8_t b[..]) { b[0] = 'Y'; printf("%zu %c\n", b.len, b[0]); }
+[T] void gen(T s[..]) { s[0] = 'G'; printf("%zu %c\n", s.len, s[0]); }
+int main(void) {
+    put("abc");
+    for (int i = 0; i < 2; i++) put("loop");        // a fresh copy each time
+    char s[..] = "hayyy";
+    s[0] = 'H';
+    printf("%zu %.*s\n", s.len, (int)s.len, s.ptr);
+    all({"ab", "c"});
+    bytes("bytes");
+    g[0] = 'G';
+    printf("%.*s\n", (int)g.len, g.ptr);
+    [char]gen("generic");
+    const char k[..] = "const";
+    printf("%zu %.*s\n", k.len, (int)k.len, k.ptr);
+    return 0;
+}

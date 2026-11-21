@@ -1,3 +1,0 @@
-// a string is read-only: a slice of it that could write is an error
-void put(char s[..]) { s[0] = 'x'; }
-int main(void) { put("abc"); return 0; }

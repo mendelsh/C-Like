@@ -1,3 +1,0 @@
-// a string is read-only: a slice of it that could write is an error
-void all(char p[..][..]) { p[0][0] = 'x'; }
-int main(void) { const char ok[..] = "fine"; all({"ab", "c"}); return (int)ok.len; }

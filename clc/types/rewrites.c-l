@@ -491,13 +491,10 @@ static {
         }
         Type *at = expr_type(w, arg);
         Type *want_e = slice_elem(st), *have = slice_elem(at);
-        // "abc" can't be written to (C keeps it in read-only memory): only a
-        // const slice of it
-        if (arg.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST)) {
-            error_w(w, arg.first, "a string can't be changed, so only a const slice can "
-                    "point at it (const char s[..])");
-            return;
-        }
+        // "abc" itself can't be written to (C keeps it in read-only memory):
+        // a slice that isn't const gets a copy, (char[]){"abc"}, like C's
+        // char s[] = "abc" (a const slice points at "abc" itself)
+        bool copy = arg.kind == ast.STRING && want_e && !(want_e.quals & TQ_CONST);
         // char[..] where const char[..] is wanted: slice_const__char(s)
         // (the other way, const to not const, is left to C: an error there)
         if (have && want_e && (want_e.quals & TQ_CONST) && !(have.quals & TQ_CONST) &&
@@ -511,6 +508,17 @@ static {
         if (is_array(pointee(at)) && !is_array(slice_elem(st))) return;
         str.Buf b = {}, tail = {};
         range_c_text(w, arg.first, arg.last, &b);
+        if (copy) {                                          // (char[]){"abc"}
+            TText open = {}, close = {};
+            tt_add(&open, "(");
+            tt_type(&open, array(without_const(want_e)));
+            tt_add(&open, "){");
+            tt_add(&close, "}");
+            wrap_typed(w, arg.last, NULL, &close);
+            wrap_typed(w, arg.first, &open, NULL);
+            open.text.free();
+            close.text.free();
+        }
         tail.add(", sizeof(");
         tail.add(b);
         if (arg.kind == ast.STRING) {
