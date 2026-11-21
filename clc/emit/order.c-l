@@ -1172,7 +1172,18 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
             out.add(".h\"\n");
         }
     }
-    bool ok = write_group(prog, files, out, uses_rotate, 1, true);
+    // its C (into body first: the helpers for <<< and ^^ its inline
+    // copies use go before it, step 75)
+    str.Buf body = {};
+    bool rot = false, pow_before = pow_used;
+    pow_used = false;
+    bool ok = write_group(prog, files, &body, &rot, 1, true);
+    if (rot) helpers(out);
+    if (pow_used) power_helpers(out, false);
+    pow_used = pow_used || pow_before;
+    if (rot) *uses_rotate = true;
+    out.add(body);
+    body.free();
     out.add("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
     guard.free();
     return ok;

@@ -30,3 +30,7 @@ inline int scaled(int x) { return step(x); }
 
 // uses base: its generic (a static copy here) and its variable
 [int]base.pair span(t *c) { base.tick(); return {0, base.larger(c.n, 1)}; }
+
+// inline with <<< and ^^: counter.h gets their helpers too (step 75)
+inline unsigned spin(unsigned x) { return x <<< 3; }
+inline double cube(double x) { return x ^^ 3; }

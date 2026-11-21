@@ -304,6 +304,9 @@ static {
             arg(&args, str.c(&exe));
         }
         for (size_t i = 0; i < srcs.len; i++) arg(&args, srcs[i]);
+    #if !defined(_WIN32)
+        if (!msvc) arg(&args, "-lm");               // (^^ may call pow; Windows: in its C library)
+    #endif
         int code = proc.run(args, no_env, log, log);
         args.free();
         fe.free();

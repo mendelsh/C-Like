@@ -10,6 +10,7 @@ int main(void) {
     cl_module_counter_add(&c, 2);
     cl_module_counter_add(&c, 3);
     printf("%d %d\n", c.n, cl_module_counter_total);
+    printf("%u %g\n", cl_module_counter_spin(0x10000001u), cl_module_counter_cube(1.5));
     struct cl_module_counter_stats st = cl_module_counter_stats_now;
     printf("%d\n", st.adds);
     printf("%d %d\n", cl_module_counter_value(&c), cl_module_counter_scaled(7));
