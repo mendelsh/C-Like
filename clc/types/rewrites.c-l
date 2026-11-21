@@ -339,15 +339,21 @@ static {
     // helper (slice_of, slice_part, slice_at) for element type elem (in a
     // generic: per version).
     void slice_helper_at(Typer *w, const char *helper, Type *elem, size_t tok) {
+        slice_helper_open(w, helper, elem, tok, "(");
+    }
+
+    // The same, with open after the helper's name ("(&(": its first
+    // argument's address).
+    void slice_helper_open(Typer *w, const char *helper, Type *elem, size_t tok, const char *open) {
         ast.Node *def = slice_generic(helper);
         Type *types[1] = {elem};
         if (w.in_generic) {
-            inner_use(w.f, w.f.tree.kids[w.item], tok, the_prog.slices, def, types[0..1], "(");
+            inner_use(w.f, w.f.tree.kids[w.item], tok, the_prog.slices, def, types[0..1], open);
             return;
         }
         str.Buf before = {};
         before.add(str.from_c(generic_version(w.f, the_prog.slices, def, types[0..1], w.item)));
-        before.push('(');
+        before.add(str.from_c(open));
         tw_wrap(w, tok, before, "");
         before.free();
     }
@@ -366,10 +372,38 @@ static {
         str.Buf end = {};
         end.add(check_args(w));
         end.add(")[0]");
-        tw_set(w, open, ", ");
         tw_set(w, n.last, end);
         end.free();
-        slice_helper_at(w, "slice_at", slice_elem(bt), base.first);
+        if (slice_place(w, base)) {                 // slice_at_p(&(s), i, ...)
+            tw_set(w, open, "), ");
+            slice_helper_open(w, "slice_at_p", slice_elem(bt), base.first, "(&(");
+        } else {                                    // slice_at(f(), i, ...)
+            tw_set(w, open, ", ");
+            slice_helper_at(w, "slice_at", slice_elem(bt), base.first);
+        }
+    }
+
+    // Is slice expression n a place in memory whose address can be taken:
+    // a variable, a field of one (a.b, p->b, p.b with p a pointer), *p,
+    // a[i]? (Not f() or f().s: not in memory.)
+    bool slice_place(Typer *w, ast.Node *n) {
+        switch (n.kind) {
+        case ast.NAME:
+            return find_var(w, w.toks[n.first].text) != NULL || !is_enum_constant(w.f, n.first);
+        case ast.PAREN:
+            return slice_place(w, n.kids[0]);
+        case ast.INDEX:
+            return true;                            // (an element: in memory)
+        case ast.UNARY:
+            return text.is_punct(&w.toks[n.op], "*");
+        case ast.MEMBER: {
+            if (text.is_punct(&w.toks[n.op], "->")) return true;
+            Type *x = expr_type(w, n.kids[0]);       // p.b with p a pointer: p->b
+            return depth(x) > 0 || slice_place(w, n.kids[0]);
+        }
+        default:
+            return false;
+        }
     }
 
     // a[lo..hi]: slice_of__int(a, sizeof(a) / sizeof(a)[0], lo, hi) for an

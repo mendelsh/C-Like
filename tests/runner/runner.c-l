@@ -576,6 +576,7 @@ static {
         bool ok = checks_case(j, "checks");
         if (!checks_case(j, "checks_std")) ok = false;
         if (!checks_case(j, "checks_pow")) ok = false;
+        if (!checks_case(j, "checks_order")) ok = false;
         if (ok) {
             addf(&j.out, "ok   checks (-checks)\n");
             j.result = R_PASS;

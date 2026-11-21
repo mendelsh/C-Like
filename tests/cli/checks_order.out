@@ -1,0 +1,2 @@
+3
+tests/cli/checks_order.c-l:9: error: index 2 is outside the slice (2 items)

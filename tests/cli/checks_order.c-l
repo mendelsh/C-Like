@@ -1,0 +1,11 @@
+// clc -checks: s[i] checks i against s as it is after i is worked out
+// (step 76), with every C compiler: s[--s.len] is outside the slice.
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+    int a[3] = {1, 2, 3};
+    int s[..] = a;
+    printf("%d\n", s[s.len - (size_t)argc]);         // the last one: fine
+    printf("%d\n", s[--s.len]);                      // index 2 of 2 items
+    return 0;
+}

@@ -56,7 +56,9 @@ static {
         "}\n"
         SLICE_CONST;
 
-    // With -checks: each helper's file and line are where the program
+    // With -checks: slice_at_p takes the slice's address (s a variable or
+    // a field), so it reads s after the index: s[--s.len] is C's (by value,
+    // C may read s before or after the --). Each helper's file and line are where the program
     // uses the slice (a negative line: inside std, where the error names
     // the place that called std instead); check_failed (written at the
     // top of the C, see emit.check_helpers) gives the error and stops.
@@ -93,6 +95,14 @@ static {
         "                i, s.len);\n"
         "    }\n"
         "    return s.ptr + i;\n"
+        "}\n"
+        "\n"
+        "[T] T *slice_at_p(const [T]slice *s, size_t i, const char *file, int line) {\n"
+        "    if (i >= s->len) {\n"
+        "        " text.PREFIX "check_failed(file, line, \"index %zu is outside the slice (%zu items)\",\n"
+        "                i, s->len);\n"
+        "    }\n"
+        "    return s->ptr + i;\n"
         "}\n"
         SLICE_CONST;
 
