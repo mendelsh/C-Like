@@ -25,8 +25,9 @@ static {
 
     // x as an unsigned number of its own width
     #define WIDTH(T) (int)(sizeof(T) * 8)
-    #define UBITS(T, x) ((uint64_t)(x) & (sizeof(T) >= 8 ? ~0ull : \
-                         (1ull << (sizeof(T) * 8 % 64)) - 1))
+    #macro UBITS(T, x)
+        ((uint64_t)(x) & (sizeof(T) >= 8 ? ~0ull : (1ull << (sizeof(T) * 8 % 64)) - 1))
+    #endmacro
 
     inline int lsb64(uint64_t x) {
 #if defined(__GNUC__) || defined(__clang__)

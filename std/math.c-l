@@ -37,21 +37,24 @@
 static {
 
     // every type C's arithmetic gives (x + 0, a + b), with a short name
-    #define NUMBERS(X) \
-        X(int, i) X(unsigned, u) X(long, l) X(unsigned long, ul) \
-        X(long long, ll) X(unsigned long long, ull) \
+    #macro NUMBERS(X)
+        X(int, i) X(unsigned, u) X(long, l) X(unsigned long, ul)
+        X(long long, ll) X(unsigned long long, ull)
         X(float, f) X(double, d) X(long double, ld)
+    #endmacro
 
     // max / min: one instruction each (cmov, maxsd, minsd)
-    #define MAX_MIN(T, s) \
-        inline T max_##s(T a, T b) { return a > b ? a : b; } \
+    #macro MAX_MIN(T, s)
+        inline T max_##s(T a, T b) { return a > b ? a : b; }
         inline T min_##s(T a, T b) { return a < b ? a : b; }
+    #endmacro
     NUMBERS(MAX_MIN)
 
     // abs: a signed integer negated in its unsigned type (INT_MIN wraps
     // to itself), an unsigned one as it is, a float by fabs (andpd)
-    #define ABS_SIGNED(T, s) \
+    #macro ABS_SIGNED(T, s)
         inline T abs_##s(T x) { unsigned T u = (unsigned T)x; return (T)(x < 0 ? 0 - u : u); }
+    #endmacro
     #define ABS_UNSIGNED(T, s) inline T abs_##s(T x) { return x; }
     ABS_SIGNED(int, i) ABS_SIGNED(long, l) ABS_SIGNED(long long, ll)
     ABS_UNSIGNED(unsigned, u) ABS_UNSIGNED(unsigned long, ul) ABS_UNSIGNED(unsigned long long, ull)

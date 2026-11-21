@@ -81,93 +81,102 @@ static {
 
     // the operators, by the name of their functions
     #define ARITH(X) X(add, +) X(sub, -) X(mul, *) X(div, /)
-    #define WHOLE(X) X(mod, %) X(bit_and, &) X(bit_or, |) X(bit_xor, ^) X(shl, <<) X(shr, >>) \
-                     X(rotl, <<<) X(rotr, >>>)
-    #define COMPARE(X) X(less, <) X(less_eq, <=) X(greater, >) X(greater_eq, >=) \
-                       X(equal, ==) X(not_equal, !=)
+    #macro WHOLE(X)
+        X(mod, %) X(bit_and, &) X(bit_or, |) X(bit_xor, ^) X(shl, <<) X(shr, >>)
+        X(rotl, <<<) X(rotr, >>>)
+    #endmacro
+    #macro COMPARE(X)
+        X(less, <) X(less_eq, <=) X(greater, >) X(greater_eq, >=)
+        X(equal, ==) X(not_equal, !=)
+    #endmacro
 
     // a op b, a op s, s op a, a op= b, a op= s for vectors: name, name_n,
     // n_name, name_set, name_n_set
-    #define VEC_OP(name, op) \
-        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) { \
-            [n, T]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i]; \
-            return r; \
-        } \
-        [n, T] [n, T]vec name##_n([n, T]vec a, T s) { \
-            [n, T]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op s; \
-            return r; \
-        } \
-        [n, T] [n, T]vec n_##name(T s, [n, T]vec a) { \
-            [n, T]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = s op a.at[i]; \
-            return r; \
-        } \
-        [n, T] [n, T]vec name##_set([n, T]vec *a, [n, T]vec b) { \
-            for (int i = 0; i < n; i++) a.at[i] op##= b.at[i]; \
-            return *a; \
-        } \
-        [n, T] [n, T]vec name##_n_set([n, T]vec *a, T s) { \
-            for (int i = 0; i < n; i++) a.at[i] op##= s; \
-            return *a; \
+    #macro VEC_OP(name, op)
+        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i];
+            return r;
         }
+        [n, T] [n, T]vec name##_n([n, T]vec a, T s) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op s;
+            return r;
+        }
+        [n, T] [n, T]vec n_##name(T s, [n, T]vec a) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = s op a.at[i];
+            return r;
+        }
+        [n, T] [n, T]vec name##_set([n, T]vec *a, [n, T]vec b) {
+            for (int i = 0; i < n; i++) a.at[i] op##= b.at[i];
+            return *a;
+        }
+        [n, T] [n, T]vec name##_n_set([n, T]vec *a, T s) {
+            for (int i = 0; i < n; i++) a.at[i] op##= s;
+            return *a;
+        }
+    #endmacro
 
     // the same for matrices, column by column: mat_name, ...
-    #define MAT_OP(name, op) \
-        [c, r, T] [c, r, T]mat mat_##name([c, r, T]mat a, [c, r, T]mat b) { \
-            [c, r, T]mat m; \
-            for (int i = 0; i < c; i++) m.col[i] = name(a.col[i], b.col[i]); \
-            return m; \
-        } \
-        [c, r, T] [c, r, T]mat mat_##name##_n([c, r, T]mat a, T s) { \
-            [c, r, T]mat m; \
-            for (int i = 0; i < c; i++) m.col[i] = name##_n(a.col[i], s); \
-            return m; \
-        } \
-        [c, r, T] [c, r, T]mat mat_n_##name(T s, [c, r, T]mat a) { \
-            [c, r, T]mat m; \
-            for (int i = 0; i < c; i++) m.col[i] = n_##name(s, a.col[i]); \
-            return m; \
-        } \
-        [c, r, T] [c, r, T]mat mat_##name##_set([c, r, T]mat *a, [c, r, T]mat b) { \
-            for (int i = 0; i < c; i++) name##_set(&a.col[i], b.col[i]); \
-            return *a; \
-        } \
-        [c, r, T] [c, r, T]mat mat_##name##_n_set([c, r, T]mat *a, T s) { \
-            for (int i = 0; i < c; i++) name##_n_set(&a.col[i], s); \
-            return *a; \
+    #macro MAT_OP(name, op)
+        [c, r, T] [c, r, T]mat mat_##name([c, r, T]mat a, [c, r, T]mat b) {
+            [c, r, T]mat m;
+            for (int i = 0; i < c; i++) m.col[i] = name(a.col[i], b.col[i]);
+            return m;
         }
+        [c, r, T] [c, r, T]mat mat_##name##_n([c, r, T]mat a, T s) {
+            [c, r, T]mat m;
+            for (int i = 0; i < c; i++) m.col[i] = name##_n(a.col[i], s);
+            return m;
+        }
+        [c, r, T] [c, r, T]mat mat_n_##name(T s, [c, r, T]mat a) {
+            [c, r, T]mat m;
+            for (int i = 0; i < c; i++) m.col[i] = n_##name(s, a.col[i]);
+            return m;
+        }
+        [c, r, T] [c, r, T]mat mat_##name##_set([c, r, T]mat *a, [c, r, T]mat b) {
+            for (int i = 0; i < c; i++) name##_set(&a.col[i], b.col[i]);
+            return *a;
+        }
+        [c, r, T] [c, r, T]mat mat_##name##_n_set([c, r, T]mat *a, T s) {
+            for (int i = 0; i < c; i++) name##_n_set(&a.col[i], s);
+            return *a;
+        }
+    #endmacro
 
     // v ^^ k for a power written out (k's own function: its ^^ sees the
     // number, so ^^'s table gives the exact form)
-    #define POWER_K(s, k) \
-        [n, T] [n, T]vec power_##s([n, T]vec a) { \
-            [n, T]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = a.at[i] ^^ k; \
-            return r; \
-        } \
-        [n, T] [n, T]vec power_##s##_set([n, T]vec *a) { \
-            for (int i = 0; i < n; i++) a.at[i] = a.at[i] ^^ k; \
-            return *a; \
+    #macro POWER_K(s, k)
+        [n, T] [n, T]vec power_##s([n, T]vec a) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] ^^ k;
+            return r;
         }
+        [n, T] [n, T]vec power_##s##_set([n, T]vec *a) {
+            for (int i = 0; i < n; i++) a.at[i] = a.at[i] ^^ k;
+            return *a;
+        }
+    #endmacro
     #define POWERS(X) X(2, 2) X(3, 3) X(4, 4) X(m1, -1) X(m2, -2) X(m3, -3) X(m4, -4)
 
     // -a, ~a
-    #define VEC_UNARY(name, op) \
-        [n, T] [n, T]vec name([n, T]vec a) { \
-            [n, T]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = op a.at[i]; \
-            return r; \
+    #macro VEC_UNARY(name, op)
+        [n, T] [n, T]vec name([n, T]vec a) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = op a.at[i];
+            return r;
         }
+    #endmacro
 
     // a < b ... item by item into a bvec
-    #define VEC_COMPARE(name, op) \
-        [n, T] [n, bool]vec name([n, T]vec a, [n, T]vec b) { \
-            [n, bool]vec r; \
-            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i]; \
-            return r; \
+    #macro VEC_COMPARE(name, op)
+        [n, T] [n, bool]vec name([n, T]vec a, [n, T]vec b) {
+            [n, bool]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i];
+            return r;
         }
+    #endmacro
 
 }
 
