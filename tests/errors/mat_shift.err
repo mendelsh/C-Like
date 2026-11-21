@@ -1,0 +1,1 @@
+tests/errors/mat_shift.c-l:3:60: error: m << 1: matrices take + - * / item by item and @ (the product), not <<

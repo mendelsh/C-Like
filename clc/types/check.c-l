@@ -1815,7 +1815,7 @@ static {
         }
         if (str.eq(op, "==") || str.eq(op, "!=")) return base_type(T_BOOL);
         if (!vec_op_name(op)) return NULL;
-        return ma ? ma : op.len == 1 ? mb : NULL;
+        return ma ? ma : !op_is_set(op) ? mb : NULL;
     }
 
     // The number side of a matrix or vector operator: fine, or an error
@@ -1985,10 +1985,17 @@ static {
             return true;
         }
         const char *name = vec_op_name(op);
-        if (!name) return false;                     // % & ...: left to C
-        bool set = op.len == 2;
+        if (!name) return false;                     // && ||: left to C
+        if (strcmp(name, "add") && strcmp(name, "sub") && strcmp(name, "mul") && strcmp(name, "div")) {
+            snprintf(msg, sizeof msg, "%s %.*s %s: matrices take + - * / item by item and @ "
+                     "(the product), not %.*s", as, (int)op.len, op.ptr, bs, (int)op.len, op.ptr);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        bool set = op_is_set(op);
         char fn[32];
         Type *mt = ma ? ma : mb;
+        n.flags |= ast.REWRITTEN;
         if (ma && mb) {
             if (!same(ma, mb, false)) {
                 str.Buf p = {}, q = {};
@@ -2032,16 +2039,47 @@ static {
         return true;
     }
 
-    // + - * / (and += ...) with a vector on a side: its name in std/vec
-    // ("add"), or NULL.
+    // Is op an operator that changes its left side (+= <<<= ^^= ...; not
+    // == != <= >=)?
+    bool op_is_set(str.Str op) {
+        return op.len >= 2 && op[op.len - 1] == '=' && !str.eq(op, "==") && !str.eq(op, "!=") &&
+               !str.eq(op, "<=") && !str.eq(op, ">=");
+    }
+
+    // An operator (also with =) taken item by item by std/vec: its
+    // function's name (+ "add", <<< "rotl", ^^ "power"), or NULL.
     const char *vec_op_name(str.Str op) {
-        const char *ops[4][2] = {{"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}};
-        bool set = op.len == 2 && op[1] == '=';
-        if (op.len != 1 && !set) return NULL;
-        for (int i = 0; i < 4; i++) {
-            if (op[0] == ops[i][0][0]) return ops[i][1];
+        static const char *const ops[][2] = {
+            {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}, {"%", "mod"},
+            {"&", "bit_and"}, {"|", "bit_or"}, {"^", "bit_xor"}, {"<<", "shl"}, {">>", "shr"},
+            {"<<<", "rotl"}, {">>>", "rotr"}, {"^^", "power"},
+        };
+        str.Str base = op_is_set(op) ? op[0..op.len - 1] : op;
+        for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+            if (str.eq(base, str.from_c(ops[i][0]))) return ops[i][1];
         }
         return NULL;
+    }
+
+    // Is std/vec's function `name` one for whole numbers only (% & | ^
+    // << >> <<< >>> ~)?
+    bool whole_only(const char *name) {
+        return !strcmp(name, "mod") || !strncmp(name, "bit_", 4) || !strcmp(name, "shl") ||
+               !strcmp(name, "shr") || !strcmp(name, "rotl") || !strcmp(name, "rotr");
+    }
+
+    // A vector of T with a whole-number-only operator: fine if T is a
+    // whole number (or a generic's T); else an error.
+    bool whole_elem(Typer *w, ast.Node *n, Type *elem) {
+        Base eb = arith_base(elem);
+        bool param = elem && under(elem) && under(elem).kind == TY_PARAM;
+        if (param || (is_arith(eb) && is_integer(eb))) return true;
+        str.Str op = w.toks[n.op].text;
+        char msg[200];
+        snprintf(msg, sizeof msg, "%.*s: only vectors of whole numbers take %% & | ^ ~ << >> <<< "
+                 ">>> (this one's items are floating)", (int)op.len, op.ptr);
+        error_w(w, n.op, msg);
+        return false;
     }
 
     // The type of a + b, -a, a += b with a vector (std/vec), or NULL if
@@ -2052,7 +2090,7 @@ static {
         if (mt) return mt;
         str.Str op = w.toks[n.op].text;
         if (n.kind == ast.UNARY) {
-            if (!str.eq(op, "-") && !str.eq(op, "+")) return NULL;
+            if (!str.eq(op, "-") && !str.eq(op, "+") && !str.eq(op, "~")) return NULL;
             return vec_generic(expr_type(w, n.kids[0]));
         }
         if (n.kind != ast.BINARY || n.kids.len != 2) return NULL;
@@ -2067,7 +2105,7 @@ static {
         if (!vec_op_name(op)) return NULL;
         Type *va = vec_generic(expr_type(w, n.kids[0]));
         if (va) return va;
-        return op.len == 1 ? vec_generic(expr_type(w, n.kids[1])) : NULL;
+        return !op_is_set(op) ? vec_generic(expr_type(w, n.kids[1])) : NULL;
     }
 
     // a + b  ->  cl_..._add__3__float(a, b);  v * 2  ->  mul_n(v, 2);
@@ -2086,12 +2124,13 @@ static {
         if (!vec_loaded()) return;
         if (mat_operator(w, n)) return;              // a matrix on a side
         if (n.kind == ast.UNARY) {
-            if (!str.eq(op, "-") && !str.eq(op, "+")) return;
+            if (!str.eq(op, "-") && !str.eq(op, "+") && !str.eq(op, "~")) return;
             ast.Node *x = n.kids[0];
             Type *vt = vec_generic(expr_type(w, x));
             if (!vt) return;
+            if (op[0] == '~' && !whole_elem(w, n, vt.args[1])) return;
             tw_set(w, n.op, "");
-            if (op[0] == '-') vec_call(w, "neg", vt, x.first, x.last, "(");
+            if (op[0] != '+') vec_call(w, op[0] == '-' ? "neg" : "bit_not", vt, x.first, x.last, "(");
             return;
         }
         if (n.kind != ast.BINARY || n.kids.len != 2) return;
@@ -2140,9 +2179,29 @@ static {
         }
         const char *name = vec_op_name(op);
         if (!name) return;
-        bool set = op.len == 2;
+        bool set = op_is_set(op);
         char fn[24];
         Type *vt = va ? va : vb;
+        if (whole_only(name) && !whole_elem(w, n, vt.args[1])) return;
+        n.flags |= ast.REWRITTEN;                    // (the emitter leaves its ^^ / <<<)
+        // v ^^ 2: a power from -4 to 4 written out has its own function
+        // (power_2, power_m1, ...: its ^^ sees the number, so ^^'s table
+        // gives the exact form); v ^^ 2 -> power_2(v)
+        size_t ntok;
+        bool negative;
+        if (!strcmp(name, "power") && va && !vb && plain_number(w, b, &ntok, &negative)) {
+            str.Str k = w.toks[ntok].text;
+            if (k.len == 1 && k[0] >= (negative ? '1' : '2') && k[0] <= '4') {
+                char pf[24];
+                snprintf(pf, sizeof pf, set ? "power_%s%c_set" : "power_%s%c", negative ? "m" : "",
+                         k[0]);
+                if (set && !has_address(w, a)) return;   // (C says it: & of a value)
+                for (size_t i = b.first; i <= b.last; i++) tw_set(w, i, "");
+                tw_set(w, n.op, set ? ")" : "");
+                vec_call(w, pf, va, a.first, b.last, set ? "(&(" : "(");
+                return;
+            }
+        }
         if (va && vb) {
             if (!same(va, vb, false)) {
                 str.Buf x = {}, y = {};

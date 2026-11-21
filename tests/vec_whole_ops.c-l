@@ -1,0 +1,45 @@
+// std/vec: % & | ^ << >> <<< >>> ~ on whole-number vectors (and %= ...), ^^
+// item by item (a power from -4 to 4 written out: its own function; a
+// number, a variable, a vector, ^^=), inside generics too
+#include <stdio.h>
+#import std/vec
+static void put(const char *s, [unsigned]vec.vec3 v) { printf("%s %u %u %u\n", s, v.x, v.y, v.z); }
+static void putf(const char *s, vec.vec3 v) { printf("%s %g %g %g\n", s, v.x, v.y, v.z); }
+[n, T] [n, T]vec.vec cube([n, T]vec.vec v) { return v ^^ 3; }
+int main(void) {
+    [unsigned]vec.vec3 a = {12, 10, 7}, b = {5, 3, 2};
+    put("%", a % b);
+    put("&", a & b);
+    put("|", a | b);
+    put("^", a ^ b);
+    put("<<", a << 2);
+    put(">>", a >> b);
+    put("1<<b", 1u << b);
+    put("~", ~a);
+    put("<<<", a <<< 31);
+    put(">>>", a >>> b);
+    [unsigned]vec.vec3 c = a;
+    c %= b;
+    c |= 8;
+    c <<<= 1;
+    c ^= a;
+    put("c", c);
+    vec.vec3 f = {1.5f, 2, 3};
+    vec.vec3 e = {2, 0.5f, 3};
+    putf("f^^2", f ^^ 2);
+    putf("f^^-1", f ^^ -1);
+    putf("f^^0.5", f ^^ 0.5f);
+    putf("f^^e", f ^^ e);
+    putf("cube", cube(f));
+    float y = 3;
+    putf("f^^y", f ^^ y);
+    vec.vec3 g = f;
+    g ^^= 2;
+    putf("g", g);
+    g ^^= e;
+    putf("g2", g);
+    [int]vec.vec2 p = {3, -2};
+    [int]vec.vec2 q = p ^^ 3;
+    printf("%d %d\n", q.x, q.y);
+    return 0;
+}

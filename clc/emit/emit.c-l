@@ -732,7 +732,7 @@ static {
     [char *]list.List written;
 
     bool is_rotate(ast.Node *n, text.Token toks[..]) {
-        if (n.kind != ast.BINARY) return false;
+        if (n.kind != ast.BINARY || (n.flags & ast.REWRITTEN)) return false;
         str.Str op = toks[n.op].text;
         return str.eq(op, "<<<") || str.eq(op, ">>>") || str.eq(op, "<<<=") || str.eq(op, ">>>=");
     }
@@ -842,7 +842,7 @@ static {
     }
 
     bool is_pow(ast.Node *n, text.Token toks[..]) {
-        if (n.kind != ast.BINARY) return false;
+        if (n.kind != ast.BINARY || (n.flags & ast.REWRITTEN)) return false;
         str.Str op = toks[n.op].text;
         return str.eq(op, "^^") || str.eq(op, "^^=");
     }

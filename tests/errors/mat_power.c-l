@@ -1,0 +1,3 @@
+// matrices have no ^^
+#import std/vec
+int main(void) { vec.mat2 m = {1, 2, 3, 4}; vec.mat2 k = m ^^ 2; (void)k; return 0; }

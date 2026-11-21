@@ -1,0 +1,1 @@
+tests/errors/vec_not_float.c-l:3:55: error: ~: only vectors of whole numbers take % & | ^ ~ << >> <<< >>> (this one's items are floating)

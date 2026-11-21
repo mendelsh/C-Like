@@ -23,6 +23,10 @@
 // a top-level item in an #if branch the C compiler skips (it stays in the
 // C; a name declared here is used only if no other declaration has it)
 #define DEAD 1024u
+// an operator the types pass wrote as a call (v ^^ 2, v <<< 3 with
+// std/vec's vectors): the emitter copies its tokens, it doesn't write the
+// ^^ or <<< itself
+#define REWRITTEN 2048u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

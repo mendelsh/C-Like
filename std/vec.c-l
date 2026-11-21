@@ -1,5 +1,5 @@
-// std/vec: vectors (and, later, matrices) for graphics and math, the
-// same types shaders have (the plan: DECIDED, Vectors and matrices).
+// std/vec: vectors and matrices for graphics and math, the same types
+// shaders have (the plan: DECIDED, Vectors and matrices).
 //
 //     #import std/vec
 //
@@ -31,8 +31,10 @@
 // functions below (add, add_n, n_add, add_set, ...), which the C
 // compiler inlines: a vec4 a * b + c is one mulps and one addps. A
 // vector of whole numbers with a floating number is an error (it would
-// be cut). a @ b of two vectors is their dot product (a number; @ is
-// the matrix product, for matrices later). a == b and a != b compare
+// be cut). Vectors of whole numbers also take % & | ^ << >> <<< >>> and
+// ~v (and %= ...), and any vector ^^ (each item through ^^'s table: v
+// ^^ 2 is v[i] * v[i]; v ^^ w item by item). a @ b of two vectors is
+// their dot product (a number; @ is the matrix product). a == b and a != b compare
 // the whole vector (one bool: same, differs); vectors have no order, so
 // a < b is an error: less(a, b) .. not_equal(a, b) compare item by item
 // into a bvec ([bool]vec3), and any, all, none read one. length,
@@ -60,208 +62,150 @@
 [T = float] typedef [3, T]vec vec3;
 [T = float] typedef [4, T]vec vec4;
 
+/// c columns of r items each, column-major (like OpenGL, Vulkan and
+/// GLSL): m[i] is column i (an [r, T]vec), m[i][j] its item j (row j).
+/// In memory: the columns one after another (a mat4 is 16 floats).
+[c, r, T = float] struct mat {
+    [r, T]vec col[c];
+};
+
+/// Square ones: float by default ([double]mat4, ...).
+[T = float] typedef [2, 2, T]mat mat2;
+[T = float] typedef [3, 3, T]mat mat3;
+[T = float] typedef [4, 4, T]mat mat4;
+
 static {
 
     // sqrt in T's own precision (a float stays a float)
     #define SQRT(x) _Generic((x), float: sqrtf, long double: sqrtl, default: sqrt)(x)
 
+    // the operators, by the name of their functions
+    #define ARITH(X) X(add, +) X(sub, -) X(mul, *) X(div, /)
+    #define WHOLE(X) X(mod, %) X(bit_and, &) X(bit_or, |) X(bit_xor, ^) X(shl, <<) X(shr, >>) \
+                     X(rotl, <<<) X(rotr, >>>)
+    #define COMPARE(X) X(less, <) X(less_eq, <=) X(greater, >) X(greater_eq, >=) \
+                       X(equal, ==) X(not_equal, !=)
+
+    // a op b, a op s, s op a, a op= b, a op= s for vectors: name, name_n,
+    // n_name, name_set, name_n_set
+    #define VEC_OP(name, op) \
+        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) { \
+            [n, T]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i]; \
+            return r; \
+        } \
+        [n, T] [n, T]vec name##_n([n, T]vec a, T s) { \
+            [n, T]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op s; \
+            return r; \
+        } \
+        [n, T] [n, T]vec n_##name(T s, [n, T]vec a) { \
+            [n, T]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = s op a.at[i]; \
+            return r; \
+        } \
+        [n, T] [n, T]vec name##_set([n, T]vec *a, [n, T]vec b) { \
+            for (int i = 0; i < n; i++) a.at[i] op##= b.at[i]; \
+            return *a; \
+        } \
+        [n, T] [n, T]vec name##_n_set([n, T]vec *a, T s) { \
+            for (int i = 0; i < n; i++) a.at[i] op##= s; \
+            return *a; \
+        }
+
+    // the same for matrices, column by column: mat_name, ...
+    #define MAT_OP(name, op) \
+        [c, r, T] [c, r, T]mat mat_##name([c, r, T]mat a, [c, r, T]mat b) { \
+            [c, r, T]mat m; \
+            for (int i = 0; i < c; i++) m.col[i] = name(a.col[i], b.col[i]); \
+            return m; \
+        } \
+        [c, r, T] [c, r, T]mat mat_##name##_n([c, r, T]mat a, T s) { \
+            [c, r, T]mat m; \
+            for (int i = 0; i < c; i++) m.col[i] = name##_n(a.col[i], s); \
+            return m; \
+        } \
+        [c, r, T] [c, r, T]mat mat_n_##name(T s, [c, r, T]mat a) { \
+            [c, r, T]mat m; \
+            for (int i = 0; i < c; i++) m.col[i] = n_##name(s, a.col[i]); \
+            return m; \
+        } \
+        [c, r, T] [c, r, T]mat mat_##name##_set([c, r, T]mat *a, [c, r, T]mat b) { \
+            for (int i = 0; i < c; i++) name##_set(&a.col[i], b.col[i]); \
+            return *a; \
+        } \
+        [c, r, T] [c, r, T]mat mat_##name##_n_set([c, r, T]mat *a, T s) { \
+            for (int i = 0; i < c; i++) name##_n_set(&a.col[i], s); \
+            return *a; \
+        }
+
+    // v ^^ k for a power written out (k's own function: its ^^ sees the
+    // number, so ^^'s table gives the exact form)
+    #define POWER_K(s, k) \
+        [n, T] [n, T]vec power_##s([n, T]vec a) { \
+            [n, T]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] ^^ k; \
+            return r; \
+        } \
+        [n, T] [n, T]vec power_##s##_set([n, T]vec *a) { \
+            for (int i = 0; i < n; i++) a.at[i] = a.at[i] ^^ k; \
+            return *a; \
+        }
+    #define POWERS(X) X(2, 2) X(3, 3) X(4, 4) X(m1, -1) X(m2, -2) X(m3, -3) X(m4, -4)
+
+    // -a, ~a
+    #define VEC_UNARY(name, op) \
+        [n, T] [n, T]vec name([n, T]vec a) { \
+            [n, T]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = op a.at[i]; \
+            return r; \
+        }
+
+    // a < b ... item by item into a bvec
+    #define VEC_COMPARE(name, op) \
+        [n, T] [n, bool]vec name([n, T]vec a, [n, T]vec b) { \
+            [n, bool]vec r; \
+            for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i]; \
+            return r; \
+        }
+
 }
 
-/// Items i, j (k, l) of v as a new vector: what v.yx, v.zyx and v.xxyy
-/// are written as (pick2(v, 1, 0), ...).
-[n, T] [2, T]vec pick2([n, T]vec v, int i, int j) {
-    [2, T]vec r = {{v.at[i], v.at[j]}};
-    return r;
-}
+/// Item by item, what the operators are written as: a + b is add(a, b),
+/// a + s add_n(a, s), s + a n_add(s, a), a += b add_set(&a, b), a += s
+/// add_n_set(&a, s) (a read once; the _set ones give a's new value). The
+/// same for sub, mul, div; for vectors of whole numbers mod (%), bit_and
+/// (&), bit_or (|), bit_xor (^), shl (<<), shr (>>), rotl (<<<), rotr
+/// (>>>); power (^^, each item through ^^'s table).
+ARITH(VEC_OP)
+WHOLE(VEC_OP)
+VEC_OP(power, ^^)
 
-[n, T] [3, T]vec pick3([n, T]vec v, int i, int j, int k) {
-    [3, T]vec r = {{v.at[i], v.at[j], v.at[k]}};
-    return r;
-}
+/// -a and ~a.
+VEC_UNARY(neg, -)
+VEC_UNARY(bit_not, ~)
 
-[n, T] [4, T]vec pick4([n, T]vec v, int i, int j, int k, int l) {
-    [4, T]vec r = {{v.at[i], v.at[j], v.at[k], v.at[l]}};
-    return r;
-}
+/// v ^^ 2, v ^^ -1, ...: a whole power from -4 to 4 written out has its
+/// own function (power_2, power_m1, ...), so each item's ^^ gets the
+/// table's exact form (v[i] * v[i]); other powers go through power_n.
+POWERS(POWER_K)
 
-/// a + b, item by item.
-[n, T] [n, T]vec add([n, T]vec a, [n, T]vec b) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + b.at[i];
-    return r;
-}
+/// The same for matrices, column by column: mat_add, mat_add_n,
+/// mat_n_add, mat_add_set, mat_add_n_set, ... (+ - * / only; @ is the
+/// product).
+ARITH(MAT_OP)
 
-/// a - b, item by item.
-[n, T] [n, T]vec sub([n, T]vec a, [n, T]vec b) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] - b.at[i];
-    return r;
-}
-
-/// a * b, item by item.
-[n, T] [n, T]vec mul([n, T]vec a, [n, T]vec b) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] * b.at[i];
-    return r;
-}
-
-/// a / b, item by item.
-[n, T] [n, T]vec div([n, T]vec a, [n, T]vec b) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] / b.at[i];
-    return r;
-}
-
-/// -a, item by item.
-[n, T] [n, T]vec neg([n, T]vec a) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = -a.at[i];
-    return r;
-}
-
-/// With a number s on one side: every item with s. a + s is add_n(a, s),
-/// s - a is n_sub(s, a), and so on (what the operators are written as).
-[n, T] [n, T]vec add_n([n, T]vec a, T s) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + s;
-    return r;
-}
-
-[n, T] [n, T]vec sub_n([n, T]vec a, T s) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] - s;
-    return r;
-}
-
-[n, T] [n, T]vec mul_n([n, T]vec a, T s) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] * s;
-    return r;
-}
-
-[n, T] [n, T]vec div_n([n, T]vec a, T s) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] / s;
-    return r;
-}
-
-[n, T] [n, T]vec n_add(T s, [n, T]vec a) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = s + a.at[i];
-    return r;
-}
-
-[n, T] [n, T]vec n_sub(T s, [n, T]vec a) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = s - a.at[i];
-    return r;
-}
-
-[n, T] [n, T]vec n_mul(T s, [n, T]vec a) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = s * a.at[i];
-    return r;
-}
-
-[n, T] [n, T]vec n_div(T s, [n, T]vec a) {
-    [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = s / a.at[i];
-    return r;
-}
-
-/// a += b and a += s: a changed in place, and its new value (add_set,
-/// add_n_set, ...: what += -= *= /= are written as; a is read once).
-[n, T] [n, T]vec add_set([n, T]vec *a, [n, T]vec b) {
-    for (int i = 0; i < n; i++) a.at[i] += b.at[i];
-    return *a;
-}
-
-[n, T] [n, T]vec add_n_set([n, T]vec *a, T s) {
-    for (int i = 0; i < n; i++) a.at[i] += s;
-    return *a;
-}
-
-[n, T] [n, T]vec sub_set([n, T]vec *a, [n, T]vec b) {
-    for (int i = 0; i < n; i++) a.at[i] -= b.at[i];
-    return *a;
-}
-
-[n, T] [n, T]vec sub_n_set([n, T]vec *a, T s) {
-    for (int i = 0; i < n; i++) a.at[i] -= s;
-    return *a;
-}
-
-[n, T] [n, T]vec mul_set([n, T]vec *a, [n, T]vec b) {
-    for (int i = 0; i < n; i++) a.at[i] *= b.at[i];
-    return *a;
-}
-
-[n, T] [n, T]vec mul_n_set([n, T]vec *a, T s) {
-    for (int i = 0; i < n; i++) a.at[i] *= s;
-    return *a;
-}
-
-[n, T] [n, T]vec div_set([n, T]vec *a, [n, T]vec b) {
-    for (int i = 0; i < n; i++) a.at[i] /= b.at[i];
-    return *a;
-}
-
-[n, T] [n, T]vec div_n_set([n, T]vec *a, T s) {
-    for (int i = 0; i < n; i++) a.at[i] /= s;
-    return *a;
-}
-
-
-/// a == b: every item the same (what == and != are written as).
-[n, T] bool same([n, T]vec a, [n, T]vec b) {
-    for (int i = 0; i < n; i++) {
-        if (a.at[i] != b.at[i]) return false;
-    }
-    return true;
-}
-
-[n, T] bool differs([n, T]vec a, [n, T]vec b) {
-    return !same(a, b);
+[c, r, T] [c, r, T]mat mat_neg([c, r, T]mat a) {
+    [c, r, T]mat m;
+    for (int i = 0; i < c; i++) m.col[i] = neg(a.col[i]);
+    return m;
 }
 
 /// Item by item, as a vector of bools (a bvec, [n, bool]vec): vectors
 /// have no order of their own, so a < b is an error and these say which
-/// items are less, ... (GLSL's lessThan, ...). any, all, none: of a bvec.
-[n, T] [n, bool]vec less([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] < b.at[i];
-    return r;
-}
-
-[n, T] [n, bool]vec less_eq([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] <= b.at[i];
-    return r;
-}
-
-[n, T] [n, bool]vec greater([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] > b.at[i];
-    return r;
-}
-
-[n, T] [n, bool]vec greater_eq([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] >= b.at[i];
-    return r;
-}
-
-[n, T] [n, bool]vec equal([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] == b.at[i];
-    return r;
-}
-
-[n, T] [n, bool]vec not_equal([n, T]vec a, [n, T]vec b) {
-    [n, bool]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] != b.at[i];
-    return r;
-}
+/// items are less, ... (GLSL's lessThan, ...): less, less_eq, greater,
+/// greater_eq, equal, not_equal. any, all, none: of a bvec.
+COMPARE(VEC_COMPARE)
 
 [n] bool any([n, bool]vec b) {
     for (int i = 0; i < n; i++) {
@@ -279,6 +223,46 @@ static {
 
 [n] bool none([n, bool]vec b) {
     return !any(b);
+}
+
+/// a == b: every item the same (what == and != are written as).
+[n, T] bool same([n, T]vec a, [n, T]vec b) {
+    for (int i = 0; i < n; i++) {
+        if (a.at[i] != b.at[i]) return false;
+    }
+    return true;
+}
+
+[n, T] bool differs([n, T]vec a, [n, T]vec b) {
+    return !same(a, b);
+}
+
+[c, r, T] bool mat_same([c, r, T]mat a, [c, r, T]mat b) {
+    for (int i = 0; i < c; i++) {
+        if (!same(a.col[i], b.col[i])) return false;
+    }
+    return true;
+}
+
+[c, r, T] bool mat_differs([c, r, T]mat a, [c, r, T]mat b) {
+    return !mat_same(a, b);
+}
+
+/// Items i, j (k, l) of v as a new vector: what v.yx, v.zyx and v.xxyy
+/// are written as (pick2(v, 1, 0), ...).
+[n, T] [2, T]vec pick2([n, T]vec v, int i, int j) {
+    [2, T]vec r = {{v.at[i], v.at[j]}};
+    return r;
+}
+
+[n, T] [3, T]vec pick3([n, T]vec v, int i, int j, int k) {
+    [3, T]vec r = {{v.at[i], v.at[j], v.at[k]}};
+    return r;
+}
+
+[n, T] [4, T]vec pick4([n, T]vec v, int i, int j, int k, int l) {
+    [4, T]vec r = {{v.at[i], v.at[j], v.at[k], v.at[l]}};
+    return r;
 }
 
 /// The dot product (a @ b): a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
@@ -319,151 +303,8 @@ static {
     return r;
 }
 
-// ---- matrices ----
 
-/// c columns of r items each, column-major (like OpenGL, Vulkan and
-/// GLSL): m[i] is column i (an [r, T]vec), m[i][j] its item j (row j).
-/// In memory: the columns one after another (a mat4 is 16 floats).
-[c, r, T = float] struct mat {
-    [r, T]vec col[c];
-};
-
-/// Square ones: float by default ([double]mat4, ...).
-[T = float] typedef [2, 2, T]mat mat2;
-[T = float] typedef [3, 3, T]mat mat3;
-[T = float] typedef [4, 4, T]mat mat4;
-
-/// Item by item, like the vectors' (what + - * / -m and += ... are
-/// written as for matrices; * is item by item too: @ is the product).
-[c, r, T] [c, r, T]mat mat_add([c, r, T]mat a, [c, r, T]mat b) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = add(a.col[i], b.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_add_n([c, r, T]mat a, T s) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = add_n(a.col[i], s);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_n_add(T s, [c, r, T]mat a) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = n_add(s, a.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_add_set([c, r, T]mat *a, [c, r, T]mat b) {
-    for (int i = 0; i < c; i++) add_set(&a.col[i], b.col[i]);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_add_n_set([c, r, T]mat *a, T s) {
-    for (int i = 0; i < c; i++) add_n_set(&a.col[i], s);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_sub([c, r, T]mat a, [c, r, T]mat b) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = sub(a.col[i], b.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_sub_n([c, r, T]mat a, T s) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = sub_n(a.col[i], s);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_n_sub(T s, [c, r, T]mat a) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = n_sub(s, a.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_sub_set([c, r, T]mat *a, [c, r, T]mat b) {
-    for (int i = 0; i < c; i++) sub_set(&a.col[i], b.col[i]);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_sub_n_set([c, r, T]mat *a, T s) {
-    for (int i = 0; i < c; i++) sub_n_set(&a.col[i], s);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_mul([c, r, T]mat a, [c, r, T]mat b) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = mul(a.col[i], b.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_mul_n([c, r, T]mat a, T s) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = mul_n(a.col[i], s);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_n_mul(T s, [c, r, T]mat a) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = n_mul(s, a.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_mul_set([c, r, T]mat *a, [c, r, T]mat b) {
-    for (int i = 0; i < c; i++) mul_set(&a.col[i], b.col[i]);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_mul_n_set([c, r, T]mat *a, T s) {
-    for (int i = 0; i < c; i++) mul_n_set(&a.col[i], s);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_div([c, r, T]mat a, [c, r, T]mat b) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = div(a.col[i], b.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_div_n([c, r, T]mat a, T s) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = div_n(a.col[i], s);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_n_div(T s, [c, r, T]mat a) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = n_div(s, a.col[i]);
-    return m;
-}
-
-[c, r, T] [c, r, T]mat mat_div_set([c, r, T]mat *a, [c, r, T]mat b) {
-    for (int i = 0; i < c; i++) div_set(&a.col[i], b.col[i]);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_div_n_set([c, r, T]mat *a, T s) {
-    for (int i = 0; i < c; i++) div_n_set(&a.col[i], s);
-    return *a;
-}
-
-[c, r, T] [c, r, T]mat mat_neg([c, r, T]mat a) {
-    [c, r, T]mat m;
-    for (int i = 0; i < c; i++) m.col[i] = neg(a.col[i]);
-    return m;
-}
-
-/// a == b: every item the same (== and != for matrices).
-[c, r, T] bool mat_same([c, r, T]mat a, [c, r, T]mat b) {
-    for (int i = 0; i < c; i++) {
-        if (!same(a.col[i], b.col[i])) return false;
-    }
-    return true;
-}
-
-[c, r, T] bool mat_differs([c, r, T]mat a, [c, r, T]mat b) {
-    return !mat_same(a, b);
-}
+// ---- matrix products and the rest ----
 
 /// a @ v: the matrix times a column vector (v's items times a's columns,
 /// added): v moved by the transform a. v has c items, the result r.

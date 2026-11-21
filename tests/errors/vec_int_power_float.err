@@ -1,0 +1,1 @@
+tests/errors/vec_int_power_float.c-l:3:64: error: p ^^ 0.5: a vector of whole numbers with a floating number (it would be cut to a whole one): convert one of them first
