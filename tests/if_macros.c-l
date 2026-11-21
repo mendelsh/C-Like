@@ -1,0 +1,34 @@
+// A macro defined only inside #if branches, used outside them (step 82):
+// clc writes the choice at the use, each #define's expansion under its
+// branch's condition, so c-like works in every branch and the C stays
+// right on every platform. (expand: more than C: c-like in the bodies)
+#include <stdio.h>
+#define LEVEL 2
+
+#if defined(__GNUC__)                 // gcc and clang
+#define RARELY(x) ((int)__builtin_expect(!!(x), 0))
+#define FIRST(s) (s[0..1][0] * 1)
+#else
+#define RARELY(x) (!!(x))
+#define FIRST(s) (s[0..1][0] + 0)
+#endif
+
+#if LEVEL == 1
+#define NAME "one"
+#elif LEVEL == 2
+#if defined(NEVER)
+#define NAME "never"
+#else
+#define NAME "two"                    // (two levels: LEVEL == 2 && !defined(NEVER))
+#endif
+#else
+#define NAME "other"
+#endif
+
+int main(int argc, char **argv) {
+    (void)argv;
+    int a[2] = {42, 0};
+    if (RARELY(argc > 5)) printf("many\n");
+    printf("%d %d %s\n", FIRST(a), RARELY(argc), NAME);
+    return 0;
+}

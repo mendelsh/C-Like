@@ -648,21 +648,29 @@ static {
     // A value with its ^^ power, if any: a ^^ b, right to left (the power
     // can have - in front: x ^^ -1).
     Node *parse_power(Parser *p, size_t *pos) {
+        skip_lines(p, pos);                          // (# lines before a value: step 82)
         Node *base = parse_unary(p, pos);
         if (!base) return NULL;
         // 3 #else 4 #endif: another choice for the same operand (C reads
-        // one of them). It is kept in the operand's tokens, copied as
-        // written (c-like rewrites only in the first choice).
+        // one of them): a CHOICES node with each one (each gets c-like's
+        // rewrites; the # lines between are copied as written, step 82)
+        Node *choices = NULL;
         for (;;) {
             size_t j = *pos;
             if (!skip_lines(p, &j) || binary_prec(&p.toks[j]) != PREC_NONE ||
                 punct(p, j, ")") || punct(p, j, "]") || punct(p, j, ";") ||
-                punct(p, j, "}") || kind_at(p, j) == text.END) {
+                punct(p, j, "}") || punct(p, j, ",") || kind_at(p, j) == text.END) {
                 break;
             }
             Node *other = parse_unary(p, &j);
             if (!other) return NULL;
-            base.last = other.last;
+            if (!choices) {
+                choices = new_node(p, CHOICES, base.first, other.last);
+                add_kid(p, choices, base);
+                base = choices;
+            }
+            add_kid(p, choices, other);
+            choices.last = other.last;
             *pos = j;
         }
         size_t op = *pos;

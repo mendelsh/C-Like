@@ -65,6 +65,8 @@ enum Kind {
     STRING,         // "a" "b"  (strings next to each other are one node)
     CHAR,           // 'a'
     PAREN,          // ( x )  kid: x
+    CHOICES,        // a #if b #else c #endif: one value, C picks (step 82)
+                    // kids: each choice (the # lines between: as written)
     UNARY,          // op x   (- ! ~ * & ++ -- $name)  kid: x
     POSTFIX,        // x op   (++ --)  kid: x
     BINARY,         // a op b (+ = , <<< $name ...)  kids: a, b
@@ -165,6 +167,7 @@ const char *kind_name(Kind k) {
     case STRING:       return "string";
     case CHAR:         return "char";
     case PAREN:        return "paren";
+    case CHOICES:      return "choices";
     case UNARY:        return "unary";
     case POSTFIX:      return "postfix";
     case BINARY:       return "binary";

@@ -122,6 +122,10 @@ static {
         size_t start, end;       // (its #define) and end (see def_for)
         str.Str prefix;          // a module's macro used from another file:
         program.File *module;    // the prefix, and the module (qualify_body)
+        str.Str cond;            // defined inside #if: when its branch is on, as C
+                                 // (all the levels: (A) && !(B) && defined(C))
+        bool expr_like;          // its body is a value (no ; { }): can stand
+                                 // in a #if choice inside an expression
     };
 
     // A name with #define lines.
@@ -372,6 +376,19 @@ static {
         }
         if (!ok && !m.ops) m.ops = str.find_char(rest, '#') != str.NONE;
         m.ok = ok;
+        // a value (it can be one choice of an #if in an expression): no ;
+        // { } in it, not a statement word first
+        static const char *const stmt_words[] = {"do", "if", "for", "while", "switch",
+                                                 "return", "goto", "break", "continue", NULL};
+        m.expr_like = m.body.len > 0;
+        for (size_t w = 0; m.expr_like && m.body[0].kind == text.NAME && stmt_words[w]; w++) {
+            if (str.eq(m.body[0].text, str.from_c(stmt_words[w]))) m.expr_like = false;
+        }
+        for (size_t k = 0; k < m.body.len; k++) {
+            if (is_p(&m.body[k], ";") || is_p(&m.body[k], "{") || is_p(&m.body[k], "}")) {
+                m.expr_like = false;
+            }
+        }
         l.free();
     }
 
@@ -444,7 +461,80 @@ static {
     struct Branch {
         size_t start;
         size_t mark;
+        str.Buf before;          // !(A) && !(B): the chain's branches before this one
+        str.Str cur;             // this branch's own condition ("": #else)
     };
+
+    // s without its comments (// to the end, /* ... */), kept.
+    str.Str no_comments(Table *tab, str.Str s) {
+        str.Buf b = {};
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] == '"' || s[i] == '\'') {          // (a string: as it is)
+                char q = s[i];
+                b.push(s[i++]);
+                while (i < s.len && s[i] != q) {
+                    if (s[i] == '\\' && i + 1 < s.len) b.push(s[i++]);
+                    b.push(s[i++]);
+                }
+                if (i < s.len) b.push(s[i]);
+                continue;
+            }
+            if (s[i] == '/' && i + 1 < s.len && s[i + 1] == '/') break;
+            if (s[i] == '/' && i + 1 < s.len && s[i + 1] == '*') {
+                i += 2;
+                while (i + 1 < s.len && !(s[i] == '*' && s[i + 1] == '/')) i++;
+                i++;
+                b.push(' ');
+                continue;
+            }
+            b.push(s[i]);
+        }
+        while (b.len && blank(b[b.len - 1])) b.len--;
+        str.Str k = keep_text(tab, b);
+        b.free();
+        return k;
+    }
+
+    // A # line's own condition as C: #if X: (X), #ifdef X: defined(X),
+    // #ifndef X: !defined(X) (the same for #elif, #elifdef, #elifndef).
+    str.Str branch_cond(Table *tab, str.Str line) {
+        str.Str rest;
+        str.Buf b = {};
+        if (line_word(line, "ifdef", &rest) || line_word(line, "elifdef", &rest)) {
+            b.add("defined(");
+        } else if (line_word(line, "ifndef", &rest) || line_word(line, "elifndef", &rest)) {
+            b.add("!defined(");
+        } else if (line_word(line, "if", &rest) || line_word(line, "elif", &rest)) {
+            b.push('(');
+        } else {
+            return "";
+        }
+        b.add(no_comments(tab, rest));
+        b.push(')');
+        str.Str k = keep_text(tab, b);
+        b.free();
+        return k;
+    }
+
+    // The condition of the branches open now (open[0..]): when a #define
+    // here is on.
+    str.Str open_cond(Table *tab, [Branch]list.List *open) {
+        str.Buf b = {};
+        for (size_t k = 0; k < open.len; k++) {
+            Branch *br = &(*open)[k];
+            if (br.before.len) {
+                if (b.len) b.add(" && ");
+                b.add(br.before);
+            }
+            if (br.cur.len) {
+                if (b.len) b.add(" && ");
+                b.add(br.cur);
+            }
+        }
+        str.Str c = keep_text(tab, b);
+        b.free();
+        return c;
+    }
 
     // The #define and #undef lines of file f. header: a C header (all of
     // its macros are the C compiler's). prefix: f is a module's file read
@@ -480,10 +570,23 @@ static {
                     if (d.end > i) d.end = i;
                 }
                 pending.len = b.mark;
-                if (turns) b.start = i;
-                else open.len--;
+                if (turns) {
+                    b.start = i;
+                    if (b.cur.len) {                     // the next one: not this one
+                        if (b.before.len) b.before.add(" && ");
+                        b.before.add("!");
+                        b.before.add(b.cur);
+                    }
+                    b.cur = branch_cond(tab, line);
+                } else {
+                    b.before.free();
+                    open.len--;
+                }
             } else if (opens) {
-                Branch b = { i, pending.len };
+                Branch b = {};
+                b.start = i;
+                b.mark = pending.len;
+                b.cur = branch_cond(tab, line);
                 open.push(b);
             } else if (line_word(line, "define", &rest)) {
                 bool region = open.len > 0;
@@ -491,6 +594,7 @@ static {
                 if (region && e != NO_TOKEN) {
                     pending.push(e);
                     pending.push(tab.items[e].defs.len - 1);
+                    tab.items[e].defs[tab.items[e].defs.len - 1].cond = open_cond(tab, &open);
                 }
             } else if (line_word(line, "undef", &rest)) {
                 size_t n = 0;
@@ -503,6 +607,7 @@ static {
                 end_last(tab, *tab.index.get_ptr(&e.name), f, i);
             }
         }
+        for (size_t k = 0; k < open.len; k++) open[k].before.free();
         open.free();
         pending.free();
     }
@@ -714,6 +819,12 @@ static {
 
     // A token a macro's use made.
     void put_made(Out *o, const XTok *t) {
+        if (t.kind == text.DIRECTIVE) {              // an #if choice's line: on its own
+            if (o.code.len && o.code[o.code.len - 1] != '\n') put(o, "\n");
+            put_token(o, t.kind, t.text, o.line, 1, t.macro);
+            put(o, "\n");
+            return;
+        }
         if (t.src && t.line > o.line) {
             // an argument's token: on its own line, where it was
             while (o.line < t.line) put(o, "\n");
@@ -1109,6 +1220,7 @@ static {
             XTok p;
             size_t pos = t.index != NO_TOKEN ? t.index : s.tab.at;
             const Macro *m = e.usable ? def_for(e, s.tab.at_file, pos) : NULL;
+            if (!m && e.usable && if_choices(s, e, t, pos)) continue;   // (step 82)
             if (!m) {                                    // the C compiler's
                 if (e.raw_args && peek_tok(s, &p) && is_p(&p, "(")) s.raw_next = true;
                 return true;
@@ -1150,6 +1262,128 @@ static {
             all.free();
             made.free();
         }
+    }
+
+    // An XTok for a # line clc writes (an #if choice).
+    XTok choice_line(Table *tab, str.Str line_text, const XTok *at) {
+        XTok d = {};
+        d.kind = text.DIRECTIVE;
+        d.text = keep_text(tab, line_text);
+        d.line = at.line;
+        d.col = 1;
+        d.param = -1;
+        d.index = NO_TOKEN;
+        d.macro = at.macro;
+        return d;
+    }
+
+    // A use of a macro defined only inside #if branches, outside them
+    // (#if __GNUC__ #define RARELY(x) __builtin_expect(!!(x), 0) #else
+    // #define RARELY(x) (x) #endif, then RARELY(n > 0)): C picks the
+    // #define when it reads the #if; so clc writes the choice where it is
+    // used, each #define's expansion under its branch's condition, the
+    // later one first (if two are on, C has the later), and the use as it
+    // is under #else (then it is C's: no such macro), then a #line back:
+    //     #if (__GNUC__)
+    //     __builtin_expect(!!(n > 0), 0)
+    //     #else
+    //     RARELY(n > 0)
+    //     #endif
+    //     #line 12 "file.c-l"
+    // Only values (expr_like), for #defines all inside #if branches with
+    // no #undef of the name (else the C compiler's, as before). true if it
+    // did (its tokens are next).
+    bool if_choices(Stream *s, Entry *e, XTok *t, size_t pos) {
+        if (e.undefs) return false;
+        const Macro *c[16];
+        size_t n = 0;
+        program.File *f = s.tab.at_file;
+        for (size_t d = 0; d < e.defs.len; d++) {
+            const Macro *m = &e.defs[d];
+            if (!m.regional || !m.ok || !m.expr_like || m.in_function || !m.cond.len) return false;
+            if (m.func != e.defs[0].func) return false;
+            if (m.file == f && m.start > pos) continue;          // after the use: not yet on
+            if (m.file == f && m.end > pos) return false;        // (inside its branch: def_for's)
+            if (n == 16) return false;
+            c[n++] = m;
+        }
+        if (n == 0) return false;
+        XTok p;
+        if (c[0].func && !(peek_tok(s, &p) && is_p(&p, "("))) return false;
+        XTok name = *t;
+        if (name.index != NO_TOKEN) {
+            use_file_token(s.out, name.index, true);
+            name.index = NO_TOKEN;
+        }
+        XList all = {};
+        if (c[0].func && !read_call(s, &all)) {
+            push_back(s, all);
+            all.free();
+            name.noexp = true;
+            s.pend.push(name);
+            return true;
+        }
+        XList out = {};
+        bool ok = true;
+        for (size_t k = n; ok && k > 0; k--) {               // the later #define first
+            const Macro *m = c[k - 1];
+            str.Buf line = {};
+            line.add(k == n ? "#if " : "#elif ");
+            line.add(m.cond);
+            out.push(choice_line(s.tab, line, &name));
+            line.free();
+            XList made = {};
+            if (!m.func) {
+                Arg none[..] = {};
+                ok = substitute(s.tab, m, &name, none, hide_add(s.tab, name.hide, m), &made);
+            } else {
+                Arg *args = keep(s.tab, (m.param_count + 1) * sizeof(Arg));
+                ok = match_args(s.tab, m, all, args[0..m.param_count + 1]);
+                if (ok) {
+                    const Hide *hs = hide_both(s.tab, name.hide, all[all.len - 1].hide);
+                    ok = substitute(s.tab, m, &name, args[0..m.param_count + 1], hide_add(s.tab, hs, m),
+                                    &made);
+                }
+            }
+            for (size_t i = 0; i < made.len; i++) out.push(made[i]);
+            made.free();
+        }
+        if (!ok) {                                   // as written, for the C compiler
+            out.free();
+            push_back(s, all);
+            all.free();
+            name.noexp = true;
+            s.pend.push(name);
+            return true;
+        }
+        out.push(choice_line(s.tab, "#else", &name));
+        XTok as_is = name;
+        as_is.noexp = true;
+        out.push(as_is);
+        for (size_t i = 0; i < all.len; i++) {
+            XTok a = all[i];
+            a.noexp = a.kind == text.NAME;           // (C's, as written)
+            out.push(a);
+        }
+        out.push(choice_line(s.tab, "#endif", &name));
+        // back to the use's line for the C compiler
+        unsigned back = all.len ? all[all.len - 1].line : name.line;
+        str.Buf line = {};
+        char num[32];
+        snprintf(num, sizeof num, "#line %u \"", back);
+        line.add(str.from_c(num));
+        str.Str path = f ? f.path : "";
+        for (size_t i = 0; i < path.len; i++) {
+            if (path[i] == '\\' || path[i] == '"') line.push('\\');
+            line.push(path[i]);
+        }
+        line.push('"');
+        out.push(choice_line(s.tab, line, &name));
+        line.free();
+        push_back(s, out);
+        out.free();
+        all.free();
+        return true;
     }
 
     // Does f use a macro clc expands?

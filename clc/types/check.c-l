@@ -984,6 +984,7 @@ static {
             return macro_constant_type(&toks[n.first]);   // UINT64_MAX, NULL
         }
         case ast.PAREN:
+        case ast.CHOICES:                            // (#if a #else b: a's)
             return expr_type(w, n.kids[0]);
         case ast.INSTANCE:                           // [int]max as a value
             return version_function_type(w, n);
