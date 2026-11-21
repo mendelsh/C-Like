@@ -1,0 +1,12 @@
+// clc -checks: a check that fails inside std (l.get(5) on a list of one)
+// names the line here that called std; std's own line is a note.
+#include <stdio.h>
+#import std/list
+
+int main(int argc, char **argv) {
+    [int]list.List l = {};
+    l.push(argc);
+    printf("%d\n", l.get(0));
+    printf("%d\n", l.get((size_t)argc + 4));
+    return 0;
+}

@@ -1,0 +1,1 @@
+tests/errors/order_open_arrays.c-l:1:1: error: these variables use each other, so C must declare one first, and for that it needs its size: write a[3], not a[]

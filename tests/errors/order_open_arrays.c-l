@@ -1,0 +1,3 @@
+static void *a[] = { &b, 0 };
+static void *b[] = { &a, 0 };
+int main(void) { return a[0] != (void *)&b; }

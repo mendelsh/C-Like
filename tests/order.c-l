@@ -20,6 +20,9 @@ int *p = &x;
 int x = 42;
 void *a = &b;
 void *b = &a;
+// a cycle with an array of no size: b2 (its size known) is declared first
+static void *a2[] = { &b2, 0 };
+static void *b2 = &a2;
 
 #ifdef ORDER_DEBUG
 static void dump(void) { printf("debug\n"); }
@@ -36,6 +39,7 @@ int main(void) {
     dump();
     printf("%d %d %d %d %g\n", l.b.x, g.items[2], twice(*p), f.first->n, bx.w);
     printf("%d %d\n", a == (void *)&b, b == (void *)&a);
+    printf("%d\n", a2[0] == (void *)&b2 && b2 == (void *)&a2);
     return 0;
 }
 

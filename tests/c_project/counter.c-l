@@ -9,11 +9,17 @@ typedef struct {
 
 int total = 0;                          // public: extern int ... in counter.h
 
+// a struct with its variable: counter.h has the struct, and the variable
+// as  extern struct cl_module_counter_stats ... (the static one not)
+struct stats { int adds; } stats_now = {0};
+static struct secret { int k; } hidden = {1};
+
 static int step(int x) { return x * 10; }   // private: not in counter.h
 
 void add(t *c, int x) {
     c->n += step(x);
     total += x;
+    stats_now.adds += hidden.k;
     c.n <<<= 0;                         // c-like inside, plain C outside
 }
 

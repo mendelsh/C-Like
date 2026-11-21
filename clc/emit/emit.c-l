@@ -61,6 +61,8 @@ enum {
     DECL_NO_VALUES = 1,   // without its = values: int *p, n;
     DECL_EXTERN = 2,      // with extern (a .h)
     DECL_NO_INLINE = 4,   // without inline (see INLINE_ONE_COPY)
+    DECL_ONLY_BODY = 16,  // struct p { ... } a, b;  only  struct p { ... };
+    DECL_NO_BODY = 32,    // and only its names:  struct p a, b;
     DECL_SPLIT = 8,       // each name as its own declaration, also in a
                           // for's first part (see emit_for_decl)
 };
@@ -914,6 +916,22 @@ void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
     for (size_t k = 0; k < d.names.len; k++) {
         if (types.is_clike(d.names[k].type)) clike = true;
     }
+    if ((opts & (DECL_ONLY_BODY | DECL_NO_BODY)) && d.base.body != types.NO_TOKEN) {
+        size_t word = d.base.body;
+        while (word > first && !(str.eq(toks[word].text, "struct") || str.eq(toks[word].text, "union") ||
+                                 str.eq(toks[word].text, "enum"))) {
+            word--;
+        }
+        if (opts & DECL_ONLY_BODY) {         // struct p { ... };  (no names)
+            copy_to(e, toks[first].text.ptr);
+            e.pos = toks[word].text.ptr;
+            emit_with_fields(e, host, d.base, word, match_brace(toks, d.base.body) + 1);
+            e.out.push(';');
+            e.pos = token_end(e, end - 1);
+            return;
+        }
+        clike = true;                        // the names, each from its type
+    }
     if (!clike && d.names.len == 0 && d.base.body != types.NO_TOKEN && d.base.tag == types.TAG_STRUCT) {
         // struct heap {};  no fields: not written (C has no empty struct)
         size_t pos = d.base.body + 1, ff, fe;
@@ -943,7 +961,7 @@ void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
     bool one = first >= 2 && str.eq(toks[first - 1].text, "(") &&
                str.eq(toks[first - 2].text, "for") && !(opts & DECL_SPLIT);
     // struct p { ... } a[..], b;  the struct first, on its own
-    bool body = d.base.body != types.NO_TOKEN;
+    bool body = d.base.body != types.NO_TOKEN && !(opts & DECL_NO_BODY);
     size_t word = first;
     if (body) {
         word = d.base.body;
@@ -1165,4 +1183,45 @@ unsigned mark_file(program.File *f) {
 // The helpers for <<< and >>>.
 void helpers(str.Buf *out) {
     add_with_prefix(out, str.from_c(rotate_helpers));
+}
+
+// With -checks, at the top of the C: where the last call from the program
+// into std was (each thread its own), and check_failed, which the slice
+// helpers call: "file:line: error: ..." and abort. A negative line is a
+// check inside std: the error names the call into std, and std's line is
+// a note (see slice_code_checked).
+void check_helpers(str.Buf *out) {
+    add_with_prefix(out, str.from_c(
+        "#include <stdarg.h>\n"
+        "#if defined(_MSC_VER) && !defined(__clang__)\n"
+        "#define CL_THREAD_ __declspec(thread)\n"
+        "#define CL_CHECK_UNUSED_\n"
+        "#else\n"
+        "#define CL_THREAD_ _Thread_local\n"
+        "#define CL_CHECK_UNUSED_ __attribute__((unused))\n"
+        "#endif\n"
+        "static CL_THREAD_ CL_CHECK_UNUSED_ const char *cl_where_file;\n"
+        "static CL_THREAD_ CL_CHECK_UNUSED_ int cl_where_line;\n"
+        "static CL_CHECK_UNUSED_ void cl_check_failed(const char *file, int line, const char *fmt, ...) {\n"
+        "    const char *in_file = NULL;\n"
+        "    int in_line = 0;\n"
+        "    if (line < 0) {\n"
+        "        line = -line;\n"
+        "        if (cl_where_file) {\n"
+        "            in_file = file;\n"
+        "            in_line = line;\n"
+        "            file = cl_where_file;\n"
+        "            line = cl_where_line;\n"
+        "        }\n"
+        "    }\n"
+        "    fflush(stdout);\n"
+        "    fprintf(stderr, \"%s:%d: error: \", file, line);\n"
+        "    va_list args;\n"
+        "    va_start(args, fmt);\n"
+        "    vfprintf(stderr, fmt, args);\n"
+        "    va_end(args);\n"
+        "    fputc('\\n', stderr);\n"
+        "    if (in_file) fprintf(stderr, \"%s:%d: note: the check that failed, inside std\\n\", in_file, in_line);\n"
+        "    abort();\n"
+        "}\n"));
 }

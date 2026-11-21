@@ -528,30 +528,51 @@ static {
         }
     }
 
-    // -checks: a bad slice index stops the program with file:line
-    void do_checks(Job *j) {
-        proc.make_dirs(WORK "/checks");
-        const char *log = WORK "/checks/log", *raw = WORK "/checks/raw";
-        const char *got = WORK "/checks/got";
-        if (run_clc(no_env, log, log, "-checks", "-o", WORK "/checks/prog",
-                    "tests/cli/checks.c-l", NULL) != 0) {
-            addf(&j.out, "FAIL checks: does not build with -checks\n");
+    // -checks: a bad slice index stops the program with file:line (name:
+    // tests/cli/name.c-l). A note's place inside std is kept as
+    // std/list.c-l: (no folder, no line: they change).
+    bool checks_case(Job *j, const char *name) {
+        char src[200], prog[200], raw[200], got[200], want[200];
+        snprintf(src, sizeof src, "tests/cli/%s.c-l", name);
+        snprintf(want, sizeof want, "tests/cli/%s.out", name);
+        snprintf(prog, sizeof prog, WORK "/checks/%s", name);
+        snprintf(raw, sizeof raw, WORK "/checks/%s.raw", name);
+        snprintf(got, sizeof got, WORK "/checks/%s.got", name);
+        const char *log = WORK "/checks/log";
+        if (run_clc(no_env, log, log, "-checks", "-o", prog, src, NULL) != 0) {
+            addf(&j.out, "FAIL checks: %s does not build with -checks\n", name);
             add_indented(&j.out, log, 0);
-            j.result = R_FAIL;
-            return;
+            return false;
         }
-        run_prog(raw, raw, WORK "/checks/prog", NULL);      // (it aborts)
+        run_prog(raw, raw, prog, NULL);                      // (it aborts)
         str.Buf t = text_of(raw), keep = {};
         str.Str rest = t, line;
         while (rest.len && str.next(&rest, "\n", &line)) {
             if (str.starts_with(line, "Aborted")) continue;  // (a shell's line)
-            keep.add(line);
+            size_t note = str.find(line, ": note: ");
+            size_t in_std = str.find(line, "std/");
+            if (in_std == str.NONE) in_std = str.find(line, "std\\");
+            if (note != str.NONE && in_std != str.NONE && in_std < note) {
+                size_t colon = in_std + str.find_char(line[in_std..], ':');
+                keep.add("std/");
+                keep.add(line[in_std + 4..colon]);
+                keep.add(line[note..]);                      // ": note: ..."
+            } else {
+                keep.add(line);
+            }
             keep.push('\n');
         }
         write_text(got, keep);
         t.free();
         keep.free();
-        if (check(j, "output", "tests/cli/checks.out", got)) {
+        return check(j, "output", want, got);
+    }
+
+    void do_checks(Job *j) {
+        proc.make_dirs(WORK "/checks");
+        bool ok = checks_case(j, "checks");
+        if (!checks_case(j, "checks_std")) ok = false;
+        if (ok) {
             addf(&j.out, "ok   checks (-checks)\n");
             j.result = R_PASS;
         } else {

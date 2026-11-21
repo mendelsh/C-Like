@@ -56,6 +56,10 @@ static {
         "}\n"
         SLICE_CONST;
 
+    // With -checks: each helper's file and line are where the program
+    // uses the slice (a negative line: inside std, where the error names
+    // the place that called std instead); check_failed (written at the
+    // top of the C, see emit.check_helpers) gives the error and stops.
     const char *slice_code_checked =
         "[T] struct slice { T *ptr; size_t len; };\n"
         "\n"
@@ -63,15 +67,12 @@ static {
         "                      int line) {\n"
         "    if (hi == SIZE_MAX) hi = n;\n"
         "    if (lo > hi || hi > n) {\n"
-        "        fflush(stdout);              // what came before, then the error\n"
         "        if (n == SIZE_MAX) {\n"
-        "            fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] ends before it starts\\n\",\n"
-        "                    file, line, lo, hi);\n"
-        "        } else {\n"
-        "            fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] does not fit in %zu items\\n\",\n"
-        "                    file, line, lo, hi, n);\n"
+        "            " text.PREFIX "check_failed(file, line, \"slice [%zu..%zu] ends before it starts\",\n"
+        "                    lo, hi);\n"
         "        }\n"
-        "        abort();\n"
+        "        " text.PREFIX "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
+        "                lo, hi, n);\n"
         "    }\n"
         "    return ([T]slice){ p + lo, hi - lo };\n"
         "}\n"
@@ -80,20 +81,16 @@ static {
         "                        int line) {\n"
         "    if (hi == SIZE_MAX) hi = s.len;\n"
         "    if (lo > hi || hi > s.len) {\n"
-        "        fflush(stdout);\n"
-        "        fprintf(stderr, \"%s:%d: error: slice [%zu..%zu] does not fit in %zu items\\n\",\n"
-        "                file, line, lo, hi, s.len);\n"
-        "        abort();\n"
+        "        " text.PREFIX "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
+        "                lo, hi, s.len);\n"
         "    }\n"
         "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
         "}\n"
         "\n"
         "[T] T *slice_at([T]slice s, size_t i, const char *file, int line) {\n"
         "    if (i >= s.len) {\n"
-        "        fflush(stdout);\n"
-        "        fprintf(stderr, \"%s:%d: error: index %zu is outside the slice (%zu items)\\n\",\n"
-        "                file, line, i, s.len);\n"
-        "        abort();\n"
+        "        " text.PREFIX "check_failed(file, line, \"index %zu is outside the slice (%zu items)\",\n"
+        "                i, s.len);\n"
         "    }\n"
         "    return s.ptr + i;\n"
         "}\n"
@@ -542,6 +539,7 @@ static {
         }
         program.add_file(prog, f);
         program.set_real_path(prog, f, real);
+        f.in_std = in_std(prog, real);
         real.free();
         if (c_module.len) {
             f.c_module.add(c_module);
@@ -611,6 +609,7 @@ static {
             f.parts = parts;
             program.add_file(prog, f);
             program.set_real_path(prog, f, real);
+            f.in_std = in_std(prog, real);
             (*parts)[k] = f;
             if (c_module.len) f.c_module.add(c_module);
         }
@@ -621,6 +620,14 @@ static {
         if (!ok) return result;
         if (c_module.len && !check_c_module(prog, (*parts)[0])) return NULL;
         return load_group(prog, *parts, from == NULL) ? (*parts)[0] : NULL;
+    }
+
+    // Is the file with full path real in clc's std folder?
+    bool in_std(program.Program *prog, str.Str real) {
+        size_t n = prog.home.len;
+        return n && real.len > n + 5 && str.starts_with(real, prog.home) &&
+               (real[n] == '/' || real[n] == '\\') && str.starts_with(real[n + 1..], "std") &&
+               (real[n + 4] == '/' || real[n + 4] == '\\');
     }
 
     // Loads clc's slice code (prog.slices), not a file of the C output.

@@ -83,6 +83,7 @@ static {
         str.Buf text;
         Type *types[26];
         size_t count;
+        bool rotate;                     // has a <<< / >>> helper call
     };
 
     void tt_add(TText *t, str.Str s) {
@@ -161,10 +162,45 @@ static {
     // The C text of default value d (in file g) into out: its tokens with
     // g's C names. Its types are written from their trees; in a generic's
     // default (gdef), with its type names as types: (T)100 -> (int)100.
+    // The outermost a <<< n (or >>>, <<<=, >>>=) in n that starts at
+    // token tok, or NULL.
+    ast.Node *rotate_at(program.File *g, ast.Node *n, size_t tok) {
+        if (n.first == tok && n.kind == ast.BINARY && n.kids.len == 2) {
+            str.Str op = g.tokens[n.op].text;
+            if (str.eq(op, "<<<") || str.eq(op, ">>>") || str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
+                return n;
+            }
+        }
+        for (size_t i = 0; i < n.kids.len; i++) {
+            ast.Node *kid = n.kids[i];
+            if (tok < kid.first || tok > kid.last) continue;
+            return rotate_at(g, kid, tok);
+        }
+        return NULL;
+    }
+
     void default_text(program.File *g, ast.Node *d, ast.Node *gdef, Type **types, TText *out) {
         text.Token toks[..] = g.tokens;
         size_t gn = gdef ? gdef.names.len : 0;
         for (size_t t = d.first; t <= d.last; t++) {
+            ast.Node *rot = rotate_at(g, d, t);
+            if (rot) {                           // a <<< n  ->  cl_rotl(a, n), like emit
+                if (t > d.first && toks[t].text.ptr > toks[t - 1].text.ptr + toks[t - 1].text.len) {
+                    tt_add(out, " ");
+                }
+                str.Str op = toks[rot.op].text;
+                bool assign = op.len == 4;
+                tt_add(out, text.PREFIX);
+                tt_add(out, op[0] == '<' ? "rotl" : "rotr");
+                tt_add(out, assign ? "_set(&(" : "((");
+                default_text(g, rot.kids[0], gdef, types, out);
+                tt_add(out, "), (");
+                default_text(g, rot.kids[1], gdef, types, out);
+                tt_add(out, "))");
+                out.rotate = true;
+                t = rot.last;
+                continue;
+            }
             ast.Node *typed = typed_node_at(d, t);
             Type *type = NULL;
             if (typed && typed.kind == ast.TYPE) {
@@ -209,6 +245,7 @@ static {
             if (k > 0) tt_add(out, ", ");
             default_text(g, d.defaults[k], gdef, gtypes, out);
         }
+        if (out.rotate) w.f.rotate_in_text = true;   // (the helpers go in its C)
         return true;
     }
 
@@ -238,9 +275,48 @@ static {
     // wanted ---
 
     // ", __FILE__, __LINE__" with -checks (where it went wrong), else "".
-    str.Str check_args() {
-        str.Str s = the_prog.checks ? ", __FILE__, __LINE__" : "";
+    // In std the line is negative: the error names the place in the
+    // program that called std (see where_call).
+    str.Str check_args(Typer *w) {
+        str.Str s = !the_prog.checks ? "" : w.f.in_std ? ", __FILE__, -__LINE__" : ", __FILE__, __LINE__";
         return s;
+    }
+
+    // The file of the function that call n calls (max(a, b), l.push(1),
+    // list.with(m)), or NULL (a function pointer, one from C).
+    program.File *callee_file(Typer *w, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        program.File *f = NULL;
+        ast.Node *def;
+        Type *gtypes[MAX_TYPE_PARAMS];
+        if (generic_call(w, n, &f, &def, gtypes, false)) return f;
+        Type *xt;
+        if (method_of(w, callee, &xt, &def, &f)) return f;
+        size_t name;
+        if (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text) &&
+            module_item(w.f, callee.first, &f, &def, &name)) {
+            return f;
+        }
+        return NULL;
+    }
+
+    // With -checks, a call from the program into std notes where it is:
+    // (where_file = __FILE__, where_line = __LINE__, l.get(5)), so that a
+    // check failing inside std names this line (std's is a note).
+    void where_call(Typer *w, ast.Node *n) {
+        if (!the_prog.checks || w.f.in_std || w.f == the_prog.slices) return;
+        program.File *f = callee_file(w, n);
+        if (!f || !f.in_std) return;
+        const char *open = "(" text.PREFIX "where_file = __FILE__, " text.PREFIX
+                           "where_line = __LINE__, ";
+        if (w.in_generic) {          // around what each version's copy has there
+            Type *none[1];
+            inner_text(w.f, w.f.tree.kids[w.item], n.first, false, open, none[0..0]);
+            inner_text(w.f, w.f.tree.kids[w.item], n.last, true, ")", none[0..0]);
+            return;
+        }
+        tw_wrap(w, n.first, str.from_c(open), "");
+        tw_wrap(w, n.last, "", ")");
     }
 
     // Tokens first..last as they will be written (spaces as in the source).
@@ -282,7 +358,7 @@ static {
             return;
         }
         str.Buf end = {};
-        end.add(check_args());
+        end.add(check_args(w));
         end.add(")[0]");
         tw_set(w, open, ", ");
         tw_set(w, n.last, end);
@@ -350,7 +426,7 @@ static {
         }
         str.Buf end = {};
         if (!hi) end.add("SIZE_MAX");
-        end.add(check_args());
+        end.add(check_args(w));
         end.push(')');
         tw_set(w, n.name, open);                             // [
         tw_set(w, n.op, has_lo ? ", " : "0, ");              // ..
@@ -404,7 +480,7 @@ static {
             tw_wrap(w, arg.first, "{ ", "");
         } else {
             tail.add(", 0, SIZE_MAX");
-            tail.add(check_args());
+            tail.add(check_args(w));
             tail.push(')');
             tw_wrap(w, arg.last, "", tail);                  // (before the name: in a
             slice_helper_at(w, "slice_of", slice_elem(st), arg.first);   // generic it
@@ -759,6 +835,7 @@ static {
                 if (!w.print) generic_call_rewrite(w, n);
                 if (!w.print) fill_call_defaults(w, n);
             }
+            if (!w.print) where_call(w, n);
             return;
         }
         case ast.UNIT:

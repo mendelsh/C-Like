@@ -511,7 +511,10 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
     if (ok) {
         c.add(prelude);
         c.add(str.from_c(program.BUILTIN_INCLUDES));     // bool, int32_t, size_t, ...
-        if (r.prog.checks) c.add("#include <stdio.h>\n#include <stdlib.h>\n");   // their messages
+        if (r.prog.checks) {                         // their messages
+            c.add("#include <stdio.h>\n#include <stdlib.h>\n");
+            emit.check_helpers(c);
+        }
         if (emit.wrote_unused_mark()) {              // static copies of inline functions
             c.add("#if defined(__GNUC__) || defined(__clang__)\n"
                   "#define CL_UNUSED_ __attribute__((unused))\n"

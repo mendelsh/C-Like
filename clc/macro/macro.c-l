@@ -738,11 +738,12 @@ static {
 
     bool read_tok(Stream *s, XTok *t) {
         if (s.pend.len) {
-            *t = s.pend[--s.pend.len];
+            *t = s.pend[s.pend.len - 1];         // (not pend[--len]: with -checks the
+            s.pend.len--;                        // slice could be read after the --)
             return true;
         }
         if (!s.f || s.next >= s.f.tokens.len) return false;
-        s.tab.at_file = s.f;                     // (where a use is: def_for)
+        s.tab.at_file = s.f;                    // (where a use is: def_for)
         s.tab.at = s.next;
         *t = file_tok(s.f, s.next++);
         return true;
@@ -920,8 +921,9 @@ static {
                     ok = paste(tab, &(*out)[at], &r);
                     i++;
                 }
-                XTok *left = &(*out)[at];               // (out may have moved)
-                if (ok && pasted && !left.src) {
+                // (out may have moved; not pasted: the , may be gone)
+                XTok *left = ok && pasted ? &(*out)[at] : NULL;
+                if (left && !left.src) {
                     left.line = name.line;
                     left.col = name.col;
                     left.macro = m.name;

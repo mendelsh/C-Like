@@ -96,6 +96,8 @@ struct File {
     void *gen;
 
     bool marked;           // its nodes have the emitter's flags
+    bool rotate_in_text;   // a text clc adds (a default value) has <<< / >>>
+    bool in_std;           // a file of clc's std (std/list.c-l, ...)
 };
 
 struct Program {

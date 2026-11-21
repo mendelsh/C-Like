@@ -662,6 +662,22 @@ static {
         e.inline_way = INLINE_AS_WRITTEN;
     }
 
+    // Does declaration d have an array without a size (a[] = { ... })?
+    // (Not counting [] inside its start values.)
+    bool open_array(text.Token toks[..], ast.Node *d) {
+        for (size_t i = d.first; i < d.last; i++) {
+            for (size_t k = 0; k < d.kids.len; k++) {   // skip the values
+                ast.Node *v = d.kids[k];
+                if (v.first == i && i > 0 && text.is_punct(&toks[i - 1], "=")) i = v.last;
+            }
+            if (text.is_punct(&toks[i], "[") && i + 1 <= d.last &&
+                text.is_punct(&toks[i + 1], "]")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // int *p = &x, n = 1;  ->  int *p, n;
     void put_tentative(Emitter *e, ast.Node *d) {
         start_at(e, d.first);
@@ -716,8 +732,19 @@ static {
             put_directive(e, p.tok);
             break;
         case P_ITEM:
-            if (p.item.kind == ast.FUNC) put_func(e, p.item, item_inline_way(o, p.file, p.item));
-            else put_item(e, p.item);
+            if (p.item.kind == ast.FUNC) {
+                put_func(e, p.item, item_inline_way(o, p.file, p.item));
+            } else if (o.header && type_with_vars(p)) {
+                // struct p { ... } origin;  in a .h only the struct (the
+                // variable is extern, with the others); with no tag, the
+                // whole of it is the variable's
+                if (has_pname(p, N_TAG)) {
+                    start_with_comment(e, p.item.first);
+                    emit_decl(e, p.item, p.item.first, p.item.last + 1, DECL_ONLY_BODY);
+                }
+            } else {
+                put_item(e, p.item);
+            }
             break;
         case P_GROUP:
             put_group(o, p);
@@ -811,10 +838,30 @@ static {
                 return false;
             }
             if (!next) {
-                // a cycle of variables: declare one first (without its value)
-                if (first_left.kind == P_ITEM && !first_left.declared) {
-                    put_tentative(&o.em[first_left.file], first_left.item);
-                    first_left.declared = true;
+                // a cycle of variables: declare one first (without its
+                // value). Not an array without a size (static int a[];
+                // isn't C): one whose size C knows, if there is one.
+                Piece *first = NULL, *sized = NULL;
+                for (size_t k = 0; k < o.pieces.len && !sized; k++) {
+                    Piece *p = &o.pieces[k];
+                    if (p.part != part || p.section != section || p.done) continue;
+                    if (p.kind != P_ITEM || p.declared) continue;
+                    if (!first) first = p;
+                    if (!open_array(o.em[p.file].toks, p.item)) sized = p;
+                }
+                if (first && !sized) {
+                    Emitter *e = &o.em[first.file];
+                    str.Str nm = first.pnames.len ? first.pnames[0].text : str.from_c("?");
+                    char msg[300];
+                    snprintf(msg, sizeof msg, "these variables use each other, so C must "
+                             "declare one first, and for that it needs its size: write "
+                             "%.*s[3], not %.*s[]", (int)nm.len, nm.ptr, (int)nm.len, nm.ptr);
+                    emit_error(e, first.item.first, msg);
+                    return false;
+                }
+                if (sized) {
+                    put_tentative(&o.em[sized.file], sized.item);
+                    sized.declared = true;
                     continue;
                 }
                 next = first_left;
@@ -832,8 +879,28 @@ static {
         return !(g.module.len && names.module_is_private(g, name));
     }
 
-    // extern int count;  for variable declaration d in a .h
-    void put_extern(Emitter *e, ast.Node *d) {
+    bool has_pname(Piece *p, int kind) {
+        for (size_t m = 0; m < p.pnames.len; m++) {
+            if (p.pnames[m].kind == kind) return true;
+        }
+        return false;
+    }
+
+    // A type that declares variables too: struct p { ... } origin;
+    bool type_with_vars(Piece *p) {
+        return p.kind == P_ITEM && p.part == PART_TYPE && p.item.kind == ast.DECL &&
+               has_pname(p, N_VAR);
+    }
+
+    // extern int count;  for variable declaration d in a .h (if tag_body,
+    // d defines a struct with a tag, which the .h has already: left out)
+    void put_extern(Emitter *e, ast.Node *d, bool tag_body) {
+        if (tag_body) {
+            add_line_mark(e, e.toks[d.first].line);
+            e.pos = e.toks[d.first].text.ptr;
+            emit_decl(e, d, d.first, d.last + 1, DECL_EXTERN | DECL_NO_VALUES | DECL_NO_BODY);
+            return;
+        }
         for (size_t i = d.first; i <= d.last; i++) {
             if (text.is_name(&e.toks[i], "extern")) {     // already a declaration
                 put_item(e, d);
@@ -954,11 +1021,14 @@ static {
             // 4. the public variables, as extern declarations
             for (size_t k = 0; k < o.pieces.len; k++) {
                 Piece *p = &o.pieces[k];
-                if (p.part != PART_VAR || p.kind != P_ITEM || p.section != section) continue;
+                bool with_type = type_with_vars(p);
+                if ((p.part != PART_VAR && !with_type) || p.kind != P_ITEM || p.section != section) {
+                    continue;
+                }
                 Emitter *e = &o.em[p.file];
                 if (p.item.kind != ast.DECL || item_is_static(e.toks, p.item)) continue;
                 if (p.item.names.len == 0) put_item(e, p.item);
-                else put_extern(e, p.item);
+                else put_extern(e, p.item, with_type && has_pname(p, N_TAG));
             }
             // 5. only the public inline functions, as static inline copies
             for (size_t k = 0; k < o.pieces.len; k++) {
@@ -997,7 +1067,7 @@ static {
         o.em.resize(files.len);
         o.elems.resize(files.len);
         for (size_t i = 0; i < files.len; i++) {
-            if (mark_file(files[i]) & HAS_ROTATE) *uses_rotate = true;
+            if ((mark_file(files[i]) & HAS_ROTATE) || files[i].rotate_in_text) *uses_rotate = true;
             init(&o.em[i], files[i], out, prog.d);
             o.em[i].no_line_marks = header != 0;
             o.em[i].header = header != 0;

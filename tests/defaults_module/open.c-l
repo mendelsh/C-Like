@@ -1,2 +1,4 @@
 #module open
 int bump(int x, int by = 1) { return x + by; }
+// <<< in a default value: written as the rotate helper at the call
+unsigned spin(unsigned x, unsigned by = 1u <<< 3 | (2u >>> 1)) { return x + by; }

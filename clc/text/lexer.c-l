@@ -9,10 +9,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static {
+// clc's own names in the C (helpers like cl_<number>_rotl); emit has the
+// same two
+#define PREFIX "cl_24926735146765970685_"
+#define PREFIX_UPPER "CL_24926735146765970685_"
 
-    #define PREFIX "cl_24926735146765970685_"     // clc's own names
-    #define PREFIX_UPPER "CL_24926735146765970685_"
+static {
 
     struct Lexer {
         str.Str path;
@@ -254,7 +256,8 @@ static {
             size_t plen = strlen(PREFIX);
             if (name_len >= plen &&
                 (memcmp(lx.src.ptr + start, PREFIX, plen) == 0 ||
-                 memcmp(lx.src.ptr + start, PREFIX_UPPER, plen) == 0)) {
+                 memcmp(lx.src.ptr + start, PREFIX_UPPER, plen) == 0) &&
+                !str.eq(lx.path, "<clc slices>")) {             // (clc's own code may)
                 lx.error_at(line, col, "names starting with " PREFIX
                             " are reserved for the compiler");
                 return false;
