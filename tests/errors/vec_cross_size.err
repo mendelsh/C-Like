@@ -1,0 +1,1 @@
+tests/errors/vec_cross_size.c-l:3:52: error: cross: a has type [float]vec2, but its parameter has type [3, T]vec

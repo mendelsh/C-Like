@@ -28,8 +28,9 @@
 //                            -emit-c / -emit-h: the file to write
 //   -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread
 //   -static                  for the C compiler (before foo.c-l), written
-//                            after foo.c on its command line (-lm is left
-//                            out for Microsoft's C library: it has the math)
+//                            after foo.c on its command line (-lm is
+//                            always there, except with Microsoft's C
+//                            library, which has the math itself)
 //
 // To look inside clc: -parse (the tree of the file alone), -names (what
 // loading made of every file), -rewrites (the same after every rewrite),
@@ -838,8 +839,10 @@ int compile(Run *r, int argc, char **argv) {
             cmd.push(' ');
             os.quote(&cmd, c_path);
             cmd.add(r.cflags);
-            // ^^ may call pow (Microsoft's C library has the math)
-            if ((emit.wrote_pow() || r.prog.uses_pow) && !platform.facts().msvc_lib) cmd.add(" -lm");
+            // the math library: part of C's library, separate on some
+            // systems (glibc), so always linked (^^ may call pow, std/vec
+            // sqrt); Microsoft's C library has the math itself
+            if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) cmd.add(" -lm");
         }
         // its messages through a file: an error inside a generic's copy
         // gets a note with the use that made the copy (step 80)

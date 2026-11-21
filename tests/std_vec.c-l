@@ -1,0 +1,23 @@
+// std/vec: the types (float by default, any number type) and the functions
+#include <stdio.h>
+#import std/vec
+static void put(vec.vec3 v) { printf("%g %g %g\n", v.at[0], v.at[1], v.at[2]); }
+int main(void) {
+    vec.vec3 a = {1, 2, 3}, b = {4, 5, 6};
+    [double]vec.vec3 d = {3, 4, 0};
+    put(vec.add(a, b));
+    put(vec.sub(a, b));
+    put(vec.mul(a, b));
+    put(vec.div(b, a));
+    put(vec.neg(a));
+    put(vec.scale(a, 2));
+    put(vec.cross(a, b));
+    put(vec.mix(a, b, 0.5f));
+    printf("%g %g %g\n", vec.dot(a, b), vec.length(d), vec.distance(a, b));
+    vec.vec2 p = {3, 4};
+    vec.vec2 q = vec.normalize(p);
+    printf("%g %g %zu %zu %zu\n", q.at[0], q.at[1], sizeof p, sizeof a, sizeof(vec.vec4));
+    [int]vec.vec4 iv = {1, 2, 3, 4};
+    printf("%d\n", vec.dot(iv, iv));
+    return 0;
+}

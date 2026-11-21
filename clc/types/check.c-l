@@ -537,6 +537,26 @@ static {
         return match_under(g, def, p, a, b, n, false);
     }
 
+    // Two numbers given in [ ] that are plainly not the same: 3 in
+    // [3, T]vec and 2 in [2, float]vec (only whole numbers written out
+    // are compared; a constant's name could be either).
+    bool values_differ(const Type *p, const Type *a) {
+        if (!p || !a || p.kind != TY_VALUE || a.kind != TY_VALUE) return false;
+        str.Buf x = {}, y = {};
+        value_text(p, true, &x);
+        value_text(a, true, &y);
+        bool whole = x.len && y.len;
+        for (size_t i = 0; i < x.len; i++) whole = whole && x[i] >= '0' && x[i] <= '9';
+        for (size_t i = 0; i < y.len; i++) whole = whole && y[i] >= '0' && y[i] <= '9';
+        size_t i = 0, j = 0;                         // (leading zeros left out)
+        while (i + 1 < x.len && x[i] == '0') i++;
+        while (j + 1 < y.len && y[j] == '0') j++;
+        bool differ = whole && !str.eq(x[i..x.len], y[j..y.len]);
+        x.free();
+        y.free();
+        return differ;
+    }
+
     bool match_under(program.File *g, ast.Node *def, Type *p, Type *a, Binding *b, size_t *n,
                      bool under) {
         int k = param_index(g, def, p);
@@ -572,6 +592,7 @@ static {
         if (p.kind == TY_GENERIC && a && a.kind == TY_GENERIC && a.def_file == p.def_file &&
             a.def_tok == p.def_tok && a.args.len == p.args.len) {
             for (size_t i = 0; i < p.args.len; i++) {
+                if (values_differ(p.args[i], a.args[i])) return false;
                 if (!match_under(g, def, p.args[i], a.args[i], b, n, true)) return false;
             }
             return true;
@@ -597,6 +618,7 @@ static {
                 return false;
             }
             for (size_t i = 0; i < p.args.len; i++) {
+                if (values_differ(p.args[i], a.args[i])) return false;
                 if (!match_under(g, def, p.args[i], a.args[i], b, n, true)) return false;
             }
             return true;

@@ -1,0 +1,118 @@
+// std/vec: vectors (and, later, matrices) for graphics and math, the
+// same types shaders have (the plan: DECIDED, Vectors and matrices).
+//
+//     #import std/vec
+//
+//     vec.vec3 a = {1, 2, 3}, b = {4, 5, 6};   // float by default
+//     [double]vec.vec3 d = {0.5, 0, 0};        // or any number type
+//     vec.vec3 c = vec.add(a, b);              // {5, 7, 9}
+//     float x = vec.dot(a, b);                 // 32
+//     vec.vec3 n = vec.normalize(vec.cross(a, b));
+//
+// One type underneath: [n, T = float]vec (n items of T), and vec2,
+// vec3, vec4 its sizes. Code for every size: [n, T] T sum([n, T]vec v).
+// In memory it is n T's one after another, nothing more (a vec3 is 12
+// bytes), so it goes to C libraries and GPU buffers as it is.
+//
+// The items are v.at[0] ... (v[i], v.x and the operators come next).
+// length, distance and normalize take the C library's sqrt.
+#module vec
+
+#include <math.h>
+
+/// n items of T, one after another.
+[n, T = float] struct vec {
+    T at[n];
+};
+
+/// 2, 3 and 4 items: float by default ([double]vec3, [int]vec2, ...).
+[T = float] typedef [2, T]vec vec2;
+[T = float] typedef [3, T]vec vec3;
+[T = float] typedef [4, T]vec vec4;
+
+static {
+
+    // sqrt in T's own precision (a float stays a float)
+    #define SQRT(x) _Generic((x), float: sqrtf, long double: sqrtl, default: sqrt)(x)
+
+}
+
+/// a + b, item by item.
+[n, T] [n, T]vec add([n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + b.at[i];
+    return r;
+}
+
+/// a - b, item by item.
+[n, T] [n, T]vec sub([n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] - b.at[i];
+    return r;
+}
+
+/// a * b, item by item.
+[n, T] [n, T]vec mul([n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] * b.at[i];
+    return r;
+}
+
+/// a / b, item by item.
+[n, T] [n, T]vec div([n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] / b.at[i];
+    return r;
+}
+
+/// -a, item by item.
+[n, T] [n, T]vec neg([n, T]vec a) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = -a.at[i];
+    return r;
+}
+
+/// a * s: every item times the number s.
+[n, T] [n, T]vec scale([n, T]vec a, T s) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] * s;
+    return r;
+}
+
+/// The dot product: a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
+[n, T] T dot([n, T]vec a, [n, T]vec b) {
+    T r = 0;
+    for (int i = 0; i < n; i++) r += a.at[i] * b.at[i];
+    return r;
+}
+
+/// The cross product of two 3-item vectors: at right angles to both.
+[T] [3, T]vec cross([3, T]vec a, [3, T]vec b) {
+    [3, T]vec r;
+    r.at[0] = a.at[1] * b.at[2] - a.at[2] * b.at[1];
+    r.at[1] = a.at[2] * b.at[0] - a.at[0] * b.at[2];
+    r.at[2] = a.at[0] * b.at[1] - a.at[1] * b.at[0];
+    return r;
+}
+
+/// How long a is: sqrt(dot(a, a)).
+[n, T] T length([n, T]vec a) {
+    return SQRT(dot(a, a));
+}
+
+/// How far apart a and b are: length(b - a).
+[n, T] T distance([n, T]vec a, [n, T]vec b) {
+    return length(sub(b, a));
+}
+
+/// a made 1 long, the same way (a zero vector gives NaNs, as in GLSL).
+[n, T] [n, T]vec normalize([n, T]vec a) {
+    return scale(a, 1 / length(a));
+}
+
+/// From a (t = 0) to b (t = 1): a + (b - a) * t.
+[n, T] [n, T]vec mix([n, T]vec a, [n, T]vec b, T t) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + (b.at[i] - a.at[i]) * t;
+    return r;
+}
