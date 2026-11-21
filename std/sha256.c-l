@@ -12,8 +12,8 @@
 //     c.update(part2);
 //     c.final(digest);                          // (then init again to reuse c)
 //
-// update fills the buffer with as much as fits at a time (not byte by
-// byte), and hashes it when it is full. Plain C, the same on every
+// update hashes a whole block right where it is in the data (no copy),
+// and fills the buffer with what is left over (as much as fits at a time). Plain C, the same on every
 // machine (the bytes are read big-endian by hand). The digest comes first,
 // like memcpy's destination.
 #module sha256
@@ -84,9 +84,8 @@ static {
         0x5be0cd19
     };
 
-    // the full block in ctx.buffer into ctx.state
-    inline void transform(Ctx *ctx) {
-        const uint8_t *block = ctx.buffer;
+    // a 64-byte block (in ctx.buffer, or right in the data) into ctx.state
+    inline void transform(Ctx *ctx, const uint8_t *block) {
         uint32_t W[64];
 
         for (int t = 0; t < 16; t++) {
@@ -143,12 +142,17 @@ void init(Ctx *ctx) {
 /// Adds data to the message.
 void update(Ctx *ctx, const uint8_t data[..]) {
     for (size_t i = 0; i < data.len;) {
-        size_t n = math.min(64 - ctx.datalen, data.len - i);   // what fits in the buffer
+        if (ctx.datalen == 0 && data.len - i >= 64) {            // a whole block: where it is
+            ctx.transform(data.ptr + i);
+            i += 64;
+            continue;
+        }
+        size_t n = math.min(64 - ctx.datalen, data.len - i);   // else what fits in the buffer
         memcpy(ctx.buffer + ctx.datalen, data.ptr + i, n);
         ctx.datalen += n;
         i += n;
         if (ctx.datalen == 64) {
-            ctx.transform();
+            ctx.transform(ctx.buffer);
             ctx.datalen = 0;
         }
     }
@@ -161,7 +165,7 @@ void final(Ctx *ctx, uint8_t digest[32]) {
 
     if (ctx.datalen > 56) {
         memset(ctx.buffer + ctx.datalen, 0, 64 - ctx.datalen);
-        ctx.transform();
+        ctx.transform(ctx.buffer);
         ctx.datalen = 0;
     }
 
@@ -176,7 +180,7 @@ void final(Ctx *ctx, uint8_t digest[32]) {
     ctx.buffer[62] = (uint8_t)(ctx.bitlen >> 8);
     ctx.buffer[63] = (uint8_t)ctx.bitlen;
 
-    ctx.transform();
+    ctx.transform(ctx.buffer);
 
     for (unsigned i = 0; i < 8; i++) {
         uint32_t x = ctx.state[i];
