@@ -95,5 +95,9 @@ int main(int argc, char **argv) {
     printf("same at run time: %d %d %d %d\n", bits_of(v ^^ 0.5) == bits_of(v ^^ half),
            bits_of(v ^^ 7) == bits_of(v ^^ seven), bits_of(v ^^ 1.5) == bits_of(v ^^ (half * 3)),
            bits_of(v ^^ -0.5) == bits_of(v ^^ -half));
+    // floats (step 72): 0.5 is sqrtf; whole powers to 64 in double
+    float fv = 2.0f, fhalf = 0.5f;
+    printf("floats: %d %g %g %d\n", fv ^^ 0.5f == sqrtf(fv), (double)(fv ^^ 20), (double)(fv ^^ -3),
+           fv ^^ 0.5f == fv ^^ fhalf);
     return 0;
 }

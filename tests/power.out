@@ -11,3 +11,4 @@ case ok
 hard doubles: 10 of 10 exact, 10 of 10 the same at run time
 sqrt 1 1, -0 ^^ 0.5 = 0 (sign 0), -inf ^^ 0.5 = inf, 0 ^^ -0.5 = inf
 same at run time: 1 1 1 1
+floats: 1 1.04858e+06 0.125 1
