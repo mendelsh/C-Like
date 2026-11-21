@@ -1,0 +1,21 @@
+leave(0):
+  inner
+  B
+  A
+  out 1
+leave(1):
+  A
+  out 0
+leave(2):
+  B
+  A
+  out 0
+  counted 3
+pick(1):
+  one
+  two
+  d1
+pick(2):
+  two
+pick(3):
+  other

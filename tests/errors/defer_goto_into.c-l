@@ -1,0 +1,9 @@
+void g(void);
+void f(void) {
+    goto in;
+    {
+        defer g();
+    in:
+        ;
+    }
+}

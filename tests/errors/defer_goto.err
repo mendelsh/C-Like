@@ -1,1 +1,1 @@
-tests/errors/defer_goto.c-l:4:5: error: goto and labels can't be used in a function with defer (not supported yet)
+tests/errors/defer_goto.c-l:3:5: error: this goto jumps over a defer in its block (forward it would skip it, back it would run it twice)

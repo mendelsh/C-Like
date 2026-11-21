@@ -1,0 +1,1 @@
+tests/errors/defer_goto_computed.c-l:5:5: error: goto *p can't be used in a function with defer (where it goes isn't known)

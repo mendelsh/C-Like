@@ -24602,22 +24602,39 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
 // Each copy starts with a #line, so C errors in it point at the defer
 // line; a #line after the copies goes back to the right line.
 //
-// Not supported yet (an error): goto and labels in a function with defer,
-// defer not directly inside { }, return / goto / break / continue that
-// jump out of the deferred code, and case: after a defer in a switch.
+// goto L: the defers of the blocks it leaves, innermost first (step 81).
+// It may not cross a defer in a block it doesn't leave: jumping over one
+// (its copies would run code that never ran), into a block past one, or
+// back over one (it would have to run twice): an error. goto *p: an error.
+//
+// case: after a defer in the same switch block (step 81): coming in at
+// that case skips the defer, so it gets a flag, set where it is (declared
+// before the switch: a declaration inside it isn't run), and its copies
+// run only if the flag is set.
+//
+// Not supported (an error): defer not directly inside { }, return / goto
+// / break / continue that jump out of the deferred code.
 /* #module emit */
-#line 20 "clc/emit/defer.c-l"
+#line 29 "clc/emit/defer.c-l"
 /* #import std/str */
-#line 21 "clc/emit/defer.c-l"
+#line 30 "clc/emit/defer.c-l"
 /* #import std/list */
-#line 22 "clc/emit/defer.c-l"
+#line 31 "clc/emit/defer.c-l"
 /* #import text */
-#line 23 "clc/emit/defer.c-l"
+#line 32 "clc/emit/defer.c-l"
 /* #import ast */
-#line 24 "clc/emit/defer.c-l"
+#line 33 "clc/emit/defer.c-l"
 /* #import program */
-#line 25 "clc/emit/defer.c-l"
+#line 34 "clc/emit/defer.c-l"
+#include <stdio.h>
+#line 35 "clc/emit/defer.c-l"
+#include <stdlib.h>
+#line 36 "clc/emit/defer.c-l"
 #include <string.h>
+#line 56 "clc/emit/defer.c-l"
+    // A label of the function: the blocks it is in, outermost first, and
+    // in each which statement leads to it (its index there).
+    #define cl_module_emit_MAX_NEST 64
 #line 1 "clc/emit/emit.c-l"
 // emit: the C code of the files.
 //
@@ -24744,6 +24761,8 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
     // when used; a .h's copies need none).
     #define cl_module_emit_STATIC_COPY "static CL_UNUSED_ "
 typedef struct cl_module_emit_Scope cl_module_emit_Scope;
+typedef struct cl_module_emit_LabelAt cl_module_emit_LabelAt;
+typedef struct cl_module_emit_Flagged cl_module_emit_Flagged;
 typedef struct cl_module_emit_Emitter cl_module_emit_Emitter;
 typedef struct cl_module_emit_WriterCtx cl_module_emit_WriterCtx;
 typedef struct cl_module_emit_PName cl_module_emit_PName;
@@ -24751,6 +24770,10 @@ typedef struct cl_module_emit_Need cl_module_emit_Need;
 typedef struct cl_module_emit_Elem cl_module_emit_Elem;
 typedef struct cl_module_emit_Piece cl_module_emit_Piece;
 typedef struct cl_module_emit_Order cl_module_emit_Order;
+typedef struct cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap;
+typedef struct cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap;
+typedef struct slice__cl_module_emit_LabelAt slice__cl_module_emit_LabelAt;
+typedef struct slice__cl_module_emit_Flagged slice__cl_module_emit_Flagged;
 typedef struct slice__cl_module_emit_PName slice__cl_module_emit_PName;
 typedef struct slice__cl_module_emit_Need slice__cl_module_emit_Need;
 typedef struct slice__cl_module_emit_Emitter slice__cl_module_emit_Emitter;
@@ -24764,25 +24787,57 @@ typedef struct cl_module_std_list_Head__cl_module_emit_Elem__0__cl_module_std_he
 typedef struct cl_module_std_list_Head__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_emit_Emitter__0__cl_module_std_heap_Heap;
 typedef struct cl_module_std_list_Head__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap;
 
-#line 29 "clc/emit/defer.c-l"
+#line 40 "clc/emit/defer.c-l"
     enum cl_module_emit_ScopeKind {
         cl_module_emit_SCOPE_BLOCK,       // a { } block; has defers
         cl_module_emit_SCOPE_LOOP,        // marks a loop: where break / continue stop
         cl_module_emit_SCOPE_SWITCH,      // marks a switch: where break stops
         cl_module_emit_SCOPE_DEFER_BODY,  // the deferred code itself: nothing goes past it
     }; typedef enum cl_module_emit_ScopeKind cl_module_emit_ScopeKind;
-#line 36 "clc/emit/defer.c-l"
+#line 47 "clc/emit/defer.c-l"
     // The blocks we are inside, innermost first (a linked list through
     // parent, on the C stack).
     struct cl_module_emit_Scope {
         cl_module_emit_ScopeKind kind;
         cl_module_emit_Scope *parent;
+        cl_module_ast_Node *block;                 // SCOPE_BLOCK: its { } node
         cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap defers;   // SCOPE_BLOCK: the defers so far, in order
     };
-#line 102 "clc/emit/defer.c-l"
+#line 59 "clc/emit/defer.c-l"
+    struct cl_module_emit_LabelAt {
+        cl_module_std_str_Str name;
+        cl_module_ast_Node *chain[64];
+        size_t at[64];
+        size_t depth;
+    };
+#line 67 "clc/emit/defer.c-l"
+    // A defer with a flag (see the top): the flag's C name.
+    struct cl_module_emit_Flagged {
+        cl_module_ast_Node *defer;
+        const char *flag;
+    };
+#line 63 "std/list.c-l"
+    struct cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap {
+        size_t cap;
+        
+    };
+#line 173 "clc/emit/defer.c-l"
     // Is s where this kind of jump stops? (break: loop or switch,
     // continue: loop, return: the function)
     enum cl_module_emit_Jump { cl_module_emit_JUMP_END_OF_BLOCK, cl_module_emit_JUMP_BREAK, cl_module_emit_JUMP_CONTINUE, cl_module_emit_JUMP_RETURN }; typedef enum cl_module_emit_Jump cl_module_emit_Jump;
+#line 63 "std/list.c-l"
+    struct cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap {
+        size_t cap;
+        
+    };
+#line 1 "<clc slices>"
+    struct slice__cl_module_emit_LabelAt { cl_module_emit_LabelAt *ptr; size_t len; };
+#line 54 "std/list.c-l"
+typedef slice__cl_module_emit_LabelAt cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap;
+#line 1 "<clc slices>"
+    struct slice__cl_module_emit_Flagged { cl_module_emit_Flagged *ptr; size_t len; };
+#line 54 "std/list.c-l"
+typedef slice__cl_module_emit_Flagged cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap;
 #line 45 "clc/emit/emit.c-l"
 // node.flags used by the emitter (ast's own are 256 and up)
 enum {
@@ -24968,32 +25023,74 @@ typedef slice__cl_module_emit_Piece cl_module_std_list_List__cl_module_emit_Piec
         size_t cap;
         
     };
-#line 45 "clc/emit/defer.c-l"
-    static void cl_module_emit_check_no_goto(cl_module_emit_Emitter *e, cl_module_ast_Node *n);
-#line 55 "clc/emit/defer.c-l"
+#line 162 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, cl_module_emit_LabelAt x);
+#line 135 "std/list.c-l"
+static inline size_t cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l);
+#line 115 "std/list.c-l"
+    static _Bool cl_module_std_list_grow_one__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *l);
+#line 71 "std/list.c-l"
+    static inline cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_emit_LabelAt *items);
+#line 153 "std/list.c-l"
+cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, size_t n);
+#line 82 "std/list.c-l"
+    static cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, size_t n);
+#line 75 "std/list.c-l"
+    static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l);
+#line 73 "clc/emit/defer.c-l"
+    static void cl_module_emit_collect_labels(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_LabelAt *path);
+#line 96 "clc/emit/defer.c-l"
+    static size_t cl_module_emit_defers_before(cl_module_ast_Node *b, size_t at);
+#line 104 "clc/emit/defer.c-l"
+    static const char *cl_module_emit_flag_of(cl_module_ast_Node *defer);
+#line 112 "clc/emit/defer.c-l"
     static void cl_module_emit_check_defer_body(cl_module_emit_Emitter *e, cl_module_ast_Node *n, bool in_loop, bool in_switch);
-#line 80 "clc/emit/defer.c-l"
+#line 140 "clc/emit/defer.c-l"
     static bool cl_module_emit_ends_with_jump(cl_module_ast_Node *n);
-#line 86 "clc/emit/defer.c-l"
+#line 146 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_copy(cl_module_emit_Emitter *e, cl_module_ast_Node *defer);
-#line 106 "clc/emit/defer.c-l"
+#line 157 "clc/emit/defer.c-l"
+    static void cl_module_emit_emit_copy_body(cl_module_emit_Emitter *e, cl_module_ast_Node *defer);
+#line 177 "clc/emit/defer.c-l"
     static bool cl_module_emit_stops_at(cl_module_emit_Scope *s, cl_module_emit_Jump jump);
-#line 114 "clc/emit/defer.c-l"
+#line 185 "clc/emit/defer.c-l"
     static bool cl_module_emit_has_defers_to_run(cl_module_emit_Scope *s, cl_module_emit_Jump jump);
-#line 124 "clc/emit/defer.c-l"
+#line 195 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_defers(cl_module_emit_Emitter *e, cl_module_emit_Scope *s, cl_module_emit_Jump jump, unsigned line);
-#line 133 "clc/emit/defer.c-l"
+#line 204 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_defer_return(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope);
-#line 189 "clc/emit/defer.c-l"
+#line 260 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_jump(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope, cl_module_emit_Jump jump);
-#line 202 "clc/emit/defer.c-l"
+#line 273 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_block(cl_module_emit_Emitter *e, cl_module_ast_Node *block, cl_module_emit_Scope *parent);
-#line 245 "clc/emit/defer.c-l"
+#line 318 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_with_kids(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope, size_t first_stmt_kid,
                         cl_module_emit_ScopeKind marker);
-#line 270 "clc/emit/defer.c-l"
+#line 344 "clc/emit/defer.c-l"
+    static void cl_module_emit_emit_goto(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope);
+#line 162 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, cl_module_emit_Flagged x);
+#line 135 "std/list.c-l"
+static inline size_t cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l);
+#line 115 "std/list.c-l"
+    static _Bool cl_module_std_list_grow_one__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *l);
+#line 71 "std/list.c-l"
+    static inline cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_emit_Flagged *items);
+#line 153 "std/list.c-l"
+cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, size_t n);
+#line 82 "std/list.c-l"
+    static cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, size_t n);
+#line 75 "std/list.c-l"
+    static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l);
+#line 408 "clc/emit/defer.c-l"
+    static size_t cl_module_emit_switch_flags(cl_module_emit_Emitter *e, cl_module_ast_Node *sw);
+#line 439 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_stmt(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope);
-#line 311 "clc/emit/defer.c-l"
+#line 244 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l);
+#line 244 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l);
+#line 492 "clc/emit/defer.c-l"
 void cl_module_emit_emit_func_with_defer(cl_module_emit_Emitter *e, cl_module_ast_Node *func);
 #line 734 "clc/emit/emit.c-l"
     static _Bool cl_module_emit_is_rotate(cl_module_ast_Node *n, slice__cl_module_text_Token toks);
@@ -25338,6 +25435,14 @@ bool cl_module_emit_wrote_unused_mark();
 static bool cl_module_emit_has_line(cl_module_std_str_Str text, cl_module_std_str_Str line);
 #line 1214 "clc/emit/order.c-l"
 void cl_module_emit_emit_prelude(slice__cl_module_program_File_p files, cl_module_std_str_Buf *out);
+#line 485 "clc/emit/defer.c-l"
+// The function's labels (emit_func_with_defer fills them), its defers
+// with flags, and a count for the flags' names.
+static cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_emit_labels;
+#line 488 "clc/emit/defer.c-l"
+static cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_emit_flagged;
+#line 489 "clc/emit/defer.c-l"
+static int cl_module_emit_flag_count;
 #line 106 "clc/emit/emit.c-l"
     // Written at the top of the C output when the file uses <<< or >>>.
     // Every name here that starts with cl_ / CL_ gets the number of
@@ -25965,22 +26070,104 @@ static bool cl_module_emit_pow_used;
 // Some C written since the program started has CL_UNUSED_ (then the C
 // must define it, see add_static_copy).
 static bool cl_module_emit_unused_mark;
-#line 44 "clc/emit/defer.c-l"
-    // goto and labels are not supported together with defer yet.
-    static void cl_module_emit_check_no_goto(cl_module_emit_Emitter *e, cl_module_ast_Node *n) {
-        if (n->kind == cl_module_ast_GOTO || n->kind == cl_module_ast_LABEL) {
-            cl_module_emit_emit_error(e, n->first, "goto and labels can't be used in a function with defer "
-                       "(not supported yet)");
+#line 162 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, cl_module_emit_LabelAt x) {
+    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
+    l.ptr[l.len++] = x;
+    return l;
+}
+#line 135 "std/list.c-l"
+static inline size_t cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l) {
+    return l.ptr ? cl_module_std_list_head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
+}
+#line 115 "std/list.c-l"
+    static _Bool cl_module_std_list_grow_one__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *l) {
+        *l = cl_module_std_list_reserve__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(*l, l->len + 1);
+        return l->len < cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(*l);
+    }
+#line 71 "std/list.c-l"
+    static inline cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_emit_LabelAt *items) {
+        return (cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t))));
+    }
+#line 153 "std/list.c-l"
+cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, size_t n) {
+    size_t c = cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l);
+    if (n <= c) return l;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    l = cl_module_std_list_set_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l, c);
+    return l;
+}
+#line 82 "std/list.c-l"
+    static cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l, size_t n) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l);
+        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l.ptr) : NULL;
+        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_emit_LabelAt) : 0;
+        if (n == 0 && !a) {
+            if (block) cl_module_std_heap_free(a, block, old);
+            l.ptr = NULL;
+            return l;
+        }
+        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)))) / sizeof(cl_module_emit_LabelAt)) return l;
+        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t))) + n * sizeof(cl_module_emit_LabelAt));
+        if (!bigger) return l;
+        cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap *)bigger;
+        h->cap = n;
+        (void)(a);
+        l.ptr = (cl_module_emit_LabelAt *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_LabelAt) > 2 * sizeof(size_t) ? alignof(cl_module_emit_LabelAt) : 2 * sizeof(size_t))));
+        return l;
+    }
+#line 75 "std/list.c-l"
+    static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l) {
+        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
+    }
+#line 73 "clc/emit/defer.c-l"
+    static void cl_module_emit_collect_labels(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_LabelAt *path) {
+        if (n->kind == cl_module_ast_BLOCK) {
+            if (path->depth == 64) return;
+            size_t d = path->depth++;
+            path->chain[d] = n;
+            for (size_t i = 0; i < n->kids.len; i++) {
+                path->at[d] = i;
+                cl_module_emit_collect_labels(e, n->kids.ptr[i], path);
+            }
+            path->depth--;
             return;
         }
-        for (size_t i = 0; i < n->kids.len; i++) cl_module_emit_check_no_goto(e, n->kids.ptr[i]);
+        if (n->kind == cl_module_ast_LABEL) {
+            cl_module_emit_LabelAt l = *path;
+            l.name = e->toks.ptr[n->name].text;
+            cl_module_emit_labels = cl_module_std_list_push__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_emit_labels, l);
+            return;
+        }
+        if (n->kind == cl_module_ast_DEFER) return;     // (its body is its own)
+        for (size_t i = 0; i < n->kids.len; i++) cl_module_emit_collect_labels(e, n->kids.ptr[i], path);
     }
-#line 54 "clc/emit/defer.c-l"
+#line 95 "clc/emit/defer.c-l"
+    // How many defers come before statement at in block b (directly in it)?
+    static size_t cl_module_emit_defers_before(cl_module_ast_Node *b, size_t at) {
+        size_t n = 0;
+        for (size_t i = 0; i < at && i < b->kids.len; i++) {
+            if (b->kids.ptr[i]->kind == cl_module_ast_DEFER) n++;
+        }
+        return n;
+    }
+#line 104 "clc/emit/defer.c-l"
+    static const char *cl_module_emit_flag_of(cl_module_ast_Node *defer) {
+        for (size_t i = 0; i < cl_module_emit_flagged.len; i++) {
+            if (cl_module_emit_flagged.ptr[i].defer == defer) return cl_module_emit_flagged.ptr[i].flag;
+        }
+        return NULL;
+    }
+#line 111 "clc/emit/defer.c-l"
     // The deferred code must not jump out of itself.
     static void cl_module_emit_check_defer_body(cl_module_emit_Emitter *e, cl_module_ast_Node *n, bool in_loop, bool in_switch) {
         switch (n->kind) {
         case cl_module_ast_RETURN:
             cl_module_emit_emit_error(e, n->first, "return can't be used inside defer");
+            return;
+        case cl_module_ast_GOTO:
+            cl_module_emit_emit_error(e, n->first, "goto can't be used inside defer");
             return;
         case cl_module_ast_BREAK:
             if (!in_loop && !in_switch) cl_module_emit_emit_error(e, n->first, "break would jump out of the defer");
@@ -26001,14 +26188,25 @@ static bool cl_module_emit_unused_mark;
         }
         for (size_t i = 0; i < n->kids.len; i++) cl_module_emit_check_defer_body(e, n->kids.ptr[i], in_loop, in_switch);
     }
-#line 80 "clc/emit/defer.c-l"
+#line 140 "clc/emit/defer.c-l"
     static bool cl_module_emit_ends_with_jump(cl_module_ast_Node *n) {
         return n->kind == cl_module_ast_RETURN || n->kind == cl_module_ast_BREAK || n->kind == cl_module_ast_CONTINUE ||
                n->kind == cl_module_ast_GOTO;
     }
-#line 85 "clc/emit/defer.c-l"
+#line 145 "clc/emit/defer.c-l"
     // Writes one copy of the deferred statement.
     static void cl_module_emit_emit_copy(cl_module_emit_Emitter *e, cl_module_ast_Node *defer) {
+        const char *flag = cl_module_emit_flag_of(defer);
+        if (flag) {                                // if it ran: if (cl_defer_1) { ... }
+            *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char("if (", sizeof("if (") - 1, 0, SIZE_MAX));
+            *(e->out) = cl_module_std_str_add(*(e->out), cl_module_std_str_from_c(flag));
+            *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char(") {", sizeof(") {") - 1, 0, SIZE_MAX));
+        }
+        cl_module_emit_emit_copy_body(e, defer);
+        if (flag) *(e->out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*(e->out), '}');
+    }
+#line 157 "clc/emit/defer.c-l"
+    static void cl_module_emit_emit_copy_body(cl_module_emit_Emitter *e, cl_module_ast_Node *defer) {
         cl_module_ast_Node *body = defer->kids.ptr[0];
         const cl_module_text_Token *first = &e->toks.ptr[body->first];
         // #line so errors in the copy point at the defer, and spaces so
@@ -26023,14 +26221,14 @@ static bool cl_module_emit_unused_mark;
         cl_module_emit_copy_tokens(e, body->last + 1, defer->last + 1);   // the ; if any
         e->pos = saved;
     }
-#line 106 "clc/emit/defer.c-l"
+#line 177 "clc/emit/defer.c-l"
     static bool cl_module_emit_stops_at(cl_module_emit_Scope *s, cl_module_emit_Jump jump) {
         if (s->kind == cl_module_emit_SCOPE_DEFER_BODY) return true;
         if (jump == cl_module_emit_JUMP_BREAK) return s->kind == cl_module_emit_SCOPE_LOOP || s->kind == cl_module_emit_SCOPE_SWITCH;
         if (jump == cl_module_emit_JUMP_CONTINUE) return s->kind == cl_module_emit_SCOPE_LOOP;
         return false;
     }
-#line 113 "clc/emit/defer.c-l"
+#line 184 "clc/emit/defer.c-l"
     // Does this jump leave a block that has defers?
     static bool cl_module_emit_has_defers_to_run(cl_module_emit_Scope *s, cl_module_emit_Jump jump) {
         if (jump == cl_module_emit_JUMP_END_OF_BLOCK) return s->defers.len > 0;
@@ -26039,7 +26237,7 @@ static bool cl_module_emit_unused_mark;
         }
         return false;
     }
-#line 122 "clc/emit/defer.c-l"
+#line 193 "clc/emit/defer.c-l"
     // Writes the copies for a jump, innermost block first, each block's
     // defers last-first. Then a #line back to line.
     static void cl_module_emit_emit_defers(cl_module_emit_Emitter *e, cl_module_emit_Scope *s, cl_module_emit_Jump jump, unsigned line) {
@@ -26049,7 +26247,7 @@ static bool cl_module_emit_unused_mark;
         }
         cl_module_emit_add_line_mark(e, line);
     }
-#line 132 "clc/emit/defer.c-l"
+#line 203 "clc/emit/defer.c-l"
     // return;   return x;
     static void cl_module_emit_emit_defer_return(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope) {
         if (!cl_module_emit_has_defers_to_run(scope, cl_module_emit_JUMP_RETURN)) {
@@ -26105,7 +26303,7 @@ static bool cl_module_emit_unused_mark;
             cl_module_emit_add_internal(e, "ret; }");
         }
     }
-#line 188 "clc/emit/defer.c-l"
+#line 259 "clc/emit/defer.c-l"
     // break;  continue;
     static void cl_module_emit_emit_jump(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope, cl_module_emit_Jump jump) {
         if (!cl_module_emit_has_defers_to_run(scope, jump)) {
@@ -26119,11 +26317,12 @@ static bool cl_module_emit_unused_mark;
         cl_module_std_str_Str last = e->toks.ptr[n->last].text;
         e->pos = last.ptr + last.len;
     }
-#line 202 "clc/emit/defer.c-l"
+#line 273 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_block(cl_module_emit_Emitter *e, cl_module_ast_Node *block, cl_module_emit_Scope *parent) {
         cl_module_emit_Scope s = {};
         s.kind = cl_module_emit_SCOPE_BLOCK;
         s.parent = parent;
+        s.block = block;
         size_t next = block->first;
         cl_module_ast_Node *last_stmt = NULL;
         for (size_t i = 0; i < block->kids.len; i++) {
@@ -26136,15 +26335,16 @@ static bool cl_module_emit_unused_mark;
                 // the lines after it keep their numbers.
                 cl_module_std_str_Str lt = e->toks.ptr[kid->last].text;
                 const char *end = lt.ptr + lt.len;
+                const char *flag = cl_module_emit_flag_of(kid);
+                if (flag) {                        // (a case after it: it ran)
+                    *(e->out) = cl_module_std_str_add(*(e->out), cl_module_std_str_from_c(flag));
+                    *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char(" = 1;", sizeof(" = 1;") - 1, 0, SIZE_MAX));
+                }
                 for (const char *c = e->pos; c < end; c++) {
                     if (*c == '\n') *(e->out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*(e->out), '\n');
                 }
                 e->pos = end;
             } else {
-                if (s.defers.len && (kid->kind == cl_module_ast_CASE || kid->kind == cl_module_ast_DEFAULT)) {
-                    cl_module_emit_emit_error(e, kid->first, "case/default after a defer in the same block is "
-                               "not supported (put the case's code in its own { })");
-                }
                 cl_module_emit_emit_stmt(e, kid, &s);
             }
             next = kid->last + 1;
@@ -26159,7 +26359,7 @@ static bool cl_module_emit_unused_mark;
         cl_module_emit_copy_tokens(e, block->last, block->last + 1);
         s.defers = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(s.defers);
     }
-#line 242 "clc/emit/defer.c-l"
+#line 315 "clc/emit/defer.c-l"
     // Writes n; kids that are statements go through emit_stmt (inside a
     // loop / switch marker if marker is not SCOPE_BLOCK), the rest through
     // emit_node.
@@ -26187,9 +26387,159 @@ static bool cl_module_emit_unused_mark;
         cl_module_emit_copy_tokens(e, next, n->last + 1);
         if (block) cl_module_emit_emit_for_end(e, n);
     }
-#line 270 "clc/emit/defer.c-l"
+#line 343 "clc/emit/defer.c-l"
+    // goto L: the defers of the blocks it leaves (see the top).
+    static void cl_module_emit_emit_goto(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope) {
+        if (n->name == SIZE_MAX) {
+            cl_module_emit_emit_error(e, n->first, "goto *p can't be used in a function with defer (where it "
+                       "goes isn't known)");
+            return;
+        }
+        cl_module_std_str_Str name = e->toks.ptr[n->name].text;
+        cl_module_emit_LabelAt *l = NULL;
+        for (size_t i = 0; i < cl_module_emit_labels.len && !l; i++) {
+            if (cl_module_std_str_eq(cl_module_emit_labels.ptr[i].name, name)) l = &cl_module_emit_labels.ptr[i];
+        }
+        if (!l) {                                  // (C says it: no such label)
+            cl_module_emit_emit_node(e, n);
+            return;
+        }
+        // the goto's blocks, outermost first
+        cl_module_emit_Scope *chain[64];
+        size_t depth = 0;
+        for (cl_module_emit_Scope *s = scope; s; s = s->parent) {
+            if (s->kind == cl_module_emit_SCOPE_BLOCK && depth < 64) chain[depth++] = s;
+        }
+        for (size_t i = 0; i < depth / 2; i++) {
+            cl_module_emit_Scope *t = chain[i];
+            chain[i] = chain[depth - 1 - i];
+            chain[depth - 1 - i] = t;
+        }
+        size_t common = 0;                         // blocks both are in
+        while (common < depth && common < l->depth && chain[common]->block == l->chain[common]) common++;
+        if (common == 0) {
+            cl_module_emit_emit_node(e, n);
+            return;
+        }
+        cl_module_emit_Scope *c = chain[common - 1];              // the innermost of them
+        if (cl_module_emit_defers_before(c->block, l->at[common - 1]) != c->defers.len) {
+            cl_module_emit_emit_error(e, n->first, "this goto jumps over a defer in its block (forward it would "
+                       "skip it, back it would run it twice)");
+            return;
+        }
+        for (size_t k = common; k < l->depth; k++) {
+            if (cl_module_emit_defers_before(l->chain[k], l->at[k])) {
+                cl_module_emit_emit_error(e, n->first, "this goto jumps into a block past its defer");
+                return;
+            }
+        }
+        bool any = false;
+        for (size_t k = common; k < depth; k++) any = any || chain[k]->defers.len;
+        if (!any) {
+            cl_module_emit_emit_node(e, n);
+            return;
+        }
+        cl_module_emit_copy_to(e, e->toks.ptr[n->first].text.ptr);
+        *(e->out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*(e->out), '{');
+        for (size_t k = depth; k > common; k--) {  // innermost first, each last-first
+            cl_module_emit_Scope *s = chain[k - 1];
+            for (size_t i = s->defers.len; i > 0; i--) cl_module_emit_emit_copy(e, s->defers.ptr[i - 1]);
+        }
+        cl_module_emit_add_line_mark(e, cl_module_emit_line_after(e, n->last));
+        cl_module_emit_copy_tokens(e, n->first, n->last + 1);
+        *(e->out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*(e->out), '}');
+    }
+#line 162 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, cl_module_emit_Flagged x) {
+    if (cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l)) && !cl_module_std_list_grow_one__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(&l)) return l;   // no memory
+    l.ptr[l.len++] = x;
+    return l;
+}
+#line 135 "std/list.c-l"
+static inline size_t cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l) {
+    return l.ptr ? cl_module_std_list_head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l.ptr)->cap : 0;
+}
+#line 115 "std/list.c-l"
+    static _Bool cl_module_std_list_grow_one__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *l) {
+        *l = cl_module_std_list_reserve__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(*l, l->len + 1);
+        return l->len < cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(*l);
+    }
+#line 71 "std/list.c-l"
+    static inline cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *cl_module_std_list_head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_emit_Flagged *items) {
+        return (cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *)((char *)items - ((sizeof(cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t))));
+    }
+#line 153 "std/list.c-l"
+cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, size_t n) {
+    size_t c = cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l);
+    if (n <= c) return l;
+    if (!c) c = 8;
+    while (c < n) c = c > SIZE_MAX / 2 ? n : c * 2;
+    l = cl_module_std_list_set_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l, c);
+    return l;
+}
+#line 82 "std/list.c-l"
+    static cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l, size_t n) {
+        cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l);
+        char *block = l.ptr ? (char *)cl_module_std_list_head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l.ptr) : NULL;
+        size_t old = l.ptr ? ((sizeof(cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t))) + cl_module_std_list_cap__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(l) * sizeof(cl_module_emit_Flagged) : 0;
+        if (n == 0 && !a) {
+            if (block) cl_module_std_heap_free(a, block, old);
+            l.ptr = NULL;
+            return l;
+        }
+        if (n > (SIZE_MAX - ((sizeof(cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)))) / sizeof(cl_module_emit_Flagged)) return l;
+        char *bigger = cl_module_std_heap_grow(a, block, old, ((sizeof(cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t))) + n * sizeof(cl_module_emit_Flagged));
+        if (!bigger) return l;
+        cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *h = (cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap *)bigger;
+        h->cap = n;
+        (void)(a);
+        l.ptr = (cl_module_emit_Flagged *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_emit_Flagged__0__cl_module_std_heap_Heap) + (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t)) * (alignof(cl_module_emit_Flagged) > 2 * sizeof(size_t) ? alignof(cl_module_emit_Flagged) : 2 * sizeof(size_t))));
+        return l;
+    }
+#line 75 "std/list.c-l"
+    static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l) {
+        return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
+    }
+#line 405 "clc/emit/defer.c-l"
+    // switch (x) { ... }: its defers with a case after them get flags,
+    // declared before it: { unsigned char cl_defer_1 = 0; switch ... }.
+    // How many it declared.
+    static size_t cl_module_emit_switch_flags(cl_module_emit_Emitter *e, cl_module_ast_Node *sw) {
+        cl_module_ast_Node *body = sw->kids.len > 1 ? sw->kids.ptr[1] : NULL;
+        if (!body || body->kind != cl_module_ast_BLOCK) return 0;
+        size_t made = 0;
+        for (size_t i = 0; i < body->kids.len; i++) {
+            if (body->kids.ptr[i]->kind != cl_module_ast_DEFER) continue;
+            bool case_after = false;
+            for (size_t k = i + 1; k < body->kids.len && !case_after; k++) {
+                case_after = body->kids.ptr[k]->kind == cl_module_ast_CASE || body->kids.ptr[k]->kind == cl_module_ast_DEFAULT;
+            }
+            if (!case_after) continue;
+            char name[64];
+            snprintf(name, sizeof name, "%sdefer_%d", "cl_24926735146765970685_", ++cl_module_emit_flag_count);
+            size_t len = strlen(name);
+            char *kept = malloc(len + 1);          // (a few bytes, kept for the run)
+            memcpy(kept, name, len + 1);
+            cl_module_emit_Flagged f = { body->kids.ptr[i], kept };
+            cl_module_emit_flagged = cl_module_std_list_push__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_emit_flagged, f);
+            if (made++ == 0) {
+                cl_module_emit_copy_to(e, e->toks.ptr[sw->first].text.ptr);
+                *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char("{ unsigned char ", sizeof("{ unsigned char ") - 1, 0, SIZE_MAX));
+            } else {
+                *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
+            }
+            *(e->out) = cl_module_std_str_add(*(e->out), cl_module_std_str_from_c(name));
+            *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char(" = 0", sizeof(" = 0") - 1, 0, SIZE_MAX));
+        }
+        if (made) *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char("; ", sizeof("; ") - 1, 0, SIZE_MAX));
+        return made;
+    }
+#line 439 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_stmt(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope) {
         switch (n->kind) {
+        case cl_module_ast_GOTO:
+            cl_module_emit_emit_goto(e, n, scope);
+            return;
         case cl_module_ast_BLOCK:
             cl_module_emit_emit_block(e, n, scope);
             return;
@@ -26217,19 +26567,35 @@ static bool cl_module_emit_unused_mark;
         case cl_module_ast_FOR:                          // for (a; b; c) body
             cl_module_emit_emit_with_kids(e, n, scope, 3, cl_module_emit_SCOPE_LOOP);
             return;
-        case cl_module_ast_SWITCH:                       // switch (x) body
+        case cl_module_ast_SWITCH: {                     // switch (x) body
+            size_t flags = cl_module_emit_switch_flags(e, n);
             cl_module_emit_emit_with_kids(e, n, scope, 1, cl_module_emit_SCOPE_SWITCH);
+            if (flags) *(e->out) = cl_module_std_str_add(*(e->out), slice_of__const_char(" }", sizeof(" }") - 1, 0, SIZE_MAX));
             return;
+        }
         default:                               // declarations, expressions, ...
             cl_module_emit_emit_node(e, n);
             return;
         }
     }
-#line 310 "clc/emit/defer.c-l"
+#line 244 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l) {
+    l.len = 0;
+    return l;
+}
+#line 244 "std/list.c-l"
+static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l) {
+    l.len = 0;
+    return l;
+}
+#line 491 "clc/emit/defer.c-l"
 // Writes a function that uses defer.
 void cl_module_emit_emit_func_with_defer(cl_module_emit_Emitter *e, cl_module_ast_Node *func) {
     cl_module_ast_Node *body = func->kids.ptr[0];
-    cl_module_emit_check_no_goto(e, body);
+    cl_module_emit_labels = cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_emit_labels);
+    cl_module_emit_flagged = cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_emit_flagged);
+    cl_module_emit_LabelAt path = {};
+    cl_module_emit_collect_labels(e, body, &path);
     cl_module_emit_emit_head(e, func, cl_module_emit_head_opts(e));
     cl_module_ast_Node *outer = e->func;
     e->func = func;

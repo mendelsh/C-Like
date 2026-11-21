@@ -1,1 +1,0 @@
-tests/errors/defer_case.c-l:6:5: error: case/default after a defer in the same block is not supported (put the case's code in its own { })

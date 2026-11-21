@@ -12,9 +12,18 @@
 // Each copy starts with a #line, so C errors in it point at the defer
 // line; a #line after the copies goes back to the right line.
 //
-// Not supported yet (an error): goto and labels in a function with defer,
-// defer not directly inside { }, return / goto / break / continue that
-// jump out of the deferred code, and case: after a defer in a switch.
+// goto L: the defers of the blocks it leaves, innermost first (step 81).
+// It may not cross a defer in a block it doesn't leave: jumping over one
+// (its copies would run code that never ran), into a block past one, or
+// back over one (it would have to run twice): an error. goto *p: an error.
+//
+// case: after a defer in the same switch block (step 81): coming in at
+// that case skips the defer, so it gets a flag, set where it is (declared
+// before the switch: a declaration inside it isn't run), and its copies
+// run only if the flag is set.
+//
+// Not supported (an error): defer not directly inside { }, return / goto
+// / break / continue that jump out of the deferred code.
 #module emit
 
 #import std/str
@@ -22,6 +31,8 @@
 #import text
 #import ast
 #import program
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static {
@@ -38,17 +49,63 @@ static {
     struct Scope {
         ScopeKind kind;
         Scope *parent;
+        ast.Node *block;                 // SCOPE_BLOCK: its { } node
         [ast.Node *]list.List defers;   // SCOPE_BLOCK: the defers so far, in order
     };
 
-    // goto and labels are not supported together with defer yet.
-    void check_no_goto(Emitter *e, ast.Node *n) {
-        if (n.kind == ast.GOTO || n.kind == ast.LABEL) {
-            emit_error(e, n.first, "goto and labels can't be used in a function with defer "
-                       "(not supported yet)");
+    // A label of the function: the blocks it is in, outermost first, and
+    // in each which statement leads to it (its index there).
+    #define MAX_NEST 64
+    struct LabelAt {
+        str.Str name;
+        ast.Node *chain[MAX_NEST];
+        size_t at[MAX_NEST];
+        size_t depth;
+    };
+
+
+    // A defer with a flag (see the top): the flag's C name.
+    struct Flagged {
+        ast.Node *defer;
+        const char *flag;
+    };
+
+    void collect_labels(Emitter *e, ast.Node *n, LabelAt *path) {
+        if (n.kind == ast.BLOCK) {
+            if (path.depth == MAX_NEST) return;
+            size_t d = path.depth++;
+            path.chain[d] = n;
+            for (size_t i = 0; i < n.kids.len; i++) {
+                path.at[d] = i;
+                collect_labels(e, n.kids[i], path);
+            }
+            path.depth--;
             return;
         }
-        for (size_t i = 0; i < n.kids.len; i++) check_no_goto(e, n.kids[i]);
+        if (n.kind == ast.LABEL) {
+            LabelAt l = *path;
+            l.name = e.toks[n.name].text;
+            labels.push(l);
+            return;
+        }
+        if (n.kind == ast.DEFER) return;     // (its body is its own)
+        for (size_t i = 0; i < n.kids.len; i++) collect_labels(e, n.kids[i], path);
+    }
+
+    // How many defers come before statement at in block b (directly in it)?
+    size_t defers_before(ast.Node *b, size_t at) {
+        size_t n = 0;
+        for (size_t i = 0; i < at && i < b.kids.len; i++) {
+            if (b.kids[i].kind == ast.DEFER) n++;
+        }
+        return n;
+    }
+
+    const char *flag_of(ast.Node *defer) {
+        for (size_t i = 0; i < flagged.len; i++) {
+            if (flagged[i].defer == defer) return flagged[i].flag;
+        }
+        return NULL;
     }
 
     // The deferred code must not jump out of itself.
@@ -56,6 +113,9 @@ static {
         switch (n.kind) {
         case ast.RETURN:
             emit_error(e, n.first, "return can't be used inside defer");
+            return;
+        case ast.GOTO:
+            emit_error(e, n.first, "goto can't be used inside defer");
             return;
         case ast.BREAK:
             if (!in_loop && !in_switch) emit_error(e, n.first, "break would jump out of the defer");
@@ -84,6 +144,17 @@ static {
 
     // Writes one copy of the deferred statement.
     void emit_copy(Emitter *e, ast.Node *defer) {
+        const char *flag = flag_of(defer);
+        if (flag) {                                // if it ran: if (cl_defer_1) { ... }
+            e.out.add("if (");
+            e.out.add(str.from_c(flag));
+            e.out.add(") {");
+        }
+        emit_copy_body(e, defer);
+        if (flag) e.out.push('}');
+    }
+
+    void emit_copy_body(Emitter *e, ast.Node *defer) {
         ast.Node *body = defer.kids[0];
         const text.Token *first = &e.toks[body.first];
         // #line so errors in the copy point at the defer, and spaces so
@@ -203,6 +274,7 @@ static {
         Scope s = {};
         s.kind = SCOPE_BLOCK;
         s.parent = parent;
+        s.block = block;
         size_t next = block.first;
         ast.Node *last_stmt = NULL;
         for (size_t i = 0; i < block.kids.len; i++) {
@@ -215,15 +287,16 @@ static {
                 // the lines after it keep their numbers.
                 str.Str lt = e.toks[kid.last].text;
                 const char *end = lt.ptr + lt.len;
+                const char *flag = flag_of(kid);
+                if (flag) {                        // (a case after it: it ran)
+                    e.out.add(str.from_c(flag));
+                    e.out.add(" = 1;");
+                }
                 for (const char *c = e.pos; c < end; c++) {
                     if (*c == '\n') e.out.push('\n');
                 }
                 e.pos = end;
             } else {
-                if (s.defers.len && (kid.kind == ast.CASE || kid.kind == ast.DEFAULT)) {
-                    emit_error(e, kid.first, "case/default after a defer in the same block is "
-                               "not supported (put the case's code in its own { })");
-                }
                 emit_stmt(e, kid, &s);
             }
             next = kid.last + 1;
@@ -267,8 +340,107 @@ static {
         if (block) emit_for_end(e, n);
     }
 
+    // goto L: the defers of the blocks it leaves (see the top).
+    void emit_goto(Emitter *e, ast.Node *n, Scope *scope) {
+        if (n.name == NO_TOKEN) {
+            emit_error(e, n.first, "goto *p can't be used in a function with defer (where it "
+                       "goes isn't known)");
+            return;
+        }
+        str.Str name = e.toks[n.name].text;
+        LabelAt *l = NULL;
+        for (size_t i = 0; i < labels.len && !l; i++) {
+            if (str.eq(labels[i].name, name)) l = &labels[i];
+        }
+        if (!l) {                                  // (C says it: no such label)
+            emit_node(e, n);
+            return;
+        }
+        // the goto's blocks, outermost first
+        Scope *chain[MAX_NEST];
+        size_t depth = 0;
+        for (Scope *s = scope; s; s = s.parent) {
+            if (s.kind == SCOPE_BLOCK && depth < MAX_NEST) chain[depth++] = s;
+        }
+        for (size_t i = 0; i < depth / 2; i++) {
+            Scope *t = chain[i];
+            chain[i] = chain[depth - 1 - i];
+            chain[depth - 1 - i] = t;
+        }
+        size_t common = 0;                         // blocks both are in
+        while (common < depth && common < l.depth && chain[common].block == l.chain[common]) common++;
+        if (common == 0) {
+            emit_node(e, n);
+            return;
+        }
+        Scope *c = chain[common - 1];              // the innermost of them
+        if (defers_before(c.block, l.at[common - 1]) != c.defers.len) {
+            emit_error(e, n.first, "this goto jumps over a defer in its block (forward it would "
+                       "skip it, back it would run it twice)");
+            return;
+        }
+        for (size_t k = common; k < l.depth; k++) {
+            if (defers_before(l.chain[k], l.at[k])) {
+                emit_error(e, n.first, "this goto jumps into a block past its defer");
+                return;
+            }
+        }
+        bool any = false;
+        for (size_t k = common; k < depth; k++) any = any || chain[k].defers.len;
+        if (!any) {
+            emit_node(e, n);
+            return;
+        }
+        copy_to(e, e.toks[n.first].text.ptr);
+        e.out.push('{');
+        for (size_t k = depth; k > common; k--) {  // innermost first, each last-first
+            Scope *s = chain[k - 1];
+            for (size_t i = s.defers.len; i > 0; i--) emit_copy(e, s.defers[i - 1]);
+        }
+        add_line_mark(e, line_after(e, n.last));
+        copy_tokens(e, n.first, n.last + 1);
+        e.out.push('}');
+    }
+
+    // switch (x) { ... }: its defers with a case after them get flags,
+    // declared before it: { unsigned char cl_defer_1 = 0; switch ... }.
+    // How many it declared.
+    size_t switch_flags(Emitter *e, ast.Node *sw) {
+        ast.Node *body = sw.kids.len > 1 ? sw.kids[1] : NULL;
+        if (!body || body.kind != ast.BLOCK) return 0;
+        size_t made = 0;
+        for (size_t i = 0; i < body.kids.len; i++) {
+            if (body.kids[i].kind != ast.DEFER) continue;
+            bool case_after = false;
+            for (size_t k = i + 1; k < body.kids.len && !case_after; k++) {
+                case_after = body.kids[k].kind == ast.CASE || body.kids[k].kind == ast.DEFAULT;
+            }
+            if (!case_after) continue;
+            char name[64];
+            snprintf(name, sizeof name, "%sdefer_%d", PREFIX, ++flag_count);
+            size_t len = strlen(name);
+            char *kept = malloc(len + 1);          // (a few bytes, kept for the run)
+            memcpy(kept, name, len + 1);
+            Flagged f = { body.kids[i], kept };
+            flagged.push(f);
+            if (made++ == 0) {
+                copy_to(e, e.toks[sw.first].text.ptr);
+                e.out.add("{ unsigned char ");
+            } else {
+                e.out.add(", ");
+            }
+            e.out.add(str.from_c(name));
+            e.out.add(" = 0");
+        }
+        if (made) e.out.add("; ");
+        return made;
+    }
+
     void emit_stmt(Emitter *e, ast.Node *n, Scope *scope) {
         switch (n.kind) {
+        case ast.GOTO:
+            emit_goto(e, n, scope);
+            return;
         case ast.BLOCK:
             emit_block(e, n, scope);
             return;
@@ -296,9 +468,12 @@ static {
         case ast.FOR:                          // for (a; b; c) body
             emit_with_kids(e, n, scope, 3, SCOPE_LOOP);
             return;
-        case ast.SWITCH:                       // switch (x) body
+        case ast.SWITCH: {                     // switch (x) body
+            size_t flags = switch_flags(e, n);
             emit_with_kids(e, n, scope, 1, SCOPE_SWITCH);
+            if (flags) e.out.add(" }");
             return;
+        }
         default:                               // declarations, expressions, ...
             emit_node(e, n);
             return;
@@ -307,10 +482,19 @@ static {
 
 }
 
+// The function's labels (emit_func_with_defer fills them), its defers
+// with flags, and a count for the flags' names.
+static [LabelAt]list.List labels;
+static [Flagged]list.List flagged;
+static int flag_count;
+
 // Writes a function that uses defer.
 void emit_func_with_defer(Emitter *e, ast.Node *func) {
     ast.Node *body = func.kids[0];
-    check_no_goto(e, body);
+    labels.clear();
+    flagged.clear();
+    LabelAt path = {};
+    collect_labels(e, body, &path);
     emit_head(e, func, head_opts(e));
     ast.Node *outer = e.func;
     e.func = func;

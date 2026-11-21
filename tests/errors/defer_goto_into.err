@@ -1,0 +1,1 @@
+tests/errors/defer_goto_into.c-l:3:5: error: this goto jumps into a block past its defer

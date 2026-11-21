@@ -1,0 +1,1 @@
+tests/errors/defer_goto_back.c-l:5:14: error: this goto jumps over a defer in its block (forward it would skip it, back it would run it twice)

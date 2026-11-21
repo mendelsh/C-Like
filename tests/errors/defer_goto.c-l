@@ -1,7 +1,7 @@
 void g(void);
 void f(void) {
-    defer g();
     goto end;
+    defer g();
 end:
     ;
 }

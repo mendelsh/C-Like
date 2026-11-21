@@ -1,0 +1,55 @@
+// defer with goto and with case (step 81): a goto runs the defers of the
+// blocks it leaves; a case after a defer in a switch runs it only if it
+// was reached.
+#include <stdio.h>
+
+static int leave(int x) {
+    int r = 0;
+    {
+        defer printf("  A\n");
+        if (x == 1) goto out;                   // leaves one block: A
+        {
+            defer printf("  B\n");
+            if (x == 2) goto out;               // leaves two: B, then A
+            printf("  inner\n");
+        }
+    }
+    r = 1;
+out:
+    printf("  out %d\n", r);
+    return r;
+}
+
+static void count(int n) {
+    int i = 0;
+again:                                          // back, no defer crossed
+    i++;
+    if (i < n) goto again;
+    defer printf("  counted %d\n", i);
+}
+
+static void pick(int n) {
+    switch (n) {
+    case 1:
+        defer printf("  d1\n");                 // runs only when case 1 ran
+        printf("  one\n");
+    case 2:
+        printf("  two\n");
+        break;
+    default:
+        printf("  other\n");
+    }
+}
+
+int main(void) {
+    for (int x = 0; x < 3; x++) {
+        printf("leave(%d):\n", x);
+        leave(x);
+    }
+    count(3);
+    for (int n = 1; n <= 3; n++) {
+        printf("pick(%d):\n", n);
+        pick(n);
+    }
+    return 0;
+}
