@@ -122,6 +122,9 @@ static {
     inline List after_take(List l) {
         if (SHRINK > 0) {
             size_t c = cap(l);
+            // (SHRINK > 0 ? SHRINK : 1, not SHRINK: only to quiet the C
+            // compiler, which warns "division by zero" for SHRINK = 0
+            // although this line is under if (SHRINK > 0))
             if (c > 16 && l.len <= c / (SHRINK > 0 ? SHRINK : 1)) {
                 l = set_cap(l, l.len * 2 > 16 ? l.len * 2 : 16);
             }

@@ -543,6 +543,10 @@ static {
     bool values_differ(const Type *p, const Type *a) {
         if (!p || !a || p.kind != TY_VALUE || a.kind != TY_VALUE) return false;
         str.Buf x = {}, y = {};
+        defer {
+            x.free();
+            y.free();
+        }
         value_text(p, true, &x);
         value_text(a, true, &y);
         bool whole = x.len && y.len;
@@ -552,8 +556,6 @@ static {
         while (i + 1 < x.len && x[i] == '0') i++;
         while (j + 1 < y.len && y[j] == '0') j++;
         bool differ = whole && !str.eq(x[i..x.len], y[j..y.len]);
-        x.free();
-        y.free();
         return differ;
     }
 
@@ -698,6 +700,7 @@ static {
                 if (!number) {
                     Type *a = expr_type(w, arg);
                     str.Buf pt = {};
+                    defer pt.free();
                     type_c_str(pat, &pt);
                     if (unknown(a)) {
                         // "T" for one type name, else "its types"
@@ -708,7 +711,6 @@ static {
                         snprintf(msg, sizeof msg, "%.*s: can't work out %s from %s (its type "
                                  "is not known); write which version, like [%s]%.*s(...)",
                                  (int)gn.len, gn.ptr, what, xs, ex, (int)gn.len, gn.ptr);
-                        pt.free();
                         if (report) error_w(w, err_tok, msg);
                         return false;
                     }
@@ -723,15 +725,13 @@ static {
                     if (pat.kind != TY_SLICE && !(rp && rp.kind == TY_SLICE)) a = decay(a);
                     if (!match_type(f, def, pat, a, found, &nfound)) {
                         str.Buf at = {};
+                        defer at.free();
                         type_c_str(a, &at);
                         snprintf(msg, sizeof msg, "%.*s: %s has type %s, but its parameter "
                                  "has type %s", (int)gn.len, gn.ptr, xs, at.ptr, pt.ptr);
-                        at.free();
-                        pt.free();
                         if (report) error_w(w, err_tok, msg);
                         return false;
                     }
-                    pt.free();
                     for (size_t m = 0; m < nfound; m++) {
                         int k = found[m].k;
                         str.Str tn = gt[def.names[k]].text;
@@ -752,6 +752,10 @@ static {
                             }
                         } else if (!same_c(types[k], found[m].type)) {
                             str.Buf t1 = {}, t2 = {};
+                            defer {
+                                t1.free();
+                                t2.free();
+                            }
                             type_c_str(types[k], &t1);
                             type_c_str(found[m].type, &t2);
                             expr_text(w, source[k], us, sizeof us);
@@ -759,8 +763,6 @@ static {
                                      "write which version, like [%s]%.*s(...)",
                                      (int)gn.len, gn.ptr, (int)tn.len, tn.ptr, t1.ptr, us,
                                      t2.ptr, xs, t2.ptr, (int)gn.len, gn.ptr);
-                            t1.free();
-                            t2.free();
                             if (report) error_w(w, err_tok, msg);
                             return false;
                         }
@@ -777,10 +779,10 @@ static {
                     if (b != T_UNKNOWN && number_fits(&w.toks[ntok], negative, b) == 0) {
                         str.Str tn = gt[def.names[k]].text;
                         str.Buf t1 = {};
+                        defer t1.free();
                         type_c_str(types[k], &t1);
                         expr_text(w, source[k], us, sizeof us);
                         snprintf(ts, sizeof ts, "%s", t1.ptr);
-                        t1.free();
                         snprintf(msg, sizeof msg, "%.*s: %.*s is %s (from %s), but %s doesn't "
                                  "fit in it", (int)gn.len, gn.ptr, (int)tn.len, tn.ptr, ts, us, xs);
                         if (report) error_w(w, err_tok, msg);
@@ -1165,11 +1167,11 @@ static {
     // Token i is written as  before + (its current text) + after.
     void tw_wrap(Typer *w, size_t i, str.Str before, str.Str after) {
         str.Buf b = {};
+        defer b.free();
         b.add(before);
         b.add(tok_text(w, i));
         b.add(after);
         w.f.replace[i] = program.keep(the_prog, b);
-        b.free();
     }
 
     void tw_set(Typer *w, size_t i, str.Str s) {
@@ -1250,6 +1252,7 @@ static {
         // cl_module_m_set(&x   (x in ( ) when * or & is added to more
         // than a name)
         str.Buf before = {};
+        defer before.free();
         before.add(cname);
         before.push('(');
         if (diff == 1) before.push('&');
@@ -1261,17 +1264,17 @@ static {
             // inside a generic: x's first token becomes, in each version,
             // the version's name + "(&" + x
             str.Buf open = {};
+            defer open.free();
             open.add(before[cname.len..]);
             open.push('\0');
             inner_use(w.f, w.f.tree.kids[w.item], x.first, inner_owner, inner_def,
                       types[0..count], open.ptr);
-            open.free();
             if (lead.len) {
                 str.Buf l = {};
+                defer l.free();
                 l.add(lead);
                 l.push('\0');
                 inner_lead(w.f, l.ptr);
-                l.free();
             }
         } else {
             if (lead.len) {
@@ -1284,7 +1287,6 @@ static {
             tw_wrap(w, x.first, before, "");
         }
         if (wrap_x) tw_wrap(w, x.last, "", ")");
-        before.free();
         return true;
     }
 
@@ -1403,10 +1405,12 @@ static {
         args[nargs++] = x;
         for (size_t i = 1; i < call.kids.len && nargs < 64; i++) args[nargs++] = call.kids[i];
         str.Buf cname = {};
+        defer cname.free();
         Type *pt;
         bool ok = call_target(w, fo, func, gdef, nt, args[0..nargs], name, &cname, &pt);
         // l.push(5); with push(List l, ...) { ... return l; }: l = push(l, 5);
         str.Buf lead = {};
+        defer lead.free();
         if (ok && (call.flags & ast.STATEMENT) && depth(pt) == 0 && returns_first_param(fo, func)) {
             for (int d = depth(xt); d > 0; d--) lead.push('*');
             if (depth(xt) > 0) lead.push('(');
@@ -1415,8 +1419,6 @@ static {
             lead.add(" = ");
         }
         ok = ok && start_call(w, m, cname, pt, nt, x, xt, name, use, lead);
-        lead.free();
-        cname.free();
         if (!ok) return;
 
         tw_set(w, callee.op, "");                                 // .
@@ -1440,10 +1442,10 @@ static {
         if (!d || !d.defaults.len) return;
         if (gdef && !work_out(w, fo, gdef, args[0..nargs], true, name, types, false, NULL)) return;
         TText b = {};
+        defer b.text.free();
         if (defaults_text(w, d, dg, gdef, types, nargs, name, &b)) {
             wrap_typed(w, call.last, &b, NULL);              // before the )
         }
-        b.text.free();
     }
 
     // a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
@@ -1469,11 +1471,11 @@ static {
                          binary ? "left side" : "value", xs);
             } else {
                 str.Buf tt = {};
+                defer tt.free();
                 type_c_str(xt, &tt);
                 snprintf(msg, sizeof msg, "%.*s: the %s must have a module type (like bitset.t), "
                          "but %s has type %s", (int)op.len, op.ptr,
                          binary ? "left side" : "value", xs, tt.ptr);
-                tt.free();
             }
             error_w(w, n.op, msg);
             return;
@@ -1519,19 +1521,17 @@ static {
         }
 
         str.Buf cname = {};
+        defer cname.free();
         Type *pt;
         bool ok = call_target(w, fo, func, gdef, fn, n.kids, n.op, &cname, &pt) &&
                   start_call(w, m, cname, pt, fn, x, xt, n.op, use, "");
-        cname.free();
         if (!ok) return;
         TText end = {};                          // the default values, then )
+        defer end.text.free();
         if (d) {
             Type *types[MAX_TYPE_PARAMS];
             if (gdef && !work_out(w, fo, gdef, n.kids, true, n.op, types, false, NULL)) return;
-            if (!defaults_text(w, d, dg, gdef, types, need, n.op, &end)) {
-                end.text.free();
-                return;
-            }
+            if (!defaults_text(w, d, dg, gdef, types, need, n.op, &end)) return;
         }
         end.text.add(")");
         if (binary) {
@@ -1541,7 +1541,6 @@ static {
             tw_set(w, n.op, "");                             // $lsb (now before a)
             wrap_typed(w, x.last, NULL, &end);
         }
-        end.text.free();
     }
 
     // --- std/vec's vectors: v[i], v.x, v.zyx ---
@@ -1573,6 +1572,7 @@ static {
         Type *v = vec_generic(t);
         if (!v) return false;
         str.Buf b = {};
+        defer b.free();
         value_text(v.args[0], true, &b);
         size_t k = 0;
         bool whole = b.len > 0;
@@ -1580,7 +1580,6 @@ static {
             whole = whole && b[i] >= '0' && b[i] <= '9';
             if (whole) k = k * 10 + (size_t)(b[i] - '0');
         }
-        b.free();
         *count = whole ? k : 4;
         *elem = v.args[1];
         return true;
@@ -1732,21 +1731,21 @@ static {
         str.Str sw = w.toks[n.name].text;
         snprintf(use, sizeof use, "%s.%.*s", xs, (int)sw.len, sw.ptr);
         str.Buf cname = {};
+        defer cname.free();
         Type *pt;
         ast.Node *args[1] = {xn};
         bool ok = call_target(w, fo, func, gdef, str.from_c(fn), args[0..1], n.name, &cname, &pt) &&
                   start_call(w, under(mt).def_file, cname, pt, str.from_c(fn), xn, xt, n.name, use, "");
-        cname.free();
         if (!ok) return;
         tw_set(w, n.op, ", ");
         str.Buf idx = {};
+        defer idx.free();
         for (size_t i = 0; i < k; i++) {
             snprintf(s, sizeof s, i ? ", %zu" : "%zu", at[i]);
             idx.add(str.from_c(s));
         }
         idx.push(')');
         tw_set(w, n.name, idx);
-        idx.free();
     }
 
     // v.xy = p, v.zx += q: before the walk goes into the left side, it is
@@ -1808,12 +1807,14 @@ static {
             if (!same(vb.args[1], v.args[1], false) ||
                 (value_count(vb.args[0], &kk) && kk != k)) {
                 str.Buf p = {}, q = {};
+                defer {
+                    p.free();
+                    q.free();
+                }
                 type_c_str(expr_type(w, place), &p);
                 type_c_str(bt, &q);
                 snprintf(msg, sizeof msg, "%s %.*s %s: %s is %s, so the other side must be one "
                          "too, but %s is %s", ps, (int)op.len, op.ptr, bs, ps, p.ptr, bs, q.ptr);
-                p.free();
-                q.free();
                 error_w(w, n.op, msg);
                 return true;
             }
@@ -1841,6 +1842,7 @@ static {
         Type *ty[2] = {v.args[0], v.args[1]};
         if (!vec_call_types(w, fn, v, ty[0..2], x.first, b.last, d ? "(" : "(&(")) return true;
         str.Buf mid = {};
+        defer mid.free();
         mid.add(d ? ", " : "), ");
         for (size_t i = 0; i < k; i++) {
             char num[24];
@@ -1848,7 +1850,6 @@ static {
             mid.add(str.from_c(num));
         }
         tw_set(w, place.op, mid);
-        mid.free();
         tw_set(w, place.name, "");
         tw_set(w, n.op, "");
         n.flags |= ast.REWRITTEN;
@@ -1888,10 +1889,10 @@ static {
             inner_use(w.f, w.f.tree.kids[w.item], first, owner, def, types, open);
         } else {
             str.Buf b = {};
+            defer b.free();
             b.add(str.from_c(generic_version(w.f, owner, def, types, w.item)));
             b.add(str.from_c(open));
             tw_wrap(w, first, b, "");
-            b.free();
         }
         tw_wrap(w, last, "", ")");
         return true;
@@ -1960,12 +1961,14 @@ static {
         str.Str op = w.toks[n.op].text;
         char msg[400];
         str.Buf p = {}, q = {};
+        defer {
+            p.free();
+            q.free();
+        }
         type_c_str(at, &p);
         type_c_str(bt, &q);
         snprintf(msg, sizeof msg, "%s %.*s %s: the two sides must have the same number type, but "
                  "%s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as, p.ptr, bs, q.ptr);
-        p.free();
-        q.free();
         error_w(w, n.op, msg);
         return false;
     }
@@ -1979,12 +1982,14 @@ static {
         expr_text(w, n.kids[0], as, sizeof as);
         expr_text(w, n.kids[1], bs, sizeof bs);
         str.Buf p = {}, q = {};
+        defer {
+            p.free();
+            q.free();
+        }
         value_text(x, true, &p);
         value_text(y, true, &q);
         snprintf(msg, sizeof msg, "%s %.*s %s: %s (here %.*s and %.*s)", as, (int)op.len, op.ptr,
                  bs, what, (int)p.len, p.ptr, (int)q.len, q.ptr);
-        p.free();
-        q.free();
         error_w(w, n.op, msg);
         return false;
     }
@@ -2109,13 +2114,15 @@ static {
         if (ma && mb) {
             if (!same(ma, mb, false)) {
                 str.Buf p = {}, q = {};
+                defer {
+                    p.free();
+                    q.free();
+                }
                 type_c_str(at, &p);
                 type_c_str(bt, &q);
                 snprintf(msg, sizeof msg, "%s %.*s %s: the two matrices must have the same "
                          "type, but %s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as,
                          p.ptr, bs, q.ptr);
-                p.free();
-                q.free();
                 error_w(w, n.op, msg);
                 return true;
             }
@@ -2271,13 +2278,15 @@ static {
         }
         if ((at_op || equal) && !(va && vb && same(va, vb, false))) {
             str.Buf x = {}, y = {};
+            defer {
+                x.free();
+                y.free();
+            }
             type_c_str(at, &x);
             type_c_str(bt, &y);
             snprintf(msg, sizeof msg, "%s %.*s %s: %s needs two vectors of the same type, but %s "
                      "is %s and %s is %s", as, (int)op.len, op.ptr, bs,
                      at_op ? "@ (here: the dot product)" : "comparing", as, x.ptr, bs, y.ptr);
-            x.free();
-            y.free();
             error_w(w, n.op, msg);
             return;
         }
@@ -2315,12 +2324,14 @@ static {
         if (va && vb) {
             if (!same(va, vb, false)) {
                 str.Buf x = {}, y = {};
+                defer {
+                    x.free();
+                    y.free();
+                }
                 type_c_str(at, &x);
                 type_c_str(bt, &y);
                 snprintf(msg, sizeof msg, "%s %.*s %s: the two vectors must have the same type, "
                          "but %s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as, x.ptr, bs, y.ptr);
-                x.free();
-                y.free();
                 error_w(w, n.op, msg);
                 return;
             }
