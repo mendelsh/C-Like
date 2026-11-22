@@ -1,0 +1,95 @@
+// strict
+// std/stable_list: items that never move, checked against std/list.
+#import std/stable_list
+#import std/list
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+static unsigned next_rand() {
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (unsigned)(seed >> 33);
+}
+
+// random pushes / drops / pops / clears on both, compared item by item
+int compare(size_t cap, int rounds) {
+    [int]stable_list.List s = {};
+    if (cap && !s.init(cap)) return 1;
+    [int]list.List l = {};
+    int bad = 0;
+    for (int r = 0; r < rounds && !bad; r++) {
+        unsigned op = next_rand() % 100;
+        if (op < 60) {
+            int n = (int)(next_rand() % 300);
+            for (int k = 0; k < n; k++) {
+                int v = (int)next_rand();
+                s.push(v);
+                l.push(v);
+            }
+        } else if (op < 80) {
+            size_t n = l.len ? next_rand() % (l.len + 1) : 0;
+            s.drop(n);
+            l.len -= n;
+        } else if (op < 97) {
+            int a = 0, b = 0;
+            bool got = s.pop(&a);
+            if (got != (l.len > 0)) bad = 1;
+            if (l.len) l.pop(&b);
+            if (a != b) bad = 1;
+        } else {
+            s.clear();
+            l.len = 0;
+        }
+        if (s.len != l.len) bad = 1;
+        for (size_t i = 0; i < l.len && !bad; i++) bad = s.get(i) != l[i];
+        if (l.len && *s.last() != l[l.len - 1]) bad = 1;
+        if (bad) printf("first size %zu, round %d: not the same\n", cap, r);
+    }
+    s.free();
+    s.free();                                    // twice: fine
+    l.free();
+    return bad;
+}
+
+int main() {
+    // pointers taken early stay good while it grows
+    [int]stable_list.List s = {};
+    int *p[100];
+    for (int i = 0; i < 100; i++) {
+        s.push(i);
+        p[i] = s.at((size_t)i);
+    }
+    for (int i = 100; i < 1000000; i++) s.push(i);
+    bool same = true;
+    for (int i = 0; i < 100; i++) same = same && *p[i] == i && p[i] == s.at((size_t)i);
+    printf("len %zu, early pointers good: %d\n", s.len, same);
+    s.set(5, 50);
+    printf("get(5) %d, last %d, *p[5] %d\n", s.get(5), *s.last(), *p[5]);
+    s.free();
+    printf("after free: len %zu, last is NULL: %d\n", s.len, s.last() == NULL);
+
+    // the first block: at least 8, a power of two
+    [char]stable_list.List c = {};
+    c.init(100);
+    printf("init(100): first block %zu\n", c.first);
+    c.free();
+    c.init(3);
+    printf("init(3): first block %zu\n", c.first);
+    c.free();
+
+    // a full block, drop(0), push: the next block is made then
+    [int]stable_list.List e = {};
+    e.init(8);
+    for (int i = 0; i < 8; i++) e.push(i);
+    e.drop(0);
+    e.push(8);
+    printf("item 8: %d, len %zu, blocks %d\n", e.get(8), e.len, e.blocks);
+    e.drop(100);
+    printf("drop(100): len %zu, pop: %d\n", e.len, e.pop());
+    e.free();
+
+    int bad = 0;
+    size_t caps[] = {0, 8, 16, 100, 1024};
+    for (size_t k = 0; k < 5; k++) bad |= compare(caps[k], 2000);
+    printf(bad ? "not the same as std/list\n" : "the same as std/list\n");
+    return bad;
+}
