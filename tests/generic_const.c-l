@@ -11,7 +11,8 @@
 [T] T peek(const T *a) { return a[0]; }
 
 int main(void) {
-    const char *w[] = {"a", "b", "a"};
+    const char *a = "a";                          // (one pointer: equal strings
+    const char *w[] = {a, "b", a};                //  needn't be one, MSVC's aren't)
     char *v[] = {"x", "y"};
     const int ci[3] = {1, 2, 3};
     int mi[2] = {5, 6};
