@@ -170,6 +170,7 @@ static {
         str.Str rest = str.from_c(path);
         bool found = false;
         str.Buf b = {};
+        defer b.free();
         while (rest.len && !found) {
             size_t n = str.find_char(rest, sep);
             if (n == str.NONE) n = rest.len;
@@ -186,7 +187,6 @@ static {
         #endif
             rest = rest[n < rest.len ? n + 1 : n..];
         }
-        b.free();
         return found;
     }
 
@@ -227,6 +227,7 @@ static {
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-probe-%d.c", os.pid());
         str.Buf path = {};
+        defer path.free();
         // (and its common macros, for #if: as "clc_m NAME VALUE")
         const char *probe = "clc_x64 _M_X64\nclc_arm64 _M_ARM64\nclc_x86 _M_IX86\n"
                             "clc_uchar _CHAR_UNSIGNED\n"
@@ -238,20 +239,25 @@ static {
                             "clc_m __STDC_HOSTED__ __STDC_HOSTED__\nclc_m _MT _MT\n"
                             "clc_m _DLL _DLL\nclc_m _DEBUG _DEBUG\n"
                             "clc_m _INTEGRAL_MAX_BITS _INTEGRAL_MAX_BITS\n";
-        if (!temp_c_file(str.from_c(probe), str.from_c(leaf), &path)) {
-            path.free();
-            return false;
+        if (!temp_c_file(str.from_c(probe), str.from_c(leaf), &path)) return false;
+        defer {                                      // (the probe file, at the end)
+            path.push('\0');
+            remove(path.ptr);
         }
         str.Buf cmd = {};
+        defer cmd.free();
         os.quote(&cmd, p.compiler);
         // (as clc builds: C11, which has the standard preprocessor /PD needs)
         cmd.add(" /nologo /std:c11 /Zc:preprocessor /PD /EP ");
         os.quote(&cmd, path);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
-        cmd.free();
         bool x64 = false, arm64 = false, x86 = false, uchar = false;
         str.Buf listed = {}, common = {};            // /PD's lines, clc_m's
+        defer {
+            listed.free();
+            common.free();
+        }
         if (pipe) {
             char line[4096], name[64], value[64], macro[64];
             while (fgets(line, sizeof line, pipe)) {
@@ -283,11 +289,6 @@ static {
         p.msvc_asked = true;
         p.all_macros = listed.len > 0;
         p.macros.add(p.all_macros ? listed : common);
-        listed.free();
-        common.free();
-        path.push('\0');
-        remove(path.ptr);
-        path.free();
         if (!x64 && !arm64 && !x86) return false;
         msvc_facts(p, x86 ? 4 : 8);
         p.char_signed = !uchar;
@@ -310,6 +311,7 @@ static {
     // file there is replaced (also on Windows: os.replace_file).
     void save(str.Str path, void (*write)(void *, FILE *), void *what) {
         str.Buf tmp = {};
+        defer tmp.free();
         tmp.add(path);
         tmp.add(".");
         tmp.add_int(os.pid());
@@ -321,7 +323,6 @@ static {
             bool ok = fclose(f) == 0 && os.replace_file(tmp[0..tmp.len - 1], path);
             if (!ok) remove(tmp.ptr);
         }
-        tmp.free();
     }
 
     void write_facts_to(void *p, FILE *f) {
@@ -347,6 +348,7 @@ static int by_define_key(const void *a, const void *b) {
 // found by a binary search (macro/cond.c-l).
 void sort_defines(str.Buf *lines) {
     [str.Str]list.List all = {};
+    defer all.free();
     str.Str rest = *lines, line;
     while (rest.len && str.next(&rest, "\n", &line)) {
         if (line.len) all.push(line);
@@ -357,7 +359,6 @@ void sort_defines(str.Buf *lines) {
         sorted.add(all[i]);
         sorted.push('\n');
     }
-    all.free();
     lines.free();
     *lines = sorted;
 }
@@ -442,6 +443,7 @@ Facts *facts() {
     p.key.add_int(time);
 
     str.Buf cache = {};
+    defer cache.free();
     if (cache_dir(&cache)) {
         char name[64];
         // (facts4: with all macros, sorted; an older clc's file isn't so)
@@ -456,7 +458,6 @@ Facts *facts() {
             if (complete(p)) {
                 p.known = true;
                 p.source = "cached (asked the C compiler before)";
-                cache.free();
                 return p;
             }
             p.macros.clear();                // (asked again: not twice)
@@ -464,7 +465,7 @@ Facts *facts() {
             p.msvc_asked = false;
         }
     } else {
-        cache.free();
+        cache.clear();                       // (none: not saved below)
     }
 
     if (p.msvc) {
@@ -472,6 +473,7 @@ Facts *facts() {
     } else {
         // Ask the compiler: cc -dM -E lists its built-in macros.
         str.Buf cmd = {};
+        defer cmd.free();
         os.quote(&cmd, p.compiler);
     #if defined(_WIN32)
         cmd.add(" -dM -E -x c NUL");
@@ -480,7 +482,6 @@ Facts *facts() {
     #endif
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
-        cmd.free();
         if (pipe) {
             read_facts(p, pipe);
             os.run_end(pipe);
@@ -490,14 +491,12 @@ Facts *facts() {
     if (!complete(p)) {
         p.source = "the C compiler didn't tell its facts: types that depend on "
                    "the platform are not known";
-        cache.free();
         return p;
     }
     p.known = true;
     p.fresh = true;
     p.source = "asked the C compiler (now cached)";
     if (cache.len) save(cache, write_facts_to, p);
-    cache.free();
     return p;
 }
 

@@ -44,12 +44,12 @@ static {
     bool cache_file(Facts *p, str.Str name, str.Buf *out) {
         if (!cache_dir(out)) return false;
         str.Buf key = {};
+        defer key.free();
         key.add(p.key);
         key.push('|');
         key.add(name);
         char leaf[48];
         snprintf(leaf, sizeof leaf, "/hdr-%016llx.txt", text_hash(key));
-        key.free();
         out.add(str.from_c(leaf));
         return true;
     }
@@ -59,6 +59,7 @@ static {
     bool read_cache(str.Str path, str.Buf *out, bool *known) {
         char data[..] = file.read_all(path);
         if (!data.ptr) return false;
+        defer mem.free(data.ptr);
         str.Str rest = data;
         str.Str line;
         bool ok = str.next(&rest, "\n", &line) && str.eq(line, CACHE_VERSION);
@@ -89,7 +90,6 @@ static {
             out.clear();
             out.add(rest[5..]);
         }
-        mem.free(data.ptr);
         return ok;
     }
 
@@ -103,16 +103,15 @@ static {
         if (e == str.NONE || (after.len && after[0] == '<')) return;   // <built-in>
         // the name as written in C: \\ for \ (Windows paths)
         str.Buf path = {};
+        defer path.free();
         for (size_t i = 0; i < e; i++) {
             if (after[i] == '\\' && i + 1 < e && after[i + 1] == '\\') i++;
             path.push(after[i]);
         }
         long long time, size;
-        if (str.ends_with(path, mine) || !os.stamp(path, &time, &size)) {
-            path.free();
-            return;
-        }
+        if (str.ends_with(path, mine) || !os.stamp(path, &time, &size)) return;
         str.Buf dep = {};
+        defer dep.free();
         dep.add("dep ");
         dep.add_int(time);
         dep.push(' ');
@@ -121,8 +120,6 @@ static {
         dep.add(path);
         dep.push('\n');
         if (!str.contains(*deps, dep)) deps.add(dep);
-        dep.free();
-        path.free();
     }
 
     // __pragma(pack(push, 8)) and _Pragma("...") in an expanded header
@@ -171,18 +168,21 @@ static {
     bool expand(Facts *p, str.Str name, str.Buf *text, str.Buf *deps, str.Buf *macros) {
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-header-%d.c", os.pid());
-        str.Buf code = {};
+        str.Buf code = {}, src = {};
+        defer {
+            code.free();
+            src.free();
+        }
         code.add("#include <");
         code.add(name);
         code.add(">\n");
-        str.Buf src = {};
-        bool wrote = temp_c_file(code, str.from_c(leaf), &src);
-        code.free();
-        if (!wrote) {
-            src.free();
-            return false;
+        if (!temp_c_file(code, str.from_c(leaf), &src)) return false;
+        defer {                                      // (the file, at the end)
+            src.push('\0');
+            remove(src.ptr);
         }
         str.Buf cmd = {};
+        defer cmd.free();
         os.quote(&cmd, p.compiler);
         // (MSVC writes #line 12 "x.h"; with /PD its macros after the text,
         // as clc builds: C11)
@@ -223,10 +223,6 @@ static {
                 sort_defines(macros);
             }
         }
-        cmd.free();
-        src.push('\0');
-        remove(src.ptr);
-        src.free();
         blank_pragmas(text);
         return status == 0 && deps.len > 0;          // else: no such header
     }
@@ -256,31 +252,29 @@ bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
     *macros_known = false;
     if (!p.known || !p.compiler.len || !p.key.len || !safe_name(name)) return false;
 
-    str.Buf cache = {};
-    bool have_file = cache_file(p, name, &cache);
-    if (have_file && read_cache(cache, out, macros_known)) {
+    str.Buf cache = {}, deps = {}, macros = {};
+    defer {
         cache.free();
-        return true;
+        deps.free();
+        macros.free();
     }
-    str.Buf deps = {}, macros = {};
+    bool have_file = cache_file(p, name, &cache);
+    if (have_file && read_cache(cache, out, macros_known)) return true;
     out.clear();
     bool ok = expand(p, name, out, &deps, &macros);
     if (ok && have_file) {
         str.Buf *parts[2] = {&deps, out};
         if (p.all_macros) {                      // (the .dm first: then the
             str.Buf dm = {};                     //  text says it is there)
+            defer dm.free();
             dm.add(cache);
             dm.add(".dm");
             save(dm, write_macros, &macros);
-            dm.free();
         }
         save(cache, write_cache, parts);
     }
     if (!ok) out.clear();
     *macros_known = ok && p.all_macros;
-    deps.free();
-    macros.free();
-    cache.free();
     return ok;
 }
 
@@ -290,6 +284,7 @@ bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
 bool header_macros(str.Str name, str.Buf *out) {
     Facts *p = facts();
     str.Buf dm = {};
+    defer dm.free();
     out.clear();
     bool ok = p.known && p.all_macros && cache_file(p, name, &dm);
     if (ok) {
@@ -301,7 +296,6 @@ bool header_macros(str.Str name, str.Buf *out) {
             mem.free(data.ptr);
         }
     }
-    dm.free();
     return ok;
 }
 
@@ -317,9 +311,9 @@ void prefill() {
         "uchar.h", "wchar.h", "wctype.h",
     };
     str.Buf text = {};
+    defer text.free();
     bool known;
     for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++) {
         header_text(str.from_c(standard[i]), &text, &known);   // a missing one is fine
     }
-    text.free();
 }

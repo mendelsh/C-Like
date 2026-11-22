@@ -87,12 +87,11 @@ static {
     void add_if_file(str.Str dir, str.Str name, str.Str ending, [str.Buf]list.List *out) {
         if (name.len <= ending.len || name[0] == '.' || !str.ends_with(name, ending)) return;
         str.Buf path = {};
+        defer path.free();
         path.add(dir);
         path.push('/');
         path.add(name);
-        bool file = what_is(path) == 1;
-        path.free();
-        if (file) {
+        if (what_is(path) == 1) {
             str.Buf b = {};
             b.add(name);
             out.push(b);
@@ -206,13 +205,13 @@ int pid() {
 // the FILE * given back (NULL if it can't run). Finish with run_end.
 FILE *run(str.Str command) {
     str.Buf c = {};
+    defer c.free();
     shell_line(command, &c);
 #if defined(_WIN32)
     FILE *f = _popen(c.ptr, "r");
 #else
     FILE *f = popen(c.ptr, "r");
 #endif
-    c.free();
     return f;
 }
 
@@ -288,9 +287,9 @@ bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
 // (1 if it didn't exit normally, e.g. it crashed).
 int system_status(str.Str command) {
     str.Buf c = {};
+    defer c.free();
     shell_line(command, &c);
     int status = system(c.ptr);
-    c.free();
     if (status == -1) return 1;
 #if defined(_WIN32)
     return status;
