@@ -23,7 +23,8 @@
 // The items: v[i], or v.x v.y v.z v.w (also v.r v.g v.b v.a), places
 // you can change (v.x = 1, p->y += 2); in C they are v.at[i]. Two to
 // four of them make a new vector: v.zyx, v.xy, v.xxyy, c.bgr (pick2 ..
-// pick4; not a place yet: v.xy = p is an error).
+// pick4), and can be assigned to: v.xy = p, v.zx += q, v.xyz *= 2 (put2
+// .., add_put2 ..; the letters must differ).
 //
 // Operators, item by item: + - * / between two vectors of the same type,
 // or a vector and a number (v * 2, 1 - v: the number goes to every
@@ -197,6 +198,47 @@ static {
         }
     #endmacro
 
+    // v.xy op= q (and v.xyz, v.xyzw): items i, j (k, l) of *v changed in
+    // place, by a vector or a number (s); the new items as a vector
+    #macro SWIZZLE_OP(name, op)
+        [n, T] [2, T]vec name##_put2([n, T]vec *v, int i, int j, [2, T]vec q) {
+            v.at[i] op##= q.at[0];
+            v.at[j] op##= q.at[1];
+            return pick2(*v, i, j);
+        }
+        [n, T] [3, T]vec name##_put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
+            v.at[i] op##= q.at[0];
+            v.at[j] op##= q.at[1];
+            v.at[k] op##= q.at[2];
+            return pick3(*v, i, j, k);
+        }
+        [n, T] [4, T]vec name##_put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
+            v.at[i] op##= q.at[0];
+            v.at[j] op##= q.at[1];
+            v.at[k] op##= q.at[2];
+            v.at[l] op##= q.at[3];
+            return pick4(*v, i, j, k, l);
+        }
+        [n, T] [2, T]vec name##_put2_n([n, T]vec *v, int i, int j, T s) {
+            v.at[i] op##= s;
+            v.at[j] op##= s;
+            return pick2(*v, i, j);
+        }
+        [n, T] [3, T]vec name##_put3_n([n, T]vec *v, int i, int j, int k, T s) {
+            v.at[i] op##= s;
+            v.at[j] op##= s;
+            v.at[k] op##= s;
+            return pick3(*v, i, j, k);
+        }
+        [n, T] [4, T]vec name##_put4_n([n, T]vec *v, int i, int j, int k, int l, T s) {
+            v.at[i] op##= s;
+            v.at[j] op##= s;
+            v.at[k] op##= s;
+            v.at[l] op##= s;
+            return pick4(*v, i, j, k, l);
+        }
+    #endmacro
+
     // a < b ... item by item into a bvec
     #macro VEC_COMPARE(name, op)
         [n, T] [n, bool]vec name([n, T]vec a, [n, T]vec b) {
@@ -301,6 +343,34 @@ COMPARE(VEC_COMPARE)
     [4, T]vec r = {{v.at[i], v.at[j], v.at[k], v.at[l]}};
     return r;
 }
+
+/// v.yx = q, v.zyx = q, ...: items i, j (k, l) of *v set to q's; q
+/// back (put2(&v, 1, 0, q), ...). v.zx += q is add_put2(&v, 2, 0, q),
+/// v.xy *= 2 mul_put2_n(&v, 0, 1, 2), and so on for every operator of
+/// add_set ... (the letters must all differ).
+[n, T] [2, T]vec put2([n, T]vec *v, int i, int j, [2, T]vec q) {
+    v.at[i] = q.at[0];
+    v.at[j] = q.at[1];
+    return q;
+}
+
+[n, T] [3, T]vec put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
+    v.at[i] = q.at[0];
+    v.at[j] = q.at[1];
+    v.at[k] = q.at[2];
+    return q;
+}
+
+[n, T] [4, T]vec put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
+    v.at[i] = q.at[0];
+    v.at[j] = q.at[1];
+    v.at[k] = q.at[2];
+    v.at[l] = q.at[3];
+    return q;
+}
+
+ARITH(SWIZZLE_OP)
+WHOLE(SWIZZLE_OP)
 
 /// The dot product (a @ b): a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
 [n, T] T dot([n, T]vec a, [n, T]vec b) {

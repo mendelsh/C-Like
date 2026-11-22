@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_mod_float.c-l:3:47: error: %=: only vectors of whole numbers take % & | ^ ~ << >> <<< >>> (this one's items are floating)

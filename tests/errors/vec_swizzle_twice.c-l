@@ -1,0 +1,3 @@
+// a swizzle naming an item twice cannot be assigned to
+#import std/vec
+int main(void) { vec.vec3 a = {1, 2, 3}; vec.vec2 p = {1, 2}; a.xx = p; return 0; }

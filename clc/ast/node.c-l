@@ -27,6 +27,9 @@
 // std/vec's vectors): the emitter copies its tokens, it doesn't write the
 // ^^ or <<< itself
 #define REWRITTEN 2048u
+// a member that is assigned to (v.xy = p, std/vec): its assignment
+// writes it, not the member itself
+#define PLACE 4096u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

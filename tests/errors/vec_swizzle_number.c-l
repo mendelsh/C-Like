@@ -1,0 +1,3 @@
+// a.xy = 1: a number for two items
+#import std/vec
+int main(void) { vec.vec3 a = {1, 2, 3}; a.xy = 1; return 0; }

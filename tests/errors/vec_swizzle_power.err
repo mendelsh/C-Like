@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_power.c-l:3:47: error: a.xy ^^= 2: a swizzle can be changed with = += -= *= /= %= &= |= ^= <<= >>= <<<= >>>=, not ^^=

@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_size.c-l:3:63: error: a.xy = b: a.xy is [float]vec2, so the other side must be one too, but b is [float]vec3

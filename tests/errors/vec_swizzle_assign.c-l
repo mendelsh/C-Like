@@ -1,3 +1,0 @@
-// v.xy is a new vector: it cannot be assigned to (yet)
-#import std/vec
-int main(void) { vec.vec3 a = {1, 2, 3}; vec.vec2 b = {0, 0}; a.xy = b; return 0; }

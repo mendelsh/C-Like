@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_number.c-l:3:47: error: a.xy = 1: a.xy is a vector of 2 items, so the other side must be one too (to put one number in each item, set them one by one)

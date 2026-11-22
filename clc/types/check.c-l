@@ -1693,6 +1693,7 @@ static {
     // v.x  ->  v.at[0];  v.zyx  ->  cl_..._pick3__3__float(v, 2, 1, 0)
     // (std/vec's pick3: v is read once, like any call).
     void swizzle_rewrite(Typer *w, ast.Node *n) {
+        if (n.flags & ast.PLACE) return;             // v.xy = p: the assignment writes it
         size_t at[4], k;
         Type *elem;
         if (!vec_loaded() || !swizzle_of(w.toks[n.name].text, 4, at)) return;
@@ -1748,6 +1749,112 @@ static {
         idx.free();
     }
 
+    // v.xy = p, v.zx += q: before the walk goes into the left side, it is
+    // marked, so it stays a place (not a pick2 call)
+    void swizzle_mark_place(Typer *w, ast.Node *place) {
+        if (place.kind != ast.MEMBER || !vec_loaded()) return;
+        size_t at[4], k;
+        Type *elem;
+        if (!swizzle_of(w.toks[place.name].text, 4, at)) return;
+        if (swizzle_member(w, place, expr_type(w, place.kids[0]), at, &k, &elem) && k > 1) {
+            place.flags |= ast.PLACE;
+        }
+    }
+
+    // v.xy = q  ->  put2(&(v), 0, 1, q);  v.zx += q  ->  add_put2(&(v), 2, 0,
+    // q);  v.xy *= 2  ->  mul_put2_n(&(v), 0, 1, 2)  (v read once). true if
+    // n is one (written, or an error said).
+    bool swizzle_assign(Typer *w, ast.Node *n) {
+        ast.Node *place = n.kids[0], *b = n.kids[1];
+        if (place.kind != ast.MEMBER || !(place.flags & ast.PLACE)) return false;
+        str.Str op = w.toks[n.op].text;
+        ast.Node *x = place.kids[0];
+        Type *xt = expr_type(w, x);
+        size_t at[4], k;
+        Type *elem;
+        Type *vt = swizzle_member(w, place, xt, at, &k, &elem);
+        Type *v = vt ? vec_generic(vt) : NULL;
+        if (!v || k < 2) return false;
+        char msg[400], ps[64], bs[64];
+        expr_text(w, place, ps, sizeof ps);
+        expr_text(w, b, bs, sizeof bs);
+        for (size_t i = 0; i < k; i++) {
+            for (size_t j = i + 1; j < k; j++) {
+                if (at[i] == at[j]) {
+                    snprintf(msg, sizeof msg, "%s %.*s %s: a swizzle that names an item twice "
+                             "can't be assigned to (which value would it get?)", ps,
+                             (int)op.len, op.ptr, bs);
+                    error_w(w, n.op, msg);
+                    return true;
+                }
+            }
+        }
+        bool plain = str.eq(op, "=");
+        const char *name = plain ? NULL : vec_op_name(op);
+        if (!plain && (!name || !strcmp(name, "power"))) {
+            snprintf(msg, sizeof msg, "%s %.*s %s: a swizzle can be changed with = += -= *= /= "
+                     "%%= &= |= ^= <<= >>= <<<= >>>=, not %.*s", ps, (int)op.len, op.ptr, bs,
+                     (int)op.len, op.ptr);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        if (name && whole_only(name) && !whole_elem(w, n, v.args[1])) return true;
+        Type *bt = expr_type(w, b);
+        Type *vb = vec_generic(bt);
+        size_t bn = 0;
+        bool number = false;
+        if (vb) {
+            size_t kk;
+            if (!same(vb.args[1], v.args[1], false) ||
+                (value_count(vb.args[0], &kk) && kk != k)) {
+                str.Buf p = {}, q = {};
+                type_c_str(expr_type(w, place), &p);
+                type_c_str(bt, &q);
+                snprintf(msg, sizeof msg, "%s %.*s %s: %s is %s, so the other side must be one "
+                         "too, but %s is %s", ps, (int)op.len, op.ptr, bs, ps, p.ptr, bs, q.ptr);
+                p.free();
+                q.free();
+                error_w(w, n.op, msg);
+                return true;
+            }
+        } else if (!plain) {
+            if (!number_side(w, n, b, bt, v.args[1], ps, bs)) return true;
+            number = true;
+        } else {
+            snprintf(msg, sizeof msg, "%s = %s: %s is a vector of %zu items, so the other side "
+                     "must be one too (to put one number in each item, set them one by one)", ps,
+                     bs, ps, k);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        (void)bn;
+        int d = depth(xt);
+        if (d == 0 && !has_address(w, x)) {
+            snprintf(msg, sizeof msg, "%s %.*s %s: the vector must be a place in memory (a "
+                     "variable, a field, *p, a[i])", ps, (int)op.len, op.ptr, bs);
+            error_w(w, n.op, msg);
+            return true;
+        }
+        char fn[32];
+        if (plain) snprintf(fn, sizeof fn, "put%zu", k);
+        else snprintf(fn, sizeof fn, number ? "%s_put%zu_n" : "%s_put%zu", name, k);
+        Type *ty[2] = {v.args[0], v.args[1]};
+        if (!vec_call_types(w, fn, v, ty[0..2], x.first, b.last, d ? "(" : "(&(")) return true;
+        str.Buf mid = {};
+        mid.add(d ? ", " : "), ");
+        for (size_t i = 0; i < k; i++) {
+            char num[24];
+            snprintf(num, sizeof num, "%zu, ", at[i]);
+            mid.add(str.from_c(num));
+        }
+        tw_set(w, place.op, mid);
+        mid.free();
+        tw_set(w, place.name, "");
+        tw_set(w, n.op, "");
+        n.flags |= ast.REWRITTEN;
+        return true;
+    }
+
     // v.xy = p, &v.xy, v.xy++: a swizzle of more than one item is a new
     // value, not a place (not yet)
     void swizzle_place_error(Typer *w, ast.Node *place, size_t err_tok) {
@@ -1757,9 +1864,8 @@ static {
         Type *elem;
         if (!vec_loaded() || !swizzle_of(w.toks[place.name].text, 4, at)) return;
         if (!swizzle_member(w, place, expr_type(w, place.kids[0]), at, &k, &elem) || k == 1) return;
-        error_w(w, err_tok, "a swizzle of more than one item (v.xy) is a new vector, not a place "
-                "in v: it can't be changed or have its address taken (write the items: v.x = "
-                "..., v.y = ...)");
+        error_w(w, err_tok, "a swizzle of more than one item (v.xy) has no address and takes no "
+                "++ or -- (it can be assigned to: v.xy = p, v.xy += q)");
     }
 
     // --- std/vec's operators: + - * / item by item ---

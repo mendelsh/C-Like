@@ -1,0 +1,40 @@
+// std/vec: assigning to a swizzle: v.xy = p, v.zx += q, v.xyz *= 2, through a
+// pointer, inside a generic, v read once (arr[i++].zw = p)
+// strict
+#include <stdio.h>
+#import std/vec
+static void put(const char *s, vec.vec4 v) { printf("%s %g %g %g %g\n", s, v.x, v.y, v.z, v.w); }
+[n, T] void swap_xy([n, T]vec.vec *v) { v.xy = v.yx; }
+int main(void) {
+    vec.vec4 a = {1, 2, 3, 4};
+    vec.vec2 p = {10, 20};
+    a.xy = p;
+    put("xy=p", a);
+    a.wz = p;
+    put("wz=p", a);
+    a.zx += p;
+    put("zx+=p", a);
+    a.xyz *= 2;
+    put("xyz*=2", a);
+    vec.vec4 *q = &a;
+    q.yw = p;
+    put("q.yw=p", a);
+    q->xy -= 1;
+    put("q->xy-=1", a);
+    vec.vec4 arr[2] = {{0, 0, 0, 0}, {1, 1, 1, 1}};
+    int i = 0;
+    arr[i++].zw = p;
+    put("arr0", arr[0]);
+    printf("i=%d\n", i);
+    vec.vec2 back = (a.xy = p);
+    printf("%g %g\n", back.x, back.y);
+    swap_xy(&a);
+    put("swap", a);
+    a.wzyx = a;
+    put("wzyx", a);
+    [unsigned]vec.vec3 u = {1, 2, 3};
+    u.xz <<= 4;
+    u.yx |= 1;
+    printf("%u %u %u\n", u.x, u.y, u.z);
+    return 0;
+}

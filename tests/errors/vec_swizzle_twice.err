@@ -1,0 +1,1 @@
+tests/errors/vec_swizzle_twice.c-l:3:68: error: a.xx = p: a swizzle that names an item twice can't be assigned to (which value would it get?)
