@@ -2223,7 +2223,7 @@ static {
     // (std/vec's functions, item by item; v read once).
     void vec_operator(Typer *w, ast.Node *n) {
         str.Str op = w.toks[n.op].text;
-        char msg[400];
+        char msg[640];                           // (the order error names a and b 3 times)
         if (n.kind == ast.BINARY && (str.eq(op, "@") || str.eq(op, "@=")) && n.kids.len == 2 &&
             !vec_generic(expr_type(w, n.kids[0])) && !vec_generic(expr_type(w, n.kids[1])) &&
             !mat_generic(expr_type(w, n.kids[0])) && !mat_generic(expr_type(w, n.kids[1]))) {

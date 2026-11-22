@@ -6,8 +6,9 @@
 // is asked once; a new compiler (another path, size or time) is asked
 // again.
 //
-// MSVC can't be asked this way: one cl /EP of a few of its macros tells
-// its target (x64, ARM64 or x86) and the rest is known from that.
+// MSVC can't be asked this way: cl /PD /EP lists its macros (newer ones;
+// an older one: one cl /EP of its common macros), they tell its target
+// (x64, ARM64 or x86) and the rest is known from that.
 #module platform
 
 #import std/str
@@ -46,7 +47,9 @@ struct Facts {
     int size_long_double;
     str.Buf std[STD_COUNT];  // std[UINT64_T]: "long unsigned int"
     str.Buf macros;          // its own macros: "#define NAME value" lines
-                             // (gcc / clang: all; MSVC: the common ones)
+    bool all_macros;         // macros has all of them (gcc / clang; MSVC with
+                             // /PD), not only the common ones (older MSVC)
+    bool msvc_asked;         // MSVC: the cache says whether /PD was there
 };
 
 static {
@@ -86,6 +89,10 @@ static {
         }
         if (strcmp(name, "__CHAR_UNSIGNED__") == 0) p.char_signed = false;
         if (strcmp(name, "_MSC_VER") == 0) p.msvc_lib = true;
+        if (strcmp(name, "clc_msvc_pd") == 0) {              // (the cache's)
+            p.msvc_asked = true;
+            p.all_macros = strcmp(value, "1") == 0;
+        }
         for (size_t i = 0; i < STD_COUNT; i++) {
             if (strcmp(name, std_macros[i]) == 0) {
                 p.std[i].clear();
@@ -115,8 +122,10 @@ static {
         }
     }
 
-    // Is everything needed there?
+    // Is everything needed there? (MSVC: also whether it has /PD; an
+    // older clc's cache doesn't say)
     bool complete(Facts *p) {
+        if (p.msvc && !p.msvc_asked) return false;
         if (!p.size_short || !p.size_int || !p.size_long || !p.size_long_long ||
             !p.size_pointer) {
             return false;
@@ -138,6 +147,7 @@ static {
         fprintf(f, "__SIZEOF_LONG_DOUBLE__ %d\n", p.size_long_double);
         if (!p.char_signed) fprintf(f, "__CHAR_UNSIGNED__\n");
         if (p.msvc_lib) fprintf(f, "_MSC_VER 1\n");
+        if (p.msvc) fprintf(f, "clc_msvc_pd %d\n", p.all_macros ? 1 : 0);
         fwrite(p.macros.ptr, 1, p.macros.len, f);    // ("#define NAME value")
         for (size_t i = 0; i < STD_COUNT; i++) {
             fprintf(f, "%s %.*s\n", std_macros[i], (int)p.std[i].len, p.std[i].ptr);
@@ -208,13 +218,16 @@ static {
         }
     }
 
-    // MSVC can't list its built-in macros (like gcc's -dM); one cl /EP of
-    // a few tells its target and whether char is unsigned (/J).
+    // MSVC lists its built-in macros with /PD (like gcc's -dM: "#define
+    // NAME value" lines after the text; MSVC 2022 17.x has it). One
+    // cl /PD /EP of a few macros tells its target and whether char is
+    // unsigned (/J), and gives the list. An older MSVC leaves /PD out:
+    // then only its common macros are known (the clc_m lines).
     bool ask_msvc(Facts *p) {
         char leaf[48];
         snprintf(leaf, sizeof leaf, "clc-probe-%d.c", os.pid());
         str.Buf path = {};
-        // (and its other common macros, for #if: as "clc_m NAME VALUE")
+        // (and its common macros, for #if: as "clc_m NAME VALUE")
         const char *probe = "clc_x64 _M_X64\nclc_arm64 _M_ARM64\nclc_x86 _M_IX86\n"
                             "clc_uchar _CHAR_UNSIGNED\n"
                             "clc_m _MSC_VER _MSC_VER\nclc_m _MSC_FULL_VER _MSC_FULL_VER\n"
@@ -231,22 +244,30 @@ static {
         }
         str.Buf cmd = {};
         os.quote(&cmd, p.compiler);
-        cmd.add(" /nologo /std:c11 /EP ");          // (as clc builds: C11)
+        // (as clc builds: C11, which has the standard preprocessor /PD needs)
+        cmd.add(" /nologo /std:c11 /Zc:preprocessor /PD /EP ");
         os.quote(&cmd, path);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
         cmd.free();
         bool x64 = false, arm64 = false, x86 = false, uchar = false;
+        str.Buf listed = {}, common = {};            // /PD's lines, clc_m's
         if (pipe) {
-            char line[256], name[64], value[64], macro[64];
+            char line[4096], name[64], value[64], macro[64];
             while (fgets(line, sizeof line, pipe)) {
+                line[strcspn(line, "\r\n")] = '\0';
+                if (strncmp(line, "#define ", 8) == 0) {
+                    listed.add(str.from_c(line));
+                    listed.push('\n');
+                    continue;
+                }
                 if (sscanf(line, "clc_m %63s %63s", macro, value) == 2) {
                     if (strcmp(macro, value) != 0) {     // (defined: not its name)
-                        p.macros.add("#define ");
-                        p.macros.add(str.from_c(macro));
-                        p.macros.push(' ');
-                        p.macros.add(str.from_c(value));
-                        p.macros.push('\n');
+                        common.add("#define ");
+                        common.add(str.from_c(macro));
+                        common.push(' ');
+                        common.add(str.from_c(value));
+                        common.push('\n');
                     }
                     continue;
                 }
@@ -259,6 +280,11 @@ static {
             }
             os.run_end(pipe);
         }
+        p.msvc_asked = true;
+        p.all_macros = listed.len > 0;
+        p.macros.add(p.all_macros ? listed : common);
+        listed.free();
+        common.free();
         path.push('\0');
         remove(path.ptr);
         path.free();
@@ -280,7 +306,8 @@ static {
     }
 
     // data as the file at path: a temporary file first, then renamed, so
-    // two clc running at the same time never see half a file.
+    // two clc running at the same time never see half a file. An old
+    // file there is replaced (also on Windows: os.replace_file).
     void save(str.Str path, void (*write)(void *, FILE *), void *what) {
         str.Buf tmp = {};
         tmp.add(path);
@@ -288,17 +315,13 @@ static {
         tmp.add_int(os.pid());
         tmp.add(".tmp");
         tmp.push('\0');
-        str.Buf final_path = {};
-        final_path.add(path);
-        final_path.push('\0');
-        FILE *f = fopen(tmp.ptr, "w");
-        if (f) {
+        FILE *f = fopen(tmp.ptr, "wb");      // (binary: "\n", as read_all reads it;
+        if (f) {                             //  Windows' "w" writes "\r\n")
             write(what, f);
-            if (fclose(f) == 0) rename(tmp.ptr, final_path.ptr);
-            else remove(tmp.ptr);
+            bool ok = fclose(f) == 0 && os.replace_file(tmp[0..tmp.len - 1], path);
+            if (!ok) remove(tmp.ptr);
         }
         tmp.free();
-        final_path.free();
     }
 
     void write_facts_to(void *p, FILE *f) {
@@ -406,6 +429,7 @@ Facts *facts() {
     str.Str base = p.compiler[slash..];
     // MSVC (cl): asked another way (ask_msvc), and it builds with /Fe ...
     p.msvc = str.eq(base, "cl") || str.eq(base, "cl.exe") || str.eq(base, "CL.EXE");
+    p.all_macros = !p.msvc;                  // (gcc / clang: -dM lists them all)
 
     // The cache file's name comes from the compiler's path, size and
     // time: a new compiler version gets a new file.
@@ -435,6 +459,9 @@ Facts *facts() {
                 cache.free();
                 return p;
             }
+            p.macros.clear();                // (asked again: not twice)
+            p.all_macros = !p.msvc;
+            p.msvc_asked = false;
         }
     } else {
         cache.free();
@@ -483,6 +510,10 @@ void print(Facts *p, FILE *out) {
             p.size_short, p.size_int, p.size_long, p.size_long_long, p.size_pointer);
     fprintf(out, "              float %d, double %d, long double %d\n",
             p.size_float, p.size_double, p.size_long_double);
+    size_t count = 0;
+    for (size_t i = 0; i < p.macros.len; i++) count += p.macros[i] == '\n';
+    fprintf(out, "macros:       %zu (%s)\n", count,
+            p.all_macros ? "all of them" : "the common ones: this MSVC has no /PD");
     for (size_t i = 0; i < STD_COUNT; i++) {
         fprintf(out, "%-13s %.*s\n", std_names[i], (int)p.std[i].len, p.std[i].ptr);
     }

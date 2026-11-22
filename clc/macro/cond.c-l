@@ -2,7 +2,7 @@
 // works it out like the C compiler, from what it knows at each line:
 //
 //   - the compiler's own macros (platform.facts: gcc / clang list all of
-//     them; for MSVC the common ones)
+//     them, MSVC too with /PD; an older MSVC only its common ones)
 //   - -D and -U given to clc
 //   - the macros of the system headers included before the line (cc -dM
 //     -E of each, cached with its text), and of the "..." headers (read
@@ -10,7 +10,7 @@
 //   - the file's own #define and #undef lines before it
 //
 // A name defined nowhere is 0, as in C. What clc can't work out (a
-// function-like macro, __has_include(...), a macro of an MSVC header,
+// function-like macro, __has_include(...), a macro of an older MSVC's header,
 // a name a branch clc can't decide defines) leaves the branch MAYBE.
 //
 // The C output keeps every branch (it is compiled for other platforms
@@ -531,7 +531,7 @@ static {
         if (close == '>') {
             program.File *h = system_header(f, name);
             if (h && h.has_sys_macros) s.headers.push(h);
-            else s.all_known = false;            // (MSVC's, or not found)
+            else s.all_known = false;            // (older MSVC's, or not found)
             return;
         }
         program.File *h = local_header(f, name);
@@ -629,7 +629,7 @@ void branches(program.Program *prog, program.File *f, [uint8_t]list.List *marks)
     State s = {};
     s.prog = prog;
     s.own = new_defs();
-    s.all_known = p.known && !p.msvc;            // (MSVC lists only its common ones)
+    s.all_known = p.known && p.all_macros;       // (an older MSVC: its common ones)
     for (size_t i = 0; i < prog.flag_macros.len; i++) {   // -D, -U
         str.Str m = prog.flag_macros[i];
         if (m.len && m[0] == '-') {

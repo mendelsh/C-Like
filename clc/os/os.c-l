@@ -180,6 +180,19 @@ bool make_dir(str.Str path) {
     return is_dir(path);
 }
 
+// Renames file from to to, replacing to if it is there (C's rename
+// doesn't on Windows), in one step: a reader sees the old file or the
+// new one. true if it was renamed.
+bool replace_file(str.Str from, str.Str to) {
+    char a[PATH_LEN], b[PATH_LEN];
+    if (!c_path(from, a, sizeof a) || !c_path(to, b, sizeof b)) return false;
+#if defined(_WIN32)
+    return MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(a, b) == 0;
+#endif
+}
+
 // This program's process number (for names of temporary files).
 int pid() {
 #if defined(_WIN32)

@@ -4,7 +4,8 @@
 // compiler and header, with the header files it came from: if one of
 // them changes (time or size), it is expanded again.
 //
-// MSVC: cl /E, which writes #line 12 "x.h" (gcc: # 12 "x.h").
+// MSVC: cl /E, which writes #line 12 "x.h" (gcc: # 12 "x.h"); with /PD
+// the same run lists the macros after the header (gcc: cc -dM -E).
 #module platform
 
 #import std/str
@@ -21,7 +22,7 @@ static {
     // the text came from ("dep <time> <size> <path>"), then "macros yes"
     // (its macros are in the file next to it, .dm: cc -dM -E's "#define
     // NAME value" lines, sorted by name: sort_defines) or "macros none"
-    // (MSVC: it can't list them), then "text", then the expanded text
+    // (an MSVC without /PD can't list them), then "text", then the expanded text
     // itself. (The macros apart: only a file with #if lines reads them.)
     #define CACHE_VERSION "clc-system-header 4"
 
@@ -79,6 +80,7 @@ static {
         *known = false;
         if (ok && str.next(&rest, "\n", &line) && str.starts_with(line, "macros ")) {
             *known = str.eq(line[7..], "yes");
+            if (!*known && facts().all_macros) ok = false;   // (MSVC has /PD now)
         } else {
             ok = false;
         }
@@ -182,7 +184,10 @@ static {
         }
         str.Buf cmd = {};
         os.quote(&cmd, p.compiler);
-        cmd.add(p.msvc ? " /nologo /E " : " -E ");   // (MSVC writes #line 12 "x.h")
+        // (MSVC writes #line 12 "x.h"; with /PD its macros after the text,
+        // as clc builds: C11)
+        cmd.add(!p.msvc ? " -E " : p.all_macros ? " /nologo /std:c11 /Zc:preprocessor /PD /E "
+                                               : " /nologo /E ");
         os.quote(&cmd, src);
         os.hide_errors(&cmd);
         FILE *pipe = os.run(cmd);
@@ -190,7 +195,11 @@ static {
         if (pipe) {
             char line[4096];
             while (fgets(line, sizeof line, pipe)) {
-                if (line[0] == '#') {
+                if (p.msvc && strncmp(line, "#define ", 8) == 0) {   // (/PD's)
+                    line[strcspn(line, "\r\n")] = '\0';
+                    macros.add(str.from_c(line));
+                    macros.push('\n');
+                } else if (line[0] == '#') {
                     add_dep(deps, str.from_c(line), str.from_c(leaf));   // "# 1 "file""
                     text.push('\n');                 // the line count stays
                 } else {
@@ -198,6 +207,7 @@ static {
                 }
             }
             status = os.run_end(pipe);
+            if (p.msvc) sort_defines(macros);
         }
         if (!p.msvc && status == 0) {                // its macros: cc -dM -E
             cmd.clear();
@@ -225,7 +235,7 @@ static {
         str.Buf **parts = what;                      // deps, text
         fprintf(f, "%s\n", CACHE_VERSION);
         fwrite(parts[0].ptr, 1, parts[0].len, f);
-        fprintf(f, "macros %s\n", facts().msvc ? "none" : "yes");
+        fprintf(f, "macros %s\n", facts().all_macros ? "yes" : "none");
         fprintf(f, "text\n");
         fwrite(parts[1].ptr, 1, parts[1].len, f);
     }
@@ -239,7 +249,7 @@ static {
 
 // The text of system header <name> ("stdio.h") as the C compiler
 // expands it, into *out (replacing it). *macros_known: header_macros can
-// give its macros (false: the compiler can't list them, MSVC). false if
+// give its macros (false: the compiler can't list them, MSVC without /PD). false if
 // it can't be had (no compiler, no such header, ...).
 bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
     Facts *p = facts();
@@ -257,7 +267,7 @@ bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
     bool ok = expand(p, name, out, &deps, &macros);
     if (ok && have_file) {
         str.Buf *parts[2] = {&deps, out};
-        if (!p.msvc) {                           // (the .dm first: then the
+        if (p.all_macros) {                      // (the .dm first: then the
             str.Buf dm = {};                     //  text says it is there)
             dm.add(cache);
             dm.add(".dm");
@@ -267,7 +277,7 @@ bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
         save(cache, write_cache, parts);
     }
     if (!ok) out.clear();
-    *macros_known = ok && !p.msvc;
+    *macros_known = ok && p.all_macros;
     deps.free();
     macros.free();
     cache.free();
@@ -281,7 +291,7 @@ bool header_macros(str.Str name, str.Buf *out) {
     Facts *p = facts();
     str.Buf dm = {};
     out.clear();
-    bool ok = p.known && !p.msvc && cache_file(p, name, &dm);
+    bool ok = p.known && p.all_macros && cache_file(p, name, &dm);
     if (ok) {
         dm.add(".dm");
         char data[..] = file.read_all(dm);
