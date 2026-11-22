@@ -291,10 +291,10 @@ static {
 
         str.Str rest = line[n..];
         [text.Token]list.List l = {};
+        defer l.free();
         if (!text.lex_line(rest, &l)) {
             // (a body clc's lexer can't read: does it have a # or ##?)
             m.ops = str.find_char(rest, '#') != str.NONE;
-            l.free();
             return;
         }
         text.Token toks[..] = l;
@@ -389,7 +389,6 @@ static {
                 m.expr_like = false;
             }
         }
-        l.free();
     }
 
     // A #define line of file f, at token at (f NULL: everywhere). Its
@@ -468,6 +467,7 @@ static {
     // s without its comments (// to the end, /* ... */), kept.
     str.Str no_comments(Table *tab, str.Str s) {
         str.Buf b = {};
+        defer b.free();
         for (size_t i = 0; i < s.len; i++) {
             if (s[i] == '"' || s[i] == '\'') {          // (a string: as it is)
                 char q = s[i];
@@ -490,9 +490,7 @@ static {
             b.push(s[i]);
         }
         while (b.len && blank(b[b.len - 1])) b.len--;
-        str.Str k = keep_text(tab, b);
-        b.free();
-        return k;
+        return keep_text(tab, b);
     }
 
     // A # line's own condition as C: #if X: (X), #ifdef X: defined(X),
@@ -500,6 +498,7 @@ static {
     str.Str branch_cond(Table *tab, str.Str line) {
         str.Str rest;
         str.Buf b = {};
+        defer b.free();
         if (line_word(line, "ifdef", &rest) || line_word(line, "elifdef", &rest)) {
             b.add("defined(");
         } else if (line_word(line, "ifndef", &rest) || line_word(line, "elifndef", &rest)) {
@@ -511,15 +510,14 @@ static {
         }
         b.add(no_comments(tab, rest));
         b.push(')');
-        str.Str k = keep_text(tab, b);
-        b.free();
-        return k;
+        return keep_text(tab, b);
     }
 
     // The condition of the branches open now (open[0..]): when a #define
     // here is on.
     str.Str open_cond(Table *tab, [Branch]list.List *open) {
         str.Buf b = {};
+        defer b.free();
         for (size_t k = 0; k < open.len; k++) {
             Branch *br = &(*open)[k];
             if (br.before.len) {
@@ -531,9 +529,7 @@ static {
                 b.add(br.cur);
             }
         }
-        str.Str c = keep_text(tab, b);
-        b.free();
-        return c;
+        return keep_text(tab, b);
     }
 
     // The #define and #undef lines of file f. header: a C header (all of
@@ -544,6 +540,11 @@ static {
         int depth = 0;       // inside how many { } (of a function, a struct)
         [Branch]list.List open = {};
         [size_t]list.List pending = {};   // entry, def: pairs
+        defer {
+            for (size_t k = 0; k < open.len; k++) open[k].before.free();
+            open.free();
+            pending.free();
+        }
         for (size_t i = 0; i < toks.len; i++) {
             const text.Token *tok = &toks[i];
             if (text.is_punct(tok, "{")) {
@@ -607,9 +608,6 @@ static {
                 end_last(tab, *tab.index.get_ptr(&e.name), f, i);
             }
         }
-        for (size_t k = 0; k < open.len; k++) open[k].before.free();
-        open.free();
-        pending.free();
     }
 
     // The #define of entry e for a use at token pos of file f, or NULL
@@ -901,16 +899,17 @@ static {
     // The tokens toks with every macro in them expanded, added to *out.
     void expand_list(Table *tab, const XTok toks[..], XList *out) {
         Stream sub = {};
+        defer sub.pend.free();
         sub.tab = tab;
         for (size_t i = toks.len; i > 0; i--) sub.pend.push(toks[i - 1]);
         XTok t;
         while (next_out(&sub, &t)) out.push(t);
-        sub.pend.free();
     }
 
     // #x: the argument's text as a string.
     XTok stringize(Table *tab, const XTok a[..]) {
         str.Buf b = {};
+        defer b.free();
         b.push('"');
         for (size_t k = 0; k < a.len; k++) {
             const XTok *t = &a[k];
@@ -927,7 +926,6 @@ static {
         s.text = keep_text(tab, b);
         s.param = -1;
         s.index = NO_TOKEN;
-        b.free();
         return s;
     }
 
@@ -945,6 +943,7 @@ static {
         if (left.text.len) memcpy(joined, left.text.ptr, left.text.len);
         if (right.text.len) memcpy(joined + left.text.len, right.text.ptr, right.text.len);
         [text.Token]list.List l = {};
+        defer l.free();
         bool ok = text.lex_line(joined[0..len], &l) && l.len == 2 && l[0].text.len == len;
         if (ok) {
             left.kind = l[0].kind;
@@ -953,7 +952,6 @@ static {
             left.src = false;
             left.noexp = left.paren = false;
         }
-        l.free();
         return ok;
     }
 
@@ -1004,11 +1002,12 @@ static {
         bool *have = keep(tab, m.param_count + 1);
         XList b = m.body;
         XList opt = {};
+        defer {
+            for (size_t k = 0; k < m.param_count; k++) full[k].free();   // (keep: zeroed)
+            opt.free();
+        }
         if (m.va_opt) {
-            if (!va_opt(tab, m, args, &opt)) {
-                opt.free();
-                return false;
-            }
+            if (!va_opt(tab, m, args, &opt)) return false;
             b = opt;
         }
         size_t n = b.len;
@@ -1126,8 +1125,6 @@ static {
         }
         out.len = count;
         if (count) (*out)[0].space = name.space;
-        for (size_t k = 0; k < m.param_count; k++) full[k].free();
-        opt.free();
         return ok;
     }
 
@@ -1238,6 +1235,10 @@ static {
                 name.index = NO_TOKEN;
             }
             XList all = {}, made = {};
+            defer {
+                all.free();
+                made.free();
+            }
             bool ok;
             if (!m.func) {
                 Arg none[..] = {};
@@ -1259,8 +1260,6 @@ static {
                 name.noexp = true;
                 s.pend.push(name);
             }
-            all.free();
-            made.free();
         }
     }
 
@@ -1315,24 +1314,29 @@ static {
             use_file_token(s.out, name.index, true);
             name.index = NO_TOKEN;
         }
-        XList all = {};
+        XList all = {}, out = {};
+        defer {
+            all.free();
+            out.free();
+        }
         if (c[0].func && !read_call(s, &all)) {
             push_back(s, all);
-            all.free();
             name.noexp = true;
             s.pend.push(name);
             return true;
         }
-        XList out = {};
         bool ok = true;
         for (size_t k = n; ok && k > 0; k--) {               // the later #define first
             const Macro *m = c[k - 1];
             str.Buf line = {};
+            XList made = {};
+            defer {
+                line.free();
+                made.free();
+            }
             line.add(k == n ? "#if " : "#elif ");
             line.add(m.cond);
             out.push(choice_line(s.tab, line, &name));
-            line.free();
-            XList made = {};
             if (!m.func) {
                 Arg none[..] = {};
                 ok = substitute(s.tab, m, &name, none, hide_add(s.tab, name.hide, m), &made);
@@ -1346,12 +1350,9 @@ static {
                 }
             }
             for (size_t i = 0; i < made.len; i++) out.push(made[i]);
-            made.free();
         }
         if (!ok) {                                   // as written, for the C compiler
-            out.free();
             push_back(s, all);
-            all.free();
             name.noexp = true;
             s.pend.push(name);
             return true;
@@ -1369,6 +1370,7 @@ static {
         // back to the use's line for the C compiler
         unsigned back = all.len ? all[all.len - 1].line : name.line;
         str.Buf line = {};
+        defer line.free();
         char num[32];
         snprintf(num, sizeof num, "#line %u \"", back);
         line.add(str.from_c(num));
@@ -1379,10 +1381,7 @@ static {
         }
         line.push('"');
         out.push(choice_line(s.tab, line, &name));
-        line.free();
         push_back(s, out);
-        out.free();
-        all.free();
         return true;
     }
 
@@ -1405,6 +1404,10 @@ static {
         o.copied = f.code.ptr;
         o.line = o.src_line = 1;
         Stream s = {};
+        defer {
+            s.pend.free();
+            o.offs.free();                       // (o.code, o.toks: f's if it changed)
+        }
         s.tab = tab;
         s.f = f;
         s.out = &o;
@@ -1415,17 +1418,14 @@ static {
             else put_made(&o, &t);
             if (t.kind == text.END) break;
         }
-        s.pend.free();
         if (!o.changed) {
             o.code.free();
             o.toks.free();
-            o.offs.free();
             return false;
         }
         for (size_t i = 0; i < o.toks.len; i++) {
             o.toks[i].text = o.code[o.offs[i]..o.offs[i] + o.toks[i].text.len];
         }
-        o.offs.free();
         f.code.free();
         f.tokens.free();
         f.code = o.code;
@@ -1448,6 +1448,14 @@ bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d
     // expanded to be read at all, like top-level items one makes.)
     tab.only_modules = root && getenv("CLC_NO_EXPAND") != NULL;
     tab.index = map.create_map();
+    defer {
+        for (size_t i = 0; i < tab.items.len; i++) {
+            for (size_t k = 0; k < tab.items[i].defs.len; k++) tab.items[i].defs[k].body.free();
+            tab.items[i].defs.free();
+        }
+        tab.items.free();
+        tab.index.free();
+    }
     tab.mem = &prog.mem;
     str.Str no_prefix = {};
     [program.File *]list.List read = {};         // imported modules' files read,
@@ -1485,11 +1493,5 @@ bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d
         // a macro can make a module's name: m.f with m an argument
         if (expand_file(&tab, f)) ok = names.merge_module_names(f, d);
     }
-    for (size_t i = 0; i < tab.items.len; i++) {
-        for (size_t k = 0; k < tab.items[i].defs.len; k++) tab.items[i].defs[k].body.free();
-        tab.items[i].defs.free();
-    }
-    tab.items.free();
-    tab.index.free();
     return ok;
 }

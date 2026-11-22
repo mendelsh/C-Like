@@ -293,6 +293,7 @@ static {
         }
         if (e.nexp >= MAX_NESTED || !body.len) return unknown();
         Expr sub = {};
+        defer sub.toks.free();
         sub.s = e.s;
         for (int i = 0; i < e.nexp; i++) sub.expanding[i] = e.expanding[i];
         sub.expanding[e.nexp] = name;
@@ -300,7 +301,6 @@ static {
         if_tokens(body, &sub.toks);
         Val v = cond_expr(&sub);
         if (peek(&sub).kind != T_END) v = unknown();   // (not a whole expression)
-        sub.toks.free();
         return v;
     }
 
@@ -440,12 +440,11 @@ static {
     // The condition after #if / #elif (LIVE: true, DEAD: false, MAYBE).
     int eval(State *s, str.Str line) {
         Expr e = {};
+        defer e.toks.free();
         e.s = s;
         if_tokens(line, &e.toks);
         Val v = cond_expr(&e);
-        int r = v.k != V_KNOWN || peek(&e).kind != T_END ? MAYBE : v.v ? LIVE : DEAD;
-        e.toks.free();
-        return r;
+        return v.k != V_KNOWN || peek(&e).kind != T_END ? MAYBE : v.v ? LIVE : DEAD;
     }
 
     // #ifdef NAME / #ifndef NAME
@@ -629,6 +628,12 @@ void branches(program.Program *prog, program.File *f, [uint8_t]list.List *marks)
     State s = {};
     s.prog = prog;
     s.own = new_defs();
+    defer {
+        s.own.free();
+        s.headers.free();
+        s.seen.free();
+        s.stack.free();
+    }
     s.all_known = p.known && p.all_macros;       // (an older MSVC: its common ones)
     for (size_t i = 0; i < prog.flag_macros.len; i++) {   // -D, -U
         str.Str m = prog.flag_macros[i];
@@ -652,8 +657,4 @@ void branches(program.Program *prog, program.File *f, [uint8_t]list.List *marks)
         }
     }
     walk(&s, f, marks);
-    s.own.free();
-    s.headers.free();
-    s.seen.free();
-    s.stack.free();
 }
