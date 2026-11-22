@@ -16019,9 +16019,9 @@ cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap cl_modu
 cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap l);
 #line 257 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap l);
-#line 1209 "clc/types/rewrites.c-l"
+#line 1210 "clc/types/rewrites.c-l"
 void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Buf *out);
-#line 1224 "clc/types/rewrites.c-l"
+#line 1225 "clc/types/rewrites.c-l"
 bool cl_module_types_type_rewrites(cl_module_program_File *f);
 #line 146 "clc/types/tree.c-l"
     static void *cl_module_types_alloc(size_t n);
@@ -23412,7 +23412,8 @@ void cl_module_types_describe(const cl_module_types_Type *t, cl_module_std_str_B
                 cl_module_types_room_list(w, n->kids.ptr[0], cl_module_types_item_type(w->f, func, func->name, true));
             }
             cl_module_types_visit_kids(w, n, 0);
-            if (!w->print && n->kids.len == 1 && func->kind == cl_module_ast_FUNC) {   // return {1, 2, 3}
+            if (!w->print && n->kids.len == 1 && n->kids.ptr[0]->kind == cl_module_ast_INIT_LIST && cl_module_types_vec_loaded() &&
+                func->kind == cl_module_ast_FUNC) {                                 // return {1, 2, 3}
                 cl_module_types_vec_list_braces(w, n->kids.ptr[0], cl_module_types_item_type(w->f, func, func->name, true));
             }
             // return a;  in a function that returns a slice
@@ -23469,7 +23470,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_m
     l.len = 0;
     return l;
 }
-#line 1207 "clc/types/rewrites.c-l"
+#line 1208 "clc/types/rewrites.c-l"
 // clc -types: every expression of f with its type ("?" when clc can't
 // tell), into *out. Changes nothing.
 void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Buf *out) {
@@ -23483,7 +23484,7 @@ void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Bu
     w.want_node = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(w.want_node);
     w.want_type = cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(w.want_type);
 }
-#line 1221 "clc/types/rewrites.c-l"
+#line 1222 "clc/types/rewrites.c-l"
 // The rewrites that need types (receivers, $ operators, . on pointers,
 // slices, default values). After module_renames (it uses f.replace).
 // false on an error.
