@@ -192,15 +192,14 @@ static {
         }
         Type *types[MAX_TYPE_PARAMS];
         str.Buf why = {};
+        defer why.free();
         if (!generic_instance_args(f, n, owner, g, types, &why)) {
             str.Str wt = why.len ? why : "expected types in [ ]";
             snprintf(msg, sizeof msg, "%.*s%s%.*s", (int)name.len, name.ptr,
                      str.starts_with(wt, "takes ") ? " " : ": ", (int)wt.len, wt.ptr);
-            why.free();
             fail(w, n.first, str.from_c(msg));
             return;
         }
-        why.free();
         for (size_t i = 0; i < g.names.len && i < MAX_TYPE_PARAMS; i++) {
             check_types(w, types[i], n.first);
         }
@@ -233,13 +232,13 @@ static {
                 } else {
                     Type *types[MAX_TYPE_PARAMS];
                     str.Buf why = {};
+                    defer why.free();
                     if (generic_place_args(t.file, t.args, t.arg_names, owner, def, types,
                                            &why) || !why.len) {
                         why.add("clc can't read the types in [ ]");
                     }
                     snprintf(msg, sizeof msg, "%.*s%s%.*s", (int)name.len, name.ptr,
                              str.starts_with(why, "takes ") ? " " : ": ", (int)why.len, why.ptr);
-                    why.free();
                     fail(w, t.open, str.from_c(msg));
                 }
             }
@@ -260,6 +259,7 @@ static {
                 "__extension__", NULL,
             };
             str.Buf type = {};
+            defer type.free();
             for (size_t i = base.first; i < t.first; i++) {
                 if (toks[i].kind == text.NAME && word_in(toks[i].text, storage)) continue;
                 if (type.len) type.push(' ');
@@ -270,7 +270,6 @@ static {
             snprintf(msg, sizeof msg, "write %.*s %.*s[..]: the [..] goes after the name, "
                      "like an array's size", (int)type.len, type.len ? type.ptr : "",
                      (int)nm.len, nm.ptr);
-            type.free();
             fail(w, t.first, str.from_c(msg));
             return;
         }
@@ -579,11 +578,11 @@ static {
         ast.Node *g;
         if (t && t.kind == TY_VALUE) {               // [int, 4]: (4)
             str.Buf b = {};
+            defer b.free();
             b.push('(');
             value_text(t, true, &b);
             b.push(')');
             const char *c = keep_c(b);
-            b.free();
             return c;
         }
         if (t && t.kind == TY_GENERIC && !t.def_file && t.file &&
@@ -622,11 +621,11 @@ static {
                 if (!c) {
                     char msg[320];
                     str.Buf got = {};
+                    defer got.free();
                     type_text(copy_v.args[k], &got);
                     snprintf(msg, sizeof msg, "%.*s is used as a function here, so [ ] must "
                              "give a function's name for it, not the type %.*s",
                              (int)p.len, p.ptr, (int)got.len, got.ptr);
-                    got.free();
                     gen_error(o, n.first, str.from_c(msg));
                     return false;
                 }
@@ -653,17 +652,17 @@ static {
             str.Str name = o.tokens[callee.name].text;
             Type *xv = substitute(o, v0.def, v0.args, r.xt);
             str.Buf cname = {};
+            defer cname.free();
             Type *pt;
             bool gives_back = false;
             if (!xv || !receiver_target(xv, name, &cname, &pt, &gives_back)) {
                 str.Buf ts = {};
+                defer ts.free();
                 type_text(xv, &ts);
                 char msg[300];
                 snprintf(msg, sizeof msg, "in version %s: %.*s() is not a function of the "
                          "module of %.*s (a generic one isn't done here)", v0.name,
                          (int)name.len, name.ptr, (int)ts.len, ts.ptr);
-                ts.free();
-                cname.free();
                 gen_error(o, callee.name, str.from_c(msg));
                 return false;
             }
@@ -672,13 +671,13 @@ static {
                 char msg[200];
                 snprintf(msg, sizeof msg, "in version %s: %.*s() needs another number of * "
                          "than this", v0.name, (int)name.len, name.ptr);
-                cname.free();
                 gen_error(o, callee.name, str.from_c(msg));
                 return false;
             }
             Instance *v = &gen_of(f).instances[i];
             bool wrap_x = diff != 0 && x.kind != ast.NAME && x.kind != ast.PAREN;
             str.Buf first = {};
+            defer first.free();
             if ((call.flags & ast.STATEMENT) && gives_back && diff == 0) {
                 for (size_t t = x.first; t <= x.last; t++) add_token_so_far(o, v, t, &first);   // x = f(x, ...)
                 first.add(" = ");
@@ -693,16 +692,14 @@ static {
             map_token(v, x.first, first);
             if (wrap_x && x.first != x.last) {
                 str.Buf last = {};
+                defer last.free();
                 add_token_so_far(o, v, x.last, &last);
                 last.push(')');
                 map_token(v, x.last, last);
-                last.free();
             }
             map_token(v, callee.op, "");                        // .
             map_token(v, callee.name, "");                      // grow
             map_token(v, callee.last + 1, call.kids.len > 1 ? ", " : "");   // (
-            first.free();
-            cname.free();
         }
         return true;
     }
@@ -714,6 +711,9 @@ static {
         if (derive_kind(o, n)) {
             Instance copy_v = gen_of(f).instances[i];    // (versions may be added)
             str.Buf args[4] = {};
+            defer {
+                for (size_t k = 0; k < 4; k++) args[k].free();
+            }
             for (size_t k = 1; k < n.kids.len && k <= 4; k++) {
                 ast.Node *a = n.kids[k];
                 for (size_t t = a.first; t <= a.last; t++) {
@@ -722,14 +722,13 @@ static {
                 }
             }
             str.Buf out = {};
+            defer out.free();
             bool ok = derive_text(f, &copy_v, n, args[0..4], &out);
-            for (size_t k = 0; k < 4; k++) args[k].free();
             if (ok) {
                 Instance *v = &gen_of(f).instances[i];
                 map_token(v, n.first, out);
                 for (size_t t = n.first + 1; t <= n.last; t++) map_token(v, t, "");
             }
-            out.free();
             return ok;
         }
         for (size_t k = 0; k < n.kids.len; k++) {
@@ -776,10 +775,10 @@ bool generic_defaults(program.File *owner, ast.Node *def, Type **types, size_t g
 bool generic_place_args(program.File *f, Type *args[..], const size_t names[..],
                         program.File *owner, ast.Node *def, Type **types, str.Buf *why) {
     str.Buf dummy = {};
+    defer dummy.free();
     if (!why) why = &dummy;
     bool ok = false;
     if (def.names.len > MAX_TYPE_PARAMS) {
-        dummy.free();
         return false;
     }
     for (size_t k = 0; k < def.names.len; k++) types[k] = NULL;
@@ -796,12 +795,10 @@ bool generic_place_args(program.File *f, Type *args[..], const size_t names[..],
             if (k == def.names.len) {
                 why.add("it has no type name ");
                 why.add(n);
-                dummy.free();
                 return false;
             }
         } else if (named_any) {
             why.add("a type without a name can't come after one with a name");
-            dummy.free();
             return false;
         } else {
             pos++;
@@ -811,13 +808,11 @@ bool generic_place_args(program.File *f, Type *args[..], const size_t names[..],
             snprintf(msg, sizeof msg, "takes %zu type%s in [ ], not %zu", def.names.len,
                      def.names.len == 1 ? "" : "s", args.len);
             why.add(str.from_c(msg));
-            dummy.free();
             return false;
         }
         if (types[k]) {
             why.add(owner.tokens[def.names[k]].text);
             why.add(" is given twice");
-            dummy.free();
             return false;
         }
         types[k] = args[i];
@@ -827,16 +822,13 @@ bool generic_place_args(program.File *f, Type *args[..], const size_t names[..],
         why.add("its type ");
         why.add(owner.tokens[def.names[k]].text);
         why.add(" is not given (and has no default)");
-        dummy.free();
         return false;
     }
     if (!fill_defaults(owner, def, types)) {
         why.add("clc can't read one of its default types");
-        dummy.free();
         return false;
     }
     ok = true;
-    dummy.free();
     return ok;
 }
 
@@ -868,6 +860,10 @@ bool generic_instance_args(program.File *f, ast.Node *inst, program.File *owner,
 // *out: max__int, pair__int__char_p.
 void version_name_of_types(program.File *owner, ast.Node *def, Type *args[..], str.Buf *out) {
     [str.Buf]list.List texts = {};
+    defer {
+        for (size_t i = 0; i < texts.len; i++) texts[i].free();
+        texts.free();
+    }
     size_t count = def.names.len < MAX_TYPE_PARAMS ? def.names.len : MAX_TYPE_PARAMS;
     for (size_t i = 0; i < count; i++) {
         str.Buf b = {};
@@ -875,8 +871,6 @@ void version_name_of_types(program.File *owner, ast.Node *def, Type *args[..], s
         texts.push(b);
     }
     version_name_of_texts(owner, def, texts, out);
-    for (size_t i = 0; i < texts.len; i++) texts[i].free();
-    texts.free();
 }
 
 // The version of generic def (in file owner) with these types (trees:
@@ -891,11 +885,11 @@ const char *generic_version(program.File *f, program.File *owner, ast.Node *def,
 
     // its C name: max__int, pair__int__char_p
     str.Buf cname = {};
+    defer cname.free();
     version_name_of_types(owner, def, args, &cname);
     Gen *g = gen_of(f);
     for (size_t i = 0; i < g.instances.len; i++) {
         if (str.eq(str.from_c(g.instances[i].name), cname)) {   // already there
-            cname.free();
             if (item < g.instances[i].first_item) g.instances[i].first_item = item;
             return g.instances[i].name;
         }
@@ -913,7 +907,6 @@ const char *generic_version(program.File *f, program.File *owner, ast.Node *def,
     v.first_item = item;
     v.use_file = use_file_now;
     v.use_tok = use_tok_now;
-    cname.free();
     g.instances.push(v);
     return v.name;
 }
@@ -927,6 +920,7 @@ static size_t use_tok_now;
 // the versions they need. false on an error.
 bool generic_versions(program.File *f) {
     Walker w = {};
+    defer w.locals.free();
     w.f = f;
     for (size_t i = 0; i < f.tree.kids.len; i++) {
         ast.Node *item = f.tree.kids[i];
@@ -934,7 +928,6 @@ bool generic_versions(program.File *f) {
         w.in_generic = item.kind == ast.GENERIC_DEF;
         walk_versions(&w, item);
     }
-    w.locals.free();
     return !w.failed;
 }
 
@@ -1048,6 +1041,7 @@ bool generic_expand(program.File *f) {
             const char *name = generic_version(f, use.target_owner, use.target, types[0..n], item);
             Instance *v = &gen_of(f).instances[i];
             str.Buf b = {};
+            defer b.free();
             if (use.lead) b.add(str.from_c(use.lead));       // l = push__int(l
             b.add(str.from_c(name));
             if (use.open) {                                  // push__int(&x
@@ -1055,7 +1049,6 @@ bool generic_expand(program.File *f) {
                 add_token_so_far(o, v, use.tok, &b);
             }
             map_token(v, use.tok, b);
-            b.free();
         }
         // 3. the texts with types in them, with this version's types
         for (size_t u = 0; u < og.inner_texts.len; u++) {
@@ -1066,14 +1059,14 @@ bool generic_expand(program.File *f) {
             size_t n = it.types.len < 26 ? it.types.len : 26;
             for (size_t k = 0; k < n; k++) types[k] = substitute(o, def, args, it.types[k]);
             str.Buf t = {};
+            defer t.free();
             generic_text(str.from_c(it.text), types[0..n], &t);
             str.Buf b = {};
+            defer b.free();
             if (!it.after) b.add(t);
             add_token_so_far(o, v, it.tok, &b);
             if (it.after) b.add(t);
             map_token(v, it.tok, b);
-            b.free();
-            t.free();
         }
         // 4. its type names used as functions: Hash(&key) -> h(&key)
         if (!function_names(f, i, def.kids[0])) return false;

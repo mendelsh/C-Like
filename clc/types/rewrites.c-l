@@ -111,16 +111,16 @@ static {
             if (!t || !t.text.len) continue;
             if (w.in_generic && t.count) {
                 str.Buf s = {};
+                defer s.free();
                 s.add(t.text);
                 s.push('\0');
                 inner_text(w.f, w.f.tree.kids[w.item], tok, i == 1, s.ptr, t.types[0..t.count]);
-                s.free();
                 continue;
             }
             str.Buf s = {};
+            defer s.free();
             generic_text(t.text, t.types[0..t.count], &s);
             tw_wrap(w, tok, i == 0 ? s : "", i == 1 ? s : "");
-            s.free();
         }
     }
 
@@ -271,10 +271,10 @@ static {
         if (!d || !d.defaults.len) return;
         size_t name = callee.kind == ast.INSTANCE ? callee.name : callee.first;
         TText b = {};
+        defer b.text.free();
         if (defaults_text(w, d, g, gdef, types, call.kids.len - 1, name, &b)) {
             wrap_typed(w, call.last, &b, NULL);          // before the )
         }
-        b.text.free();
     }
 
     // --- slices: s[i], a[lo..hi], an array or a string where a slice is
@@ -352,10 +352,10 @@ static {
             return;
         }
         str.Buf before = {};
+        defer before.free();
         before.add(str.from_c(generic_version(w.f, the_prog.slices, def, types[0..1], w.item)));
         before.add(str.from_c(open));
         tw_wrap(w, tok, before, "");
-        before.free();
     }
 
     // s[i] with s a slice: s.ptr[i], with -checks slice_at__int(s, i,
@@ -372,6 +372,10 @@ static {
             if (!the_prog.checks) return;
             // -checks: cl_at(v.at, i, "vector", "items", __FILE__, __LINE__)
             str.Buf open = {}, end = {};
+            defer {
+                open.free();
+                end.free();
+            }
             open.add(text.PREFIX);
             open.add("at(");
             tw_wrap(w, base.first, open, "");
@@ -380,8 +384,6 @@ static {
             end.add(check_args(w));
             end.push(')');
             tw_set(w, n.last, end);                  // ]
-            open.free();
-            end.free();
             return;
         }
         if (!is_slice(bt)) return;
@@ -391,10 +393,10 @@ static {
             return;
         }
         str.Buf end = {};
+        defer end.free();
         end.add(check_args(w));
         end.add(")[0]");
         tw_set(w, n.last, end);
-        end.free();
         if (slice_place(w, base)) {                 // slice_at_p(&(s), i, ...)
             tw_set(w, open, "), ");
             slice_helper_open(w, "slice_at_p", slice_elem(bt), base.first, "(&(");
@@ -442,6 +444,7 @@ static {
         const char *helper;
         Type *elem;
         str.Buf open = {};
+        defer open.free();
         open.add(", ");
         if (is_slice(bt)) {
             helper = "slice_part";
@@ -451,6 +454,7 @@ static {
             elem = pointee(bt);
             if (is_array(bt)) {                              // int a[3]
                 str.Buf b = {};
+                defer b.free();
                 range_c_text(w, base.first, base.last, &b);
                 open.add("sizeof(");
                 open.add(b);
@@ -461,12 +465,10 @@ static {
                     open.add(b);
                     open.add(")[0], ");
                 }
-                b.free();
             } else if (!hi) {
                 snprintf(msg, sizeof msg, "%s is a pointer: write where the slice ends, like "
                          "%s[2..n]", xs, xs);
                 error_w(w, n.last, msg);
-                open.free();
                 return;
             } else {
                 open.add("SIZE_MAX, ");                      // a pointer: no size
@@ -476,24 +478,22 @@ static {
                 snprintf(msg, sizeof msg, "can't make a slice of %s: its type is not known", xs);
             } else {
                 str.Buf tt = {};
+                defer tt.free();
                 type_c_str(bt, &tt);
                 snprintf(msg, sizeof msg, "can't make a slice of %s (type %s): only of an array, "
                          "a pointer or a slice", xs, tt.ptr);
-                tt.free();
             }
             error_w(w, n.name, msg);
-            open.free();
             return;
         }
         str.Buf end = {};
+        defer end.free();
         if (!hi) end.add("SIZE_MAX");
         end.add(check_args(w));
         end.push(')');
         tw_set(w, n.name, open);                             // [
         tw_set(w, n.op, has_lo ? ", " : "0, ");              // ..
         tw_set(w, n.last, end);                              // ]
-        open.free();
-        end.free();
         slice_helper_at(w, helper, elem, base.first);
     }
 
@@ -528,17 +528,23 @@ static {
         // (int m[2][3] is a slice of arrays, not of int: left to C)
         if (is_array(pointee(at)) && !is_array(slice_elem(st))) return;
         str.Buf b = {}, tail = {};
+        defer {
+            b.free();
+            tail.free();
+        }
         range_c_text(w, arg.first, arg.last, &b);
         if (copy) {                                          // (char[]){"abc"}
             TText open = {}, close = {};
+            defer {
+                open.text.free();
+                close.text.free();
+            }
             tt_add(&open, "(");
             tt_type(&open, array(without_const(want_e)));
             tt_add(&open, "){");
             tt_add(&close, "}");
             wrap_typed(w, arg.last, NULL, &close);
             wrap_typed(w, arg.first, &open, NULL);
-            open.text.free();
-            close.text.free();
         }
         tail.add(", sizeof(");
         tail.add(b);
@@ -549,7 +555,6 @@ static {
             tail.add(b);
             tail.add(")[0]");
         }
-        b.free();
         if (brace) {
             tail.add(" }");
             tw_wrap(w, arg.last, "", tail);
@@ -561,7 +566,6 @@ static {
             tw_wrap(w, arg.last, "", tail);                  // (before the name: in a
             slice_helper_at(w, "slice_of", slice_elem(st), arg.first);   // generic it
         }                                                    // takes the token's text)
-        tail.free();
     }
 
     // int a[..] = {1, 5, 9}: a hidden array and its slice, { (int[]){1, 5,
@@ -582,6 +586,10 @@ static {
         }
         // (elem[]){ ... }: its type
         TText open = {}, close = {};
+        defer {
+            open.text.free();
+            close.text.free();
+        }
         Type *arr = array(elem);
         // how many: counted, unless [3] = x or # lines can change it
         bool counted = true;
@@ -602,6 +610,7 @@ static {
             tt_add(&close, " }");
         } else {
             str.Buf all = {};
+            defer all.free();
             range_c_text(w, items.first, items.last, &all);
             tt_add(&close, ", sizeof((");
             tt_type(&close, arr);
@@ -612,12 +621,9 @@ static {
             tt_add(&close, ")");
             tt_add(&close, all);
             tt_add(&close, ")[0] }");
-            all.free();
         }
         wrap_typed(w, items.last, NULL, &close);
         wrap_typed(w, items.first, &open, NULL);
-        open.text.free();
-        close.text.free();
     }
 
     // vec3 v = {1, 2, 3} is {{1, 2, 3}} in C (the items are in its at[]:
@@ -675,6 +681,7 @@ static {
     bool value_count(const Type *t, size_t *k) {
         if (!t || t.kind != TY_VALUE) return false;
         str.Buf b = {};
+        defer b.free();
         value_text(t, true, &b);
         bool whole = b.len > 0;
         size_t n = 0;
@@ -682,7 +689,6 @@ static {
             whole = whole && b[i] >= '0' && b[i] <= '9';
             if (whole) n = n * 10 + (size_t)(b[i] - '0');
         }
-        b.free();
         *k = n;
         return whole;
     }
@@ -754,11 +760,11 @@ static {
         if (is_slice(t)) slice_from_list(w, items, t);
         else list_slices(w, items, lit);
         TText open = {};
+        defer open.text.free();
         tt_add(&open, "(");
         tt_type(&open, lit);
         tt_add(&open, ")");
         wrap_typed(w, items.first, &open, NULL);
-        open.text.free();
     }
 
     // f(n, {1, 2, 3}): each { ... } argument gets its parameter's type (a
@@ -1028,6 +1034,7 @@ static {
         char expr[64];
         expr_text(w, n, expr, sizeof expr);
         str.Buf type = {};
+        defer type.free();
         type_c_str(expr_type(w, n), &type);
         const text.Token *t = &w.toks[n.first];
         int width = 36 - w.indent * 2 > 8 ? 36 - w.indent * 2 : 8;
@@ -1037,7 +1044,6 @@ static {
         snprintf(line, (size_t)len + 1, "%4u:%-3u %*s%-*s %s\n", t.line, t.col, w.indent * 2, "",
                  width, expr, type.ptr);
         w.out.add(line[0..(size_t)len]);
-        type.free();
     }
 
     void type_visit(Typer *w, ast.Node *n) {
@@ -1223,14 +1229,16 @@ static {
 // tell), into *out. Changes nothing.
 void print_types(program.File *f, str.Buf *out) {
     Typer w = {};
+    defer {
+        w.vars.free();
+        w.want_node.free();
+        w.want_type.free();
+    }
     w.f = f;
     w.toks = f.tokens;
     w.print = true;
     w.out = out;
     type_visit(&w, f.tree);
-    w.vars.free();
-    w.want_node.free();
-    w.want_type.free();
 }
 
 // The rewrites that need types (receivers, $ operators, . on pointers,
@@ -1238,11 +1246,13 @@ void print_types(program.File *f, str.Buf *out) {
 // false on an error.
 bool type_rewrites(program.File *f) {
     Typer w = {};
+    defer {
+        w.vars.free();
+        w.want_node.free();
+        w.want_type.free();
+    }
     w.f = f;
     w.toks = f.tokens;
     type_visit(&w, f.tree);
-    w.vars.free();
-    w.want_node.free();
-    w.want_type.free();
     return !w.failed;
 }
