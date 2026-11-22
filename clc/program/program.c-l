@@ -180,15 +180,14 @@ bool read_file(File *f, diag.Diags *d) {
     char src[..] = file.read_all(f.path);
     if (!src.ptr) {
         str.Buf msg = {};
+        defer msg.free();
         msg.add("clc: cannot read ");
         msg.add(f.path);
         d.plain(msg);
-        msg.free();
         return false;
     }
-    bool ok = read_text(f, src, d);
-    mem.free(src.ptr);
-    return ok;
+    defer mem.free(src.ptr);
+    return read_text(f, src, d);
 }
 
 // The files of f's module: all files of a folder module, or just f.
@@ -292,9 +291,9 @@ void error_tok(File *f, const text.Token *t, diag.Diags *d, str.Str msg) {
 void macro_note(File *f, const text.Token *t, diag.Diags *d) {
     if (!t.macro) return;
     str.Buf m = {};
+    defer m.free();
     m.add("this code comes from the macro ");
     m.add(str.from_c(t.macro));
     m.add(", used here");
     d.note(f.path, t.line, t.col, m);
-    m.free();
 }

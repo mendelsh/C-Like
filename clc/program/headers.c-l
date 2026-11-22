@@ -56,18 +56,15 @@ static {
     // header. NULL if there is none.
     File *load_sys_header(Program *prog, str.Str name) {
         str.Buf key = {};                    // its "path": <stdio.h>
+        defer key.free();
         key.push('<');
         key.add(name);
         key.push('>');
         File *had = file_at(prog, key);
-        if (had) {
-            key.free();
-            return had;
-        }
-        str.Buf src = {};
+        if (had) return had;
+        str.Buf src = {};                    // (given to h.code below)
         bool known;
         if (!platform.header_text(name, &src, &known)) {
-            key.free();
             src.free();
             return NULL;
         }
@@ -76,7 +73,6 @@ static {
         h.has_sys_macros = known;
         add_file(prog, h);
         set_real_path(prog, h, key);
-        key.free();
 
         // One whole piece of C (the compiler put all its own includes
         // in), so it needs nothing else. Errors are quiet.
@@ -95,39 +91,32 @@ static {
     // first). NULL if there is none.
     File *load_header(Program *prog, str.Str path) {
         str.Buf real = {};
-        if (!os.real_path(path, &real)) {
-            real.free();
-            return NULL;
-        }
+        defer real.free();
+        if (!os.real_path(path, &real)) return NULL;
         // read already (or being read: a.h -> b.h -> a.h is fine in C
         // with include guards)?
         File *had = file_at(prog, real);
-        if (had) {
-            real.free();
-            return had;
-        }
+        if (had) return had;
         File *h = new_file(path);
         prog.d.quiet++;
         bool ok = read_file(h, prog.d);
         prog.d.quiet--;
         if (!ok) {
             free_file(h);
-            real.free();
             return NULL;
         }
         h.is_header = true;
         add_file(prog, h);
         set_real_path(prog, h, real);
-        real.free();
 
         load_headers(prog, h);
 
         [str.Str]list.List types = {};
+        defer types.free();
         header_type_names(h, &types);
         prog.d.quiet++;
         h.tree = ast.parse(h.path, h.tokens, types, prog.d, &prog.mem);
         prog.d.quiet--;
-        types.free();
         h.done = true;
         return h;
     }
@@ -189,10 +178,10 @@ void load_headers(Program *prog, File *f) {
         size_t slash = f.path.len;
         while (slash > 0 && f.path[slash - 1] != '/') slash--;
         str.Buf p = {};
+        defer p.free();
         p.add(f.path[0..slash]);
         p.add(name);
         File *h = load_header(prog, p);
-        p.free();
         if (!h) continue;          // not next to it: the C compiler may find
                                    // it with -I; clc just learns nothing
         add_header(f, h);

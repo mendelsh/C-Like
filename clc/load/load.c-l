@@ -138,11 +138,11 @@ static {
             return NULL;
         }
         str.Buf msg = {};
+        defer msg.free();
         msg.add("import cycle: ");
         msg.add(f.path);
         msg.add(" imports this file (directly or through other files)");
         error_at(prog, from, at, msg);
-        msg.free();
         return NULL;
     }
 
@@ -187,6 +187,10 @@ static {
     bool module_c_id(program.Program *prog, str.Str found, str.Str base, bool is_folder,
                      program.File *f, size_t at, str.Buf *out) {
         str.Buf real = {}, rbase = {};
+        defer {
+            real.free();
+            rbase.free();
+        }
         bool has_real = os.real_path(found, &real);
         bool has_base = os.real_path(base.len ? base : ".", &rbase);
         str.Str root = prog.root_real;
@@ -218,19 +222,17 @@ static {
                 } else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                              (c >= '0' && c <= '9') || c == '_')) {
                     str.Buf msg = {};
+                    defer msg.free();
                     msg.add("the path ");
                     msg.add(rel);
                     msg.add(" can't be part of C names: use only letters, digits and _ "
                             "in its folder names");
                     error_at(prog, f, at, msg);
-                    msg.free();
                     ok = false;
                     break;
                 }
             }
         }
-        real.free();
-        rbase.free();
         return ok;
     }
 
@@ -244,14 +246,15 @@ static {
             if (!os.real_path(str.from_c(env), &prog.home)) prog.home.add(str.from_c(env));
             return;
         }
-        str.Buf exe = {}, dir = {};
-        if (!os.exe_path(prog.argv0, &exe)) {
+        str.Buf exe = {}, dir = {}, b = {};
+        defer {
             exe.free();
-            return;
+            dir.free();
+            b.free();
         }
+        if (!os.exe_path(prog.argv0, &exe)) return;
         dir_of(exe, &dir);
         const char *const tries[] = {"", "/..", "/../lib/clc"};
-        str.Buf b = {};
         for (size_t k = 0; k < 3; k++) {
             b.clear();
             b.add(dir);
@@ -264,9 +267,6 @@ static {
                 break;
             }
         }
-        b.free();
-        exe.free();
-        dir.free();
     }
 
     // Two modules can't have the same C names (cl_module_list_...): a
@@ -279,6 +279,7 @@ static {
                 continue;
             }
             str.Buf msg = {};
+            defer msg.free();
             msg.add(g.path);
             msg.add(" and ");
             msg.add(f.path);
@@ -286,7 +287,6 @@ static {
             msg.add(f.c_module);
             msg.add("_...; rename one of them");
             prog.d.error(f.path, 0, 0, msg);
-            msg.free();
             return false;
         }
         return true;
@@ -313,6 +313,7 @@ static {
     // (see macro/cond.c-l).
     void mark_dead(program.Program *prog, program.File *f) {
         [uint8_t]list.List marks = {};
+        defer marks.free();
         macro.branches(prog, f, &marks);
         for (size_t k = 0; k < f.tree.kids.len; k++) {
             ast.Node *n = f.tree.kids[k];
@@ -320,7 +321,6 @@ static {
             n.flags |= ast.DEAD;
             if (n.kind == ast.GENERIC_DEF && n.kids.len) n.kids[0].flags |= ast.DEAD;
         }
-        marks.free();
     }
 
     // Default values of parameters (int b = 2) are not C: their tokens,
@@ -347,9 +347,15 @@ static {
                               size_t name) {
         // errors point at "#import", or in #import ( ... ) at the path
         size_t at = first > 0 && text.is_hash(&f.tokens[first - 1], "import") ? first - 1 : first;
-        str.Buf rel = {};                                // net/http
+        str.Buf rel = {}, here = {}, p = {}, folder = {}, id = {};   // rel: net/http
+        defer {
+            rel.free();
+            here.free();
+            p.free();
+            folder.free();
+            id.free();
+        }
         for (size_t t = first; t <= name; t++) rel.add(f.tokens[t].text);
-        str.Buf here = {};
         dir_of(f.path, &here);
         bool is_std = rel.len > 4 && str.starts_with(rel, "std/");
         program.File *m = NULL;
@@ -358,12 +364,9 @@ static {
             error_at(prog, f, at, "can't find clc's std folder: it is looked for next to the "
                      "clc program and one folder up (or set CLC_HOME to the folder that "
                      "has std/ in it)");
-            here.free();
-            rel.free();
             return NULL;
         }
         size_t base_count = is_std ? 1 : 2 + prog.lib_dirs.len;
-        str.Buf p = {}, folder = {}, id = {};
         for (size_t b = 0; b < base_count && !found; b++) {
             str.Str base = is_std ? prog.home : b == 0 ? here : b == 1 ? prog.root_dir
                                                                        : prog.lib_dirs[b - 2];
@@ -381,13 +384,13 @@ static {
             found = has_file || has_folder;
             if (has_file && has_folder) {
                 str.Buf msg = {};
+                defer msg.free();
                 msg.add("both ");
                 msg.add(p);
                 msg.add(" and the folder ");
                 msg.add(folder);
                 msg.add("/ are there; keep only one");
                 error_at(prog, f, name, msg);
-                msg.free();
             } else if (found && module_c_id(prog, has_file ? p : folder, base, has_folder, f,
                                             at, &id)) {
                 m = has_folder ? load_folder(prog, folder, f, at, id)
@@ -396,6 +399,7 @@ static {
         }
         if (!found) {
             str.Buf msg = {};
+            defer msg.free();
             msg.add("can't find ");
             msg.add(rel);
             if (is_std) {
@@ -414,13 +418,7 @@ static {
                 msg.add("/ next to this file, in the project root, or in a -M folder");
             }
             error_at(prog, f, at, msg);
-            msg.free();
         }
-        p.free();
-        folder.free();
-        id.free();
-        here.free();
-        rel.free();
         return m;
     }
 
@@ -438,6 +436,7 @@ static {
             program.File *f = files[k];
             program.load_headers(prog, f);
             [names.ImportLine]list.List imports = {};
+            defer imports.free();
             names.find_imports(f.tokens, &imports);
             for (size_t i = 0; ok && i < imports.len; i++) {
                 names.ImportLine line = imports[i];
@@ -448,7 +447,6 @@ static {
                 program.File *m = load_import(prog, f, line.first, line.name);
                 ok = m && names.add_import(f, m, line, d);
             }
-            imports.free();
         }
 
         // 2. bs . set -> one name token, 3. parse (knowing bs.t is a
@@ -459,11 +457,11 @@ static {
         for (size_t k = 0; ok && k < files.len; k++) {
             program.File *f = files[k];
             [str.Str]list.List type_names = {};
+            defer type_names.free();
             names.import_type_names(prog, f, &type_names);
             program.header_type_names(f, &type_names);
             part_type_names(f, &type_names);
             f.tree = ast.parse(f.path, f.tokens, type_names, d, &prog.mem);
-            type_names.free();
             ok = f.tree != NULL;
             if (ok) hide_defaults(f);
             if (ok) mark_dead(prog, f);
@@ -479,10 +477,10 @@ static {
                 size_t start = end;
                 while (start > 0 && f.path[start - 1] != '/') start--;
                 str.Buf msg = {};
+                defer msg.free();
                 msg.add("every file in a module folder starts with  #module ");
                 msg.add(f.path[start..end]);
                 d.error(f.path, 0, 0, msg);
-                msg.free();
                 ok = false;
             }
         }
@@ -517,8 +515,10 @@ static {
     program.File *load_file(program.Program *prog, str.Str path, program.File *from, size_t at,
                             str.Str c_module) {
         str.Buf real = {};
+        defer real.free();
         if (!os.real_path(path, &real)) {
             str.Buf msg = {};
+            defer msg.free();
             if (from) {
                 msg.add("can't find ");
                 msg.add(path);
@@ -531,26 +531,19 @@ static {
                 msg.add(path);
                 prog.d.plain(msg);
             }
-            msg.free();
-            real.free();
             return NULL;
         }
         bool err;
         program.File *done = loaded(prog, real, from, at, &err);
-        if (done || err) {
-            real.free();
-            return done;
-        }
+        if (done || err) return done;
         program.File *f = program.new_file(path);
         if (!program.read_file(f, prog.d)) {
             program.free_file(f);
-            real.free();
             return NULL;
         }
         program.add_file(prog, f);
         program.set_real_path(prog, f, real);
         f.in_std = in_std(prog, real);
-        real.free();
         if (c_module.len) {
             f.c_module.add(c_module);
             if (!check_c_module(prog, f)) return NULL;
@@ -564,9 +557,17 @@ static {
     program.File *load_folder(program.Program *prog, str.Str dir, program.File *from,
                               size_t at, str.Str c_module) {
         [str.Buf]list.List leaves = {};
+        str.Buf path = {}, real = {};
+        defer {
+            for (size_t k = 0; k < leaves.len; k++) leaves[k].free();
+            leaves.free();
+            path.free();
+            real.free();
+        }
         os.folder_files(dir, str.from_c(program.EXT), &leaves);
         if (leaves.len == 0) {
             str.Buf msg = {};
+            defer msg.free();
             if (from) {
                 msg.add("the folder ");
                 msg.add(dir);
@@ -578,15 +579,12 @@ static {
                 msg.add("/ has no .c-l files");
                 prog.d.plain(msg);
             }
-            msg.free();
-            leaves.free();
             return NULL;
         }
         [program.File *]list.List *parts = mem.zero_bytes(2 * sizeof(void *));
         parts.resize(leaves.len);                    // (all NULL)
         program.File *result = NULL;
         bool ok = true;
-        str.Buf path = {}, real = {};
         for (size_t k = 0; ok && k < leaves.len; k++) {
             path.clear();
             path.add(dir);
@@ -594,10 +592,10 @@ static {
             path.add(leaves[k]);
             if (!os.real_path(path, &real)) {
                 str.Buf msg = {};
+                defer msg.free();
                 msg.add("clc: cannot read ");
                 msg.add(path);
                 prog.d.plain(msg);
-                msg.free();
                 ok = false;
                 break;
             }
@@ -623,10 +621,6 @@ static {
             (*parts)[k] = f;
             if (c_module.len) f.c_module.add(c_module);
         }
-        for (size_t k = 0; k < leaves.len; k++) leaves[k].free();
-        leaves.free();
-        path.free();
-        real.free();
         if (!ok) return result;
         if (c_module.len && !check_c_module(prog, (*parts)[0])) return NULL;
         return load_group(prog, *parts, from == NULL) ? (*parts)[0] : NULL;
@@ -672,6 +666,7 @@ bool load_program(program.Program *prog, str.Str path) {
     // the project root: the folder of the file given to clc (of a folder
     // module: the folder it is in)
     str.Buf p = {};
+    defer p.free();
     p.add(path);
     while (p.len > 1 && p[p.len - 1] == '/') p.len--;
     dir_of(p, &prog.root_dir);
@@ -711,6 +706,5 @@ bool load_program(program.Program *prog, str.Str path) {
     } else if (ok) {
         ok = load_file(prog, path, NULL, 0, "") != NULL;
     }
-    p.free();
     return ok;
 }
