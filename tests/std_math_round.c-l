@@ -1,0 +1,14 @@
+// std/math: floor ceil round trunc sqrt in the number's own precision (C's
+// floor stays usable)
+// strict
+#include <stdio.h>
+#include <math.h>
+#import std/math
+[T] T g(T x) { return math.floor(x); }
+int main(void) {
+    float f = 2.5f;
+    double d = -2.5;
+    printf("%g %g %g %g %g %g\n", math.floor(f), math.ceil(d), math.round(d), math.trunc(d), math.sqrt(2), floor(1.5));
+    printf("%zu %zu %zu %g\n", sizeof math.floor(f), sizeof math.sqrt(2), sizeof math.round(1.0L), g(7.9));
+    return 0;
+}

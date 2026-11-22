@@ -8,6 +8,8 @@
 //     math.abs(x)      |x|
 //     math.max(a, b)   the larger
 //     math.min(a, b)   the smaller
+//     math.floor(x), math.ceil(x), math.round(x), math.trunc(x),
+//     math.sqrt(x)     in x's own precision (float: floorf, ...)
 //
 // The type is the one a + b (or x + 0) has in C: math.max(2, 2.5) is the
 // double 2.5, a char's abs is an int. Each argument is evaluated once.
@@ -30,9 +32,8 @@
 // types are listed once, NUMBERS: an X macro.)
 #module math
 
-#if !defined(__GNUC__) && !defined(__clang__)
+#import c
 #include <math.h>
-#endif
 
 static {
 
@@ -82,6 +83,18 @@ static {
 #endif
     }
 
+    // floor, ceil, round, trunc, sqrt in the number's own precision: C's
+    // floorf, floor, floorl, ... (c.floor: C's, not this module's macro)
+    #define FLOATS(X) X(float, f, f) X(double, d, ) X(long double, ld, l)
+    #macro ROUNDING(T, s, k)
+        inline T floor_##s(T x) { return c.floor##k(x); }
+        inline T ceil_##s(T x) { return c.ceil##k(x); }
+        inline T round_##s(T x) { return c.round##k(x); }
+        inline T trunc_##s(T x) { return c.trunc##k(x); }
+        inline T sqrt_##s(T x) { return c.sqrt##k(x); }
+    #endmacro
+    FLOATS(ROUNDING)
+
     // the _Generic lists: "int: max_i, unsigned: max_u, ..."
     #define PICK_ABS(T, s) T: abs_##s,
     #define PICK_MAX(T, s) T: max_##s,
@@ -97,3 +110,12 @@ void abs_max_min_need_numbers(void);
 #define abs(x) _Generic((x) + 0, NUMBERS(PICK_ABS) default: abs_max_min_need_numbers)(x)
 #define max(a, b) _Generic((a) + (b), NUMBERS(PICK_MAX) default: abs_max_min_need_numbers)((a), (b))
 #define min(a, b) _Generic((a) + (b), NUMBERS(PICK_MIN) default: abs_max_min_need_numbers)((a), (b))
+
+// floor, ceil, round (halves away from 0), trunc, sqrt: a float's in
+// float, a long double's in long double, anything else (an int too) in
+// double, like C's own.
+#define floor(x) _Generic((x) + 0, float: floor_f, long double: floor_ld, default: floor_d)(x)
+#define ceil(x) _Generic((x) + 0, float: ceil_f, long double: ceil_ld, default: ceil_d)(x)
+#define round(x) _Generic((x) + 0, float: round_f, long double: round_ld, default: round_d)(x)
+#define trunc(x) _Generic((x) + 0, float: trunc_f, long double: trunc_ld, default: trunc_d)(x)
+#define sqrt(x) _Generic((x) + 0, float: sqrt_f, long double: sqrt_ld, default: sqrt_d)(x)

@@ -37,8 +37,11 @@
 // their dot product (a number; @ is the matrix product). a == b and a != b compare
 // the whole vector (one bool: same, differs); vectors have no order, so
 // a < b is an error: less(a, b) .. not_equal(a, b) compare item by item
-// into a bvec ([bool]vec3), and any, all, none read one. length,
-// distance and normalize take the C library's sqrt.
+// into a bvec ([bool]vec3), and any, all, none read one; select(c, a, b)
+// picks by one. GLSL's item functions: abs floor ceil round trunc sqrt
+// fract sign, min max (min_n ...), clamp, step, smoothstep, reflect,
+// refract, mix, length, distance, normalize (std/math's, in T's own
+// precision).
 //
 // Matrices: [c, r, T = float]mat, c columns of [r, T]vec (mat2, mat3,
 // mat4 square). m[i] is column i, m[i][j] its item j (row j). + - * /
@@ -48,9 +51,12 @@
 // transforms), a @= b (square); == and != the whole matrix. The sizes
 // must fit (m @ v: v has as many items as m has columns), checked by
 // clc where they are written out.
+//
+// (expand: more than C. VEC_MAP(abs, math.abs) expands math.abs, std/math's
+// macro, which a C compiler's -E doesn't know.)
 #module vec
 
-#include <math.h>
+#import std/math
 
 /// n items of T, one after another.
 [n, T = float] struct vec {
@@ -76,8 +82,30 @@
 
 static {
 
-    // sqrt in T's own precision (a float stays a float)
-    #define SQRT(x) _Generic((x), float: sqrtf, long double: sqrtl, default: sqrt)(x)
+    // the item functions: vec.floor(v) is math.floor of each item (in
+    // T's own precision), ... (the uses are written out, not a list: a
+    // list's body with math.floor in it isn't renamed right in a
+    // generic's copy, see NEXT)
+    #define SIGN(x) ((x) > 0 ? 1 : (x) < 0 ? -1 : 0)
+    #macro VEC_MAP(name, f)
+        [n, T] [n, T]vec name([n, T]vec a) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i]);
+            return r;
+        }
+    #endmacro
+    #macro VEC_MAP2(name, f)
+        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i], b.at[i]);
+            return r;
+        }
+        [n, T] [n, T]vec name##_n([n, T]vec a, T s) {
+            [n, T]vec r;
+            for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i], s);
+            return r;
+        }
+    #endmacro
 
     // the operators, by the name of their functions
     #define ARITH(X) X(add, +) X(sub, -) X(mul, *) X(div, /)
@@ -292,7 +320,7 @@ COMPARE(VEC_COMPARE)
 
 /// How long a is: sqrt(dot(a, a)).
 [n, T] T length([n, T]vec a) {
-    return SQRT(dot(a, a));
+    return (T)math.sqrt(dot(a, a));
 }
 
 /// How far apart a and b are: length(b - a).
@@ -303,6 +331,94 @@ COMPARE(VEC_COMPARE)
 /// a made 1 long, the same way (a zero vector gives NaNs, as in GLSL).
 [n, T] [n, T]vec normalize([n, T]vec a) {
     return mul_n(a, 1 / length(a));
+}
+
+/// Each item through one function (GLSL's): abs, floor, ceil, round
+/// (halves away from 0), trunc, sqrt, fract (x - floor(x)), sign (-1, 0
+/// or 1), in T's own precision. min(a, b) and max(a, b) item by item,
+/// min_n(a, s) and max_n(a, s) with a number.
+VEC_MAP(abs, math.abs)
+VEC_MAP(floor, math.floor)
+VEC_MAP(ceil, math.ceil)
+VEC_MAP(round, math.round)
+VEC_MAP(trunc, math.trunc)
+VEC_MAP(sqrt, math.sqrt)
+VEC_MAP(sign, SIGN)
+VEC_MAP2(min, math.min)
+VEC_MAP2(max, math.max)
+
+[n, T] [n, T]vec fract([n, T]vec a) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] - (T)math.floor(a.at[i]);
+    return r;
+}
+
+/// Each item kept from lo to hi (numbers; clamp_v: vectors).
+[n, T] [n, T]vec clamp([n, T]vec a, T lo, T hi) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = (T)math.min(math.max(a.at[i], lo), hi);
+    return r;
+}
+
+[n, T] [n, T]vec clamp_v([n, T]vec a, [n, T]vec lo, [n, T]vec hi) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = (T)math.min(math.max(a.at[i], lo.at[i]), hi.at[i]);
+    return r;
+}
+
+/// 0 where an item is below edge, else 1 (a number; step_v: a vector of
+/// edges). GLSL's order: the edge first.
+[n, T] [n, T]vec step(T edge, [n, T]vec a) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] < edge ? 0 : 1;
+    return r;
+}
+
+[n, T] [n, T]vec step_v([n, T]vec edge, [n, T]vec a) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = a.at[i] < edge.at[i] ? 0 : 1;
+    return r;
+}
+
+/// 0 below e0, 1 above e1, a smooth curve between (t * t * (3 - 2 t)).
+[n, T] [n, T]vec smoothstep(T e0, T e1, [n, T]vec a) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) {
+        T t = (a.at[i] - e0) / (e1 - e0);
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        r.at[i] = t * t * (3 - 2 * t);
+    }
+    return r;
+}
+
+/// Where c's item is true a's item, else b's (c ? a : b item by item;
+/// c a bvec, from less(...) and the others).
+[n, T] [n, T]vec select([n, bool]vec c, [n, T]vec a, [n, T]vec b) {
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = c.at[i] ? a.at[i] : b.at[i];
+    return r;
+}
+
+/// The direction d bounced off a surface with normal nrm (nrm 1 long):
+/// d - 2 dot(nrm, d) nrm.
+[n, T] [n, T]vec reflect([n, T]vec d, [n, T]vec nrm) {
+    T k = 2 * dot(nrm, d);
+    [n, T]vec r;
+    for (int i = 0; i < n; i++) r.at[i] = d.at[i] - k * nrm.at[i];
+    return r;
+}
+
+/// The direction d bent through a surface with normal nrm (both 1 long),
+/// eta the ratio of the two indices of refraction; all 0 when it bounces
+/// back instead (total internal reflection), as in GLSL.
+[n, T] [n, T]vec refract([n, T]vec d, [n, T]vec nrm, T eta) {
+    T c = dot(nrm, d);
+    T k = 1 - eta * eta * (1 - c * c);
+    [n, T]vec r = {};
+    if (k < 0) return r;
+    T s = eta * c + (T)math.sqrt(k);
+    for (int i = 0; i < n; i++) r.at[i] = eta * d.at[i] - s * nrm.at[i];
+    return r;
 }
 
 /// From a (t = 0) to b (t = 1): a + (b - a) * t.

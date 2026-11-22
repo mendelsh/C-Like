@@ -1,0 +1,35 @@
+// std/vec: the item functions (abs floor ceil round trunc sqrt fract sign,
+// min max with _n, clamp, step, smoothstep), select, reflect, refract
+// strict
+#include <stdio.h>
+#import std/vec
+static void put(const char *s, vec.vec3 v) { printf("%s %g %g %g\n", s, v.x, v.y, v.z); }
+int main(void) {
+    vec.vec3 a = {-1.5f, 0.25f, 2.75f}, b = {1, 1, 1};
+    put("abs", vec.abs(a));
+    put("floor", vec.floor(a));
+    put("ceil", vec.ceil(a));
+    put("round", vec.round(a));
+    put("trunc", vec.trunc(a));
+    put("fract", vec.fract(a));
+    put("sign", vec.sign(a));
+    put("sqrt", vec.sqrt(b * 4));
+    put("min", vec.min(a, b));
+    put("max_n", vec.max_n(a, 0));
+    put("clamp", vec.clamp(a, -1, 1));
+    put("clamp_v", vec.clamp_v(a, -b, b));
+    put("step", vec.step(0, a));
+    put("smooth", vec.smoothstep(0, 1, a));
+    put("select", vec.select(vec.less(a, b), a, b));
+    vec.vec3 d = {1, -1, 0}, nrm = {0, 1, 0};
+    put("reflect", vec.reflect(d, nrm));
+    put("refract", vec.refract(vec.normalize(d), nrm, 1));
+    put("refract0", vec.refract(vec.normalize(d), nrm, 2));
+    [int]vec.vec3 iv = {-3, 0, 5};
+    [int]vec.vec3 ia = vec.abs(iv), is = vec.sign(iv), im = vec.max_n(iv, 1);
+    printf("%d %d %d / %d %d %d / %d %d %d\n", ia.x, ia.y, ia.z, is.x, is.y, is.z, im.x, im.y, im.z);
+    [double]vec.vec2 dv = {2.5, -0.5};
+    [double]vec.vec2 dr = vec.round(dv);
+    printf("%g %g %g\n", dr.x, dr.y, vec.length(dv));
+    return 0;
+}

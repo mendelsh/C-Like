@@ -1549,14 +1549,18 @@ static {
     // Is std/vec in the program? (If not there is nothing to look for: it
     // is asked at every x[i] and x.y, before anything that costs.)
     bool vec_loaded() {
+        // (by its path too: its #module line may not be read yet, when a
+        // file it imports, std/math, is worked on; a no is looked at again
+        // when there are more files, a yes is kept)
         static bool found;
         static size_t files_seen;
-        if (files_seen != the_prog.files.len) {
+        if (!found && files_seen != the_prog.files.len) {
             files_seen = the_prog.files.len;
-            found = false;
-            for (size_t i = 0; i < the_prog.files.len; i++) {
+            for (size_t i = 0; i < the_prog.files.len && !found; i++) {
                 program.File *g = the_prog.files[i];
-                if (g.in_std && str.eq(g.module, "vec")) found = true;
+                str.Str p = g.real_path;
+                found = g.in_std && (str.eq(g.module, "vec") || str.ends_with(p, "/vec.c-l") ||
+                                     str.ends_with(p, "\\vec.c-l"));
             }
         }
         return found;
