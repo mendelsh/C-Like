@@ -25,12 +25,12 @@ static {
     // cl_module_<module>_<name>, in prog's memory
     char *c_name(program.Program *prog, str.Str module, str.Str name) {
         str.Buf b = {};
+        defer b.free();
         b.add("cl_module_");
         b.add(module);
         b.push('_');
         b.add(name);
         char *c = program.keep(prog, b);
-        b.free();
         return c;
     }
 
@@ -328,6 +328,7 @@ static {
             }
         }
         str.Buf b = {};
+        defer b.free();
         bool changed = false, first_word = true;
         size_t c = 0, end = s.len;
         while (c < end) {
@@ -385,7 +386,6 @@ static {
             }
         }
         if (changed) f.replace[i] = program.keep(prog, b);
-        b.free();
     }
 
 }
@@ -424,12 +424,12 @@ bool module_renames(program.Program *prog, program.File *f, diag.Diags *d) {
     bool failed = false;
     if (f.module.len || open_imports) {
         Renamer r = {};
+        defer r.scope.free();
         r.prog = prog;
         r.f = f;
         r.toks = f.tokens;
         r.d = d;
         visit(&r, f.tree);
-        r.scope.free();
         failed = r.failed;
     }
 

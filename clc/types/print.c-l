@@ -149,14 +149,16 @@ static {
         ast.Node *def = generic_lookup(t.file, t.name, true, &owner);
         if (!def || def.names.len != t.args.len) return false;
         [str.Buf]list.List names = {};
+        defer {
+            for (size_t k = 0; k < names.len; k++) names[k].free();
+            names.free();
+        }
         for (size_t k = 0; k < t.args.len; k++) {
             str.Buf b = {};
             print_type(t.args[k], "", TY_C, &b);
             names.push(b);
         }
         version_name_of_texts(owner, def, names, out);
-        for (size_t k = 0; k < names.len; k++) names[k].free();
-        names.free();
         return true;
     }
 
@@ -176,9 +178,9 @@ static {
     // A slice's C name (slice__int) for its element's C text.
     void add_slice_name(str.Str elem, str.Buf *b) {
         str.Buf name = {};
+        defer name.free();
         slice_version_name(elem, &name);
         b.add(name);
-        name.free();
     }
 
     // TY_MEANT: a leaf by what its names mean. b is empty.
@@ -187,6 +189,7 @@ static {
         int sub = flags & (TY_C | TY_MEANT | TY_QUALS | TY_EMIT);   // for the types in it
         if (t.kind == TY_SLICE) {                        // int[..], slice__int
             str.Buf elem = {};
+            defer elem.free();
             print_type(t.elem, "", sub, &elem);
             if (c && slice_generic("slice")) {
                 add_slice_name(elem, b);
@@ -194,7 +197,6 @@ static {
                 b.add(elem);
                 b.add("[..]");
             }
-            elem.free();
             return;
         }
         if ((flags & TY_QUALS) && t.quals) {
@@ -232,14 +234,16 @@ static {
             b.push('?');
         } else if (t.kind == TY_GENERIC && c) {          // pair__int
             [str.Buf]list.List names = {};
+            defer {
+                for (size_t k = 0; k < names.len; k++) names[k].free();
+                names.free();
+            }
             for (size_t k = 0; k < t.args.len; k++) {
                 str.Buf a = {};
                 print_type(t.args[k], "", sub, &a);
                 names.push(a);
             }
             version_name_of_texts(t.def_file, def, names, b);
-            for (size_t k = 0; k < names.len; k++) names[k].free();
-            names.free();
         } else if (t.kind == TY_GENERIC) {               // [int, char *]record
             b.push('[');
             for (size_t k = 0; k < t.args.len; k++) {
@@ -294,24 +298,27 @@ static {
             meant_leaf(t, flags, b);
             return;
         }
-        if (!(flags & TY_C) && t.kind != TY_BASE && t.kind != TY_GENERIC && t.kind != TY_PARAM) {
+        // (a leaf of its own, like is_leaf's; a value ([3, float]vec's 3)
+        // too: print_type would give it back here, forever)
+        if (!(flags & TY_C) && t.kind != TY_BASE && t.kind != TY_GENERIC && t.kind != TY_PARAM &&
+            t.kind != TY_VALUE) {
             print_type(t, "", flags | TY_IN_PREFIX, b);   // int[..]
             return;
         }
         if (t.kind == TY_SLICE) {                        // slice__int
             str.Buf elem = {};
+            defer elem.free();
             print_type(t.elem, "", TY_C, &elem);
             const Type *base = leaf_of(t);
             if (full && base.file) add_storage_words(b, base, flags);
             if (slice_generic("slice")) {
                 str.Buf name = {};
+                defer name.free();
                 slice_version_name(elem, &name);
                 text_add(b, name);
-                name.free();
             } else {
                 text_add(b, "slice__?");
             }
-            elem.free();
             return;
         }
         if (t.kind == TY_VALUE) {                        // 4
@@ -325,6 +332,7 @@ static {
             return;
         }
         str.Buf version = {};
+        defer version.free();
         bool has_version = t.kind == TY_GENERIC && (flags & TY_C) && version_name(t, &version);
         if (has_version) {                               // pair__int
             if (full) add_storage_words(b, t, flags);
@@ -346,14 +354,13 @@ static {
             add_quals(b, t.quals);
             add_type_words(b, t, flags);
         }
-        version.free();
     }
 
     void add_leaf(const Type *t, int flags, str.Buf *out) {
         str.Buf b = {};
+        defer b.free();
         leaf_text(t, flags, &b);
         out.add(b);
-        b.free();
     }
 
     // Puts before / after around d.
@@ -369,12 +376,12 @@ static {
     // A name's tail: = 1, : 3, attributes (in C: no default value).
     void add_tail(program.File *f, const TyName *n, int flags, str.Buf *out) {
         str.Buf tail = {};
+        defer tail.free();
         if (n.tail_end > n.end) add_tokens(&tail, f, n.end, n.tail_end, flags);
         if (tail.len) {
             out.push(' ');
             out.add(tail);
         }
-        tail.free();
     }
 
     // A function's parameters: (int a, char *b), (void), (int, ...).
@@ -396,12 +403,12 @@ static {
                 continue;
             }
             str.Buf pd = {};
+            defer pd.free();
             if (p.name != NO_TOKEN) add_tokens(&pd, t.file, p.name, p.name + 1, sub);
             int pf = sub;
             const Type *leaf = add_declarator(p.type, &pd, &pf);
             add_with_leaf(leaf, &pd, pf, d);
             add_tail(t.file, p, sub, d);
-            pd.free();
         }
         if (t.variadic) d.add(t.params.len ? ", ..." : "...");
         d.push(')');
@@ -440,6 +447,7 @@ static {
             switch (t.kind) {
             case TY_POINTER: {
                 str.Buf s = {};
+                defer s.free();
                 if ((flags & TY_FULL) && t.file) {
                     add_tokens(&s, t.file, t.first, t.end, flags);
                 } else {
@@ -453,7 +461,6 @@ static {
                 }
                 if (d.len && s.len && is_word_char(s[s.len - 1])) s.push(' ');
                 wrap(d, s, "");
-                s.free();
                 star = true;
                 break;
             }
@@ -495,10 +502,10 @@ static {
 
     void print_type(const Type *t, str.Str name, int flags, str.Buf *out) {
         str.Buf d = {};
+        defer d.free();
         d.add(name);
         const Type *leaf = add_declarator(t, &d, &flags);
         add_with_leaf(leaf, &d, flags & ~TY_IN_PREFIX, out);
-        d.free();
     }
 
     int print_flags(int flags) {
@@ -543,6 +550,7 @@ void print_decl(const TyDecl *d, str.Buf *out) {
     for (size_t k = 0; k < d.names.len; k++) {
         const TyName *n = &d.names[k];
         str.Buf nd = {};
+        defer nd.free();
         if (n.name != NO_TOKEN) add_tokens(&nd, d.file, n.name, n.name + 1, flags);
         int nf = flags;
         const Type *leaf = add_declarator(n.type, &nd, &nf);
@@ -553,7 +561,6 @@ void print_decl(const TyDecl *d, str.Buf *out) {
             out.add(nd);
         }
         add_tail(d.file, n, flags, out);
-        nd.free();
     }
     if (d.end > d.first && text.is_punct(&d.file.tokens[d.end - 1], ";")) out.push(';');
 }

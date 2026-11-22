@@ -246,13 +246,13 @@ bool check_open_imports(program.File *f, diag.Diags *d) {
             program.Import *im = &f.imports[m];
             if (!im.open || !module_has_public(im.module, t.text)) continue;
             str.Buf b = {};
+            defer b.free();
             b.add("'");
             b.add(t.text);
             b.add("' is also in module ");
             b.add(im.module.module);
             b.add(" (imported as _); rename one, or import it with a name");
             d.error(f.path, t.line, t.col, b);
-            b.free();
             return false;
         }
     }

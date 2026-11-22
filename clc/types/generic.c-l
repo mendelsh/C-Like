@@ -116,10 +116,10 @@ static {
     // fn__void_of_int, else the text itself; into *out.
     void type_word(str.Str s, str.Buf *out) {
         str.Buf spaced = {};
+        defer spaced.free();
         spaced_type(s, &spaced);
         if (fn_star(spaced) == str.NONE) out.add(s);
         else add_fn_mangled(out, spaced);
-        spaced.free();
     }
 
 }
@@ -221,9 +221,9 @@ void version_name_of_texts(program.File *owner, ast.Node *def, const str.Buf typ
         str.Str ty = {};
         if (i < types.len) ty = types[i];
         str.Buf word = {};
+        defer word.free();
         type_word(ty, &word);                    // void (*)(int): fn__void_of_int
         add_mangled(out, word);
-        word.free();
     }
 }
 
@@ -245,7 +245,7 @@ ast.Node *slice_generic(const char *name) {
 // The C name of the slice of elem (its C text): slice__int, into *out.
 void slice_version_name(str.Str elem, str.Buf *out) {
     str.Buf types[1] = {};
+    defer types[0].free();
     types[0].add(elem);
     version_name_of_texts(the_prog.slices, slice_generic("slice"), types[0..1], out);
-    types[0].free();
 }

@@ -24,10 +24,10 @@ static {
     void decl_error(Checker *c, size_t tok, str.Str msg, str.Str what) {
         const text.Token *t = &c.f.tokens[tok];
         str.Buf m = {};
+        defer m.free();
         m.add(msg);
         m.add(what);
         c.d.error(c.f.path, t.line, t.col, m);
-        m.free();
         c.ok = false;
     }
 
@@ -42,16 +42,18 @@ static {
     // (Spaces and comments don't count.)
     bool same_tokens(program.File *f, size_t first, size_t end, str.Str s) {
         str.Buf a = {}, b = {};
+        defer {
+            a.free();
+            b.free();
+        }
         for (size_t i = first; i < end; i++) add_squeezed(&a, f.tokens[i].text);
         [text.Token]list.List toks = {};
+        defer toks.free();
         diag.Diags quiet = {};
         quiet.quiet = 1;
         bool ok = text.lex("", s, &toks, &quiet);
         for (size_t i = 0; ok && i < toks.len; i++) add_squeezed(&b, toks[i].text);
         bool same = ok && str.eq(a, b);
-        toks.free();
-        a.free();
-        b.free();
         return same;
     }
 
@@ -114,11 +116,11 @@ static {
             return;
         }
         str.Buf back = {};
+        defer back.free();
         print_decl(&d, &back);
         if (!same_tokens(c.f, first, end, back)) {
             decl_error(c, first, "this declaration reads back as: ", back);
         }
-        back.free();
         for (size_t k = 0; k < d.names.len; k++) {
             show_name(c, d.names[k].name != NO_TOKEN ? d.names[k].name : first, d.names[k].name,
                  d.names[k].type);
@@ -134,11 +136,11 @@ static {
             return;
         }
         str.Buf back = {};
+        defer back.free();
         print(t, "", TY_FULL, &back);
         if (!same_tokens(c.f, first, end, back)) {
             decl_error(c, first, "this type reads back as: ", back);
         }
-        back.free();
         show_name(c, first, NO_TOKEN, t);
         check_fields(c, generic, t);
     }

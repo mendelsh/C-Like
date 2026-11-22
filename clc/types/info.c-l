@@ -544,11 +544,13 @@ bool same(const Type *a, const Type *b, bool c_types) {
         return a.def_file == b.def_file && a.def_tok == b.def_tok;
     case TY_VALUE: {                                 // [int, 4]: the same text
         str.Buf x = {}, y = {};
+        defer {
+            x.free();
+            y.free();
+        }
         value_text(a, true, &x);
         value_text(b, true, &y);
         bool is_same = str.eq(x, y);
-        x.free();
-        y.free();
         return is_same;
     }
     case TY_GENERIC:                                 // [int]pair, [long]pair

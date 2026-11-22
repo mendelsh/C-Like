@@ -50,13 +50,13 @@ static {
         program.File *g = d.f;
         const text.Token *at = &g.tokens[g.tree.kids[d.item].first];
         str.Buf m = {};
+        defer m.free();
         m.add("can't make a hash or == for ");
         type_text(t, &m);
         m.add(": ");
         m.add(why);
         m.add("; give your own functions instead");
         the_prog.d.error(g.path, at.line, at.col, m);
-        m.free();
     }
 
     // One of the module's own names in C: cl_module_std_hash_u64.
@@ -217,11 +217,11 @@ static {
     void hash_field(Deriver *d, Type *ft, str.Str name, void *p) {
         HashCtx *c = p;
         str.Buf v = {}, next = {};
+        defer v.free();
         member(c.v, name, &v);
         hash_value(d, ft, v, c.acc, &next);
         c.acc.free();
         c.acc = next;
-        v.free();
     }
 
     struct EqCtx {
@@ -233,12 +233,14 @@ static {
     void eq_field(Deriver *d, Type *ft, str.Str name, void *p) {
         EqCtx *c = p;
         str.Buf a = {}, b = {};
+        defer {
+            a.free();
+            b.free();
+        }
         member(c.a, name, &a);
         member(c.b, name, &b);
         if (c.count++) c.acc.add(" && ");
         eq_values(d, ft, a, b, &c.acc);
-        a.free();
-        b.free();
     }
 
     // "(v).name"
@@ -313,10 +315,10 @@ static {
         }
         case K_STRUCT: {
             HashCtx c = {};
+            defer c.acc.free();
             c.v = v;
             c.acc.add(seed);
             if (each_field(d, t, hash_field, &c)) out.add(c.acc);
-            c.acc.free();
             return;
         }
         }
@@ -377,6 +379,7 @@ static {
         }
         case K_STRUCT: {
             EqCtx c = {};
+            defer c.acc.free();
             c.a = a;
             c.b = b;
             if (each_field(d, t, eq_field, &c)) {
@@ -386,7 +389,6 @@ static {
                     out.push(')');
                 }
             }
-            c.acc.free();
             return;
         }
         }
@@ -463,6 +465,7 @@ static {
             }
             size_t pos = open + 1, ff, fe;
             str.Buf expr = {};
+            defer expr.free();
             while (!d.failed && next_field(g, &pos, &ff, &fe)) {
                 TyDecl decl;
                 if (!read_decl_resolved(g, ff, fe, &decl)) {
@@ -476,6 +479,11 @@ static {
                     Type *ft = field_type(rt, nt);
                     if (!ft || takes_no_room(ft)) continue;
                     str.Buf fa = {}, fb = {}, one = {};
+                    defer {
+                        fa.free();
+                        fb.free();
+                        one.free();
+                    }
                     member(a, nt, &fa);
                     member(b, nt, &fb);
                     const char *why2 = "";
@@ -497,9 +505,6 @@ static {
                     else expr.push('0');
                     expr.add(") != 0 ? ");
                     expr.add(r);
-                    fa.free();
-                    fb.free();
-                    one.free();
                 }
             }
             if (!d.failed) {
@@ -512,7 +517,6 @@ static {
                 }
                 out.push(')');
             }
-            expr.free();
             return;
         }
         }
@@ -552,6 +556,10 @@ bool derive_text(program.File *f, Instance *v, ast.Node *n, const str.Buf args[.
     }
     Type *t = v.args[0];
     str.Buf a = {}, b = {};
+    defer {
+        a.free();
+        b.free();
+    }
     a.add("*(");
     a.add(args[0]);
     a.push(')');
@@ -567,7 +575,5 @@ bool derive_text(program.File *f, Instance *v, ast.Node *n, const str.Buf args[.
     else if (kind == 2) eq_values(&d, t, a, b, out);
     else cmp_values(&d, t, a, b, args[2], out);
     out.push(')');
-    a.free();
-    b.free();
     return !d.failed;
 }

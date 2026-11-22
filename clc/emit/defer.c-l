@@ -218,12 +218,14 @@ static {
             return;
         }
         str.Buf type = {}, ret = {};
+        defer {
+            type.free();
+            ret.free();
+        }
         if (!return_type_text(e, e.func, "", &type) ||
             !return_type_text(e, e.func, str.from_c(PREFIX "ret"), &ret)) {
             emit_error(e, n.first, "defer: can't tell this function's return type, so return "
                        "with a value isn't supported here");
-            type.free();
-            ret.free();
             return;
         }
         bool is_void = str.eq(type, "void");
@@ -241,8 +243,6 @@ static {
             e.out.add(type);
             e.out.push(')');
         }
-        type.free();
-        ret.free();
         emit_node(e, value);
         skip_spaces_to(e, semi.ptr);
         e.out.add(");");
@@ -272,6 +272,7 @@ static {
 
     void emit_block(Emitter *e, ast.Node *block, Scope *parent) {
         Scope s = {};
+        defer s.defers.free();
         s.kind = SCOPE_BLOCK;
         s.parent = parent;
         s.block = block;
@@ -309,7 +310,6 @@ static {
             emit_defers(e, &s, JUMP_END_OF_BLOCK, line_after(e, block.last - 1));
         }
         copy_tokens(e, block.last, block.last + 1);
-        s.defers.free();
     }
 
     // Writes n; kids that are statements go through emit_stmt (inside a

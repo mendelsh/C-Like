@@ -62,12 +62,12 @@ static {
     void wrap_token(program.Program *prog, program.File *f, size_t i, str.Str before,
                     str.Str after) {
         str.Buf b = {};
+        defer b.free();
         b.add(before);
         if (f.replace[i]) b.add(str.from_c(f.replace[i]));
         else b.add(f.tokens[i].text);
         b.add(after);
         f.replace[i] = program.keep(prog, b);
-        b.free();
     }
 
     // The struct / union / enum definitions directly in declaration d.
@@ -95,6 +95,7 @@ static {
             // the name as written in C (a module's C name, if renamed)
             str.Str name = f.replace[tag] ? str.from_c(f.replace[tag]) : toks[tag].text;
             str.Buf td = {};
+            defer td.free();
             td.add(is_enum ? " typedef enum " :
                    text.is_name(&toks[i], "union") ? "typedef union " : "typedef struct ");
             td.add(name);
@@ -110,7 +111,6 @@ static {
                 td.push(' ');
                 wrap_token(prog, f, d.first, td, "");             // before it all
             }
-            td.free();
         }
     }
 

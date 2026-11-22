@@ -320,11 +320,11 @@ static {
     // scan_needs, on the text's own tokens.
     void text_needs(Order *o, Piece *p, str.Str s, bool is_typedef) {
         [text.Token]list.List toks = {};
+        defer toks.free();
         diag.Diags quiet = {};
         quiet.quiet = 1;
         bool ok = text.lex("", s, &toks, &quiet);
         if (ok && toks.len > 1) scan_needs(o, NULL, toks, p, 0, toks.len - 2, NULL, is_typedef);
-        toks.free();
     }
 
     // Adds what declaration d declares and uses to p. Its part.
@@ -376,11 +376,11 @@ static {
             // c-like types: the names its C uses (pair__int for [int]pair)
             Emitter sub = *e;
             str.Buf s = {};
+            defer s.free();
             sub.out = &s;
             sub.pos = toks[d.first].text.ptr;
             emit_node(&sub, d);
             text_needs(o, p, s, is_typedef);
-            s.free();
         } else {
             scan_needs(o, e, toks, p, d.first, d.last, skip, is_typedef);
         }
@@ -474,11 +474,11 @@ static {
             // the names its fields use, with T as its type
             Emitter sub;
             str.Buf s = {};
+            defer s.free();
             init(&sub, v.owner, &s, o.d);
             sub.no_line_marks = true;
             emit_version(&sub, v, false);
             text_needs(o, p, s, false);
-            s.free();
         }
     }
 
@@ -813,6 +813,7 @@ static {
             if (!first_left) return true;
             if (!next && part == PART_TYPE) {
                 str.Buf names_text = {};
+                defer names_text.free();
                 size_t shown = 0;
                 for (size_t k = 0; k < o.pieces.len; k++) {
                     Piece *p = &o.pieces[k];
@@ -827,7 +828,6 @@ static {
                 snprintf(msg, sizeof msg, "these types hold each other by value, which C can't "
                          "do: %.*s", names_text.len ? (int)names_text.len : 1,
                          names_text.len ? names_text.ptr : "?");
-                names_text.free();
                 Emitter *e = &o.em[first_left.file];
                 if (first_left.kind == P_ITEM) {
                     emit_error(e, first_left.item.first, msg);
@@ -940,6 +940,7 @@ static {
             Piece *p = &o.pieces[k];
             if (p.kind != P_ITEM || p.item.kind != ast.FUNC) continue;
             Piece head = {};
+            defer head.needs.free();
             Emitter *e = &o.em[p.file];
             scan_needs(o, e, e.toks, &head, p.item.first, p.item.kids[0].first - 1, NULL, false);
             int s = 0;
@@ -958,7 +959,6 @@ static {
                 }
             }
             p.proto_section = s;
-            head.needs.free();
         }
     }
 
@@ -1057,6 +1057,17 @@ static {
     bool write_group(program.Program *prog, program.File *files[..], str.Buf *out, bool *uses_rotate,
                      int header, bool library) {
         Order o = {};
+        defer {
+            for (size_t i = 0; i < o.elems.len; i++) o.elems[i].free();
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                o.pieces[k].pnames.free();
+                o.pieces[k].needs.free();
+            }
+            o.pieces.free();
+            o.em.free();
+            o.elems.free();
+            o.macros.free();
+        }
         o.files = files;
         o.out = out;
         o.header = header;
@@ -1081,16 +1092,7 @@ static {
         out.push('\n');
         for (size_t i = 0; i < files.len; i++) {
             if (o.em[i].failed) ok = false;
-            o.elems[i].free();
         }
-        for (size_t k = 0; k < o.pieces.len; k++) {
-            o.pieces[k].pnames.free();
-            o.pieces[k].needs.free();
-        }
-        o.pieces.free();
-        o.em.free();
-        o.elems.free();
-        o.macros.free();
         return ok;
     }
 
@@ -1140,6 +1142,7 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
     out.add(" (c-like) for C code: its types, its public functions\n   and variables (not "
             "the static ones). Made by clc -emit-h; don't edit. */\n");
     str.Buf guard = {};
+    defer guard.free();
     guard.add("CL_MODULE_");
     for (size_t i = 0; i < m.c_module.len; i++) {
         char c = m.c_module[i];
@@ -1175,6 +1178,7 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
     // its C (into body first: the helpers for <<< and ^^ its inline
     // copies use go before it, step 75)
     str.Buf body = {};
+    defer body.free();
     bool rot = false, pow_before = pow_used;
     pow_used = false;
     bool ok = write_group(prog, files, &body, &rot, 1, true);
@@ -1183,9 +1187,7 @@ bool emit_header(program.Program *prog, program.File *files[..], str.Buf *out, b
     pow_used = pow_used || pow_before;
     if (rot) *uses_rotate = true;
     out.add(body);
-    body.free();
     out.add("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
-    guard.free();
     return ok;
 }
 

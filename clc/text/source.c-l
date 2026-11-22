@@ -100,11 +100,11 @@ bool translate(str.Str path, str.Str src, str.Buf *out, diag.Diags *d) {
         if (!in_block && is_directive(line, "macro", &after)) {
             if (in_macro) {
                 str.Buf m = {};
+                defer m.free();
                 m.add("#macro inside #macro (#macro on line ");
                 m.add_uint(macro_at);
                 m.add(" has no #endmacro)");
                 d.error(path, line_no, 0, m);
-                m.free();
                 return false;
             }
             size_t rest = after;

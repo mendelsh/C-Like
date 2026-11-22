@@ -83,11 +83,11 @@ static {
         p.d.error(p.path, t.line, t.col, str.from_c(msg));
         if (t.macro) {                       // a macro's expansion made it
             str.Buf m = {};
+            defer m.free();
             m.add("this code comes from the macro ");
             m.add(str.from_c(t.macro));
             m.add(", used here");
             p.d.note(p.path, t.line, t.col, m);
-            m.free();
         }
     }
 
@@ -1577,16 +1577,17 @@ Node *parse(str.Str path, Tokens toks, const str.Str types[..], diag.Diags *d,
     p.type_names = map.create_map();
     p.extra_types = map.create_map();
     p.generic_structs = map.create_map();
+    defer {
+        p.typedefs.free();
+        p.param_typedef.free();
+        p.type_names.free();
+        p.extra_types.free();
+        p.generic_structs.free();
+    }
     for (size_t i = 0; i < types.len; i++) {
         str.Str key = types[i];
         bool yes = true;
         p.extra_types.insert(&key, &yes);
     }
-    Node *file = parse_file(&p);
-    p.typedefs.free();
-    p.param_typedef.free();
-    p.type_names.free();
-    p.extra_types.free();
-    p.generic_structs.free();
-    return file;
+    return parse_file(&p);
 }

@@ -346,12 +346,12 @@ void import_type_names(program.Program *prog, program.File *f, [str.Str]list.Lis
                     continue;
                 }
                 str.Buf b = {};
+                defer b.free();
                 b.add(im.prefix);
                 b.push('.');
                 b.add(name);
                 char *kept = program.keep(prog, b);
                 out.push(kept[0..b.len]);
-                b.free();
             }
         }
     }
