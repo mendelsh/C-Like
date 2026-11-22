@@ -125,6 +125,7 @@ void flag_macro(program.Program *prog, char what, const char *text) {
 // a note.
 void msvc_flag(Run *r, const char *flag, const char *value) {
     str.Buf arg = {};
+    defer arg.free();
     str.Buf *to = &r.msvc_flags;
     const char *f = flag;
     if (strncmp(f, "-I", 2) == 0 || strncmp(f, "-D", 2) == 0 || strncmp(f, "-U", 2) == 0) {
@@ -165,7 +166,6 @@ void msvc_flag(Run *r, const char *flag, const char *value) {
         to.push(' ');
         os.quote(to, arg);
     }
-    arg.free();
 }
 
 // On Windows a program's file is name.exe, and clang doesn't add the .exe
@@ -193,6 +193,7 @@ void msvc_command(Run *r, str.Str program_path, str.Str c_path, str.Buf *cmd) {
     }
     cmd.add(r.msvc_flags);
     str.Buf a = {};
+    defer a.free();
     a.add("/Fe:");
     a.add(program_path);
     cmd.push(' ');
@@ -204,7 +205,6 @@ void msvc_command(Run *r, str.Str program_path, str.Str c_path, str.Buf *cmd) {
     a.add(".obj");
     cmd.push(' ');
     os.quote(cmd, a);
-    a.free();
     cmd.push(' ');
     os.quote(cmd, c_path);
     if (r.msvc_link.len) {
@@ -420,10 +420,10 @@ bool write_out(FILE *out, str.Str s) {
 // s into the file at path (made or replaced). false if it can't.
 bool write_file(str.Str path, str.Str s) {
     str.Buf p = {};
+    defer p.free();
     p.add(path);
     p.push('\0');
     FILE *f = fopen(p.ptr, "wb");
-    p.free();
     bool ok = f && write_out(f, s);
     if (f && fclose(f) != 0) ok = false;
     return ok;
@@ -450,6 +450,7 @@ struct Run {
 // -rewrites, -ast): its exit code, or -1 if it is not one of those.
 int print_loaded(Run *r, program.File *root) {
     str.Buf out = {};
+    defer out.free();
     int status = -1;
     if (r.mode == MODE_TYPES) {
         types.print_types(root, &out);
@@ -480,7 +481,6 @@ int print_loaded(Run *r, program.File *root) {
         write_out(stdout, out);
         r.d.print(stderr);
     }
-    out.free();
     return status;
 }
 
@@ -489,8 +489,10 @@ int print_loaded(Run *r, program.File *root) {
 bool make_c(Run *r, program.File *root, str.Buf *c) {
     // _GNU_SOURCE and the like first: C needs them before any #include
     str.Buf prelude = {};
+    defer prelude.free();
     emit.emit_prelude(r.prog.order, &prelude);
     str.Buf body = {};
+    defer body.free();
     bool uses_rotate = false;
     bool ok = true;
     for (size_t i = 0; ok && i < r.prog.order.len; i++) {
@@ -526,8 +528,6 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
         if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
         c.add(body);
     }
-    prelude.free();
-    body.free();
     return ok;
 }
 
@@ -595,11 +595,13 @@ void explain_c_messages(program.Program *prog, const char *path) {
     FILE *in = fopen(path, "rb");
     if (!in) return;
     str.Buf all = {};
+    defer all.free();
     char buf[4096];
     size_t got;
     while ((got = fread(buf, 1, sizeof buf, in)) > 0) all.add(buf[0..got]);
     fclose(in);
     [Copy]list.List copies = {};
+    defer copies.free();
     for (size_t i = 0; i < prog.order.len; i++) {
         types.Gen *g = types.gen_of(prog.order[i]);
         for (size_t k = 0; g && k < g.instances.len; k++) {
@@ -613,8 +615,10 @@ void explain_c_messages(program.Program *prog, const char *path) {
         }
     }
     [const char *]list.List noted = {};             // (once per generic)
+    defer noted.free();
     const char *in_function = NULL;                 // gcc's "In function 'x'"
     str.Buf note = {};                              // said after the error's code lines
+    defer note.free();
     bool color = os.errors_on_terminal();
     str.Str rest = all, line;
     while (rest.len && str.next(&rest, "\n", &line)) {
@@ -625,6 +629,7 @@ void explain_c_messages(program.Program *prog, const char *path) {
         fprintf(stderr, "%.*s\n", (int)line.len, line.ptr);
         if (!copies.len) continue;
         str.Buf plain = {};
+        defer plain.free();
         without_colors(line, &plain);
         size_t f = str.find(plain, "In function ");
         if (f != str.NONE) {
@@ -648,12 +653,10 @@ void explain_c_messages(program.Program *prog, const char *path) {
         }
         str.Str efile;
         unsigned eline;
-        if (!error_place(plain, &efile, &eline)) {
-            plain.free();
-            continue;
-        }
+        if (!error_place(plain, &efile, &eline)) continue;
         // the copies this error can be in
         str.Buf uses = {};
+        defer uses.free();
         size_t count = 0;
         ast.Node *def = NULL;
         for (size_t j = 0; j < copies.len; j++) {
@@ -695,14 +698,8 @@ void explain_c_messages(program.Program *prog, const char *path) {
                 note.push('\n');
             }
         }
-        uses.free();
-        plain.free();
     }
     if (note.len) fprintf(stderr, "%.*s", (int)note.len, note.ptr);
-    note.free();
-    noted.free();
-    copies.free();
-    all.free();
 }
 
 int compile(Run *r, int argc, char **argv) {
@@ -713,6 +710,7 @@ int compile(Run *r, int argc, char **argv) {
         int status = 1;
         if (program.read_file(f, &r.d)) {
             str.Buf out = {};
+            defer out.free();
             status = 0;
             if (r.mode == MODE_TOKENS) {
                 print_tokens(f.tokens, &out);
@@ -725,7 +723,6 @@ int compile(Run *r, int argc, char **argv) {
                 nodes.free_all();
             }
             write_out(stdout, out);
-            out.free();
         }
         r.d.print(stderr);
         program.free_file(f);
@@ -755,6 +752,7 @@ int compile(Run *r, int argc, char **argv) {
             return 1;
         }
         str.Buf h = {};
+        defer h.free();
         bool rot = false;
         program.File *one[1] = {root};
         program.File *group[..] = one[0..1];
@@ -765,6 +763,7 @@ int compile(Run *r, int argc, char **argv) {
             ok = write_out(stdout, h);
         } else if (ok) {
             str.Buf h_path = {};
+            defer h_path.free();
             if (r.out_path) {                        // -o x.h
                 h_path.add(str.from_c(r.out_path));
             } else {
@@ -773,9 +772,7 @@ int compile(Run *r, int argc, char **argv) {
             }
             ok = write_file(h_path, h);
             if (!ok) fprintf(stderr, "clc: cannot write %.*s\n", (int)h_path.len, h_path.ptr);
-            h_path.free();
         }
-        h.free();
         return ok ? 0 : 1;
     }
 
@@ -787,25 +784,23 @@ int compile(Run *r, int argc, char **argv) {
         return 1;
     }
 
-    str.Buf c = {};
+    str.Buf c = {};                          // (the whole C program)
+    defer c.free();
     if (!make_c(r, root, &c)) {
         r.d.print(stderr);
-        c.free();
         return 1;
     }
     r.d.print(stderr);
-    if (r.mode == MODE_PRINT_C) {
-        bool ok = write_out(stdout, c);
-        c.free();
-        return ok ? 0 : 1;
-    }
+    if (r.mode == MODE_PRINT_C) return write_out(stdout, c) ? 0 : 1;
 
     // foo.c-l -> foo.c and the program foo; with -o out: out.c and out
     // (-emit-c -o x.c: x.c)
     str.Buf program_path = {};
+    defer program_path.free();
     if (r.out_path) program_path.add(str.from_c(r.out_path));
     else program_path.add(r.base);
     str.Buf c_path = {};
+    defer c_path.free();
     if (r.out_path && r.mode == MODE_EMIT_C) {
         c_path.add(str.from_c(r.out_path));
     } else {
@@ -816,7 +811,6 @@ int compile(Run *r, int argc, char **argv) {
         fprintf(stderr, "clc: cannot write %.*s\n", (int)c_path.len, c_path.ptr);
         return 1;
     }
-    c.free();
     if (r.mode == MODE_BUILD || r.mode == MODE_RUN) add_exe(&program_path);
 
     int status = 0;
@@ -827,6 +821,7 @@ int compile(Run *r, int argc, char **argv) {
         if (!cc || !*cc) cc = "cc";
         if (!r.opt && r.mode == MODE_RUN) r.opt = "-O2";
         str.Buf cmd = {};
+        defer cmd.free();
         cmd.add(str.from_c(cc));
         if (platform.facts().msvc) {
             msvc_command(r, program_path, c_path, &cmd);
@@ -850,24 +845,24 @@ int compile(Run *r, int argc, char **argv) {
         bool gnu = !platform.facts().msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
         if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
         str.Buf messages = {};
+        defer messages.free();
         messages.add(c_path);
         messages.add(".messages");
         os.output_to(&cmd, messages);
         status = os.system_status(cmd) == 0 ? 0 : 1;
-        cmd.free();
         explain_c_messages(&r.prog, str.c(&messages));
         remove(str.c(&messages));
-        messages.free();
 
         if (status == 0 && r.mode == MODE_RUN) {
             // ./foo args...  ("./" so the shell doesn't search PATH)
             str.Buf run = {};
+            defer run.free();
             if (str.find_char(program_path, '/') == str.NONE) {
                 str.Buf here = {};
+                defer here.free();
                 here.add("./");
                 here.add(program_path);
                 os.quote(&run, here);
-                here.free();
             } else {
                 os.quote(&run, program_path);
             }
@@ -877,11 +872,8 @@ int compile(Run *r, int argc, char **argv) {
             }
             fflush(stdout);
             status = os.system_status(run);
-            run.free();
         }
     }
-    program_path.free();
-    c_path.free();
     return status;
 }
 
