@@ -184,7 +184,12 @@ void static_blocks(program.Program *prog, program.File *f) {
             continue;
         }
         // (a lead, not part of the token's text: a type like str.Buf
-        // there must stay one the types can read, step 77)
-        f.lead[n.first] = program.keep(prog, "static ");
+        // there must stay one the types can read, step 77). std's private
+        // functions are there for whoever needs them: many programs don't
+        // call some (std/math's max_ld), and clang warns of an unused
+        // static function, so they are marked as maybe unused.
+        bool mark = f.in_std && n.kind == ast.FUNC;
+        f.lead[n.first] = program.keep(prog, mark ? "static CL_UNUSED_ " : "static ");
+        if (mark) prog.unused_lead = true;
     }
 }

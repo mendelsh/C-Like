@@ -6,7 +6,7 @@
 
 static int calls[1];
 #define puts(s) (calls[0..1][0]++, puts(s))           // a slice: c-like only
-#define SAY(s) puts(puts(s) > 0 ? "again" : "no")     // through another macro
+#define SAY(s) puts(puts(s) >= 0 ? "again" : "no")    // through another macro
 
 int main(void) {
     puts("hi");

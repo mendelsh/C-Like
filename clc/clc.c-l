@@ -516,7 +516,8 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
             c.add("#include <stdio.h>\n#include <stdlib.h>\n");
             emit.check_helpers(c);
         }
-        if (emit.wrote_unused_mark()) {              // static copies of inline functions
+        if (emit.wrote_unused_mark() || r.prog.unused_lead) {   // static copies of inline
+                                                 // functions, std's private ones
             c.add("#if defined(__GNUC__) || defined(__clang__)\n"
                   "#define CL_UNUSED_ __attribute__((unused))\n"
                   "#else\n#define CL_UNUSED_\n#endif\n");

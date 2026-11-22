@@ -110,6 +110,8 @@ struct Program {
     bool names_only;           // stop after the module names
     bool expand_only;          // the file given: stop after its macros (-expand)
     bool uses_pow;             // a text clc added (a default value) has ^^
+    bool unused_lead;          // a function's static lead has CL_UNUSED_ (std's
+                               // static { }: a program may not call them)
     bool checks;               // -checks: slices check their bounds
     [str.Buf]list.List flag_macros;  // -D and -U: "NAME value" ("NAME 1"
                                // for -DNAME), or "-NAME" for -UNAME
