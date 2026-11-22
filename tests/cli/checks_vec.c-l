@@ -1,0 +1,16 @@
+// clc -checks: v[i] of a std/vec vector is checked against its size (in
+// a generic too: the error is at the generic's line)
+#include <stdio.h>
+#import std/vec
+
+[n, T] T at([n, T]vec.vec v, int i) { return v[i]; }
+
+int main(int argc, char **argv) {
+    (void)argv;
+    vec.vec3 a = {1, 2, 3};
+    int i = argc + 1;                                // 2
+    a[i] += 1;
+    printf("%g %g\n", a[i], at(a, 0));
+    printf("%g\n", at(a, i + 1));                    // index 3 of 3 items
+    return 0;
+}

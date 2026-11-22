@@ -603,6 +603,8 @@ static {
         if (!checks_case(j, "checks_std")) ok = false;
         if (!checks_case(j, "checks_pow")) ok = false;
         if (!checks_case(j, "checks_order")) ok = false;
+        if (!checks_case(j, "checks_vec")) ok = false;
+        if (!checks_case(j, "checks_mat")) ok = false;
         if (ok) {
             addf(&j.out, "ok   checks (-checks)\n");
             j.result = R_PASS;

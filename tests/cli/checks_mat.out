@@ -1,0 +1,2 @@
+4
+tests/cli/checks_mat.c-l:11: error: index 2 is outside the matrix (2 columns)

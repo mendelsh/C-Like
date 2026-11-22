@@ -21,7 +21,8 @@
 // bytes), so it goes to C libraries and GPU buffers as it is.
 //
 // The items: v[i], or v.x v.y v.z v.w (also v.r v.g v.b v.a), places
-// you can change (v.x = 1, p->y += 2); in C they are v.at[i]. Two to
+// you can change (v.x = 1, p->y += 2); in C they are v.at[i]
+// (with -checks v[i] is checked against the size, like a slice's). Two to
 // four of them make a new vector: v.zyx, v.xy, v.xxyy, c.bgr (pick2 ..
 // pick4), and can be assigned to: v.xy = p, v.zx += q, v.xyz *= 2 (put2
 // .., add_put2 ..; the letters must differ).

@@ -2101,5 +2101,12 @@ void check_helpers(str.Buf *out) {
         "    fputc('\\n', stderr);\n"
         "    if (in_file) fprintf(stderr, \"%s:%d: note: the check that failed, inside std\\n\", in_file, in_line);\n"
         "    abort();\n"
-        "}\n"));
+        "}\n"
+        // std/vec's v[i] and m[i]: a an array (v.at, m.col), its size from
+        // sizeof (a is not read twice)
+        "static CL_CHECK_UNUSED_ size_t cl_check_index(long long i, size_t n, const char *what, const char *unit, const char *file, int line) {\n"
+        "    if (i < 0 || (unsigned long long)i >= n) cl_check_failed(file, line, \"index %lld is outside the %s (%zu %s)\", i, what, n, unit);\n"
+        "    return (size_t)i;\n"
+        "}\n"
+        "#define cl_at(a, i, what, unit, file, line) (a)[cl_check_index((long long)(i), sizeof(a) / sizeof((a)[0]), what, unit, file, line)]\n"));
 }

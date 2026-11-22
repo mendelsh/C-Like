@@ -365,12 +365,23 @@ static {
         Type *bt = expr_type(w, base);
         size_t count;
         Type *elem;
-        if (vec_loaded() && !depth(bt) && !is_slice(bt) && vec_type(bt, &count, &elem)) {
-            tw_wrap(w, base.last, "", ".at");        // v[i] (std/vec)  ->  v.at[i]
-            return;
-        }
-        if (vec_loaded() && !depth(bt) && !is_slice(bt) && mat_generic(bt)) {
-            tw_wrap(w, base.last, "", ".col");       // m[i]  ->  m.col[i] (a column)
+        bool is_vec = vec_loaded() && !depth(bt) && !is_slice(bt) && vec_type(bt, &count, &elem);
+        bool is_mat = !is_vec && vec_loaded() && !depth(bt) && !is_slice(bt) && mat_generic(bt);
+        if (is_vec || is_mat) {                      // v[i] -> v.at[i], m[i] -> m.col[i]
+            tw_wrap(w, base.last, "", is_vec ? ".at" : ".col");
+            if (!the_prog.checks) return;
+            // -checks: cl_at(v.at, i, "vector", "items", __FILE__, __LINE__)
+            str.Buf open = {}, end = {};
+            open.add(text.PREFIX);
+            open.add("at(");
+            tw_wrap(w, base.first, open, "");
+            tw_set(w, base.last + 1, ", ");           // [
+            end.add(is_vec ? ", \"vector\", \"items\"" : ", \"matrix\", \"columns\"");
+            end.add(check_args(w));
+            end.push(')');
+            tw_set(w, n.last, end);                  // ]
+            open.free();
+            end.free();
             return;
         }
         if (!is_slice(bt)) return;

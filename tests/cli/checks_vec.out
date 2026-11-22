@@ -1,0 +1,2 @@
+4 1
+tests/cli/checks_vec.c-l:6: error: index 3 is outside the vector (3 items)
