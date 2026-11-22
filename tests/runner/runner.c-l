@@ -21,7 +21,8 @@
 //   NAME.decls            clc -decls output must match this file
 //
 // A test whose .c-l file has a line "// needs: gnu" or "// needs: vla" is
-// not built with MSVC (no GNU C, no VLAs).
+// not built with MSVC (no GNU C, no VLAs). One with a line "// strict"
+// is built with -Wall -Wextra -Werror (gcc, clang): no warning at all.
 //
 // C project tests: tests/NAME/main.c is plain C that uses c-like modules
 // (NAME/x.c-l, or a folder NAME/x/). Each module gets x.c and x.h from
@@ -400,7 +401,12 @@ static {
         } else if (proc.is_file(want_out.ptr)) {
             str.Buf copy = path_of("%s/%s.c-l", work.ptr, base);
             str.Buf prog = path_of("%s/%s", work.ptr, base);
-            if (run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL) == 0) {
+            // a line "// strict": no warning from the C compiler (gcc,
+            // clang: -Wall -Wextra -Werror; MSVC's warnings differ)
+            bool strict = !msvc && has_line_start(src.ptr, "// strict");
+            int built = strict ? run_clc(no_env, log.ptr, log.ptr, "-Wall", "-Wextra", "-Werror", copy.ptr, NULL)
+                               : run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL);
+            if (built == 0) {
                 run_prog(got.ptr, got.ptr, prog.ptr, NULL);
                 ok = check(j, "output", want_out.ptr, got.ptr);
             } else {

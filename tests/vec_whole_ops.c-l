@@ -1,6 +1,7 @@
 // std/vec: % & | ^ << >> <<< >>> ~ on whole-number vectors (and %= ...), ^^
 // item by item (a power from -4 to 4 written out: its own function; a
 // number, a variable, a vector, ^^=), inside generics too
+// strict
 #include <stdio.h>
 #import std/vec
 static void put(const char *s, [unsigned]vec.vec3 v) { printf("%s %u %u %u\n", s, v.x, v.y, v.z); }

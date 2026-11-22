@@ -609,11 +609,79 @@ static {
         close.text.free();
     }
 
+    // vec3 v = {1, 2, 3} is {{1, 2, 3}} in C (the items are in its at[]:
+    // C's -Wall warns of missing braces otherwise); mat2 m = {1, 2, 3, 4}
+    // is {{{{1, 2}}, {{3, 4}}}} (column by column), mat2 m = {a, b} (two
+    // columns) {{a, b}}. Lists written out in full, with .names, or that
+    // don't fit are left as they are. true if t is a vector or a matrix.
+    bool vec_list_braces(Typer *w, ast.Node *items, Type *t) {
+        if (!vec_loaded() || items.kind != ast.INIT_LIST) return false;
+        Type *v = vec_generic(t), *m = v ? NULL : mat_generic(t);
+        if (!v && !m) return false;
+        size_t count = items.kids.len;
+        if (count == 0) return true;                 // {}: all 0
+        for (size_t k = 0; k < count; k++) {
+            if (items.kids[k].kind == ast.DESIGNATED) return true;
+        }
+        if (count == 1 && items.kids[0].kind == ast.INIT_LIST) return true;   // {{...}}
+        if (v) {
+            tw_wrap(w, items.first, "", "{");
+            tw_wrap(w, items.last, "}", "");
+            return true;
+        }
+        bool columns = true;                         // {a, b} or {{1, 2}, {3, 4}}
+        Type *col = mat_column(m);
+        for (size_t k = 0; k < count; k++) {
+            ast.Node *kid = items.kids[k];
+            if (kid.kind != ast.INIT_LIST && !vec_generic(expr_type(w, kid))) columns = false;
+        }
+        if (columns) {
+            tw_wrap(w, items.first, "", "{");
+            tw_wrap(w, items.last, "}", "");
+            for (size_t k = 0; k < count; k++) {
+                if (items.kids[k].kind == ast.INIT_LIST) vec_list_braces(w, items.kids[k], col);
+            }
+            return true;
+        }
+        size_t rows, cols;                           // numbers: column by column
+        Type *elem;
+        if (!vec_type(col, &rows, &elem) || !value_count(m.args[0], &cols) || rows == 0 ||
+            count % rows != 0 || count > rows * cols) {
+            return true;                             // (left to C)
+        }
+        for (size_t k = rows; k < count; k += rows) {
+            size_t comma = items.kids[k - 1].last + 1;
+            if (!text.is_punct(&w.toks[comma], ",")) return true;
+        }
+        tw_wrap(w, items.first, "", "{{{");
+        tw_wrap(w, items.last, "}}}", "");
+        for (size_t k = rows; k < count; k += rows) tw_set(w, items.kids[k - 1].last + 1, "}}, {{");
+        return true;
+    }
+
+    // A number given in [ ] that is a whole number written out (3): its
+    // value.
+    bool value_count(const Type *t, size_t *k) {
+        if (!t || t.kind != TY_VALUE) return false;
+        str.Buf b = {};
+        value_text(t, true, &b);
+        bool whole = b.len > 0;
+        size_t n = 0;
+        for (size_t i = 0; i < b.len; i++) {
+            whole = whole && b[i] >= '0' && b[i] <= '9';
+            if (whole) n = n * 10 + (size_t)(b[i] - '0');
+        }
+        b.free();
+        *k = n;
+        return whole;
+    }
+
     // { ... } for a value of type t: its items that are arrays or strings
     // where a slice is wanted become slices, also inside (a struct's
     // fields, an array's items, nested lists). Items in order, or by
     // .name = / [k] = (one designator; a.b.c = is left to C).
     void list_slices(Typer *w, ast.Node *items, Type *t) {
+        if (vec_list_braces(w, items, t)) return;   // vec3 v = {1, 2, 3}
         if (is_slice(t)) {
             slice_from_list(w, items, t);
             return;
@@ -1106,6 +1174,9 @@ static {
                 room_list(w, n.kids[0], item_type(w.f, func, func.name, true));
             }
             visit_kids(w, n, 0);
+            if (!w.print && n.kids.len == 1 && func.kind == ast.FUNC) {   // return {1, 2, 3}
+                vec_list_braces(w, n.kids[0], item_type(w.f, func, func.name, true));
+            }
             // return a;  in a function that returns a slice
             if (!w.print && n.kids.len == 1 && func.kind == ast.FUNC) {
                 slice_from(w, n.kids[0], item_type(w.f, func, func.name, true), false);

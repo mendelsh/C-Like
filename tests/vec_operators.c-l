@@ -1,5 +1,6 @@
 // std/vec operators: + - * / item by item, a number on either side, -v,
 // += -= *= /= (the left side read once), inside generics too
+// strict
 #include <stdio.h>
 #import std/vec
 static void put(const char *s, vec.vec3 v) { printf("%s %g %g %g\n", s, v.x, v.y, v.z); }

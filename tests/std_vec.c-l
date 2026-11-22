@@ -1,4 +1,5 @@
 // std/vec: the types (float by default, any number type) and the functions
+// strict
 #include <stdio.h>
 #import std/vec
 static void put(vec.vec3 v) { printf("%g %g %g\n", v.at[0], v.at[1], v.at[2]); }

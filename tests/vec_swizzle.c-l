@@ -1,5 +1,6 @@
 // std/vec: v[i], v.x (a place: v.x = 1), v.zyx and v.bgr (new vectors), also
 // through a pointer and inside generics
+// strict
 #include <stdio.h>
 #import std/vec
 [n, T] T last([n, T]vec.vec v) { return v[n - 1]; }

@@ -1,5 +1,6 @@
 // std/vec matrices: m[i], m[i][j], + - * / item by item, @ (m @ v, v @ m,
 // a @ b, @=), == !=, inside generics too
+// strict
 #include <stdio.h>
 #import std/vec
 static void putm(const char *s, vec.mat2 m) { printf("%s [%g %g | %g %g]\n", s, m[0][0], m[0][1], m[1].x, m[1].y); }

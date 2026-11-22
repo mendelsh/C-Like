@@ -1,5 +1,6 @@
 // std/vec matrices: the functions (product, transpose, identity from where
 // it goes, determinant, inverse)
+// strict
 #include <stdio.h>
 #import std/vec
 static void putm(const char *s, vec.mat2 m) { printf("%s [%g %g | %g %g]\n", s, m.col[0].x, m.col[0].y, m.col[1].x, m.col[1].y); }

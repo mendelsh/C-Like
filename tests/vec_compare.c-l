@@ -1,5 +1,6 @@
 // std/vec: v @ w (the dot product), == and != (the whole vector), less ..
 // not_equal item by item (a bvec), any, all, none
+// strict
 #include <stdio.h>
 #import std/vec
 [n, T] T sq([n, T]vec.vec v) { return v @ v; }
