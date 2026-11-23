@@ -1,3 +1,4 @@
+// needs: glslc
 // The GLSL clc writes for gpu.run kernels (tests/gpu_glsl.glsl: clc
 // -print-glsl). The functions also run on the CPU here, checked by .out.
 #import std/gpu

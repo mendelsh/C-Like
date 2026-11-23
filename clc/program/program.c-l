@@ -114,6 +114,7 @@ struct Program {
                                // static { }: a program may not call them)
     bool checks;               // -checks: slices check their bounds
     str.Buf glsl;              // each gpu.run's kernel as GLSL (-print-glsl)
+    bool glsl_only;            // -print-glsl: no SPIR-V (no glslc needed)
     [str.Buf]list.List flag_macros;  // -D and -U: "NAME value" ("NAME 1"
                                // for -DNAME), or "-NAME" for -UNAME
     [str.Buf]list.List lib_dirs;   // -M folders, then CLC_PATH's

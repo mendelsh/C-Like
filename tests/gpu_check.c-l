@@ -1,3 +1,4 @@
+// needs: glslc
 // gpu.run checked and written (GPU step 1: not run yet, so it is false), and
 // the same functions on the CPU.
 #import std/gpu

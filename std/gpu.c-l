@@ -39,6 +39,8 @@ enum Place {
 struct Kernel {
     const char *name;            // the function's name
     int count;                   // how many arguments (gpu.INDEX's: NULL in args)
+    const char *spirv;           // its SPIR-V (made by glslc when clc ran)
+    size_t spirv_len;            // (bytes)
 };
 
 static {

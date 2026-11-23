@@ -18,6 +18,7 @@
 #import diag
 #import ast
 #import program
+#import platform
 #include <stdio.h>
 #include <string.h>
 
@@ -382,15 +383,31 @@ static {
         c.chain.len--;
     }
 
-    // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are NULL.
-    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func) {
+    // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
+    // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static).
+    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv) {
         ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
         str.Str fname = m.tokens[func.name].text;
-        char head[300];
-        snprintf(head, sizeof head, "&(cl_module_std_gpu_Kernel){ \"%.*s\", %zu }, ",
-                 (int)fname.len, fname.ptr, items.kids.len);
+        str.Buf head = {};
+        defer head.free();
+        head.add("&(cl_module_std_gpu_Kernel){ \"");
+        head.add(fname);
+        head.add("\", ");
+        head.add_uint(items.kids.len);
+        head.add(", ");
+        if (!spv.len) head.add("NULL");
+        for (size_t i = 0; i < spv.len; i++) {
+            if (i % 64 == 0) head.add(i ? "\" \"" : "\"");
+            char hex[8];
+            snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
+            head.add(str.from_c(hex));
+        }
+        if (spv.len) head.push('"');
+        head.add(", ");
+        head.add_uint(spv.len);
+        head.add(" }, ");
         tw_set(w, callee.first, "cl_module_std_gpu_launch");
-        tw_wrap(w, count.first, str.from_c(head), "");
+        tw_wrap(w, count.first, head, "");
         for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
         tw_set(w, items.first, "(void *[]){");
         for (size_t k = 0; k < items.kids.len; k++) {
@@ -528,6 +545,17 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
              (int)w.f.path.len, w.f.path.ptr, at.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glsl);
-    gpu_write_launch(w, n, m, item);
+    // its SPIR-V (glslc; not for -print-glsl)
+    str.Buf spv = {}, why = {};
+    defer {
+        spv.free();
+        why.free();
+    }
+    if (!the_prog.glsl_only && !platform.spirv(glsl, &spv, &why)) {
+        why.push('\0');
+        error_w(w, callee.first, why.ptr);
+        return true;
+    }
+    gpu_write_launch(w, n, m, item, spv);
     return true;
 }

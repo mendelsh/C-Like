@@ -737,6 +737,7 @@ int compile(Run *r, int argc, char **argv) {
 
     r.prog.names_only = r.mode == MODE_DECLS || r.mode == MODE_NAMES;
     r.prog.expand_only = r.mode == MODE_EXPAND;
+    r.prog.glsl_only = r.mode == MODE_GLSL;
     r.prog.methods = r.mode != MODE_AST && r.mode != MODE_TYPES && r.mode != MODE_DECLS &&
                      r.mode != MODE_EXPAND && r.mode != MODE_NAMES;
     if (!load.load_program(&r.prog, str.from_c(r.cl_path))) {

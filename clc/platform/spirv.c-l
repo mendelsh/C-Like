@@ -1,0 +1,134 @@
+// SPIR-V from GLSL (gpu.run's kernels, GPU step 2b): glslc (shaderc) makes
+// it, once per text: GLSLC=path, else glslc in PATH, else the Vulkan SDK's
+// ($VULKAN_SDK/bin/glslc). Cached like a system header: spv-<hash>.spv in
+// the cache folder, the hash of glslc's path, size and time and the text
+// (a new glslc makes it again).
+#module platform
+
+#import std/str
+#import std/file
+#import std/mem
+#import os
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    bool glslc_tried;
+    bool glslc_found;
+    str.Buf glslc_path;
+    str.Buf glslc_key;           // its path, size and time
+
+    bool find_glslc() {
+        if (glslc_tried) return glslc_found;
+        glslc_tried = true;
+        const char *env = getenv("GLSLC");
+        if (env && *env) glslc_found = find_program(str.from_c(env), &glslc_path);
+        if (!glslc_found) glslc_found = find_program("glslc", &glslc_path);
+        const char *sdk = getenv("VULKAN_SDK");
+        if (!glslc_found && sdk && *sdk) {
+            str.Buf b = {};
+            defer b.free();
+            b.add(str.from_c(sdk));
+            b.add("/bin/glslc");
+            glslc_found = os.real_path(b, &glslc_path);
+        #if defined(_WIN32)
+            if (!glslc_found) {
+                b.add(".exe");
+                glslc_found = os.real_path(b, &glslc_path);
+            }
+        #endif
+        }
+        if (glslc_found) {
+            long long time = 0, size = 0;
+            if (!os.stamp(glslc_path, &time, &size)) time = size = 0;
+            glslc_key.add(glslc_path);
+            glslc_key.push('|');
+            glslc_key.add_int(size);
+            glslc_key.push('|');
+            glslc_key.add_int(time);
+        }
+        return glslc_found;
+    }
+
+    void write_bytes(void *what, FILE *f) {
+        str.Buf *b = what;
+        fwrite(b.ptr, 1, b.len, f);
+    }
+
+    // The file at path (its bytes) added to *b; false if there is none.
+    bool add_file(str.Str path, str.Buf *b) {
+        char data[..] = file.read_all(path);
+        if (!data.ptr) return false;
+        b.add(data);
+        mem.free(data.ptr);
+        return true;
+    }
+
+}
+
+// The SPIR-V (its bytes) for glsl, a compute shader, into *out. false if it
+// can't be made: *why says why (no glslc, or glslc's own messages).
+bool spirv(str.Str glsl, str.Buf *out, str.Buf *why) {
+    out.clear();
+    why.clear();
+    if (!find_glslc()) {
+        why.add("gpu.run needs glslc to make the GPU's code (SPIR-V): install it (Ubuntu: "
+                "apt install glslc; Windows: the Vulkan SDK), or set GLSLC to it");
+        return false;
+    }
+    str.Buf key = {}, cache = {};
+    defer {
+        key.free();
+        cache.free();
+    }
+    key.add(glslc_key);
+    key.push('|');
+    key.add(glsl);
+    char leaf[48];
+    snprintf(leaf, sizeof leaf, "/spv-%016llx.spv", text_hash(key));
+    bool have_dir = cache_dir(&cache);
+    if (have_dir) {
+        cache.add(str.from_c(leaf));
+        if (add_file(cache, out) && out.len && out.len % 4 == 0) return true;
+        out.clear();
+    }
+    // glslc on a temporary file: x.comp -> x.comp.spv, its messages x.comp.txt
+    char name[48];
+    snprintf(name, sizeof name, "clc-kernel-%d.comp", os.pid());
+    str.Buf src = {}, spv = {}, msgs = {}, cmd = {};
+    defer {
+        src.free();
+        spv.free();
+        msgs.free();
+        cmd.free();
+    }
+    if (!temp_c_file(glsl, str.from_c(name), &src)) {
+        why.add("gpu.run: can't write a temporary file for glslc");
+        return false;
+    }
+    spv.add(src);
+    spv.add(".spv");
+    msgs.add(src);
+    msgs.add(".txt");
+    os.quote(&cmd, glslc_path);
+    cmd.add(" -fshader-stage=compute --target-env=vulkan1.1 -O -o ");
+    os.quote(&cmd, spv);
+    cmd.push(' ');
+    os.quote(&cmd, src);
+    os.output_to(&cmd, msgs);
+    bool ok = os.system_status(cmd) == 0 && add_file(spv, out) && out.len && out.len % 4 == 0;
+    if (!ok) {
+        out.clear();
+        why.add("glslc didn't take the GLSL clc wrote (a clc bug; clc -print-glsl shows it):\n");
+        add_file(msgs, why);
+    }
+    str.Buf *paths[3] = {&src, &spv, &msgs};
+    for (size_t k = 0; k < 3; k++) {
+        paths[k].push('\0');
+        remove(paths[k].ptr);
+    }
+    if (ok && have_dir) save(cache, write_bytes, out);
+    return ok;
+}
