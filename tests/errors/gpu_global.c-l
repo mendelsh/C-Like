@@ -1,0 +1,11 @@
+#import std/gpu
+#include <stdio.h>
+#include <stdlib.h>
+float total;
+void k(size_t i, float a[..]) { total += a[i]; }
+int main() {
+    float a[4] = {0};
+    int n = 4;
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}

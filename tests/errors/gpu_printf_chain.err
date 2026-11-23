@@ -1,0 +1,2 @@
+tests/errors/gpu_printf_chain.c-l:4:24: error: can't run on the GPU: printf (C's library or a header's function: the GPU only runs c-like code; for math, std/math)
+tests/errors/gpu_printf_chain.c-l:9:5: note: on the GPU because of this gpu.run: k -> log_it

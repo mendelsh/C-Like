@@ -1,0 +1,2 @@
+tests/errors/gpu_double.c-l:4:40: error: can't run on the GPU: d is double (not on the GPU yet: most GPUs have no fast double; use float)
+tests/errors/gpu_double.c-l:8:5: note: on the GPU because of this gpu.run: k

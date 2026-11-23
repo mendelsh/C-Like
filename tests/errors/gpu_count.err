@@ -1,0 +1,1 @@
+tests/errors/gpu_count.c-l:8:19: error: gpu.run: k has 2 parameters, but the { } has 1

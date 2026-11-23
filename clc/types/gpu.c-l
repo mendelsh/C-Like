@@ -1,0 +1,507 @@
+// gpu.run(n, f, { ... }) (std/gpu; plan.c-l, DECIDED: GPU compute): f
+// runs on the GPU once per item, gpu.INDEX in its { } standing for the
+// item's index. Here (GPU step 1): the call is checked, f and everything
+// it calls are checked for what the GPU can't do, and the call is
+// written as std/gpu's launch:
+//
+//     gpu.run(n, add, {gpu.INDEX, a, b, out})
+//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 0, 4 }, n,
+//         (void *[]){ NULL, (slice_const__float[]){a}, ... })
+//
+// Each argument is put in a one-item array of its parameter's type, so C
+// checks it as it would a call's argument (clc's slice conversions first).
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // Is token i of f std/gpu's name (run, INDEX, X, ...)?
+    bool gpu_name(program.File *f, size_t i, const char *name) {
+        const char *c = module_c_name(f, i);
+        return c && is_c_name(c, "std_gpu", str.from_c(name));
+    }
+
+    // gpu.INDEX (or gpu.X): 0; gpu.Y: 1; gpu.Z: 2; else -1.
+    int gpu_axis(program.File *f, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.NAME) return -1;
+        if (gpu_name(f, n.first, "INDEX") || gpu_name(f, n.first, "X")) return 0;
+        if (gpu_name(f, n.first, "Y")) return 1;
+        if (gpu_name(f, n.first, "Z")) return 2;
+        return -1;
+    }
+
+    // The walk over f and the functions it calls.
+    struct GpuCheck {
+        Typer *w;                        // where gpu.run is
+        size_t at;                       // its token
+        [str.Str]list.List chain;        // the functions on the way (names)
+        [ast.Node *]list.List open;      // their nodes (recursion)
+        [ast.Node *]list.List done;      // checked already
+        bool failed;
+    };
+
+    // An error at token i of g, and a note at gpu.run with the chain.
+    void gpu_error(GpuCheck *c, program.File *g, size_t i, const char *what) {
+        if (c.failed) return;
+        c.failed = true;
+        c.w.failed = true;
+        char msg[600];
+        snprintf(msg, sizeof msg, "can't run on the GPU: %s", what);
+        program.error_at(g, i, the_prog.d, str.from_c(msg));
+        str.Buf b = {};
+        defer b.free();
+        b.add("on the GPU because of this gpu.run: ");
+        for (size_t k = 0; k < c.chain.len; k++) {
+            if (k) b.add(" -> ");
+            b.add(c.chain[k]);
+        }
+        const text.Token *t = &c.w.toks[c.at];
+        the_prog.d.note(c.w.f.path, t.line, t.col, b);
+    }
+
+    // What the GPU can't hold in t, or NULL if it can (or t is not known).
+    // param: a function's parameter (a slice is fine there: a buffer).
+    const char *gpu_type_problem(const Type *t, bool param) {
+        for (int step = 0; t && step < 16; step++) {
+            Type *r = real(t);
+            if (!r) return NULL;
+            switch (r.kind) {
+            case TY_POINTER:
+                return "a pointer (GPU code has none: pass a slice, use an index)";
+            case TY_FUNC:
+                return "a function pointer";
+            case TY_SLICE:
+                if (!param) return "a slice that isn't a parameter (only gpu.run's buffers are slices)";
+                param = false;                       // (not a slice of slices)
+                t = r.elem;
+                break;
+            case TY_ARRAY:
+                t = r.elem;
+                break;
+            case TY_GENERIC: {
+                Type *v = vec_generic(r), *m = mat_generic(r);
+                if (v && v.args.len == 2) t = v.args[1];         // [n, T]vec: T
+                else if (m && m.args.len == 3) t = m.args[2];    // [c, r, T]mat
+                else return NULL;
+                break;
+            }
+            case TY_BASE:
+                if (r.tag == TAG_UNION) return "a union";
+                switch (r.base) {
+                case T_DOUBLE:
+                case T_LDOUBLE:
+                    return "double (not on the GPU yet: most GPUs have no fast double; use float)";
+                case T_LLONG:
+                case T_ULLONG:
+                    return "a 64-bit integer (not on the GPU yet)";
+                case T_CHAR:
+                case T_SCHAR:
+                case T_UCHAR:
+                case T_SHORT:
+                case T_USHORT:
+                    return "an 8- or 16-bit integer (not on the GPU yet: use int or unsigned)";
+                default:
+                    return NULL;
+                }
+            default:
+                return NULL;
+            }
+        }
+        return NULL;
+    }
+
+    // "x is a pointer (...)" for name token i of g.
+    void gpu_name_error(GpuCheck *c, program.File *g, size_t i, const char *problem) {
+        char what[400];
+        str.Str s = g.tokens[i].text;
+        snprintf(what, sizeof what, "%.*s is %s", (int)s.len, s.ptr, problem);
+        gpu_error(c, g, i, what);
+    }
+
+    // Is m std/math or std/vec (the GPU has their functions: GLSL's own)?
+    bool gpu_builtin_module(program.File *m) {
+        return m && m.in_std && (str.eq(m.module, "math") || str.eq(m.module, "vec"));
+    }
+
+    void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n);
+    void gpu_callee(GpuCheck *c, Typer *t, ast.Node *callee);
+    void gpu_check_func(GpuCheck *c, program.File *g, ast.Node *item, str.Str name);
+
+    // A name used in GPU code (not called): a variable, a constant, ...
+    void gpu_name_use(GpuCheck *c, Typer *t, ast.Node *n) {
+        if (find_var(t, t.toks[n.first].text)) return;               // a local
+        if (gpu_axis(t.f, n) >= 0) {
+            gpu_error(c, t.f, n.first, "gpu.INDEX (and gpu.X, Y, Z) only go in gpu.run's { }");
+            return;
+        }
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        if (!module_item(t.f, n.first, &m, &item, &name) && !plain_item(t.f, n.first, &m, &item, &name)) {
+            return;                              // an enum's constant, ...: fine
+        }
+        if (function_type(m, item, name)) {
+            gpu_error(c, t.f, n.first, "a function used as a value (a function pointer)");
+            return;
+        }
+        Type *ty = item_type(m, item, name, false);
+        if (!ty) return;
+        Type *r = real(ty);
+        bool is_const = (ty.quals & TQ_CONST) || (r && r.kind == TY_ARRAY && r.elem &&
+                                                   (r.elem.quals & TQ_CONST));
+        if (!is_const) {
+            gpu_name_error(c, t.f, n.first, "a global variable (GPU code only reads constants: "
+                           "make it const)");
+        }
+    }
+
+    // A call in GPU code: to a c-like function (checked too), or std/math,
+    // std/vec (the GPU's own).
+    void gpu_call(GpuCheck *c, Typer *t, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        gpu_callee(c, t, callee);                    // (first: printf, then its "...")
+        for (size_t j = 1; j < n.kids.len; j++) gpu_walk(c, t, n.kids[j]);
+    }
+
+    // The function a call in GPU code calls (callee: its f).
+    void gpu_callee(GpuCheck *c, Typer *t, ast.Node *callee) {
+        if (c.failed) return;
+        while (callee.kind == ast.PAREN && callee.kids.len == 1) callee = callee.kids[0];
+        program.File *m = NULL;
+        ast.Node *item = NULL;
+        size_t name, at = callee.first;
+        str.Str fname = t.toks[callee.first].text;
+        if (callee.kind == ast.GENERIC) {
+            // std/math's floor(x) and the like: _Generic(x, ...)(x); each
+            // choice must be a function of std/math or std/vec
+            for (size_t k = 1; k < callee.kids.len; k++) {
+                ast.Node *ch = callee.kids[k];
+                ast.Node *v = ch.kids.len ? ch.kids[ch.kids.len - 1] : NULL;
+                if (!v || v.kind != ast.NAME ||
+                    (!module_item(t.f, v.first, &m, &item, &name) &&
+                     !plain_item(t.f, v.first, &m, &item, &name)) ||
+                    !gpu_builtin_module(m)) {
+                    gpu_error(c, t.f, at, "a _Generic choice of functions (only std/math's "
+                              "are known to the GPU)");
+                    return;
+                }
+            }
+            return;
+        }
+        if (callee.kind == ast.NAME) {
+            if (find_var(t, fname)) {
+                gpu_error(c, t.f, at, "a call through a function pointer");
+                return;
+            }
+            if (!module_item(t.f, callee.first, &m, &item, &name) &&
+                !plain_item(t.f, callee.first, &m, &item, &name)) {
+                char what[300];
+                snprintf(what, sizeof what, "%.*s (a function clc can't see: a C library "
+                         "or built-in one?)", (int)fname.len, fname.ptr);
+                gpu_error(c, t.f, at, what);
+                return;
+            }
+        } else if (callee.kind == ast.MEMBER) {      // a receiver call: x.f(...)
+            Type *xt;
+            ast.Node *gdef;
+            ast.Node *fn = method_of(t, callee, &xt, &gdef, &m);
+            if (!fn) {
+                gpu_error(c, t.f, at, "a call through a function pointer");
+                return;
+            }
+            gpu_walk(c, t, callee.kids[0]);
+            item = gdef ? gdef : fn;
+            at = callee.name;
+            fname = t.toks[callee.name].text;
+        } else if (callee.kind == ast.INSTANCE) {    // [int]max(...)
+            fname = t.toks[callee.name].text;
+            at = callee.name;
+            if (!module_item(t.f, callee.name, &m, &item, &name) &&
+                !plain_item(t.f, callee.name, &m, &item, &name)) {
+                return;
+            }
+        } else {
+            gpu_error(c, t.f, at, "a call through a function pointer");
+            return;
+        }
+        if (gpu_builtin_module(m)) return;           // the GPU has these
+        ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+        if (func.kind != ast.FUNC) {                 // a declaration: C's library, a header
+            char what[400];
+            snprintf(what, sizeof what, "%.*s (C's library or a header's function: the GPU "
+                     "only runs c-like code; for math, std/math)", (int)fname.len, fname.ptr);
+            gpu_error(c, t.f, at, what);
+            return;
+        }
+        for (size_t k = 0; k < c.open.len; k++) {
+            if (c.open[k] != func) continue;
+            char what[300];
+            snprintf(what, sizeof what, "%.*s calls itself (recursion: GPU code has no "
+                     "call stack)", (int)fname.len, fname.ptr);
+            gpu_error(c, t.f, at, what);
+            return;
+        }
+        gpu_check_func(c, m, func, fname);
+    }
+
+    void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n) {
+        if (!n || c.failed) return;
+        size_t mark = t.vars.len;
+        program.File *g = t.f;
+        switch (n.kind) {
+        case ast.DECL: {
+            TyDecl d;
+            if (read_decl_resolved(g, n.first, n.last + 1, &d)) {
+                if (d.storage & TS_STATIC) {
+                    gpu_error(c, g, n.first, "a static variable (it lives on: GPU code has "
+                              "no variables but its own)");
+                    return;
+                }
+                for (size_t k = 0; k < d.names.len; k++) {
+                    Type *ty = d.names[k].type;
+                    size_t nt = d.names[k].name;
+                    if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
+                    const char *p = gpu_type_problem(ty, false);
+                    if (p) {
+                        gpu_name_error(c, g, nt, p);
+                        return;
+                    }
+                    add_var(t, nt, ty);
+                }
+            } else {
+                for (size_t k = 0; k < n.names.len; k++) add_var(t, n.names[k], NULL);
+            }
+            for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
+            return;                              // the names stay for the block
+        }
+        case ast.NAME:
+            gpu_name_use(c, t, n);
+            break;
+        case ast.CALL:
+            gpu_call(c, t, n);
+            break;
+        case ast.UNARY: {
+            str.Str op = t.toks[n.op].text;
+            if (str.eq(op, "&")) {
+                gpu_error(c, g, n.op, "& (an address: GPU code has no pointers)");
+                return;
+            }
+            if (str.eq(op, "*")) {
+                gpu_error(c, g, n.op, "* (a pointer's item: GPU code has no pointers)");
+                return;
+            }
+            for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
+            break;
+        }
+        case ast.MEMBER:
+            if (str.eq(t.toks[n.op].text, "->")) {
+                gpu_error(c, g, n.op, "-> (a pointer: GPU code has none)");
+                return;
+            }
+            if (n.kids.len) gpu_walk(c, t, n.kids[0]);           // (not the field's name)
+            break;
+        case ast.STRING:
+            gpu_error(c, g, n.first, "a string (GPU code has no strings)");
+            return;
+        case ast.GOTO:
+        case ast.LABEL:
+            gpu_error(c, g, n.first, "goto (GPU code has none)");
+            return;
+        case ast.SLICE:
+            gpu_error(c, g, n.first, "a[lo..hi] (a part of a slice: not on the GPU yet)");
+            return;
+        case ast.CAST:
+        case ast.COMPOUND: {
+            const char *p = gpu_type_problem(expr_type(t, n), false);
+            if (p) {
+                char what[400];
+                snprintf(what, sizeof what, "a %s to %s", n.kind == ast.CAST ? "cast" : "(type){ }", p);
+                gpu_error(c, g, n.first, what);
+                return;
+            }
+            for (size_t k = 1; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
+            break;
+        }
+        case ast.SIZEOF:
+        case ast.TYPE:
+            break;                               // types only
+        default:
+            for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
+            break;
+        }
+        t.vars.len = mark;
+    }
+
+    // Function func (in file g, called name) and everything it calls.
+    void gpu_check_func(GpuCheck *c, program.File *g, ast.Node *func, str.Str name) {
+        if (c.failed) return;
+        for (size_t k = 0; k < c.done.len; k++) {
+            if (c.done[k] == func) return;
+        }
+        c.done.push(func);
+        c.open.push(func);
+        c.chain.push(name);
+        Typer t = {};
+        defer t.vars.free();
+        t.f = g;
+        t.toks = g.tokens;
+        Type *ret = item_type(g, func, func.name, true);
+        const char *p = gpu_type_problem(ret, false);
+        if (p) {
+            char what[400];
+            snprintf(what, sizeof what, "%.*s gives back %s", (int)name.len, name.ptr, p);
+            gpu_error(c, g, func.name, what);
+        }
+        for (size_t k = 0; k < func.names.len && !c.failed; k++) {
+            Type *pt = param_type(g, func, func.names[k]);
+            p = gpu_type_problem(pt, true);
+            if (p) gpu_name_error(c, g, func.names[k], p);
+            add_var(&t, func.names[k], pt);
+        }
+        if (func.kids.len) gpu_walk(c, &t, func.kids[0]);
+        c.open.len--;
+        c.chain.len--;
+    }
+
+    // gpu.run as std/gpu's launch (see the top). index_at: gpu.INDEX's place.
+    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, size_t index_at) {
+        ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
+        str.Str fname = m.tokens[func.name].text;
+        char head[300];
+        snprintf(head, sizeof head, "&(cl_module_std_gpu_Kernel){ \"%.*s\", %zu, %zu }, ",
+                 (int)fname.len, fname.ptr, index_at, items.kids.len);
+        tw_set(w, callee.first, "cl_module_std_gpu_launch");
+        tw_wrap(w, count.first, str.from_c(head), "");
+        for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
+        tw_set(w, items.first, "(void *[]){");
+        for (size_t k = 0; k < items.kids.len; k++) {
+            ast.Node *a = items.kids[k];
+            if (k == index_at) {
+                for (size_t i = a.first; i <= a.last; i++) tw_set(w, i, "");
+                tw_set(w, a.first, "NULL");
+                continue;
+            }
+            Type *pt = param_at(m, func.name, k);
+            slice_from(w, a, pt, false);             // an array, a string: a slice
+            TText open = {}, close = {};
+            defer {
+                open.text.free();
+                close.text.free();
+            }
+            tt_add(&open, "(");
+            tt_type(&open, array(pt));
+            tt_add(&open, "){");
+            tt_add(&close, "}");
+            wrap_typed(w, a.first, &open, NULL);
+            wrap_typed(w, a.last, NULL, &close);
+        }
+    }
+
+}
+
+// gpu.run(n, f, { ... }): checked and written as std/gpu's launch. false
+// if n isn't one (true: done, its parts too).
+bool gpu_run_call(Typer *w, ast.Node *n) {
+    ast.Node *callee = n.kids[0];
+    if (callee.kind != ast.NAME || !gpu_name(w.f, callee.first, "run")) return false;
+    for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
+    if (w.print) return true;
+    char msg[400];
+    if (n.kids.len != 4) {
+        error_w(w, callee.first, "gpu.run takes 3 things: the count, the function and its "
+                "arguments in { }: gpu.run(n, f, {gpu.INDEX, a, b})");
+        return true;
+    }
+    ast.Node *fn = n.kids[2], *items = n.kids[3];
+    if (items.kind != ast.INIT_LIST) {
+        error_w(w, items.first, "gpu.run's third part is the function's arguments in { }, "
+                "with gpu.INDEX where the item's index goes: gpu.run(n, f, {gpu.INDEX, a, b})");
+        return true;
+    }
+    str.Str fname = w.toks[fn.first].text;
+    if (fn.kind != ast.NAME || find_var(w, fname)) {
+        error_w(w, fn.first, "gpu.run needs a function by its own name (not a pointer to one "
+                "or an expression: clc must know which function goes to the GPU)");
+        return true;
+    }
+    program.File *m;
+    ast.Node *item;
+    size_t name;
+    if (!module_item(w.f, fn.first, &m, &item, &name) && !plain_item(w.f, fn.first, &m, &item, &name)) {
+        snprintf(msg, sizeof msg, "gpu.run: %.*s is not a function clc can see",
+                 (int)fname.len, fname.ptr);
+        error_w(w, fn.first, msg);
+        return true;
+    }
+    if (item.kind == ast.GENERIC_DEF) {
+        snprintf(msg, sizeof msg, "gpu.run: %.*s is generic (not on the GPU yet: a plain "
+                 "function can call it)", (int)fname.len, fname.ptr);
+        error_w(w, fn.first, msg);
+        return true;
+    }
+    if (item.kind != ast.FUNC) {
+        snprintf(msg, sizeof msg, "gpu.run: %.*s has no c-like body (the GPU only runs c-like "
+                 "code)", (int)fname.len, fname.ptr);
+        error_w(w, fn.first, msg);
+        return true;
+    }
+    if (items.kids.len != item.names.len) {
+        snprintf(msg, sizeof msg, "gpu.run: %.*s has %zu parameters, but the { } has %zu",
+                 (int)fname.len, fname.ptr, item.names.len, items.kids.len);
+        error_w(w, items.first, msg);
+        return true;
+    }
+    size_t index_at = NO_TOKEN;
+    for (size_t k = 0; k < items.kids.len; k++) {
+        ast.Node *a = items.kids[k];
+        if (a.kind == ast.DESIGNATED) {
+            error_w(w, a.first, "gpu.run's { }: plain arguments, in order (no .x = or [i] =)");
+            return true;
+        }
+        int axis = gpu_axis(w.f, a);
+        if (axis > 0) {
+            error_w(w, a.first, "gpu.Y and gpu.Z (2D, 3D) aren't there yet: gpu.INDEX for now");
+            return true;
+        }
+        if (axis < 0) continue;
+        if (index_at != NO_TOKEN) {
+            error_w(w, a.first, "gpu.INDEX twice: it goes in one place");
+            return true;
+        }
+        index_at = k;
+    }
+    if (index_at == NO_TOKEN) {
+        snprintf(msg, sizeof msg, "gpu.run: the { } needs gpu.INDEX where the item's index goes "
+                 "(one of %.*s's integer parameters)", (int)fname.len, fname.ptr);
+        error_w(w, items.first, msg);
+        return true;
+    }
+    Type *it = param_at(m, item.name, index_at);
+    if (it && !is_integer(arith_base(it))) {
+        str.Str pn = m.tokens[item.names[index_at]].text;
+        snprintf(msg, sizeof msg, "gpu.run: gpu.INDEX goes to %.*s's %.*s, which must be an "
+                 "integer (size_t, int, ...)", (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
+        error_w(w, items.kids[index_at].first, msg);
+        return true;
+    }
+    GpuCheck c = {};
+    defer {
+        c.chain.free();
+        c.open.free();
+        c.done.free();
+    }
+    c.w = w;
+    c.at = callee.first;
+    gpu_check_func(&c, m, item, fname);
+    if (!c.failed) gpu_write_launch(w, n, m, item, index_at);
+    return true;
+}

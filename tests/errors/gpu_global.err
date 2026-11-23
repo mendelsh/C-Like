@@ -1,0 +1,2 @@
+tests/errors/gpu_global.c-l:5:33: error: can't run on the GPU: total is a global variable (GPU code only reads constants: make it const)
+tests/errors/gpu_global.c-l:9:5: note: on the GPU because of this gpu.run: k

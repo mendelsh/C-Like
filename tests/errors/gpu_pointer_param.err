@@ -1,0 +1,2 @@
+tests/errors/gpu_pointer_param.c-l:4:25: error: can't run on the GPU: p is a pointer (GPU code has none: pass a slice, use an index)
+tests/errors/gpu_pointer_param.c-l:8:5: note: on the GPU because of this gpu.run: k

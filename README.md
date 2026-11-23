@@ -182,11 +182,21 @@ Every `std` type is freed with `x.free()`.
 clc's. `bool`, `true`, `false` and the `<stdint.h>` / `<stddef.h>` names are
 always there.
 
-## Planned: the GPU
+## GPU (being built: checked now, not run yet)
 
 ```c
+#import std/gpu
+
 void add(size_t i, const float a[..], const float b[..], float out[..]) {
     out[i] = a[i] + b[i];
 }
-gpu.run(n, add, {gpu.INDEX, a, b, out});    // add on the GPU for i = 0 .. n-1 (Vulkan)
+
+if (!gpu.run(n, add, {gpu.INDEX, a, b, out}))     // add for i = 0 .. n-1, on the GPU (Vulkan)
+    printf("%s\n", gpu.why());
+add(5, a, b, out);                                 // still a plain function on the CPU
 ```
+
+The function needs no mark. Its arguments go in `{ }`, checked like a call's,
+with `gpu.INDEX` where the item's index goes (any place). clc checks the
+function and all it calls: no pointers, heap, C library (std/math and std/vec
+are fine), changing globals, recursion, strings, goto, double.

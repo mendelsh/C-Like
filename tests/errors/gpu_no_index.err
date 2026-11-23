@@ -1,0 +1,1 @@
+tests/errors/gpu_no_index.c-l:8:19: error: gpu.run: the { } needs gpu.INDEX where the item's index goes (one of k's integer parameters)

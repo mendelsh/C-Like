@@ -1,0 +1,2 @@
+tests/errors/gpu_index_inside.c-l:4:47: error: can't run on the GPU: gpu.INDEX (and gpu.X, Y, Z) only go in gpu.run's { }
+tests/errors/gpu_index_inside.c-l:8:5: note: on the GPU because of this gpu.run: k

@@ -1,0 +1,1 @@
+tests/errors/gpu_index_float.c-l:8:20: error: gpu.run: gpu.INDEX goes to k's x, which must be an integer (size_t, int, ...)

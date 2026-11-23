@@ -1,0 +1,65 @@
+// std/gpu: a function run on the GPU, once per item (compute; Vulkan).
+//
+//     #import std/gpu
+//
+//     void add(size_t i, const float a[..], const float b[..], float out[..]) {
+//         out[i] = a[i] + b[i];
+//     }
+//
+//     if (!gpu.run(n, add, {gpu.INDEX, a, b, out})) {     // i = 0 .. n-1
+//         printf("no GPU: %s\n", gpu.why());
+//     }
+//
+// The function is an ordinary one (add(5, a, b, out) runs it once, on
+// the CPU). gpu.run's { } is its arguments, checked like a call's, with
+// gpu.INDEX where the item's index goes (in any place). const slices go
+// to the GPU; other slices go there and come back; values (numbers,
+// vectors, structs of them) go to every item. clc checks the function
+// and everything it calls for what the GPU can't do: pointers, the heap,
+// C's library (printf, malloc; std/math and std/vec are fine), globals
+// that aren't const, recursion, function pointers, strings, goto.
+//
+// gpu.run is false if it couldn't run (no Vulkan, no GPU, no memory):
+// gpu.why() says why. It never runs the items on the CPU instead.
+//
+// (Being built, see plan.c-l, GPU compute: gpu.run is checked and
+// written now, but not run yet: it says so in gpu.why().)
+#module gpu
+
+// Where the item's index goes in gpu.run's { } (X: the same as INDEX;
+// Y, Z for 2D / 3D later). Only there: clc says so elsewhere.
+enum Place {
+    INDEX = -2000001,
+    X = -2000001,
+    Y = -2000002,
+    Z = -2000003,
+};
+
+// gpu.run(n, f, { ... }) as clc writes it (not called by hand).
+struct Kernel {
+    const char *name;            // the function's name
+    int index_at;                // which argument is the index
+    int count;                   // how many arguments (with the index)
+};
+
+static {
+    const char *last_why = "";
+}
+
+// What clc writes a gpu.run call as: args[k] points at argument k (NULL
+// for the index), each converted to its parameter's type.
+bool launch(const Kernel *k, size_t n, void **args) {
+    (void)k;
+    (void)n;
+    (void)args;
+    last_why = "running on the GPU isn't built yet (clc's GPU step 1: gpu.run is only checked)";
+    return false;
+}
+
+// Why the last gpu.run didn't run ("" if it did).
+const char *why(void) {
+    return last_why;
+}
+
+// gpu.run(n, f, { ... }): clc writes each call as launch(...) (above).
+bool run(size_t n, ...);

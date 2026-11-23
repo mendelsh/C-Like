@@ -1,0 +1,33 @@
+// gpu.run checked and written (GPU step 1: not run yet, so it is false), and
+// the same functions on the CPU.
+#import std/gpu
+#import std/math
+#import std/vec as _
+#include <stdio.h>
+
+const float SCALE = 2.0f;
+
+float twice(float x) {
+    return x * SCALE;
+}
+
+void add_ab(size_t i, const float a[..], const float b[..], float out[..], float k) {
+    float s = a[i] + b[i];
+    out[i] = twice(math.sqrt(s)) * k;
+}
+
+void move(float dt, size_t i, vec3 pos[..], const vec3 vel[..]) {
+    pos[i] = pos[i] + vel[i] * dt;
+}
+
+int main() {
+    float a[4] = {1, 4, 9, 16}, b[4] = {0, 0, 0, 0}, out[4];
+    vec3 pos[2] = {{0, 0, 0}, {1, 1, 1}};
+    vec3 vel[2] = {{1, 0, 0}, {0, 1, 0}};
+    bool ok = gpu.run(4, add_ab, {gpu.INDEX, a, b, out, 0.5f});
+    printf("run: %d (%s)\n", ok, gpu.why());
+    ok = gpu.run(2, move, {0.1f, gpu.INDEX, pos, vel});
+    add_ab(1, a, b, out, 0.5f);
+    printf("cpu: %g\n", out[1]);
+    return 0;
+}

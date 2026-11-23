@@ -1,0 +1,2 @@
+tests/errors/gpu_recursion.c-l:4:35: error: can't run on the GPU: f calls itself (recursion: GPU code has no call stack)
+tests/errors/gpu_recursion.c-l:9:5: note: on the GPU because of this gpu.run: k -> f

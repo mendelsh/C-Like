@@ -1,0 +1,1 @@
+tests/errors/gpu_fn_pointer.c-l:8:59: error: gpu.run needs a function by its own name (not a pointer to one or an expression: clc must know which function goes to the GPU)

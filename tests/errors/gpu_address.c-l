@@ -1,0 +1,10 @@
+#import std/gpu
+#include <stdio.h>
+#include <stdlib.h>
+void k(size_t i, float a[..]) { float x = a[i]; float *p = &x; (void)p; }
+int main() {
+    float a[4] = {0};
+    int n = 4;
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}
