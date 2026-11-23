@@ -20,6 +20,9 @@
 // std/vec are fine), globals that aren't const, recursion, function
 // pointers, strings, goto. clc -print-glsl shows the GPU's code.
 //
+// 2D and 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) runs f for x = 0 ..
+// w-1 and y = 0 .. h-1 (gpu.INDEX is gpu.X); {w, h, d} adds gpu.Z.
+//
 // gpu.run is false if it couldn't run (no Vulkan, no GPU, no memory):
 // gpu.why() says why. It never runs the items on the CPU instead.
 //
@@ -44,7 +47,8 @@
 #endif
 
 // Where the item's index goes in gpu.run's { } (X: the same as INDEX;
-// Y, Z for 2D / 3D later). Only there: clc says so elsewhere.
+// Y, Z: 2D, 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...})). Only there: clc
+// says so elsewhere.
 enum Place {
     INDEX = -2000001,
     X = -2000001,
@@ -74,6 +78,7 @@ struct Kernel {
     size_t spirv_len;            // (bytes)
     const Param *params;         // count of them
     unsigned push_size;          // the push constants' bytes (uint n first)
+    int dims;                    // 1 (n), 2 ({w, h}), 3 ({w, h, d})
 };
 
 static {
@@ -861,7 +866,7 @@ static {
     };
 
     // One run of k (see launch).
-    bool launch_now(const Kernel *k, size_t n, void **args) {
+    bool launch_now(const Kernel *k, const uint32_t n[3], void **args) {
         Pipe *p = pipe_for(k);
         if (!p) return false;
         VkBuffer bufs[32];
@@ -954,8 +959,7 @@ static {
         // the values: push constants, at the offsets clc gave
         unsigned char push[128];
         memset(push, 0, sizeof push);
-        uint32_t n32 = (uint32_t)n;
-        memcpy(push, &n32, 4);
+        memcpy(push, n, 4 * (size_t)k.dims);       // n (, n_y, n_z)
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
             if (pa.kind != 3) continue;
@@ -982,14 +986,30 @@ static {
         vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
         if (nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set, 0, NULL);
         vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (k.push_size + 3) & ~3u, push);
-        uint64_t groups = ((uint64_t)n + 63) / 64;       // (64 items per group)
-        if (groups > 65535 && !vk.CmdDispatchBase) {
+        // groups of 64 items: 64 (1D), 8 x 8 (2D), 4 x 4 x 4 (3D); at most
+        // 65535 groups per axis in one dispatch, so more go in pieces
+        uint32_t side = k.dims == 1 ? 64 : k.dims == 2 ? 8 : 4;
+        uint64_t groups[3];
+        for (int d = 0; d < 3; d++) {
+            groups[d] = d < k.dims ? ((uint64_t)n[d] + side - 1) / side : 1;
+        }
+        if ((groups[0] > 65535 || groups[1] > 65535 || groups[2] > 65535) && !vk.CmdDispatchBase) {
             return fail("too many items for this GPU in one gpu.run (its Vulkan is older than 1.1)");
         }
-        for (uint64_t base = 0; base < groups; base += 65535) {
-            uint64_t c = groups - base < 65535 ? groups - base : 65535;
-            if (vk.CmdDispatchBase) vk.CmdDispatchBase(cmd, (uint32_t)base, 0, 0, (uint32_t)c, 1, 1);
-            else vk.CmdDispatch(cmd, (uint32_t)c, 1, 1);
+        for (uint64_t bz = 0; bz < groups[2]; bz += 65535) {
+            for (uint64_t by = 0; by < groups[1]; by += 65535) {
+                for (uint64_t bx = 0; bx < groups[0]; bx += 65535) {
+                    uint64_t cx = groups[0] - bx < 65535 ? groups[0] - bx : 65535;
+                    uint64_t cy = groups[1] - by < 65535 ? groups[1] - by : 65535;
+                    uint64_t cz = groups[2] - bz < 65535 ? groups[2] - bz : 65535;
+                    if (vk.CmdDispatchBase) {
+                        vk.CmdDispatchBase(cmd, (uint32_t)bx, (uint32_t)by, (uint32_t)bz,
+                                           (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
+                    } else {
+                        vk.CmdDispatch(cmd, (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
+                    }
+                }
+            }
         }
         VkMemoryBarrier mb = {};
         mb.sType = ST_MEMORY_BARRIER;
@@ -1018,15 +1038,19 @@ static {
 
 }
 
-// What clc writes a gpu.run call as: args[k] points at argument k (NULL
-// for gpu.INDEX), each converted to its parameter's type; k says what
-// each is.
-bool launch(const Kernel *k, size_t n, void **args) {
+// What clc writes a gpu.run call as: the sizes (n, 1, 1; w, h, 1; w, h,
+// d), args[k] points at argument k (NULL for gpu.X, Y, Z), each converted
+// to its parameter's type; k says what each is.
+bool launch(const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
     why_text[0] = '\0';
-    if (n == 0) return true;
-    if (n > 0xffffffffu) return fail("more than 4294967295 items in one gpu.run (the index is 32-bit there)");
+    if (nx == 0 || ny == 0 || nz == 0) return true;
+    if (nx > 0xffffffffu || ny > 0xffffffffu || nz > 0xffffffffu) {
+        return fail("more than 4294967295 items on one side of a gpu.run (the index is 32-bit there)");
+    }
     if (!k.spirv || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
+    if (k.dims < 1 || k.dims > 3) return fail("this gpu.run's sizes are wrong (a clc bug)");
     if (!start()) return false;
+    uint32_t n[3] = {(uint32_t)nx, (uint32_t)ny, (uint32_t)nz};
     return launch_now(k, n, args);
 }
 
@@ -1062,5 +1086,6 @@ void close(void) {
     ready = false;
 }
 
-// gpu.run(n, f, { ... }): clc writes each call as launch(...) (above).
+// gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):
+// clc writes each call as launch(...) (above).
 bool run(size_t n, ...);

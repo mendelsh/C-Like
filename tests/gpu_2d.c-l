@@ -1,0 +1,78 @@
+// needs: gpu
+// gpu.run over 2D ({w, h}: gpu.X, gpu.Y) and 3D ({w, h, d}: gpu.Z), each
+// checked against the same function on the CPU.
+#import std/gpu
+#import std/math
+#include <stdio.h>
+
+// a 3 x 3 box blur of a w x h image (edges clamped)
+void blur(size_t x, size_t y, const float in[..], float out[..], size_t w, size_t h) {
+    float sum = 0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int sx = (int)x + dx, sy = (int)y + dy;
+            if (sx < 0) sx = 0;
+            if (sy < 0) sy = 0;
+            if (sx >= (int)w) sx = (int)w - 1;
+            if (sy >= (int)h) sy = (int)h - 1;
+            sum += in[(size_t)sy * w + (size_t)sx];
+        }
+    }
+    out[y * w + x] = sum / 9;
+}
+
+// each cell of a w x h x d grid: its own place, as one number
+void cells(int z, int x, int y, int out[..], int w, int h) {
+    out[(z * h + y) * w + x] = x + 100 * y + 10000 * z;
+}
+
+// gpu.INDEX is gpu.X; the same index twice
+void diag(size_t i, size_t j, size_t k, float out[..], size_t w) {
+    out[j * w + i] = (float)(i == k);
+}
+
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
+
+int main() {
+    enum { W = 37, H = 21 };
+    float img[W * H], g_out[W * H], c_out[W * H];
+    for (size_t i = 0; i < W * H; i++) img[i] = (float)((i * 7919) % 101);
+    bool ran = gpu.run({W, H}, blur, {gpu.X, gpu.Y, img, g_out, W, H});
+    for (size_t y = 0; y < H; y++) {
+        for (size_t x = 0; x < W; x++) blur(x, y, img, c_out, W, H);
+    }
+    bool same = ran;
+    for (size_t i = 0; i < W * H; i++) same = same && near(g_out[i], c_out[i]);
+    printf("blur 37 x 21: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    enum { A = 5, B = 6, C = 7 };
+    int g_cells[A * B * C], c_cells[A * B * C];
+    ran = gpu.run({A, B, C}, cells, {gpu.Z, gpu.X, gpu.Y, g_cells, A, B});
+    for (int z = 0; z < C; z++) {
+        for (int y = 0; y < B; y++) {
+            for (int x = 0; x < A; x++) cells(z, x, y, c_cells, A, B);
+        }
+    }
+    same = ran;
+    for (size_t i = 0; i < A * B * C; i++) same = same && g_cells[i] == c_cells[i];
+    printf("cells 5 x 6 x 7: %s (last %d)\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT",
+           c_cells[A * B * C - 1]);
+
+    float g_d[4 * 3] = {0}, c_d[4 * 3] = {0};
+    ran = gpu.run({4, 3}, diag, {gpu.INDEX, gpu.Y, gpu.X, g_d, 4});
+    for (size_t j = 0; j < 3; j++) {
+        for (size_t i = 0; i < 4; i++) diag(i, j, i, c_d, 4);
+    }
+    same = ran;
+    for (size_t i = 0; i < 12; i++) same = same && g_d[i] == c_d[i];
+    printf("diag 4 x 3: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // nothing to do: true, and nothing runs
+    printf("0 x 5: %s\n", gpu.run({0, 5}, diag, {gpu.X, gpu.Y, gpu.X, g_d, 4}) ? "true" : "false");
+    gpu.close();
+    return 0;
+}

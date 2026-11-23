@@ -1,0 +1,8 @@
+// {w, h}: the { } needs both gpu.X and gpu.Y.
+#import std/gpu
+void k(size_t x, size_t y, float a[..]) { a[x + y] = 1; }
+int main() {
+    float a[4] = {0};
+    gpu.run({2, 2}, k, {gpu.X, 0, a});
+    return 0;
+}

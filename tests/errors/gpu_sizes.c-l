@@ -1,0 +1,9 @@
+// gpu.run's sizes: n, {w, h} or {w, h, d}, whole numbers.
+#import std/gpu
+void k(size_t x, size_t y, float a[..]) { a[x + y] = 1; }
+int main() {
+    float a[4] = {0};
+    gpu.run({2, 2, 1, 1}, k, {gpu.X, gpu.Y, a});
+    gpu.run({2.5, 2}, k, {gpu.X, gpu.Y, a});
+    return 0;
+}

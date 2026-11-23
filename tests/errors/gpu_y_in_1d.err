@@ -1,0 +1,1 @@
+tests/errors/gpu_y_in_1d.c-l:6:27: error: gpu.run: gpu.Y needs 2D or 3D sizes: gpu.run({w, h}, f, { ... })

@@ -1,11 +1,12 @@
 // gpu.run(n, f, { ... }) (std/gpu; plan.c-l, DECIDED: GPU compute): f
 // runs on the GPU once per item, gpu.INDEX in its { } standing for the
-// item's index. Here (GPU step 1): the call is checked, f and everything
+// item's index; gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) and {w, h, d}
+// with gpu.Z run over 2D / 3D. Here: the call is checked, f and everything
 // it calls are checked for what the GPU can't do, and the call is
 // written as std/gpu's launch:
 //
 //     gpu.run(n, add, {gpu.INDEX, a, b, out})
-//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 4 }, n,
+//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 4, ... }, n, 1, 1,
 //         (void *[]){ NULL, (slice_const__float[]){a}, ... })
 //
 // Each argument is put in a one-item array of its parameter's type, so C
@@ -387,7 +388,7 @@ static {
     // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
     // args: each argument's kind and place (glsl.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv,
-                          const GpuArg args[..], size_t push_size) {
+                          const GpuArg args[..], size_t push_size, int dims) {
         ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
         str.Str fname = m.tokens[func.name].text;
         TText head = {};
@@ -433,14 +434,27 @@ static {
         }
         tt_add(&head, " }, ");
         head.text.add_uint(push_size);
+        tt_add(&head, ", ");
+        head.text.add_int(dims);
         tt_add(&head, " }, ");
         tw_set(w, callee.first, "cl_module_std_gpu_launch");
-        wrap_typed(w, count.first, &head, NULL);
+        // the sizes: n -> n, 1, 1; {w, h} -> w, h, 1
+        TText more = {};
+        defer more.text.free();
+        tt_add(&more, dims == 1 ? ", 1, 1" : dims == 2 ? ", 1" : "");
+        if (count.kind == ast.INIT_LIST) {
+            tw_set(w, count.first, "");
+            tw_set(w, count.last, "");
+            wrap_typed(w, count.first + 1, &head, NULL);
+        } else {
+            wrap_typed(w, count.first, &head, NULL);
+        }
+        if (more.text.len) wrap_typed(w, count.last, NULL, &more);
         for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
         tw_set(w, items.first, "(void *[]){");
         for (size_t k = 0; k < items.kids.len; k++) {
             ast.Node *a = items.kids[k];
-            if (gpu_axis(w.f, a) == 0) {
+            if (gpu_axis(w.f, a) >= 0) {
                 for (size_t i = a.first; i <= a.last; i++) tw_set(w, i, "");
                 tw_set(w, a.first, "NULL");
                 continue;
@@ -476,7 +490,23 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
                 "arguments in { }: gpu.run(n, f, {gpu.INDEX, a, b})");
         return true;
     }
-    ast.Node *fn = n.kids[2], *items = n.kids[3];
+    ast.Node *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
+    int dims = 1;                                // n; {w, h}: 2; {w, h, d}: 3
+    if (count.kind == ast.INIT_LIST) {
+        dims = (int)count.kids.len;
+        bool plain = dims == 2 || dims == 3;
+        for (size_t k = 0; k < count.kids.len; k++) {
+            ast.Node *a = count.kids[k];
+            if (a.kind == ast.DESIGNATED || a.kind == ast.INIT_LIST) plain = false;
+            Type *at = plain ? expr_type(w, a) : NULL;
+            if (at && !unknown(at) && !is_integer(arith_base(at))) plain = false;
+        }
+        if (!plain) {
+            error_w(w, count.first, "gpu.run's sizes: n (1D), {w, h} (2D) or {w, h, d} (3D), "
+                    "whole numbers");
+            return true;
+        }
+    }
     if (items.kind != ast.INIT_LIST) {
         error_w(w, items.first, "gpu.run's third part is the function's arguments in { }, "
                 "with gpu.INDEX where the item's index goes: gpu.run(n, f, {gpu.INDEX, a, b})");
@@ -515,7 +545,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, items.first, msg);
         return true;
     }
-    size_t index_at = NO_TOKEN;
+    bool used[3] = {};                          // gpu.X, Y, Z given
     for (size_t k = 0; k < items.kids.len; k++) {
         ast.Node *a = items.kids[k];
         if (a.kind == ast.DESIGNATED) {
@@ -523,25 +553,38 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             return true;
         }
         int axis = gpu_axis(w.f, a);
-        if (axis > 0) {
-            error_w(w, a.first, "gpu.Y and gpu.Z (2D, 3D) aren't there yet: gpu.INDEX for now");
+        if (axis < 0) continue;
+        if (axis >= dims) {
+            snprintf(msg, sizeof msg, "gpu.run: gpu.%s needs %s sizes: gpu.run(%s, f, { ... })",
+                     axis == 1 ? "Y" : "Z", axis == 1 ? "2D or 3D" : "3D",
+                     axis == 1 ? "{w, h}" : "{w, h, d}");
+            error_w(w, a.first, msg);
             return true;
         }
-        if (axis < 0) continue;
         // (more than once is fine: each gets the same index, f(i, i))
         Type *it = param_at(m, item.name, k);
         if (it && !is_integer(arith_base(it))) {
             str.Str pn = m.tokens[item.names[k]].text;
-            snprintf(msg, sizeof msg, "gpu.run: gpu.INDEX goes to %.*s's %.*s, which must be an "
-                     "integer (size_t, int, ...)", (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
+            str.Str at = w.toks[a.last].text;
+            snprintf(msg, sizeof msg, "gpu.run: %.*s goes to %.*s's %.*s, which must be an "
+                     "integer (size_t, int, ...)", (int)at.len, at.ptr, (int)fname.len, fname.ptr,
+                     (int)pn.len, pn.ptr);
             error_w(w, a.first, msg);
             return true;
         }
-        if (index_at == NO_TOKEN) index_at = k;
+        used[axis] = true;
     }
-    if (index_at == NO_TOKEN) {
+    if (dims == 1 && !used[0]) {
         snprintf(msg, sizeof msg, "gpu.run: the { } needs gpu.INDEX where the item's index goes "
                  "(one of %.*s's integer parameters)", (int)fname.len, fname.ptr);
+        error_w(w, items.first, msg);
+        return true;
+    }
+    for (int d = 0; d < dims && dims > 1; d++) {
+        if (used[d]) continue;
+        snprintf(msg, sizeof msg, "gpu.run: the sizes are %s, so the { } needs gpu.%s too (where "
+                 "that index goes in %.*s)", dims == 2 ? "{w, h}" : "{w, h, d}",
+                 d == 0 ? "X" : d == 1 ? "Y" : "Z", (int)fname.len, fname.ptr);
         error_w(w, items.first, msg);
         return true;
     }
@@ -556,20 +599,17 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     gpu_check_func(&c, m, item, fname);
     if (c.failed) return true;
     // the GLSL (step 2b: made into SPIR-V)
-    [bool]list.List is_index = {};
+    [int]list.List axis = {};
     [GpuArg]list.List args = {};
     size_t push_size = 0;
     str.Buf glsl = {};
     defer {
-        is_index.free();
+        axis.free();
         args.free();
         glsl.free();
     }
-    for (size_t k = 0; k < items.kids.len; k++) {
-        bool here = gpu_axis(w.f, items.kids[k]) == 0;
-        is_index.push(here);
-    }
-    if (!gpu_glsl(&c, m, item, is_index, &glsl, &args, &push_size)) return true;
+    for (size_t k = 0; k < items.kids.len; k++) axis.push(gpu_axis(w.f, items.kids[k]));
+    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &push_size)) return true;
     const text.Token *at = &w.toks[callee.first];
     char where[300];
     snprintf(where, sizeof where, "// gpu.run(..., %.*s, ...) at %.*s:%u\n", (int)fname.len, fname.ptr,
@@ -587,6 +627,6 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, m, item, spv, args, push_size);
+    gpu_write_launch(w, n, m, item, spv, args, push_size, dims);
     return true;
 }

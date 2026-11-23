@@ -979,13 +979,14 @@ static {
 
 }
 
-// The GLSL compute shader for gpu.run's kernel func (in file m), with
-// gpu.INDEX's places in is_index (one per parameter), into *out; what
+// The GLSL compute shader for gpu.run's kernel func (in file m), run over
+// dims axes (1: n; 2: {w, h}; 3: {w, h, d}), with gpu.X / Y / Z's places in
+// axis (one per parameter: 0, 1, 2, or -1 for a real argument), into *out; what
 // std/gpu needs of each argument into *args, the push constants' size
 // into *push_size. false (an error, at the code, noted at gpu.run) if it
 // can't be written.
-bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[..], str.Buf *out,
-              [GpuArg]list.List *args_out, size_t *push_size) {
+bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
+              str.Buf *out, [GpuArg]list.List *args_out, size_t *push_size) {
     Glsl g = {};
     defer {
         g.funcs.free();
@@ -1004,7 +1005,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
     g.c.chain.push(m.tokens[func.name].text);
     g.kfile = m;
     g.kernel = func;
-    g.push_end = 4;                              // (uint n first)
+    g.push_end = 4 * (size_t)dims;               // (uint n first; n_y, n_z for 2D, 3D)
     str.Buf bufs = {}, helpers = {}, args = {};
     defer {
         bufs.free();
@@ -1017,10 +1018,14 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
         Type *pt = param_type(m, func, p);
         Type *r = real(pt);
         GpuArg info = {};
-        if (is_index[k]) {
+        if (axis[k] >= 0) {
             args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
-            args.add(gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int") ? "int(cl_i)" : "cl_i");
+            static const char *const at[3] = {"cl_i", "cl_y", "cl_z"};
+            bool is_int = gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int");
+            if (is_int) args.add("int(");
+            args.add(str.from_c(at[axis[k]]));
+            if (is_int) args.push(')');
             continue;
         }
         if (r && r.kind == TY_SLICE) {           // a buffer (not an argument)
@@ -1109,15 +1114,25 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
     }
     *push_size = g.push_end;
     out.clear();
-    out.add("#version 450\nlayout(local_size_x = 64) in;\n");
+    out.add("#version 450\n");
+    out.add(dims == 1 ? "layout(local_size_x = 64) in;\n" :
+            dims == 2 ? "layout(local_size_x = 8, local_size_y = 8) in;\n" :
+                        "layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;\n");
     out.add(bufs);
     out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
+    if (dims > 1) out.add("    layout(offset = 4) uint n_y;\n");
+    if (dims > 2) out.add("    layout(offset = 8) uint n_z;\n");
     out.add(g.push);
     out.add("} cl_p;\n");
     out.add(g.consts);
     out.add(helpers);
     out.add(g.funcs);
-    out.add("void main() {\n    uint cl_i = gl_GlobalInvocationID.x;\n    if (cl_i >= cl_p.n) return;\n    f_");
+    out.add("void main() {\n    uint cl_i = gl_GlobalInvocationID.x;\n");
+    if (dims > 1) out.add("    uint cl_y = gl_GlobalInvocationID.y;\n");
+    if (dims > 2) out.add("    uint cl_z = gl_GlobalInvocationID.z;\n");
+    out.add(dims == 1 ? "    if (cl_i >= cl_p.n) return;\n    f_" :
+            dims == 2 ? "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y) return;\n    f_" :
+                        "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y || cl_z >= cl_p.n_z) return;\n    f_");
     const char *cn = module_c_name(m, func.name);
     out.add(cn ? str.from_c(cn) : m.tokens[func.name].text);
     out.push('(');

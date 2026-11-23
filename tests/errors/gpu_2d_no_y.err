@@ -1,0 +1,1 @@
+tests/errors/gpu_2d_no_y.c-l:6:24: error: gpu.run: the sizes are {w, h}, so the { } needs gpu.Y too (where that index goes in k)

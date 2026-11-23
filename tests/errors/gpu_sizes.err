@@ -1,0 +1,1 @@
+tests/errors/gpu_sizes.c-l:6:13: error: gpu.run's sizes: n (1D), {w, h} (2D) or {w, h, d} (3D), whole numbers

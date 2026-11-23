@@ -196,6 +196,9 @@ void add(size_t i, const float a[..], const float b[..], float out[..]) {
 if (!gpu.run(n, add, {gpu.INDEX, a, b, out}))     // add for i = 0 .. n-1, on the GPU (Vulkan)
     printf("%s\n", gpu.why());
 add(5, a, b, out);                                 // still a plain function on the CPU
+
+gpu.run({w, h}, blur, {gpu.X, gpu.Y, img, out, w}) // 2D: x = 0 .. w-1, y = 0 .. h-1
+gpu.run({w, h, d}, f, {gpu.X, gpu.Y, gpu.Z, grid}) // 3D (gpu.INDEX is gpu.X)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

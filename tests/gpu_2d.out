@@ -1,0 +1,4 @@
+blur 37 x 21: the GPU's = the CPU's
+cells 5 x 6 x 7: the GPU's = the CPU's (last 60504)
+diag 4 x 3: the GPU's = the CPU's
+0 x 5: true
