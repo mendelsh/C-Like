@@ -1,0 +1,11 @@
+// A rotate of a 64-bit value: 64 bits here, 32 on the GPU.
+#import std/gpu
+void k(size_t i, unsigned out[..]) {
+    size_t x = i <<< 3;
+    out[i] = (unsigned)x;
+}
+int main() {
+    unsigned a[4] = {0};
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}

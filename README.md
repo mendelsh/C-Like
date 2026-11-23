@@ -208,4 +208,4 @@ std/vec are fine), changing globals, recursion, strings, goto, double. Slices
 go to the GPU (`const` ones aren't copied back), values go to every item.
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code.
+the GPU's code. `^^`, `<<<` and `defer` work there too.

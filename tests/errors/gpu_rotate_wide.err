@@ -1,0 +1,2 @@
+tests/errors/gpu_rotate_wide.c-l:4:18: error: can't run on the GPU: a rotate of a 64-bit value (it has 64 bits here and 32 on the GPU: rotate an unsigned or an int)
+tests/errors/gpu_rotate_wide.c-l:9:5: note: on the GPU because of this gpu.run: k

@@ -25,8 +25,10 @@
 // - std/vec and std/math are GLSL's own: dot, normalize, sqrt, ...; their
 //   operators are GLSL's (v @ w is dot, m @ v is m * v).
 // - size_t, ptrdiff_t, long are 32-bit on the GPU (uint, int).
+// - defer runs where its block is left (copied there, as in C); ^^ and
+//   <<< / >>> are helpers (cl_ipow, cl_powf, cl_rotl, ...) written once.
 // What isn't there yet is an error that says so (structs, generics,
-// defer, ^^, <<<, slices passed to a helper, ...).
+// slices passed to a helper, ...).
 #module types
 
 #import std/str
@@ -65,7 +67,138 @@ static {
         [int]list.List buf_three;        // 0: plain; 3: a vec3-like (read as 3 scalars)
         str.Buf push;                    // the push constant block's members
         size_t push_end;                 // its size so far (bytes)
+        // defer: the defers in effect (innermost last), from defer_base on
+        // the function's own; per loop / switch around: defers.len at its
+        // start, and is it a loop (continue goes to loops only)
+        [ast.Node *]list.List defers;
+        size_t defer_base;
+        [size_t]list.List jump_mark;
+        [bool]list.List jump_loop;
+        str.Buf ret;                     // the function's return type (GLSL)
+        // helpers the code uses (^^, <<<), written once before the functions
+        str.Buf lib;
+        bool has_ipow, has_fpow, has_rot;
     };
+
+    // GLSL helpers for ^^ and <<< / >>> (as C's: integers exact by squaring
+    // and wrapping, a negative power is 1 / a^n in integer division; a
+    // float: a whole power from -64 to 64 by squaring, else exp2(y log2 x)
+    // with C's pow rules for 0, negative x, inf and nan; rotates by n & 31).
+    const char *const GL_IPOW =
+        "uint cl_upow(uint a, uint n) {\n"
+        "    uint r = 1u;\n"
+        "    while (n != 0u) {\n"
+        "        if ((n & 1u) != 0u) r *= a;\n"
+        "        a *= a;\n"
+        "        n >>= 1;\n"
+        "    }\n"
+        "    return r;\n"
+        "}\n"
+        "uint cl_upow_i(uint a, int n) {\n"
+        "    if (n < 0) return a == 1u ? 1u : 0u;\n"
+        "    return cl_upow(a, uint(n));\n"
+        "}\n"
+        "int cl_ipow(int a, int n) {\n"
+        "    if (n < 0) return a == 1 ? 1 : a == -1 ? ((n & 1) != 0 ? -1 : 1) : 0;\n"
+        "    return int(cl_upow(uint(a), uint(n)));\n"
+        "}\n";
+    const char *const GL_FPOW =
+        "float cl_powfi(float x, int n) {\n"
+        "    uint m = uint(n < 0 ? -n : n);\n"
+        "    float r = 1.0;\n"
+        "    while (m != 0u) {\n"
+        "        if ((m & 1u) != 0u) r *= x;\n"
+        "        x *= x;\n"
+        "        m >>= 1;\n"
+        "    }\n"
+        "    return n < 0 ? 1.0 / r : r;\n"
+        "}\n"
+        "float cl_powf(float x, float y) {\n"
+        "    float inf = uintBitsToFloat(0x7f800000u);\n"
+        "    if (y == 0.0 || x == 1.0) return 1.0;\n"
+        "    if (isnan(x) || isnan(y)) return x + y;\n"
+        "    bool whole = !isinf(y) && y == trunc(y);\n"
+        "    if (whole && abs(y) <= 64.0) return cl_powfi(x, int(y));\n"
+        "    bool odd = whole && abs(y) < 16777216.0 && (int(abs(y)) & 1) != 0;\n"
+        "    float ax = abs(x), r;\n"
+        "    if (isinf(y)) {\n"
+        "        if (ax == 1.0) return 1.0;\n"
+        "        return (ax > 1.0) == (y > 0.0) ? inf : 0.0;\n"
+        "    }\n"
+        "    if (x < 0.0 && !whole) return uintBitsToFloat(0x7fc00000u);\n"
+        "    if (ax == 0.0) r = y < 0.0 ? inf : 0.0;\n"
+        "    else if (isinf(ax)) r = y < 0.0 ? 0.0 : inf;\n"
+        "    else if (y == 0.5) r = sqrt(ax);\n"
+        "    else r = exp2(y * log2(ax));\n"
+        "    return odd && (x < 0.0 || (x == 0.0 && floatBitsToUint(x) != 0u)) ? -r : r;\n"
+        "}\n";
+    const char *const GL_ROT =
+        "uint cl_rotl(uint x, uint n) { return (x << (n & 31u)) | (x >> ((0u - n) & 31u)); }\n"
+        "uint cl_rotr(uint x, uint n) { return (x >> (n & 31u)) | (x << ((0u - n) & 31u)); }\n";
+
+    void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
+
+    // An integer type that has 64 bits here (size_t, long on most, long
+    // long): 32 on the GPU.
+    bool gl_wide(const Type *t) {
+        Base base = arith_base(t);
+        return gpu_size_type(t) != 0 || (is_integer(base) && base_size(base) == 8);
+    }
+
+    // x ^^ y, x <<< y, x >>> y (op without its =) into b.
+    void gl_power_rotate(Glsl *g, Typer *t, ast.Node *n, str.Str op, ast.Node *x, ast.Node *y,
+                         str.Buf *b) {
+        Type *xt = expr_type(t, x), *yt = expr_type(t, y);
+        Base xb = arith_base(xt), yb = arith_base(yt);
+        if (xb == T_UNKNOWN || yb == T_UNKNOWN) {
+            gl_error(g, t.f, n.op, "this operator's sides need number types here");
+            return;
+        }
+        bool x_int = is_integer(xb), y_int = is_integer(yb);
+        if (str.eq(op, "^^")) {
+            if (!x_int || !y_int) {
+                if (!g.has_fpow) g.lib.add(str.from_c(GL_FPOW));
+                g.has_fpow = true;
+                b.add("cl_powf(float(");
+                gl_expr(g, t, x, b);
+                b.add("), float(");
+                gl_expr(g, t, y, b);
+                b.add("))");
+                return;
+            }
+            if (!g.has_ipow) g.lib.add(str.from_c(GL_IPOW));
+            g.has_ipow = true;
+            // signed? (size_t: unsigned, ptrdiff_t: signed, by name)
+            bool xs = gpu_size_type(xt) ? gpu_size_type(xt) == 2 : base_signed(promote(xb));
+            bool ys = gpu_size_type(yt) ? gpu_size_type(yt) == 2 : base_signed(promote(yb));
+            b.add(xs && ys ? "cl_ipow(int(" : xs ? "int(cl_upow(uint(" : ys ? "cl_upow_i(uint(" :
+                  "cl_upow(uint(");
+            gl_expr(g, t, x, b);
+            b.add(ys ? "), int(" : "), uint(");
+            gl_expr(g, t, y, b);
+            b.add(xs && !ys ? ")))" : "))");
+            return;
+        }
+        if (!x_int || !y_int) {
+            gl_error(g, t.f, n.op, "rotate needs integers");
+            return;
+        }
+        if (gl_wide(xt)) {
+            gl_error(g, t.f, n.op, "a rotate of a 64-bit value (it has 64 bits here and 32 on "
+                     "the GPU: rotate an unsigned or an int)");
+            return;
+        }
+        if (!g.has_rot) g.lib.add(str.from_c(GL_ROT));
+        g.has_rot = true;
+        bool xs = base_signed(promote(xb));
+        b.add(xs ? "int(" : "");
+        b.add(str.eq(op, "<<<") ? "cl_rotl(uint(" : "cl_rotr(uint(");
+        gl_expr(g, t, x, b);
+        b.add("), uint(");
+        gl_expr(g, t, y, b);
+        b.add("))");
+        if (xs) b.push(')');
+    }
 
     void gl_error(Glsl *g, program.File *f, size_t tok, const char *what) {
         gpu_error(&g.c, f, tok, what);
@@ -527,11 +660,16 @@ static {
         case ast.BINARY: {
             str.Str op = t.toks[n.op].text;
             ast.Node *x = n.kids[0], *y = n.kids[1];
-            if (str.eq(op, "^^") || str.eq(op, "^^=") || str.eq(op, "<<<") || str.eq(op, ">>>") ||
-                str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
-                char what[200];
-                snprintf(what, sizeof what, "%.*s (not on the GPU yet)", (int)op.len, op.ptr);
-                gl_error(g, t.f, n.op, what);
+            if (str.eq(op, "^^") || str.eq(op, "<<<") || str.eq(op, ">>>")) {
+                gl_power_rotate(g, t, n, op, x, y, b);
+                return;
+            }
+            if (str.eq(op, "^^=") || str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
+                b.push('(');                     // x = x ^^ y
+                gl_expr(g, t, x, b);
+                b.add(" = ");
+                gl_power_rotate(g, t, n, op[0..op.len - 1], x, y, b);
+                b.push(')');
                 return;
             }
             // vec3-like buffer items: a[i] = e, a[i] += e, a[i].x = e
@@ -717,6 +855,7 @@ static {
     }
 
     void gl_stmt(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth);
+    void gl_body(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth);
 
     // A declaration's names, each its own GLSL line.
     void gl_decl(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth, bool in_for) {
@@ -757,13 +896,33 @@ static {
         }
     }
 
+    // The defers in effect from the top down to mark run here (last first).
+    void gl_run_defers(Glsl *g, Typer *t, size_t mark, str.Buf *b, int depth) {
+        for (size_t k = g.defers.len; k > mark && !g.c.failed; k--) {
+            ast.Node *d = g.defers[k - 1];
+            if (d.kids.len) gl_stmt(g, t, d.kids[0], b, depth);
+        }
+    }
+
     void gl_block(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth) {
-        size_t mark = t.vars.len;
+        size_t mark = t.vars.len, dmark = g.defers.len;
         b.add("{\n");
         for (size_t k = 0; k < n.kids.len && !g.c.failed; k++) gl_stmt(g, t, n.kids[k], b, depth + 1);
+        gl_run_defers(g, t, dmark, b, depth + 1);    // the block's end
+        g.defers.len = dmark;
         indent(b, depth);
         b.add("}\n");
         t.vars.len = mark;
+    }
+
+    // A loop's or a switch's body (break and continue run the defers
+    // inside it).
+    void gl_jump_body(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth, bool loop) {
+        g.jump_mark.push(g.defers.len);
+        g.jump_loop.push(loop);
+        gl_body(g, t, n, b, depth);
+        g.jump_mark.len--;
+        g.jump_loop.len--;
     }
 
     // A statement's body: a block as it is, one statement in { }.
@@ -809,12 +968,12 @@ static {
             b.add("while (");
             gl_cond(g, t, n.kids[0], b);
             b.add(") ");
-            gl_body(g, t, n.kids[1], b, depth);
+            gl_jump_body(g, t, n.kids[1], b, depth, true);
             return;
         case ast.DO:
             indent(b, depth);
             b.add("do ");
-            gl_body(g, t, n.kids[0], b, depth);
+            gl_jump_body(g, t, n.kids[0], b, depth, true);
             indent(b, depth);
             b.add("while (");
             gl_cond(g, t, n.kids[1], b);
@@ -832,7 +991,7 @@ static {
             b.add("; ");
             if (n.kids[2].kind != ast.EMPTY) gl_expr(g, t, n.kids[2], b);
             b.add(") ");
-            gl_body(g, t, n.kids[3], b, depth);
+            gl_jump_body(g, t, n.kids[3], b, depth, true);
             t.vars.len = mark;
             return;
         }
@@ -841,7 +1000,7 @@ static {
             b.add("switch (");
             gl_expr(g, t, n.kids[0], b);
             b.add(") ");
-            gl_body(g, t, n.kids[1], b, depth);
+            gl_jump_body(g, t, n.kids[1], b, depth, false);
             return;
         case ast.CASE:
             indent(b, depth - 1);
@@ -854,24 +1013,60 @@ static {
             b.add("default:\n");
             return;
         case ast.BREAK:
-            indent(b, depth);
-            b.add("break;\n");
-            return;
-        case ast.CONTINUE:
-            indent(b, depth);
-            b.add("continue;\n");
-            return;
-        case ast.RETURN:
-            indent(b, depth);
-            b.add("return");
-            if (n.kids.len) {
-                b.push(' ');
-                gl_expr(g, t, n.kids[0], b);
+        case ast.CONTINUE: {
+            bool brk = n.kind == ast.BREAK;
+            size_t mark = g.defers.len;          // the defers inside the loop / switch
+            for (size_t k = g.jump_mark.len; k > 0; k--) {
+                if (brk || g.jump_loop[k - 1]) {
+                    mark = g.jump_mark[k - 1];
+                    break;
+                }
             }
-            b.add(";\n");
+            bool any = g.defers.len > mark;
+            if (any) {
+                indent(b, depth);
+                b.add("{\n");
+            }
+            gl_run_defers(g, t, mark, b, depth + any);
+            indent(b, depth + any);
+            b.add(brk ? "break;\n" : "continue;\n");
+            if (any) {
+                indent(b, depth);
+                b.add("}\n");
+            }
             return;
+        }
+        case ast.RETURN: {
+            bool any = g.defers.len > g.defer_base;
+            if (!any) {
+                indent(b, depth);
+                b.add("return");
+                if (n.kids.len) {
+                    b.push(' ');
+                    gl_expr(g, t, n.kids[0], b);
+                }
+                b.add(";\n");
+                return;
+            }
+            // return x: x first, then the defers
+            indent(b, depth);
+            b.add("{\n");
+            if (n.kids.len) {
+                indent(b, depth + 1);
+                b.add(g.ret);
+                b.add(" cl_r = ");
+                gl_expr(g, t, n.kids[0], b);
+                b.add(";\n");
+            }
+            gl_run_defers(g, t, g.defer_base, b, depth + 1);
+            indent(b, depth + 1);
+            b.add(n.kids.len ? "return cl_r;\n" : "return;\n");
+            indent(b, depth);
+            b.add("}\n");
+            return;
+        }
         case ast.DEFER:
-            gl_error(g, t.f, n.first, "defer (not on the GPU yet)");
+            g.defers.push(n);                    // runs where its block is left
             return;
         default:
             indent(b, depth);
@@ -901,6 +1096,21 @@ static {
             dims.free();
         }
         if (!gl_type(g, f, func.name, item_type(f, func, func.name, true), &b, &dims)) return;
+        // its own defers and return type (a callee is written in the middle
+        // of its caller)
+        size_t old_base = g.defer_base, old_jumps = g.jump_mark.len;
+        str.Buf old_ret = g.ret;
+        g.ret = {};
+        g.ret.add(b);
+        g.defer_base = g.defers.len;
+        defer {
+            g.defers.len = g.defer_base;
+            g.defer_base = old_base;
+            g.jump_mark.len = old_jumps;
+            g.jump_loop.len = old_jumps;
+            g.ret.free();
+            g.ret = old_ret;
+        }
         b.add(" f_");
         const char *c = module_c_name(f, func.name);
         b.add(c ? str.from_c(c) : name);
@@ -991,6 +1201,10 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     defer {
         g.funcs.free();
         g.consts.free();
+        g.defers.free();
+        g.jump_mark.free();
+        g.jump_loop.free();
+        g.lib.free();
         g.written.free();
         g.const_names.free();
         g.buf_param.free();
@@ -1124,6 +1338,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     if (dims > 2) out.add("    layout(offset = 8) uint n_z;\n");
     out.add(g.push);
     out.add("} cl_p;\n");
+    out.add(g.lib);
     out.add(g.consts);
     out.add(helpers);
     out.add(g.funcs);

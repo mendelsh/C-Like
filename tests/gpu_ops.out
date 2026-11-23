@@ -1,0 +1,8 @@
+ipow: the GPU's = the CPU's
+fpow: the GPU's = the CPU's (within 1e-5)
+rot: the GPU's = the CPU's
+defers: the GPU's = the CPU's
+ipow: 4/1953126 9/0 26/134217792 2/262208 2/528 0/19684 2450/1000000010 4/2 -2147479015/350208512
+fpow: 3.375 0.444444 1.22474 1.9923
+rot: c0000003 8d1d9404 -354685187
+defers: 4316 2167 2168 4319 2170 2171 4322 2173
