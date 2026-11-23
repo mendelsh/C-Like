@@ -39,6 +39,7 @@
 
 #import std/list
 #import c
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +72,8 @@ struct Param {
     unsigned offset;             // a value's place in the push constants
     int conv;
     int cols;
+    int arg;                     // which argument (args[arg])
+    size_t at;                   // its place in it: a struct value's field (offsetof)
 };
 
 // The SPIR-V's strings: at most this many bytes each (MSVC takes a string
@@ -79,7 +82,8 @@ struct Param {
 
 struct Kernel {
     const char *name;            // the function's name
-    int count;                   // how many arguments (gpu.INDEX's: NULL in args)
+    int count;                   // how many Params (one per argument; a struct
+                                 // value: one per field)
     const char *const *spirv;    // its SPIR-V (made by glslc when clc ran), in
                                  // strings of SPIRV_PIECE bytes (the last: the rest)
     size_t spirv_len;            // (bytes, all of them)
@@ -934,7 +938,7 @@ static {
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
             if (pa.kind != 1 && pa.kind != 2) continue;
-            AnySlice *s = args[a];
+            AnySlice *s = args[pa.arg];
             bufs[nb] = 0;
             mems[nb] = 0;
             arg_of[nb] = a;
@@ -1009,7 +1013,7 @@ static {
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
             if (pa.kind != 3) continue;
-            const unsigned char *v = args[a];
+            const unsigned char *v = (const unsigned char *)args[pa.arg] + pa.at;
             unsigned char *to = push + pa.offset;
             if (pa.conv == 1) {
                 memcpy(to, v, 4);                // (its low 4 bytes: little-endian)
@@ -1076,7 +1080,7 @@ static {
         // the slices that aren't const come back
         for (uint32_t b = 0; b < nb; b++) {
             if (k.params[arg_of[b]].kind != 1 || !bytes[b]) continue;
-            AnySlice *s = args[arg_of[b]];
+            AnySlice *s = args[k.params[arg_of[b]].arg];
             copy_items(maps[b], s.ptr, s.len, &k.params[arg_of[b]], false);
         }
         return true;

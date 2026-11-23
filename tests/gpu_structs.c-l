@@ -1,0 +1,69 @@
+// needs: gpu
+// Structs on the GPU: a struct value for every item (each field packed
+// where the GPU wants it), struct locals, { } lists, fields, nested
+// structs, a function returning one. Checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+typedef struct {
+    float scale;
+    bool flip;
+    vec.vec3 dir;                            // (16-byte aligned there)
+    size_t skip;                             // (4 bytes there)
+} Opts;
+
+struct Body {
+    vec.vec3 pos;
+    float mass;
+};
+
+struct World {
+    Opts opts;
+    struct Body sun;
+    vec.mat3 turn;
+    int steps;
+};
+
+struct Body pull(struct Body b, struct Body sun, float k) {
+    vec.vec3 d = sun.pos - b.pos;
+    struct Body r = {b.pos + d * (k * sun.mass), b.mass};
+    return r;
+}
+
+void step(size_t i, const vec.vec3 pos[..], vec.vec3 out[..], struct World w) {
+    struct Body b = {pos[i], 1};
+    struct Body none = {};
+    for (int s = 0; s < w.steps; s++) b = pull(b, w.sun, 0.01f);
+    vec.vec3 p = w.turn @ b.pos;
+    if (i == w.opts.skip) p = (vec.vec3){0, 0, 0};
+    if (w.opts.flip) p = -p;
+    out[i] = p * w.opts.scale + w.opts.dir + none.pos * none.mass;
+}
+
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
+
+int main() {
+    vec.vec3 pos[4] = {{1, 0, 0}, {0, 2, 0}, {0, 0, 3}, {1, 1, 1}}, g[4], c[4];
+    struct World w = {};
+    w.opts = (Opts){2.0f, true, {0.5f, 0, -1}, 2};
+    w.sun = (struct Body){{10, 10, 10}, 3};
+    w.turn = [3]vec.identity();
+    w.turn.col[0] = (vec.vec3){0, 1, 0};
+    w.turn.col[1] = (vec.vec3){-1, 0, 0};
+    w.steps = 5;
+    bool ran = gpu.run(4, step, {gpu.INDEX, pos, g, w});
+    for (size_t i = 0; i < 4; i++) step(i, pos, c, w);
+    bool same = ran;
+    for (size_t i = 0; i < 4; i++) {
+        same = same && near(g[i].x, c[i].x) && near(g[i].y, c[i].y) && near(g[i].z, c[i].z);
+    }
+    printf("structs: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (size_t i = 0; i < 4; i++) printf("%g %g %g\n", c[i].x, c[i].y, c[i].z);
+    gpu.close();
+    return 0;
+}

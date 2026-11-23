@@ -1,0 +1,55 @@
+// needs: gpu
+// Functions the kernel calls with its slices: clc writes a copy of each
+// per set of buffers it gets (GLSL can't pass a buffer). Checked against
+// the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+float at(const float s[..], int i) {
+    if (i < 0) i = 0;
+    if (i >= (int)s.len) i = (int)s.len - 1;
+    return s[(size_t)i];
+}
+
+float smooth(const float s[..], size_t i) {
+    return (at(s, (int)i - 1) + at(s, (int)i) + at(s, (int)i + 1)) / 3;
+}
+
+void put(float out[..], size_t i, float v) {
+    out[i] = v;
+}
+
+void push(vec.vec3 p[..], const vec.vec3 v[..], size_t i) {
+    p[i] += v[i];
+}
+
+void k(size_t i, const float a[..], const float b[..], float out[..], float out2[..],
+       vec.vec3 p[..], const vec.vec3 v[..]) {
+    put(out, i, smooth(a, i) + smooth(b, i));
+    put(out2, i, at(a, (int)i + 2) - at(b, -1));
+    push(p, v, i);
+}
+
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
+
+int main() {
+    float a[6] = {1, 4, 9, 16, 25, 36}, b[6] = {6, 5, 4, 3, 2, 1};
+    float g1[6], g2[6], c1[6], c2[6];
+    vec.vec3 gp[2] = {{0, 0, 0}, {1, 1, 1}}, cp[2] = {{0, 0, 0}, {1, 1, 1}};
+    vec.vec3 v[2] = {{1, 2, 3}, {-1, 0, 2}};
+    bool ran = gpu.run(6, k, {gpu.INDEX, a, b, g1, g2, gp, v});
+    for (size_t i = 0; i < 6; i++) k(i, a, b, c1, c2, cp, v);
+    bool same = ran;
+    for (size_t i = 0; i < 6; i++) same = same && near(g1[i], c1[i]) && near(g2[i], c2[i]);
+    for (size_t i = 0; i < 2; i++) same = same && gp[i] == cp[i];
+    printf("helpers: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    printf("%g %g %g / %g %g / %g %g %g\n", c1[0], c1[3], c1[5], c2[0], c2[5], cp[1].x, cp[1].y,
+           cp[1].z);
+    gpu.close();
+    return 0;
+}

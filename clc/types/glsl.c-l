@@ -38,6 +38,7 @@
 #import ast
 #import program
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static {
@@ -51,6 +52,8 @@ static {
         size_t offset;
         int conv;
         size_t cols;
+        size_t arg;                      // which of the kernel's parameters
+        char path[96];                   // a struct value's field: ".a.b" ("": all of it)
     };
 
     // One kernel's GLSL being written.
@@ -59,6 +62,14 @@ static {
         str.Buf funcs;                   // the functions, callees first
         str.Buf consts;                  // the const globals used
         [ast.Node *]list.List written;   // functions written
+        [str.Str]list.List written_key;  // (and their buffers: "" or "_b0_b2")
+        // a helper given the kernel's buffers for its slices (one copy per
+        // set of them): its parameter (file, name token) -> buffer index,
+        // the current function's from bind_base on
+        [program.File *]list.List bind_file;
+        [size_t]list.List bind_tok;
+        [int]list.List bind_buf;
+        size_t bind_base;
         [str.Str]list.List const_names;  // const globals written
         program.File *kfile;             // the kernel
         ast.Node *kernel;
@@ -79,6 +90,10 @@ static {
         [size_t]list.List jump_mark;
         [bool]list.List jump_loop;
         str.Buf ret;                     // the function's return type (GLSL)
+        // structs the code uses: each once (s_0, s_1, ...: by its { body })
+        [program.File *]list.List st_file;
+        [size_t]list.List st_open;
+        str.Buf structs;
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
         bool has_ipow, has_fpow, has_rot;
@@ -208,6 +223,9 @@ static {
         gpu_error(&g.c, f, tok, what);
     }
 
+    bool gl_is_struct(const Type *t);
+    bool gl_struct(Glsl *g, program.File *f, size_t tok, const Type *t, str.Buf *b);
+
     // size_t (1, unsigned) or ptrdiff_t (2, signed) and the like in t's
     // typedef chain: 32-bit on the GPU; else 0.
     int gpu_size_type(const Type *t) {
@@ -300,9 +318,119 @@ static {
         }
         size_t n = 0, c = 0;
         if (gl_vec(t, b, &n, &c)) return true;
-        gl_error(g, f, tok, "this type isn't on the GPU yet (numbers, bool and std/vec's "
-                 "vectors and float matrices are)");
+        if (gl_is_struct(t)) return gl_struct(g, f, tok, t, b);
+        gl_error(g, f, tok, "this type isn't on the GPU yet (numbers, bool, std/vec's "
+                 "vectors and float matrices, and structs of them are)");
         return false;
+    }
+
+    // Is t (through typedefs) a plain struct (not std/vec's, not generic)?
+    bool gl_is_struct(const Type *t) {
+        Type *r = real(t);
+        if (!r || r.kind != TY_BASE || r.base != T_NAMED) return false;
+        program.File *sf;
+        size_t open, close;
+        if (!struct_body(r, &sf, &open, &close)) return false;
+        return text.is_name(&sf.tokens[open - 1], "struct") ||
+               (open >= 2 && text.is_name(&sf.tokens[open - 2], "struct"));
+    }
+
+    // Struct t's GLSL name (s_N) into b; its declaration (once, after the
+    // structs it holds) into g.structs. Its fields are v_name.
+    bool gl_struct(Glsl *g, program.File *f, size_t tok, const Type *t, str.Buf *b) {
+        Type *r = real(t);
+        program.File *sf;
+        size_t open, close;
+        if (!struct_body(r, &sf, &open, &close)) return false;
+        for (size_t k = 0; k < g.st_file.len; k++) {
+            if (g.st_file[k] == sf && g.st_open[k] == open) {
+                b.add("s_");
+                b.add_uint(k);
+                return true;
+            }
+        }
+        str.Buf decl = {}, tb = {}, dims = {};
+        defer {
+            decl.free();
+            tb.free();
+            dims.free();
+        }
+        str.Str name;
+        size_t k = 0;
+        for (; field_name_at(r, k, &name); k++) {
+            Type *ft = field_type(r, name);
+            tb.clear();
+            dims.clear();
+            if (!gl_type(g, f, tok, ft, &tb, &dims)) return false;
+            decl.add("    ");
+            decl.add(tb);
+            decl.add(" v_");
+            decl.add(name);
+            decl.add(dims);
+            decl.add(";\n");
+        }
+        if (!k) {
+            gl_error(g, f, tok, "a struct with no fields (GLSL has none)");
+            return false;
+        }
+        size_t at = g.st_file.len;
+        g.st_file.push(sf);
+        g.st_open.push(open);
+        g.structs.add("struct s_");
+        g.structs.add_uint(at);
+        g.structs.add(" {\n");
+        g.structs.add(decl);
+        g.structs.add("};\n");
+        b.add("s_");
+        b.add_uint(at);
+        return true;
+    }
+
+    // The zero value of type t ({ } or a missing item of a { } list).
+    bool gl_zero(Glsl *g, program.File *f, size_t tok, const Type *t, str.Buf *b) {
+        str.Buf tb = {}, dims = {};
+        defer {
+            tb.free();
+            dims.free();
+        }
+        Type *r = real(t);
+        if (r && r.kind == TY_ARRAY) {
+            if (!gl_type(g, f, tok, t, &tb, &dims)) return false;
+            size_t n = 0;
+            bool whole = dims.len > 2;
+            for (size_t i = 1; i + 1 < dims.len && whole; i++) {
+                if (dims[i] < '0' || dims[i] > '9') whole = false;
+                else n = n * 10 + (size_t)(dims[i] - '0');
+            }
+            if (!whole || dims[dims.len - 1] != ']' || n > 4096) {
+                gl_error(g, f, tok, "an array that isn't filled in here (only a { } of a plain "
+                         "[size] array is)");
+                return false;
+            }
+            b.add(tb);
+            b.add(dims);
+            b.push('(');
+            for (size_t i = 0; i < n; i++) {
+                if (i) b.add(", ");
+                if (!gl_zero(g, f, tok, r.elem, b)) return false;
+            }
+            b.push(')');
+            return true;
+        }
+        if (!gl_type(g, f, tok, t, &tb, &dims)) return false;
+        b.add(tb);
+        if (!gl_is_struct(t)) {
+            b.add(str.eq(tb, "bool") ? "(false)" : "(0)");
+            return true;
+        }
+        b.push('(');
+        str.Str name;
+        for (size_t k = 0; field_name_at(r, k, &name); k++) {
+            if (k) b.add(", ");
+            if (!gl_zero(g, f, tok, field_type(r, name), b)) return false;
+        }
+        b.push(')');
+        return true;
     }
 
     // std430's size and alignment of a push constant's type (0: not one).
@@ -327,9 +455,13 @@ static {
     // Is node n (in t's file) the kernel's buffer? Its index, else -1.
     int gl_buffer(Glsl *g, Typer *t, ast.Node *n) {
         while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
-        if (n.kind != ast.NAME || t.f != g.kfile) return -1;
+        if (n.kind != ast.NAME) return -1;
         Var *v = find_var(t, t.toks[n.first].text);
         if (!v) return -1;
+        for (size_t k = g.bind_tok.len; k > g.bind_base; k--) {     // a helper's slice
+            if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) return g.bind_buf[k - 1];
+        }
+        if (t.f != g.kfile) return -1;
         for (size_t k = 0; k < g.buf_param.len; k++) {
             if (g.buf_param[k] == v.tok) return (int)k;
         }
@@ -337,7 +469,7 @@ static {
     }
 
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
-    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name);
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..]);
 
     // n as a condition (GLSL wants a bool: an int x is bool(x)).
     void gl_cond(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
@@ -385,6 +517,44 @@ static {
         Type *r = real(want);
         if (items.kids.len == 1 && gl_scalar(want)) {
             gl_expr(g, t, items.kids[0], b);
+            return;
+        }
+        if (!dims.len && gl_is_struct(want)) {   // a struct: each field, as its type
+            b.add(ty);
+            b.push('(');
+            str.Str name;
+            size_t k = 0;
+            for (; field_name_at(r, k, &name); k++) {
+                if (k) b.add(", ");
+                Type *ft = field_type(r, name);
+                ast.Node *it = k < items.kids.len ? items.kids[k] : NULL;
+                if (it && it.kind == ast.DESIGNATED) {
+                    gl_error(g, t.f, it.first, "a { } with .field = (not on the GPU yet: the "
+                             "fields in order)");
+                    return;
+                }
+                if (!it) {
+                    if (!gl_zero(g, t.f, items.first, ft, b)) return;
+                } else if (it.kind == ast.INIT_LIST) {
+                    gl_list(g, t, it, ft, b);
+                } else if (gl_scalar(ft)) {
+                    b.add(str.from_c(gl_scalar(ft)));
+                    b.push('(');
+                    gl_expr(g, t, it, b);
+                    b.push(')');
+                } else {
+                    gl_expr(g, t, it, b);
+                }
+            }
+            if (items.kids.len > k) {
+                gl_error(g, t.f, items.first, "more items than the struct has fields");
+                return;
+            }
+            b.push(')');
+            return;
+        }
+        if (!items.kids.len && !dims.len) {      // { }: zero
+            gl_zero(g, t.f, items.first, want, b);
             return;
         }
         b.add(ty);
@@ -548,13 +718,42 @@ static {
             return;
         }
         str.Str fname = m.tokens[item.name].text;
-        gl_func(g, m, item, fname);
+        // its slices: the kernel's buffers given to it (a copy of it per set)
+        [int]list.List bind = {};
+        defer bind.free();
+        bool any = false;
+        for (size_t k = 0; k < item.names.len; k++) {
+            Type *r = real(param_type(m, item, item.names[k]));
+            int buf = -1;
+            if (r && r.kind == TY_SLICE) {
+                buf = k < args.len ? gl_buffer(g, t, args[k]) : -1;
+                if (buf < 0) {
+                    gl_error(g, t.f, k < args.len ? args[k].first : n.first,
+                             "a slice that isn't one of gpu.run's (a local array, a part of one): "
+                             "not on the GPU yet");
+                    return;
+                }
+                any = true;
+            }
+            bind.push(buf);
+        }
+        gl_func(g, m, item, fname, any ? bind[0..bind.len] : (const int[..]){});
+        if (g.c.failed) return;
+        if (any) b.add("cl_");
         b.add("f_");
         const char *c = module_c_name(m, item.name);
         b.add(c ? str.from_c(c) : fname);
+        for (size_t k = 0; any && k < bind.len; k++) {
+            if (bind[k] < 0) continue;
+            b.add("_b");
+            b.add_int(bind[k]);
+        }
         b.push('(');
+        bool first = true;
         for (size_t k = 0; k < args.len; k++) {
-            if (k) b.add(", ");
+            if (k < bind.len && bind[k] >= 0) continue;     // (a buffer: global)
+            if (!first) b.add(", ");
+            first = false;
             gl_expr(g, t, args[k], b);
         }
         b.push(')');
@@ -595,6 +794,12 @@ static {
             str.Str s = t.toks[n.first].text;
             if (str.eq(s, "true") || str.eq(s, "false")) {
                 b.add(s);
+                return;
+            }
+            int kb = gl_buffer(g, t, n);
+            if (kb >= 0) {                       // a buffer (maybe a helper's slice)
+                b.add("v_");
+                b.add(g.kfile.tokens[g.buf_param[kb]].text);
                 return;
             }
             if (find_var(t, s)) {
@@ -850,6 +1055,7 @@ static {
             }
             gl_expr(g, t, n.kids[0], b);
             b.push('.');
+            if (gl_is_struct(expr_type(t, n.kids[0]))) b.add("v_");     // a struct's field
             b.add(f);
             return;
         }
@@ -1119,12 +1325,38 @@ static {
     // Function func (of file f, called name) into g.funcs, after the
     // functions it calls. The kernel: its slices are buffers (not
     // parameters).
-    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name) {
+    // bind: per parameter, the kernel's buffer its slice is (a helper's
+    // copy for them: cl_f_name_b0_b2), or empty.
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..]) {
+        char key[160] = "";
+        size_t kl = 0;
+        for (size_t k = 0; k < bind.len && kl + 16 < sizeof key; k++) {
+            if (bind[k] >= 0) kl += (size_t)snprintf(key + kl, sizeof key - kl, "_b%d", bind[k]);
+        }
         for (size_t k = 0; k < g.written.len; k++) {
-            if (g.written[k] == func) return;
+            if (g.written[k] == func && str.eq(g.written_key[k], str.from_c(key))) return;
         }
         g.written.push(func);
+        // (the key's text kept for the list: in an arena-like buffer of
+        // fixed strings)
+        char *kept = calloc(1, kl + 1);
+        memcpy(kept, key, kl);
+        g.written_key.push(str.from_c(kept));
         bool kernel = func == g.kernel;
+        size_t old_bind_base = g.bind_base, bind_len = g.bind_tok.len;
+        g.bind_base = bind_len;
+        for (size_t k = 0; k < bind.len; k++) {
+            if (bind[k] < 0) continue;
+            g.bind_file.push(f);
+            g.bind_tok.push(func.names[k]);
+            g.bind_buf.push(bind[k]);
+        }
+        defer {
+            g.bind_base = old_bind_base;
+            g.bind_file.len = bind_len;
+            g.bind_tok.len = bind_len;
+            g.bind_buf.len = bind_len;
+        }
         Typer t = {};
         defer t.vars.free();
         t.f = f;
@@ -1151,9 +1383,10 @@ static {
             g.ret.free();
             g.ret = old_ret;
         }
-        b.add(" f_");
+        b.add(kl ? " cl_f_" : " f_");
         const char *c = module_c_name(f, func.name);
         b.add(c ? str.from_c(c) : name);
+        b.add(str.from_c(key));
         b.push('(');
         bool any = false;
         for (size_t k = 0; k < func.names.len; k++) {
@@ -1162,9 +1395,9 @@ static {
             add_var(&t, p, pt);
             Type *r = real(pt);
             if (r && r.kind == TY_SLICE) {
-                if (!kernel) {
-                    gl_error(g, f, p, "a slice given to a function the kernel calls (not on the "
-                             "GPU yet: give it the item, or a value)");
+                if (!kernel && !(k < bind.len && bind[k] >= 0)) {
+                    gl_error(g, f, p, "a slice given to a function the kernel calls, not as one "
+                             "of gpu.run's (a clc bug?)");
                     return;
                 }
                 continue;                        // a buffer
@@ -1186,9 +1419,68 @@ static {
         g.funcs.push('\n');
     }
 
+    bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg);
+    bool gl_push_member_named(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg,
+                              str.Str member);
+
+    // A struct value of the kernel: each field its own push constant
+    // member (cl_pv_<param>_<field number>_...), each its own GpuArg (its
+    // path: .a.b); into *call, how main gives it to the kernel:
+    // s_0(cl_p.cl_pv_p_0, s_1(...)).
+    bool gl_push_struct(Glsl *g, program.File *f, size_t p, Type *st, str.Buf *member,
+                        char *path, size_t path_len, size_t arg_k, [GpuArg]list.List *args_out,
+                        str.Buf *call) {
+        Type *r = real(st);
+        if (!gl_struct(g, f, p, st, call)) return false;
+        call.push('(');
+        str.Str name;
+        for (size_t k = 0; field_name_at(r, k, &name); k++) {
+            if (k) call.add(", ");
+            Type *ft = field_type(r, name);
+            size_t ml = member.len;
+            member.push('_');
+            member.add_uint(k);
+            int pl = snprintf(path + path_len, 96 - path_len, ".%.*s", (int)name.len, name.ptr);
+            if (pl < 0 || path_len + (size_t)pl >= 95) {
+                gl_error(g, f, p, "a struct value nested too deep for clc here");
+                return false;
+            }
+            bool ok;
+            if (gl_is_struct(ft)) {
+                ok = gl_push_struct(g, f, p, ft, member, path, path_len + (size_t)pl, arg_k,
+                                    args_out, call);
+            } else {
+                GpuArg info = {};
+                info.arg = arg_k;
+                memcpy(info.path, path, path_len + (size_t)pl + 1);
+                // the member's name: as gl_push_member writes it
+                ok = gl_push_member_named(g, f, p, ft, &info, *member);
+                if (ok) {
+                    args_out.push(info);
+                    call.add("cl_p.");
+                    call.add(*member);
+                }
+            }
+            path[path_len] = '\0';
+            member.len = ml;
+            if (!ok) return false;
+        }
+        call.push(')');
+        return true;
+    }
+
     // A value parameter of the kernel as a push constant member: its
     // place and how std/gpu puts it there into *arg.
     bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg) {
+        str.Buf member = {};
+        defer member.free();
+        member.add("v_");
+        member.add(f.tokens[p].text);
+        return gl_push_member_named(g, f, p, pt, arg, member);
+    }
+
+    bool gl_push_member_named(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg,
+                              str.Str member) {
         size_t align;
         size_t size = gl_layout(pt, &align);
         str.Buf tb = {}, dims = {};
@@ -1199,7 +1491,8 @@ static {
         if (!size || !gl_type(g, f, p, pt, &tb, &dims) || dims.len) {
             if (!g.c.failed) {
                 gl_error(g, f, p, "a value of this type for every item isn't on the GPU yet "
-                         "(numbers, bool, vectors, float matrices are)");
+                         "(numbers, bool, vectors, float matrices and structs of them are; "
+                         "not arrays)");
             }
             return false;
         }
@@ -1220,8 +1513,8 @@ static {
         g.push.add_uint(g.push_end);
         g.push.add(") ");
         g.push.add(tb);
-        g.push.add(" v_");
-        g.push.add(f.tokens[p].text);
+        g.push.push(' ');
+        g.push.add(member);
         g.push.add(";\n");
         g.push_end += size;
         return true;
@@ -1241,6 +1534,14 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     defer {
         g.funcs.free();
         g.consts.free();
+        g.st_file.free();
+        g.st_open.free();
+        g.structs.free();
+        for (size_t k = 0; k < g.written_key.len; k++) free((void *)g.written_key[k].ptr);
+        g.written_key.free();
+        g.bind_file.free();
+        g.bind_tok.free();
+        g.bind_buf.free();
         g.defers.free();
         g.jump_mark.free();
         g.jump_loop.free();
@@ -1272,6 +1573,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         Type *pt = param_type(m, func, p);
         Type *r = real(pt);
         GpuArg info = {};
+        info.arg = k;
         if (axis[k] >= 0) {
             args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
@@ -1307,6 +1609,11 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
                 if (!gl_type(&g, m, p, r.elem, &eb, &ed)) break;
                 if (ed.len) {
                     gl_error(&g, m, p, "a slice of arrays isn't on the GPU yet");
+                    break;
+                }
+                if (gl_is_struct(r.elem)) {      // (its layout there may differ: vec3, bool)
+                    gl_error(&g, m, p, "a slice of structs isn't on the GPU yet (a struct "
+                             "value, or a slice per field, is)");
                     break;
                 }
                 Base eb_base = arith_base(r.elem);
@@ -1405,16 +1712,25 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             binding++;
             continue;
         }
+        if (args.len) args.add(", ");
+        if (gl_is_struct(pt)) {                  // a struct: field by field
+            str.Buf member = {};
+            defer member.free();
+            member.add("cl_pv_");
+            member.add(m.tokens[p].text);
+            char path[96] = "";
+            if (!gl_push_struct(&g, m, p, pt, &member, path, 0, k, args_out, &args)) break;
+            continue;
+        }
         if (!gl_push_member(&g, m, p, pt, &info)) break;   // a value
         args_out.push(info);
-        if (args.len) args.add(", ");
         args.add("cl_p.v_");
         args.add(m.tokens[p].text);
     }
     if (!g.c.failed && g.push_end > 128) {
         gl_error(&g, m, func.name, "its values take more than 128 bytes (Vulkan's push constants)");
     }
-    if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text);
+    if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text, (const int[..]){});
     if (g.c.failed) {
         c.failed = true;
         return false;
@@ -1425,6 +1741,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.add(dims == 1 ? "layout(local_size_x = 64) in;\n" :
             dims == 2 ? "layout(local_size_x = 8, local_size_y = 8) in;\n" :
                         "layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;\n");
+    out.add(g.structs);
     out.add(bufs);
     out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
     if (dims > 1) out.add("    layout(offset = 4) uint n_y;\n");

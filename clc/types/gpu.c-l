@@ -399,7 +399,7 @@ static {
         tt_add(&head, "&(cl_module_std_gpu_Kernel){ \"");
         tt_add(&head, fname);
         tt_add(&head, "\", ");
-        head.text.add_uint(items.kids.len);
+        head.text.add_uint(args.len);
         tt_add(&head, ", ");
         // strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit), each in
         // pieces of 64 for the eye
@@ -416,17 +416,26 @@ static {
         tt_add(&head, " }");
         tt_add(&head, ", ");
         head.text.add_uint(spv.len);
-        // each argument: { kind, sizeof (a slice's item, a value), offset, conv, cols }
+        // each argument (a struct value: each field): { kind, sizeof (a
+        // slice's item, a value), offset, conv, cols, which argument, its
+        // place in it (a field's offsetof) }
         tt_add(&head, ", (const cl_module_std_gpu_Param[]){ ");
         for (size_t k = 0; k < args.len; k++) {
             if (k) tt_add(&head, ", ");
             tt_add(&head, "{ ");
             head.text.add_int(args[k].kind);
             tt_add(&head, ", ");
-            Type *pt = param_at(m, func.name, k);
+            Type *pt = param_at(m, func.name, args[k].arg);
             Type *r = real(pt);
+            str.Str path = str.from_c(args[k].path);
             if (args[k].kind == 0) {
                 tt_add(&head, "0");
+            } else if (path.len) {
+                tt_add(&head, "sizeof(((");          // sizeof(((pt *)0)->a.b)
+                tt_type(&head, pt);
+                tt_add(&head, " *)0)->");
+                tt_add(&head, path[1..]);
+                tt_add(&head, ")");
             } else {
                 tt_add(&head, "sizeof(");
                 tt_type(&head, args[k].kind == 3 ? pt : r.elem);
@@ -438,6 +447,18 @@ static {
             head.text.add_int(args[k].conv);
             tt_add(&head, ", ");
             head.text.add_uint(args[k].cols);
+            tt_add(&head, ", ");
+            head.text.add_uint(args[k].arg);
+            tt_add(&head, ", ");
+            if (path.len) {
+                tt_add(&head, "offsetof(");
+                tt_type(&head, pt);
+                tt_add(&head, ", ");
+                tt_add(&head, path[1..]);
+                tt_add(&head, ")");
+            } else {
+                tt_add(&head, "0");
+            }
             tt_add(&head, " }");
         }
         tt_add(&head, " }, ");

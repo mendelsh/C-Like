@@ -1,0 +1,10 @@
+// A slice of structs: not yet (the struct's layout in a GPU buffer can
+// differ from C's).
+#import std/gpu
+struct pt { float x, y; };
+void k(size_t i, struct pt a[..]) { a[i].x = a[i].y; }
+int main() {
+    struct pt a[4] = {};
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}
