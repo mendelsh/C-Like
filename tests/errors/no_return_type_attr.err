@@ -1,0 +1,1 @@
+tests/errors/no_return_type_attr.c-l:2:32: error: helper has no return type (write int, void, ... before its name)

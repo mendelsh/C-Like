@@ -1,0 +1,8 @@
+// A function with no return type: C's old implicit int (gcc only warns).
+inline update(int x) {
+    return x;
+}
+
+int main(void) {
+    return update(0);
+}

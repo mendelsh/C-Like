@@ -84,6 +84,7 @@ long l = [long]max(i, j);           // or chosen, like a cast
 [int, char *]record r = {3, "hi"};
 [double, 8]fixed f;
 int *p = mem.alloc(10);             // or from where the result goes (10 ints)
+l.push(zero());                     // also a parameter: T of zero from l
 ```
 
 A whole module can be generic:

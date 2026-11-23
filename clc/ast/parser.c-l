@@ -367,6 +367,31 @@ static {
         return in_words(t.text, names);
     }
 
+    // Before a function's name, only words that aren't a type (inline,
+    // static, __attribute__((...))): inline update(int x) { } has no
+    // return type (C's old "implicit int"; gcc only warns).
+    bool no_return_type(Parser *p, size_t start, size_t name) {
+        static const char *const words[] = {
+            "static", "inline", "extern", "__inline", "__inline__", "__forceinline",
+            "_Noreturn", "noreturn", "const", "volatile", "register", "_Thread_local",
+            "thread_local", "__extension__", "constexpr", NULL,
+        };
+        if (start >= name) return false;
+        for (size_t i = start; i < name; i++) {
+            const text.Token *t = &p.toks[i];
+            if (t.kind != text.NAME) return false;
+            if (str.eq(t.text, "__attribute__") || str.eq(t.text, "__declspec")) {
+                if (!punct(p, i + 1, "(")) return false;
+                size_t close = simple_match(p.toks, i + 1);
+                if (close == NO_TOKEN || close >= name) return false;
+                i = close;
+                continue;
+            }
+            if (!in_words(t.text, words)) return false;
+        }
+        return true;
+    }
+
     // The parameter names of a function: func_name ( params )
     void add_param_names(Parser *p, Node *func, size_t func_name) {
         size_t open = func_name + 1;
@@ -663,6 +688,15 @@ static {
 
                 if (allow_func && !saw_assign && i > start && punct(p, i - 1, ")")) {
                     // the function takes over the parameters' defaults
+                    if (func_name != NO_TOKEN && no_return_type(p, start, func_name)) {
+                        str.Buf m = {};
+                        defer m.free();
+                        m.add(p.toks[func_name].text);
+                        m.add(" has no return type (write int, void, ... before its name)");
+                        m.push('\0');
+                        error_at(p, func_name, m.ptr);
+                        return NULL;
+                    }
                     Node *func = new_node(p, FUNC, start, close);
                     func.name = func_name;
                     func.defaults = decl.defaults;

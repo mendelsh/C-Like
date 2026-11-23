@@ -8,17 +8,46 @@
 //     uint64_t ns = time.now_ns() - start;    // or nanoseconds
 #module time
 
-#if defined(_WIN32)
+#import c
+#include <string.h>
+#if defined(_WIN32) && !defined(_WIN64)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#else
+#elif !defined(_WIN32)
 #include <time.h>
+#endif
+
+#if defined(_WIN64)
+static {
+    // 64-bit Windows: no windows.h (its macros, near, far, ERROR, ... would
+    // come into every program that imports std/time: one C file):
+    // kernel32's import entries, linked into every program, hold the two
+    // functions (c.: C's own names, not the module's).
+    extern void *c.__imp_QueryPerformanceCounter;
+    extern void *c.__imp_QueryPerformanceFrequency;
+    typedef int (*Query_f)(long long *);
+
+    long long query(void *at) {
+        Query_f f;
+        memcpy(&f, &at, sizeof f);
+        long long v = 0;
+        f(&v);
+        return v;
+    }
+}
 #endif
 
 // Nanoseconds from some fixed moment (the same for the whole run).
 uint64_t now_ns(void) {
-#if defined(_WIN32)
+#if defined(_WIN64)
+    static long long freq;
+    if (!freq) freq = query(c.__imp_QueryPerformanceFrequency);
+    long long now = query(c.__imp_QueryPerformanceCounter);
+    uint64_t whole = (uint64_t)(now / freq);
+    uint64_t part = (uint64_t)(now % freq);
+    return whole * 1000000000ull + part * 1000000000ull / (uint64_t)freq;
+#elif defined(_WIN32)
     static LARGE_INTEGER freq;
     LARGE_INTEGER now;
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);

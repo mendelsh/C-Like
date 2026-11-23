@@ -1,0 +1,8 @@
+// __attribute__ ((...)) and static are not a type either.
+static __attribute__((unused)) helper(void) {
+    return 1;
+}
+
+int main(void) {
+    return 0;
+}

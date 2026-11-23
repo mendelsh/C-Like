@@ -1,0 +1,18 @@
+// A generic's result as an argument: its T from the parameter it goes into,
+// with the callee's own T worked out from its other arguments.
+#import std/list
+#include <stdio.h>
+[T] T zero() { return (T)0; }
+[T] T one() { return (T)1; }
+[T] T add(T a, T b) { return a + b; }
+int main() {
+    [int]list.List l = {};
+    l.push(zero());
+    l = list.push(l, one());
+    l.push((zero()));
+    double d = add(2.5, one());
+    l.push(add(one(), 3));
+    printf("%d %d %d %d %zu %g\n", l[0], l[1], l[2], l[3], l.len, d);
+    l.free();
+    return 0;
+}

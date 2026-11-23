@@ -1,0 +1,1 @@
+tests/errors/no_return_type.c-l:2:8: error: update has no return type (write int, void, ... before its name)

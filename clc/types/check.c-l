@@ -195,7 +195,16 @@ static {
         // arguments come from there. Reset for each top-level item.
         [ast.Node *]list.List want_node;
         [Type *]list.List want_type;
+        // work_out leaves out arguments that are calls of an unknown type
+        // (want_generic_args: l.push(zero()), T from l alone)
+        bool skip_unknown_calls;
     };
+
+    // Is n a call (in ( ) or not)?
+    bool is_call(ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        return n.kind == ast.CALL;
+    }
 
     // The value n goes into type t: kept if n is a call (in ( ) or not).
     void want(Typer *w, ast.Node *n, Type *t) {
@@ -702,6 +711,7 @@ static {
                     str.Buf pt = {};
                     defer pt.free();
                     type_c_str(pat, &pt);
+                    if (unknown(a) && w.skip_unknown_calls && is_call(arg)) continue;
                     if (unknown(a)) {
                         // "T" for one type name, else "its types"
                         char what[48];

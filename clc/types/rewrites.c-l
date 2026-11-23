@@ -1021,6 +1021,56 @@ static {
         for (size_t j = 1; j < n.kids.len; j++) want(w, n.kids[j], param_at(m, name, j - 1));
     }
 
+    // f(g()) and x.f(g()) with f generic, or x.f a module's function: each
+    // argument's call gets its parameter's type, f's types worked out from
+    // its other arguments (l.push(zero()) with [int]list.List l: T = int,
+    // zero() is [int]zero()).
+    void want_generic_args(Typer *w, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        bool any = false;
+        for (size_t j = 1; j < n.kids.len; j++) any = any || is_call(n.kids[j]);
+        if (!any) return;
+        program.File *owner = NULL;
+        ast.Node *def = NULL, *func = NULL;
+        ast.Node *args[64];
+        size_t nargs = 0, skip = 0;                  // skip: the receiver
+        Type *xt;
+        if (callee.kind == ast.MEMBER) {
+            func = method_of(w, callee, &xt, &def, &owner);
+            if (!func) return;
+            args[nargs++] = callee.kids[0];
+            skip = 1;
+        } else if (callee.kind == ast.INSTANCE ||
+                   (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text))) {
+            def = generic_lookup(w.f, callee.kind == ast.INSTANCE ? callee.name : callee.first,
+                                 false, &owner);
+            if (!def) return;
+            func = def.kids[0];
+        } else {
+            return;
+        }
+        for (size_t j = 1; j < n.kids.len && nargs < 64; j++) args[nargs++] = n.kids[j];
+        Type *types[MAX_TYPE_PARAMS];
+        if (def) {
+            bool ok;
+            w.skip_unknown_calls = true;
+            if (callee.kind == ast.MEMBER) {
+                ok = work_out(w, owner, def, args[0..nargs], true, callee.name, types, false, NULL);
+            } else {
+                program.File *o2;
+                ast.Node *d2;
+                ok = generic_call(w, n, &o2, &d2, types, false);
+            }
+            w.skip_unknown_calls = false;
+            if (!ok) return;
+        }
+        for (size_t j = skip; j < nargs; j++) {
+            Type *p = param_at(owner, func.name, j);
+            if (p && def) p = substitute(owner, def, types[0..def.names.len], p);
+            if (p) want(w, args[j], p);
+        }
+    }
+
     // --- the visits ---
 
     // Expressions whose type -types prints (not type names or { } lists).
@@ -1111,12 +1161,14 @@ static {
                 // x.name(...) is a method call: its "." is not a field
                 // access (the receiver rewrite handles pointers), so skip
                 // the member
+                want_generic_args(w, n);
                 type_visit(w, callee.kids[0]);
                 visit_kids(w, n, 1);
                 if (!w.print) list_args(w, n);
                 if (!w.print) receiver_call(w, n);
             } else {
                 want_args(w, n);
+                want_generic_args(w, n);
                 visit_kids(w, n, 0);
                 if (!w.print) list_args(w, n);
                 if (!w.print) slice_args(w, n);
