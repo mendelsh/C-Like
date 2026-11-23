@@ -1,0 +1,11 @@
+// A part of a mat3 slice's item can't be set yet (the whole one can).
+#import std/gpu
+#import std/vec
+void k(size_t i, vec.mat3 m[..]) {
+    m[i].col[1].x = 2;
+}
+int main() {
+    vec.mat3 m[2] = {};
+    gpu.run(2, k, {gpu.INDEX, m});
+    return 0;
+}

@@ -60,9 +60,11 @@ enum Place {
 
 // One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
 // back), 2 a const slice (there only), 3 a value (a push constant).
-// conv (a value): 0 as it is, 1 an integer of size bytes (size_t, long:
-// its low 4 bytes, little-endian), 2 a bool (as 4 bytes), 3 a matrix of
-// vec3 columns (cols of them: 12 bytes each here, 16 there).
+// conv (a value, or a slice's items): 0 as it is, 1 an integer of size
+// bytes (size_t, long: its low 4 bytes, little-endian; a slice's come
+// back widened with zeros), 2 a bool (as 4 bytes), 3 a matrix of vec3
+// columns (a value: cols of them, 12 bytes each here, 16 there), 4 a
+// signed integer of size bytes (as 1; back: widened with its sign).
 struct Param {
     int kind;
     size_t size;                 // a slice's item size, a value's size (bytes, in C)
@@ -873,6 +875,42 @@ static {
         size_t len;
     };
 
+    // A slice's item on the GPU (bytes): a bool and an 8-byte integer are 4.
+    size_t item_size(const Param *pa) {
+        if (pa.conv == 2 || ((pa.conv == 1 || pa.conv == 4) && pa.size > 4)) return 4;
+        return pa.size;
+    }
+
+    // A slice's n items between the GPU's buffer gpu and here (its
+    // memory), converted (Param.conv); there: here to the GPU.
+    void copy_items(void *gpu, void *here, size_t n, const Param *pa, bool there) {
+        unsigned char *g = gpu, *h = here;
+        if (item_size(pa) == pa.size) {
+            if (there) memcpy(g, h, n * pa.size);
+            else memcpy(h, g, n * pa.size);
+            return;
+        }
+        for (size_t i = 0; i < n; i++) {
+            unsigned char *hi = h + i * pa.size, *gi = g + 4 * i;
+            if (pa.conv == 2) {                  // bool <-> uint
+                if (there) {
+                    uint32_t v = *(const bool *)hi ? 1 : 0;
+                    memcpy(gi, &v, 4);
+                } else {
+                    uint32_t v;
+                    memcpy(&v, gi, 4);
+                    *(bool *)hi = v != 0;
+                }
+            } else if (there) {                  // its low 4 bytes (little-endian)
+                memcpy(gi, hi, 4);
+            } else {                             // widened: zeros, or its sign
+                bool neg = pa.conv == 4 && (gi[3] & 0x80);
+                memset(hi, neg ? 0xff : 0, pa.size);
+                memcpy(hi, gi, 4);
+            }
+        }
+    }
+
     // One run of k (see launch).
     bool launch_now(const Kernel *k, const uint32_t n[3], void **args) {
         Pipe *p = pipe_for(k);
@@ -900,7 +938,7 @@ static {
             bufs[nb] = 0;
             mems[nb] = 0;
             arg_of[nb] = a;
-            bytes[nb] = s.len * pa.size;
+            bytes[nb] = s.len * item_size(pa);
             nb++;
             uint32_t b = nb - 1;
             VkBufferCreateInfo bci = {};
@@ -925,7 +963,7 @@ static {
             if (r) return fail_vk("the GPU: a buffer's memory", r);
             r = vk.MapMemory(dev, mems[b], 0, req.size, 0, &maps[b]);
             if (r) return fail_vk("the GPU: a buffer can't be seen here", r);
-            if (bytes[b]) memcpy(maps[b], s.ptr, bytes[b]);
+            if (bytes[b]) copy_items(maps[b], s.ptr, s.len, pa, true);
         }
         VkDescriptorSet set = 0;
         if (nb) {
@@ -1039,7 +1077,7 @@ static {
         for (uint32_t b = 0; b < nb; b++) {
             if (k.params[arg_of[b]].kind != 1 || !bytes[b]) continue;
             AnySlice *s = args[arg_of[b]];
-            memcpy(s.ptr, maps[b], bytes[b]);
+            copy_items(maps[b], s.ptr, s.len, &k.params[arg_of[b]], false);
         }
         return true;
     }

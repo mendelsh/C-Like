@@ -205,7 +205,8 @@ The function needs no mark. Its arguments go in `{ }`, checked like a call's,
 with `gpu.INDEX` where the item's index goes (any place, also twice). clc checks
 the function and all it calls: no pointers, heap, C library (std/math and
 std/vec are fine), changing globals, recursion, strings, goto, double. Slices
-go to the GPU (`const` ones aren't copied back), values go to every item.
+go to the GPU (`const` ones aren't copied back; `bool`, `size_t` and `mat3` items
+are converted), values go to every item.
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
 the GPU's code. `^^`, `<<<` and `defer` work there too.

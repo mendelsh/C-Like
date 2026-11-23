@@ -64,7 +64,11 @@ static {
         ast.Node *kernel;
         // the kernel's buffers: its slice parameters
         [size_t]list.List buf_param;     // their name tokens (in kfile)
-        [int]list.List buf_three;        // 0: plain; 3: a vec3-like (read as 3 scalars)
+        // 0: plain; else its items are read and written through cl_get_v_a /
+        // cl_set_v_a, as this many scalars each: 3 a vec3-like, 3 * C a
+        // matrix of C vec3 columns (our 12 bytes each, std430's 16), 1 a
+        // bool (a uint there)
+        [int]list.List buf_three;
         str.Buf push;                    // the push constant block's members
         size_t push_end;                 // its size so far (bytes)
         // defer: the defers in effect (innermost last), from defer_base on
@@ -556,6 +560,24 @@ static {
         b.push(')');
     }
 
+    // Is lhs (set by =, +=, ...) a part of a wrapped buffer's item (a[i][1]
+    // of a mat3 buffer)? Those aren't written yet.
+    bool gl_wrapped_part(Glsl *g, Typer *t, ast.Node *lhs) {
+        while (lhs.kind == ast.PAREN && lhs.kids.len == 1) lhs = lhs.kids[0];
+        if ((lhs.kind != ast.INDEX && lhs.kind != ast.MEMBER) || !lhs.kids.len) return false;
+        ast.Node *in = lhs.kids[0];
+        while (in.kind == ast.PAREN && in.kids.len == 1) in = in.kids[0];
+        for (;;) {
+            if (in.kind == ast.INDEX) {
+                int k = gl_buffer(g, t, in.kids[0]);
+                if (k >= 0) return g.buf_three[k] != 0;
+            }
+            if ((in.kind != ast.INDEX && in.kind != ast.MEMBER) || !in.kids.len) return false;
+            in = in.kids[0];
+            while (in.kind == ast.PAREN && in.kids.len == 1) in = in.kids[0];
+        }
+    }
+
     // a[i] of a vec3-like buffer k (3 scalars each): its first scalar's index.
     void gl_three_at(Glsl *g, Typer *t, ast.Node *index, str.Buf *b) {
         b.add("3u * uint(");
@@ -665,6 +687,14 @@ static {
                 return;
             }
             if (str.eq(op, "^^=") || str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
+                ast.Node *l = x;
+                while (l.kind == ast.PAREN && l.kids.len == 1) l = l.kids[0];
+                int kb = l.kind == ast.INDEX ? gl_buffer(g, t, l.kids[0]) : -1;
+                if ((kb >= 0 && g.buf_three[kb]) || gl_wrapped_part(g, t, l)) {
+                    gl_error(g, t.f, n.op, "this on a vec3, matrix or bool slice's item (not on "
+                             "the GPU yet: write a[i] = a[i] ^^ y)");
+                    return;
+                }
                 b.push('(');                     // x = x ^^ y
                 gl_expr(g, t, x, b);
                 b.add(" = ");
@@ -707,7 +737,7 @@ static {
                 ast.Node *ix = lhs.kids[0];
                 while (ix.kind == ast.PAREN && ix.kids.len == 1) ix = ix.kids[0];
                 int k = ix.kind == ast.INDEX ? gl_buffer(g, t, ix.kids[0]) : -1;
-                if (k >= 0 && g.buf_three[k]) {
+                if (k >= 0 && g.buf_three[k] == 3) {
                     str.Str f = t.toks[lhs.name].text;
                     int at = f.len == 1 ? (f[0] == 'x' || f[0] == 'r' ? 0 : f[0] == 'y' || f[0] == 'g' ? 1 :
                                            f[0] == 'z' || f[0] == 'b' ? 2 : -1) : -1;
@@ -730,6 +760,11 @@ static {
                     b.push(')');
                     return;
                 }
+            }
+            if (assign && gl_wrapped_part(g, t, lhs)) {
+                gl_error(g, t.f, n.op, "setting a part of a matrix slice's item (not on the "
+                         "GPU yet: set the whole matrix)");
+                return;
             }
             Type *xt = expr_type(t, x), *yt = expr_type(t, y);
             bool xm = mat_generic(xt) != NULL, ym = mat_generic(yt) != NULL;
@@ -805,7 +840,12 @@ static {
                 }
                 b.add("uint(v_");
                 b.add(g.kfile.tokens[g.buf_param[k]].text);
-                b.add(g.buf_three[k] ? ".length() / 3)" : ".length())");
+                b.add(".length()");
+                if (g.buf_three[k] > 1) {
+                    b.add(" / ");
+                    b.add_int(g.buf_three[k]);
+                }
+                b.push(')');
                 return;
             }
             gl_expr(g, t, n.kids[0], b);
@@ -1250,19 +1290,36 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             }
             size_t n = 0, cols = 0;
             int three = 0;
-            if (gl_vec(r.elem, &eb, &n, &cols) && n == 3 && !cols) {
-                three = 3;                       // vec3: 3 scalars each
+            str.Buf vt = {};                     // a wrapped item's GLSL type
+            defer vt.free();
+            if (gl_vec(r.elem, &eb, &n, &cols) && n == 3) {
+                three = cols ? 3 * (int)cols : 3;    // vec3, matCx3: scalars each
+                vt.add(eb);
                 eb.clear();
-                Type *v = vec_generic(r.elem);
-                eb.add(str.from_c(gl_scalar(v.args[1])));
+                if (cols) {
+                    eb.add("float");
+                } else {
+                    Type *v = vec_generic(r.elem);
+                    eb.add(str.from_c(gl_scalar(v.args[1])));
+                }
             } else {
                 eb.clear();
                 if (!gl_type(&g, m, p, r.elem, &eb, &ed)) break;
-                if (gpu_size_type(r.elem) || str.eq(eb, "bool") || ed.len ||
-                    (cols && n == 3)) {
-                    gl_error(&g, m, p, "a slice of this type isn't on the GPU yet (its items "
-                             "have another size there: size_t is 8 bytes here, 4 there)");
+                if (ed.len) {
+                    gl_error(&g, m, p, "a slice of arrays isn't on the GPU yet");
                     break;
+                }
+                Base eb_base = arith_base(r.elem);
+                if (str.eq(eb, "bool")) {        // 1 byte here, a uint there
+                    three = 1;
+                    vt.add("bool");
+                    eb.clear();
+                    eb.add("uint");
+                    info.conv = 2;
+                } else if (gl_wide(r.elem) || (is_integer(eb_base) && base_size(eb_base) == 8)) {
+                    // size_t, long: 8 bytes here, 4 there (each item's low
+                    // 4 bytes; back: widened)
+                    info.conv = base_signed(eb_base) || gpu_size_type(r.elem) == 2 ? 4 : 1;
                 }
             }
             bool ro = r.elem && (r.elem.quals & TQ_CONST);
@@ -1278,33 +1335,69 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             bufs.add(" v_");
             bufs.add(pn);
             bufs.add("[]; };\n");
-            if (three) {
-                str.Str et = eb;
-                const char *vt = str.eq(et, "float") ? "vec3" : str.eq(et, "int") ? "ivec3" : "uvec3";
-                helpers.add(str.from_c(vt));
+            if (three == 1) {                    // bool
+                helpers.add("bool cl_get_v_");
+                helpers.add(pn);
+                helpers.add("(uint i) { return v_");
+                helpers.add(pn);
+                helpers.add("[i] != 0u; }\n");
+                if (!ro) {
+                    helpers.add("void cl_set_v_");
+                    helpers.add(pn);
+                    helpers.add("(uint i, bool x) { v_");
+                    helpers.add(pn);
+                    helpers.add("[i] = x ? 1u : 0u; }\n");
+                }
+            } else if (three) {                  // vec3, matCx3: scalars
+                helpers.add(vt);
                 helpers.add(" cl_get_v_");
                 helpers.add(pn);
                 helpers.add("(uint i) { return ");
-                helpers.add(str.from_c(vt));
-                helpers.add("(v_");
-                helpers.add(pn);
-                helpers.add("[3u * i], v_");
-                helpers.add(pn);
-                helpers.add("[3u * i + 1u], v_");
-                helpers.add(pn);
-                helpers.add("[3u * i + 2u]); }\n");
+                helpers.add(vt);
+                helpers.push('(');
+                for (int j = 0; j < three; j++) {
+                    if (j) helpers.add(", ");
+                    helpers.add("v_");
+                    helpers.add(pn);
+                    helpers.push('[');
+                    helpers.add_int(three);
+                    helpers.add("u * i");
+                    if (j) {
+                        helpers.add(" + ");
+                        helpers.add_int(j);
+                        helpers.push('u');
+                    }
+                    helpers.push(']');
+                }
+                helpers.add("); }\n");
                 if (!ro) {
                     helpers.add("void cl_set_v_");
                     helpers.add(pn);
                     helpers.add("(uint i, ");
-                    helpers.add(str.from_c(vt));
-                    helpers.add(" x) { v_");
-                    helpers.add(pn);
-                    helpers.add("[3u * i] = x.x; v_");
-                    helpers.add(pn);
-                    helpers.add("[3u * i + 1u] = x.y; v_");
-                    helpers.add(pn);
-                    helpers.add("[3u * i + 2u] = x.z; }\n");
+                    helpers.add(vt);
+                    helpers.add(" x) {");
+                    static const char *const xyz[3] = {".x", ".y", ".z"};
+                    for (int j = 0; j < three; j++) {
+                        helpers.add(" v_");
+                        helpers.add(pn);
+                        helpers.push('[');
+                        helpers.add_int(three);
+                        helpers.add("u * i");
+                        if (j) {
+                            helpers.add(" + ");
+                            helpers.add_int(j);
+                            helpers.push('u');
+                        }
+                        helpers.add("] = x");
+                        if (three > 3) {
+                            helpers.push('[');
+                            helpers.add_int(j / 3);
+                            helpers.push(']');
+                        }
+                        helpers.add(str.from_c(xyz[j % 3]));
+                        helpers.push(';');
+                    }
+                    helpers.add(" }\n");
                 }
             }
             g.buf_param.push(p);

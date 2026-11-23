@@ -1,0 +1,66 @@
+// needs: gpu
+// Slices whose items have another size on the GPU: bool (a uint there),
+// size_t and ptrdiff_t (4 bytes there), matrices of vec3 columns (our
+// 12-byte columns, std430's 16). Each kernel checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <stddef.h>
+
+void flags(size_t i, const bool in[..], bool out[..], size_t count[..], ptrdiff_t diff[..]) {
+    out[i] = !in[i] || i == 2;
+    count[i] = count[i] * 3 + in.len + out.len;
+    diff[i] = diff[i] - (ptrdiff_t)i * 5;
+}
+
+void mats(size_t i, const vec.mat3 m[..], const vec.vec3 v[..], vec.vec3 out[..], vec.mat3 mo[..],
+          [2, 3]vec.mat two[..]) {
+    out[i] = m[i] @ v[i];
+    mo[i] = m[i] * m[i];
+    if (mo.len > 1) mo[i] = mo[i] * 2.0f;
+    two[i] = two[i] * (float)(i + 1);
+}
+
+int main() {
+    bool in[5] = {true, false, false, true, false}, g_out[5], c_out[5];
+    size_t g_cnt[5] = {1, 2, 3, 4000000000u, 5}, c_cnt[5] = {1, 2, 3, 4000000000u, 5};
+    ptrdiff_t g_df[5] = {-1, 7, -100, 3, 0}, c_df[5] = {-1, 7, -100, 3, 0};
+    bool ran = gpu.run(5, flags, {gpu.INDEX, in, g_out, g_cnt, g_df});
+    for (size_t i = 0; i < 5; i++) flags(i, in, c_out, c_cnt, c_df);
+    bool same = ran;
+    for (size_t i = 0; i < 5; i++) same = same && g_out[i] == c_out[i] && g_df[i] == c_df[i];
+    // (4000000000 * 3 doesn't fit in 32 bits: only the others are the same)
+    for (size_t i = 0; i < 5; i++) same = same && (i == 3 || g_cnt[i] == c_cnt[i]);
+    printf("flags: %s; count[3] on the GPU: %zu (32 bits there)\n",
+           !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT", g_cnt[3]);
+
+    vec.mat3 m[2] = {[3]vec.identity(), [3]vec.identity()};
+    m[1].col[0].y = 2;
+    m[1].col[2].x = -1;
+    vec.vec3 v[2] = {{1, 2, 3}, {4, 5, 6}}, g_v[2], c_v[2];
+    vec.mat3 g_mo[2], c_mo[2];
+    [2, 3]vec.mat g_two[2], c_two[2];
+    for (int k = 0; k < 2; k++) {
+        for (int c = 0; c < 2; c++) {
+            g_two[k].col[c] = c_two[k].col[c] = (vec.vec3){(float)c, 1, (float)k};
+        }
+    }
+    ran = gpu.run(2, mats, {gpu.INDEX, m, v, g_v, g_mo, g_two});
+    for (size_t i = 0; i < 2; i++) mats(i, m, v, c_v, c_mo, c_two);
+    same = ran;
+    for (int k = 0; k < 2; k++) {
+        for (int c = 0; c < 3; c++) {
+            same = same && g_mo[k].col[c] == c_mo[k].col[c];
+            if (c < 2) same = same && g_two[k].col[c] == c_two[k].col[c];
+        }
+        same = same && g_v[k] == c_v[k];
+    }
+    printf("mats: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    printf("flags:");
+    for (size_t i = 0; i < 5; i++) printf(" %d/%zu/%td", c_out[i], c_cnt[i], c_df[i]);
+    printf("\nmats: %g %g %g / %g %g %g\n", c_v[1].x, c_v[1].y, c_v[1].z, c_mo[1].col[0].x,
+           c_mo[1].col[0].y, c_two[1].col[1].x);
+    gpu.close();
+    return 0;
+}

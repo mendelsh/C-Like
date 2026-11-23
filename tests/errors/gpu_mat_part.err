@@ -1,0 +1,2 @@
+tests/errors/gpu_mat_part.c-l:5:19: error: can't run on the GPU: setting a part of a matrix slice's item (not on the GPU yet: set the whole matrix)
+tests/errors/gpu_mat_part.c-l:9:5: note: on the GPU because of this gpu.run: k
