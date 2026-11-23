@@ -384,30 +384,58 @@ static {
     }
 
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
-    // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static).
-    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv) {
+    // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
+    // args: each argument's kind and place (glsl.c-l), push_size.
+    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv,
+                          const GpuArg args[..], size_t push_size) {
         ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
         str.Str fname = m.tokens[func.name].text;
-        str.Buf head = {};
-        defer head.free();
-        head.add("&(cl_module_std_gpu_Kernel){ \"");
-        head.add(fname);
-        head.add("\", ");
-        head.add_uint(items.kids.len);
-        head.add(", ");
-        if (!spv.len) head.add("NULL");
+        TText head = {};
+        defer head.text.free();
+        tt_add(&head, "&(cl_module_std_gpu_Kernel){ \"");
+        tt_add(&head, fname);
+        tt_add(&head, "\", ");
+        head.text.add_uint(items.kids.len);
+        tt_add(&head, ", ");
+        if (!spv.len) tt_add(&head, "NULL");
         for (size_t i = 0; i < spv.len; i++) {
-            if (i % 64 == 0) head.add(i ? "\" \"" : "\"");
+            if (i % 64 == 0) tt_add(&head, i ? "\" \"" : "\"");
             char hex[8];
             snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
-            head.add(str.from_c(hex));
+            tt_add(&head, str.from_c(hex));
         }
-        if (spv.len) head.push('"');
-        head.add(", ");
-        head.add_uint(spv.len);
-        head.add(" }, ");
+        if (spv.len) head.text.push('"');
+        tt_add(&head, ", ");
+        head.text.add_uint(spv.len);
+        // each argument: { kind, sizeof (a slice's item, a value), offset, conv, cols }
+        tt_add(&head, ", (const cl_module_std_gpu_Param[]){ ");
+        for (size_t k = 0; k < args.len; k++) {
+            if (k) tt_add(&head, ", ");
+            tt_add(&head, "{ ");
+            head.text.add_int(args[k].kind);
+            tt_add(&head, ", ");
+            Type *pt = param_at(m, func.name, k);
+            Type *r = real(pt);
+            if (args[k].kind == 0) {
+                tt_add(&head, "0");
+            } else {
+                tt_add(&head, "sizeof(");
+                tt_type(&head, args[k].kind == 3 ? pt : r.elem);
+                tt_add(&head, ")");
+            }
+            tt_add(&head, ", ");
+            head.text.add_uint(args[k].offset);
+            tt_add(&head, ", ");
+            head.text.add_int(args[k].conv);
+            tt_add(&head, ", ");
+            head.text.add_uint(args[k].cols);
+            tt_add(&head, " }");
+        }
+        tt_add(&head, " }, ");
+        head.text.add_uint(push_size);
+        tt_add(&head, " }, ");
         tw_set(w, callee.first, "cl_module_std_gpu_launch");
-        tw_wrap(w, count.first, head, "");
+        wrap_typed(w, count.first, &head, NULL);
         for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
         tw_set(w, items.first, "(void *[]){");
         for (size_t k = 0; k < items.kids.len; k++) {
@@ -529,16 +557,19 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     if (c.failed) return true;
     // the GLSL (step 2b: made into SPIR-V)
     [bool]list.List is_index = {};
+    [GpuArg]list.List args = {};
+    size_t push_size = 0;
     str.Buf glsl = {};
     defer {
         is_index.free();
+        args.free();
         glsl.free();
     }
     for (size_t k = 0; k < items.kids.len; k++) {
         bool here = gpu_axis(w.f, items.kids[k]) == 0;
         is_index.push(here);
     }
-    if (!gpu_glsl(&c, m, item, is_index, &glsl)) return true;
+    if (!gpu_glsl(&c, m, item, is_index, &glsl, &args, &push_size)) return true;
     const text.Token *at = &w.toks[callee.first];
     char where[300];
     snprintf(where, sizeof where, "// gpu.run(..., %.*s, ...) at %.*s:%u\n", (int)fname.len, fname.ptr,
@@ -556,6 +587,6 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, m, item, spv);
+    gpu_write_launch(w, n, m, item, spv, args, push_size);
     return true;
 }

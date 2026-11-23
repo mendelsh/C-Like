@@ -14,17 +14,34 @@
 // the CPU). gpu.run's { } is its arguments, checked like a call's, with
 // gpu.INDEX where the item's index goes (in any place; in two places,
 // both get it). const slices go to the GPU; other slices go there and
-// come back; values (numbers, vectors, structs of them) go to every item. clc checks the function
-// and everything it calls for what the GPU can't do: pointers, the heap,
-// C's library (printf, malloc; std/math and std/vec are fine), globals
-// that aren't const, recursion, function pointers, strings, goto.
+// come back; values (numbers, bool, vectors, float matrices) go to every
+// item. clc checks the function and everything it calls for what the GPU
+// can't do: pointers, the heap, C's library (printf, malloc; std/math and
+// std/vec are fine), globals that aren't const, recursion, function
+// pointers, strings, goto. clc -print-glsl shows the GPU's code.
 //
 // gpu.run is false if it couldn't run (no Vulkan, no GPU, no memory):
 // gpu.why() says why. It never runs the items on the CPU instead.
 //
-// (Being built, see plan.c-l, GPU compute: gpu.run is checked and
-// written now, but not run yet: it says so in gpu.why().)
+//     gpu.device()        the GPU's name ("" before the first gpu.run)
+//     gpu.close()         frees what gpu.run keeps (the next one starts again)
+//
+// The GPU: a discrete one first, then an integrated one, then any other
+// (CLC_GPU=name picks the one whose name has it: CLC_GPU=llvmpipe is
+// Mesa's lavapipe, on the CPU). Vulkan is loaded when gpu.run first runs
+// (libvulkan.so.1, vulkan-1.dll): no Vulkan is needed to build. Each
+// gpu.run copies its slices in, runs, waits and copies them back
+// (immediate mode); one thread at a time.
 #module gpu
+
+#import std/list
+#import c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
 
 // Where the item's index goes in gpu.run's { } (X: the same as INDEX;
 // Y, Z for 2D / 3D later). Only there: clc says so elsewhere.
@@ -35,31 +52,1014 @@ enum Place {
     Z = -2000003,
 };
 
-// gpu.run(n, f, { ... }) as clc writes it (not called by hand).
+// --- what clc writes a gpu.run call as (not used by hand) ---
+
+// One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
+// back), 2 a const slice (there only), 3 a value (a push constant).
+// conv (a value): 0 as it is, 1 an integer of size bytes (size_t, long:
+// its low 4 bytes, little-endian), 2 a bool (as 4 bytes), 3 a matrix of
+// vec3 columns (cols of them: 12 bytes each here, 16 there).
+struct Param {
+    int kind;
+    size_t size;                 // a slice's item size, a value's size (bytes, in C)
+    unsigned offset;             // a value's place in the push constants
+    int conv;
+    int cols;
+};
+
 struct Kernel {
     const char *name;            // the function's name
     int count;                   // how many arguments (gpu.INDEX's: NULL in args)
     const char *spirv;           // its SPIR-V (made by glslc when clc ran)
     size_t spirv_len;            // (bytes)
+    const Param *params;         // count of them
+    unsigned push_size;          // the push constants' bytes (uint n first)
 };
 
 static {
-    const char *last_why = "";
+
+    // --- Vulkan: the part gpu.run uses, with vulkan_core.h's layouts
+    // (tests/gpu_vulkan_abi checks them against the header) ---
+
+    typedef uint32_t VkFlags;
+    typedef uint32_t VkBool32;
+    typedef uint64_t VkDeviceSize;
+    typedef int VkResult;
+    typedef void *VkInstance;            // (dispatchable handles: pointers)
+    typedef void *VkPhysicalDevice;
+    typedef void *VkDevice;
+    typedef void *VkQueue;
+    typedef void *VkCommandBuffer;
+    typedef uint64_t VkBuffer;           // (the others: 64-bit everywhere)
+    typedef uint64_t VkDeviceMemory;
+    typedef uint64_t VkShaderModule;
+    typedef uint64_t VkDescriptorSetLayout;
+    typedef uint64_t VkPipelineLayout;
+    typedef uint64_t VkPipeline;
+    typedef uint64_t VkPipelineCache;
+    typedef uint64_t VkDescriptorPool;
+    typedef uint64_t VkDescriptorSet;
+    typedef uint64_t VkCommandPool;
+    typedef uint64_t VkFence;
+    typedef uint64_t VkSemaphore;
+
+    struct VkApplicationInfo {
+        int sType;
+        const void *pNext;
+        const char *pApplicationName;
+        uint32_t applicationVersion;
+        const char *pEngineName;
+        uint32_t engineVersion;
+        uint32_t apiVersion;
+    };
+
+    struct VkInstanceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        const VkApplicationInfo *pApplicationInfo;
+        uint32_t enabledLayerCount;
+        const char *const *ppEnabledLayerNames;
+        uint32_t enabledExtensionCount;
+        const char *const *ppEnabledExtensionNames;
+    };
+
+    // VkPhysicalDeviceProperties: only its start is read (it is 824 bytes;
+    // the call gets 2048)
+    struct VkPhysicalDevicePropertiesStart {
+        uint32_t apiVersion;
+        uint32_t driverVersion;
+        uint32_t vendorID;
+        uint32_t deviceID;
+        int deviceType;
+        char deviceName[256];
+    };
+
+    struct VkExtent3D {
+        uint32_t width;
+        uint32_t height;
+        uint32_t depth;
+    };
+
+    struct VkQueueFamilyProperties {
+        VkFlags queueFlags;
+        uint32_t queueCount;
+        uint32_t timestampValidBits;
+        VkExtent3D minImageTransferGranularity;
+    };
+
+    struct VkMemoryType {
+        VkFlags propertyFlags;
+        uint32_t heapIndex;
+    };
+
+    struct VkMemoryHeap {
+        VkDeviceSize size;
+        VkFlags flags;
+    };
+
+    struct VkPhysicalDeviceMemoryProperties {
+        uint32_t memoryTypeCount;
+        VkMemoryType memoryTypes[32];
+        uint32_t memoryHeapCount;
+        VkMemoryHeap memoryHeaps[16];
+    };
+
+    struct VkDeviceQueueCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueFamilyIndex;
+        uint32_t queueCount;
+        const float *pQueuePriorities;
+    };
+
+    struct VkDeviceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueCreateInfoCount;
+        const VkDeviceQueueCreateInfo *pQueueCreateInfos;
+        uint32_t enabledLayerCount;
+        const char *const *ppEnabledLayerNames;
+        uint32_t enabledExtensionCount;
+        const char *const *ppEnabledExtensionNames;
+        const void *pEnabledFeatures;
+    };
+
+    struct VkBufferCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkDeviceSize size;
+        VkFlags usage;
+        int sharingMode;
+        uint32_t queueFamilyIndexCount;
+        const uint32_t *pQueueFamilyIndices;
+    };
+
+    struct VkMemoryRequirements {
+        VkDeviceSize size;
+        VkDeviceSize alignment;
+        uint32_t memoryTypeBits;
+    };
+
+    struct VkMemoryAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkDeviceSize allocationSize;
+        uint32_t memoryTypeIndex;
+    };
+
+    struct VkShaderModuleCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        size_t codeSize;
+        const uint32_t *pCode;
+    };
+
+    struct VkDescriptorSetLayoutBinding {
+        uint32_t binding;
+        int descriptorType;
+        uint32_t descriptorCount;
+        VkFlags stageFlags;
+        const void *pImmutableSamplers;
+    };
+
+    struct VkDescriptorSetLayoutCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t bindingCount;
+        const VkDescriptorSetLayoutBinding *pBindings;
+    };
+
+    struct VkPushConstantRange {
+        VkFlags stageFlags;
+        uint32_t offset;
+        uint32_t size;
+    };
+
+    struct VkPipelineLayoutCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t setLayoutCount;
+        const VkDescriptorSetLayout *pSetLayouts;
+        uint32_t pushConstantRangeCount;
+        const VkPushConstantRange *pPushConstantRanges;
+    };
+
+    struct VkPipelineShaderStageCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkFlags stage;
+        VkShaderModule module;
+        const char *pName;
+        const void *pSpecializationInfo;
+    };
+
+    struct VkComputePipelineCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkPipelineShaderStageCreateInfo stage;
+        VkPipelineLayout layout;
+        VkPipeline basePipelineHandle;
+        int32_t basePipelineIndex;
+    };
+
+    struct VkDescriptorPoolSize {
+        int type;
+        uint32_t descriptorCount;
+    };
+
+    struct VkDescriptorPoolCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t maxSets;
+        uint32_t poolSizeCount;
+        const VkDescriptorPoolSize *pPoolSizes;
+    };
+
+    struct VkDescriptorSetAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkDescriptorPool descriptorPool;
+        uint32_t descriptorSetCount;
+        const VkDescriptorSetLayout *pSetLayouts;
+    };
+
+    struct VkDescriptorBufferInfo {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        VkDeviceSize range;
+    };
+
+    struct VkWriteDescriptorSet {
+        int sType;
+        const void *pNext;
+        VkDescriptorSet dstSet;
+        uint32_t dstBinding;
+        uint32_t dstArrayElement;
+        uint32_t descriptorCount;
+        int descriptorType;
+        const void *pImageInfo;
+        const VkDescriptorBufferInfo *pBufferInfo;
+        const void *pTexelBufferView;
+    };
+
+    struct VkCommandPoolCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueFamilyIndex;
+    };
+
+    struct VkCommandBufferAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkCommandPool commandPool;
+        int level;
+        uint32_t commandBufferCount;
+    };
+
+    struct VkCommandBufferBeginInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        const void *pInheritanceInfo;
+    };
+
+    struct VkMemoryBarrier {
+        int sType;
+        const void *pNext;
+        VkFlags srcAccessMask;
+        VkFlags dstAccessMask;
+    };
+
+    struct VkSubmitInfo {
+        int sType;
+        const void *pNext;
+        uint32_t waitSemaphoreCount;
+        const VkSemaphore *pWaitSemaphores;
+        const VkFlags *pWaitDstStageMask;
+        uint32_t commandBufferCount;
+        const VkCommandBuffer *pCommandBuffers;
+        uint32_t signalSemaphoreCount;
+        const VkSemaphore *pSignalSemaphores;
+    };
+
+    struct VkFenceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+    };
+
+    // VkStructureType values
+    #define ST_APPLICATION_INFO 0
+    #define ST_INSTANCE_CREATE_INFO 1
+    #define ST_DEVICE_QUEUE_CREATE_INFO 2
+    #define ST_DEVICE_CREATE_INFO 3
+    #define ST_SUBMIT_INFO 4
+    #define ST_MEMORY_ALLOCATE_INFO 5
+    #define ST_FENCE_CREATE_INFO 8
+    #define ST_BUFFER_CREATE_INFO 12
+    #define ST_SHADER_MODULE_CREATE_INFO 16
+    #define ST_PIPELINE_SHADER_STAGE_CREATE_INFO 18
+    #define ST_COMPUTE_PIPELINE_CREATE_INFO 29
+    #define ST_PIPELINE_LAYOUT_CREATE_INFO 30
+    #define ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO 32
+    #define ST_DESCRIPTOR_POOL_CREATE_INFO 33
+    #define ST_DESCRIPTOR_SET_ALLOCATE_INFO 34
+    #define ST_WRITE_DESCRIPTOR_SET 35
+    #define ST_COMMAND_POOL_CREATE_INFO 39
+    #define ST_COMMAND_BUFFER_ALLOCATE_INFO 40
+    #define ST_COMMAND_BUFFER_BEGIN_INFO 42
+    #define ST_MEMORY_BARRIER 46
+    // other values
+    #define API_1_1 ((1u << 22) | (1u << 12))
+    #define QUEUE_COMPUTE 0x2u
+    #define MEMORY_DEVICE_LOCAL 0x1u
+    #define MEMORY_HOST_VISIBLE 0x2u
+    #define MEMORY_HOST_COHERENT 0x4u
+    #define BUFFER_USAGE_STORAGE 0x20u
+    #define DESCRIPTOR_STORAGE_BUFFER 7
+    #define STAGE_COMPUTE 0x20u
+    #define BIND_POINT_COMPUTE 1
+    #define PIPELINE_DISPATCH_BASE 0x10u
+    #define POOL_RESET_COMMAND_BUFFER 0x2u
+    #define BEGIN_ONE_TIME 0x1u
+    #define PIPE_STAGE_COMPUTE 0x800u
+    #define PIPE_STAGE_HOST 0x4000u
+    #define ACCESS_SHADER_WRITE 0x40u
+    #define ACCESS_HOST_READ 0x2000u
+    #define TYPE_INTEGRATED 1
+    #define TYPE_DISCRETE 2
+    #define TYPE_VIRTUAL 3
+    #define TYPE_CPU 4
+
+    typedef void (*PfnVoid)(void);
+    typedef PfnVoid (*PfnGetInstanceProcAddr)(VkInstance, const char *);
+    typedef VkResult (*PfnCreateInstance)(const VkInstanceCreateInfo *, const void *, VkInstance *);
+    typedef void (*PfnDestroyInstance)(VkInstance, const void *);
+    typedef VkResult (*PfnEnumeratePhysicalDevices)(VkInstance, uint32_t *, VkPhysicalDevice *);
+    typedef void (*PfnGetPhysicalDeviceProperties)(VkPhysicalDevice, void *);
+    typedef void (*PfnGetPhysicalDeviceQueueFamilyProperties)(VkPhysicalDevice, uint32_t *,
+                                                              VkQueueFamilyProperties *);
+    typedef void (*PfnGetPhysicalDeviceMemoryProperties)(VkPhysicalDevice,
+                                                         VkPhysicalDeviceMemoryProperties *);
+    typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
+                                        VkDevice *);
+    typedef PfnVoid (*PfnGetDeviceProcAddr)(VkDevice, const char *);
+    typedef void (*PfnDestroyDevice)(VkDevice, const void *);
+    typedef void (*PfnGetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue *);
+    typedef VkResult (*PfnCreateBuffer)(VkDevice, const VkBufferCreateInfo *, const void *, VkBuffer *);
+    typedef void (*PfnDestroyBuffer)(VkDevice, VkBuffer, const void *);
+    typedef void (*PfnGetBufferMemoryRequirements)(VkDevice, VkBuffer, VkMemoryRequirements *);
+    typedef VkResult (*PfnAllocateMemory)(VkDevice, const VkMemoryAllocateInfo *, const void *,
+                                          VkDeviceMemory *);
+    typedef void (*PfnFreeMemory)(VkDevice, VkDeviceMemory, const void *);
+    typedef VkResult (*PfnBindBufferMemory)(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize);
+    typedef VkResult (*PfnMapMemory)(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags,
+                                     void **);
+    typedef VkResult (*PfnCreateShaderModule)(VkDevice, const VkShaderModuleCreateInfo *, const void *,
+                                              VkShaderModule *);
+    typedef void (*PfnDestroyShaderModule)(VkDevice, VkShaderModule, const void *);
+    typedef VkResult (*PfnCreateDescriptorSetLayout)(VkDevice, const VkDescriptorSetLayoutCreateInfo *,
+                                                     const void *, VkDescriptorSetLayout *);
+    typedef void (*PfnDestroyDescriptorSetLayout)(VkDevice, VkDescriptorSetLayout, const void *);
+    typedef VkResult (*PfnCreatePipelineLayout)(VkDevice, const VkPipelineLayoutCreateInfo *,
+                                                const void *, VkPipelineLayout *);
+    typedef void (*PfnDestroyPipelineLayout)(VkDevice, VkPipelineLayout, const void *);
+    typedef VkResult (*PfnCreateComputePipelines)(VkDevice, VkPipelineCache, uint32_t,
+                                                  const VkComputePipelineCreateInfo *, const void *,
+                                                  VkPipeline *);
+    typedef void (*PfnDestroyPipeline)(VkDevice, VkPipeline, const void *);
+    typedef VkResult (*PfnCreateDescriptorPool)(VkDevice, const VkDescriptorPoolCreateInfo *,
+                                                const void *, VkDescriptorPool *);
+    typedef void (*PfnDestroyDescriptorPool)(VkDevice, VkDescriptorPool, const void *);
+    typedef VkResult (*PfnAllocateDescriptorSets)(VkDevice, const VkDescriptorSetAllocateInfo *,
+                                                  VkDescriptorSet *);
+    typedef void (*PfnUpdateDescriptorSets)(VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t,
+                                            const void *);
+    typedef VkResult (*PfnCreateCommandPool)(VkDevice, const VkCommandPoolCreateInfo *, const void *,
+                                             VkCommandPool *);
+    typedef void (*PfnDestroyCommandPool)(VkDevice, VkCommandPool, const void *);
+    typedef VkResult (*PfnAllocateCommandBuffers)(VkDevice, const VkCommandBufferAllocateInfo *,
+                                                  VkCommandBuffer *);
+    typedef VkResult (*PfnResetCommandBuffer)(VkCommandBuffer, VkFlags);
+    typedef VkResult (*PfnBeginCommandBuffer)(VkCommandBuffer, const VkCommandBufferBeginInfo *);
+    typedef VkResult (*PfnEndCommandBuffer)(VkCommandBuffer);
+    typedef void (*PfnCmdBindPipeline)(VkCommandBuffer, int, VkPipeline);
+    typedef void (*PfnCmdBindDescriptorSets)(VkCommandBuffer, int, VkPipelineLayout, uint32_t, uint32_t,
+                                             const VkDescriptorSet *, uint32_t, const uint32_t *);
+    typedef void (*PfnCmdPushConstants)(VkCommandBuffer, VkPipelineLayout, VkFlags, uint32_t, uint32_t,
+                                        const void *);
+    typedef void (*PfnCmdDispatch)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
+    typedef void (*PfnCmdDispatchBase)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t,
+                                       uint32_t, uint32_t);
+    typedef void (*PfnCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t,
+                                          const VkMemoryBarrier *, uint32_t, const void *, uint32_t,
+                                          const void *);
+    typedef VkResult (*PfnCreateFence)(VkDevice, const VkFenceCreateInfo *, const void *, VkFence *);
+    typedef void (*PfnDestroyFence)(VkDevice, VkFence, const void *);
+    typedef VkResult (*PfnResetFences)(VkDevice, uint32_t, const VkFence *);
+    typedef VkResult (*PfnWaitForFences)(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
+    typedef VkResult (*PfnQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
+
+    struct Vk {
+        PfnGetInstanceProcAddr GetInstanceProcAddr;
+        PfnCreateInstance CreateInstance;
+        PfnDestroyInstance DestroyInstance;
+        PfnEnumeratePhysicalDevices EnumeratePhysicalDevices;
+        PfnGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
+        PfnGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
+        PfnGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
+        PfnCreateDevice CreateDevice;
+        PfnGetDeviceProcAddr GetDeviceProcAddr;
+        PfnDestroyDevice DestroyDevice;
+        PfnGetDeviceQueue GetDeviceQueue;
+        PfnCreateBuffer CreateBuffer;
+        PfnDestroyBuffer DestroyBuffer;
+        PfnGetBufferMemoryRequirements GetBufferMemoryRequirements;
+        PfnAllocateMemory AllocateMemory;
+        PfnFreeMemory FreeMemory;
+        PfnBindBufferMemory BindBufferMemory;
+        PfnMapMemory MapMemory;
+        PfnCreateShaderModule CreateShaderModule;
+        PfnDestroyShaderModule DestroyShaderModule;
+        PfnCreateDescriptorSetLayout CreateDescriptorSetLayout;
+        PfnDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
+        PfnCreatePipelineLayout CreatePipelineLayout;
+        PfnDestroyPipelineLayout DestroyPipelineLayout;
+        PfnCreateComputePipelines CreateComputePipelines;
+        PfnDestroyPipeline DestroyPipeline;
+        PfnCreateDescriptorPool CreateDescriptorPool;
+        PfnDestroyDescriptorPool DestroyDescriptorPool;
+        PfnAllocateDescriptorSets AllocateDescriptorSets;
+        PfnUpdateDescriptorSets UpdateDescriptorSets;
+        PfnCreateCommandPool CreateCommandPool;
+        PfnDestroyCommandPool DestroyCommandPool;
+        PfnAllocateCommandBuffers AllocateCommandBuffers;
+        PfnResetCommandBuffer ResetCommandBuffer;
+        PfnBeginCommandBuffer BeginCommandBuffer;
+        PfnEndCommandBuffer EndCommandBuffer;
+        PfnCmdBindPipeline CmdBindPipeline;
+        PfnCmdBindDescriptorSets CmdBindDescriptorSets;
+        PfnCmdPushConstants CmdPushConstants;
+        PfnCmdDispatch CmdDispatch;
+        PfnCmdDispatchBase CmdDispatchBase;     // (Vulkan 1.1; NULL: one dispatch only)
+        PfnCmdPipelineBarrier CmdPipelineBarrier;
+        PfnCreateFence CreateFence;
+        PfnDestroyFence DestroyFence;
+        PfnResetFences ResetFences;
+        PfnWaitForFences WaitForFences;
+        PfnQueueSubmit QueueSubmit;
+    };
+
+    // A kernel made into a pipeline (once).
+    struct Pipe {
+        const char *spirv;
+        size_t len;
+        uint32_t buffers;
+        VkShaderModule module;
+        VkDescriptorSetLayout set_layout;
+        VkPipelineLayout layout;
+        VkPipeline pipeline;
+    };
+
+    // --- the state: the GPU, made the first time ---
+    bool tried;                  // start ran
+    bool ready;                  // and the GPU is there
+    char why_text[600];
+    char start_why[600];         // why start failed (kept: each gpu.run says it)
+    void *lib;
+    Vk vk;
+    VkInstance instance;
+    VkPhysicalDevice phys;
+    VkDevice dev;
+    VkQueue queue;
+    uint32_t family;
+    VkPhysicalDeviceMemoryProperties memory;
+    VkCommandPool pool;
+    VkCommandBuffer cmd;
+    VkFence fence;
+    char device_name[256];
+    typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
+    Pipes pipes;
+
+    bool fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "%s", what);
+        return false;
+    }
+
+    bool fail_vk(const char *what, VkResult r) {
+        snprintf(why_text, sizeof why_text, "%s (Vulkan error %d)", what, r);
+        return false;
+    }
+
+    #if defined(_WIN32)
+    // Windows: no windows.h (its macros, near, far, min, ERROR, would come
+    // into every program that imports std/gpu: one C file): kernel32's
+    // import entries, linked into every program, hold the two functions.
+    extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+    typedef void *(*LoadLibrary_f)(const char *);
+    typedef PfnVoid (*GetProcAddress_f)(void *, const char *);
+    #endif
+
+    void *load_lib() {
+    #if defined(_WIN32) && !defined(_WIN64)
+        return NULL;                             // (32-bit Windows: not yet)
+    #elif defined(_WIN32)
+        LoadLibrary_f load;
+        void *at = c.__imp_LoadLibraryA;
+        memcpy(&load, &at, sizeof load);
+        return load("vulkan-1.dll");
+    #elif defined(__APPLE__)
+        void *h = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+        return h ? h : dlopen("libMoltenVK.dylib", RTLD_NOW | RTLD_LOCAL);
+    #else
+        void *h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        return h ? h : dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    #endif
+    }
+
+    PfnVoid lib_function(const char *name) {
+        PfnVoid f = NULL;
+    #if defined(_WIN32)
+        GetProcAddress_f get;
+        void *at = c.__imp_GetProcAddress;
+        memcpy(&get, &at, sizeof get);
+        f = get(lib, name);
+    #else
+        void *p = dlsym(lib, name);
+        memcpy(&f, &p, sizeof f);
+    #endif
+        return f;
+    }
+
+    // Does name have part in it (ASCII, any case)?
+    bool has_part(const char *name, const char *part) {
+        size_t n = strlen(part);
+        for (const char *s = name; *s; s++) {
+            size_t k = 0;
+            while (k < n && s[k] && (s[k] | 32) == (part[k] | 32)) k++;
+            if (k == n) return true;
+        }
+        return false;
+    }
+
+    #define INSTANCE_FN(name) vk.name = (Pfn##name)vk.GetInstanceProcAddr(instance, "vk" #name)
+    #define DEVICE_FN(name) vk.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
+
+    // The GPU, the first time (later: what it was).
+    bool start() {
+        if (tried) {
+            if (!ready) snprintf(why_text, sizeof why_text, "%s", start_why);
+            return ready;
+        }
+        tried = true;
+        ready = start_now();
+        if (!ready) snprintf(start_why, sizeof start_why, "%s", why_text);
+        return ready;
+    }
+
+    bool start_now() {
+        lib = load_lib();
+        if (!lib) return fail("no Vulkan: its library (libvulkan.so.1, vulkan-1.dll) isn't there");
+        PfnVoid g = lib_function("vkGetInstanceProcAddr");
+        if (!g) return fail("no Vulkan: vkGetInstanceProcAddr isn't in its library");
+        vk.GetInstanceProcAddr = (PfnGetInstanceProcAddr)g;
+        INSTANCE_FN(CreateInstance);
+        if (!vk.CreateInstance) return fail("no Vulkan: vkCreateInstance isn't there");
+        VkApplicationInfo app = {};
+        app.sType = ST_APPLICATION_INFO;
+        app.pApplicationName = "c-like";
+        app.pEngineName = "std/gpu";
+        app.apiVersion = API_1_1;
+        VkInstanceCreateInfo ici = {};
+        ici.sType = ST_INSTANCE_CREATE_INFO;
+        ici.pApplicationInfo = &app;
+        VkResult r = vk.CreateInstance(&ici, NULL, &instance);
+        if (r) return fail_vk("no Vulkan: it didn't start (no driver?)", r);
+        INSTANCE_FN(DestroyInstance);
+        INSTANCE_FN(EnumeratePhysicalDevices);
+        INSTANCE_FN(GetPhysicalDeviceProperties);
+        INSTANCE_FN(GetPhysicalDeviceQueueFamilyProperties);
+        INSTANCE_FN(GetPhysicalDeviceMemoryProperties);
+        INSTANCE_FN(CreateDevice);
+        INSTANCE_FN(GetDeviceProcAddr);
+        VkPhysicalDevice devs[16];
+        uint32_t count = 16;
+        r = vk.EnumeratePhysicalDevices(instance, &count, devs);
+        if ((r && r != 5) || !count) return fail("no GPU: Vulkan found none");   // (5: VK_INCOMPLETE)
+        // which one: CLC_GPU=part of its name, else discrete, integrated,
+        // virtual, CPU, other (and one that computes)
+        const char *want = getenv("CLC_GPU");
+        if (want && !*want) want = NULL;
+        int best = -1, best_score = -1;
+        uint32_t best_family = 0;
+        for (uint32_t d = 0; d < count; d++) {
+            uint64_t props[256];
+            memset(props, 0, sizeof props);
+            vk.GetPhysicalDeviceProperties(devs[d], props);
+            const VkPhysicalDevicePropertiesStart *p = (const VkPhysicalDevicePropertiesStart *)props;
+            VkQueueFamilyProperties fams[16];
+            uint32_t nf = 16;
+            vk.GetPhysicalDeviceQueueFamilyProperties(devs[d], &nf, fams);
+            int fam = -1;
+            for (uint32_t f = 0; f < nf && fam < 0; f++) {
+                if (fams[f].queueFlags & QUEUE_COMPUTE) fam = (int)f;
+            }
+            if (fam < 0) continue;
+            int score = p.deviceType == TYPE_DISCRETE ? 5 : p.deviceType == TYPE_INTEGRATED ? 4 :
+                        p.deviceType == TYPE_VIRTUAL ? 3 : p.deviceType == TYPE_CPU ? 2 : 1;
+            if (want) score = has_part(p.deviceName, want) ? 10 : -1;
+            if (score > best_score) {
+                best = (int)d;
+                best_score = score;
+                best_family = (uint32_t)fam;
+                snprintf(device_name, sizeof device_name, "%.255s", p.deviceName);
+            }
+        }
+        if (best < 0) {
+            if (want) {
+                snprintf(why_text, sizeof why_text, "no GPU whose name has CLC_GPU=%s", want);
+                return false;
+            }
+            return fail("no GPU that computes (Vulkan found one with no compute queue)");
+        }
+        phys = devs[best];
+        family = best_family;
+        vk.GetPhysicalDeviceMemoryProperties(phys, &memory);
+        float priority = 1;
+        VkDeviceQueueCreateInfo q = {};
+        q.sType = ST_DEVICE_QUEUE_CREATE_INFO;
+        q.queueFamilyIndex = family;
+        q.queueCount = 1;
+        q.pQueuePriorities = &priority;
+        VkDeviceCreateInfo dci = {};
+        dci.sType = ST_DEVICE_CREATE_INFO;
+        dci.queueCreateInfoCount = 1;
+        dci.pQueueCreateInfos = &q;
+        r = vk.CreateDevice(phys, &dci, NULL, &dev);
+        if (r) return fail_vk("the GPU didn't open", r);
+        DEVICE_FN(DestroyDevice);
+        DEVICE_FN(GetDeviceQueue);
+        DEVICE_FN(CreateBuffer);
+        DEVICE_FN(DestroyBuffer);
+        DEVICE_FN(GetBufferMemoryRequirements);
+        DEVICE_FN(AllocateMemory);
+        DEVICE_FN(FreeMemory);
+        DEVICE_FN(BindBufferMemory);
+        DEVICE_FN(MapMemory);
+        DEVICE_FN(CreateShaderModule);
+        DEVICE_FN(DestroyShaderModule);
+        DEVICE_FN(CreateDescriptorSetLayout);
+        DEVICE_FN(DestroyDescriptorSetLayout);
+        DEVICE_FN(CreatePipelineLayout);
+        DEVICE_FN(DestroyPipelineLayout);
+        DEVICE_FN(CreateComputePipelines);
+        DEVICE_FN(DestroyPipeline);
+        DEVICE_FN(CreateDescriptorPool);
+        DEVICE_FN(DestroyDescriptorPool);
+        DEVICE_FN(AllocateDescriptorSets);
+        DEVICE_FN(UpdateDescriptorSets);
+        DEVICE_FN(CreateCommandPool);
+        DEVICE_FN(DestroyCommandPool);
+        DEVICE_FN(AllocateCommandBuffers);
+        DEVICE_FN(ResetCommandBuffer);
+        DEVICE_FN(BeginCommandBuffer);
+        DEVICE_FN(EndCommandBuffer);
+        DEVICE_FN(CmdBindPipeline);
+        DEVICE_FN(CmdBindDescriptorSets);
+        DEVICE_FN(CmdPushConstants);
+        DEVICE_FN(CmdDispatch);
+        DEVICE_FN(CmdDispatchBase);
+        DEVICE_FN(CmdPipelineBarrier);
+        DEVICE_FN(CreateFence);
+        DEVICE_FN(DestroyFence);
+        DEVICE_FN(ResetFences);
+        DEVICE_FN(WaitForFences);
+        DEVICE_FN(QueueSubmit);
+        vk.GetDeviceQueue(dev, family, 0, &queue);
+        VkCommandPoolCreateInfo pci = {};
+        pci.sType = ST_COMMAND_POOL_CREATE_INFO;
+        pci.flags = POOL_RESET_COMMAND_BUFFER;
+        pci.queueFamilyIndex = family;
+        r = vk.CreateCommandPool(dev, &pci, NULL, &pool);
+        if (r) return fail_vk("the GPU: no command pool", r);
+        VkCommandBufferAllocateInfo cai = {};
+        cai.sType = ST_COMMAND_BUFFER_ALLOCATE_INFO;
+        cai.commandPool = pool;
+        cai.commandBufferCount = 1;
+        r = vk.AllocateCommandBuffers(dev, &cai, &cmd);
+        if (r) return fail_vk("the GPU: no command buffer", r);
+        VkFenceCreateInfo fci = {};
+        fci.sType = ST_FENCE_CREATE_INFO;
+        r = vk.CreateFence(dev, &fci, NULL, &fence);
+        if (r) return fail_vk("the GPU: no fence", r);
+        return true;
+    }
+
+    // A memory type with bits allowed and want's flags, or -1.
+    int memory_type(uint32_t bits, VkFlags want) {
+        for (uint32_t i = 0; i < memory.memoryTypeCount; i++) {
+            if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & want) == want) return (int)i;
+        }
+        return -1;
+    }
+
+    // The pipeline for kernel k (made the first time).
+    Pipe *pipe_for(const Kernel *k) {
+        for (size_t i = 0; i < pipes.len; i++) {
+            if (pipes[i].spirv == k.spirv && pipes[i].len == k.spirv_len) return &pipes[i];
+        }
+        Pipe p = {};
+        p.spirv = k.spirv;
+        p.len = k.spirv_len;
+        for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
+        uint32_t *code = malloc(k.spirv_len);    // (a string isn't 4-byte aligned)
+        if (!code) {
+            fail("no memory");
+            return NULL;
+        }
+        memcpy(code, k.spirv, k.spirv_len);
+        VkShaderModuleCreateInfo sci = {};
+        sci.sType = ST_SHADER_MODULE_CREATE_INFO;
+        sci.codeSize = k.spirv_len;
+        sci.pCode = code;
+        VkResult r = vk.CreateShaderModule(dev, &sci, NULL, &p.module);
+        free(code);
+        if (r) {
+            fail_vk("the GPU didn't take the kernel's code", r);
+            return NULL;
+        }
+        VkDescriptorSetLayoutBinding binds[32];
+        if (p.buffers > 32) {
+            fail("more than 32 slices in one gpu.run");
+            return NULL;
+        }
+        for (uint32_t b = 0; b < p.buffers; b++) {
+            VkDescriptorSetLayoutBinding one = {};
+            one.binding = b;
+            one.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+            one.descriptorCount = 1;
+            one.stageFlags = STAGE_COMPUTE;
+            binds[b] = one;
+        }
+        VkDescriptorSetLayoutCreateInfo dli = {};
+        dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        dli.bindingCount = p.buffers;
+        dli.pBindings = binds;
+        r = vk.CreateDescriptorSetLayout(dev, &dli, NULL, &p.set_layout);
+        if (r) {
+            fail_vk("the GPU: no descriptor set layout", r);
+            return NULL;
+        }
+        VkPushConstantRange range = {};
+        range.stageFlags = STAGE_COMPUTE;
+        range.size = (k.push_size + 3) & ~3u;
+        VkPipelineLayoutCreateInfo pli = {};
+        pli.sType = ST_PIPELINE_LAYOUT_CREATE_INFO;
+        pli.setLayoutCount = 1;
+        pli.pSetLayouts = &p.set_layout;
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &range;
+        r = vk.CreatePipelineLayout(dev, &pli, NULL, &p.layout);
+        if (r) {
+            fail_vk("the GPU: no pipeline layout", r);
+            return NULL;
+        }
+        VkComputePipelineCreateInfo ci = {};
+        ci.sType = ST_COMPUTE_PIPELINE_CREATE_INFO;
+        ci.flags = vk.CmdDispatchBase ? PIPELINE_DISPATCH_BASE : 0;
+        ci.stage.sType = ST_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = STAGE_COMPUTE;
+        ci.stage.module = p.module;
+        ci.stage.pName = "main";
+        ci.layout = p.layout;
+        ci.basePipelineIndex = -1;
+        r = vk.CreateComputePipelines(dev, 0, 1, &ci, NULL, &p.pipeline);
+        if (r) {
+            fail_vk("the GPU didn't make the kernel's pipeline", r);
+            return NULL;
+        }
+        pipes.push(p);
+        return &pipes[pipes.len - 1];
+    }
+
+    // A slice as C has it: its pointer, its length.
+    struct AnySlice {
+        void *ptr;
+        size_t len;
+    };
+
+    // One run of k (see launch).
+    bool launch_now(const Kernel *k, size_t n, void **args) {
+        Pipe *p = pipe_for(k);
+        if (!p) return false;
+        VkBuffer bufs[32];
+        VkDeviceMemory mems[32];
+        void *maps[32];
+        size_t bytes[32];
+        int arg_of[32];
+        uint32_t nb = 0;
+        VkDescriptorPool dpool = 0;
+        defer {
+            for (uint32_t b = 0; b < nb; b++) {
+                if (bufs[b]) vk.DestroyBuffer(dev, bufs[b], NULL);
+                if (mems[b]) vk.FreeMemory(dev, mems[b], NULL);
+            }
+            if (dpool) vk.DestroyDescriptorPool(dev, dpool, NULL);
+        }
+        // the slices: each a buffer the GPU and this program both see
+        VkResult r;
+        for (int a = 0; a < k.count; a++) {
+            const Param *pa = &k.params[a];
+            if (pa.kind != 1 && pa.kind != 2) continue;
+            AnySlice *s = args[a];
+            bufs[nb] = 0;
+            mems[nb] = 0;
+            arg_of[nb] = a;
+            bytes[nb] = s.len * pa.size;
+            nb++;
+            uint32_t b = nb - 1;
+            VkBufferCreateInfo bci = {};
+            bci.sType = ST_BUFFER_CREATE_INFO;
+            bci.size = bytes[b] ? bytes[b] : 4;
+            bci.usage = BUFFER_USAGE_STORAGE;
+            r = vk.CreateBuffer(dev, &bci, NULL, &bufs[b]);
+            if (r) return fail_vk("the GPU: no buffer", r);
+            VkMemoryRequirements req = {};
+            vk.GetBufferMemoryRequirements(dev, bufs[b], &req);
+            VkFlags host = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+            int mt = memory_type(req.memoryTypeBits, host | MEMORY_DEVICE_LOCAL);
+            if (mt < 0) mt = memory_type(req.memoryTypeBits, host);
+            if (mt < 0) return fail("the GPU has no memory this program can see");
+            VkMemoryAllocateInfo mai = {};
+            mai.sType = ST_MEMORY_ALLOCATE_INFO;
+            mai.allocationSize = req.size;
+            mai.memoryTypeIndex = (uint32_t)mt;
+            r = vk.AllocateMemory(dev, &mai, NULL, &mems[b]);
+            if (r) return fail_vk("the GPU: out of memory for a slice", r);
+            r = vk.BindBufferMemory(dev, bufs[b], mems[b], 0);
+            if (r) return fail_vk("the GPU: a buffer's memory", r);
+            r = vk.MapMemory(dev, mems[b], 0, req.size, 0, &maps[b]);
+            if (r) return fail_vk("the GPU: a buffer can't be seen here", r);
+            if (bytes[b]) memcpy(maps[b], s.ptr, bytes[b]);
+        }
+        VkDescriptorSet set = 0;
+        if (nb) {
+            VkDescriptorPoolSize size = {};
+            size.type = DESCRIPTOR_STORAGE_BUFFER;
+            size.descriptorCount = nb;
+            VkDescriptorPoolCreateInfo dpi = {};
+            dpi.sType = ST_DESCRIPTOR_POOL_CREATE_INFO;
+            dpi.maxSets = 1;
+            dpi.poolSizeCount = 1;
+            dpi.pPoolSizes = &size;
+            r = vk.CreateDescriptorPool(dev, &dpi, NULL, &dpool);
+            if (r) return fail_vk("the GPU: no descriptor pool", r);
+            VkDescriptorSetAllocateInfo dsa = {};
+            dsa.sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO;
+            dsa.descriptorPool = dpool;
+            dsa.descriptorSetCount = 1;
+            dsa.pSetLayouts = &p.set_layout;
+            r = vk.AllocateDescriptorSets(dev, &dsa, &set);
+            if (r) return fail_vk("the GPU: no descriptor set", r);
+            VkDescriptorBufferInfo infos[32];
+            VkWriteDescriptorSet writes[32];
+            for (uint32_t b = 0; b < nb; b++) {
+                VkDescriptorBufferInfo bi = {};
+                bi.buffer = bufs[b];
+                bi.range = ~(VkDeviceSize)0;     // (VK_WHOLE_SIZE)
+                infos[b] = bi;
+                VkWriteDescriptorSet w = {};
+                w.sType = ST_WRITE_DESCRIPTOR_SET;
+                w.dstSet = set;
+                w.dstBinding = b;
+                w.descriptorCount = 1;
+                w.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+                w.pBufferInfo = &infos[b];
+                writes[b] = w;
+            }
+            vk.UpdateDescriptorSets(dev, nb, writes, 0, NULL);
+        }
+        // the values: push constants, at the offsets clc gave
+        unsigned char push[128];
+        memset(push, 0, sizeof push);
+        uint32_t n32 = (uint32_t)n;
+        memcpy(push, &n32, 4);
+        for (int a = 0; a < k.count; a++) {
+            const Param *pa = &k.params[a];
+            if (pa.kind != 3) continue;
+            const unsigned char *v = args[a];
+            unsigned char *to = push + pa.offset;
+            if (pa.conv == 1) {
+                memcpy(to, v, 4);                // (its low 4 bytes: little-endian)
+            } else if (pa.conv == 2) {
+                uint32_t one = *(const bool *)v ? 1 : 0;
+                memcpy(to, &one, 4);
+            } else if (pa.conv == 3) {
+                for (int c = 0; c < pa.cols; c++) memcpy(to + 16 * c, v + 12 * c, 12);
+            } else {
+                memcpy(to, v, pa.size);
+            }
+        }
+        // record, run, wait
+        vk.ResetCommandBuffer(cmd, 0);
+        VkCommandBufferBeginInfo cbi = {};
+        cbi.sType = ST_COMMAND_BUFFER_BEGIN_INFO;
+        cbi.flags = BEGIN_ONE_TIME;
+        r = vk.BeginCommandBuffer(cmd, &cbi);
+        if (r) return fail_vk("the GPU: no commands", r);
+        vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
+        if (nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set, 0, NULL);
+        vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (k.push_size + 3) & ~3u, push);
+        uint64_t groups = ((uint64_t)n + 63) / 64;       // (64 items per group)
+        if (groups > 65535 && !vk.CmdDispatchBase) {
+            return fail("too many items for this GPU in one gpu.run (its Vulkan is older than 1.1)");
+        }
+        for (uint64_t base = 0; base < groups; base += 65535) {
+            uint64_t c = groups - base < 65535 ? groups - base : 65535;
+            if (vk.CmdDispatchBase) vk.CmdDispatchBase(cmd, (uint32_t)base, 0, 0, (uint32_t)c, 1, 1);
+            else vk.CmdDispatch(cmd, (uint32_t)c, 1, 1);
+        }
+        VkMemoryBarrier mb = {};
+        mb.sType = ST_MEMORY_BARRIER;
+        mb.srcAccessMask = ACCESS_SHADER_WRITE;
+        mb.dstAccessMask = ACCESS_HOST_READ;
+        vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0, NULL);
+        r = vk.EndCommandBuffer(cmd);
+        if (r) return fail_vk("the GPU: the commands didn't end", r);
+        VkSubmitInfo si = {};
+        si.sType = ST_SUBMIT_INFO;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cmd;
+        r = vk.QueueSubmit(queue, 1, &si, fence);
+        if (r) return fail_vk("the GPU didn't take the run", r);
+        r = vk.WaitForFences(dev, 1, &fence, 1, ~(uint64_t)0);
+        vk.ResetFences(dev, 1, &fence);
+        if (r) return fail_vk("the GPU didn't finish (lost?)", r);
+        // the slices that aren't const come back
+        for (uint32_t b = 0; b < nb; b++) {
+            if (k.params[arg_of[b]].kind != 1 || !bytes[b]) continue;
+            AnySlice *s = args[arg_of[b]];
+            memcpy(s.ptr, maps[b], bytes[b]);
+        }
+        return true;
+    }
+
 }
 
 // What clc writes a gpu.run call as: args[k] points at argument k (NULL
-// for the index), each converted to its parameter's type.
+// for gpu.INDEX), each converted to its parameter's type; k says what
+// each is.
 bool launch(const Kernel *k, size_t n, void **args) {
-    (void)k;
-    (void)n;
-    (void)args;
-    last_why = "running on the GPU isn't built yet (clc's GPU step 1: gpu.run is only checked)";
-    return false;
+    why_text[0] = '\0';
+    if (n == 0) return true;
+    if (n > 0xffffffffu) return fail("more than 4294967295 items in one gpu.run (the index is 32-bit there)");
+    if (!k.spirv || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
+    if (!start()) return false;
+    return launch_now(k, n, args);
 }
 
 // Why the last gpu.run didn't run ("" if it did).
 const char *why(void) {
-    return last_why;
+    return why_text;
+}
+
+// The GPU's name ("" if none was found, or before the first gpu.run).
+const char *device(void) {
+    return ready ? device_name : "";
+}
+
+// Frees the GPU and what gpu.run keeps (its pipelines): the next gpu.run
+// starts again.
+void close(void) {
+    if (ready) {
+        for (size_t i = 0; i < pipes.len; i++) {
+            vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
+            vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);
+            vk.DestroyDescriptorSetLayout(dev, pipes[i].set_layout, NULL);
+            vk.DestroyShaderModule(dev, pipes[i].module, NULL);
+        }
+        vk.DestroyFence(dev, fence, NULL);
+        vk.DestroyCommandPool(dev, pool, NULL);
+        vk.DestroyDevice(dev, NULL);
+    }
+    if (instance && vk.DestroyInstance) vk.DestroyInstance(instance, NULL);
+    pipes.free();
+    instance = NULL;
+    dev = NULL;
+    tried = false;
+    ready = false;
 }
 
 // gpu.run(n, f, { ... }): clc writes each call as launch(...) (above).

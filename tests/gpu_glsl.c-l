@@ -1,6 +1,7 @@
-// needs: glslc
+// needs: gpu
 // The GLSL clc writes for gpu.run kernels (tests/gpu_glsl.glsl: clc
-// -print-glsl). The functions also run on the CPU here, checked by .out.
+// -print-glsl), and each kernel run on the GPU, checked against the same
+// function on the CPU.
 #import std/gpu
 #import std/math
 #import std/vec
@@ -93,37 +94,77 @@ void count(int i, int out[..]) {
     out[i] = i * 2;
 }
 
-int main() {
-    int in[6] = {1, 2, 3, 4, 5, 6}, out_i[6];
-    float a[4] = {1, 2, 3, 4}, b[4];
-    vec.vec3 normal[2] = {{0, 0, 1}, {1, 0, 0}};
-    vec.vec4 color[2];
-    vec.vec4 v4[2] = {{1, 2, 3, 1}, {0, 1, 0, 1}}, o4[2];
-    vec.vec3 pos[2] = {{0, 0, 0}, {1, 1, -1}}, vel[2] = {{1, 2, 3}, {0, 0, 1}};
-    float m[9] = {0};
-    vec.mat4 id = vec.identity();
-    gpu.run(6, ints, {gpu.INDEX, in, out_i});
-    gpu.run(4, blur, {gpu.INDEX, a, b});
-    gpu.run(2, shade, {gpu.INDEX, normal, color, (vec.vec3){0, 0, 1}, 2.0f, false});
-    gpu.run(2, transform, {gpu.INDEX, v4, o4, id});
-    gpu.run(2, move, {gpu.INDEX, pos, vel, 0.5f});
-    gpu.run(3, diag, {gpu.INDEX, gpu.INDEX, m, 3});
-    gpu.run(6, count, {gpu.INDEX, out_i});
+// near: the GPU's math may differ in the last bits
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
 
-    // the same functions on the CPU
-    for (int i = 0; i < 6; i++) ints(i, in, out_i);
-    for (size_t i = 0; i < 4; i++) blur(i, a, b);
-    for (size_t i = 0; i < 2; i++) shade(i, normal, color, (vec.vec3){0, 0, 1}, 2.0f, false);
-    for (size_t i = 0; i < 2; i++) transform(i, v4, o4, id);
-    for (size_t i = 0; i < 2; i++) move(i, pos, vel, 0.5f);
-    for (size_t i = 0; i < 3; i++) diag(i, i, m, 3);
+bool near_n(const float x[..], const float y[..]) {
+    for (size_t i = 0; i < x.len; i++) {
+        if (!near(x[i], y[i])) return false;
+    }
+    return true;
+}
+
+void says(const char *name, bool ran, bool same) {
+    if (!ran) printf("%s: no GPU: %s\n", name, gpu.why());
+    else printf("%s: %s\n", name, same ? "the GPU's = the CPU's" : "DIFFERENT");
+}
+
+int main() {
+    int in[6] = {1, 2, 3, 4, 5, 6}, g_ints[6], c_ints[6];
+    bool ran = gpu.run(6, ints, {gpu.INDEX, in, g_ints});
+    for (int i = 0; i < 6; i++) ints(i, in, c_ints);
+    bool same = true;
+    for (int i = 0; i < 6; i++) same = same && g_ints[i] == c_ints[i];
+    says("ints", ran, same);
+
+    float a[4] = {1, 2, 3, 4}, g_b[4], c_b[4];
+    ran = gpu.run(4, blur, {gpu.INDEX, a, g_b});
+    for (size_t i = 0; i < 4; i++) blur(i, a, c_b);
+    says("blur", ran, near_n(g_b, c_b));
+
+    vec.vec3 normal[2] = {{0, 0, 1}, {1, 0, 0}};
+    vec.vec4 g_color[2], c_color[2];
+    ran = gpu.run(2, shade, {gpu.INDEX, normal, g_color, (vec.vec3){0, 0, 1}, 2.0f, false});
+    for (size_t i = 0; i < 2; i++) shade(i, normal, c_color, (vec.vec3){0, 0, 1}, 2.0f, false);
+    says("shade", ran, near_n((const float[..]){&g_color[0].x, 8}, (const float[..]){&c_color[0].x, 8}));
+
+    vec.vec4 v4[2] = {{1, 2, 3, 1}, {0, 1, 0, 1}}, g_o4[2], c_o4[2];
+    vec.mat4 id = vec.identity();
+    ran = gpu.run(2, transform, {gpu.INDEX, v4, g_o4, id});
+    for (size_t i = 0; i < 2; i++) transform(i, v4, c_o4, id);
+    says("transform", ran, near_n((const float[..]){&g_o4[0].x, 8}, (const float[..]){&c_o4[0].x, 8}));
+
+    vec.vec3 g_pos[2] = {{0, 0, 0}, {1, 1, -1}}, c_pos[2] = {{0, 0, 0}, {1, 1, -1}};
+    vec.vec3 vel[2] = {{1, 2, 3}, {0, 0, 1}};
+    ran = gpu.run(2, move, {gpu.INDEX, g_pos, vel, 0.5f});
+    for (size_t i = 0; i < 2; i++) move(i, c_pos, vel, 0.5f);
+    says("move", ran, near_n((const float[..]){&g_pos[0].x, 6}, (const float[..]){&c_pos[0].x, 6}));
+
+    float g_m[9] = {0}, c_m[9] = {0};
+    ran = gpu.run(3, diag, {gpu.INDEX, gpu.INDEX, g_m, 3});
+    for (size_t i = 0; i < 3; i++) diag(i, i, c_m, 3);
+    says("diag", ran, near_n(g_m, c_m));
+
+    int g_cnt[6], c_cnt[6];
+    ran = gpu.run(6, count, {gpu.INDEX, g_cnt});
+    for (int i = 0; i < 6; i++) count(i, c_cnt);
+    same = true;
+    for (int i = 0; i < 6; i++) same = same && g_cnt[i] == c_cnt[i];
+    says("count", ran, same);
+
     printf("ints:");
-    for (int i = 0; i < 6; i++) printf(" %d", out_i[i]);
-    printf("\nblur: %g %g %g %g\n", b[0], b[1], b[2], b[3]);
-    printf("shade: %g %g %g %g / %g %g %g %g\n", color[0].x, color[0].y, color[0].z, color[0].w,
-           color[1].x, color[1].y, color[1].z, color[1].w);
-    printf("transform: %g %g %g %g\n", o4[0].x, o4[0].y, o4[0].z, o4[0].w);
-    printf("move: %g %g %g / %g %g %g\n", pos[0].x, pos[0].y, pos[0].z, pos[1].x, pos[1].y, pos[1].z);
-    printf("diag: %g %g %g\n", m[0], m[4], m[8]);
+    for (int i = 0; i < 6; i++) printf(" %d", c_ints[i]);
+    printf("\nblur: %g %g %g %g\n", c_b[0], c_b[1], c_b[2], c_b[3]);
+    printf("shade: %g %g %g %g / %g %g %g %g\n", c_color[0].x, c_color[0].y, c_color[0].z,
+           c_color[0].w, c_color[1].x, c_color[1].y, c_color[1].z, c_color[1].w);
+    printf("transform: %g %g %g %g\n", c_o4[0].x, c_o4[0].y, c_o4[0].z, c_o4[0].w);
+    printf("move: %g %g %g / %g %g %g\n", c_pos[0].x, c_pos[0].y, c_pos[0].z, c_pos[1].x,
+           c_pos[1].y, c_pos[1].z);
+    printf("diag: %g %g %g\n", c_m[0], c_m[4], c_m[8]);
+    gpu.close();
     return 0;
 }

@@ -40,6 +40,17 @@
 
 static {
 
+    // What std/gpu's launch needs to know of a kernel's argument (its
+    // Param): kind 0 gpu.INDEX, 1 a slice, 2 a const slice, 3 a value at
+    // offset in the push constants, with conv (1: an integer to its low 4
+    // bytes, 2: bool to 4 bytes, 3: a matrix of cols vec3 columns).
+    struct GpuArg {
+        int kind;
+        size_t offset;
+        int conv;
+        size_t cols;
+    };
+
     // One kernel's GLSL being written.
     struct Glsl {
         GpuCheck c;                      // errors (and the chain of calls)
@@ -925,8 +936,9 @@ static {
         g.funcs.push('\n');
     }
 
-    // A value parameter of the kernel as a push constant member.
-    bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt) {
+    // A value parameter of the kernel as a push constant member: its
+    // place and how std/gpu puts it there into *arg.
+    bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg) {
         size_t align;
         size_t size = gl_layout(pt, &align);
         str.Buf tb = {}, dims = {};
@@ -942,6 +954,18 @@ static {
             return false;
         }
         g.push_end = (g.push_end + align - 1) / align * align;
+        arg.kind = 3;
+        arg.offset = g.push_end;
+        Base base = arith_base(pt);
+        size_t n = 0, cols = 0;
+        str.Buf vb = {};
+        defer vb.free();
+        if (gpu_size_type(pt) || base == T_LONG || base == T_ULONG) arg.conv = 1;   // to 32 bits
+        else if (base == T_BOOL) arg.conv = 2;
+        else if (gl_vec(pt, &vb, &n, &cols) && cols && n == 3) {
+            arg.conv = 3;                        // vec3 columns: 12 bytes here, 16 there
+            arg.cols = cols;
+        }
         g.push.add("    layout(offset = ");
         g.push.add_uint(g.push_end);
         g.push.add(") ");
@@ -956,9 +980,12 @@ static {
 }
 
 // The GLSL compute shader for gpu.run's kernel func (in file m), with
-// gpu.INDEX's places in is_index (one per parameter), into *out. false
-// (an error, at the code, noted at gpu.run) if it can't be written.
-bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[..], str.Buf *out) {
+// gpu.INDEX's places in is_index (one per parameter), into *out; what
+// std/gpu needs of each argument into *args, the push constants' size
+// into *push_size. false (an error, at the code, noted at gpu.run) if it
+// can't be written.
+bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[..], str.Buf *out,
+              [GpuArg]list.List *args_out, size_t *push_size) {
     Glsl g = {};
     defer {
         g.funcs.free();
@@ -989,7 +1016,9 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
         size_t p = func.names[k];
         Type *pt = param_type(m, func, p);
         Type *r = real(pt);
+        GpuArg info = {};
         if (is_index[k]) {
+            args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
             args.add(gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int") ? "int(cl_i)" : "cl_i");
             continue;
@@ -1018,6 +1047,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
                 }
             }
             bool ro = r.elem && (r.elem.quals & TQ_CONST);
+            info.kind = ro ? 2 : 1;
+            args_out.push(info);
             str.Str pn = m.tokens[p].text;
             bufs.add("layout(std430, binding = ");
             bufs.add_uint(binding);
@@ -1062,7 +1093,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
             binding++;
             continue;
         }
-        if (!gl_push_member(&g, m, p, pt)) break;   // a value
+        if (!gl_push_member(&g, m, p, pt, &info)) break;   // a value
+        args_out.push(info);
         if (args.len) args.add(", ");
         args.add("cl_p.v_");
         args.add(m.tokens[p].text);
@@ -1075,6 +1107,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[
         c.failed = true;
         return false;
     }
+    *push_size = g.push_end;
     out.clear();
     out.add("#version 450\nlayout(local_size_x = 64) in;\n");
     out.add(bufs);

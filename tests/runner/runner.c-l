@@ -24,7 +24,9 @@
 //
 // A test whose .c-l file has a line "// needs: gnu" or "// needs: vla" is
 // not built with MSVC (no GNU C, no VLAs); one with "// needs: glslc"
-// (gpu.run) not where there is no glslc (GLSLC, or glslc in PATH). One with a line "// strict"
+// (gpu.run) not where there is no glslc (GLSLC, or glslc in PATH); one
+// with "// needs: gpu" not where gpu.run can't run (a small program that
+// runs one is tried first; CLC_GPU=llvmpipe: on lavapipe, Mesa's CPU one). One with a line "// strict"
 // is built with -Wall -Wextra -Werror (gcc, clang): no warning at all.
 //
 // C project tests: tests/NAME/main.c is plain C that uses c-like modules
@@ -94,12 +96,13 @@ static [size_t]list.List order;          // which job runs first
 static size_t next_job;                  // in order
 static int phase_now;
 static size_t printed;
-static int passed, failed, types_skipped, needs_skipped, glslc_skipped;
+static int passed, failed, types_skipped, needs_skipped, glslc_skipped, gpu_skipped;
 static str.Buf clc;                      // CLC
 static [char *]list.List cc;             // CC, its words
 static bool msvc;
 static bool types_here;
 static bool glslc_here;              // glslc runs (for gpu.run's SPIR-V)
+static bool gpu_here;                // and gpu.run runs
 static bool tokens_built;
 static char *no_env[..];
 
@@ -404,9 +407,13 @@ static {
             needs_skipped++;                 // (MSVC: no GNU C, no VLAs)
             proc.unlock();
         } else if (proc.is_file(want_out.ptr) && !glslc_here &&
-                   has_line_start(src.ptr, "// needs: glslc")) {
+                   (has_line_start(src.ptr, "// needs: glslc") || has_line_start(src.ptr, "// needs: gpu"))) {
             proc.lock();
             glslc_skipped++;                 // (gpu.run's SPIR-V needs glslc)
+            proc.unlock();
+        } else if (proc.is_file(want_out.ptr) && !gpu_here && has_line_start(src.ptr, "// needs: gpu")) {
+            proc.lock();
+            gpu_skipped++;                   // (no GPU gpu.run can use)
             proc.unlock();
         } else if (proc.is_file(want_out.ptr)) {
             str.Buf copy = path_of("%s/%s.c-l", work.ptr, base);
@@ -1089,6 +1096,23 @@ static {
         }
     }
 
+    // Does gpu.run run here (Vulkan, a GPU)? A small program tries it.
+    bool gpu_runs() {
+        const char *src = WORK "/gpu_probe.c-l";
+        FILE *f = fopen(src, "w");
+        if (!f) return false;
+        fputs("#import std/gpu\n"
+              "void one(size_t i, int out[..]) { out[i] = 1; }\n"
+              "int main() {\n"
+              "    int out[1] = {0};\n"
+              "    return gpu.run(1, one, {gpu.INDEX, out}) && out[0] == 1 ? 0 : 1;\n"
+              "}\n", f);
+        fclose(f);
+        const char *log = WORK "/gpu_probe.log";
+        if (run_clc(no_env, log, log, "-o", WORK "/gpu_probe", src, NULL) != 0) return false;
+        return run_prog(log, log, WORK "/gpu_probe", NULL) == 0;
+    }
+
     // Are the .types files' platform's facts (64-bit Linux / macOS) this
     // compiler's?
     bool facts_here() {
@@ -1154,6 +1178,7 @@ int main(void) {
     types_here = facts_here();               // (and the facts cached, first)
     const char *glslc = getenv("GLSLC");
     glslc_here = run_prog(NULL, NULL, glslc && *glslc ? glslc : "glslc", "--version", NULL) == 0;
+    gpu_here = glslc_here && gpu_runs();
     make_jobs();
     const char *n_env = getenv("JOBS");
     int threads = n_env && atoi(n_env) > 0 ? atoi(n_env) : proc.cpus();
@@ -1172,6 +1197,10 @@ int main(void) {
     if (glslc_skipped) {
         if (notes.len) notes.add("; ");
         addf(&notes, "%d programs not built: they need glslc (gpu.run)", glslc_skipped);
+    }
+    if (gpu_skipped) {
+        if (notes.len) notes.add("; ");
+        addf(&notes, "%d programs not run: they need a GPU (gpu.run)", gpu_skipped);
     }
     if (notes.len) {
         printf("%d passed, %d failed (%.*s)\n", passed, failed, (int)notes.len, notes.ptr);

@@ -183,7 +183,7 @@ Every `std` type is freed with `x.free()`.
 clc's. `bool`, `true`, `false` and the `<stdint.h>` / `<stddef.h>` names are
 always there.
 
-## GPU (being built: checked now, not run yet)
+## GPU (compute, on Vulkan)
 
 ```c
 #import std/gpu
@@ -198,6 +198,10 @@ add(5, a, b, out);                                 // still a plain function on 
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,
-with `gpu.INDEX` where the item's index goes (any place). clc checks the
-function and all it calls: no pointers, heap, C library (std/math and std/vec
-are fine), changing globals, recursion, strings, goto, double.
+with `gpu.INDEX` where the item's index goes (any place, also twice). clc checks
+the function and all it calls: no pointers, heap, C library (std/math and
+std/vec are fine), changing globals, recursion, strings, goto, double. Slices
+go to the GPU (`const` ones aren't copied back), values go to every item.
+Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
+`CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
+the GPU's code.

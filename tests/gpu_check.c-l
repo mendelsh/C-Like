@@ -1,6 +1,5 @@
-// needs: glslc
-// gpu.run checked and written (GPU step 1: not run yet, so it is false), and
-// the same functions on the CPU.
+// needs: gpu
+// gpu.run on the GPU, checked against the same functions on the CPU.
 #import std/gpu
 #import std/math
 #import std/vec as _
@@ -21,14 +20,37 @@ void move(float dt, size_t i, vec3 pos[..], const vec3 vel[..]) {
     pos[i] = pos[i] + vel[i] * dt;
 }
 
+// near: the GPU's sqrt may differ in the last bits
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
+
 int main() {
-    float a[4] = {1, 4, 9, 16}, b[4] = {0, 0, 0, 0}, out[4];
-    vec3 pos[2] = {{0, 0, 0}, {1, 1, 1}};
+    float a[4] = {1, 4, 9, 16}, b[4] = {0, 0, 0, 0}, gpu_out[4], cpu_out[4];
+    if (!gpu.run(4, add_ab, {gpu.INDEX, a, b, gpu_out, 0.5f})) {
+        printf("no GPU: %s\n", gpu.why());
+        return 1;
+    }
+    for (size_t i = 0; i < 4; i++) add_ab(i, a, b, cpu_out, 0.5f);
+    bool same = true;
+    for (size_t i = 0; i < 4; i++) same = same && near(gpu_out[i], cpu_out[i]);
+    printf("add_ab: %s (%g %g %g %g)\n", same ? "the GPU's = the CPU's" : "DIFFERENT", cpu_out[0],
+           cpu_out[1], cpu_out[2], cpu_out[3]);
+
+    vec3 gpu_pos[2] = {{0, 0, 0}, {1, 1, 1}}, cpu_pos[2] = {{0, 0, 0}, {1, 1, 1}};
     vec3 vel[2] = {{1, 0, 0}, {0, 1, 0}};
-    bool ok = gpu.run(4, add_ab, {gpu.INDEX, a, b, out, 0.5f});
-    printf("run: %d (%s)\n", ok, gpu.why());
-    ok = gpu.run(2, move, {0.1f, gpu.INDEX, pos, vel});
-    add_ab(1, a, b, out, 0.5f);
-    printf("cpu: %g\n", out[1]);
+    gpu.run(2, move, {0.1f, gpu.INDEX, gpu_pos, vel});
+    for (size_t i = 0; i < 2; i++) move(0.1f, i, cpu_pos, vel);
+    same = true;
+    for (size_t i = 0; i < 2; i++) {
+        same = same && near(gpu_pos[i].x, cpu_pos[i].x) && near(gpu_pos[i].y, cpu_pos[i].y) &&
+               near(gpu_pos[i].z, cpu_pos[i].z);
+    }
+    printf("move: %s (%g %g %g / %g %g %g)\n", same ? "the GPU's = the CPU's" : "DIFFERENT",
+           cpu_pos[0].x, cpu_pos[0].y, cpu_pos[0].z, cpu_pos[1].x, cpu_pos[1].y, cpu_pos[1].z);
+    printf("why after a run: \"%s\"\n", gpu.why());
+    gpu.close();
     return 0;
 }
