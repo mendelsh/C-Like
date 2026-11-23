@@ -23,6 +23,12 @@
 // 2D and 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) runs f for x = 0 ..
 // w-1 and y = 0 .. h-1 (gpu.INDEX is gpu.X); {w, h, d} adds gpu.Z.
 //
+// Memory: on an integrated GPU (and a CPU one) the slices' buffers are
+// memory both see (cached where they come back); on a discrete one they
+// are in the GPU's own memory, copied there and back in the run
+// (CLC_GPU_COPY=staging or direct picks, for tests). Buffers are kept for
+// the next runs (up to 256 MB; gpu.close frees them).
+//
 // gpu.run is false if it couldn't run (no Vulkan, no GPU, no memory):
 // gpu.why() says why. It never runs the items on the CPU instead.
 //
@@ -407,6 +413,12 @@ static {
     #define MEMORY_DEVICE_LOCAL 0x1u
     #define MEMORY_HOST_VISIBLE 0x2u
     #define MEMORY_HOST_COHERENT 0x4u
+    #define MEMORY_HOST_CACHED 0x8u
+    #define BUFFER_USAGE_TRANSFER_SRC 0x1u
+    #define BUFFER_USAGE_TRANSFER_DST 0x2u
+    #define PIPE_STAGE_TRANSFER 0x1000u
+    #define ACCESS_TRANSFER_READ 0x800u
+    #define ACCESS_TRANSFER_WRITE 0x1000u
     #define BUFFER_USAGE_STORAGE 0x20u
     #define DESCRIPTOR_STORAGE_BUFFER 7
     #define STAGE_COMPUTE 0x20u
@@ -491,6 +503,12 @@ static {
     typedef void (*PfnCmdDispatch)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
     typedef void (*PfnCmdDispatchBase)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t,
                                        uint32_t, uint32_t);
+    struct VkBufferCopy {
+        VkDeviceSize srcOffset;
+        VkDeviceSize dstOffset;
+        VkDeviceSize size;
+    };
+    typedef void (*PfnCmdCopyBuffer)(VkCommandBuffer, VkBuffer, VkBuffer, uint32_t, const VkBufferCopy *);
     typedef void (*PfnCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t,
                                           const VkMemoryBarrier *, uint32_t, const void *, uint32_t,
                                           const void *);
@@ -545,6 +563,7 @@ static {
         PfnCmdDispatch CmdDispatch;
         PfnCmdDispatchBase CmdDispatchBase;     // (Vulkan 1.1; NULL: one dispatch only)
         PfnCmdPipelineBarrier CmdPipelineBarrier;
+        PfnCmdCopyBuffer CmdCopyBuffer;
         PfnCreateFence CreateFence;
         PfnDestroyFence DestroyFence;
         PfnResetFences ResetFences;
@@ -580,6 +599,10 @@ static {
     unsigned gen;                // + 1 at each close (a batch's GPU things are gone then)
     char device_name[256];
     bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
+    // slices go through the GPU's own memory (copied there and back in the
+    // run: a discrete GPU, whose memory this program can't see fast); else
+    // each is a buffer in memory both see (an integrated GPU, a CPU one)
+    bool staging;
     typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
     Pipes pipes;
 
@@ -715,6 +738,7 @@ static {
             if (score > best_score) {
                 best = (int)d;
                 best_score = score;
+                staging = p.deviceType == TYPE_DISCRETE;
                 best_family = (uint32_t)fam;
                 snprintf(device_name, sizeof device_name, "%.255s", p.deviceName);
             }
@@ -728,6 +752,9 @@ static {
         }
         phys = devs[best];
         family = best_family;
+        const char *how = getenv("CLC_GPU_COPY");    // (for tests: staging, direct)
+        if (how && strcmp(how, "staging") == 0) staging = true;
+        if (how && strcmp(how, "direct") == 0) staging = false;
         vk.GetPhysicalDeviceMemoryProperties(phys, &memory);
         float priority = 1;
         VkDeviceQueueCreateInfo q = {};
@@ -786,6 +813,7 @@ static {
         DEVICE_FN(CmdDispatch);
         DEVICE_FN(CmdDispatchBase);
         DEVICE_FN(CmdPipelineBarrier);
+        DEVICE_FN(CmdCopyBuffer);
         DEVICE_FN(CreateFence);
         DEVICE_FN(DestroyFence);
         DEVICE_FN(ResetFences);
@@ -936,6 +964,124 @@ static {
 
     // --- batches: runs recorded, then run together ---
 
+    // A buffer and its memory. kind: MEM_GPU the GPU's own (staging only);
+    // MEM_UP memory both see, written here (a const slice: write-combined
+    // where there is such); MEM_BACK memory both see, also read here
+    // (cached where there is such: reading write-combined memory here is
+    // 10x slower).
+    struct Mem {
+        VkBuffer buf;
+        VkDeviceMemory mem;
+        void *map;                   // (MEM_GPU: NULL)
+        VkDeviceSize cap;            // its size (bytes)
+        int kind;
+    };
+
+    #define MEM_GPU 0
+    #define MEM_UP 1
+    #define MEM_BACK 2
+
+    // Buffers kept after a run for the next ones (making and zeroing a big
+    // one costs more than the run): at most KEEP_BYTES of them.
+    #define KEEP_BYTES ((VkDeviceSize)256 << 20)
+    typedef [Mem]list.List Mems;
+    Mems kept;
+    VkDeviceSize kept_bytes;
+
+    void mem_destroy(Mem *m) {
+        if (m.buf) vk.DestroyBuffer(dev, m.buf, NULL);
+        if (m.mem) vk.FreeMemory(dev, m.mem, NULL);
+        *m = (Mem){};
+    }
+
+    // A memory type with bits allowed and want's flags, or -1.
+    int memory_type(uint32_t bits, VkFlags want);
+
+    // A buffer of kind for bytes: a kept one that fits (not more than twice
+    // as big), else a new one.
+    bool mem_get(int kind, VkDeviceSize bytes, Mem *out) {
+        if (!bytes) bytes = 4;
+        int best = -1;
+        for (size_t i = 0; i < kept.len; i++) {
+            Mem *m = &kept[i];
+            if (m.kind != kind || m.cap < bytes || m.cap > 2 * bytes + 65536) continue;
+            if (best < 0 || m.cap < kept[(size_t)best].cap) best = (int)i;
+        }
+        if (best >= 0) {
+            *out = kept[(size_t)best];
+            kept_bytes -= out.cap;
+            kept[(size_t)best] = kept[kept.len - 1];
+            kept.len--;
+            return true;
+        }
+        Mem m = {};
+        m.kind = kind;
+        m.cap = (bytes + 65535) & ~(VkDeviceSize)65535;     // (64 KB steps: kept ones fit more)
+        VkBufferCreateInfo bci = {};
+        bci.sType = ST_BUFFER_CREATE_INFO;
+        bci.size = m.cap;
+        bci.usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST;
+        VkResult r = vk.CreateBuffer(dev, &bci, NULL, &m.buf);
+        if (r) return fail_vk("the GPU: no buffer", r);
+        VkMemoryRequirements req = {};
+        vk.GetBufferMemoryRequirements(dev, m.buf, &req);
+        VkFlags host = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+        int mt = -1;
+        if (kind == MEM_GPU) {
+            mt = memory_type(req.memoryTypeBits, MEMORY_DEVICE_LOCAL);
+        } else if (kind == MEM_UP) {
+            mt = memory_type(req.memoryTypeBits, host | MEMORY_DEVICE_LOCAL);
+        } else {
+            mt = memory_type(req.memoryTypeBits, host | MEMORY_HOST_CACHED);
+        }
+        if (mt < 0) mt = memory_type(req.memoryTypeBits, kind == MEM_GPU ? 0 : host);
+        if (mt < 0) {
+            mem_destroy(&m);
+            return fail("the GPU has no memory this program can see");
+        }
+        VkMemoryAllocateInfo mai = {};
+        mai.sType = ST_MEMORY_ALLOCATE_INFO;
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = (uint32_t)mt;
+        r = vk.AllocateMemory(dev, &mai, NULL, &m.mem);
+        if (r && kept.len) {                     // out of memory: the kept ones go first
+            for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
+            kept.len = 0;
+            kept_bytes = 0;
+            r = vk.AllocateMemory(dev, &mai, NULL, &m.mem);
+        }
+        if (r) {
+            mem_destroy(&m);
+            return fail_vk("the GPU: out of memory for a slice", r);
+        }
+        r = vk.BindBufferMemory(dev, m.buf, m.mem, 0);
+        if (!r && kind != MEM_GPU) r = vk.MapMemory(dev, m.mem, 0, req.size, 0, &m.map);
+        if (r) {
+            mem_destroy(&m);
+            return fail_vk("the GPU: a buffer's memory", r);
+        }
+        *out = m;
+        return true;
+    }
+
+    // m kept for later (or freed, past KEEP_BYTES).
+    void mem_put(Mem *m) {
+        if (!m.buf) return;
+        if (m.cap > KEEP_BYTES / 2) {
+            mem_destroy(m);
+            return;
+        }
+        while (kept.len && kept_bytes + m.cap > KEEP_BYTES) {   // the oldest go
+            kept_bytes -= kept[0].cap;
+            mem_destroy(&kept[0]);
+            for (size_t i = 1; i < kept.len; i++) kept[i - 1] = kept[i];
+            kept.len--;
+        }
+        kept.push(*m);
+        kept_bytes += m.cap;
+        *m = (Mem){};
+    }
+
     // A slice in a batch: one GPU buffer for it, however many runs use it.
     struct Slot {
         void *ptr;
@@ -943,9 +1089,8 @@ static {
         size_t size;                 // its item's size here
         int conv;
         bool write;                  // a run changes it: it comes back
-        VkBuffer buf;                // (while submitted)
-        VkDeviceMemory mem;
-        void *map;
+        Mem on;                      // what the runs use (while submitted)
+        Mem stage;                   // staging: what this program sees; else none
         size_t bytes;                // its size there
     };
 
@@ -996,11 +1141,12 @@ static {
         bool alive = ready && st.gen == gen;
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
-            if (alive && sl.buf) vk.DestroyBuffer(dev, sl.buf, NULL);
-            if (alive && sl.mem) vk.FreeMemory(dev, sl.mem, NULL);
-            sl.buf = 0;
-            sl.mem = 0;
-            sl.map = NULL;
+            if (alive) {
+                mem_put(&sl.on);
+                mem_put(&sl.stage);
+            }
+            sl.on = (Mem){};
+            sl.stage = (Mem){};
         }
         if (alive && st.dpool) vk.DestroyDescriptorPool(dev, st.dpool, NULL);
         st.dpool = 0;
@@ -1090,33 +1236,16 @@ static {
             }
             st.gen = gen;
         }
-        // the slices: each a buffer the GPU and this program both see
+        // the slices: each a buffer the runs use; staging: in the GPU's own
+        // memory, with one this program sees next to it
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             sl.bytes = sl.len * item_size(sl.size, sl.conv);
-            VkBufferCreateInfo bci = {};
-            bci.sType = ST_BUFFER_CREATE_INFO;
-            bci.size = sl.bytes ? sl.bytes : 4;
-            bci.usage = BUFFER_USAGE_STORAGE;
-            r = vk.CreateBuffer(dev, &bci, NULL, &sl.buf);
-            if (r) return fail_vk("the GPU: no buffer", r);
-            VkMemoryRequirements req = {};
-            vk.GetBufferMemoryRequirements(dev, sl.buf, &req);
-            VkFlags host = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
-            int mt = memory_type(req.memoryTypeBits, host | MEMORY_DEVICE_LOCAL);
-            if (mt < 0) mt = memory_type(req.memoryTypeBits, host);
-            if (mt < 0) return fail("the GPU has no memory this program can see");
-            VkMemoryAllocateInfo mai = {};
-            mai.sType = ST_MEMORY_ALLOCATE_INFO;
-            mai.allocationSize = req.size;
-            mai.memoryTypeIndex = (uint32_t)mt;
-            r = vk.AllocateMemory(dev, &mai, NULL, &sl.mem);
-            if (r) return fail_vk("the GPU: out of memory for a slice", r);
-            r = vk.BindBufferMemory(dev, sl.buf, sl.mem, 0);
-            if (r) return fail_vk("the GPU: a buffer's memory", r);
-            r = vk.MapMemory(dev, sl.mem, 0, req.size, 0, &sl.map);
-            if (r) return fail_vk("the GPU: a buffer can't be seen here", r);
-            if (sl.bytes) copy_items(sl.map, sl.ptr, sl.len, sl.size, sl.conv, true);
+            int seen = sl.write ? MEM_BACK : MEM_UP;
+            if (!mem_get(staging ? MEM_GPU : seen, sl.bytes, &sl.on)) return false;
+            if (staging && !mem_get(seen, sl.bytes, &sl.stage)) return false;
+            void *map = staging ? sl.stage.map : sl.on.map;
+            if (sl.bytes) copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, true);
         }
         // a descriptor set per run (its buffers)
         uint32_t total = 0, with = 0;
@@ -1157,8 +1286,9 @@ static {
             VkWriteDescriptorSet writes[32];
             for (uint32_t b = 0; b < run.nb; b++) {
                 VkDescriptorBufferInfo bi = {};
-                bi.buffer = st.slots[run.slot[b]].buf;
-                bi.range = ~(VkDeviceSize)0;     // (VK_WHOLE_SIZE)
+                Slot *sl = &st.slots[run.slot[b]];
+                bi.buffer = sl.on.buf;
+                bi.range = sl.bytes ? sl.bytes : 4;      // (a kept buffer can be bigger)
                 infos[b] = bi;
                 VkWriteDescriptorSet w = {};
                 w.sType = ST_WRITE_DESCRIPTOR_SET;
@@ -1181,6 +1311,20 @@ static {
         cbi.flags = BEGIN_ONE_TIME;
         r = vk.BeginCommandBuffer(cmd, &cbi);
         if (r) return fail_vk("the GPU: no commands", r);
+        if (staging) {                           // the slices to the GPU's memory
+            for (size_t i = 0; i < st.slots.len; i++) {
+                Slot *sl = &st.slots[i];
+                if (!sl.bytes) continue;
+                VkBufferCopy bc = {0, 0, sl.bytes};
+                vk.CmdCopyBuffer(cmd, sl.stage.buf, sl.on.buf, 1, &bc);
+            }
+            VkMemoryBarrier tb = {};
+            tb.sType = ST_MEMORY_BARRIER;
+            tb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+            tb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE, 0, 1, &tb, 0, NULL,
+                                  0, NULL);
+        }
         si = 0;
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
@@ -1228,9 +1372,27 @@ static {
         }
         VkMemoryBarrier mb = {};
         mb.sType = ST_MEMORY_BARRIER;
-        mb.srcAccessMask = ACCESS_SHADER_WRITE;
-        mb.dstAccessMask = ACCESS_HOST_READ;
-        vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0, NULL);
+        if (staging) {                           // the changed slices back to the seen ones
+            mb.srcAccessMask = ACCESS_SHADER_WRITE;
+            mb.dstAccessMask = ACCESS_TRANSFER_READ;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_TRANSFER, 0, 1, &mb, 0, NULL,
+                                  0, NULL);
+            for (size_t i = 0; i < st.slots.len; i++) {
+                Slot *sl = &st.slots[i];
+                if (!sl.write || !sl.bytes) continue;
+                VkBufferCopy bc = {0, 0, sl.bytes};
+                vk.CmdCopyBuffer(cmd, sl.on.buf, sl.stage.buf, 1, &bc);
+            }
+            mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+            mb.dstAccessMask = ACCESS_HOST_READ;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0,
+                                  NULL);
+        } else {
+            mb.srcAccessMask = ACCESS_SHADER_WRITE;
+            mb.dstAccessMask = ACCESS_HOST_READ;
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0,
+                                  NULL);
+        }
         r = vk.EndCommandBuffer(cmd);
         if (r) return fail_vk("the GPU: the commands didn't end", r);
         VkSubmitInfo sub = {};
@@ -1249,7 +1411,8 @@ static {
         if (r) return fail_vk("the GPU didn't finish (lost?)", r);
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
-            if (sl.write && sl.bytes) copy_items(sl.map, sl.ptr, sl.len, sl.size, sl.conv, false);
+            void *map = staging ? sl.stage.map : sl.on.map;
+            if (sl.write && sl.bytes) copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, false);
         }
         return true;
     }
@@ -1412,6 +1575,7 @@ const char *device(void) {
 void close(void) {
     free(&one);
     if (ready) {
+        for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
         for (size_t i = 0; i < pipes.len; i++) {
             vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
             vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);
@@ -1423,6 +1587,8 @@ void close(void) {
     }
     if (instance && vk.DestroyInstance) vk.DestroyInstance(instance, NULL);
     pipes = list.free(pipes);
+    kept = list.free(kept);
+    kept_bytes = 0;
     gen++;
     instance = NULL;
     dev = NULL;
