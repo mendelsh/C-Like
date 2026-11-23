@@ -90,6 +90,7 @@ static {
         [size_t]list.List jump_mark;
         [bool]list.List jump_loop;
         str.Buf ret;                     // the function's return type (GLSL)
+        bool ret_dbl;                    // (a double one)
         // structs the code uses: each once (s_0, s_1, ...: by its { body })
         [program.File *]list.List st_file;
         [size_t]list.List st_open;
@@ -97,6 +98,11 @@ static {
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
         bool has_ipow, has_fpow, has_rot;
+        // the expression being written goes into a double: its float
+        // literals are written as doubles (0.1lf: 0.1 as a float isn't
+        // 0.1 as a double)
+        bool dbl;
+        bool long_literal;               // a 64-bit integer literal was written
     };
 
     // GLSL helpers for ^^ and <<< / >>> (as C's: integers exact by squaring
@@ -173,6 +179,15 @@ static {
             gl_error(g, t.f, n.op, "this operator's sides need number types here");
             return;
         }
+        if (gl_int64(xt) || (str.eq(op, "^^") && gl_int64(yt))) {
+            gl_error(g, t.f, n.op, "this of a 64-bit integer (not on the GPU yet)");
+            return;
+        }
+        if (str.eq(op, "^^") && (gl_is_double(t, x) || gl_is_double(t, y))) {
+            gl_error(g, t.f, n.op, "^^ of a double (not on the GPU yet: GLSL has no double pow; "
+                     "(float)x ^^ y)");
+            return;
+        }
         bool x_int = is_integer(xb), y_int = is_integer(yb);
         if (str.eq(op, "^^")) {
             if (!x_int || !y_int) {
@@ -241,11 +256,37 @@ static {
         return 0;
     }
 
+    // int64_t (2, signed), uint64_t (1) and the like, long long: 64-bit on
+    // the GPU too (GL_ARB_gpu_shader_int64); else 0. (long is 32-bit there,
+    // like size_t: int64_t is found by its name, before its typedef's long.)
+    int gl_int64(const Type *t) {
+        static const char *const names[] = {
+            "int64_t", "uint64_t", "int_least64_t", "uint_least64_t", "int_fast64_t",
+            "uint_fast64_t", "intmax_t", "uintmax_t", NULL,
+        };
+        for (int step = 0; t && step < 16; step++) {
+            if (t.kind != TY_BASE) break;
+            str.Str nm = {};
+            if (t.text) nm = str.from_c(t.text);
+            else if (t.base == T_NAMED && t.file && t.name != NO_TOKEN) nm = t.file.tokens[t.name].text;
+            for (size_t k = 0; names[k]; k++) {
+                if (str.eq(nm, str.from_c(names[k]))) return names[k][0] == 'u' ? 1 : 2;
+            }
+            if (t.base == T_LLONG) return 2;
+            if (t.base == T_ULLONG) return 1;
+            t = typedef_step(t);
+        }
+        return 0;
+    }
+
     // A number type's GLSL name, or NULL.
     const char *gl_scalar(const Type *t) {
         int s = gpu_size_type(t);
         if (s) return s == 1 ? "uint" : "int";
+        int w = gl_int64(t);
+        if (w) return w == 1 ? "uint64_t" : "int64_t";
         switch (arith_base(t)) {
+        case T_DOUBLE: return "double";
         case T_BOOL: return "bool";
         case T_INT:
         case T_LONG: return "int";
@@ -264,8 +305,10 @@ static {
         if (v && v.args.len == 2 && value_count(v.args[0], &n) && n >= 2 && n <= 4) {
             const char *s = gl_scalar(v.args[1]);
             if (!s) return false;
-            b.add(str.eq(str.from_c(s), "float") ? "vec" : str.eq(str.from_c(s), "int") ? "ivec" :
-                  str.eq(str.from_c(s), "uint") ? "uvec" : "bvec");
+            str.Str ss = str.from_c(s);
+            b.add(str.eq(ss, "float") ? "vec" : str.eq(ss, "int") ? "ivec" :
+                  str.eq(ss, "uint") ? "uvec" : str.eq(ss, "double") ? "dvec" :
+                  str.eq(ss, "int64_t") ? "i64vec" : str.eq(ss, "uint64_t") ? "u64vec" : "bvec");
             b.add_uint(n);
             *count = n;
             *cols = 0;
@@ -274,8 +317,8 @@ static {
         if (m && m.args.len == 3 && value_count(m.args[0], &c) && value_count(m.args[1], &r) &&
             c >= 2 && c <= 4 && r >= 2 && r <= 4) {
             const char *s = gl_scalar(m.args[2]);
-            if (!s || !str.eq(str.from_c(s), "float")) return false;
-            b.add("mat");
+            if (!s || (!str.eq(str.from_c(s), "float") && !str.eq(str.from_c(s), "double"))) return false;
+            b.add(str.eq(str.from_c(s), "double") ? "dmat" : "mat");
             b.add_uint(c);
             if (c != r) {
                 b.push('x');
@@ -434,22 +477,63 @@ static {
     }
 
     // std430's size and alignment of a push constant's type (0: not one).
+    // (A double or a 64-bit integer: 8 bytes; its vectors twice a vec's.)
     size_t gl_layout(const Type *t, size_t *align) {
-        if (gl_scalar(t)) {
-            *align = 4;
-            return 4;
+        const char *sc = gl_scalar(t);
+        if (sc) {
+            size_t e = strstr(sc, "64") || str.eq(str.from_c(sc), "double") ? 8 : 4;
+            *align = e;
+            return e;
         }
         str.Buf b = {};
         defer b.free();
         size_t n = 0, c = 0;
         if (!gl_vec(t, &b, &n, &c)) return 0;
-        size_t va = n == 2 ? 8 : 16;             // vec2: 8, vec3 / vec4: 16
+        bool wide = str.eq(b[0..1], "d") || (b.len > 2 && str.eq(b[1..3], "64"));   // dvec, i64vec
+        size_t e = wide ? 8 : 4;
+        size_t va = n == 2 ? 2 * e : 4 * e;      // vec2: 8, vec3 / vec4: 16 (double: 16, 32)
         if (!c) {
             *align = va;
-            return n * 4;
+            return n * e;
         }
         *align = va;                             // a matrix: c columns of vecN
         return c * va;
+    }
+
+    // Is t double (or a vector / matrix of doubles)?
+    bool gl_dbl_type(const Type *t) {
+        if (!t) return false;
+        Type *v = vec_generic(t), *m = mat_generic(t);
+        if (v && v.args.len == 2) t = v.args[1];
+        else if (m && m.args.len == 3) t = m.args[2];
+        return arith_base(t) == T_DOUBLE;
+    }
+
+    // Is n double on the GPU? (Number literals take the type of what they
+    // are used with there: f * 0.5 is float, d * 0.5 double.)
+    bool gl_is_double(Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        switch (n.kind) {
+        case ast.NUMBER:
+            return false;
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            if (str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") || str.eq(op, ">=") ||
+                str.eq(op, "==") || str.eq(op, "!=") || str.eq(op, "&&") || str.eq(op, "||")) {
+                return false;
+            }
+            if (op.len && op[op.len - 1] == '=') return gl_dbl_type(expr_type(t, n.kids[0]));
+            if (str.eq(op, ",")) return gl_is_double(t, n.kids[1]);
+            return gl_is_double(t, n.kids[0]) || gl_is_double(t, n.kids[1]);
+        }
+        case ast.TERNARY:
+            return gl_is_double(t, n.kids[1]) || gl_is_double(t, n.kids[2]);
+        case ast.UNARY:
+            if (text.is_punct(&t.toks[n.op], "!")) return false;
+            return n.kids.len && gl_is_double(t, n.kids[0]);
+        default:
+            return gl_dbl_type(expr_type(t, n));
+        }
     }
 
     // Is node n (in t's file) the kernel's buffer? Its index, else -1.
@@ -497,19 +581,59 @@ static {
     }
 
     // A number as GLSL writes it: no l / L (1UL: 1u).
-    void gl_number(str.Str s, str.Buf *b) {
+    // A number literal as GLSL: an integer that doesn't fit in 32 bits gets
+    // l / ul (int64_t, uint64_t there: true); a floating one in a double
+    // expression (dbl) gets lf.
+    bool gl_number(str.Str s, str.Buf *b, bool dbl) {
+        bool hex = s.len > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+        bool floating = false, f_suffix = false, u_suffix = false;
+        for (size_t i = 0; i < s.len; i++) {
+            char c = s[i];
+            if (c == '.' || (!hex && (c == 'e' || c == 'E')) || (hex && (c == 'p' || c == 'P'))) {
+                floating = true;
+            }
+            if (!hex && (c == 'f' || c == 'F')) f_suffix = true;
+            if (c == 'u' || c == 'U') u_suffix = true;
+        }
         for (size_t i = 0; i < s.len; i++) {
             if (s[i] != 'l' && s[i] != 'L') b.push(s[i]);
         }
+        if (floating) {
+            if (dbl && !f_suffix) b.add("lf");
+            return false;
+        }
+        char digits[72];
+        size_t nd = 0;
+        for (size_t i = 0; i < s.len && nd + 1 < sizeof digits; i++) {
+            char c = s[i];
+            if (c == 'u' || c == 'U' || c == 'l' || c == 'L' || c == '\'') continue;
+            digits[nd++] = c;
+        }
+        digits[nd] = '\0';
+        unsigned long long v = strtoull(digits, NULL, 0);
+        bool big = v > 0xffffffffull || (!hex && !u_suffix && v > 0x7fffffffull);
+        if (!big) return false;
+        if (u_suffix) {
+            if (b.len && (b.ptr[b.len - 1] == 'u' || b.ptr[b.len - 1] == 'U')) b.len--;   // (ul)
+            b.add("ul");
+        } else {
+            b.add(v > 0x7fffffffffffffffull ? "ul" : "l");
+        }
+        return true;
     }
 
     // A { } list for type want: vec3(1, 2, 3), float[3](1, 2, 3), mat2(...).
     void gl_list(Glsl *g, Typer *t, ast.Node *items, const Type *want, str.Buf *b) {
         str.Buf ty = {}, dims = {};
+        bool saved = g.dbl;
         defer {
             ty.free();
             dims.free();
+            g.dbl = saved;
         }
+        Type *wr = real(want);
+        while (wr && wr.kind == TY_ARRAY) wr = real(wr.elem);
+        g.dbl = gl_dbl_type(wr);                 // dvec3(0.1, ...): 0.1lf
         if (!want || !gl_type(g, t.f, items.first, want, &ty, &dims)) {
             if (!g.c.failed) gl_error(g, t.f, items.first, "a { } whose type clc can't tell here");
             return;
@@ -533,6 +657,7 @@ static {
                              "fields in order)");
                     return;
                 }
+                g.dbl = gl_dbl_type(ft);
                 if (!it) {
                     if (!gl_zero(g, t.f, items.first, ft, b)) return;
                 } else if (it.kind == ast.INIT_LIST) {
@@ -631,6 +756,23 @@ static {
             char what[300];
             snprintf(what, sizeof what, "%.*s (std/vec / std/math: not on the GPU yet)",
                      (int)name.len, name.ptr);
+            gl_error(g, t.f, at.first, what);
+            return;
+        }
+        bool any_double = false;
+        for (size_t k = 0; k < args.len; k++) any_double = any_double || gl_is_double(t, args[k]);
+        bool saved = g.dbl;
+        g.dbl = any_double;                      // max(d, 0.1): 0.1lf
+        defer g.dbl = saved;
+        static const char *const float_only[] = {
+            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
+            "atanh", "pow", "exp", "log", "exp2", "log2", "radians", "degrees", NULL,
+        };
+        for (size_t k = 0; any_double && float_only[k]; k++) {
+            if (!str.eq(str.from_c(gname), str.from_c(float_only[k]))) continue;
+            char what[300];
+            snprintf(what, sizeof what, "%s of a double (GLSL has it for float only: (float)x)",
+                     gname);
             gl_error(g, t.f, at.first, what);
             return;
         }
@@ -754,7 +896,14 @@ static {
             if (k < bind.len && bind[k] >= 0) continue;     // (a buffer: global)
             if (!first) b.add(", ");
             first = false;
-            gl_expr(g, t, args[k], b);
+            // its literals as its parameter's type (f(0.1) with double x: 0.1lf)
+            g.dbl = k < item.names.len && gl_dbl_type(param_type(m, item, item.names[k]));
+            if (args[k].kind == ast.INIT_LIST && k < item.names.len) {
+                gl_list(g, t, args[k], param_type(m, item, item.names[k]), b);
+            } else {
+                gl_expr(g, t, args[k], b);
+            }
+            g.dbl = false;
         }
         b.push(')');
     }
@@ -784,11 +933,53 @@ static {
         b.push(')');
     }
 
+    void gl_expr_now(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
+
+    // n into b; first: does n go into a double (g.dbl, for its literals)?
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
         if (!n || g.c.failed) return;
+        bool saved = g.dbl;
+        switch (n.kind) {
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            ast.Node *x = n.kids[0], *y = n.kids[1];
+            bool compare = str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") ||
+                           str.eq(op, ">=") || str.eq(op, "==") || str.eq(op, "!=");
+            if (compare) {
+                g.dbl = gl_is_double(t, x) || gl_is_double(t, y);
+            } else if (str.eq(op, "&&") || str.eq(op, "||")) {
+                g.dbl = false;
+            } else if (op.len && op[op.len - 1] == '=' && !str.eq(op, ",")) {
+                g.dbl = gl_dbl_type(expr_type(t, x));        // x = ..., x += ...
+            } else if (!str.eq(op, ",")) {
+                g.dbl = saved || gl_is_double(t, x) || gl_is_double(t, y);
+            }
+            break;
+        }
+        case ast.TERNARY:
+            g.dbl = saved || gl_is_double(t, n.kids[1]) || gl_is_double(t, n.kids[2]);
+            break;
+        case ast.CAST:
+            g.dbl = gl_dbl_type(expr_type(t, n));
+            break;
+        case ast.CALL:
+        case ast.INDEX:
+            g.dbl = false;                       // (calls: per parameter; an index: an integer)
+            break;
+        case ast.UNARY:
+            if (text.is_punct(&t.toks[n.op], "!")) g.dbl = false;
+            break;
+        default:
+            break;
+        }
+        gl_expr_now(g, t, n, b);
+        g.dbl = saved;
+    }
+
+    void gl_expr_now(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
         switch (n.kind) {
         case ast.NUMBER:
-            gl_number(t.toks[n.first].text, b);
+            if (gl_number(t.toks[n.first].text, b, g.dbl)) g.long_literal = true;
             return;
         case ast.NAME: {
             str.Str s = t.toks[n.first].text;
@@ -1031,7 +1222,10 @@ static {
             }
             gl_expr(g, t, n.kids[0], b);
             b.push('[');
+            bool wide = gl_int64(expr_type(t, n.kids[1])) != 0;   // (GLSL: a 32-bit index)
+            if (wide) b.add("uint(");
             gl_expr(g, t, n.kids[1], b);
+            if (wide) b.push(')');
             b.push(']');
             return;
         }
@@ -1134,8 +1328,11 @@ static {
             for (size_t j = 0; j < n.kids.len && eq != NO_TOKEN; j++) {
                 if (n.kids[j].first <= eq) continue;
                 b.add(" = ");
+                bool saved = g.dbl;
+                g.dbl = gl_dbl_type(ty);         // double x = 0.1: 0.1lf
                 if (n.kids[j].kind == ast.INIT_LIST) gl_list(g, t, n.kids[j], ty, b);
                 else gl_expr(g, t, n.kids[j], b);
+                g.dbl = saved;
                 break;
             }
             if (!in_for) b.add(";\n");
@@ -1289,7 +1486,9 @@ static {
                 b.add("return");
                 if (n.kids.len) {
                     b.push(' ');
+                    g.dbl = g.ret_dbl;           // return 0.1 from a double function: 0.1lf
                     gl_expr(g, t, n.kids[0], b);
+                    g.dbl = false;
                 }
                 b.add(";\n");
                 return;
@@ -1301,7 +1500,9 @@ static {
                 indent(b, depth + 1);
                 b.add(g.ret);
                 b.add(" cl_r = ");
+                g.dbl = g.ret_dbl;
                 gl_expr(g, t, n.kids[0], b);
+                g.dbl = false;
                 b.add(";\n");
             }
             gl_run_defers(g, t, g.defer_base, b, depth + 1);
@@ -1372,8 +1573,10 @@ static {
         // of its caller)
         size_t old_base = g.defer_base, old_jumps = g.jump_mark.len;
         str.Buf old_ret = g.ret;
+        bool old_ret_dbl = g.ret_dbl;
         g.ret = {};
         g.ret.add(b);
+        g.ret_dbl = gl_dbl_type(item_type(f, func, func.name, true));
         g.defer_base = g.defers.len;
         defer {
             g.defers.len = g.defer_base;
@@ -1382,6 +1585,7 @@ static {
             g.jump_loop.len = old_jumps;
             g.ret.free();
             g.ret = old_ret;
+            g.ret_dbl = old_ret_dbl;
         }
         b.add(kl ? " cl_f_" : " f_");
         const char *c = module_c_name(f, func.name);
@@ -1503,7 +1707,8 @@ static {
         size_t n = 0, cols = 0;
         str.Buf vb = {};
         defer vb.free();
-        if (gpu_size_type(pt) || base == T_LONG || base == T_ULONG) arg.conv = 1;   // to 32 bits
+        if (gl_int64(pt)) arg.conv = 0;          // (64 bits there too)
+        else if (gpu_size_type(pt) || base == T_LONG || base == T_ULONG) arg.conv = 1;   // to 32 bits
         else if (base == T_BOOL) arg.conv = 2;
         else if (gl_vec(pt, &vb, &n, &cols) && cols && n == 3) {
             arg.conv = 3;                        // vec3 columns: 12 bytes here, 16 there
@@ -1522,6 +1727,30 @@ static {
 
 }
 
+// Does s have word w (not inside a longer name)? word_part: w followed
+// by more (dvec3: "dvec").
+bool gl_word_at(str.Str s, str.Str w, bool part) {
+    for (size_t i = 0; i + w.len <= s.len; i++) {
+        if (!str.eq(s[i..i + w.len], w)) continue;
+        char before = i ? s[i - 1] : ' ';
+        char after = i + w.len < s.len ? s[i + w.len] : ' ';
+        bool name_before = before == '_' || (before >= 'a' && before <= 'z') ||
+                           (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9');
+        bool name_after = after == '_' || (after >= 'a' && after <= 'z') ||
+                          (after >= 'A' && after <= 'Z') || (after >= '0' && after <= '9');
+        if (!name_before && (part || !name_after)) return true;
+    }
+    return false;
+}
+
+bool gl_has_word(str.Str s, const char *w) {
+    return gl_word_at(s, str.from_c(w), false);
+}
+
+bool gl_has_word_part(str.Str s, const char *w) {
+    return gl_word_at(s, str.from_c(w), true);
+}
+
 // The GLSL compute shader for gpu.run's kernel func (in file m), run over
 // dims axes (1: n; 2: {w, h}; 3: {w, h, d}), with gpu.X / Y / Z's places in
 // axis (one per parameter: 0, 1, 2, or -1 for a real argument), into *out; what
@@ -1529,7 +1758,7 @@ static {
 // into *push_size. false (an error, at the code, noted at gpu.run) if it
 // can't be written.
 bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
-              str.Buf *out, [GpuArg]list.List *args_out, size_t *push_size) {
+              str.Buf *out, [GpuArg]list.List *args_out, size_t *push_size, int *needs) {
     Glsl g = {};
     defer {
         g.funcs.free();
@@ -1623,7 +1852,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
                     eb.clear();
                     eb.add("uint");
                     info.conv = 2;
-                } else if (gl_wide(r.elem) || (is_integer(eb_base) && base_size(eb_base) == 8)) {
+                } else if (!gl_int64(r.elem) &&
+                           (gl_wide(r.elem) || (is_integer(eb_base) && base_size(eb_base) == 8))) {
                     // size_t, long: 8 bytes here, 4 there (each item's low
                     // 4 bytes; back: widened)
                     info.conv = base_signed(eb_base) || gpu_size_type(r.elem) == 2 ? 4 : 1;
@@ -1737,7 +1967,21 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     }
     *push_size = g.push_end;
     out.clear();
+    // what the GPU must have: double, 64-bit integers (their GLSL words)
+    str.Buf all = {};
+    defer all.free();
+    all.add(g.structs);
+    all.add(g.push);
+    all.add(bufs);
+    all.add(g.consts);
+    all.add(g.funcs);
+    *needs = (gl_has_word(all, "double") || gl_has_word_part(all, "dvec") ||
+              gl_has_word_part(all, "dmat") ? 1 : 0) |
+             (gl_has_word(all, "int64_t") || gl_has_word(all, "uint64_t") ||
+              gl_has_word_part(all, "i64vec") || gl_has_word_part(all, "u64vec") ||
+              g.long_literal ? 2 : 0);
     out.add("#version 450\n");
+    if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add(dims == 1 ? "layout(local_size_x = 64) in;\n" :
             dims == 2 ? "layout(local_size_x = 8, local_size_y = 8) in;\n" :
                         "layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;\n");

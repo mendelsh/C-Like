@@ -1,7 +1,0 @@
-#import std/gpu
-void k(unsigned long long i, float a[..]) { a[i] = 1; }
-int main() {
-    float a[4] = {0};
-    gpu.run(4, k, {gpu.INDEX, a});
-    return 0;
-}

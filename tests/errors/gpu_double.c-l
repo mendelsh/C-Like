@@ -1,10 +1,8 @@
+// long double: no GPU has one (double and float are fine).
 #import std/gpu
-#include <stdio.h>
-#include <stdlib.h>
-void k(size_t i, float a[..]) { double d = a[i]; a[i] = (float)d; }
+void k(size_t i, float a[..]) { long double d = a[i]; a[i] = (float)d; }
 int main() {
     float a[4] = {0};
-    int n = 4;
     gpu.run(4, k, {gpu.INDEX, a});
     return 0;
 }

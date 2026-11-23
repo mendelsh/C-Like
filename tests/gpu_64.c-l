@@ -1,0 +1,58 @@
+// needs: gpu
+// 64-bit types on the GPU (where it has them): double (also its
+// vectors), int64_t / uint64_t / long long; double literals are doubles
+// there (0.1 isn't 0.1f); a 64-bit index. Checked against the CPU.
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+#include <stdint.h>
+
+double third(double x) {
+    return x / 3 + 0.1;
+}
+
+void dbl(size_t i, const double a[..], double out[..], double k, [double]vec.vec3 v[..]) {
+    double x = a[i] * 0.1 + k;
+    double y = math.sqrt(x) + third(x);
+    out[i] = i % 2 ? y : math.max(y, 1e-300);
+    v[i] = v[i] * 0.5 + ([double]vec.vec3){0.1, 0.2, 0.3};
+}
+
+void wide(unsigned long long i, const int64_t a[..], uint64_t out[..], long long big) {
+    int64_t x = a[i] * 3000000000LL + big;
+    uint64_t u = (uint64_t)x ^ 0xffffffff00000000ull;
+    out[i] = u / 7 + (uint64_t)(i << 1);
+}
+
+bool near(double x, double y) {
+    double d = x > y ? x - y : y - x;
+    double m = x < 0 ? -x : x;
+    return d <= 1e-12 * (m > 1 ? m : 1);
+}
+
+int main() {
+    double a[5] = {1, 2.5, 1e6, 0.125, 7}, g[5], c[5];
+    [double]vec.vec3 gv[5], cv[5];
+    for (int i = 0; i < 5; i++) gv[i] = cv[i] = ([double]vec.vec3){i, 0.5 * i, -i};
+    bool ran = gpu.run(5, dbl, {gpu.INDEX, a, g, 0.3, gv});
+    for (size_t i = 0; i < 5; i++) dbl(i, a, c, 0.3, cv);
+    bool same = ran;
+    for (int i = 0; i < 5; i++) {
+        same = same && near(g[i], c[i]) && near(gv[i].x, cv[i].x) && near(gv[i].y, cv[i].y) &&
+               near(gv[i].z, cv[i].z);
+    }
+    printf("double: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's (within 1e-12)" : "DIFFERENT");
+
+    int64_t w[4] = {1, -2, 5000000000, 0};
+    uint64_t gw[4], cw[4];
+    ran = gpu.run(4, wide, {gpu.INDEX, w, gw, 123456789012345LL});
+    for (unsigned long long i = 0; i < 4; i++) wide(i, w, cw, 123456789012345LL);
+    same = ran;
+    for (int i = 0; i < 4; i++) same = same && gw[i] == cw[i];
+    printf("int64: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    printf("%.17g %.17g %.17g\n", c[0], c[1], cv[1].y);
+    printf("%llu %llu\n", (unsigned long long)cw[0], (unsigned long long)cw[2]);
+    gpu.close();
+    return 0;
+}

@@ -204,10 +204,11 @@ gpu.run({w, h, d}, f, {gpu.X, gpu.Y, gpu.Z, grid}) // 3D (gpu.INDEX is gpu.X)
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,
 with `gpu.INDEX` where the item's index goes (any place, also twice). clc checks
 the function and all it calls: no pointers, heap, C library (std/math and
-std/vec are fine), changing globals, recursion, strings, goto, double. Slices
+std/vec are fine), changing globals, recursion, strings, goto. Slices
 go to the GPU (`const` ones aren't copied back; `bool`, `size_t` and `mat3` items
 are converted), values (also structs) go to every item; helpers can take the
 slices.
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code. `^^`, `<<<` and `defer` work there too.
+the GPU's code. `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).

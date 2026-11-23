@@ -115,12 +115,8 @@ static {
             case TY_BASE:
                 if (r.tag == TAG_UNION) return "a union";
                 switch (r.base) {
-                case T_DOUBLE:
                 case T_LDOUBLE:
-                    return "double (not on the GPU yet: most GPUs have no fast double; use float)";
-                case T_LLONG:
-                case T_ULLONG:
-                    return "a 64-bit integer (not on the GPU yet)";
+                    return "long double (no GPU has one: use float, or double)";
                 case T_CHAR:
                 case T_SCHAR:
                 case T_UCHAR:
@@ -391,7 +387,7 @@ static {
     // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
     // args: each argument's kind and place (glsl.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv,
-                          const GpuArg args[..], size_t push_size, int dims) {
+                          const GpuArg args[..], size_t push_size, int dims, int needs) {
         ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
         str.Str fname = m.tokens[func.name].text;
         TText head = {};
@@ -465,6 +461,8 @@ static {
         head.text.add_uint(push_size);
         tt_add(&head, ", ");
         head.text.add_int(dims);
+        tt_add(&head, ", ");
+        head.text.add_int(needs);
         tt_add(&head, " }, ");
         tw_set(w, callee.first, "cl_module_std_gpu_launch");
         // the sizes: n -> n, 1, 1; {w, h} -> w, h, 1
@@ -638,7 +636,8 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         glsl.free();
     }
     for (size_t k = 0; k < items.kids.len; k++) axis.push(gpu_axis(w.f, items.kids[k]));
-    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &push_size)) return true;
+    int needs = 0;
+    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &push_size, &needs)) return true;
     const text.Token *at = &w.toks[callee.first];
     char where[300];
     snprintf(where, sizeof where, "// gpu.run(..., %.*s, ...) at %.*s:%u\n", (int)fname.len, fname.ptr,
@@ -656,6 +655,6 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, m, item, spv, args, push_size, dims);
+    gpu_write_launch(w, n, m, item, spv, args, push_size, dims, needs);
     return true;
 }

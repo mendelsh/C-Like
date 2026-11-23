@@ -90,7 +90,12 @@ struct Kernel {
     const Param *params;         // count of them
     unsigned push_size;          // the push constants' bytes (uint n first)
     int dims;                    // 1 (n), 2 ({w, h}), 3 ({w, h, d})
+    int needs;                   // NEEDS_FLOAT64 | NEEDS_INT64: what the GPU must have
 };
+
+// Kernel.needs
+#define NEEDS_FLOAT64 1
+#define NEEDS_INT64 2
 
 static {
 
@@ -428,6 +433,12 @@ static {
                                                               VkQueueFamilyProperties *);
     typedef void (*PfnGetPhysicalDeviceMemoryProperties)(VkPhysicalDevice,
                                                          VkPhysicalDeviceMemoryProperties *);
+    // VkPhysicalDeviceFeatures: 55 VkBool32s; shaderFloat64 is the 40th,
+    // shaderInt64 the 41st (checked with vulkan_core.h's offsetof)
+    #define FEATURE_COUNT 55
+    #define FEATURE_FLOAT64 39
+    #define FEATURE_INT64 40
+    typedef void (*PfnGetPhysicalDeviceFeatures)(VkPhysicalDevice, uint32_t *);
     typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
                                         VkDevice *);
     typedef PfnVoid (*PfnGetDeviceProcAddr)(VkDevice, const char *);
@@ -495,6 +506,7 @@ static {
         PfnGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
         PfnGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
         PfnGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
+        PfnGetPhysicalDeviceFeatures GetPhysicalDeviceFeatures;
         PfnCreateDevice CreateDevice;
         PfnGetDeviceProcAddr GetDeviceProcAddr;
         PfnDestroyDevice DestroyDevice;
@@ -565,6 +577,7 @@ static {
     VkCommandBuffer cmd;
     VkFence fence;
     char device_name[256];
+    bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
     typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
     Pipes pipes;
 
@@ -668,6 +681,7 @@ static {
         INSTANCE_FN(GetPhysicalDeviceProperties);
         INSTANCE_FN(GetPhysicalDeviceQueueFamilyProperties);
         INSTANCE_FN(GetPhysicalDeviceMemoryProperties);
+        INSTANCE_FN(GetPhysicalDeviceFeatures);
         INSTANCE_FN(CreateDevice);
         INSTANCE_FN(GetDeviceProcAddr);
         VkPhysicalDevice devs[16];
@@ -719,10 +733,21 @@ static {
         q.queueFamilyIndex = family;
         q.queueCount = 1;
         q.pQueuePriorities = &priority;
+        // double and 64-bit integers: on if the GPU has them (a kernel
+        // that uses them says so: Kernel.needs)
+        uint32_t has[FEATURE_COUNT], on[FEATURE_COUNT];
+        memset(has, 0, sizeof has);
+        memset(on, 0, sizeof on);
+        if (vk.GetPhysicalDeviceFeatures) vk.GetPhysicalDeviceFeatures(phys, has);
+        on[FEATURE_FLOAT64] = has[FEATURE_FLOAT64];
+        on[FEATURE_INT64] = has[FEATURE_INT64];
+        has_float64 = has[FEATURE_FLOAT64] != 0;
+        has_int64 = has[FEATURE_INT64] != 0;
         VkDeviceCreateInfo dci = {};
         dci.sType = ST_DEVICE_CREATE_INFO;
         dci.queueCreateInfoCount = 1;
         dci.pQueueCreateInfos = &q;
+        dci.pEnabledFeatures = on;
         r = vk.CreateDevice(phys, &dci, NULL, &dev);
         if (r) return fail_vk("the GPU didn't open", r);
         DEVICE_FN(DestroyDevice);
@@ -1020,8 +1045,9 @@ static {
             } else if (pa.conv == 2) {
                 uint32_t one = *(const bool *)v ? 1 : 0;
                 memcpy(to, &one, 4);
-            } else if (pa.conv == 3) {
-                for (int c = 0; c < pa.cols; c++) memcpy(to + 16 * c, v + 12 * c, 12);
+            } else if (pa.conv == 3) {               // vec3 / dvec3 columns: 16 / 32 there
+                size_t col = pa.size / (size_t)pa.cols;
+                for (int c = 0; c < pa.cols; c++) memcpy(to + (col == 12 ? 16 : 32) * c, v + col * c, col);
             } else {
                 memcpy(to, v, pa.size);
             }
@@ -1100,6 +1126,12 @@ bool launch(const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
     if (!k.spirv || !k.spirv[0] || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
     if (k.dims < 1 || k.dims > 3) return fail("this gpu.run's sizes are wrong (a clc bug)");
     if (!start()) return false;
+    if ((k.needs & NEEDS_FLOAT64) && !has_float64) {
+        return fail("this GPU has no double (64-bit floats): use float there");
+    }
+    if ((k.needs & NEEDS_INT64) && !has_int64) {
+        return fail("this GPU has no 64-bit integers (int64_t, long long): use int there");
+    }
     uint32_t n[3] = {(uint32_t)nx, (uint32_t)ny, (uint32_t)nz};
     return launch_now(k, n, args);
 }
