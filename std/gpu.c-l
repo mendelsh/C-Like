@@ -71,11 +71,16 @@ struct Param {
     int cols;
 };
 
+// The SPIR-V's strings: at most this many bytes each (MSVC takes a string
+// of 65535 bytes at most).
+#define SPIRV_PIECE 32768
+
 struct Kernel {
     const char *name;            // the function's name
     int count;                   // how many arguments (gpu.INDEX's: NULL in args)
-    const char *spirv;           // its SPIR-V (made by glslc when clc ran)
-    size_t spirv_len;            // (bytes)
+    const char *const *spirv;    // its SPIR-V (made by glslc when clc ran), in
+                                 // strings of SPIRV_PIECE bytes (the last: the rest)
+    size_t spirv_len;            // (bytes, all of them)
     const Param *params;         // count of them
     unsigned push_size;          // the push constants' bytes (uint n first)
     int dims;                    // 1 (n), 2 ({w, h}), 3 ({w, h, d})
@@ -783,10 +788,10 @@ static {
     // The pipeline for kernel k (made the first time).
     Pipe *pipe_for(const Kernel *k) {
         for (size_t i = 0; i < pipes.len; i++) {
-            if (pipes[i].spirv == k.spirv && pipes[i].len == k.spirv_len) return &pipes[i];
+            if (pipes[i].spirv == k.spirv[0] && pipes[i].len == k.spirv_len) return &pipes[i];
         }
         Pipe p = {};
-        p.spirv = k.spirv;
+        p.spirv = k.spirv[0];                    // (its first string: static)
         p.len = k.spirv_len;
         for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
         uint32_t *code = malloc(k.spirv_len);    // (a string isn't 4-byte aligned)
@@ -794,7 +799,10 @@ static {
             fail("no memory");
             return NULL;
         }
-        memcpy(code, k.spirv, k.spirv_len);
+        for (size_t at = 0; at < k.spirv_len; at += SPIRV_PIECE) {
+            size_t left = k.spirv_len - at;
+            memcpy((char *)code + at, k.spirv[at / SPIRV_PIECE], left < SPIRV_PIECE ? left : SPIRV_PIECE);
+        }
         VkShaderModuleCreateInfo sci = {};
         sci.sType = ST_SHADER_MODULE_CREATE_INFO;
         sci.codeSize = k.spirv_len;
@@ -1047,7 +1055,7 @@ bool launch(const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
     if (nx > 0xffffffffu || ny > 0xffffffffu || nz > 0xffffffffu) {
         return fail("more than 4294967295 items on one side of a gpu.run (the index is 32-bit there)");
     }
-    if (!k.spirv || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
+    if (!k.spirv || !k.spirv[0] || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
     if (k.dims < 1 || k.dims > 3) return fail("this gpu.run's sizes are wrong (a clc bug)");
     if (!start()) return false;
     uint32_t n[3] = {(uint32_t)nx, (uint32_t)ny, (uint32_t)nz};

@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <string.h>
 
+// std/gpu's SPIRV_PIECE: the SPIR-V's strings, at most this many bytes
+#define SPIRV_PIECE 32768
+
 static {
 
     // Is token i of f std/gpu's name (run, INDEX, X, ...)?
@@ -398,14 +401,19 @@ static {
         tt_add(&head, "\", ");
         head.text.add_uint(items.kids.len);
         tt_add(&head, ", ");
+        // strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit), each in
+        // pieces of 64 for the eye
+        tt_add(&head, "(const char *const[]){ ");
         if (!spv.len) tt_add(&head, "NULL");
         for (size_t i = 0; i < spv.len; i++) {
-            if (i % 64 == 0) tt_add(&head, i ? "\" \"" : "\"");
+            if (i % SPIRV_PIECE == 0) tt_add(&head, i ? "\", \"" : "\"");
+            else if (i % 64 == 0) tt_add(&head, "\" \"");
             char hex[8];
             snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
             tt_add(&head, str.from_c(hex));
         }
         if (spv.len) head.text.push('"');
+        tt_add(&head, " }");
         tt_add(&head, ", ");
         head.text.add_uint(spv.len);
         // each argument: { kind, sizeof (a slice's item, a value), offset, conv, cols }
