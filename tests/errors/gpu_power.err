@@ -1,0 +1,2 @@
+tests/errors/gpu_power.c-l:2:45: error: can't run on the GPU: ^^ (not on the GPU yet)
+tests/errors/gpu_power.c-l:5:5: note: on the GPU because of this gpu.run: k

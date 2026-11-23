@@ -1,0 +1,2 @@
+tests/errors/gpu_defer.c-l:3:5: error: can't run on the GPU: defer (not on the GPU yet)
+tests/errors/gpu_defer.c-l:8:5: note: on the GPU because of this gpu.run: k

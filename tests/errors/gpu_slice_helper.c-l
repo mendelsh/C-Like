@@ -1,0 +1,8 @@
+#import std/gpu
+float first(const float s[..]) { return s[0]; }
+void k(size_t i, float a[..]) { a[i] = first(a); }
+int main() {
+    float a[4] = {0};
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}

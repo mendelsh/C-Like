@@ -70,6 +70,7 @@ enum Mode {
     MODE_REWRITES,  // the same after all rewrites (versions too)
     MODE_TYPES,     // only print the expressions' types
     MODE_DECLS,     // only print the declarations' type trees
+    MODE_GLSL,      // only print each gpu.run's kernel as GLSL
     MODE_EXPAND,    // only print the file with its macros expanded
     MODE_RUN,       // build, then run the program
     MODE_EMIT_H,    // only write a module's .h (for C code)
@@ -232,6 +233,8 @@ void usage() {
         "                versions (to test clc)\n"
         "  -types        only print every expression with its type\n"
         "  -decls        only print every declared name with its type tree\n"
+        "  -print-glsl   only print each gpu.run's function as GLSL (a Vulkan\n"
+        "                compute shader)\n"
         "  -expand       only print the file with its macros expanded\n"
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O2 and run; arguments after file.c-l\n"
@@ -467,6 +470,9 @@ int print_loaded(Run *r, program.File *root) {
         }
         if (r.prog.slices && !types.print_decls(r.prog.slices, false, &out, &r.d)) ok = false;
         status = ok ? 0 : 2;
+    } else if (r.mode == MODE_GLSL) {
+        out.add(r.prog.glsl);
+        status = 0;
     } else if (r.mode == MODE_EXPAND) {
         out.add(root.code);
         status = 0;
@@ -922,6 +928,8 @@ int main(int argc, char **argv) {
             r.mode = MODE_TYPES;
         } else if (strcmp(arg, "-decls") == 0) {
             r.mode = MODE_DECLS;
+        } else if (strcmp(arg, "-print-glsl") == 0) {
+            r.mode = MODE_GLSL;
         } else if (strcmp(arg, "-checks") == 0) {
             r.prog.checks = true;
         } else if (strncmp(arg, "-M", 2) == 0) {     // -M dir: a library folder

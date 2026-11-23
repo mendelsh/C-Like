@@ -5,7 +5,7 @@
 // written as std/gpu's launch:
 //
 //     gpu.run(n, add, {gpu.INDEX, a, b, out})
-//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 0, 4 }, n,
+//  -> cl_module_std_gpu_launch(&(cl_module_std_gpu_Kernel){ "add", 4 }, n,
 //         (void *[]){ NULL, (slice_const__float[]){a}, ... })
 //
 // Each argument is put in a one-item array of its parameter's type, so C
@@ -27,6 +27,17 @@ static {
     bool gpu_name(program.File *f, size_t i, const char *name) {
         const char *c = module_c_name(f, i);
         return c && is_c_name(c, "std_gpu", str.from_c(name));
+    }
+
+    // The function or item named by token tok of f (a module's, a plain
+    // one, or a generic one): sets *m, *item and *name. false if none.
+    bool gpu_resolve(program.File *f, size_t tok, program.File **m, ast.Node **item, size_t *name) {
+        if (module_item(f, tok, m, item, name) || plain_item(f, tok, m, item, name)) return true;
+        ast.Node *def = generic_lookup(f, tok, false, m);
+        if (!def || !def.kids.len) return false;
+        *item = def;
+        *name = def.kids[0].name;
+        return true;
     }
 
     // gpu.INDEX (or gpu.X): 0; gpu.Y: 1; gpu.Z: 2; else -1.
@@ -72,6 +83,8 @@ static {
     // param: a function's parameter (a slice is fine there: a buffer).
     const char *gpu_type_problem(const Type *t, bool param) {
         for (int step = 0; t && step < 16; step++) {
+            if (gpu_size_type(t)) return NULL;  // size_t, ptrdiff_t: 32-bit there (also
+                                                // where they are long long: Windows)
             Type *r = real(t);
             if (!r) return NULL;
             switch (r.kind) {
@@ -146,7 +159,7 @@ static {
         program.File *m;
         ast.Node *item;
         size_t name;
-        if (!module_item(t.f, n.first, &m, &item, &name) && !plain_item(t.f, n.first, &m, &item, &name)) {
+        if (!gpu_resolve(t.f, n.first, &m, &item, &name)) {
             return;                              // an enum's constant, ...: fine
         }
         if (function_type(m, item, name)) {
@@ -187,8 +200,7 @@ static {
                 ast.Node *ch = callee.kids[k];
                 ast.Node *v = ch.kids.len ? ch.kids[ch.kids.len - 1] : NULL;
                 if (!v || v.kind != ast.NAME ||
-                    (!module_item(t.f, v.first, &m, &item, &name) &&
-                     !plain_item(t.f, v.first, &m, &item, &name)) ||
+                    (!gpu_resolve(t.f, v.first, &m, &item, &name)) ||
                     !gpu_builtin_module(m)) {
                     gpu_error(c, t.f, at, "a _Generic choice of functions (only std/math's "
                               "are known to the GPU)");
@@ -202,8 +214,7 @@ static {
                 gpu_error(c, t.f, at, "a call through a function pointer");
                 return;
             }
-            if (!module_item(t.f, callee.first, &m, &item, &name) &&
-                !plain_item(t.f, callee.first, &m, &item, &name)) {
+            if (!gpu_resolve(t.f, callee.first, &m, &item, &name)) {
                 char what[300];
                 snprintf(what, sizeof what, "%.*s (a function clc can't see: a C library "
                          "or built-in one?)", (int)fname.len, fname.ptr);
@@ -225,8 +236,7 @@ static {
         } else if (callee.kind == ast.INSTANCE) {    // [int]max(...)
             fname = t.toks[callee.name].text;
             at = callee.name;
-            if (!module_item(t.f, callee.name, &m, &item, &name) &&
-                !plain_item(t.f, callee.name, &m, &item, &name)) {
+            if (!gpu_resolve(t.f, callee.name, &m, &item, &name)) {
                 return;
             }
         } else {
@@ -372,20 +382,20 @@ static {
         c.chain.len--;
     }
 
-    // gpu.run as std/gpu's launch (see the top). index_at: gpu.INDEX's place.
-    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, size_t index_at) {
+    // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are NULL.
+    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func) {
         ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
         str.Str fname = m.tokens[func.name].text;
         char head[300];
-        snprintf(head, sizeof head, "&(cl_module_std_gpu_Kernel){ \"%.*s\", %zu, %zu }, ",
-                 (int)fname.len, fname.ptr, index_at, items.kids.len);
+        snprintf(head, sizeof head, "&(cl_module_std_gpu_Kernel){ \"%.*s\", %zu }, ",
+                 (int)fname.len, fname.ptr, items.kids.len);
         tw_set(w, callee.first, "cl_module_std_gpu_launch");
         tw_wrap(w, count.first, str.from_c(head), "");
         for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
         tw_set(w, items.first, "(void *[]){");
         for (size_t k = 0; k < items.kids.len; k++) {
             ast.Node *a = items.kids[k];
-            if (k == index_at) {
+            if (gpu_axis(w.f, a) == 0) {
                 for (size_t i = a.first; i <= a.last; i++) tw_set(w, i, "");
                 tw_set(w, a.first, "NULL");
                 continue;
@@ -436,7 +446,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     program.File *m;
     ast.Node *item;
     size_t name;
-    if (!module_item(w.f, fn.first, &m, &item, &name) && !plain_item(w.f, fn.first, &m, &item, &name)) {
+    if (!gpu_resolve(w.f, fn.first, &m, &item, &name)) {
         snprintf(msg, sizeof msg, "gpu.run: %.*s is not a function clc can see",
                  (int)fname.len, fname.ptr);
         error_w(w, fn.first, msg);
@@ -473,24 +483,21 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             return true;
         }
         if (axis < 0) continue;
-        if (index_at != NO_TOKEN) {
-            error_w(w, a.first, "gpu.INDEX twice: it goes in one place");
+        // (more than once is fine: each gets the same index, f(i, i))
+        Type *it = param_at(m, item.name, k);
+        if (it && !is_integer(arith_base(it))) {
+            str.Str pn = m.tokens[item.names[k]].text;
+            snprintf(msg, sizeof msg, "gpu.run: gpu.INDEX goes to %.*s's %.*s, which must be an "
+                     "integer (size_t, int, ...)", (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
+            error_w(w, a.first, msg);
             return true;
         }
-        index_at = k;
+        if (index_at == NO_TOKEN) index_at = k;
     }
     if (index_at == NO_TOKEN) {
         snprintf(msg, sizeof msg, "gpu.run: the { } needs gpu.INDEX where the item's index goes "
                  "(one of %.*s's integer parameters)", (int)fname.len, fname.ptr);
         error_w(w, items.first, msg);
-        return true;
-    }
-    Type *it = param_at(m, item.name, index_at);
-    if (it && !is_integer(arith_base(it))) {
-        str.Str pn = m.tokens[item.names[index_at]].text;
-        snprintf(msg, sizeof msg, "gpu.run: gpu.INDEX goes to %.*s's %.*s, which must be an "
-                 "integer (size_t, int, ...)", (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
-        error_w(w, items.kids[index_at].first, msg);
         return true;
     }
     GpuCheck c = {};
@@ -502,6 +509,25 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     c.w = w;
     c.at = callee.first;
     gpu_check_func(&c, m, item, fname);
-    if (!c.failed) gpu_write_launch(w, n, m, item, index_at);
+    if (c.failed) return true;
+    // the GLSL (step 2b: made into SPIR-V)
+    [bool]list.List is_index = {};
+    str.Buf glsl = {};
+    defer {
+        is_index.free();
+        glsl.free();
+    }
+    for (size_t k = 0; k < items.kids.len; k++) {
+        bool here = gpu_axis(w.f, items.kids[k]) == 0;
+        is_index.push(here);
+    }
+    if (!gpu_glsl(&c, m, item, is_index, &glsl)) return true;
+    const text.Token *at = &w.toks[callee.first];
+    char where[300];
+    snprintf(where, sizeof where, "// gpu.run(..., %.*s, ...) at %.*s:%u\n", (int)fname.len, fname.ptr,
+             (int)w.f.path.len, w.f.path.ptr, at.line);
+    the_prog.glsl.add(str.from_c(where));
+    the_prog.glsl.add(glsl);
+    gpu_write_launch(w, n, m, item);
     return true;
 }

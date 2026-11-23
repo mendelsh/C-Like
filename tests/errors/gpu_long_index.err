@@ -1,0 +1,2 @@
+tests/errors/gpu_long_index.c-l:2:27: error: can't run on the GPU: i is a 64-bit integer (not on the GPU yet)
+tests/errors/gpu_long_index.c-l:5:5: note: on the GPU because of this gpu.run: k

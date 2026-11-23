@@ -1,0 +1,1094 @@
+// A gpu.run kernel as GLSL (a Vulkan compute shader; GPU step 2). The
+// function as written, and the helpers it calls, from their trees:
+//
+//     #version 450
+//     layout(local_size_x = 64) in;
+//     layout(std430, binding = 0) readonly buffer B0 { float v_a[]; };    // const float a[..]
+//     layout(std430, binding = 1) buffer B1 { float v_out[]; };           // float out[..]
+//     layout(push_constant) uniform P { layout(offset = 0) uint n;        // the count
+//         layout(offset = 4) float v_k; } cl_p;                           // a value
+//     void f_add(uint v_i, float v_k) { v_out[v_i] = v_a[v_i] * v_k; }
+//     void main() {
+//         uint cl_i = gl_GlobalInvocationID.x;
+//         if (cl_i >= cl_p.n) return;
+//         f_add(cl_i, cl_p.v_k);
+//     }
+//
+// - Names get a prefix (v_ variables, f_ functions, c_ constants), so a C
+//   name that is a GLSL word (out, input, sample) is fine.
+// - The kernel's slices are its buffers (GLSL can't pass a buffer to a
+//   function; the kernel's body uses them by name). vec3 / ivec3 / uvec3
+//   buffers are floats (or ints) in our 12-byte layout (std430 would make
+//   each 16): read and written through cl_get_v_a / cl_set_v_a.
+// - Values are push constants at offsets clc works out (std430's rules);
+//   std/gpu packs them the same way.
+// - std/vec and std/math are GLSL's own: dot, normalize, sqrt, ...; their
+//   operators are GLSL's (v @ w is dot, m @ v is m * v).
+// - size_t, ptrdiff_t, long are 32-bit on the GPU (uint, int).
+// What isn't there yet is an error that says so (structs, generics,
+// defer, ^^, <<<, slices passed to a helper, ...).
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // One kernel's GLSL being written.
+    struct Glsl {
+        GpuCheck c;                      // errors (and the chain of calls)
+        str.Buf funcs;                   // the functions, callees first
+        str.Buf consts;                  // the const globals used
+        [ast.Node *]list.List written;   // functions written
+        [str.Str]list.List const_names;  // const globals written
+        program.File *kfile;             // the kernel
+        ast.Node *kernel;
+        // the kernel's buffers: its slice parameters
+        [size_t]list.List buf_param;     // their name tokens (in kfile)
+        [int]list.List buf_three;        // 0: plain; 3: a vec3-like (read as 3 scalars)
+        str.Buf push;                    // the push constant block's members
+        size_t push_end;                 // its size so far (bytes)
+    };
+
+    void gl_error(Glsl *g, program.File *f, size_t tok, const char *what) {
+        gpu_error(&g.c, f, tok, what);
+    }
+
+    // size_t (1, unsigned) or ptrdiff_t (2, signed) and the like in t's
+    // typedef chain: 32-bit on the GPU; else 0.
+    int gpu_size_type(const Type *t) {
+        for (int step = 0; t && step < 16; step++) {
+            if (t.kind != TY_BASE) return 0;
+            str.Str nm = {};
+            if (t.text) nm = str.from_c(t.text);
+            else if (t.base == T_NAMED && t.file && t.name != NO_TOKEN) nm = t.file.tokens[t.name].text;
+            if (str.eq(nm, "size_t") || str.eq(nm, "uintptr_t")) return 1;
+            if (str.eq(nm, "ptrdiff_t") || str.eq(nm, "intptr_t") || str.eq(nm, "ssize_t")) return 2;
+            t = typedef_step(t);
+        }
+        return 0;
+    }
+
+    // A number type's GLSL name, or NULL.
+    const char *gl_scalar(const Type *t) {
+        int s = gpu_size_type(t);
+        if (s) return s == 1 ? "uint" : "int";
+        switch (arith_base(t)) {
+        case T_BOOL: return "bool";
+        case T_INT:
+        case T_LONG: return "int";
+        case T_UINT:
+        case T_ULONG: return "uint";
+        case T_FLOAT: return "float";
+        default: return NULL;
+        }
+    }
+
+    // vecN / ivecN / uvecN / bvecN / matN / matCxR for a std/vec type
+    // into b (*count: N, *cols: C for a matrix, else 0). false if not one.
+    bool gl_vec(const Type *t, str.Buf *b, size_t *count, size_t *cols) {
+        Type *v = vec_generic(t), *m = mat_generic(t);
+        size_t n, c, r;
+        if (v && v.args.len == 2 && value_count(v.args[0], &n) && n >= 2 && n <= 4) {
+            const char *s = gl_scalar(v.args[1]);
+            if (!s) return false;
+            b.add(str.eq(str.from_c(s), "float") ? "vec" : str.eq(str.from_c(s), "int") ? "ivec" :
+                  str.eq(str.from_c(s), "uint") ? "uvec" : "bvec");
+            b.add_uint(n);
+            *count = n;
+            *cols = 0;
+            return true;
+        }
+        if (m && m.args.len == 3 && value_count(m.args[0], &c) && value_count(m.args[1], &r) &&
+            c >= 2 && c <= 4 && r >= 2 && r <= 4) {
+            const char *s = gl_scalar(m.args[2]);
+            if (!s || !str.eq(str.from_c(s), "float")) return false;
+            b.add("mat");
+            b.add_uint(c);
+            if (c != r) {
+                b.push('x');
+                b.add_uint(r);
+            }
+            *count = r;
+            *cols = c;
+            return true;
+        }
+        return false;
+    }
+
+    // t's GLSL type into b, its array sizes ("[3]") into dims (after the
+    // name). false (an error at tok of f) if the GPU can't have it yet.
+    bool gl_type(Glsl *g, program.File *f, size_t tok, const Type *t, str.Buf *b, str.Buf *dims) {
+        for (int step = 0; t && step < 8; step++) {
+            Type *r = real(t);
+            if (r && r.kind == TY_ARRAY && !gpu_size_type(t)) {
+                dims.push('[');
+                for (size_t i = r.first + 1; r.file && i + 1 < r.end; i++) dims.add(r.file.tokens[i].text);
+                dims.push(']');
+                t = r.elem;
+                continue;
+            }
+            break;
+        }
+        if (!t) {
+            gl_error(g, f, tok, "a type clc can't work out here");
+            return false;
+        }
+        Type *r = real(t);
+        if (r && r.kind == TY_BASE && r.base == T_VOID) {
+            b.add("void");
+            return true;
+        }
+        const char *s = gl_scalar(t);
+        if (s) {
+            b.add(str.from_c(s));
+            return true;
+        }
+        size_t n = 0, c = 0;
+        if (gl_vec(t, b, &n, &c)) return true;
+        gl_error(g, f, tok, "this type isn't on the GPU yet (numbers, bool and std/vec's "
+                 "vectors and float matrices are)");
+        return false;
+    }
+
+    // std430's size and alignment of a push constant's type (0: not one).
+    size_t gl_layout(const Type *t, size_t *align) {
+        if (gl_scalar(t)) {
+            *align = 4;
+            return 4;
+        }
+        str.Buf b = {};
+        defer b.free();
+        size_t n = 0, c = 0;
+        if (!gl_vec(t, &b, &n, &c)) return 0;
+        size_t va = n == 2 ? 8 : 16;             // vec2: 8, vec3 / vec4: 16
+        if (!c) {
+            *align = va;
+            return n * 4;
+        }
+        *align = va;                             // a matrix: c columns of vecN
+        return c * va;
+    }
+
+    // Is node n (in t's file) the kernel's buffer? Its index, else -1.
+    int gl_buffer(Glsl *g, Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.NAME || t.f != g.kfile) return -1;
+        Var *v = find_var(t, t.toks[n.first].text);
+        if (!v) return -1;
+        for (size_t k = 0; k < g.buf_param.len; k++) {
+            if (g.buf_param[k] == v.tok) return (int)k;
+        }
+        return -1;
+    }
+
+    void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name);
+
+    // n as a condition (GLSL wants a bool: an int x is bool(x)).
+    void gl_cond(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
+        Type *ty = expr_type(t, n);
+        bool is_bool = ty && arith_base(ty) == T_BOOL;
+        if (!is_bool) {
+            // a comparison or a logical operator gives a bool in GLSL
+            ast.Node *m = n;
+            while (m.kind == ast.PAREN && m.kids.len == 1) m = m.kids[0];
+            if (m.kind == ast.BINARY) {
+                str.Str op = t.toks[m.op].text;
+                is_bool = str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") || str.eq(op, ">=") ||
+                          str.eq(op, "==") || str.eq(op, "!=") || str.eq(op, "&&") || str.eq(op, "||");
+            } else if (m.kind == ast.UNARY && str.eq(t.toks[m.op].text, "!")) {
+                is_bool = true;
+            }
+        }
+        if (is_bool) {
+            gl_expr(g, t, n, b);
+            return;
+        }
+        b.add("bool(");
+        gl_expr(g, t, n, b);
+        b.push(')');
+    }
+
+    // A number as GLSL writes it: no l / L (1UL: 1u).
+    void gl_number(str.Str s, str.Buf *b) {
+        for (size_t i = 0; i < s.len; i++) {
+            if (s[i] != 'l' && s[i] != 'L') b.push(s[i]);
+        }
+    }
+
+    // A { } list for type want: vec3(1, 2, 3), float[3](1, 2, 3), mat2(...).
+    void gl_list(Glsl *g, Typer *t, ast.Node *items, const Type *want, str.Buf *b) {
+        str.Buf ty = {}, dims = {};
+        defer {
+            ty.free();
+            dims.free();
+        }
+        if (!want || !gl_type(g, t.f, items.first, want, &ty, &dims)) {
+            if (!g.c.failed) gl_error(g, t.f, items.first, "a { } whose type clc can't tell here");
+            return;
+        }
+        Type *r = real(want);
+        if (items.kids.len == 1 && gl_scalar(want)) {
+            gl_expr(g, t, items.kids[0], b);
+            return;
+        }
+        b.add(ty);
+        b.add(dims);
+        b.push('(');
+        Type *inner = r && r.kind == TY_ARRAY ? r.elem : NULL;
+        Type *m = mat_generic(want);
+        Type *col = NULL;
+        if (m) {                                 // a matrix's { } items: its columns
+            Type *args[2] = {m.args[1], m.args[2]};
+            col = std_vec_type(m, "vec", args[0..2]);
+        }
+        for (size_t k = 0; k < items.kids.len; k++) {
+            if (k) b.add(", ");
+            ast.Node *it = items.kids[k];
+            if (it.kind == ast.INIT_LIST) gl_list(g, t, it, inner ? inner : col, b);
+            else gl_expr(g, t, it, b);
+        }
+        b.push(')');
+    }
+
+    // std/vec's or std/math's function name (its own name) as GLSL's, or
+    // NULL. *swap: select(c, a, b) is mix(b, a, c).
+    const char *gl_builtin(str.Str name, int *how) {
+        *how = 0;
+        const char *same[] = {
+            "dot", "cross", "length", "distance", "normalize", "reflect", "refract", "mix",
+            "clamp", "step", "smoothstep", "min", "max", "abs", "floor", "ceil", "trunc",
+            "sqrt", "fract", "sign", "transpose", "inverse", "determinant", "any", "all", NULL,
+        };
+        for (size_t k = 0; same[k]; k++) {
+            if (str.eq(name, str.from_c(same[k]))) return same[k];
+        }
+        if (str.eq(name, "clamp_v")) return "clamp";
+        if (str.eq(name, "step_v")) return "step";
+        if (str.eq(name, "less")) return "lessThan";
+        if (str.eq(name, "less_eq")) return "lessThanEqual";
+        if (str.eq(name, "greater")) return "greaterThan";
+        if (str.eq(name, "greater_eq")) return "greaterThanEqual";
+        if (str.eq(name, "round")) {
+            *how = 1;                            // C's: half away from zero
+            return "round";
+        }
+        if (str.eq(name, "select")) {
+            *how = 2;                            // mix(b, a, c)
+            return "mix";
+        }
+        if (str.eq(name, "none")) {
+            *how = 3;                            // !any(x)
+            return "any";
+        }
+        if (str.eq(name, "same")) {
+            *how = 4;                            // (a == b)
+            return "==";
+        }
+        if (str.eq(name, "differs")) {
+            *how = 4;
+            return "!=";
+        }
+        return NULL;
+    }
+
+    // A call of std/vec's or std/math's function name (its own name, like
+    // sqrt or sqrt_f) with args.
+    void gl_builtin_call(Glsl *g, Typer *t, ast.Node *at, str.Str name, ast.Node *args[..],
+                         str.Buf *b) {
+        // std/math's private ones: sqrt_f, abs_i, max_d, ... (the part before _x)
+        size_t u = name.len;
+        while (u > 0 && name[u - 1] != '_') u--;
+        int how;
+        const char *gname = gl_builtin(name, &how);
+        if (!gname && u > 1) gname = gl_builtin(name[0..u - 1], &how);
+        if (!gname) {
+            char what[300];
+            snprintf(what, sizeof what, "%.*s (std/vec / std/math: not on the GPU yet)",
+                     (int)name.len, name.ptr);
+            gl_error(g, t.f, at.first, what);
+            return;
+        }
+        if (how == 1 && args.len == 1) {         // round: sign(x) * floor(abs(x) + 0.5)
+            b.add("(sign(");
+            gl_expr(g, t, args[0], b);
+            b.add(") * floor(abs(");
+            gl_expr(g, t, args[0], b);
+            b.add(") + 0.5))");
+            return;
+        }
+        if (how == 2 && args.len == 3) {
+            b.add("mix(");
+            gl_expr(g, t, args[2], b);
+            b.add(", ");
+            gl_expr(g, t, args[1], b);
+            b.add(", ");
+            gl_expr(g, t, args[0], b);
+            b.push(')');
+            return;
+        }
+        if (how == 4 && args.len == 2) {
+            b.push('(');
+            gl_expr(g, t, args[0], b);
+            b.push(' ');
+            b.add(str.from_c(gname));
+            b.push(' ');
+            gl_expr(g, t, args[1], b);
+            b.push(')');
+            return;
+        }
+        if (how == 3) b.push('!');
+        b.add(str.from_c(gname));
+        b.push('(');
+        for (size_t k = 0; k < args.len; k++) {
+            if (k) b.add(", ");
+            gl_expr(g, t, args[k], b);
+        }
+        b.push(')');
+    }
+
+    // A call in GPU code (the checker has passed it).
+    void gl_call(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
+        ast.Node *callee = n.kids[0];
+        while (callee.kind == ast.PAREN && callee.kids.len == 1) callee = callee.kids[0];
+        [ast.Node *]list.List args = {};
+        defer args.free();
+        program.File *m = NULL;
+        ast.Node *item = NULL;
+        size_t name;
+        if (callee.kind == ast.GENERIC) {        // std/math's floor(x): _Generic(x, ...)(x)
+            for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
+            ast.Node *ch = callee.kids.len > 1 ? callee.kids[1] : NULL;
+            ast.Node *v = ch && ch.kids.len ? ch.kids[ch.kids.len - 1] : NULL;
+            if (v && v.kind == ast.NAME && (gpu_resolve(t.f, v.first, &m, &item, &name))) {
+                gl_builtin_call(g, t, n, m.tokens[name].text, args, b);
+            } else {
+                gl_error(g, t.f, n.first, "a _Generic call clc can't write for the GPU");
+            }
+            return;
+        }
+        if (callee.kind == ast.MEMBER) {         // x.f(...): f(x, ...)
+            Type *xt;
+            ast.Node *gdef;
+            ast.Node *fn = method_of(t, callee, &xt, &gdef, &m);
+            args.push(callee.kids[0]);
+            for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
+            item = gdef ? gdef : fn;
+            name = fn.name;
+        } else {
+            for (size_t j = 1; j < n.kids.len; j++) args.push(n.kids[j]);
+            size_t tok = callee.kind == ast.INSTANCE ? callee.name : callee.first;
+            if (!gpu_resolve(t.f, tok, &m, &item, &name)) {
+                gl_error(g, t.f, n.first, "a call clc can't follow");
+                return;
+            }
+        }
+        if (gpu_builtin_module(m)) {
+            ast.Node *fn = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+            gl_builtin_call(g, t, n, m.tokens[fn.kind == ast.FUNC ? fn.name : name].text, args, b);
+            return;
+        }
+        if (item.kind == ast.GENERIC_DEF) {
+            gl_error(g, t.f, n.first, "a generic function (not on the GPU yet)");
+            return;
+        }
+        str.Str fname = m.tokens[item.name].text;
+        gl_func(g, m, item, fname);
+        b.add("f_");
+        const char *c = module_c_name(m, item.name);
+        b.add(c ? str.from_c(c) : fname);
+        b.push('(');
+        for (size_t k = 0; k < args.len; k++) {
+            if (k) b.add(", ");
+            gl_expr(g, t, args[k], b);
+        }
+        b.push(')');
+    }
+
+    // a[i] of a vec3-like buffer k (3 scalars each): its first scalar's index.
+    void gl_three_at(Glsl *g, Typer *t, ast.Node *index, str.Buf *b) {
+        b.add("3u * uint(");
+        gl_expr(g, t, index, b);
+        b.push(')');
+    }
+
+    void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
+        if (!n || g.c.failed) return;
+        switch (n.kind) {
+        case ast.NUMBER:
+            gl_number(t.toks[n.first].text, b);
+            return;
+        case ast.NAME: {
+            str.Str s = t.toks[n.first].text;
+            if (str.eq(s, "true") || str.eq(s, "false")) {
+                b.add(s);
+                return;
+            }
+            if (find_var(t, s)) {
+                b.add("v_");
+                b.add(s);
+                return;
+            }
+            // a const global: written once, before the functions
+            program.File *m;
+            ast.Node *item;
+            size_t name;
+            if ((gpu_resolve(t.f, n.first, &m, &item, &name)) &&
+                item.kind == ast.DECL) {
+                Type *ty = item_type(m, item, name, false);
+                const char *c = module_c_name(m, name);
+                str.Str cname = c ? str.from_c(c) : m.tokens[name].text;
+                bool done = false;
+                for (size_t k = 0; k < g.const_names.len; k++) done = done || str.eq(g.const_names[k], cname);
+                if (!done) {
+                    g.const_names.push(cname);
+                    TyDecl d;
+                    if (!read_decl_resolved(m, item.first, item.last + 1, &d)) return;
+                    for (size_t k = 0; k < d.names.len; k++) {
+                        if (d.names[k].name != name) continue;
+                        str.Buf ty_b = {}, dims = {}, val = {};
+                        defer {
+                            ty_b.free();
+                            dims.free();
+                            val.free();
+                        }
+                        if (!gl_type(g, m, name, ty, &ty_b, &dims)) return;
+                        Typer ct = {};
+                        defer ct.vars.free();
+                        ct.f = m;
+                        ct.toks = m.tokens;
+                        size_t eq = d.names[k].value;
+                        for (size_t j = 0; j < item.kids.len && eq != NO_TOKEN; j++) {
+                            if (item.kids[j].first > eq) {
+                                if (item.kids[j].kind == ast.INIT_LIST) gl_list(g, &ct, item.kids[j], ty, &val);
+                                else gl_expr(g, &ct, item.kids[j], &val);
+                                break;
+                            }
+                        }
+                        if (!val.len) {
+                            gl_error(g, m, name, "a constant with no value here");
+                            return;
+                        }
+                        g.consts.add("const ");
+                        g.consts.add(ty_b);
+                        g.consts.add(" c_");
+                        g.consts.add(cname);
+                        g.consts.add(dims);
+                        g.consts.add(" = ");
+                        g.consts.add(val);
+                        g.consts.add(";\n");
+                    }
+                }
+                b.add("c_");
+                b.add(cname);
+                return;
+            }
+            gl_error(g, t.f, n.first, "a name the GPU can't have yet (an enum's constant?)");
+            return;
+        }
+        case ast.PAREN:
+            b.push('(');
+            if (n.kids.len) gl_expr(g, t, n.kids[0], b);
+            b.push(')');
+            return;
+        case ast.UNARY: {
+            str.Str op = t.toks[n.op].text;
+            b.push('(');
+            b.add(op);
+            if (str.eq(op, "!")) gl_cond(g, t, n.kids[0], b);
+            else gl_expr(g, t, n.kids[0], b);
+            b.push(')');
+            return;
+        }
+        case ast.POSTFIX:
+            b.push('(');
+            gl_expr(g, t, n.kids[0], b);
+            b.add(t.toks[n.op].text);
+            b.push(')');
+            return;
+        case ast.BINARY: {
+            str.Str op = t.toks[n.op].text;
+            ast.Node *x = n.kids[0], *y = n.kids[1];
+            if (str.eq(op, "^^") || str.eq(op, "^^=") || str.eq(op, "<<<") || str.eq(op, ">>>") ||
+                str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
+                char what[200];
+                snprintf(what, sizeof what, "%.*s (not on the GPU yet)", (int)op.len, op.ptr);
+                gl_error(g, t.f, n.op, what);
+                return;
+            }
+            // vec3-like buffer items: a[i] = e, a[i] += e, a[i].x = e
+            bool assign = op.len && op[op.len - 1] == '=' && !str.eq(op, "==") && !str.eq(op, "!=") &&
+                          !str.eq(op, "<=") && !str.eq(op, ">=");
+            ast.Node *lhs = x;
+            while (lhs.kind == ast.PAREN && lhs.kids.len == 1) lhs = lhs.kids[0];
+            if (assign && lhs.kind == ast.INDEX) {
+                int k = gl_buffer(g, t, lhs.kids[0]);
+                if (k >= 0 && g.buf_three[k]) {
+                    str.Str bn = g.kfile.tokens[g.buf_param[k]].text;
+                    b.add("cl_set_v_");
+                    b.add(bn);
+                    b.add("(uint(");
+                    gl_expr(g, t, lhs.kids[1], b);
+                    b.add("), ");
+                    if (op.len > 1) {                // a[i] += e: get + e
+                        b.add("cl_get_v_");
+                        b.add(bn);
+                        b.add("(uint(");
+                        gl_expr(g, t, lhs.kids[1], b);
+                        b.add(")) ");
+                        b.add(op[0..op.len - 1]);
+                        b.add(" (");
+                        gl_expr(g, t, y, b);
+                        b.add("))");
+                    } else {
+                        gl_expr(g, t, y, b);
+                        b.push(')');
+                    }
+                    return;
+                }
+            }
+            if (assign && lhs.kind == ast.MEMBER && lhs.kids.len) {
+                ast.Node *ix = lhs.kids[0];
+                while (ix.kind == ast.PAREN && ix.kids.len == 1) ix = ix.kids[0];
+                int k = ix.kind == ast.INDEX ? gl_buffer(g, t, ix.kids[0]) : -1;
+                if (k >= 0 && g.buf_three[k]) {
+                    str.Str f = t.toks[lhs.name].text;
+                    int at = f.len == 1 ? (f[0] == 'x' || f[0] == 'r' ? 0 : f[0] == 'y' || f[0] == 'g' ? 1 :
+                                           f[0] == 'z' || f[0] == 'b' ? 2 : -1) : -1;
+                    if (at < 0) {
+                        gl_error(g, t.f, lhs.name, "setting more than one item of a vec3 buffer's "
+                                 "item (not on the GPU yet: set the whole vec3)");
+                        return;
+                    }
+                    b.push('(');
+                    b.add("v_");
+                    b.add(g.kfile.tokens[g.buf_param[k]].text);
+                    b.push('[');
+                    gl_three_at(g, t, ix.kids[1], b);
+                    b.add(" + ");
+                    b.add_int(at);
+                    b.add("u] ");
+                    b.add(op);
+                    b.push(' ');
+                    gl_expr(g, t, y, b);
+                    b.push(')');
+                    return;
+                }
+            }
+            Type *xt = expr_type(t, x), *yt = expr_type(t, y);
+            bool xm = mat_generic(xt) != NULL, ym = mat_generic(yt) != NULL;
+            if (str.eq(op, "@") || str.eq(op, "@=")) {
+                if (!xm && !ym) {                    // two vectors: their dot product
+                    b.add("dot(");
+                    gl_expr(g, t, x, b);
+                    b.add(", ");
+                    gl_expr(g, t, y, b);
+                    b.push(')');
+                    return;
+                }
+                op = str.eq(op, "@") ? "*" : "*=";   // m @ v, a @ b, v @ m
+            } else if (xm && ym && (str.eq(op, "*") || str.eq(op, "*="))) {
+                if (str.eq(op, "*=")) {              // a *= b item by item
+                    gl_expr(g, t, x, b);
+                    b.add(" = ");
+                }
+                b.add("matrixCompMult(");
+                gl_expr(g, t, x, b);
+                b.add(", ");
+                gl_expr(g, t, y, b);
+                b.push(')');
+                return;
+            }
+            bool logic = str.eq(op, "&&") || str.eq(op, "||");
+            b.push('(');
+            if (logic) gl_cond(g, t, x, b);
+            else gl_expr(g, t, x, b);
+            b.push(' ');
+            b.add(op);
+            b.push(' ');
+            if (logic) gl_cond(g, t, y, b);
+            else gl_expr(g, t, y, b);
+            b.push(')');
+            return;
+        }
+        case ast.TERNARY:
+            b.push('(');
+            gl_cond(g, t, n.kids[0], b);
+            b.add(" ? ");
+            gl_expr(g, t, n.kids[1], b);
+            b.add(" : ");
+            gl_expr(g, t, n.kids[2], b);
+            b.push(')');
+            return;
+        case ast.CALL:
+            gl_call(g, t, n, b);
+            return;
+        case ast.INDEX: {
+            int k = gl_buffer(g, t, n.kids[0]);
+            if (k >= 0 && g.buf_three[k]) {
+                b.add("cl_get_v_");
+                b.add(g.kfile.tokens[g.buf_param[k]].text);
+                b.add("(uint(");
+                gl_expr(g, t, n.kids[1], b);
+                b.add("))");
+                return;
+            }
+            gl_expr(g, t, n.kids[0], b);
+            b.push('[');
+            gl_expr(g, t, n.kids[1], b);
+            b.push(']');
+            return;
+        }
+        case ast.MEMBER: {
+            str.Str f = t.toks[n.name].text;
+            int k = gl_buffer(g, t, n.kids[0]);
+            if (k >= 0) {
+                if (!str.eq(f, "len")) {
+                    gl_error(g, t.f, n.name, "a slice's .ptr (GPU code has no pointers)");
+                    return;
+                }
+                b.add("uint(v_");
+                b.add(g.kfile.tokens[g.buf_param[k]].text);
+                b.add(g.buf_three[k] ? ".length() / 3)" : ".length())");
+                return;
+            }
+            gl_expr(g, t, n.kids[0], b);
+            b.push('.');
+            b.add(f);
+            return;
+        }
+        case ast.CAST: {
+            Type *ty = expr_type(t, n);
+            Type *r = real(ty);
+            ast.Node *v = n.kids[n.kids.len - 1];
+            if (r && r.kind == TY_BASE && r.base == T_VOID) {    // (void)x
+                gl_expr(g, t, v, b);
+                return;
+            }
+            str.Buf tb = {}, dims = {};
+            defer {
+                tb.free();
+                dims.free();
+            }
+            if (!gl_type(g, t.f, n.first, ty, &tb, &dims)) return;
+            b.add(tb);
+            b.add(dims);
+            b.push('(');
+            gl_expr(g, t, v, b);
+            b.push(')');
+            return;
+        }
+        case ast.COMPOUND:
+            gl_list(g, t, n.kids[1], expr_type(t, n), b);
+            return;
+        case ast.INIT_LIST:
+            gl_error(g, t.f, n.first, "a { } whose type clc can't tell here: write (vec3){ ... }");
+            return;
+        default: {
+            char what[200];
+            snprintf(what, sizeof what, "this (%.*s ...) isn't on the GPU yet",
+                     (int)t.toks[n.first].text.len, t.toks[n.first].text.ptr);
+            gl_error(g, t.f, n.first, what);
+            return;
+        }
+        }
+    }
+
+    void indent(str.Buf *b, int depth) {
+        for (int k = 0; k < depth; k++) b.add("    ");
+    }
+
+    void gl_stmt(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth);
+
+    // A declaration's names, each its own GLSL line.
+    void gl_decl(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth, bool in_for) {
+        TyDecl d;
+        if (!read_decl_resolved(t.f, n.first, n.last + 1, &d)) {
+            gl_error(g, t.f, n.first, "a declaration clc can't read here");
+            return;
+        }
+        for (size_t k = 0; k < d.names.len && !g.c.failed; k++) {
+            size_t nt = d.names[k].name;
+            Type *ty = d.names[k].type;
+            if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
+            str.Buf tb = {}, dims = {};
+            defer {
+                tb.free();
+                dims.free();
+            }
+            if (!gl_type(g, t.f, nt, ty, &tb, &dims)) return;
+            if (!in_for) indent(b, depth);
+            else if (k) b.add(", ");
+            if (!in_for || k == 0) {
+                b.add(tb);
+                b.push(' ');
+            }
+            b.add("v_");
+            b.add(t.toks[nt].text);
+            b.add(dims);
+            size_t eq = d.names[k].value;
+            add_var(t, nt, ty);
+            for (size_t j = 0; j < n.kids.len && eq != NO_TOKEN; j++) {
+                if (n.kids[j].first <= eq) continue;
+                b.add(" = ");
+                if (n.kids[j].kind == ast.INIT_LIST) gl_list(g, t, n.kids[j], ty, b);
+                else gl_expr(g, t, n.kids[j], b);
+                break;
+            }
+            if (!in_for) b.add(";\n");
+        }
+    }
+
+    void gl_block(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth) {
+        size_t mark = t.vars.len;
+        b.add("{\n");
+        for (size_t k = 0; k < n.kids.len && !g.c.failed; k++) gl_stmt(g, t, n.kids[k], b, depth + 1);
+        indent(b, depth);
+        b.add("}\n");
+        t.vars.len = mark;
+    }
+
+    // A statement's body: a block as it is, one statement in { }.
+    void gl_body(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth) {
+        if (n.kind == ast.BLOCK) {
+            gl_block(g, t, n, b, depth);
+            return;
+        }
+        size_t mark = t.vars.len;
+        b.add("{\n");
+        gl_stmt(g, t, n, b, depth + 1);
+        indent(b, depth);
+        b.add("}\n");
+        t.vars.len = mark;
+    }
+
+    void gl_stmt(Glsl *g, Typer *t, ast.Node *n, str.Buf *b, int depth) {
+        if (!n || g.c.failed) return;
+        switch (n.kind) {
+        case ast.DECL:
+            gl_decl(g, t, n, b, depth, false);
+            return;
+        case ast.BLOCK:
+            indent(b, depth);
+            gl_block(g, t, n, b, depth);
+            return;
+        case ast.EMPTY:
+            return;
+        case ast.IF:
+            indent(b, depth);
+            b.add("if (");
+            gl_cond(g, t, n.kids[0], b);
+            b.add(") ");
+            gl_body(g, t, n.kids[1], b, depth);
+            if (n.kids.len > 2) {
+                indent(b, depth);
+                b.add("else ");
+                gl_body(g, t, n.kids[2], b, depth);
+            }
+            return;
+        case ast.WHILE:
+            indent(b, depth);
+            b.add("while (");
+            gl_cond(g, t, n.kids[0], b);
+            b.add(") ");
+            gl_body(g, t, n.kids[1], b, depth);
+            return;
+        case ast.DO:
+            indent(b, depth);
+            b.add("do ");
+            gl_body(g, t, n.kids[0], b, depth);
+            indent(b, depth);
+            b.add("while (");
+            gl_cond(g, t, n.kids[1], b);
+            b.add(");\n");
+            return;
+        case ast.FOR: {
+            size_t mark = t.vars.len;
+            indent(b, depth);
+            b.add("for (");
+            ast.Node *init = n.kids[0];
+            if (init.kind == ast.DECL) gl_decl(g, t, init, b, depth, true);
+            else if (init.kind != ast.EMPTY) gl_expr(g, t, init, b);
+            b.add("; ");
+            if (n.kids[1].kind != ast.EMPTY) gl_cond(g, t, n.kids[1], b);
+            b.add("; ");
+            if (n.kids[2].kind != ast.EMPTY) gl_expr(g, t, n.kids[2], b);
+            b.add(") ");
+            gl_body(g, t, n.kids[3], b, depth);
+            t.vars.len = mark;
+            return;
+        }
+        case ast.SWITCH:
+            indent(b, depth);
+            b.add("switch (");
+            gl_expr(g, t, n.kids[0], b);
+            b.add(") ");
+            gl_body(g, t, n.kids[1], b, depth);
+            return;
+        case ast.CASE:
+            indent(b, depth - 1);
+            b.add("case ");
+            gl_expr(g, t, n.kids[0], b);
+            b.add(":\n");
+            return;
+        case ast.DEFAULT:
+            indent(b, depth - 1);
+            b.add("default:\n");
+            return;
+        case ast.BREAK:
+            indent(b, depth);
+            b.add("break;\n");
+            return;
+        case ast.CONTINUE:
+            indent(b, depth);
+            b.add("continue;\n");
+            return;
+        case ast.RETURN:
+            indent(b, depth);
+            b.add("return");
+            if (n.kids.len) {
+                b.push(' ');
+                gl_expr(g, t, n.kids[0], b);
+            }
+            b.add(";\n");
+            return;
+        case ast.DEFER:
+            gl_error(g, t.f, n.first, "defer (not on the GPU yet)");
+            return;
+        default:
+            indent(b, depth);
+            gl_expr(g, t, n, b);
+            b.add(";\n");
+            return;
+        }
+    }
+
+    // Function func (of file f, called name) into g.funcs, after the
+    // functions it calls. The kernel: its slices are buffers (not
+    // parameters).
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name) {
+        for (size_t k = 0; k < g.written.len; k++) {
+            if (g.written[k] == func) return;
+        }
+        g.written.push(func);
+        bool kernel = func == g.kernel;
+        Typer t = {};
+        defer t.vars.free();
+        t.f = f;
+        t.toks = f.tokens;
+        str.Buf b = {}, tb = {}, dims = {};
+        defer {
+            b.free();
+            tb.free();
+            dims.free();
+        }
+        if (!gl_type(g, f, func.name, item_type(f, func, func.name, true), &b, &dims)) return;
+        b.add(" f_");
+        const char *c = module_c_name(f, func.name);
+        b.add(c ? str.from_c(c) : name);
+        b.push('(');
+        bool any = false;
+        for (size_t k = 0; k < func.names.len; k++) {
+            size_t p = func.names[k];
+            Type *pt = param_type(f, func, p);
+            add_var(&t, p, pt);
+            Type *r = real(pt);
+            if (r && r.kind == TY_SLICE) {
+                if (!kernel) {
+                    gl_error(g, f, p, "a slice given to a function the kernel calls (not on the "
+                             "GPU yet: give it the item, or a value)");
+                    return;
+                }
+                continue;                        // a buffer
+            }
+            tb.clear();
+            dims.clear();
+            if (!gl_type(g, f, p, pt, &tb, &dims)) return;
+            if (any) b.add(", ");
+            any = true;
+            b.add(tb);
+            b.add(" v_");
+            b.add(f.tokens[p].text);
+            b.add(dims);
+        }
+        b.add(") ");
+        if (func.kids.len) gl_block(g, &t, func.kids[0], &b, 0);
+        if (g.c.failed) return;
+        g.funcs.add(b);                          // (its callees went in first)
+        g.funcs.push('\n');
+    }
+
+    // A value parameter of the kernel as a push constant member.
+    bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt) {
+        size_t align;
+        size_t size = gl_layout(pt, &align);
+        str.Buf tb = {}, dims = {};
+        defer {
+            tb.free();
+            dims.free();
+        }
+        if (!size || !gl_type(g, f, p, pt, &tb, &dims) || dims.len) {
+            if (!g.c.failed) {
+                gl_error(g, f, p, "a value of this type for every item isn't on the GPU yet "
+                         "(numbers, bool, vectors, float matrices are)");
+            }
+            return false;
+        }
+        g.push_end = (g.push_end + align - 1) / align * align;
+        g.push.add("    layout(offset = ");
+        g.push.add_uint(g.push_end);
+        g.push.add(") ");
+        g.push.add(tb);
+        g.push.add(" v_");
+        g.push.add(f.tokens[p].text);
+        g.push.add(";\n");
+        g.push_end += size;
+        return true;
+    }
+
+}
+
+// The GLSL compute shader for gpu.run's kernel func (in file m), with
+// gpu.INDEX's places in is_index (one per parameter), into *out. false
+// (an error, at the code, noted at gpu.run) if it can't be written.
+bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const bool is_index[..], str.Buf *out) {
+    Glsl g = {};
+    defer {
+        g.funcs.free();
+        g.consts.free();
+        g.written.free();
+        g.const_names.free();
+        g.buf_param.free();
+        g.buf_three.free();
+        g.push.free();
+        g.c.chain.free();
+        g.c.open.free();
+        g.c.done.free();
+    }
+    g.c.w = c.w;                                 // (its own lists: errors only)
+    g.c.at = c.at;
+    g.c.chain.push(m.tokens[func.name].text);
+    g.kfile = m;
+    g.kernel = func;
+    g.push_end = 4;                              // (uint n first)
+    str.Buf bufs = {}, helpers = {}, args = {};
+    defer {
+        bufs.free();
+        helpers.free();
+        args.free();
+    }
+    size_t binding = 0;
+    for (size_t k = 0; k < func.names.len && !g.c.failed; k++) {
+        size_t p = func.names[k];
+        Type *pt = param_type(m, func, p);
+        Type *r = real(pt);
+        if (is_index[k]) {
+            if (args.len) args.add(", ");
+            args.add(gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int") ? "int(cl_i)" : "cl_i");
+            continue;
+        }
+        if (r && r.kind == TY_SLICE) {           // a buffer (not an argument)
+            str.Buf eb = {}, ed = {};
+            defer {
+                eb.free();
+                ed.free();
+            }
+            size_t n = 0, cols = 0;
+            int three = 0;
+            if (gl_vec(r.elem, &eb, &n, &cols) && n == 3 && !cols) {
+                three = 3;                       // vec3: 3 scalars each
+                eb.clear();
+                Type *v = vec_generic(r.elem);
+                eb.add(str.from_c(gl_scalar(v.args[1])));
+            } else {
+                eb.clear();
+                if (!gl_type(&g, m, p, r.elem, &eb, &ed)) break;
+                if (gpu_size_type(r.elem) || str.eq(eb, "bool") || ed.len ||
+                    (cols && n == 3)) {
+                    gl_error(&g, m, p, "a slice of this type isn't on the GPU yet (its items "
+                             "have another size there: size_t is 8 bytes here, 4 there)");
+                    break;
+                }
+            }
+            bool ro = r.elem && (r.elem.quals & TQ_CONST);
+            str.Str pn = m.tokens[p].text;
+            bufs.add("layout(std430, binding = ");
+            bufs.add_uint(binding);
+            bufs.add(ro ? ") readonly buffer B" : ") buffer B");
+            bufs.add_uint(binding);
+            bufs.add(" { ");
+            bufs.add(eb);
+            bufs.add(" v_");
+            bufs.add(pn);
+            bufs.add("[]; };\n");
+            if (three) {
+                str.Str et = eb;
+                const char *vt = str.eq(et, "float") ? "vec3" : str.eq(et, "int") ? "ivec3" : "uvec3";
+                helpers.add(str.from_c(vt));
+                helpers.add(" cl_get_v_");
+                helpers.add(pn);
+                helpers.add("(uint i) { return ");
+                helpers.add(str.from_c(vt));
+                helpers.add("(v_");
+                helpers.add(pn);
+                helpers.add("[3u * i], v_");
+                helpers.add(pn);
+                helpers.add("[3u * i + 1u], v_");
+                helpers.add(pn);
+                helpers.add("[3u * i + 2u]); }\n");
+                if (!ro) {
+                    helpers.add("void cl_set_v_");
+                    helpers.add(pn);
+                    helpers.add("(uint i, ");
+                    helpers.add(str.from_c(vt));
+                    helpers.add(" x) { v_");
+                    helpers.add(pn);
+                    helpers.add("[3u * i] = x.x; v_");
+                    helpers.add(pn);
+                    helpers.add("[3u * i + 1u] = x.y; v_");
+                    helpers.add(pn);
+                    helpers.add("[3u * i + 2u] = x.z; }\n");
+                }
+            }
+            g.buf_param.push(p);
+            g.buf_three.push(three);
+            binding++;
+            continue;
+        }
+        if (!gl_push_member(&g, m, p, pt)) break;   // a value
+        if (args.len) args.add(", ");
+        args.add("cl_p.v_");
+        args.add(m.tokens[p].text);
+    }
+    if (!g.c.failed && g.push_end > 128) {
+        gl_error(&g, m, func.name, "its values take more than 128 bytes (Vulkan's push constants)");
+    }
+    if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text);
+    if (g.c.failed) {
+        c.failed = true;
+        return false;
+    }
+    out.clear();
+    out.add("#version 450\nlayout(local_size_x = 64) in;\n");
+    out.add(bufs);
+    out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
+    out.add(g.push);
+    out.add("} cl_p;\n");
+    out.add(g.consts);
+    out.add(helpers);
+    out.add(g.funcs);
+    out.add("void main() {\n    uint cl_i = gl_GlobalInvocationID.x;\n    if (cl_i >= cl_p.n) return;\n    f_");
+    const char *cn = module_c_name(m, func.name);
+    out.add(cn ? str.from_c(cn) : m.tokens[func.name].text);
+    out.push('(');
+    out.add(args);
+    out.add(");\n}\n");
+    return true;
+}

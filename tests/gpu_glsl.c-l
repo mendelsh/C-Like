@@ -1,0 +1,128 @@
+// The GLSL clc writes for gpu.run kernels (tests/gpu_glsl.glsl: clc
+// -print-glsl). The functions also run on the CPU here, checked by .out.
+#import std/gpu
+#import std/math
+#import std/vec
+#include <stdio.h>
+
+const float WEIGHTS[3] = {0.25f, 0.5f, 0.25f};
+const int LIMIT = 100;
+
+// loops, switch, ternary, conditions that are ints
+int collatz(int x) {
+    int steps = 0;
+    while (x != 1 && steps < LIMIT) {
+        x = x % 2 ? 3 * x + 1 : x / 2;
+        steps++;
+    }
+    return steps;
+}
+
+int kind(int x) {
+    int r = 0;
+    switch (x % 3) {
+    case 0:
+        r = 10;
+        break;
+    case 1:
+        r = 20;
+        break;
+    default:
+        r = 30;
+        break;
+    }
+    do {
+        r--;
+    } while (r > 25);
+    return r;
+}
+
+void ints(int i, const int in[..], int out[..]) {
+    int flag = in[i] & 1;
+    if (flag) out[i] = collatz(in[i]);
+    else out[i] = kind(in[i]);
+    if (!flag && i > 0) out[i] += 1;
+}
+
+// a size_t loop, a local array, a const array, .len
+void blur(size_t i, const float in[..], float out[..]) {
+    float sum = 0;
+    float taps[3] = {0, 0, 0};
+    for (size_t k = 0; k < 3; k++) {
+        size_t j = i + k > 0 ? i + k - 1 : 0;
+        if (j >= in.len) j = in.len - 1;
+        taps[k] = in[j] * WEIGHTS[k];
+        sum += taps[k];
+    }
+    out[i] = math.max(sum, 0.0f);
+}
+
+// vectors: @, swizzles, ==, functions, receiver calls, vec3 buffers
+void shade(size_t i, const vec.vec3 normal[..], vec.vec4 color[..], vec.vec3 light, float gain,
+           bool flip) {
+    vec.vec3 n = vec.normalize(normal[i]);
+    float d = n @ light;
+    if (flip) d = -d;
+    vec.vec3 c = vec.clamp((vec.vec3){d, d, d} * gain, 0, 1);
+    color[i].xyz = c;
+    color[i].w = n == light ? 1.0f : 0.5f;
+    color[i].x = math.abs(c.x - n.length());
+}
+
+// matrices: m @ v, a * b item by item
+void transform(size_t i, const vec.vec4 in[..], vec.vec4 out[..], vec.mat4 m) {
+    vec.mat4 twice = m * m;
+    out[i] = (twice @ in[i]) + (m @ in[i]);
+    out[i].y = (float)i;
+}
+
+// vec3 items written whole, added to, one item set
+void move(size_t i, vec.vec3 pos[..], const vec.vec3 vel[..], float dt) {
+    pos[i] += vel[i] * dt;
+    pos[i].y = math.floor(pos[i].y);
+    if (pos[i].z < 0) pos[i] = (vec.vec3){pos[i].x, pos[i].y, 0};
+}
+
+// the index twice, and as an int
+void diag(size_t row, size_t col, float m[..], size_t w) {
+    m[row * w + col] = 1;
+}
+
+void count(int i, int out[..]) {
+    out[i] = i * 2;
+}
+
+int main() {
+    int in[6] = {1, 2, 3, 4, 5, 6}, out_i[6];
+    float a[4] = {1, 2, 3, 4}, b[4];
+    vec.vec3 normal[2] = {{0, 0, 1}, {1, 0, 0}};
+    vec.vec4 color[2];
+    vec.vec4 v4[2] = {{1, 2, 3, 1}, {0, 1, 0, 1}}, o4[2];
+    vec.vec3 pos[2] = {{0, 0, 0}, {1, 1, -1}}, vel[2] = {{1, 2, 3}, {0, 0, 1}};
+    float m[9] = {0};
+    vec.mat4 id = vec.identity();
+    gpu.run(6, ints, {gpu.INDEX, in, out_i});
+    gpu.run(4, blur, {gpu.INDEX, a, b});
+    gpu.run(2, shade, {gpu.INDEX, normal, color, (vec.vec3){0, 0, 1}, 2.0f, false});
+    gpu.run(2, transform, {gpu.INDEX, v4, o4, id});
+    gpu.run(2, move, {gpu.INDEX, pos, vel, 0.5f});
+    gpu.run(3, diag, {gpu.INDEX, gpu.INDEX, m, 3});
+    gpu.run(6, count, {gpu.INDEX, out_i});
+
+    // the same functions on the CPU
+    for (int i = 0; i < 6; i++) ints(i, in, out_i);
+    for (size_t i = 0; i < 4; i++) blur(i, a, b);
+    for (size_t i = 0; i < 2; i++) shade(i, normal, color, (vec.vec3){0, 0, 1}, 2.0f, false);
+    for (size_t i = 0; i < 2; i++) transform(i, v4, o4, id);
+    for (size_t i = 0; i < 2; i++) move(i, pos, vel, 0.5f);
+    for (size_t i = 0; i < 3; i++) diag(i, i, m, 3);
+    printf("ints:");
+    for (int i = 0; i < 6; i++) printf(" %d", out_i[i]);
+    printf("\nblur: %g %g %g %g\n", b[0], b[1], b[2], b[3]);
+    printf("shade: %g %g %g %g / %g %g %g %g\n", color[0].x, color[0].y, color[0].z, color[0].w,
+           color[1].x, color[1].y, color[1].z, color[1].w);
+    printf("transform: %g %g %g %g\n", o4[0].x, o4[0].y, o4[0].z, o4[0].w);
+    printf("move: %g %g %g / %g %g %g\n", pos[0].x, pos[0].y, pos[0].z, pos[1].x, pos[1].y, pos[1].z);
+    printf("diag: %g %g %g\n", m[0], m[4], m[8]);
+    return 0;
+}

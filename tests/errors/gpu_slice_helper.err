@@ -1,0 +1,2 @@
+tests/errors/gpu_slice_helper.c-l:2:25: error: can't run on the GPU: a slice given to a function the kernel calls (not on the GPU yet: give it the item, or a value)
+tests/errors/gpu_slice_helper.c-l:6:5: note: on the GPU because of this gpu.run: k

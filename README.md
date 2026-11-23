@@ -12,7 +12,8 @@ clc -checks foo.c-l      # bounds checks (slices, vectors) with file:line
 ```
 
 Other options: `-emit-h` (a module as a `.h` for C), `-M dir` (where `#import`
-looks), `-O2`, `-g`, `-Wall`, `-DX=1`, `-lm`, ... (`clc` alone lists them).
+looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
+`-DX=1`, `-lm`, ... (`clc` alone lists them).
 The full design, with every decision and why, is in `plan.c-l`.
 
 ## Modules

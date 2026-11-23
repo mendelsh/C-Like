@@ -19,6 +19,8 @@
 //                         64-bit Linux / macOS: skipped elsewhere)
 //   NAME.h                clc -print-h output must match this file
 //   NAME.decls            clc -decls output must match this file
+//   NAME.glsl             clc -print-glsl output must match this file
+//                         (each gpu.run's function as GLSL)
 //
 // A test whose .c-l file has a line "// needs: gnu" or "// needs: vla" is
 // not built with MSVC (no GNU C, no VLAs). One with a line "// strict"
@@ -376,6 +378,7 @@ static {
         str.Buf want_types = path_of("%s/%s.types", dir, base);
         str.Buf want_h = path_of("%s/%s.h", dir, base);
         str.Buf want_decls = path_of("%s/%s.decls", dir, base);
+        str.Buf want_glsl = path_of("%s/%s.glsl", dir, base);
         str.Buf log = path_of("%s/log", work.ptr);
         str.Buf got = path_of("%s/got", work.ptr);
         bool ok = true;
@@ -389,8 +392,8 @@ static {
         }
         if (!proc.is_file(want_out.ptr) && !proc.is_file(want_ast.ptr) &&
             !proc.is_file(want_types.ptr) && !proc.is_file(want_h.ptr) &&
-            !proc.is_file(want_decls.ptr)) {
-            addf(&j.out, "FAIL %s: needs %s/%s.out, .ast, .types, .h or .decls\n", name, dir, base);
+            !proc.is_file(want_decls.ptr) && !proc.is_file(want_glsl.ptr)) {
+            addf(&j.out, "FAIL %s: needs %s/%s.out, .ast, .types, .h, .decls or .glsl\n", name, dir, base);
             ok = false;
         } else if (proc.is_file(want_out.ptr) && msvc &&
                    (has_line_start(src.ptr, "// needs: gnu") ||
@@ -439,6 +442,10 @@ static {
             run_clc(no_env, got.ptr, got.ptr, "-decls", src.ptr, NULL);
             ok = check(j, "type trees", want_decls.ptr, got.ptr);
         }
+        if (ok && proc.is_file(want_glsl.ptr)) {
+            run_clc(no_env, got.ptr, got.ptr, "-print-glsl", src.ptr, NULL);
+            ok = check(j, "GLSL", want_glsl.ptr, got.ptr);
+        }
         pass_fail(j, ok);
         work.free();
         src.free();
@@ -447,6 +454,7 @@ static {
         want_types.free();
         want_h.free();
         want_decls.free();
+        want_glsl.free();
         log.free();
         got.free();
     }

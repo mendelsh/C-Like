@@ -1,0 +1,8 @@
+#import std/gpu
+struct pt { float x, y; };
+void k(size_t i, float a[..], pt p) { a[i] = p.x; }
+int main() {
+    float a[4] = {0};
+    pt p = {1, 2}; gpu.run(4, k, {gpu.INDEX, a, p});
+    return 0;
+}

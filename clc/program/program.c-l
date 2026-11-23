@@ -113,6 +113,7 @@ struct Program {
     bool unused_lead;          // a function's static lead has CL_UNUSED_ (std's
                                // static { }: a program may not call them)
     bool checks;               // -checks: slices check their bounds
+    str.Buf glsl;              // each gpu.run's kernel as GLSL (-print-glsl)
     [str.Buf]list.List flag_macros;  // -D and -U: "NAME value" ("NAME 1"
                                // for -DNAME), or "-NAME" for -UNAME
     [str.Buf]list.List lib_dirs;   // -M folders, then CLC_PATH's
