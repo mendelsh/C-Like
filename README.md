@@ -1,0 +1,192 @@
+# c-like
+
+C with a few more features. Valid C is valid c-like: paste C in, use C
+headers, move code over bit by bit. `clc` turns `.c-l` files into **one**
+`.c` file and builds it with gcc, clang or MSVC (Linux, macOS, Windows).
+
+```sh
+clc foo.c-l              # foo.c, then the program foo
+clc -run foo.c-l args    # build with -O2 and run
+clc -emit-c foo.c-l      # only write foo.c
+clc -checks foo.c-l      # bounds checks (slices, vectors) with file:line
+```
+
+Other options: `-emit-h` (a module as a `.h` for C), `-M dir` (where `#import`
+looks), `-O2`, `-g`, `-Wall`, `-DX=1`, `-lm`, ... (`clc` alone lists them).
+The full design, with every decision and why, is in `plan.c-l`.
+
+## Modules
+
+```c
+// bitset.c-l
+#module bitset
+
+typedef uint64_t t;
+void set(t *b, int pos) { *b |= (t)1 << pos; }
+static int helper(void) { ... }       // static: private to the module
+static {                              // everything in here is private
+    int other(void) { ... }
+}
+```
+
+```c
+// main.c-l
+#import bitset                        // bitset.c-l next to this file, or a bitset/ folder
+#import std/list                      // std: clc's own library
+#import util/net as n                 // a path; n.get(...)
+#import std/vec as _                  // no prefix: vec3, dot(...)
+#import c                             // c.free is C's free (when a module has its own free)
+
+bitset.t b = 0;
+bitset.set(&b, 3);
+```
+
+- Outside a module every top-level name has its prefix (`bitset.set`,
+  `bitset.t`, `bitset.MAX`), so modules never clash. In C: `cl_module_bitset_set`.
+- A folder is one module: every `.c-l` file in it starts with `#module name`.
+- Order doesn't matter: use functions and types before they're written, no prototypes.
+- Functions outside a module are plain C functions.
+
+## Calling module functions
+
+```c
+bitset.set(&b, 3);      // a normal call
+b.set(3);               // receiver: & or * added as needed (b, &b, *pp)
+b $with 3               // operator: 2 parameters infix, 1 prefix ($lsb b)
+```
+
+- `.` works on pointers too (`p.x` is `p->x`); `->` still works.
+- `l.push(5)` as a statement, with `push` returning its first parameter, is `l = push(l, 5)`.
+- No overloading: one name, one function.
+
+## Default parameters, `{ }` from where it goes
+
+```c
+list make(size_t cap = 8) { ... }      // make() is make(8); only trailing ones
+
+point p = {3, 4};
+draw({1, 2});                          // a { } takes its parameter's type
+p = {5, 6};
+return {x, y};                         // the function's return type
+```
+
+## Generics
+
+```c
+[T] T max(T a, T b) { return a > b ? a : b; }
+[K, V] struct record { K key; V value; };
+[T] typedef T *ptr_to;
+[T, n = 4] struct fixed { T items[n]; };     // n is a value; defaults allowed
+
+int m = max(a, b);                  // T from the arguments
+long l = [long]max(i, j);           // or chosen, like a cast
+[int, char *]record r = {3, "hi"};
+[double, 8]fixed f;
+int *p = mem.alloc(10);             // or from where the result goes (10 ints)
+```
+
+A whole module can be generic:
+
+```c
+#module list
+#generic T, SHRINK = 0              // users write [int]list.List, [int, SHRINK = 4]list.List
+```
+
+Each version is its own C copy (`max__int`). Inside a generic,
+`__clc_hash(x, seed)` and `__clc_eq(a, b)` work for any type (`std/hash` wraps them).
+
+## Slices
+
+```c
+int s[..] = {1, 5, 9};      // a pointer and a length: s.ptr, s.len
+int sum(const int v[..]);   // arrays, strings, lists and { } pass as they are
+s[1]; s[1..3]; s[2..]; s[..n];
+char t[..] = "abc";          // not const: a writable copy of the string
+```
+
+## New operators
+
+```c
+x <<< 3, x >>> 3            // rotate (any integer type, in its own size)
+a ^^ b                      // a to the power b: exact integers; floats as exact as known
+v @ w, m @ v, a @ b         // dot product, matrix product (std/vec)
+```
+
+`^^` is tighter than `*` and right to left: `-x ^^ 2` is `-(x ^^ 2)`.
+Compound forms too: `<<<=`, `>>>=`, `^^=`, `@=`.
+
+## defer
+
+```c
+FILE *f = fopen(path, "r");
+if (!f) return false;
+defer fclose(f);            // runs whenever this { } is left: end, return, break, continue, goto
+defer { a.free(); b.free(); }
+```
+
+Last one first. `return x` reads `x` before the defers run. No cost: the
+code is copied to each exit.
+
+## Macros
+
+```c
+#macro SWAP(T, a, b)        // several lines, no \
+    do {
+        T t = a; a = b; b = t;
+    } while (0)
+#endmacro
+#define MAX 8               // in a module: list.MAX outside it
+```
+
+clc expands macros itself, so c-like works inside them. `#if` / `#ifdef`
+are worked out like the C compiler does (its own macros, `-D`, headers).
+
+## Vectors and matrices (std/vec)
+
+```c
+#import std/vec as _
+
+vec3 v = {1, 2, 3};             // float; also [double]vec3, [int]vec4, vec2
+mat4 m = identity();            // column-major: m[i] is a column
+vec3 w = v * 2 + v;             // item by item: + - * / (and % & | ^ << >> on ints)
+float d = v @ w;                // dot product; m @ v is the matrix product
+v.xy = w.zx;                    // swizzles, read and written
+bool same = v == w;             // the whole value; < > are errors: less(a, b)
+length(v), normalize(v), cross(v, w), mix(a, b, t), clamp(v, 0, 1)
+```
+
+Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
+
+## Standard library (std/)
+
+| module | what |
+|---|---|
+| `list` | growing array, also a slice: `l.push(x)`, `l[i]`, `l.len`, `l.free()` |
+| `stable_list` | growing list whose items never move: `l.at(i)` stays good |
+| `map` | hash map: `[K, V]map.Map` |
+| `str` | `str.Str` (a `const char[..]`), `str.Buf` (a char list): find, cut, trim, to_int, add, ... |
+| `mem` | typed memory: `int *a = mem.alloc(10)` (10 ints), zero, grow, copy, free |
+| `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |
+| `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type |
+| `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
+| `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type |
+| `bits` | lsb, msb, count, is_pow2, next_pow2, swap |
+| `vec` | vectors and matrices |
+| `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
+
+Every `std` type is freed with `x.free()`.
+
+## Reserved
+
+`defer` is a keyword. Names starting `cl_24926735146765970685_` are
+clc's. `bool`, `true`, `false` and the `<stdint.h>` / `<stddef.h>` names are
+always there.
+
+## Planned: the GPU
+
+```c
+void add(size_t i, const float a[..], const float b[..], float out[..]) {
+    out[i] = a[i] + b[i];
+}
+gpu.run(n, add, {gpu.INDEX, a, b, out});    // add on the GPU for i = 0 .. n-1 (Vulkan)
+```
