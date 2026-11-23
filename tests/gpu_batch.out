@@ -1,0 +1,10 @@
+batch: the GPU's = the CPU's (busy 50010)
+again: the GPU's = the CPU's
+freed: empty
+empty: 1 1
+add while running: 0 (gpu.add: this batch is running (gpu.wait first))
+submit twice: 0 (gpu.submit: this batch is running already (gpu.wait first))
+wait: 1
+parts of one slice: 0 (two slices in one batch share items but aren't the same slice (give the whole one to both))
+then: submit 0, wait 0 (two slices in one batch share items but aren't the same slice (give the whole one to both))
+freed while running: the GPU's = the CPU's

@@ -1,0 +1,9 @@
+// gpu.add takes the batch first: gpu.add(&b, n, f, { ... }).
+#import std/gpu
+void k(size_t i, float a[..]) { a[i] = 1; }
+int main() {
+    float a[4] = {0};
+    gpu.Batch b = {};
+    gpu.add(4, k, {gpu.INDEX, a});
+    return 0;
+}

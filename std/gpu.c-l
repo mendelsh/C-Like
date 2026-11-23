@@ -416,6 +416,7 @@ static {
     #define BEGIN_ONE_TIME 0x1u
     #define PIPE_STAGE_COMPUTE 0x800u
     #define PIPE_STAGE_HOST 0x4000u
+    #define ACCESS_SHADER_READ 0x20u
     #define ACCESS_SHADER_WRITE 0x40u
     #define ACCESS_HOST_READ 0x2000u
     #define TYPE_INTEGRATED 1
@@ -479,6 +480,7 @@ static {
     typedef VkResult (*PfnAllocateCommandBuffers)(VkDevice, const VkCommandBufferAllocateInfo *,
                                                   VkCommandBuffer *);
     typedef VkResult (*PfnResetCommandBuffer)(VkCommandBuffer, VkFlags);
+    typedef void (*PfnFreeCommandBuffers)(VkDevice, VkCommandPool, uint32_t, const VkCommandBuffer *);
     typedef VkResult (*PfnBeginCommandBuffer)(VkCommandBuffer, const VkCommandBufferBeginInfo *);
     typedef VkResult (*PfnEndCommandBuffer)(VkCommandBuffer);
     typedef void (*PfnCmdBindPipeline)(VkCommandBuffer, int, VkPipeline);
@@ -534,6 +536,7 @@ static {
         PfnDestroyCommandPool DestroyCommandPool;
         PfnAllocateCommandBuffers AllocateCommandBuffers;
         PfnResetCommandBuffer ResetCommandBuffer;
+        PfnFreeCommandBuffers FreeCommandBuffers;
         PfnBeginCommandBuffer BeginCommandBuffer;
         PfnEndCommandBuffer EndCommandBuffer;
         PfnCmdBindPipeline CmdBindPipeline;
@@ -574,8 +577,7 @@ static {
     uint32_t family;
     VkPhysicalDeviceMemoryProperties memory;
     VkCommandPool pool;
-    VkCommandBuffer cmd;
-    VkFence fence;
+    unsigned gen;                // + 1 at each close (a batch's GPU things are gone then)
     char device_name[256];
     bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
     typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
@@ -775,6 +777,7 @@ static {
         DEVICE_FN(DestroyCommandPool);
         DEVICE_FN(AllocateCommandBuffers);
         DEVICE_FN(ResetCommandBuffer);
+        DEVICE_FN(FreeCommandBuffers);
         DEVICE_FN(BeginCommandBuffer);
         DEVICE_FN(EndCommandBuffer);
         DEVICE_FN(CmdBindPipeline);
@@ -795,16 +798,6 @@ static {
         pci.queueFamilyIndex = family;
         r = vk.CreateCommandPool(dev, &pci, NULL, &pool);
         if (r) return fail_vk("the GPU: no command pool", r);
-        VkCommandBufferAllocateInfo cai = {};
-        cai.sType = ST_COMMAND_BUFFER_ALLOCATE_INFO;
-        cai.commandPool = pool;
-        cai.commandBufferCount = 1;
-        r = vk.AllocateCommandBuffers(dev, &cai, &cmd);
-        if (r) return fail_vk("the GPU: no command buffer", r);
-        VkFenceCreateInfo fci = {};
-        fci.sType = ST_FENCE_CREATE_INFO;
-        r = vk.CreateFence(dev, &fci, NULL, &fence);
-        if (r) return fail_vk("the GPU: no fence", r);
         return true;
     }
 
@@ -825,7 +818,7 @@ static {
         p.spirv = k.spirv[0];                    // (its first string: static)
         p.len = k.spirv_len;
         for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
-        uint32_t *code = malloc(k.spirv_len);    // (a string isn't 4-byte aligned)
+        uint32_t *code = c.malloc(k.spirv_len);  // (a string isn't 4-byte aligned)
         if (!code) {
             fail("no memory");
             return NULL;
@@ -839,7 +832,7 @@ static {
         sci.codeSize = k.spirv_len;
         sci.pCode = code;
         VkResult r = vk.CreateShaderModule(dev, &sci, NULL, &p.module);
-        free(code);
+        c.free(code);
         if (r) {
             fail_vk("the GPU didn't take the kernel's code", r);
             return NULL;
@@ -904,24 +897,25 @@ static {
         size_t len;
     };
 
-    // A slice's item on the GPU (bytes): a bool and an 8-byte integer are 4.
-    size_t item_size(const Param *pa) {
-        if (pa.conv == 2 || ((pa.conv == 1 || pa.conv == 4) && pa.size > 4)) return 4;
-        return pa.size;
+    // A slice's item on the GPU (bytes), its item here being size bytes
+    // (Param.conv): a bool and an 8-byte integer are 4.
+    size_t item_size(size_t size, int conv) {
+        if (conv == 2 || ((conv == 1 || conv == 4) && size > 4)) return 4;
+        return size;
     }
 
     // A slice's n items between the GPU's buffer gpu and here (its
     // memory), converted (Param.conv); there: here to the GPU.
-    void copy_items(void *gpu, void *here, size_t n, const Param *pa, bool there) {
+    void copy_items(void *gpu, void *here, size_t n, size_t size, int conv, bool there) {
         unsigned char *g = gpu, *h = here;
-        if (item_size(pa) == pa.size) {
-            if (there) memcpy(g, h, n * pa.size);
-            else memcpy(h, g, n * pa.size);
+        if (item_size(size, conv) == size) {
+            if (there) memcpy(g, h, n * size);
+            else memcpy(h, g, n * size);
             return;
         }
         for (size_t i = 0; i < n; i++) {
-            unsigned char *hi = h + i * pa.size, *gi = g + 4 * i;
-            if (pa.conv == 2) {                  // bool <-> uint
+            unsigned char *hi = h + i * size, *gi = g + 4 * i;
+            if (conv == 2) {                     // bool <-> uint
                 if (there) {
                     uint32_t v = *(const bool *)hi ? 1 : 0;
                     memcpy(gi, &v, 4);
@@ -933,51 +927,181 @@ static {
             } else if (there) {                  // its low 4 bytes (little-endian)
                 memcpy(gi, hi, 4);
             } else {                             // widened: zeros, or its sign
-                bool neg = pa.conv == 4 && (gi[3] & 0x80);
-                memset(hi, neg ? 0xff : 0, pa.size);
+                bool neg = conv == 4 && (gi[3] & 0x80);
+                memset(hi, neg ? 0xff : 0, size);
                 memcpy(hi, gi, 4);
             }
         }
     }
 
-    // One run of k (see launch).
-    bool launch_now(const Kernel *k, const uint32_t n[3], void **args) {
+    // --- batches: runs recorded, then run together ---
+
+    // A slice in a batch: one GPU buffer for it, however many runs use it.
+    struct Slot {
+        void *ptr;
+        size_t len;
+        size_t size;                 // its item's size here
+        int conv;
+        bool write;                  // a run changes it: it comes back
+        VkBuffer buf;                // (while submitted)
+        VkDeviceMemory mem;
+        void *map;
+        size_t bytes;                // its size there
+    };
+
+    // One recorded gpu.add.
+    struct Run {
+        size_t pipe;                 // pipes[pipe]
+        uint32_t n[3];
+        int dims;
+        unsigned char push[128];
+        unsigned push_size;
+        uint32_t nb;                 // its buffers: slots slot[0 .. nb - 1]
+        uint32_t slot[32];
+    };
+
+    typedef [Slot]list.List Slots;
+    typedef [Run]list.List Runs;
+
+    // What a Batch has (Batch.state).
+    struct State {
+        Runs runs;
+        Slots slots;
+        bool going;                  // submitted, not waited for yet
+        bool failed;                 // a gpu.add or submit failed: why says it
+        char why[600];
+        unsigned gen;                // the device's gen when cmd, fence were made
+        unsigned rec_gen;            // ... when its runs were recorded (their pipes)
+        VkCommandBuffer cmd;
+        VkFence fence;
+        VkDescriptorPool dpool;
+    };
+
+    // The batch's state (made the first time).
+    State *state_of(Batch *b) {
+        if (!b.state) b.state = c.calloc(1, sizeof(State));
+        return b.state;
+    }
+
+    // why_text says why; the batch keeps it.
+    bool batch_fail(State *st) {
+        st.failed = true;
+        snprintf(st.why, sizeof st.why, "%s", why_text);
+        return false;
+    }
+
+    // The batch's buffers and descriptor pool freed (after a run, or a
+    // failed submit).
+    void release_buffers(State *st) {
+        bool alive = ready && st.gen == gen;
+        for (size_t i = 0; i < st.slots.len; i++) {
+            Slot *sl = &st.slots[i];
+            if (alive && sl.buf) vk.DestroyBuffer(dev, sl.buf, NULL);
+            if (alive && sl.mem) vk.FreeMemory(dev, sl.mem, NULL);
+            sl.buf = 0;
+            sl.mem = 0;
+            sl.map = NULL;
+        }
+        if (alive && st.dpool) vk.DestroyDescriptorPool(dev, st.dpool, NULL);
+        st.dpool = 0;
+    }
+
+    // Runs k (on args) later: recorded into st. See add_launch.
+    bool record(State *st, const Kernel *k, const uint32_t n[3], void **args) {
         Pipe *p = pipe_for(k);
         if (!p) return false;
-        VkBuffer bufs[32];
-        VkDeviceMemory mems[32];
-        void *maps[32];
-        size_t bytes[32];
-        int arg_of[32];
-        uint32_t nb = 0;
-        VkDescriptorPool dpool = 0;
-        defer {
-            for (uint32_t b = 0; b < nb; b++) {
-                if (bufs[b]) vk.DestroyBuffer(dev, bufs[b], NULL);
-                if (mems[b]) vk.FreeMemory(dev, mems[b], NULL);
-            }
-            if (dpool) vk.DestroyDescriptorPool(dev, dpool, NULL);
-        }
-        // the slices: each a buffer the GPU and this program both see
-        VkResult r;
+        Run run = {};
+        run.pipe = (size_t)(p - &pipes[0]);
+        memcpy(run.n, n, sizeof run.n);
+        run.dims = k.dims;
+        run.push_size = k.push_size;
+        memcpy(run.push, n, 4 * (size_t)k.dims);    // n (, n_y, n_z)
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
+            if (pa.kind == 3) {                  // a value: packed now
+                const unsigned char *v = (const unsigned char *)args[pa.arg] + pa.at;
+                unsigned char *to = run.push + pa.offset;
+                if (pa.conv == 1) {
+                    memcpy(to, v, 4);            // (its low 4 bytes: little-endian)
+                } else if (pa.conv == 2) {
+                    uint32_t one = *(const bool *)v ? 1 : 0;
+                    memcpy(to, &one, 4);
+                } else if (pa.conv == 3) {       // vec3 / dvec3 columns: 16 / 32 there
+                    size_t col = pa.size / (size_t)pa.cols;
+                    for (int cc = 0; cc < pa.cols; cc++) {
+                        memcpy(to + (col == 12 ? 16 : 32) * cc, v + col * cc, col);
+                    }
+                } else {
+                    memcpy(to, v, pa.size);
+                }
+                continue;
+            }
             if (pa.kind != 1 && pa.kind != 2) continue;
-            AnySlice *s = args[pa.arg];
-            bufs[nb] = 0;
-            mems[nb] = 0;
-            arg_of[nb] = a;
-            bytes[nb] = s.len * item_size(pa);
-            nb++;
-            uint32_t b = nb - 1;
+            if (run.nb >= 32) return fail("more than 32 slices in one gpu.run");
+            AnySlice *sv = args[pa.arg];
+            // the same slice as before: its slot; a part of one: an error
+            uint32_t at = (uint32_t)st.slots.len;
+            const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
+            for (size_t i = 0; i < st.slots.len; i++) {
+                Slot *sl = &st.slots[i];
+                const unsigned char *slo = sl.ptr, *shi = slo + sl.len * sl.size;
+                if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv) {
+                    at = (uint32_t)i;
+                    break;
+                }
+                if (sv.len && sl.len && lo < shi && slo < hi) {
+                    return fail("two slices in one batch share items but aren't the same slice "
+                                "(give the whole one to both)");
+                }
+            }
+            if (at == st.slots.len) {
+                Slot sl = {};
+                sl.ptr = sv.ptr;
+                sl.len = sv.len;
+                sl.size = pa.size;
+                sl.conv = pa.conv;
+                st.slots.push(sl);
+            }
+            if (pa.kind == 1) st.slots[at].write = true;
+            run.slot[run.nb++] = at;
+        }
+        st.runs.push(run);
+        return true;
+    }
+
+    // Starts st's runs: buffers made and filled, commands recorded and
+    // submitted.
+    bool submit_now(State *st) {
+        VkResult r;
+        if (st.gen != gen || !st.cmd) {          // (first time, or after a close)
+            VkCommandBufferAllocateInfo cai = {};
+            cai.sType = ST_COMMAND_BUFFER_ALLOCATE_INFO;
+            cai.commandPool = pool;
+            cai.commandBufferCount = 1;
+            r = vk.AllocateCommandBuffers(dev, &cai, &st.cmd);
+            if (r) return fail_vk("the GPU: no command buffer", r);
+            VkFenceCreateInfo fci = {};
+            fci.sType = ST_FENCE_CREATE_INFO;
+            r = vk.CreateFence(dev, &fci, NULL, &st.fence);
+            if (r) {
+                vk.FreeCommandBuffers(dev, pool, 1, &st.cmd);
+                st.cmd = NULL;
+                return fail_vk("the GPU: no fence", r);
+            }
+            st.gen = gen;
+        }
+        // the slices: each a buffer the GPU and this program both see
+        for (size_t i = 0; i < st.slots.len; i++) {
+            Slot *sl = &st.slots[i];
+            sl.bytes = sl.len * item_size(sl.size, sl.conv);
             VkBufferCreateInfo bci = {};
             bci.sType = ST_BUFFER_CREATE_INFO;
-            bci.size = bytes[b] ? bytes[b] : 4;
+            bci.size = sl.bytes ? sl.bytes : 4;
             bci.usage = BUFFER_USAGE_STORAGE;
-            r = vk.CreateBuffer(dev, &bci, NULL, &bufs[b]);
+            r = vk.CreateBuffer(dev, &bci, NULL, &sl.buf);
             if (r) return fail_vk("the GPU: no buffer", r);
             VkMemoryRequirements req = {};
-            vk.GetBufferMemoryRequirements(dev, bufs[b], &req);
+            vk.GetBufferMemoryRequirements(dev, sl.buf, &req);
             VkFlags host = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
             int mt = memory_type(req.memoryTypeBits, host | MEMORY_DEVICE_LOCAL);
             if (mt < 0) mt = memory_type(req.memoryTypeBits, host);
@@ -986,103 +1110,118 @@ static {
             mai.sType = ST_MEMORY_ALLOCATE_INFO;
             mai.allocationSize = req.size;
             mai.memoryTypeIndex = (uint32_t)mt;
-            r = vk.AllocateMemory(dev, &mai, NULL, &mems[b]);
+            r = vk.AllocateMemory(dev, &mai, NULL, &sl.mem);
             if (r) return fail_vk("the GPU: out of memory for a slice", r);
-            r = vk.BindBufferMemory(dev, bufs[b], mems[b], 0);
+            r = vk.BindBufferMemory(dev, sl.buf, sl.mem, 0);
             if (r) return fail_vk("the GPU: a buffer's memory", r);
-            r = vk.MapMemory(dev, mems[b], 0, req.size, 0, &maps[b]);
+            r = vk.MapMemory(dev, sl.mem, 0, req.size, 0, &sl.map);
             if (r) return fail_vk("the GPU: a buffer can't be seen here", r);
-            if (bytes[b]) copy_items(maps[b], s.ptr, s.len, pa, true);
+            if (sl.bytes) copy_items(sl.map, sl.ptr, sl.len, sl.size, sl.conv, true);
         }
-        VkDescriptorSet set = 0;
-        if (nb) {
+        // a descriptor set per run (its buffers)
+        uint32_t total = 0, with = 0;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            total += st.runs[i].nb;
+            with += st.runs[i].nb > 0;
+        }
+        VkDescriptorSet sets[64];
+        VkDescriptorSet *set_of = with <= 64 ? sets : c.calloc(with, sizeof(VkDescriptorSet));
+        defer {
+            if (set_of != sets) c.free(set_of);
+        }
+        if (!set_of) return fail("no memory");
+        if (with) {
             VkDescriptorPoolSize size = {};
             size.type = DESCRIPTOR_STORAGE_BUFFER;
-            size.descriptorCount = nb;
+            size.descriptorCount = total;
             VkDescriptorPoolCreateInfo dpi = {};
             dpi.sType = ST_DESCRIPTOR_POOL_CREATE_INFO;
-            dpi.maxSets = 1;
+            dpi.maxSets = with;
             dpi.poolSizeCount = 1;
             dpi.pPoolSizes = &size;
-            r = vk.CreateDescriptorPool(dev, &dpi, NULL, &dpool);
+            r = vk.CreateDescriptorPool(dev, &dpi, NULL, &st.dpool);
             if (r) return fail_vk("the GPU: no descriptor pool", r);
+        }
+        uint32_t si = 0;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            Run *run = &st.runs[i];
+            if (!run.nb) continue;
             VkDescriptorSetAllocateInfo dsa = {};
             dsa.sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO;
-            dsa.descriptorPool = dpool;
+            dsa.descriptorPool = st.dpool;
             dsa.descriptorSetCount = 1;
-            dsa.pSetLayouts = &p.set_layout;
-            r = vk.AllocateDescriptorSets(dev, &dsa, &set);
+            dsa.pSetLayouts = &pipes[run.pipe].set_layout;
+            r = vk.AllocateDescriptorSets(dev, &dsa, &set_of[si]);
             if (r) return fail_vk("the GPU: no descriptor set", r);
             VkDescriptorBufferInfo infos[32];
             VkWriteDescriptorSet writes[32];
-            for (uint32_t b = 0; b < nb; b++) {
+            for (uint32_t b = 0; b < run.nb; b++) {
                 VkDescriptorBufferInfo bi = {};
-                bi.buffer = bufs[b];
+                bi.buffer = st.slots[run.slot[b]].buf;
                 bi.range = ~(VkDeviceSize)0;     // (VK_WHOLE_SIZE)
                 infos[b] = bi;
                 VkWriteDescriptorSet w = {};
                 w.sType = ST_WRITE_DESCRIPTOR_SET;
-                w.dstSet = set;
+                w.dstSet = set_of[si];
                 w.dstBinding = b;
                 w.descriptorCount = 1;
                 w.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
                 w.pBufferInfo = &infos[b];
                 writes[b] = w;
             }
-            vk.UpdateDescriptorSets(dev, nb, writes, 0, NULL);
+            vk.UpdateDescriptorSets(dev, run.nb, writes, 0, NULL);
+            si++;
         }
-        // the values: push constants, at the offsets clc gave
-        unsigned char push[128];
-        memset(push, 0, sizeof push);
-        memcpy(push, n, 4 * (size_t)k.dims);       // n (, n_y, n_z)
-        for (int a = 0; a < k.count; a++) {
-            const Param *pa = &k.params[a];
-            if (pa.kind != 3) continue;
-            const unsigned char *v = (const unsigned char *)args[pa.arg] + pa.at;
-            unsigned char *to = push + pa.offset;
-            if (pa.conv == 1) {
-                memcpy(to, v, 4);                // (its low 4 bytes: little-endian)
-            } else if (pa.conv == 2) {
-                uint32_t one = *(const bool *)v ? 1 : 0;
-                memcpy(to, &one, 4);
-            } else if (pa.conv == 3) {               // vec3 / dvec3 columns: 16 / 32 there
-                size_t col = pa.size / (size_t)pa.cols;
-                for (int c = 0; c < pa.cols; c++) memcpy(to + (col == 12 ? 16 : 32) * c, v + col * c, col);
-            } else {
-                memcpy(to, v, pa.size);
-            }
-        }
-        // record, run, wait
+        // record: each run (in order: a barrier between them), then one
+        // for the host
+        VkCommandBuffer cmd = st.cmd;
         vk.ResetCommandBuffer(cmd, 0);
         VkCommandBufferBeginInfo cbi = {};
         cbi.sType = ST_COMMAND_BUFFER_BEGIN_INFO;
         cbi.flags = BEGIN_ONE_TIME;
         r = vk.BeginCommandBuffer(cmd, &cbi);
         if (r) return fail_vk("the GPU: no commands", r);
-        vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
-        if (nb) vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set, 0, NULL);
-        vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (k.push_size + 3) & ~3u, push);
-        // groups of 64 items: 64 (1D), 8 x 8 (2D), 4 x 4 x 4 (3D); at most
-        // 65535 groups per axis in one dispatch, so more go in pieces
-        uint32_t side = k.dims == 1 ? 64 : k.dims == 2 ? 8 : 4;
-        uint64_t groups[3];
-        for (int d = 0; d < 3; d++) {
-            groups[d] = d < k.dims ? ((uint64_t)n[d] + side - 1) / side : 1;
-        }
-        if ((groups[0] > 65535 || groups[1] > 65535 || groups[2] > 65535) && !vk.CmdDispatchBase) {
-            return fail("too many items for this GPU in one gpu.run (its Vulkan is older than 1.1)");
-        }
-        for (uint64_t bz = 0; bz < groups[2]; bz += 65535) {
-            for (uint64_t by = 0; by < groups[1]; by += 65535) {
-                for (uint64_t bx = 0; bx < groups[0]; bx += 65535) {
-                    uint64_t cx = groups[0] - bx < 65535 ? groups[0] - bx : 65535;
-                    uint64_t cy = groups[1] - by < 65535 ? groups[1] - by : 65535;
-                    uint64_t cz = groups[2] - bz < 65535 ? groups[2] - bz : 65535;
-                    if (vk.CmdDispatchBase) {
-                        vk.CmdDispatchBase(cmd, (uint32_t)bx, (uint32_t)by, (uint32_t)bz,
-                                           (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
-                    } else {
-                        vk.CmdDispatch(cmd, (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
+        si = 0;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            Run *run = &st.runs[i];
+            Pipe *p = &pipes[run.pipe];
+            if (i) {
+                VkMemoryBarrier mb = {};
+                mb.sType = ST_MEMORY_BARRIER;
+                mb.srcAccessMask = ACCESS_SHADER_WRITE;
+                mb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_COMPUTE, 0, 1, &mb, 0, NULL,
+                                      0, NULL);
+            }
+            vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
+            if (run.nb) {
+                vk.CmdBindDescriptorSets(cmd, BIND_POINT_COMPUTE, p.layout, 0, 1, &set_of[si], 0, NULL);
+                si++;
+            }
+            vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (run.push_size + 3) & ~3u, run.push);
+            // groups of 64 items: 64 (1D), 8 x 8 (2D), 4 x 4 x 4 (3D); at
+            // most 65535 groups per axis in one dispatch, so more go in pieces
+            uint32_t side = run.dims == 1 ? 64 : run.dims == 2 ? 8 : 4;
+            uint64_t groups[3];
+            for (int d = 0; d < 3; d++) {
+                groups[d] = d < run.dims ? ((uint64_t)run.n[d] + side - 1) / side : 1;
+            }
+            if ((groups[0] > 65535 || groups[1] > 65535 || groups[2] > 65535) && !vk.CmdDispatchBase) {
+                vk.EndCommandBuffer(cmd);
+                return fail("too many items for this GPU in one gpu.run (its Vulkan is older than 1.1)");
+            }
+            for (uint64_t bz = 0; bz < groups[2]; bz += 65535) {
+                for (uint64_t by = 0; by < groups[1]; by += 65535) {
+                    for (uint64_t bx = 0; bx < groups[0]; bx += 65535) {
+                        uint64_t cx = groups[0] - bx < 65535 ? groups[0] - bx : 65535;
+                        uint64_t cy = groups[1] - by < 65535 ? groups[1] - by : 65535;
+                        uint64_t cz = groups[2] - bz < 65535 ? groups[2] - bz : 65535;
+                        if (vk.CmdDispatchBase) {
+                            vk.CmdDispatchBase(cmd, (uint32_t)bx, (uint32_t)by, (uint32_t)bz,
+                                               (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
+                        } else {
+                            vk.CmdDispatch(cmd, (uint32_t)cx, (uint32_t)cy, (uint32_t)cz);
+                        }
                     }
                 }
             }
@@ -1094,46 +1233,168 @@ static {
         vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0, NULL);
         r = vk.EndCommandBuffer(cmd);
         if (r) return fail_vk("the GPU: the commands didn't end", r);
-        VkSubmitInfo si = {};
-        si.sType = ST_SUBMIT_INFO;
-        si.commandBufferCount = 1;
-        si.pCommandBuffers = &cmd;
-        r = vk.QueueSubmit(queue, 1, &si, fence);
+        VkSubmitInfo sub = {};
+        sub.sType = ST_SUBMIT_INFO;
+        sub.commandBufferCount = 1;
+        sub.pCommandBuffers = &cmd;
+        r = vk.QueueSubmit(queue, 1, &sub, st.fence);
         if (r) return fail_vk("the GPU didn't take the run", r);
-        r = vk.WaitForFences(dev, 1, &fence, 1, ~(uint64_t)0);
-        vk.ResetFences(dev, 1, &fence);
+        return true;
+    }
+
+    // Waits for st's runs; the changed slices come back.
+    bool wait_now(State *st) {
+        VkResult r = vk.WaitForFences(dev, 1, &st.fence, 1, ~(uint64_t)0);
+        vk.ResetFences(dev, 1, &st.fence);
         if (r) return fail_vk("the GPU didn't finish (lost?)", r);
-        // the slices that aren't const come back
-        for (uint32_t b = 0; b < nb; b++) {
-            if (k.params[arg_of[b]].kind != 1 || !bytes[b]) continue;
-            AnySlice *s = args[k.params[arg_of[b]].arg];
-            copy_items(maps[b], s.ptr, s.len, &k.params[arg_of[b]], false);
+        for (size_t i = 0; i < st.slots.len; i++) {
+            Slot *sl = &st.slots[i];
+            if (sl.write && sl.bytes) copy_items(sl.map, sl.ptr, sl.len, sl.size, sl.conv, false);
         }
         return true;
     }
 
+    // gpu.run's own batch (kept: its command buffer, fence)
+    Batch one;
+
+}
+
+// --- batches ---
+//
+//     gpu.Batch b = {};
+//     gpu.add(&b, n, blur, {gpu.INDEX, img, tmp});     // (or b.add(n, ...))
+//     gpu.add(&b, n, sharpen, {gpu.INDEX, tmp, out});  // recorded, not run
+//     gpu.submit(&b);          // copies in and starts the runs; returns at once
+//     ...                      // (don't touch img, tmp, out here)
+//     if (!gpu.wait(&b)) printf("%s\n", gpu.why());     // waits, copies back
+//     gpu.free(&b);
+//
+// The runs go in the order they were added, each after the one before
+// has finished. A slice used by several runs is one buffer on the GPU:
+// copied there once at submit and back once at wait (if a run changes
+// it), so tmp above never comes back between them. Values are taken at
+// gpu.add. Two different slices sharing items in one batch are an error.
+// A batch can be submitted again (its slices are read again then). If a
+// gpu.add or the submit fails, wait is false and gpu.why() says why; the
+// batch stays failed until gpu.free. One thread at a time.
+
+// What a batch has (std/gpu's own; NULL until the first gpu.add).
+struct Batch {
+    void *state;
+};
+
+// What clc writes gpu.add(&b, ...) as: like launch, into batch b.
+bool add_launch(Batch *b, const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
+    State *st = state_of(b);
+    why_text[0] = '\0';
+    if (!st) return fail("no memory");
+    if (st.failed) {
+        snprintf(why_text, sizeof why_text, "%s", st.why);
+        return false;
+    }
+    if (st.going) return fail("gpu.add: this batch is running (gpu.wait first)");
+    if (nx == 0 || ny == 0 || nz == 0) return true;
+    if (nx > 0xffffffffu || ny > 0xffffffffu || nz > 0xffffffffu) {
+        fail("more than 4294967295 items on one side of a gpu.run (the index is 32-bit there)");
+        return batch_fail(st);
+    }
+    if (!k.spirv || !k.spirv[0] || !k.spirv_len) {
+        fail("this gpu.run has no code for the GPU");
+        return batch_fail(st);
+    }
+    if (k.dims < 1 || k.dims > 3) {
+        fail("this gpu.run's sizes are wrong (a clc bug)");
+        return batch_fail(st);
+    }
+    if (!start()) return batch_fail(st);
+    if ((k.needs & NEEDS_FLOAT64) && !has_float64) {
+        fail("this GPU has no double (64-bit floats): use float there");
+        return batch_fail(st);
+    }
+    if ((k.needs & NEEDS_INT64) && !has_int64) {
+        fail("this GPU has no 64-bit integers (int64_t, long long): use int there");
+        return batch_fail(st);
+    }
+    if (st.runs.len && st.rec_gen != gen) {
+        fail("gpu.add: this batch's runs are from before gpu.close (gpu.free it)");
+        return batch_fail(st);
+    }
+    if (!st.runs.len) st.rec_gen = gen;
+    uint32_t n[3] = {(uint32_t)nx, (uint32_t)ny, (uint32_t)nz};
+    return record(st, k, n, args) || batch_fail(st);
+}
+
+// Starts b's runs (see above); false (gpu.why() says why) if it can't.
+bool submit(Batch *b) {
+    State *st = b.state;
+    why_text[0] = '\0';
+    if (!st) return true;                        // (nothing added)
+    if (st.failed) {
+        snprintf(why_text, sizeof why_text, "%s", st.why);
+        return false;
+    }
+    if (!st.runs.len) return true;
+    if (st.going) return fail("gpu.submit: this batch is running already (gpu.wait first)");
+    if (!ready || st.rec_gen != gen) {
+        fail("gpu.submit: the GPU was closed after these gpu.adds (gpu.free the batch)");
+        return batch_fail(st);
+    }
+    if (!submit_now(st)) {
+        release_buffers(st);
+        return batch_fail(st);
+    }
+    st.going = true;
+    return true;
+}
+
+// Waits for b's runs; the slices they changed come back. false (gpu.why()
+// says why) if a gpu.add, the submit or the run failed. (Not submitted:
+// true, nothing to wait for.)
+bool wait(Batch *b) {
+    State *st = b.state;
+    why_text[0] = '\0';
+    if (!st) return true;
+    if (st.failed) {
+        snprintf(why_text, sizeof why_text, "%s", st.why);
+        return false;
+    }
+    if (!st.going) return true;
+    st.going = false;
+    bool ok = st.gen == gen && ready ? wait_now(st) : fail("the GPU was closed while this batch ran");
+    release_buffers(st);
+    return ok || batch_fail(st);
+}
+
+// Frees what b has (waiting for it first if it runs); b is empty again.
+void free(Batch *b) {
+    State *st = b.state;
+    if (!st) return;
+    if (st.going) wait(b);
+    release_buffers(st);
+    if (ready && st.gen == gen && st.cmd) {
+        vk.DestroyFence(dev, st.fence, NULL);
+        vk.FreeCommandBuffers(dev, pool, 1, &st.cmd);
+    }
+    st.runs = list.free(st.runs);
+    st.slots = list.free(st.slots);
+    c.free(st);
+    b.state = NULL;
 }
 
 // What clc writes a gpu.run call as: the sizes (n, 1, 1; w, h, 1; w, h,
 // d), args[k] points at argument k (NULL for gpu.X, Y, Z), each converted
-// to its parameter's type; k says what each is.
+// to its parameter's type; k says what each is. A batch of one: add,
+// submit, wait.
 bool launch(const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
-    why_text[0] = '\0';
-    if (nx == 0 || ny == 0 || nz == 0) return true;
-    if (nx > 0xffffffffu || ny > 0xffffffffu || nz > 0xffffffffu) {
-        return fail("more than 4294967295 items on one side of a gpu.run (the index is 32-bit there)");
+    State *st = state_of(&one);
+    if (st) {                                    // (its runs and slices: this one's only)
+        st.runs.len = 0;
+        st.slots.len = 0;
+        st.failed = false;
     }
-    if (!k.spirv || !k.spirv[0] || !k.spirv_len) return fail("this gpu.run has no code for the GPU");
-    if (k.dims < 1 || k.dims > 3) return fail("this gpu.run's sizes are wrong (a clc bug)");
-    if (!start()) return false;
-    if ((k.needs & NEEDS_FLOAT64) && !has_float64) {
-        return fail("this GPU has no double (64-bit floats): use float there");
-    }
-    if ((k.needs & NEEDS_INT64) && !has_int64) {
-        return fail("this GPU has no 64-bit integers (int64_t, long long): use int there");
-    }
-    uint32_t n[3] = {(uint32_t)nx, (uint32_t)ny, (uint32_t)nz};
-    return launch_now(k, n, args);
+    if (!add_launch(&one, k, nx, ny, nz, args)) return false;
+    if (!st.runs.len) return true;               // (nothing to do)
+    return submit(&one) && wait(&one);
 }
 
 // Why the last gpu.run didn't run ("" if it did).
@@ -1149,6 +1410,7 @@ const char *device(void) {
 // Frees the GPU and what gpu.run keeps (its pipelines): the next gpu.run
 // starts again.
 void close(void) {
+    free(&one);
     if (ready) {
         for (size_t i = 0; i < pipes.len; i++) {
             vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
@@ -1156,12 +1418,12 @@ void close(void) {
             vk.DestroyDescriptorSetLayout(dev, pipes[i].set_layout, NULL);
             vk.DestroyShaderModule(dev, pipes[i].module, NULL);
         }
-        vk.DestroyFence(dev, fence, NULL);
         vk.DestroyCommandPool(dev, pool, NULL);
         vk.DestroyDevice(dev, NULL);
     }
     if (instance && vk.DestroyInstance) vk.DestroyInstance(instance, NULL);
-    pipes.free();
+    pipes = list.free(pipes);
+    gen++;
     instance = NULL;
     dev = NULL;
     tried = false;
@@ -1171,3 +1433,11 @@ void close(void) {
 // gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):
 // clc writes each call as launch(...) (above).
 bool run(size_t n, ...);
+
+// gpu.add(&b, n, f, { ... }) (or b.add(n, f, { ... })): clc writes each as
+// add_launch(...) (above), so this never runs. (A body: b.add needs one.)
+bool add(Batch *b, size_t n, ...) {
+    (void)b;
+    (void)n;
+    return fail("gpu.add wasn't written as add_launch (a clc bug)");
+}

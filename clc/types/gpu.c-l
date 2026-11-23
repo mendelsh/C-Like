@@ -26,6 +26,10 @@
 // std/gpu's SPIRV_PIECE: the SPIR-V's strings, at most this many bytes
 #define SPIRV_PIECE 32768
 
+// The calls written as std/gpu's launch: gpu.run(n, f, { }), gpu.add(&b,
+// n, f, { }), b.add(n, f, { }).
+enum { GPU_RUN, GPU_ADD, GPU_ADD_RECEIVER };
+
 static {
 
     // Is token i of f std/gpu's name (run, INDEX, X, ...)?
@@ -43,6 +47,15 @@ static {
         *item = def;
         *name = def.kids[0].name;
         return true;
+    }
+
+    // Does f import std/gpu? (b.add(...) can be a batch's only then.)
+    bool gpu_imported(program.File *f) {
+        for (size_t k = 0; k < f.imports.len; k++) {
+            program.File *m = f.imports[k].module;
+            if (m && m.in_std && str.eq(m.module, "gpu")) return true;
+        }
+        return false;
     }
 
     // gpu.INDEX (or gpu.X): 0; gpu.Y: 1; gpu.Z: 2; else -1.
@@ -386,9 +399,12 @@ static {
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
     // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
     // args: each argument's kind and place (glsl.c-l), push_size.
-    void gpu_write_launch(Typer *w, ast.Node *n, program.File *m, ast.Node *func, str.Str spv,
-                          const GpuArg args[..], size_t push_size, int dims, int needs) {
-        ast.Node *callee = n.kids[0], *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
+    void gpu_write_launch(Typer *w, ast.Node *n, int form, program.File *m, ast.Node *func,
+                          str.Str spv, const GpuArg args[..], size_t push_size, int dims,
+                          int needs) {
+        size_t at = form == GPU_ADD ? 2 : 1;
+        ast.Node *callee = n.kids[0], *count = n.kids[at], *fn = n.kids[at + 1];
+        ast.Node *items = n.kids[at + 2];
         str.Str fname = m.tokens[func.name].text;
         TText head = {};
         defer head.text.free();
@@ -464,7 +480,26 @@ static {
         tt_add(&head, ", ");
         head.text.add_int(needs);
         tt_add(&head, " }, ");
-        tw_set(w, callee.first, "cl_module_std_gpu_launch");
+        if (form == GPU_RUN) {
+            tw_set(w, callee.first, "cl_module_std_gpu_launch");
+        } else if (form == GPU_ADD) {
+            tw_set(w, callee.first, "cl_module_std_gpu_add_launch");
+        } else {                                 // b.add(n, ...): add_launch(&(b), n, ...)
+            ast.Node *x = callee.kids[0];
+            bool ptr = depth(expr_type(w, x)) > 0;
+            TText pre = {}, post = {};
+            defer {
+                pre.text.free();
+                post.text.free();
+            }
+            tt_add(&pre, ptr ? "cl_module_std_gpu_add_launch((" : "cl_module_std_gpu_add_launch(&(");
+            tt_add(&post, ")");
+            wrap_typed(w, x.first, &pre, NULL);
+            wrap_typed(w, x.last, NULL, &post);
+            tw_set(w, callee.op, "");                // .
+            tw_set(w, callee.name, "");              // add
+            tw_set(w, callee.last + 1, ", ");        // (
+        }
         // the sizes: n -> n, 1, 1; {w, h} -> w, h, 1
         TText more = {};
         defer more.text.free();
@@ -508,16 +543,38 @@ static {
 // if n isn't one (true: done, its parts too).
 bool gpu_run_call(Typer *w, ast.Node *n) {
     ast.Node *callee = n.kids[0];
-    if (callee.kind != ast.NAME || !gpu_name(w.f, callee.first, "run")) return false;
+    // gpu.run(n, f, { }); gpu.add(&b, n, f, { }); b.add(n, f, { }) (b a gpu.Batch)
+    int form = -1;
+    str.Str ct = w.toks[callee.first].text;      // (its text first: cheap)
+    bool run_add = ct.len >= 3 && (str.eq(ct[ct.len - 3..ct.len], "run") ||
+                                   str.eq(ct[ct.len - 3..ct.len], "add"));
+    if (callee.kind == ast.NAME && run_add && gpu_name(w.f, callee.first, "run")) form = GPU_RUN;
+    else if (callee.kind == ast.NAME && run_add && gpu_name(w.f, callee.first, "add")) form = GPU_ADD;
+    else if (callee.kind == ast.MEMBER && str.eq(w.toks[callee.name].text, "add") &&
+             gpu_imported(w.f)) {
+        Type *xt;
+        ast.Node *gdef;
+        program.File *fo = NULL;
+        ast.Node *f = method_of(w, callee, &xt, &gdef, &fo);
+        if (f && fo && fo.in_std && str.eq(fo.module, "gpu")) form = GPU_ADD_RECEIVER;
+    }
+    if (form < 0) return false;
+    if (form == GPU_ADD_RECEIVER) type_visit(w, callee.kids[0]);
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
     char msg[400];
-    if (n.kids.len != 4) {
-        error_w(w, callee.first, "gpu.run takes 3 things: the count, the function and its "
-                "arguments in { }: gpu.run(n, f, {gpu.INDEX, a, b})");
+    size_t at = form == GPU_ADD ? 2 : 1;         // the count's place in n.kids
+    if (n.kids.len != at + 3) {
+        error_w(w, callee.kind == ast.MEMBER ? callee.name : callee.first,
+                form == GPU_RUN ? "gpu.run takes 3 things: the count, the function and its "
+                                  "arguments in { }: gpu.run(n, f, {gpu.INDEX, a, b})" :
+                form == GPU_ADD ? "gpu.add takes 4 things: the batch, the count, the function "
+                                  "and its arguments in { }: gpu.add(&b, n, f, {gpu.INDEX, a})" :
+                                  "b.add takes 3 things: the count, the function and its "
+                                  "arguments in { }: b.add(n, f, {gpu.INDEX, a, b})");
         return true;
     }
-    ast.Node *count = n.kids[1], *fn = n.kids[2], *items = n.kids[3];
+    ast.Node *count = n.kids[at], *fn = n.kids[at + 1], *items = n.kids[at + 2];
     int dims = 1;                                // n; {w, h}: 2; {w, h, d}: 3
     if (count.kind == ast.INIT_LIST) {
         dims = (int)count.kids.len;
@@ -622,7 +679,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         c.done.free();
     }
     c.w = w;
-    c.at = callee.first;
+    c.at = callee.kind == ast.MEMBER ? callee.name : callee.first;
     gpu_check_func(&c, m, item, fname);
     if (c.failed) return true;
     // the GLSL (step 2b: made into SPIR-V)
@@ -638,10 +695,11 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     for (size_t k = 0; k < items.kids.len; k++) axis.push(gpu_axis(w.f, items.kids[k]));
     int needs = 0;
     if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &push_size, &needs)) return true;
-    const text.Token *at = &w.toks[callee.first];
+    const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
     char where[300];
-    snprintf(where, sizeof where, "// gpu.run(..., %.*s, ...) at %.*s:%u\n", (int)fname.len, fname.ptr,
-             (int)w.f.path.len, w.f.path.ptr, at.line);
+    snprintf(where, sizeof where, "// %s(..., %.*s, ...) at %.*s:%u\n",
+             form == GPU_RUN ? "gpu.run" : form == GPU_ADD ? "gpu.add" : "b.add",
+             (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glsl);
     // its SPIR-V (glslc; not for -print-glsl)
@@ -655,6 +713,6 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, m, item, spv, args, push_size, dims, needs);
+    gpu_write_launch(w, n, form, m, item, spv, args, push_size, dims, needs);
     return true;
 }

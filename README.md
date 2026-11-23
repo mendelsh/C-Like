@@ -199,6 +199,13 @@ add(5, a, b, out);                                 // still a plain function on 
 
 gpu.run({w, h}, blur, {gpu.X, gpu.Y, img, out, w}) // 2D: x = 0 .. w-1, y = 0 .. h-1
 gpu.run({w, h, d}, f, {gpu.X, gpu.Y, gpu.Z, grid}) // 3D (gpu.INDEX is gpu.X)
+
+gpu.Batch b = {};                                  // several runs, started together
+b.add(n, blur, {gpu.INDEX, img, tmp});             // (or gpu.add(&b, ...)): recorded
+b.add(n, sharpen, {gpu.INDEX, tmp, out});          // tmp stays on the GPU
+b.submit();                                        // starts them, returns at once
+b.wait();                                          // waits, copies back (false: gpu.why())
+b.free();
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

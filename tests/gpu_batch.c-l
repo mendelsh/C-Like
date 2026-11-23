@@ -1,0 +1,106 @@
+// needs: gpu
+// Batches: runs recorded with gpu.add (or b.add), started with
+// gpu.submit, waited for with gpu.wait. A slice used by several runs is
+// one buffer there (tmp below never comes back between the runs). Checked
+// against the CPU.
+#import std/gpu
+#include <stdio.h>
+
+void blur(size_t i, const float in[..], float out[..]) {
+    size_t lo = i > 0 ? i - 1 : 0, hi = i + 1 < in.len ? i + 1 : i;
+    out[i] = (in[lo] + in[i] + in[hi]) / 3;
+}
+
+void sharpen(size_t i, const float in[..], float out[..], float k) {
+    out[i] = in[i] * k - (i > 0 ? in[i - 1] : 0);
+}
+
+void scale(size_t x, size_t y, float m[..], size_t w, float by) {
+    m[y * w + x] *= by;
+}
+
+bool near(float x, float y) {
+    float d = x > y ? x - y : y - x;
+    float m = x < 0 ? -x : x;
+    return d <= 1e-5f * (m > 1 ? m : 1);
+}
+
+bool all_near(const float a[..], const float b[..]) {
+    for (size_t i = 0; i < a.len; i++) {
+        if (!near(a[i], b[i])) return false;
+    }
+    return true;
+}
+
+void on_cpu(const float img[..], float tmp[..], float out[..], float k, float m[..]) {
+    for (size_t i = 0; i < img.len; i++) blur(i, img, tmp);
+    for (size_t i = 0; i < img.len; i++) sharpen(i, tmp, out, k);
+    for (size_t y = 0; y < 2; y++) {
+        for (size_t x = 0; x < 3; x++) scale(x, y, m, 3, 2);
+    }
+}
+
+int main() {
+    enum { N = 1000 };
+    float img[N], tmp[N], out[N], c_tmp[N], c_out[N];
+    float m[6] = {1, 2, 3, 4, 5, 6}, c_m[6] = {1, 2, 3, 4, 5, 6};
+    for (size_t i = 0; i < N; i++) img[i] = (float)((i * 37) % 101);
+    for (size_t i = 0; i < N; i++) tmp[i] = -1;
+    float k = 1.5f;
+
+    gpu.Batch b = {};
+    gpu.add(&b, N, blur, {gpu.INDEX, img, tmp});
+    b.add(N, sharpen, {gpu.INDEX, tmp, out, k});
+    gpu.Batch *p = &b;
+    p.add({3, 2}, scale, {gpu.X, gpu.Y, m, 3, 2.0f});
+    k = 100;                                 // (the value was taken at gpu.add)
+    bool ok = gpu.submit(&b);
+    float busy = 0;                          // the CPU works meanwhile
+    for (size_t i = 0; i < N; i++) busy += img[i];
+    ok = gpu.wait(&b) && ok;
+    on_cpu(img, c_tmp, c_out, 1.5f, c_m);
+    printf("batch: %s (busy %g)\n", !ok ? gpu.why() :
+           all_near(out, c_out) && all_near(tmp, c_tmp) && all_near(m, c_m) ?
+           "the GPU's = the CPU's" : "DIFFERENT", busy);
+
+    // again: the slices are read again at submit
+    for (size_t i = 0; i < N; i++) img[i] = (float)i;
+    ok = b.submit() && b.wait();
+    on_cpu(img, c_tmp, c_out, 1.5f, c_m);
+    printf("again: %s\n", !ok ? gpu.why() :
+           all_near(out, c_out) && all_near(m, c_m) ? "the GPU's = the CPU's" : "DIFFERENT");
+    b.free();
+    printf("freed: %s\n", b.state == NULL ? "empty" : "not empty");
+
+    // what can go wrong
+    gpu.Batch e = {};
+    // (each call its own statement: C doesn't say in which order a call's
+    // arguments run)
+    bool s1 = gpu.submit(&e), w1 = gpu.wait(&e);
+    printf("empty: %d %d\n", s1, w1);
+    gpu.add(&e, 10, blur, {gpu.INDEX, img, out});
+    gpu.submit(&e);
+    bool a1 = gpu.add(&e, 10, blur, {gpu.INDEX, img, out});
+    printf("add while running: %d (%s)\n", a1, gpu.why());
+    s1 = gpu.submit(&e);
+    printf("submit twice: %d (%s)\n", s1, gpu.why());
+    printf("wait: %d\n", gpu.wait(&e));
+    gpu.free(&e);
+    gpu.add(&e, 10, blur, {gpu.INDEX, img, out});
+    a1 = gpu.add(&e, 5, blur, {gpu.INDEX, (const float[..]){img, 20}, (float[..]){&out[3], 5}});
+    printf("parts of one slice: %d (%s)\n", a1, gpu.why());
+    s1 = gpu.submit(&e);
+    w1 = gpu.wait(&e);
+    printf("then: submit %d, wait %d (%s)\n", s1, w1, gpu.why());
+    gpu.free(&e);
+
+    // freed while it runs: waits first
+    gpu.Batch f = {};
+    gpu.add(&f, N, blur, {gpu.INDEX, img, tmp});
+    gpu.submit(&f);
+    gpu.free(&f);
+    for (size_t i = 0; i < N; i++) blur(i, img, c_tmp);
+    printf("freed while running: %s\n", all_near(tmp, c_tmp) ? "the GPU's = the CPU's" : "DIFFERENT");
+    gpu.close();
+    return 0;
+}

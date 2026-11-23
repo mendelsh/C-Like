@@ -1,0 +1,1 @@
+tests/errors/gpu_add_count.c-l:7:5: error: gpu.add takes 4 things: the batch, the count, the function and its arguments in { }: gpu.add(&b, n, f, {gpu.INDEX, a})
