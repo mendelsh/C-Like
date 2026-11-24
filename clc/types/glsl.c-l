@@ -99,7 +99,7 @@ static {
         str.Buf structs;
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
-        bool has_ipow, has_fpow, has_rot;
+        bool has_ipow, has_fpow, has_rot, has_ipow64, has_rot64, has_dpow;
         [int]list.List col_set;          // buffers with a cl_setcol_v_ (matrix columns)
         // the expression being written goes into a double: its float
         // literals are written as doubles (0.1lf: 0.1 as a float isn't
@@ -164,6 +164,82 @@ static {
         "uint cl_rotl(uint x, uint n) { return (x << (n & 31u)) | (x >> ((0u - n) & 31u)); }\n"
         "uint cl_rotr(uint x, uint n) { return (x >> (n & 31u)) | (x << ((0u - n) & 31u)); }\n";
 
+    // The same for 64-bit integers (GL_ARB_gpu_shader_int64) and doubles.
+    // A double's ^^ other than a whole power or 0.5: exp2(y log2 x), both
+    // in double from series (GLSL has no double pow, exp, log): log2 by
+    // frexp and 2 atanh((m - 1) / (m + 1)), exp2 by ldexp and exp's series
+    // on [-ln 2 / 2, ln 2 / 2] (within about 1e-13 of the CPU's pow).
+    const char *const GL_IPOW64 =
+        "uint64_t cl_upow64(uint64_t a, uint64_t n) {\n"
+        "    uint64_t r = 1ul;\n"
+        "    while (n != 0ul) {\n"
+        "        if ((n & 1ul) != 0ul) r *= a;\n"
+        "        a *= a;\n"
+        "        n >>= 1;\n"
+        "    }\n"
+        "    return r;\n"
+        "}\n"
+        "uint64_t cl_upow64_i(uint64_t a, int64_t n) {\n"
+        "    if (n < 0l) return a == 1ul ? 1ul : 0ul;\n"
+        "    return cl_upow64(a, uint64_t(n));\n"
+        "}\n"
+        "int64_t cl_ipow64(int64_t a, int64_t n) {\n"
+        "    if (n < 0l) return a == 1l ? 1l : a == -1l ? ((n & 1l) != 0l ? -1l : 1l) : 0l;\n"
+        "    return int64_t(cl_upow64(uint64_t(a), uint64_t(n)));\n"
+        "}\n";
+    const char *const GL_ROT64 =
+        "uint64_t cl_rotl64(uint64_t x, uint n) { return (x << (n & 63u)) | (x >> ((0u - n) & 63u)); }\n"
+        "uint64_t cl_rotr64(uint64_t x, uint n) { return (x >> (n & 63u)) | (x << ((0u - n) & 63u)); }\n";
+    const char *const GL_DPOW =
+        "double cl_powdi(double x, int n) {\n"
+        "    uint m = uint(n < 0 ? -n : n);\n"
+        "    double r = 1.0lf;\n"
+        "    while (m != 0u) {\n"
+        "        if ((m & 1u) != 0u) r *= x;\n"
+        "        x *= x;\n"
+        "        m >>= 1;\n"
+        "    }\n"
+        "    return n < 0 ? 1.0lf / r : r;\n"
+        "}\n"
+        "double cl_log2d(double x) {\n"
+        "    int e;\n"
+        "    double m = frexp(x, e);\n"
+        "    if (m < 0.70710678118654752lf) {\n"
+        "        m *= 2.0lf;\n"
+        "        e -= 1;\n"
+        "    }\n"
+        "    double s = (m - 1.0lf) / (m + 1.0lf), s2 = s * s, sum = 0.0lf;\n"
+        "    for (int k = 12; k >= 0; k--) sum = sum * s2 + 1.0lf / double(2 * k + 1);\n"
+        "    return double(e) + 2.0lf * s * sum * 1.4426950408889634074lf;\n"
+        "}\n"
+        "double cl_exp2d(double t) {\n"
+        "    if (t > 1100.0lf) t = 1100.0lf;\n"
+        "    if (t < -1100.0lf) t = -1100.0lf;\n"
+        "    double n = floor(t + 0.5lf);\n"
+        "    double z = (t - n) * 0.69314718055994530942lf, r = 1.0lf;\n"
+        "    for (int k = 16; k >= 1; k--) r = 1.0lf + r * z / double(k);\n"
+        "    return ldexp(r, int(n));\n"
+        "}\n"
+        "double cl_powd(double x, double y) {\n"
+        "    double inf = packDouble2x32(uvec2(0u, 0x7ff00000u));\n"
+        "    if (y == 0.0lf || x == 1.0lf) return 1.0lf;\n"
+        "    if (isnan(x) || isnan(y)) return x + y;\n"
+        "    bool whole = !isinf(y) && y == trunc(y);\n"
+        "    if (whole && abs(y) <= 64.0lf) return cl_powdi(x, int(y));\n"
+        "    bool odd = whole && abs(y) < 9007199254740992.0lf && mod(abs(y), 2.0lf) == 1.0lf;\n"
+        "    double ax = abs(x), r;\n"
+        "    if (isinf(y)) {\n"
+        "        if (ax == 1.0lf) return 1.0lf;\n"
+        "        return (ax > 1.0lf) == (y > 0.0lf) ? inf : 0.0lf;\n"
+        "    }\n"
+        "    if (x < 0.0lf && !whole) return packDouble2x32(uvec2(0u, 0x7ff80000u));\n"
+        "    if (ax == 0.0lf) r = y < 0.0lf ? inf : 0.0lf;\n"
+        "    else if (isinf(ax)) r = y < 0.0lf ? 0.0lf : inf;\n"
+        "    else if (y == 0.5lf) r = sqrt(ax);\n"
+        "    else r = cl_exp2d(y * cl_log2d(ax));\n"
+        "    return odd && (x < 0.0lf || (x == 0.0lf && unpackDouble2x32(x).y != 0u)) ? -r : r;\n"
+        "}\n";
+
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
 
     // An integer type that has 64 bits here (size_t, long on most, long
@@ -182,16 +258,48 @@ static {
             gl_error(g, t.f, n.op, "this operator's sides need number types here");
             return;
         }
-        if (gl_int64(xt) || (str.eq(op, "^^") && gl_int64(yt))) {
-            gl_error(g, t.f, n.op, "this of a 64-bit integer (not on the GPU yet)");
-            return;
-        }
-        if (str.eq(op, "^^") && (gl_is_double(t, x) || gl_is_double(t, y))) {
-            gl_error(g, t.f, n.op, "^^ of a double (not on the GPU yet: GLSL has no double pow; "
-                     "(float)x ^^ y)");
-            return;
-        }
         bool x_int = is_integer(xb), y_int = is_integer(yb);
+        if (str.eq(op, "^^") && (gl_is_double(t, x) || gl_is_double(t, y))) {
+            if (!g.has_dpow) g.lib.add(str.from_c(GL_DPOW));     // a double side
+            g.has_dpow = true;
+            b.add("cl_powd(double(");
+            gl_expr(g, t, x, b);
+            b.add("), double(");
+            gl_expr(g, t, y, b);
+            b.add("))");
+            return;
+        }
+        if (x_int && y_int && (gl_int64(xt) || gl_int64(yt))) {
+            if (str.eq(op, "^^")) {              // 64-bit: in 64 bits, the base's type after
+                if (!g.has_ipow64) g.lib.add(str.from_c(GL_IPOW64));
+                g.has_ipow64 = true;
+                bool xs = gpu_size_type(xt) ? gpu_size_type(xt) == 2 : base_signed(promote(xb));
+                bool ys = gpu_size_type(yt) ? gpu_size_type(yt) == 2 : base_signed(promote(yb));
+                const char *cast = gl_int64(xt) ? NULL : xs ? "int(" : "uint(";
+                if (cast) b.add(str.from_c(cast));
+                b.add(xs && ys ? "cl_ipow64(int64_t(" : xs ? "int64_t(cl_upow64(uint64_t(" :
+                      ys ? "cl_upow64_i(uint64_t(" : "cl_upow64(uint64_t(");
+                gl_expr(g, t, x, b);
+                b.add(ys ? "), int64_t(" : "), uint64_t(");
+                gl_expr(g, t, y, b);
+                b.add(xs && !ys ? ")))" : "))");
+                if (cast) b.push(')');
+                return;
+            }
+            if (gl_int64(xt)) {                  // a rotate in 64 bits
+                if (!g.has_rot64) g.lib.add(str.from_c(GL_ROT64));
+                g.has_rot64 = true;
+                bool xs = gl_int64(xt) == 2;
+                b.add(xs ? "int64_t(" : "");
+                b.add(str.eq(op, "<<<") ? "cl_rotl64(uint64_t(" : "cl_rotr64(uint64_t(");
+                gl_expr(g, t, x, b);
+                b.add("), uint(");
+                gl_expr(g, t, y, b);
+                b.add("))");
+                if (xs) b.push(')');
+                return;
+            }
+        }
         if (str.eq(op, "^^")) {
             if (!x_int || !y_int) {
                 if (!g.has_fpow) g.lib.add(str.from_c(GL_FPOW));
@@ -221,8 +329,8 @@ static {
             return;
         }
         if (gl_wide(xt)) {
-            gl_error(g, t.f, n.op, "a rotate of a 64-bit value (it has 64 bits here and 32 on "
-                     "the GPU: rotate an unsigned or an int)");
+            gl_error(g, t.f, n.op, "a rotate of a size_t or long (64 bits here, 32 on the GPU: "
+                     "rotate a uint64_t, an unsigned or an int)");
             return;
         }
         if (!g.has_rot) g.lib.add(str.from_c(GL_ROT));
@@ -2527,6 +2635,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     all.add(bufs);
     all.add(g.consts);
     all.add(g.funcs);
+    all.add(g.lib);
     *needs = (gl_has_word(all, "double") || gl_has_word_part(all, "dvec") ||
               gl_has_word_part(all, "dmat") ? 1 : 0) |
              (gl_has_word(all, "int64_t") || gl_has_word(all, "uint64_t") ||

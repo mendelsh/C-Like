@@ -1,4 +1,4 @@
-// A rotate of a 64-bit value: 64 bits here, 32 on the GPU.
+// A rotate of a size_t: 64 bits here, 32 on the GPU (a uint64_t is fine).
 #import std/gpu
 void k(size_t i, unsigned out[..]) {
     size_t x = i <<< 3;

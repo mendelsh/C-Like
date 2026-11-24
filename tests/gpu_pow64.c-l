@@ -1,0 +1,56 @@
+// needs: gpu
+// ^^ of doubles (GLSL has no double pow: clc writes its own), ^^ and
+// rotates of 64-bit integers. Checked against the CPU: doubles within
+// 1e-13, integers exactly.
+#import std/gpu
+#include <stdio.h>
+#include <stdint.h>
+
+void dp(size_t i, const double x[..], const double y[..], double out[..]) {
+    out[i] = x[i] ^^ y[i];
+}
+
+void ip(size_t i, const int64_t a[..], uint64_t u[..], int64_t out[..]) {
+    int64_t e = (int64_t)(i % 5) + 30;
+    out[i] = a[i] ^^ e + (a[i] ^^ -1);
+    u[i] = (u[i] <<< (int)i * 7) ^ ((uint64_t)a[i] >>> 61) + ((uint64_t)i ^^ 3u);
+    int small = (int)i - 2;
+    out[i] += (int64_t)(small ^^ (int64_t)3);
+}
+
+bool near(double a, double b) {
+    if (a != a || b != b) return a != a && b != b;           // both nan
+    if (a == b) return true;                                  // (also inf)
+    double d = a > b ? a - b : b - a, m = a < 0 ? -a : a;
+    return d <= 1e-13 * (m > 1e-300 ? m : 1e-300);
+}
+
+int main() {
+    double x[12] = {2, 2.5, -2, -8, 0.5, 10, 1e-3, 7, 0, 0, -3, 1.0000001};
+    double y[12] = {10, 0.5, 3, 1.0 / 3, -1.25, 30.7, 2.2, -6.5, -2, 0.75, 4, 1e9};
+    double g[12], c[12];
+    bool ran = gpu.run(12, dp, {gpu.INDEX, x, y, g});
+    for (size_t i = 0; i < 12; i++) dp(i, x, y, c);
+    bool same = ran;
+    for (int i = 0; i < 12; i++) {
+        if (!near(g[i], c[i])) {
+            printf("  %g ^^ %g: GPU %.17g, CPU %.17g\n", x[i], y[i], g[i], c[i]);
+            same = false;
+        }
+    }
+    printf("double ^^: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's (within 1e-13)" : "DIFFERENT");
+
+    int64_t a[6] = {3, -3, 1, -1, 7, 0};
+    uint64_t gu[6], cu[6];
+    int64_t go[6], co[6];
+    for (int i = 0; i < 6; i++) gu[i] = cu[i] = 0x0123456789abcdefull * (uint64_t)(i + 1);
+    ran = gpu.run(6, ip, {gpu.INDEX, a, gu, go});
+    for (size_t i = 0; i < 6; i++) ip(i, a, cu, co);
+    same = ran;
+    for (int i = 0; i < 6; i++) same = same && gu[i] == cu[i] && go[i] == co[i];
+    printf("int64 ^^, <<<: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (int i = 0; i < 12; i++) printf("%.15g ", c[i]);
+    printf("\n%lld %llu\n", (long long)co[0], (unsigned long long)cu[5]);
+    gpu.close();
+    return 0;
+}
