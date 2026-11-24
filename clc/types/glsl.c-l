@@ -80,6 +80,7 @@ static {
         // matrix of C vec3 columns (our 12 bytes each, std430's 16), 1 a
         // bool (a uint there)
         [int]list.List buf_three;
+        [const char *]list.List buf_vec;  // its vectors' prefix there (vec, ivec, uvec, dvec)
         str.Buf push;                    // the push constant block's members
         size_t push_end;                 // its size so far (bytes)
         // defer: the defers in effect (innermost last), from defer_base on
@@ -91,6 +92,7 @@ static {
         [bool]list.List jump_loop;
         str.Buf ret;                     // the function's return type (GLSL)
         bool ret_dbl;                    // (a double one)
+        Type *ret_type;
         // structs the code uses: each once (s_0, s_1, ...: by its { body })
         [program.File *]list.List st_file;
         [size_t]list.List st_open;
@@ -98,6 +100,7 @@ static {
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
         bool has_ipow, has_fpow, has_rot;
+        [int]list.List col_set;          // buffers with a cl_setcol_v_ (matrix columns)
         // the expression being written goes into a double: its float
         // literals are written as doubles (0.1lf: 0.1 as a float isn't
         // 0.1 as a double)
@@ -977,12 +980,145 @@ static {
             g.dbl = k < item.names.len && gl_dbl_type(param_type(m, item, item.names[k]));
             if (args[k].kind == ast.INIT_LIST && k < item.names.len) {
                 gl_list(g, t, args[k], param_type(m, item, item.names[k]), b);
+            } else if (k < item.names.len) {
+                gl_expr_to(g, t, args[k], param_type(m, item, item.names[k]), b);
             } else {
                 gl_expr(g, t, args[k], b);
             }
             g.dbl = false;
         }
         b.push(')');
+    }
+
+    // A swizzle of one item (x, y, z, w; r, g, b, a): its number, else -1.
+    int gl_component(str.Str f) {
+        if (f.len != 1) return -1;
+        switch (f[0]) {
+        case 'x': case 'r': return 0;
+        case 'y': case 'g': return 1;
+        case 'z': case 'b': return 2;
+        case 'w': case 'a': return 3;
+        default: return -1;
+        }
+    }
+
+    // lhs as a place in a wrapped buffer (vec3 / matCx3 items as scalars):
+    // 1, one scalar (*k the buffer, *index its index's GLSL: a[i].y,
+    // a[i].at[1], m[i].col[c].x, m[i].col[c].at[r]); 2, a matrix's column
+    // (m[i].col[c]: *index the item, *col the column); 0, neither.
+    // 3: several items of one (a[i].xy, m[i].col[c].zx: *index their first
+    // scalar's index, *col the letters).
+    int gl_wrapped_target(Glsl *g, Typer *t, ast.Node *lhs, int *k, str.Buf *index, str.Buf *col) {
+        while (lhs.kind == ast.PAREN && lhs.kids.len == 1) lhs = lhs.kids[0];
+        ast.Node *base = lhs, *comp = NULL;
+        int comp_n = -1;
+        str.Str sw = {};                         // xy, zyx: several items (3)
+        if (lhs.kind == ast.MEMBER && lhs.kids.len && t.toks[lhs.name].text.len > 1 &&
+            t.toks[lhs.name].text.len <= 3) {
+            bool all = true;
+            str.Str f = t.toks[lhs.name].text;
+            for (size_t i = 0; i < f.len; i++) all = all && gl_component(f[i..i + 1]) >= 0 &&
+                                                     gl_component(f[i..i + 1]) < 3;
+            if (all) {
+                sw = f;
+                base = lhs.kids[0];
+            }
+        }
+        if (sw.len) {
+            while (base.kind == ast.PAREN && base.kids.len == 1) base = base.kids[0];
+            if (base.kind == ast.INDEX) {        // a[i].xy of a vec3 buffer
+                int kb = gl_buffer(g, t, base.kids[0]);
+                if (kb >= 0 && g.buf_three[kb] == 3) {
+                    *k = kb;
+                    index.add("3u * uint(");
+                    gl_expr(g, t, base.kids[1], index);
+                    index.push(')');
+                    col.add(sw);
+                    return 3;
+                }
+            }
+            ast.Node *cx = base;                 // m[i].col[c].xy
+            if (cx.kind == ast.INDEX && cx.kids[0].kind == ast.MEMBER &&
+                str.eq(t.toks[cx.kids[0].name].text, "col")) {
+                ast.Node *item = cx.kids[0].kids[0];
+                while (item.kind == ast.PAREN && item.kids.len == 1) item = item.kids[0];
+                int kb = item.kind == ast.INDEX ? gl_buffer(g, t, item.kids[0]) : -1;
+                if (kb >= 0 && g.buf_three[kb] > 3) {
+                    *k = kb;
+                    index.add_int(g.buf_three[kb]);
+                    index.add("u * uint(");
+                    gl_expr(g, t, item.kids[1], index);
+                    index.add(") + 3u * uint(");
+                    gl_expr(g, t, cx.kids[1], index);
+                    index.push(')');
+                    col.add(sw);
+                    return 3;
+                }
+            }
+            return 0;
+        }
+        if (lhs.kind == ast.MEMBER && lhs.kids.len && gl_component(t.toks[lhs.name].text) >= 0) {
+            comp_n = gl_component(t.toks[lhs.name].text);
+            base = lhs.kids[0];
+        } else if (lhs.kind == ast.INDEX && lhs.kids[0].kind == ast.MEMBER &&
+                   str.eq(t.toks[lhs.kids[0].name].text, "at")) {
+            comp = lhs.kids[1];
+            base = lhs.kids[0].kids[0];
+        }
+        while (base.kind == ast.PAREN && base.kids.len == 1) base = base.kids[0];
+        bool has_comp = comp_n >= 0 || comp;
+        // a vec3 buffer's item: a[i]
+        if (has_comp && base.kind == ast.INDEX) {
+            int kb = gl_buffer(g, t, base.kids[0]);
+            if (kb >= 0 && g.buf_three[kb] == 3) {
+                *k = kb;
+                index.add("3u * uint(");
+                gl_expr(g, t, base.kids[1], index);
+                index.add(") + ");
+                if (comp) {
+                    index.add("uint(");
+                    gl_expr(g, t, comp, index);
+                    index.push(')');
+                } else {
+                    index.add_int(comp_n);
+                    index.push('u');
+                }
+                return 1;
+            }
+        }
+        // a matrix buffer's column: m[i].col[c]
+        ast.Node *colx = has_comp ? base : lhs;
+        while (colx.kind == ast.PAREN && colx.kids.len == 1) colx = colx.kids[0];
+        if (colx.kind != ast.INDEX || colx.kids[0].kind != ast.MEMBER ||
+            !str.eq(t.toks[colx.kids[0].name].text, "col")) {
+            return 0;
+        }
+        ast.Node *item = colx.kids[0].kids[0];
+        while (item.kind == ast.PAREN && item.kids.len == 1) item = item.kids[0];
+        if (item.kind != ast.INDEX) return 0;
+        int kb = gl_buffer(g, t, item.kids[0]);
+        if (kb < 0 || g.buf_three[kb] <= 3) return 0;
+        *k = kb;
+        if (!has_comp) {
+            gl_expr(g, t, item.kids[1], index);
+            gl_expr(g, t, colx.kids[1], col);
+            return 2;
+        }
+        index.add_int(g.buf_three[kb]);
+        index.add("u * uint(");
+        gl_expr(g, t, item.kids[1], index);
+        index.add(") + 3u * uint(");
+        gl_expr(g, t, colx.kids[1], index);
+        index.add(") + ");
+        if (comp) {
+            index.add("uint(");
+            gl_expr(g, t, comp, index);
+            index.push(')');
+        } else {
+            index.add_int(comp_n);
+            index.push('u');
+        }
+        return 1;
     }
 
     // Is lhs (set by =, +=, ...) a part of a wrapped buffer's item (a[i][1]
@@ -1003,14 +1139,120 @@ static {
         }
     }
 
-    // a[i] of a vec3-like buffer k (3 scalars each): its first scalar's index.
-    void gl_three_at(Glsl *g, Typer *t, ast.Node *index, str.Buf *b) {
-        b.add("3u * uint(");
-        gl_expr(g, t, index, b);
-        b.push(')');
+    // cl_set_v_a_xy(first, v) for buffer k's letters sw (once, into g.lib).
+    void gl_swizzle_setter(Glsl *g, int k, str.Str sw) {
+        str.Str bn = g.kfile.tokens[g.buf_param[(size_t)k]].text;
+        str.Buf name = {};
+        defer name.free();
+        name.add("cl_set_v_");
+        name.add(bn);
+        name.push('_');
+        name.add(sw);
+        name.push('(');
+        if (gl_word_at(g.lib, name[0..name.len - 1], false)) return;
+        g.lib.add("void ");
+        g.lib.add(name);
+        g.lib.add("uint b, ");
+        g.lib.add(str.from_c(g.buf_vec[(size_t)k]));
+        g.lib.add_uint(sw.len);
+        g.lib.add(" x) {");
+        static const char *const xyz[4] = {"x", "y", "z", "w"};
+        for (size_t i = 0; i < sw.len; i++) {
+            g.lib.add(" v_");
+            g.lib.add(bn);
+            g.lib.add("[b + ");
+            g.lib.add_int(gl_component(sw[i..i + 1]));
+            g.lib.add("u] = x.");
+            g.lib.add(str.from_c(xyz[i]));
+            g.lib.push(';');
+        }
+        g.lib.add(" }\n");
     }
 
+    // cl_setcol_v_m(i, c, v) for matrix buffer k (once, into g.lib).
+    void gl_col_setter(Glsl *g, int k) {
+        for (size_t j = 0; j < g.col_set.len; j++) {
+            if (g.col_set[j] == k) return;
+        }
+        g.col_set.push(k);
+        str.Str bn = g.kfile.tokens[g.buf_param[(size_t)k]].text;
+        g.lib.add("void cl_setcol_v_");
+        g.lib.add(bn);
+        g.lib.add("(uint i, uint c, ");
+        g.lib.add(str.from_c(g.buf_vec[(size_t)k]));
+        g.lib.add("3 x) { uint b = ");
+        g.lib.add_int(g.buf_three[(size_t)k]);
+        g.lib.add("u * i + 3u * c; v_");
+        g.lib.add(bn);
+        g.lib.add("[b] = x.x; v_");
+        g.lib.add(bn);
+        g.lib.add("[b + 1u] = x.y; v_");
+        g.lib.add(bn);
+        g.lib.add("[b + 2u] = x.z; }\n");
+    }
+
+
     void gl_expr_now(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
+
+    // n's scalar type there (as gl_scalar), or NULL (not a scalar): a
+    // floating literal is a float there (a double one only in a double
+    // expression, written 0.1lf).
+    const char *gl_scalar_of(Glsl *g, Typer *t, ast.Node *n) {
+        ast.Node *m = n;
+        while (m.kind == ast.PAREN && m.kids.len == 1) m = m.kids[0];
+        if (m.kind == ast.UNARY && text.is_punct(&t.toks[m.op], "!")) return "bool";
+        if (m.kind == ast.BINARY) {              // comparisons, && ||: bool there (int in C)
+            str.Str op = t.toks[m.op].text;
+            if (str.eq(op, "<") || str.eq(op, ">") || str.eq(op, "<=") || str.eq(op, ">=") ||
+                str.eq(op, "==") || str.eq(op, "!=") || str.eq(op, "&&") || str.eq(op, "||")) {
+                return "bool";
+            }
+        }
+        if (m.kind == ast.NUMBER) {
+            str.Str tx = t.toks[m.first].text;
+            bool hex = tx.len > 1 && tx[0] == '0' && (tx[1] == 'x' || tx[1] == 'X');
+            for (size_t i = 0; i < tx.len; i++) {
+                if (tx[i] == '.' || (!hex && (tx[i] == 'e' || tx[i] == 'E'))) {
+                    return g.dbl ? "double" : "float";
+                }
+            }
+        }
+        return gl_scalar(expr_type(t, m));
+    }
+
+    // Does GLSL turn scalar type from into to by itself (int -> uint,
+    // float, double; float -> double; ...)? C does all; GLSL not narrowing
+    // ones, nor bool <-> numbers.
+    bool gl_implicit(const char *from, const char *to) {
+        if (!from || !to || strcmp(from, to) == 0) return true;
+        if (!strcmp(from, "bool") || !strcmp(to, "bool")) return false;
+        int rf = !strcmp(from, "int") ? 0 : !strcmp(from, "uint") ? 1 : !strcmp(from, "int64_t") ? 2 :
+                 !strcmp(from, "uint64_t") ? 3 : !strcmp(from, "float") ? 4 : 5;
+        int rt = !strcmp(to, "int") ? 0 : !strcmp(to, "uint") ? 1 : !strcmp(to, "int64_t") ? 2 :
+                 !strcmp(to, "uint64_t") ? 3 : !strcmp(to, "float") ? 4 : 5;
+        if (rt == 5) return true;                // anything -> double
+        if (rt == 4) return rf <= 3;             // integers -> float
+        if (rt == 3) return rf <= 2;             // int, uint, int64 -> uint64
+        if (rt == 2) return rf <= 1;             // int, uint -> int64
+        if (rt == 1) return rf == 0;             // int -> uint
+        return false;
+    }
+
+    // n into b as a value of type target (a variable, a parameter, a return
+    // value): converted where C does it and GLSL doesn't (float -> int, an
+    // int -> bool, double -> float, ...).
+    void gl_expr_to(Glsl *g, Typer *t, ast.Node *n, const Type *target, str.Buf *b) {
+        const char *to = target ? gl_scalar(target) : NULL;
+        const char *from = to ? gl_scalar_of(g, t, n) : NULL;
+        if (to && from && !gl_implicit(from, to)) {
+            b.add(str.from_c(to));
+            b.push('(');
+            gl_expr(g, t, n, b);
+            b.push(')');
+            return;
+        }
+        gl_expr(g, t, n, b);
+    }
 
     // n into b; first: does n go into a double (g.dbl, for its literals)?
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
@@ -1139,6 +1381,24 @@ static {
             return;
         case ast.UNARY: {
             str.Str op = t.toks[n.op].text;
+            if (str.eq(op, "++") || str.eq(op, "--")) {      // ++a[i].x: its scalar
+                int kw;
+                str.Buf wi = {}, wc = {};
+                defer {
+                    wi.free();
+                    wc.free();
+                }
+                if (gl_wrapped_target(g, t, n.kids[0], &kw, &wi, &wc) == 1) {
+                    b.push('(');
+                    b.add(op);
+                    b.add("v_");
+                    b.add(g.kfile.tokens[g.buf_param[kw]].text);
+                    b.push('[');
+                    b.add(wi);
+                    b.add("])");
+                    return;
+                }
+            }
             b.push('(');
             b.add(op);
             if (str.eq(op, "!")) gl_cond(g, t, n.kids[0], b);
@@ -1146,12 +1406,29 @@ static {
             b.push(')');
             return;
         }
-        case ast.POSTFIX:
+        case ast.POSTFIX: {
+            int kw;
+            str.Buf wi = {}, wc = {};
+            defer {
+                wi.free();
+                wc.free();
+            }
+            if (gl_wrapped_target(g, t, n.kids[0], &kw, &wi, &wc) == 1) {   // a[i].x++
+                b.add("(v_");
+                b.add(g.kfile.tokens[g.buf_param[kw]].text);
+                b.push('[');
+                b.add(wi);
+                b.add("]");
+                b.add(t.toks[n.op].text);
+                b.push(')');
+                return;
+            }
             b.push('(');
             gl_expr(g, t, n.kids[0], b);
             b.add(t.toks[n.op].text);
             b.push(')');
             return;
+        }
         case ast.BINARY: {
             str.Str op = t.toks[n.op].text;
             ast.Node *x = n.kids[0], *y = n.kids[1];
@@ -1162,10 +1439,37 @@ static {
             if (str.eq(op, "^^=") || str.eq(op, "<<<=") || str.eq(op, ">>>=")) {
                 ast.Node *l = x;
                 while (l.kind == ast.PAREN && l.kids.len == 1) l = l.kids[0];
+                int kw;
+                str.Buf wi = {}, wc = {};
+                defer {
+                    wi.free();
+                    wc.free();
+                }
+                int part = gl_wrapped_target(g, t, l, &kw, &wi, &wc);
+                if (part == 1) {                 // a[i].x ^^= y: its scalar
+                    b.add("(v_");
+                    b.add(g.kfile.tokens[g.buf_param[kw]].text);
+                    b.push('[');
+                    b.add(wi);
+                    b.add("] = ");
+                    gl_power_rotate(g, t, n, op[0..op.len - 1], x, y, b);
+                    b.push(')');
+                    return;
+                }
                 int kb = l.kind == ast.INDEX ? gl_buffer(g, t, l.kids[0]) : -1;
-                if ((kb >= 0 && g.buf_three[kb]) || gl_wrapped_part(g, t, l)) {
-                    gl_error(g, t.f, n.op, "this on a vec3, matrix or bool slice's item (not on "
-                             "the GPU yet: write a[i] = a[i] ^^ y)");
+                if (kb >= 0 && g.buf_three[kb]) {    // a bool item: through its set
+                    str.Str bn = g.kfile.tokens[g.buf_param[kb]].text;
+                    b.add("cl_set_v_");
+                    b.add(bn);
+                    b.add("(uint(");
+                    gl_expr(g, t, l.kids[1], b);
+                    b.add("), ");
+                    gl_power_rotate(g, t, n, op[0..op.len - 1], x, y, b);
+                    b.push(')');
+                    return;
+                }
+                if (part == 2 || gl_wrapped_part(g, t, l)) {
+                    gl_error(g, t.f, n.op, "this on a part of a matrix slice's item");
                     return;
                 }
                 b.push('(');                     // x = x ^^ y
@@ -1189,6 +1493,23 @@ static {
                     b.add("(uint(");
                     gl_expr(g, t, lhs.kids[1], b);
                     b.add("), ");
+                    if (op.len > 1 && g.buf_three[k] == 1) {     // a bool: as C, through int
+                        b.add("bool(int(cl_get_v_");
+                        b.add(bn);
+                        b.add("(uint(");
+                        gl_expr(g, t, lhs.kids[1], b);
+                        b.add("))) ");
+                        b.add(op[0..op.len - 1]);
+                        b.add(" int(");
+                        gl_expr(g, t, y, b);
+                        b.add(")))");
+                        return;
+                    }
+                    if (op.len == 1 && g.buf_three[k] == 1) {
+                        gl_expr_to(g, t, y, expr_type(t, lhs), b);
+                        b.push(')');
+                        return;
+                    }
                     if (op.len > 1) {                // a[i] += e: get + e
                         b.add("cl_get_v_");
                         b.add(bn);
@@ -1206,37 +1527,79 @@ static {
                     return;
                 }
             }
-            if (assign && lhs.kind == ast.MEMBER && lhs.kids.len) {
-                ast.Node *ix = lhs.kids[0];
-                while (ix.kind == ast.PAREN && ix.kids.len == 1) ix = ix.kids[0];
-                int k = ix.kind == ast.INDEX ? gl_buffer(g, t, ix.kids[0]) : -1;
-                if (k >= 0 && g.buf_three[k] == 3) {
-                    str.Str f = t.toks[lhs.name].text;
-                    int at = f.len == 1 ? (f[0] == 'x' || f[0] == 'r' ? 0 : f[0] == 'y' || f[0] == 'g' ? 1 :
-                                           f[0] == 'z' || f[0] == 'b' ? 2 : -1) : -1;
-                    if (at < 0) {
-                        gl_error(g, t.f, lhs.name, "setting more than one item of a vec3 buffer's "
-                                 "item (not on the GPU yet: set the whole vec3)");
-                        return;
-                    }
-                    b.push('(');
-                    b.add("v_");
-                    b.add(g.kfile.tokens[g.buf_param[k]].text);
-                    b.push('[');
-                    gl_three_at(g, t, ix.kids[1], b);
-                    b.add(" + ");
-                    b.add_int(at);
-                    b.add("u] ");
-                    b.add(op);
-                    b.push(' ');
+            int kw = -1, part = 0;
+            str.Buf wi = {}, wc = {};
+            defer {
+                wi.free();
+                wc.free();
+            }
+            if (assign) part = gl_wrapped_target(g, t, lhs, &kw, &wi, &wc);
+            if (part == 1) {                     // a[i].y = e, m[i].col[c].x += e: the scalar
+                b.add("(v_");
+                b.add(g.kfile.tokens[g.buf_param[kw]].text);
+                b.push('[');
+                b.add(wi);
+                b.add("] ");
+                b.add(op);
+                b.push(' ');
+                gl_expr(g, t, y, b);
+                b.push(')');
+                return;
+            }
+            if (part == 2) {                     // m[i].col[c] = v: its column's set
+                str.Str bn = g.kfile.tokens[g.buf_param[kw]].text;
+                gl_col_setter(g, kw);
+                b.add("cl_setcol_v_");
+                b.add(bn);
+                b.add("(uint(");
+                b.add(wi);
+                b.add("), uint(");
+                b.add(wc);
+                b.add("), ");
+                if (op.len > 1) {                // += : the column + e
+                    b.add("cl_get_v_");
+                    b.add(bn);
+                    b.add("(uint(");
+                    b.add(wi);
+                    b.add("))[");
+                    b.add(wc);
+                    b.add("] ");
+                    b.add(op[0..op.len - 1]);
+                    b.add(" (");
+                    gl_expr(g, t, y, b);
+                    b.add("))");
+                } else {
                     gl_expr(g, t, y, b);
                     b.push(')');
-                    return;
                 }
+                return;
+            }
+            if (part == 3) {                     // a[i].xy = v: a set for those letters
+                str.Str bn = g.kfile.tokens[g.buf_param[kw]].text;
+                gl_swizzle_setter(g, kw, wc);
+                b.add("cl_set_v_");
+                b.add(bn);
+                b.push('_');
+                b.add(wc);
+                b.push('(');
+                b.add(wi);
+                b.add(", ");
+                if (op.len > 1) {                // +=: its items + e
+                    gl_expr(g, t, lhs, b);
+                    b.push(' ');
+                    b.add(op[0..op.len - 1]);
+                    b.add(" (");
+                    gl_expr(g, t, y, b);
+                    b.add("))");
+                } else {
+                    gl_expr(g, t, y, b);
+                    b.push(')');
+                }
+                return;
             }
             if (assign && gl_wrapped_part(g, t, lhs)) {
-                gl_error(g, t.f, n.op, "setting a part of a matrix slice's item (not on the "
-                         "GPU yet: set the whole matrix)");
+                gl_error(g, t.f, n.op, "setting this part of a vec3 or matrix slice's item (not "
+                         "on the GPU yet: an item of it, a column, or all of it)");
                 return;
             }
             Type *xt = expr_type(t, x), *yt = expr_type(t, y);
@@ -1264,6 +1627,58 @@ static {
                 return;
             }
             bool logic = str.eq(op, "&&") || str.eq(op, "||");
+            if (str.eq(op, "=")) {               // x = e: e as x's type
+                b.push('(');
+                gl_expr(g, t, x, b);
+                b.add(" = ");
+                gl_expr_to(g, t, y, xt, b);
+                b.push(')');
+                return;
+            }
+            bool arith_op = str.eq(op, "+") || str.eq(op, "-") || str.eq(op, "*") ||
+                            str.eq(op, "/") || str.eq(op, "%") || str.eq(op, "&") ||
+                            str.eq(op, "|") || str.eq(op, "^") || str.eq(op, "<<") ||
+                            str.eq(op, ">>");
+            bool compound = assign && op.len > 1 && !str.eq(op, "@=");
+            const char *sx = gl_scalar_of(g, t, x), *sy = gl_scalar_of(g, t, y);
+            if (compound && sx && sy) {
+                // x op= e where x op e isn't x's type there (i *= 1.5f, a bool
+                // &= e): x = T(x op e), as C
+                bool bools = !strcmp(sx, "bool") || !strcmp(sy, "bool");
+                if (bools || !gl_implicit(sy, sx)) {
+                    b.push('(');
+                    gl_expr(g, t, x, b);
+                    b.add(" = ");
+                    b.add(str.from_c(sx));
+                    b.push('(');
+                    if (!strcmp(sx, "bool")) b.add("int(");
+                    gl_expr(g, t, x, b);
+                    if (!strcmp(sx, "bool")) b.push(')');
+                    b.push(' ');
+                    b.add(op[0..op.len - 1]);
+                    b.add(" ");
+                    if (!strcmp(sy, "bool")) b.add("int(");
+                    gl_expr(g, t, y, b);
+                    if (!strcmp(sy, "bool")) b.push(')');
+                    b.add("))");
+                    return;
+                }
+            }
+            if (arith_op && sx && sy && (!strcmp(sx, "bool") || !strcmp(sy, "bool"))) {
+                // a bool in arithmetic (a ^ b, n + flag): an int, as in C
+                b.push('(');
+                if (!strcmp(sx, "bool")) b.add("int(");
+                gl_expr(g, t, x, b);
+                if (!strcmp(sx, "bool")) b.push(')');
+                b.push(' ');
+                b.add(op);
+                b.push(' ');
+                if (!strcmp(sy, "bool")) b.add("int(");
+                gl_expr(g, t, y, b);
+                if (!strcmp(sy, "bool")) b.push(')');
+                b.push(')');
+                return;
+            }
             b.push('(');
             if (logic) gl_cond(g, t, x, b);
             else gl_expr(g, t, x, b);
@@ -1324,9 +1739,14 @@ static {
                 b.push(')');
                 return;
             }
+            Type *bt = expr_type(t, n.kids[0]);
+            if ((str.eq(f, "col") && mat_generic(bt)) || (str.eq(f, "at") && vec_generic(bt))) {
+                gl_expr(g, t, n.kids[0], b);     // m.col[c]: m[c]; v.at[k]: v[k] (GLSL's)
+                return;
+            }
             gl_expr(g, t, n.kids[0], b);
             b.push('.');
-            if (gl_is_struct(expr_type(t, n.kids[0]))) b.add("v_");     // a struct's field
+            if (gl_is_struct(bt)) b.add("v_");   // a struct's field
             b.add(f);
             return;
         }
@@ -1408,7 +1828,7 @@ static {
                 bool saved = g.dbl;
                 g.dbl = gl_dbl_type(ty);         // double x = 0.1: 0.1lf
                 if (n.kids[j].kind == ast.INIT_LIST) gl_list(g, t, n.kids[j], ty, b);
-                else gl_expr(g, t, n.kids[j], b);
+                else gl_expr_to(g, t, n.kids[j], ty, b);
                 g.dbl = saved;
                 break;
             }
@@ -1564,7 +1984,7 @@ static {
                 if (n.kids.len) {
                     b.push(' ');
                     g.dbl = g.ret_dbl;           // return 0.1 from a double function: 0.1lf
-                    gl_expr(g, t, n.kids[0], b);
+                    gl_expr_to(g, t, n.kids[0], g.ret_type, b);
                     g.dbl = false;
                 }
                 b.add(";\n");
@@ -1578,7 +1998,7 @@ static {
                 b.add(g.ret);
                 b.add(" cl_r = ");
                 g.dbl = g.ret_dbl;
-                gl_expr(g, t, n.kids[0], b);
+                gl_expr_to(g, t, n.kids[0], g.ret_type, b);
                 g.dbl = false;
                 b.add(";\n");
             }
@@ -1654,6 +2074,8 @@ static {
         g.ret = {};
         g.ret.add(b);
         g.ret_dbl = gl_dbl_type(item_type(f, func, func.name, true));
+        Type *old_ret_type = g.ret_type;
+        g.ret_type = item_type(f, func, func.name, true);
         g.defer_base = g.defers.len;
         defer {
             g.defers.len = g.defer_base;
@@ -1663,6 +2085,7 @@ static {
             g.ret.free();
             g.ret = old_ret;
             g.ret_dbl = old_ret_dbl;
+            g.ret_type = old_ret_type;
         }
         b.add(kl ? " cl_f_" : " f_");
         const char *c = module_c_name(f, func.name);
@@ -1900,10 +2323,12 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         g.jump_mark.free();
         g.jump_loop.free();
         g.lib.free();
+        g.col_set.free();
         g.written.free();
         g.const_names.free();
         g.buf_param.free();
         g.buf_three.free();
+        g.buf_vec.free();
         g.push.free();
         g.c.chain.free();
         g.c.open.free();
@@ -2064,6 +2489,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             }
             g.buf_param.push(p);
             g.buf_three.push(three);
+            g.buf_vec.push(str.eq(eb, "int") ? "ivec" : str.eq(eb, "uint") ? "uvec" :
+                           str.eq(eb, "double") ? "dvec" : "vec");
             binding++;
             continue;
         }

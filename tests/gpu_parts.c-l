@@ -1,0 +1,52 @@
+// needs: gpu
+// Parts of vec3 and mat3 slices' items set in place (a[i].y, a[i].at[k],
+// a[i].zx, m[i].col[c], m[i].col[c].x, m[i].col[c].yz, ++, ^^=, a bool's
+// ^=), and m.col[c] / v.at[k] read (GLSL's m[c], v[k]). Checked against the
+// CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+void parts(size_t i, vec.vec3 v[..], vec.mat3 m[..], bool on[..], float out[..]) {
+    int c = (int)(i % 3);
+    v[i].y = (float)i;
+    v[i].at[2] += 1.5f;
+    v[i].x ^^= 2;
+    v[i].z++;
+    v[i].zx += (vec.vec2){0.25f, 0.5f};
+    m[i].col[2].yz = (vec.vec2){7, 8};
+    m[i].col[1] = (vec.vec3){1, 2, 3};
+    m[i].col[2] += v[i];
+    m[i].col[0].y = -1;
+    m[i].col[(size_t)c].at[2] *= 3;
+    --m[i].col[2].x;
+    on[i] ^= i % 2 == 0;
+    vec.mat3 a = m[i];
+    a.col[0].z = 9;
+    out[i] = a.col[0].z + m[i].col[2].at[1] + v[i].at[0];
+}
+
+int main() {
+    enum { N = 5 };
+    vec.vec3 gv[N], cv[N];
+    vec.mat3 gm[N], cm[N];
+    bool gon[N], con[N];
+    float go[N], co[N];
+    for (int i = 0; i < N; i++) {
+        gv[i] = cv[i] = (vec.vec3){(float)i + 1, 2, 3};
+        gm[i] = cm[i] = [3]vec.identity();
+        gon[i] = con[i] = i % 3 == 0;
+    }
+    bool ran = gpu.run(N, parts, {gpu.INDEX, gv, gm, gon, go});
+    for (size_t i = 0; i < N; i++) parts(i, cv, cm, con, co);
+    bool same = ran;
+    for (int i = 0; i < N; i++) {
+        same = same && gv[i] == cv[i] && gon[i] == con[i] && go[i] == co[i];
+        for (int c = 0; c < 3; c++) same = same && gm[i].col[c] == cm[i].col[c];
+    }
+    printf("parts: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    printf("%g %g %g / %g %g %g / %d %g\n", cv[4].x, cv[4].y, cv[4].z, cm[4].col[2].x,
+           cm[4].col[2].y, cm[4].col[2].z, con[4], co[4]);
+    gpu.close();
+    return 0;
+}
