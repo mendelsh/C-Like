@@ -1,0 +1,56 @@
+// needs: gpu
+// Slices given to the functions a kernel calls: a part of one of gpu.run's
+// (a[lo..hi]), a local array (in, or inout: changed there), a part of
+// one, a struct's array field, and on from one helper to another.
+// Checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+float sum(const float s[..]) {
+    float t = 0;
+    for (size_t k = 0; k < s.len; k++) t += s[k];
+    return t;
+}
+
+float sum_of_ends(const float s[..]) {
+    return s.len < 2 ? sum(s) : sum(s[0..1]) + sum(s[s.len - 1..]);
+}
+
+void fill(float s[..], float v) {
+    for (size_t k = 0; k < s.len; k++) s[k] = v + (float)k;
+}
+
+void bump(vec.vec3 s[..]) {
+    for (size_t k = 0; k < s.len; k++) s[k].y += 1;
+}
+
+struct Box {
+    float w[4];
+};
+
+void k(size_t i, const float a[..], float out[..], vec.vec3 pts[..]) {
+    float mine[5] = {1, 2, 3};
+    fill(mine[3..], (float)i);                           // mine: 1 2 3 i i+1
+    struct Box box = {{1, 1, 1, 1}};
+    fill(box.w, 0.5f);
+    size_t lo = i % 3;
+    out[i] = sum(a[lo..lo + 2]) + sum(mine) + sum_of_ends(a[1..]) + sum(box.w) +
+             sum_of_ends(mine[1..4]);
+    if (i == 0) bump(pts[1..3]);
+}
+
+int main() {
+    float a[6] = {1, 2, 4, 8, 16, 32}, g[6], c[6];
+    vec.vec3 gp[4] = {}, cp[4] = {};
+    bool ran = gpu.run(6, k, {gpu.INDEX, a, g, gp});
+    for (size_t i = 0; i < 6; i++) k(i, a, c, cp);
+    bool same = ran;
+    for (int i = 0; i < 6; i++) same = same && g[i] == c[i];
+    for (int i = 0; i < 4; i++) same = same && gp[i] == cp[i];
+    printf("slice arguments: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (int i = 0; i < 6; i++) printf("%g ", c[i]);
+    printf("/ %g %g %g %g\n", cp[0].y, cp[1].y, cp[2].y, cp[3].y);
+    gpu.close();
+    return 0;
+}

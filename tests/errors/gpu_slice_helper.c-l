@@ -1,12 +1,14 @@
-// A helper given a slice that isn't one of gpu.run's (a local array): not yet.
+// A local array given as a slice needs its size written as a number on
+// the GPU (GLSL's array parameters have one): here it is n, a variable.
 #import std/gpu
 float first(const float s[..]) { return s[0]; }
-void k(size_t i, float a[..]) {
-    float mine[2] = {1, 2};
+void k(size_t i, float a[..], int n) {
+    float mine[n];
+    mine[0] = 1;
     a[i] = first(mine);
 }
 int main() {
     float a[4] = {0};
-    gpu.run(4, k, {gpu.INDEX, a});
+    gpu.run(4, k, {gpu.INDEX, a, 2});
     return 0;
 }

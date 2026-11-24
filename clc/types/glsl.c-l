@@ -654,7 +654,9 @@ static {
         Var *v = find_var(t, t.toks[n.first].text);
         if (!v) return -1;
         for (size_t k = g.bind_tok.len; k > g.bind_base; k--) {     // a helper's slice
-            if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) return g.bind_buf[k - 1];
+            if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) {
+                return g.bind_buf[k - 1] >= 0 ? g.bind_buf[k - 1] : -1;   // (an array: not one)
+            }
         }
         if (t.f != g.kfile) return -1;
         for (size_t k = 0; k < g.buf_param.len; k++) {
@@ -665,6 +667,135 @@ static {
 
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
     void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..]);
+
+    // Is n a slice parameter of the helper being written (a buffer or an
+    // array given to it, with its own first item and length: cl_o_s,
+    // cl_n_s)? Its name token, else NO_TOKEN.
+    size_t gl_bound_param(Glsl *g, Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.NAME) return NO_TOKEN;
+        Var *v = find_var(t, t.toks[n.first].text);
+        if (!v) return NO_TOKEN;
+        for (size_t k = g.bind_tok.len; k > g.bind_base; k--) {
+            if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) return v.tok;
+        }
+        return NO_TOKEN;
+    }
+
+    // Item idx of slice base as an index there: a helper's slice from its
+    // first item ((cl_o_s + uint(i))); else idx itself (as_uint: uint(idx)).
+    void gl_item_at(Glsl *g, Typer *t, ast.Node *base, ast.Node *idx, str.Buf *b, bool as_uint) {
+        size_t bp = gl_bound_param(g, t, base);
+        bool wide = gl_int64(expr_type(t, idx)) != 0;      // (GLSL: a 32-bit index)
+        if (bp != NO_TOKEN) {
+            b.add("(cl_o_");
+            b.add(t.toks[bp].text);
+            b.add(" + uint(");
+            gl_expr(g, t, idx, b);
+            b.add("))");
+            return;
+        }
+        if (as_uint || wide) b.add("uint(");
+        gl_expr(g, t, idx, b);
+        if (as_uint || wide) b.push(')');
+    }
+
+    // The size of a plain array type (its first [n]), or 0.
+    size_t gl_array_size(Glsl *g, program.File *f, size_t tok, const Type *at) {
+        Type *r = real(at);
+        if (!r || r.kind != TY_ARRAY) return 0;
+        str.Buf tb = {}, dims = {};
+        defer {
+            tb.free();
+            dims.free();
+        }
+        if (!gl_type(g, f, tok, at, &tb, &dims)) return 0;
+        size_t n = 0, i = 1;
+        for (; i < dims.len && dims[i] >= '0' && dims[i] <= '9'; i++) n = n * 10 + (size_t)(dims[i] - '0');
+        return i == dims.len - 1 && dims[i] == ']' ? n : 0;     // (one [n] only)
+    }
+
+    // n given where a slice goes there: *bind the kernel's buffer k (>= 0),
+    // or -2 - N an array of N (*arr: its GLSL, passed in / inout); *off its
+    // first item, *len its length (GLSL uints). false if it's neither.
+    bool gl_slice_ref(Glsl *g, Typer *t, ast.Node *n, int *bind, str.Buf *arr, str.Buf *off,
+                      str.Buf *len) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind == ast.SLICE) {               // a[lo..hi]: a part of one
+            ast.Node *lo = NULL, *hi = NULL;
+            for (size_t k = 1; k < n.kids.len; k++) {
+                if (n.kids[k].last < n.op) lo = n.kids[k];
+                else hi = n.kids[k];
+            }
+            str.Buf o0 = {}, l0 = {};
+            defer {
+                o0.free();
+                l0.free();
+            }
+            if (!gl_slice_ref(g, t, n.kids[0], bind, arr, &o0, &l0)) return false;
+            off.push('(');
+            off.add(o0);
+            if (lo) {
+                off.add(" + uint(");
+                gl_expr(g, t, lo, off);
+                off.push(')');
+            }
+            off.push(')');
+            len.push('(');
+            if (hi) {
+                len.add("uint(");
+                gl_expr(g, t, hi, len);
+                len.push(')');
+            } else {
+                len.add(l0);
+            }
+            if (lo) {
+                len.add(" - uint(");
+                gl_expr(g, t, lo, len);
+                len.push(')');
+            }
+            len.push(')');
+            return true;
+        }
+        size_t bp = gl_bound_param(g, t, n);
+        if (bp != NO_TOKEN) {                    // a helper's own slice: given on
+            Var *v = find_var(t, t.toks[bp].text);
+            for (size_t k = g.bind_tok.len; k > g.bind_base; k--) {
+                if (g.bind_file[k - 1] == t.f && g.bind_tok[k - 1] == v.tok) *bind = g.bind_buf[k - 1];
+            }
+            if (*bind < 0) {
+                arr.add("v_");
+                arr.add(t.toks[bp].text);
+            }
+            off.add("cl_o_");
+            off.add(t.toks[bp].text);
+            len.add("cl_n_");
+            len.add(t.toks[bp].text);
+            return true;
+        }
+        int kb = gl_buffer(g, t, n);
+        if (kb >= 0) {                           // the kernel's own buffer
+            *bind = kb;
+            off.add("0u");
+            len.add("uint(v_");
+            len.add(g.kfile.tokens[g.buf_param[(size_t)kb]].text);
+            len.add(".length()");
+            if (g.buf_three[(size_t)kb] > 1) {
+                len.add(" / ");
+                len.add_int(g.buf_three[(size_t)kb]);
+            }
+            len.push(')');
+            return true;
+        }
+        size_t an = gl_array_size(g, t.f, n.first, expr_type(t, n));
+        if (!an || g.c.failed) return false;     // an array here (a local one, a field)
+        *bind = -2 - (int)an;
+        gl_expr(g, t, n, arr);
+        off.add("0u");
+        len.add_uint(an);
+        len.push('u');
+        return true;
+    }
 
     // n as a condition (GLSL wants a bool: an int x is bool(x)).
     void gl_cond(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
@@ -1049,23 +1180,47 @@ static {
         }
         str.Str fname = m.tokens[item.name].text;
         // its slices: the kernel's buffers given to it (a copy of it per set)
+        // (and arrays here: a copy per size, the array given in / inout), each
+        // with its first item and length
         [int]list.List bind = {};
-        defer bind.free();
+        [str.Buf]list.List extra = {};           // per parameter: what goes before
+        defer {                                  // its value (array, offset, length)
+            bind.free();
+            for (size_t k = 0; k < extra.len; k++) extra[k].free();
+            extra.free();
+        }
         bool any = false;
         for (size_t k = 0; k < item.names.len; k++) {
             Type *r = real(param_type(m, item, item.names[k]));
             int buf = -1;
+            str.Buf ex = {};
             if (r && r.kind == TY_SLICE) {
-                buf = k < args.len ? gl_buffer(g, t, args[k]) : -1;
-                if (buf < 0) {
-                    gl_error(g, t.f, k < args.len ? args[k].first : n.first,
-                             "a slice that isn't one of gpu.run's (a local array, a part of one): "
-                             "not on the GPU yet");
+                str.Buf arr = {}, off = {}, len = {};
+                defer {
+                    arr.free();
+                    off.free();
+                    len.free();
+                }
+                if (k >= args.len || !gl_slice_ref(g, t, args[k], &buf, &arr, &off, &len)) {
+                    if (!g.c.failed) {
+                        gl_error(g, t.f, k < args.len ? args[k].first : n.first,
+                                 "a slice the GPU can't follow here (one of gpu.run's, an array "
+                                 "of a size written as a number, or a part of one, is)");
+                    }
+                    ex.free();
                     return;
                 }
+                if (arr.len) {
+                    ex.add(arr);
+                    ex.add(", ");
+                }
+                ex.add(off);
+                ex.add(", ");
+                ex.add(len);
                 any = true;
             }
             bind.push(buf);
+            extra.push(ex);
         }
         gl_func(g, m, item, fname, any ? bind[0..bind.len] : (const int[..]){});
         if (g.c.failed) return;
@@ -1074,14 +1229,19 @@ static {
         const char *c = module_c_name(m, item.name);
         b.add(c ? str.from_c(c) : fname);
         for (size_t k = 0; any && k < bind.len; k++) {
-            if (bind[k] < 0) continue;
-            b.add("_b");
-            b.add_int(bind[k]);
+            if (bind[k] == -1) continue;
+            b.add(bind[k] >= 0 ? "_b" : "_a");
+            b.add_int(bind[k] >= 0 ? bind[k] : -2 - bind[k]);
         }
         b.push('(');
         bool first = true;
         for (size_t k = 0; k < args.len; k++) {
-            if (k < bind.len && bind[k] >= 0) continue;     // (a buffer: global)
+            if (k < bind.len && bind[k] != -1) {    // a slice: (array,) its first item, length
+                if (!first) b.add(", ");
+                first = false;
+                b.add(extra[k]);
+                continue;
+            }
             if (!first) b.add(", ");
             first = false;
             // its literals as its parameter's type (f(0.1) with double x: 0.1lf)
@@ -1138,9 +1298,8 @@ static {
                 int kb = gl_buffer(g, t, base.kids[0]);
                 if (kb >= 0 && g.buf_three[kb] == 3) {
                     *k = kb;
-                    index.add("3u * uint(");
-                    gl_expr(g, t, base.kids[1], index);
-                    index.push(')');
+                    index.add("3u * ");
+                    gl_item_at(g, t, base.kids[0], base.kids[1], index, true);
                     col.add(sw);
                     return 3;
                 }
@@ -1154,9 +1313,9 @@ static {
                 if (kb >= 0 && g.buf_three[kb] > 3) {
                     *k = kb;
                     index.add_int(g.buf_three[kb]);
-                    index.add("u * uint(");
-                    gl_expr(g, t, item.kids[1], index);
-                    index.add(") + 3u * uint(");
+                    index.add("u * ");
+                    gl_item_at(g, t, item.kids[0], item.kids[1], index, true);
+                    index.add(" + 3u * uint(");
                     gl_expr(g, t, cx.kids[1], index);
                     index.push(')');
                     col.add(sw);
@@ -1180,9 +1339,9 @@ static {
             int kb = gl_buffer(g, t, base.kids[0]);
             if (kb >= 0 && g.buf_three[kb] == 3) {
                 *k = kb;
-                index.add("3u * uint(");
-                gl_expr(g, t, base.kids[1], index);
-                index.add(") + ");
+                index.add("3u * ");
+                gl_item_at(g, t, base.kids[0], base.kids[1], index, true);
+                index.add(" + ");
                 if (comp) {
                     index.add("uint(");
                     gl_expr(g, t, comp, index);
@@ -1208,14 +1367,14 @@ static {
         if (kb < 0 || g.buf_three[kb] <= 3) return 0;
         *k = kb;
         if (!has_comp) {
-            gl_expr(g, t, item.kids[1], index);
+            gl_item_at(g, t, item.kids[0], item.kids[1], index, true);
             gl_expr(g, t, colx.kids[1], col);
             return 2;
         }
         index.add_int(g.buf_three[kb]);
-        index.add("u * uint(");
-        gl_expr(g, t, item.kids[1], index);
-        index.add(") + 3u * uint(");
+        index.add("u * ");
+        gl_item_at(g, t, item.kids[0], item.kids[1], index, true);
+        index.add(" + 3u * uint(");
         gl_expr(g, t, colx.kids[1], index);
         index.add(") + ");
         if (comp) {
@@ -1569,9 +1728,9 @@ static {
                     str.Str bn = g.kfile.tokens[g.buf_param[kb]].text;
                     b.add("cl_set_v_");
                     b.add(bn);
-                    b.add("(uint(");
-                    gl_expr(g, t, l.kids[1], b);
-                    b.add("), ");
+                    b.push('(');
+                    gl_item_at(g, t, l.kids[0], l.kids[1], b, true);
+                    b.add(", ");
                     gl_power_rotate(g, t, n, op[0..op.len - 1], x, y, b);
                     b.push(')');
                     return;
@@ -1598,15 +1757,15 @@ static {
                     str.Str bn = g.kfile.tokens[g.buf_param[k]].text;
                     b.add("cl_set_v_");
                     b.add(bn);
-                    b.add("(uint(");
-                    gl_expr(g, t, lhs.kids[1], b);
-                    b.add("), ");
+                    b.push('(');
+                    gl_item_at(g, t, lhs.kids[0], lhs.kids[1], b, true);
+                    b.add(", ");
                     if (op.len > 1 && g.buf_three[k] == 1) {     // a bool: as C, through int
                         b.add("bool(int(cl_get_v_");
                         b.add(bn);
-                        b.add("(uint(");
-                        gl_expr(g, t, lhs.kids[1], b);
-                        b.add("))) ");
+                        b.push('(');
+                        gl_item_at(g, t, lhs.kids[0], lhs.kids[1], b, true);
+                        b.add(")) ");
                         b.add(op[0..op.len - 1]);
                         b.add(" int(");
                         gl_expr(g, t, y, b);
@@ -1621,9 +1780,9 @@ static {
                     if (op.len > 1) {                // a[i] += e: get + e
                         b.add("cl_get_v_");
                         b.add(bn);
-                        b.add("(uint(");
-                        gl_expr(g, t, lhs.kids[1], b);
-                        b.add(")) ");
+                        b.push('(');
+                        gl_item_at(g, t, lhs.kids[0], lhs.kids[1], b, true);
+                        b.add(") ");
                         b.add(op[0..op.len - 1]);
                         b.add(" (");
                         gl_expr(g, t, y, b);
@@ -1659,17 +1818,17 @@ static {
                 gl_col_setter(g, kw);
                 b.add("cl_setcol_v_");
                 b.add(bn);
-                b.add("(uint(");
+                b.push('(');
                 b.add(wi);
-                b.add("), uint(");
+                b.add(", uint(");
                 b.add(wc);
                 b.add("), ");
                 if (op.len > 1) {                // += : the column + e
                     b.add("cl_get_v_");
                     b.add(bn);
-                    b.add("(uint(");
+                    b.push('(');
                     b.add(wi);
-                    b.add("))[");
+                    b.add(")[");
                     b.add(wc);
                     b.add("] ");
                     b.add(op[0..op.len - 1]);
@@ -1815,22 +1974,25 @@ static {
             if (k >= 0 && g.buf_three[k]) {
                 b.add("cl_get_v_");
                 b.add(g.kfile.tokens[g.buf_param[k]].text);
-                b.add("(uint(");
-                gl_expr(g, t, n.kids[1], b);
-                b.add("))");
+                b.push('(');
+                gl_item_at(g, t, n.kids[0], n.kids[1], b, true);
+                b.push(')');
                 return;
             }
             gl_expr(g, t, n.kids[0], b);
             b.push('[');
-            bool wide = gl_int64(expr_type(t, n.kids[1])) != 0;   // (GLSL: a 32-bit index)
-            if (wide) b.add("uint(");
-            gl_expr(g, t, n.kids[1], b);
-            if (wide) b.push(')');
+            gl_item_at(g, t, n.kids[0], n.kids[1], b, false);
             b.push(']');
             return;
         }
         case ast.MEMBER: {
             str.Str f = t.toks[n.name].text;
+            size_t bp = gl_bound_param(g, t, n.kids[0]);
+            if (bp != NO_TOKEN && str.eq(f, "len")) {     // a helper's slice: its own length
+                b.add("cl_n_");
+                b.add(t.toks[bp].text);
+                return;
+            }
             int k = gl_buffer(g, t, n.kids[0]);
             if (k >= 0) {
                 if (!str.eq(f, "len")) {
@@ -1881,6 +2043,10 @@ static {
         }
         case ast.COMPOUND:
             gl_list(g, t, n.kids[1], expr_type(t, n), b);
+            return;
+        case ast.SLICE:
+            gl_error(g, t.f, n.first, "a part of a slice, a[lo..hi], here (on the GPU only given to "
+                     "a function: f(a[lo..hi]))");
             return;
         case ast.INIT_LIST:
             gl_error(g, t.f, n.first, "a { } whose type clc can't tell here: write (vec3){ ... }");
@@ -2138,6 +2304,7 @@ static {
         size_t kl = 0;
         for (size_t k = 0; k < bind.len && kl + 16 < sizeof key; k++) {
             if (bind[k] >= 0) kl += (size_t)snprintf(key + kl, sizeof key - kl, "_b%d", bind[k]);
+            else if (bind[k] <= -2) kl += (size_t)snprintf(key + kl, sizeof key - kl, "_a%d", -2 - bind[k]);
         }
         for (size_t k = 0; k < g.written.len; k++) {
             if (g.written[k] == func && str.eq(g.written_key[k], str.from_c(key))) return;
@@ -2152,7 +2319,7 @@ static {
         size_t old_bind_base = g.bind_base, bind_len = g.bind_tok.len;
         g.bind_base = bind_len;
         for (size_t k = 0; k < bind.len; k++) {
-            if (bind[k] < 0) continue;
+            if (bind[k] == -1) continue;
             g.bind_file.push(f);
             g.bind_tok.push(func.names[k]);
             g.bind_buf.push(bind[k]);
@@ -2207,12 +2374,35 @@ static {
             add_var(&t, p, pt);
             Type *r = real(pt);
             if (r && r.kind == TY_SLICE) {
-                if (!kernel && !(k < bind.len && bind[k] >= 0)) {
-                    gl_error(g, f, p, "a slice given to a function the kernel calls, not as one "
-                             "of gpu.run's (a clc bug?)");
+                if (kernel) continue;            // a buffer
+                if (!(k < bind.len && bind[k] != -1)) {
+                    gl_error(g, f, p, "a slice given to a function the kernel calls that clc "
+                             "can't follow (a clc bug?)");
                     return;
                 }
-                continue;                        // a buffer
+                if (any) b.add(", ");
+                any = true;
+                str.Str pn = f.tokens[p].text;
+                if (bind[k] <= -2) {             // an array: in / inout, its size
+                    tb.clear();
+                    dims.clear();
+                    if (!gl_type(g, f, p, r.elem, &tb, &dims)) return;
+                    bool ro = r.elem && (r.elem.quals & TQ_CONST);
+                    b.add(ro ? "in " : "inout ");
+                    b.add(tb);
+                    b.add(" v_");
+                    b.add(pn);
+                    b.push('[');
+                    b.add_int(-2 - bind[k]);
+                    b.push(']');
+                    b.add(dims);
+                    b.add(", ");
+                }
+                b.add("uint cl_o_");             // its first item, its length
+                b.add(pn);
+                b.add(", uint cl_n_");
+                b.add(pn);
+                continue;
             }
             tb.clear();
             dims.clear();

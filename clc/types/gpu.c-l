@@ -340,9 +340,9 @@ static {
         case ast.LABEL:
             gpu_error(c, g, n.first, "goto (GPU code has none)");
             return;
-        case ast.SLICE:
-            gpu_error(c, g, n.first, "a[lo..hi] (a part of a slice: not on the GPU yet)");
-            return;
+        case ast.SLICE:                          // (given to a function: glsl.c-l)
+            for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
+            break;
         case ast.CAST:
         case ast.COMPOUND: {
             const char *p = gpu_type_problem(expr_type(t, n), false);
