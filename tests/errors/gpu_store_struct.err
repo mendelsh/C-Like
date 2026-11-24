@@ -1,1 +1,0 @@
-tests/errors/gpu_store_struct.c-l:6:15: error: gpu.store: its items are a struct (a slice of structs isn't on the GPU yet)

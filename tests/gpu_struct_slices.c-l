@@ -1,0 +1,85 @@
+// needs: gpu
+// Slices of structs: std430's layout there (vec3 16-byte aligned, bool 4
+// bytes, size_t 4, mat3's columns 16 apart), each item copied field by field.
+// Fields read and set, whole items, arrays and structs inside, stored ones
+// (gpu.store). Checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Spin {
+    float rate;
+    bool on;
+};
+
+struct Body {
+    vec.vec3 pos;
+    float mass;
+    bool alive;
+    size_t hits;
+    vec.mat3 turn;
+    int tags[3];
+    struct Spin spin;
+    vec.vec3 trail[2];
+};
+
+void step(size_t i, struct Body b[..], const struct Spin s[..], float dt) {
+    struct Body me = b[i];
+    if (!me.alive) return;
+    me.pos = me.turn @ me.pos + (vec.vec3){dt, 0, 0};
+    me.hits += (size_t)me.tags[i % 3];
+    me.trail[1] = me.trail[0];
+    me.trail[0] = me.pos;
+    b[i] = me;
+    b[i].mass *= s[i % s.len].on ? s[i % s.len].rate : 1;
+    b[i].spin.rate += 0.5f;
+    b[i].pos.y -= 1;
+    b[i].tags[2] = (int)i;
+    b[i].alive = b[i].mass < 100;
+}
+
+bool same(const struct Body a[..], const struct Body c[..]) {
+    for (size_t i = 0; i < a.len; i++) {
+        struct Body x = a[i], y = c[i];
+        if (x.pos != y.pos || x.mass != y.mass || x.alive != y.alive || x.hits != y.hits ||
+            x.spin.rate != y.spin.rate || x.spin.on != y.spin.on || x.trail[0] != y.trail[0] ||
+            x.trail[1] != y.trail[1]) {
+            return false;
+        }
+        for (int k = 0; k < 3; k++) {
+            if (x.tags[k] != y.tags[k] || x.turn.col[k] != y.turn.col[k]) return false;
+        }
+    }
+    return true;
+}
+
+int main() {
+    enum { N = 7 };
+    struct Body g[N], c[N];
+    struct Spin s[2] = {{2, true}, {3, false}};
+    for (int i = 0; i < N; i++) {
+        struct Body b = {{(float)i, 1, 2}, 10.0f * (float)i, i != 3, (size_t)i * 1000u,
+                         [3]vec.identity(), {i, 2 * i, 3 * i}, {0.5f, i % 2 == 0},
+                         {{1, 1, 1}, {2, 2, 2}}};
+        b.turn.col[0] = (vec.vec3){0, 1, 0};
+        b.turn.col[1] = (vec.vec3){-1, 0, 0};
+        g[i] = c[i] = b;
+    }
+    bool ok = gpu.run(N, step, {gpu.INDEX, g, s, 0.25f});
+    for (size_t i = 0; i < N; i++) step(i, c, s, 0.25f);
+    printf("struct slices: %s\n", !ok ? gpu.why() : same(g, c) ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // stored, several runs
+    ok = gpu.store(g);
+    for (int k = 0; k < 3 && ok; k++) ok = gpu.run(N, step, {gpu.INDEX, g, s, 0.25f});
+    ok = ok && gpu.load(g);
+    for (int k = 0; k < 3; k++) {
+        for (size_t i = 0; i < N; i++) step(i, c, s, 0.25f);
+    }
+    gpu.drop(g);
+    printf("stored: %s\n", !ok ? gpu.why() : same(g, c) ? "the GPU's = the CPU's" : "DIFFERENT");
+    printf("%g %g %g / %g %d %zu / %d %g\n", c[5].pos.x, c[5].pos.y, c[5].pos.z, c[5].mass,
+           c[5].alive, c[5].hits, c[5].tags[2], c[5].spin.rate);
+    gpu.close();
+    return 0;
+}

@@ -1,10 +1,9 @@
-// A slice of structs: not yet (the struct's layout in a GPU buffer can
-// differ from C's).
+// A slice of arrays (float a[..][4]) isn't on the GPU yet (a slice of
+// structs holding the array is).
 #import std/gpu
-struct pt { float x, y; };
-void k(size_t i, struct pt a[..]) { a[i].x = a[i].y; }
+void k(size_t i, float a[..][4]) { a[i][0] = a[i][1]; }
 int main() {
-    struct pt a[4] = {};
+    float a[4][4] = {};
     gpu.run(4, k, {gpu.INDEX, a});
     return 0;
 }

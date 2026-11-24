@@ -71,7 +71,10 @@ enum Place {
 // bytes (size_t, long: its low 4 bytes, little-endian; a slice's come
 // back widened with zeros), 2 a bool (as 4 bytes), 3 a matrix of vec3
 // columns (a value: cols of them, 12 bytes each here, 16 there), 4 a
-// signed integer of size bytes (as 1; back: widened with its sign).
+// signed integer of size bytes (as 1; back: widened with its sign), 5 a
+// slice of structs: each item's fields (leaves) copied one by one, from
+// the C layout here to std430's there (bool, size_t, mat3 fields converted
+// as above).
 struct Param {
     int kind;
     size_t size;                 // a slice's item size, a value's size (bytes, in C)
@@ -80,6 +83,21 @@ struct Param {
     int cols;
     int arg;                     // which argument (args[arg])
     size_t at;                   // its place in it: a struct value's field (offsetof)
+    const Leaf *leaves;          // a slice of structs (conv 5): its fields,
+    int nleaves;
+    size_t gpu_size;             // and an item's size there
+};
+
+// One field of a slice's struct item (a number, vector, matrix: arrays and
+// structs inside are their own fields): its place here (offsetof) and
+// there (std430's, as clc works it out), its size here, conv and cols as
+// a Param's.
+struct Leaf {
+    size_t at;
+    unsigned gpu;
+    size_t size;
+    int conv;
+    int cols;
 };
 
 // The SPIR-V's strings: at most this many bytes each (MSVC takes a string
@@ -930,16 +948,62 @@ static {
 
     // A slice's item on the GPU (bytes), its item here being size bytes
     // (Param.conv): a bool and an 8-byte integer are 4.
-    size_t item_size(size_t size, int conv) {
+    size_t item_size(size_t size, int conv, size_t gpu_size) {
+        if (conv == 5) return gpu_size;
         if (conv == 2 || ((conv == 1 || conv == 4) && size > 4)) return 4;
         return size;
     }
 
+    // One value between there (g) and here (h): size bytes here, conv as a
+    // Param's (not 5).
+    void copy_value(unsigned char *g, unsigned char *h, size_t size, int conv, int cols, bool there) {
+        if (conv == 2) {                         // bool <-> uint
+            if (there) {
+                uint32_t v = *(const bool *)h ? 1 : 0;
+                memcpy(g, &v, 4);
+            } else {
+                uint32_t v;
+                memcpy(&v, g, 4);
+                *(bool *)h = v != 0;
+            }
+        } else if ((conv == 1 || conv == 4) && size > 4) {
+            if (there) {                         // its low 4 bytes (little-endian)
+                memcpy(g, h, 4);
+            } else {                             // widened: zeros, or its sign
+                bool neg = conv == 4 && (g[3] & 0x80);
+                memset(h, neg ? 0xff : 0, size);
+                memcpy(h, g, 4);
+            }
+        } else if (conv == 3) {                  // vec3 / dvec3 columns: 16 / 32 apart there
+            size_t col = size / (size_t)cols;
+            for (int c = 0; c < cols; c++) {
+                if (there) memcpy(g + (col == 12 ? 16 : 32) * c, h + col * c, col);
+                else memcpy(h + col * c, g + (col == 12 ? 16 : 32) * c, col);
+            }
+        } else if (there) {
+            memcpy(g, h, size);
+        } else {
+            memcpy(h, g, size);
+        }
+    }
+
     // A slice's n items between the GPU's buffer gpu and here (its
     // memory), converted (Param.conv); there: here to the GPU.
-    void copy_items(void *gpu, void *here, size_t n, size_t size, int conv, bool there) {
+    void copy_items(void *gpu, void *here, size_t n, size_t size, int conv, const Leaf *leaves,
+                    int nleaves, size_t gpu_size, bool there) {
         unsigned char *g = gpu, *h = here;
-        if (item_size(size, conv) == size) {
+        if (conv == 5) {                         // structs: field by field
+            if (there) memset(g, 0, n * gpu_size);   // (the gaps)
+            for (size_t i = 0; i < n; i++) {
+                for (int l = 0; l < nleaves; l++) {
+                    const Leaf *lf = &leaves[l];
+                    copy_value(g + i * gpu_size + lf.gpu, h + i * size + lf.at, lf.size, lf.conv,
+                               lf.cols, there);
+                }
+            }
+            return;
+        }
+        if (item_size(size, conv, gpu_size) == size) {
             if (there) memcpy(g, h, n * size);
             else memcpy(h, g, n * size);
             return;
@@ -1095,6 +1159,9 @@ static {
         Mem on;                      // what the runs use (while submitted)
         Mem stage;                   // staging: what this program sees; else none
         size_t bytes;                // its size there
+        Leaf *leaves;                // a slice of structs: its fields (its own copy)
+        int nleaves;
+        size_t gpu_size;
         bool stored;                 // on is a stored slice's (gpu.store): not
                                      // copied, not freed by the batch
     };
@@ -1108,7 +1175,18 @@ static {
         int conv;
         Mem on;
         size_t bytes;
+        Leaf *leaves;                // a slice of structs: its fields (its own copy)
+        int nleaves;
+        size_t gpu_size;
     };
+
+    // A copy of n leaves (owned: freed with what has it), or NULL.
+    Leaf *leaves_copy(const Leaf *leaves, int n) {
+        if (!leaves || n <= 0) return NULL;
+        Leaf *c2 = c.malloc((size_t)n * sizeof(Leaf));
+        if (c2) memcpy(c2, leaves, (size_t)n * sizeof(Leaf));
+        return c2;
+    }
 
     typedef [Stored]list.List Storeds;
     Storeds stored;
@@ -1170,6 +1248,12 @@ static {
 
     // The batch's buffers and descriptor pool freed (after a run, or a
     // failed submit).
+    // st's slots gone (their leaves freed).
+    void slots_clear(State *st) {
+        for (size_t i = 0; i < st.slots.len; i++) c.free(st.slots[i].leaves);
+        st.slots.len = 0;
+    }
+
     void release_buffers(State *st) {
         bool alive = ready && st.gen == gen;
         for (size_t i = 0; i < st.slots.len; i++) {
@@ -1225,7 +1309,8 @@ static {
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
                 const unsigned char *slo = sl.ptr, *shi = slo + sl.len * sl.size;
-                if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv) {
+                if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv &&
+                    sl.gpu_size == pa.gpu_size) {
                     at = (uint32_t)i;
                     break;
                 }
@@ -1240,6 +1325,10 @@ static {
                 sl.len = sv.len;
                 sl.size = pa.size;
                 sl.conv = pa.conv;
+                sl.gpu_size = pa.gpu_size;
+                sl.nleaves = pa.nleaves;
+                sl.leaves = leaves_copy(pa.leaves, pa.nleaves);
+                if (pa.nleaves > 0 && !sl.leaves) return fail("no memory");
                 st.slots.push(sl);
             }
             if (pa.kind == 1) st.slots[at].write = true;
@@ -1274,11 +1363,12 @@ static {
         // memory, with one this program sees next to it
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
-            sl.bytes = sl.len * item_size(sl.size, sl.conv);
+            sl.bytes = sl.len * item_size(sl.size, sl.conv, sl.gpu_size);
             bool overlap;
             int sd = stored_at(sl.ptr, sl.len, sl.size, &overlap);
             if (sd >= 0) {                       // stored: its buffer, in place
-                if (stored[(size_t)sd].size != sl.size || stored[(size_t)sd].conv != sl.conv) {
+                if (stored[(size_t)sd].size != sl.size || stored[(size_t)sd].conv != sl.conv ||
+                    stored[(size_t)sd].gpu_size != sl.gpu_size) {
                     return fail("a stored slice (gpu.store) given to a run as another type");
                 }
                 sl.on = stored[(size_t)sd].on;
@@ -1293,7 +1383,10 @@ static {
             if (!mem_get(staging ? MEM_GPU : seen, sl.bytes, &sl.on)) return false;
             if (staging && !mem_get(seen, sl.bytes, &sl.stage)) return false;
             void *map = staging ? sl.stage.map : sl.on.map;
-            if (sl.bytes) copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, true);
+            if (sl.bytes) {
+                copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, sl.leaves, sl.nleaves, sl.gpu_size,
+                           true);
+            }
         }
         // a descriptor set per run (its buffers)
         uint32_t total = 0, with = 0;
@@ -1461,7 +1554,10 @@ static {
             Slot *sl = &st.slots[i];
             if (sl.stored) continue;             // (it stays there: gpu.load brings it)
             void *map = staging ? sl.stage.map : sl.on.map;
-            if (sl.write && sl.bytes) copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, false);
+            if (sl.write && sl.bytes) {
+                copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, sl.leaves, sl.nleaves, sl.gpu_size,
+                           false);
+            }
         }
         return true;
     }
@@ -1524,9 +1620,15 @@ static {
         if (!sd.bytes) return true;
         Mem stage = {};
         if (!mem_get(there ? MEM_UP : MEM_BACK, sd.bytes, &stage)) return false;
-        if (there) copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, true);
+        if (there) {
+            copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, sd.leaves, sd.nleaves, sd.gpu_size,
+                       true);
+        }
         bool ok = there ? copy_now(stage.buf, sd.on.buf, sd.bytes) : copy_now(sd.on.buf, stage.buf, sd.bytes);
-        if (ok && !there) copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, false);
+        if (ok && !there) {
+            copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, sd.leaves, sd.nleaves, sd.gpu_size,
+                       false);
+        }
         mem_put(&stage);
         return ok;
     }
@@ -1653,6 +1755,7 @@ void free(Batch *b) {
         vk.FreeCommandBuffers(dev, pool, 1, &st.cmd);
     }
     st.runs = list.free(st.runs);
+    slots_clear(st);
     st.slots = list.free(st.slots);
     c.free(st);
     b.state = NULL;
@@ -1676,7 +1779,7 @@ void free(Batch *b) {
 
 // What clc writes gpu.store(a) as: a's slice, its item's size and
 // conversion (Param.conv; clc knows the item's type).
-bool store_now(void *slice, size_t size, int conv) {
+bool store_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
     why_text[0] = '\0';
     AnySlice *sv = slice;
     if (!start()) return false;
@@ -1687,7 +1790,8 @@ bool store_now(void *slice, size_t size, int conv) {
         return fail("gpu.store: this slice shares items with a stored one but isn't it (drop that "
                     "one first)");
     }
-    if (at >= 0 && (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv)) {
+    if (at >= 0 && (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv ||
+                    stored[(size_t)at].gpu_size != gpu_size)) {
         return fail("gpu.store: this slice is stored as another type (drop it first)");
     }
     if (at < 0) {
@@ -1696,9 +1800,16 @@ bool store_now(void *slice, size_t size, int conv) {
         sd.len = sv.len;
         sd.size = size;
         sd.conv = conv;
-        sd.bytes = sv.len * item_size(size, conv);
+        sd.gpu_size = gpu_size;
+        sd.nleaves = nleaves;
+        sd.leaves = leaves_copy(leaves, nleaves);
+        if (nleaves > 0 && !sd.leaves) return fail("no memory");
+        sd.bytes = sv.len * item_size(size, conv, gpu_size);
         // (in the GPU's own memory on every GPU: the runs use it most)
-        if (!mem_get(MEM_GPU, sd.bytes, &sd.on)) return false;
+        if (!mem_get(MEM_GPU, sd.bytes, &sd.on)) {
+            c.free(sd.leaves);
+            return false;
+        }
         stored.push(sd);
         at = (int)stored.len - 1;
     }
@@ -1706,13 +1817,16 @@ bool store_now(void *slice, size_t size, int conv) {
 }
 
 // What clc writes gpu.load(a) as (like store_now).
-bool load_now(void *slice, size_t size, int conv) {
+bool load_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
+    (void)leaves;
+    (void)nleaves;
     why_text[0] = '\0';
     AnySlice *sv = slice;
     bool overlap;
     int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
     if (at < 0) return fail("gpu.load: this slice isn't stored on the GPU (gpu.store it first)");
-    if (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv) {
+    if (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv ||
+        stored[(size_t)at].gpu_size != gpu_size) {
         return fail("gpu.load: this slice is stored as another type");
     }
     vk.QueueWaitIdle(queue);
@@ -1720,9 +1834,11 @@ bool load_now(void *slice, size_t size, int conv) {
 }
 
 // What clc writes gpu.drop(a) as (like store_now). (Not stored: nothing.)
-bool drop_now(void *slice, size_t size, int conv) {
-    (void)size;
+bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
     (void)conv;
+    (void)leaves;
+    (void)nleaves;
+    (void)gpu_size;
     why_text[0] = '\0';
     AnySlice *sv = slice;
     bool overlap;
@@ -1730,6 +1846,7 @@ bool drop_now(void *slice, size_t size, int conv) {
     if (at < 0) return true;
     vk.QueueWaitIdle(queue);
     mem_put(&stored[(size_t)at].on);
+    c.free(stored[(size_t)at].leaves);
     stored[(size_t)at] = stored[stored.len - 1];
     stored.len--;
     return true;
@@ -1743,7 +1860,7 @@ bool launch(const Kernel *k, size_t nx, size_t ny, size_t nz, void **args) {
     State *st = state_of(&one);
     if (st) {                                    // (its runs and slices: this one's only)
         st.runs.len = 0;
-        st.slots.len = 0;
+        slots_clear(st);
         st.failed = false;
     }
     if (!add_launch(&one, k, nx, ny, nz, args)) return false;
@@ -1769,6 +1886,9 @@ void close(void) {
         vk.QueueWaitIdle(queue);
         for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
         for (size_t i = 0; i < stored.len; i++) mem_destroy(&stored[i].on);
+    }
+    for (size_t i = 0; i < stored.len; i++) c.free(stored[i].leaves);
+    if (ready) {
         if (copy_cmd && copy_gen == gen) {
             vk.DestroyFence(dev, copy_fence, NULL);
             vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);

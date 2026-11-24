@@ -1,2 +1,2 @@
-tests/errors/gpu_struct_slice.c-l:5:28: error: can't run on the GPU: a slice of structs isn't on the GPU yet (a struct value, or a slice per field, is)
-tests/errors/gpu_struct_slice.c-l:8:5: note: on the GPU because of this gpu.run: k
+tests/errors/gpu_struct_slice.c-l:4:24: error: can't run on the GPU: a slice of arrays isn't on the GPU yet
+tests/errors/gpu_struct_slice.c-l:7:5: note: on the GPU because of this gpu.run: k

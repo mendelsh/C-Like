@@ -1,8 +1,0 @@
-// A slice of structs can't be stored yet (as it can't go to a run).
-#import std/gpu
-struct pt { float x, y; };
-int main() {
-    struct pt a[4] = {};
-    gpu.store(a);
-    return 0;
-}

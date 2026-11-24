@@ -54,6 +54,19 @@ static {
         size_t cols;
         size_t arg;                      // which of the kernel's parameters
         char path[96];                   // a struct value's field: ".a.b" ("": all of it)
+        // a slice of structs (conv 5): its fields, leaves[leaf_first ..
+        // leaf_first + leaf_count - 1], and an item's size there (std430)
+        size_t leaf_first, leaf_count, gpu_size;
+    };
+
+    // One field of a slice's struct item (a number, a vector, a matrix: not
+    // a struct or an array, which are their items): its path in C (".a.w[2]"),
+    // its place there (std430), how it is copied (Param.conv).
+    struct GpuLeaf {
+        char path[96];
+        size_t gpu;
+        int conv;
+        size_t cols;
     };
 
     // One kernel's GLSL being written.
@@ -2427,6 +2440,156 @@ static {
     bool gl_push_member_named(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg,
                               str.Str member);
 
+    // An array type's size when written as one number ([5]), else 0.
+    size_t gl_array_n(const Type *t) {
+        Type *r = real(t);
+        if (!r || r.kind != TY_ARRAY || !r.file || r.end != r.first + 3) return 0;
+        const text.Token *k = &r.file.tokens[r.first + 1];
+        return k.kind == text.NUMBER ? (size_t)strtoull(k.text.ptr, NULL, 0) : 0;
+    }
+
+    size_t gl_round(size_t x, size_t a) {
+        return a ? (x + a - 1) / a * a : x;
+    }
+
+    // std430's size of t in a buffer (*align: its alignment); 0 if clc can't
+    // tell. A struct: its fields each at its own alignment, the size up to
+    // the largest; an array: items size rounded up to their alignment apart.
+    size_t gl_std430(const Type *t, size_t *align) {
+        if (gl_is_struct(t)) {
+            Type *r = real(t);
+            size_t off = 0, al = 4;
+            str.Str name;
+            for (size_t k = 0; field_name_at(r, k, &name); k++) {
+                size_t a = 4;
+                size_t sz = gl_std430(field_type(r, name), &a);
+                if (!sz) return 0;
+                off = gl_round(off, a) + sz;
+                if (a > al) al = a;
+            }
+            *align = al;
+            return gl_round(off, al);
+        }
+        Type *r = real(t);
+        if (r && r.kind == TY_ARRAY) {
+            size_t n = gl_array_n(r), a = 4;
+            size_t sz = n ? gl_std430(r.elem, &a) : 0;
+            *align = a;
+            return n && sz ? n * gl_round(sz, a) : 0;
+        }
+        return gl_layout(t, align);
+    }
+
+    // t's leaves (see GpuLeaf), at gpu there and path in C, into out.
+    bool gl_leaves(Glsl *g, program.File *f, size_t tok, const Type *t, size_t gpu, char *path,
+                   size_t path_len, [GpuLeaf]list.List *out) {
+        Type *r = real(t);
+        if (gl_is_struct(t)) {
+            size_t off = 0;
+            str.Str name;
+            for (size_t k = 0; field_name_at(r, k, &name); k++) {
+                Type *ft = field_type(r, name);
+                size_t a = 4;
+                size_t sz = gl_std430(ft, &a);
+                if (!sz) {
+                    gl_error(g, f, tok, "a struct field clc can't lay out on the GPU (an array "
+                             "whose size isn't a number?)");
+                    return false;
+                }
+                off = gl_round(off, a);
+                int pl = snprintf(path + path_len, 96 - path_len, ".%.*s", (int)name.len, name.ptr);
+                if (pl < 0 || path_len + (size_t)pl >= 95) {
+                    gl_error(g, f, tok, "a struct nested too deep for clc here");
+                    return false;
+                }
+                bool ok = gl_leaves(g, f, tok, ft, gpu + off, path, path_len + (size_t)pl, out);
+                path[path_len] = '\0';
+                if (!ok) return false;
+                off += sz;
+            }
+            return true;
+        }
+        if (r && r.kind == TY_ARRAY) {
+            size_t n = gl_array_n(r), a = 4;
+            size_t item = gl_std430(r.elem, &a);     // (before a is read)
+            size_t stride = gl_round(item, a);
+            for (size_t k = 0; k < n; k++) {
+                int pl = snprintf(path + path_len, 96 - path_len, "[%zu]", k);
+                if (pl < 0 || path_len + (size_t)pl >= 95) {
+                    gl_error(g, f, tok, "a struct nested too deep for clc here");
+                    return false;
+                }
+                bool ok = gl_leaves(g, f, tok, r.elem, gpu + k * stride, path, path_len + (size_t)pl, out);
+                path[path_len] = '\0';
+                if (!ok) return false;
+            }
+            return true;
+        }
+        GpuLeaf leaf = {};
+        memcpy(leaf.path, path, path_len + 1);
+        leaf.gpu = gpu;
+        Base base = arith_base(t);
+        str.Buf vb = {};
+        defer vb.free();
+        size_t vn = 0, vc = 0;
+        if (base == T_BOOL) {
+            leaf.conv = 2;
+        } else if (gl_vec(t, &vb, &vn, &vc)) {
+            if (vc && vn == 3) {                 // a matrix of vec3 columns: 16 apart there
+                leaf.conv = 3;
+                leaf.cols = vc;
+            }
+        } else if (!gl_int64(t) && (gl_wide(t) || (is_integer(base) && base_size(base) == 8))) {
+            leaf.conv = base_signed(base) || gpu_size_type(t) == 2 ? 4 : 1;
+        }
+        out.push(leaf);
+        return true;
+    }
+
+    // A slice of struct type st (conv 5): its leaves into out, *gpu_size an
+    // item's size there.
+    bool gl_struct_slice(Glsl *g, program.File *f, size_t tok, const Type *st,
+                         [GpuLeaf]list.List *out, size_t *gpu_size) {
+        size_t a = 4;
+        size_t sz = gl_std430(st, &a);
+        if (!sz) {
+            gl_error(g, f, tok, "a struct clc can't lay out on the GPU (an array whose size "
+                     "isn't a number?)");
+            return false;
+        }
+        *gpu_size = gl_round(sz, a);
+        char path[96] = "";
+        return gl_leaves(g, f, tok, st, 0, path, 0, out);
+    }
+
+    // Frees what g has.
+    void gl_free(Glsl *g) {
+        g.funcs.free();
+        g.consts.free();
+        g.st_file.free();
+        g.st_open.free();
+        g.structs.free();
+        for (size_t k = 0; k < g.written_key.len; k++) free((void *)g.written_key[k].ptr);
+        g.written_key.free();
+        g.bind_file.free();
+        g.bind_tok.free();
+        g.bind_buf.free();
+        g.defers.free();
+        g.jump_mark.free();
+        g.jump_loop.free();
+        g.lib.free();
+        g.col_set.free();
+        g.written.free();
+        g.const_names.free();
+        g.buf_param.free();
+        g.buf_three.free();
+        g.buf_vec.free();
+        g.push.free();
+        g.c.chain.free();
+        g.c.open.free();
+        g.c.done.free();
+    }
+
     // A struct value of the kernel: each field its own push constant
     // member (cl_pv_<param>_<field number>_...), each its own GpuArg (its
     // path: .a.b); into *call, how main gives it to the kernel:
@@ -2604,34 +2767,10 @@ bool gl_has_word_part(str.Str s, const char *w) {
 // into *push_size. false (an error, at the code, noted at gpu.run) if it
 // can't be written.
 bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
-              str.Buf *out, [GpuArg]list.List *args_out, size_t *push_size, int *needs) {
+              str.Buf *out, [GpuArg]list.List *args_out, [GpuLeaf]list.List *leaves_out,
+              size_t *push_size, int *needs) {
     Glsl g = {};
-    defer {
-        g.funcs.free();
-        g.consts.free();
-        g.st_file.free();
-        g.st_open.free();
-        g.structs.free();
-        for (size_t k = 0; k < g.written_key.len; k++) free((void *)g.written_key[k].ptr);
-        g.written_key.free();
-        g.bind_file.free();
-        g.bind_tok.free();
-        g.bind_buf.free();
-        g.defers.free();
-        g.jump_mark.free();
-        g.jump_loop.free();
-        g.lib.free();
-        g.col_set.free();
-        g.written.free();
-        g.const_names.free();
-        g.buf_param.free();
-        g.buf_three.free();
-        g.buf_vec.free();
-        g.push.free();
-        g.c.chain.free();
-        g.c.open.free();
-        g.c.done.free();
-    }
+    defer gl_free(&g);
     g.c.w = c.w;                                 // (its own lists: errors only)
     g.c.at = c.at;
     g.c.chain.push(m.tokens[func.name].text);
@@ -2688,10 +2827,11 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
                     gl_error(&g, m, p, "a slice of arrays isn't on the GPU yet");
                     break;
                 }
-                if (gl_is_struct(r.elem)) {      // (its layout there may differ: vec3, bool)
-                    gl_error(&g, m, p, "a slice of structs isn't on the GPU yet (a struct "
-                             "value, or a slice per field, is)");
-                    break;
+                if (gl_is_struct(r.elem)) {      // structs: std430's layout there, copied
+                    info.conv = 5;               // field by field
+                    info.leaf_first = leaves_out.len;
+                    if (!gl_struct_slice(&g, m, p, r.elem, leaves_out, &info.gpu_size)) break;
+                    info.leaf_count = leaves_out.len - info.leaf_first;
                 }
                 Base eb_base = arith_base(r.elem);
                 if (str.eq(eb, "bool")) {        // 1 byte here, a uint there

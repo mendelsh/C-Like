@@ -396,12 +396,39 @@ static {
         c.chain.len--;
     }
 
+    // A slice of structs' fields (its Leafs), after a ", ": each { offsetof(T,
+    // path), its place there, sizeof the field, conv, cols }, and how many.
+    void gpu_write_leaves(TText *head, Type *st, const GpuLeaf leaves[..]) {
+        tt_add(head, ", (const cl_module_std_gpu_Leaf[]){ ");
+        for (size_t j = 0; j < leaves.len; j++) {
+            str.Str lp = str.from_c(leaves[j].path);
+            if (j) tt_add(head, ", ");
+            tt_add(head, "{ offsetof(");
+            tt_type(head, st);
+            tt_add(head, ", ");
+            tt_add(head, lp[1..]);
+            tt_add(head, "), ");
+            head.text.add_uint(leaves[j].gpu);
+            tt_add(head, ", sizeof(((");
+            tt_type(head, st);
+            tt_add(head, " *)0)->");
+            tt_add(head, lp[1..]);
+            tt_add(head, "), ");
+            head.text.add_int(leaves[j].conv);
+            tt_add(head, ", ");
+            head.text.add_uint(leaves[j].cols);
+            tt_add(head, " }");
+        }
+        tt_add(head, " }, ");
+        head.text.add_uint(leaves.len);
+    }
+
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
     // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
     // args: each argument's kind and place (glsl.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, int form, program.File *m, ast.Node *func,
-                          str.Str spv, const GpuArg args[..], size_t push_size, int dims,
-                          int needs) {
+                          str.Str spv, const GpuArg args[..], const GpuLeaf leaves[..],
+                          size_t push_size, int dims, int needs) {
         size_t at = form == GPU_ADD ? 2 : 1;
         ast.Node *callee = n.kids[0], *count = n.kids[at], *fn = n.kids[at + 1];
         ast.Node *items = n.kids[at + 2];
@@ -470,6 +497,14 @@ static {
                 tt_add(&head, ")");
             } else {
                 tt_add(&head, "0");
+            }
+            if (args[k].conv == 5) {             // a slice of structs: its fields
+                gpu_write_leaves(&head, r.elem, leaves[args[k].leaf_first..args[k].leaf_first +
+                                                       args[k].leaf_count]);
+                tt_add(&head, ", ");
+                head.text.add_uint(args[k].gpu_size);
+            } else {
+                tt_add(&head, ", NULL, 0, 0");   // (-Wextra: each field written)
             }
             tt_add(&head, " }");
         }
@@ -574,7 +609,6 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
         return true;
     }
     const char *bad = gpu_type_problem(elem, false);
-    if (!bad && gl_is_struct(elem)) bad = "a struct (a slice of structs isn't on the GPU yet)";
     if (!bad && real(elem) && real(elem).kind == TY_ARRAY) bad = "an array (a slice of arrays isn't on the GPU yet)";
     if (bad) {
         snprintf(msg, sizeof msg, "gpu.%s: its items are %s", which, bad);
@@ -597,6 +631,19 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
         error_w(w, a.first, "a type clc can't work out here");
         return true;
     }
+    // a slice of structs: its fields (as a run's: std430 there)
+    [GpuLeaf]list.List leaves = {};
+    size_t gpu_size = 0;
+    defer leaves.free();
+    if (gl_is_struct(elem)) {
+        Glsl g = {};
+        g.c.w = w;
+        g.c.at = callee.first;
+        bool ok = gl_struct_slice(&g, w.f, a.first, elem, &leaves, &gpu_size);
+        gl_free(&g);
+        if (!ok) return true;
+        conv = 5;
+    }
     char cname[48];
     snprintf(cname, sizeof cname, "cl_module_std_gpu_%s_now", which);
     tw_set(w, callee.first, cname);
@@ -613,6 +660,13 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     tt_type(&close, elem);
     tt_add(&close, "), ");
     close.text.add_int(conv);
+    if (conv == 5) {
+        gpu_write_leaves(&close, elem, leaves);
+        tt_add(&close, ", ");
+        close.text.add_uint(gpu_size);
+    } else {
+        tt_add(&close, ", NULL, 0, 0");
+    }
     wrap_typed(w, a.first, &open, NULL);
     wrap_typed(w, a.last, NULL, &close);
     return true;
@@ -774,7 +828,9 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     }
     for (size_t k = 0; k < items.kids.len; k++) axis.push(gpu_axis(w.f, items.kids[k]));
     int needs = 0;
-    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &push_size, &needs)) return true;
+    [GpuLeaf]list.List leaves = {};
+    defer leaves.free();
+    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &leaves, &push_size, &needs)) return true;
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
     char where[300];
     snprintf(where, sizeof where, "// %s(..., %.*s, ...) at %.*s:%u\n",
@@ -793,6 +849,6 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, form, m, item, spv, args, push_size, dims, needs);
+    gpu_write_launch(w, n, form, m, item, spv, args, leaves, push_size, dims, needs);
     return true;
 }
