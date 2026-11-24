@@ -66,7 +66,8 @@ enum Place {
 // --- what clc writes a gpu.run call as (not used by hand) ---
 
 // One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
-// back), 2 a const slice (there only), 3 a value (a push constant).
+// back), 2 a const slice (there only), 3 a value (a push constant), 4 a
+// slice's length (a push constant: an 8 / 16-bit slice's, packed there).
 // conv (a value, or a slice's items): 0 as it is, 1 an integer of size
 // bytes (size_t, long: its low 4 bytes, little-endian; a slice's come
 // back widened with zeros), 2 a bool (as 4 bytes), 3 a matrix of vec3
@@ -74,7 +75,8 @@ enum Place {
 // signed integer of size bytes (as 1; back: widened with its sign), 5 a
 // slice of structs: each item's fields (leaves) copied one by one, from
 // the C layout here to std430's there (bool, size_t, mat3 fields converted
-// as above).
+// as above), 6 / 7 a signed / unsigned integer of size bytes (1, 2) as an
+// int there (widened with its sign or zeros; back: its low bytes).
 struct Param {
     int kind;
     size_t size;                 // a slice's item size, a value's size (bytes, in C)
@@ -957,7 +959,20 @@ static {
     // One value between there (g) and here (h): size bytes here, conv as a
     // Param's (not 5).
     void copy_value(unsigned char *g, unsigned char *h, size_t size, int conv, int cols, bool there) {
-        if (conv == 2) {                         // bool <-> uint
+        if (conv == 6 || conv == 7) {            // char, short <-> int
+            if (there) {
+                int32_t v = 0;
+                if (size == 1) v = conv == 6 ? (int32_t)*(const int8_t *)h : (int32_t)*h;
+                else {
+                    uint16_t u;
+                    memcpy(&u, h, 2);
+                    v = conv == 6 ? (int32_t)(int16_t)u : (int32_t)u;
+                }
+                memcpy(g, &v, 4);
+            } else {
+                memcpy(h, g, size);              // (its low bytes: little-endian)
+            }
+        } else if (conv == 2) {                  // bool <-> uint
             if (there) {
                 uint32_t v = *(const bool *)h ? 1 : 0;
                 memcpy(g, &v, 4);
@@ -1282,10 +1297,17 @@ static {
         memcpy(run.push, n, 4 * (size_t)k.dims);    // n (, n_y, n_z)
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
+            if (pa.kind == 4) {                  // a slice's length
+                uint32_t len = (uint32_t)((AnySlice *)args[pa.arg]).len;
+                memcpy(run.push + pa.offset, &len, 4);
+                continue;
+            }
             if (pa.kind == 3) {                  // a value: packed now
                 const unsigned char *v = (const unsigned char *)args[pa.arg] + pa.at;
                 unsigned char *to = run.push + pa.offset;
-                if (pa.conv == 1) {
+                if (pa.conv == 6 || pa.conv == 7) {
+                    copy_value(to, (unsigned char *)v, pa.size, pa.conv, 0, true);
+                } else if (pa.conv == 1) {
                     memcpy(to, v, 4);            // (its low 4 bytes: little-endian)
                 } else if (pa.conv == 2) {
                     uint32_t one = *(const bool *)v ? 1 : 0;
@@ -1429,7 +1451,8 @@ static {
                 VkDescriptorBufferInfo bi = {};
                 Slot *sl = &st.slots[run.slot[b]];
                 bi.buffer = sl.on.buf;
-                bi.range = sl.bytes ? sl.bytes : 4;      // (a kept buffer can be bigger)
+                bi.range = sl.bytes ? (sl.bytes + 3) & ~(size_t)3 : 4;   // (a kept one can be
+                                                                        // bigger; 4s: packed)
                 infos[b] = bi;
                 VkWriteDescriptorSet w = {};
                 w.sType = ST_WRITE_DESCRIPTOR_SET;

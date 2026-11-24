@@ -130,12 +130,6 @@ static {
                 switch (r.base) {
                 case T_LDOUBLE:
                     return "long double (no GPU has one: use float, or double)";
-                case T_CHAR:
-                case T_SCHAR:
-                case T_UCHAR:
-                case T_SHORT:
-                case T_USHORT:
-                    return "an 8- or 16-bit integer (not on the GPU yet: use int or unsigned)";
                 default:
                     return NULL;
                 }
@@ -467,7 +461,7 @@ static {
             Type *pt = param_at(m, func.name, args[k].arg);
             Type *r = real(pt);
             str.Str path = str.from_c(args[k].path);
-            if (args[k].kind == 0) {
+            if (args[k].kind == 0 || args[k].kind == 4) {
                 tt_add(&head, "0");
             } else if (path.len) {
                 tt_add(&head, "sizeof(((");          // sizeof(((pt *)0)->a.b)

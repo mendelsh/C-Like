@@ -94,6 +94,7 @@ static {
         // bool (a uint there)
         [int]list.List buf_three;
         [const char *]list.List buf_vec;  // its vectors' prefix there (vec, ivec, uvec, dvec)
+        [int]list.List buf_narrow;       // 8 / 16-bit items, packed (gl_narrow), else 0
         str.Buf push;                    // the push constant block's members
         size_t push_end;                 // its size so far (bytes)
         // defer: the defers in effect (innermost last), from defer_base on
@@ -112,7 +113,7 @@ static {
         str.Buf structs;
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
-        bool has_ipow, has_fpow, has_rot, has_ipow64, has_rot64, has_dpow;
+        bool has_ipow, has_fpow, has_rot, has_ipow64, has_rot64, has_dpow, has_narrow;
         [int]list.List col_set;          // buffers with a cl_setcol_v_ (matrix columns)
         // the expression being written goes into a double: its float
         // literals are written as doubles (0.1lf: 0.1 as a float isn't
@@ -173,6 +174,15 @@ static {
         "    else r = exp2(y * log2(ax));\n"
         "    return odd && (x < 0.0 || (x == 0.0 && floatBitsToUint(x) != 0u)) ? -r : r;\n"
         "}\n";
+    const char *const GL_NARROW =
+        "int cl_w8(int x) { return (x << 24) >> 24; }\n"
+        "int cl_wu8(int x) { return x & 0xff; }\n"
+        "int cl_w16(int x) { return (x << 16) >> 16; }\n"
+        "int cl_wu16(int x) { return x & 0xffff; }\n"
+        "int cl_post_w8(inout int x, int d) { int o = x; x = cl_w8(x + d); return o; }\n"
+        "int cl_post_wu8(inout int x, int d) { int o = x; x = cl_wu8(x + d); return o; }\n"
+        "int cl_post_w16(inout int x, int d) { int o = x; x = cl_w16(x + d); return o; }\n"
+        "int cl_post_wu16(inout int x, int d) { int o = x; x = cl_wu16(x + d); return o; }\n";
     const char *const GL_ROT =
         "uint cl_rotl(uint x, uint n) { return (x << (n & 31u)) | (x >> ((0u - n) & 31u)); }\n"
         "uint cl_rotr(uint x, uint n) { return (x >> (n & 31u)) | (x << ((0u - n) & 31u)); }\n";
@@ -403,8 +413,26 @@ static {
         return 0;
     }
 
+    // An 8- or 16-bit integer type (char, short, int8_t, uint16_t, ...): 1
+    // signed 8, 2 unsigned 8, 3 signed 16, 4 unsigned 16; else 0. There it
+    // is an int (C works in int anyway), wrapped where it is stored
+    // (cl_w8, ...), packed in a slice.
+    int gl_narrow(const Type *t) {
+        if (!t || gpu_size_type(t)) return 0;
+        Base b = arith_base(t);
+        switch (b) {
+        case T_CHAR: return base_signed(T_CHAR) ? 1 : 2;
+        case T_SCHAR: return 1;
+        case T_UCHAR: return 2;
+        case T_SHORT: return 3;
+        case T_USHORT: return 4;
+        default: return 0;
+        }
+    }
+
     // A number type's GLSL name, or NULL.
     const char *gl_scalar(const Type *t) {
+        if (gl_narrow(t)) return "int";
         int s = gpu_size_type(t);
         if (s) return s == 1 ? "uint" : "int";
         int w = gl_int64(t);
@@ -790,6 +818,11 @@ static {
         if (kb >= 0) {                           // the kernel's own buffer
             *bind = kb;
             off.add("0u");
+            if (g.buf_narrow[(size_t)kb]) {
+                len.add("cl_p.cl_len_");
+                len.add(g.kfile.tokens[g.buf_param[(size_t)kb]].text);
+                return true;
+            }
             len.add("uint(v_");
             len.add(g.kfile.tokens[g.buf_param[(size_t)kb]].text);
             len.add(".length()");
@@ -1518,10 +1551,114 @@ static {
         return false;
     }
 
+    // A character literal's value ('a', '\n', '\x41', '\101'; the first
+    // byte of others).
+    long gl_char_value(str.Str s) {
+        size_t i = 0;
+        while (i < s.len && s[i] != '\'') i++;       // (u8'a', L'a': after the ')
+        i++;
+        if (i >= s.len) return 0;
+        if (s[i] != '\\') return (long)(unsigned char)s[i];
+        i++;
+        if (i >= s.len) return 0;
+        char e = s[i];
+        switch (e) {
+        case 'n': return 10;
+        case 't': return 9;
+        case 'r': return 13;
+        case 'a': return 7;
+        case 'b': return 8;
+        case 'f': return 12;
+        case 'v': return 11;
+        case 'x': {
+            long v = 0;
+            for (i++; i < s.len && s[i] != '\''; i++) {
+                char d = s[i];
+                v = v * 16 + (d >= '0' && d <= '9' ? d - '0' : (d | 32) - 'a' + 10);
+            }
+            return (long)(signed char)v;
+        }
+        default:
+            if (e >= '0' && e <= '7') {
+                long v = 0;
+                for (; i < s.len && s[i] >= '0' && s[i] <= '7'; i++) v = v * 8 + (s[i] - '0');
+                return (long)(signed char)v;
+            }
+            return (long)(unsigned char)e;   // \\ \' \" \?
+        }
+    }
+
+    void gl_item_at(Glsl *g, Typer *t, ast.Node *base, ast.Node *idx, str.Buf *b, bool as_uint);
+
+    // ++c / c-- of an 8 / 16-bit place x (op "++" or "--"; pre: before it):
+    // wrapped as C stores it. false if x isn't one.
+    bool gl_narrow_step(Glsl *g, Typer *t, ast.Node *x, str.Str op, bool pre, str.Buf *b) {
+        int nw = gl_narrow(expr_type(t, x));
+        if (!nw) return false;
+        const char *d = str.eq(op, "++") ? "1" : "-1";
+        ast.Node *l = x;
+        while (l.kind == ast.PAREN && l.kids.len == 1) l = l.kids[0];
+        int k = l.kind == ast.INDEX ? gl_buffer(g, t, l.kids[0]) : -1;
+        if (k >= 0 && g.buf_narrow[(size_t)k]) {     // a packed item
+            str.Str bn = g.kfile.tokens[g.buf_param[(size_t)k]].text;
+            b.add(pre ? "cl_set_v_" : "cl_post_v_");
+            b.add(bn);
+            b.push('(');
+            gl_item_at(g, t, l.kids[0], l.kids[1], b, true);
+            b.add(", ");
+            if (pre) {
+                b.add("cl_get_v_");
+                b.add(bn);
+                b.push('(');
+                gl_item_at(g, t, l.kids[0], l.kids[1], b, true);
+                b.add(") + ");
+            }
+            b.add(str.from_c(d));
+            b.push(')');
+            return true;
+        }
+        const char *w = gl_wrap(g, nw);
+        if (pre) {                               // (c = cl_w8(c + 1))
+            b.push('(');
+            gl_expr(g, t, x, b);
+            b.add(" = ");
+            b.add(str.from_c(w));
+            b.push('(');
+            gl_expr(g, t, x, b);
+            b.add(" + ");
+            b.add(str.from_c(d));
+            b.add("))");
+        } else {                                 // cl_post_w8(c, 1): the old value
+            b.add("cl_post_");
+            b.add(str.from_c(w + 3));
+            b.push('(');
+            gl_expr(g, t, x, b);
+            b.add(", ");
+            b.add(str.from_c(d));
+            b.push(')');
+        }
+        return true;
+    }
+
+    // The wrap for narrow kind k (gl_narrow), its helpers written once.
+    const char *gl_wrap(Glsl *g, int k) {
+        if (!g.has_narrow) g.lib.add(str.from_c(GL_NARROW));
+        g.has_narrow = true;
+        return k == 1 ? "cl_w8" : k == 2 ? "cl_wu8" : k == 3 ? "cl_w16" : "cl_wu16";
+    }
+
     // n into b as a value of type target (a variable, a parameter, a return
     // value): converted where C does it and GLSL doesn't (float -> int, an
     // int -> bool, double -> float, ...).
     void gl_expr_to(Glsl *g, Typer *t, ast.Node *n, const Type *target, str.Buf *b) {
+        int nw = gl_narrow(target);
+        if (nw) {                                // a char, a short: wrapped (as C stores it)
+            b.add(str.from_c(gl_wrap(g, nw)));
+            b.add("(int(");
+            gl_expr(g, t, n, b);
+            b.add("))");
+            return;
+        }
         const char *to = target ? gl_scalar(target) : NULL;
         const char *from = to ? gl_scalar_of(g, t, n) : NULL;
         if (to && from && !gl_implicit(from, to)) {
@@ -1661,6 +1798,9 @@ static {
             return;
         case ast.UNARY: {
             str.Str op = t.toks[n.op].text;
+            if ((str.eq(op, "++") || str.eq(op, "--")) && gl_narrow_step(g, t, n.kids[0], op, true, b)) {
+                return;
+            }
             if (str.eq(op, "++") || str.eq(op, "--")) {      // ++a[i].x: its scalar
                 int kw;
                 str.Buf wi = {}, wc = {};
@@ -1687,6 +1827,7 @@ static {
             return;
         }
         case ast.POSTFIX: {
+            if (gl_narrow_step(g, t, n.kids[0], t.toks[n.op].text, false, b)) return;
             int kw;
             str.Buf wi = {}, wc = {};
             defer {
@@ -1773,7 +1914,7 @@ static {
                     b.push('(');
                     gl_item_at(g, t, lhs.kids[0], lhs.kids[1], b, true);
                     b.add(", ");
-                    if (op.len > 1 && g.buf_three[k] == 1) {     // a bool: as C, through int
+                    if (op.len > 1 && g.buf_three[k] == 1 && !g.buf_narrow[k]) {   // a bool: through int
                         b.add("bool(int(cl_get_v_");
                         b.add(bn);
                         b.push('(');
@@ -1783,6 +1924,18 @@ static {
                         b.add(" int(");
                         gl_expr(g, t, y, b);
                         b.add(")))");
+                        return;
+                    }
+                    if (op.len > 1 && g.buf_narrow[k]) {    // a char item: c op e (set wraps)
+                        b.add("cl_get_v_");
+                        b.add(bn);
+                        b.push('(');
+                        gl_item_at(g, t, lhs.kids[0], lhs.kids[1], b, true);
+                        b.add(") ");
+                        b.add(op[0..op.len - 1]);
+                        b.add(" int(");
+                        gl_expr(g, t, y, b);
+                        b.add("))");
                         return;
                     }
                     if (op.len == 1 && g.buf_three[k] == 1) {
@@ -1920,6 +2073,20 @@ static {
                             str.eq(op, "|") || str.eq(op, "^") || str.eq(op, "<<") ||
                             str.eq(op, ">>");
             bool compound = assign && op.len > 1 && !str.eq(op, "@=");
+            if (compound && gl_narrow(xt)) {     // c += e: c = cl_w8(int(c + e))
+                b.push('(');
+                gl_expr(g, t, x, b);
+                b.add(" = ");
+                b.add(str.from_c(gl_wrap(g, gl_narrow(xt))));
+                b.add("(int(");
+                gl_expr(g, t, x, b);
+                b.push(' ');
+                b.add(op[0..op.len - 1]);
+                b.push(' ');
+                gl_expr(g, t, y, b);
+                b.add(")))");
+                return;
+            }
             const char *sx = gl_scalar_of(g, t, x), *sy = gl_scalar_of(g, t, y);
             if (compound && sx && sy) {
                 // x op= e where x op e isn't x's type there (i *= 1.5f, a bool
@@ -2012,6 +2179,11 @@ static {
                     gl_error(g, t.f, n.name, "a slice's .ptr (GPU code has no pointers)");
                     return;
                 }
+                if (g.buf_narrow[k]) {           // packed: its length is pushed
+                    b.add("cl_p.cl_len_");
+                    b.add(g.kfile.tokens[g.buf_param[k]].text);
+                    return;
+                }
                 b.add("uint(v_");
                 b.add(g.kfile.tokens[g.buf_param[k]].text);
                 b.add(".length()");
@@ -2047,6 +2219,13 @@ static {
                 dims.free();
             }
             if (!gl_type(g, t.f, n.first, ty, &tb, &dims)) return;
+            if (gl_narrow(ty)) {                 // (char)x: wrapped
+                b.add(str.from_c(gl_wrap(g, gl_narrow(ty))));
+                b.add("(int(");
+                gl_expr(g, t, v, b);
+                b.add("))");
+                return;
+            }
             b.add(tb);
             b.add(dims);
             b.push('(');
@@ -2054,6 +2233,9 @@ static {
             b.push(')');
             return;
         }
+        case ast.CHAR:                           // 'a': its value
+            b.add_int(gl_char_value(t.toks[n.first].text));
+            return;
         case ast.COMPOUND:
             gl_list(g, t, n.kids[1], expr_type(t, n), b);
             return;
@@ -2534,6 +2716,8 @@ static {
         size_t vn = 0, vc = 0;
         if (base == T_BOOL) {
             leaf.conv = 2;
+        } else if (gl_narrow(t)) {               // a char, a short: an int there
+            leaf.conv = gl_narrow(t) == 1 || gl_narrow(t) == 3 ? 6 : 7;
         } else if (gl_vec(t, &vb, &vn, &vc)) {
             if (vc && vn == 3) {                 // a matrix of vec3 columns: 16 apart there
                 leaf.conv = 3;
@@ -2584,6 +2768,7 @@ static {
         g.buf_param.free();
         g.buf_three.free();
         g.buf_vec.free();
+        g.buf_narrow.free();
         g.push.free();
         g.c.chain.free();
         g.c.open.free();
@@ -2716,7 +2901,10 @@ static {
         size_t n = 0, cols = 0;
         str.Buf vb = {};
         defer vb.free();
-        if (gl_int64(pt)) arg.conv = 0;          // (64 bits there too)
+        if (gl_narrow(pt)) {                     // 1 / 2 bytes here, an int there
+            int nw = gl_narrow(pt);
+            arg.conv = nw == 1 || nw == 3 ? 6 : 7;
+        } else if (gl_int64(pt)) arg.conv = 0;   // (64 bits there too)
         else if (gpu_size_type(pt) || base == T_LONG || base == T_ULONG) arg.conv = 1;   // to 32 bits
         else if (base == T_BOOL) arg.conv = 2;
         else if (gl_vec(pt, &vb, &n, &cols) && cols && n == 3) {
@@ -2807,7 +2995,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
                 ed.free();
             }
             size_t n = 0, cols = 0;
-            int three = 0;
+            int three = 0, narrow = 0;
             str.Buf vt = {};                     // a wrapped item's GLSL type
             defer vt.free();
             if (gl_vec(r.elem, &eb, &n, &cols) && n == 3) {
@@ -2834,7 +3022,13 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
                     info.leaf_count = leaves_out.len - info.leaf_first;
                 }
                 Base eb_base = arith_base(r.elem);
-                if (str.eq(eb, "bool")) {        // 1 byte here, a uint there
+                if (gl_narrow(r.elem)) {         // packed: 4 (2) to a uint there, as here
+                    narrow = gl_narrow(r.elem);
+                    three = 1;
+                    vt.add("int");
+                    eb.clear();
+                    eb.add("uint");
+                } else if (str.eq(eb, "bool")) { // 1 byte here, a uint there
                     three = 1;
                     vt.add("bool");
                     eb.clear();
@@ -2860,7 +3054,69 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             bufs.add(" v_");
             bufs.add(pn);
             bufs.add("[]; };\n");
-            if (three == 1) {                    // bool
+            if (narrow) {                        // 8 / 16-bit: their bytes in uints
+                bool sixteen = narrow >= 3, sgn = narrow == 1 || narrow == 3;
+                const char *shift = sixteen ? "1u" : "2u", *in = sixteen ? "1u" : "3u";
+                const char *bits = sixteen ? "16u" : "8u", *mask = sixteen ? "0xffffu" : "0xffu";
+                helpers.add("int cl_get_v_");
+                helpers.add(pn);
+                helpers.add("(uint i) { uint v = (v_");
+                helpers.add(pn);
+                helpers.add("[i >> ");
+                helpers.add(str.from_c(shift));
+                helpers.add("] >> ((i & ");
+                helpers.add(str.from_c(in));
+                helpers.add(") * ");
+                helpers.add(str.from_c(bits));
+                helpers.add(")) & ");
+                helpers.add(str.from_c(mask));
+                helpers.add("; return ");
+                helpers.add(str.from_c(sgn ? (sixteen ? "int(v << 16u) >> 16" : "int(v << 24u) >> 24") : "int(v)"));
+                helpers.add("; }\n");
+                if (!ro) {
+                    // (its own bits only, with atomics: the uint's other items
+                    // belong to other items, maybe other threads)
+                    helpers.add("int cl_set_v_");
+                    helpers.add(pn);
+                    helpers.add("(uint i, int x) { uint w = i >> ");
+                    helpers.add(str.from_c(shift));
+                    helpers.add(", sh = (i & ");
+                    helpers.add(str.from_c(in));
+                    helpers.add(") * ");
+                    helpers.add(str.from_c(bits));
+                    helpers.add("; atomicAnd(v_");
+                    helpers.add(pn);
+                    helpers.add("[w], ~(");
+                    helpers.add(str.from_c(mask));
+                    helpers.add(" << sh)); atomicOr(v_");
+                    helpers.add(pn);
+                    helpers.add("[w], (uint(x) & ");
+                    helpers.add(str.from_c(mask));
+                    helpers.add(") << sh); return ");
+                    helpers.add(str.from_c(gl_wrap(&g, narrow)));
+                    helpers.add("(x); }\n");
+                    helpers.add("int cl_post_v_");
+                    helpers.add(pn);
+                    helpers.add("(uint i, int d) { int o = cl_get_v_");
+                    helpers.add(pn);
+                    helpers.add("(i); cl_set_v_");
+                    helpers.add(pn);
+                    helpers.add("(i, o + d); return o; }\n");
+                }
+                // its length (the uints don't say it): a push constant
+                g.push_end = (g.push_end + 3) / 4 * 4;
+                GpuArg len_arg = {};
+                len_arg.kind = 4;
+                len_arg.offset = g.push_end;
+                len_arg.arg = k;
+                args_out.push(len_arg);
+                g.push.add("    layout(offset = ");
+                g.push.add_uint(g.push_end);
+                g.push.add(") uint cl_len_");
+                g.push.add(pn);
+                g.push.add(";\n");
+                g.push_end += 4;
+            } else if (three == 1) {             // bool
                 helpers.add("bool cl_get_v_");
                 helpers.add(pn);
                 helpers.add("(uint i) { return v_");
@@ -2929,6 +3185,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             g.buf_three.push(three);
             g.buf_vec.push(str.eq(eb, "int") ? "ivec" : str.eq(eb, "uint") ? "uvec" :
                            str.eq(eb, "double") ? "dvec" : "vec");
+            g.buf_narrow.push(narrow);
             binding++;
             continue;
         }
