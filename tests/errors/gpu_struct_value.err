@@ -1,2 +1,2 @@
-tests/errors/gpu_struct_value.c-l:5:41: error: can't run on the GPU: a value of this type for every item isn't on the GPU yet (numbers, bool, vectors, float matrices and structs of them are; not arrays)
+tests/errors/gpu_struct_value.c-l:5:6: error: can't run on the GPU: its values take more than 128 bytes (Vulkan's push constants)
 tests/errors/gpu_struct_value.c-l:9:5: note: on the GPU because of this gpu.run: k

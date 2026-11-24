@@ -1,0 +1,46 @@
+// needs: gpu
+// Arrays inside a struct value for every item (each item its own push
+// constant: a vec3 array's items are 16 bytes apart there, 12 here).
+// Checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Tap {
+    float w;
+    int at;
+};
+
+struct Filter {
+    float w[3];
+    vec.vec3 dirs[2];
+    struct Tap taps[2];
+    int grid[2][2];
+    bool on;
+};
+
+void apply(size_t i, const float in[..], float out[..], struct Filter f) {
+    float s = 0;
+    for (int k = 0; k < 3; k++) s += f.w[k] * in[(i + (size_t)k) % in.len];
+    for (int k = 0; k < 2; k++) s += f.taps[k].w * in[((size_t)f.taps[k].at + i) % in.len];
+    s += (f.dirs[0] @ f.dirs[1]) + (float)(f.grid[1][0] - f.grid[0][1]);
+    out[i] = f.on ? s : -s;
+}
+
+int main() {
+    float in[8] = {1, 2, 3, 4, 5, 6, 7, 8}, g[8], c[8];
+    struct Filter f = {{0.25f, 0.5f, 0.25f}, {{1, 2, 3}, {4, 5, 6}}, {{2, 1}, {-1, 5}},
+                       {{1, 2}, {30, 4}}, true};
+    bool ran = gpu.run(8, apply, {gpu.INDEX, in, g, f});
+    for (size_t i = 0; i < 8; i++) apply(i, in, c, f);
+    bool same = ran;
+    for (int i = 0; i < 8; i++) {
+        float d = g[i] - c[i];
+        same = same && (d < 0 ? -d : d) <= 1e-5f * (c[i] > 1 ? c[i] : 1);
+    }
+    printf("struct arrays: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (int i = 0; i < 8; i++) printf("%g ", c[i]);
+    printf("\n");
+    gpu.close();
+    return 0;
+}

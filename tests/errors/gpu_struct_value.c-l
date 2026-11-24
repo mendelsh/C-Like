@@ -1,7 +1,7 @@
-// A struct value with an array field for every item: not yet (its
-// items would need another stride there).
+// The values for every item go in Vulkan's push constants: 128 bytes at
+// most (slices have no such limit).
 #import std/gpu
-struct pt { float x, y; float w[3]; };
+struct pt { float x, y; float w[32]; };
 void k(size_t i, float a[..], struct pt p) { a[i] = p.x + p.w[1]; }
 int main() {
     float a[4] = {0};

@@ -644,19 +644,41 @@ static {
             return;
         }
         if (!dims.len && gl_is_struct(want)) {   // a struct: each field, as its type
-            b.add(ty);
-            b.push('(');
+            // the item for each field: in order, or .name = (C's rule: the
+            // ones after it go on from there)
+            ast.Node *slot[64] = {};
             str.Str name;
-            size_t k = 0;
-            for (; field_name_at(r, k, &name); k++) {
-                if (k) b.add(", ");
-                Type *ft = field_type(r, name);
-                ast.Node *it = k < items.kids.len ? items.kids[k] : NULL;
-                if (it && it.kind == ast.DESIGNATED) {
-                    gl_error(g, t.f, it.first, "a { } with .field = (not on the GPU yet: the "
-                             "fields in order)");
+            size_t nf = 0;
+            while (nf < 64 && field_name_at(r, nf, &name)) nf++;
+            size_t next = 0;
+            for (size_t j = 0; j < items.kids.len; j++) {
+                ast.Node *it = items.kids[j];
+                if (it.kind == ast.DESIGNATED) {
+                    size_t d = it.first;
+                    size_t at = text.is_punct(&t.toks[d], ".") && it.op == d + 2 ?
+                                field_number(r, t.toks[d + 1].text) : str.NONE;
+                    if (at == str.NONE || at >= nf) {
+                        gl_error(g, t.f, it.first, "this .field = isn't one of the struct's (or "
+                                 ".a.b =: not on the GPU yet)");
+                        return;
+                    }
+                    slot[at] = it.kids[0];
+                    next = at + 1;
+                    continue;
+                }
+                if (next >= nf) {
+                    gl_error(g, t.f, items.first, "more items than the struct has fields");
                     return;
                 }
+                slot[next++] = it;
+            }
+            b.add(ty);
+            b.push('(');
+            size_t k = 0;
+            for (; k < nf && field_name_at(r, k, &name); k++) {
+                if (k) b.add(", ");
+                Type *ft = field_type(r, name);
+                ast.Node *it = slot[k];
                 g.dbl = gl_dbl_type(ft);
                 if (!it) {
                     if (!gl_zero(g, t.f, items.first, ft, b)) return;
@@ -670,10 +692,6 @@ static {
                 } else {
                     gl_expr(g, t, it, b);
                 }
-            }
-            if (items.kids.len > k) {
-                gl_error(g, t.f, items.first, "more items than the struct has fields");
-                return;
             }
             b.push(')');
             return;
@@ -692,10 +710,69 @@ static {
             Type *args[2] = {m.args[1], m.args[2]};
             col = std_vec_type(m, "vec", args[0..2]);
         }
+        if (inner) {                             // an array: [k] = items, the rest zero
+            size_t n = 0;                        // (its size, from "[n]")
+            size_t close = 1;
+            while (close < dims.len && dims[close] != ']') close++;
+            bool whole = close > 1;
+            for (size_t i = 1; i < close; i++) {
+                if (dims[i] < '0' || dims[i] > '9') whole = false;
+                else n = n * 10 + (size_t)(dims[i] - '0');
+            }
+            if (!whole || n > 4096) {
+                gl_error(g, t.f, items.first, "a { } of an array whose size isn't a number here");
+                return;
+            }
+            ast.Node **slot = calloc(n ? n : 1, sizeof(ast.Node *));
+            defer free(slot);
+            size_t next = 0;
+            for (size_t j = 0; j < items.kids.len; j++) {
+                ast.Node *it = items.kids[j];
+                if (it.kind == ast.DESIGNATED) {
+                    size_t d = it.first;
+                    size_t at = str.NONE;
+                    if (text.is_punct(&t.toks[d], "[") && it.op == d + 3 &&
+                        t.toks[d + 1].kind == text.NUMBER) {
+                        at = (size_t)strtoull(t.toks[d + 1].text.ptr, NULL, 0);
+                    }
+                    if (at == str.NONE || at >= n) {
+                        gl_error(g, t.f, it.first, "this [k] = needs a number in the array "
+                                 "here (on the GPU)");
+                        return;
+                    }
+                    slot[at] = it.kids[0];
+                    next = at + 1;
+                    continue;
+                }
+                if (next >= n) {
+                    gl_error(g, t.f, it.first, "more items than the array has");
+                    return;
+                }
+                slot[next++] = it;
+            }
+            for (size_t k = 0; k < n; k++) {
+                if (k) b.add(", ");
+                ast.Node *it = slot[k];
+                if (!it) {
+                    if (!gl_zero(g, t.f, items.first, inner, b)) return;
+                } else if (it.kind == ast.INIT_LIST) {
+                    gl_list(g, t, it, inner, b);
+                } else {
+                    gl_expr(g, t, it, b);
+                }
+            }
+            b.push(')');
+            return;
+        }
         for (size_t k = 0; k < items.kids.len; k++) {
             if (k) b.add(", ");
             ast.Node *it = items.kids[k];
-            if (it.kind == ast.INIT_LIST) gl_list(g, t, it, inner ? inner : col, b);
+            if (it.kind == ast.DESIGNATED) {
+                gl_error(g, t.f, it.first, "a designated item in a vector's or matrix's { } "
+                         "(on the GPU: the items in order)");
+                return;
+            }
+            if (it.kind == ast.INIT_LIST) gl_list(g, t, it, col, b);
             else gl_expr(g, t, it, b);
         }
         b.push(')');
@@ -1624,6 +1701,8 @@ static {
     }
 
     bool gl_push_member(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg);
+    bool gl_push_part(Glsl *g, program.File *f, size_t p, Type *ft, str.Buf *member, char *path,
+                      size_t path_len, size_t arg_k, [GpuArg]list.List *args_out, str.Buf *call);
     bool gl_push_member_named(Glsl *g, program.File *f, size_t p, Type *pt, GpuArg *arg,
                               str.Str member);
 
@@ -1649,27 +1728,73 @@ static {
                 gl_error(g, f, p, "a struct value nested too deep for clc here");
                 return false;
             }
-            bool ok;
-            if (gl_is_struct(ft)) {
-                ok = gl_push_struct(g, f, p, ft, member, path, path_len + (size_t)pl, arg_k,
-                                    args_out, call);
-            } else {
-                GpuArg info = {};
-                info.arg = arg_k;
-                memcpy(info.path, path, path_len + (size_t)pl + 1);
-                // the member's name: as gl_push_member writes it
-                ok = gl_push_member_named(g, f, p, ft, &info, *member);
-                if (ok) {
-                    args_out.push(info);
-                    call.add("cl_p.");
-                    call.add(*member);
-                }
-            }
+            bool ok = gl_push_part(g, f, p, ft, member, path, path_len + (size_t)pl, arg_k,
+                                   args_out, call);
             path[path_len] = '\0';
             member.len = ml;
             if (!ok) return false;
         }
         call.push(')');
+        return true;
+    }
+
+    // A part of a struct value (at path): a struct, an array (each item
+    // its own member, put together as float[3](...)), or one value.
+    bool gl_push_part(Glsl *g, program.File *f, size_t p, Type *ft, str.Buf *member, char *path,
+                      size_t path_len, size_t arg_k, [GpuArg]list.List *args_out, str.Buf *call) {
+        if (gl_is_struct(ft)) {
+            return gl_push_struct(g, f, p, ft, member, path, path_len, arg_k, args_out, call);
+        }
+        Type *r = real(ft);
+        if (r && r.kind == TY_ARRAY) {
+            str.Buf tb = {}, dims = {};
+            defer {
+                tb.free();
+                dims.free();
+            }
+            if (!gl_type(g, f, p, ft, &tb, &dims)) return false;
+            size_t n = 0, close = 1;             // its size: the first [n]
+            while (close < dims.len && dims[close] != ']') close++;
+            bool whole = close > 1;
+            for (size_t i = 1; i < close; i++) {
+                if (dims[i] < '0' || dims[i] > '9') whole = false;
+                else n = n * 10 + (size_t)(dims[i] - '0');
+            }
+            if (!whole || n > 32) {
+                gl_error(g, f, p, "an array in a value for every item with a size clc can't "
+                         "see here (or more than 32 items)");
+                return false;
+            }
+            call.add(tb);
+            call.add(dims);
+            call.push('(');
+            for (size_t k = 0; k < n; k++) {
+                if (k) call.add(", ");
+                size_t ml = member.len;
+                member.push('_');
+                member.add_uint(k);
+                int pl = snprintf(path + path_len, 96 - path_len, "[%zu]", k);
+                if (pl < 0 || path_len + (size_t)pl >= 95) {
+                    gl_error(g, f, p, "a struct value nested too deep for clc here");
+                    return false;
+                }
+                bool ok = gl_push_part(g, f, p, r.elem, member, path, path_len + (size_t)pl, arg_k,
+                                       args_out, call);
+                path[path_len] = '\0';
+                member.len = ml;
+                if (!ok) return false;
+            }
+            call.push(')');
+            return true;
+        }
+        GpuArg info = {};
+        info.arg = arg_k;
+        memcpy(info.path, path, path_len + 1);
+        // the member's name: as gl_push_member writes it
+        if (!gl_push_member_named(g, f, p, ft, &info, *member)) return false;
+        args_out.push(info);
+        call.add("cl_p.");
+        call.add(*member);
         return true;
     }
 

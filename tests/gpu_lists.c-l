@@ -1,0 +1,46 @@
+// needs: gpu
+// { } lists in GPU code: .field = and [k] = items, fewer items than an
+// array has (the rest zero), as in C. Checked against the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Light {
+    vec.vec3 at;
+    float power;
+    int kind;
+    bool on;
+};
+
+float shine(struct Light l, vec.vec3 p) {
+    vec.vec3 d = l.at - p;
+    return l.on ? l.power / (1 + d @ d) + (float)l.kind : 0;
+}
+
+void k(size_t i, float out[..]) {
+    float x = (float)i;
+    struct Light a = {.power = 2, .at = {x, 0, 0}};          // (kind 0, on false)
+    struct Light b = {{0, x, 1}, .kind = 3, true};          // (on after kind)
+    struct Light c = {.on = true, .power = x};
+    float w[5] = {1, [3] = x, 7};                           // 1, 0, 0, x, 7
+    int few[4] = {9};                                       // 9, 0, 0, 0
+    vec.vec3 here = {1, 1, 1};
+    out[i] = shine(a, here) + shine(b, here) + shine(c, here) + w[3] * w[4] + w[1] +
+             (float)(few[0] + few[3]);
+}
+
+int main() {
+    float g[6], c[6];
+    bool ran = gpu.run(6, k, {gpu.INDEX, g});
+    for (size_t i = 0; i < 6; i++) k(i, c);
+    bool same = ran;
+    for (int i = 0; i < 6; i++) {
+        float d = g[i] - c[i];
+        same = same && (d < 0 ? -d : d) <= 1e-5f * (c[i] > 1 ? c[i] : 1);
+    }
+    printf("lists: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (int i = 0; i < 6; i++) printf("%g ", c[i]);
+    printf("\n");
+    gpu.close();
+    return 0;
+}
