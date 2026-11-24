@@ -1,0 +1,1 @@
+tests/errors/gpu_store_value.c-l:5:15: error: gpu.store needs a slice (or an array): what goes to the GPU

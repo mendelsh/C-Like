@@ -539,10 +539,90 @@ static {
 
 }
 
+// gpu.store(a), gpu.load(a), gpu.drop(a): written as std/gpu's store_now
+// (a's slice, sizeof its item, its conversion: only clc knows int64_t from
+// long, size_t from unsigned long). false if n isn't one.
+bool gpu_store_call(Typer *w, ast.Node *n) {
+    ast.Node *callee = n.kids[0];
+    if (callee.kind != ast.NAME) return false;
+    str.Str ct = w.toks[callee.first].text;
+    const char *which = NULL;
+    static const char *const names[] = {"store", "load", "drop", NULL};
+    for (size_t k = 0; names[k] && !which; k++) {
+        size_t nl = strlen(names[k]);
+        if (ct.len >= nl && str.eq(ct[ct.len - nl..ct.len], str.from_c(names[k])) &&
+            gpu_name(w.f, callee.first, names[k])) {
+            which = names[k];
+        }
+    }
+    if (!which) return false;
+    for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
+    if (w.print) return true;
+    char msg[300];
+    if (n.kids.len != 2) {
+        snprintf(msg, sizeof msg, "gpu.%s takes one slice (or an array): gpu.%s(a)", which, which);
+        error_w(w, callee.first, msg);
+        return true;
+    }
+    ast.Node *a = n.kids[1];
+    Type *at = expr_type(w, a);
+    Type *r = real(at);
+    Type *elem = r && (r.kind == TY_SLICE || r.kind == TY_ARRAY) ? r.elem : NULL;
+    if (!elem) {
+        snprintf(msg, sizeof msg, "gpu.%s needs a slice (or an array): what goes to the GPU", which);
+        error_w(w, a.first, msg);
+        return true;
+    }
+    const char *bad = gpu_type_problem(elem, false);
+    if (!bad && gl_is_struct(elem)) bad = "a struct (a slice of structs isn't on the GPU yet)";
+    if (!bad && real(elem) && real(elem).kind == TY_ARRAY) bad = "an array (a slice of arrays isn't on the GPU yet)";
+    if (bad) {
+        snprintf(msg, sizeof msg, "gpu.%s: its items are %s", which, bad);
+        error_w(w, a.first, msg);
+        return true;
+    }
+    // the conversion, as gpu_glsl's for a slice parameter
+    int conv = 0;
+    str.Buf vb = {};
+    defer vb.free();
+    size_t vn = 0, vc = 0;
+    Base eb = arith_base(elem);
+    if (gl_vec(elem, &vb, &vn, &vc)) conv = 0;
+    else if (eb == T_BOOL) conv = 2;
+    else if (!gl_int64(elem) && (gl_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
+        conv = base_signed(eb) || gpu_size_type(elem) == 2 ? 4 : 1;
+    }
+    Type *st = slice_of(elem);
+    if (!st) {
+        error_w(w, a.first, "a type clc can't work out here");
+        return true;
+    }
+    char cname[48];
+    snprintf(cname, sizeof cname, "cl_module_std_gpu_%s_now", which);
+    tw_set(w, callee.first, cname);
+    slice_from(w, a, st, false);                 // an array: a slice
+    TText open = {}, close = {};
+    defer {
+        open.text.free();
+        close.text.free();
+    }
+    tt_add(&open, "(");
+    tt_type(&open, array(st));
+    tt_add(&open, "){");
+    tt_add(&close, "}, sizeof(");
+    tt_type(&close, elem);
+    tt_add(&close, "), ");
+    close.text.add_int(conv);
+    wrap_typed(w, a.first, &open, NULL);
+    wrap_typed(w, a.last, NULL, &close);
+    return true;
+}
+
 // gpu.run(n, f, { ... }): checked and written as std/gpu's launch. false
 // if n isn't one (true: done, its parts too).
 bool gpu_run_call(Typer *w, ast.Node *n) {
     ast.Node *callee = n.kids[0];
+    if (gpu_store_call(w, n)) return true;
     // gpu.run(n, f, { }); gpu.add(&b, n, f, { }); b.add(n, f, { }) (b a gpu.Batch)
     int form = -1;
     str.Str ct = w.toks[callee.first].text;      // (its text first: cheap)

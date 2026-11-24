@@ -1,0 +1,8 @@
+before load: old here
+100 runs: the GPU's = the CPU's
+stored again: the GPU's = the CPU's
+bool, size_t: ran; 0/1 1/3 0/3 1/5 1/6 0/6 a: 2 8
+load, not stored: 0 (gpu.load: this slice isn't stored on the GPU (gpu.store it first))
+a part of a stored one: 0 (a slice that shares items with a stored one (gpu.store) but isn't it (give the stored one, or drop it))
+after drop: 1 (-2, copied as before)
+drop, not stored: 1

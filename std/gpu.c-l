@@ -517,6 +517,7 @@ static {
     typedef VkResult (*PfnResetFences)(VkDevice, uint32_t, const VkFence *);
     typedef VkResult (*PfnWaitForFences)(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
     typedef VkResult (*PfnQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
+    typedef VkResult (*PfnQueueWaitIdle)(VkQueue);
 
     struct Vk {
         PfnGetInstanceProcAddr GetInstanceProcAddr;
@@ -569,6 +570,7 @@ static {
         PfnResetFences ResetFences;
         PfnWaitForFences WaitForFences;
         PfnQueueSubmit QueueSubmit;
+        PfnQueueWaitIdle QueueWaitIdle;
     };
 
     // A kernel made into a pipeline (once).
@@ -819,6 +821,7 @@ static {
         DEVICE_FN(ResetFences);
         DEVICE_FN(WaitForFences);
         DEVICE_FN(QueueSubmit);
+        DEVICE_FN(QueueWaitIdle);
         vk.GetDeviceQueue(dev, family, 0, &queue);
         VkCommandPoolCreateInfo pci = {};
         pci.sType = ST_COMMAND_POOL_CREATE_INFO;
@@ -1092,7 +1095,37 @@ static {
         Mem on;                      // what the runs use (while submitted)
         Mem stage;                   // staging: what this program sees; else none
         size_t bytes;                // its size there
+        bool stored;                 // on is a stored slice's (gpu.store): not
+                                     // copied, not freed by the batch
     };
+
+    // A slice stored on the GPU (gpu.store): its buffer stays there; runs
+    // use it in place.
+    struct Stored {
+        void *ptr;
+        size_t len;
+        size_t size;                 // its item's size here
+        int conv;
+        Mem on;
+        size_t bytes;
+    };
+
+    typedef [Stored]list.List Storeds;
+    Storeds stored;
+
+    // The stored slice that is (ptr, len), or -1; *overlap: one that
+    // shares items with it but isn't it.
+    int stored_at(void *ptr, size_t len, size_t size, bool *overlap) {
+        *overlap = false;
+        const unsigned char *lo = ptr, *hi = lo + len * size;
+        for (size_t i = 0; i < stored.len; i++) {
+            Stored *sd = &stored[i];
+            if (sd.ptr == ptr && sd.len == len) return (int)i;
+            const unsigned char *slo = sd.ptr, *shi = slo + sd.len * sd.size;
+            if (len && sd.len && lo < shi && slo < hi) *overlap = true;
+        }
+        return -1;
+    }
 
     // One recorded gpu.add.
     struct Run {
@@ -1142,9 +1175,10 @@ static {
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             if (alive) {
-                mem_put(&sl.on);
+                if (!sl.stored) mem_put(&sl.on);     // (a stored one stays)
                 mem_put(&sl.stage);
             }
+            sl.stored = false;
             sl.on = (Mem){};
             sl.stage = (Mem){};
         }
@@ -1241,6 +1275,20 @@ static {
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             sl.bytes = sl.len * item_size(sl.size, sl.conv);
+            bool overlap;
+            int sd = stored_at(sl.ptr, sl.len, sl.size, &overlap);
+            if (sd >= 0) {                       // stored: its buffer, in place
+                if (stored[(size_t)sd].size != sl.size || stored[(size_t)sd].conv != sl.conv) {
+                    return fail("a stored slice (gpu.store) given to a run as another type");
+                }
+                sl.on = stored[(size_t)sd].on;
+                sl.stored = true;
+                continue;
+            }
+            if (overlap) {
+                return fail("a slice that shares items with a stored one (gpu.store) but isn't "
+                            "it (give the stored one, or drop it)");
+            }
             int seen = sl.write ? MEM_BACK : MEM_UP;
             if (!mem_get(staging ? MEM_GPU : seen, sl.bytes, &sl.on)) return false;
             if (staging && !mem_get(seen, sl.bytes, &sl.stage)) return false;
@@ -1314,7 +1362,7 @@ static {
         if (staging) {                           // the slices to the GPU's memory
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
-                if (!sl.bytes) continue;
+                if (!sl.bytes || sl.stored) continue;
                 VkBufferCopy bc = {0, 0, sl.bytes};
                 vk.CmdCopyBuffer(cmd, sl.stage.buf, sl.on.buf, 1, &bc);
             }
@@ -1379,7 +1427,7 @@ static {
                                   0, NULL);
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
-                if (!sl.write || !sl.bytes) continue;
+                if (!sl.write || !sl.bytes || sl.stored) continue;
                 VkBufferCopy bc = {0, 0, sl.bytes};
                 vk.CmdCopyBuffer(cmd, sl.on.buf, sl.stage.buf, 1, &bc);
             }
@@ -1411,10 +1459,76 @@ static {
         if (r) return fail_vk("the GPU didn't finish (lost?)", r);
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
+            if (sl.stored) continue;             // (it stays there: gpu.load brings it)
             void *map = staging ? sl.stage.map : sl.on.map;
             if (sl.write && sl.bytes) copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, false);
         }
         return true;
+    }
+
+    // gpu.store / load: one copy between buffers, waited for
+    VkCommandBuffer copy_cmd;
+    VkFence copy_fence;
+    unsigned copy_gen;
+
+    bool copy_now(VkBuffer from, VkBuffer to, size_t bytes) {
+        VkResult r;
+        if (!copy_cmd || copy_gen != gen) {
+            VkCommandBufferAllocateInfo cai = {};
+            cai.sType = ST_COMMAND_BUFFER_ALLOCATE_INFO;
+            cai.commandPool = pool;
+            cai.commandBufferCount = 1;
+            r = vk.AllocateCommandBuffers(dev, &cai, &copy_cmd);
+            if (r) return fail_vk("the GPU: no command buffer", r);
+            VkFenceCreateInfo fci = {};
+            fci.sType = ST_FENCE_CREATE_INFO;
+            r = vk.CreateFence(dev, &fci, NULL, &copy_fence);
+            if (r) {
+                vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);
+                copy_cmd = NULL;
+                return fail_vk("the GPU: no fence", r);
+            }
+            copy_gen = gen;
+        }
+        vk.ResetCommandBuffer(copy_cmd, 0);
+        VkCommandBufferBeginInfo cbi = {};
+        cbi.sType = ST_COMMAND_BUFFER_BEGIN_INFO;
+        cbi.flags = BEGIN_ONE_TIME;
+        r = vk.BeginCommandBuffer(copy_cmd, &cbi);
+        if (r) return fail_vk("the GPU: no commands", r);
+        VkBufferCopy bc = {0, 0, bytes};
+        vk.CmdCopyBuffer(copy_cmd, from, to, 1, &bc);
+        VkMemoryBarrier mb = {};
+        mb.sType = ST_MEMORY_BARRIER;
+        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        mb.dstAccessMask = ACCESS_HOST_READ | ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST | PIPE_STAGE_COMPUTE, 0, 1,
+                              &mb, 0, NULL, 0, NULL);
+        r = vk.EndCommandBuffer(copy_cmd);
+        if (r) return fail_vk("the GPU: the commands didn't end", r);
+        VkSubmitInfo sub = {};
+        sub.sType = ST_SUBMIT_INFO;
+        sub.commandBufferCount = 1;
+        sub.pCommandBuffers = &copy_cmd;
+        r = vk.QueueSubmit(queue, 1, &sub, copy_fence);
+        if (r) return fail_vk("the GPU didn't take the copy", r);
+        r = vk.WaitForFences(dev, 1, &copy_fence, 1, ~(uint64_t)0);
+        vk.ResetFences(dev, 1, &copy_fence);
+        if (r) return fail_vk("the GPU didn't finish the copy (lost?)", r);
+        return true;
+    }
+
+    // The stored slice's items between here and there (there: here to the
+    // GPU).
+    bool stored_copy(Stored *sd, bool there) {
+        if (!sd.bytes) return true;
+        Mem stage = {};
+        if (!mem_get(there ? MEM_UP : MEM_BACK, sd.bytes, &stage)) return false;
+        if (there) copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, true);
+        bool ok = there ? copy_now(stage.buf, sd.on.buf, sd.bytes) : copy_now(sd.on.buf, stage.buf, sd.bytes);
+        if (ok && !there) copy_items(stage.map, sd.ptr, sd.len, sd.size, sd.conv, false);
+        mem_put(&stage);
+        return ok;
     }
 
     // gpu.run's own batch (kept: its command buffer, fence)
@@ -1544,6 +1658,83 @@ void free(Batch *b) {
     b.state = NULL;
 }
 
+// --- slices stored on the GPU ---
+//
+//     gpu.store(pos);      // copies pos to the GPU now; it stays there
+//     for (int f = 0; f < 1000; f++)
+//         gpu.run(n, step, {gpu.INDEX, pos, vel});   // pos isn't copied in or out
+//     gpu.load(pos);       // copies it back here now (it stays there too)
+//     pos[0] = start;
+//     gpu.store(pos);      // changed here: store it again
+//     gpu.drop(pos);       // frees the GPU's copy (no copy back: load first)
+//
+// Between store and load, pos here is old: the runs change the GPU's copy
+// only. A stored slice is found by its place and length: give the runs
+// the same slice (a part of it, or another slice sharing its items, is an
+// error), and drop it before its memory is freed. Each waits for the GPU
+// to finish what it runs first. false (gpu.why() says why) if it can't.
+
+// What clc writes gpu.store(a) as: a's slice, its item's size and
+// conversion (Param.conv; clc knows the item's type).
+bool store_now(void *slice, size_t size, int conv) {
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    if (!start()) return false;
+    vk.QueueWaitIdle(queue);
+    bool overlap;
+    int at = stored_at(sv.ptr, sv.len, size, &overlap);
+    if (at < 0 && overlap) {
+        return fail("gpu.store: this slice shares items with a stored one but isn't it (drop that "
+                    "one first)");
+    }
+    if (at >= 0 && (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv)) {
+        return fail("gpu.store: this slice is stored as another type (drop it first)");
+    }
+    if (at < 0) {
+        Stored sd = {};
+        sd.ptr = sv.ptr;
+        sd.len = sv.len;
+        sd.size = size;
+        sd.conv = conv;
+        sd.bytes = sv.len * item_size(size, conv);
+        // (in the GPU's own memory on every GPU: the runs use it most)
+        if (!mem_get(MEM_GPU, sd.bytes, &sd.on)) return false;
+        stored.push(sd);
+        at = (int)stored.len - 1;
+    }
+    return stored_copy(&stored[(size_t)at], true);
+}
+
+// What clc writes gpu.load(a) as (like store_now).
+bool load_now(void *slice, size_t size, int conv) {
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    bool overlap;
+    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    if (at < 0) return fail("gpu.load: this slice isn't stored on the GPU (gpu.store it first)");
+    if (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv) {
+        return fail("gpu.load: this slice is stored as another type");
+    }
+    vk.QueueWaitIdle(queue);
+    return stored_copy(&stored[(size_t)at], false);
+}
+
+// What clc writes gpu.drop(a) as (like store_now). (Not stored: nothing.)
+bool drop_now(void *slice, size_t size, int conv) {
+    (void)size;
+    (void)conv;
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    bool overlap;
+    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    if (at < 0) return true;
+    vk.QueueWaitIdle(queue);
+    mem_put(&stored[(size_t)at].on);
+    stored[(size_t)at] = stored[stored.len - 1];
+    stored.len--;
+    return true;
+}
+
 // What clc writes a gpu.run call as: the sizes (n, 1, 1; w, h, 1; w, h,
 // d), args[k] points at argument k (NULL for gpu.X, Y, Z), each converted
 // to its parameter's type; k says what each is. A batch of one: add,
@@ -1575,7 +1766,14 @@ const char *device(void) {
 void close(void) {
     free(&one);
     if (ready) {
+        vk.QueueWaitIdle(queue);
         for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
+        for (size_t i = 0; i < stored.len; i++) mem_destroy(&stored[i].on);
+        if (copy_cmd && copy_gen == gen) {
+            vk.DestroyFence(dev, copy_fence, NULL);
+            vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);
+        }
+        copy_cmd = NULL;
         for (size_t i = 0; i < pipes.len; i++) {
             vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
             vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);
@@ -1589,6 +1787,7 @@ void close(void) {
     pipes = list.free(pipes);
     kept = list.free(kept);
     kept_bytes = 0;
+    stored = list.free(stored);
     gen++;
     instance = NULL;
     dev = NULL;
@@ -1599,6 +1798,12 @@ void close(void) {
 // gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):
 // clc writes each call as launch(...) (above).
 bool run(size_t n, ...);
+
+// gpu.store(a), gpu.load(a), gpu.drop(a): clc writes them as store_now,
+// load_now, drop_now (above).
+bool store(void *a, ...);
+bool load(void *a, ...);
+bool drop(void *a, ...);
 
 // gpu.add(&b, n, f, { ... }) (or b.add(n, f, { ... })): clc writes each as
 // add_launch(...) (above), so this never runs. (A body: b.add needs one.)

@@ -1,0 +1,81 @@
+// needs: gpu
+// Slices stored on the GPU: gpu.store copies there and it stays, runs use
+// it in place, gpu.load copies back, gpu.drop frees it. Checked against
+// the CPU.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+void step(size_t i, vec.vec3 pos[..], const vec.vec3 vel[..], float dt) {
+    pos[i] += vel[i] * dt;
+}
+
+void flip(size_t i, bool on[..], size_t count[..]) {
+    on[i] = !on[i];
+    count[i] += on[i] ? 1 : 0;
+}
+
+void twice(size_t i, float a[..]) {
+    a[i] *= 2;
+}
+
+bool same3(const vec.vec3 a[..], const vec.vec3 b[..]) {
+    for (size_t i = 0; i < a.len; i++) {
+        vec.vec3 d = a[i] - b[i];
+        if (d.x * d.x + d.y * d.y + d.z * d.z > 1e-8f) return false;
+    }
+    return true;
+}
+
+int main() {
+    enum { N = 300 };
+    vec.vec3 pos[N], c_pos[N], vel[N];
+    for (int i = 0; i < N; i++) {
+        pos[i] = c_pos[i] = (vec.vec3){(float)i, 0, 0};
+        vel[i] = (vec.vec3){0.5f, (float)(i % 7), -1};
+    }
+    bool ok = gpu.store(pos) && gpu.store(vel);
+    for (int f = 0; f < 100 && ok; f++) ok = gpu.run(N, step, {gpu.INDEX, pos, vel, 0.01f});
+    for (int f = 0; f < 100; f++) {
+        for (size_t i = 0; i < N; i++) step(i, c_pos, vel, 0.01f);
+    }
+    printf("before load: %s\n", pos[5].x == 5 ? "old here" : "changed here?");
+    ok = ok && gpu.load(pos);
+    printf("100 runs: %s\n", !ok ? gpu.why() : same3(pos, c_pos) ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // changed here, stored again
+    for (int i = 0; i < N; i++) pos[i] = c_pos[i] = (vec.vec3){0, 0, (float)i};
+    ok = gpu.store(pos) && gpu.run(N, step, {gpu.INDEX, pos, vel, 1.0f}) && gpu.load(pos);
+    for (size_t i = 0; i < N; i++) step(i, c_pos, vel, 1.0f);
+    printf("stored again: %s\n", !ok ? gpu.why() : same3(pos, c_pos) ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // converted items (bool: a uint there, size_t: 4 bytes), in a batch
+    bool on[6] = {true, false, true, false, false, true};
+    size_t count[6] = {0, 1, 2, 3, 4, 5};
+    gpu.store(on);
+    gpu.store(count);
+    gpu.Batch b = {};
+    for (int k = 0; k < 3; k++) b.add(6, flip, {gpu.INDEX, on, count});
+    float a[4] = {1, 2, 3, 4};               // (not stored: copied as before)
+    b.add(4, twice, {gpu.INDEX, a});
+    ok = b.submit() && b.wait() && gpu.load(on) && gpu.load(count);
+    b.free();
+    printf("bool, size_t: %s; ", !ok ? gpu.why() : "ran");
+    for (int i = 0; i < 6; i++) printf("%d/%zu ", on[i], count[i]);
+    printf("a: %g %g\n", a[0], a[3]);
+
+    // what can go wrong
+    gpu.drop(on);
+    float lone[3] = {1, 2, 3};
+    ok = gpu.load(lone);
+    printf("load, not stored: %d (%s)\n", ok, gpu.why());
+    float part[..] = (float[..]){&pos[0].x, 6};
+    ok = gpu.run(6, twice, {gpu.INDEX, part});
+    printf("a part of a stored one: %d (%s)\n", ok, gpu.why());
+    gpu.drop(pos);
+    ok = gpu.run(6, twice, {gpu.INDEX, part});
+    printf("after drop: %d (%g, copied as before)\n", ok, pos[0].z);
+    printf("drop, not stored: %d\n", gpu.drop(lone));
+    gpu.close();                             // (frees what is stored too)
+    return 0;
+}

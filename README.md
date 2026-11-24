@@ -206,6 +206,11 @@ b.add(n, sharpen, {gpu.INDEX, tmp, out});          // tmp stays on the GPU
 b.submit();                                        // starts them, returns at once
 b.wait();                                          // waits, copies back (false: gpu.why())
 b.free();
+
+gpu.store(pos);                                    // copies pos there now; it stays
+gpu.run(n, step, {gpu.INDEX, pos, vel});           // pos isn't copied in or out
+gpu.load(pos);                                     // copies it back now
+gpu.drop(pos);                                     // frees the GPU's copy
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

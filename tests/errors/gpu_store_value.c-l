@@ -1,0 +1,7 @@
+// gpu.store takes a slice (or an array): what goes to the GPU.
+#import std/gpu
+int main() {
+    float x = 1;
+    gpu.store(x);
+    return 0;
+}
