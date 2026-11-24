@@ -1028,6 +1028,27 @@ static {
             return expr_type(w, n.kids[0]);
         case ast.INSTANCE:                           // [int]max as a value
             return version_function_type(w, n);
+        case ast.GENERIC: {                          // _Generic(x, float: f, default: g)
+            // the case for x's type (after its conversions: (x) + 0 is
+            // usual), else default's (std/math's sqrt(x) is one)
+            if (!n.kids.len) return t;
+            Type *ct = expr_type(w, n.kids[0]);
+            if (!ct || unknown(ct)) return t;
+            ast.Node *fallback = NULL;
+            for (size_t k = 1; k < n.kids.len; k++) {
+                ast.Node *c = n.kids[k];
+                if (c.kind != ast.GENERIC_CASE || !c.kids.len) continue;
+                if (c.kids.len == 1) {               // default: a
+                    fallback = c.kids[0];
+                    continue;
+                }
+                Type *ty = written(w.f, c.kids[0].first, c.kids[0].last + 1);
+                if (ty && same_c(without_top_const(ty), without_top_const(decay(ct)))) {
+                    return expr_type(w, c.kids[1]);
+                }
+            }
+            return fallback ? expr_type(w, fallback) : t;
+        }
         case ast.CALL: {
             ast.Node *callee = n.kids[0];
             ast.Node *def;

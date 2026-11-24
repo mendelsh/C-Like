@@ -6,6 +6,7 @@
 #
 #   make             build/clc
 #   make test        all tests (also: clc compiles itself to the same C)
+#   make examples    the programs in examples/ (examples/nbody: N bodies on the GPU)
 #   make bootstrap   bootstrap/clc.c written again from clc/ (do it now and
 #                    then, when the language clc is written in changes)
 
@@ -37,6 +38,13 @@ build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l $(BIN)
 test: build/runtests
 	build/runtests
 
+# examples/: each program built (not run: some need a GPU); examples/nbody
+# then runs as examples/nbody [bodies] [steps]
+EXAMPLES := $(patsubst %.c-l,%,$(wildcard examples/*.c-l))
+examples: $(EXAMPLES)
+examples/%: examples/%.c-l $(BIN)
+	CLC_HOME=. $(BIN) -O2 -o $@ $<
+
 # bootstrap/ from the current sources, by the current compiler (the #line
 # paths of std/ without this folder: the file is the same everywhere)
 bootstrap: $(BIN)
@@ -46,4 +54,4 @@ bootstrap: $(BIN)
 clean:
 	rm -rf build
 
-.PHONY: test clean bootstrap
+.PHONY: test clean bootstrap examples

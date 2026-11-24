@@ -1,0 +1,48 @@
+// needs: gpu
+// std/math's sin, cos, ..., log2, atan2 on the CPU (C's) and on the GPU
+// (GLSL's): the same within the GPU's own precision (1e-5 here; asin,
+// acos, atan, atan2 5e-4: Vulkan allows them 4096 ulp).
+#import std/gpu
+#import std/math
+#include <stdio.h>
+
+void curves(size_t i, const float x[..], float out[..]) {
+    float v = x[i];
+    float p = math.abs(v) + 0.5f;
+    out[14 * i + 0] = math.sin(v);
+    out[14 * i + 1] = math.cos(v);
+    out[14 * i + 2] = math.tan(v * 0.3f);
+    out[14 * i + 3] = math.asin(v / 4);
+    out[14 * i + 4] = math.acos(v / 4);
+    out[14 * i + 5] = math.atan(v);
+    out[14 * i + 6] = math.atan2(v, 1.5f - v);
+    out[14 * i + 7] = math.sinh(v / 2);
+    out[14 * i + 8] = math.cosh(v / 2);
+    out[14 * i + 9] = math.tanh(v);
+    out[14 * i + 10] = math.exp(v / 2);
+    out[14 * i + 11] = math.exp2(v);
+    out[14 * i + 12] = math.log(p);
+    out[14 * i + 13] = math.log2(p);
+}
+
+int main() {
+    float x[6] = {-3, -1.25f, -0.1f, 0.5f, 2, 3.5f}, g[84], c[84];
+    bool ran = gpu.run(6, curves, {gpu.INDEX, x, g});
+    for (size_t i = 0; i < 6; i++) curves(i, x, c);
+    bool same = ran;
+    for (int i = 0; i < 84; i++) {
+        float d = g[i] - c[i], m = c[i] < 0 ? -c[i] : c[i];
+        int f = i % 14;
+        float within = f >= 3 && f <= 6 ? 5e-4f : 1e-5f;   // (the inverse ones)
+        if ((d < 0 ? -d : d) > within * (m > 1 ? m : 1)) {
+            printf("  %d: GPU %.9g, CPU %.9g\n", i, g[i], c[i]);
+            same = false;
+        }
+    }
+    printf("curves: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's (within the GPU's precision)" : "DIFFERENT");
+    printf("%g %g %g %g\n", c[0], c[6 + 14], c[11 + 28], c[13 + 70]);
+    double d = math.sin(1.0) + math.atan2(1.0, 2.0) + math.log2(8);    // (double on the CPU)
+    printf("%.15g\n", d);
+    gpu.close();
+    return 0;
+}

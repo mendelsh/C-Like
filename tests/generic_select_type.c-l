@@ -1,0 +1,16 @@
+// _Generic(x, float: f, default: g)(x) has the picked case's type: a
+// vector times a std/math call's result (a _Generic macro) is a number
+// times a vector; math.max of two of them is typed.
+#import std/math
+#import std/vec
+#include <stdio.h>
+
+int main() {
+    vec.vec3 d = {1, 2, 2};
+    float r2 = d @ d;
+    vec.vec3 a = d * (2 / (r2 * math.sqrt(r2)));
+    float big = math.max(math.sqrt(r2), math.abs(-2.5f));
+    double e = math.exp(1.0) * 2;
+    printf("%g %g %g / %g / %.6f\n", a.x, a.y, a.z, big, e);
+    return 0;
+}

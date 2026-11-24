@@ -10,6 +10,11 @@
 //     math.min(a, b)   the smaller
 //     math.floor(x), math.ceil(x), math.round(x), math.trunc(x),
 //     math.sqrt(x)     in x's own precision (float: floorf, ...)
+//     math.sin(x), cos, tan, asin, acos, atan, math.atan2(y, x), sinh,
+//     cosh, tanh, exp, exp2, log, log2: C's (sinf, sin, sinl), also on
+//     the GPU (GLSL's, float only there, in its precision: asin, acos,
+//     atan, atan2 about 1e-4 off on AMD's and lavapipe, Vulkan allows
+//     4096 ulp; the others about 1e-6)
 //
 // The type is the one a + b (or x + 0) has in C: math.max(2, 2.5) is the
 // double 2.5, a char's abs is an int. Each argument is evaluated once.
@@ -95,6 +100,25 @@ static {
     #endmacro
     FLOATS(ROUNDING)
 
+    // the functions of angles, powers of e and 2, and logs: C's
+    #macro CURVES(T, s, k)
+        inline T sin_##s(T x) { return c.sin##k(x); }
+        inline T cos_##s(T x) { return c.cos##k(x); }
+        inline T tan_##s(T x) { return c.tan##k(x); }
+        inline T asin_##s(T x) { return c.asin##k(x); }
+        inline T acos_##s(T x) { return c.acos##k(x); }
+        inline T atan_##s(T x) { return c.atan##k(x); }
+        inline T atan2_##s(T y, T x) { return c.atan2##k(y, x); }
+        inline T sinh_##s(T x) { return c.sinh##k(x); }
+        inline T cosh_##s(T x) { return c.cosh##k(x); }
+        inline T tanh_##s(T x) { return c.tanh##k(x); }
+        inline T exp_##s(T x) { return c.exp##k(x); }
+        inline T exp2_##s(T x) { return c.exp2##k(x); }
+        inline T log_##s(T x) { return c.log##k(x); }
+        inline T log2_##s(T x) { return c.log2##k(x); }
+    #endmacro
+    FLOATS(CURVES)
+
     // the _Generic lists: "int: max_i, unsigned: max_u, ..."
     #define PICK_ABS(T, s) T: abs_##s,
     #define PICK_MAX(T, s) T: max_##s,
@@ -119,3 +143,20 @@ void abs_max_min_need_numbers(void);
 #define round(x) _Generic((x) + 0, float: round_f, long double: round_ld, default: round_d)(x)
 #define trunc(x) _Generic((x) + 0, float: trunc_f, long double: trunc_ld, default: trunc_d)(x)
 #define sqrt(x) _Generic((x) + 0, float: sqrt_f, long double: sqrt_ld, default: sqrt_d)(x)
+
+// sin, cos, ..., log2 (and atan2(y, x)): as sqrt, in the number's own
+// precision.
+#define sin(x) _Generic((x) + 0, float: sin_f, long double: sin_ld, default: sin_d)(x)
+#define cos(x) _Generic((x) + 0, float: cos_f, long double: cos_ld, default: cos_d)(x)
+#define tan(x) _Generic((x) + 0, float: tan_f, long double: tan_ld, default: tan_d)(x)
+#define asin(x) _Generic((x) + 0, float: asin_f, long double: asin_ld, default: asin_d)(x)
+#define acos(x) _Generic((x) + 0, float: acos_f, long double: acos_ld, default: acos_d)(x)
+#define atan(x) _Generic((x) + 0, float: atan_f, long double: atan_ld, default: atan_d)(x)
+#define atan2(y, x) _Generic((y) + (x), float: atan2_f, long double: atan2_ld, default: atan2_d)((y), (x))
+#define sinh(x) _Generic((x) + 0, float: sinh_f, long double: sinh_ld, default: sinh_d)(x)
+#define cosh(x) _Generic((x) + 0, float: cosh_f, long double: cosh_ld, default: cosh_d)(x)
+#define tanh(x) _Generic((x) + 0, float: tanh_f, long double: tanh_ld, default: tanh_d)(x)
+#define exp(x) _Generic((x) + 0, float: exp_f, long double: exp_ld, default: exp_d)(x)
+#define exp2(x) _Generic((x) + 0, float: exp2_f, long double: exp2_ld, default: exp2_d)(x)
+#define log(x) _Generic((x) + 0, float: log_f, long double: log_ld, default: log_d)(x)
+#define log2(x) _Generic((x) + 0, float: log2_f, long double: log2_ld, default: log2_d)(x)

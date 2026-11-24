@@ -1100,11 +1100,14 @@ static {
         const char *same[] = {
             "dot", "cross", "length", "distance", "normalize", "reflect", "refract", "mix",
             "clamp", "step", "smoothstep", "min", "max", "abs", "floor", "ceil", "trunc",
-            "sqrt", "fract", "sign", "transpose", "inverse", "determinant", "any", "all", NULL,
+            "sqrt", "fract", "sign", "transpose", "inverse", "determinant", "any", "all",
+            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "exp2",
+            "log", "log2", NULL,
         };
         for (size_t k = 0; same[k]; k++) {
             if (str.eq(name, str.from_c(same[k]))) return same[k];
         }
+        if (str.eq(name, "atan2")) return "atan";           // atan2(y, x): GLSL's atan(y, x)
         if (str.eq(name, "clamp_v")) return "clamp";
         if (str.eq(name, "step_v")) return "step";
         if (str.eq(name, "less")) return "lessThan";

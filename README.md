@@ -171,7 +171,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |
 | `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type |
 | `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
-| `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type |
+| `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2 |
 | `bits` | lsb, msb, count, is_pow2, next_pow2, swap |
 | `vec` | vectors and matrices |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
@@ -223,5 +223,5 @@ arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
 arrays; generic functions work (`[double]f` to pick one).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code. `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+the GPU's code (`examples/nbody.c-l`: a whole program, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).

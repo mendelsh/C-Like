@@ -1,0 +1,167 @@
+// N bodies pulling each other (gravity), on the GPU, and a picture of
+// them at the end (nbody.ppm). The same functions run on the CPU for a
+// check and a time to compare.
+//
+//     clc -O2 examples/nbody.c-l && examples/nbody [bodies] [steps]
+#import std/gpu
+#import std/vec
+#import std/math
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+struct Body {
+    vec.vec3 pos;
+    vec.vec3 vel;
+    float mass;
+};
+
+const float SOFT2 = 0.01f;          // softening: no infinite pull up close
+const float DT = 0.002f;
+
+// The pull of every body on body i.
+void pull(size_t i, const struct Body b[..], vec.vec3 acc[..]) {
+    vec.vec3 me = b[i].pos;
+    vec.vec3 a = {0, 0, 0};
+    for (size_t j = 0; j < b.len; j++) {
+        vec.vec3 d = b[j].pos - me;
+        float r2 = d @ d + SOFT2;
+        a += d * (b[j].mass / (r2 * math.sqrt(r2)));
+    }
+    acc[i] = a;
+}
+
+// One step of body i (semi-implicit Euler).
+void move(size_t i, struct Body b[..], const vec.vec3 acc[..]) {
+    b[i].vel += acc[i] * DT;
+    b[i].pos += b[i].vel * DT;
+}
+
+// Pixel (x, y) of the picture: the glow of the bodies near it (seen from
+// above, x and y in -2 .. 2).
+void glow(size_t x, size_t y, const struct Body b[..], uint8_t rgb[..], size_t w, size_t h) {
+    float px = ((float)x + 0.5f) / (float)w * 4 - 2;
+    float py = ((float)y + 0.5f) / (float)h * 4 - 2;
+    float light = 0, heat = 0;
+    for (size_t j = 0; j < b.len; j++) {
+        float dx = b[j].pos.x - px, dy = b[j].pos.y - py;
+        float near = 1 / (1 + (dx * dx + dy * dy) * 60000);
+        float m = math.min(b[j].mass * (float)b.len, 4.0f);     // (the middle one: 4)
+        light += near * m;
+        heat += near * m * vec.length(b[j].vel);
+    }
+    // a soft curve: many bodies don't burn it white
+    float l = 1 - math.exp(-light * 0.35f), hot = 1 - math.exp(-heat * 0.5f);
+    size_t at = (y * w + x) * 3;
+    rgb[at] = (uint8_t)(255 * math.min(1.0f, l * 0.55f + hot * 0.6f));
+    rgb[at + 1] = (uint8_t)(255 * math.min(1.0f, l * 0.75f + hot * 0.15f));
+    rgb[at + 2] = (uint8_t)(255 * math.min(1.0f, l));
+}
+
+// A small random number generator (xorshift): 0 .. 1.
+float random01(uint32_t *s) {
+    *s ^= *s << 13;
+    *s ^= *s >> 17;
+    *s ^= *s << 5;
+    return (float)(*s >> 8) / 16777216.0f;
+}
+
+// A disc that turns, with a heavy middle.
+void start(struct Body b[..]) {
+    uint32_t seed = 12345;
+    for (size_t i = 0; i < b.len; i++) {
+        float r = 0.1f + 1.4f * random01(&seed), a = 6.2831853f * random01(&seed);
+        float z = (random01(&seed) - 0.5f) * 0.05f;
+        vec.vec3 p = {r * math.cos(a), r * math.sin(a), z};
+        float speed = math.sqrt(0.5f / r) * 0.9f;
+        b[i] = (struct Body){p, {-math.sin(a) * speed, math.cos(a) * speed, 0}, 0.5f / (float)b.len};
+    }
+    b[0] = (struct Body){{0, 0, 0}, {0, 0, 0}, 0.5f};
+}
+
+// steps steps on the CPU.
+void cpu_steps(struct Body b[..], vec.vec3 acc[..], int steps) {
+    for (int s = 0; s < steps; s++) {
+        for (size_t i = 0; i < b.len; i++) pull(i, b, acc);
+        for (size_t i = 0; i < b.len; i++) move(i, b, acc);
+    }
+}
+
+// The largest distance between the two runs' bodies.
+float apart(const struct Body a[..], const struct Body b[..]) {
+    float worst = 0;
+    for (size_t i = 0; i < a.len; i++) worst = math.max(worst, vec.length(a[i].pos - b[i].pos));
+    return worst;
+}
+
+int main(int argc, char **argv) {
+    size_t n = argc > 1 ? (size_t)atoi(argv[1]) : 8192;
+    int steps = argc > 2 ? atoi(argv[2]) : 400;
+    struct Body *bp = calloc(n, sizeof(struct Body)), *cp = calloc(n, sizeof(struct Body));
+    vec.vec3 *ap = calloc(n, sizeof(vec.vec3)), *cap = calloc(n, sizeof(vec.vec3));
+    struct Body b[..] = bp[0..n], c[..] = cp[0..n];
+    vec.vec3 acc[..] = ap[0..n], cacc[..] = cap[0..n];
+    start(b);
+    start(c);
+
+    // a few steps both ways first: the GPU's = the CPU's?
+    int check = 5;
+    gpu.Batch one = {};
+    one.add(n, pull, {gpu.INDEX, b, acc});
+    one.add(n, move, {gpu.INDEX, b, acc});
+    bool ok = true;
+    for (int s = 0; s < check && ok; s++) ok = one.submit() && one.wait();
+    if (!ok) {
+        printf("no GPU: %s\n", gpu.why());
+        return 1;
+    }
+    cpu_steps(c, cacc, check);
+    printf("%zu bodies on %s\n", n, gpu.device());
+    printf("after %d steps the GPU's and the CPU's bodies are %.2g apart at most\n", check,
+           apart(b, c));
+
+    // the run: the bodies stay on the GPU
+    uint64_t t0 = time.now_ns();
+    gpu.store(b);
+    gpu.store(acc);
+    for (int s = 0; s < steps && ok; s++) ok = one.submit() && one.wait();
+    ok = ok && gpu.load(b);
+    double gpu_secs = time.since(t0);
+    one.free();
+    if (!ok) {
+        printf("the GPU stopped: %s\n", gpu.why());
+        return 1;
+    }
+
+    // the CPU's time for a few steps
+    int cpu_n = 3;
+    t0 = time.now_ns();
+    cpu_steps(c, cacc, cpu_n);
+    double cpu_secs = time.since(t0) / cpu_n * steps;
+    printf("%d steps: GPU %.2f s, CPU about %.1f s (one core: %d steps timed)\n", steps, gpu_secs,
+           cpu_secs, cpu_n);
+
+    // the picture
+    size_t w = 768, h = 768;
+    uint8_t *pix = calloc(w * h * 3, 1);
+    uint8_t rgb[..] = pix[0..w * h * 3];
+    t0 = time.now_ns();
+    ok = gpu.run({w, h}, glow, {gpu.X, gpu.Y, b, rgb, w, h});
+    printf("picture: %s (%.2f s)\n", ok ? "nbody.ppm" : gpu.why(), time.since(t0));
+    FILE *f = ok ? fopen("nbody.ppm", "wb") : NULL;
+    if (f) {
+        fprintf(f, "P6\n%zu %zu\n255\n", w, h);
+        fwrite(pix, 1, w * h * 3, f);
+        fclose(f);
+    }
+    gpu.drop(b);
+    gpu.drop(acc);
+    gpu.close();
+    free(bp);
+    free(cp);
+    free(ap);
+    free(cap);
+    free(pix);
+    return 0;
+}

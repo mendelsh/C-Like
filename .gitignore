@@ -29,3 +29,7 @@ tests/**
 /cl/*
 !/cl/*.c-l
 !/cl/*/
+
+# examples/: c-like programs to try; clc writes NAME.c, NAME and their output
+/examples/*
+!/examples/*.c-l
