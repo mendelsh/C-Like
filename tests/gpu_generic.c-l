@@ -1,0 +1,50 @@
+// needs: gpu
+// Generic functions on the GPU: as the kernel (its types from the { }, or
+// written out: [double]scale) and called from one (a copy per set of
+// types). Checked against the CPU.
+#import std/gpu
+#include <stdio.h>
+
+[T] T clamp_to(T x, T lo, T hi) {
+    return x < lo ? lo : x > hi ? hi : x;
+}
+
+[T] T sum_of(const T s[..]) {
+    T t = (T)0;
+    for (size_t k = 0; k < s.len; k++) t += s[k];
+    return t;
+}
+
+[T] void scale(size_t i, const T in[..], T out[..], T k) {
+    out[i] = clamp_to(in[i] * k, (T)0, (T)100) + sum_of(in[0..2]);
+}
+
+[A, B] void mix2(size_t i, const A a[..], B out[..]) {
+    out[i] = (B)a[i] / (B)2 + clamp_to((B)i, (B)1, (B)3);
+}
+
+int main() {
+    float f[5] = {1, 20, 30, 40, 50}, gf[5], cf[5];
+    int n[5] = {7, -3, 9, 60, 2}, gn[5], cn[5];
+    double d[5] = {0.5, 1.5, 2.5, 3.5, 4.5}, gd[5], cd[5];
+    bool ok = gpu.run(5, scale, {gpu.INDEX, f, gf, 3.0f});
+    ok = ok && gpu.run(5, scale, {gpu.INDEX, n, gn, 2});
+    ok = ok && gpu.run(5, [double]scale, {gpu.INDEX, d, gd, 0.25});
+    float gm[5], cm[5];
+    ok = ok && gpu.run(5, mix2, {gpu.INDEX, n, gm});
+    for (size_t i = 0; i < 5; i++) {
+        scale(i, f, cf, 3.0f);
+        scale(i, n, cn, 2);
+        scale(i, d, cd, 0.25);
+        mix2(i, n, cm);
+    }
+    bool same = ok;
+    for (int i = 0; i < 5; i++) {
+        same = same && gf[i] == cf[i] && gn[i] == cn[i] && gd[i] == cd[i] && gm[i] == cm[i];
+    }
+    printf("generics: %s\n", !ok ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    for (int i = 0; i < 5; i++) printf("%g/%d/%g/%g ", cf[i], cn[i], cd[i], cm[i]);
+    printf("\n");
+    gpu.close();
+    return 0;
+}

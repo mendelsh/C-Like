@@ -96,7 +96,7 @@ uint64_t cl_rotr64(uint64_t x, uint n) { return (x >> (n & 63u)) | (x << ((0u - 
 void f_ip(uint v_i) {
     int64_t v_e = (int64_t(((v_i % 5))) + 30);
     (v_out[v_i] = (cl_ipow64(int64_t(v_a[v_i]), int64_t(v_e)) + (cl_ipow64(int64_t(v_a[v_i]), int64_t((-1))))));
-    (v_u[v_i] = ((cl_rotl64(uint64_t(v_u[v_i]), uint((int(v_i) * 7)))) ^ ((cl_rotr64(uint64_t(uint64_t(v_a[v_i])), uint(61))) + (cl_upow64(uint64_t(uint64_t(v_i)), uint64_t(3u))))));
+    (v_u[v_i] = ((cl_rotl64(uint64_t(v_u[v_i]), uint((int(v_i) * 7)))) ^ (((cl_rotr64(uint64_t(uint64_t(v_a[v_i])), uint(61))) + (cl_upow64(uint64_t(uint64_t(v_i)), uint64_t(3u)))))));
     int v_small = (int(v_i) - 2);
     (v_out[v_i] += int64_t((int(cl_ipow64(int64_t(v_small), int64_t(int64_t(3)))))));
 }

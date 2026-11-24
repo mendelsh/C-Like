@@ -13,7 +13,7 @@ void dp(size_t i, const double x[..], const double y[..], double out[..]) {
 void ip(size_t i, const int64_t a[..], uint64_t u[..], int64_t out[..]) {
     int64_t e = (int64_t)(i % 5) + 30;
     out[i] = a[i] ^^ e + (a[i] ^^ -1);
-    u[i] = (u[i] <<< (int)i * 7) ^ ((uint64_t)a[i] >>> 61) + ((uint64_t)i ^^ 3u);
+    u[i] = (u[i] <<< (int)i * 7) ^ (((uint64_t)a[i] >>> 61) + ((uint64_t)i ^^ 3u));
     int small = (int)i - 2;
     out[i] += (int64_t)(small ^^ (int64_t)3);
 }

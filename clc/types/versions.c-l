@@ -337,6 +337,33 @@ static {
         return clike || fields;
     }
 
+    // In a gpu.run / gpu.add call (std/gpu's), the function's place in
+    // n.kids (a generic one is named alone there); else 0.
+    size_t gpu_function_arg(program.File *f, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        size_t tok = callee.kind == ast.NAME ? callee.first :
+                     callee.kind == ast.MEMBER ? callee.name : NO_TOKEN;
+        if (tok == NO_TOKEN) return 0;
+        str.Str t = f.tokens[tok].text;
+        if (t.len < 3 || (!str.eq(t[t.len - 3..t.len], "run") && !str.eq(t[t.len - 3..t.len], "add"))) {
+            return 0;
+        }
+        size_t at;
+        if (callee.kind == ast.MEMBER) {
+            at = 2;                              // b.add(n, f, { })
+        } else {
+            const char *c = module_c_name(f, tok);
+            if (!c || (!is_c_name(c, "std_gpu", "run") && !is_c_name(c, "std_gpu", "add"))) return 0;
+            at = is_c_name(c, "std_gpu", "add") ? 3 : 2;
+        }
+        if (at >= n.kids.len) return 0;
+        ast.Node *fn = n.kids[at];
+        if (fn.kind == ast.INSTANCE) return at;  // [float]f: its types written out
+        if (fn.kind != ast.NAME) return 0;
+        program.File *owner;
+        return generic_lookup(f, fn.first, false, &owner) ? at : 0;
+    }
+
     void walk_versions(Walker *w, ast.Node *n) {
         program.File *f = w.f;
         if (w.failed) return;
@@ -370,6 +397,15 @@ static {
             if (n.kids[0].kind == ast.NAME && !is_local(w, n.kids[0].first) &&
                 generic_lookup(f, n.kids[0].first, false, &owner)) {
                 for (size_t i = 1; i < n.kids.len; i++) walk_versions(w, n.kids[i]);
+                return;
+            }
+            // gpu.run(n, f, { }), gpu.add(&b, n, f, { }), b.add(n, f, { }): a
+            // generic f is the GPU's (its types from the { }: gpu.c-l)
+            size_t fn_at = gpu_function_arg(f, n);
+            if (fn_at) {
+                for (size_t i = 0; i < n.kids.len; i++) {
+                    if (i != fn_at) walk_versions(w, n.kids[i]);
+                }
                 return;
             }
             break;

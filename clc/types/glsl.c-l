@@ -69,6 +69,31 @@ static {
         size_t cols;
     };
 
+    // A generic function being written for the GPU: its definition (in
+    // file) and the types of its type names, for this copy.
+    struct GBind {
+        program.File *file;
+        ast.Node *def;
+        Type *types[MAX_TYPE_PARAMS];
+        size_t count;
+    };
+
+    // The copy being written now (none: def NULL). A callee's is set while
+    // it is written (in the middle of its caller), then the caller's again.
+    GBind gl_bind;
+
+    // t with the generic's type names given their types (T -> float).
+    Type *gl_sub(const Type *t) {
+        if (!gl_bind.def || !t || !uses_param(gl_bind.file, gl_bind.def, t)) return (Type *)t;
+        Type *s2 = substitute(gl_bind.file, gl_bind.def, gl_bind.types[0..gl_bind.count], t);
+        return s2 ? s2 : (Type *)t;
+    }
+
+    // n's type, the generic's type names given theirs.
+    Type *gl_et(Typer *t, ast.Node *n) {
+        return gl_sub(expr_type(t, n));
+    }
+
     // One kernel's GLSL being written.
     struct Glsl {
         GpuCheck c;                      // errors (and the chain of calls)
@@ -275,7 +300,7 @@ static {
     // x ^^ y, x <<< y, x >>> y (op without its =) into b.
     void gl_power_rotate(Glsl *g, Typer *t, ast.Node *n, str.Str op, ast.Node *x, ast.Node *y,
                          str.Buf *b) {
-        Type *xt = expr_type(t, x), *yt = expr_type(t, y);
+        Type *xt = gl_et(t, x), *yt = gl_et(t, y);
         Base xb = arith_base(xt), yb = arith_base(yt);
         if (xb == T_UNKNOWN || yb == T_UNKNOWN) {
             gl_error(g, t.f, n.op, "this operator's sides need number types here");
@@ -674,7 +699,7 @@ static {
                 str.eq(op, "==") || str.eq(op, "!=") || str.eq(op, "&&") || str.eq(op, "||")) {
                 return false;
             }
-            if (op.len && op[op.len - 1] == '=') return gl_dbl_type(expr_type(t, n.kids[0]));
+            if (op.len && op[op.len - 1] == '=') return gl_dbl_type(gl_et(t, n.kids[0]));
             if (str.eq(op, ",")) return gl_is_double(t, n.kids[1]);
             return gl_is_double(t, n.kids[0]) || gl_is_double(t, n.kids[1]);
         }
@@ -684,7 +709,7 @@ static {
             if (text.is_punct(&t.toks[n.op], "!")) return false;
             return n.kids.len && gl_is_double(t, n.kids[0]);
         default:
-            return gl_dbl_type(expr_type(t, n));
+            return gl_dbl_type(gl_et(t, n));
         }
     }
 
@@ -707,7 +732,8 @@ static {
     }
 
     void gl_expr(Glsl *g, Typer *t, ast.Node *n, str.Buf *b);
-    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..]);
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..],
+                 const GBind *gb);
 
     // Is n a slice parameter of the helper being written (a buffer or an
     // array given to it, with its own first item and length: cl_o_s,
@@ -727,7 +753,7 @@ static {
     // first item ((cl_o_s + uint(i))); else idx itself (as_uint: uint(idx)).
     void gl_item_at(Glsl *g, Typer *t, ast.Node *base, ast.Node *idx, str.Buf *b, bool as_uint) {
         size_t bp = gl_bound_param(g, t, base);
-        bool wide = gl_int64(expr_type(t, idx)) != 0;      // (GLSL: a 32-bit index)
+        bool wide = gl_int64(gl_et(t, idx)) != 0;      // (GLSL: a 32-bit index)
         if (bp != NO_TOKEN) {
             b.add("(cl_o_");
             b.add(t.toks[bp].text);
@@ -833,7 +859,7 @@ static {
             len.push(')');
             return true;
         }
-        size_t an = gl_array_size(g, t.f, n.first, expr_type(t, n));
+        size_t an = gl_array_size(g, t.f, n.first, gl_et(t, n));
         if (!an || g.c.failed) return false;     // an array here (a local one, a field)
         *bind = -2 - (int)an;
         gl_expr(g, t, n, arr);
@@ -845,7 +871,7 @@ static {
 
     // n as a condition (GLSL wants a bool: an int x is bool(x)).
     void gl_cond(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
-        Type *ty = expr_type(t, n);
+        Type *ty = gl_et(t, n);
         bool is_bool = ty && arith_base(ty) == T_BOOL;
         if (!is_bool) {
             // a comparison or a logical operator gives a bool in GLSL
@@ -1220,10 +1246,34 @@ static {
             gl_builtin_call(g, t, n, m.tokens[fn.kind == ast.FUNC ? fn.name : name].text, args, b);
             return;
         }
+        GBind gb = {};                           // a generic: its copy for these types
         if (item.kind == ast.GENERIC_DEF) {
-            gl_error(g, t.f, n.first, "a generic function (not on the GPU yet)");
-            return;
+            program.File *go;
+            ast.Node *gd;
+            Type *types[MAX_TYPE_PARAMS];
+            bool ok = false;
+            if (callee.kind == ast.INSTANCE) {   // [float]f(...): written out
+                gd = generic_lookup(t.f, callee.name, false, &go);
+                ok = gd && generic_instance_args(t.f, callee, go, gd, types, NULL);
+            } else if (callee.kind == ast.NAME) {
+                gd = generic_lookup(t.f, callee.first, false, &go);
+                ok = gd && gl_work_out(t, go, gd, args, types);
+            }
+            if (!ok) {
+                gl_error(g, t.f, n.first, "a generic call whose types clc can't work out here "
+                         "(on the GPU: write which version, [float]f(...))");
+                return;
+            }
+            gb.file = go;
+            gb.def = gd;
+            gb.count = gd.names.len;
+            for (size_t k = 0; k < gb.count; k++) gb.types[k] = gl_sub(types[k]);
+            m = go;
+            item = gd.kids[0];
         }
+        GBind *gbp = gb.def ? &gb : NULL;
+        // (its parameters' types: with its own types, while its call is written)
+        GBind caller_bind = gl_bind;
         str.Str fname = m.tokens[item.name].text;
         // its slices: the kernel's buffers given to it (a copy of it per set)
         // (and arrays here: a copy per size, the array given in / inout), each
@@ -1237,7 +1287,7 @@ static {
         }
         bool any = false;
         for (size_t k = 0; k < item.names.len; k++) {
-            Type *r = real(param_type(m, item, item.names[k]));
+            Type *r = real(gl_callee_pt(gbp, m, item, item.names[k]));
             int buf = -1;
             str.Buf ex = {};
             if (r && r.kind == TY_SLICE) {
@@ -1268,17 +1318,10 @@ static {
             bind.push(buf);
             extra.push(ex);
         }
-        gl_func(g, m, item, fname, any ? bind[0..bind.len] : (const int[..]){});
+        gl_func(g, m, item, fname, any ? bind[0..bind.len] : (const int[..]){}, gbp);
         if (g.c.failed) return;
-        if (any) b.add("cl_");
-        b.add("f_");
-        const char *c = module_c_name(m, item.name);
-        b.add(c ? str.from_c(c) : fname);
-        for (size_t k = 0; any && k < bind.len; k++) {
-            if (bind[k] == -1) continue;
-            b.add(bind[k] >= 0 ? "_b" : "_a");
-            b.add_int(bind[k] >= 0 ? bind[k] : -2 - bind[k]);
-        }
+        gl_bind = caller_bind;
+        gl_func_name(m, item, fname, any ? bind[0..bind.len] : (const int[..]){}, gbp, b);
         b.push('(');
         bool first = true;
         for (size_t k = 0; k < args.len; k++) {
@@ -1291,11 +1334,11 @@ static {
             if (!first) b.add(", ");
             first = false;
             // its literals as its parameter's type (f(0.1) with double x: 0.1lf)
-            g.dbl = k < item.names.len && gl_dbl_type(param_type(m, item, item.names[k]));
+            g.dbl = k < item.names.len && gl_dbl_type(gl_callee_pt(gbp, m, item, item.names[k]));
             if (args[k].kind == ast.INIT_LIST && k < item.names.len) {
-                gl_list(g, t, args[k], param_type(m, item, item.names[k]), b);
+                gl_list(g, t, args[k], gl_callee_pt(gbp, m, item, item.names[k]), b);
             } else if (k < item.names.len) {
-                gl_expr_to(g, t, args[k], param_type(m, item, item.names[k]), b);
+                gl_expr_to(g, t, args[k], gl_callee_pt(gbp, m, item, item.names[k]), b);
             } else {
                 gl_expr(g, t, args[k], b);
             }
@@ -1530,7 +1573,7 @@ static {
                 }
             }
         }
-        return gl_scalar(expr_type(t, m));
+        return gl_scalar(gl_et(t, m));
     }
 
     // Does GLSL turn scalar type from into to by itself (int -> uint,
@@ -1593,7 +1636,7 @@ static {
     // ++c / c-- of an 8 / 16-bit place x (op "++" or "--"; pre: before it):
     // wrapped as C stores it. false if x isn't one.
     bool gl_narrow_step(Glsl *g, Typer *t, ast.Node *x, str.Str op, bool pre, str.Buf *b) {
-        int nw = gl_narrow(expr_type(t, x));
+        int nw = gl_narrow(gl_et(t, x));
         if (!nw) return false;
         const char *d = str.eq(op, "++") ? "1" : "-1";
         ast.Node *l = x;
@@ -1686,7 +1729,7 @@ static {
             } else if (str.eq(op, "&&") || str.eq(op, "||")) {
                 g.dbl = false;
             } else if (op.len && op[op.len - 1] == '=' && !str.eq(op, ",")) {
-                g.dbl = gl_dbl_type(expr_type(t, x));        // x = ..., x += ...
+                g.dbl = gl_dbl_type(gl_et(t, x));        // x = ..., x += ...
             } else if (!str.eq(op, ",")) {
                 g.dbl = saved || gl_is_double(t, x) || gl_is_double(t, y);
             }
@@ -1696,7 +1739,7 @@ static {
             g.dbl = saved || gl_is_double(t, n.kids[1]) || gl_is_double(t, n.kids[2]);
             break;
         case ast.CAST:
-            g.dbl = gl_dbl_type(expr_type(t, n));
+            g.dbl = gl_dbl_type(gl_et(t, n));
             break;
         case ast.CALL:
         case ast.INDEX:
@@ -1939,7 +1982,7 @@ static {
                         return;
                     }
                     if (op.len == 1 && g.buf_three[k] == 1) {
-                        gl_expr_to(g, t, y, expr_type(t, lhs), b);
+                        gl_expr_to(g, t, y, gl_et(t, lhs), b);
                         b.push(')');
                         return;
                     }
@@ -2035,7 +2078,7 @@ static {
                          "on the GPU yet: an item of it, a column, or all of it)");
                 return;
             }
-            Type *xt = expr_type(t, x), *yt = expr_type(t, y);
+            Type *xt = gl_et(t, x), *yt = gl_et(t, y);
             bool xm = mat_generic(xt) != NULL, ym = mat_generic(yt) != NULL;
             if (str.eq(op, "@") || str.eq(op, "@=")) {
                 if (!xm && !ym) {                    // two vectors: their dot product
@@ -2194,7 +2237,7 @@ static {
                 b.push(')');
                 return;
             }
-            Type *bt = expr_type(t, n.kids[0]);
+            Type *bt = gl_et(t, n.kids[0]);
             if ((str.eq(f, "col") && mat_generic(bt)) || (str.eq(f, "at") && vec_generic(bt))) {
                 gl_expr(g, t, n.kids[0], b);     // m.col[c]: m[c]; v.at[k]: v[k] (GLSL's)
                 return;
@@ -2206,7 +2249,7 @@ static {
             return;
         }
         case ast.CAST: {
-            Type *ty = expr_type(t, n);
+            Type *ty = gl_et(t, n);
             Type *r = real(ty);
             ast.Node *v = n.kids[n.kids.len - 1];
             if (r && r.kind == TY_BASE && r.base == T_VOID) {    // (void)x
@@ -2237,7 +2280,7 @@ static {
             b.add_int(gl_char_value(t.toks[n.first].text));
             return;
         case ast.COMPOUND:
-            gl_list(g, t, n.kids[1], expr_type(t, n), b);
+            gl_list(g, t, n.kids[1], gl_et(t, n), b);
             return;
         case ast.SLICE:
             gl_error(g, t.f, n.first, "a part of a slice, a[lo..hi], here (on the GPU only given to "
@@ -2272,7 +2315,7 @@ static {
         }
         for (size_t k = 0; k < d.names.len && !g.c.failed; k++) {
             size_t nt = d.names[k].name;
-            Type *ty = d.names[k].type;
+            Type *ty = gl_sub(d.names[k].type);
             if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
             str.Buf tb = {}, dims = {};
             defer {
@@ -2492,19 +2535,104 @@ static {
     // Function func (of file f, called name) into g.funcs, after the
     // functions it calls. The kernel: its slices are buffers (not
     // parameters).
-    // bind: per parameter, the kernel's buffer its slice is (a helper's
-    // copy for them: cl_f_name_b0_b2), or empty.
-    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..]) {
-        char key[160] = "";
-        size_t kl = 0;
-        for (size_t k = 0; k < bind.len && kl + 16 < sizeof key; k++) {
-            if (bind[k] >= 0) kl += (size_t)snprintf(key + kl, sizeof key - kl, "_b%d", bind[k]);
-            else if (bind[k] <= -2) kl += (size_t)snprintf(key + kl, sizeof key - kl, "_a%d", -2 - bind[k]);
+    // A generic call's types from its arguments, as clc's work_out but with
+    // the arguments' types there (T given its type): each parameter's
+    // pattern matched with its argument's type, then plain numbers' own
+    // types for what is left.
+    bool gl_work_out(Typer *t, program.File *owner, ast.Node *def, ast.Node *args[..], Type **types) {
+        ast.Node *func = def.kids[0];
+        size_t count = def.names.len;
+        bool have[MAX_TYPE_PARAMS] = {};
+        if (count > MAX_TYPE_PARAMS) return false;
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t j = 0; j < args.len && j < func.names.len; j++) {
+                Type *pat = param_type(owner, func, func.names[j]);
+                if (!uses_param(owner, def, pat)) continue;
+                ast.Node *arg = args[j];
+                while (arg.kind == ast.PAREN && arg.kids.len == 1) arg = arg.kids[0];
+                bool number = arg.kind == ast.NUMBER;
+                if ((int)number != pass) continue;   // real ones first
+                Type *a = gl_et(t, arg);
+                if (!a || unknown(a)) continue;
+                Type *rp = real(pat);
+                if (pat.kind != TY_SLICE && !(rp && rp.kind == TY_SLICE)) a = decay(a);
+                Binding found[2 * MAX_TYPE_PARAMS];
+                size_t nfound = 0;
+                if (!match_type(owner, def, pat, a, found, &nfound)) return false;
+                for (size_t m = 0; m < nfound; m++) {
+                    int k = found[m].k;
+                    if (k < 0 || (size_t)k >= count || have[k]) continue;
+                    types[k] = without_top_const(found[m].type);
+                    have[k] = true;
+                }
+            }
         }
+        for (size_t k = 0; k < count; k++) {
+            if (!have[k]) return false;
+        }
+        return true;
+    }
+
+    // A callee's parameter's type: with the callee's types (a generic's),
+    // else the caller's (a plain function's types have no T).
+    Type *gl_callee_pt(GBind *gb, program.File *m, ast.Node *func, size_t p) {
+        Type *pt = param_type(m, func, p);
+        if (gb && gb.def && uses_param(gb.file, gb.def, pt)) {
+            Type *s2 = substitute(gb.file, gb.def, gb.types[0..gb.count], pt);
+            return s2 ? s2 : pt;
+        }
+        return gl_sub(pt);
+    }
+
+    // A copy's name: f_name; cl_f_name_g_float_b0_a5 for a generic's types
+    // (gb) and its slices' buffers / arrays (bind).
+    void gl_func_name(program.File *f, ast.Node *func, str.Str name, const int bind[..],
+                      const GBind *gb, str.Buf *out) {
+        bool any = gb && gb.def;
+        for (size_t k = 0; k < bind.len; k++) any = any || bind[k] != -1;
+        out.add(any ? "cl_f_" : "f_");
+        const char *c = module_c_name(f, func.name);
+        out.add(c ? str.from_c(c) : name);
+        if (gb && gb.def) {
+            out.add("_g");
+            for (size_t k = 0; k < gb.count; k++) {
+                str.Buf sp = {};
+                defer sp.free();
+                c_spelling(gb.types[k], &sp);
+                out.push('_');
+                for (size_t i = 0; i < sp.len; i++) {
+                    char ch = sp[i];
+                    bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                              (ch >= '0' && ch <= '9');
+                    char put = ok ? ch : '_';
+                    out.push(put);
+                }
+            }
+        }
+        for (size_t k = 0; k < bind.len; k++) {
+            if (bind[k] == -1) continue;
+            out.add(bind[k] >= 0 ? "_b" : "_a");
+            out.add_int(bind[k] >= 0 ? bind[k] : -2 - bind[k]);
+        }
+    }
+
+    // bind: per parameter, the kernel's buffer its slice is (a helper's
+    // copy for them: cl_f_name_b0_b2), or empty. gb: a generic's types.
+    void gl_func(Glsl *g, program.File *f, ast.Node *func, str.Str name, const int bind[..],
+                 const GBind *gb) {
+        str.Buf fullname = {};
+        defer fullname.free();
+        gl_func_name(f, func, name, bind, gb, &fullname);
+        char key[256] = "";
+        size_t kl = fullname.len < sizeof key - 1 ? fullname.len : sizeof key - 1;
+        memcpy(key, fullname.ptr, kl);
         for (size_t k = 0; k < g.written.len; k++) {
             if (g.written[k] == func && str.eq(g.written_key[k], str.from_c(key))) return;
         }
         g.written.push(func);
+        GBind old_bind = gl_bind;                // (this copy's types while it is written)
+        gl_bind = gb ? *gb : (GBind){};
+        defer gl_bind = old_bind;
         // (the key's text kept for the list: in an arena-like buffer of
         // fixed strings)
         char *kept = calloc(1, kl + 1);
@@ -2535,7 +2663,7 @@ static {
             tb.free();
             dims.free();
         }
-        if (!gl_type(g, f, func.name, item_type(f, func, func.name, true), &b, &dims)) return;
+        if (!gl_type(g, f, func.name, gl_sub(item_type(f, func, func.name, true)), &b, &dims)) return;
         // its own defers and return type (a callee is written in the middle
         // of its caller)
         size_t old_base = g.defer_base, old_jumps = g.jump_mark.len;
@@ -2543,9 +2671,9 @@ static {
         bool old_ret_dbl = g.ret_dbl;
         g.ret = {};
         g.ret.add(b);
-        g.ret_dbl = gl_dbl_type(item_type(f, func, func.name, true));
+        g.ret_dbl = gl_dbl_type(gl_sub(item_type(f, func, func.name, true)));
         Type *old_ret_type = g.ret_type;
-        g.ret_type = item_type(f, func, func.name, true);
+        g.ret_type = gl_sub(item_type(f, func, func.name, true));
         g.defer_base = g.defers.len;
         defer {
             g.defers.len = g.defer_base;
@@ -2557,15 +2685,13 @@ static {
             g.ret_dbl = old_ret_dbl;
             g.ret_type = old_ret_type;
         }
-        b.add(kl ? " cl_f_" : " f_");
-        const char *c = module_c_name(f, func.name);
-        b.add(c ? str.from_c(c) : name);
-        b.add(str.from_c(key));
+        b.push(' ');
+        b.add(fullname);
         b.push('(');
         bool any = false;
         for (size_t k = 0; k < func.names.len; k++) {
             size_t p = func.names[k];
-            Type *pt = param_type(f, func, p);
+            Type *pt = gl_sub(param_type(f, func, p));
             add_var(&t, p, pt);
             Type *r = real(pt);
             if (r && r.kind == TY_SLICE) {
@@ -2974,7 +3100,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     size_t binding = 0;
     for (size_t k = 0; k < func.names.len && !g.c.failed; k++) {
         size_t p = func.names[k];
-        Type *pt = param_type(m, func, p);
+        Type *pt = gl_sub(param_type(m, func, p));
         Type *r = real(pt);
         GpuArg info = {};
         info.arg = k;
@@ -3207,7 +3333,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     if (!g.c.failed && g.push_end > 128) {
         gl_error(&g, m, func.name, "its values take more than 128 bytes (Vulkan's push constants)");
     }
-    if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text, (const int[..]){});
+    GBind kernel_bind = gl_bind;                 // (a generic kernel: gpu.c-l set it)
+    if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind);
     if (g.c.failed) {
         c.failed = true;
         return false;
@@ -3250,8 +3377,9 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.add(dims == 1 ? "    if (cl_i >= cl_p.n) return;\n    f_" :
             dims == 2 ? "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y) return;\n    f_" :
                         "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y || cl_z >= cl_p.n_z) return;\n    f_");
-    const char *cn = module_c_name(m, func.name);
-    out.add(cn ? str.from_c(cn) : m.tokens[func.name].text);
+    out.len--;                                   // (the f_: its whole name)
+    out.len--;
+    gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind, out);
     out.push('(');
     out.add(args);
     out.add(");\n}\n");

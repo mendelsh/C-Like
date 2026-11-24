@@ -458,7 +458,7 @@ static {
             tt_add(&head, "{ ");
             head.text.add_int(args[k].kind);
             tt_add(&head, ", ");
-            Type *pt = param_at(m, func.name, args[k].arg);
+            Type *pt = gl_sub(param_at(m, func.name, args[k].arg));
             Type *r = real(pt);
             str.Str path = str.from_c(args[k].path);
             if (args[k].kind == 0 || args[k].kind == 4) {
@@ -550,7 +550,7 @@ static {
                 tw_set(w, a.first, "NULL");
                 continue;
             }
-            Type *pt = param_at(m, func.name, k);
+            Type *pt = gl_sub(param_at(m, func.name, k));
             slice_from(w, a, pt, false);             // an array, a string: a slice
             TText open = {}, close = {};
             defer {
@@ -724,8 +724,9 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
                 "with gpu.INDEX where the item's index goes: gpu.run(n, f, {gpu.INDEX, a, b})");
         return true;
     }
-    str.Str fname = w.toks[fn.first].text;
-    if (fn.kind != ast.NAME || find_var(w, fname)) {
+    size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;     // ([float]f: f)
+    str.Str fname = w.toks[fn_tok].text;
+    if ((fn.kind != ast.NAME && fn.kind != ast.INSTANCE) || find_var(w, fname)) {
         error_w(w, fn.first, "gpu.run needs a function by its own name (not a pointer to one "
                 "or an expression: clc must know which function goes to the GPU)");
         return true;
@@ -733,17 +734,33 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     program.File *m;
     ast.Node *item;
     size_t name;
-    if (!gpu_resolve(w.f, fn.first, &m, &item, &name)) {
+    if (!gpu_resolve(w.f, fn_tok, &m, &item, &name)) {
         snprintf(msg, sizeof msg, "gpu.run: %.*s is not a function clc can see",
                  (int)fname.len, fname.ptr);
         error_w(w, fn.first, msg);
         return true;
     }
+    // a generic: its types from [float]f, else from the { } (as a call's)
+    GBind old_bind = gl_bind;
+    defer gl_bind = old_bind;
+    gl_bind = (GBind){};
     if (item.kind == ast.GENERIC_DEF) {
-        snprintf(msg, sizeof msg, "gpu.run: %.*s is generic (not on the GPU yet: a plain "
-                 "function can call it)", (int)fname.len, fname.ptr);
-        error_w(w, fn.first, msg);
-        return true;
+        ast.Node *def = item;
+        Type *types[MAX_TYPE_PARAMS];
+        bool ok;
+        if (fn.kind == ast.INSTANCE) {
+            ok = generic_instance_args(w.f, fn, m, def, types, NULL);
+        } else {
+            ok = items.kind == ast.INIT_LIST &&
+                 work_out(w, m, def, items.kids[0..items.kids.len], false, fn.first, types, true,
+                          NULL);
+        }
+        if (!ok) return true;
+        gl_bind.file = m;
+        gl_bind.def = def;
+        gl_bind.count = def.names.len;
+        for (size_t k = 0; k < gl_bind.count; k++) gl_bind.types[k] = types[k];
+        item = def.kids[0];
     }
     if (item.kind != ast.FUNC) {
         snprintf(msg, sizeof msg, "gpu.run: %.*s has no c-like body (the GPU only runs c-like "
@@ -774,7 +791,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             return true;
         }
         // (more than once is fine: each gets the same index, f(i, i))
-        Type *it = param_at(m, item.name, k);
+        Type *it = gl_sub(param_at(m, item.name, k));
         if (it && !is_integer(arith_base(it))) {
             str.Str pn = m.tokens[item.names[k]].text;
             str.Str at = w.toks[a.last].text;
