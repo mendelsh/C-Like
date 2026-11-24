@@ -1,4 +1,4 @@
-// needs: gpu
+// needs: gpu-double
 // 64-bit types on the GPU (where it has them): double (also its
 // vectors), int64_t / uint64_t / long long; double literals are doubles
 // there (0.1 isn't 0.1f); a 64-bit index. Checked against the CPU.

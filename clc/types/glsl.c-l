@@ -423,6 +423,7 @@ static {
             "int64_t", "uint64_t", "int_least64_t", "uint_least64_t", "int_fast64_t",
             "uint_fast64_t", "intmax_t", "uintmax_t", NULL,
         };
+        if (gpu_size_type(t)) return 0;          // (size_t is long long on Windows: 32-bit there)
         for (int step = 0; t && step < 16; step++) {
             if (t.kind != TY_BASE) break;
             str.Str nm = {};

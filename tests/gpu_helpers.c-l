@@ -28,7 +28,7 @@ void k(size_t i, const float a[..], const float b[..], float out[..], float out2
        vec.vec3 p[..], const vec.vec3 v[..]) {
     put(out, i, smooth(a, i) + smooth(b, i));
     put(out2, i, at(a, (int)i + 2) - at(b, -1));
-    push(p, v, i);
+    if (i < p.len) push(p, v, i);            // (p has fewer items than the run)
 }
 
 bool near(float x, float y) {

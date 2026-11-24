@@ -1,4 +1,4 @@
-// needs: gpu
+// needs: gpu-double
 // Generic functions on the GPU: as the kernel (its types from the { }, or
 // written out: [double]scale) and called from one (a copy per set of
 // types). Checked against the CPU.

@@ -253,7 +253,9 @@ static {
         }
         if (gpu_builtin_module(m)) return;           // the GPU has these
         ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
-        if (func.kind != ast.FUNC) {                 // a declaration: C's library, a header
+        // a declaration: C's library; also a header's function with a body
+        // (Windows' stdio.h has printf inline)
+        if (func.kind != ast.FUNC || m.is_header) {
             char what[400];
             snprintf(what, sizeof what, "%.*s (C's library or a header's function: the GPU "
                      "only runs c-like code; for math, std/math)", (int)fname.len, fname.ptr);

@@ -56,7 +56,9 @@ void cl_f_push_b4_b5(uint cl_o_p, uint cl_n_p, uint cl_o_v, uint cl_n_v, uint v_
 void f_k(uint v_i) {
     cl_f_put_b2(0u, uint(v_out.length()), v_i, (cl_f_smooth_b0(0u, uint(v_a.length()), v_i) + cl_f_smooth_b1(0u, uint(v_b.length()), v_i)));
     cl_f_put_b3(0u, uint(v_out2.length()), v_i, (cl_f_at_b0(0u, uint(v_a.length()), (int(v_i) + 2)) - cl_f_at_b1(0u, uint(v_b.length()), (-1))));
-    cl_f_push_b4_b5(0u, uint(v_p.length() / 3), 0u, uint(v_v.length() / 3), v_i);
+    if ((v_i < uint(v_p.length() / 3))) {
+        cl_f_push_b4_b5(0u, uint(v_p.length() / 3), 0u, uint(v_v.length() / 3), v_i);
+    }
 }
 
 void main() {
