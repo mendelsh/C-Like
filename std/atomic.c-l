@@ -1,0 +1,152 @@
+// std/atomic: changes of an integer that no other thread (or GPU item)
+// can cut into: two threads adding 1 at once give + 2, never + 1.
+//
+//     #import std/atomic
+//
+//     int count = 0;
+//     atomic.add(&count, 1);              // (in threads at once: all counted)
+//     int at = atomic.add(&next, 1);      // the old value: my own place
+//     atomic.max(&best, score);
+//     if (atomic.compare_swap(&state, 0, 1) == 0) { ... }   // I set it
+//     int now = atomic.load(&count);      // what other threads wrote
+//
+//     add, sub, min, max, and, or, xor   change *p, give its old value
+//     swap(p, v)                         *p = v, gives its old value
+//     compare_swap(p, expected, v)       *p = v if *p is expected; gives
+//                                        the old value (expected: it was set)
+//     load(p), store(p, v)               a read / write other threads see
+//
+// For integers of 1, 2, 4 or 8 bytes. On the CPU: the platform's atomics
+// (gcc / clang __atomic builtins, MSVC's _Interlocked ones), sequentially
+// consistent: each one is ordered with every other one. In GPU code
+// (gpu.run): GLSL's atomics on a slice's item, atomic.add(&hist[k], 1)
+// (no other & there); relaxed: gpu.wait_group() orders the rest.
+#module atomic
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
+static {
+
+    // MSVC: the _Interlocked function for p's size (1, 2, 4, 8 bytes): its
+    // own type for the value, back to T after.
+    #if defined(_MSC_VER) && !defined(__clang__)
+    #macro MS_OP(T, p, v, name)
+        (sizeof(T) == 1 ? (T)name##8((volatile char *)(p), (char)(v)) :
+         sizeof(T) == 2 ? (T)name##16((volatile short *)(p), (short)(v)) :
+         sizeof(T) == 4 ? (T)name((volatile long *)(p), (long)(v)) :
+                          (T)name##64((volatile __int64 *)(p), (__int64)(v)))
+    #endmacro
+    #endif
+
+}
+
+// *p += v; its old value.
+[T] T add(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, v, _InterlockedExchangeAdd);
+#else
+    return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p -= v; its old value.
+[T] T sub(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, (T)(0 - v), _InterlockedExchangeAdd);
+#else
+    return __atomic_fetch_sub(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p &= v; its old value.
+[T] T and(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, v, _InterlockedAnd);
+#else
+    return __atomic_fetch_and(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p |= v; its old value.
+[T] T or(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, v, _InterlockedOr);
+#else
+    return __atomic_fetch_or(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p ^= v; its old value.
+[T] T xor(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, v, _InterlockedXor);
+#else
+    return __atomic_fetch_xor(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p = v; its old value.
+[T] T swap(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, v, _InterlockedExchange);
+#else
+    return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p = v if *p is expected; *p's old value either way (expected: it was
+// set).
+[T] T compare_swap(T *p, T expected, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return sizeof(T) == 1 ? (T)_InterlockedCompareExchange8((volatile char *)p, (char)v, (char)expected) :
+           sizeof(T) == 2 ? (T)_InterlockedCompareExchange16((volatile short *)p, (short)v, (short)expected) :
+           sizeof(T) == 4 ? (T)_InterlockedCompareExchange((volatile long *)p, (long)v, (long)expected) :
+                            (T)_InterlockedCompareExchange64((volatile __int64 *)p, (__int64)v, (__int64)expected);
+#else
+    T old = expected;                    // (set to *p if it isn't expected)
+    __atomic_compare_exchange_n(p, &old, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return old;
+#endif
+}
+
+// *p, read as other threads left it.
+[T] T load(T *p) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return MS_OP(T, p, 0, _InterlockedOr);         // (| 0: the value, atomically)
+#else
+    return __atomic_load_n(p, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p = v, seen by other threads.
+[T] void store(T *p, T v) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    (void)MS_OP(T, p, v, _InterlockedExchange);
+#else
+    __atomic_store_n(p, v, __ATOMIC_SEQ_CST);
+#endif
+}
+
+// *p = v if v is larger; *p's old value.
+[T] T max(T *p, T v) {
+    T old = load(p);
+    while (v > old) {
+        T seen = compare_swap(p, old, v);
+        if (seen == old) break;          // (set)
+        old = seen;                      // (someone else's: again)
+    }
+    return old;
+}
+
+// *p = v if v is smaller; *p's old value.
+[T] T min(T *p, T v) {
+    T old = load(p);
+    while (v < old) {
+        T seen = compare_swap(p, old, v);
+        if (seen == old) break;
+        old = seen;
+    }
+    return old;
+}

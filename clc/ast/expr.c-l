@@ -568,6 +568,8 @@ static {
     }
 
     // Prefix operators, sizeof, casts, then a value with its postfix parts.
+    Node *parse_operand(Parser *p, size_t *pos);
+
     Node *parse_unary(Parser *p, size_t *pos) {
         size_t i = *pos;
         const text.Token *t = &p.toks[i];
@@ -583,7 +585,7 @@ static {
             // - + ! ~ take a power: -x ^^ 2 is -(x ^^ 2); * & ++ -- don't
             bool loose = t.kind == text.PUNCT && t.text.len == 1 && t.text[0] != '*' &&
                          t.text[0] != '&';
-            Node *operand = loose ? parse_power(p, pos) : parse_unary(p, pos);
+            Node *operand = loose ? parse_power(p, pos) : parse_operand(p, pos);
             if (!operand) return NULL;
             Node *n = new_node(p, UNARY, i, operand.last);
             n.op = i;
@@ -636,7 +638,7 @@ static {
                     return parse_postfix(p, pos, n);
                 }
 
-                Node *operand = parse_unary(p, &j);
+                Node *operand = parse_operand(p, &j);
                 if (!operand) return NULL;
                 Node *n = new_node(p, CAST, i, operand.last);
                 add_kid(p, n, type);
@@ -651,15 +653,16 @@ static {
         return parse_postfix(p, pos, n);
     }
 
-    // A value with its ^^ power, if any: a ^^ b, right to left (the power
-    // can have - in front: x ^^ -1).
-    Node *parse_power(Parser *p, size_t *pos) {
+    // A value (parse_unary), with # lines before it and #else choices for
+    // it: 3 #else 4 #endif is another choice for the same operand (C reads
+    // one of them): a CHOICES node with each one (each gets c-like's
+    // rewrites; the # lines between are copied as written, step 82). Also
+    // a cast's or * & ++ --'s operand: (void)M(x) with M a macro defined in
+    // an #if (its use is #if ... its text #else M(x) #endif).
+    Node *parse_operand(Parser *p, size_t *pos) {
         skip_lines(p, pos);                          // (# lines before a value: step 82)
         Node *base = parse_unary(p, pos);
         if (!base) return NULL;
-        // 3 #else 4 #endif: another choice for the same operand (C reads
-        // one of them): a CHOICES node with each one (each gets c-like's
-        // rewrites; the # lines between are copied as written, step 82)
         Node *choices = NULL;
         for (;;) {
             size_t j = *pos;
@@ -679,6 +682,14 @@ static {
             choices.last = other.last;
             *pos = j;
         }
+        return base;
+    }
+
+    // A value with its ^^ power, if any: a ^^ b, right to left (the power
+    // can have - in front: x ^^ -1).
+    Node *parse_power(Parser *p, size_t *pos) {
+        Node *base = parse_operand(p, pos);
+        if (!base) return NULL;
         size_t op = *pos;
         if (!punct(p, op, "^^")) return base;
         *pos = op + 1;

@@ -1,0 +1,34 @@
+// A macro defined in an #if is used as #if ... its text #else its name
+// #endif: also as a cast's operand or a prefix operator's ((void)M(x),
+// -M(x), *&M(x)), in a branch that is taken and in one that isn't.
+#include <stdio.h>
+
+#if !defined(CLC_TEST_NEVER)
+#macro TWICE(x)
+    ((x) +
+     (x))
+#endmacro
+#endif
+
+#if defined(CLC_TEST_NEVER)
+#macro NEVER(x)
+    ((x) *
+     0)
+#endmacro
+#endif
+
+int f(int x) {
+    (void)TWICE(x);
+    int n = -TWICE(x);
+    long l = (long)TWICE(x);
+#if defined(CLC_TEST_NEVER)
+    (void)NEVER(x);
+    n = -NEVER(x);
+#endif
+    return n + (int)l + *&n;
+}
+
+int main() {
+    printf("%d\n", f(5));
+    return 0;
+}
