@@ -32,6 +32,29 @@ void pull(size_t i, const struct Body b[..], vec.vec3 acc[..]) {
     acc[i] = a;
 }
 
+// The same, tile by tile (gpu.run's groups of 256 below): the group loads
+// tile.len bodies into its own memory (gpu.GROUP_MEM: position and mass in
+// a vec4), waits, and each of its items reads them from there: one read of
+// b for tile.len pulls. On the CPU: pull_tiled(i, 0, b, acc, one,
+// gpu.ALONE), a group of one.
+void pull_tiled(size_t i, size_t li, const struct Body b[..], vec.vec3 acc[..],
+                vec.vec4 tile[..]) {
+    vec.vec3 me = b[i].pos;
+    vec.vec3 a = {0, 0, 0};
+    for (size_t t = 0; t < b.len; t += tile.len) {
+        struct Body o = b[t + li];
+        tile[li] = (vec.vec4){o.pos.x, o.pos.y, o.pos.z, o.mass};
+        gpu.wait_group();
+        for (size_t k = 0; k < tile.len; k++) {
+            vec.vec3 d = tile[k].xyz - me;
+            float r2 = d @ d + SOFT2;
+            a += d * (tile[k].w / (r2 * math.sqrt(r2)));
+        }
+        gpu.wait_group();
+    }
+    acc[i] = a;
+}
+
 // One step of body i (semi-implicit Euler).
 void move(size_t i, struct Body b[..], const vec.vec3 acc[..]) {
     b[i].vel += acc[i] * DT;
@@ -80,10 +103,11 @@ void start(struct Body b[..]) {
     b[0] = (struct Body){{0, 0, 0}, {0, 0, 0}, 0.5f};
 }
 
-// steps steps on the CPU.
+// steps steps on the CPU (the tiled pull as plain calls: groups of one).
 void cpu_steps(struct Body b[..], vec.vec3 acc[..], int steps) {
+    vec.vec4 one[1];
     for (int s = 0; s < steps; s++) {
-        for (size_t i = 0; i < b.len; i++) pull(i, b, acc);
+        for (size_t i = 0; i < b.len; i++) pull_tiled(i, 0, b, acc, one, gpu.ALONE);
         for (size_t i = 0; i < b.len; i++) move(i, b, acc);
     }
 }
@@ -97,6 +121,7 @@ float apart(const struct Body a[..], const struct Body b[..]) {
 
 int main(int argc, char **argv) {
     size_t n = argc > 1 ? (size_t)atoi(argv[1]) : 8192;
+    n = (n + 255) / 256 * 256;                   // (whole groups: pull_tiled waits)
     int steps = argc > 2 ? atoi(argv[2]) : 400;
     struct Body *bp = calloc(n, sizeof(struct Body)), *cp = calloc(n, sizeof(struct Body));
     vec.vec3 *ap = calloc(n, sizeof(vec.vec3)), *cap = calloc(n, sizeof(vec.vec3));
@@ -107,9 +132,15 @@ int main(int argc, char **argv) {
 
     // a few steps both ways first: the GPU's = the CPU's?
     int check = 5;
-    gpu.Batch one = {};
-    one.add(n, pull, {gpu.INDEX, b, acc});
+    gpu.Batch one = {}, plain = {};
+    // groups of 256: fewer waits for each body read (64: a little slower than
+    // the plain pull on the AMD Vega 8, whose cache already serves the plain
+    // loop's reads, the same body for all of a group's items at once; 256:
+    // about 12% faster)
+    one.add(n, pull_tiled, {gpu.INDEX, gpu.LOCAL, b, acc, gpu.GROUP_MEM}, 256);
     one.add(n, move, {gpu.INDEX, b, acc});
+    plain.add(n, pull, {gpu.INDEX, b, acc});     // (the same without tiles: to compare)
+    plain.add(n, move, {gpu.INDEX, b, acc});
     bool ok = true;
     for (int s = 0; s < check && ok; s++) ok = one.submit() && one.wait();
     if (!ok) {
@@ -121,14 +152,20 @@ int main(int argc, char **argv) {
     printf("after %d steps the GPU's and the CPU's bodies are %.2g apart at most\n", check,
            apart(b, c));
 
-    // the run: the bodies stay on the GPU
+    // the run: the bodies stay on the GPU; tiled, then the plain pull for
+    // as many steps (to compare)
     uint64_t t0 = time.now_ns();
     gpu.store(b);
     gpu.store(acc);
     for (int s = 0; s < steps && ok; s++) ok = one.submit() && one.wait();
     ok = ok && gpu.load(b);
     double gpu_secs = time.since(t0);
+    t0 = time.now_ns();
+    for (int s = 0; s < steps && ok; s++) ok = plain.submit() && plain.wait();
+    ok = ok && gpu.load(b);
+    double plain_secs = time.since(t0);
     one.free();
+    plain.free();
     if (!ok) {
         printf("the GPU stopped: %s\n", gpu.why());
         return 1;
@@ -139,8 +176,8 @@ int main(int argc, char **argv) {
     t0 = time.now_ns();
     cpu_steps(c, cacc, cpu_n);
     double cpu_secs = time.since(t0) / cpu_n * steps;
-    printf("%d steps: GPU %.2f s, CPU about %.1f s (one core: %d steps timed)\n", steps, gpu_secs,
-           cpu_secs, cpu_n);
+    printf("%d steps: GPU %.2f s with tiles, %.2f s without; CPU about %.1f s (one core: %d "
+           "steps timed)\n", steps, gpu_secs, plain_secs, cpu_secs, cpu_n);
 
     // the picture
     size_t w = 768, h = 768;
