@@ -1,0 +1,129 @@
+// needs: gpu
+// Reductions: gpu.sum, gpu.min, gpu.max and gpu.reduce with a function of
+// the program's (and a generic one), for int, unsigned, float, int64_t,
+// vectors; sizes around the group's (128) and the parts' (1024 groups);
+// an empty slice; a stored slice. Each checked against the CPU's.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+int bigger_abs(int x, int y) {
+    int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    return ax > ay || (ax == ay && x > y) ? x : y;       // (the same either way round)
+}
+
+[T] T add(T x, T y) {
+    return x + y;
+}
+
+unsigned or_bits(unsigned x, unsigned y) {
+    return x | y;
+}
+
+typedef vec.vec2 vec2;
+
+vec2 vmax(vec2 a, vec2 b) {
+    return (vec2){a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y};
+}
+
+bool near(double a, double b) {
+    double d = a > b ? a - b : b - a, m = b < 0 ? -b : b;
+    return d <= 1e-5 * (m > 1 ? m : 1);
+}
+
+int main() {
+    enum { MAX = 300000 };
+    int *v = malloc(MAX * sizeof(int));
+    float *f = malloc(MAX * sizeof(float));
+    unsigned s = 11;
+    for (int i = 0; i < MAX; i++) {
+        s = s * 1103515245u + 12345u;
+        v[i] = (int)(s >> 12) % 20001 - 10000;
+        f[i] = (float)v[i] / 64;
+    }
+    // sizes: 1, under a group, a group, over, many groups, past 1024 of them
+    static const int sizes[] = {1, 7, 128, 129, 1000, 4096, 131072, 131073, MAX};
+    bool all = true;
+    for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        int n = sizes[k];
+        int a[..] = v[0..n];
+        float b[..] = f[0..n];
+        int c_sum = 0, c_min = a[0], c_max = a[0], c_big = a[0];
+        double c_fsum = 0;
+        for (int i = 0; i < n; i++) {
+            c_sum += a[i];
+            c_min = a[i] < c_min ? a[i] : c_min;
+            c_max = a[i] > c_max ? a[i] : c_max;
+            c_big = bigger_abs(c_big, a[i]);
+            c_fsum += b[i];
+        }
+        int g_sum = -1, g_min = -1, g_max = -1, g_big = -1;
+        float g_fsum = -1, g_fadd = -1;
+        bool ok = gpu.sum(a, &g_sum) && gpu.min(a, &g_min) && gpu.max(a, &g_max) &&
+                  gpu.reduce(a, bigger_abs, &g_big) && gpu.sum(b, &g_fsum) &&
+                  gpu.reduce(b, [float]add, &g_fadd);
+        bool same = ok && g_sum == c_sum && g_min == c_min && g_max == c_max && g_big == c_big &&
+                    near(g_fsum, c_fsum) && near(g_fadd, c_fsum);
+        if (!same) {
+            printf("n %d: %s: %d %d / %d %d / %d %d / %d %d / %f %f %f\n", n, gpu.why(), g_sum,
+                   c_sum, g_min, c_min, g_max, c_max, g_big, c_big, g_fsum, g_fadd, c_fsum);
+        }
+        all = all && same;
+    }
+    printf("int and float, 9 sizes: %s\n", all ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    // unsigned with a function; int64_t; vectors
+    static unsigned u[5000];
+    unsigned c_or = 0;
+    for (int i = 0; i < 5000; i++) {
+        u[i] = 1u << (unsigned)(v[i] & 31) & ~(1u << 7);
+        c_or |= u[i];
+    }
+    unsigned g_or = 0;
+    bool ok = gpu.reduce(u, or_bits, &g_or);
+    printf("or of 5000: %s (%x)\n", !ok ? gpu.why() : g_or == c_or ? "the GPU's = the CPU's" :
+           "DIFFERENT", c_or);
+
+    static int64_t big[3000];
+    int64_t c_big = 0;
+    for (int i = 0; i < 3000; i++) {
+        big[i] = (int64_t)v[i] * 1000000007;
+        c_big += big[i];
+    }
+    int64_t g_big = 0;
+    ok = gpu.sum(big, &g_big);
+    printf("int64_t sum: %s\n", !ok ? gpu.why() : g_big == c_big ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    static vec2 p[2000];
+    vec2 c_vs = {0, 0}, c_vm = {-1e9f, -1e9f};
+    for (int i = 0; i < 2000; i++) {
+        p[i] = (vec2){(float)(v[i] % 100), (float)(v[i + 1] % 50)};
+        c_vs = c_vs + p[i];
+        c_vm = vmax(c_vm, p[i]);
+    }
+    vec2 g_vs = {}, g_vm = {};
+    ok = gpu.sum(p, &g_vs) && gpu.reduce(p, vmax, &g_vm);
+    printf("vec2 sum, max: %s (%.0f %.0f / %.0f %.0f)\n", !ok ? gpu.why() :
+           g_vs.x == c_vs.x && g_vs.y == c_vs.y && g_vm.x == c_vm.x && g_vm.y == c_vm.y ?
+           "the GPU's = the CPU's" : "DIFFERENT", c_vs.x, c_vs.y, c_vm.x, c_vm.y);
+
+    // empty: sum is 0; min, max, reduce have no answer
+    int none[..] = v[0..0];
+    int e_sum = 5, e_min = 5;
+    bool s_ok = gpu.sum(none, &e_sum);
+    bool m_ok = gpu.min(none, &e_min);
+    printf("empty: sum %d %d, min %d %d (%s)\n", s_ok, e_sum, m_ok, e_min, gpu.why());
+
+    // a stored slice: used where it is
+    int kept[..] = v[0..50000];
+    int c_kept = v[0], g_kept = 0;
+    for (int i = 0; i < 50000; i++) c_kept = v[i] > c_kept ? v[i] : c_kept;
+    ok = gpu.store(kept) && gpu.max(kept, &g_kept) && gpu.drop(kept);
+    printf("stored: %s\n", !ok ? gpu.why() : g_kept == c_kept ? "the GPU's = the CPU's" : "DIFFERENT");
+    free(v);
+    free(f);
+    gpu.close();
+    return 0;
+}

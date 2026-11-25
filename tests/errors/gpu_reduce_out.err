@@ -1,0 +1,1 @@
+tests/errors/gpu_reduce_out.c-l:5:16: error: gpu.sum's answer goes to a pointer to the items' type: gpu.sum(a, &out)

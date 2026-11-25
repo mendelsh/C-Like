@@ -1,0 +1,7 @@
+#import std/gpu
+[T] T add(T x, T y) { return x + y; }
+int main() {
+    float a[4] = {1, 2, 3, 4}, s;
+    gpu.reduce(a, add, &s);
+    return 0;
+}

@@ -51,6 +51,17 @@ int main() {
     same = ran;
     for (int i = 0; i < 4; i++) same = same && gw[i] == cw[i];
     printf("int64: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    // reductions of double (gpu.sum, gpu.max)
+    static double d[10000];
+    double c_dsum = 0, c_dmax = -1, g_dsum = 0, g_dmax = 0;
+    for (int i = 0; i < 10000; i++) {
+        d[i] = (double)((i * 7919) % 10007) / 3;
+        c_dsum += d[i];
+        c_dmax = d[i] > c_dmax ? d[i] : c_dmax;
+    }
+    ran = gpu.sum(d, &g_dsum) && gpu.max(d, &g_dmax);
+    printf("double sum, max: %s (%.4f)\n", !ran ? gpu.why() : near(g_dsum, c_dsum) && g_dmax == c_dmax ?
+           "the GPU's = the CPU's" : "DIFFERENT", c_dmax);
     printf("%.17g %.17g %.17g\n", c[0], c[1], cv[1].y);
     printf("%llu %llu\n", (unsigned long long)cw[0], (unsigned long long)cw[2]);
     gpu.close();

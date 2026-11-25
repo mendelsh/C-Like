@@ -216,6 +216,11 @@ gpu.drop(pos);                                     // frees the GPU's copy
 gpu.run(n, sum, {gpu.INDEX, gpu.LOCAL, v, sums, gpu.GROUP_MEM}, 128);  // groups of 128
 // in sum: tile[li] = v[i]; gpu.wait_group(); ...  (tile: the group's own memory)
 sum(i, 0, v, sums, one, gpu.ALONE);                // a plain CPU call: a group of one
+
+float s, lo;
+gpu.sum(a, &s);                                    // all of a's items added (false: gpu.why())
+gpu.min(a, &lo);                                   // gpu.max too (empty: false; sum gives 0)
+gpu.reduce(a, f, &out);                            // T f(T, T): associative and commutative
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

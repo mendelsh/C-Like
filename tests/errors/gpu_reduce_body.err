@@ -1,0 +1,2 @@
+tests/errors/gpu_reduce_body.c-l:3:5: error: can't run on the GPU: a static variable (it lives on: GPU code has no variables but its own)
+tests/errors/gpu_reduce_body.c-l:9:5: note: on the GPU because of this gpu.reduce: bigger

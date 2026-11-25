@@ -1,0 +1,1 @@
+tests/errors/gpu_reduce_generic.c-l:5:19: error: gpu.reduce: add is generic: give its types, gpu.reduce(a, [float]add, &out)

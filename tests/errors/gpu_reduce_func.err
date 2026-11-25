@@ -1,0 +1,1 @@
+tests/errors/gpu_reduce_func.c-l:5:19: error: gpu.reduce: mix must take two items and give one, float mix(float, float) (the items' type)

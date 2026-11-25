@@ -1,0 +1,1 @@
+tests/errors/gpu_reduce_type.c-l:4:13: error: gpu.max of size_t or long (8 bytes here, 4 on the GPU: use uint64_t or int64_t) isn't on the GPU yet

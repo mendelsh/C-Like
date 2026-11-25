@@ -83,6 +83,7 @@ static {
         [ast.Node *]list.List open;      // their nodes (recursion)
         [ast.Node *]list.List done;      // checked already
         bool failed;
+        const char *call;                // what puts it there (NULL: gpu.run)
     };
 
     // An error at token i of g, and a note at gpu.run with the chain.
@@ -95,7 +96,9 @@ static {
         program.error_at(g, i, the_prog.d, str.from_c(msg));
         str.Buf b = {};
         defer b.free();
-        b.add("on the GPU because of this gpu.run: ");
+        b.add("on the GPU because of this ");
+        b.add(str.from_c(c.call ? c.call : "gpu.run"));
+        b.add(": ");
         for (size_t k = 0; k < c.chain.len; k++) {
             if (k) b.add(" -> ");
             b.add(c.chain[k]);
@@ -461,6 +464,24 @@ static {
         head.text.add_uint(leaves.len);
     }
 
+    // The SPIR-V as strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit),
+    // each in pieces of 64 for the eye, then its length: "(const char
+    // *const[]){ "\x03..." }, 1234".
+    void gpu_write_spirv(TText *head, str.Str spv) {
+        tt_add(head, "(const char *const[]){ ");
+        if (!spv.len) tt_add(head, "NULL");
+        for (size_t i = 0; i < spv.len; i++) {
+            if (i % SPIRV_PIECE == 0) tt_add(head, i ? "\", \"" : "\"");
+            else if (i % 64 == 0) tt_add(head, "\" \"");
+            char hex[8];
+            snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
+            tt_add(head, str.from_c(hex));
+        }
+        if (spv.len) head.text.push('"');
+        tt_add(head, " }, ");
+        head.text.add_uint(spv.len);
+    }
+
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
     // NULL; spv: the SPIR-V, written as a string ("\x03\x02...", static);
     // args: each argument's kind and place (glsl.c-l), push_size.
@@ -478,21 +499,7 @@ static {
         tt_add(&head, "\", ");
         head.text.add_uint(args.len);
         tt_add(&head, ", ");
-        // strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit), each in
-        // pieces of 64 for the eye
-        tt_add(&head, "(const char *const[]){ ");
-        if (!spv.len) tt_add(&head, "NULL");
-        for (size_t i = 0; i < spv.len; i++) {
-            if (i % SPIRV_PIECE == 0) tt_add(&head, i ? "\", \"" : "\"");
-            else if (i % 64 == 0) tt_add(&head, "\" \"");
-            char hex[8];
-            snprintf(hex, sizeof hex, "\\x%02x", (unsigned char)spv[i]);
-            tt_add(&head, str.from_c(hex));
-        }
-        if (spv.len) head.text.push('"');
-        tt_add(&head, " }");
-        tt_add(&head, ", ");
-        head.text.add_uint(spv.len);
+        gpu_write_spirv(&head, spv);
         // each argument (a struct value: each field): { kind, sizeof (a
         // slice's item, a value), offset, conv, cols, which argument, its
         // place in it (a field's offsetof) }
@@ -887,11 +894,209 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     return true;
 }
 
+// gpu.sum(a, &out), gpu.min, gpu.max (the same), gpu.reduce(a, f, &out):
+// checked, the reduction's code made (glsl.c-l), written as std/gpu's
+// reduce_now(code, its length, needs, "sum", (slice){a}, sizeof(T), &out,
+// zero_if_empty). false if n isn't one.
+bool gpu_reduce_call(Typer *w, ast.Node *n) {
+    ast.Node *callee = n.kids[0];
+    if (callee.kind != ast.NAME) return false;
+    str.Str ct = w.toks[callee.first].text;
+    int op = -1;
+    static const char *const names[] = {"sum", "min", "max", "reduce"};
+    for (int k = 0; k < 4 && op < 0; k++) {
+        size_t nl = strlen(names[k]);
+        if (ct.len >= nl && str.eq(ct[ct.len - nl..ct.len], str.from_c(names[k])) &&
+            gpu_name(w.f, callee.first, names[k])) {
+            op = k;
+        }
+    }
+    if (op < 0) return false;
+    for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
+    if (w.print) return true;
+    const char *which = names[op];
+    char msg[400];
+    if (n.kids.len != (op == 3 ? 4u : 3u)) {
+        snprintf(msg, sizeof msg, op == 3 ? "gpu.reduce takes a slice (or an array), the function "
+                 "that folds two items into one and where the answer goes: gpu.reduce(a, f, &out)" :
+                 "gpu.%s takes a slice (or an array) and where the answer goes: gpu.%s(a, &out)",
+                 which, which);
+        error_w(w, callee.first, msg);
+        return true;
+    }
+    ast.Node *a = n.kids[1], *fn = op == 3 ? n.kids[2] : NULL, *out = n.kids[n.kids.len - 1];
+    Type *at = expr_type(w, a);
+    Type *r = real(at);
+    Type *elem = r && (r.kind == TY_SLICE || r.kind == TY_ARRAY) ? r.elem : NULL;
+    if (!elem) {
+        snprintf(msg, sizeof msg, "gpu.%s needs a slice (or an array): the items it folds", which);
+        error_w(w, a.first, msg);
+        return true;
+    }
+    if (unknown(elem)) return true;
+    // the items: what a buffer holds as it is here (no conversion)
+    const char *bad = gpu_type_problem(elem, false);
+    str.Buf vb = {};
+    defer vb.free();
+    size_t vn = 0, vc = 0;
+    bool vec = gl_vec(elem, &vb, &vn, &vc);
+    Base eb = arith_base(elem);
+    if (!bad && real(elem) && real(elem).kind == TY_ARRAY) bad = "arrays";
+    if (!bad && vec && vn == 3) bad = "3-item vectors (or matrices of them)";
+    if (!bad && vec && (op == 1 || op == 2)) bad = "vectors (min and max are a number's)";
+    if (!bad && gl_is_struct(elem)) bad = "structs";
+    if (!bad && !vec && eb == T_BOOL) bad = "bool";
+    if (!bad && !vec && gl_narrow(elem)) bad = "8 or 16-bit integers (use int)";
+    if (!bad && !vec && !gl_int64(elem) &&
+        (gl_wide(elem) || (is_integer(eb) && base_size(eb) == 8))) {
+        bad = "size_t or long (8 bytes here, 4 on the GPU: use uint64_t or int64_t)";
+    }
+    if (!bad && !vec && !is_integer(eb) && eb != T_FLOAT && eb != T_DOUBLE) bad = "not numbers";
+    if (bad) {
+        snprintf(msg, sizeof msg, "gpu.%s of %s isn't on the GPU yet", which, bad);
+        error_w(w, a.first, msg);
+        return true;
+    }
+    Type *ot = expr_type(w, out);
+    if (!unknown(ot) && (!pointee(ot) || !same(pointee(ot), elem, true) ||
+                         (pointee(ot).quals & TQ_CONST))) {
+        snprintf(msg, sizeof msg, "gpu.%s's answer goes to a pointer to the items' type: "
+                 "gpu.%s(a, %s&out)", which, which, op == 3 ? "f, " : "");
+        error_w(w, out.first, msg);
+        return true;
+    }
+    GpuCheck c = {};
+    defer {
+        c.chain.free();
+        c.open.free();
+        c.done.free();
+    }
+    c.w = w;
+    c.at = callee.first;
+    c.call = "gpu.reduce";
+    program.File *m = w.f;
+    ast.Node *item = NULL;
+    GBind old_bind = gl_bind;
+    defer gl_bind = old_bind;
+    gl_bind = (GBind){};
+    if (fn) {                                    // T f(T, T), c-like, by its name
+        size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;
+        str.Str fname = w.toks[fn_tok].text;
+        size_t name;
+        if ((fn.kind != ast.NAME && fn.kind != ast.INSTANCE) || find_var(w, fname)) {
+            error_w(w, fn.first, "gpu.reduce needs a function by its own name (not a pointer to "
+                    "one or an expression: clc must know which function goes to the GPU)");
+            return true;
+        }
+        if (!gpu_resolve(w.f, fn_tok, &m, &item, &name)) {
+            snprintf(msg, sizeof msg, "gpu.reduce: %.*s is not a function clc can see",
+                     (int)fname.len, fname.ptr);
+            error_w(w, fn.first, msg);
+            return true;
+        }
+        if (item.kind == ast.GENERIC_DEF) {      // [float]f: its types
+            Type *types[MAX_TYPE_PARAMS];
+            if (fn.kind != ast.INSTANCE) {
+                snprintf(msg, sizeof msg, "gpu.reduce: %.*s is generic: give its types, "
+                         "gpu.reduce(a, [float]%.*s, &out)", (int)fname.len, fname.ptr,
+                         (int)fname.len, fname.ptr);
+                error_w(w, fn.first, msg);
+                return true;
+            }
+            if (!generic_instance_args(w.f, fn, m, item, types, NULL)) return true;
+            gl_bind.file = m;
+            gl_bind.def = item;
+            gl_bind.count = item.names.len;
+            for (size_t k = 0; k < gl_bind.count; k++) gl_bind.types[k] = types[k];
+            item = item.kids[0];
+        }
+        if (item.kind != ast.FUNC || m.is_header) {
+            snprintf(msg, sizeof msg, "gpu.reduce: %.*s has no c-like body (the GPU only runs "
+                     "c-like code)", (int)fname.len, fname.ptr);
+            error_w(w, fn.first, msg);
+            return true;
+        }
+        Type *ret = gl_sub(item_type(m, item, item.name, true));
+        bool fits = item.names.len == 2 && ret && same(ret, elem, true);
+        for (size_t k = 0; fits && k < 2; k++) {
+            Type *pt = gl_sub(param_type(m, item, item.names[k]));
+            fits = pt && same(pt, elem, true);
+        }
+        if (!fits) {
+            str.Buf tb = {};
+            defer tb.free();
+            c_spelling(elem, &tb);
+            snprintf(msg, sizeof msg, "gpu.reduce: %.*s must take two items and give one, "
+                     "%.*s %.*s(%.*s, %.*s) (the items' type)", (int)fname.len, fname.ptr,
+                     (int)tb.len, tb.ptr, (int)fname.len, fname.ptr, (int)tb.len, tb.ptr,
+                     (int)tb.len, tb.ptr);
+            error_w(w, fn.first, msg);
+            return true;
+        }
+        gpu_check_func(&c, m, item, fname);
+        if (c.failed) return true;
+    }
+    str.Buf glsl = {}, spv = {}, why = {};
+    defer {
+        glsl.free();
+        spv.free();
+        why.free();
+    }
+    int needs = 0;
+    GBind fbind = gl_bind;
+    if (!gpu_reduce_glsl(&c, w.f, a.first, elem, op, m, item, &fbind, 128, &glsl, &needs)) {
+        return true;
+    }
+    char where[300];
+    snprintf(where, sizeof where, "// gpu.%s(...) at %.*s:%u\n", which, (int)w.f.path.len,
+             w.f.path.ptr, w.toks[callee.first].line);
+    the_prog.glsl.add(str.from_c(where));
+    the_prog.glsl.add(glsl);
+    if (!the_prog.glsl_only && !platform.spirv(glsl, &spv, &why)) {
+        why.push('\0');
+        error_w(w, callee.first, why.ptr);
+        return true;
+    }
+    Type *st = slice_of(elem);
+    if (!st) {
+        error_w(w, a.first, "a type clc can't work out here");
+        return true;
+    }
+    // reduce_now(code, its length, needs, "sum", (slice){a}, sizeof(T), out, empty: 0)
+    tw_set(w, callee.first, "cl_module_std_gpu_reduce_now");
+    TText head = {}, close = {}, tail = {};
+    defer {
+        head.text.free();
+        close.text.free();
+        tail.text.free();
+    }
+    gpu_write_spirv(&head, spv);
+    tt_add(&head, ", ");
+    head.text.add_int(needs);
+    tt_add(&head, ", \"");
+    tt_add(&head, str.from_c(which));
+    tt_add(&head, "\", (");
+    tt_type(&head, array(st));
+    tt_add(&head, "){");
+    slice_from(w, a, st, false);                 // an array: a slice
+    wrap_typed(w, a.first, &head, NULL);
+    tt_add(&close, "}, sizeof(");
+    tt_type(&close, elem);
+    tt_add(&close, ")");
+    wrap_typed(w, a.last, NULL, &close);
+    if (fn) {
+        for (size_t i = fn.first; i <= fn.last + 1; i++) tw_set(w, i, "");   // f and its ,
+    }
+    tt_add(&tail, op == 0 ? ", true" : ", false");
+    wrap_typed(w, out.last, NULL, &tail);
+    return true;
+}
+
 // gpu.run(n, f, { ... }): checked and written as std/gpu's launch. false
 // if n isn't one (true: done, its parts too).
 bool gpu_run_call(Typer *w, ast.Node *n) {
     ast.Node *callee = n.kids[0];
-    if (gpu_store_call(w, n)) return true;
+    if (gpu_store_call(w, n) || gpu_reduce_call(w, n)) return true;
     // gpu.run(n, f, { }); gpu.add(&b, n, f, { }); b.add(n, f, { }) (b a gpu.Batch)
     int form = -1;
     str.Str ct = w.toks[callee.first].text;      // (its text first: cheap)

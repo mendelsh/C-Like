@@ -3170,6 +3170,24 @@ bool gl_has_word_part(str.Str s, const char *w) {
 // std/gpu needs of each argument into *args, the push constants' size
 // into *push_size. false (an error, at the code, noted at gpu.run) if it
 // can't be written.
+// What the GPU must have for g's code (and more: its buffers): double (1),
+// 64-bit integers (2), by their GLSL words.
+static int gl_needs(Glsl *g, str.Str more) {
+    str.Buf all = {};
+    defer all.free();
+    all.add(g.structs);
+    all.add(g.push);
+    all.add(more);
+    all.add(g.consts);
+    all.add(g.funcs);
+    all.add(g.lib);
+    return (gl_has_word(all, "double") || gl_has_word_part(all, "dvec") ||
+            gl_has_word_part(all, "dmat") ? 1 : 0) |
+           (gl_has_word(all, "int64_t") || gl_has_word(all, "uint64_t") ||
+            gl_has_word_part(all, "i64vec") || gl_has_word_part(all, "u64vec") ||
+            g.long_literal ? 2 : 0);
+}
+
 bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
               const size_t local[3], str.Buf *out, [GpuArg]list.List *args_out,
               [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs) {
@@ -3458,20 +3476,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     }
     *push_size = g.push_end;
     out.clear();
-    // what the GPU must have: double, 64-bit integers (their GLSL words)
-    str.Buf all = {};
-    defer all.free();
-    all.add(g.structs);
-    all.add(g.push);
-    all.add(bufs);
-    all.add(g.consts);
-    all.add(g.funcs);
-    all.add(g.lib);
-    *needs = (gl_has_word(all, "double") || gl_has_word_part(all, "dvec") ||
-              gl_has_word_part(all, "dmat") ? 1 : 0) |
-             (gl_has_word(all, "int64_t") || gl_has_word(all, "uint64_t") ||
-              gl_has_word_part(all, "i64vec") || gl_has_word_part(all, "u64vec") ||
-              g.long_literal ? 2 : 0);
+    *needs = gl_needs(&g, bufs);
     if (g.has_wait) *needs |= 4;                // (whole groups: std/gpu checks n)
     out.add("#version 450\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
@@ -3513,5 +3518,112 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.push('(');
     out.add(args);
     out.add(");\n}\n");
+    return true;
+}
+
+// The reduction's code (std/gpu's reduce_now: gpu.sum, min, max, reduce):
+// items of type t (written at token tok of f), folded by op: 0 +, 1 min,
+// 2 max, 3 func (of file fm: T func(T, T); gb: a generic's types). Groups
+// of group items. false (an error said) if the GPU can't do it.
+bool gpu_reduce_glsl(GpuCheck *c, program.File *f, size_t tok, Type *t, int op, program.File *fm,
+                     ast.Node *func, const GBind *gb, size_t group, str.Buf *out, int *needs) {
+    Glsl g = {};
+    defer gl_free(&g);
+    g.c.w = c.w;
+    g.c.at = c.at;
+    g.kfile = f;                                 // (no buffers of a function's)
+    str.Buf ty = {}, dims = {}, call = {}, bufs = {};
+    defer {
+        ty.free();
+        dims.free();
+        call.free();
+        bufs.free();
+    }
+    if (gl_type(&g, f, tok, t, &ty, &dims) && dims.len) {
+        gl_error(&g, f, tok, "a reduction of arrays isn't on the GPU yet");
+    }
+    if (!g.c.failed && func) {
+        str.Str fname = fm.tokens[func.name].text;
+        g.c.chain.push(fname);
+        gl_func(&g, fm, func, fname, (const int[..]){}, gb);
+        gl_func_name(fm, func, fname, (const int[..]){}, gb, &call);
+        if (!g.c.failed && g.has_wait) {
+            gl_error(&g, fm, func.name, "a reduction's function waits for its group "
+                     "(gpu.wait_group: its items aren't all there)");
+        }
+    }
+    if (g.c.failed) {
+        c.failed = true;
+        return false;
+    }
+    bufs.add("layout(std430, binding = 0) readonly buffer B0 { ");
+    bufs.add(ty);
+    bufs.add(" v_in[]; };\nlayout(std430, binding = 1) buffer B1 { ");
+    bufs.add(ty);
+    bufs.add(" v_out[]; };\n");
+    *needs = gl_needs(&g, bufs);
+    out.clear();
+    out.add("#version 450\n");
+    if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
+    out.add("layout(local_size_x = ");
+    out.add_uint(group);
+    out.add(") in;\n");
+    out.add(g.structs);
+    out.add(bufs);
+    out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n"
+            "    layout(offset = 4) uint v_count;\n    layout(offset = 8) uint v_stride;\n} cl_p;\n");
+    out.add(g.lib);
+    out.add(g.consts);
+    out.add(g.funcs);
+    out.add("shared ");
+    out.add(ty);
+    out.add(" cl_tile[");
+    out.add_uint(group);
+    out.add("];\n");
+    out.add(ty);
+    out.add(" cl_op(");
+    out.add(ty);
+    out.add(" x, ");
+    out.add(ty);
+    out.add(" y) { return ");
+    if (op == 0) {
+        out.add("x + y");
+    } else if (op == 1) {
+        out.add("y < x ? y : x");                // (the first of equal ones)
+    } else if (op == 2) {
+        out.add("x < y ? y : x");
+    } else {
+        out.add(call);
+        out.add("(x, y)");
+    }
+    out.add("; }\n");
+    // each item folds every stride-th item from its own (the ones that
+    // start: stride of them); then the group, half by half (rem: its items
+    // that have a value)
+    out.add("void main() {\n"
+            "    uint li = gl_LocalInvocationID.x, i = gl_GlobalInvocationID.x;\n"
+            "    bool has = i < cl_p.v_stride;\n    ");
+    out.add(ty);
+    out.add(" acc = v_in[has ? i : 0u];\n"
+            "    if (has) {\n"
+            "        for (uint j = i + cl_p.v_stride; j < cl_p.v_count; j += cl_p.v_stride) "
+            "acc = cl_op(acc, v_in[j]);\n"
+            "    }\n"
+            "    cl_tile[li] = acc;\n");
+    out.add("    uint first = gl_WorkGroupID.x * ");
+    out.add_uint(group);
+    out.add("u;\n    uint rem = cl_p.v_stride > first ? min(");
+    out.add_uint(group);
+    out.add("u, cl_p.v_stride - first) : 0u;\n"
+            "    memoryBarrierShared();\n    barrier();\n"
+            "    for (uint s = ");
+    out.add_uint(group / 2);
+    out.add("u; s > 0u; s >>= 1) {\n"
+            "        if (li < s && li + s < rem) cl_tile[li] = cl_op(cl_tile[li], cl_tile[li + s]);\n"
+            "        rem = min(rem, s);\n"
+            "        memoryBarrierShared();\n        barrier();\n"
+            "    }\n"
+            "    if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];\n"
+            "}\n");
     return true;
 }

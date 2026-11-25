@@ -1,0 +1,6 @@
+#import std/gpu
+int main() {
+    size_t a[4] = {1, 2, 3, 4}, s;
+    gpu.max(a, &s);
+    return 0;
+}

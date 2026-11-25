@@ -1,0 +1,6 @@
+int and float, 9 sizes: the GPU's = the CPU's
+or of 5000: the GPU's = the CPU's (ffffff7f)
+int64_t sum: the GPU's = the CPU's
+vec2 sum, max: the GPU's = the CPU's (-703 -458 / 99 49)
+empty: sum 1 0, min 0 5 (gpu.min of no items (an empty slice: there is no answer))
+stored: the GPU's = the CPU's

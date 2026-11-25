@@ -1,0 +1,11 @@
+#import std/gpu
+int bigger(int x, int y) {
+    static int seen = 0;
+    seen++;
+    return x > y ? x : y;
+}
+int main() {
+    int a[4] = {1, 2, 3, 4}, s;
+    gpu.reduce(a, bigger, &s);
+    return 0;
+}
