@@ -47,12 +47,12 @@ static {
         "\n"
         "[T] [T]slice slice_of(T *p, size_t n, size_t lo, size_t hi) {\n"
         "    if (hi == SIZE_MAX) hi = n;\n"
-        "    return ([T]slice){ p + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? p + lo : p, hi - lo };\n"   /* (NULL + 0: C says no) */
         "}\n"
         "\n"
         "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi) {\n"
         "    if (hi == SIZE_MAX) hi = s.len;\n"
-        "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? s.ptr + lo : s.ptr, hi - lo };\n"
         "}\n"
         SLICE_CONST;
 
@@ -76,7 +76,7 @@ static {
         "        " text.PREFIX "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
         "                lo, hi, n);\n"
         "    }\n"
-        "    return ([T]slice){ p + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? p + lo : p, hi - lo };\n"   /* (NULL + 0: C says no) */
         "}\n"
         "\n"
         "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi, const char *file,\n"
@@ -86,7 +86,7 @@ static {
         "        " text.PREFIX "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
         "                lo, hi, s.len);\n"
         "    }\n"
-        "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? s.ptr + lo : s.ptr, hi - lo };\n"
         "}\n"
         "\n"
         "[T] T *slice_at([T]slice s, size_t i, const char *file, int line) {\n"

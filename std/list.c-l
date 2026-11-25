@@ -226,6 +226,7 @@ List swap_remove(List l, size_t i, T *out = NULL) {
 
 // The items of s added at the end.
 List append(List l, const T s[..]) {
+    if (!s.len) return l;                        // (an empty list's ptr is NULL: no NULL + 0)
     l = reserve(l, l.len + s.len);
     if (cap(l) < l.len + s.len) return l;
     mem.copy(l.ptr + l.len, s.ptr, s.len);

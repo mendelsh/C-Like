@@ -384,7 +384,7 @@ int cl_module_std_str_cmp(cl_module_std_str_Str a, cl_module_std_str_Str b) {
 #line 8 "<clc slices>"
     slice__const_char slice_part__const_char(slice__const_char s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__const_char){ s.ptr + lo, hi - lo };
+    return (slice__const_char){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 67 "std/str.c-l"
 bool cl_module_std_str_starts_with(cl_module_std_str_Str s, cl_module_std_str_Str start) {
@@ -538,6 +538,7 @@ void cl_module_std_str_upper(slice__char s) {
 }
 #line 228 "std/list.c-l"
 cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_append__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l, slice__const_char s) {
+    if (!s.len) return l;                        // (an empty list's ptr is NULL: no NULL + 0)
     l = cl_module_std_list_reserve__char__0__cl_module_std_heap_Heap(l, l.len + s.len);
     if (cl_module_std_list_cap__char__0__cl_module_std_heap_Heap(l) < l.len + s.len) return l;
     cl_module_std_mem_copy__char(l.ptr + l.len, s.ptr, s.len);
@@ -625,7 +626,7 @@ cl_module_std_str_Buf cl_module_std_str_add_char(cl_module_std_str_Buf b, char c
 #line 3 "<clc slices>"
     slice__char slice_of__char(char *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__char){ p + lo, hi - lo };
+    return (slice__char){ lo ? p + lo : p, hi - lo };
 }
 #line 235 "std/str.c-l"
 cl_module_std_str_Buf cl_module_std_str_add_int(cl_module_std_str_Buf b, int64_t n) {
@@ -675,7 +676,7 @@ cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d) {
 #line 8 "<clc slices>"
     slice__char slice_part__char(slice__char s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__char){ s.ptr + lo, hi - lo };
+    return (slice__char){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 13 "<clc slices>"
     slice__const_char slice_const__char(slice__char s) {
@@ -692,7 +693,7 @@ cl_module_std_str_Str cl_module_std_str_put_float(slice__char buf, double d) {
 #line 3 "<clc slices>"
     slice__const_char slice_of__const_char(const char *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__const_char){ p + lo, hi - lo };
+    return (slice__const_char){ lo ? p + lo : p, hi - lo };
 }
 #line 292 "std/str.c-l"
 // --- C strings ---
@@ -920,9 +921,9 @@ void cl_module_diag_note(cl_module_diag_Diags *d, cl_module_std_str_Str path, un
 void cl_module_diag_plain(cl_module_diag_Diags *d, cl_module_std_str_Str msg);
 #line 62 "clc/diag/diag.c-l"
 void cl_module_diag_print(cl_module_diag_Diags *d, FILE *f);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_diag_Note__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_diag_Note__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_diag_Note__0__cl_module_std_heap_Heap l);
 #line 76 "clc/diag/diag.c-l"
 void cl_module_diag_free(cl_module_diag_Diags *d);
@@ -1028,7 +1029,7 @@ void cl_module_diag_print(cl_module_diag_Diags *d, FILE *f) {
         fprintf(f, " %s: %.*s\n", n->level == cl_module_diag_NOTE ? "note" : "error", (int)n->msg.len, n->msg.ptr);
     }
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__char__0__cl_module_std_heap_Heap(l);
@@ -1038,7 +1039,7 @@ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_fre
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_diag_Note__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_diag_Note__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_diag_Note__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_diag_Note__0__cl_module_std_heap_Heap(l);
@@ -1189,7 +1190,7 @@ static _Bool cl_module_text_lex_all(cl_module_text_Lexer *lx, cl_module_std_list
     static void cl_module_text_macro_line(cl_module_std_str_Buf *out, cl_module_std_str_Str line, bool *in_block);
 #line 72 "clc/text/source.c-l"
     static void cl_module_text_line_error(cl_module_diag_Diags *d, cl_module_std_str_Str path, unsigned line, const char *msg);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l);
 #line 80 "clc/text/source.c-l"
 bool cl_module_text_translate(cl_module_std_str_Str path, cl_module_std_str_Str src, cl_module_std_str_Buf *out, cl_module_diag_Diags *d);
@@ -1661,7 +1662,7 @@ static _Bool cl_module_text_lex_all(cl_module_text_Lexer *lx, cl_module_std_list
     static void cl_module_text_line_error(cl_module_diag_Diags *d, cl_module_std_str_Str path, unsigned line, const char *msg) {
         cl_module_diag_error(d, path, line, 0, cl_module_std_str_from_c(msg));
     }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(cl_module_std_list_List__char__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
@@ -2870,9 +2871,9 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
 bool cl_module_ast_is_type_word(const cl_module_text_Token *t);
 #line 1566 "clc/ast/parser.c-l"
 size_t cl_module_ast_declarator_name(cl_module_ast_Tokens toks, size_t first, size_t end);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_free___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l);
 #line 195 "std/map.c-l"
 void cl_module_std_map_free__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
@@ -5649,10 +5650,11 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
 #line 3 "<clc slices>"
     slice__cl_module_std_str_Str slice_of__cl_module_std_str_Str(cl_module_std_str_Str *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_std_str_Str){ p + lo, hi - lo };
+    return (slice__cl_module_std_str_Str){ lo ? p + lo : p, hi - lo };
 }
 #line 228 "std/list.c-l"
 cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list_append__size_t__0__cl_module_std_arena_Arena(cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena l, slice__const_size_t s) {
+    if (!s.len) return l;                        // (an empty list's ptr is NULL: no NULL + 0)
     l = cl_module_std_list_reserve__size_t__0__cl_module_std_arena_Arena(l, l.len + s.len);
     if (cl_module_std_list_cap__size_t__0__cl_module_std_arena_Arena(l) < l.len + s.len) return l;
     cl_module_std_mem_copy__size_t(l.ptr + l.len, s.ptr, s.len);
@@ -6067,7 +6069,7 @@ size_t cl_module_ast_declarator_name(cl_module_ast_Tokens toks, size_t first, si
     }
     return name;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__size_t__0__cl_module_std_heap_Heap(l);
@@ -6077,7 +6079,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap cl_module_std_list_f
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_free___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of___Bool__0__cl_module_std_heap_Heap(l);
@@ -7087,7 +7089,7 @@ typedef slice__cl_module_std_str_Str cl_module_std_list_List__cl_module_std_str_
 cl_module_std_str_Str cl_module_platform_define_key(cl_module_std_str_Str line);
 #line 345 "clc/platform/facts.c-l"
 static int cl_module_platform_by_define_key(const void *a, const void *b);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap l);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_std_str_Str__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap l, cl_module_std_str_Str x);
@@ -7490,7 +7492,7 @@ cl_module_std_str_Str cl_module_platform_define_key(cl_module_std_str_Str line) 
 static int cl_module_platform_by_define_key(const void *a, const void *b) {
     return cl_module_std_str_cmp(cl_module_platform_define_key(*(const cl_module_std_str_Str *)a), cl_module_platform_define_key(*(const cl_module_std_str_Str *)b));
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_std_str_Str__0__cl_module_std_heap_Heap(l);
@@ -8579,17 +8581,17 @@ cl_module_std_str_Str cl_module_program_sys_macros(cl_module_program_File *h);
 void cl_module_program_load_headers(cl_module_program_Program *prog, cl_module_program_File *f);
 #line 134 "clc/program/program.c-l"
 cl_module_program_File *cl_module_program_new_file(cl_module_std_str_Str path);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Top__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Top__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Top__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_free__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Import__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l);
 #line 195 "std/map.c-l"
 void cl_module_std_map_free__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
@@ -8626,7 +8628,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_program
 void cl_module_program_free_file(cl_module_program_File *f);
 #line 169 "clc/program/program.c-l"
 cl_module_std_str_Str cl_module_program_text_of(cl_module_program_File *f);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l);
 #line 175 "clc/program/program.c-l"
 bool cl_module_program_read_text(cl_module_program_File *f, cl_module_std_str_Str src, cl_module_diag_Diags *d);
@@ -8673,7 +8675,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_program
                      size_t *fp_off, size_t *counts_off);
 #line 234 "clc/program/program.c-l"
 void cl_module_program_init(cl_module_program_Program *prog, cl_module_diag_Diags *d);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l);
 #line 195 "std/map.c-l"
 void cl_module_std_map_free__cl_module_std_str_Str__cl_module_program_File_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_File_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
@@ -8974,7 +8976,7 @@ cl_module_program_File *cl_module_program_new_file(cl_module_std_str_Str path) {
     f->path = cl_module_std_str_add(f->path, path);
     return f;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_text_Token__0__cl_module_std_heap_Heap(l);
@@ -8984,7 +8986,7 @@ cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_mod
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Top__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Top__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Top__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_program_Top__0__cl_module_std_heap_Heap(l);
@@ -8994,7 +8996,7 @@ cl_module_std_list_List__cl_module_program_Top__0__cl_module_std_heap_Heap cl_mo
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_program_Macro__0__cl_module_std_heap_Heap(l);
@@ -9004,7 +9006,7 @@ cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_free__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__char_p__0__cl_module_std_heap_Heap(l);
@@ -9014,7 +9016,7 @@ cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_f
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_Import__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_program_Import__0__cl_module_std_heap_Heap(l);
@@ -9024,7 +9026,7 @@ cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_program_File_p__0__cl_module_std_heap_Heap(l);
@@ -9132,7 +9134,7 @@ void cl_module_program_free_file(cl_module_program_File *f) {
 cl_module_std_str_Str cl_module_program_text_of(cl_module_program_File *f) {
     return slice_const__char(f->code);
 }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_text_Token__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_text_Token__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
@@ -9394,7 +9396,7 @@ void cl_module_program_init(cl_module_program_Program *prog, cl_module_diag_Diag
     prog->d = d;
     prog->by_path = cl_module_std_map_create_map__cl_module_std_str_Str__cl_module_program_File_p__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(64, NULL);
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(l);
@@ -9684,9 +9686,9 @@ cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl
 bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_File *m, cl_module_names_ImportLine line, cl_module_diag_Diags *d);
 #line 218 "clc/names/imports.c-l"
 cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File *f, cl_module_std_str_Str p);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_clear___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_resize___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l, size_t n);
 #line 79 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n);
@@ -9750,9 +9752,9 @@ bool cl_module_names_check_open_imports(cl_module_program_File *f, cl_module_dia
     static char *cl_module_names_directive_c_name(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_str_Str s);
 #line 310 "clc/names/renames.c-l"
     static void cl_module_names_rename_directive(cl_module_program_Program *prog, cl_module_program_File *f, size_t i);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_clear__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l, size_t n);
 #line 156 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_reserve__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l, size_t n);
@@ -10240,12 +10242,12 @@ cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File
     }
     return NULL;
 }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_clear___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
 }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_resize___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve___Bool__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap___Bool__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -11120,12 +11122,12 @@ return cl_24926735146765970685_ret; }
 #line 388 "clc/names/renames.c-l"
 
     }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_clear__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
 }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve__char_p__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap__char_p__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -11897,7 +11899,7 @@ cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap cl_modu
     static void cl_module_macro_skip_parens(cl_module_macro_Expr *e);
 #line 275 "clc/macro/cond.c-l"
     static cl_module_macro_Val cl_module_macro_defined_op(cl_module_macro_Expr *e);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Tok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap l);
 #line 290 "clc/macro/cond.c-l"
     static cl_module_macro_Val cl_module_macro_macro_value(cl_module_macro_Expr *e, cl_module_std_str_Str name, cl_module_std_str_Str body);
@@ -11951,13 +11953,13 @@ cl_module_std_list_List__cl_module_macro_Level__0__cl_module_std_heap_Heap cl_mo
     static void cl_module_macro_walk(cl_module_macro_State *s, cl_module_program_File *f, cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap *marks);
 #line 611 "clc/macro/cond.c-l"
 static bool cl_module_macro_has_if(cl_module_program_File *f);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_clear__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_resize__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l, size_t n);
 #line 195 "std/map.c-l"
 void cl_module_std_map_free__cl_module_std_str_Str__cl_module_macro_MDef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_macro_MDef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Level__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Level__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Level__0__cl_module_std_heap_Heap l);
 #line 156 "std/list.c-l"
 cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_reserve__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l, size_t n);
@@ -12084,7 +12086,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
     static cl_module_std_str_Str cl_module_macro_branch_cond(cl_module_macro_Table *tab, cl_module_std_str_Str line);
 #line 518 "clc/macro/macro.c-l"
     static cl_module_std_str_Str cl_module_macro_open_cond(cl_module_macro_Table *tab, cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap *open);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l, cl_module_macro_Branch x);
@@ -12137,7 +12139,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
     static bool cl_module_macro_read_tok(cl_module_macro_Stream *s, cl_module_macro_XTok *t);
 #line 895 "clc/macro/macro.c-l"
     static void cl_module_macro_push_back(cl_module_macro_Stream *s, cl_module_macro_XList l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l);
 #line 900 "clc/macro/macro.c-l"
     static void cl_module_macro_expand_list(cl_module_macro_Table *tab, slice__const_cl_module_macro_XTok toks, cl_module_macro_XList *out);
@@ -12171,9 +12173,9 @@ cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_mod
     static bool cl_module_macro_uses_any(cl_module_macro_Table *tab, cl_module_program_File *f);
 #line 1401 "clc/macro/macro.c-l"
     static bool cl_module_macro_expand_file(cl_module_macro_Table *tab, cl_module_program_File *f);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Entry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap l);
 #line 195 "std/map.c-l"
 void cl_module_std_map_free__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__size_t__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
@@ -12621,7 +12623,7 @@ cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap cl_modu
         }
         return m.state == cl_module_macro_M_UNKNOWN ? cl_module_macro_unknown() : cl_module_macro_known(m.state == cl_module_macro_M_DEFINED, false);
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Tok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Tok__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_Tok__0__cl_module_std_heap_Heap(l);
@@ -13031,12 +13033,12 @@ static bool cl_module_macro_has_if(cl_module_program_File *f) {
     }
     return false;
 }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_clear__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
 }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_resize__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve__uint8_t__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap__uint8_t__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -13050,7 +13052,7 @@ void cl_module_std_map_free__cl_module_std_str_Str__cl_module_macro_MDef__hash_e
     if (!m) return;
     cl_module_std_heap_free(((cl_module_std_heap_Heap *)0), m, cl_module_std_map_block_size__cl_module_std_str_Str__cl_module_macro_MDef__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m));
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Level__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Level__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Level__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_Level__0__cl_module_std_heap_Heap(l);
@@ -13914,7 +13916,7 @@ return cl_24926735146765970685_ret; }
 #line 532 "clc/macro/macro.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Branch__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_Branch__0__cl_module_std_heap_Heap(l);
@@ -14326,7 +14328,7 @@ cl_module_std_list_List__cl_module_macro_Branch__0__cl_module_std_heap_Heap cl_m
     static void cl_module_macro_push_back(cl_module_macro_Stream *s, cl_module_macro_XList l) {
         for (size_t i = l.len; i > 0; i--) s->pend = cl_module_std_list_push__cl_module_macro_XTok__0__cl_module_std_heap_Heap(s->pend, l.ptr[i - 1]);
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_XTok__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_XTok__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_XTok__0__cl_module_std_heap_Heap(l);
@@ -14641,7 +14643,7 @@ return cl_24926735146765970685_ret; }
 #line 8 "<clc slices>"
     slice__cl_module_macro_XTok slice_part__cl_module_macro_XTok(slice__cl_module_macro_XTok s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__cl_module_macro_XTok){ s.ptr + lo, hi - lo };
+    return (slice__cl_module_macro_XTok){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 1172 "clc/macro/macro.c-l"
     // The arguments of macro m's use, from all, into args. false: not as
@@ -14668,7 +14670,7 @@ return cl_24926735146765970685_ret; }
 #line 3 "<clc slices>"
     slice__cl_module_macro_Arg slice_of__cl_module_macro_Arg(cl_module_macro_Arg *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_macro_Arg){ p + lo, hi - lo };
+    return (slice__cl_module_macro_Arg){ lo ? p + lo : p, hi - lo };
 }
 #line 1194 "clc/macro/macro.c-l"
     // The next token that is not a macro's use (uses are replaced on the
@@ -14963,7 +14965,7 @@ return cl_24926735146765970685_ret; }
 #line 1433 "clc/macro/macro.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_Macro__0__cl_module_std_heap_Heap(l);
@@ -14973,7 +14975,7 @@ cl_module_std_list_List__cl_module_macro_Macro__0__cl_module_std_heap_Heap cl_mo
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_macro_Entry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_macro_Entry__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_macro_Entry__0__cl_module_std_heap_Heap(l);
@@ -16710,9 +16712,9 @@ void cl_module_types_slice_version_name(cl_module_std_str_Str elem, cl_module_st
     static const char *cl_module_types_gl_builtin(cl_module_std_str_Str name, int *how);
 #line 1142 "clc/types/glsl.c-l"
     static void cl_module_types_gl_builtin_call(cl_module_types_Glsl *g, cl_module_types_Typer *t, cl_module_ast_Node *at, cl_module_std_str_Str name, slice__cl_module_ast_Node_p args, cl_module_std_str_Buf *b);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__int__0__cl_module_std_heap_Heap cl_module_std_list_free__int__0__cl_module_std_heap_Heap(cl_module_std_list_List__int__0__cl_module_std_heap_Heap l);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__int__0__cl_module_std_heap_Heap cl_module_std_list_push__int__0__cl_module_std_heap_Heap(cl_module_std_list_List__int__0__cl_module_std_heap_Heap l, int x);
@@ -16762,7 +16764,7 @@ cl_module_std_list_List__int__0__cl_module_std_heap_Heap cl_module_std_list_rese
     static void cl_module_types_gl_expr_to(cl_module_types_Glsl *g, cl_module_types_Typer *t, cl_module_ast_Node *n, const cl_module_types_Type *target, cl_module_std_str_Buf *b);
 #line 1722 "clc/types/glsl.c-l"
     static void cl_module_types_gl_expr(cl_module_types_Glsl *g, cl_module_types_Typer *t, cl_module_ast_Node *n, cl_module_std_str_Buf *b);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap l);
 #line 1762 "clc/types/glsl.c-l"
     static void cl_module_types_gl_expr_now(cl_module_types_Glsl *g, cl_module_types_Typer *t, cl_module_ast_Node *n, cl_module_std_str_Buf *b);
@@ -16823,7 +16825,7 @@ cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap cl_
     static _Bool cl_module_types_gl_leaves(cl_module_types_Glsl *g, cl_module_program_File *f, size_t tok, const cl_module_types_Type *t, size_t gpu, char *path, size_t path_len, cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap *out);
 #line 2865 "clc/types/glsl.c-l"
     static _Bool cl_module_types_gl_struct_slice(cl_module_types_Glsl *g, cl_module_program_File *f, size_t tok, const cl_module_types_Type *st, cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap *out, size_t *gpu_size);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__const_char_p__0__cl_module_std_heap_Heap cl_module_std_list_free__const_char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__const_char_p__0__cl_module_std_heap_Heap l);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__const_char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__const_char_p__0__cl_module_std_heap_Heap l);
@@ -16910,13 +16912,13 @@ _Bool cl_module_types_gpu_glsl(cl_module_types_GpuCheck *c, cl_module_program_Fi
     slice__const_cl_module_types_GpuLeaf slice_part__const_cl_module_types_GpuLeaf(slice__const_cl_module_types_GpuLeaf s, size_t lo, size_t hi);
 #line 425 "clc/types/gpu.c-l"
     static void cl_module_types_gpu_write_launch(cl_module_types_Typer *w, cl_module_ast_Node *n, int form, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_std_str_Str spv, slice__const_cl_module_types_GpuArg args, slice__const_cl_module_types_GpuLeaf leaves, size_t push_size, int dims, int needs);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap l);
 #line 13 "<clc slices>"
     slice__const_cl_module_types_GpuLeaf slice_const__cl_module_types_GpuLeaf(slice__cl_module_types_GpuLeaf s);
 #line 576 "clc/types/gpu.c-l"
 bool cl_module_types_gpu_store_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap l);
 #line 13 "<clc slices>"
     slice__const_cl_module_types_GpuArg slice_const__cl_module_types_GpuArg(slice__cl_module_types_GpuArg s);
@@ -17278,7 +17280,7 @@ void cl_module_types_describe(const cl_module_types_Type *t, cl_module_std_str_B
     static void cl_module_types_visit_kids(cl_module_types_Typer *w, cl_module_ast_Node *n, size_t from);
 #line 1113 "clc/types/rewrites.c-l"
     static void cl_module_types_type_visit_node(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap l);
 #line 1283 "clc/types/rewrites.c-l"
 void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Buf *out);
@@ -18785,7 +18787,7 @@ return cl_24926735146765970685_ret; }
 #line 8 "<clc slices>"
     slice__cl_module_ast_Node_p slice_part__cl_module_ast_Node_p(slice__cl_module_ast_Node_p s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__cl_module_ast_Node_p){ s.ptr + lo, hi - lo };
+    return (slice__cl_module_ast_Node_p){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 885 "clc/types/check.c-l"
     // A generic function's call: [int]max(a, b) or max(a, b) (or
@@ -18809,7 +18811,7 @@ return cl_24926735146765970685_ret; }
 #line 3 "<clc slices>"
     slice__cl_module_types_Type_p slice_of__cl_module_types_Type_p(cl_module_types_Type **p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_types_Type_p){ p + lo, hi - lo };
+    return (slice__cl_module_types_Type_p){ lo ? p + lo : p, hi - lo };
 }
 #line 904 "clc/types/check.c-l"
     // The return type of a generic call: T replaced by its type.
@@ -18899,7 +18901,7 @@ return cl_24926735146765970685_ret; }
 #line 3 "<clc slices>"
     slice__cl_module_ast_Node_p slice_of__cl_module_ast_Node_p(cl_module_ast_Node **p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_ast_Node_p){ p + lo, hi - lo };
+    return (slice__cl_module_ast_Node_p){ lo ? p + lo : p, hi - lo };
 }
 #line 999 "clc/types/check.c-l"
     // The type of expression n, if it can be worked out (NULL if not).
@@ -20156,7 +20158,7 @@ return cl_24926735146765970685_ret; }
 #line 8 "<clc slices>"
     slice__cl_module_types_Type_p slice_part__cl_module_types_Type_p(slice__cl_module_types_Type_p s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__cl_module_types_Type_p){ s.ptr + lo, hi - lo };
+    return (slice__cl_module_types_Type_p){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 1903 "clc/types/check.c-l"
     // --- std/vec's operators: + - * / item by item ---
@@ -22115,7 +22117,7 @@ cl_module_ast_Node *cl_module_types_slice_generic(const char *name) {
 #line 3 "<clc slices>"
     slice__cl_module_std_str_Buf slice_of__cl_module_std_str_Buf(cl_module_std_str_Buf *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_std_str_Buf){ p + lo, hi - lo };
+    return (slice__cl_module_std_str_Buf){ lo ? p + lo : p, hi - lo };
 }
 #line 13 "<clc slices>"
     slice__const_cl_module_std_str_Buf slice_const__cl_module_std_str_Buf(slice__cl_module_std_str_Buf s) {
@@ -23316,7 +23318,7 @@ return; }
 #line 1209 "clc/types/glsl.c-l"
 
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(l);
@@ -23326,7 +23328,7 @@ cl_module_std_list_List__cl_module_ast_Node_p__0__cl_module_std_heap_Heap cl_mod
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__int__0__cl_module_std_heap_Heap cl_module_std_list_free__int__0__cl_module_std_heap_Heap(cl_module_std_list_List__int__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__int__0__cl_module_std_heap_Heap(l);
@@ -23356,7 +23358,7 @@ cl_module_std_list_RARELY(l.len == cl_module_std_list_cap__int__0__cl_module_std
 #line 8 "<clc slices>"
     slice__int slice_part__int(slice__int s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__int){ s.ptr + lo, hi - lo };
+    return (slice__int){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 13 "<clc slices>"
     slice__const_int slice_const__int(slice__int s) {
@@ -24020,7 +24022,7 @@ return; }
         cl_module_types_gl_expr_now(g, t, n, b);
         g->dbl = saved;
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_types_Var__0__cl_module_std_heap_Heap(l);
@@ -25585,7 +25587,7 @@ return cl_24926735146765970685_ret; }
         char path[96] = "";
         return cl_module_types_gl_leaves(g, f, tok, st, 0, path, 0, out);
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__const_char_p__0__cl_module_std_heap_Heap cl_module_std_list_free__const_char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__const_char_p__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__const_char_p__0__cl_module_std_heap_Heap(l);
@@ -26731,7 +26733,7 @@ return cl_24926735146765970685_ret; }
 #line 8 "<clc slices>"
     slice__const_cl_module_types_GpuLeaf slice_part__const_cl_module_types_GpuLeaf(slice__const_cl_module_types_GpuLeaf s, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = s.len;
-    return (slice__const_cl_module_types_GpuLeaf){ s.ptr + lo, hi - lo };
+    return (slice__const_cl_module_types_GpuLeaf){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
 #line 422 "clc/types/gpu.c-l"
     // gpu.run as std/gpu's launch (see the top): gpu.INDEX's places are
@@ -26900,7 +26902,7 @@ return cl_24926735146765970685_ret; }
 #line 568 "clc/types/gpu.c-l"
 
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_types_GpuLeaf__0__cl_module_std_heap_Heap(l);
@@ -27033,7 +27035,7 @@ return cl_24926735146765970685_ret; }
 #line 668 "clc/types/gpu.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_GpuArg__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_types_GpuArg__0__cl_module_std_heap_Heap(l);
@@ -27934,7 +27936,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
 #line 3 "<clc slices>"
     slice__size_t slice_of__size_t(size_t *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__size_t){ p + lo, hi - lo };
+    return (slice__size_t){ lo ? p + lo : p, hi - lo };
 }
 #line 86 "clc/types/info.c-l"
     // A generic type whose types all have defaults, named with no [ ]:
@@ -30741,7 +30743,7 @@ return cl_24926735146765970685_ret; }
         }
         if (n->kind != cl_module_ast_UNIT) w->vars.len = mark;   // locals end with the block
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_types_Type_p__0__cl_module_std_heap_Heap(l);
@@ -30991,7 +30993,7 @@ return cl_24926735146765970685_ret; }
 #line 3 "<clc slices>"
     slice__cl_module_text_Token slice_of__cl_module_text_Token(cl_module_text_Token *p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_text_Token){ p + lo, hi - lo };
+    return (slice__cl_module_text_Token){ lo ? p + lo : p, hi - lo };
 }
 #line 352 "clc/types/tree.c-l"
     // The words before the first name: static const unsigned long,
@@ -32957,7 +32959,7 @@ bool cl_module_types_generic_expand(cl_module_program_File *f) {
     static bool cl_module_load_check_c_module(cl_module_program_Program *prog, cl_module_program_File *f);
 #line 297 "clc/load/load.c-l"
     static bool cl_module_load_import_c(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_names_ImportLine line);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_free__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l);
 #line 314 "clc/load/load.c-l"
     static void cl_module_load_mark_dead(cl_module_program_Program *prog, cl_module_program_File *f);
@@ -32966,7 +32968,7 @@ cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_
 #line 346 "clc/load/load.c-l"
     static cl_module_program_File *cl_module_load_load_import(cl_module_program_Program *prog, cl_module_program_File *f, size_t first,
                               size_t name);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l);
 #line 429 "clc/load/load.c-l"
     static _Bool cl_module_load_load_group(cl_module_program_Program *prog, slice__cl_module_program_File_p files, _Bool root);
@@ -32975,7 +32977,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
 #line 515 "clc/load/load.c-l"
     static cl_module_program_File *cl_module_load_load_file(cl_module_program_Program *prog, cl_module_std_str_Str path, cl_module_program_File *from, size_t at,
                             cl_module_std_str_Str c_module);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l, size_t n);
 #line 79 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_program_File_p(cl_module_program_File **p, size_t n);
@@ -32996,12 +32998,12 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
         "\n"
         "[T] [T]slice slice_of(T *p, size_t n, size_t lo, size_t hi) {\n"
         "    if (hi == SIZE_MAX) hi = n;\n"
-        "    return ([T]slice){ p + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? p + lo : p, hi - lo };\n"   /* (NULL + 0: C says no) */
         "}\n"
         "\n"
         "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi) {\n"
         "    if (hi == SIZE_MAX) hi = s.len;\n"
-        "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? s.ptr + lo : s.ptr, hi - lo };\n"
         "}\n"
         "\n" "[T] [const T]slice slice_const([T]slice s) {\n" "    return ([const T]slice){ s.ptr, s.len };\n" "}\n";
 #line 59 "clc/load/load.c-l"
@@ -33025,7 +33027,7 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
         "        " "cl_24926735146765970685_" "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
         "                lo, hi, n);\n"
         "    }\n"
-        "    return ([T]slice){ p + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? p + lo : p, hi - lo };\n"   /* (NULL + 0: C says no) */
         "}\n"
         "\n"
         "[T] [T]slice slice_part([T]slice s, size_t lo, size_t hi, const char *file,\n"
@@ -33035,7 +33037,7 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
         "        " "cl_24926735146765970685_" "check_failed(file, line, \"slice [%zu..%zu] does not fit in %zu items\",\n"
         "                lo, hi, s.len);\n"
         "    }\n"
-        "    return ([T]slice){ s.ptr + lo, hi - lo };\n"
+        "    return ([T]slice){ lo ? s.ptr + lo : s.ptr, hi - lo };\n"
         "}\n"
         "\n"
         "[T] T *slice_at([T]slice s, size_t i, const char *file, int line) {\n"
@@ -33292,7 +33294,7 @@ return cl_24926735146765970685_ret; }
         f->c_prefix = cl_module_std_str_add(f->c_prefix, f->tokens.ptr[line.alias != SIZE_MAX ? line.alias : line.name].text);
         return true;
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap cl_module_std_list_free__uint8_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__uint8_t__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__uint8_t__0__cl_module_std_heap_Heap(l);
@@ -33447,7 +33449,7 @@ return cl_24926735146765970685_ret; }
 #line 422 "clc/load/load.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(l);
@@ -33559,7 +33561,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
 #line 3 "<clc slices>"
     slice__cl_module_program_File_p slice_of__cl_module_program_File_p(cl_module_program_File **p, size_t n, size_t lo, size_t hi) {
     if (hi == SIZE_MAX) hi = n;
-    return (slice__cl_module_program_File_p){ p + lo, hi - lo };
+    return (slice__cl_module_program_File_p){ lo ? p + lo : p, hi - lo };
 }
 #line 512 "clc/load/load.c-l"
     // Loads one file and its imports. from / at: the import line that
@@ -33626,7 +33628,7 @@ return cl_24926735146765970685_ret; }
 #line 552 "clc/load/load.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve__cl_module_program_File_p__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap__cl_module_program_File_p__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -34353,9 +34355,9 @@ cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_m
     static size_t cl_module_emit_switch_flags(cl_module_emit_Emitter *e, cl_module_ast_Node *sw);
 #line 439 "clc/emit/defer.c-l"
     static void cl_module_emit_emit_stmt(cl_module_emit_Emitter *e, cl_module_ast_Node *n, cl_module_emit_Scope *scope);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l);
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l);
 #line 496 "clc/emit/defer.c-l"
 void cl_module_emit_emit_func_with_defer(cl_module_emit_Emitter *e, cl_module_ast_Node *func);
@@ -34596,9 +34598,9 @@ cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap cl_modu
     static void cl_module_emit_make_elems(cl_module_emit_Order *o, size_t fi);
 #line 450 "clc/emit/order.c-l"
     static void cl_module_emit_add_versions(cl_module_emit_Order *o, size_t fi, size_t index);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_PName__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_PName__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_PName__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Need__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Need__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Need__0__cl_module_std_heap_Heap l);
 #line 485 "clc/emit/order.c-l"
     static void cl_module_emit_make_pieces(cl_module_emit_Order *o, size_t fi);
@@ -34644,17 +34646,17 @@ cl_module_std_list_List__cl_module_emit_Need__0__cl_module_std_heap_Heap cl_modu
     static void cl_module_emit_prototype_sections(cl_module_emit_Order *o);
 #line 966 "clc/emit/order.c-l"
     static bool cl_module_emit_write_section(cl_module_emit_Order *o, int section);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Elem__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Piece__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Piece__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Piece__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l, size_t n);
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l);
@@ -35889,12 +35891,12 @@ cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_m
             return;
         }
     }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_LabelAt__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
 }
-#line 247 "std/list.c-l"
+#line 248 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap cl_module_std_list_clear__cl_module_emit_Flagged__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Flagged__0__cl_module_std_heap_Heap l) {
     l.len = 0;
     return l;
@@ -38008,7 +38010,7 @@ cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap cl_modu
 
         }
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_PName__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_PName__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_PName__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_PName__0__cl_module_std_heap_Heap(l);
@@ -38018,7 +38020,7 @@ cl_module_std_list_List__cl_module_emit_PName__0__cl_module_std_heap_Heap cl_mod
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Need__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Need__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Need__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_Need__0__cl_module_std_heap_Heap(l);
@@ -38602,7 +38604,7 @@ return cl_24926735146765970685_ret; }
         }
         return true;
     }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Elem__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_Elem__0__cl_module_std_heap_Heap(l);
@@ -38612,7 +38614,7 @@ cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap cl_modu
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Piece__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Piece__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Piece__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_Piece__0__cl_module_std_heap_Heap(l);
@@ -38622,7 +38624,7 @@ cl_module_std_list_List__cl_module_emit_Piece__0__cl_module_std_heap_Heap cl_mod
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(l);
@@ -38632,7 +38634,7 @@ cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_m
     l.len = 0;
     return l;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(l);
@@ -38642,7 +38644,7 @@ cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_mod
     l.len = 0;
     return l;
 }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -38651,7 +38653,7 @@ cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_m
     l = cl_module_std_list_after_take__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(l);
     return l;
 }
-#line 237 "std/list.c-l"
+#line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l, size_t n) {
     l = cl_module_std_list_reserve__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(l, n);
     if (cl_module_std_list_cap__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(l) < n) return l;
@@ -39158,7 +39160,7 @@ void without_colors(cl_module_std_str_Str s, cl_module_std_str_Buf *out);
 unsigned number_in(cl_module_std_str_Str s);
 #line 574 "clc/clc.c-l"
 bool error_place(cl_module_std_str_Str line, cl_module_std_str_Str *file, unsigned *at);
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_free__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_push__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l, Copy x);
@@ -39695,7 +39697,7 @@ bool error_place(cl_module_std_str_Str line, cl_module_std_str_Str *file, unsign
     *at = number_in(slice_part__const_char(head, c1, SIZE_MAX));
     return *at > 0;
 }
-#line 260 "std/list.c-l"
+#line 261 "std/list.c-l"
 cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_free__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l) {
     if (l.ptr) {
         cl_module_std_heap_Heap *a = cl_module_std_list_alloc_of__Copy__0__cl_module_std_heap_Heap(l);
