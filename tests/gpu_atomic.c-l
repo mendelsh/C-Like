@@ -1,0 +1,77 @@
+// needs: gpu
+// std/atomic in GPU code (atomicAdd and the rest there): a histogram (many
+// items adding to the same counts), results collected at places taken
+// with atomic.add, the largest and smallest value, a claim by
+// compare_swap. Checked against the same functions on the CPU.
+#import std/gpu
+#import std/atomic
+#include <stdio.h>
+#include <stdlib.h>
+
+void histogram(size_t i, const unsigned v[..], int counts[..]) {
+    atomic.add(&counts[v[i] % 16], 1);
+}
+
+// the items whose value is odd, gathered (in any order) at out[0 .. n-1]
+void gather(size_t i, const unsigned v[..], unsigned n[..], unsigned out[..]) {
+    if (v[i] % 2 == 1) {
+        unsigned at = atomic.add(&n[0], 1u);
+        out[at] = v[i];
+    }
+}
+
+void extremes(size_t i, const unsigned v[..], unsigned big[..], int small[..], int owner[..]) {
+    atomic.max(&big[0], v[i]);
+    atomic.min(&small[0], (int)(v[i] % 1000) - 500);
+    atomic.compare_swap(&owner[v[i] % 4], -1, (int)i);  // the first to come keeps it
+    atomic.sub(&small[1], 2);
+    atomic.or(&big[1], 1u << (v[i] % 32));
+}
+
+int by_value(const void *a, const void *b) {
+    unsigned x = *(const unsigned *)a, y = *(const unsigned *)b;
+    return x < y ? -1 : x > y;
+}
+
+int main() {
+    enum { N = 10000 };
+    static unsigned v[N];
+    unsigned s = 7;
+    for (int i = 0; i < N; i++) {
+        s = s * 1103515245u + 12345u;
+        v[i] = s >> 8;
+    }
+    int g_counts[16] = {0}, c_counts[16] = {0};
+    bool ok = gpu.run(N, histogram, {gpu.INDEX, v, g_counts});
+    for (size_t i = 0; i < N; i++) histogram(i, v, c_counts);
+    bool same = ok;
+    for (int k = 0; k < 16; k++) same = same && g_counts[k] == c_counts[k];
+    printf("histogram: %s\n", !ok ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+
+    static unsigned g_out[N], c_out[N];
+    unsigned g_n[1] = {0}, c_n[1] = {0};
+    ok = gpu.run(N, gather, {gpu.INDEX, v, g_n, g_out});
+    for (size_t i = 0; i < N; i++) gather(i, v, c_n, c_out);
+    qsort(g_out, g_n[0], sizeof(unsigned), by_value);       // (any order there)
+    qsort(c_out, c_n[0], sizeof(unsigned), by_value);
+    same = ok && g_n[0] == c_n[0];
+    for (unsigned k = 0; same && k < c_n[0]; k++) same = g_out[k] == c_out[k];
+    printf("gather: %s (%u odd)\n", !ok ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT",
+           c_n[0]);
+
+    unsigned g_big[2] = {0, 0}, c_big[2] = {0, 0};
+    int g_small[2] = {1000, 0}, c_small[2] = {1000, 0};
+    int g_owner[4] = {-1, -1, -1, -1}, c_owner[4] = {-1, -1, -1, -1};
+    ok = gpu.run(N, extremes, {gpu.INDEX, v, g_big, g_small, g_owner});
+    for (size_t i = 0; i < N; i++) extremes(i, v, c_big, c_small, c_owner);
+    same = ok && g_big[0] == c_big[0] && g_big[1] == c_big[1] && g_small[0] == c_small[0] &&
+           g_small[1] == c_small[1];
+    for (int k = 0; k < 4; k++) {         // (some item with that value % 4 keeps it)
+        same = same && g_owner[k] >= 0 && g_owner[k] < N && v[g_owner[k]] % 4 == (unsigned)k;
+    }
+    printf("extremes: %s\n", !ok ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT");
+    printf("%d %d / %u %d %d %x\n", c_counts[0], c_counts[15], c_big[0], c_small[0], c_small[1],
+           c_big[1]);
+    gpu.close();
+    return 0;
+}

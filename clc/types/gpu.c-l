@@ -150,7 +150,20 @@ static {
 
     // Is m std/math or std/vec (the GPU has their functions: GLSL's own)?
     bool gpu_builtin_module(program.File *m) {
-        return m && m.in_std && (str.eq(m.module, "math") || str.eq(m.module, "vec"));
+        return m && m.in_std && (str.eq(m.module, "math") || str.eq(m.module, "vec") ||
+                                 str.eq(m.module, "atomic"));
+    }
+
+    // Is call n one of std/atomic's (atomic.add(&a[i], v))?
+    bool gpu_atomic_call(Typer *t, ast.Node *n) {
+        ast.Node *callee = n.kids[0];
+        while (callee.kind == ast.PAREN && callee.kids.len == 1) callee = callee.kids[0];
+        if (callee.kind != ast.NAME) return false;
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        return gpu_resolve(t.f, callee.first, &m, &item, &name) && m.in_std &&
+               str.eq(m.module, "atomic");
     }
 
     void gpu_walk(GpuCheck *c, Typer *t, ast.Node *n);
@@ -190,7 +203,24 @@ static {
     void gpu_call(GpuCheck *c, Typer *t, ast.Node *n) {
         ast.Node *callee = n.kids[0];
         gpu_callee(c, t, callee);                    // (first: printf, then its "...")
-        for (size_t j = 1; j < n.kids.len; j++) gpu_walk(c, t, n.kids[j]);
+        size_t from = 1;
+        if (gpu_atomic_call(t, n) && n.kids.len > 1) {
+            // atomic.add(&a[i], v): its & on an item of a slice (glsl.c-l:
+            // atomicAdd(v_a[i], v)), the one & GPU code has
+            ast.Node *at = n.kids[1];
+            while (at.kind == ast.PAREN && at.kids.len == 1) at = at.kids[0];
+            ast.Node *item = at.kind == ast.UNARY && text.is_punct(&t.toks[at.op], "&") &&
+                             at.kids.len ? at.kids[0] : NULL;
+            while (item && item.kind == ast.PAREN && item.kids.len == 1) item = item.kids[0];
+            if (!item || item.kind != ast.INDEX) {
+                gpu_error(c, t.f, at.first, "std/atomic on the GPU takes an item of a slice: "
+                          "atomic.add(&a[i], v)");
+                return;
+            }
+            gpu_walk(c, t, item);
+            from = 2;
+        }
+        for (size_t j = from; j < n.kids.len; j++) gpu_walk(c, t, n.kids[j]);
     }
 
     // The function a call in GPU code calls (callee: its f).

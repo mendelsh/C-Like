@@ -1139,6 +1139,76 @@ static {
 
     // A call of std/vec's or std/math's function name (its own name, like
     // sqrt or sqrt_f) with args.
+    // std/atomic's name (its own) as GLSL's atomic, or NULL.
+    const char *gl_atomic_name(str.Str name) {
+        static const char *const pairs[] = {
+            "add", "atomicAdd", "sub", "atomicAdd", "and", "atomicAnd", "or", "atomicOr",
+            "xor", "atomicXor", "swap", "atomicExchange", "compare_swap", "atomicCompSwap",
+            "max", "atomicMax", "min", "atomicMin", "store", "atomicExchange", NULL,
+        };
+        for (size_t k = 0; pairs[k]; k += 2) {
+            if (str.eq(name, str.from_c(pairs[k]))) return pairs[k + 1];
+        }
+        return NULL;
+    }
+
+    // atomic.add(&a[i], v) in GPU code: atomicAdd(v_a[i], v) on an int or
+    // unsigned item of one of gpu.run's slices (each gives the old value, as
+    // on the CPU; sub: atomicAdd of -v; load: the item read, store:
+    // atomicExchange). Relaxed: gpu.wait_group() orders the rest.
+    void gl_atomic(Glsl *g, Typer *t, ast.Node *n, str.Str name, ast.Node *args[..], str.Buf *b) {
+        if (!args.len) {
+            gl_error(g, t.f, n.first, "std/atomic without its place");
+            return;
+        }
+        ast.Node *at = args[0];
+        while (at.kind == ast.PAREN && at.kids.len == 1) at = at.kids[0];
+        ast.Node *item = at.kind == ast.UNARY && at.kids.len ? at.kids[0] : NULL;
+        while (item && item.kind == ast.PAREN && item.kids.len == 1) item = item.kids[0];
+        int k = item && item.kind == ast.INDEX ? gl_buffer(g, t, item.kids[0]) : -1;
+        if (k < 0) {
+            gl_error(g, t.f, at.first, "std/atomic on the GPU takes an item of one of gpu.run's "
+                     "slices: atomic.add(&a[i], v)");
+            return;
+        }
+        const char *sc = gl_scalar(gl_et(t, item));
+        if (g.buf_three[k] || !sc || (strcmp(sc, "int") != 0 && strcmp(sc, "uint") != 0)) {
+            gl_error(g, t.f, at.first, "std/atomic on the GPU: an int or unsigned item (not a "
+                     "float, bool, 8 / 16 / 64-bit one, nor a vector's: not yet)");
+            return;
+        }
+        str.Buf place = {};
+        defer place.free();
+        place.add("v_");
+        place.add(g.kfile.tokens[g.buf_param[(size_t)k]].text);
+        place.push('[');
+        gl_item_at(g, t, item.kids[0], item.kids[1], &place, false);
+        place.push(']');
+        if (str.eq(name, "load")) {              // (a read: the run's own memory)
+            b.add(place);
+            return;
+        }
+        const char *fn = gl_atomic_name(name);
+        size_t want = str.eq(name, "compare_swap") ? 3 : 2;
+        if (!fn || args.len != want) {
+            gl_error(g, t.f, n.first, "this std/atomic function isn't on the GPU");
+            return;
+        }
+        b.add(str.from_c(fn));
+        b.push('(');
+        b.add(place);
+        for (size_t j = 1; j < args.len; j++) {
+            b.add(", ");
+            b.add(str.from_c(sc));               // (the item's type: int(v), uint(v))
+            b.push('(');
+            if (j == 1 && str.eq(name, "sub")) b.add("0 - ");
+            b.push('(');
+            gl_expr(g, t, args[j], b);
+            b.add("))");
+        }
+        b.push(')');
+    }
+
     void gl_builtin_call(Glsl *g, Typer *t, ast.Node *at, str.Str name, ast.Node *args[..],
                          str.Buf *b) {
         // std/math's private ones: sqrt_f, abs_i, max_d, ... (the part before _x)
@@ -1244,6 +1314,11 @@ static {
                 gl_error(g, t.f, n.first, "a call clc can't follow");
                 return;
             }
+        }
+        if (m.in_std && str.eq(m.module, "atomic")) {      // atomic.add(&a[i], v)
+            ast.Node *fn = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
+            gl_atomic(g, t, n, m.tokens[fn.kind == ast.FUNC ? fn.name : name].text, args, b);
+            return;
         }
         if (gpu_builtin_module(m)) {
             ast.Node *fn = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;

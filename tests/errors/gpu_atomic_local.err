@@ -1,0 +1,2 @@
+tests/errors/gpu_atomic_local.c-l:7:16: error: can't run on the GPU: std/atomic on the GPU takes an item of a slice: atomic.add(&a[i], v)
+tests/errors/gpu_atomic_local.c-l:12:5: note: on the GPU because of this gpu.run: k

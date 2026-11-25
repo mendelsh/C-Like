@@ -1,0 +1,14 @@
+// std/atomic in GPU code: only on an item of one of gpu.run's slices (a
+// local is the item's own anyway).
+#import std/gpu
+#import std/atomic
+void k(size_t i, int a[..]) {
+    int mine = 0;
+    atomic.add(&mine, 1);
+    a[i] = mine;
+}
+int main() {
+    int a[4] = {0};
+    gpu.run(4, k, {gpu.INDEX, a});
+    return 0;
+}
