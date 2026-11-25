@@ -1141,6 +1141,7 @@ static {
         }
         case ast.CALL: {
             if (gpu_run_call(w, n)) return;          // gpu.run(n, f, { ... }): gpu.c-l
+            gpu_alone_call(w, n);                    // f(..., gpu.ALONE): gpu.c-l
             // inner parts first: in b.with(1).count() the outer rewrite
             // goes around what the inner one wrote
             Type *xt;

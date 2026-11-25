@@ -1,0 +1,8 @@
+// gpu.GROUP_MEM goes to a slice parameter (the group's memory).
+#import std/gpu
+void f(size_t i, int a[..], int t) { a[i] = t; }
+int main() {
+    int a[64] = {0};
+    gpu.run(64, f, {gpu.INDEX, a, gpu.GROUP_MEM});
+    return 0;
+}

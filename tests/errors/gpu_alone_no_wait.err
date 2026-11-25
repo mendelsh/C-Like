@@ -1,0 +1,1 @@
+tests/errors/gpu_alone_no_wait.c-l:6:13: error: f doesn't wait for its group (no gpu.wait_group in it): no gpu.ALONE

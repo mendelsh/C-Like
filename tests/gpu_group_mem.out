@@ -1,0 +1,3 @@
+group sums: the GPU's = the CPU's (total 20474.3)
+tiles of 128: the GPU's = the CPU's (1111.935)
+N - 1 items: 0 (this gpu.run's function waits for its group (gpu.wait_group): its sizes must be whole groups (64 x 1 x 1; pad n: an item past it would still have to wait))

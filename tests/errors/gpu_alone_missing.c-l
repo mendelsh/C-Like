@@ -1,0 +1,11 @@
+// A plain CPU call of a function that waits says how: f(..., gpu.ALONE).
+#import std/gpu
+void f(size_t i, int a[..]) {
+    a[i] = 1;
+    gpu.wait_group();
+}
+int main() {
+    int a[4] = {0};
+    f(0, a);
+    return 0;
+}

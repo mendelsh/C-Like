@@ -1,0 +1,1 @@
+tests/errors/gpu_group_mem_value.c-l:6:35: error: gpu.run: gpu.GROUP_MEM goes to f's t, which must be a slice (the group's memory: one item for each of its items)

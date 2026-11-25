@@ -1,0 +1,8 @@
+// gpu.ALONE goes only to a function that waits for its group.
+#import std/gpu
+void f(size_t i, int a[..]) { a[i] = 1; }
+int main() {
+    int a[4] = {0};
+    f(0, a, gpu.ALONE);
+    return 0;
+}

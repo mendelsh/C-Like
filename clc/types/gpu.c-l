@@ -70,6 +70,8 @@ static {
         if (gpu_name(f, n.first, "LOCAL") || gpu_name(f, n.first, "LOCAL_X")) return 3;
         if (gpu_name(f, n.first, "LOCAL_Y")) return 4;
         if (gpu_name(f, n.first, "LOCAL_Z")) return 5;
+        if (gpu_name(f, n.first, "GROUP_MEM")) return 6;     // (not a place: the group's memory)
+        if (gpu_name(f, n.first, "ALONE")) return 7;         // (a plain CPU call's)
         return -1;
     }
 
@@ -178,6 +180,11 @@ static {
     // A name used in GPU code (not called): a variable, a constant, ...
     void gpu_name_use(GpuCheck *c, Typer *t, ast.Node *n) {
         if (find_var(t, t.toks[n.first].text)) return;               // a local
+        if (gpu_axis(t.f, n) == 7) {
+            gpu_error(c, t.f, n.first, "gpu.ALONE in GPU code (it is for a plain CPU call: on "
+                      "the GPU the group is real)");
+            return;
+        }
         if (gpu_axis(t.f, n) >= 0) {
             gpu_error(c, t.f, n.first, "gpu.INDEX (and gpu.X, Y, Z) only go in gpu.run's { }");
             return;
@@ -610,6 +617,178 @@ static {
 
 }
 
+// Does function func (of file f) wait for its group: gpu.wait_group() in
+// it, or in a function it calls (seen: the ones on the way, for loops)?
+static bool gpu_waits_in(program.File *f, ast.Node *n, [ast.Node *]list.List *seen);
+
+static bool gpu_func_waits(program.File *f, ast.Node *func, [ast.Node *]list.List *seen) {
+    if (!func) return false;
+    if (func.kind == ast.GENERIC_DEF) func = func.kids.len ? func.kids[0] : NULL;
+    if (!func || func.kind != ast.FUNC || !func.kids.len) return false;
+    for (size_t k = 0; k < seen.len; k++) {
+        if (seen.ptr[k] == func) return false;
+    }
+    seen.push(func);
+    return gpu_waits_in(f, func.kids[0], seen);
+}
+
+// The calls written with gpu.ALONE (once it is taken out of them): a group
+// of one each, so they don't make their caller wait.
+static [ast.Node *]list.List alone_calls;
+
+static bool gpu_alone_marked(program.File *f, ast.Node *n) {
+    if (n.kids.len > 1 && gpu_axis(f, n.kids[n.kids.len - 1]) == 7) return true;
+    for (size_t k = 0; k < alone_calls.len; k++) {
+        if (alone_calls[k] == n) return true;
+    }
+    return false;
+}
+
+static bool gpu_waits_in(program.File *f, ast.Node *n, [ast.Node *]list.List *seen) {
+    if (!n) return false;
+    if (n.kind == ast.CALL && gpu_alone_marked(f, n)) return false;     // (a group of one)
+    if (n.kind == ast.CALL && n.kids.len && n.kids[0].kind == ast.NAME) {
+        size_t tok = n.kids[0].first;
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        if (gpu_name(f, tok, "wait_group")) return true;
+        if (gpu_resolve(f, tok, &m, &item, &name) && !m.in_std && gpu_func_waits(m, item, seen)) {
+            return true;
+        }
+    }
+    for (size_t k = 0; k < n.kids.len; k++) {
+        if (gpu_waits_in(f, n.kids[k], seen)) return true;
+    }
+    return false;
+}
+
+// Each function's answer, once worked out (func -> waits).
+static [ast.Node *]list.List waits_func;
+static [bool]list.List waits_answer;
+
+bool gpu_waits(program.File *f, ast.Node *func) {
+    for (size_t k = 0; k < waits_func.len; k++) {
+        if (waits_func[k] == func) return waits_answer[k];
+    }
+    [ast.Node *]list.List seen = {};
+    defer seen.free();
+    bool w = gpu_func_waits(f, func, &seen);
+    waits_func.push(func);
+    waits_answer.push(w);
+    return w;
+}
+
+// Group code: the functions gpu.run / gpu.add run, the ones called with
+// gpu.ALONE, and what they call (their calls of a function that waits are
+// in the same group: no gpu.ALONE).
+static [ast.Node *]list.List group_funcs;
+
+static bool gpu_is_group_func(ast.Node *func) {
+    for (size_t k = 0; k < group_funcs.len; k++) {
+        if (group_funcs[k] == func) return true;
+    }
+    return false;
+}
+
+static void gpu_mark_calls(program.File *f, ast.Node *n);
+
+void gpu_mark_group(program.File *f, ast.Node *func) {
+    if (func && func.kind == ast.GENERIC_DEF) func = func.kids.len ? func.kids[0] : NULL;
+    if (!func || func.kind != ast.FUNC || gpu_is_group_func(func)) return;
+    group_funcs.push(func);
+    if (func.kids.len) gpu_mark_calls(f, func.kids[0]);
+}
+
+static void gpu_mark_calls(program.File *f, ast.Node *n) {
+    if (!n) return;
+    if (n.kind == ast.CALL && n.kids.len && n.kids[0].kind == ast.NAME) {
+        program.File *m;
+        ast.Node *item;
+        size_t name;
+        if (gpu_resolve(f, n.kids[0].first, &m, &item, &name) && !m.in_std) gpu_mark_group(m, item);
+    }
+    for (size_t k = 0; k < n.kids.len; k++) gpu_mark_calls(f, n.kids[k]);
+}
+
+// Plain calls of a function that waits with no gpu.ALONE, judged when the
+// whole program is loaded (gpu_alone_report): an error unless their caller
+// is group code (a kernel's helper may be seen before its gpu.run).
+struct AloneCall {
+    program.File *f;
+    size_t tok;
+    ast.Node *caller;
+};
+static [AloneCall]list.List alone_pending;
+
+// The calls of a function that waits with no gpu.ALONE, outside group code:
+// errors. false if there was one.
+bool gpu_alone_report(program.Program *prog) {
+    bool ok = true;
+    for (size_t k = 0; k < alone_pending.len; k++) {
+        AloneCall *a = &alone_pending[k];
+        ast.Node *caller = a.caller;
+        if (caller && caller.kind == ast.GENERIC_DEF) caller = caller.kids.len ? caller.kids[0] : NULL;
+        if (caller && gpu_is_group_func(caller)) continue;
+        str.Str fname = a.f.tokens[a.tok].text;
+        char msg[400];
+        snprintf(msg, sizeof msg, "%.*s waits for its group (gpu.wait_group): a plain call says "
+                 "how, %.*s(..., gpu.ALONE): each call a group of one (on the GPU: gpu.run)",
+                 (int)fname.len, fname.ptr, (int)fname.len, fname.ptr);
+        program.error_at(a.f, a.tok, prog.d, str.from_c(msg));
+        ok = false;
+    }
+    alone_pending.len = 0;
+    return ok;
+}
+
+// A plain call of a function that waits (gpu.wait_group): its last argument
+// gpu.ALONE (each call a group of one) taken out of the call; without it, or
+// on one that doesn't wait, an error. (Inside a function that waits too: no
+// gpu.ALONE, it is the same group.) Always false: the call goes on as usual.
+bool gpu_alone_call(Typer *w, ast.Node *n) {
+    if (w.print || !n.kids.len || n.kids[0].kind != ast.NAME) return false;
+    ast.Node *last = n.kids.len > 1 ? n.kids[n.kids.len - 1] : NULL;
+    bool alone = last && gpu_axis(w.f, last) == 7;
+    size_t tok = n.kids[0].first;
+    program.File *m;
+    ast.Node *item;
+    size_t name;
+    // (cheap first: most calls. A function that waits calls gpu.wait_group
+    // in a file that imports std/gpu, or one that does: the caller's file and
+    // the callee's must import it to be looked at; a wait further away isn't
+    // asked for, harmless: on the CPU it waits for nothing)
+    if (!alone && (!gpu_imported(w.f) || find_var(w, w.toks[tok].text) ||
+                   !gpu_resolve(w.f, tok, &m, &item, &name) || m.in_std || !gpu_imported(m))) {
+        return false;                            // (both files: std/gpu's)
+    }
+    if (alone && (!gpu_resolve(w.f, tok, &m, &item, &name) || m.in_std)) {
+        error_w(w, last.first, "gpu.ALONE goes to a function of yours that waits for its group");
+        return false;
+    }
+    bool waits = gpu_waits(m, item);
+    str.Str fname = w.toks[tok].text;
+    char msg[400];
+    if (alone && !waits) {
+        snprintf(msg, sizeof msg, "%.*s doesn't wait for its group (no gpu.wait_group in it): "
+                 "no gpu.ALONE", (int)fname.len, fname.ptr);
+        error_w(w, last.first, msg);
+        return false;
+    }
+    if (!waits) return false;
+    if (!alone) {                                // (judged at the end: gpu_alone_report)
+        AloneCall a = {w.f, tok, w.f.tree.kids[w.item]};
+        alone_pending.push(a);
+        return false;
+    }
+    gpu_mark_group(m, item);                     // (a group of one: its calls inside it)
+    // gpu.ALONE and its comma out: of the C and of the call's arguments
+    for (size_t i = last.first - 1; i <= last.last; i++) tw_set(w, i, "");
+    n.kids.len--;
+    alone_calls.push(n);
+    return false;
+}
+
 // gpu.store(a), gpu.load(a), gpu.drop(a): written as std/gpu's store_now
 // (a's slice, sizeof its item, its conversion: only clc knows int64_t from
 // long, size_t from unsigned long). false if n isn't one.
@@ -837,6 +1016,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, fn.first, msg);
         return true;
     }
+    gpu_mark_group(m, item);                     // (its calls are in its groups)
     if (items.kids.len != item.names.len) {
         snprintf(msg, sizeof msg, "gpu.run: %.*s has %zu parameters, but the { } has %zu",
                  (int)fname.len, fname.ptr, item.names.len, items.kids.len);
@@ -852,6 +1032,24 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         }
         int axis = gpu_axis(w.f, a);
         if (axis < 0) continue;
+        if (axis == 7) {
+            error_w(w, a.first, "gpu.ALONE is a plain CPU call's last argument (f(..., "
+                    "gpu.ALONE): each call a group of one), not gpu.run's");
+            return true;
+        }
+        if (axis == 6) {                         // gpu.GROUP_MEM: on a slice parameter
+            Type *gt = gl_sub(param_at(m, item.name, k));
+            Type *gr = real(gt);
+            if (!gr || gr.kind != TY_SLICE) {
+                str.Str pn = m.tokens[item.names[k]].text;
+                snprintf(msg, sizeof msg, "gpu.run: gpu.GROUP_MEM goes to %.*s's %.*s, which must "
+                         "be a slice (the group's memory: one item for each of its items)",
+                         (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
+                error_w(w, a.first, msg);
+                return true;
+            }
+            continue;
+        }
         if (axis % 3 >= dims) {
             snprintf(msg, sizeof msg, "gpu.run: gpu.%s needs %s sizes: gpu.run(%s, f, { ... })",
                      axis == 1 ? "Y" : axis == 2 ? "Z" : axis == 4 ? "LOCAL_Y" : "LOCAL_Z",

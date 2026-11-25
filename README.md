@@ -212,6 +212,10 @@ gpu.store(pos);                                    // copies pos there now; it s
 gpu.run(n, step, {gpu.INDEX, pos, vel});           // pos isn't copied in or out
 gpu.load(pos);                                     // copies it back now
 gpu.drop(pos);                                     // frees the GPU's copy
+
+gpu.run(n, sum, {gpu.INDEX, gpu.LOCAL, v, sums, gpu.GROUP_MEM}, 128);  // groups of 128
+// in sum: tile[li] = v[i]; gpu.wait_group(); ...  (tile: the group's own memory)
+sum(i, 0, v, sums, one, gpu.ALONE);                // a plain CPU call: a group of one
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

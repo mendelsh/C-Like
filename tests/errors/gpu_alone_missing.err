@@ -1,0 +1,1 @@
+tests/errors/gpu_alone_missing.c-l:9:5: error: f waits for its group (gpu.wait_group): a plain call says how, f(..., gpu.ALONE): each call a group of one (on the GPU: gpu.run)

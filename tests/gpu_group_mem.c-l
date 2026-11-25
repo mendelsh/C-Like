@@ -1,0 +1,72 @@
+// needs: gpu
+// A group's own memory (gpu.GROUP_MEM) and gpu.wait_group(): a sum per
+// group, and all pairs read through tiles. The same functions on the CPU
+// as plain calls with gpu.ALONE (each call a group of one, its tile one
+// item): the same answers, as they use the sizes they are given.
+#import std/gpu
+#import std/math
+#include <stdio.h>
+
+// the sum of each group's items, at sums[its group] (tile: the group's memory)
+void group_sum(size_t i, size_t li, const float v[..], float sums[..], float tile[..]) {
+    tile[li] = v[i];
+    gpu.wait_group();
+    for (size_t half = tile.len / 2; half > 0; half /= 2) {
+        if (li < half) tile[li] += tile[li + half];
+        gpu.wait_group();
+    }
+    if (li == 0) sums[i / tile.len] = tile[0];
+}
+
+// for each item, the sum over all items of 1 / (1 + (a - b)^2): all pairs,
+// tile by tile from the group's memory
+float near_sum(size_t i, size_t li, const float x[..], float tile[..]) {
+    float s = 0;
+    for (size_t t = 0; t < x.len; t += tile.len) {
+        tile[li] = x[t + li];
+        gpu.wait_group();
+        for (size_t k = 0; k < tile.len; k++) {
+            float d = x[i] - tile[k];
+            s += 1 / (1 + d * d);
+        }
+        gpu.wait_group();
+    }
+    return s;
+}
+
+void near_all(size_t i, size_t li, const float x[..], float out[..], float tile[..]) {
+    out[i] = near_sum(i, li, x, tile);          // (a helper that waits: the same group)
+}
+
+bool near(float a, float b) {
+    float d = a > b ? a - b : b - a;
+    return d <= 1e-4f * (math.abs(b) > 1 ? math.abs(b) : 1);
+}
+
+int main() {
+    enum { N = 4096 };
+    static float v[N], g_sums[N / 64], c_sums[N], g_out[N], c_out[N];
+    for (int i = 0; i < N; i++) v[i] = (float)((i * 37) % 101) / 10;
+    float one[1];
+
+    bool ok = gpu.run(N, group_sum, {gpu.INDEX, gpu.LOCAL, v, g_sums, gpu.GROUP_MEM});
+    for (size_t i = 0; i < N; i++) group_sum(i, 0, v, c_sums, one, gpu.ALONE);
+    double g_total = 0, c_total = 0;
+    for (int k = 0; k < N / 64; k++) g_total += g_sums[k];
+    for (int k = 0; k < N; k++) c_total += c_sums[k];     // (groups of one: each item)
+    printf("group sums: %s (total %.1f)\n", !ok ? gpu.why() :
+           near((float)g_total, (float)c_total) ? "the GPU's = the CPU's" : "DIFFERENT", c_total);
+
+    ok = gpu.run(N, near_all, {gpu.INDEX, gpu.LOCAL, v, g_out, gpu.GROUP_MEM}, 128);
+    for (size_t i = 0; i < N; i++) near_all(i, 0, v, c_out, one, gpu.ALONE);
+    bool same = ok;
+    for (int i = 0; i < N; i++) same = same && near(g_out[i], c_out[i]);
+    printf("tiles of 128: %s (%.3f)\n", !ok ? gpu.why() : same ? "the GPU's = the CPU's" : "DIFFERENT",
+           c_out[7]);
+
+    // a function that waits runs whole groups only
+    ok = gpu.run(N - 1, group_sum, {gpu.INDEX, gpu.LOCAL, v, g_sums, gpu.GROUP_MEM});
+    printf("N - 1 items: %d (%s)\n", ok, gpu.why());
+    gpu.close();
+    return 0;
+}

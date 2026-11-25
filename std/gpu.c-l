@@ -65,6 +65,8 @@ enum Place {
     LOCAL_X = -2000004,
     LOCAL_Y = -2000005,
     LOCAL_Z = -2000006,
+    GROUP_MEM = -2000007,        // a slice parameter: the group's own memory
+    ALONE = -2000008,            // a plain CPU call's last argument: a group of one
 };
 
 // --- what clc writes a gpu.run call as (not used by hand) ---
@@ -127,6 +129,7 @@ struct Kernel {
 // Kernel.needs
 #define NEEDS_FLOAT64 1
 #define NEEDS_INT64 2
+#define NEEDS_WHOLE_GROUPS 4             // it waits (gpu.wait_group): n is whole groups
 
 static {
 
@@ -1732,6 +1735,18 @@ bool add_launch(Batch *b, const Kernel *k, size_t nx, size_t ny, size_t nz, void
         fail("this GPU has no 64-bit integers (int64_t, long long): use int there");
         return batch_fail(st);
     }
+    if (k.needs & NEEDS_WHOLE_GROUPS) {
+        size_t sizes[3] = {nx, ny, nz};
+        for (int d = 0; d < k.dims; d++) {
+            if (k.local[d] && sizes[d] % k.local[d] != 0) {
+                snprintf(why_text, sizeof why_text, "this gpu.run's function waits for its group "
+                         "(gpu.wait_group): its sizes must be whole groups (%u x %u x %u; pad "
+                         "n: an item past it would still have to wait)", k.local[0], k.local[1],
+                         k.local[2]);
+                return batch_fail(st);
+            }
+        }
+    }
     unsigned items = k.local[0] * (k.local[1] ? k.local[1] : 1) * (k.local[2] ? k.local[2] : 1);
     if (max_group && (items > max_group || k.local[0] > max_group_size[0] ||
                       k.local[1] > max_group_size[1] || k.local[2] > max_group_size[2])) {
@@ -1959,6 +1974,13 @@ void close(void) {
     dev = NULL;
     tried = false;
     ready = false;
+}
+
+// In a gpu.run: waits until every item of the group is here, their writes
+// (to the group's memory, gpu.GROUP_MEM, and slices) seen. On the CPU (a
+// plain call: f(..., gpu.ALONE)) each call is a group of one: nothing to
+// wait for.
+void wait_group(void) {
 }
 
 // gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):

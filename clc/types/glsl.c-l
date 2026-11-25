@@ -139,6 +139,7 @@ static {
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
         bool has_ipow, has_fpow, has_rot, has_ipow64, has_rot64, has_dpow, has_narrow;
+        bool has_wait;                   // gpu.wait_group(): whole groups only (needs 4)
         [int]list.List col_set;          // buffers with a cl_setcol_v_ (matrix columns)
         // the expression being written goes into a double: its float
         // literals are written as doubles (0.1lf: 0.1 as a float isn't
@@ -1314,6 +1315,16 @@ static {
                 gl_error(g, t.f, n.first, "a call clc can't follow");
                 return;
             }
+        }
+        if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "wait_group")) {
+            // the whole group here, its memory writes seen (a helper: barrier()
+            // in a function is fine in a compute shader)
+            if (!g.has_wait) {
+                g.lib.add(str.from_c("void cl_wait_group() { groupMemoryBarrier(); barrier(); }\n"));
+                g.has_wait = true;
+            }
+            b.add("cl_wait_group()");
+            return;
         }
         if (m.in_std && str.eq(m.module, "atomic")) {      // atomic.add(&a[i], v)
             ast.Node *fn = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
@@ -3183,6 +3194,32 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         Type *r = real(pt);
         GpuArg info = {};
         info.arg = k;
+        if (axis[k] == 6) {                      // gpu.GROUP_MEM: shared T v_tile[size]
+            str.Buf eb = {}, ed = {};
+            defer {
+                eb.free();
+                ed.free();
+            }
+            if (!r || r.kind != TY_SLICE || !gl_type(&g, m, p, r.elem, &eb, &ed)) break;
+            if (ed.len) {
+                gl_error(&g, m, p, "group memory of arrays isn't on the GPU yet");
+                break;
+            }
+            args_out.push(info);                 // (kind 0: nothing to give it)
+            bufs.add("shared ");
+            bufs.add(eb);
+            bufs.add(" v_");
+            bufs.add(m.tokens[p].text);
+            bufs.push('[');
+            bufs.add_uint(local[0] * local[1] * local[2]);
+            bufs.add("];\n");
+            g.buf_param.push(p);                 // (a buffer to the code: a[i], .len,
+            g.buf_three.push(0);                 // helpers, atomics; no binding)
+            g.buf_vec.push(str.eq(eb, "int") ? "ivec" : str.eq(eb, "uint") ? "uvec" :
+                           str.eq(eb, "double") ? "dvec" : "vec");
+            g.buf_narrow.push(0);
+            continue;
+        }
         if (axis[k] >= 0) {
             args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
@@ -3435,6 +3472,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
              (gl_has_word(all, "int64_t") || gl_has_word(all, "uint64_t") ||
               gl_has_word_part(all, "i64vec") || gl_has_word_part(all, "u64vec") ||
               g.long_literal ? 2 : 0);
+    if (g.has_wait) *needs |= 4;                // (whole groups: std/gpu checks n)
     out.add("#version 450\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add("layout(local_size_x = ");          // the group's size
@@ -3462,9 +3500,13 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     out.add("void main() {\n    uint cl_i = gl_GlobalInvocationID.x;\n");
     if (dims > 1) out.add("    uint cl_y = gl_GlobalInvocationID.y;\n");
     if (dims > 2) out.add("    uint cl_z = gl_GlobalInvocationID.z;\n");
-    out.add(dims == 1 ? "    if (cl_i >= cl_p.n) return;\n    f_" :
-            dims == 2 ? "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y) return;\n    f_" :
-                        "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y || cl_z >= cl_p.n_z) return;\n    f_");
+    if (g.has_wait) {                            // (every item waits: none leaves early;
+        out.add("    f_");                       // n is whole groups, std/gpu checks)
+    } else {
+        out.add(dims == 1 ? "    if (cl_i >= cl_p.n) return;\n    f_" :
+                dims == 2 ? "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y) return;\n    f_" :
+                            "    if (cl_i >= cl_p.n || cl_y >= cl_p.n_y || cl_z >= cl_p.n_z) return;\n    f_");
+    }
     out.len--;                                   // (the f_: its whole name)
     out.len--;
     gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind, out);

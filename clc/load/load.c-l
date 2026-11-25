@@ -706,5 +706,8 @@ bool load_program(program.Program *prog, str.Str path) {
     } else if (ok) {
         ok = load_file(prog, path, NULL, 0, "") != NULL;
     }
+    // f(...) of a function that waits with no gpu.ALONE, outside group code
+    // (known only now: a kernel's helper may come before its gpu.run)
+    if (ok && prog.methods) ok = types.gpu_alone_report(prog);
     return ok;
 }
