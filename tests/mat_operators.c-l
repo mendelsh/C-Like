@@ -4,6 +4,12 @@
 #include <stdio.h>
 #import std/vec
 static void putm(const char *s, vec.mat2 m) { printf("%s [%g %g | %g %g]\n", s, m[0][0], m[0][1], m[1].x, m[1].y); }
+// (an inverse's rounding is the compiler's: clang -O3 fuses * and +
+// differently; within 1e-5 of 0 is 0)
+static float tidy(float x) { return x > -1e-5f && x < 1e-5f ? 0 : x; }
+static void putm_tidy(const char *s, vec.mat2 m) {
+    printf("%s [%g %g | %g %g]\n", s, tidy(m[0][0]), tidy(m[0][1]), tidy(m[1].x), tidy(m[1].y));
+}
 [n, T] [n, n, T]vec.mat square([n, n, T]vec.mat m) { return m @ m; }
 int main(void) {
     vec.mat2 a = {1, 2, 3, 4}, b = {5, 6, 7, 8};
@@ -31,7 +37,7 @@ int main(void) {
     a[0].y += 1;
     putm("a", a);
     putm("sq", square(b));
-    putm("inv@a", vec.inverse(a) @ a);
+    putm_tidy("inv@a", vec.inverse(a) @ a);
     [3, 2]vec.mat r = {1, 2, 3, 4, 5, 6};
     vec.vec3 x = {1, 0, 1};
     vec.vec2 rx = r @ x;
