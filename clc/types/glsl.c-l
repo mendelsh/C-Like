@@ -3160,8 +3160,8 @@ bool gl_has_word_part(str.Str s, const char *w) {
 // into *push_size. false (an error, at the code, noted at gpu.run) if it
 // can't be written.
 bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
-              str.Buf *out, [GpuArg]list.List *args_out, [GpuLeaf]list.List *leaves_out,
-              size_t *push_size, int *needs) {
+              const size_t local[3], str.Buf *out, [GpuArg]list.List *args_out,
+              [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs) {
     Glsl g = {};
     defer gl_free(&g);
     g.c.w = c.w;                                 // (its own lists: errors only)
@@ -3186,7 +3186,8 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
         if (axis[k] >= 0) {
             args_out.push(info);                 // (kind 0)
             if (args.len) args.add(", ");
-            static const char *const at[3] = {"cl_i", "cl_y", "cl_z"};
+            static const char *const at[6] = {"cl_i", "cl_y", "cl_z", "gl_LocalInvocationID.x",
+                                              "gl_LocalInvocationID.y", "gl_LocalInvocationID.z"};
             bool is_int = gl_scalar(pt) && str.eq(str.from_c(gl_scalar(pt)), "int");
             if (is_int) args.add("int(");
             args.add(str.from_c(at[axis[k]]));
@@ -3436,9 +3437,17 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
               g.long_literal ? 2 : 0);
     out.add("#version 450\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
-    out.add(dims == 1 ? "layout(local_size_x = 64) in;\n" :
-            dims == 2 ? "layout(local_size_x = 8, local_size_y = 8) in;\n" :
-                        "layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;\n");
+    out.add("layout(local_size_x = ");          // the group's size
+    out.add_uint(local[0]);
+    if (dims >= 2) {
+        out.add(", local_size_y = ");
+        out.add_uint(local[1]);
+    }
+    if (dims == 3) {
+        out.add(", local_size_z = ");
+        out.add_uint(local[2]);
+    }
+    out.add(") in;\n");
     out.add(g.structs);
     out.add(bufs);
     out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");

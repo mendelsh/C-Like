@@ -1,0 +1,38 @@
+// needs: gpu
+// Groups: gpu.LOCAL is an item's place in its group (64 items by default,
+// another size after the { }: 256; {16, 4} in 2D with gpu.LOCAL_Y), also
+// in a batch. Checked against what the places must be.
+#import std/gpu
+#include <stdio.h>
+
+void place(size_t i, size_t li, unsigned out[..]) {
+    out[i] = (unsigned)li;
+}
+
+void place2(size_t x, size_t y, int lx, int ly, int out[..], size_t w) {
+    out[y * w + x] = lx * 100 + ly;
+}
+
+int main() {
+    enum { N = 1000, W = 40, H = 10 };
+    static unsigned a[N], b[N], c[N];
+    static int m[W * H];
+    bool ok = gpu.run(N, place, {gpu.INDEX, gpu.LOCAL, a});
+    ok = ok && gpu.run(N, place, {gpu.INDEX, gpu.LOCAL, b}, 256);
+    ok = ok && gpu.run({W, H}, place2, {gpu.X, gpu.Y, gpu.LOCAL, gpu.LOCAL_Y, m, W}, {16, 4});
+    gpu.Batch bt = {};
+    bt.add(N, place, {gpu.INDEX, gpu.LOCAL, c}, 32);
+    ok = ok && bt.submit() && bt.wait();
+    bt.free();
+    bool right = ok;
+    for (unsigned i = 0; i < N; i++) {
+        right = right && a[i] == i % 64 && b[i] == i % 256 && c[i] == i % 32;
+    }
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) right = right && m[y * W + x] == (x % 16) * 100 + y % 4;
+    }
+    printf("groups: %s\n", !ok ? gpu.why() : right ? "every item's place is right" : "WRONG");
+    printf("%u %u %u %d\n", a[999], b[999], c[999], m[W * H - 1]);
+    gpu.close();
+    return 0;
+}

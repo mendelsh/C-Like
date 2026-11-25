@@ -21,6 +21,7 @@
 #import program
 #import platform
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // std/gpu's SPIRV_PIECE: the SPIR-V's strings, at most this many bytes
@@ -58,13 +59,17 @@ static {
         return false;
     }
 
-    // gpu.INDEX (or gpu.X): 0; gpu.Y: 1; gpu.Z: 2; else -1.
+    // gpu.INDEX (or gpu.X): 0; gpu.Y: 1; gpu.Z: 2; gpu.LOCAL (the place in
+    // its group): 3, LOCAL_Y 4, LOCAL_Z 5; else -1.
     int gpu_axis(program.File *f, ast.Node *n) {
         while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
         if (n.kind != ast.NAME) return -1;
         if (gpu_name(f, n.first, "INDEX") || gpu_name(f, n.first, "X")) return 0;
         if (gpu_name(f, n.first, "Y")) return 1;
         if (gpu_name(f, n.first, "Z")) return 2;
+        if (gpu_name(f, n.first, "LOCAL") || gpu_name(f, n.first, "LOCAL_X")) return 3;
+        if (gpu_name(f, n.first, "LOCAL_Y")) return 4;
+        if (gpu_name(f, n.first, "LOCAL_Z")) return 5;
         return -1;
     }
 
@@ -454,7 +459,7 @@ static {
     // args: each argument's kind and place (glsl.c-l), push_size.
     void gpu_write_launch(Typer *w, ast.Node *n, int form, program.File *m, ast.Node *func,
                           str.Str spv, const GpuArg args[..], const GpuLeaf leaves[..],
-                          size_t push_size, int dims, int needs) {
+                          size_t push_size, int dims, int needs, const size_t local[3]) {
         size_t at = form == GPU_ADD ? 2 : 1;
         ast.Node *callee = n.kids[0], *count = n.kids[at], *fn = n.kids[at + 1];
         ast.Node *items = n.kids[at + 2];
@@ -540,7 +545,12 @@ static {
         head.text.add_int(dims);
         tt_add(&head, ", ");
         head.text.add_int(needs);
-        tt_add(&head, " }, ");
+        tt_add(&head, ", { ");                   // its group's size
+        for (int d = 0; d < 3; d++) {
+            if (d) tt_add(&head, ", ");
+            head.text.add_uint(local[d]);
+        }
+        tt_add(&head, " } }, ");
         if (form == GPU_RUN) {
             tw_set(w, callee.first, "cl_module_std_gpu_launch");
         } else if (form == GPU_ADD) {
@@ -724,7 +734,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     if (w.print) return true;
     char msg[400];
     size_t at = form == GPU_ADD ? 2 : 1;         // the count's place in n.kids
-    if (n.kids.len != at + 3) {
+    if (n.kids.len != at + 3 && n.kids.len != at + 4) {
         error_w(w, callee.kind == ast.MEMBER ? callee.name : callee.first,
                 form == GPU_RUN ? "gpu.run takes 3 things: the count, the function and its "
                                   "arguments in { }: gpu.run(n, f, {gpu.INDEX, a, b})" :
@@ -735,6 +745,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         return true;
     }
     ast.Node *count = n.kids[at], *fn = n.kids[at + 1], *items = n.kids[at + 2];
+    ast.Node *group = n.kids.len == at + 4 ? n.kids[at + 3] : NULL;     // , 256 / {16, 16}
     int dims = 1;                                // n; {w, h}: 2; {w, h, d}: 3
     if (count.kind == ast.INIT_LIST) {
         dims = (int)count.kids.len;
@@ -748,6 +759,32 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         if (!plain) {
             error_w(w, count.first, "gpu.run's sizes: n (1D), {w, h} (2D) or {w, h, d} (3D), "
                     "whole numbers");
+            return true;
+        }
+    }
+    // the group's size: 64, 8 x 8, 4 x 4 x 4; or as written after the { }
+    size_t local[3] = {dims == 1 ? 64u : dims == 2 ? 8u : 4u, dims >= 2 ? (dims == 2 ? 8u : 4u) : 1u,
+                       dims == 3 ? 4u : 1u};
+    if (group) {
+        ast.Node *one[1] = {group};
+        ast.Node *parts[..] = group.kind == ast.INIT_LIST ? group.kids[0..group.kids.len] : one[0..1];
+        bool fine = (int)parts.len == dims;
+        for (size_t k = 0; fine && k < parts.len; k++) {
+            ast.Node *v = parts[k];
+            while (v.kind == ast.PAREN && v.kids.len == 1) v = v.kids[0];
+            unsigned long long x = v.kind == ast.NUMBER ? strtoull(w.toks[v.first].text.ptr, NULL, 0) : 0;
+            fine = x >= 1 && x <= 1024;
+            local[k] = (size_t)x;
+        }
+        if (fine && local[0] * local[1] * local[2] > 1024) fine = false;
+        if (!fine) {
+            snprintf(msg, sizeof msg, "gpu.run's group size: %s, numbers written there (the GPU's "
+                     "code is made now), 1024 items at most (each GPU has its limit, 128 at "
+                     "least: gpu.run says if it's more)",
+                     dims == 1 ? "a number: gpu.run(n, f, { ... }, 256)" :
+                     dims == 2 ? "{x, y} for {w, h}: gpu.run({w, h}, f, { ... }, {16, 16})" :
+                                 "{x, y, z} for {w, h, d}");
+            error_w(w, group.first, msg);
             return true;
         }
     }
@@ -815,10 +852,10 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         }
         int axis = gpu_axis(w.f, a);
         if (axis < 0) continue;
-        if (axis >= dims) {
+        if (axis % 3 >= dims) {
             snprintf(msg, sizeof msg, "gpu.run: gpu.%s needs %s sizes: gpu.run(%s, f, { ... })",
-                     axis == 1 ? "Y" : "Z", axis == 1 ? "2D or 3D" : "3D",
-                     axis == 1 ? "{w, h}" : "{w, h, d}");
+                     axis == 1 ? "Y" : axis == 2 ? "Z" : axis == 4 ? "LOCAL_Y" : "LOCAL_Z",
+                     axis % 3 == 1 ? "2D or 3D" : "3D", axis % 3 == 1 ? "{w, h}" : "{w, h, d}");
             error_w(w, a.first, msg);
             return true;
         }
@@ -833,7 +870,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
             error_w(w, a.first, msg);
             return true;
         }
-        used[axis] = true;
+        if (axis < 3) used[axis] = true;
     }
     if (dims == 1 && !used[0]) {
         snprintf(msg, sizeof msg, "gpu.run: the { } needs gpu.INDEX where the item's index goes "
@@ -873,7 +910,9 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     int needs = 0;
     [GpuLeaf]list.List leaves = {};
     defer leaves.free();
-    if (!gpu_glsl(&c, m, item, axis, dims, &glsl, &args, &leaves, &push_size, &needs)) return true;
+    if (!gpu_glsl(&c, m, item, axis, dims, local, &glsl, &args, &leaves, &push_size, &needs)) {
+        return true;
+    }
     const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
     char where[300];
     snprintf(where, sizeof where, "// %s(..., %.*s, ...) at %.*s:%u\n",
@@ -892,6 +931,9 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    gpu_write_launch(w, n, form, m, item, spv, args, leaves, push_size, dims, needs);
+    if (group) {                                 // (written: not C's)
+        for (size_t i = group.first - 1; i <= group.last; i++) tw_set(w, i, "");   // , and it
+    }
+    gpu_write_launch(w, n, form, m, item, spv, args, leaves, push_size, dims, needs, local);
     return true;
 }

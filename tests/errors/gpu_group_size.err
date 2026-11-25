@@ -1,0 +1,1 @@
+tests/errors/gpu_group_size.c-l:6:35: error: gpu.run's group size: a number: gpu.run(n, f, { ... }, 256), numbers written there (the GPU's code is made now), 1024 items at most (each GPU has its limit, 128 at least: gpu.run says if it's more)

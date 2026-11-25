@@ -61,6 +61,10 @@ enum Place {
     X = -2000001,
     Y = -2000002,
     Z = -2000003,
+    LOCAL = -2000004,            // the item's place in its group (0 .. size - 1)
+    LOCAL_X = -2000004,
+    LOCAL_Y = -2000005,
+    LOCAL_Z = -2000006,
 };
 
 // --- what clc writes a gpu.run call as (not used by hand) ---
@@ -117,6 +121,7 @@ struct Kernel {
     unsigned push_size;          // the push constants' bytes (uint n first)
     int dims;                    // 1 (n), 2 ({w, h}), 3 ({w, h, d})
     int needs;                   // NEEDS_FLOAT64 | NEEDS_INT64: what the GPU must have
+    unsigned local[3];           // its group's size (64, 1, 1 unless written)
 };
 
 // Kernel.needs
@@ -621,6 +626,12 @@ static {
     unsigned gen;                // + 1 at each close (a batch's GPU things are gone then)
     char device_name[256];
     bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
+    // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
+    // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
+    // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
+    uint32_t max_group, max_group_size[3];
+    #define LIMIT_GROUP_ITEMS 528
+    #define LIMIT_GROUP_SIZE 532
     // slices go through the GPU's own memory (copied there and back in the
     // run: a discrete GPU, whose memory this program can't see fast); else
     // each is a buffer in memory both see (an integrated GPU, a CPU one)
@@ -758,6 +769,8 @@ static {
                         p.deviceType == TYPE_VIRTUAL ? 3 : p.deviceType == TYPE_CPU ? 2 : 1;
             if (want) score = has_part(p.deviceName, want) ? 10 : -1;
             if (score > best_score) {
+                memcpy(&max_group, (const char *)props + LIMIT_GROUP_ITEMS, 4);
+                memcpy(max_group_size, (const char *)props + LIMIT_GROUP_SIZE, 12);
                 best = (int)d;
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;
@@ -1227,6 +1240,7 @@ static {
         int dims;
         unsigned char push[128];
         unsigned push_size;
+        uint32_t local[3];           // its group's size
         uint32_t nb;                 // its buffers: slots slot[0 .. nb - 1]
         uint32_t slot[32];
     };
@@ -1294,6 +1308,7 @@ static {
         memcpy(run.n, n, sizeof run.n);
         run.dims = k.dims;
         run.push_size = k.push_size;
+        for (int d = 0; d < 3; d++) run.local[d] = k.local[d] ? k.local[d] : 1;
         memcpy(run.push, n, 4 * (size_t)k.dims);    // n (, n_y, n_z)
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
@@ -1507,12 +1522,12 @@ static {
                 si++;
             }
             vk.CmdPushConstants(cmd, p.layout, STAGE_COMPUTE, 0, (run.push_size + 3) & ~3u, run.push);
-            // groups of 64 items: 64 (1D), 8 x 8 (2D), 4 x 4 x 4 (3D); at
-            // most 65535 groups per axis in one dispatch, so more go in pieces
-            uint32_t side = run.dims == 1 ? 64 : run.dims == 2 ? 8 : 4;
+            // groups of the kernel's size (64; 8 x 8; 4 x 4 x 4; or as
+            // written); at most 65535 groups per axis in one dispatch, so more
+            // go in pieces
             uint64_t groups[3];
             for (int d = 0; d < 3; d++) {
-                groups[d] = d < run.dims ? ((uint64_t)run.n[d] + side - 1) / side : 1;
+                groups[d] = d < run.dims ? ((uint64_t)run.n[d] + run.local[d] - 1) / run.local[d] : 1;
             }
             if ((groups[0] > 65535 || groups[1] > 65535 || groups[2] > 65535) && !vk.CmdDispatchBase) {
                 vk.EndCommandBuffer(cmd);
@@ -1715,6 +1730,14 @@ bool add_launch(Batch *b, const Kernel *k, size_t nx, size_t ny, size_t nz, void
     }
     if ((k.needs & NEEDS_INT64) && !has_int64) {
         fail("this GPU has no 64-bit integers (int64_t, long long): use int there");
+        return batch_fail(st);
+    }
+    unsigned items = k.local[0] * (k.local[1] ? k.local[1] : 1) * (k.local[2] ? k.local[2] : 1);
+    if (max_group && (items > max_group || k.local[0] > max_group_size[0] ||
+                      k.local[1] > max_group_size[1] || k.local[2] > max_group_size[2])) {
+        snprintf(why_text, sizeof why_text, "this GPU's groups are %u items at most (%u x %u x %u): "
+                 "this gpu.run asks %u x %u x %u", max_group, max_group_size[0], max_group_size[1],
+                 max_group_size[2], k.local[0], k.local[1], k.local[2]);
         return batch_fail(st);
     }
     if (st.runs.len && st.rec_gen != gen) {
