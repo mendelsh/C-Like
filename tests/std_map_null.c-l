@@ -1,0 +1,21 @@
+// A NULL map (create_map with no memory) is empty: get, get_ptr, remove
+// find nothing, add and insert are false, free does nothing.
+#import std/map
+#include <stdio.h>
+
+int main() {
+    [int, int]map.Map *m = NULL;
+    int k = 1, v = 2, got = 0;
+    // (each its own statement: C doesn't say in which order a call's
+    // arguments run)
+    bool g1 = m.get(&k, &got), p1 = m.get_ptr(&k) == NULL, r1 = m.remove(&k);
+    bool a1 = m.add(&k, &v), i1 = m.insert(&k, &v);
+    printf("%d %d %d %d %d\n", g1, p1, r1, a1, i1);
+    m.free();
+    m = map.create_map();
+    a1 = m.add(&k, &v);
+    g1 = m.get(&k, &got);
+    printf("%d %d %d\n", a1, g1, got);
+    m.free();
+    return 0;
+}

@@ -1,0 +1,14 @@
+// strict
+// eq, hash and cmp of a struct with no fields (only padding): no unused
+// parameter (they are named anyway), with -Wall -Wextra -Werror.
+#import std/hash
+#import std/sort
+#include <stdio.h>
+
+struct pad { int : 4; };
+
+int main() {
+    struct pad a, b;
+    printf("%d %d %d\n", hash.eq(&a, &b), hash.of(&a) == hash.of(&b), sort.cmp(&a, &b));
+    return 0;
+}

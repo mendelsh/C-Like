@@ -30,6 +30,10 @@
 //     m.count, m.capacity
 //     m.free();
 //
+// create_map is NULL if there is no memory: such a NULL map is empty (get,
+// get_ptr, remove find nothing; add and insert are false, as with no
+// memory; free does nothing).
+//
 // add and insert may grow the map: they take &m (the receiver does that),
 // and the old block is freed (another copy of the old pointer is no good
 // after that; a pointer from get_ptr too).
@@ -194,6 +198,7 @@ void free(Map *m) {
 }
 
 bool get(const Map *m, const K *key, V *out_value = NULL) {
+    if (!m) return false;                        // (a NULL map: empty)
     uint64_t hash = Hash_func(key);
     size_t idx;
     if (find(m, key, hash, &idx)) {
@@ -209,6 +214,7 @@ bool get(const Map *m, const K *key, V *out_value = NULL) {
 // the caller must ensure that the map is not modified or grown while using this pointer.
 // for example, calling add() on the map may grow the map and invalidate the pointer returned by get_ptr().
 V *get_ptr(const Map *m, const K *key) {
+    if (!m) return NULL;
     uint64_t hash = Hash_func(key);
     size_t idx;
     if (find(m, key, hash, &idx)) {
@@ -307,6 +313,7 @@ static bool put_new(Map **m, const K *key, const V *value, uint64_t h) {
 
 // Returns false if the key already exists (or on out of memory).
 bool add(Map **m, const K *key, const V *value) {
+    if (!*m) return false;                       // (a NULL map: no memory)
     uint64_t h = Hash_func(key);
     size_t idx;
     if (find(*m, key, h, &idx)) {
@@ -317,6 +324,7 @@ bool add(Map **m, const K *key, const V *value) {
 
 // Adds the key, or replaces its value if it exists.
 bool insert(Map **m, const K *key, const V *value) {
+    if (!*m) return false;
     uint64_t h = Hash_func(key);
     size_t idx;
     if (find(*m, key, h, &idx)) {
@@ -327,6 +335,7 @@ bool insert(Map **m, const K *key, const V *value) {
 }
 
 bool remove(Map *m, const K *key) {
+    if (!m) return false;
     uint64_t h = Hash_func(key);
     size_t i;
     if (!find(m, key, h, &i)) {

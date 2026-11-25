@@ -184,6 +184,7 @@ static {
         str.Buf cmd = {};
         defer cmd.free();
         os.quote(&cmd, p.compiler);
+        cmd.add(p.flags);
         // (MSVC writes #line 12 "x.h"; with /PD its macros after the text,
         // as clc builds: C11)
         cmd.add(!p.msvc ? " -E " : p.all_macros ? " /nologo /std:c11 /Zc:preprocessor /PD /E "
@@ -212,6 +213,7 @@ static {
         if (!p.msvc && status == 0) {                // its macros: cc -dM -E
             cmd.clear();
             os.quote(&cmd, p.compiler);
+            cmd.add(p.flags);
             cmd.add(" -dM -E ");
             os.quote(&cmd, src);
             os.hide_errors(&cmd);

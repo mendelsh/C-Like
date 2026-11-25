@@ -37,7 +37,7 @@ layout(push_constant) uniform P {
     layout(offset = 8) int64_t v_big;
 } cl_p;
 void f_wide(uint64_t v_i, int64_t v_big) {
-    int64_t v_x = ((v_a[uint(v_i)] * 3000000000l) + v_big);
+    int64_t v_x = int64_t((((uint64_t(v_a[uint(v_i)]) * 3000000000u) + uint64_t(v_big))));
     uint64_t v_u = (uint64_t(v_x) ^ 0xffffffff00000000ul);
     (v_out[uint(v_i)] = ((v_u / 7) + uint64_t(((v_i << 1)))));
 }

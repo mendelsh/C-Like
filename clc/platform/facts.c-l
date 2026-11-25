@@ -34,7 +34,8 @@ struct Facts {
     bool msvc_lib;           // Microsoft's C library (_MSC_VER: MSVC, or clang
                              // for it): math is in it, there is no -lm
     str.Buf compiler;        // the C compiler's full path (empty: none)
-    str.Buf key;             // names this compiler (path, size, time)
+    str.Buf flags;           // CC's flags after it (CC="gcc -m32": " -m32"), or ""
+    str.Buf key;             // names this compiler (path, size, time, flags)
     const char *source;      // where the facts came from (for -facts)
     bool char_signed;        // plain char is signed
     int size_short;          // sizes in bytes
@@ -247,6 +248,7 @@ static {
         str.Buf cmd = {};
         defer cmd.free();
         os.quote(&cmd, p.compiler);
+        cmd.add(p.flags);
         // (as clc builds: C11, which has the standard preprocessor /PD needs)
         cmd.add(" /nologo /std:c11 /Zc:preprocessor /PD /EP ");
         os.quote(&cmd, path);
@@ -353,7 +355,7 @@ void sort_defines(str.Buf *lines) {
     while (rest.len && str.next(&rest, "\n", &line)) {
         if (line.len) all.push(line);
     }
-    qsort(all.ptr, all.len, sizeof(str.Str), by_define_key);
+    if (all.len) qsort(all.ptr, all.len, sizeof(str.Str), by_define_key);   // (not NULL, 0)
     str.Buf sorted = {};
     for (size_t i = 0; i < all.len; i++) {
         sorted.add(all[i]);
@@ -422,8 +424,32 @@ Facts *facts() {
     snprintf(cc_path, sizeof cc_path, "%s", cc);
     os.slashes(cc_path);                     // CC=C:\mingw\bin\gcc.exe
     if (!find_program(str.from_c(cc_path), &p.compiler)) {
-        p.source = "no C compiler found: types that depend on the platform are not known";
-        return p;
+        // CC="gcc -m32": the program, then its flags (a path with spaces:
+        // all of CC, as above, or in quotes: "C:\Program Files\x.exe" -O1)
+        char *rest = cc_path;
+        if (*rest == '"') {
+            char *end = strchr(rest + 1, '"');
+            if (end) {
+                *end = '\0';
+                rest = end + 1;
+            }
+            memmove(cc_path, cc_path + 1, strlen(cc_path));   // (the part after
+                                                              // the quote stays)
+        } else {
+            rest = strchr(cc_path, ' ');
+            if (rest) *rest++ = '\0';
+        }
+        if (rest) {
+            while (*rest == ' ') rest++;
+            if (*rest) {
+                p.flags.push(' ');
+                p.flags.add(str.from_c(rest));
+            }
+        }
+        if (!find_program(str.from_c(cc_path), &p.compiler)) {
+            p.source = "no C compiler found: types that depend on the platform are not known";
+            return p;
+        }
     }
     size_t slash = p.compiler.len;
     while (slash > 0 && p.compiler[slash - 1] != '/') slash--;
@@ -441,6 +467,7 @@ Facts *facts() {
     p.key.add_int(size);
     p.key.push('|');
     p.key.add_int(time);
+    p.key.add(p.flags);                      // (-m32 has other sizes and macros)
 
     str.Buf cache = {};
     defer cache.free();
@@ -475,6 +502,7 @@ Facts *facts() {
         str.Buf cmd = {};
         defer cmd.free();
         os.quote(&cmd, p.compiler);
+        cmd.add(p.flags);
     #if defined(_WIN32)
         cmd.add(" -dM -E -x c NUL");
     #else

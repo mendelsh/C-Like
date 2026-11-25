@@ -318,7 +318,16 @@ static {
             defer c.acc.free();
             c.v = v;
             c.acc.add(seed);
-            if (each_field(d, t, hash_field, &c)) out.add(c.acc);
+            if (!each_field(d, t, hash_field, &c)) return;
+            if (str.eq(c.acc, seed)) {          // no fields: v named anyway
+                out.add("((void)(");           // (-Wunused-parameter)
+                out.add(v);
+                out.add("), ");
+                out.add(seed);
+                out.push(')');
+                return;
+            }
+            out.add(c.acc);
             return;
         }
         }
@@ -383,11 +392,17 @@ static {
             c.a = a;
             c.b = b;
             if (each_field(d, t, eq_field, &c)) {
-                out.add(c.count ? "(" : "true");
-                if (c.count) {
-                    out.add(c.acc);
-                    out.push(')');
+                if (!c.count) {                  // no fields: equal (a, b named
+                    out.add("((void)(");         // anyway: -Wunused-parameter)
+                    out.add(a);
+                    out.add("), (void)(");
+                    out.add(b);
+                    out.add("), true)");
+                    return;
                 }
+                out.push('(');
+                out.add(c.acc);
+                out.push(')');
             }
             return;
         }
@@ -512,8 +527,12 @@ static {
                 if (count) {
                     out.add(expr);
                     out.add(" : 0");
-                } else {
-                    out.push('0');
+                } else {                         // no fields (a, b named anyway)
+                    out.add("(void)(");
+                    out.add(a);
+                    out.add("), (void)(");
+                    out.add(b);
+                    out.add("), 0");
                 }
                 out.push(')');
             }

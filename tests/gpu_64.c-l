@@ -20,7 +20,7 @@ void dbl(size_t i, const double a[..], double out[..], double k, [double]vec.vec
 }
 
 void wide(unsigned long long i, const int64_t a[..], uint64_t out[..], long long big) {
-    int64_t x = a[i] * 3000000000LL + big;
+    int64_t x = (int64_t)((uint64_t)a[i] * 3000000000ull + (uint64_t)big);   // (wraps: no UB)
     uint64_t u = (uint64_t)x ^ 0xffffffff00000000ull;
     out[i] = u / 7 + (uint64_t)(i << 1);
 }
