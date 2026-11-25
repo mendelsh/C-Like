@@ -1,0 +1,14 @@
+// -checks with -Wall -Wextra -Werror: several std calls in one expression
+// (each notes where it is through a function: no unsequenced writes).
+#import std/list
+#import std/math
+#include <stdio.h>
+
+int main() {
+    [int]list.List l = {};
+    l.push(3);
+    l.push(4);
+    printf("%d %d %d\n", l.get(0), l.get(1), math.max(l.get(0), l.get(1)));
+    l.free();
+    return 0;
+}

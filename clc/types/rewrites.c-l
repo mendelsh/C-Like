@@ -307,14 +307,15 @@ static {
     }
 
     // With -checks, a call from the program into std notes where it is:
-    // (where_file = __FILE__, where_line = __LINE__, l.get(5)), so that a
-    // check failing inside std names this line (std's is a note).
+    // (where_at(__FILE__, __LINE__), l.get(5)), so that a check failing
+    // inside std names this line (std's is a note). (A function sets them:
+    // two such calls in one expression, f(a.get(1), b.get(2)), would
+    // otherwise write the same globals unsequenced, undefined in C.)
     void where_call(Typer *w, ast.Node *n) {
         if (!the_prog.checks || w.f.in_std || w.f == the_prog.slices) return;
         program.File *f = callee_file(w, n);
         if (!f || !f.in_std) return;
-        const char *open = "(" text.PREFIX "where_file = __FILE__, " text.PREFIX
-                           "where_line = __LINE__, ";
+        const char *open = "(" text.PREFIX "where_at(__FILE__, __LINE__), ";
         if (w.in_generic) {          // around what each version's copy has there
             Type *none[1];
             inner_text(w.f, w.f.tree.kids[w.item], n.first, false, open, none[0..0]);

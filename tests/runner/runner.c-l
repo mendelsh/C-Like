@@ -627,6 +627,34 @@ static {
         return true;
     }
 
+    // -checks with -Wall -Wextra -Werror: what -checks adds is clean C
+    // (two std calls in one expression: where_at, not two unsequenced
+    // writes); it runs and prints its .out.
+    bool checks_strict_case(Job *j, const char *name) {
+        char src[200], prog[200], got[200], want[200];
+        snprintf(src, sizeof src, "tests/cli/%s.c-l", name);
+        snprintf(want, sizeof want, "tests/cli/%s.out", name);
+        snprintf(prog, sizeof prog, WORK "/checks/%s", name);
+        snprintf(got, sizeof got, WORK "/checks/%s.got", name);
+        const char *log = WORK "/checks/log_strict";
+        if (run_clc(no_env, log, log, "-checks", "-Wall", "-Wextra", "-Werror", "-o", prog, src,
+                    NULL) != 0) {
+            addf(&j.out, "FAIL checks: %s does not build with -checks -Wall -Wextra -Werror\n", name);
+            add_indented(&j.out, log, 0);
+            return false;
+        }
+        run_prog(got, got, prog, NULL);
+        if (!same_files(want, got)) {
+            addf(&j.out, "FAIL checks: %s printed something else\n", name);
+            str.Buf w = text_of(want), g = text_of(got);
+            add_diff(&j.out, want, w, got, g, 10);
+            w.free();
+            g.free();
+            return false;
+        }
+        return true;
+    }
+
     void do_checks(Job *j) {
         proc.make_dirs(WORK "/checks");
         bool ok = checks_case(j, "checks");
@@ -636,6 +664,7 @@ static {
         if (!checks_case(j, "checks_order")) ok = false;
         if (!checks_case(j, "checks_vec")) ok = false;
         if (!checks_case(j, "checks_mat")) ok = false;
+        if (!checks_strict_case(j, "checks_strict")) ok = false;
         if (ok) {
             addf(&j.out, "ok   checks (-checks)\n");
             j.result = R_PASS;
