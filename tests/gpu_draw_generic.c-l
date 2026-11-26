@@ -1,0 +1,88 @@
+// needs: gpu
+// Generic corner and pixel functions in gpu.draw: the corner function's
+// types from its { } (x, y as float or int) or written out ([float]corner); the pixel function's from gpu.CORNER (what the
+// corner function gives) or written out, also with gpu.X before it and a
+// generic helper. Each picture the same as with plain functions.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+struct Point {
+    gpu.Place at;
+    vec.vec3 color;
+};
+
+// the corners' x, y as numbers of any type T (float, int), times scale
+[T] Point corner(size_t i, const T xy[..], float scale, const vec.vec3 col[..]) {
+    return (Point){{(float)xy[2 * i] * scale, (float)xy[2 * i + 1] * scale, 0, 1}, col[i]};
+}
+
+Point plain_corner(size_t i, const vec.vec2 pos[..], const vec.vec3 col[..]) {
+    return (Point){{pos[i].x, pos[i].y, 0, 1}, col[i]};
+}
+
+[P] vec.vec4 paint(P p) {
+    return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
+}
+
+vec.vec4 plain_paint(Point p) {
+    return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
+}
+
+// a generic helper called by both (a copy per type)
+[T] T half(T x) {
+    return x * 0.5f;
+}
+
+[T] vec.vec4 dim(size_t x, T p) {
+    vec.vec3 color = p.color;
+    vec.vec3 c = x % 2 ? color : color * half(1.0f);
+    return (vec.vec4){c.x, c.y, c.z, half(2.0f)};
+}
+
+vec.vec4 plain_dim(size_t x, Point p) {
+    vec.vec3 c = x % 2 ? p.color : p.color * 0.5f;
+    return (vec.vec4){c.x, c.y, c.z, 1};
+}
+
+enum { W = 32, H = 32 };
+
+int main() {
+    static uint32_t want[W * H], got[W * H];
+    // (eighths: the same in float and as int * 0.125)
+    vec.vec2 p2[3] = {{-0.875f, -0.875f}, {0.875f, -0.75f}, {0.125f, 0.875f}};
+    float xf[6] = {-0.875f, -0.875f, 0.875f, -0.75f, 0.125f, 0.875f};
+    int xi[6] = {-7, -7, 7, -6, 1, 7};
+    vec.vec3 col[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    bool ok = gpu.draw({W, H}, want, 3, plain_corner, {gpu.INDEX, p2, col}, plain_paint, {gpu.CORNER});
+    int same = 0, runs = 0;
+    // worked out from the { } and gpu.CORNER
+    runs++;
+    ok = ok && gpu.draw({W, H}, got, 3, corner, {gpu.INDEX, xf, 1.0f, col}, paint, {gpu.CORNER});
+    same += memcmp(got, want, sizeof got) == 0;
+    // int x, y: another version of corner
+    runs++;
+    memset(got, 0, sizeof got);
+    ok = ok && gpu.draw({W, H}, got, 3, corner, {gpu.INDEX, xi, 0.125f, col}, paint, {gpu.CORNER});
+    same += memcmp(got, want, sizeof got) == 0;
+    // written out
+    runs++;
+    memset(got, 0, sizeof got);
+    ok = ok && gpu.draw({W, H}, got, 3, [float]corner, {gpu.INDEX, xf, 1.0f, col}, [Point]paint,
+                        {gpu.CORNER});
+    same += memcmp(got, want, sizeof got) == 0;
+    printf("generic corner, pixel functions: %s (%d of %d pictures the same)\n",
+           ok ? "ran" : gpu.why(), same, runs);
+
+    // a pixel function with another parameter first, calling a generic helper
+    static uint32_t a[W * H], b[W * H];
+    ok = gpu.draw({W, H}, a, 3, corner, {gpu.INDEX, xi, 0.125f, col}, dim, {gpu.X, gpu.CORNER}) &&
+         gpu.draw({W, H}, b, 3, plain_corner, {gpu.INDEX, p2, col}, plain_dim, {gpu.X, gpu.CORNER});
+    vec.vec4 v = dim(2, corner(1, xi, 0.125f, col));          // (plain calls on the CPU too)
+    printf("with gpu.X, a generic helper: %s, %s; CPU %.2f %.2f %.2f %.2f\n",
+           ok ? "ran" : gpu.why(), memcmp(a, b, sizeof a) == 0 ? "the same as plain" : "DIFFERENT",
+           v.x, v.y, v.z, v.w);
+    gpu.close();
+    return 0;
+}

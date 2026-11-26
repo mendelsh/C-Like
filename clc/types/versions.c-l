@@ -337,37 +337,62 @@ static {
         return clike || fields;
     }
 
-    // In a gpu.run / gpu.add / gpu.reduce call (std/gpu's), the function's place in
-    // n.kids (a generic one is named alone there); else 0.
-    size_t gpu_function_arg(program.File *f, ast.Node *n) {
+    // Is n.kids[at] a generic function named alone ([float]f, or f with its
+    // types worked out by gpu.c-l)?
+    bool gpu_generic_arg(program.File *f, ast.Node *n, size_t at) {
+        if (at >= n.kids.len) return false;
+        ast.Node *fn = n.kids[at];
+        if (fn.kind == ast.INSTANCE) return true;   // [float]f: its types written out
+        if (fn.kind != ast.NAME) return false;
+        program.File *owner;
+        return generic_lookup(f, fn.first, false, &owner) != NULL;
+    }
+
+    // In a gpu.run / gpu.add / gpu.reduce / gpu.draw call (std/gpu's), the
+    // places in n.kids of its functions that are generic (a draw has two:
+    // the corner and the pixel function), into at[]; how many.
+    size_t gpu_function_args(program.File *f, ast.Node *n, size_t at[2]) {
         ast.Node *callee = n.kids[0];
         size_t tok = callee.kind == ast.NAME ? callee.first :
                      callee.kind == ast.MEMBER ? callee.name : NO_TOKEN;
         if (tok == NO_TOKEN) return 0;
         str.Str t = f.tokens[tok].text;
         bool reduce = t.len >= 6 && str.eq(t[t.len - 6..t.len], "reduce") && callee.kind == ast.NAME;
-        if (!reduce && (t.len < 3 || (!str.eq(t[t.len - 3..t.len], "run") &&
-                                      !str.eq(t[t.len - 3..t.len], "add")))) {
+        bool draw = t.len >= 4 && str.eq(t[t.len - 4..t.len], "draw");
+        if (!reduce && !draw && (t.len < 3 || (!str.eq(t[t.len - 3..t.len], "run") &&
+                                               !str.eq(t[t.len - 3..t.len], "add")))) {
             return 0;
         }
-        size_t at;
+        size_t first;
+        if (draw) {                              // gpu.draw({w, h}, img, n, f, { }, g, { }):
+            if (callee.kind == ast.MEMBER) {     // b.draw({w, h}, ...)
+                if (!gpu_imported(f)) return 0;
+                first = 1;
+            } else {
+                const char *c = module_c_name(f, tok);
+                if (!c || !is_c_name(c, "std_gpu", "draw")) return 0;
+                // (gpu.draw(&b, {w, h}, ...): the size one later)
+                first = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? 2 : 1;
+            }
+            size_t k = 0;
+            if (gpu_generic_arg(f, n, first + 3)) at[k++] = first + 3;
+            if (gpu_generic_arg(f, n, first + 5)) at[k++] = first + 5;
+            return k;
+        }
         if (callee.kind == ast.MEMBER) {
-            at = 2;                              // b.add(n, f, { })
+            first = 2;                           // b.add(n, f, { })
         } else if (reduce) {                     // gpu.reduce(a, f, &out)
             const char *c = module_c_name(f, tok);
             if (!c || !is_c_name(c, "std_gpu", "reduce")) return 0;
-            at = 2;
+            first = 2;
         } else {
             const char *c = module_c_name(f, tok);
             if (!c || (!is_c_name(c, "std_gpu", "run") && !is_c_name(c, "std_gpu", "add"))) return 0;
-            at = is_c_name(c, "std_gpu", "add") ? 3 : 2;
+            first = is_c_name(c, "std_gpu", "add") ? 3 : 2;
         }
-        if (at >= n.kids.len) return 0;
-        ast.Node *fn = n.kids[at];
-        if (fn.kind == ast.INSTANCE) return at;  // [float]f: its types written out
-        if (fn.kind != ast.NAME) return 0;
-        program.File *owner;
-        return generic_lookup(f, fn.first, false, &owner) ? at : 0;
+        if (!gpu_generic_arg(f, n, first)) return 0;
+        at[0] = first;
+        return 1;
     }
 
     void walk_versions(Walker *w, ast.Node *n) {
@@ -406,12 +431,14 @@ static {
                 return;
             }
             // gpu.run(n, f, { }), gpu.add(&b, n, f, { }), b.add(n, f, { }),
-            // gpu.reduce(a, [float]f, &out): a generic f is the GPU's (its
-            // types from the { }, or written: gpu.c-l)
-            size_t fn_at = gpu_function_arg(f, n);
-            if (fn_at) {
+            // gpu.reduce(a, [float]f, &out), gpu.draw's two functions: a
+            // generic f is the GPU's (its types from the { }, or written:
+            // gpu.c-l)
+            size_t fn_at[2];
+            size_t fns = gpu_function_args(f, n, fn_at);
+            if (fns) {
                 for (size_t i = 0; i < n.kids.len; i++) {
-                    if (i != fn_at) walk_versions(w, n.kids[i]);
+                    if (i != fn_at[0] && (fns < 2 || i != fn_at[1])) walk_versions(w, n.kids[i]);
                 }
                 return;
             }

@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_generic_types.c-l:8:54: error: gpu.draw: can't work out paint's types from gpu.CORNER and its { }: write them, like [float]paint

@@ -83,12 +83,33 @@ static {
         return true;
     }
 
+    // Is the ] at token close the end of a generic's own head ([T] vec4
+    // f(...): vec4 is a name of its own there, not [T]vec4)? Its [ starts a
+    // top-level generic item of f.
+    bool after_generic_head(program.File *f, size_t close) {
+        text.Token toks[..] = f.tokens;
+        int depth = 0;
+        size_t open = close;
+        for (;; open--) {                        // its [
+            if (text.is_punct(&toks[open], "]")) depth++;
+            else if (text.is_punct(&toks[open], "[") && --depth == 0) break;
+            if (open == 0) return false;
+        }
+        for (size_t k = 0; f.tree && k < f.tree.kids.len; k++) {
+            ast.Node *n = f.tree.kids[k];
+            if (n.first > open) break;           // (in order)
+            if (n.kind == ast.GENERIC_DEF && n.first == open) return true;
+        }
+        return false;
+    }
+
     // A generic type whose types all have defaults, named with no [ ]:
     // [T = float] typedef [3, T]vec vec3;  vec3 v;  is [float]vec3 (not
     // inside its own generic, where the name is the one being made).
     bool defaults_generic(program.File *f, size_t i, Type *t) {
         text.Token toks[..] = f.tokens;
-        if (toks[i].kind != text.NAME || (i > 0 && text.is_punct(&toks[i - 1], "]")) ||
+        if (toks[i].kind != text.NAME || (i > 0 && text.is_punct(&toks[i - 1], "]") &&
+                                          !after_generic_head(f, i - 1)) ||
             text.is_punct(&toks[i + 1], "{")) {
             return false;
         }

@@ -1,0 +1,22 @@
+// A generic type with defaults named alone (vec.vec4: [float]vec4) right
+// after a generic's own [T]: [T] vec.vec4 f(T x). The ] there ends the
+// function's head, not types given to vec4 (that was read as [..]vec4 with
+// none: no default, "unknown type" in C).
+#import std/vec
+#include <stdio.h>
+
+[T] vec.vec4 widen(T x) {
+    vec.vec4 v = {x, x, x, 1};
+    return v * 2.0f;
+}
+
+[T] vec.vec3 three(T x) {
+    return (vec.vec3){x, x + 1, x + 2};
+}
+
+int main() {
+    vec.vec4 a = widen(1.5f), b = widen(2);
+    vec.vec3 c = three(1.0);
+    printf("%g %g %g / %g %g %g\n", a.x, a.w, b.x, c.x, c.y, c.z);
+    return 0;
+}

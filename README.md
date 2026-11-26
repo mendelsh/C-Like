@@ -246,4 +246,5 @@ Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw) and `examples/cube.c-l`: whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
 `gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
+both functions can be generic (`[float]corner`, or worked out from the `{ }` and `gpu.CORNER`);
 both functions' slices are `const`, the picture starts cleared.

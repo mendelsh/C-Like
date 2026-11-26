@@ -914,12 +914,63 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     return true;
 }
 
+// A draw's generic pixel function's types (def, of file m) into types:
+// from its gpu.CORNER parameters (corner: what the corner function gives),
+// then from the rest of its { } (items). false: an error said.
+static bool gpu_pixel_types(Typer *w, program.File *m, ast.Node *def, ast.Node *items, Type *corner,
+                            size_t err_tok, Type **types) {
+    ast.Node *func = def.kids[0];
+    size_t count = def.names.len;
+    str.Str fname = m.tokens[func.name].text;
+    char msg[400];
+    bool have[MAX_TYPE_PARAMS] = {};
+    for (size_t j = 0; j < items.kids.len && j < func.names.len; j++) {
+        if (gpu_axis(w.f, items.kids[j]) != 8) continue;
+        Binding found[2 * MAX_TYPE_PARAMS];
+        size_t nfound = 0;
+        Type *pat = param_type(m, func, func.names[j]);
+        if (!match_type(m, def, pat, corner, found, &nfound)) {
+            str.Str pn = m.tokens[func.names[j]].text;
+            snprintf(msg, sizeof msg, "gpu.draw: gpu.CORNER goes to %.*s's %.*s, which must be "
+                     "what the corner function gives", (int)fname.len, fname.ptr, (int)pn.len, pn.ptr);
+            error_w(w, items.kids[j].first, msg);
+            return false;
+        }
+        for (size_t f = 0; f < nfound; f++) {
+            if (have[found[f].k]) continue;
+            types[found[f].k] = found[f].type;
+            have[found[f].k] = true;
+        }
+    }
+    bool all = true;
+    for (size_t k = 0; k < count; k++) all = all && have[k];
+    if (all) return true;
+    // the rest from its other arguments (gpu.CORNER's places: a { }, which
+    // has no type of its own: skipped)
+    ast.Node *args[64];
+    size_t n = items.kids.len < 64 ? items.kids.len : 64;
+    for (size_t j = 0; j < n; j++) args[j] = gpu_axis(w.f, items.kids[j]) == 8 ? items : items.kids[j];
+    Type *more[MAX_TYPE_PARAMS];
+    if (!work_out(w, m, def, args[0..n], false, err_tok, more, false, NULL)) {
+        snprintf(msg, sizeof msg, "gpu.draw: can't work out %.*s's types from gpu.CORNER and its "
+                 "{ }: write them, like [float]%.*s", (int)fname.len, fname.ptr, (int)fname.len,
+                 fname.ptr);
+        error_w(w, err_tok, msg);
+        return false;
+    }
+    for (size_t k = 0; k < count; k++) {
+        if (!have[k]) types[k] = more[k];
+    }
+    return true;
+}
+
 // The function fn names in a gpu.run / gpu.draw (what: its name, for
 // errors), with a c-like body: *m its file, *item its FUNC, *fname its
 // name; a generic one's types from [float]f, else worked out from its { }
-// (items), into gl_bind. false: an error said.
+// (items; a draw's pixel function: also from gpu.CORNER, corner the type
+// it stands for), into gl_bind. false: an error said.
 static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char *what,
-                            program.File **m, ast.Node **item, str.Str *fname) {
+                            program.File **m, ast.Node **item, str.Str *fname, Type *corner) {
     char msg[400];
     size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;     // ([float]f: f)
     str.Str nm = w.toks[fn_tok].text;
@@ -943,6 +994,8 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
         bool ok;
         if (fn.kind == ast.INSTANCE) {
             ok = generic_instance_args(w.f, fn, *m, def, types, NULL);
+        } else if (corner) {
+            ok = items.kind == ast.INIT_LIST && gpu_pixel_types(w, *m, def, items, corner, fn.first, types);
         } else {
             ok = items.kind == ast.INIT_LIST &&
                  work_out(w, *m, def, items.kids[0..items.kids.len], false, fn.first, types, true,
@@ -1331,12 +1384,17 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     program.File *mv, *mf;
     ast.Node *kv, *kf;
     str.Str vname, fname;
-    if (!gpu_kernel_func(w, fv, iv, "gpu.draw", &mv, &kv, &vname)) return true;
-    if (gl_bind.def) {
-        error_w(w, fv.first, "gpu.draw: a generic corner function isn't on the GPU yet");
+    if (!gpu_kernel_func(w, fv, iv, "gpu.draw", &mv, &kv, &vname, NULL)) return true;
+    GBind bind_v = gl_bind;                      // (a generic one's types; each function's
+                                                 // in gl_bind while it is looked at)
+    Type *ct = gl_sub(item_type(mv, kv, kv.name, true));
+    Type *rct = real(ct);
+    if (rct && rct.kind == TY_GENERIC && !gpu_place(ct) && !vec_generic(rct) && !mat_generic(rct)) {
+        snprintf(msg, sizeof msg, "gpu.draw: %.*s gives a generic struct: that isn't on the GPU "
+                 "yet (a plain struct is; the functions can be generic)", (int)vname.len, vname.ptr);
+        error_w(w, fv.first, msg);
         return true;
     }
-    Type *ct = item_type(mv, kv, kv.name, true);
     int places = 0;
     if (ct && gpu_place(ct)) {
         places = 1;
@@ -1355,12 +1413,9 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     }
     if (!gpu_draw_items(w, iv, mv, kv, vname, true, ct)) return true;
     // the pixel function: vec4 paint(...)
-    if (!gpu_kernel_func(w, ff, iff, "gpu.draw", &mf, &kf, &fname)) return true;
-    if (gl_bind.def) {
-        error_w(w, ff.first, "gpu.draw: a generic pixel function isn't on the GPU yet");
-        return true;
-    }
-    Type *ft = item_type(mf, kf, kf.name, true);
+    if (!gpu_kernel_func(w, ff, iff, "gpu.draw", &mf, &kf, &fname, ct)) return true;
+    GBind bind_f = gl_bind;
+    Type *ft = gl_sub(item_type(mf, kf, kf.name, true));
     str.Buf vb = {};
     defer vb.free();
     size_t vn = 0, vc = 0;
@@ -1407,8 +1462,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     size_t push_v = 0, push_f = 0;
     int needs_v = 0, needs_f = 0;
     GlDraw dv = {1, 0, 4, ct, mv, kv.name, 0};
+    gl_bind = bind_v;
     if (!gpu_glsl(&c, mv, kv, axv, 1, one, &glv, &argv, &leafv, &push_v, &needs_v, &dv)) return true;
     GlDraw df = {2, dv.bindings, (push_v + 3) & ~(size_t)3, ct, mv, kv.name, 0};
+    gl_bind = bind_f;
     if (!gpu_glsl(&c, mf, kf, axf, 1, one, &glf, &argf, &leaff, &push_f, &needs_f, &df)) return true;
     if (push_f > 128) {
         error_w(w, callee.first, "gpu.draw: the two functions' values take more than 128 bytes "
@@ -1459,8 +1516,10 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         open.text.free();
         close.text.free();
     }
+    gl_bind = bind_v;
     gpu_write_kernel(&head, mv, kv, spv_v, argv, leafv, push_v, 1, needs_v, one, 0);
     tt_add(&head, ", ");
+    gl_bind = bind_f;
     gpu_write_kernel(&head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f, one, iv.kids.len);
     tt_add(&head, ", ");
     tw_set(w, size.first, "");
@@ -1479,9 +1538,11 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     wrap_typed(w, pic.first, &open, NULL);
     wrap_typed(w, pic.last, NULL, &close);
     for (size_t i = fv.first; i <= fv.last + 1; i++) tw_set(w, i, "");     // corner and its ,
+    gl_bind = bind_v;
     gpu_write_items(w, iv, mv, kv, true);
     tw_set(w, iv.last, "");                      // (its } : the pixel function's go on)
     for (size_t i = ff.first; i <= ff.last + 1; i++) tw_set(w, i, "");     // paint and its ,
+    gl_bind = bind_f;
     gpu_write_items(w, iff, mf, kf, false);
     TText sopen = {}, sclose = {};
     defer {
@@ -1590,7 +1651,7 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     str.Str fname;
     GBind old_bind = gl_bind;
     defer gl_bind = old_bind;
-    if (!gpu_kernel_func(w, fn, items, "gpu.run", &m, &item, &fname)) return true;
+    if (!gpu_kernel_func(w, fn, items, "gpu.run", &m, &item, &fname, NULL)) return true;
     gpu_mark_group(m, item);                     // (its calls are in its groups)
     if (items.kids.len != item.names.len) {
         snprintf(msg, sizeof msg, "gpu.run: %.*s has %zu parameters, but the { } has %zu",

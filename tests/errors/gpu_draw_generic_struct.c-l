@@ -1,0 +1,15 @@
+#import std/gpu
+#import std/vec
+[T] struct Lit { gpu.Place at; T shade; };
+[T] [T]Lit lit(size_t i, const vec.vec2 p[..], const T s[..]) {
+    [T]Lit c = {{p[i].x, p[i].y, 0, 1}, s[i]};
+    return c;
+}
+[T] vec.vec4 shade([T]Lit c) { return (vec.vec4){c.shade, c.shade, c.shade, 1}; }
+int main() {
+    static uint32_t img[16];
+    vec.vec2 p[3] = {{0, 0}, {1, 0}, {0, 1}};
+    float s[3] = {1, 0.5f, 0};
+    gpu.draw({4, 4}, img, 3, lit, {gpu.INDEX, p, s}, shade, {gpu.CORNER});
+    return 0;
+}

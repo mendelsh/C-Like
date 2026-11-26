@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_generic_struct.c-l:13:30: error: gpu.draw: lit gives a generic struct: that isn't on the GPU yet (a plain struct is; the functions can be generic)
