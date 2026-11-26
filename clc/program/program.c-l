@@ -71,6 +71,9 @@ struct File {
     str.Buf c_prefix;      // #import c (as x): "c" (or "x")
     [bool]list.List c_global;  // per token: it was c.name (C's own name)
     [char *]list.List replace; // per token: written as this (NULL: as it is)
+    [char *]list.List names_c; // per token: its module C name ("": none) before
+                               // a rewrite put text before it (mul_n(v...):
+                               // module_c_name); made at the first one
     [char *]list.List lead;    // per token: written before it, apart from
                                // its own text ("static " in static { })
     [bool]list.List hidden;    // per token: not written (a parameter's
@@ -154,6 +157,7 @@ void free_file(File *f) {
     f.c_prefix.free();
     f.c_global.free();
     f.replace.free();
+    f.names_c.free();
     f.lead.free();
     f.hidden.free();
     for (size_t i = 0; i < f.imports.len; i++) f.imports[i].prefix.free();

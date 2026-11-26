@@ -1,0 +1,22 @@
+// A call giving a vector, then * a number, inside a bigger vector
+// expression: n + twice(n) * 3 (the call's first token is wrapped by the
+// inner rewrite, mul_n(twice(n), 3); its type was lost). Plain functions
+// and a module's.
+#import std/vec
+#include <stdio.h>
+
+vec.vec3 twice(vec.vec3 a) {
+    return a * 2.0f;
+}
+
+int main() {
+    vec.vec3 n = {1, 2, 2};
+    vec.vec3 a = n + twice(n) * 3.0f;
+    vec.vec3 b = twice(n) * 0.5f + n;
+    vec.vec3 c = n - vec.normalize(n) * 3.0f;
+    vec.vec3 d = (twice(n) * 2.0f) * 0.25f + twice(n) / 2.0f;
+    float e = twice(n) * 0.5f @ n;
+    printf("%g %g %g / %g %g %g / %g %g %g / %g %g %g / %g\n", a.x, a.y, a.z, b.x, b.y, b.z, c.x,
+           c.y, c.z, d.x, d.y, d.z, e);
+    return 0;
+}

@@ -1195,8 +1195,19 @@ static {
         return w.toks[i].text;
     }
 
+    // Text goes before token i (a wrap): what module_c_name said of it
+    // first is kept in names_c (its module C name, or "": none), as its
+    // text starts with the wrap now (v * 2 -> "cl_..._mul_n(v").
+    void keep_c_name(program.File *f, size_t i) {
+        if (f.names_c.len < f.replace.len) f.names_c.resize(f.replace.len);   // (all NULL)
+        if (f.names_c[i]) return;
+        char *old = f.replace[i];
+        f.names_c[i] = old && strncmp(old, "cl_module_", 10) == 0 ? old : (char *)"";
+    }
+
     // Token i is written as  before + (its current text) + after.
     void tw_wrap(Typer *w, size_t i, str.Str before, str.Str after) {
+        if (before.len) keep_c_name(w.f, i);
         str.Buf b = {};
         defer b.free();
         b.add(before);

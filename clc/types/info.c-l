@@ -231,9 +231,19 @@ static {
 // Token i's module C name (cl_module_...) if module renames gave it one,
 // else NULL. (Other rewrites, like [point]pair -> pair__point, are not
 // module names.)
-const char *module_c_name(program.File *f, size_t i) {
+inline const char *module_c_name(program.File *f, size_t i) {
     const char *c = i < f.replace.len ? f.replace[i] : NULL;
-    return c && strncmp(c, "cl_module_", 10) == 0 ? c : NULL;
+    if (!c || strncmp(c, "cl_module_", 10) != 0) return NULL;
+    return f.names_c.len ? kept_c_name(f, i, c) : c;   // (no wraps in f: as it is)
+}
+
+// A token a rewrite put text before since (v * 2 -> mul_n(v, 2):
+// "cl_..._mul_n(v"): what module_c_name said before (check.c-l,
+// keep_c_name; "": none); else c.
+static const char *kept_c_name(program.File *f, size_t i, const char *c) {
+    const char *was = i < f.names_c.len ? f.names_c[i] : NULL;
+    if (!was) return c;
+    return was[0] ? was : NULL;
 }
 
 // Is c the C name "cl_module_<module>_<name>"?
