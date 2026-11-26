@@ -1,5 +1,5 @@
 // needs: window
-// std/window and drawing into it (gpu.draw(win, ...), gpu.show): a frame of
+// std/window and drawing into it (gpu.draw(win, ...), win.show()): a frame of
 // two draws (the second over the first, with depth) grabbed from the
 // screen (win.grab) and compared with the same draws into a picture; a
 // frame with no draws is black. (The runner runs it in Xvfb on lavapipe:
@@ -26,11 +26,14 @@ vec.vec4 paint(Point p) {
 enum { W = 160, H = 120 };
 
 int main() {
+    defer gpu.close();
     window.Window *win = window.open("window_draw", W, H);
     if (!win) {
         printf("no window: %s\n", window.why());
         return 1;
     }
+    defer win.close();
+    printf("show before any draw: %d (%s)\n", win.show(), window.why());
     printf("open: %u x %u, key A %d, closing %d\n", win.w, win.h, win.key('A'), win.closing);
     vec.vec3 a[3] = {{-0.8f, -0.8f, 0.5f}, {0.8f, -0.7f, 0.5f}, {0.1f, 0.9f, 0.5f}};
     vec.vec3 b[3] = {{-0.9f, 0.6f, 0.3f}, {0.9f, 0.2f, 0.7f}, {-0.2f, -0.9f, 0.3f}};
@@ -40,7 +43,7 @@ int main() {
     bool ok = true;
     for (int f = 0; f < 3 && ok && win.next(); f++) {
         ok = gpu.draw(win, 3, corner, {gpu.INDEX, a, ca}, paint, {gpu.CORNER}, first) &&
-             gpu.draw(win, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over) && gpu.show(win);
+             gpu.draw(win, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over) && win.show();
     }
     static uint32_t shown[W * H], want[W * H];
     bool grabbed = win.grab(shown);
@@ -50,7 +53,7 @@ int main() {
            drawn && memcmp(shown, want, sizeof want) == 0 ? "the window = the picture" : "DIFFERENT");
 
     // no draws: black
-    for (int f = 0; f < 3 && ok && win.next(); f++) ok = gpu.show(win);
+    for (int f = 0; f < 3 && ok && win.next(); f++) ok = gpu.show(win);   // (gpu.show: the same)
     grabbed = win.grab(shown);
     int black = 0;
     for (int i = 0; i < W * H; i++) black += shown[i] == 0xff000000u;
@@ -58,7 +61,5 @@ int main() {
 
     uint32_t small[4];
     printf("grab into 4 pixels: %d (%s)\n", win.grab(small), window.why());
-    win.close();
-    gpu.close();
     return 0;
 }

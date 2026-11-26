@@ -31,6 +31,7 @@ vec.vec4 paint(Point p) {
 }
 
 int main() {
+    defer gpu.close();                               // (when main ends, whichever way)
     enum { W = 400, H = 300 };
     static uint32_t img[W * H];                      // the picture, row 0 at the top
 
@@ -46,6 +47,5 @@ int main() {
     }
     const char name[..] = "triangle.bmp";
     printf("%s\n", image.save_bmp(name, img, W, H) ? "saved triangle.bmp" : "couldn't save it");
-    gpu.close();
     return 0;
 }

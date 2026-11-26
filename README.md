@@ -239,12 +239,12 @@ gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set o
 gpu.drop_texture(t);                               // gpu.sample works on the CPU too
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
+defer win.close();
 while (win.next()) {                               // its events; false once closed
     if (win.key(window.KEY_LEFT)) a -= 0.03f;      // held; win.pressed(' '): went down
     gpu.draw(win, 36, corner, {...}, paint, {gpu.CORNER}, how);   // into its frame
-    gpu.show(win);                                 // on the screen (waits for its refresh)
-}
-win.close();                                       // win.mouse_x, .buttons, .w, .h; win.grab(px)
+    win.show();                                    // on the screen (waits for its refresh)
+}                                                  // win.mouse_x, .buttons, .w, .h; win.grab(px)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

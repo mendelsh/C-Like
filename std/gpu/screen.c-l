@@ -2,11 +2,14 @@
 // std/gpu, see gpu.c-l).
 //
 //     window.Window *win = window.open("cube", 640, 480);
+//     defer win.close();
 //     while (win.next()) {
 //         gpu.draw(win, 36, corner, { ... }, paint, { ... }, how);   // into its picture
-//         gpu.show(win);                                             // on the screen
+//         win.show();                                                // on the screen
 //     }
-//     win.close();
+//
+// (win.show() is std/window's: the first draw gives it std/gpu's show.
+// gpu.show(win) is the same, with gpu.why().)
 //
 // Each frame: the window's next picture is the GPU's at the first draw (or
 // show); the draws go to it in order (each cleared first, unless .keep:
@@ -100,6 +103,13 @@ static {
         sc.gen = ~0u;                            // (dead: made again if it's used)
     }
 
+    // win.show()'s call (std/window): show, its why there.
+    bool screen_shows(window.Window *win, char *why, size_t size) {
+        bool ok = show(win);
+        if (!ok) snprintf(why, size, "%s", why_text);
+        return ok;
+    }
+
     // window.close's call: what std/gpu keeps for it, freed.
     void screen_gone(window.Window *win) {
         Screen *sc = win.gpu;
@@ -115,6 +125,7 @@ static {
         c.free(sc);
         win.gpu = NULL;
         win.gone = NULL;
+        win.shows = NULL;
     }
 
     // What gpu.close does to the windows' GPU things: freed (the windows
@@ -191,6 +202,7 @@ static {
             screens.push(sc);
             win.gpu = sc;
             win.gone = screen_gone;
+            win.shows = screen_shows;            // (win.show(): show's)
         }
         return sc;
     }

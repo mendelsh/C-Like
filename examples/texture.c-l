@@ -32,6 +32,7 @@ vec.vec4 paint(Point p, gpu.Texture t) {
 }
 
 int main(int argc, char **argv) {
+    defer gpu.close();
     // the picture: a BMP file, or 8 x 8 squares of four colors
     size_t w = 8, h = 8;
     uint32_t own[64];
@@ -56,6 +57,7 @@ int main(int argc, char **argv) {
         printf("no texture: %s\n", gpu.why());
         return 1;
     }
+    defer gpu.drop_texture(smooth);
     gpu.Texture blocks = smooth;                 // the same picture, read another way
     blocks.nearest = true;
 
@@ -72,8 +74,6 @@ int main(int argc, char **argv) {
     }
     const char name[..] = "texture.bmp";
     printf("%s\n", image.save_bmp(name, img, W, H) ? "saved texture.bmp" : "couldn't save it");
-    gpu.drop_texture(smooth);
-    gpu.close();
     return 0;
 }
 

@@ -1,7 +1,7 @@
 // examples/window: examples/cube's lit cube, in a window, turning. The
 // arrow keys turn it, space stops and starts it, Escape (or the window's
 // close button) ends it; the mouse's left button held drags it around.
-// The loop runs at the screen's rate (gpu.show waits for its refresh).
+// The loop runs at the screen's rate (win.show waits for its refresh).
 //
 //     make examples && cd examples && ./window          (./window 5: ends after 5 s)
 #import std/window
@@ -64,11 +64,13 @@ vec.mat4 turn_by(float a, float b) {
 
 int main(int argc, char **argv) {
     double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
+    defer gpu.close();                                   // (at the end: after win.close())
     window.Window *win = window.open("c-like: a cube (arrows, space, Escape)", 800, 600);
     if (!win) {
         printf("no window: %s\n", window.why());
         return 1;
     }
+    defer win.close();
     gpu.Draw how = {.depth = true, .clear = 0xff281e1e};
     float a = 0.6f, b = 0.45f, spin = 0.01f;
     int last_x = 0, last_y = 0, frames = 0;
@@ -88,11 +90,13 @@ int main(int argc, char **argv) {
         last_y = win.mouse_y;
         a += spin;
         float aspect = win.h ? (float)win.w / (float)win.h : 1;
-        bool ok = gpu.draw(win, 36, corner, {gpu.INDEX, turn_by(a, b), 5.0f, 2.2f, aspect}, paint,
-                           {gpu.CORNER}, how) &&
-                  gpu.show(win);
-        if (!ok) {
+        if (!gpu.draw(win, 36, corner, {gpu.INDEX, turn_by(a, b), 5.0f, 2.2f, aspect}, paint,
+                      {gpu.CORNER}, how)) {
             printf("no GPU drawing: %s\n", gpu.why());
+            break;
+        }
+        if (!win.show()) {
+            printf("not shown: %s\n", window.why());
             break;
         }
         frames++;
@@ -100,7 +104,5 @@ int main(int argc, char **argv) {
     double secs = time.since(t0);
     printf("%d frames in %.1f s (%.0f a second) on %s\n", frames, secs, frames / (secs > 0 ? secs : 1),
            gpu.device());
-    win.close();
-    gpu.close();
     return 0;
 }

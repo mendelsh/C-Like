@@ -4,14 +4,15 @@
 //     #import std/window
 //
 //     window.Window *win = window.open("cube", 640, 480);   // NULL: window.why()
+//     defer win.close();
 //     while (win.next()) {                    // its events; false once it's closed
 //         if (win.key(window.KEY_LEFT)) x -= 1;            // held now
 //         if (win.pressed('R')) restart();                 // went down since the last next()
 //         ... win.mouse_x, win.mouse_y, win.buttons, win.w, win.h ...
-//         (draw, show)
+//         gpu.draw(win, ...);                  // (std/gpu: into its frame)
+//         win.show();                          // the frame on the screen
 //     }
 //     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR)
-//     win.close();
 //
 // Keys: letters as their capital ('A' .. 'Z', also for 'a'), digits '0'
 // .. '9', ' ' and other keys with a character as that character; the rest
@@ -43,6 +44,9 @@ struct Window {
     void *sys;                   // the system's window (std/window's)
     void *gpu;                   // what drawing code keeps for it (std/gpu's)
     void (*gone)(Window *win);   // called by close first (drawing code frees its own)
+    // what show does: drawing code's (std/gpu's: its frame on the screen;
+    // false: why says why, at most size bytes)
+    bool (*shows)(Window *win, char *why, size_t size);
 };
 
 enum Key {
@@ -169,6 +173,18 @@ bool grab(Window *win, uint32_t px[..]) {
         return false;
     }
     return sys_grab(win, win.sys, px.ptr);
+}
+
+// What was drawn into it this frame, on the screen (std/gpu's draws:
+// gpu.draw(win, ...)), waiting for the screen's next refresh. false
+// (window.why() says why) if it can't, or nothing draws into it.
+bool show(Window *win) {
+    why_text[0] = '\0';
+    if (!win.shows) {
+        return fail("win.show(): nothing draws into this window yet (std/gpu: gpu.draw(win, ...) "
+                    "first)");
+    }
+    return win.shows(win, why_text, sizeof why_text);
 }
 
 // Closes it (and frees it; win is no good after).

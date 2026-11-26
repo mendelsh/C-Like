@@ -70,6 +70,7 @@ vec.mat4 turn_by(float a, float b) {
 }
 
 int main() {
+    defer gpu.close();
     enum { W = 640, H = 480, FRAMES = 300 };
     static uint32_t img[W * H];
     gpu.Draw how = {.depth = true, .clear = 0xff281e1e};
@@ -91,6 +92,5 @@ int main() {
     double secs = time.since(t0);
     printf("%d frames of %d x %d: %.2f ms each (with the copy back)\n", FRAMES, W, H,
            secs * 1000 / FRAMES);
-    gpu.close();
     return 0;
 }
