@@ -1,0 +1,1 @@
+tests/errors/ftwice/b.c-l:5:8: error: Point is defined twice in module ftwice (also at tests/errors/ftwice/a.c-l:2: one of them goes, or gets another name)

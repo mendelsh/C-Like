@@ -485,6 +485,7 @@ static {
             }
         }
         for (size_t k = 0; ok && k < files.len; k++) ok = names.check_open_imports(files[k], d);
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.check_twice(files[k], d);
         for (size_t k = 0; ok && k < files.len; k++) {
             ok = names.module_renames(prog, files[k], d);
             if (!ok) break;

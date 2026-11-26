@@ -1,0 +1,5 @@
+#import ftwice
+int main() {
+    ftwice.Point p = {1, 2};
+    return p.x + ftwice.sides();
+}

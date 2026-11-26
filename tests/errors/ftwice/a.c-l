@@ -1,0 +1,8 @@
+#module ftwice
+struct Point { int x, y; };
+int count;
+#if defined(_WIN32)
+int sides(void) { return 4; }
+#else
+int sides(void) { return 3; }
+#endif

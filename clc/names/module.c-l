@@ -3,6 +3,7 @@
 
 #import std/str
 #import std/list
+#import std/map
 #import text
 #import diag
 #import ast
@@ -254,6 +255,119 @@ bool check_open_imports(program.File *f, diag.Diags *d) {
             b.add(" (imported as _); rename one, or import it with a name");
             d.error(f.path, t.line, t.col, b);
             return false;
+        }
+    }
+    return true;
+}
+
+// Where check_twice met a name's definition.
+struct Def {
+    program.File *file;
+    size_t tok;
+};
+
+static {
+
+    // A definition of the name at token tok of g (tags: a struct / union /
+    // enum's), unless one was met: then an error (false).
+    bool def_once([str.Str, Def]map.Map **seen, program.File *g, size_t tok, program.File *m,
+                  diag.Diags *d) {
+        str.Str name = g.tokens[tok].text;
+        Def *old = (*seen).get_ptr(&name);
+        if (old) {
+            const text.Token *t = &old.file.tokens[old.tok];
+            char msg[600];
+            snprintf(msg, sizeof msg, "%.*s is defined twice in module %.*s (also at %.*s:%u: one "
+                     "of them goes, or gets another name)", (int)name.len, name.ptr,
+                     (int)m.module.len, m.module.ptr, (int)old.file.path.len, old.file.path.ptr, t.line);
+            program.error_at(g, tok, d, str.from_c(msg));
+            return false;
+        }
+        Def def = {g, tok};
+        (*seen).insert(&name, &def);
+        return true;
+    }
+
+    // Is t a directive line #word (#if, #ifdef, ...)?
+    bool directive_is(const text.Token *t, const char *word) {
+        if (t.kind != text.DIRECTIVE) return false;
+        str.Str s = t.text;
+        size_t i = 1, n = strlen(word);
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t')) i++;
+        return s.len - i >= n && memcmp(s.ptr + i, word, n) == 0 &&
+               (s.len - i == n || !is_word_char(s[i + n]));
+    }
+
+    // The struct / union / enum tags item n of g defines (with { }), into
+    // tags.
+    bool tag_defs(program.File *g, ast.Node *n, [str.Str, Def]map.Map **tags, program.File *m,
+                  diag.Diags *d) {
+        text.Token toks[..] = g.tokens;
+        for (size_t i = n.first; i + 2 <= n.last; i++) {
+            if (text.is_open(&toks[i]) && !text.is_punct(&toks[i], "{")) {
+                i = text.match(toks, i);
+                continue;
+            }
+            bool tag = text.is_name(&toks[i], "struct") || text.is_name(&toks[i], "union") ||
+                       text.is_name(&toks[i], "enum");
+            if (tag && toks[i + 1].kind == text.NAME && text.is_punct(&toks[i + 2], "{") &&
+                !def_once(tags, g, i + 1, m, d)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+}
+
+// Each name defined once in folder module f's files (f: any of them): a
+// function with a body, a variable with a start value, a struct / union /
+// enum with fields. (C says so too, but with clc's C names.) Items inside
+// #if are left to C: two branches may each define it. false on an error.
+bool check_twice(program.File *f, diag.Diags *d) {
+    if (!f.parts || program.part_of(f, 0) != f) return true;     // (once per folder module)
+    [str.Str, Def]map.Map *names = map.create_map(), *tags = map.create_map();
+    defer {
+        names.free();
+        tags.free();
+    }
+    for (size_t p = 0; p < program.part_count(f); p++) {
+        program.File *g = program.part_of(f, p);
+        text.Token toks[..] = g.tokens;
+        int depth = 0;                           // #if depth at the item
+        size_t from = 0;
+        for (size_t k = 0; k < g.tree.kids.len; k++) {
+            ast.Node *n = g.tree.kids[k];
+            for (size_t i = from; i < n.first && i < toks.len; i++) {
+                if (directive_is(&toks[i], "if") || directive_is(&toks[i], "ifdef") ||
+                    directive_is(&toks[i], "ifndef")) {
+                    depth++;
+                } else if (directive_is(&toks[i], "endif") && depth > 0) {
+                    depth--;
+                }
+            }
+            from = n.last + 1 > from ? n.last + 1 : from;
+            if (depth) continue;
+            ast.Node *item = n.kind == ast.GENERIC_DEF && n.kids.len ? n.kids[0] : n;
+            if (item.kind == ast.FUNC && item.name != ast.NO_TOKEN) {
+                if (!def_once(&names, g, item.name, f, d)) return false;
+                continue;
+            }
+            if (item.kind != ast.DECL) continue;
+            if (!tag_defs(g, item, &tags, f, d)) return false;
+            if (decl_is_typedef(g, item)) continue;
+            bool is_extern = false;
+            for (size_t i = item.first; i <= item.last && !is_extern; i++) {
+                is_extern = text.is_name(&toks[i], "extern");
+            }
+            for (size_t j = 0; j < item.names.len && !is_extern; j++) {
+                size_t at = item.names[j] + 1;   // (a [size] or two, then = : a start value)
+                while (at <= item.last && text.is_punct(&toks[at], "[")) at = text.match(toks, at) + 1;
+                if (at <= item.last && text.is_punct(&toks[at], "=") &&
+                    !def_once(&names, g, item.names[j], f, d)) {
+                    return false;
+                }
+            }
         }
     }
     return true;

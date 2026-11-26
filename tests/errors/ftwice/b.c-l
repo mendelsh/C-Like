@@ -1,0 +1,5 @@
+#module ftwice
+int count;
+extern int total;
+int total = 1;
+struct Point { int x, y; };
