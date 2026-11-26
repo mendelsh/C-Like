@@ -1,0 +1,464 @@
+// std/gpu: the GPU: found, started, closed; its pipelines; values copied there and back (one module: the folder std/gpu; see gpu.c-l).
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
+static {
+
+    // --- the state: the GPU, made the first time ---
+    bool tried;                  // start ran
+    bool ready;                  // and the GPU is there
+    char why_text[600];
+    char start_why[600];         // why start failed (kept: each gpu.run says it)
+    void *lib;
+    Vk vk;
+    VkInstance instance;
+    VkPhysicalDevice phys;
+    VkDevice dev;
+    VkQueue queue;
+    uint32_t family;
+    VkPhysicalDeviceMemoryProperties memory;
+    VkCommandPool pool;
+    unsigned gen;                // + 1 at each close (a batch's GPU things are gone then)
+    char device_name[256];
+    bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
+    // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
+    // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
+    // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
+    uint32_t max_group, max_group_size[3];
+    #define LIMIT_GROUP_ITEMS 528
+    #define LIMIT_GROUP_SIZE 532
+    // slices go through the GPU's own memory (copied there and back in the
+    // run: a discrete GPU, whose memory this program can't see fast); else
+    // each is a buffer in memory both see (an integrated GPU, a CPU one)
+    bool staging;
+    typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
+    Pipes pipes;
+
+    bool fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "%s", what);
+        return false;
+    }
+
+    bool fail_vk(const char *what, VkResult r) {
+        snprintf(why_text, sizeof why_text, "%s (Vulkan error %d)", what, r);
+        return false;
+    }
+
+    #if defined(_WIN32)
+    // Windows: no windows.h (its macros, near, far, min, ERROR, would come
+    // into every program that imports std/gpu: one C file): kernel32's
+    // import entries, linked into every program, hold the two functions.
+    extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+    typedef void *(*LoadLibrary_f)(const char *);
+    typedef PfnVoid (*GetProcAddress_f)(void *, const char *);
+    #endif
+
+    void *load_lib() {
+    #if defined(_WIN32) && !defined(_WIN64)
+        return NULL;                             // (32-bit Windows: not yet)
+    #elif defined(_WIN32)
+        LoadLibrary_f load;
+        void *at = c.__imp_LoadLibraryA;
+        memcpy(&load, &at, sizeof load);
+        return load("vulkan-1.dll");
+    #elif defined(__APPLE__)
+        void *h = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+        return h ? h : dlopen("libMoltenVK.dylib", RTLD_NOW | RTLD_LOCAL);
+    #else
+        void *h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        return h ? h : dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    #endif
+    }
+
+    PfnVoid lib_function(const char *name) {
+        PfnVoid f = NULL;
+    #if defined(_WIN32)
+        GetProcAddress_f get;
+        void *at = c.__imp_GetProcAddress;
+        memcpy(&get, &at, sizeof get);
+        f = get(lib, name);
+    #else
+        void *p = dlsym(lib, name);
+        memcpy(&f, &p, sizeof f);
+    #endif
+        return f;
+    }
+
+    // Does name have part in it (ASCII, any case)?
+    bool has_part(const char *name, const char *part) {
+        size_t n = strlen(part);
+        for (const char *s = name; *s; s++) {
+            size_t k = 0;
+            while (k < n && s[k] && (s[k] | 32) == (part[k] | 32)) k++;
+            if (k == n) return true;
+        }
+        return false;
+    }
+
+    #define INSTANCE_FN(name) vk.name = (Pfn##name)vk.GetInstanceProcAddr(instance, "vk" #name)
+    #define DEVICE_FN(name) vk.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
+
+    // The GPU, the first time (later: what it was).
+    bool start() {
+        if (tried) {
+            if (!ready) snprintf(why_text, sizeof why_text, "%s", start_why);
+            return ready;
+        }
+        tried = true;
+        ready = start_now();
+        if (!ready) snprintf(start_why, sizeof start_why, "%s", why_text);
+        return ready;
+    }
+
+    bool start_now() {
+        lib = load_lib();
+        if (!lib) return fail("no Vulkan: its library (libvulkan.so.1, vulkan-1.dll) isn't there");
+        PfnVoid g = lib_function("vkGetInstanceProcAddr");
+        if (!g) return fail("no Vulkan: vkGetInstanceProcAddr isn't in its library");
+        vk.GetInstanceProcAddr = (PfnGetInstanceProcAddr)g;
+        INSTANCE_FN(CreateInstance);
+        if (!vk.CreateInstance) return fail("no Vulkan: vkCreateInstance isn't there");
+        VkApplicationInfo app = {};
+        app.sType = ST_APPLICATION_INFO;
+        app.pApplicationName = "c-like";
+        app.pEngineName = "std/gpu";
+        app.apiVersion = API_1_1;
+        VkInstanceCreateInfo ici = {};
+        ici.sType = ST_INSTANCE_CREATE_INFO;
+        ici.pApplicationInfo = &app;
+        VkResult r = vk.CreateInstance(&ici, NULL, &instance);
+        if (r) return fail_vk("no Vulkan: it didn't start (no driver?)", r);
+        INSTANCE_FN(DestroyInstance);
+        INSTANCE_FN(EnumeratePhysicalDevices);
+        INSTANCE_FN(GetPhysicalDeviceProperties);
+        INSTANCE_FN(GetPhysicalDeviceQueueFamilyProperties);
+        INSTANCE_FN(GetPhysicalDeviceMemoryProperties);
+        INSTANCE_FN(GetPhysicalDeviceFeatures);
+        INSTANCE_FN(CreateDevice);
+        INSTANCE_FN(GetDeviceProcAddr);
+        VkPhysicalDevice devs[16];
+        uint32_t count = 16;
+        r = vk.EnumeratePhysicalDevices(instance, &count, devs);
+        if ((r && r != 5) || !count) return fail("no GPU: Vulkan found none");   // (5: VK_INCOMPLETE)
+        // which one: CLC_GPU=part of its name, else discrete, integrated,
+        // virtual, CPU, other (and one that computes)
+        const char *want = getenv("CLC_GPU");
+        if (want && !*want) want = NULL;
+        int best = -1, best_score = -1;
+        uint32_t best_family = 0;
+        for (uint32_t d = 0; d < count; d++) {
+            uint64_t props[256];
+            memset(props, 0, sizeof props);
+            vk.GetPhysicalDeviceProperties(devs[d], props);
+            const VkPhysicalDevicePropertiesStart *p = (const VkPhysicalDevicePropertiesStart *)props;
+            VkQueueFamilyProperties fams[16];
+            uint32_t nf = 16;
+            vk.GetPhysicalDeviceQueueFamilyProperties(devs[d], &nf, fams);
+            int fam = -1;
+            for (uint32_t f = 0; f < nf && fam < 0; f++) {
+                if (fams[f].queueFlags & QUEUE_COMPUTE) fam = (int)f;
+            }
+            if (fam < 0) continue;
+            int score = p.deviceType == TYPE_DISCRETE ? 5 : p.deviceType == TYPE_INTEGRATED ? 4 :
+                        p.deviceType == TYPE_VIRTUAL ? 3 : p.deviceType == TYPE_CPU ? 2 : 1;
+            if (want) score = has_part(p.deviceName, want) ? 10 : -1;
+            if (score > best_score) {
+                memcpy(&max_group, (const char *)props + LIMIT_GROUP_ITEMS, 4);
+                memcpy(max_group_size, (const char *)props + LIMIT_GROUP_SIZE, 12);
+                best = (int)d;
+                best_score = score;
+                staging = p.deviceType == TYPE_DISCRETE;
+                best_family = (uint32_t)fam;
+                snprintf(device_name, sizeof device_name, "%.255s", p.deviceName);
+            }
+        }
+        if (best < 0) {
+            if (want) {
+                snprintf(why_text, sizeof why_text, "no GPU whose name has CLC_GPU=%s", want);
+                return false;
+            }
+            return fail("no GPU that computes (Vulkan found one with no compute queue)");
+        }
+        phys = devs[best];
+        family = best_family;
+        const char *how = getenv("CLC_GPU_COPY");    // (for tests: staging, direct)
+        if (how && strcmp(how, "staging") == 0) staging = true;
+        if (how && strcmp(how, "direct") == 0) staging = false;
+        vk.GetPhysicalDeviceMemoryProperties(phys, &memory);
+        float priority = 1;
+        VkDeviceQueueCreateInfo q = {};
+        q.sType = ST_DEVICE_QUEUE_CREATE_INFO;
+        q.queueFamilyIndex = family;
+        q.queueCount = 1;
+        q.pQueuePriorities = &priority;
+        // double and 64-bit integers: on if the GPU has them (a kernel
+        // that uses them says so: Kernel.needs)
+        uint32_t has[FEATURE_COUNT], on[FEATURE_COUNT];
+        memset(has, 0, sizeof has);
+        memset(on, 0, sizeof on);
+        if (vk.GetPhysicalDeviceFeatures) vk.GetPhysicalDeviceFeatures(phys, has);
+        on[FEATURE_FLOAT64] = has[FEATURE_FLOAT64];
+        on[FEATURE_INT64] = has[FEATURE_INT64];
+        has_float64 = has[FEATURE_FLOAT64] != 0;
+        has_int64 = has[FEATURE_INT64] != 0;
+        VkDeviceCreateInfo dci = {};
+        dci.sType = ST_DEVICE_CREATE_INFO;
+        dci.queueCreateInfoCount = 1;
+        dci.pQueueCreateInfos = &q;
+        dci.pEnabledFeatures = on;
+        r = vk.CreateDevice(phys, &dci, NULL, &dev);
+        if (r) return fail_vk("the GPU didn't open", r);
+        DEVICE_FN(DestroyDevice);
+        DEVICE_FN(GetDeviceQueue);
+        DEVICE_FN(CreateBuffer);
+        DEVICE_FN(DestroyBuffer);
+        DEVICE_FN(GetBufferMemoryRequirements);
+        DEVICE_FN(AllocateMemory);
+        DEVICE_FN(FreeMemory);
+        DEVICE_FN(BindBufferMemory);
+        DEVICE_FN(MapMemory);
+        DEVICE_FN(CreateShaderModule);
+        DEVICE_FN(DestroyShaderModule);
+        DEVICE_FN(CreateDescriptorSetLayout);
+        DEVICE_FN(DestroyDescriptorSetLayout);
+        DEVICE_FN(CreatePipelineLayout);
+        DEVICE_FN(DestroyPipelineLayout);
+        DEVICE_FN(CreateComputePipelines);
+        DEVICE_FN(DestroyPipeline);
+        DEVICE_FN(CreateDescriptorPool);
+        DEVICE_FN(DestroyDescriptorPool);
+        DEVICE_FN(AllocateDescriptorSets);
+        DEVICE_FN(UpdateDescriptorSets);
+        DEVICE_FN(CreateCommandPool);
+        DEVICE_FN(DestroyCommandPool);
+        DEVICE_FN(AllocateCommandBuffers);
+        DEVICE_FN(ResetCommandBuffer);
+        DEVICE_FN(FreeCommandBuffers);
+        DEVICE_FN(BeginCommandBuffer);
+        DEVICE_FN(EndCommandBuffer);
+        DEVICE_FN(CmdBindPipeline);
+        DEVICE_FN(CmdBindDescriptorSets);
+        DEVICE_FN(CmdPushConstants);
+        DEVICE_FN(CmdDispatch);
+        DEVICE_FN(CmdDispatchBase);
+        DEVICE_FN(CmdPipelineBarrier);
+        DEVICE_FN(CmdCopyBuffer);
+        DEVICE_FN(CreateFence);
+        DEVICE_FN(DestroyFence);
+        DEVICE_FN(ResetFences);
+        DEVICE_FN(WaitForFences);
+        DEVICE_FN(QueueSubmit);
+        DEVICE_FN(QueueWaitIdle);
+        vk.GetDeviceQueue(dev, family, 0, &queue);
+        VkCommandPoolCreateInfo pci = {};
+        pci.sType = ST_COMMAND_POOL_CREATE_INFO;
+        pci.flags = POOL_RESET_COMMAND_BUFFER;
+        pci.queueFamilyIndex = family;
+        r = vk.CreateCommandPool(dev, &pci, NULL, &pool);
+        if (r) return fail_vk("the GPU: no command pool", r);
+        return true;
+    }
+
+    // A memory type with bits allowed and want's flags, or -1.
+    int memory_type(uint32_t bits, VkFlags want) {
+        for (uint32_t i = 0; i < memory.memoryTypeCount; i++) {
+            if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & want) == want) return (int)i;
+        }
+        return -1;
+    }
+
+    // The pipeline for kernel k (made the first time).
+    Pipe *pipe_for(const Kernel *k) {
+        for (size_t i = 0; i < pipes.len; i++) {
+            if (pipes[i].spirv == k.spirv[0] && pipes[i].len == k.spirv_len) return &pipes[i];
+        }
+        Pipe p = {};
+        p.spirv = k.spirv[0];                    // (its first string: static)
+        p.len = k.spirv_len;
+        for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
+        uint32_t *code = c.malloc(k.spirv_len);  // (a string isn't 4-byte aligned)
+        if (!code) {
+            fail("no memory");
+            return NULL;
+        }
+        for (size_t at = 0; at < k.spirv_len; at += SPIRV_PIECE) {
+            size_t left = k.spirv_len - at;
+            memcpy((char *)code + at, k.spirv[at / SPIRV_PIECE], left < SPIRV_PIECE ? left : SPIRV_PIECE);
+        }
+        VkShaderModuleCreateInfo sci = {};
+        sci.sType = ST_SHADER_MODULE_CREATE_INFO;
+        sci.codeSize = k.spirv_len;
+        sci.pCode = code;
+        VkResult r = vk.CreateShaderModule(dev, &sci, NULL, &p.module);
+        c.free(code);
+        if (r) {
+            fail_vk("the GPU didn't take the kernel's code", r);
+            return NULL;
+        }
+        VkDescriptorSetLayoutBinding binds[32];
+        if (p.buffers > 32) {
+            fail("more than 32 slices in one gpu.run");
+            return NULL;
+        }
+        for (uint32_t b = 0; b < p.buffers; b++) {
+            VkDescriptorSetLayoutBinding one = {};
+            one.binding = b;
+            one.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+            one.descriptorCount = 1;
+            one.stageFlags = STAGE_COMPUTE;
+            binds[b] = one;
+        }
+        VkDescriptorSetLayoutCreateInfo dli = {};
+        dli.sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        dli.bindingCount = p.buffers;
+        dli.pBindings = binds;
+        r = vk.CreateDescriptorSetLayout(dev, &dli, NULL, &p.set_layout);
+        if (r) {
+            fail_vk("the GPU: no descriptor set layout", r);
+            return NULL;
+        }
+        VkPushConstantRange range = {};
+        range.stageFlags = STAGE_COMPUTE;
+        range.size = (k.push_size + 3) & ~3u;
+        VkPipelineLayoutCreateInfo pli = {};
+        pli.sType = ST_PIPELINE_LAYOUT_CREATE_INFO;
+        pli.setLayoutCount = 1;
+        pli.pSetLayouts = &p.set_layout;
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &range;
+        r = vk.CreatePipelineLayout(dev, &pli, NULL, &p.layout);
+        if (r) {
+            fail_vk("the GPU: no pipeline layout", r);
+            return NULL;
+        }
+        VkComputePipelineCreateInfo ci = {};
+        ci.sType = ST_COMPUTE_PIPELINE_CREATE_INFO;
+        ci.flags = vk.CmdDispatchBase ? PIPELINE_DISPATCH_BASE : 0;
+        ci.stage.sType = ST_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = STAGE_COMPUTE;
+        ci.stage.module = p.module;
+        ci.stage.pName = "main";
+        ci.layout = p.layout;
+        ci.basePipelineIndex = -1;
+        r = vk.CreateComputePipelines(dev, 0, 1, &ci, NULL, &p.pipeline);
+        if (r) {
+            fail_vk("the GPU didn't make the kernel's pipeline", r);
+            return NULL;
+        }
+        pipes.push(p);
+        return &pipes[pipes.len - 1];
+    }
+
+    // A slice as C has it: its pointer, its length.
+    struct AnySlice {
+        void *ptr;
+        size_t len;
+    };
+
+    // A slice's item on the GPU (bytes), its item here being size bytes
+    // (Param.conv): a bool and an 8-byte integer are 4.
+    size_t item_size(size_t size, int conv, size_t gpu_size) {
+        if (conv == 5) return gpu_size;
+        if (conv == 2 || ((conv == 1 || conv == 4) && size > 4)) return 4;
+        return size;
+    }
+
+    // One value between there (g) and here (h): size bytes here, conv as a
+    // Param's (not 5).
+    void copy_value(unsigned char *g, unsigned char *h, size_t size, int conv, int cols, bool there) {
+        if (conv == 6 || conv == 7) {            // char, short <-> int
+            if (there) {
+                int32_t v = 0;
+                if (size == 1) v = conv == 6 ? (int32_t)*(const int8_t *)h : (int32_t)*h;
+                else {
+                    uint16_t u;
+                    memcpy(&u, h, 2);
+                    v = conv == 6 ? (int32_t)(int16_t)u : (int32_t)u;
+                }
+                memcpy(g, &v, 4);
+            } else {
+                memcpy(h, g, size);              // (its low bytes: little-endian)
+            }
+        } else if (conv == 2) {                  // bool <-> uint
+            if (there) {
+                uint32_t v = *(const bool *)h ? 1 : 0;
+                memcpy(g, &v, 4);
+            } else {
+                uint32_t v;
+                memcpy(&v, g, 4);
+                *(bool *)h = v != 0;
+            }
+        } else if ((conv == 1 || conv == 4) && size > 4) {
+            if (there) {                         // its low 4 bytes (little-endian)
+                memcpy(g, h, 4);
+            } else {                             // widened: zeros, or its sign
+                bool neg = conv == 4 && (g[3] & 0x80);
+                memset(h, neg ? 0xff : 0, size);
+                memcpy(h, g, 4);
+            }
+        } else if (conv == 3) {                  // vec3 / dvec3 columns: 16 / 32 apart there
+            size_t col = size / (size_t)cols;
+            for (int c = 0; c < cols; c++) {
+                if (there) memcpy(g + (col == 12 ? 16 : 32) * c, h + col * c, col);
+                else memcpy(h + col * c, g + (col == 12 ? 16 : 32) * c, col);
+            }
+        } else if (there) {
+            memcpy(g, h, size);
+        } else {
+            memcpy(h, g, size);
+        }
+    }
+
+    // A slice's n items between the GPU's buffer gpu and here (its
+    // memory), converted (Param.conv); there: here to the GPU.
+    void copy_items(void *gpu, void *here, size_t n, size_t size, int conv, const Leaf *leaves,
+                    int nleaves, size_t gpu_size, bool there) {
+        unsigned char *g = gpu, *h = here;
+        if (conv == 5) {                         // structs: field by field
+            if (there) memset(g, 0, n * gpu_size);   // (the gaps)
+            for (size_t i = 0; i < n; i++) {
+                for (int l = 0; l < nleaves; l++) {
+                    const Leaf *lf = &leaves[l];
+                    copy_value(g + i * gpu_size + lf.gpu, h + i * size + lf.at, lf.size, lf.conv,
+                               lf.cols, there);
+                }
+            }
+            return;
+        }
+        if (item_size(size, conv, gpu_size) == size) {
+            if (there) memcpy(g, h, n * size);
+            else memcpy(h, g, n * size);
+            return;
+        }
+        for (size_t i = 0; i < n; i++) {
+            unsigned char *hi = h + i * size, *gi = g + 4 * i;
+            if (conv == 2) {                     // bool <-> uint
+                if (there) {
+                    uint32_t v = *(const bool *)hi ? 1 : 0;
+                    memcpy(gi, &v, 4);
+                } else {
+                    uint32_t v;
+                    memcpy(&v, gi, 4);
+                    *(bool *)hi = v != 0;
+                }
+            } else if (there) {                  // its low 4 bytes (little-endian)
+                memcpy(gi, hi, 4);
+            } else {                             // widened: zeros, or its sign
+                bool neg = conv == 4 && (gi[3] & 0x80);
+                memset(hi, neg ? 0xff : 0, size);
+                memcpy(hi, gi, 4);
+            }
+        }
+    }
+
+}

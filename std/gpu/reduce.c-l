@@ -1,0 +1,74 @@
+// std/gpu: reductions (gpu.sum, min, max, reduce) (one module: the folder std/gpu; see gpu.c-l).
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
+// --- reductions: gpu.sum, min, max, reduce ---
+//
+//     float s;
+//     if (!gpu.sum(a, &s)) ...         // s: a's items added
+//     gpu.min(a, &lo); gpu.max(a, &hi);
+//     gpu.reduce(a, f, &out);          // out = f(f(a[0], a[1]), ...): any order
+//
+// clc writes the reduction's code for a's item type and its operation (+,
+// min, max, f): each item of a group of REDUCE_GROUP folds the items it
+// is given (every stride-th one), then the group folds its items in its
+// own memory, half by half; its value goes to part[group]. Two runs in a
+// batch: a's items into up to REDUCE_GROUPS parts, then one group folds
+// the parts into out. The order isn't a's: f must be associative and
+// commutative (+, min, max are; floats' sums can differ from the CPU's in
+// their last bits). No starting value is needed: each item folds only
+// items it has.
+
+enum { REDUCE_GROUP = 128, REDUCE_GROUPS = 1024 };    // (128: every GPU's groups have it)
+
+// What clc writes the four as: the reduction's code (as a Kernel's), a's
+// slice, its item's size, where the answer goes. a empty: zero_if_empty
+// (gpu.sum): *out = 0 and true; else false (there is no answer).
+bool reduce_now(const char *const *spirv, size_t spirv_len, int needs, const char *name,
+                void *slice, size_t size, void *out, bool zero_if_empty) {
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    if (!sv.len) {
+        if (!zero_if_empty) {
+            snprintf(why_text, sizeof why_text, "gpu.%s of no items (an empty slice: there is no "
+                     "answer)", name);
+            return false;
+        }
+        memset(out, 0, size);
+        return true;
+    }
+    if (sv.len > 0xffffffffu) return fail("more than 4294967295 items in a reduction (32-bit there)");
+    size_t groups = (sv.len + REDUCE_GROUP - 1) / REDUCE_GROUP;
+    if (groups > REDUCE_GROUPS) groups = REDUCE_GROUPS;
+    void *part = c.calloc(groups, size);
+    if (!part) return fail("no memory");
+    defer c.free(part);
+    // push constants: n (not used), the items, the stride (the items that
+    // start: one each)
+    uint32_t count1 = (uint32_t)sv.len, count2 = (uint32_t)groups;
+    uint32_t stride1 = (uint32_t)(sv.len < groups * REDUCE_GROUP ? sv.len : groups * REDUCE_GROUP);
+    uint32_t stride2 = (uint32_t)(groups < REDUCE_GROUP ? groups : REDUCE_GROUP);
+    const Param params[4] = {
+        {2, size, 0, 0, 0, 0, 0, NULL, 0, 0},    // the items
+        {1, size, 0, 0, 0, 1, 0, NULL, 0, 0},    // each group's value
+        {3, 4, 4, 0, 0, 2, 0, NULL, 0, 0},       // count
+        {3, 4, 8, 0, 0, 3, 0, NULL, 0, 0},       // stride
+    };
+    Kernel k = {name, 4, spirv, spirv_len, params, 12, 1, needs, {REDUCE_GROUP, 1, 1}};
+    AnySlice parts = {part, groups}, answer = {out, 1};
+    void *args1[4] = {sv, &parts, &count1, &stride1};
+    void *args2[4] = {&parts, &answer, &count2, &stride2};
+    one_fresh();
+    if (!add_launch(&one, &k, groups * REDUCE_GROUP, 1, 1, args1)) return false;
+    if (!add_launch(&one, &k, REDUCE_GROUP, 1, 1, args2)) return false;
+    return submit(&one) && wait(&one);
+}

@@ -1,0 +1,495 @@
+// std/gpu: the part of Vulkan it uses (one module: the folder std/gpu; see gpu.c-l).
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
+static {
+
+    // --- Vulkan: the part gpu.run uses, with vulkan_core.h's layouts
+    // (tests/gpu_vulkan_abi checks them against the header) ---
+
+    typedef uint32_t VkFlags;
+    typedef uint32_t VkBool32;
+    typedef uint64_t VkDeviceSize;
+    typedef int VkResult;
+    typedef void *VkInstance;            // (dispatchable handles: pointers)
+    typedef void *VkPhysicalDevice;
+    typedef void *VkDevice;
+    typedef void *VkQueue;
+    typedef void *VkCommandBuffer;
+    typedef uint64_t VkBuffer;           // (the others: 64-bit everywhere)
+    typedef uint64_t VkDeviceMemory;
+    typedef uint64_t VkShaderModule;
+    typedef uint64_t VkDescriptorSetLayout;
+    typedef uint64_t VkPipelineLayout;
+    typedef uint64_t VkPipeline;
+    typedef uint64_t VkPipelineCache;
+    typedef uint64_t VkDescriptorPool;
+    typedef uint64_t VkDescriptorSet;
+    typedef uint64_t VkCommandPool;
+    typedef uint64_t VkFence;
+    typedef uint64_t VkSemaphore;
+
+    struct VkApplicationInfo {
+        int sType;
+        const void *pNext;
+        const char *pApplicationName;
+        uint32_t applicationVersion;
+        const char *pEngineName;
+        uint32_t engineVersion;
+        uint32_t apiVersion;
+    };
+
+    struct VkInstanceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        const VkApplicationInfo *pApplicationInfo;
+        uint32_t enabledLayerCount;
+        const char *const *ppEnabledLayerNames;
+        uint32_t enabledExtensionCount;
+        const char *const *ppEnabledExtensionNames;
+    };
+
+    // VkPhysicalDeviceProperties: only its start is read (it is 824 bytes;
+    // the call gets 2048)
+    struct VkPhysicalDevicePropertiesStart {
+        uint32_t apiVersion;
+        uint32_t driverVersion;
+        uint32_t vendorID;
+        uint32_t deviceID;
+        int deviceType;
+        char deviceName[256];
+    };
+
+    struct VkExtent3D {
+        uint32_t width;
+        uint32_t height;
+        uint32_t depth;
+    };
+
+    struct VkQueueFamilyProperties {
+        VkFlags queueFlags;
+        uint32_t queueCount;
+        uint32_t timestampValidBits;
+        VkExtent3D minImageTransferGranularity;
+    };
+
+    struct VkMemoryType {
+        VkFlags propertyFlags;
+        uint32_t heapIndex;
+    };
+
+    struct VkMemoryHeap {
+        VkDeviceSize size;
+        VkFlags flags;
+    };
+
+    struct VkPhysicalDeviceMemoryProperties {
+        uint32_t memoryTypeCount;
+        VkMemoryType memoryTypes[32];
+        uint32_t memoryHeapCount;
+        VkMemoryHeap memoryHeaps[16];
+    };
+
+    struct VkDeviceQueueCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueFamilyIndex;
+        uint32_t queueCount;
+        const float *pQueuePriorities;
+    };
+
+    struct VkDeviceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueCreateInfoCount;
+        const VkDeviceQueueCreateInfo *pQueueCreateInfos;
+        uint32_t enabledLayerCount;
+        const char *const *ppEnabledLayerNames;
+        uint32_t enabledExtensionCount;
+        const char *const *ppEnabledExtensionNames;
+        const void *pEnabledFeatures;
+    };
+
+    struct VkBufferCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkDeviceSize size;
+        VkFlags usage;
+        int sharingMode;
+        uint32_t queueFamilyIndexCount;
+        const uint32_t *pQueueFamilyIndices;
+    };
+
+    struct VkMemoryRequirements {
+        VkDeviceSize size;
+        VkDeviceSize alignment;
+        uint32_t memoryTypeBits;
+    };
+
+    struct VkMemoryAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkDeviceSize allocationSize;
+        uint32_t memoryTypeIndex;
+    };
+
+    struct VkShaderModuleCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        size_t codeSize;
+        const uint32_t *pCode;
+    };
+
+    struct VkDescriptorSetLayoutBinding {
+        uint32_t binding;
+        int descriptorType;
+        uint32_t descriptorCount;
+        VkFlags stageFlags;
+        const void *pImmutableSamplers;
+    };
+
+    struct VkDescriptorSetLayoutCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t bindingCount;
+        const VkDescriptorSetLayoutBinding *pBindings;
+    };
+
+    struct VkPushConstantRange {
+        VkFlags stageFlags;
+        uint32_t offset;
+        uint32_t size;
+    };
+
+    struct VkPipelineLayoutCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t setLayoutCount;
+        const VkDescriptorSetLayout *pSetLayouts;
+        uint32_t pushConstantRangeCount;
+        const VkPushConstantRange *pPushConstantRanges;
+    };
+
+    struct VkPipelineShaderStageCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkFlags stage;
+        VkShaderModule module;
+        const char *pName;
+        const void *pSpecializationInfo;
+    };
+
+    struct VkComputePipelineCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkPipelineShaderStageCreateInfo stage;
+        VkPipelineLayout layout;
+        VkPipeline basePipelineHandle;
+        int32_t basePipelineIndex;
+    };
+
+    struct VkDescriptorPoolSize {
+        int type;
+        uint32_t descriptorCount;
+    };
+
+    struct VkDescriptorPoolCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t maxSets;
+        uint32_t poolSizeCount;
+        const VkDescriptorPoolSize *pPoolSizes;
+    };
+
+    struct VkDescriptorSetAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkDescriptorPool descriptorPool;
+        uint32_t descriptorSetCount;
+        const VkDescriptorSetLayout *pSetLayouts;
+    };
+
+    struct VkDescriptorBufferInfo {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        VkDeviceSize range;
+    };
+
+    struct VkWriteDescriptorSet {
+        int sType;
+        const void *pNext;
+        VkDescriptorSet dstSet;
+        uint32_t dstBinding;
+        uint32_t dstArrayElement;
+        uint32_t descriptorCount;
+        int descriptorType;
+        const void *pImageInfo;
+        const VkDescriptorBufferInfo *pBufferInfo;
+        const void *pTexelBufferView;
+    };
+
+    struct VkCommandPoolCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t queueFamilyIndex;
+    };
+
+    struct VkCommandBufferAllocateInfo {
+        int sType;
+        const void *pNext;
+        VkCommandPool commandPool;
+        int level;
+        uint32_t commandBufferCount;
+    };
+
+    struct VkCommandBufferBeginInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        const void *pInheritanceInfo;
+    };
+
+    struct VkMemoryBarrier {
+        int sType;
+        const void *pNext;
+        VkFlags srcAccessMask;
+        VkFlags dstAccessMask;
+    };
+
+    struct VkSubmitInfo {
+        int sType;
+        const void *pNext;
+        uint32_t waitSemaphoreCount;
+        const VkSemaphore *pWaitSemaphores;
+        const VkFlags *pWaitDstStageMask;
+        uint32_t commandBufferCount;
+        const VkCommandBuffer *pCommandBuffers;
+        uint32_t signalSemaphoreCount;
+        const VkSemaphore *pSignalSemaphores;
+    };
+
+    struct VkFenceCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+    };
+
+    // VkStructureType values
+    #define ST_APPLICATION_INFO 0
+    #define ST_INSTANCE_CREATE_INFO 1
+    #define ST_DEVICE_QUEUE_CREATE_INFO 2
+    #define ST_DEVICE_CREATE_INFO 3
+    #define ST_SUBMIT_INFO 4
+    #define ST_MEMORY_ALLOCATE_INFO 5
+    #define ST_FENCE_CREATE_INFO 8
+    #define ST_BUFFER_CREATE_INFO 12
+    #define ST_SHADER_MODULE_CREATE_INFO 16
+    #define ST_PIPELINE_SHADER_STAGE_CREATE_INFO 18
+    #define ST_COMPUTE_PIPELINE_CREATE_INFO 29
+    #define ST_PIPELINE_LAYOUT_CREATE_INFO 30
+    #define ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO 32
+    #define ST_DESCRIPTOR_POOL_CREATE_INFO 33
+    #define ST_DESCRIPTOR_SET_ALLOCATE_INFO 34
+    #define ST_WRITE_DESCRIPTOR_SET 35
+    #define ST_COMMAND_POOL_CREATE_INFO 39
+    #define ST_COMMAND_BUFFER_ALLOCATE_INFO 40
+    #define ST_COMMAND_BUFFER_BEGIN_INFO 42
+    #define ST_MEMORY_BARRIER 46
+    // other values
+    #define API_1_1 ((1u << 22) | (1u << 12))
+    #define QUEUE_COMPUTE 0x2u
+    #define MEMORY_DEVICE_LOCAL 0x1u
+    #define MEMORY_HOST_VISIBLE 0x2u
+    #define MEMORY_HOST_COHERENT 0x4u
+    #define MEMORY_HOST_CACHED 0x8u
+    #define BUFFER_USAGE_TRANSFER_SRC 0x1u
+    #define BUFFER_USAGE_TRANSFER_DST 0x2u
+    #define PIPE_STAGE_TRANSFER 0x1000u
+    #define ACCESS_TRANSFER_READ 0x800u
+    #define ACCESS_TRANSFER_WRITE 0x1000u
+    #define BUFFER_USAGE_STORAGE 0x20u
+    #define DESCRIPTOR_STORAGE_BUFFER 7
+    #define STAGE_COMPUTE 0x20u
+    #define BIND_POINT_COMPUTE 1
+    #define PIPELINE_DISPATCH_BASE 0x10u
+    #define POOL_RESET_COMMAND_BUFFER 0x2u
+    #define BEGIN_ONE_TIME 0x1u
+    #define PIPE_STAGE_COMPUTE 0x800u
+    #define PIPE_STAGE_HOST 0x4000u
+    #define ACCESS_SHADER_READ 0x20u
+    #define ACCESS_SHADER_WRITE 0x40u
+    #define ACCESS_HOST_READ 0x2000u
+    #define TYPE_INTEGRATED 1
+    #define TYPE_DISCRETE 2
+    #define TYPE_VIRTUAL 3
+    #define TYPE_CPU 4
+
+    typedef void (*PfnVoid)(void);
+    typedef PfnVoid (*PfnGetInstanceProcAddr)(VkInstance, const char *);
+    typedef VkResult (*PfnCreateInstance)(const VkInstanceCreateInfo *, const void *, VkInstance *);
+    typedef void (*PfnDestroyInstance)(VkInstance, const void *);
+    typedef VkResult (*PfnEnumeratePhysicalDevices)(VkInstance, uint32_t *, VkPhysicalDevice *);
+    typedef void (*PfnGetPhysicalDeviceProperties)(VkPhysicalDevice, void *);
+    typedef void (*PfnGetPhysicalDeviceQueueFamilyProperties)(VkPhysicalDevice, uint32_t *,
+                                                              VkQueueFamilyProperties *);
+    typedef void (*PfnGetPhysicalDeviceMemoryProperties)(VkPhysicalDevice,
+                                                         VkPhysicalDeviceMemoryProperties *);
+    // VkPhysicalDeviceFeatures: 55 VkBool32s; shaderFloat64 is the 40th,
+    // shaderInt64 the 41st (checked with vulkan_core.h's offsetof)
+    #define FEATURE_COUNT 55
+    #define FEATURE_FLOAT64 39
+    #define FEATURE_INT64 40
+    typedef void (*PfnGetPhysicalDeviceFeatures)(VkPhysicalDevice, uint32_t *);
+    typedef VkResult (*PfnCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *,
+                                        VkDevice *);
+    typedef PfnVoid (*PfnGetDeviceProcAddr)(VkDevice, const char *);
+    typedef void (*PfnDestroyDevice)(VkDevice, const void *);
+    typedef void (*PfnGetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue *);
+    typedef VkResult (*PfnCreateBuffer)(VkDevice, const VkBufferCreateInfo *, const void *, VkBuffer *);
+    typedef void (*PfnDestroyBuffer)(VkDevice, VkBuffer, const void *);
+    typedef void (*PfnGetBufferMemoryRequirements)(VkDevice, VkBuffer, VkMemoryRequirements *);
+    typedef VkResult (*PfnAllocateMemory)(VkDevice, const VkMemoryAllocateInfo *, const void *,
+                                          VkDeviceMemory *);
+    typedef void (*PfnFreeMemory)(VkDevice, VkDeviceMemory, const void *);
+    typedef VkResult (*PfnBindBufferMemory)(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize);
+    typedef VkResult (*PfnMapMemory)(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags,
+                                     void **);
+    typedef VkResult (*PfnCreateShaderModule)(VkDevice, const VkShaderModuleCreateInfo *, const void *,
+                                              VkShaderModule *);
+    typedef void (*PfnDestroyShaderModule)(VkDevice, VkShaderModule, const void *);
+    typedef VkResult (*PfnCreateDescriptorSetLayout)(VkDevice, const VkDescriptorSetLayoutCreateInfo *,
+                                                     const void *, VkDescriptorSetLayout *);
+    typedef void (*PfnDestroyDescriptorSetLayout)(VkDevice, VkDescriptorSetLayout, const void *);
+    typedef VkResult (*PfnCreatePipelineLayout)(VkDevice, const VkPipelineLayoutCreateInfo *,
+                                                const void *, VkPipelineLayout *);
+    typedef void (*PfnDestroyPipelineLayout)(VkDevice, VkPipelineLayout, const void *);
+    typedef VkResult (*PfnCreateComputePipelines)(VkDevice, VkPipelineCache, uint32_t,
+                                                  const VkComputePipelineCreateInfo *, const void *,
+                                                  VkPipeline *);
+    typedef void (*PfnDestroyPipeline)(VkDevice, VkPipeline, const void *);
+    typedef VkResult (*PfnCreateDescriptorPool)(VkDevice, const VkDescriptorPoolCreateInfo *,
+                                                const void *, VkDescriptorPool *);
+    typedef void (*PfnDestroyDescriptorPool)(VkDevice, VkDescriptorPool, const void *);
+    typedef VkResult (*PfnAllocateDescriptorSets)(VkDevice, const VkDescriptorSetAllocateInfo *,
+                                                  VkDescriptorSet *);
+    typedef void (*PfnUpdateDescriptorSets)(VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t,
+                                            const void *);
+    typedef VkResult (*PfnCreateCommandPool)(VkDevice, const VkCommandPoolCreateInfo *, const void *,
+                                             VkCommandPool *);
+    typedef void (*PfnDestroyCommandPool)(VkDevice, VkCommandPool, const void *);
+    typedef VkResult (*PfnAllocateCommandBuffers)(VkDevice, const VkCommandBufferAllocateInfo *,
+                                                  VkCommandBuffer *);
+    typedef VkResult (*PfnResetCommandBuffer)(VkCommandBuffer, VkFlags);
+    typedef void (*PfnFreeCommandBuffers)(VkDevice, VkCommandPool, uint32_t, const VkCommandBuffer *);
+    typedef VkResult (*PfnBeginCommandBuffer)(VkCommandBuffer, const VkCommandBufferBeginInfo *);
+    typedef VkResult (*PfnEndCommandBuffer)(VkCommandBuffer);
+    typedef void (*PfnCmdBindPipeline)(VkCommandBuffer, int, VkPipeline);
+    typedef void (*PfnCmdBindDescriptorSets)(VkCommandBuffer, int, VkPipelineLayout, uint32_t, uint32_t,
+                                             const VkDescriptorSet *, uint32_t, const uint32_t *);
+    typedef void (*PfnCmdPushConstants)(VkCommandBuffer, VkPipelineLayout, VkFlags, uint32_t, uint32_t,
+                                        const void *);
+    typedef void (*PfnCmdDispatch)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
+    typedef void (*PfnCmdDispatchBase)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t,
+                                       uint32_t, uint32_t);
+    struct VkBufferCopy {
+        VkDeviceSize srcOffset;
+        VkDeviceSize dstOffset;
+        VkDeviceSize size;
+    };
+    typedef void (*PfnCmdCopyBuffer)(VkCommandBuffer, VkBuffer, VkBuffer, uint32_t, const VkBufferCopy *);
+    typedef void (*PfnCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t,
+                                          const VkMemoryBarrier *, uint32_t, const void *, uint32_t,
+                                          const void *);
+    typedef VkResult (*PfnCreateFence)(VkDevice, const VkFenceCreateInfo *, const void *, VkFence *);
+    typedef void (*PfnDestroyFence)(VkDevice, VkFence, const void *);
+    typedef VkResult (*PfnResetFences)(VkDevice, uint32_t, const VkFence *);
+    typedef VkResult (*PfnWaitForFences)(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
+    typedef VkResult (*PfnQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
+    typedef VkResult (*PfnQueueWaitIdle)(VkQueue);
+
+    struct Vk {
+        PfnGetInstanceProcAddr GetInstanceProcAddr;
+        PfnCreateInstance CreateInstance;
+        PfnDestroyInstance DestroyInstance;
+        PfnEnumeratePhysicalDevices EnumeratePhysicalDevices;
+        PfnGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
+        PfnGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
+        PfnGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
+        PfnGetPhysicalDeviceFeatures GetPhysicalDeviceFeatures;
+        PfnCreateDevice CreateDevice;
+        PfnGetDeviceProcAddr GetDeviceProcAddr;
+        PfnDestroyDevice DestroyDevice;
+        PfnGetDeviceQueue GetDeviceQueue;
+        PfnCreateBuffer CreateBuffer;
+        PfnDestroyBuffer DestroyBuffer;
+        PfnGetBufferMemoryRequirements GetBufferMemoryRequirements;
+        PfnAllocateMemory AllocateMemory;
+        PfnFreeMemory FreeMemory;
+        PfnBindBufferMemory BindBufferMemory;
+        PfnMapMemory MapMemory;
+        PfnCreateShaderModule CreateShaderModule;
+        PfnDestroyShaderModule DestroyShaderModule;
+        PfnCreateDescriptorSetLayout CreateDescriptorSetLayout;
+        PfnDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
+        PfnCreatePipelineLayout CreatePipelineLayout;
+        PfnDestroyPipelineLayout DestroyPipelineLayout;
+        PfnCreateComputePipelines CreateComputePipelines;
+        PfnDestroyPipeline DestroyPipeline;
+        PfnCreateDescriptorPool CreateDescriptorPool;
+        PfnDestroyDescriptorPool DestroyDescriptorPool;
+        PfnAllocateDescriptorSets AllocateDescriptorSets;
+        PfnUpdateDescriptorSets UpdateDescriptorSets;
+        PfnCreateCommandPool CreateCommandPool;
+        PfnDestroyCommandPool DestroyCommandPool;
+        PfnAllocateCommandBuffers AllocateCommandBuffers;
+        PfnResetCommandBuffer ResetCommandBuffer;
+        PfnFreeCommandBuffers FreeCommandBuffers;
+        PfnBeginCommandBuffer BeginCommandBuffer;
+        PfnEndCommandBuffer EndCommandBuffer;
+        PfnCmdBindPipeline CmdBindPipeline;
+        PfnCmdBindDescriptorSets CmdBindDescriptorSets;
+        PfnCmdPushConstants CmdPushConstants;
+        PfnCmdDispatch CmdDispatch;
+        PfnCmdDispatchBase CmdDispatchBase;     // (Vulkan 1.1; NULL: one dispatch only)
+        PfnCmdPipelineBarrier CmdPipelineBarrier;
+        PfnCmdCopyBuffer CmdCopyBuffer;
+        PfnCreateFence CreateFence;
+        PfnDestroyFence DestroyFence;
+        PfnResetFences ResetFences;
+        PfnWaitForFences WaitForFences;
+        PfnQueueSubmit QueueSubmit;
+        PfnQueueWaitIdle QueueWaitIdle;
+    };
+
+    // A kernel made into a pipeline (once).
+    struct Pipe {
+        const char *spirv;
+        size_t len;
+        uint32_t buffers;
+        VkShaderModule module;
+        VkDescriptorSetLayout set_layout;
+        VkPipelineLayout layout;
+        VkPipeline pipeline;
+    };
+
+}

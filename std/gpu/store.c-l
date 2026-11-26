@@ -1,0 +1,103 @@
+// std/gpu: slices stored on the GPU (gpu.store, load, drop) (one module: the folder std/gpu; see gpu.c-l).
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
+// --- slices stored on the GPU ---
+//
+//     gpu.store(pos);      // copies pos to the GPU now; it stays there
+//     for (int f = 0; f < 1000; f++)
+//         gpu.run(n, step, {gpu.INDEX, pos, vel});   // pos isn't copied in or out
+//     gpu.load(pos);       // copies it back here now (it stays there too)
+//     pos[0] = start;
+//     gpu.store(pos);      // changed here: store it again
+//     gpu.drop(pos);       // frees the GPU's copy (no copy back: load first)
+//
+// Between store and load, pos here is old: the runs change the GPU's copy
+// only. A stored slice is found by its place and length: give the runs
+// the same slice (a part of it, or another slice sharing its items, is an
+// error), and drop it before its memory is freed. Each waits for the GPU
+// to finish what it runs first. false (gpu.why() says why) if it can't.
+
+// What clc writes gpu.store(a) as: a's slice, its item's size and
+// conversion (Param.conv; clc knows the item's type).
+bool store_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    if (!start()) return false;
+    vk.QueueWaitIdle(queue);
+    bool overlap;
+    int at = stored_at(sv.ptr, sv.len, size, &overlap);
+    if (at < 0 && overlap) {
+        return fail("gpu.store: this slice shares items with a stored one but isn't it (drop that "
+                    "one first)");
+    }
+    if (at >= 0 && (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv ||
+                    stored[(size_t)at].gpu_size != gpu_size)) {
+        return fail("gpu.store: this slice is stored as another type (drop it first)");
+    }
+    if (at < 0) {
+        Stored sd = {};
+        sd.ptr = sv.ptr;
+        sd.len = sv.len;
+        sd.size = size;
+        sd.conv = conv;
+        sd.gpu_size = gpu_size;
+        sd.nleaves = nleaves;
+        sd.leaves = leaves_copy(leaves, nleaves);
+        if (nleaves > 0 && !sd.leaves) return fail("no memory");
+        sd.bytes = sv.len * item_size(size, conv, gpu_size);
+        // (in the GPU's own memory on every GPU: the runs use it most)
+        if (!mem_get(MEM_GPU, sd.bytes, &sd.on)) {
+            c.free(sd.leaves);
+            return false;
+        }
+        stored.push(sd);
+        at = (int)stored.len - 1;
+    }
+    return stored_copy(&stored[(size_t)at], true);
+}
+
+// What clc writes gpu.load(a) as (like store_now).
+bool load_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
+    (void)leaves;
+    (void)nleaves;
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    bool overlap;
+    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    if (at < 0) return fail("gpu.load: this slice isn't stored on the GPU (gpu.store it first)");
+    if (stored[(size_t)at].size != size || stored[(size_t)at].conv != conv ||
+        stored[(size_t)at].gpu_size != gpu_size) {
+        return fail("gpu.load: this slice is stored as another type");
+    }
+    vk.QueueWaitIdle(queue);
+    return stored_copy(&stored[(size_t)at], false);
+}
+
+// What clc writes gpu.drop(a) as (like store_now). (Not stored: nothing.)
+bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleaves, size_t gpu_size) {
+    (void)conv;
+    (void)leaves;
+    (void)nleaves;
+    (void)gpu_size;
+    why_text[0] = '\0';
+    AnySlice *sv = slice;
+    bool overlap;
+    int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
+    if (at < 0) return true;
+    vk.QueueWaitIdle(queue);
+    mem_put(&stored[(size_t)at].on);
+    c.free(stored[(size_t)at].leaves);
+    stored[(size_t)at] = stored[stored.len - 1];
+    stored.len--;
+    return true;
+}

@@ -1,0 +1,217 @@
+// std/gpu: a function run on the GPU, once per item (compute; Vulkan).
+//
+//     #import std/gpu
+//
+//     void add(size_t i, const float a[..], const float b[..], float out[..]) {
+//         out[i] = a[i] + b[i];
+//     }
+//
+//     if (!gpu.run(n, add, {gpu.INDEX, a, b, out})) {     // i = 0 .. n-1
+//         printf("no GPU: %s\n", gpu.why());
+//     }
+//
+// The function is an ordinary one (add(5, a, b, out) runs it once, on
+// the CPU). gpu.run's { } is its arguments, checked like a call's, with
+// gpu.INDEX where the item's index goes (in any place; in two places,
+// both get it). const slices go to the GPU; other slices go there and
+// come back; values (numbers, bool, vectors, float matrices) go to every
+// item. clc checks the function and everything it calls for what the GPU
+// can't do: pointers, the heap, C's library (printf, malloc; std/math and
+// std/vec are fine), globals that aren't const, recursion, function
+// pointers, strings, goto. clc -print-glsl shows the GPU's code.
+//
+// 2D and 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...}) runs f for x = 0 ..
+// w-1 and y = 0 .. h-1 (gpu.INDEX is gpu.X); {w, h, d} adds gpu.Z.
+//
+// Memory: on an integrated GPU (and a CPU one) the slices' buffers are
+// memory both see (cached where they come back); on a discrete one they
+// are in the GPU's own memory, copied there and back in the run
+// (CLC_GPU_COPY=staging or direct picks, for tests). Buffers are kept for
+// the next runs (up to 256 MB; gpu.close frees them).
+//
+// gpu.run is false if it couldn't run (no Vulkan, no GPU, no memory):
+// gpu.why() says why. It never runs the items on the CPU instead.
+//
+//     gpu.device()        the GPU's name ("" before the first gpu.run)
+//     gpu.close()         frees what gpu.run keeps (the next one starts again)
+//
+// The GPU: a discrete one first, then an integrated one, then any other
+// (CLC_GPU=name picks the one whose name has it: CLC_GPU=llvmpipe is
+// Mesa's lavapipe, on the CPU). Vulkan is loaded when gpu.run first runs
+// (libvulkan.so.1, vulkan-1.dll): no Vulkan is needed to build. Each
+// gpu.run copies its slices in, runs, waits and copies them back
+// (immediate mode); one thread at a time.
+//
+// The module is this folder, its files one module (each sees the others'
+// static names): gpu.c-l (this: what clc writes the calls as, why,
+// device, close), vulkan.c-l (the part of Vulkan used), device.c-l (the
+// GPU started, pipelines, values converted), batch.c-l (batches and
+// gpu.run), store.c-l (gpu.store, load, drop), reduce.c-l (gpu.sum, ...).
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
+// Where the item's index goes in gpu.run's { } (X: the same as INDEX;
+// Y, Z: 2D, 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...})). Only there: clc
+// says so elsewhere.
+enum Place {
+    INDEX = -2000001,
+    X = -2000001,
+    Y = -2000002,
+    Z = -2000003,
+    LOCAL = -2000004,            // the item's place in its group (0 .. size - 1)
+    LOCAL_X = -2000004,
+    LOCAL_Y = -2000005,
+    LOCAL_Z = -2000006,
+    GROUP_MEM = -2000007,        // a slice parameter: the group's own memory
+    ALONE = -2000008,            // a plain CPU call's last argument: a group of one
+};
+
+// --- what clc writes a gpu.run call as (not used by hand) ---
+
+// One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
+// back), 2 a const slice (there only), 3 a value (a push constant), 4 a
+// slice's length (a push constant: an 8 / 16-bit slice's, packed there).
+// conv (a value, or a slice's items): 0 as it is, 1 an integer of size
+// bytes (size_t, long: its low 4 bytes, little-endian; a slice's come
+// back widened with zeros), 2 a bool (as 4 bytes), 3 a matrix of vec3
+// columns (a value: cols of them, 12 bytes each here, 16 there), 4 a
+// signed integer of size bytes (as 1; back: widened with its sign), 5 a
+// slice of structs: each item's fields (leaves) copied one by one, from
+// the C layout here to std430's there (bool, size_t, mat3 fields converted
+// as above), 6 / 7 a signed / unsigned integer of size bytes (1, 2) as an
+// int there (widened with its sign or zeros; back: its low bytes).
+struct Param {
+    int kind;
+    size_t size;                 // a slice's item size, a value's size (bytes, in C)
+    unsigned offset;             // a value's place in the push constants
+    int conv;
+    int cols;
+    int arg;                     // which argument (args[arg])
+    size_t at;                   // its place in it: a struct value's field (offsetof)
+    const Leaf *leaves;          // a slice of structs (conv 5): its fields,
+    int nleaves;
+    size_t gpu_size;             // and an item's size there
+};
+
+// One field of a slice's struct item (a number, vector, matrix: arrays and
+// structs inside are their own fields): its place here (offsetof) and
+// there (std430's, as clc works it out), its size here, conv and cols as
+// a Param's.
+struct Leaf {
+    size_t at;
+    unsigned gpu;
+    size_t size;
+    int conv;
+    int cols;
+};
+
+// The SPIR-V's strings: at most this many bytes each (MSVC takes a string
+// of 65535 bytes at most).
+#define SPIRV_PIECE 32768
+
+struct Kernel {
+    const char *name;            // the function's name
+    int count;                   // how many Params (one per argument; a struct
+                                 // value: one per field)
+    const char *const *spirv;    // its SPIR-V (made by glslc when clc ran), in
+                                 // strings of SPIRV_PIECE bytes (the last: the rest)
+    size_t spirv_len;            // (bytes, all of them)
+    const Param *params;         // count of them
+    unsigned push_size;          // the push constants' bytes (uint n first)
+    int dims;                    // 1 (n), 2 ({w, h}), 3 ({w, h, d})
+    int needs;                   // NEEDS_FLOAT64 | NEEDS_INT64: what the GPU must have
+    unsigned local[3];           // its group's size (64, 1, 1 unless written)
+};
+
+// Kernel.needs
+#define NEEDS_FLOAT64 1
+#define NEEDS_INT64 2
+#define NEEDS_WHOLE_GROUPS 4             // it waits (gpu.wait_group): n is whole groups
+
+// Why the last gpu.run didn't run ("" if it did).
+const char *why(void) {
+    return why_text;
+}
+
+// The GPU's name ("" if none was found, or before the first gpu.run).
+const char *device(void) {
+    return ready ? device_name : "";
+}
+
+// Frees the GPU and what gpu.run keeps (its pipelines): the next gpu.run
+// starts again.
+void close(void) {
+    free(&one);
+    if (ready) {
+        vk.QueueWaitIdle(queue);
+        for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);
+        for (size_t i = 0; i < stored.len; i++) mem_destroy(&stored[i].on);
+    }
+    for (size_t i = 0; i < stored.len; i++) c.free(stored[i].leaves);
+    if (ready) {
+        if (copy_cmd && copy_gen == gen) {
+            vk.DestroyFence(dev, copy_fence, NULL);
+            vk.FreeCommandBuffers(dev, pool, 1, &copy_cmd);
+        }
+        copy_cmd = NULL;
+        for (size_t i = 0; i < pipes.len; i++) {
+            vk.DestroyPipeline(dev, pipes[i].pipeline, NULL);
+            vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);
+            vk.DestroyDescriptorSetLayout(dev, pipes[i].set_layout, NULL);
+            vk.DestroyShaderModule(dev, pipes[i].module, NULL);
+        }
+        vk.DestroyCommandPool(dev, pool, NULL);
+        vk.DestroyDevice(dev, NULL);
+    }
+    if (instance && vk.DestroyInstance) vk.DestroyInstance(instance, NULL);
+    pipes = list.free(pipes);
+    kept = list.free(kept);
+    kept_bytes = 0;
+    stored = list.free(stored);
+    gen++;
+    instance = NULL;
+    dev = NULL;
+    tried = false;
+    ready = false;
+}
+
+// In a gpu.run: waits until every item of the group is here, their writes
+// (to the group's memory, gpu.GROUP_MEM, and slices) seen. On the CPU (a
+// plain call: f(..., gpu.ALONE)) each call is a group of one: nothing to
+// wait for.
+void wait_group(void) {
+}
+
+// gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):
+// clc writes each call as launch(...) (above).
+bool run(size_t n, ...);
+
+// gpu.store(a), gpu.load(a), gpu.drop(a): clc writes them as store_now,
+// load_now, drop_now (above).
+bool store(void *a, ...);
+bool load(void *a, ...);
+bool drop(void *a, ...);
+
+// gpu.sum(a, &out), gpu.min(a, &out), gpu.max(a, &out), gpu.reduce(a, f,
+// &out): clc writes them as reduce_now (above).
+bool sum(void *a, ...);
+bool min(void *a, ...);
+bool max(void *a, ...);
+bool reduce(void *a, ...);
+
+// gpu.add(&b, n, f, { ... }) (or b.add(n, f, { ... })): clc writes each as
+// add_launch(...) (above), so this never runs. (A body: b.add needs one.)
+bool add(Batch *b, size_t n, ...) {
+    (void)b;
+    (void)n;
+    return fail("gpu.add wasn't written as add_launch (a clc bug)");
+}
