@@ -1,0 +1,157 @@
+// std/gpu: the part of Vulkan a window uses (gpu.window: a surface, a
+// swapchain, presenting; one module: the folder std/gpu, see gpu.c-l).
+// vulkan_core.h's (and vulkan_xlib.h's, vulkan_win32.h's) layouts.
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    typedef uint64_t VkSurfaceKHR;
+    typedef uint64_t VkSwapchainKHR;
+
+    struct VkExtensionProperties {
+        char extensionName[256];
+        uint32_t specVersion;
+    };
+
+    struct VkSurfaceCapabilitiesKHR {
+        uint32_t minImageCount;
+        uint32_t maxImageCount;
+        VkExtent2D currentExtent;
+        VkExtent2D minImageExtent;
+        VkExtent2D maxImageExtent;
+        uint32_t maxImageArrayLayers;
+        VkFlags supportedTransforms;
+        VkFlags currentTransform;
+        VkFlags supportedCompositeAlpha;
+        VkFlags supportedUsageFlags;
+    };
+
+    struct VkSurfaceFormatKHR {
+        int format;
+        int colorSpace;
+    };
+
+    struct VkSwapchainCreateInfoKHR {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkSurfaceKHR surface;
+        uint32_t minImageCount;
+        int imageFormat;
+        int imageColorSpace;
+        VkExtent2D imageExtent;
+        uint32_t imageArrayLayers;
+        VkFlags imageUsage;
+        int imageSharingMode;
+        uint32_t queueFamilyIndexCount;
+        const uint32_t *pQueueFamilyIndices;
+        VkFlags preTransform;
+        VkFlags compositeAlpha;
+        int presentMode;
+        VkBool32 clipped;
+        VkSwapchainKHR oldSwapchain;
+    };
+
+    struct VkPresentInfoKHR {
+        int sType;
+        const void *pNext;
+        uint32_t waitSemaphoreCount;
+        const VkSemaphore *pWaitSemaphores;
+        uint32_t swapchainCount;
+        const VkSwapchainKHR *pSwapchains;
+        const uint32_t *pImageIndices;
+        VkResult *pResults;
+    };
+
+    struct VkSemaphoreCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+    };
+
+    struct VkXlibSurfaceCreateInfoKHR {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        void *dpy;                       // Display *
+        unsigned long window;            // Window (an XID)
+    };
+
+    struct VkWin32SurfaceCreateInfoKHR {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        void *hinstance;
+        void *hwnd;
+    };
+
+    #define ST_SEMAPHORE_CREATE_INFO 9
+    #define ST_SWAPCHAIN_CREATE_INFO 1000001000
+    #define ST_PRESENT_INFO 1000001001
+    #define ST_XLIB_SURFACE_CREATE_INFO 1000004000
+    #define ST_WIN32_SURFACE_CREATE_INFO 1000009000
+    #define LAYOUT_PRESENT 1000001002
+    #define FORMAT_BGRA8 44                      // VK_FORMAT_B8G8R8A8_UNORM
+    #define PRESENT_IMMEDIATE 0
+    #define PRESENT_FIFO 2                       // (every GPU has it: vsync)
+    #define COMPOSITE_OPAQUE 0x1u
+    #define TRANSFORM_IDENTITY 0x1u
+    #define PIPE_STAGE_BOTTOM 0x2000u
+    #define VK_OUT_OF_DATE (-1000001004)
+    #define VK_SUBOPTIMAL 1000001003
+
+    typedef VkResult (*PfnEnumerateInstanceExtensionProperties)(const char *, uint32_t *,
+                                                                VkExtensionProperties *);
+    typedef VkResult (*PfnEnumerateDeviceExtensionProperties)(VkPhysicalDevice, const char *, uint32_t *,
+                                                              VkExtensionProperties *);
+    typedef VkResult (*PfnGetPhysicalDeviceSurfaceSupportKHR)(VkPhysicalDevice, uint32_t, VkSurfaceKHR,
+                                                              VkBool32 *);
+    typedef VkResult (*PfnGetPhysicalDeviceSurfaceCapabilitiesKHR)(VkPhysicalDevice, VkSurfaceKHR,
+                                                                   VkSurfaceCapabilitiesKHR *);
+    typedef VkResult (*PfnGetPhysicalDeviceSurfaceFormatsKHR)(VkPhysicalDevice, VkSurfaceKHR, uint32_t *,
+                                                              VkSurfaceFormatKHR *);
+    typedef VkResult (*PfnGetPhysicalDeviceSurfacePresentModesKHR)(VkPhysicalDevice, VkSurfaceKHR,
+                                                                   uint32_t *, int *);
+    typedef void (*PfnDestroySurfaceKHR)(VkInstance, VkSurfaceKHR, const void *);
+    typedef VkResult (*PfnCreateXlibSurfaceKHR)(VkInstance, const VkXlibSurfaceCreateInfoKHR *,
+                                                const void *, VkSurfaceKHR *);
+    typedef VkResult (*PfnCreateWin32SurfaceKHR)(VkInstance, const VkWin32SurfaceCreateInfoKHR *,
+                                                 const void *, VkSurfaceKHR *);
+    typedef VkResult (*PfnCreateSwapchainKHR)(VkDevice, const VkSwapchainCreateInfoKHR *, const void *,
+                                              VkSwapchainKHR *);
+    typedef void (*PfnDestroySwapchainKHR)(VkDevice, VkSwapchainKHR, const void *);
+    typedef VkResult (*PfnGetSwapchainImagesKHR)(VkDevice, VkSwapchainKHR, uint32_t *, VkImage *);
+    typedef VkResult (*PfnAcquireNextImageKHR)(VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence,
+                                               uint32_t *);
+    typedef VkResult (*PfnQueuePresentKHR)(VkQueue, const VkPresentInfoKHR *);
+    typedef VkResult (*PfnCreateSemaphore)(VkDevice, const VkSemaphoreCreateInfo *, const void *,
+                                           VkSemaphore *);
+    typedef void (*PfnDestroySemaphore)(VkDevice, VkSemaphore, const void *);
+
+    // The window's functions (vkw): the instance's (surfaces) and, with
+    // VK_KHR_swapchain on, the device's.
+    struct VkWin {
+        PfnGetPhysicalDeviceSurfaceSupportKHR GetPhysicalDeviceSurfaceSupportKHR;
+        PfnGetPhysicalDeviceSurfaceCapabilitiesKHR GetPhysicalDeviceSurfaceCapabilitiesKHR;
+        PfnGetPhysicalDeviceSurfaceFormatsKHR GetPhysicalDeviceSurfaceFormatsKHR;
+        PfnGetPhysicalDeviceSurfacePresentModesKHR GetPhysicalDeviceSurfacePresentModesKHR;
+        PfnDestroySurfaceKHR DestroySurfaceKHR;
+        PfnCreateXlibSurfaceKHR CreateXlibSurfaceKHR;
+        PfnCreateWin32SurfaceKHR CreateWin32SurfaceKHR;
+        PfnCreateSwapchainKHR CreateSwapchainKHR;
+        PfnDestroySwapchainKHR DestroySwapchainKHR;
+        PfnGetSwapchainImagesKHR GetSwapchainImagesKHR;
+        PfnAcquireNextImageKHR AcquireNextImageKHR;
+        PfnQueuePresentKHR QueuePresentKHR;
+        PfnCreateSemaphore CreateSemaphore;
+        PfnDestroySemaphore DestroySemaphore;
+    };
+
+}

@@ -48,23 +48,31 @@
 
 static {
 
-    // The render passes (made the first time): kind 1 with a depth, 2
-    // keeping the picture (drawn over: it was copied there; else cleared).
-    // The picture is copied out after.
-    VkRenderPass draw_passes[4];
+    // The render passes (made the first time), by kind and the picture's
+    // format: kind 1 with a depth, 2 keeping the picture (drawn over: it
+    // was copied there; else cleared), 4 a window's (its picture shown
+    // after, not copied out; keep: as it was shown).
+    struct Pass {
+        int kind, format;
+        VkRenderPass pass;
+    };
+    typedef [Pass]list.List Passes;
+    Passes passes;
 
-    VkRenderPass draw_pass_for(int kind) {
-        if (draw_passes[kind]) return draw_passes[kind];
-        bool depth = kind & 1, keep = kind & 2;
+    VkRenderPass pass_for(int kind, int format) {
+        for (size_t i = 0; i < passes.len; i++) {
+            if (passes[i].kind == kind && passes[i].format == format) return passes[i].pass;
+        }
+        bool depth = kind & 1, keep = kind & 2, window = kind & 4;
         VkAttachmentDescription at[2] = {};
-        at[0].format = FORMAT_RGBA8;
+        at[0].format = format;
         at[0].samples = SAMPLES_1;
         at[0].loadOp = keep ? LOAD_LOAD : LOAD_CLEAR;
         at[0].storeOp = STORE_STORE;
         at[0].stencilLoadOp = LOAD_DONT_CARE;
         at[0].stencilStoreOp = STORE_DONT_CARE;
-        at[0].initialLayout = keep ? LAYOUT_TRANSFER_DST : LAYOUT_UNDEFINED;
-        at[0].finalLayout = LAYOUT_TRANSFER_SRC;
+        at[0].initialLayout = !keep ? LAYOUT_UNDEFINED : window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_DST;
+        at[0].finalLayout = window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_SRC;
         at[1].format = depth_format;             // (the depth: cleared, not kept)
         at[1].samples = SAMPLES_1;
         at[1].loadOp = LOAD_CLEAR;
@@ -80,17 +88,18 @@ static {
         sub.colorAttachmentCount = 1;
         sub.pColorAttachments = &ref;
         if (depth) sub.pDepthStencilAttachment = &dref;
-        // before: the picture made writable (after its copy there, keep);
-        // after: its pixels written before they are copied out. (The same
-        // with keep and without: pipelines take either pass, which they can
-        // only if the dependencies are the same.)
+        // before: the picture made writable (after its copy there, keep; a
+        // window's after the GPU has it: the wait for it is at this stage);
+        // after: its pixels written before they are copied out, or shown.
+        // (The same with keep and without: pipelines take either pass,
+        // which they can only if the dependencies are the same.)
         VkFlags stages = PIPE_STAGE_COLOR_OUT | (depth ? PIPE_STAGE_EARLY_TESTS | PIPE_STAGE_LATE_TESTS : 0);
         VkFlags writes = ACCESS_COLOR_WRITE | ACCESS_COLOR_READ |
                          (depth ? ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE : 0);
         VkSubpassDependency deps[2] = {
             {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER, stages, ACCESS_TRANSFER_WRITE, writes, 0},
-            {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, PIPE_STAGE_TRANSFER, ACCESS_COLOR_WRITE,
-             ACCESS_TRANSFER_READ, 0},
+            {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, window ? PIPE_STAGE_BOTTOM : PIPE_STAGE_TRANSFER,
+             ACCESS_COLOR_WRITE, window ? 0 : ACCESS_TRANSFER_READ, 0},
         };
         VkRenderPassCreateInfo rpi = {};
         rpi.sType = ST_RENDER_PASS_CREATE_INFO;
@@ -100,34 +109,47 @@ static {
         rpi.pSubpasses = &sub;
         rpi.dependencyCount = 2;
         rpi.pDependencies = deps;
-        VkResult r = vkd.CreateRenderPass(dev, &rpi, NULL, &draw_passes[kind]);
+        Pass made = {kind, format, 0};
+        VkResult r = vkd.CreateRenderPass(dev, &rpi, NULL, &made.pass);
         if (r) {
-            draw_passes[kind] = 0;
             fail_vk("the GPU: no render pass for drawing", r);
+            return 0;
         }
-        return draw_passes[kind];
+        passes.push(made);
+        return made.pass;
+    }
+
+    // What close does to the render passes (alive: the GPU too).
+    void passes_close(bool alive) {
+        for (size_t i = 0; alive && i < passes.len; i++) vkd.DestroyRenderPass(dev, passes[i].pass, NULL);
+        passes = list.free(passes);
     }
 
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
-    // shape (8, 16).
+    // shape (8, 16); into a window (32).
     int draw_mode(const Draw *d) {
         return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3;
     }
 
+    #define MODE_WINDOW 32
+
     // The pipeline for a draw: corner function kv, pixel function kf, its
-    // settings' mode (draw_mode); made the first time.
-    Pipe *pipe_for_draw(const Kernel *kv, const Kernel *kf, int mode) {
+    // settings' mode (draw_mode, MODE_WINDOW), the picture's format; made
+    // the first time.
+    Pipe *pipe_for_draw(const Kernel *kv, const Kernel *kf, int mode, int format) {
         for (size_t i = 0; i < pipes.len; i++) {
             Pipe *q = &pipes[i];
             if (q.spirv == kv.spirv[0] && q.len == kv.spirv_len && q.spirv2 == kf.spirv[0] &&
-                q.len2 == kf.spirv_len && q.mode == mode) {
+                q.len2 == kf.spirv_len && q.mode == mode && q.format == format) {
                 return q;
             }
         }
-        VkRenderPass pass = draw_pass_for(mode & 1);   // (keep or not: the same to a pipeline)
+        // (keep or not: the same to a pipeline)
+        VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0), format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
+        p.format = format;
         p.spirv = kv.spirv[0];
         p.len = kv.spirv_len;
         p.spirv2 = kf.spirv[0];
@@ -303,6 +325,7 @@ static {
     // run's picture on the GPU: an image (in its own memory), its view, its
     // depth's (depth), a framebuffer.
     bool picture_make(Run *run) {
+        if (run.screen) return screen_target(run);  // (a window's picture: screen.c-l)
         VkImageCreateInfo ici = {};
         ici.sType = ST_IMAGE_CREATE_INFO;
         ici.imageType = IMAGE_2D;
@@ -324,7 +347,7 @@ static {
         VkImageView views[2] = {run.view, run.dview};
         VkFramebufferCreateInfo fci = {};
         fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
-        fci.renderPass = draw_pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0));
+        fci.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0), FORMAT_RGBA8);
         if (!fci.renderPass) return false;
         fci.attachmentCount = run.depth ? 2 : 1;
         fci.pAttachments = views;
@@ -341,6 +364,10 @@ static {
 
     // What picture_make made, freed (alive: the GPU is still the one).
     void picture_free(Run *run, bool alive) {
+        if (run.screen) {                        // (the window's: it keeps them)
+            run.fb = 0;
+            return;
+        }
         if (alive) {
             if (run.fb) vkd.DestroyFramebuffer(dev, run.fb, NULL);
             if (run.view) vkd.DestroyImageView(dev, run.view, NULL);
@@ -362,12 +389,12 @@ static {
     // run's commands: the picture cleared (or copied there: keep), drawn,
     // copied into its slot's buffer.
     void picture_draw(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
-        Pipe *p = &pipes[run.pipe];
-        VkBuffer buf = st.slots[run.pic].on.buf;
+        Pipe *p = run.pipe == NO_PIPE ? NULL : &pipes[run.pipe];
+        VkBuffer buf = run.screen ? 0 : st.slots[run.pic].on.buf;
         VkBufferImageCopy region = {};
         region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
         region.imageExtent = (VkExtent3D){run.w, run.h, 1};
-        if (run.keep) {                          // the picture as it is, there first
+        if (run.keep && !run.screen) {           // the picture as it is, there first
             VkMemoryBarrier mb = {};
             mb.sType = ST_MEMORY_BARRIER;
             mb.srcAccessMask = ACCESS_TRANSFER_WRITE | ACCESS_HOST_WRITE;
@@ -390,12 +417,17 @@ static {
         clear[1].color[0] = 1;
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
-        rb.renderPass = draw_pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0));
+        rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0),
+                                 run.screen ? screen_format(run) : FORMAT_RGBA8);
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
         rb.clearValueCount = run.depth ? 2 : 1;
         rb.pClearValues = clear;
         vkd.CmdBeginRenderPass(cmd, &rb, 0);
+        if (!p) {                                // (a window's clear: show with no draws)
+            vkd.CmdEndRenderPass(cmd);
+            return;
+        }
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
         // y up: the viewport from the bottom row (a negative height,
         // Vulkan 1.1), so y = 1 is row 0, the top
@@ -408,6 +440,7 @@ static {
                             run.push);
         vkd.CmdDraw(cmd, run.n[0], 1, 0, 0);
         vkd.CmdEndRenderPass(cmd);
+        if (run.screen) return;                  // (shown, not copied out)
         if (run.keep) {                          // (the buffer was read for the copy there)
             vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 0,
                                   NULL);
@@ -429,6 +462,86 @@ static {
 
 }
 
+static {
+
+    // A draw into st: into the picture pic (w x h) or a window's (screen:
+    // screen.c-l, its size w x h). See add_draw.
+    bool add_draw_to(State *st, const Kernel *kv, const Kernel *kf, size_t w, size_t h, AnySlice *pic,
+                     void *screen, size_t n, void **args, const Draw *settings) {
+        why_text[0] = '\0';
+        if (!st) return fail("no memory");
+        if (st.failed) {
+            snprintf(why_text, sizeof why_text, "%s", st.why);
+            return false;
+        }
+        if (st.going) return fail("gpu.draw: this batch is running (gpu.wait first)");
+        if (w == 0 || h == 0) return true;
+        if (!screen && (w > 65536 || h > 65536 || pic.len != w * h)) {
+            snprintf(why_text, sizeof why_text, "gpu.draw: the picture has %zu pixels, but its size is "
+                     "%zu x %zu (%zu)", pic.len, w, h, w * h);
+            return batch_fail(st);
+        }
+        Draw d = settings ? *settings : (Draw){};
+        if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS) {
+            fail("gpu.draw: its settings' blend or shape isn't one of std/gpu's (gpu.BLEND_ALPHA, "
+                 "gpu.LINES, ...)");
+            return batch_fail(st);
+        }
+        size_t each = d.shape == TRIANGLES ? 3 : d.shape == LINES ? 2 : 1;
+        if (n % each != 0 || n > 0xffffffffu) {
+            snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners aren't whole %s (%zu corners "
+                     "each)", n, each == 3 ? "triangles" : "lines", each);
+            return batch_fail(st);
+        }
+        if (!kernel_fits(kv) || !kernel_fits(kf)) return batch_fail(st);
+        if (!start()) return batch_fail(st);
+        if (!can_draw) {
+            fail("this GPU's Vulkan only computes (no queue that draws)");
+            return batch_fail(st);
+        }
+        if (st.runs.len && st.rec_gen != gen) {
+            fail("gpu.draw: this batch's runs are from before gpu.close (gpu.free it)");
+            return batch_fail(st);
+        }
+        if (!st.runs.len) st.rec_gen = gen;
+        int format = screen ? screen_format_of(screen) : FORMAT_RGBA8;
+        Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0), format);
+        if (!p) return batch_fail(st);
+        Run run = {};
+        run.draw = true;
+        run.pipe = (size_t)(p - &pipes[0]);
+        run.n[0] = (uint32_t)n;
+        run.n[1] = run.n[2] = 1;
+        run.dims = 1;
+        run.w = (uint32_t)w;
+        run.h = (uint32_t)h;
+        run.clear = d.clear;
+        run.keep = d.keep;
+        run.depth = d.depth;
+        run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
+        memcpy(run.push, &run.n[0], 4);          // n (the corners)
+        if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
+            return batch_fail(st);
+        }
+        if (screen) {                            // (keep: what it showed, if it has)
+            run.screen = screen;
+            run.keep = d.keep && screen_drawn(screen);
+            screen_note_draw(screen);
+            st.runs.push(run);
+            return true;
+        }
+        Param pp = {1, 4, 0, 0, 0, 0, 0, NULL, 0, 0};       // the picture: written, uint32_t
+        int at = slot_for(st, pic, &pp);
+        if (at < 0) return batch_fail(st);
+        st.slots[(size_t)at].write = true;
+        if (d.keep) st.slots[(size_t)at].read = true;      // (copied there first)
+        run.pic = (uint32_t)at;
+        st.runs.push(run);
+        return true;
+    }
+
+}
+
 // What clc writes gpu.draw as (into batch b; draw_now: alone): kv the
 // corner function's kernel, kf the pixel function's (its arguments' places
 // in args after kv's, its values in the push constants after kv's), the
@@ -436,70 +549,7 @@ static {
 // (NULL: none).
 bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, void *picture, size_t n,
               void **args, const Draw *settings) {
-    State *st = state_of(b);
-    why_text[0] = '\0';
-    if (!st) return fail("no memory");
-    if (st.failed) {
-        snprintf(why_text, sizeof why_text, "%s", st.why);
-        return false;
-    }
-    if (st.going) return fail("gpu.draw: this batch is running (gpu.wait first)");
-    AnySlice *pic = picture;
-    if (w == 0 || h == 0) return true;
-    if (w > 65536 || h > 65536 || pic.len != w * h) {
-        snprintf(why_text, sizeof why_text, "gpu.draw: the picture has %zu pixels, but its size is "
-                 "%zu x %zu (%zu)", pic.len, w, h, w * h);
-        return batch_fail(st);
-    }
-    Draw d = settings ? *settings : (Draw){};
-    if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS) {
-        fail("gpu.draw: its settings' blend or shape isn't one of std/gpu's (gpu.BLEND_ALPHA, "
-             "gpu.LINES, ...)");
-        return batch_fail(st);
-    }
-    size_t each = d.shape == TRIANGLES ? 3 : d.shape == LINES ? 2 : 1;
-    if (n % each != 0 || n > 0xffffffffu) {
-        snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners aren't whole %s (%zu corners "
-                 "each)", n, each == 3 ? "triangles" : "lines", each);
-        return batch_fail(st);
-    }
-    if (!kernel_fits(kv) || !kernel_fits(kf)) return batch_fail(st);
-    if (!start()) return batch_fail(st);
-    if (!can_draw) {
-        fail("this GPU's Vulkan only computes (no queue that draws)");
-        return batch_fail(st);
-    }
-    if (st.runs.len && st.rec_gen != gen) {
-        fail("gpu.draw: this batch's runs are from before gpu.close (gpu.free it)");
-        return batch_fail(st);
-    }
-    if (!st.runs.len) st.rec_gen = gen;
-    Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d));
-    if (!p) return batch_fail(st);
-    Run run = {};
-    run.draw = true;
-    run.pipe = (size_t)(p - &pipes[0]);
-    run.n[0] = (uint32_t)n;
-    run.n[1] = run.n[2] = 1;
-    run.dims = 1;
-    run.w = (uint32_t)w;
-    run.h = (uint32_t)h;
-    run.clear = d.clear;
-    run.keep = d.keep;
-    run.depth = d.depth;
-    run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
-    memcpy(run.push, &run.n[0], 4);              // n (the corners)
-    if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
-        return batch_fail(st);
-    }
-    Param pp = {1, 4, 0, 0, 0, 0, 0, NULL, 0, 0};       // the picture: written, uint32_t
-    int at = slot_for(st, pic, &pp);
-    if (at < 0) return batch_fail(st);
-    st.slots[(size_t)at].write = true;
-    if (d.keep) st.slots[(size_t)at].read = true;      // (copied there first)
-    run.pic = (uint32_t)at;
-    st.runs.push(run);
-    return true;
+    return add_draw_to(state_of(b), kv, kf, w, h, picture, NULL, n, args, settings);
 }
 
 // gpu.draw alone (a batch of one: add, submit, wait).

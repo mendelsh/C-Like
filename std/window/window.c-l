@@ -1,0 +1,201 @@
+// std/window: a window on the screen, its keys and mouse. (std/gpu draws
+// into it: gpu.draw(win, ...), gpu.show(win).)
+//
+//     #import std/window
+//
+//     window.Window *win = window.open("cube", 640, 480);   // NULL: window.why()
+//     while (win.next()) {                    // its events; false once it's closed
+//         if (win.key(window.KEY_LEFT)) x -= 1;            // held now
+//         if (win.pressed('R')) restart();                 // went down since the last next()
+//         ... win.mouse_x, win.mouse_y, win.buttons, win.w, win.h ...
+//         (draw, show)
+//     }
+//     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR)
+//     win.close();
+//
+// Keys: letters as their capital ('A' .. 'Z', also for 'a'), digits '0'
+// .. '9', ' ' and other keys with a character as that character; the rest
+// window.KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_ESCAPE, KEY_ENTER,
+// KEY_TAB, KEY_BACKSPACE, KEY_SHIFT, KEY_CTRL, KEY_ALT. buttons: 1 left,
+// 2 right, 4 middle (held). w, h: its inside's size now (it changes when
+// it's resized). The close button: next() is false (and win.closing).
+//
+// Each system's own windows: X11 on Linux (loaded when a window opens:
+// libX11.so.6; Wayland desktops run X11 programs too), Win32 on Windows.
+// One thread at a time. The module is this folder: window.c-l (this),
+// x11.c-l, win32.c-l.
+#module window
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// A window (from window.open; freed by close).
+struct Window {
+    uint32_t w, h;               // its inside's size now, in pixels
+    int mouse_x, mouse_y;        // the mouse, in pixels from the inside's top left
+    int buttons;                 // held: 1 left, 2 right, 4 middle
+    bool closing;                // its close button was pressed
+    void *sys;                   // the system's window (std/window's)
+    void *gpu;                   // what drawing code keeps for it (std/gpu's)
+    void (*gone)(Window *win);   // called by close first (drawing code frees its own)
+};
+
+enum Key {
+    KEY_SPACE = ' ',
+    KEY_LEFT = 256,
+    KEY_RIGHT,
+    KEY_UP,
+    KEY_DOWN,
+    KEY_ESCAPE,
+    KEY_ENTER,
+    KEY_TAB,
+    KEY_BACKSPACE,
+    KEY_SHIFT,
+    KEY_CTRL,
+    KEY_ALT,
+};
+
+static {
+
+    #define KEYS 512
+
+    // What std/window keeps for a window (Window.sys): its keys, and the
+    // system's window (x11.c-l, win32.c-l).
+    struct Sys {
+        bool held[KEYS];
+        bool went[KEYS];             // went down since the last next()
+        void *dpy;                   // X11: its display, window, WM_DELETE_WINDOW
+        unsigned long xwin;
+        unsigned long wm_delete;
+        void *hwnd;                  // Win32: its window, the program's instance
+        void *hinstance;
+    };
+
+    char why_text[300];
+
+    bool fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "%s", what);
+        return false;
+    }
+
+    // Key k (one of Key, or a character) as a place in held[] (-1: none).
+    int key_place(int k) {
+        if (k >= 'a' && k <= 'z') k -= 'a' - 'A';
+        return k > 0 && k < KEYS ? k : -1;
+    }
+
+    // Key k went down (down) or up.
+    void key_now(Sys *s, int k, bool down) {
+        int at = key_place(k);
+        if (at < 0) return;
+        if (down && !s.held[at]) s.went[at] = true;
+        s.held[at] = down;
+    }
+
+}
+
+// Why the last window.open didn't open ("" if it did).
+const char *why(void) {
+    return why_text;
+}
+
+// A window w x h (its inside) called title, on the screen now. NULL if it
+// can't be (no display, ...): window.why() says why.
+Window *open(const char title[..], size_t w, size_t h) {
+    why_text[0] = '\0';
+    if (!w || !h || w > 32768 || h > 32768) {
+        fail("window.open: its size is 1 to 32768 each side");
+        return NULL;
+    }
+    char name[256];
+    size_t n = title.len < sizeof name - 1 ? title.len : sizeof name - 1;
+    if (n) memcpy(name, title.ptr, n);
+    name[n] = '\0';
+    Window *win = c.calloc(1, sizeof(Window));
+    Sys *s = c.calloc(1, sizeof(Sys));
+    if (!win || !s) {
+        c.free(win);
+        c.free(s);
+        fail("no memory");
+        return NULL;
+    }
+    win.sys = s;
+    win.w = (uint32_t)w;
+    win.h = (uint32_t)h;
+    if (!sys_open(win, s, name)) {
+        c.free(s);
+        c.free(win);
+        return NULL;
+    }
+    return win;
+}
+
+// Its events since the last next(): keys, mouse, size, the close button.
+// false once it's closed (its close button pressed).
+bool next(Window *win) {
+    Sys *s = win.sys;
+    memset(s.went, 0, sizeof s.went);
+    sys_events(win, s);
+    return !win.closing;
+}
+
+// Is key k held now?
+bool key(Window *win, int k) {
+    Sys *s = win.sys;
+    int at = key_place(k);
+    return at >= 0 && s.held[at];
+}
+
+// Did key k go down since the last next()?
+bool pressed(Window *win, int k) {
+    Sys *s = win.sys;
+    int at = key_place(k);
+    return at >= 0 && s.went[at];
+}
+
+// Its pixels as they are on the screen now, into px (w x h of them, its
+// size now; each 0xAABBGGRR, alpha 255), for tests and screenshots. false
+// (window.why() says why) if it can't.
+bool grab(Window *win, uint32_t px[..]) {
+    why_text[0] = '\0';
+    if (px.len != (size_t)win.w * win.h) {
+        snprintf(why_text, sizeof why_text, "window.grab: %zu pixels for a %u x %u window", px.len,
+                 win.w, win.h);
+        return false;
+    }
+    return sys_grab(win, win.sys, px.ptr);
+}
+
+// Closes it (and frees it; win is no good after).
+void close(Window *win) {
+    if (!win) return;
+    if (win.gone) win.gone(win);
+    sys_close(win.sys);
+    c.free(win.sys);
+    c.free(win);
+}
+
+// The system's window, for code that draws into it (std/gpu): 1 X11 (*a
+// its Display *, *b its Window), 2 Win32 (*a its HINSTANCE, *b its HWND);
+// 0 none.
+int native(Window *win, void **a, void **b, unsigned long *xid) {
+    Sys *s = win.sys;
+    *a = NULL;
+    *b = NULL;
+    *xid = 0;
+    if (s.dpy) {
+        *a = s.dpy;
+        *xid = s.xwin;
+        return 1;
+    }
+    if (s.hwnd) {
+        *a = s.hinstance;
+        *b = s.hwnd;
+        return 2;
+    }
+    return 0;
+}

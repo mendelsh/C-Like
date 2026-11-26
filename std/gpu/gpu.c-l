@@ -48,7 +48,9 @@
 // GPU started, pipelines, values converted), batch.c-l (batches and
 // gpu.run), store.c-l (gpu.store, load, drop), reduce.c-l (gpu.sum, ...),
 // draw.c-l (gpu.draw: triangles into a picture), vulkan_draw.c-l (the
-// part of Vulkan drawing uses), texture.c-l (gpu.texture, gpu.sample).
+// part of Vulkan drawing uses), texture.c-l (gpu.texture, gpu.sample),
+// screen.c-l (drawing into a std/window window: gpu.draw(win, ...),
+// gpu.show), vulkan_window.c-l (the part of Vulkan a window uses).
 #module gpu
 
 #import std/list
@@ -194,6 +196,7 @@ void close(void) {
     }
     for (size_t i = 0; i < stored.len; i++) c.free(stored[i].leaves);
     textures_close(ready);                       // (texture.c-l)
+    screens_close(ready);                        // (screen.c-l: the windows' pictures)
     if (ready) {
         if (copy_cmd && copy_gen == gen) {
             vk.DestroyFence(dev, copy_fence, NULL);
@@ -207,10 +210,7 @@ void close(void) {
             vk.DestroyShaderModule(dev, pipes[i].module, NULL);
             if (pipes[i].module2) vk.DestroyShaderModule(dev, pipes[i].module2, NULL);
         }
-        for (int k = 0; k < 4; k++) {
-            if (draw_passes[k]) vkd.DestroyRenderPass(dev, draw_passes[k], NULL);
-            draw_passes[k] = 0;
-        }
+        passes_close(true);
         vk.DestroyCommandPool(dev, pool, NULL);
         vk.DestroyDevice(dev, NULL);
     }

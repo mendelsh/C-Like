@@ -28,7 +28,9 @@
 // with "// needs: gpu" not where gpu.run can't run (a small program that
 // runs one is tried first; CLC_GPU=llvmpipe: on lavapipe, Mesa's CPU one),
 // "// needs: gpu-double" not on a GPU with no double (Intel Xe has none:
-// a second program tries one). One with a line "// strict"
+// a second program tries one), "// needs: window" (std/window, drawing
+// into it) only in Xvfb with lavapipe (xvfb-run -a env CLC_GPU=llvmpipe:
+// no window on the screen; a probe tries it first). One with a line "// strict"
 // is built with -Wall -Wextra -Werror (gcc, clang): no warning at all.
 //
 // C project tests: tests/NAME/main.c is plain C that uses c-like modules
@@ -99,7 +101,7 @@ static size_t next_job;                  // in order
 static int phase_now;
 static size_t printed;
 static int passed, failed, types_skipped, needs_skipped, glslc_skipped, gpu_skipped;
-static int double_skipped;
+static int double_skipped, window_skipped;
 static str.Buf clc;                      // CLC
 static [char *]list.List cc;             // CC, its words
 static bool msvc;
@@ -107,6 +109,7 @@ static bool types_here;
 static bool glslc_here;              // glslc runs (for gpu.run's SPIR-V)
 static bool gpu_here;                // and gpu.run runs
 static bool gpu_double_here;         // with double (some GPUs have none: Intel Xe)
+static bool window_here;             // a window test runs (Xvfb, lavapipe: never on the screen)
 static bool tokens_built;
 static char *no_env[..];
 
@@ -424,6 +427,11 @@ static {
             proc.lock();
             double_skipped++;                // (a GPU with no double)
             proc.unlock();
+        } else if (proc.is_file(want_out.ptr) && !window_here &&
+                   has_line_start(src.ptr, "// needs: window")) {
+            proc.lock();
+            window_skipped++;                // (no Xvfb, or no lavapipe)
+            proc.unlock();
         } else if (proc.is_file(want_out.ptr)) {
             str.Buf copy = path_of("%s/%s.c-l", work.ptr, base);
             str.Buf prog = path_of("%s/%s", work.ptr, base);
@@ -433,7 +441,11 @@ static {
             int built = strict ? run_clc(no_env, log.ptr, log.ptr, "-Wall", "-Wextra", "-Werror", copy.ptr, NULL)
                                : run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL);
             if (built == 0) {
-                run_prog(got.ptr, got.ptr, prog.ptr, NULL);
+                if (has_line_start(src.ptr, "// needs: window")) {     // (in Xvfb, on lavapipe)
+                    run_prog(got.ptr, got.ptr, "xvfb-run", "-a", "env", "CLC_GPU=llvmpipe", prog.ptr, NULL);
+                } else {
+                    run_prog(got.ptr, got.ptr, prog.ptr, NULL);
+                }
                 ok = check(j, "output", want_out.ptr, got.ptr);
             } else {
                 addf(&j.out, "FAIL %s: does not compile\n", name);
@@ -1154,6 +1166,26 @@ static {
         return run_prog(log, log, prog, NULL) == 0;
     }
 
+    // Does a window test run here: a window in Xvfb (xvfb-run) with
+    // lavapipe drawing into it? A small program tries it.
+    bool window_runs() {
+        const char *src = WORK "/window_probe.c-l", *prog = WORK "/window_probe";
+        const char *log = WORK "/window_probe.log";
+        FILE *f = fopen(src, "w");
+        if (!f) return false;
+        fprintf(f, "#import std/window\n"
+                   "#import std/gpu\n"
+                   "int main() {\n"
+                   "    window.Window *win = window.open(\"probe\", 8, 8);\n"
+                   "    bool ok = win && win.next() && gpu.show(win);\n"
+                   "    if (win) win.close();\n"
+                   "    return ok && gpu.device()[0] == 'l' ? 0 : 1;\n"     // (llvmpipe)
+                   "}\n");
+        fclose(f);
+        if (run_clc(no_env, log, log, "-o", prog, src, NULL) != 0) return false;
+        return run_prog(log, log, "xvfb-run", "-a", "env", "CLC_GPU=llvmpipe", prog, NULL) == 0;
+    }
+
     // Are the .types files' platform's facts (64-bit Linux / macOS) this
     // compiler's?
     bool facts_here() {
@@ -1221,6 +1253,7 @@ int main(void) {
     glslc_here = run_prog(NULL, NULL, glslc && *glslc ? glslc : "glslc", "--version", NULL) == 0;
     gpu_here = glslc_here && gpu_runs("int");
     gpu_double_here = gpu_here && gpu_runs("double");
+    window_here = gpu_here && !msvc && window_runs();
     make_jobs();
     const char *n_env = getenv("JOBS");
     int threads = n_env && atoi(n_env) > 0 ? atoi(n_env) : proc.cpus();
@@ -1247,6 +1280,10 @@ int main(void) {
     if (double_skipped) {
         if (notes.len) notes.add("; ");
         addf(&notes, "%d programs not run: they need a GPU with double", double_skipped);
+    }
+    if (window_skipped) {
+        if (notes.len) notes.add("; ");
+        addf(&notes, "%d programs not run: they need a window (Xvfb and lavapipe)", window_skipped);
     }
     if (notes.len) {
         printf("%d passed, %d failed (%.*s)\n", passed, failed, (int)notes.len, notes.ptr);

@@ -210,6 +210,8 @@ static {
         VkImage image;               // (while submitted: the picture there)
         VkDeviceMemory image_mem;
         VkImageView view;
+        void *screen;                // a window's draw (screen.c-l's Screen: its picture);
+                                     // pipe NO_PIPE: only its clear
         VkImage dimage;              // its depth (depth only)
         VkDeviceMemory dimage_mem;
         VkImageView dview;
@@ -220,6 +222,7 @@ static {
     typedef [Run]list.List Runs;
 
     #define TEX_SLOT 0xffffffffu
+    #define NO_PIPE ((size_t)-1)
 
     // What a Batch has (Batch.state).
     struct State {
@@ -233,6 +236,8 @@ static {
         VkCommandBuffer cmd;
         VkFence fence;
         VkDescriptorPool dpool;
+        VkSemaphore wait_sem;        // a window's frame: wait for its picture (at the
+        VkSemaphore signal_sem;      // drawing's stage), say when it's drawn (0: none)
     };
 
     // The batch's state (made the first time).
@@ -620,6 +625,16 @@ static {
         sub.sType = ST_SUBMIT_INFO;
         sub.commandBufferCount = 1;
         sub.pCommandBuffers = &cmd;
+        VkFlags wait_stage = PIPE_STAGE_COLOR_OUT;
+        if (st.wait_sem) {
+            sub.waitSemaphoreCount = 1;
+            sub.pWaitSemaphores = &st.wait_sem;
+            sub.pWaitDstStageMask = &wait_stage;
+        }
+        if (st.signal_sem) {
+            sub.signalSemaphoreCount = 1;
+            sub.pSignalSemaphores = &st.signal_sem;
+        }
         r = vk.QueueSubmit(queue, 1, &sub, st.fence);
         if (r) return fail_vk("the GPU didn't take the run", r);
         return true;

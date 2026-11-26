@@ -490,7 +490,8 @@ static {
         size_t len;
         const char *spirv2;          // (NULL: a compute one)
         size_t len2;
-        int mode;                    // a draw's: depth, blend, shape (draw_mode)
+        int mode;                    // a draw's: depth, blend, shape (draw_mode), window
+        int format;                  // ... and its picture's format
         uint32_t buffers;
         VkShaderModule module;
         VkShaderModule module2;

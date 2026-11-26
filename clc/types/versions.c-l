@@ -371,8 +371,10 @@ static {
             } else {
                 const char *c = module_c_name(f, tok);
                 if (!c || !is_c_name(c, "std_gpu", "draw")) return 0;
-                // (gpu.draw(&b, {w, h}, ...): the size one later)
+                // (gpu.draw(&b, {w, h}, ...): the size one later;
+                // gpu.draw(win, n, f, ...): no size, no picture)
                 first = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? 2 : 1;
+                if (first == 2 && n.kids.len > 2 && n.kids[2].kind != ast.INIT_LIST) first = 0;
             }
             size_t k = 0;
             if (gpu_generic_arg(f, n, first + 3)) at[k++] = first + 3;

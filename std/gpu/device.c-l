@@ -43,7 +43,10 @@ static {
     typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
     Pipes pipes;
     VkDraw vkd;                  // the drawing functions
+    VkWin vkw;                   // a window's (vulkan_window.c-l)
     bool can_draw;               // its queue draws too (gpu.draw)
+    bool can_surface;            // the instance has this system's window surfaces
+    bool can_present;            // the device has swapchains (VK_KHR_swapchain)
     int depth_format;            // a draw's depth (gpu.Draw.depth)
 
     bool fail(const char *what) {
@@ -97,6 +100,36 @@ static {
         return f;
     }
 
+    // This system's window surface extension (NULL: none yet: macOS).
+    const char *surface_extension(void) {
+    #if defined(_WIN32)
+        return "VK_KHR_win32_surface";
+    #elif defined(__APPLE__)
+        return NULL;
+    #else
+        return "VK_KHR_xlib_surface";            // (X11; Wayland desktops run it too)
+    #endif
+    }
+
+    // Is extension name there: the instance's (inst given) or the
+    // device's (devs, phys given)?
+    bool has_extension(PfnEnumerateInstanceExtensionProperties inst,
+                       PfnEnumerateDeviceExtensionProperties devs, VkPhysicalDevice phys,
+                       const char *name) {
+        uint32_t n = 0;
+        VkResult r = inst ? inst(NULL, &n, NULL) : devs(phys, NULL, &n, NULL);
+        if (r || !n) return false;
+        VkExtensionProperties *all = c.calloc(n, sizeof(VkExtensionProperties));
+        if (!all) return false;
+        defer c.free(all);
+        r = inst ? inst(NULL, &n, all) : devs(phys, NULL, &n, all);
+        if (r && r != 5) return false;           // (5: VK_INCOMPLETE)
+        for (uint32_t i = 0; i < n; i++) {
+            if (strcmp(all[i].extensionName, name) == 0) return true;
+        }
+        return false;
+    }
+
     // Does name have part in it (ASCII, any case)?
     bool has_part(const char *name, const char *part) {
         size_t n = strlen(part);
@@ -140,7 +173,24 @@ static {
         VkInstanceCreateInfo ici = {};
         ici.sType = ST_INSTANCE_CREATE_INFO;
         ici.pApplicationInfo = &app;
+        // a window's surfaces, where Vulkan has this system's (else no window)
+        const char *surface_ext[2] = {"VK_KHR_surface", surface_extension()};
+        PfnEnumerateInstanceExtensionProperties instance_exts =
+            (PfnEnumerateInstanceExtensionProperties)vk.GetInstanceProcAddr(NULL,
+                                                                             "vkEnumerateInstanceExtensionProperties");
+        can_surface = surface_ext[1] && instance_exts && has_extension(instance_exts, NULL, NULL,
+                                                                       surface_ext[0]) &&
+                      has_extension(instance_exts, NULL, NULL, surface_ext[1]);
+        if (can_surface) {
+            ici.enabledExtensionCount = 2;
+            ici.ppEnabledExtensionNames = surface_ext;
+        }
         VkResult r = vk.CreateInstance(&ici, NULL, &instance);
+        if (r && can_surface) {                  // (without them, then)
+            can_surface = false;
+            ici.enabledExtensionCount = 0;
+            r = vk.CreateInstance(&ici, NULL, &instance);
+        }
         if (r) return fail_vk("no Vulkan: it didn't start (no driver?)", r);
         INSTANCE_FN(DestroyInstance);
         INSTANCE_FN(EnumeratePhysicalDevices);
@@ -228,8 +278,36 @@ static {
         dci.queueCreateInfoCount = 1;
         dci.pQueueCreateInfos = &q;
         dci.pEnabledFeatures = on;
+        // swapchains (a window's pictures), where the GPU has them
+        const char *swap_ext[1] = {"VK_KHR_swapchain"};
+        PfnEnumerateDeviceExtensionProperties device_exts =
+            (PfnEnumerateDeviceExtensionProperties)vk.GetInstanceProcAddr(instance,
+                                                                           "vkEnumerateDeviceExtensionProperties");
+        can_present = can_surface && device_exts && has_extension(NULL, device_exts, phys, swap_ext[0]);
+        if (can_present) {
+            dci.enabledExtensionCount = 1;
+            dci.ppEnabledExtensionNames = swap_ext;
+        }
         r = vk.CreateDevice(phys, &dci, NULL, &dev);
         if (r) return fail_vk("the GPU didn't open", r);
+        if (can_surface) {
+            #define WIN_INSTANCE_FN(name) vkw.name = (Pfn##name)vk.GetInstanceProcAddr(instance, "vk" #name)
+            WIN_INSTANCE_FN(GetPhysicalDeviceSurfaceSupportKHR);
+            WIN_INSTANCE_FN(GetPhysicalDeviceSurfaceCapabilitiesKHR);
+            WIN_INSTANCE_FN(GetPhysicalDeviceSurfaceFormatsKHR);
+            WIN_INSTANCE_FN(GetPhysicalDeviceSurfacePresentModesKHR);
+            WIN_INSTANCE_FN(DestroySurfaceKHR);
+            WIN_INSTANCE_FN(CreateXlibSurfaceKHR);
+            WIN_INSTANCE_FN(CreateWin32SurfaceKHR);
+        }
+        if (can_present) {
+            #define WIN_DEVICE_FN(name) vkw.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
+            WIN_DEVICE_FN(CreateSwapchainKHR);
+            WIN_DEVICE_FN(DestroySwapchainKHR);
+            WIN_DEVICE_FN(GetSwapchainImagesKHR);
+            WIN_DEVICE_FN(AcquireNextImageKHR);
+            WIN_DEVICE_FN(QueuePresentKHR);
+        }
         DEVICE_FN(DestroyDevice);
         DEVICE_FN(GetDeviceQueue);
         DEVICE_FN(CreateBuffer);
@@ -291,6 +369,9 @@ static {
         DRAW_FN(CmdCopyBufferToImage);
         DRAW_FN(CreateSampler);
         DRAW_FN(DestroySampler);
+        #define SEMAPHORE_FN(name) vkw.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
+        SEMAPHORE_FN(CreateSemaphore);
+        SEMAPHORE_FN(DestroySemaphore);
         // the depth's format: 32-bit floats where the GPU draws into them
         vkd.GetPhysicalDeviceFormatProperties =
             (PfnGetPhysicalDeviceFormatProperties)vk.GetInstanceProcAddr(instance,

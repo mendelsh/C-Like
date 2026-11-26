@@ -8,8 +8,8 @@
 #   make test        all tests (also: clc compiles itself to the same C)
 #   make examples    the programs in examples/ (nbody: N bodies on the GPU;
 #                    triangle: the smallest gpu.draw; texture: a picture on a
-#                    square; cube: a lit cube drawn by the GPU; each picture
-#                    saved as a .bmp)
+#                    square; cube: a lit cube drawn by the GPU, saved as a .bmp;
+#                    window: the cube in a window, turned by the keys)
 #   make bootstrap   bootstrap/clc.c written again from clc/ (do it now and
 #                    then, when the language clc is written in changes)
 

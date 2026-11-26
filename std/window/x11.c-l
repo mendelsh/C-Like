@@ -1,0 +1,293 @@
+// std/window: X11's windows (Linux; one module: the folder std/window,
+// see window.c-l). libX11.so.6 is loaded when the first window opens, its
+// functions found by name (no X11 headers or library to build). The event
+// layouts: Xlib's on 64-bit systems (XEvent: 24 longs).
+#module window
+
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <time.h>
+#endif
+
+static {
+
+    typedef void *(*XOpenDisplay_f)(const char *);
+    typedef int (*XCloseDisplay_f)(void *);
+    typedef int (*XDefaultScreen_f)(void *);
+    typedef unsigned long (*XRootWindow_f)(void *, int);
+    typedef unsigned long (*XCreateSimpleWindow_f)(void *, unsigned long, int, int, unsigned int,
+                                                   unsigned int, unsigned int, unsigned long,
+                                                   unsigned long);
+    typedef int (*XDestroyWindow_f)(void *, unsigned long);
+    typedef int (*XStoreName_f)(void *, unsigned long, const char *);
+    typedef int (*XSelectInput_f)(void *, unsigned long, long);
+    typedef int (*XMapWindow_f)(void *, unsigned long);
+    typedef unsigned long (*XInternAtom_f)(void *, const char *, int);
+    typedef int (*XSetWMProtocols_f)(void *, unsigned long, unsigned long *, int);
+    typedef int (*XPending_f)(void *);
+    typedef int (*XNextEvent_f)(void *, void *);
+    typedef int (*XPeekEvent_f)(void *, void *);
+    typedef unsigned long (*XLookupKeysym_f)(void *, int);
+    typedef int (*XFlush_f)(void *);
+    typedef void *(*XGetImage_f)(void *, unsigned long, int, int, unsigned int, unsigned int,
+                                 unsigned long, int);
+    typedef int (*XSync_f)(void *, int);
+
+    // Xlib's functions (loaded once).
+    struct Xlib {
+        XOpenDisplay_f OpenDisplay;
+        XCloseDisplay_f CloseDisplay;
+        XDefaultScreen_f DefaultScreen;
+        XRootWindow_f RootWindow;
+        XCreateSimpleWindow_f CreateSimpleWindow;
+        XDestroyWindow_f DestroyWindow;
+        XStoreName_f StoreName;
+        XSelectInput_f SelectInput;
+        XMapWindow_f MapWindow;
+        XInternAtom_f InternAtom;
+        XSetWMProtocols_f SetWMProtocols;
+        XPending_f Pending;
+        XNextEvent_f NextEvent;
+        XPeekEvent_f PeekEvent;
+        XLookupKeysym_f LookupKeysym;
+        XFlush_f Flush;
+        XGetImage_f GetImage;
+        XSync_f Sync;
+    };
+
+    Xlib xl;
+    bool xl_tried, xl_ok;
+
+    // An XEvent: 24 longs; its fields read at their places (64-bit Xlib).
+    struct XEv {
+        long l[24];
+    };
+
+    int ev_int(const XEv *e, size_t at) {
+        int v;
+        memcpy(&v, (const char *)e + at, sizeof v);
+        return v;
+    }
+
+    unsigned long ev_ulong(const XEv *e, size_t at) {
+        unsigned long v;
+        memcpy(&v, (const char *)e + at, sizeof v);
+        return v;
+    }
+
+    // event types, input masks
+    #define X_KEY_PRESS 2
+    #define X_KEY_RELEASE 3
+    #define X_BUTTON_PRESS 4
+    #define X_BUTTON_RELEASE 5
+    #define X_MOTION 6
+    #define X_FOCUS_OUT 10
+    #define X_CONFIGURE 22
+    #define X_CLIENT_MESSAGE 33
+    #define X_INPUT_MASK (0x1L | 0x2L | 0x4L | 0x8L | 0x40L | 0x20000L | 0x200000L)
+    // fields: (Key, Button, Motion events) time, x, y, keycode / button;
+    // (Configure) width, height; (ClientMessage) data.l[0]
+    #define X_TIME 56
+    #define X_X 64
+    #define X_Y 68
+    #define X_CODE 84
+    #define X_WIDTH 56
+    #define X_HEIGHT 60
+    #define X_DATA0 56
+
+    bool xl_load(void) {
+    #if defined(_WIN32)
+        (void)xl_tried;
+        (void)xl_ok;
+        return false;
+    #else
+        if (xl_tried) return xl_ok;
+        xl_tried = true;
+        void *h = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!h) h = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+        if (!h) return false;
+        #define XL(name) { void *p = dlsym(h, "X" #name); memcpy(&xl.name, &p, sizeof p); \
+                           if (!p) return false; }
+        XL(OpenDisplay);
+        XL(CloseDisplay);
+        XL(DefaultScreen);
+        XL(RootWindow);
+        XL(CreateSimpleWindow);
+        XL(DestroyWindow);
+        XL(StoreName);
+        XL(SelectInput);
+        XL(MapWindow);
+        XL(InternAtom);
+        XL(SetWMProtocols);
+        XL(Pending);
+        XL(NextEvent);
+        XL(PeekEvent);
+        XL(LookupKeysym);
+        XL(Flush);
+        XL(GetImage);
+        XL(Sync);
+        xl_ok = true;
+        return true;
+    #endif
+    }
+
+    // X11's key (a KeySym) as ours (window.c-l's Key, or its character);
+    // 0: none.
+    int x11_key(unsigned long sym) {
+        if (sym >= 'a' && sym <= 'z') return (int)(sym - 'a' + 'A');
+        if (sym >= 0x20 && sym <= 0x7e) return (int)sym;
+        switch (sym) {
+        case 0xff51: return KEY_LEFT;
+        case 0xff52: return KEY_UP;
+        case 0xff53: return KEY_RIGHT;
+        case 0xff54: return KEY_DOWN;
+        case 0xff1b: return KEY_ESCAPE;
+        case 0xff0d: return KEY_ENTER;
+        case 0xff8d: return KEY_ENTER;           // (the number pad's)
+        case 0xff09: return KEY_TAB;
+        case 0xff08: return KEY_BACKSPACE;
+        case 0xffe1: return KEY_SHIFT;
+        case 0xffe2: return KEY_SHIFT;
+        case 0xffe3: return KEY_CTRL;
+        case 0xffe4: return KEY_CTRL;
+        case 0xffe9: return KEY_ALT;
+        case 0xffea: return KEY_ALT;
+        default: return 0;
+        }
+    }
+
+    bool x11_open(Window *win, Sys *s, const char *title) {
+        if (!xl_load()) return fail("no X11: libX11.so.6 isn't there");
+        s.dpy = xl.OpenDisplay(NULL);
+        if (!s.dpy) return fail("no display to open a window on (DISPLAY isn't set, or X11 isn't running)");
+        unsigned long root = xl.RootWindow(s.dpy, xl.DefaultScreen(s.dpy));
+        s.xwin = xl.CreateSimpleWindow(s.dpy, root, 0, 0, win.w, win.h, 0, 0, 0);
+        if (!s.xwin) {
+            xl.CloseDisplay(s.dpy);
+            s.dpy = NULL;
+            return fail("X11 didn't make the window");
+        }
+        xl.StoreName(s.dpy, s.xwin, title);
+        xl.SelectInput(s.dpy, s.xwin, X_INPUT_MASK);
+        s.wm_delete = xl.InternAtom(s.dpy, "WM_DELETE_WINDOW", 0);
+        xl.SetWMProtocols(s.dpy, s.xwin, &s.wm_delete, 1);   // (its close button: an event)
+        xl.MapWindow(s.dpy, s.xwin);
+        xl.Flush(s.dpy);
+        return true;
+    }
+
+    void x11_events(Window *win, Sys *s) {
+        XEv e;
+        while (xl.Pending(s.dpy) > 0) {
+            xl.NextEvent(s.dpy, &e);
+            int type = ev_int(&e, 0);
+            if (type == X_KEY_PRESS || type == X_KEY_RELEASE) {
+                // a key held down repeats as release + press at one time:
+                // not a release
+                if (type == X_KEY_RELEASE && xl.Pending(s.dpy) > 0) {
+                    XEv after;
+                    xl.PeekEvent(s.dpy, &after);
+                    if (ev_int(&after, 0) == X_KEY_PRESS && ev_ulong(&after, X_TIME) == ev_ulong(&e, X_TIME) &&
+                        ev_int(&after, X_CODE) == ev_int(&e, X_CODE)) {
+                        xl.NextEvent(s.dpy, &after);
+                        continue;
+                    }
+                }
+                key_now(s, x11_key(xl.LookupKeysym(&e, 0)), type == X_KEY_PRESS);
+            } else if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
+                int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
+                int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;
+                if (type == X_BUTTON_PRESS) win.buttons |= bit;
+                else win.buttons &= ~bit;
+                win.mouse_x = ev_int(&e, X_X);
+                win.mouse_y = ev_int(&e, X_Y);
+            } else if (type == X_MOTION) {
+                win.mouse_x = ev_int(&e, X_X);
+                win.mouse_y = ev_int(&e, X_Y);
+            } else if (type == X_CONFIGURE) {
+                int w = ev_int(&e, X_WIDTH), h = ev_int(&e, X_HEIGHT);
+                if (w >= 0 && h >= 0) {
+                    win.w = (uint32_t)w;
+                    win.h = (uint32_t)h;
+                }
+            } else if (type == X_CLIENT_MESSAGE) {
+                if (ev_ulong(&e, X_DATA0) == s.wm_delete) win.closing = true;
+            } else if (type == X_FOCUS_OUT) {    // (its keys' releases go elsewhere)
+                memset(s.held, 0, sizeof s.held);
+                win.buttons = 0;
+            }
+        }
+    }
+
+    // XImage's fields (64-bit Xlib): width, height, data, bytes_per_line,
+    // bits_per_pixel, red_mask, green_mask, blue_mask, f.destroy_image
+    #define XI_WIDTH 0
+    #define XI_HEIGHT 4
+    #define XI_DATA 16
+    #define XI_LINE 44
+    #define XI_BITS 48
+    #define XI_RED 56
+    #define XI_GREEN 64
+    #define XI_BLUE 72
+    #define XI_DESTROY 96
+    #define X_ZPIXMAP 2
+
+    // The lowest set bit's place in mask (a color's shift), or -1.
+    int mask_low(unsigned long mask) {
+        for (int k = 0; k < 64; k++) {
+            if (mask >> k & 1) return k;
+        }
+        return -1;
+    }
+
+    bool x11_grab(Window *win, Sys *s, uint32_t *px) {
+        xl.Sync(s.dpy, 0);                       // (what was drawn: there)
+        char *im = xl.GetImage(s.dpy, s.xwin, 0, 0, win.w, win.h, ~0ul, X_ZPIXMAP);
+        if (!im) return fail("window.grab: X11 gave no picture of the window");
+        int w, h, line, bits;
+        char *data;
+        unsigned long masks[3];
+        memcpy(&w, im + XI_WIDTH, 4);
+        memcpy(&h, im + XI_HEIGHT, 4);
+        memcpy(&data, im + XI_DATA, sizeof data);
+        memcpy(&line, im + XI_LINE, 4);
+        memcpy(&bits, im + XI_BITS, 4);
+        memcpy(masks, im + XI_RED, sizeof masks);
+        bool ok = bits == 32 && w == (int)win.w && h == (int)win.h;
+        int rs = mask_low(masks[0]), gs = mask_low(masks[1]), bs = mask_low(masks[2]);
+        ok = ok && rs >= 0 && gs >= 0 && bs >= 0;
+        for (int y = 0; ok && y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                uint32_t p;
+                memcpy(&p, data + (size_t)y * (size_t)line + 4 * (size_t)x, 4);
+                px[(size_t)y * win.w + (size_t)x] = (p >> rs & 255) | (p >> gs & 255) << 8 |
+                                                    (p >> bs & 255) << 16 | 0xffu << 24;
+            }
+        }
+        int (*destroy)(void *);
+        memcpy(&destroy, im + XI_DESTROY, sizeof destroy);
+        destroy(im);
+        return ok || fail("window.grab: the window's pixels aren't 32-bit RGB");
+    }
+
+    void x11_close(Sys *s) {
+        if (!s.dpy) return;
+        xl.DestroyWindow(s.dpy, s.xwin);
+        xl.CloseDisplay(s.dpy);
+        s.dpy = NULL;
+    }
+
+    // A short sleep (a window nobody sees: no frames to make).
+    void x11_nap(void) {
+    #if !defined(_WIN32)
+        struct timespec ts = {0, 10000000};      // 10 ms
+        nanosleep(&ts, NULL);
+    #endif
+    }
+
+}

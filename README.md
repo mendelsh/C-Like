@@ -177,6 +177,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `vec` | vectors and matrices |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
+| `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)` (X11 now; Win32 next) |
 
 Every `std` type is freed with `x.free()`.
 
@@ -236,6 +237,14 @@ gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0
 vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1
 gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set on a copy
 gpu.drop_texture(t);                               // gpu.sample works on the CPU too
+
+window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
+while (win.next()) {                               // its events; false once closed
+    if (win.key(window.KEY_LEFT)) a -= 0.03f;      // held; win.pressed(' '): went down
+    gpu.draw(win, 36, corner, {...}, paint, {gpu.CORNER}, how);   // into its frame
+    gpu.show(win);                                 // on the screen (waits for its refresh)
+}
+win.close();                                       // win.mouse_x, .buttons, .w, .h; win.grab(px)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,
@@ -248,7 +257,7 @@ arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
 arrays; generic functions work (`[double]f` to pick one).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l` and `examples/cube.c-l`: whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l`, `examples/cube.c-l` and `examples/window.c-l` (the cube in a window): whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
 `gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
 both functions can be generic (`[float]corner`, or worked out from the `{ }` and `gpu.CORNER`);

@@ -29,7 +29,7 @@
 
 // The calls written as std/gpu's launch: gpu.run(n, f, { }), gpu.add(&b,
 // n, f, { }), b.add(n, f, { }).
-enum { GPU_RUN, GPU_ADD, GPU_ADD_RECEIVER };
+enum { GPU_RUN, GPU_ADD, GPU_ADD_RECEIVER, GPU_WINDOW };
 
 static {
 
@@ -472,6 +472,14 @@ static {
         }
         tt_add(head, " }, ");
         head.text.add_uint(leaves.len);
+    }
+
+    // Is t a pointer to std/window's Window (gpu.draw(win, ...))?
+    bool gpu_window_type(const Type *t) {
+        Type *r = real(pointee(t));
+        return r && r.kind == TY_BASE && r.def_file && r.def_file.in_std &&
+               str.eq(r.def_file.module, "window") && r.def_tok != NO_TOKEN &&
+               str.eq(r.def_file.tokens[r.def_tok].text, "Window");
     }
 
     // The SPIR-V as strings of SPIRV_PIECE bytes (std/gpu: MSVC's limit),
@@ -1319,6 +1327,7 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
             return false;
         }
         form = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? GPU_ADD : GPU_RUN;
+        if (form == GPU_ADD && gpu_window_type(expr_type(w, n.kids[1]))) form = GPU_WINDOW;
     } else if (callee.kind == ast.MEMBER && str.eq(w.toks[callee.name].text, "draw") &&
                gpu_imported(w.f)) {
         Type *xt;
@@ -1332,14 +1341,16 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
     char msg[500];
-    size_t at = form == GPU_ADD ? 2 : 1;         // the size's place in n.kids
+    // the size's place in n.kids (a window's draw: none, nor a picture: its
+    // count at 2)
+    size_t at = form == GPU_ADD ? 2 : form == GPU_WINDOW ? 0 : 1;
     if (n.kids.len != at + 7 && n.kids.len != at + 8) {
         error_w(w, callee.kind == ast.MEMBER ? callee.name : callee.first,
                 "gpu.draw takes 7 things: the picture's size, the picture, how "
                 "many corners, the corner function and its { }, the pixel function and its { } "
                 "(and its settings, a gpu.Draw): gpu.draw({w, h}, img, n, corner, {gpu.INDEX, ...}, "
                 "paint, {gpu.CORNER, ...}) (into a batch: gpu.draw(&b, {w, h}, ...), b.draw({w, h}, "
-                "...))");
+                "...); into a window: gpu.draw(win, n, corner, ...))");
         return true;
     }
     ast.Node *settings = n.kids.len == at + 8 ? n.kids[at + 7] : NULL;
@@ -1357,10 +1368,12 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
             return true;
         }
     }
-    ast.Node *size = n.kids[at], *pic = n.kids[at + 1], *count = n.kids[at + 2], *fv = n.kids[at + 3];
+    bool to_window = form == GPU_WINDOW;
+    ast.Node *size = to_window ? NULL : n.kids[at], *pic = to_window ? n.kids[1] : n.kids[at + 1];
+    ast.Node *count = n.kids[at + 2], *fv = n.kids[at + 3];
     ast.Node *iv = n.kids[at + 4], *ff = n.kids[at + 5], *iff = n.kids[at + 6];
-    bool plain = size.kind == ast.INIT_LIST && size.kids.len == 2;
-    for (size_t k = 0; plain && k < 2; k++) {
+    bool plain = to_window || (size.kind == ast.INIT_LIST && size.kids.len == 2);
+    for (size_t k = 0; plain && !to_window && k < 2; k++) {
         ast.Node *a = size.kids[k];
         if (a.kind == ast.DESIGNATED || a.kind == ast.INIT_LIST) {
             plain = false;
@@ -1373,11 +1386,12 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         error_w(w, size.first, "gpu.draw's picture size: {w, h}, whole numbers (its columns, rows)");
         return true;
     }
-    Type *pr = real(expr_type(w, pic));
+    Type *pr = to_window ? NULL : real(expr_type(w, pic));
     Type *pe = pr && (pr.kind == TY_SLICE || pr.kind == TY_ARRAY) ? pr.elem : NULL;
     Base pb = pe ? arith_base(pe) : T_UNKNOWN;
     if (pe && unknown(pe)) return true;
-    if (!pe || !is_integer(pb) || base_signed(pb) || base_size(pb) != 4 || (pe.quals & TQ_CONST)) {
+    if (!to_window &&
+        (!pe || !is_integer(pb) || base_signed(pb) || base_size(pb) != 4 || (pe.quals & TQ_CONST))) {
         error_w(w, pic.first, "gpu.draw's picture: a slice (or an array) of uint32_t, w x h of "
                 "them (RGBA, a byte each: 0xAABBGGRR), row 0 the top");
         return true;
@@ -1501,6 +1515,8 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     // add_draw(&b, &kv, ...)
     if (form == GPU_RUN) {
         tw_set(w, callee.first, "cl_module_std_gpu_draw_now");
+    } else if (form == GPU_WINDOW) {             // draw_window(win, &kv, &kf, n, ...)
+        tw_set(w, callee.first, "cl_module_std_gpu_draw_window");
     } else if (form == GPU_ADD) {
         tw_set(w, callee.first, "cl_module_std_gpu_add_draw");
     } else {                                     // b.draw(...): add_draw(&(b), ...)
@@ -1531,21 +1547,25 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     gl_bind = bind_f;
     gpu_write_kernel(&head, mf, kf, spv_f, argf, leaff, push_f, 1, needs_f, one, iv.kids.len);
     tt_add(&head, ", ");
-    tw_set(w, size.first, "");
-    tw_set(w, size.last, "");
-    wrap_typed(w, size.first + 1, &head, NULL);
-    Type *st = slice_of(pe);
-    if (!st) {
-        error_w(w, pic.first, "a type clc can't work out here");
-        return true;
+    if (to_window) {                             // after win's ,: the kernels
+        wrap_typed(w, count.first, &head, NULL);
+    } else {
+        tw_set(w, size.first, "");
+        tw_set(w, size.last, "");
+        wrap_typed(w, size.first + 1, &head, NULL);
+        Type *st = slice_of(pe);
+        if (!st) {
+            error_w(w, pic.first, "a type clc can't work out here");
+            return true;
+        }
+        slice_from(w, pic, st, false);           // an array: a slice
+        tt_add(&open, "(");
+        tt_type(&open, array(st));
+        tt_add(&open, "){");
+        tt_add(&close, "}");
+        wrap_typed(w, pic.first, &open, NULL);
+        wrap_typed(w, pic.last, NULL, &close);
     }
-    slice_from(w, pic, st, false);               // an array: a slice
-    tt_add(&open, "(");
-    tt_type(&open, array(st));
-    tt_add(&open, "){");
-    tt_add(&close, "}");
-    wrap_typed(w, pic.first, &open, NULL);
-    wrap_typed(w, pic.last, NULL, &close);
     for (size_t i = fv.first; i <= fv.last + 1; i++) tw_set(w, i, "");     // corner and its ,
     gl_bind = bind_v;
     gpu_write_items(w, iv, mv, kv, true);

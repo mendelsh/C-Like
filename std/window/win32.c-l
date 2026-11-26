@@ -1,0 +1,78 @@
+// std/window: Windows' windows (Win32; one module: the folder std/window,
+// see window.c-l). Not yet: the next step (window.open says so).
+#module window
+
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    bool win32_open(Window *win, Sys *s, const char *title) {
+        (void)win;
+        (void)s;
+        (void)title;
+        return fail("window.open: Windows' windows aren't in std/window yet");
+    }
+
+    void win32_events(Window *win, Sys *s) {
+        (void)win;
+        (void)s;
+    }
+
+    void win32_close(Sys *s) {
+        (void)s;
+    }
+
+    bool win32_grab(Window *win, Sys *s, uint32_t *px) {
+        (void)win;
+        (void)s;
+        (void)px;
+        return fail("window.grab isn't on Windows yet");
+    }
+
+    // Each system's own (window.c-l calls these).
+    bool sys_open(Window *win, Sys *s, const char *title) {
+    #if defined(_WIN32)
+        return win32_open(win, s, title);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        (void)title;
+        return fail("window.open: macOS's windows aren't in std/window yet");
+    #else
+        return x11_open(win, s, title);
+    #endif
+    }
+
+    void sys_events(Window *win, Sys *s) {
+    #if defined(_WIN32)
+        win32_events(win, s);
+    #elif !defined(__APPLE__)
+        x11_events(win, s);
+    #endif
+    }
+
+    bool sys_grab(Window *win, Sys *s, uint32_t *px) {
+    #if defined(_WIN32)
+        return win32_grab(win, s, px);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        (void)px;
+        return false;
+    #else
+        return x11_grab(win, s, px);
+    #endif
+    }
+
+    void sys_close(Sys *s) {
+    #if defined(_WIN32)
+        win32_close(s);
+    #elif !defined(__APPLE__)
+        x11_close(s);
+    #endif
+    }
+
+}

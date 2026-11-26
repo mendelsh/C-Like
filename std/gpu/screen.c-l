@@ -1,0 +1,434 @@
+// std/gpu: drawing into a window (std/window's; one module: the folder
+// std/gpu, see gpu.c-l).
+//
+//     window.Window *win = window.open("cube", 640, 480);
+//     while (win.next()) {
+//         gpu.draw(win, 36, corner, { ... }, paint, { ... }, how);   // into its picture
+//         gpu.show(win);                                             // on the screen
+//     }
+//     win.close();
+//
+// Each frame: the window's next picture is the GPU's at the first draw (or
+// show); the draws go to it in order (each cleared first, unless .keep:
+// over what the frame has); show puts it on the screen and waits for the
+// screen's next refresh (vsync), so a loop runs at the screen's rate.
+// show with no draws: a black frame. A resized window's pictures are made
+// again at the next frame (win.w, win.h); a minimized one has none (draws
+// and show do nothing). (u, v), corners: as gpu.draw's into a picture.
+// false (gpu.why() says why) if it can't: no window surfaces (macOS for
+// now), a GPU that can't show in it.
+#module gpu
+
+#import std/list
+#import std/window
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    #define MAX_PICTURES 8
+
+    // What std/gpu keeps for a window (its Window.gpu).
+    struct Screen {
+        unsigned gen;                // the GPU's when made (after gpu.close: made again)
+        VkSurfaceKHR surface;
+        VkSwapchainKHR chain;        // its pictures (0: none now: minimized)
+        int format;
+        uint32_t w, h;               // their size
+        uint32_t win_w, win_h;       // the window's when they were made
+        uint32_t count;
+        VkImage images[MAX_PICTURES];
+        VkImageView views[MAX_PICTURES];
+        VkFramebuffer fbs[2][MAX_PICTURES];   // [depth][picture] (made when first drawn so)
+        bool shown[MAX_PICTURES];    // drawn and shown once (keep: its pixels are there)
+        VkImage depth;               // the draws' depth (one: each draw clears it)
+        VkDeviceMemory depth_mem;
+        VkImageView depth_view;
+        VkSemaphore got;             // this frame's picture is the GPU's
+        VkSemaphore done[MAX_PICTURES];   // ... drawn (the screen waits for it)
+        uint32_t image;              // this frame's picture
+        bool acquired;               // (this frame has one)
+        bool drawn;                  // a draw into it this frame
+        bool stale;                  // its pictures are made again at the next frame
+        Batch batch;                 // this frame's draws
+    };
+
+    typedef [Screen *]list.List Screens;
+    Screens screens;                 // (gpu.close frees their GPU things)
+
+    // Its pictures and what goes with them freed (not the surface).
+    void chain_free(Screen *sc) {
+        for (uint32_t i = 0; i < MAX_PICTURES; i++) {
+            for (int d = 0; d < 2; d++) {
+                if (sc.fbs[d][i]) vkd.DestroyFramebuffer(dev, sc.fbs[d][i], NULL);
+                sc.fbs[d][i] = 0;
+            }
+            if (sc.views[i]) vkd.DestroyImageView(dev, sc.views[i], NULL);
+            sc.views[i] = 0;
+            sc.shown[i] = false;
+        }
+        if (sc.depth_view) vkd.DestroyImageView(dev, sc.depth_view, NULL);
+        if (sc.depth) vkd.DestroyImage(dev, sc.depth, NULL);
+        if (sc.depth_mem) vk.FreeMemory(dev, sc.depth_mem, NULL);
+        sc.depth_view = 0;
+        sc.depth = 0;
+        sc.depth_mem = 0;
+        if (sc.chain) vkw.DestroySwapchainKHR(dev, sc.chain, NULL);
+        sc.chain = 0;
+        sc.count = 0;
+    }
+
+    // All of sc's GPU things freed (the GPU is still there: alive).
+    void screen_free(Screen *sc, bool alive) {
+        free(&sc.batch);
+        if (alive && sc.gen == gen) {
+            vk.QueueWaitIdle(queue);
+            chain_free(sc);
+            if (sc.surface) vkw.DestroySurfaceKHR(instance, sc.surface, NULL);
+            if (sc.got) vkw.DestroySemaphore(dev, sc.got, NULL);
+            for (uint32_t i = 0; i < MAX_PICTURES; i++) {
+                if (sc.done[i]) vkw.DestroySemaphore(dev, sc.done[i], NULL);
+            }
+        }
+        sc.surface = 0;
+        sc.got = 0;
+        memset(sc.done, 0, sizeof sc.done);
+        sc.chain = 0;
+        sc.gen = ~0u;                            // (dead: made again if it's used)
+    }
+
+    // window.close's call: what std/gpu keeps for it, freed.
+    void screen_gone(window.Window *win) {
+        Screen *sc = win.gpu;
+        if (!sc) return;
+        screen_free(sc, ready);
+        for (size_t i = 0; i < screens.len; i++) {
+            if (screens[i] == sc) {
+                screens[i] = screens[screens.len - 1];
+                screens.len--;
+                break;
+            }
+        }
+        c.free(sc);
+        win.gpu = NULL;
+        win.gone = NULL;
+    }
+
+    // What gpu.close does to the windows' GPU things: freed (the windows
+    // stay; their next draw makes them again).
+    void screens_close(bool alive) {
+        for (size_t i = 0; i < screens.len; i++) screen_free(screens[i], alive);
+    }
+
+    VkSemaphore semaphore_new(void) {
+        VkSemaphoreCreateInfo sci = {};
+        sci.sType = ST_SEMAPHORE_CREATE_INFO;
+        VkSemaphore s = 0;
+        if (vkw.CreateSemaphore(dev, &sci, NULL, &s)) return 0;
+        return s;
+    }
+
+    // The window's Screen (made the first time, and after gpu.close), or
+    // NULL (why_text says why).
+    Screen *screen_of(window.Window *win) {
+        Screen *sc = win.gpu;
+        if (sc && sc.gen == gen && ready) return sc;
+        if (!start()) return NULL;
+        if (!can_draw) {
+            fail("this GPU's Vulkan only computes (no queue that draws)");
+            return NULL;
+        }
+        if (!can_present) {
+            fail("this Vulkan can't show pictures in a window here (no window surfaces or "
+                 "swapchains)");
+            return NULL;
+        }
+        bool fresh = !sc;
+        if (fresh) {
+            sc = c.calloc(1, sizeof(Screen));
+            if (!sc) {
+                fail("no memory");
+                return NULL;
+            }
+        }
+        sc.gen = gen;
+        void *a, *b;
+        unsigned long xid;
+        int kind = window.native(win, &a, &b, &xid);
+        VkResult r = 1;
+        if (kind == 1 && vkw.CreateXlibSurfaceKHR) {
+            VkXlibSurfaceCreateInfoKHR xi = {};
+            xi.sType = ST_XLIB_SURFACE_CREATE_INFO;
+            xi.dpy = a;
+            xi.window = xid;
+            r = vkw.CreateXlibSurfaceKHR(instance, &xi, NULL, &sc.surface);
+        } else if (kind == 2 && vkw.CreateWin32SurfaceKHR) {
+            VkWin32SurfaceCreateInfoKHR wi = {};
+            wi.sType = ST_WIN32_SURFACE_CREATE_INFO;
+            wi.hinstance = a;
+            wi.hwnd = b;
+            r = vkw.CreateWin32SurfaceKHR(instance, &wi, NULL, &sc.surface);
+        }
+        VkBool32 shows = 0;
+        if (!r) vkw.GetPhysicalDeviceSurfaceSupportKHR(phys, family, sc.surface, &shows);
+        sc.got = semaphore_new();
+        bool ok = !r && shows && sc.got;
+        for (uint32_t i = 0; ok && i < MAX_PICTURES; i++) ok = (sc.done[i] = semaphore_new()) != 0;
+        if (!ok) {
+            fail(r ? "the GPU can't show pictures in this window (no surface for it)" :
+                 !shows ? "this GPU's queue can't show pictures in this window" : "the GPU: no semaphores");
+            screen_free(sc, true);
+            if (fresh) c.free(sc);
+            else win.gpu = sc;                   // (dead: tried again at its next use)
+            return NULL;
+        }
+        sc.stale = true;                         // (its pictures: at the first frame)
+        sc.acquired = false;
+        if (fresh) {
+            screens.push(sc);
+            win.gpu = sc;
+            win.gone = screen_gone;
+        }
+        return sc;
+    }
+
+    // Its pictures made (again) at the window's size; none if it has none
+    // (minimized). false: why_text says why.
+    bool chain_make(Screen *sc, window.Window *win) {
+        vk.QueueWaitIdle(queue);
+        VkSurfaceCapabilitiesKHR caps = {};
+        VkResult r = vkw.GetPhysicalDeviceSurfaceCapabilitiesKHR(phys, sc.surface, &caps);
+        if (r) return fail_vk("the GPU: the window's surface", r);
+        uint32_t w = caps.currentExtent.width, h = caps.currentExtent.height;
+        if (w == 0xffffffffu) {                  // (the window's own, within what fits)
+            w = win.w < caps.minImageExtent.width ? caps.minImageExtent.width :
+                win.w > caps.maxImageExtent.width ? caps.maxImageExtent.width : win.w;
+            h = win.h < caps.minImageExtent.height ? caps.minImageExtent.height :
+                win.h > caps.maxImageExtent.height ? caps.maxImageExtent.height : win.h;
+        }
+        sc.win_w = win.w;
+        sc.win_h = win.h;
+        sc.stale = false;
+        if (!w || !h) {                          // minimized: no pictures
+            chain_free(sc);
+            sc.w = sc.h = 0;
+            return true;
+        }
+        VkSurfaceFormatKHR formats[64];
+        uint32_t nf = 64;
+        r = vkw.GetPhysicalDeviceSurfaceFormatsKHR(phys, sc.surface, &nf, formats);
+        if ((r && r != 5) || !nf) return fail("the GPU: the window takes no picture format");
+        // 8 bits each as they are (like gpu.draw's pictures): BGRA, RGBA
+        VkSurfaceFormatKHR pick = formats[0];
+        for (uint32_t i = nf; i-- > 0;) {
+            if (formats[i].format == FORMAT_BGRA8 || formats[i].format == FORMAT_RGBA8) pick = formats[i];
+        }
+        uint32_t count = caps.minImageCount + 1;
+        if (caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
+        if (count > MAX_PICTURES) count = MAX_PICTURES;
+        VkSwapchainCreateInfoKHR ci = {};
+        ci.sType = ST_SWAPCHAIN_CREATE_INFO;
+        ci.surface = sc.surface;
+        ci.minImageCount = count;
+        ci.imageFormat = pick.format;
+        ci.imageColorSpace = pick.colorSpace;
+        ci.imageExtent = (VkExtent2D){w, h};
+        ci.imageArrayLayers = 1;
+        ci.imageUsage = IMAGE_USAGE_COLOR_ATTACHMENT;
+        ci.preTransform = caps.currentTransform;
+        ci.compositeAlpha = COMPOSITE_OPAQUE;
+        for (VkFlags bit = 1; !(caps.supportedCompositeAlpha & ci.compositeAlpha) && bit <= 8; bit <<= 1) {
+            if (caps.supportedCompositeAlpha & bit) ci.compositeAlpha = bit;
+        }
+        ci.presentMode = PRESENT_FIFO;           // (vsync: every GPU has it)
+        ci.clipped = 1;
+        ci.oldSwapchain = sc.chain;
+        VkSwapchainKHR made = 0;
+        r = vkw.CreateSwapchainKHR(dev, &ci, NULL, &made);
+        chain_free(sc);                          // (the old one's things)
+        if (r) return fail_vk("the GPU didn't make the window's pictures", r);
+        sc.chain = made;
+        sc.format = pick.format;
+        sc.w = w;
+        sc.h = h;
+        uint32_t n = MAX_PICTURES;
+        r = vkw.GetSwapchainImagesKHR(dev, sc.chain, &n, sc.images);
+        if (r && r != 5) return fail_vk("the GPU: the window's pictures", r);
+        sc.count = n;
+        for (uint32_t i = 0; i < n; i++) {
+            VkImageViewCreateInfo vci = {};
+            vci.sType = ST_IMAGE_VIEW_CREATE_INFO;
+            vci.image = sc.images[i];
+            vci.viewType = IMAGE_2D;
+            vci.format = sc.format;
+            vci.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+            r = vkd.CreateImageView(dev, &vci, NULL, &sc.views[i]);
+            if (r) {
+                sc.views[i] = 0;
+                return fail_vk("the GPU: a view of the window's picture", r);
+            }
+        }
+        return true;
+    }
+
+    // The frame's picture (once a frame): false if there is none (why_text
+    // empty: minimized; else why).
+    bool frame_begin(Screen *sc, window.Window *win) {
+        if (sc.acquired) return true;
+        if (sc.stale || win.w != sc.win_w || win.h != sc.win_h) {
+            if (!chain_make(sc, win)) return false;
+        }
+        if (!sc.chain) return false;             // (minimized)
+        VkResult r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, sc.got, 0, &sc.image);
+        if (r == VK_OUT_OF_DATE) {               // resized as we asked: again
+            if (!chain_make(sc, win)) return false;
+            if (!sc.chain) return false;
+            r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, sc.got, 0, &sc.image);
+        }
+        if (r == VK_SUBOPTIMAL) {                // (it shows; made again next frame)
+            sc.stale = true;
+            r = 0;
+        }
+        if (r) return fail_vk("the GPU didn't give the window's next picture", r);
+        sc.acquired = true;
+        sc.drawn = false;
+        State *st = state_of(&sc.batch);
+        if (!st) return fail("no memory");
+        st.runs.len = 0;
+        slots_clear(st);
+        st.failed = false;
+        return true;
+    }
+
+    // A window draw's framebuffer (submit_now's picture_make for it): the
+    // frame's picture (and the depth).
+    bool screen_target(Run *run) {
+        Screen *sc = run.screen;
+        int d = run.depth ? 1 : 0;
+        if (d && !sc.depth) {
+            VkImageCreateInfo ici = {};
+            ici.sType = ST_IMAGE_CREATE_INFO;
+            ici.imageType = IMAGE_2D;
+            ici.format = depth_format;
+            ici.extent = (VkExtent3D){sc.w, sc.h, 1};
+            ici.mipLevels = 1;
+            ici.arrayLayers = 1;
+            ici.samples = SAMPLES_1;
+            ici.tiling = TILING_OPTIMAL;
+            ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+            ici.initialLayout = LAYOUT_UNDEFINED;
+            if (!image_make(&ici, ASPECT_DEPTH, &sc.depth, &sc.depth_mem, &sc.depth_view)) return false;
+        }
+        if (!sc.fbs[d][sc.image]) {
+            VkImageView views[2] = {sc.views[sc.image], sc.depth_view};
+            VkFramebufferCreateInfo fci = {};
+            fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
+            fci.renderPass = pass_for(d | 4, sc.format);
+            if (!fci.renderPass) return false;
+            fci.attachmentCount = d ? 2 : 1;
+            fci.pAttachments = views;
+            fci.width = sc.w;
+            fci.height = sc.h;
+            fci.layers = 1;
+            VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &sc.fbs[d][sc.image]);
+            if (r) {
+                sc.fbs[d][sc.image] = 0;
+                return fail_vk("the GPU: no framebuffer for the window", r);
+            }
+        }
+        run.fb = sc.fbs[d][sc.image];
+        return true;
+    }
+
+    int screen_format(const Run *run) {
+        return ((Screen *)run.screen).format;
+    }
+
+    int screen_format_of(void *screen) {
+        return ((Screen *)screen).format;
+    }
+
+    // Has the frame's picture what was drawn there (keep: drawn over it)?
+    bool screen_drawn(void *screen) {
+        Screen *sc = screen;
+        return sc.drawn || sc.shown[sc.image];
+    }
+
+    void screen_note_draw(void *screen) {
+        ((Screen *)screen).drawn = true;
+    }
+
+}
+
+// What clc writes gpu.draw(win, n, corner, { ... }, paint, { ... }) as: a
+// draw into the window's frame (as add_draw into a picture).
+bool draw_window(window.Window *win, const Kernel *kv, const Kernel *kf, size_t n, void **args,
+                 const Draw *settings) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    if (!frame_begin(sc, win)) return why_text[0] == '\0';   // (minimized: nothing to do)
+    return add_draw_to(state_of(&sc.batch), kv, kf, sc.w, sc.h, NULL, sc, n, args, settings);
+}
+
+// The window's frame on the screen (its draws, in order; none: black),
+// waiting for the screen's next refresh. false (gpu.why() says why) if it
+// can't.
+bool show(window.Window *win) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    if (!frame_begin(sc, win)) return why_text[0] == '\0';
+    State *st = state_of(&sc.batch);
+    if (st.failed) {                             // (a draw failed: a black frame, then false)
+        st.runs.len = 0;
+        slots_clear(st);
+    }
+    bool failed = st.failed;
+    char why_then[600];
+    snprintf(why_then, sizeof why_then, "%s", st.why);
+    st.failed = false;
+    if (!sc.drawn || !st.runs.len) {             // a clear only
+        Run run = {};
+        run.draw = true;
+        run.pipe = NO_PIPE;
+        run.screen = sc;
+        run.w = sc.w;
+        run.h = sc.h;
+        run.clear = 0xff000000u;
+        if (!st.runs.len) st.rec_gen = gen;
+        st.runs.push(run);
+    }
+    st.wait_sem = sc.got;
+    st.signal_sem = sc.done[sc.image];
+    bool ok = submit(&sc.batch);
+    st.wait_sem = st.signal_sem = 0;
+    sc.acquired = false;
+    if (!ok) {                                   // (got stays signaled: a new one)
+        vk.QueueWaitIdle(queue);
+        vkw.DestroySemaphore(dev, sc.got, NULL);
+        sc.got = semaphore_new();
+        sc.stale = true;
+        return false;
+    }
+    VkPresentInfoKHR pi = {};
+    pi.sType = ST_PRESENT_INFO;
+    pi.waitSemaphoreCount = 1;
+    pi.pWaitSemaphores = &sc.done[sc.image];
+    pi.swapchainCount = 1;
+    pi.pSwapchains = &sc.chain;
+    pi.pImageIndices = &sc.image;
+    VkResult r = vkw.QueuePresentKHR(queue, &pi);
+    sc.shown[sc.image] = true;
+    ok = wait(&sc.batch);
+    if (r == VK_OUT_OF_DATE || r == VK_SUBOPTIMAL) sc.stale = true;
+    else if (r && ok) ok = fail_vk("the GPU didn't show the window's picture", r);
+    if (ok && failed) {
+        snprintf(why_text, sizeof why_text, "%s", why_then);
+        return false;
+    }
+    return ok;
+}
