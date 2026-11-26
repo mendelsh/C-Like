@@ -48,7 +48,7 @@
 // GPU started, pipelines, values converted), batch.c-l (batches and
 // gpu.run), store.c-l (gpu.store, load, drop), reduce.c-l (gpu.sum, ...),
 // draw.c-l (gpu.draw: triangles into a picture), vulkan_draw.c-l (the
-// part of Vulkan drawing uses).
+// part of Vulkan drawing uses), texture.c-l (gpu.texture, gpu.sample).
 #module gpu
 
 #import std/list
@@ -99,11 +99,23 @@ struct Draw {
 enum Blend { BLEND_NONE = 0, BLEND_ALPHA = 1, BLEND_ADD = 2 };
 enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 
+// A picture on the GPU that GPU code reads (texture.c-l): made by
+// gpu.texture(px, w, h), read with gpu.sample(t, uv) (also on the CPU),
+// given to a function in its { } like a value. Its two settings can be
+// changed on a copy: the GPU reads it as the copy given says.
+struct Texture {
+    uint32_t id;                 // std/gpu's (0: none, gpu.texture failed)
+    uint32_t w, h;               // its size (t.w, t.h in GPU code too)
+    bool nearest;                // the nearest pixel (else smooth: the 4 around it blended)
+    bool repeat;                 // past an edge: again from the other side (else the edge's)
+};
+
 // --- what clc writes a gpu.run call as (not used by hand) ---
 
 // One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
 // back), 2 a const slice (there only), 3 a value (a push constant), 4 a
-// slice's length (a push constant: an 8 / 16-bit slice's, packed there).
+// slice's length (a push constant: an 8 / 16-bit slice's, packed there),
+// 5 a gpu.Texture (a binding: its picture and a sampler).
 // conv (a value, or a slice's items): 0 as it is, 1 an integer of size
 // bytes (size_t, long: its low 4 bytes, little-endian; a slice's come
 // back widened with zeros), 2 a bool (as 4 bytes), 3 a matrix of vec3
@@ -181,6 +193,7 @@ void close(void) {
         for (size_t i = 0; i < stored.len; i++) mem_destroy(&stored[i].on);
     }
     for (size_t i = 0; i < stored.len; i++) c.free(stored[i].leaves);
+    textures_close(ready);                       // (texture.c-l)
     if (ready) {
         if (copy_cmd && copy_gen == gen) {
             vk.DestroyFence(dev, copy_fence, NULL);
@@ -245,6 +258,9 @@ bool sum(void *a, ...);
 bool min(void *a, ...);
 bool max(void *a, ...);
 bool reduce(void *a, ...);
+
+// gpu.texture(px, w, h), gpu.sample(t, uv), gpu.drop_texture(t): in
+// texture.c-l (real functions; in GPU code clc writes gpu.sample as GLSL's).
 
 // gpu.add(&b, n, f, { ... }) (or b.add(n, f, { ... })): clc writes each as
 // add_launch(...) (above), so this never runs. (A body: b.add needs one.)

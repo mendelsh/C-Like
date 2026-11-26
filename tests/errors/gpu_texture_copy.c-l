@@ -1,0 +1,13 @@
+#import std/gpu
+#import std/vec
+void k(size_t i, gpu.Texture t, vec.vec4 out[..]) {
+    gpu.Texture u = t;
+    out[i] = gpu.sample(u, (vec.vec2){0, 0});
+}
+int main() {
+    uint32_t px[1] = {0};
+    gpu.Texture t = gpu.texture(px, 1, 1);
+    vec.vec4 out[1];
+    gpu.run(1, k, {gpu.INDEX, t, out});
+    return 0;
+}

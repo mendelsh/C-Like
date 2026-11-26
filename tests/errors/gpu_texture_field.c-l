@@ -1,0 +1,12 @@
+#import std/gpu
+#import std/vec
+void k(size_t i, gpu.Texture t, float out[..]) {
+    out[i] = t.nearest ? 1.0f : 0.0f;
+}
+int main() {
+    uint32_t px[1] = {0};
+    gpu.Texture t = gpu.texture(px, 1, 1);
+    float out[1];
+    gpu.run(1, k, {gpu.INDEX, t, out});
+    return 0;
+}

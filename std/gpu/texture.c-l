@@ -1,0 +1,228 @@
+// std/gpu: textures, pictures GPU code reads (one module: the folder
+// std/gpu, see gpu.c-l).
+//
+//     gpu.Texture wood = gpu.texture(px, w, h);      // copied to the GPU now (id 0: gpu.why())
+//
+//     vec.vec4 paint(Point p, gpu.Texture t) {
+//         return gpu.sample(t, p.uv);                // the color at (u, v), 0 .. 1
+//     }
+//     gpu.draw(..., paint, {gpu.CORNER, wood});
+//
+//     gpu.drop_texture(wood);                        // frees it (gpu.close does too)
+//
+// px is w x h pixels, each 0xAABBGGRR (std/image's, gpu.draw's), row 0
+// the top. (u, v) is a place on it: u from 0 (its left edge) to 1 (its
+// right), v from 0 (its top) to 1 (its bottom), whatever its size. A copy
+// with .nearest = true reads the nearest pixel (else the 4 around the place
+// blended: smooth); with .repeat = true a place past an edge is the picture
+// again (tiles; else the edge's pixel). In GPU code t.w, t.h are its size.
+// gpu.sample works on the CPU too (the same blending, in C): a pixel
+// function stays a function you can call.
+#module gpu
+
+#import std/list
+#import std/vec
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    // A texture std/gpu has: its picture there, and here (gpu.sample on
+    // the CPU: its own copy).
+    struct Tex {
+        VkImage image;
+        VkDeviceMemory mem;
+        VkImageView view;
+        uint32_t w, h;
+        uint32_t *px;
+        bool used;
+    };
+
+    typedef [Tex]list.List Texs;
+    Texs texs;
+
+    // The samplers (made the first time): nearest (1), repeat (2).
+    VkSampler samplers[4];
+
+    VkSampler sampler_for(int mode) {
+        if (samplers[mode]) return samplers[mode];
+        VkSamplerCreateInfo sci = {};
+        sci.sType = ST_SAMPLER_CREATE_INFO;
+        sci.magFilter = sci.minFilter = mode & 1 ? FILTER_NEAREST : FILTER_LINEAR;
+        sci.addressModeU = sci.addressModeV = sci.addressModeW = mode & 2 ? ADDRESS_REPEAT : ADDRESS_CLAMP;
+        VkResult r = vkd.CreateSampler(dev, &sci, NULL, &samplers[mode]);
+        if (r) {
+            samplers[mode] = 0;
+            fail_vk("the GPU: no sampler for a texture", r);
+        }
+        return samplers[mode];
+    }
+
+    // t's texture, or NULL (none, dropped, from before gpu.close).
+    Tex *tex_of(const Texture *t) {
+        if (!t.id || t.id > texs.len || !texs[t.id - 1].used) return NULL;
+        return &texs[t.id - 1];
+    }
+
+    // What close does to the textures: all freed (alive: the GPU too).
+    void textures_close(bool alive) {
+        for (size_t i = 0; i < texs.len; i++) {
+            Tex *x = &texs[i];
+            if (alive && x.used) {
+                vkd.DestroyImageView(dev, x.view, NULL);
+                vkd.DestroyImage(dev, x.image, NULL);
+                vk.FreeMemory(dev, x.mem, NULL);
+            }
+            c.free(x.px);
+        }
+        texs = list.free(texs);
+        for (int k = 0; k < 4; k++) {
+            if (alive && samplers[k]) vkd.DestroySampler(dev, samplers[k], NULL);
+            samplers[k] = 0;
+        }
+    }
+
+    // A whole number below v (or v).
+    int below(float v) {
+        int i = (int)v;
+        return i - (v < (float)i);
+    }
+
+    // Pixel (x, y) of x as 0 .. 1 floats; past an edge: again (repeat) or
+    // the edge's.
+    vec.vec4 texel(const Tex *x, int px, int py, bool repeat) {
+        int w = (int)x.w, h = (int)x.h;
+        if (repeat) {
+            px = (px % w + w) % w;
+            py = (py % h + h) % h;
+        } else {
+            px = px < 0 ? 0 : px >= w ? w - 1 : px;
+            py = py < 0 ? 0 : py >= h ? h - 1 : py;
+        }
+        uint32_t p = x.px[(size_t)py * x.w + (size_t)px];
+        return (vec.vec4){(float)(p & 255) / 255, (float)(p >> 8 & 255) / 255,
+                          (float)(p >> 16 & 255) / 255, (float)(p >> 24) / 255};
+    }
+
+}
+
+// px (w x h, from the top) as a texture: copied to the GPU now (and kept
+// here, for gpu.sample on the CPU). Its id is 0 if it can't be (gpu.why()
+// says why).
+Texture texture(const uint32_t px[..], size_t w, size_t h) {
+    Texture t = {};
+    why_text[0] = '\0';
+    if (!w || !h || w > 16384 || h > 16384 || px.len != w * h) {
+        snprintf(why_text, sizeof why_text, "gpu.texture: %zu pixels for %zu x %zu (1 to 16384 "
+                 "each side)", px.len, w, h);
+        return t;
+    }
+    if (!start()) return t;
+    Tex x = {};
+    x.w = (uint32_t)w;
+    x.h = (uint32_t)h;
+    x.px = c.malloc(w * h * 4);
+    if (!x.px) {
+        fail("no memory");
+        return t;
+    }
+    memcpy(x.px, px.ptr, w * h * 4);
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = FORMAT_RGBA8;
+    ici.extent = (VkExtent3D){x.w, x.h, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    Mem stage = {};
+    bool ok = image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
+              mem_get(MEM_UP, w * h * 4, &stage) && once_begin();
+    if (ok) {                                    // the pixels there, then readable
+        memcpy(stage.map, px.ptr, w * h * 4);
+        VkImageMemoryBarrier ib = {};
+        ib.sType = ST_IMAGE_MEMORY_BARRIER;
+        ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.oldLayout = LAYOUT_UNDEFINED;
+        ib.newLayout = LAYOUT_TRANSFER_DST;
+        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+        ib.image = x.image;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1,
+                              &ib);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = ici.extent;
+        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, x.image, LAYOUT_TRANSFER_DST, 1, &region);
+        ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.dstAccessMask = ACCESS_SHADER_READ;
+        ib.oldLayout = LAYOUT_TRANSFER_DST;
+        ib.newLayout = LAYOUT_SHADER_READ;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE | PIPE_STAGE_VERTEX |
+                              PIPE_STAGE_FRAGMENT, 0, 0, NULL, 0, NULL, 1, &ib);
+        ok = once_end();
+    }
+    mem_put(&stage);
+    if (!ok) {
+        if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
+        if (x.image) vkd.DestroyImage(dev, x.image, NULL);
+        if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
+        c.free(x.px);
+        return t;
+    }
+    x.used = true;
+    size_t at = texs.len;                        // (a dropped one's place, else a new one)
+    for (size_t i = 0; i < texs.len; i++) {
+        if (!texs[i].used) {
+            at = i;
+            break;
+        }
+    }
+    if (at == texs.len) texs.push(x);
+    else texs[at] = x;
+    t.id = (uint32_t)at + 1;
+    t.w = x.w;
+    t.h = x.h;
+    return t;
+}
+
+// Frees t's texture (waiting for the GPU first). Its copies (and t) are
+// no good after.
+void drop_texture(Texture t) {
+    Tex *x = tex_of(&t);
+    if (!x) return;
+    if (ready) {
+        vk.QueueWaitIdle(queue);
+        vkd.DestroyImageView(dev, x.view, NULL);
+        vkd.DestroyImage(dev, x.image, NULL);
+        vk.FreeMemory(dev, x.mem, NULL);
+    }
+    c.free(x.px);
+    *x = (Tex){};
+}
+
+// The color of t at (u, v) (0 .. 1 each: red, green, blue, alpha), as the
+// GPU reads it: smooth (the 4 pixels around it blended) or the nearest;
+// repeated or the edge's past an edge. (On the CPU; in GPU code clc writes
+// it as GLSL's textureLod.) A texture that isn't there: all 0.
+vec.vec4 sample(Texture t, vec.vec2 uv) {
+    Tex *x = tex_of(&t);
+    if (!x || !x.px) return (vec.vec4){0, 0, 0, 0};
+    float fx = uv.x * (float)x.w, fy = uv.y * (float)x.h;
+    if (t.nearest) return texel(x, below(fx), below(fy), t.repeat);
+    fx -= 0.5f;                                  // (pixel centers at .5)
+    fy -= 0.5f;
+    int x0 = below(fx), y0 = below(fy);
+    float ax = fx - (float)x0, ay = fy - (float)y0;
+    vec.vec4 a = texel(x, x0, y0, t.repeat), b = texel(x, x0 + 1, y0, t.repeat);
+    vec.vec4 c2 = texel(x, x0, y0 + 1, t.repeat), d = texel(x, x0 + 1, y0 + 1, t.repeat);
+    vec.vec4 top = a + (b - a) * ax, bottom = c2 + (d - c2) * ax;
+    return top + (bottom - top) * ay;
+}

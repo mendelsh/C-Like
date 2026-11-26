@@ -199,8 +199,10 @@ static {
         unsigned char push[128];
         unsigned push_size;
         uint32_t local[3];           // its group's size
-        uint32_t nb;                 // its buffers: slots slot[0 .. nb - 1]
-        uint32_t slot[32];
+        uint32_t nb;                 // its bindings: slots slot[0 .. nb - 1], or a texture
+        uint32_t slot[32];           // (TEX_SLOT: texs[tex[b]] with samplers[mode[b]])
+        uint32_t tex[32];
+        unsigned char mode[32];
         bool draw;                   // a gpu.draw: into the picture (slot pic), w x h
         uint32_t pic, w, h;
         uint32_t clear;              // (gpu.Draw's settings)
@@ -216,6 +218,8 @@ static {
 
     typedef [Slot]list.List Slots;
     typedef [Run]list.List Runs;
+
+    #define TEX_SLOT 0xffffffffu
 
     // What a Batch has (Batch.state).
     struct State {
@@ -351,6 +355,20 @@ static {
                 }
                 continue;
             }
+            if (pa.kind == 5) {                  // a texture: its picture and sampler
+                if (run.nb >= 32) return fail("more than 32 slices and textures in one gpu.run");
+                const Texture *t = args[pa.arg];
+                if (!tex_of(t)) {
+                    return fail("a gpu.Texture that isn't there (gpu.texture failed, or it was "
+                                "dropped, or made before gpu.close)");
+                }
+                run.slot[run.nb] = TEX_SLOT;
+                run.tex[run.nb] = t.id - 1;
+                run.mode[run.nb] = (unsigned char)((t.nearest ? 1 : 0) | (t.repeat ? 2 : 0));
+                if (!sampler_for(run.mode[run.nb])) return false;
+                run.nb++;
+                continue;
+            }
             if (pa.kind != 1 && pa.kind != 2) continue;
             if (run.nb >= 32) return fail("more than 32 slices in one gpu.run");
             int at = slot_for(st, args[pa.arg], pa);
@@ -420,9 +438,12 @@ static {
             if (!picture_make(&st.runs[i])) return false;
         }
         // a descriptor set per run (its buffers)
-        uint32_t total = 0, with = 0;
+        uint32_t total = 0, images = 0, with = 0;
         for (size_t i = 0; i < st.runs.len; i++) {
-            total += st.runs[i].nb;
+            for (uint32_t b = 0; b < st.runs[i].nb; b++) {
+                if (st.runs[i].slot[b] == TEX_SLOT) images++;
+                else total++;
+            }
             with += st.runs[i].nb > 0;
         }
         VkDescriptorSet sets[64];
@@ -432,14 +453,13 @@ static {
         }
         if (!set_of) return fail("no memory");
         if (with) {
-            VkDescriptorPoolSize size = {};
-            size.type = DESCRIPTOR_STORAGE_BUFFER;
-            size.descriptorCount = total;
+            VkDescriptorPoolSize sizes[2] = {{DESCRIPTOR_STORAGE_BUFFER, total},
+                                             {DESCRIPTOR_IMAGE_SAMPLER, images}};
             VkDescriptorPoolCreateInfo dpi = {};
             dpi.sType = ST_DESCRIPTOR_POOL_CREATE_INFO;
             dpi.maxSets = with;
-            dpi.poolSizeCount = 1;
-            dpi.pPoolSizes = &size;
+            dpi.poolSizeCount = total && images ? 2 : 1;
+            dpi.pPoolSizes = total ? &sizes[0] : &sizes[1];
             r = vk.CreateDescriptorPool(dev, &dpi, NULL, &st.dpool);
             if (r) return fail_vk("the GPU: no descriptor pool", r);
         }
@@ -455,8 +475,22 @@ static {
             r = vk.AllocateDescriptorSets(dev, &dsa, &set_of[si]);
             if (r) return fail_vk("the GPU: no descriptor set", r);
             VkDescriptorBufferInfo infos[32];
+            VkDescriptorImageInfo image_infos[32];
             VkWriteDescriptorSet writes[32];
             for (uint32_t b = 0; b < run.nb; b++) {
+                if (run.slot[b] == TEX_SLOT) {   // a texture: its view, its sampler
+                    image_infos[b] = (VkDescriptorImageInfo){samplers[run.mode[b]],
+                                                             texs[run.tex[b]].view, LAYOUT_SHADER_READ};
+                    VkWriteDescriptorSet w = {};
+                    w.sType = ST_WRITE_DESCRIPTOR_SET;
+                    w.dstSet = set_of[si];
+                    w.dstBinding = b;
+                    w.descriptorCount = 1;
+                    w.descriptorType = DESCRIPTOR_IMAGE_SAMPLER;
+                    w.pImageInfo = &image_infos[b];
+                    writes[b] = w;
+                    continue;
+                }
                 VkDescriptorBufferInfo bi = {};
                 Slot *sl = &st.slots[run.slot[b]];
                 bi.buffer = sl.on.buf;
@@ -613,7 +647,9 @@ static {
     VkFence copy_fence;
     unsigned copy_gen;
 
-    bool copy_now(VkBuffer from, VkBuffer to, size_t bytes) {
+    // A one-time command buffer (copy_cmd), begun; once_end submits it and
+    // waits. (gpu.store / load's copies, gpu.texture's upload.)
+    bool once_begin(void) {
         VkResult r;
         if (!copy_cmd || copy_gen != gen) {
             VkCommandBufferAllocateInfo cai = {};
@@ -637,16 +673,11 @@ static {
         cbi.sType = ST_COMMAND_BUFFER_BEGIN_INFO;
         cbi.flags = BEGIN_ONE_TIME;
         r = vk.BeginCommandBuffer(copy_cmd, &cbi);
-        if (r) return fail_vk("the GPU: no commands", r);
-        VkBufferCopy bc = {0, 0, bytes};
-        vk.CmdCopyBuffer(copy_cmd, from, to, 1, &bc);
-        VkMemoryBarrier mb = {};
-        mb.sType = ST_MEMORY_BARRIER;
-        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
-        mb.dstAccessMask = ACCESS_HOST_READ | ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
-        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST | PIPE_STAGE_COMPUTE, 0, 1,
-                              &mb, 0, NULL, 0, NULL);
-        r = vk.EndCommandBuffer(copy_cmd);
+        return !r || fail_vk("the GPU: no commands", r);
+    }
+
+    bool once_end(void) {
+        VkResult r = vk.EndCommandBuffer(copy_cmd);
         if (r) return fail_vk("the GPU: the commands didn't end", r);
         VkSubmitInfo sub = {};
         sub.sType = ST_SUBMIT_INFO;
@@ -656,8 +687,20 @@ static {
         if (r) return fail_vk("the GPU didn't take the copy", r);
         r = vk.WaitForFences(dev, 1, &copy_fence, 1, ~(uint64_t)0);
         vk.ResetFences(dev, 1, &copy_fence);
-        if (r) return fail_vk("the GPU didn't finish the copy (lost?)", r);
-        return true;
+        return !r || fail_vk("the GPU didn't finish the copy (lost?)", r);
+    }
+
+    bool copy_now(VkBuffer from, VkBuffer to, size_t bytes) {
+        if (!once_begin()) return false;
+        VkBufferCopy bc = {0, 0, bytes};
+        vk.CmdCopyBuffer(copy_cmd, from, to, 1, &bc);
+        VkMemoryBarrier mb = {};
+        mb.sType = ST_MEMORY_BARRIER;
+        mb.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        mb.dstAccessMask = ACCESS_HOST_READ | ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST | PIPE_STAGE_COMPUTE, 0, 1,
+                              &mb, 0, NULL, 0, NULL);
+        return once_end();
     }
 
     // The stored slice's items between here and there (there: here to the

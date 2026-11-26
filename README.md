@@ -231,6 +231,11 @@ uint32_t img[w * h];                               // RGBA (0xAABBGGRR), row 0 t
 gpu.draw({w, h}, img, n, corner, {gpu.INDEX, p, c}, paint, {gpu.CORNER});  // n / 3 triangles
 gpu.draw(..., (gpu.Draw){.clear = 0xff000000, .depth = true, .keep = false,
                          .blend = gpu.BLEND_ALPHA, .shape = gpu.LINES});      // settings (0: default)
+
+gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0: gpu.why())
+vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1
+gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set on a copy
+gpu.drop_texture(t);                               // gpu.sample works on the CPU too
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,
@@ -243,7 +248,7 @@ arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
 arrays; generic functions work (`[double]f` to pick one).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw) and `examples/cube.c-l`: whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l` and `examples/cube.c-l`: whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
 `gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
 both functions can be generic (`[float]corner`, or worked out from the `{ }` and `gpu.CORNER`);

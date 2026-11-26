@@ -1,0 +1,117 @@
+// needs: gpu
+// Textures: a 4 x 4 picture drawn over a 64 x 64 one (each pixel's
+// (u, v) blended from the corners), read smooth, then nearest and
+// repeated twice; each pixel checked against gpu.sample on the CPU (the
+// pixel function called there). A gpu.run that samples and reads t.w,
+// t.h. A texture that isn't there, and a wrong size.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Corner {
+    gpu.Place at;
+    vec.vec2 uv;
+};
+
+// the whole picture: two triangles; (u, v) from (0, 0) at the top left
+// to (scale, scale) at the bottom right
+const float xs[6] = {-1, 1, 1, -1, 1, -1};
+const float ys[6] = {1, 1, -1, 1, -1, -1};
+
+Corner corner(size_t i, float scale) {
+    Corner c = {};
+    c.at = (gpu.Place){xs[i], ys[i], 0, 1};
+    c.uv = (vec.vec2){(xs[i] + 1) / 2 * scale, (1 - ys[i]) / 2 * scale};
+    return c;
+}
+
+vec.vec4 paint(Corner c, gpu.Texture t) {
+    return gpu.sample(t, c.uv);
+}
+
+void probe(size_t i, const vec.vec2 uv[..], gpu.Texture t, vec.vec4 out[..], uint32_t size[..]) {
+    out[i] = gpu.sample(t, uv[i]);
+    if (i == 0) size[0] = t.w * 1000 + t.h;
+}
+
+enum { W = 64, H = 64 };
+
+// The CPU's color (paint, called here) for pixel (x, y): its center's (u, v).
+uint32_t cpu_pixel(int x, int y, gpu.Texture t, float scale) {
+    Corner c = {};
+    c.uv = (vec.vec2){(x + 0.5f) / W * scale, (y + 0.5f) / H * scale};
+    vec.vec4 v = paint(c, t);
+    uint32_t p = 0;
+    for (int k = 0; k < 4; k++) {
+        float f = v[k] * 255 + 0.5f;
+        p |= (uint32_t)(f < 0 ? 0 : f > 255 ? 255 : f) << (8 * k);
+    }
+    return p;
+}
+
+// How far two pixels are (their bytes' largest difference).
+int apart(uint32_t a, uint32_t b) {
+    int most = 0;
+    for (int k = 0; k < 4; k++) {
+        int d = (int)(a >> (8 * k) & 255) - (int)(b >> (8 * k) & 255);
+        if (d < 0) d = -d;
+        if (d > most) most = d;
+    }
+    return most;
+}
+
+int main() {
+    uint32_t px[16];
+    for (uint32_t i = 0; i < 16; i++) {
+        px[i] = (i * 60 & 255) | ((255 - i * 16) & 255) << 8 | (i % 4 * 85) << 16 | 0xffu << 24;
+    }
+    gpu.Texture t = gpu.texture(px, 4, 4);
+    printf("texture: id %u, %u x %u %s\n", t.id, t.w, t.h, gpu.why());
+    static uint32_t img[W * H];
+    gpu.Texture modes[2] = {t, t};
+    modes[1].nearest = true;
+    modes[1].repeat = true;
+    float scales[2] = {1, 2};
+    for (int m = 0; m < 2; m++) {
+        bool ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, scales[m]}, paint, {gpu.CORNER, modes[m]});
+        int most = 0, off = 0;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int d = apart(img[y * W + x], cpu_pixel(x, y, modes[m], scales[m]));
+                if (d > most) most = d;
+                off += d > 2;
+            }
+        }
+        printf("%s: %s\n", m ? "nearest, repeated twice" : "smooth",
+               !ok ? gpu.why() : off ? "DIFFERENT" : "the GPU's = the CPU's (within 2 of 255)");
+        if (off) printf("    %d pixels off, at most %d of 255\n", off, most);
+    }
+
+    // a gpu.run that samples (u, v) places, and t's size there
+    vec.vec2 uv[5] = {{0, 0}, {0.5f, 0.5f}, {0.3f, 0.9f}, {1, 1}, {-0.2f, 0.1f}};
+    vec.vec4 got[5] = {};
+    uint32_t size[1] = {0};
+    bool ok = gpu.run(5, probe, {gpu.INDEX, uv, t, got, size});
+    int most = 0;
+    for (int i = 0; i < 5; i++) {
+        vec.vec4 want = gpu.sample(t, uv[i]);
+        for (int k = 0; k < 4; k++) {
+            float d = got[i][k] - want[k];
+            int e = (int)((d < 0 ? -d : d) * 255 + 0.5f);
+            if (e > most) most = e;
+        }
+    }
+    printf("gpu.run: %s, size %u\n", !ok ? gpu.why() :
+           most <= 2 ? "the GPU's = the CPU's (within 2 of 255)" : "DIFFERENT", size[0]);
+    vec.vec4 mid = gpu.sample(t, (vec.vec2){0.5f, 0.5f});
+    printf("the middle on the CPU: %.3f %.3f %.3f %.3f\n", mid.x, mid.y, mid.z, mid.w);
+
+    // not there: dropped; a wrong size
+    gpu.drop_texture(t);
+    ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, 1.0f}, paint, {gpu.CORNER, t});
+    printf("dropped: %d (%s)\n", ok, gpu.why());
+    gpu.Texture bad = gpu.texture(px, 5, 4);
+    printf("wrong size: id %u (%s)\n", bad.id, gpu.why());
+    gpu.close();
+    return 0;
+}

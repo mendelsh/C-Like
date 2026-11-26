@@ -1,0 +1,83 @@
+// examples/texture: a texture (a small picture the GPU reads) drawn on a
+// square, twice: smooth on the left (the pixels around each place
+// blended), nearest on the right (blocks). Saves texture.bmp. Give a BMP
+// file to draw it instead of the built-in 8 x 8 one: ./texture photo.bmp
+//
+//     make examples && cd examples && ./texture
+#import std/gpu
+#import std/vec
+#import std/image
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+struct Point {
+    gpu.Place at;
+    vec.vec2 uv;                 // the place on the texture: (0, 0) top left, (1, 1) bottom right
+};
+
+// A square from x0 to x1 (and y -0.9 to 0.9): corners 0 1 2 and 0 2 3.
+Point corner(size_t i, float x0, float x1) {
+    size_t k = i < 3 ? i : i == 3 ? 0 : i - 2;
+    float u = k == 1 || k == 2 ? 1.0f : 0.0f, v = k >= 2 ? 1.0f : 0.0f;
+    Point p;
+    p.at = (gpu.Place){x0 + (x1 - x0) * u, 0.9f - 1.8f * v, 0, 1};
+    p.uv = (vec.vec2){u, v};
+    return p;
+}
+
+// Each pixel's color: the texture's at its (u, v).
+vec.vec4 paint(Point p, gpu.Texture t) {
+    return gpu.sample(t, p.uv);
+}
+
+int main(int argc, char **argv) {
+    // the picture: a BMP file, or 8 x 8 squares of four colors
+    size_t w = 8, h = 8;
+    uint32_t own[64];
+    uint32_t px[..] = own[0..64];
+    uint32_t loaded[..] = {};
+    if (argc > 1) {
+        loaded = image.load_bmp(str_of(argv[1]), &w, &h);
+        if (!loaded.ptr) {
+            printf("couldn't read %s (a 24 or 32-bit BMP)\n", argv[1]);
+            return 1;
+        }
+        px = loaded;
+    } else {
+        static const uint32_t colors[4] = {0xff3050e0, 0xff30c0f0, 0xff40b040, 0xffe0e0e0};
+        for (size_t y = 0; y < 8; y++) {
+            for (size_t x = 0; x < 8; x++) own[y * 8 + x] = colors[(x + y) % 4];
+        }
+    }
+    gpu.Texture smooth = gpu.texture(px, w, h);
+    mem.free(loaded.ptr);
+    if (!smooth.id) {
+        printf("no texture: %s\n", gpu.why());
+        return 1;
+    }
+    gpu.Texture blocks = smooth;                 // the same picture, read another way
+    blocks.nearest = true;
+
+    enum { W = 640, H = 320 };
+    static uint32_t img[W * H];
+    gpu.Draw first = {.clear = 0xff202020}, then = {.keep = true};
+    bool ok = gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, -0.95f, -0.05f}, paint, {gpu.CORNER, smooth},
+                       first) &&
+              gpu.draw({W, H}, img, 6, corner, {gpu.INDEX, 0.05f, 0.95f}, paint, {gpu.CORNER, blocks},
+                       then);
+    if (!ok) {
+        printf("no GPU drawing: %s\n", gpu.why());
+        return 1;
+    }
+    const char name[..] = "texture.bmp";
+    printf("%s\n", image.save_bmp(name, img, W, H) ? "saved texture.bmp" : "couldn't save it");
+    gpu.drop_texture(smooth);
+    gpu.close();
+    return 0;
+}
+
+// A C string as a slice (no '\0').
+const char[..] str_of(const char *s) {
+    return s[0..strlen(s)];
+}

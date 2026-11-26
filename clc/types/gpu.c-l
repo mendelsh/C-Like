@@ -298,6 +298,10 @@ static {
             return;
         }
         if (gpu_builtin_module(m)) return;           // the GPU has these
+        if (m.in_std && str.eq(m.module, "gpu") && item.kind == ast.FUNC &&
+            str.eq(m.tokens[item.name].text, "sample")) {
+            return;                                  // gpu.sample: GLSL's textureLod
+        }
         ast.Node *func = item.kind == ast.GENERIC_DEF && item.kids.len ? item.kids[0] : item;
         // a declaration: C's library; also a header's function with a body
         // (Windows' stdio.h has printf inline)
@@ -336,6 +340,11 @@ static {
                     Type *ty = d.names[k].type;
                     size_t nt = d.names[k].name;
                     if (nt == NO_TOKEN || (ty && ty.kind == TY_FUNC)) continue;
+                    if (gl_is_texture(ty)) {
+                        gpu_name_error(c, g, nt, "a gpu.Texture variable (GPU code takes a "
+                                       "texture as a parameter and uses it there: it can't be copied)");
+                        return;
+                    }
                     const char *p = gpu_type_problem(ty, false);
                     if (p) {
                         gpu_name_error(c, g, nt, p);
@@ -519,7 +528,7 @@ static {
                 tt_add(head, ")");
             } else {
                 tt_add(head, "sizeof(");
-                tt_type(head, args[k].kind == 3 ? pt : r.elem);
+                tt_type(head, args[k].kind == 3 || args[k].kind == 5 ? pt : r.elem);
                 tt_add(head, ")");
             }
             tt_add(head, ", ");

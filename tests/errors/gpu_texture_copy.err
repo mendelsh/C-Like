@@ -1,0 +1,2 @@
+tests/errors/gpu_texture_copy.c-l:4:17: error: can't run on the GPU: u is a gpu.Texture variable (GPU code takes a texture as a parameter and uses it there: it can't be copied)
+tests/errors/gpu_texture_copy.c-l:11:5: note: on the GPU because of this gpu.run: k

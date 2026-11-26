@@ -1,0 +1,2 @@
+tests/errors/gpu_texture_field.c-l:4:16: error: can't run on the GPU: .nearest of a gpu.Texture: GPU code has its .w and .h only (.nearest and .repeat are set on the copy given to gpu.run or gpu.draw)
+tests/errors/gpu_texture_field.c-l:10:5: note: on the GPU because of this gpu.run: k

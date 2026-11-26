@@ -120,6 +120,14 @@ static {
         return false;
     }
 
+    // Is t std/gpu's Texture (a sampler2D in GLSL: given, not copied)?
+    bool gl_is_texture(const Type *t) {
+        Type *r = real(t);
+        return r && r.kind == TY_BASE && r.def_file && r.def_file.in_std &&
+               str.eq(r.def_file.module, "gpu") && r.def_tok != NO_TOKEN &&
+               str.eq(r.def_file.tokens[r.def_tok].text, "Texture");
+    }
+
     // One kernel's GLSL being written.
     struct Glsl {
         GpuCheck c;                      // errors (and the chain of calls)
@@ -553,6 +561,10 @@ static {
         if (!t) {
             gl_error(g, f, tok, "a type clc can't work out here");
             return false;
+        }
+        if (gl_is_texture(t)) {                  // gpu.Texture: GLSL's own
+            b.add("sampler2D");
+            return true;
         }
         Type *r = real(t);
         if (r && r.kind == TY_BASE && r.base == T_VOID) {
@@ -1350,6 +1362,15 @@ static {
                 g.has_wait = true;
             }
             b.add("cl_wait_group()");
+            return;
+        }
+        if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "sample") &&
+            args.len == 2) {                     // gpu.sample(t, uv): no mipmaps, level 0
+            b.add("textureLod(");
+            gl_expr(g, t, args[0], b);
+            b.add(", ");
+            gl_expr(g, t, args[1], b);
+            b.add(", 0.0)");
             return;
         }
         if (m.in_std && str.eq(m.module, "atomic")) {      // atomic.add(&a[i], v)
@@ -2326,6 +2347,20 @@ static {
         }
         case ast.MEMBER: {
             str.Str f = t.toks[n.name].text;
+            if (gl_is_texture(gl_et(t, n.kids[0]))) {     // t.w, t.h: its size
+                if (!str.eq(f, "w") && !str.eq(f, "h")) {
+                    char what[300];
+                    snprintf(what, sizeof what, ".%.*s of a gpu.Texture: GPU code has its .w and .h "
+                             "only (.nearest and .repeat are set on the copy given to gpu.run or "
+                             "gpu.draw)", (int)f.len, f.ptr);
+                    gl_error(g, t.f, n.name, what);
+                    return;
+                }
+                b.add("uint(textureSize(");
+                gl_expr(g, t, n.kids[0], b);
+                b.add(str.eq(f, "w") ? ", 0).x)" : ", 0).y)");
+                return;
+            }
             size_t bp = gl_bound_param(g, t, n.kids[0]);
             if (bp != NO_TOKEN && str.eq(f, "len")) {     // a helper's slice: its own length
                 b.add("cl_n_");
@@ -3393,6 +3428,20 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             if (is_int) args.add("int(");
             args.add(str.from_c(at[axis[k]]));
             if (is_int) args.push(')');
+            continue;
+        }
+        if (gl_is_texture(pt)) {                 // a texture: a binding, given by name
+            info.kind = 5;
+            args_out.push(info);
+            str.Str pn = m.tokens[p].text;
+            bufs.add("layout(binding = ");
+            bufs.add_uint(binding++);
+            bufs.add(") uniform sampler2D v_");
+            bufs.add(pn);
+            bufs.add(";\n");
+            if (args.len) args.add(", ");
+            args.add("v_");
+            args.add(pn);
             continue;
         }
         if (r && r.kind == TY_SLICE) {           // a buffer (not an argument)

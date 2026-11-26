@@ -289,6 +289,8 @@ static {
         DRAW_FN(CmdDraw);
         DRAW_FN(CmdCopyImageToBuffer);
         DRAW_FN(CmdCopyBufferToImage);
+        DRAW_FN(CreateSampler);
+        DRAW_FN(DestroySampler);
         // the depth's format: 32-bit floats where the GPU draws into them
         vkd.GetPhysicalDeviceFormatProperties =
             (PfnGetPhysicalDeviceFormatProperties)vk.GetInstanceProcAddr(instance,
@@ -315,6 +317,19 @@ static {
             if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & want) == want) return (int)i;
         }
         return -1;
+    }
+
+    // Each of k's bindings' descriptor type (its slices: storage buffers;
+    // its textures: an image and a sampler), in order, into types from at
+    // (32 at most kept); the count after them.
+    uint32_t binding_types(const Kernel *k, int *types, uint32_t at) {
+        for (int a = 0; a < k.count; a++) {
+            int kind = k.params[a].kind;
+            if (kind != 1 && kind != 2 && kind != 5) continue;
+            if (at < 32) types[at] = kind == 5 ? DESCRIPTOR_IMAGE_SAMPLER : DESCRIPTOR_STORAGE_BUFFER;
+            at++;
+        }
+        return at;
     }
 
     // Kernel k's code as a shader module.
@@ -344,18 +359,19 @@ static {
         Pipe p = {};
         p.spirv = k.spirv[0];                    // (its first string: static)
         p.len = k.spirv_len;
-        for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
+        int types[32];
+        p.buffers = binding_types(k, types, 0);
+        if (p.buffers > 32) {
+            fail("more than 32 slices and textures in one gpu.run");
+            return NULL;
+        }
         if (!module_for(k, &p.module)) return NULL;
         VkResult r;
         VkDescriptorSetLayoutBinding binds[32];
-        if (p.buffers > 32) {
-            fail("more than 32 slices in one gpu.run");
-            return NULL;
-        }
         for (uint32_t b = 0; b < p.buffers; b++) {
             VkDescriptorSetLayoutBinding one = {};
             one.binding = b;
-            one.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+            one.descriptorType = types[b];
             one.descriptorCount = 1;
             one.stageFlags = STAGE_COMPUTE;
             binds[b] = one;

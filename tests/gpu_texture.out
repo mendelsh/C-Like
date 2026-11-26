@@ -1,0 +1,7 @@
+texture: id 1, 4 x 4 
+smooth: the GPU's = the CPU's (within 2 of 255)
+nearest, repeated twice: the GPU's = the CPU's (within 2 of 255)
+gpu.run: the GPU's = the CPU's (within 2 of 255), size 4004
+the middle on the CPU: 0.259 0.529 0.500 1.000
+dropped: 0 (a gpu.Texture that isn't there (gpu.texture failed, or it was dropped, or made before gpu.close))
+wrong size: id 0 (gpu.texture: 16 pixels for 5 x 4 (1 to 16384 each side))

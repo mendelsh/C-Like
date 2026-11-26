@@ -15,6 +15,34 @@ static {
     typedef uint64_t VkImageView;
     typedef uint64_t VkRenderPass;
     typedef uint64_t VkFramebuffer;
+    typedef uint64_t VkSampler;
+
+    struct VkSamplerCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        int magFilter;
+        int minFilter;
+        int mipmapMode;
+        int addressModeU;
+        int addressModeV;
+        int addressModeW;
+        float mipLodBias;
+        VkBool32 anisotropyEnable;
+        float maxAnisotropy;
+        VkBool32 compareEnable;
+        int compareOp;
+        float minLod;
+        float maxLod;
+        int borderColor;
+        VkBool32 unnormalizedCoordinates;
+    };
+
+    struct VkDescriptorImageInfo {
+        VkSampler sampler;
+        VkImageView imageView;
+        int imageLayout;
+    };
 
     struct VkImageCreateInfo {
         int sType;
@@ -402,6 +430,14 @@ static {
     #define TOPOLOGY_POINTS 0
     #define TOPOLOGY_LINES 1
     #define QUEUE_IGNORED (~0u)
+    #define ST_SAMPLER_CREATE_INFO 31
+    #define DESCRIPTOR_IMAGE_SAMPLER 1           // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    #define IMAGE_USAGE_SAMPLED 0x4u
+    #define LAYOUT_SHADER_READ 5
+    #define FILTER_NEAREST 0
+    #define FILTER_LINEAR 1
+    #define ADDRESS_REPEAT 0
+    #define ADDRESS_CLAMP 2                      // (to the edge)
     #define ACCESS_MEMORY_READ 0x8000u
     #define ACCESS_MEMORY_WRITE 0x10000u
 
@@ -431,6 +467,8 @@ static {
     typedef void (*PfnCmdCopyBufferToImage)(VkCommandBuffer, VkBuffer, VkImage, int, uint32_t,
                                             const VkBufferImageCopy *);
     typedef void (*PfnGetPhysicalDeviceFormatProperties)(VkPhysicalDevice, int, VkFormatProperties *);
+    typedef VkResult (*PfnCreateSampler)(VkDevice, const VkSamplerCreateInfo *, const void *, VkSampler *);
+    typedef void (*PfnDestroySampler)(VkDevice, VkSampler, const void *);
 
     // The device's drawing functions (vkd), loaded with the rest.
     struct VkDraw {
@@ -453,6 +491,8 @@ static {
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PfnCmdCopyBufferToImage CmdCopyBufferToImage;
         PfnGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;   // (the instance's)
+        PfnCreateSampler CreateSampler;
+        PfnDestroySampler DestroySampler;
     };
 
 }

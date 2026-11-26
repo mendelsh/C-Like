@@ -132,10 +132,10 @@ static {
         p.len = kv.spirv_len;
         p.spirv2 = kf.spirv[0];
         p.len2 = kf.spirv_len;
-        for (int a = 0; a < kv.count; a++) p.buffers += kv.params[a].kind == 1 || kv.params[a].kind == 2;
-        for (int a = 0; a < kf.count; a++) p.buffers += kf.params[a].kind == 1 || kf.params[a].kind == 2;
+        int types[32];
+        p.buffers = binding_types(kf, types, binding_types(kv, types, 0));
         if (p.buffers > 32) {
-            fail("more than 32 slices in one gpu.draw");
+            fail("more than 32 slices and textures in one gpu.draw");
             return NULL;
         }
         bool ok = false;
@@ -153,7 +153,7 @@ static {
         for (uint32_t b = 0; b < p.buffers; b++) {
             VkDescriptorSetLayoutBinding one = {};
             one.binding = b;
-            one.descriptorType = DESCRIPTOR_STORAGE_BUFFER;
+            one.descriptorType = types[b];
             one.descriptorCount = 1;
             one.stageFlags = STAGE_VERTEX | STAGE_FRAGMENT;
             binds[b] = one;
