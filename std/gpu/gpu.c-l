@@ -46,10 +46,13 @@
 // static names): gpu.c-l (this: what clc writes the calls as, why,
 // device, close), vulkan.c-l (the part of Vulkan used), device.c-l (the
 // GPU started, pipelines, values converted), batch.c-l (batches and
-// gpu.run), store.c-l (gpu.store, load, drop), reduce.c-l (gpu.sum, ...).
+// gpu.run), store.c-l (gpu.store, load, drop), reduce.c-l (gpu.sum, ...),
+// draw.c-l (gpu.draw: triangles into a picture), vulkan_draw.c-l (the
+// part of Vulkan drawing uses).
 #module gpu
 
 #import std/list
+#import std/vec
 #import c
 #include <stddef.h>
 #include <stdio.h>
@@ -62,7 +65,7 @@
 // Where the item's index goes in gpu.run's { } (X: the same as INDEX;
 // Y, Z: 2D, 3D: gpu.run({w, h}, f, {gpu.X, gpu.Y, ...})). Only there: clc
 // says so elsewhere.
-enum Place {
+enum Arg {
     INDEX = -2000001,
     X = -2000001,
     Y = -2000002,
@@ -73,7 +76,14 @@ enum Place {
     LOCAL_Z = -2000006,
     GROUP_MEM = -2000007,        // a slice parameter: the group's own memory
     ALONE = -2000008,            // a plain CPU call's last argument: a group of one
+    CORNER = -2000009,           // gpu.draw's pixel function: the corners' values, blended
 };
+
+// gpu.draw's place of a corner (the corner function gives it: a struct
+// with one, or just one): x, y from -1 to 1 across the picture (y up), z
+// the depth (0 .. 1), w what the GPU divides x, y, z by (perspective;
+// 1 in 2D). In the pixel function: the pixel's place (x, y in pixels).
+typedef vec.vec4 Place;
 
 // --- what clc writes a gpu.run call as (not used by hand) ---
 
@@ -168,7 +178,10 @@ void close(void) {
             vk.DestroyPipelineLayout(dev, pipes[i].layout, NULL);
             vk.DestroyDescriptorSetLayout(dev, pipes[i].set_layout, NULL);
             vk.DestroyShaderModule(dev, pipes[i].module, NULL);
+            if (pipes[i].module2) vk.DestroyShaderModule(dev, pipes[i].module2, NULL);
         }
+        if (draw_pass) vkd.DestroyRenderPass(dev, draw_pass, NULL);
+        draw_pass = 0;
         vk.DestroyCommandPool(dev, pool, NULL);
         vk.DestroyDevice(dev, NULL);
     }
@@ -194,6 +207,10 @@ void wait_group(void) {
 // gpu.run(n, f, { ... }), gpu.run({w, h}, ...), gpu.run({w, h, d}, ...):
 // clc writes each call as launch(...) (above).
 bool run(size_t n, ...);
+
+// gpu.draw({w, h}, img, n, corner, { ... }, paint, { ... }): clc writes
+// it as draw_now (draw.c-l).
+bool draw(size_t w, ...);
 
 // gpu.store(a), gpu.load(a), gpu.drop(a): clc writes them as store_now,
 // load_now, drop_now (above).

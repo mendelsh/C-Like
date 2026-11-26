@@ -42,6 +42,8 @@ static {
     bool staging;
     typedef [Pipe]list.List Pipes;       // (a [ ] first would start a generic)
     Pipes pipes;
+    VkDraw vkd;                  // the drawing functions
+    bool can_draw;               // its queue draws too (gpu.draw)
 
     bool fail(const char *what) {
         snprintf(why_text, sizeof why_text, "%s", what);
@@ -107,6 +109,7 @@ static {
 
     #define INSTANCE_FN(name) vk.name = (Pfn##name)vk.GetInstanceProcAddr(instance, "vk" #name)
     #define DEVICE_FN(name) vk.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
+    #define DRAW_FN(name) vkd.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)
 
     // The GPU, the first time (later: what it was).
     bool start() {
@@ -164,7 +167,14 @@ static {
             VkQueueFamilyProperties fams[16];
             uint32_t nf = 16;
             vk.GetPhysicalDeviceQueueFamilyProperties(devs[d], &nf, fams);
-            int fam = -1;
+            int fam = -1;                        // (one that draws too, if there is one)
+            for (uint32_t f = 0; f < nf && fam < 0; f++) {
+                if ((fams[f].queueFlags & (QUEUE_COMPUTE | QUEUE_GRAPHICS)) ==
+                    (QUEUE_COMPUTE | QUEUE_GRAPHICS)) {
+                    fam = (int)f;
+                }
+            }
+            bool draws = fam >= 0;
             for (uint32_t f = 0; f < nf && fam < 0; f++) {
                 if (fams[f].queueFlags & QUEUE_COMPUTE) fam = (int)f;
             }
@@ -179,6 +189,7 @@ static {
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;
                 best_family = (uint32_t)fam;
+                can_draw = draws;
                 snprintf(device_name, sizeof device_name, "%.255s", p.deviceName);
             }
         }
@@ -259,6 +270,23 @@ static {
         DEVICE_FN(WaitForFences);
         DEVICE_FN(QueueSubmit);
         DEVICE_FN(QueueWaitIdle);
+        DRAW_FN(CreateImage);
+        DRAW_FN(DestroyImage);
+        DRAW_FN(GetImageMemoryRequirements);
+        DRAW_FN(BindImageMemory);
+        DRAW_FN(CreateImageView);
+        DRAW_FN(DestroyImageView);
+        DRAW_FN(CreateRenderPass);
+        DRAW_FN(DestroyRenderPass);
+        DRAW_FN(CreateFramebuffer);
+        DRAW_FN(DestroyFramebuffer);
+        DRAW_FN(CreateGraphicsPipelines);
+        DRAW_FN(CmdBeginRenderPass);
+        DRAW_FN(CmdEndRenderPass);
+        DRAW_FN(CmdSetViewport);
+        DRAW_FN(CmdSetScissor);
+        DRAW_FN(CmdDraw);
+        DRAW_FN(CmdCopyImageToBuffer);
         vk.GetDeviceQueue(dev, family, 0, &queue);
         VkCommandPoolCreateInfo pci = {};
         pci.sType = ST_COMMAND_POOL_CREATE_INFO;
@@ -277,20 +305,10 @@ static {
         return -1;
     }
 
-    // The pipeline for kernel k (made the first time).
-    Pipe *pipe_for(const Kernel *k) {
-        for (size_t i = 0; i < pipes.len; i++) {
-            if (pipes[i].spirv == k.spirv[0] && pipes[i].len == k.spirv_len) return &pipes[i];
-        }
-        Pipe p = {};
-        p.spirv = k.spirv[0];                    // (its first string: static)
-        p.len = k.spirv_len;
-        for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
+    // Kernel k's code as a shader module.
+    bool module_for(const Kernel *k, VkShaderModule *out) {
         uint32_t *code = c.malloc(k.spirv_len);  // (a string isn't 4-byte aligned)
-        if (!code) {
-            fail("no memory");
-            return NULL;
-        }
+        if (!code) return fail("no memory");
         for (size_t at = 0; at < k.spirv_len; at += SPIRV_PIECE) {
             size_t left = k.spirv_len - at;
             memcpy((char *)code + at, k.spirv[at / SPIRV_PIECE], left < SPIRV_PIECE ? left : SPIRV_PIECE);
@@ -299,12 +317,24 @@ static {
         sci.sType = ST_SHADER_MODULE_CREATE_INFO;
         sci.codeSize = k.spirv_len;
         sci.pCode = code;
-        VkResult r = vk.CreateShaderModule(dev, &sci, NULL, &p.module);
+        VkResult r = vk.CreateShaderModule(dev, &sci, NULL, out);
         c.free(code);
-        if (r) {
-            fail_vk("the GPU didn't take the kernel's code", r);
-            return NULL;
+        return !r || fail_vk("the GPU didn't take the kernel's code", r);
+    }
+
+    // The pipeline for kernel k (made the first time).
+    Pipe *pipe_for(const Kernel *k) {
+        for (size_t i = 0; i < pipes.len; i++) {
+            if (pipes[i].spirv == k.spirv[0] && pipes[i].len == k.spirv_len && !pipes[i].spirv2) {
+                return &pipes[i];
+            }
         }
+        Pipe p = {};
+        p.spirv = k.spirv[0];                    // (its first string: static)
+        p.len = k.spirv_len;
+        for (int a = 0; a < k.count; a++) p.buffers += k.params[a].kind == 1 || k.params[a].kind == 2;
+        if (!module_for(k, &p.module)) return NULL;
+        VkResult r;
         VkDescriptorSetLayoutBinding binds[32];
         if (p.buffers > 32) {
             fail("more than 32 slices in one gpu.run");

@@ -1,0 +1,2 @@
+tests/errors/gpu_draw_field.c-l:4:3: error: can't run on the GPU: the corner's field lit: a type the GPU doesn't blend between corners (float, int, unsigned and their 2, 3, 4-item vectors)
+tests/errors/gpu_draw_field.c-l:9:5: note: on the GPU because of this gpu.draw: corner

@@ -148,6 +148,8 @@ static {
         size_t gpu_size;
         bool stored;                 // on is a stored slice's (gpu.store): not
                                      // copied, not freed by the batch
+        bool read;                   // a run's buffer (else only a draw's picture:
+                                     // not copied there, the draw fills it)
     };
 
     // A slice stored on the GPU (gpu.store): its buffer stays there; runs
@@ -189,16 +191,22 @@ static {
         return -1;
     }
 
-    // One recorded gpu.add.
+    // One recorded gpu.add (or gpu.draw: draw.c-l).
     struct Run {
         size_t pipe;                 // pipes[pipe]
-        uint32_t n[3];
+        uint32_t n[3];               // (a draw: its corners)
         int dims;
         unsigned char push[128];
         unsigned push_size;
         uint32_t local[3];           // its group's size
         uint32_t nb;                 // its buffers: slots slot[0 .. nb - 1]
         uint32_t slot[32];
+        bool draw;                   // a gpu.draw: into the picture (slot pic), w x h
+        uint32_t pic, w, h;
+        VkImage image;               // (while submitted: the picture there)
+        VkDeviceMemory image_mem;
+        VkImageView view;
+        VkFramebuffer fb;
     };
 
     typedef [Slot]list.List Slots;
@@ -241,6 +249,9 @@ static {
 
     void release_buffers(State *st) {
         bool alive = ready && st.gen == gen;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            if (st.runs[i].draw) picture_free(&st.runs[i], alive);
+        }
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
             if (alive) {
@@ -255,6 +266,40 @@ static {
         st.dpool = 0;
     }
 
+    // The slot of slice sv (items as pa says) in st: the same slice as
+    // before: its slot; a new one; -1 (why_text says why) if it shares
+    // items with another one.
+    int slot_for(State *st, const AnySlice *sv, const Param *pa) {
+        const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
+        for (size_t i = 0; i < st.slots.len; i++) {
+            Slot *sl = &st.slots[i];
+            const unsigned char *slo = sl.ptr, *shi = slo + sl.len * sl.size;
+            if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv &&
+                sl.gpu_size == pa.gpu_size) {
+                return (int)i;
+            }
+            if (sv.len && sl.len && lo < shi && slo < hi) {
+                fail("two slices in one batch share items but aren't the same slice (give the "
+                     "whole one to both)");
+                return -1;
+            }
+        }
+        Slot sl = {};
+        sl.ptr = sv.ptr;
+        sl.len = sv.len;
+        sl.size = pa.size;
+        sl.conv = pa.conv;
+        sl.gpu_size = pa.gpu_size;
+        sl.nleaves = pa.nleaves;
+        sl.leaves = leaves_copy(pa.leaves, pa.nleaves);
+        if (pa.nleaves > 0 && !sl.leaves) {
+            fail("no memory");
+            return -1;
+        }
+        st.slots.push(sl);
+        return (int)st.slots.len - 1;
+    }
+
     // Runs k (on args) later: recorded into st. See add_launch.
     bool record(State *st, const Kernel *k, const uint32_t n[3], void **args) {
         Pipe *p = pipe_for(k);
@@ -266,6 +311,14 @@ static {
         run.push_size = k.push_size;
         for (int d = 0; d < 3; d++) run.local[d] = k.local[d] ? k.local[d] : 1;
         memcpy(run.push, n, 4 * (size_t)k.dims);    // n (, n_y, n_z)
+        if (!record_params(st, &run, k, args)) return false;
+        st.runs.push(run);
+        return true;
+    }
+
+    // k's arguments into run: values packed into its push constants,
+    // slices its buffers (slots).
+    bool record_params(State *st, Run *run, const Kernel *k, void **args) {
         for (int a = 0; a < k.count; a++) {
             const Param *pa = &k.params[a];
             if (pa.kind == 4) {                  // a slice's length
@@ -295,39 +348,12 @@ static {
             }
             if (pa.kind != 1 && pa.kind != 2) continue;
             if (run.nb >= 32) return fail("more than 32 slices in one gpu.run");
-            AnySlice *sv = args[pa.arg];
-            // the same slice as before: its slot; a part of one: an error
-            uint32_t at = (uint32_t)st.slots.len;
-            const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
-            for (size_t i = 0; i < st.slots.len; i++) {
-                Slot *sl = &st.slots[i];
-                const unsigned char *slo = sl.ptr, *shi = slo + sl.len * sl.size;
-                if (sl.ptr == sv.ptr && sl.len == sv.len && sl.size == pa.size && sl.conv == pa.conv &&
-                    sl.gpu_size == pa.gpu_size) {
-                    at = (uint32_t)i;
-                    break;
-                }
-                if (sv.len && sl.len && lo < shi && slo < hi) {
-                    return fail("two slices in one batch share items but aren't the same slice "
-                                "(give the whole one to both)");
-                }
-            }
-            if (at == st.slots.len) {
-                Slot sl = {};
-                sl.ptr = sv.ptr;
-                sl.len = sv.len;
-                sl.size = pa.size;
-                sl.conv = pa.conv;
-                sl.gpu_size = pa.gpu_size;
-                sl.nleaves = pa.nleaves;
-                sl.leaves = leaves_copy(pa.leaves, pa.nleaves);
-                if (pa.nleaves > 0 && !sl.leaves) return fail("no memory");
-                st.slots.push(sl);
-            }
-            if (pa.kind == 1) st.slots[at].write = true;
-            run.slot[run.nb++] = at;
+            int at = slot_for(st, args[pa.arg], pa);
+            if (at < 0) return false;
+            if (pa.kind == 1) st.slots[(size_t)at].write = true;
+            st.slots[(size_t)at].read = true;
+            run.slot[run.nb++] = (uint32_t)at;
         }
-        st.runs.push(run);
         return true;
     }
 
@@ -376,10 +402,17 @@ static {
             if (!mem_get(staging ? MEM_GPU : seen, sl.bytes, &sl.on)) return false;
             if (staging && !mem_get(seen, sl.bytes, &sl.stage)) return false;
             void *map = staging ? sl.stage.map : sl.on.map;
-            if (sl.bytes) {
+            if (sl.bytes && sl.read) {           // (a draw's picture only: the draw fills it)
                 copy_items(map, sl.ptr, sl.len, sl.size, sl.conv, sl.leaves, sl.nleaves, sl.gpu_size,
                            true);
             }
+        }
+        // the draws' pictures there (images)
+        bool draws = false;
+        for (size_t i = 0; i < st.runs.len; i++) {
+            if (!st.runs[i].draw) continue;
+            draws = true;
+            if (!picture_make(&st.runs[i])) return false;
         }
         // a descriptor set per run (its buffers)
         uint32_t total = 0, with = 0;
@@ -449,7 +482,7 @@ static {
         if (staging) {                           // the slices to the GPU's memory
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
-                if (!sl.bytes || sl.stored) continue;
+                if (!sl.bytes || sl.stored || !sl.read) continue;
                 VkBufferCopy bc = {0, 0, sl.bytes};
                 vk.CmdCopyBuffer(cmd, sl.stage.buf, sl.on.buf, 1, &bc);
             }
@@ -457,20 +490,33 @@ static {
             tb.sType = ST_MEMORY_BARRIER;
             tb.srcAccessMask = ACCESS_TRANSFER_WRITE;
             tb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
-            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE, 0, 1, &tb, 0, NULL,
-                                  0, NULL);
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_COMPUTE |
+                                  (draws ? PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT : 0), 0, 1, &tb, 0,
+                                  NULL, 0, NULL);
         }
         si = 0;
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
             Pipe *p = &pipes[run.pipe];
-            if (i) {
+            if (i && !run.draw && !st.runs[i - 1].draw) {
                 VkMemoryBarrier mb = {};
                 mb.sType = ST_MEMORY_BARRIER;
                 mb.srcAccessMask = ACCESS_SHADER_WRITE;
                 mb.dstAccessMask = ACCESS_SHADER_READ | ACCESS_SHADER_WRITE;
                 vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_COMPUTE, 0, 1, &mb, 0, NULL,
                                       0, NULL);
+            } else if (i) {                      // (a draw before or after: all of it)
+                VkMemoryBarrier mb = {};
+                mb.sType = ST_MEMORY_BARRIER;
+                mb.srcAccessMask = ACCESS_MEMORY_WRITE;
+                mb.dstAccessMask = ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE;
+                vk.CmdPipelineBarrier(cmd, PIPE_STAGE_ALL, PIPE_STAGE_ALL, 0, 1, &mb, 0, NULL, 0, NULL);
+            }
+            if (run.draw) {
+                VkDescriptorSet set = 0;
+                if (run.nb) set = set_of[si++];
+                picture_draw(cmd, st, run, set);
+                continue;
             }
             vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
             if (run.nb) {
@@ -507,11 +553,13 @@ static {
         }
         VkMemoryBarrier mb = {};
         mb.sType = ST_MEMORY_BARRIER;
+        // (a draw's picture: copied into its slot's buffer, a transfer)
+        VkFlags last = PIPE_STAGE_COMPUTE | (draws ? PIPE_STAGE_TRANSFER : 0);
+        VkFlags wrote = ACCESS_SHADER_WRITE | (draws ? ACCESS_TRANSFER_WRITE : 0);
         if (staging) {                           // the changed slices back to the seen ones
-            mb.srcAccessMask = ACCESS_SHADER_WRITE;
+            mb.srcAccessMask = wrote;
             mb.dstAccessMask = ACCESS_TRANSFER_READ;
-            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_TRANSFER, 0, 1, &mb, 0, NULL,
-                                  0, NULL);
+            vk.CmdPipelineBarrier(cmd, last, PIPE_STAGE_TRANSFER, 0, 1, &mb, 0, NULL, 0, NULL);
             for (size_t i = 0; i < st.slots.len; i++) {
                 Slot *sl = &st.slots[i];
                 if (!sl.write || !sl.bytes || sl.stored) continue;
@@ -523,10 +571,9 @@ static {
             vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0,
                                   NULL);
         } else {
-            mb.srcAccessMask = ACCESS_SHADER_WRITE;
+            mb.srcAccessMask = wrote;
             mb.dstAccessMask = ACCESS_HOST_READ;
-            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_COMPUTE, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0,
-                                  NULL);
+            vk.CmdPipelineBarrier(cmd, last, PIPE_STAGE_HOST, 0, 1, &mb, 0, NULL, 0, NULL);
         }
         r = vk.EndCommandBuffer(cmd);
         if (r) return fail_vk("the GPU: the commands didn't end", r);

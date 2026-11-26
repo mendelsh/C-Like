@@ -1,0 +1,101 @@
+// needs: gpu
+// gpu.draw: one triangle with a color at each corner, blended; checked
+// pixel by pixel against the CPU (which pixels it covers: their centers
+// inside it; each one's color from where it is between the corners).
+// Then two triangles over the whole picture with a pixel function that
+// uses gpu.X, gpu.Y, a slice and a value (a checkerboard), and a corner
+// function that gives just a gpu.Place. Then the picture's size and the
+// corner count checked when it runs.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <stdint.h>
+
+struct Corner {
+    vec.vec3 color;
+    gpu.Place at;
+};
+
+Corner corner(size_t i, const vec.vec2 pos[..], const vec.vec3 col[..]) {
+    return (Corner){col[i], {pos[i].x, pos[i].y, 0, 1}};
+}
+
+vec.vec4 paint(Corner c) {
+    return (vec.vec4){c.color.x, c.color.y, c.color.z, 1};
+}
+
+gpu.Place place(size_t i, const vec.vec2 pos[..]) {
+    return (gpu.Place){pos[i].x, pos[i].y, 0, 1};
+}
+
+vec.vec4 checker(size_t x, size_t y, const vec.vec4 pal[..], float alpha) {
+    vec.vec4 c = pal[(x / 8 + y / 8) % 2];
+    c.w = alpha;
+    return c;
+}
+
+enum { W = 64, H = 64 };
+
+// The CPU's side of an edge (a to b) a point is on (> 0: left).
+float side(float ax, float ay, float bx, float by, float px, float py) {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+int main() {
+    static uint32_t img[W * H];
+    // corners at whole pixels (x: 8, 56, 32; rows 56, 56, 8): no pixel's
+    // center on an edge, so which pixels are in doesn't depend on the GPU
+    vec.vec2 pos[3] = {{-0.75f, -0.75f}, {0.75f, -0.75f}, {0, 0.75f}};
+    vec.vec3 col[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    bool ok = gpu.draw({W, H}, img, 3, corner, {gpu.INDEX, pos, col}, paint, {gpu.CORNER});
+    float px[3], py[3];                          // the corners in pixels (y: rows, down)
+    for (int k = 0; k < 3; k++) {
+        px[k] = (pos[k].x + 1) / 2 * W;
+        py[k] = (1 - pos[k].y) / 2 * H;
+    }
+    float area = side(px[0], py[0], px[1], py[1], px[2], py[2]);
+    int covered = 0, wrong_in = 0, wrong_color = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            float cx = x + 0.5f, cy = y + 0.5f;
+            float l0 = side(px[1], py[1], px[2], py[2], cx, cy) / area;     // (red's share)
+            float l1 = side(px[2], py[2], px[0], py[0], cx, cy) / area;
+            float l2 = side(px[0], py[0], px[1], py[1], cx, cy) / area;
+            bool in = l0 > 0 && l1 > 0 && l2 > 0;
+            uint32_t p = img[y * W + x];
+            covered += in;
+            if (in != (p >> 24 == 255) || (!in && p != 0)) wrong_in++;
+            if (!in) continue;
+            int r = (int)(p & 255), g = (int)(p >> 8 & 255), b = (int)(p >> 16 & 255);
+            int er = (int)(l0 * 255 + 0.5f), eg = (int)(l1 * 255 + 0.5f), eb = (int)(l2 * 255 + 0.5f);
+            if (r - er > 2 || er - r > 2 || g - eg > 2 || eg - g > 2 || b - eb > 2 || eb - b > 2) {
+                wrong_color++;
+            }
+        }
+    }
+    printf("triangle: %s (%d pixels)\n", !ok ? gpu.why() : wrong_in ? "COVERS OTHERS" :
+           wrong_color ? "OTHER COLORS" : "the GPU's = the CPU's (colors within 2 of 255)", covered);
+    printf("top %08x, red corner %08x, middle %08x\n", img[10 * W + 32], img[55 * W + 9],
+           img[40 * W + 32]);
+
+    // the whole picture: two triangles, a checkerboard of 8 x 8 squares
+    vec.vec2 quad[6] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+    vec.vec4 pal[2] = {{1, 1, 0, 0}, {0, 0, 1, 0}};      // yellow, blue
+    ok = gpu.draw({W, H}, img, 6, place, {gpu.INDEX, quad}, checker, {gpu.X, gpu.Y, pal, 1.0f});
+    int wrong = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t want = (x / 8 + y / 8) % 2 ? 0xffff0000u : 0xff00ffffu;
+            wrong += img[y * W + x] != want;
+        }
+    }
+    printf("checkerboard: %s\n", !ok ? gpu.why() : wrong ? "DIFFERENT" : "the GPU's = the CPU's");
+
+    // checked when it runs: the picture's size, whole triangles
+    ok = gpu.draw({W, H - 1}, img, 3, corner, {gpu.INDEX, pos, col}, paint, {gpu.CORNER});
+    printf("%d %s\n", ok, gpu.why());
+    ok = gpu.draw({W, H}, img, 4, corner, {gpu.INDEX, pos, col}, paint, {gpu.CORNER});
+    printf("%d %s\n", ok, gpu.why());
+    gpu.close();
+    return 0;
+}

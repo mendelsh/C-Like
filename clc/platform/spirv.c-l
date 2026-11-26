@@ -71,6 +71,12 @@ static {
 // The SPIR-V (its bytes) for glsl, a compute shader, into *out. false if it
 // can't be made: *why says why (no glslc, or glslc's own messages).
 bool spirv(str.Str glsl, str.Buf *out, str.Buf *why) {
+    return spirv_stage(glsl, "compute", out, why);
+}
+
+// The same for a shader of stage (glslc's -fshader-stage: compute,
+// vertex, fragment).
+bool spirv_stage(str.Str glsl, const char *stage, str.Buf *out, str.Buf *why) {
     out.clear();
     why.clear();
     if (!find_glslc()) {
@@ -85,6 +91,10 @@ bool spirv(str.Str glsl, str.Buf *out, str.Buf *why) {
     }
     key.add(glslc_key);
     key.push('|');
+    if (strcmp(stage, "compute") != 0) {         // (compute: the key as it was)
+        key.add(str.from_c(stage));
+        key.push('|');
+    }
     key.add(glsl);
     char leaf[48];
     snprintf(leaf, sizeof leaf, "/spv-%016llx.spv", text_hash(key));
@@ -113,7 +123,9 @@ bool spirv(str.Str glsl, str.Buf *out, str.Buf *why) {
     msgs.add(src);
     msgs.add(".txt");
     os.quote(&cmd, glslc_path);
-    cmd.add(" -fshader-stage=compute --target-env=vulkan1.1 -O -o ");
+    cmd.add(" -fshader-stage=");
+    cmd.add(str.from_c(stage));
+    cmd.add(" --target-env=vulkan1.1 -O -o ");
     os.quote(&cmd, spv);
     cmd.push(' ');
     os.quote(&cmd, src);

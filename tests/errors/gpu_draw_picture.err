@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_picture.c-l:8:22: error: gpu.draw's picture: a slice (or an array) of uint32_t, w x h of them (RGBA, a byte each: 0xAABBGGRR), row 0 the top

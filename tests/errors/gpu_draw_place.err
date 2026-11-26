@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_place.c-l:9:30: error: gpu.draw: corner (the corner function) must give a gpu.Place (where the corner lands) or a struct with one gpu.Place field

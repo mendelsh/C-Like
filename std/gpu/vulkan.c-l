@@ -481,12 +481,16 @@ static {
         PfnQueueWaitIdle QueueWaitIdle;
     };
 
-    // A kernel made into a pipeline (once).
+    // A kernel made into a pipeline (once); a draw's: its corner and pixel
+    // kernels (spirv2, module2: the pixel one's).
     struct Pipe {
         const char *spirv;
         size_t len;
+        const char *spirv2;          // (NULL: a compute one)
+        size_t len2;
         uint32_t buffers;
         VkShaderModule module;
+        VkShaderModule module2;
         VkDescriptorSetLayout set_layout;
         VkPipelineLayout layout;
         VkPipeline pipeline;

@@ -221,6 +221,12 @@ float s, lo;
 gpu.sum(a, &s);                                    // all of a's items added (false: gpu.why())
 gpu.min(a, &lo);                                   // gpu.max too (empty: false; sum gives 0)
 gpu.reduce(a, f, &out);                            // T f(T, T): associative and commutative
+
+struct Corner { vec.vec3 color; gpu.Place at; };   // at: x, y from -1 to 1 (y up), z, w = 1
+Corner corner(size_t i, const vec.vec2 p[..], const vec.vec3 c[..]) { ... }
+vec.vec4 paint(Corner c) { ... }                   // its pixel's color (0 .. 1); c blended
+uint32_t img[w * h];                               // RGBA (0xAABBGGRR), row 0 the top
+gpu.draw({w, h}, img, n, corner, {gpu.INDEX, p, c}, paint, {gpu.CORNER});  // n / 3 triangles
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,
@@ -235,3 +241,5 @@ Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
 the GPU's code (`examples/nbody.c-l`: a whole program, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
+`gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
+both functions' slices are `const`, the picture starts cleared.

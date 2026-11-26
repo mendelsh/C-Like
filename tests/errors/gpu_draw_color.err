@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_color.c-l:8:54: error: gpu.draw: paint (the pixel function) must give its color, a vec.vec4 of 0 .. 1 (red, green, blue, alpha)

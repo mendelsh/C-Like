@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_writes.c-l:3:37: error: gpu.draw: corner's p is a slice it can change: make it const (a draw's functions read slices; they write only the picture)

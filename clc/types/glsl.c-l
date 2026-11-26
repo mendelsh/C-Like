@@ -94,6 +94,32 @@ static {
         return gl_sub(expr_type(t, n));
     }
 
+    // A gpu.draw's function being written (gpu_glsl; NULL: gpu.run's).
+    struct GlDraw {
+        int stage;                       // 1 the corner function (a vertex shader), 2 the
+                                         // pixel one (a fragment shader)
+        size_t binding;                  // its first buffer's binding (the corner's first)
+        size_t push;                     // its first push constant byte
+        Type *corner;                    // the corner function's type: a gpu.Place, or a
+                                         // struct with one
+        program.File *file;              // (where, for errors)
+        size_t tok;
+        size_t bindings;                 // set: the binding after its own
+    };
+
+    // Is t std/gpu's Place (a typedef of it, ...)?
+    bool gpu_place(const Type *t) {
+        for (int s = 0; t && s < 16; s++) {
+            if (t.kind == TY_BASE && t.def_file && t.def_file.in_std && str.eq(t.def_file.module, "gpu") &&
+                t.def_tok != NO_TOKEN && str.eq(t.def_file.tokens[t.def_tok].text, "Place")) {
+                return true;
+            }
+            if (!is_typedef_name(t)) return false;
+            t = typedef_of(t);
+        }
+        return false;
+    }
+
     // One kernel's GLSL being written.
     struct Glsl {
         GpuCheck c;                      // errors (and the chain of calls)
@@ -3188,24 +3214,137 @@ static int gl_needs(Glsl *g, str.Str more) {
             g.long_literal ? 2 : 0);
 }
 
+// A draw's corner type (d.corner) for its shaders: its GLSL type (ct);
+// each blended field's in / out line (io: "layout(location = 0) flat out
+// int cl_v_k;"), the vertex shader's copies out of cl_c
+// (to_out, with gl_Position) and the fragment shader's into it (to_in,
+// with gl_FragCoord).
+static void gl_corner(Glsl *g, GlDraw *d, str.Buf *ct, str.Buf *io, str.Buf *to_out, str.Buf *to_in) {
+    str.Buf dims = {};
+    defer dims.free();
+    if (!gl_type(g, d.file, d.tok, d.corner, ct, &dims)) return;
+    if (gpu_place(d.corner)) {
+        to_out.add("    gl_Position = cl_c;\n");
+        to_in.add("    cl_c = gl_FragCoord;\n");
+        return;
+    }
+    Type *r = real(d.corner);
+    str.Str name;
+    int loc = 0;
+    for (size_t k = 0; field_name_at(r, k, &name); k++) {
+        Type *ft = field_type(r, name);
+        if (gpu_place(ft)) {
+            to_out.add("    gl_Position = cl_c.v_");
+            to_out.add(name);
+            to_out.add(";\n");
+            to_in.add("    cl_c.v_");
+            to_in.add(name);
+            to_in.add(" = gl_FragCoord;\n");
+            continue;
+        }
+        str.Buf tb = {}, fd = {};
+        defer {
+            tb.free();
+            fd.free();
+        }
+        if (!gl_type(g, d.file, d.tok, ft, &tb, &fd)) return;
+        static const char *const ok[] = {"float", "vec2", "vec3", "vec4", "int", "ivec2", "ivec3",
+                                         "ivec4", "uint", "uvec2", "uvec3", "uvec4", NULL};
+        bool fits = !fd.len;
+        bool found = false;
+        for (size_t j = 0; ok[j] && fits && !found; j++) found = str.eq(tb, str.from_c(ok[j]));
+        if (!fits || !found || loc >= 15) {
+            char what[300];
+            snprintf(what, sizeof what, loc >= 15 ? "more than 15 fields to blend in a corner "
+                     "(the GPU's limit: 16 places, one each)" :
+                     "the corner's field %.*s: a type the GPU doesn't blend between corners "
+                     "(float, int, unsigned and their 2, 3, 4-item vectors)", (int)name.len, name.ptr);
+            gl_error(g, d.file, d.tok, what);
+            return;
+        }
+        io.add("layout(location = ");
+        io.add_int(loc++);
+        io.add(tb[0] == 'i' || tb[0] == 'u' ? ") flat " : ") ");   // (integers: not blended,
+        io.add(str.from_c(d.stage == 1 ? "out " : "in "));         // the triangle's first
+        io.add(tb);                                                 // corner's)
+        io.add(" cl_v_");
+        io.add(name);
+        io.add(";\n");
+        to_out.add("    cl_v_");
+        to_out.add(name);
+        to_out.add(" = cl_c.v_");
+        to_out.add(name);
+        to_out.add(";\n");
+        to_in.add("    cl_c.v_");
+        to_in.add(name);
+        to_in.add(" = cl_v_");
+        to_in.add(name);
+        to_in.add(";\n");
+    }
+}
+
+// A draw's shader (gpu_glsl's end): the corner function as a vertex
+// shader (gl_VertexIndex its index; its corner to gl_Position and the
+// blended outs), the pixel function as a fragment shader (the corner from
+// the blended ins; its color out).
+static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *bind, GlDraw *d,
+                         int needs, str.Str bufs, str.Str helpers, str.Str args, str.Str ct,
+                         str.Str io, str.Str to_out, str.Str to_in, str.Buf *out) {
+    out.add("#version 450\n");
+    if (needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
+    out.add(g.structs);
+    out.add(bufs);
+    out.add("layout(push_constant) uniform P {\n    layout(offset = 0) uint n;\n");
+    out.add(g.push);
+    out.add("} cl_p;\n");
+    out.add(g.lib);
+    out.add(g.consts);
+    out.add(helpers);
+    out.add(g.funcs);
+    out.add(io);
+    if (d.stage == 1) {
+        out.add("void main() {\n    uint cl_i = uint(gl_VertexIndex);\n    ");
+        out.add(ct);
+        out.add(" cl_c = ");
+        gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, bind, out);
+        out.push('(');
+        out.add(args);
+        out.add(");\n");
+        out.add(to_out);
+    } else {
+        out.add("layout(location = 0) out vec4 cl_color;\n");
+        out.add("void main() {\n    uint cl_i = uint(gl_FragCoord.x), cl_y = uint(gl_FragCoord.y);\n    ");
+        out.add(ct);
+        out.add(" cl_c;\n");
+        out.add(to_in);
+        out.add("    cl_color = ");
+        gl_func_name(m, func, m.tokens[func.name].text, (const int[..]){}, bind, out);
+        out.push('(');
+        out.add(args);
+        out.add(");\n");
+    }
+    out.add("}\n");
+}
+
 bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], int dims,
               const size_t local[3], str.Buf *out, [GpuArg]list.List *args_out,
-              [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs) {
+              [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs, GlDraw *draw) {
     Glsl g = {};
     defer gl_free(&g);
     g.c.w = c.w;                                 // (its own lists: errors only)
     g.c.at = c.at;
+    g.c.call = c.call;
     g.c.chain.push(m.tokens[func.name].text);
     g.kfile = m;
     g.kernel = func;
-    g.push_end = 4 * (size_t)dims;               // (uint n first; n_y, n_z for 2D, 3D)
+    g.push_end = draw ? draw.push : 4 * (size_t)dims;   // (uint n first; n_y, n_z for 2D, 3D)
     str.Buf bufs = {}, helpers = {}, args = {};
     defer {
         bufs.free();
         helpers.free();
         args.free();
     }
-    size_t binding = 0;
+    size_t binding = draw ? draw.binding : 0;
     for (size_t k = 0; k < func.names.len && !g.c.failed; k++) {
         size_t p = func.names[k];
         Type *pt = gl_sub(param_type(m, func, p));
@@ -3236,6 +3375,12 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
             g.buf_vec.push(str.eq(eb, "int") ? "ivec" : str.eq(eb, "uint") ? "uvec" :
                            str.eq(eb, "double") ? "dvec" : "vec");
             g.buf_narrow.push(0);
+            continue;
+        }
+        if (axis[k] == 8) {                      // gpu.CORNER: the corners' values, blended
+            args_out.push(info);
+            if (args.len) args.add(", ");
+            args.add("cl_c");
             continue;
         }
         if (axis[k] >= 0) {
@@ -3470,14 +3615,34 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
     }
     GBind kernel_bind = gl_bind;                 // (a generic kernel: gpu.c-l set it)
     if (!g.c.failed) gl_func(&g, m, func, m.tokens[func.name].text, (const int[..]){}, &kernel_bind);
+    if (!g.c.failed && draw && g.has_wait) {
+        gl_error(&g, m, func.name, "gpu.wait_group in a gpu.draw's function (its items aren't "
+                 "in groups you can wait for)");
+    }
+    // a draw's corner type: its GLSL type, its blended fields (ins / outs)
+    str.Buf ct = {}, cd = {}, io = {}, to_out = {}, to_in = {};
+    defer {
+        ct.free();
+        cd.free();
+        io.free();
+        to_out.free();
+        to_in.free();
+    }
+    if (!g.c.failed && draw) gl_corner(&g, draw, &ct, &io, &to_out, &to_in);
     if (g.c.failed) {
         c.failed = true;
         return false;
     }
+    if (draw) draw.bindings = binding;
     *push_size = g.push_end;
     out.clear();
     *needs = gl_needs(&g, bufs);
-    if (g.has_wait) *needs |= 4;                // (whole groups: std/gpu checks n)
+    if (g.has_wait) *needs |= 4;
+    if (draw) {
+        gl_draw_main(&g, m, func, &kernel_bind, draw, *needs, bufs, helpers, args, ct, io, to_out,
+                     to_in, out);
+        return true;
+    }                // (whole groups: std/gpu checks n)
     out.add("#version 450\n");
     if (*needs & 2) out.add("#extension GL_ARB_gpu_shader_int64 : require\n");
     out.add("layout(local_size_x = ");          // the group's size
@@ -3531,6 +3696,7 @@ bool gpu_reduce_glsl(GpuCheck *c, program.File *f, size_t tok, Type *t, int op, 
     defer gl_free(&g);
     g.c.w = c.w;
     g.c.at = c.at;
+    g.c.call = c.call;
     g.kfile = f;                                 // (no buffers of a function's)
     str.Buf ty = {}, dims = {}, call = {}, bufs = {};
     defer {

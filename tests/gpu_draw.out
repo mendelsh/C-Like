@@ -1,0 +1,5 @@
+triangle: the GPU's = the CPU's (colors within 2 of 255) (1152 pixels)
+top fff20904, red corner ff0307f6, middle ff525954
+checkerboard: the GPU's = the CPU's
+0 gpu.draw: the picture has 4096 pixels, but its size is 64 x 63 (4032)
+0 gpu.draw: 4 corners aren't whole triangles (3 corners each)

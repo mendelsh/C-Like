@@ -1,0 +1,1 @@
+tests/errors/gpu_corner_in_run.c-l:5:31: error: gpu.CORNER goes in gpu.draw's pixel function's { } (the corners' values, blended), not gpu.run's

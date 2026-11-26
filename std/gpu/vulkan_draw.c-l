@@ -1,0 +1,385 @@
+// std/gpu: the part of Vulkan drawing uses (gpu.draw; one module: the
+// folder std/gpu, see gpu.c-l). vulkan_core.h's layouts.
+#module gpu
+
+#import std/list
+#import c
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    typedef uint64_t VkImage;
+    typedef uint64_t VkImageView;
+    typedef uint64_t VkRenderPass;
+    typedef uint64_t VkFramebuffer;
+
+    struct VkImageCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        int imageType;
+        int format;
+        VkExtent3D extent;
+        uint32_t mipLevels;
+        uint32_t arrayLayers;
+        VkFlags samples;
+        int tiling;
+        VkFlags usage;
+        int sharingMode;
+        uint32_t queueFamilyIndexCount;
+        const uint32_t *pQueueFamilyIndices;
+        int initialLayout;
+    };
+
+    struct VkComponentMapping {
+        int r;
+        int g;
+        int b;
+        int a;
+    };
+
+    struct VkImageSubresourceRange {
+        VkFlags aspectMask;
+        uint32_t baseMipLevel;
+        uint32_t levelCount;
+        uint32_t baseArrayLayer;
+        uint32_t layerCount;
+    };
+
+    struct VkImageViewCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkImage image;
+        int viewType;
+        int format;
+        VkComponentMapping components;
+        VkImageSubresourceRange subresourceRange;
+    };
+
+    struct VkAttachmentDescription {
+        VkFlags flags;
+        int format;
+        VkFlags samples;
+        int loadOp;
+        int storeOp;
+        int stencilLoadOp;
+        int stencilStoreOp;
+        int initialLayout;
+        int finalLayout;
+    };
+
+    struct VkAttachmentReference {
+        uint32_t attachment;
+        int layout;
+    };
+
+    struct VkSubpassDescription {
+        VkFlags flags;
+        int pipelineBindPoint;
+        uint32_t inputAttachmentCount;
+        const VkAttachmentReference *pInputAttachments;
+        uint32_t colorAttachmentCount;
+        const VkAttachmentReference *pColorAttachments;
+        const VkAttachmentReference *pResolveAttachments;
+        const VkAttachmentReference *pDepthStencilAttachment;
+        uint32_t preserveAttachmentCount;
+        const uint32_t *pPreserveAttachments;
+    };
+
+    struct VkSubpassDependency {
+        uint32_t srcSubpass;
+        uint32_t dstSubpass;
+        VkFlags srcStageMask;
+        VkFlags dstStageMask;
+        VkFlags srcAccessMask;
+        VkFlags dstAccessMask;
+        VkFlags dependencyFlags;
+    };
+
+    struct VkRenderPassCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t attachmentCount;
+        const VkAttachmentDescription *pAttachments;
+        uint32_t subpassCount;
+        const VkSubpassDescription *pSubpasses;
+        uint32_t dependencyCount;
+        const VkSubpassDependency *pDependencies;
+    };
+
+    struct VkFramebufferCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkRenderPass renderPass;
+        uint32_t attachmentCount;
+        const VkImageView *pAttachments;
+        uint32_t width;
+        uint32_t height;
+        uint32_t layers;
+    };
+
+    struct VkPipelineVertexInputStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t vertexBindingDescriptionCount;
+        const void *pVertexBindingDescriptions;
+        uint32_t vertexAttributeDescriptionCount;
+        const void *pVertexAttributeDescriptions;
+    };
+
+    struct VkPipelineInputAssemblyStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        int topology;
+        VkBool32 primitiveRestartEnable;
+    };
+
+    struct VkPipelineViewportStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t viewportCount;
+        const void *pViewports;
+        uint32_t scissorCount;
+        const void *pScissors;
+    };
+
+    struct VkPipelineRasterizationStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkBool32 depthClampEnable;
+        VkBool32 rasterizerDiscardEnable;
+        int polygonMode;
+        VkFlags cullMode;
+        int frontFace;
+        VkBool32 depthBiasEnable;
+        float depthBiasConstantFactor;
+        float depthBiasClamp;
+        float depthBiasSlopeFactor;
+        float lineWidth;
+    };
+
+    struct VkPipelineMultisampleStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkFlags rasterizationSamples;
+        VkBool32 sampleShadingEnable;
+        float minSampleShading;
+        const uint32_t *pSampleMask;
+        VkBool32 alphaToCoverageEnable;
+        VkBool32 alphaToOneEnable;
+    };
+
+    struct VkPipelineColorBlendAttachmentState {
+        VkBool32 blendEnable;
+        int srcColorBlendFactor;
+        int dstColorBlendFactor;
+        int colorBlendOp;
+        int srcAlphaBlendFactor;
+        int dstAlphaBlendFactor;
+        int alphaBlendOp;
+        VkFlags colorWriteMask;
+    };
+
+    struct VkPipelineColorBlendStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkBool32 logicOpEnable;
+        int logicOp;
+        uint32_t attachmentCount;
+        const VkPipelineColorBlendAttachmentState *pAttachments;
+        float blendConstants[4];
+    };
+
+    struct VkPipelineDynamicStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t dynamicStateCount;
+        const int *pDynamicStates;
+    };
+
+    struct VkGraphicsPipelineCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        uint32_t stageCount;
+        const VkPipelineShaderStageCreateInfo *pStages;
+        const VkPipelineVertexInputStateCreateInfo *pVertexInputState;
+        const VkPipelineInputAssemblyStateCreateInfo *pInputAssemblyState;
+        const void *pTessellationState;
+        const VkPipelineViewportStateCreateInfo *pViewportState;
+        const VkPipelineRasterizationStateCreateInfo *pRasterizationState;
+        const VkPipelineMultisampleStateCreateInfo *pMultisampleState;
+        const void *pDepthStencilState;
+        const VkPipelineColorBlendStateCreateInfo *pColorBlendState;
+        const VkPipelineDynamicStateCreateInfo *pDynamicState;
+        VkPipelineLayout layout;
+        VkRenderPass renderPass;
+        uint32_t subpass;
+        VkPipeline basePipelineHandle;
+        int32_t basePipelineIndex;
+    };
+
+    struct VkViewport {
+        float x;
+        float y;
+        float width;
+        float height;
+        float minDepth;
+        float maxDepth;
+    };
+
+    struct VkOffset2D {
+        int32_t x;
+        int32_t y;
+    };
+
+    struct VkExtent2D {
+        uint32_t width;
+        uint32_t height;
+    };
+
+    struct VkRect2D {
+        VkOffset2D offset;
+        VkExtent2D extent;
+    };
+
+    struct VkClearValue {                // (a union: a color's 4 floats here)
+        float color[4];
+    };
+
+    struct VkRenderPassBeginInfo {
+        int sType;
+        const void *pNext;
+        VkRenderPass renderPass;
+        VkFramebuffer framebuffer;
+        VkRect2D renderArea;
+        uint32_t clearValueCount;
+        const VkClearValue *pClearValues;
+    };
+
+    struct VkImageSubresourceLayers {
+        VkFlags aspectMask;
+        uint32_t mipLevel;
+        uint32_t baseArrayLayer;
+        uint32_t layerCount;
+    };
+
+    struct VkOffset3D {
+        int32_t x;
+        int32_t y;
+        int32_t z;
+    };
+
+    struct VkBufferImageCopy {
+        VkDeviceSize bufferOffset;
+        uint32_t bufferRowLength;
+        uint32_t bufferImageHeight;
+        VkImageSubresourceLayers imageSubresource;
+        VkOffset3D imageOffset;
+        VkExtent3D imageExtent;
+    };
+
+    #define ST_IMAGE_CREATE_INFO 14
+    #define ST_IMAGE_VIEW_CREATE_INFO 15
+    #define ST_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO 19
+    #define ST_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO 20
+    #define ST_PIPELINE_VIEWPORT_STATE_CREATE_INFO 22
+    #define ST_PIPELINE_RASTERIZATION_STATE_CREATE_INFO 23
+    #define ST_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO 24
+    #define ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO 26
+    #define ST_PIPELINE_DYNAMIC_STATE_CREATE_INFO 27
+    #define ST_GRAPHICS_PIPELINE_CREATE_INFO 28
+    #define ST_FRAMEBUFFER_CREATE_INFO 37
+    #define ST_RENDER_PASS_CREATE_INFO 38
+    #define ST_RENDER_PASS_BEGIN_INFO 43
+
+    #define QUEUE_GRAPHICS 0x1u
+    #define FORMAT_RGBA8 37                  // VK_FORMAT_R8G8B8A8_UNORM
+    #define IMAGE_2D 1                       // (image type and view type)
+    #define SAMPLES_1 0x1u
+    #define TILING_OPTIMAL 0
+    #define IMAGE_USAGE_TRANSFER_SRC 0x1u
+    #define IMAGE_USAGE_COLOR_ATTACHMENT 0x10u
+    #define LAYOUT_UNDEFINED 0
+    #define LAYOUT_COLOR_ATTACHMENT 2
+    #define LAYOUT_TRANSFER_SRC 6
+    #define ASPECT_COLOR 0x1u
+    #define LOAD_CLEAR 1
+    #define LOAD_DONT_CARE 2
+    #define STORE_STORE 0
+    #define STORE_DONT_CARE 1
+    #define BIND_POINT_GRAPHICS 0
+    #define SUBPASS_EXTERNAL (~0u)
+    #define TOPOLOGY_TRIANGLES 3
+    #define DYNAMIC_VIEWPORT 0
+    #define DYNAMIC_SCISSOR 1
+    #define STAGE_VERTEX 0x1u
+    #define STAGE_FRAGMENT 0x10u
+    #define PIPE_STAGE_VERTEX 0x8u
+    #define PIPE_STAGE_FRAGMENT 0x80u
+    #define PIPE_STAGE_COLOR_OUT 0x400u
+    #define ACCESS_COLOR_WRITE 0x100u
+    #define COLOR_RGBA 0xfu                  // the color write mask: all four
+    #define PIPE_STAGE_ALL 0x10000u
+    #define ACCESS_MEMORY_READ 0x8000u
+    #define ACCESS_MEMORY_WRITE 0x10000u
+
+    typedef VkResult (*PfnCreateImage)(VkDevice, const VkImageCreateInfo *, const void *, VkImage *);
+    typedef void (*PfnDestroyImage)(VkDevice, VkImage, const void *);
+    typedef void (*PfnGetImageMemoryRequirements)(VkDevice, VkImage, VkMemoryRequirements *);
+    typedef VkResult (*PfnBindImageMemory)(VkDevice, VkImage, VkDeviceMemory, VkDeviceSize);
+    typedef VkResult (*PfnCreateImageView)(VkDevice, const VkImageViewCreateInfo *, const void *,
+                                           VkImageView *);
+    typedef void (*PfnDestroyImageView)(VkDevice, VkImageView, const void *);
+    typedef VkResult (*PfnCreateRenderPass)(VkDevice, const VkRenderPassCreateInfo *, const void *,
+                                            VkRenderPass *);
+    typedef void (*PfnDestroyRenderPass)(VkDevice, VkRenderPass, const void *);
+    typedef VkResult (*PfnCreateFramebuffer)(VkDevice, const VkFramebufferCreateInfo *, const void *,
+                                             VkFramebuffer *);
+    typedef void (*PfnDestroyFramebuffer)(VkDevice, VkFramebuffer, const void *);
+    typedef VkResult (*PfnCreateGraphicsPipelines)(VkDevice, VkPipelineCache, uint32_t,
+                                                   const VkGraphicsPipelineCreateInfo *, const void *,
+                                                   VkPipeline *);
+    typedef void (*PfnCmdBeginRenderPass)(VkCommandBuffer, const VkRenderPassBeginInfo *, int);
+    typedef void (*PfnCmdEndRenderPass)(VkCommandBuffer);
+    typedef void (*PfnCmdSetViewport)(VkCommandBuffer, uint32_t, uint32_t, const VkViewport *);
+    typedef void (*PfnCmdSetScissor)(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *);
+    typedef void (*PfnCmdDraw)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
+    typedef void (*PfnCmdCopyImageToBuffer)(VkCommandBuffer, VkImage, int, VkBuffer, uint32_t,
+                                            const VkBufferImageCopy *);
+
+    // The device's drawing functions (vkd), loaded with the rest.
+    struct VkDraw {
+        PfnCreateImage CreateImage;
+        PfnDestroyImage DestroyImage;
+        PfnGetImageMemoryRequirements GetImageMemoryRequirements;
+        PfnBindImageMemory BindImageMemory;
+        PfnCreateImageView CreateImageView;
+        PfnDestroyImageView DestroyImageView;
+        PfnCreateRenderPass CreateRenderPass;
+        PfnDestroyRenderPass DestroyRenderPass;
+        PfnCreateFramebuffer CreateFramebuffer;
+        PfnDestroyFramebuffer DestroyFramebuffer;
+        PfnCreateGraphicsPipelines CreateGraphicsPipelines;
+        PfnCmdBeginRenderPass CmdBeginRenderPass;
+        PfnCmdEndRenderPass CmdEndRenderPass;
+        PfnCmdSetViewport CmdSetViewport;
+        PfnCmdSetScissor CmdSetScissor;
+        PfnCmdDraw CmdDraw;
+        PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
+    };
+
+}
