@@ -203,9 +203,14 @@ static {
         uint32_t slot[32];
         bool draw;                   // a gpu.draw: into the picture (slot pic), w x h
         uint32_t pic, w, h;
+        uint32_t clear;              // (gpu.Draw's settings)
+        bool keep, depth;
         VkImage image;               // (while submitted: the picture there)
         VkDeviceMemory image_mem;
         VkImageView view;
+        VkImage dimage;              // its depth (depth only)
+        VkDeviceMemory dimage_mem;
+        VkImageView dview;
         VkFramebuffer fb;
     };
 

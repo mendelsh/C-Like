@@ -25,6 +25,14 @@
 // img[y * w + x]). It gives the color, a vec4 of 0 .. 1 (red, green,
 // blue, alpha). The picture starts cleared (0: black, see-through); the
 // rest of it as drawn. Their slices are const (read there).
+//
+// Settings, an optional last part (gpu.c-l's Draw; zero: the default):
+//     gpu.draw(..., paint, {gpu.CORNER}, (gpu.Draw){.depth = true, .clear = 0xff202020});
+//     .clear   the color it starts with      .keep    draw over the picture as it is
+//     .depth   nearer (smaller z) hides farther (each draw: its own depth)
+//     .blend   gpu.BLEND_ALPHA (over it by alpha), gpu.BLEND_ADD
+//     .shape   gpu.TRIANGLES, gpu.LINES (2 corners each), gpu.POINTS (a pixel each)
+// No index list: the corner function reads pos[idx[i]] itself.
 #module gpu
 
 #import std/list
@@ -36,57 +44,86 @@
 
 static {
 
-    // The render pass (one picture: RGBA, cleared, then copied out), made
-    // the first time.
-    VkRenderPass draw_pass;
+    // The render passes (made the first time): kind 1 with a depth, 2
+    // keeping the picture (drawn over: it was copied there; else cleared).
+    // The picture is copied out after.
+    VkRenderPass draw_passes[4];
 
-    bool draw_pass_make(void) {
-        if (draw_pass) return true;
-        VkAttachmentDescription at = {};
-        at.format = FORMAT_RGBA8;
-        at.samples = SAMPLES_1;
-        at.loadOp = LOAD_CLEAR;
-        at.storeOp = STORE_STORE;
-        at.stencilLoadOp = LOAD_DONT_CARE;
-        at.stencilStoreOp = STORE_DONT_CARE;
-        at.initialLayout = LAYOUT_UNDEFINED;
-        at.finalLayout = LAYOUT_TRANSFER_SRC;
+    VkRenderPass draw_pass_for(int kind) {
+        if (draw_passes[kind]) return draw_passes[kind];
+        bool depth = kind & 1, keep = kind & 2;
+        VkAttachmentDescription at[2] = {};
+        at[0].format = FORMAT_RGBA8;
+        at[0].samples = SAMPLES_1;
+        at[0].loadOp = keep ? LOAD_LOAD : LOAD_CLEAR;
+        at[0].storeOp = STORE_STORE;
+        at[0].stencilLoadOp = LOAD_DONT_CARE;
+        at[0].stencilStoreOp = STORE_DONT_CARE;
+        at[0].initialLayout = keep ? LAYOUT_TRANSFER_DST : LAYOUT_UNDEFINED;
+        at[0].finalLayout = LAYOUT_TRANSFER_SRC;
+        at[1].format = depth_format;             // (the depth: cleared, not kept)
+        at[1].samples = SAMPLES_1;
+        at[1].loadOp = LOAD_CLEAR;
+        at[1].storeOp = STORE_DONT_CARE;
+        at[1].stencilLoadOp = LOAD_DONT_CARE;
+        at[1].stencilStoreOp = STORE_DONT_CARE;
+        at[1].initialLayout = LAYOUT_UNDEFINED;
+        at[1].finalLayout = LAYOUT_DEPTH_ATTACHMENT;
         VkAttachmentReference ref = {0, LAYOUT_COLOR_ATTACHMENT};
+        VkAttachmentReference dref = {1, LAYOUT_DEPTH_ATTACHMENT};
         VkSubpassDescription sub = {};
         sub.pipelineBindPoint = BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1;
         sub.pColorAttachments = &ref;
-        // before: the picture made writable; after: its pixels written
-        // before they are copied out
+        if (depth) sub.pDepthStencilAttachment = &dref;
+        // before: the picture made writable (after its copy there, keep);
+        // after: its pixels written before they are copied out. (The same
+        // with keep and without: pipelines take either pass, which they can
+        // only if the dependencies are the same.)
+        VkFlags stages = PIPE_STAGE_COLOR_OUT | (depth ? PIPE_STAGE_EARLY_TESTS | PIPE_STAGE_LATE_TESTS : 0);
+        VkFlags writes = ACCESS_COLOR_WRITE | ACCESS_COLOR_READ |
+                         (depth ? ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE : 0);
         VkSubpassDependency deps[2] = {
-            {SUBPASS_EXTERNAL, 0, PIPE_STAGE_COLOR_OUT, PIPE_STAGE_COLOR_OUT, 0, ACCESS_COLOR_WRITE, 0},
+            {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER, stages, ACCESS_TRANSFER_WRITE, writes, 0},
             {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, PIPE_STAGE_TRANSFER, ACCESS_COLOR_WRITE,
              ACCESS_TRANSFER_READ, 0},
         };
         VkRenderPassCreateInfo rpi = {};
         rpi.sType = ST_RENDER_PASS_CREATE_INFO;
-        rpi.attachmentCount = 1;
-        rpi.pAttachments = &at;
+        rpi.attachmentCount = depth ? 2 : 1;
+        rpi.pAttachments = at;
         rpi.subpassCount = 1;
         rpi.pSubpasses = &sub;
         rpi.dependencyCount = 2;
         rpi.pDependencies = deps;
-        VkResult r = vkd.CreateRenderPass(dev, &rpi, NULL, &draw_pass);
-        return !r || fail_vk("the GPU: no render pass for drawing", r);
+        VkResult r = vkd.CreateRenderPass(dev, &rpi, NULL, &draw_passes[kind]);
+        if (r) {
+            draw_passes[kind] = 0;
+            fail_vk("the GPU: no render pass for drawing", r);
+        }
+        return draw_passes[kind];
     }
 
-    // The pipeline for a draw: corner function kv, pixel function kf (made
-    // the first time).
-    Pipe *pipe_for_draw(const Kernel *kv, const Kernel *kf) {
+    // A draw's pipeline settings in one number: depth (1), blend (2, 4),
+    // shape (8, 16).
+    int draw_mode(const Draw *d) {
+        return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3;
+    }
+
+    // The pipeline for a draw: corner function kv, pixel function kf, its
+    // settings' mode (draw_mode); made the first time.
+    Pipe *pipe_for_draw(const Kernel *kv, const Kernel *kf, int mode) {
         for (size_t i = 0; i < pipes.len; i++) {
             Pipe *q = &pipes[i];
             if (q.spirv == kv.spirv[0] && q.len == kv.spirv_len && q.spirv2 == kf.spirv[0] &&
-                q.len2 == kf.spirv_len) {
+                q.len2 == kf.spirv_len && q.mode == mode) {
                 return q;
             }
         }
-        if (!draw_pass_make()) return NULL;
+        VkRenderPass pass = draw_pass_for(mode & 1);   // (keep or not: the same to a pipeline)
+        if (!pass) return NULL;
         Pipe p = {};
+        p.mode = mode;
         p.spirv = kv.spirv[0];
         p.len = kv.spirv_len;
         p.spirv2 = kf.spirv[0];
@@ -156,7 +193,8 @@ static {
         vin.sType = ST_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;  // the corner function reads)
         VkPipelineInputAssemblyStateCreateInfo ia = {};
         ia.sType = ST_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        ia.topology = TOPOLOGY_TRIANGLES;
+        int shape = mode >> 3, blend = mode >> 1 & 3;
+        ia.topology = shape == LINES ? TOPOLOGY_LINES : shape == POINTS ? TOPOLOGY_POINTS : TOPOLOGY_TRIANGLES;
         VkPipelineViewportStateCreateInfo vps = {};             // (set at each draw)
         vps.sType = ST_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         vps.viewportCount = 1;
@@ -167,12 +205,27 @@ static {
         VkPipelineMultisampleStateCreateInfo ms = {};
         ms.sType = ST_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         ms.rasterizationSamples = SAMPLES_1;
-        VkPipelineColorBlendAttachmentState blend = {};
-        blend.colorWriteMask = COLOR_RGBA;
+        // blending: over what is there by the alpha (its own alpha: added
+        // over), or added
+        VkPipelineColorBlendAttachmentState bl = {};
+        bl.colorWriteMask = COLOR_RGBA;
+        if (blend) {
+            bl.blendEnable = 1;
+            bl.srcColorBlendFactor = blend == BLEND_ALPHA ? BLEND_SRC_ALPHA : BLEND_ONE;
+            bl.dstColorBlendFactor = blend == BLEND_ALPHA ? BLEND_ONE_MINUS_SRC_ALPHA : BLEND_ONE;
+            bl.srcAlphaBlendFactor = BLEND_ONE;
+            bl.dstAlphaBlendFactor = blend == BLEND_ALPHA ? BLEND_ONE_MINUS_SRC_ALPHA : BLEND_ONE;
+        }
         VkPipelineColorBlendStateCreateInfo cb = {};
         cb.sType = ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         cb.attachmentCount = 1;
-        cb.pAttachments = &blend;
+        cb.pAttachments = &bl;
+        VkPipelineDepthStencilStateCreateInfo dss = {};
+        dss.sType = ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        dss.depthTestEnable = 1;
+        dss.depthWriteEnable = 1;
+        dss.depthCompareOp = COMPARE_LESS;
+        dss.maxDepthBounds = 1;
         int dyn[2] = {DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR};
         VkPipelineDynamicStateCreateInfo ds = {};
         ds.sType = ST_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -188,9 +241,10 @@ static {
         gi.pRasterizationState = &ras;
         gi.pMultisampleState = &ms;
         gi.pColorBlendState = &cb;
+        if (mode & 1) gi.pDepthStencilState = &dss;
         gi.pDynamicState = &ds;
         gi.layout = p.layout;
-        gi.renderPass = draw_pass;
+        gi.renderPass = pass;
         gi.basePipelineIndex = -1;
         r = vkd.CreateGraphicsPipelines(dev, 0, 1, &gi, NULL, &p.pipeline);
         if (r) {
@@ -202,8 +256,48 @@ static {
         return &pipes[pipes.len - 1];
     }
 
-    // run's picture on the GPU: an image (in its own memory), its view, a
-    // framebuffer.
+    // An image as ici says, in the GPU's own memory, and its view (aspect:
+    // color or depth). false: why_text says why (what was made: in *image,
+    // *mem, *view, for picture_free).
+    bool image_make(const VkImageCreateInfo *ici, VkFlags aspect, VkImage *image, VkDeviceMemory *mem,
+                    VkImageView *view) {
+        VkResult r = vkd.CreateImage(dev, ici, NULL, image);
+        if (r) {
+            *image = 0;
+            return fail_vk("the GPU: no picture of that size", r);
+        }
+        VkMemoryRequirements req = {};
+        vkd.GetImageMemoryRequirements(dev, *image, &req);
+        int mt = memory_type(req.memoryTypeBits, MEMORY_DEVICE_LOCAL);
+        if (mt < 0) mt = memory_type(req.memoryTypeBits, 0);
+        if (mt < 0) return fail("the GPU has no memory for a picture");
+        VkMemoryAllocateInfo mai = {};
+        mai.sType = ST_MEMORY_ALLOCATE_INFO;
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = (uint32_t)mt;
+        r = vk.AllocateMemory(dev, &mai, NULL, mem);
+        if (r) {
+            *mem = 0;
+            return fail_vk("the GPU: out of memory for a picture", r);
+        }
+        r = vkd.BindImageMemory(dev, *image, *mem, 0);
+        if (r) return fail_vk("the GPU: a picture's memory", r);
+        VkImageViewCreateInfo vci = {};
+        vci.sType = ST_IMAGE_VIEW_CREATE_INFO;
+        vci.image = *image;
+        vci.viewType = IMAGE_2D;
+        vci.format = ici.format;
+        vci.subresourceRange = (VkImageSubresourceRange){aspect, 0, 1, 0, 1};
+        r = vkd.CreateImageView(dev, &vci, NULL, view);
+        if (r) {
+            *view = 0;
+            return fail_vk("the GPU: no view of a picture", r);
+        }
+        return true;
+    }
+
+    // run's picture on the GPU: an image (in its own memory), its view, its
+    // depth's (depth), a framebuffer.
     bool picture_make(Run *run) {
         VkImageCreateInfo ici = {};
         ici.sType = ST_IMAGE_CREATE_INFO;
@@ -214,49 +308,26 @@ static {
         ici.arrayLayers = 1;
         ici.samples = SAMPLES_1;
         ici.tiling = TILING_OPTIMAL;
-        ici.usage = IMAGE_USAGE_COLOR_ATTACHMENT | IMAGE_USAGE_TRANSFER_SRC;
+        ici.usage = IMAGE_USAGE_COLOR_ATTACHMENT | IMAGE_USAGE_TRANSFER_SRC |
+                    (run.keep ? IMAGE_USAGE_TRANSFER_DST : 0);
         ici.initialLayout = LAYOUT_UNDEFINED;
-        VkResult r = vkd.CreateImage(dev, &ici, NULL, &run.image);
-        if (r) {
-            run.image = 0;
-            return fail_vk("the GPU: no picture of that size", r);
+        if (!image_make(&ici, ASPECT_COLOR, &run.image, &run.image_mem, &run.view)) return false;
+        if (run.depth) {
+            ici.format = depth_format;
+            ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+            if (!image_make(&ici, ASPECT_DEPTH, &run.dimage, &run.dimage_mem, &run.dview)) return false;
         }
-        VkMemoryRequirements req = {};
-        vkd.GetImageMemoryRequirements(dev, run.image, &req);
-        int mt = memory_type(req.memoryTypeBits, MEMORY_DEVICE_LOCAL);
-        if (mt < 0) mt = memory_type(req.memoryTypeBits, 0);
-        if (mt < 0) return fail("the GPU has no memory for a picture");
-        VkMemoryAllocateInfo mai = {};
-        mai.sType = ST_MEMORY_ALLOCATE_INFO;
-        mai.allocationSize = req.size;
-        mai.memoryTypeIndex = (uint32_t)mt;
-        r = vk.AllocateMemory(dev, &mai, NULL, &run.image_mem);
-        if (r) {
-            run.image_mem = 0;
-            return fail_vk("the GPU: out of memory for a picture", r);
-        }
-        r = vkd.BindImageMemory(dev, run.image, run.image_mem, 0);
-        if (r) return fail_vk("the GPU: a picture's memory", r);
-        VkImageViewCreateInfo vci = {};
-        vci.sType = ST_IMAGE_VIEW_CREATE_INFO;
-        vci.image = run.image;
-        vci.viewType = IMAGE_2D;
-        vci.format = FORMAT_RGBA8;
-        vci.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
-        r = vkd.CreateImageView(dev, &vci, NULL, &run.view);
-        if (r) {
-            run.view = 0;
-            return fail_vk("the GPU: no view of a picture", r);
-        }
+        VkImageView views[2] = {run.view, run.dview};
         VkFramebufferCreateInfo fci = {};
         fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
-        fci.renderPass = draw_pass;
-        fci.attachmentCount = 1;
-        fci.pAttachments = &run.view;
+        fci.renderPass = draw_pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0));
+        if (!fci.renderPass) return false;
+        fci.attachmentCount = run.depth ? 2 : 1;
+        fci.pAttachments = views;
         fci.width = run.w;
         fci.height = run.h;
         fci.layers = 1;
-        r = vkd.CreateFramebuffer(dev, &fci, NULL, &run.fb);
+        VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &run.fb);
         if (r) {
             run.fb = 0;
             return fail_vk("the GPU: no framebuffer for a picture", r);
@@ -271,25 +342,55 @@ static {
             if (run.view) vkd.DestroyImageView(dev, run.view, NULL);
             if (run.image) vkd.DestroyImage(dev, run.image, NULL);
             if (run.image_mem) vk.FreeMemory(dev, run.image_mem, NULL);
+            if (run.dview) vkd.DestroyImageView(dev, run.dview, NULL);
+            if (run.dimage) vkd.DestroyImage(dev, run.dimage, NULL);
+            if (run.dimage_mem) vk.FreeMemory(dev, run.dimage_mem, NULL);
         }
+        run.dview = 0;
+        run.dimage = 0;
+        run.dimage_mem = 0;
         run.fb = 0;
         run.view = 0;
         run.image = 0;
         run.image_mem = 0;
     }
 
-    // run's commands: the picture cleared, drawn, copied into its slot's
-    // buffer.
+    // run's commands: the picture cleared (or copied there: keep), drawn,
+    // copied into its slot's buffer.
     void picture_draw(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
         Pipe *p = &pipes[run.pipe];
-        VkClearValue clear = {};
+        VkBuffer buf = st.slots[run.pic].on.buf;
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = (VkExtent3D){run.w, run.h, 1};
+        if (run.keep) {                          // the picture as it is, there first
+            VkMemoryBarrier mb = {};
+            mb.sType = ST_MEMORY_BARRIER;
+            mb.srcAccessMask = ACCESS_TRANSFER_WRITE | ACCESS_HOST_WRITE;
+            mb.dstAccessMask = ACCESS_TRANSFER_READ;
+            VkImageMemoryBarrier ib = {};
+            ib.sType = ST_IMAGE_MEMORY_BARRIER;
+            ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+            ib.oldLayout = LAYOUT_UNDEFINED;
+            ib.newLayout = LAYOUT_TRANSFER_DST;
+            ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+            ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+            ib.image = run.image;
+            ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, 1, 0, 1};
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER | PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 1,
+                                  &mb, 0, NULL, 1, &ib);
+            vkd.CmdCopyBufferToImage(cmd, buf, run.image, LAYOUT_TRANSFER_DST, 1, &region);
+        }
+        VkClearValue clear[2] = {};              // the color (0 .. 1 each), the depth: 1
+        for (int k = 0; k < 4; k++) clear[0].color[k] = (float)(run.clear >> (8 * k) & 255) / 255;
+        clear[1].color[0] = 1;
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
-        rb.renderPass = draw_pass;
+        rb.renderPass = draw_pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0));
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
-        rb.clearValueCount = 1;
-        rb.pClearValues = &clear;
+        rb.clearValueCount = run.depth ? 2 : 1;
+        rb.pClearValues = clear;
         vkd.CmdBeginRenderPass(cmd, &rb, 0);
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
         // y up: the viewport from the bottom row (a negative height,
@@ -303,11 +404,11 @@ static {
                             run.push);
         vkd.CmdDraw(cmd, run.n[0], 1, 0, 0);
         vkd.CmdEndRenderPass(cmd);
-        VkBufferImageCopy region = {};
-        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
-        region.imageExtent = (VkExtent3D){run.w, run.h, 1};
-        vkd.CmdCopyImageToBuffer(cmd, run.image, LAYOUT_TRANSFER_SRC, st.slots[run.pic].on.buf, 1,
-                                 &region);
+        if (run.keep) {                          // (the buffer was read for the copy there)
+            vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 0,
+                                  NULL);
+        }
+        vkd.CmdCopyImageToBuffer(cmd, run.image, LAYOUT_TRANSFER_SRC, buf, 1, &region);
     }
 
     // Can the GPU run k's code (double, 64-bit integers)?
@@ -327,9 +428,10 @@ static {
 // What clc writes gpu.draw as (into batch b; draw_now: alone): kv the
 // corner function's kernel, kf the pixel function's (its arguments' places
 // in args after kv's, its values in the push constants after kv's), the
-// picture's size, its slice (uint32_t items), n corners.
+// picture's size, its slice (uint32_t items), n corners, the settings
+// (NULL: none).
 bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, void *picture, size_t n,
-              void **args) {
+              void **args, const Draw *settings) {
     State *st = state_of(b);
     why_text[0] = '\0';
     if (!st) return fail("no memory");
@@ -345,9 +447,16 @@ bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, 
                  "%zu x %zu (%zu)", pic.len, w, h, w * h);
         return batch_fail(st);
     }
-    if (n % 3 != 0 || n > 0xffffffffu) {
-        snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners aren't whole triangles (3 "
-                 "corners each)", n);
+    Draw d = settings ? *settings : (Draw){};
+    if (d.blend < 0 || d.blend > BLEND_ADD || d.shape < 0 || d.shape > POINTS) {
+        fail("gpu.draw: its settings' blend or shape isn't one of std/gpu's (gpu.BLEND_ALPHA, "
+             "gpu.LINES, ...)");
+        return batch_fail(st);
+    }
+    size_t each = d.shape == TRIANGLES ? 3 : d.shape == LINES ? 2 : 1;
+    if (n % each != 0 || n > 0xffffffffu) {
+        snprintf(why_text, sizeof why_text, "gpu.draw: %zu corners aren't whole %s (%zu corners "
+                 "each)", n, each == 3 ? "triangles" : "lines", each);
         return batch_fail(st);
     }
     if (!kernel_fits(kv) || !kernel_fits(kf)) return batch_fail(st);
@@ -361,7 +470,7 @@ bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, 
         return batch_fail(st);
     }
     if (!st.runs.len) st.rec_gen = gen;
-    Pipe *p = pipe_for_draw(kv, kf);
+    Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d));
     if (!p) return batch_fail(st);
     Run run = {};
     run.draw = true;
@@ -371,6 +480,9 @@ bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, 
     run.dims = 1;
     run.w = (uint32_t)w;
     run.h = (uint32_t)h;
+    run.clear = d.clear;
+    run.keep = d.keep;
+    run.depth = d.depth;
     run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
     memcpy(run.push, &run.n[0], 4);              // n (the corners)
     if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
@@ -380,6 +492,7 @@ bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, 
     int at = slot_for(st, pic, &pp);
     if (at < 0) return batch_fail(st);
     st.slots[(size_t)at].write = true;
+    if (d.keep) st.slots[(size_t)at].read = true;      // (copied there first)
     run.pic = (uint32_t)at;
     st.runs.push(run);
     return true;
@@ -387,9 +500,9 @@ bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, 
 
 // gpu.draw alone (a batch of one: add, submit, wait).
 bool draw_now(const Kernel *kv, const Kernel *kf, size_t w, size_t h, void *picture, size_t n,
-              void **args) {
+              void **args, const Draw *settings) {
     State *st = one_fresh();
-    if (!add_draw(&one, kv, kf, w, h, picture, n, args)) return false;
+    if (!add_draw(&one, kv, kf, w, h, picture, n, args, settings)) return false;
     if (!st.runs.len) return true;
     return submit(&one) && wait(&one);
 }

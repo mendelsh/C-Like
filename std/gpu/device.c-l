@@ -44,6 +44,7 @@ static {
     Pipes pipes;
     VkDraw vkd;                  // the drawing functions
     bool can_draw;               // its queue draws too (gpu.draw)
+    int depth_format;            // a draw's depth (gpu.Draw.depth)
 
     bool fail(const char *what) {
         snprintf(why_text, sizeof why_text, "%s", what);
@@ -287,6 +288,17 @@ static {
         DRAW_FN(CmdSetScissor);
         DRAW_FN(CmdDraw);
         DRAW_FN(CmdCopyImageToBuffer);
+        DRAW_FN(CmdCopyBufferToImage);
+        // the depth's format: 32-bit floats where the GPU draws into them
+        vkd.GetPhysicalDeviceFormatProperties =
+            (PfnGetPhysicalDeviceFormatProperties)vk.GetInstanceProcAddr(instance,
+                                                                         "vkGetPhysicalDeviceFormatProperties");
+        depth_format = FORMAT_D16;                   // (every GPU has it)
+        if (vkd.GetPhysicalDeviceFormatProperties) {
+            VkFormatProperties fp = {};
+            vkd.GetPhysicalDeviceFormatProperties(phys, FORMAT_D32, &fp);
+            if (fp.optimalTilingFeatures & FEATURE_DEPTH_ATTACHMENT) depth_format = FORMAT_D32;
+        }
         vk.GetDeviceQueue(dev, family, 0, &queue);
         VkCommandPoolCreateInfo pci = {};
         pci.sType = ST_COMMAND_POOL_CREATE_INFO;

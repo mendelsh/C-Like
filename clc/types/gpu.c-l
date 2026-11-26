@@ -1256,11 +1256,27 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
     char msg[500];
-    if (n.kids.len != 8) {
+    if (n.kids.len != 8 && n.kids.len != 9) {
         error_w(w, callee.first, "gpu.draw takes 7 things: the picture's size, the picture, how "
-                "many corners, the corner function and its { }, the pixel function and its { }: "
-                "gpu.draw({w, h}, img, n, corner, {gpu.INDEX, ...}, paint, {gpu.CORNER, ...})");
+                "many corners, the corner function and its { }, the pixel function and its { } "
+                "(and its settings, a gpu.Draw): gpu.draw({w, h}, img, n, corner, {gpu.INDEX, ...}, "
+                "paint, {gpu.CORNER, ...})");
         return true;
+    }
+    ast.Node *settings = n.kids.len == 9 ? n.kids[8] : NULL;
+    if (settings) {                              // (gpu.Draw){...}, or a gpu.Draw variable
+        Type *stt = expr_type(w, settings);
+        Type *sr = real(stt);
+        bool fits = !stt || unknown(stt);
+        if (!fits && sr && sr.def_file && sr.def_file.in_std && str.eq(sr.def_file.module, "gpu") &&
+            sr.def_tok != NO_TOKEN && str.eq(sr.def_file.tokens[sr.def_tok].text, "Draw")) {
+            fits = true;
+        }
+        if (!fits) {
+            error_w(w, settings.first, "gpu.draw's last part: its settings, a gpu.Draw "
+                    "((gpu.Draw){.depth = true, .clear = 0xff000000, ...})");
+            return true;
+        }
     }
     ast.Node *size = n.kids[1], *pic = n.kids[2], *count = n.kids[3], *fv = n.kids[4];
     ast.Node *iv = n.kids[5], *ff = n.kids[6], *iff = n.kids[7];
@@ -1430,6 +1446,20 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     tw_set(w, iv.last, "");                      // (its } : the pixel function's go on)
     for (size_t i = ff.first; i <= ff.last + 1; i++) tw_set(w, i, "");     // paint and its ,
     gpu_write_items(w, iff, mf, kf, false);
+    TText sopen = {}, sclose = {};
+    defer {
+        sopen.text.free();
+        sclose.text.free();
+    }
+    if (settings) {                              // its address: (gpu.Draw[]){d}
+        tt_add(&sopen, "(cl_module_std_gpu_Draw[]){");
+        tt_add(&sclose, "}");
+        wrap_typed(w, settings.first, &sopen, NULL);
+        wrap_typed(w, settings.last, NULL, &sclose);
+    } else {
+        tt_add(&sclose, ", NULL");
+        wrap_typed(w, iff.last, NULL, &sclose);
+    }
     return true;
 }
 

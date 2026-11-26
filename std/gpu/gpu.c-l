@@ -85,6 +85,20 @@ enum Arg {
 // 1 in 2D). In the pixel function: the pixel's place (x, y in pixels).
 typedef vec.vec4 Place;
 
+// gpu.draw's settings, its last part (optional; zero: the default):
+//     gpu.draw(..., paint, {gpu.CORNER}, (gpu.Draw){.depth = true, .clear = 0xff000000});
+struct Draw {
+    uint32_t clear;              // the picture's color first (0xAABBGGRR; 0: black, see-through)
+    bool keep;                   // no clear: draw over the picture as it is
+    bool depth;                  // a nearer pixel hides a farther one (smaller z: nearer)
+    int blend;                   // 0: the color as given; BLEND_ALPHA: over what is there by
+                                 // its alpha; BLEND_ADD: added to it
+    int shape;                   // TRIANGLES (3 corners each), LINES (2), POINTS (1: a pixel)
+};
+
+enum Blend { BLEND_NONE = 0, BLEND_ALPHA = 1, BLEND_ADD = 2 };
+enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
+
 // --- what clc writes a gpu.run call as (not used by hand) ---
 
 // One argument of a kernel. kind: 0 gpu.INDEX, 1 a slice (there and
@@ -180,8 +194,10 @@ void close(void) {
             vk.DestroyShaderModule(dev, pipes[i].module, NULL);
             if (pipes[i].module2) vk.DestroyShaderModule(dev, pipes[i].module2, NULL);
         }
-        if (draw_pass) vkd.DestroyRenderPass(dev, draw_pass, NULL);
-        draw_pass = 0;
+        for (int k = 0; k < 4; k++) {
+            if (draw_passes[k]) vkd.DestroyRenderPass(dev, draw_passes[k], NULL);
+            draw_passes[k] = 0;
+        }
         vk.DestroyCommandPool(dev, pool, NULL);
         vk.DestroyDevice(dev, NULL);
     }

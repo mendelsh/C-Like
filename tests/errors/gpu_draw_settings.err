@@ -1,0 +1,1 @@
+tests/errors/gpu_draw_settings.c-l:8:65: error: gpu.draw's last part: its settings, a gpu.Draw ((gpu.Draw){.depth = true, .clear = 0xff000000, ...})

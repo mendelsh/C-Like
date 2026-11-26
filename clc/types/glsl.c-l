@@ -3311,6 +3311,7 @@ static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *
         out.add(args);
         out.add(");\n");
         out.add(to_out);
+        out.add("    gl_PointSize = 1.0;\n");          // (gpu.POINTS: a pixel each)
     } else {
         out.add("layout(location = 0) out vec4 cl_color;\n");
         out.add("void main() {\n    uint cl_i = uint(gl_FragCoord.x), cl_y = uint(gl_FragCoord.y);\n    ");

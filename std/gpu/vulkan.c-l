@@ -14,7 +14,9 @@
 static {
 
     // --- Vulkan: the part gpu.run uses, with vulkan_core.h's layouts
-    // (tests/gpu_vulkan_abi checks them against the header) ---
+    // (checked against the header when they change: each struct's sizeof
+    // and fields' offsetof as _Static_asserts, with vulkan_core.h; all of
+    // vulkan.c-l's and vulkan_draw.c-l's matched at step 145) ---
 
     typedef uint32_t VkFlags;
     typedef uint32_t VkBool32;
@@ -488,6 +490,7 @@ static {
         size_t len;
         const char *spirv2;          // (NULL: a compute one)
         size_t len2;
+        int mode;                    // a draw's: depth, blend, shape (draw_mode)
         uint32_t buffers;
         VkShaderModule module;
         VkShaderModule module2;

@@ -292,6 +292,50 @@ static {
         VkExtent3D imageExtent;
     };
 
+    struct VkImageMemoryBarrier {
+        int sType;
+        const void *pNext;
+        VkFlags srcAccessMask;
+        VkFlags dstAccessMask;
+        int oldLayout;
+        int newLayout;
+        uint32_t srcQueueFamilyIndex;
+        uint32_t dstQueueFamilyIndex;
+        VkImage image;
+        VkImageSubresourceRange subresourceRange;
+    };
+
+    struct VkStencilOpState {
+        int failOp;
+        int passOp;
+        int depthFailOp;
+        int compareOp;
+        uint32_t compareMask;
+        uint32_t writeMask;
+        uint32_t reference;
+    };
+
+    struct VkPipelineDepthStencilStateCreateInfo {
+        int sType;
+        const void *pNext;
+        VkFlags flags;
+        VkBool32 depthTestEnable;
+        VkBool32 depthWriteEnable;
+        int depthCompareOp;
+        VkBool32 depthBoundsTestEnable;
+        VkBool32 stencilTestEnable;
+        VkStencilOpState front;
+        VkStencilOpState back;
+        float minDepthBounds;
+        float maxDepthBounds;
+    };
+
+    struct VkFormatProperties {
+        VkFlags linearTilingFeatures;
+        VkFlags optimalTilingFeatures;
+        VkFlags bufferFeatures;
+    };
+
     #define ST_IMAGE_CREATE_INFO 14
     #define ST_IMAGE_VIEW_CREATE_INFO 15
     #define ST_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO 19
@@ -301,6 +345,8 @@ static {
     #define ST_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO 24
     #define ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO 26
     #define ST_PIPELINE_DYNAMIC_STATE_CREATE_INFO 27
+    #define ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO 25
+    #define ST_IMAGE_MEMORY_BARRIER 45
     #define ST_GRAPHICS_PIPELINE_CREATE_INFO 28
     #define ST_FRAMEBUFFER_CREATE_INFO 37
     #define ST_RENDER_PASS_CREATE_INFO 38
@@ -334,6 +380,28 @@ static {
     #define ACCESS_COLOR_WRITE 0x100u
     #define COLOR_RGBA 0xfu                  // the color write mask: all four
     #define PIPE_STAGE_ALL 0x10000u
+    #define FORMAT_D16 124
+    #define FORMAT_D32 126
+    #define FEATURE_DEPTH_ATTACHMENT 0x200u
+    #define LAYOUT_DEPTH_ATTACHMENT 3
+    #define LAYOUT_TRANSFER_DST 7
+    #define IMAGE_USAGE_TRANSFER_DST 0x2u
+    #define IMAGE_USAGE_DEPTH_ATTACHMENT 0x20u
+    #define ASPECT_DEPTH 0x2u
+    #define LOAD_LOAD 0
+    #define PIPE_STAGE_EARLY_TESTS 0x100u
+    #define PIPE_STAGE_LATE_TESTS 0x200u
+    #define ACCESS_COLOR_READ 0x80u
+    #define ACCESS_DEPTH_READ 0x200u
+    #define ACCESS_DEPTH_WRITE 0x400u
+    #define ACCESS_HOST_WRITE 0x4000u
+    #define COMPARE_LESS 1
+    #define BLEND_ONE 1
+    #define BLEND_SRC_ALPHA 6
+    #define BLEND_ONE_MINUS_SRC_ALPHA 7
+    #define TOPOLOGY_POINTS 0
+    #define TOPOLOGY_LINES 1
+    #define QUEUE_IGNORED (~0u)
     #define ACCESS_MEMORY_READ 0x8000u
     #define ACCESS_MEMORY_WRITE 0x10000u
 
@@ -360,6 +428,9 @@ static {
     typedef void (*PfnCmdDraw)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
     typedef void (*PfnCmdCopyImageToBuffer)(VkCommandBuffer, VkImage, int, VkBuffer, uint32_t,
                                             const VkBufferImageCopy *);
+    typedef void (*PfnCmdCopyBufferToImage)(VkCommandBuffer, VkBuffer, VkImage, int, uint32_t,
+                                            const VkBufferImageCopy *);
+    typedef void (*PfnGetPhysicalDeviceFormatProperties)(VkPhysicalDevice, int, VkFormatProperties *);
 
     // The device's drawing functions (vkd), loaded with the rest.
     struct VkDraw {
@@ -380,6 +451,8 @@ static {
         PfnCmdSetScissor CmdSetScissor;
         PfnCmdDraw CmdDraw;
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
+        PfnCmdCopyBufferToImage CmdCopyBufferToImage;
+        PfnGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;   // (the instance's)
     };
 
 }

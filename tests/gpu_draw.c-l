@@ -5,7 +5,9 @@
 // Then two triangles over the whole picture with a pixel function that
 // uses gpu.X, gpu.Y, a slice and a value (a checkerboard), and a corner
 // function that gives just a gpu.Place. Then the picture's size and the
-// corner count checked when it runs.
+// corner count checked when it runs. Then the settings (gpu.Draw): a clear
+// color, drawing over the picture (keep), depth, alpha blending, lines,
+// points.
 #import std/gpu
 #import std/vec
 #include <stdio.h>
@@ -34,7 +36,26 @@ vec.vec4 checker(size_t x, size_t y, const vec.vec4 pal[..], float alpha) {
     return c;
 }
 
+// corners with a depth (z) and a color with alpha
+struct Lit {
+    vec.vec4 color;
+    gpu.Place at;
+};
+
+Lit lit(size_t i, const vec.vec3 pos[..], const vec.vec4 col[..]) {
+    return (Lit){col[i / 3 < col.len ? i / 3 : 0], {pos[i].x, pos[i].y, pos[i].z, 1}};
+}
+
+vec.vec4 shade(Lit c) {
+    return c.color;
+}
+
 enum { W = 64, H = 64 };
+
+// The NDC place of pixel (x, y)'s center (row y from the top).
+vec.vec3 at_pixel(int x, int y, float z) {
+    return (vec.vec3){(x + 0.5f) / W * 2 - 1, 1 - (y + 0.5f) / H * 2, z};
+}
 
 // The CPU's side of an edge (a to b) a point is on (> 0: left).
 float side(float ax, float ay, float bx, float by, float px, float py) {
@@ -95,6 +116,62 @@ int main() {
     ok = gpu.draw({W, H - 1}, img, 3, corner, {gpu.INDEX, pos, col}, paint, {gpu.CORNER});
     printf("%d %s\n", ok, gpu.why());
     ok = gpu.draw({W, H}, img, 4, corner, {gpu.INDEX, pos, col}, paint, {gpu.CORNER});
+    printf("%d %s\n", ok, gpu.why());
+
+    // settings: a clear color; then a triangle over it, kept
+    vec.vec3 small[3] = {{-0.5f, -0.5f, 0}, {0.5f, -0.5f, 0}, {0, 0.5f, 0}};
+    vec.vec4 white[1] = {{1, 1, 1, 1}};
+    ok = gpu.draw({W, H}, img, 3, lit, {gpu.INDEX, small, white}, shade, {gpu.CORNER},
+                  (gpu.Draw){.clear = 0xff336699});
+    uint32_t corner_px = img[0], middle_px = img[32 * W + 32];
+    vec.vec3 left[3] = {{-1, -1, 0}, {-0.6f, -1, 0}, {-1, 1, 0}};
+    vec.vec4 green[1] = {{0, 1, 0, 1}};
+    gpu.Draw keep = {.keep = true};
+    bool ok2 = gpu.draw({W, H}, img, 3, lit, {gpu.INDEX, left, green}, shade, {gpu.CORNER}, keep);
+    printf("clear, keep: %s %08x %08x / %08x %08x %08x\n", ok && ok2 ? "ran" : gpu.why(), corner_px,
+           middle_px, img[63 * W], img[32 * W + 32], img[W - 1]);
+
+    // depth: a near red triangle drawn first, a far blue one over it
+    vec.vec3 two[6] = {{-1, -1, 0.2f}, {1, -1, 0.2f}, {0, 1, 0.2f}, {-1, 1, 0.6f}, {1, 1, 0.6f},
+                       {0, -1, 0.6f}};
+    vec.vec4 rb[2] = {{1, 0, 0, 1}, {0, 0, 1, 1}};
+    ok = gpu.draw({W, H}, img, 6, lit, {gpu.INDEX, two, rb}, shade, {gpu.CORNER});
+    uint32_t without = img[32 * W + 32];
+    ok2 = gpu.draw({W, H}, img, 6, lit, {gpu.INDEX, two, rb}, shade, {gpu.CORNER},
+                   (gpu.Draw){.depth = true});
+    printf("depth: %s, without %08x, with %08x\n", ok && ok2 ? "ran" : gpu.why(), without,
+           img[32 * W + 32]);
+
+    // blending: half-see-through blue over red
+    vec.vec3 all[6] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+    vec.vec4 half_blue[2] = {{0, 0, 1, 0.5f}, {0, 0, 1, 0.5f}};
+    ok = gpu.draw({W, H}, img, 6, lit, {gpu.INDEX, all, half_blue}, shade, {gpu.CORNER},
+                  (gpu.Draw){.clear = 0xff0000ff, .blend = gpu.BLEND_ALPHA});
+    uint32_t p = img[10 * W + 10];
+    int r = (int)(p & 255), b = (int)(p >> 16 & 255);
+    printf("alpha blend: %s, alpha %u\n", !ok ? gpu.why() :
+           r >= 126 && r <= 129 && b >= 126 && b <= 129 ? "half red, half blue" : "OTHER", p >> 24);
+
+    // a line across row 20; three points
+    vec.vec3 line[2] = {at_pixel(-1, 20, 0), at_pixel(W, 20, 0)};
+    ok = gpu.draw({W, H}, img, 2, lit, {gpu.INDEX, line, white}, shade, {gpu.CORNER},
+                  (gpu.Draw){.shape = gpu.LINES});
+    int in_row = 0, elsewhere = 0;
+    for (int i = 0; i < W * H; i++) {
+        if (!img[i]) continue;
+        if (i / W == 20) in_row++;
+        else elsewhere++;
+    }
+    printf("line: %s\n", !ok ? gpu.why() : in_row == W && !elsewhere ? "row 20, all of it" : "OTHER");
+    vec.vec3 pts[3] = {at_pixel(3, 4, 0), at_pixel(60, 10, 0), at_pixel(31, 63, 0)};
+    ok = gpu.draw({W, H}, img, 3, lit, {gpu.INDEX, pts, white}, shade, {gpu.CORNER},
+                  (gpu.Draw){.shape = gpu.POINTS});
+    int lit_px = 0;
+    for (int i = 0; i < W * H; i++) lit_px += img[i] != 0;
+    printf("points: %s\n", !ok ? gpu.why() : lit_px == 3 && img[4 * W + 3] && img[10 * W + 60] &&
+           img[63 * W + 31] ? "those 3 pixels" : "OTHER");
+    ok = gpu.draw({W, H}, img, 3, lit, {gpu.INDEX, pts, white}, shade, {gpu.CORNER},
+                  (gpu.Draw){.shape = gpu.LINES});
     printf("%d %s\n", ok, gpu.why());
     gpu.close();
     return 0;
