@@ -23,7 +23,8 @@
 // Each system's own windows: X11 on Linux (loaded when a window opens:
 // libX11.so.6; Wayland desktops run X11 programs too), Win32 on Windows.
 // One thread at a time. The module is this folder: window.c-l (this),
-// x11.c-l, win32.c-l.
+// x11.c-l, win32.c-l (64-bit Windows; user32 and gdi32 loaded at run time,
+// no windows.h). macOS: not yet (window.open says so).
 #module window
 
 #import std/list

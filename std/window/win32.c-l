@@ -1,5 +1,9 @@
-// std/window: Windows' windows (Win32; one module: the folder std/window,
-// see window.c-l). Not yet: the next step (window.open says so).
+// std/window: Windows' windows (Win32, 64-bit; one module: the folder
+// std/window, see window.c-l). No windows.h (its macros, near, far, min,
+// ERROR, would come into every program that imports std/window: one C
+// file): kernel32's import entries (linked into every program) load
+// user32.dll and gdi32.dll, their functions found by name. The structs:
+// winuser.h's / wingdi.h's 64-bit layouts.
 #module window
 
 #import c
@@ -9,27 +13,353 @@
 
 static {
 
+    #if defined(_WIN32)
+    extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+    #endif
+
+    typedef intptr_t (*WndProc_f)(void *, unsigned, uintptr_t, intptr_t);
+
+    struct WndClassExW {
+        unsigned cbSize;
+        unsigned style;
+        WndProc_f lpfnWndProc;
+        int cbClsExtra;
+        int cbWndExtra;
+        void *hInstance;
+        void *hIcon;
+        void *hCursor;
+        void *hbrBackground;
+        const uint16_t *lpszMenuName;
+        const uint16_t *lpszClassName;
+        void *hIconSm;
+    };
+
+    struct Msg {
+        void *hwnd;
+        unsigned message;
+        uintptr_t wParam;
+        intptr_t lParam;
+        uint32_t time;
+        int32_t pt_x, pt_y;
+        uint32_t lPrivate;
+    };
+
+    struct Rect {
+        int32_t left, top, right, bottom;
+    };
+
+    struct BitmapInfoHeader {
+        uint32_t biSize;
+        int32_t biWidth;
+        int32_t biHeight;
+        uint16_t biPlanes;
+        uint16_t biBitCount;
+        uint32_t biCompression;
+        uint32_t biSizeImage;
+        int32_t biXPelsPerMeter;
+        int32_t biYPelsPerMeter;
+        uint32_t biClrUsed;
+        uint32_t biClrImportant;
+    };
+
+    struct BitmapInfo {
+        BitmapInfoHeader h;
+        uint32_t colors[4];
+    };
+
+    typedef void *(*LoadLib_f)(const char *);
+    typedef void *(*GetProc_f)(void *, const char *);
+    typedef void *(*GetModuleHandleW_f)(const uint16_t *);
+    typedef int (*MultiByteToWideChar_f)(unsigned, uint32_t, const char *, int, uint16_t *, int);
+    typedef uint16_t (*RegisterClassExW_f)(const WndClassExW *);
+    typedef void *(*CreateWindowExW_f)(uint32_t, const uint16_t *, const uint16_t *, uint32_t, int, int,
+                                       int, int, void *, void *, void *, void *);
+    typedef intptr_t (*DefWindowProcW_f)(void *, unsigned, uintptr_t, intptr_t);
+    typedef int (*ShowWindow_f)(void *, int);
+    typedef int (*PeekMessageW_f)(Msg *, void *, unsigned, unsigned, unsigned);
+    typedef int (*TranslateMessage_f)(const Msg *);
+    typedef intptr_t (*DispatchMessageW_f)(const Msg *);
+    typedef int (*DestroyWindow_f)(void *);
+    typedef int (*AdjustWindowRect_f)(Rect *, uint32_t, int);
+    typedef void *(*LoadCursorW_f)(void *, const uint16_t *);
+    typedef intptr_t (*SetWindowLongPtrW_f)(void *, int, intptr_t);
+    typedef intptr_t (*GetWindowLongPtrW_f)(void *, int);
+    typedef int (*ClientToScreen_f)(void *, int32_t *);
+    typedef void *(*GetDC_f)(void *);
+    typedef int (*ReleaseDC_f)(void *, void *);
+    typedef void *(*CreateCompatibleDC_f)(void *);
+    typedef void *(*CreateCompatibleBitmap_f)(void *, int, int);
+    typedef void *(*SelectObject_f)(void *, void *);
+    typedef int (*BitBlt_f)(void *, int, int, int, int, void *, int, int, uint32_t);
+    typedef int (*GetDIBits_f)(void *, void *, unsigned, unsigned, void *, BitmapInfo *, unsigned);
+    typedef int (*DeleteObject_f)(void *);
+    typedef int (*DeleteDC_f)(void *);
+
+    // The functions (loaded once).
+    struct Win32 {
+        GetModuleHandleW_f GetModuleHandleW;
+        MultiByteToWideChar_f MultiByteToWideChar;
+        RegisterClassExW_f RegisterClassExW;
+        CreateWindowExW_f CreateWindowExW;
+        DefWindowProcW_f DefWindowProcW;
+        ShowWindow_f ShowWindow;
+        PeekMessageW_f PeekMessageW;
+        TranslateMessage_f TranslateMessage;
+        DispatchMessageW_f DispatchMessageW;
+        DestroyWindow_f DestroyWindow;
+        AdjustWindowRect_f AdjustWindowRect;
+        LoadCursorW_f LoadCursorW;
+        SetWindowLongPtrW_f SetWindowLongPtrW;
+        GetWindowLongPtrW_f GetWindowLongPtrW;
+        ClientToScreen_f ClientToScreen;
+        GetDC_f GetDC;
+        ReleaseDC_f ReleaseDC;
+        CreateCompatibleDC_f CreateCompatibleDC;
+        CreateCompatibleBitmap_f CreateCompatibleBitmap;
+        SelectObject_f SelectObject;
+        BitBlt_f BitBlt;
+        GetDIBits_f GetDIBits;
+        DeleteObject_f DeleteObject;
+        DeleteDC_f DeleteDC;
+    };
+
+    Win32 w32;
+    bool w32_tried, w32_ok;
+    bool w32_class;                      // the window class is registered
+    void *w32_instance;                  // the program's (GetModuleHandleW(NULL))
+    uint16_t w32_class_name[16];         // "c-like window"
+
+    #define WM_SIZE 0x0005
+    #define WM_KILLFOCUS 0x0008
+    #define WM_CLOSE 0x0010
+    #define WM_KEYDOWN 0x0100
+    #define WM_KEYUP 0x0101
+    #define WM_SYSKEYDOWN 0x0104
+    #define WM_SYSKEYUP 0x0105
+    #define WM_MOUSEMOVE 0x0200
+    #define WM_LBUTTONDOWN 0x0201
+    #define WM_LBUTTONUP 0x0202
+    #define WM_RBUTTONDOWN 0x0204
+    #define WM_RBUTTONUP 0x0205
+    #define WM_MBUTTONDOWN 0x0207
+    #define WM_MBUTTONUP 0x0208
+    #define WS_OVERLAPPEDWINDOW 0x00CF0000u
+    #define CW_USEDEFAULT ((int)0x80000000)
+    #define GWLP_USERDATA (-21)
+    #define PM_REMOVE 1u
+    #define SW_SHOW 5
+    #define IDC_ARROW 32512
+    #define SRCCOPY 0x00CC0020u
+    #define CS_OWNDC 0x0020u
+    #define CP_UTF8 65001u
+
+    // A function of lib by name (NULL: none).
+    void *w32_fn(void *lib, const char *name) {
+    #if defined(_WIN32)
+        GetProc_f get;
+        void *at = c.__imp_GetProcAddress;
+        memcpy(&get, &at, sizeof get);
+        return lib ? get(lib, name) : NULL;
+    #else
+        (void)lib;
+        (void)name;
+        return NULL;
+    #endif
+    }
+
+    bool w32_load(void) {
+    #if defined(_WIN32) && defined(_WIN64)
+        if (w32_tried) return w32_ok;
+        w32_tried = true;
+        LoadLib_f load;
+        void *at = c.__imp_LoadLibraryA;
+        memcpy(&load, &at, sizeof load);
+        void *k32 = load("kernel32.dll"), *u32 = load("user32.dll"), *g32 = load("gdi32.dll");
+        #define W32(lib, name) { void *p = w32_fn(lib, #name); memcpy(&w32.name, &p, sizeof p); \
+                                 if (!p) return false; }
+        W32(k32, GetModuleHandleW);
+        W32(k32, MultiByteToWideChar);
+        W32(u32, RegisterClassExW);
+        W32(u32, CreateWindowExW);
+        W32(u32, DefWindowProcW);
+        W32(u32, ShowWindow);
+        W32(u32, PeekMessageW);
+        W32(u32, TranslateMessage);
+        W32(u32, DispatchMessageW);
+        W32(u32, DestroyWindow);
+        W32(u32, AdjustWindowRect);
+        W32(u32, LoadCursorW);
+        W32(u32, SetWindowLongPtrW);
+        W32(u32, GetWindowLongPtrW);
+        W32(u32, ClientToScreen);
+        W32(u32, GetDC);
+        W32(u32, ReleaseDC);
+        W32(g32, CreateCompatibleDC);
+        W32(g32, CreateCompatibleBitmap);
+        W32(g32, SelectObject);
+        W32(g32, BitBlt);
+        W32(g32, GetDIBits);
+        W32(g32, DeleteObject);
+        W32(g32, DeleteDC);
+        w32_ok = true;
+        return true;
+    #else
+        (void)w32_tried;
+        (void)w32_ok;
+        return false;                            // (32-bit Windows: not yet)
+    #endif
+    }
+
+    // Windows' key (a virtual-key code) as ours (window.c-l's Key, or its
+    // character); 0: none.
+    int win32_key(uintptr_t vk) {
+        if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || vk == ' ') return (int)vk;
+        switch (vk) {
+        case 0x25: return KEY_LEFT;
+        case 0x26: return KEY_UP;
+        case 0x27: return KEY_RIGHT;
+        case 0x28: return KEY_DOWN;
+        case 0x1b: return KEY_ESCAPE;
+        case 0x0d: return KEY_ENTER;
+        case 0x09: return KEY_TAB;
+        case 0x08: return KEY_BACKSPACE;
+        case 0x10: return KEY_SHIFT;
+        case 0x11: return KEY_CTRL;
+        case 0x12: return KEY_ALT;
+        default: return 0;
+        }
+    }
+
+    // The window procedure: its events into its Window (GWLP_USERDATA).
+    intptr_t win32_proc(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp) {
+        Window *win = (Window *)w32.GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+        if (!win) return w32.DefWindowProcW(hwnd, msg, wp, lp);
+        Sys *s = win.sys;
+        int x = (int)(int16_t)(lp & 0xffff), y = (int)(int16_t)((lp >> 16) & 0xffff);
+        switch (msg) {
+        case WM_CLOSE:                           // (the program closes it: win.close())
+            win.closing = true;
+            return 0;
+        case WM_SIZE:
+            win.w = (uint32_t)(lp & 0xffff);
+            win.h = (uint32_t)((lp >> 16) & 0xffff);
+            return 0;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            key_now(s, win32_key(wp), msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+            if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) break;   // (Alt+F4 and the like)
+            return 0;
+        case WM_MOUSEMOVE:
+            win.mouse_x = x;
+            win.mouse_y = y;
+            return 0;
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP: {
+            int bit = msg <= WM_LBUTTONUP ? 1 : msg <= WM_RBUTTONUP ? 2 : 4;
+            bool down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
+            if (down) win.buttons |= bit;
+            else win.buttons &= ~bit;
+            win.mouse_x = x;
+            win.mouse_y = y;
+            return 0;
+        }
+        case WM_KILLFOCUS:                       // (its keys' releases go elsewhere)
+            memset(s.held, 0, sizeof s.held);
+            win.buttons = 0;
+            return 0;
+        default:
+            break;
+        }
+        return w32.DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
     bool win32_open(Window *win, Sys *s, const char *title) {
-        (void)win;
-        (void)s;
-        (void)title;
-        return fail("window.open: Windows' windows aren't in std/window yet");
+        if (!w32_load()) return fail("window.open: no Win32 (user32.dll, gdi32.dll; 64-bit Windows)");
+        if (!w32_class) {
+            w32_instance = w32.GetModuleHandleW(NULL);
+            const char *cn = "c-like window";
+            for (size_t i = 0; i <= strlen(cn); i++) w32_class_name[i] = (uint16_t)cn[i];
+            WndClassExW wc = {};
+            wc.cbSize = sizeof wc;
+            wc.style = CS_OWNDC;
+            wc.lpfnWndProc = win32_proc;
+            wc.hInstance = w32_instance;
+            wc.hCursor = w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)IDC_ARROW);
+            wc.lpszClassName = w32_class_name;
+            if (!w32.RegisterClassExW(&wc)) return fail("window.open: Windows didn't take its window class");
+            w32_class = true;
+        }
+        uint16_t wide[256];                      // the title, as UTF-16
+        if (!w32.MultiByteToWideChar(CP_UTF8, 0, title, -1, wide, 256)) wide[0] = 0;
+        wide[255] = 0;
+        Rect r = {0, 0, (int32_t)win.w, (int32_t)win.h};   // (its inside: w x h)
+        w32.AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, 0);
+        s.hwnd = w32.CreateWindowExW(0, w32_class_name, wide, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                     CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL,
+                                     w32_instance, NULL);
+        if (!s.hwnd) return fail("window.open: Windows didn't make the window");
+        s.hinstance = w32_instance;
+        w32.SetWindowLongPtrW(s.hwnd, GWLP_USERDATA, (intptr_t)win);
+        w32.ShowWindow(s.hwnd, SW_SHOW);
+        return true;
     }
 
     void win32_events(Window *win, Sys *s) {
         (void)win;
         (void)s;
+        Msg m;
+        while (w32.PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            w32.TranslateMessage(&m);
+            w32.DispatchMessageW(&m);
+        }
     }
 
     void win32_close(Sys *s) {
-        (void)s;
+        if (!s.hwnd) return;
+        w32.SetWindowLongPtrW(s.hwnd, GWLP_USERDATA, 0);
+        w32.DestroyWindow(s.hwnd);
+        s.hwnd = NULL;
     }
 
+    // The window's inside as the screen shows it (copied from the screen:
+    // it must be in front), into px.
     bool win32_grab(Window *win, Sys *s, uint32_t *px) {
-        (void)win;
-        (void)s;
-        (void)px;
-        return fail("window.grab isn't on Windows yet");
+        int32_t at[2] = {0, 0};
+        w32.ClientToScreen(s.hwnd, at);
+        int w = (int)win.w, h = (int)win.h;
+        void *screen = w32.GetDC(NULL);
+        void *mem = w32.CreateCompatibleDC(screen);
+        void *bmp = w32.CreateCompatibleBitmap(screen, w, h);
+        bool ok = screen && mem && bmp;
+        if (ok) {
+            void *old = w32.SelectObject(mem, bmp);
+            ok = w32.BitBlt(mem, 0, 0, w, h, screen, at[0], at[1], SRCCOPY) != 0;
+            w32.SelectObject(mem, old);
+        }
+        if (ok) {
+            BitmapInfo bi = {};
+            bi.h.biSize = sizeof bi.h;
+            bi.h.biWidth = w;
+            bi.h.biHeight = -h;                  // (from the top)
+            bi.h.biPlanes = 1;
+            bi.h.biBitCount = 32;                // (BI_RGB: blue, green, red, unused)
+            ok = w32.GetDIBits(mem, bmp, 0, (unsigned)h, px, &bi, 0) == h;
+        }
+        if (bmp) w32.DeleteObject(bmp);
+        if (mem) w32.DeleteDC(mem);
+        if (screen) w32.ReleaseDC(NULL, screen);
+        for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) {
+            uint32_t p = px[i];                  // B, G, R -> R, G, B, alpha 255
+            px[i] = (p >> 16 & 255) | (p & 0xff00) | (p & 255) << 16 | 0xffu << 24;
+        }
+        return ok || fail("window.grab: Windows gave no picture of the window");
     }
 
     // Each system's own (window.c-l calls these).
