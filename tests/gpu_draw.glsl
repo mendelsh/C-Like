@@ -1,4 +1,4 @@
-// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:71 (each corner)
+// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:70 (each corner)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -22,7 +22,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:71 (each pixel)
+// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:70 (each pixel)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -44,7 +44,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_paint(cl_c);
 }
-// gpu.draw(..., place, ...) at tests/gpu_draw.c-l:105 (each corner)
+// gpu.draw(..., place, ...) at tests/gpu_draw.c-l:104 (each corner)
 #version 450
 layout(std430, binding = 0) readonly buffer B0 { vec2 v_pos[]; };
 layout(push_constant) uniform P {
@@ -60,7 +60,7 @@ void main() {
     gl_Position = cl_c;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., checker, ...) at tests/gpu_draw.c-l:105 (each pixel)
+// gpu.draw(..., checker, ...) at tests/gpu_draw.c-l:104 (each pixel)
 #version 450
 layout(std430, binding = 1) readonly buffer B1 { vec4 v_pal[]; };
 layout(push_constant) uniform P {
@@ -80,7 +80,7 @@ void main() {
     cl_c = gl_FragCoord;
     cl_color = f_checker(cl_i, cl_y, cl_p.v_alpha);
 }
-// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:116 (each corner)
+// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:115 (each corner)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -104,7 +104,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:116 (each pixel)
+// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:115 (each pixel)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -126,7 +126,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_paint(cl_c);
 }
-// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:118 (each corner)
+// gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:117 (each corner)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -150,7 +150,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:118 (each pixel)
+// gpu.draw(..., paint, ...) at tests/gpu_draw.c-l:117 (each pixel)
 #version 450
 struct s_0 {
     vec3 v_color;
@@ -172,7 +172,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_paint(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:124 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:123 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -196,7 +196,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:124 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:123 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -218,7 +218,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:130 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:129 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -242,7 +242,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:130 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:129 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -264,7 +264,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:138 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:137 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -288,7 +288,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:138 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:137 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -310,7 +310,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:140 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:139 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -334,7 +334,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:140 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:139 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -356,7 +356,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:148 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:147 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -380,7 +380,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:148 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:147 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -402,7 +402,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:157 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:156 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -426,7 +426,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:157 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:156 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -448,7 +448,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:167 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:166 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -472,7 +472,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:167 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:166 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -494,7 +494,7 @@ void main() {
     cl_c.v_at = gl_FragCoord;
     cl_color = f_shade(cl_c);
 }
-// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:173 (each corner)
+// gpu.draw(..., lit, ...) at tests/gpu_draw.c-l:172 (each corner)
 #version 450
 struct s_0 {
     vec4 v_color;
@@ -518,7 +518,7 @@ void main() {
     gl_Position = cl_c.v_at;
     gl_PointSize = 1.0;
 }
-// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:173 (each pixel)
+// gpu.draw(..., shade, ...) at tests/gpu_draw.c-l:172 (each pixel)
 #version 450
 struct s_0 {
     vec4 v_color;

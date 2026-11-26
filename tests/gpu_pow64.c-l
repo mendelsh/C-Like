@@ -4,7 +4,6 @@
 // 1e-13, integers exactly.
 #import std/gpu
 #include <stdio.h>
-#include <stdint.h>
 
 void dp(size_t i, const double x[..], const double y[..], double out[..]) {
     out[i] = x[i] ^^ y[i];

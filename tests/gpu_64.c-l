@@ -6,7 +6,6 @@
 #import std/vec
 #import std/math
 #include <stdio.h>
-#include <stdint.h>
 
 double third(double x) {
     return x / 3 + 0.1;

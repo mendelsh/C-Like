@@ -1,4 +1,4 @@
-// gpu.run(..., dp, ...) at tests/gpu_pow64.c-l:32
+// gpu.run(..., dp, ...) at tests/gpu_pow64.c-l:31
 #version 450
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer B0 { double v_x[]; };
@@ -64,7 +64,7 @@ void main() {
     if (cl_i >= cl_p.n) return;
     f_dp(cl_i);
 }
-// gpu.run(..., ip, ...) at tests/gpu_pow64.c-l:47
+// gpu.run(..., ip, ...) at tests/gpu_pow64.c-l:46
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
 layout(local_size_x = 64) in;

@@ -1,4 +1,4 @@
-// gpu.run(..., k, ...) at tests/gpu_narrow.c-l:49
+// gpu.run(..., k, ...) at tests/gpu_narrow.c-l:48
 #version 450
 layout(local_size_x = 64) in;
 struct s_0 {

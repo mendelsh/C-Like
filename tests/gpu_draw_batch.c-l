@@ -6,7 +6,6 @@
 #import std/vec
 #import std/math
 #include <stdio.h>
-#include <stdint.h>
 #include <string.h>
 
 void spin(size_t i, const vec.vec2 from[..], vec.vec2 to[..], float a) {

@@ -6,7 +6,6 @@
 #import std/file
 #import std/mem
 #include <stdio.h>
-#include <stdint.h>
 #include <string.h>
 
 // A BMP's headers (40-byte info header) into d: w x h (h < 0: from the

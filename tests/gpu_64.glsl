@@ -1,4 +1,4 @@
-// gpu.run(..., dbl, ...) at tests/gpu_64.c-l:38
+// gpu.run(..., dbl, ...) at tests/gpu_64.c-l:37
 #version 450
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer B0 { double v_a[]; };
@@ -26,7 +26,7 @@ void main() {
     if (cl_i >= cl_p.n) return;
     f_dbl(cl_i, cl_p.v_k);
 }
-// gpu.run(..., wide, ...) at tests/gpu_64.c-l:49
+// gpu.run(..., wide, ...) at tests/gpu_64.c-l:48
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
 layout(local_size_x = 64) in;
@@ -47,7 +47,7 @@ void main() {
     if (cl_i >= cl_p.n) return;
     f_wide(cl_i, cl_p.v_big);
 }
-// gpu.sum(...) at tests/gpu_64.c-l:62
+// gpu.sum(...) at tests/gpu_64.c-l:61
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { double v_in[]; };
@@ -79,7 +79,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.max(...) at tests/gpu_64.c-l:62
+// gpu.max(...) at tests/gpu_64.c-l:61
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { double v_in[]; };

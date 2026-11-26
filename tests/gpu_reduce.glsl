@@ -1,4 +1,4 @@
-// gpu.sum(...) at tests/gpu_reduce.c-l:64
+// gpu.sum(...) at tests/gpu_reduce.c-l:63
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -30,7 +30,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.min(...) at tests/gpu_reduce.c-l:64
+// gpu.min(...) at tests/gpu_reduce.c-l:63
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -62,7 +62,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.max(...) at tests/gpu_reduce.c-l:64
+// gpu.max(...) at tests/gpu_reduce.c-l:63
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -94,7 +94,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.reduce(...) at tests/gpu_reduce.c-l:65
+// gpu.reduce(...) at tests/gpu_reduce.c-l:64
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -132,7 +132,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.sum(...) at tests/gpu_reduce.c-l:65
+// gpu.sum(...) at tests/gpu_reduce.c-l:64
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { float v_in[]; };
@@ -164,7 +164,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.reduce(...) at tests/gpu_reduce.c-l:66
+// gpu.reduce(...) at tests/gpu_reduce.c-l:65
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { float v_in[]; };
@@ -200,7 +200,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.reduce(...) at tests/gpu_reduce.c-l:85
+// gpu.reduce(...) at tests/gpu_reduce.c-l:84
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { uint v_in[]; };
@@ -236,7 +236,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.sum(...) at tests/gpu_reduce.c-l:96
+// gpu.sum(...) at tests/gpu_reduce.c-l:95
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
 layout(local_size_x = 128) in;
@@ -269,7 +269,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.sum(...) at tests/gpu_reduce.c-l:107
+// gpu.sum(...) at tests/gpu_reduce.c-l:106
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { vec2 v_in[]; };
@@ -301,7 +301,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.reduce(...) at tests/gpu_reduce.c-l:107
+// gpu.reduce(...) at tests/gpu_reduce.c-l:106
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { vec2 v_in[]; };
@@ -337,7 +337,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.sum(...) at tests/gpu_reduce.c-l:115
+// gpu.sum(...) at tests/gpu_reduce.c-l:114
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -369,7 +369,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.min(...) at tests/gpu_reduce.c-l:116
+// gpu.min(...) at tests/gpu_reduce.c-l:115
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };
@@ -401,7 +401,7 @@ void main() {
     }
     if (li == 0u) v_out[gl_WorkGroupID.x] = cl_tile[0];
 }
-// gpu.max(...) at tests/gpu_reduce.c-l:123
+// gpu.max(...) at tests/gpu_reduce.c-l:122
 #version 450
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer B0 { int v_in[]; };

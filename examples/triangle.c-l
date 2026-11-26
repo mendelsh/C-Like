@@ -6,7 +6,6 @@
 #import std/vec
 #import std/image
 #include <stdio.h>
-#include <stdint.h>
 
 // What each corner gives (the names are yours): where it lands (the one
 // gpu.Place field) and a color, which the GPU blends for the pixels

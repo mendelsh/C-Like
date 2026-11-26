@@ -12,7 +12,6 @@
 #import std/image
 #import std/time
 #include <stdio.h>
-#include <stdint.h>
 
 struct Corner {
     vec.vec3 normal;             // the face's, turned (blended: the same at each corner)

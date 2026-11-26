@@ -7,7 +7,6 @@
 #import std/vec
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 
 int bigger_abs(int x, int y) {
     int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
