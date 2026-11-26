@@ -528,8 +528,9 @@ static {
         if (!is_array(at)) {
             // a pointer where a slice goes: its length isn't known (C would
             // say "incompatible type", with clc's C names)
-            Type *rt = real(at);
-            if (rt && rt.kind == TY_POINTER && !is_function_pointer(rt) && !is_zero(w, arg)) {
+            // (its type as written: real() on every argument costs clc 0.3%;
+            // a typedef of a pointer is left to C)
+            if (at && at.kind == TY_POINTER && !is_function_pointer(at) && !is_zero(w, arg)) {
                 char what[64], msg[300];
                 expr_text(w, arg, what, sizeof what);
                 snprintf(msg, sizeof msg, "%s is a pointer, but a slice goes here (a pointer has "
