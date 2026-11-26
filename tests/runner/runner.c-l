@@ -656,12 +656,14 @@ static {
             return false;
         }
         run_prog(got, got, prog, NULL);
-        if (!same_files(want, got)) {
-            addf(&j.out, "FAIL checks: %s printed something else\n", name);
-            str.Buf w = text_of(want), g = text_of(got);
-            add_diff(&j.out, want, w, got, g, 10);
+        str.Buf w = text_of(want), g = text_of(got);   // (text: Windows' \r\n is \n)
+        defer {
             w.free();
             g.free();
+        }
+        if (!str.eq(w, g)) {
+            addf(&j.out, "FAIL checks: %s printed something else\n", name);
+            add_diff(&j.out, want, w, got, g, 10);
             return false;
         }
         return true;

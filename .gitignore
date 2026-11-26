@@ -33,3 +33,5 @@ tests/**
 # examples/: c-like programs to try; clc writes NAME.c, NAME and their output
 /examples/*
 !/examples/*.c-l
+# object files (MSVC: .obj)
+*.obj

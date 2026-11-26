@@ -11,7 +11,6 @@
 #include <string.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
-#include <time.h>
 #endif
 
 static {
@@ -307,14 +306,6 @@ static {
         xl.DestroyWindow(s.dpy, s.xwin);
         xl.CloseDisplay(s.dpy);
         s.dpy = NULL;
-    }
-
-    // A short sleep (a window nobody sees: no frames to make).
-    void x11_nap(void) {
-    #if !defined(_WIN32)
-        struct timespec ts = {0, 10000000};      // 10 ms
-        nanosleep(&ts, NULL);
-    #endif
     }
 
 }

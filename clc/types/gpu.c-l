@@ -517,7 +517,9 @@ static {
         // each argument (a struct value: each field): { kind, sizeof (a
         // slice's item, a value), offset, conv, cols, which argument, its
         // place in it (a field's offsetof) }
-        tt_add(head, ", (const cl_module_std_gpu_Param[]){ ");
+        // (no parameters, a draw's pixel function's: NULL; an empty
+        // (T[]){ } isn't C11, and MSVC fails on it)
+        tt_add(head, args.len ? ", (const cl_module_std_gpu_Param[]){ " : ", NULL");
         for (size_t k = 0; k < args.len; k++) {
             if (k) tt_add(head, ", ");
             tt_add(head, "{ ");
@@ -567,7 +569,7 @@ static {
             }
             tt_add(head, " }");
         }
-        tt_add(head, " }, ");
+        tt_add(head, args.len ? " }, " : ", ");
         head.text.add_uint(push_size);
         tt_add(head, ", ");
         head.text.add_int(dims);

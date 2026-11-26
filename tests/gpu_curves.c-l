@@ -40,7 +40,9 @@ int main() {
         }
     }
     printf("curves: %s\n", !ran ? gpu.why() : same ? "the GPU's = the CPU's (within the GPU's precision)" : "DIFFERENT");
-    printf("%g %g %g %g\n", c[0], c[6 + 14], c[11 + 28], c[13 + 70]);
+    // (5 digits: C's float functions differ in the last of 6 between C
+    // libraries: glibc -0.426628, Windows' -0.426627)
+    printf("%.5g %.5g %.5g %.5g\n", c[0], c[6 + 14], c[11 + 28], c[13 + 70]);
     double d = math.sin(1.0) + math.atan2(1.0, 2.0) + math.log2(8);    // (double on the CPU)
     printf("%.15g\n", d);
     gpu.close();
