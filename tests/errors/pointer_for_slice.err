@@ -1,0 +1,1 @@
+tests/errors/pointer_for_slice.c-l:4:20: error: path is a pointer, but a slice goes here (a pointer has no length): give path[0..n], or a slice, or an array

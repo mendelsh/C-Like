@@ -1,0 +1,6 @@
+#import std/file
+int main() {
+    const char *path = "out.txt";
+    file.write_all(path, "hello");
+    return 0;
+}

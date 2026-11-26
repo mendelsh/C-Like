@@ -525,7 +525,19 @@ static {
             slice_helper_at(w, "slice_const", have, arg.first);
             return;
         }
-        if (!is_array(at)) return;
+        if (!is_array(at)) {
+            // a pointer where a slice goes: its length isn't known (C would
+            // say "incompatible type", with clc's C names)
+            Type *rt = real(at);
+            if (rt && rt.kind == TY_POINTER && !is_function_pointer(rt) && !is_zero(w, arg)) {
+                char what[64], msg[300];
+                expr_text(w, arg, what, sizeof what);
+                snprintf(msg, sizeof msg, "%s is a pointer, but a slice goes here (a pointer has "
+                         "no length): give %s[0..n], or a slice, or an array", what, what);
+                error_w(w, arg.first, msg);
+            }
+            return;
+        }
         // (int m[2][3] is a slice of arrays, not of int: left to C)
         if (is_array(pointee(at)) && !is_array(slice_elem(st))) return;
         str.Buf b = {}, tail = {};
