@@ -1,0 +1,52 @@
+// examples/triangle: the smallest gpu.draw. One triangle, a color at each
+// corner; the GPU blends the colors across it. Saves triangle.bmp.
+//
+//     make examples && cd examples && ./triangle
+#import std/gpu
+#import std/vec
+#import std/image
+#include <stdio.h>
+#include <stdint.h>
+
+// What each corner gives (the names are yours): where it lands (the one
+// gpu.Place field) and a color, which the GPU blends for the pixels
+// between the corners.
+struct Point {
+    gpu.Place at;
+    vec.vec3 color;
+};
+
+// Called once per corner: i is 0, 1, 2 (gpu.INDEX in the call).
+Point corner(size_t i, const vec.vec2 pos[..], const vec.vec3 colors[..]) {
+    Point p;
+    p.at = (gpu.Place){pos[i].x, pos[i].y, 0, 1};    // x, y from -1 to 1 (y up)
+    p.color = colors[i];
+    return p;
+}
+
+// Called once per pixel inside the triangle: p is the corners' Point,
+// blended for this pixel. It gives the pixel's color (red, green, blue,
+// alpha: 0 to 1).
+vec.vec4 paint(Point p) {
+    return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
+}
+
+int main() {
+    enum { W = 400, H = 300 };
+    static uint32_t img[W * H];                      // the picture, row 0 at the top
+
+    vec.vec2 pos[3] = {{-0.8f, -0.8f}, {0.8f, -0.8f}, {0, 0.8f}};   // bottom left, right, top
+    vec.vec3 colors[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};          // red, green, blue
+
+    // the picture starts black (0xAABBGGRR: alpha ff, opaque; without this
+    // it starts see-through)
+    gpu.Draw how = {.clear = 0xff000000};
+    if (!gpu.draw({W, H}, img, 3, corner, {gpu.INDEX, pos, colors}, paint, {gpu.CORNER}, how)) {
+        printf("no GPU drawing: %s\n", gpu.why());
+        return 1;
+    }
+    const char name[..] = "triangle.bmp";
+    printf("%s\n", image.save_bmp(name, img, W, H) ? "saved triangle.bmp" : "couldn't save it");
+    gpu.close();
+    return 0;
+}
