@@ -14,10 +14,11 @@
 //     }
 //     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR)
 //
-// Keys: letters as their capital ('A' .. 'Z', also for 'a'), digits '0'
-// .. '9', ' ' and other keys with a character as that character; the rest
-// window.KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_ESCAPE, KEY_ENTER,
-// KEY_TAB, KEY_BACKSPACE, KEY_SHIFT, KEY_CTRL, KEY_ALT. buttons: 1 left,
+// Keys (the Key enum below: all of a usual keyboard's): letters as their
+// capital ('A' .. 'Z', also for 'a'), digits '0' .. '9', ' ' and other
+// keys with a character as that character (window.KEY_A, KEY_SEMICOLON,
+// ... name them too); the rest window.KEY_LEFT, KEY_ESCAPE, KEY_F1, KEY_KP_7
+// (the number pad's), KEY_LEFT_SHIFT, KEY_SHIFT (either side's), .... buttons: 1 left,
 // 2 right, 4 middle (held). w, h: its inside's size now (it changes when
 // it's resized). The close button: next() is false (and win.closing).
 //
@@ -49,19 +50,70 @@ struct Window {
     bool (*shows)(Window *win, char *why, size_t size);
 };
 
+// The keys (the usual keyboard's: GLFW's set). A key with a character is
+// that character as the keyboard's layout gives it unshifted (letters as
+// capitals): 'A', '7', ';' (KEY_A = 'A', KEY_SEMICOLON = ';', ... name
+// them too). The rest from 256. The number pad's are KEY_KP_*, NumLock on
+// or off. KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_SUPER: either side's.
 enum Key {
     KEY_SPACE = ' ',
-    KEY_LEFT = 256,
-    KEY_RIGHT,
-    KEY_UP,
-    KEY_DOWN,
-    KEY_ESCAPE,
+    KEY_APOSTROPHE = '\'',
+    KEY_COMMA = ',',
+    KEY_MINUS = '-',
+    KEY_PERIOD = '.',
+    KEY_SLASH = '/',
+    KEY_0 = '0', KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
+    KEY_SEMICOLON = ';',
+    KEY_EQUAL = '=',
+    KEY_A = 'A', KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M,
+    KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
+    KEY_LEFT_BRACKET = '[',
+    KEY_BACKSLASH = '\\',
+    KEY_RIGHT_BRACKET = ']',
+    KEY_GRAVE = '`',
+    KEY_ESCAPE = 256,
     KEY_ENTER,
     KEY_TAB,
     KEY_BACKSPACE,
-    KEY_SHIFT,
+    KEY_INSERT,
+    KEY_DELETE,
+    KEY_RIGHT,
+    KEY_LEFT,
+    KEY_DOWN,
+    KEY_UP,
+    KEY_PAGE_UP,
+    KEY_PAGE_DOWN,
+    KEY_HOME,
+    KEY_END,
+    KEY_CAPS_LOCK,
+    KEY_SCROLL_LOCK,
+    KEY_NUM_LOCK,
+    KEY_PRINT_SCREEN,
+    KEY_PAUSE,
+    KEY_MENU,
+    KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12,
+    KEY_F13, KEY_F14, KEY_F15, KEY_F16, KEY_F17, KEY_F18, KEY_F19, KEY_F20, KEY_F21, KEY_F22, KEY_F23,
+    KEY_F24,
+    KEY_KP_0, KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9,
+    KEY_KP_DECIMAL,
+    KEY_KP_DIVIDE,
+    KEY_KP_MULTIPLY,
+    KEY_KP_SUBTRACT,
+    KEY_KP_ADD,
+    KEY_KP_ENTER,
+    KEY_KP_EQUAL,
+    KEY_LEFT_SHIFT,
+    KEY_LEFT_CTRL,
+    KEY_LEFT_ALT,
+    KEY_LEFT_SUPER,              // (the Windows key, Command)
+    KEY_RIGHT_SHIFT,
+    KEY_RIGHT_CTRL,
+    KEY_RIGHT_ALT,               // (AltGr too)
+    KEY_RIGHT_SUPER,
+    KEY_SHIFT,                   // either side's
     KEY_CTRL,
     KEY_ALT,
+    KEY_SUPER,
 };
 
 static {
@@ -93,12 +145,21 @@ static {
         return k > 0 && k < KEYS ? k : -1;
     }
 
-    // Key k went down (down) or up.
+    void key_set(Sys *s, int at, bool down) {
+        if (down && !s.held[at]) s.went[at] = true;
+        s.held[at] = down;
+    }
+
+    // Key k went down (down) or up (a side's Shift, Ctrl, Alt, Super: also
+    // the either-side key).
     void key_now(Sys *s, int k, bool down) {
         int at = key_place(k);
         if (at < 0) return;
-        if (down && !s.held[at]) s.went[at] = true;
-        s.held[at] = down;
+        key_set(s, at, down);
+        if (k >= KEY_LEFT_SHIFT && k <= KEY_RIGHT_SUPER) {
+            int left = KEY_LEFT_SHIFT + (k - KEY_LEFT_SHIFT) % 4;
+            key_set(s, KEY_SHIFT + (k - KEY_LEFT_SHIFT) % 4, s.held[left] || s.held[left + 4]);
+        }
     }
 
 }

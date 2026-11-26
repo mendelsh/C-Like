@@ -95,6 +95,7 @@ static {
     typedef int (*GetDIBits_f)(void *, void *, unsigned, unsigned, void *, BitmapInfo *, unsigned);
     typedef int (*DeleteObject_f)(void *);
     typedef int (*DeleteDC_f)(void *);
+    typedef unsigned (*MapVirtualKeyW_f)(unsigned, unsigned);
 
     // The functions (loaded once).
     struct Win32 {
@@ -122,6 +123,7 @@ static {
         GetDIBits_f GetDIBits;
         DeleteObject_f DeleteObject;
         DeleteDC_f DeleteDC;
+        MapVirtualKeyW_f MapVirtualKeyW;
     };
 
     Win32 w32;
@@ -202,6 +204,7 @@ static {
         W32(g32, GetDIBits);
         W32(g32, DeleteObject);
         W32(g32, DeleteDC);
+        W32(u32, MapVirtualKeyW);
         w32_ok = true;
         return true;
     #else
@@ -211,22 +214,59 @@ static {
     #endif
     }
 
-    // Windows' key (a virtual-key code) as ours (window.c-l's Key, or its
-    // character); 0: none.
-    int win32_key(uintptr_t vk) {
+    // Windows' key as ours (window.c-l's Key, or its character); 0: none.
+    // vk: its virtual-key code, lp: the message's lParam (its scan code,
+    // bits 16-23; extended, bit 24: the right Ctrl / Alt, the arrows'
+    // block, not the number pad's). (winuser.h's values.)
+    int win32_key(uintptr_t vk, intptr_t lp) {
+        bool ext = (lp >> 24) & 1;
+        unsigned scan = (unsigned)(lp >> 16) & 0xff;
         if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || vk == ' ') return (int)vk;
+        if (vk >= 0x60 && vk <= 0x69) return KEY_KP_0 + (int)(vk - 0x60);   // VK_NUMPAD0 ..
+        if (vk >= 0x70 && vk <= 0x87) return KEY_F1 + (int)(vk - 0x70);     // VK_F1 .. F24
+        // a punctuation key (VK_OEM_*): its character in this layout
+        if ((vk >= 0xba && vk <= 0xc0) || (vk >= 0xdb && vk <= 0xdf) || vk == 0xe2) {
+            unsigned ch = w32.MapVirtualKeyW((unsigned)vk, 2) & 0x7fff;   // MAPVK_VK_TO_CHAR
+            if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+            return ch > 0x20 && ch <= 0x7e ? (int)ch : 0;
+        }
+        // NumLock off: the number pad's keys are these, not extended
+        static const int pad[16] = {KEY_KP_9, KEY_KP_3, KEY_KP_1, KEY_KP_7, KEY_KP_4, KEY_KP_8,
+                                    KEY_KP_6, KEY_KP_2, 0, 0, 0, 0, 0, KEY_KP_0, KEY_KP_DECIMAL, 0};
+        if (!ext && vk >= 0x21 && vk <= 0x2e && pad[vk - 0x21]) return pad[vk - 0x21];
         switch (vk) {
-        case 0x25: return KEY_LEFT;
-        case 0x26: return KEY_UP;
-        case 0x27: return KEY_RIGHT;
-        case 0x28: return KEY_DOWN;
+        case 0x0c: return KEY_KP_5;              // (VK_CLEAR: the pad's 5, NumLock off)
         case 0x1b: return KEY_ESCAPE;
-        case 0x0d: return KEY_ENTER;
+        case 0x0d: return ext ? KEY_KP_ENTER : KEY_ENTER;
         case 0x09: return KEY_TAB;
         case 0x08: return KEY_BACKSPACE;
-        case 0x10: return KEY_SHIFT;
-        case 0x11: return KEY_CTRL;
-        case 0x12: return KEY_ALT;
+        case 0x2d: return KEY_INSERT;
+        case 0x2e: return KEY_DELETE;
+        case 0x27: return KEY_RIGHT;
+        case 0x25: return KEY_LEFT;
+        case 0x28: return KEY_DOWN;
+        case 0x26: return KEY_UP;
+        case 0x21: return KEY_PAGE_UP;
+        case 0x22: return KEY_PAGE_DOWN;
+        case 0x24: return KEY_HOME;
+        case 0x23: return KEY_END;
+        case 0x14: return KEY_CAPS_LOCK;
+        case 0x91: return KEY_SCROLL_LOCK;
+        case 0x90: return KEY_NUM_LOCK;
+        case 0x2c: return KEY_PRINT_SCREEN;
+        case 0x13: return KEY_PAUSE;
+        case 0x5d: return KEY_MENU;
+        case 0x6e: return KEY_KP_DECIMAL;
+        case 0x6c: return KEY_KP_DECIMAL;        // (VK_SEPARATOR)
+        case 0x6f: return KEY_KP_DIVIDE;
+        case 0x6a: return KEY_KP_MULTIPLY;
+        case 0x6d: return KEY_KP_SUBTRACT;
+        case 0x6b: return KEY_KP_ADD;
+        case 0x10: return scan == 0x36 ? KEY_RIGHT_SHIFT : KEY_LEFT_SHIFT;   // (its scan code)
+        case 0x11: return ext ? KEY_RIGHT_CTRL : KEY_LEFT_CTRL;
+        case 0x12: return ext ? KEY_RIGHT_ALT : KEY_LEFT_ALT;
+        case 0x5b: return KEY_LEFT_SUPER;
+        case 0x5c: return KEY_RIGHT_SUPER;
         default: return 0;
         }
     }
@@ -249,7 +289,7 @@ static {
         case WM_SYSKEYDOWN:
         case WM_KEYUP:
         case WM_SYSKEYUP:
-            key_now(s, win32_key(wp), msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+            key_now(s, win32_key(wp, lp), msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
             if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) break;   // (Alt+F4 and the like)
             return 0;
         case WM_MOUSEMOVE:

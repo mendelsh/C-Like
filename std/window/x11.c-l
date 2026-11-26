@@ -136,27 +136,54 @@ static {
     #endif
     }
 
-    // X11's key (a KeySym) as ours (window.c-l's Key, or its character);
-    // 0: none.
-    int x11_key(unsigned long sym) {
+    // X11's key as ours (window.c-l's Key, or its character); 0: none.
+    // sym: its KeySym unshifted (index 0), pad: with NumLock (index 1: the
+    // number pad's digits). (keysymdef.h's values.)
+    int x11_key(unsigned long sym, unsigned long pad) {
+        if (pad >= 0xffb0 && pad <= 0xffb9) return KEY_KP_0 + (int)(pad - 0xffb0);   // XK_KP_0 ..
+        if (pad == 0xffae || pad == 0xffac) return KEY_KP_DECIMAL;    // XK_KP_Decimal, _Separator
         if (sym >= 'a' && sym <= 'z') return (int)(sym - 'a' + 'A');
         if (sym >= 0x20 && sym <= 0x7e) return (int)sym;
+        if (sym >= 0xffbe && sym <= 0xffd5) return KEY_F1 + (int)(sym - 0xffbe);       // XK_F1 .. F24
         switch (sym) {
-        case 0xff51: return KEY_LEFT;
-        case 0xff52: return KEY_UP;
-        case 0xff53: return KEY_RIGHT;
-        case 0xff54: return KEY_DOWN;
         case 0xff1b: return KEY_ESCAPE;
         case 0xff0d: return KEY_ENTER;
-        case 0xff8d: return KEY_ENTER;           // (the number pad's)
         case 0xff09: return KEY_TAB;
+        case 0xfe20: return KEY_TAB;             // (XK_ISO_Left_Tab: Shift+Tab)
         case 0xff08: return KEY_BACKSPACE;
-        case 0xffe1: return KEY_SHIFT;
-        case 0xffe2: return KEY_SHIFT;
-        case 0xffe3: return KEY_CTRL;
-        case 0xffe4: return KEY_CTRL;
-        case 0xffe9: return KEY_ALT;
-        case 0xffea: return KEY_ALT;
+        case 0xff63: return KEY_INSERT;
+        case 0xffff: return KEY_DELETE;
+        case 0xff53: return KEY_RIGHT;
+        case 0xff51: return KEY_LEFT;
+        case 0xff54: return KEY_DOWN;
+        case 0xff52: return KEY_UP;
+        case 0xff55: return KEY_PAGE_UP;
+        case 0xff56: return KEY_PAGE_DOWN;
+        case 0xff50: return KEY_HOME;
+        case 0xff57: return KEY_END;
+        case 0xffe5: return KEY_CAPS_LOCK;
+        case 0xff14: return KEY_SCROLL_LOCK;
+        case 0xff7f: return KEY_NUM_LOCK;
+        case 0xff61: return KEY_PRINT_SCREEN;
+        case 0xff13: return KEY_PAUSE;
+        case 0xff67: return KEY_MENU;
+        case 0xffaf: return KEY_KP_DIVIDE;
+        case 0xffaa: return KEY_KP_MULTIPLY;
+        case 0xffad: return KEY_KP_SUBTRACT;
+        case 0xffab: return KEY_KP_ADD;
+        case 0xff8d: return KEY_KP_ENTER;
+        case 0xffbd: return KEY_KP_EQUAL;
+        case 0xffe1: return KEY_LEFT_SHIFT;
+        case 0xffe3: return KEY_LEFT_CTRL;
+        case 0xffe9: return KEY_LEFT_ALT;
+        case 0xffe7: return KEY_LEFT_ALT;        // (XK_Meta_L)
+        case 0xffeb: return KEY_LEFT_SUPER;
+        case 0xffe2: return KEY_RIGHT_SHIFT;
+        case 0xffe4: return KEY_RIGHT_CTRL;
+        case 0xffea: return KEY_RIGHT_ALT;
+        case 0xffe8: return KEY_RIGHT_ALT;       // (XK_Meta_R)
+        case 0xfe03: return KEY_RIGHT_ALT;       // (XK_ISO_Level3_Shift: AltGr)
+        case 0xffec: return KEY_RIGHT_SUPER;
         default: return 0;
         }
     }
@@ -198,7 +225,7 @@ static {
                         continue;
                     }
                 }
-                key_now(s, x11_key(xl.LookupKeysym(&e, 0)), type == X_KEY_PRESS);
+                key_now(s, x11_key(xl.LookupKeysym(&e, 0), xl.LookupKeysym(&e, 1)), type == X_KEY_PRESS);
             } else if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
                 int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
                 int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;

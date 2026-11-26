@@ -1,0 +1,128 @@
+// needs: window
+// std/window's keys on X11: a key event sent to the window (XSendEvent)
+// for each key the keyboard has (keysymdef.h's code -> its keycode here),
+// pressed then released; each must come as our key: held and pressed after
+// the press, not held after the release. The number pad's keys with
+// NumLock off are KEY_KP_*; a side's Shift (Ctrl, Alt) also KEY_SHIFT
+// while either is held. (In Xvfb: the runner's.)
+#import std/window
+#include <stdio.h>
+#include <string.h>
+#include <dlfcn.h>
+
+typedef unsigned char (*KeysymToKeycode_f)(void *, unsigned long);
+typedef int (*SendEvent_f)(void *, unsigned long, int, long, void *);
+typedef int (*Sync_f)(void *, int);
+
+KeysymToKeycode_f to_code;
+SendEvent_f send;
+Sync_f sync;
+unsigned long when = 1000;
+
+// Key sym of win's display down (or up); false if this keyboard has none.
+bool send_key(window.Window *win, unsigned long sym, bool down) {
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    unsigned char code = to_code(dpy, sym);
+    if (!code) return false;
+    long ev[24];
+    memset(ev, 0, sizeof ev);
+    int type = down ? 2 : 3;                     // KeyPress, KeyRelease
+    unsigned int kc = code;
+    int one = 1;
+    memcpy((char *)ev, &type, 4);
+    memcpy((char *)ev + 24, &dpy, 8);            // display, window, time,
+    memcpy((char *)ev + 32, &xwin, 8);           // keycode, same_screen
+    when += 10;
+    memcpy((char *)ev + 56, &when, 8);
+    memcpy((char *)ev + 84, &kc, 4);
+    memcpy((char *)ev + 88, &one, 4);
+    send(dpy, xwin, 0, down ? 1L : 2L, ev);
+    sync(dpy, 0);                                // (here before the next next())
+    return true;
+}
+
+struct Case {
+    unsigned long sym;
+    int key;
+};
+
+const Case cases[] = {
+    {'a', 'A'}, {'z', 'Z'}, {'0', '0'}, {'9', '9'}, {' ', window.KEY_SPACE},
+    {'\'', window.KEY_APOSTROPHE}, {',', window.KEY_COMMA}, {'-', window.KEY_MINUS},
+    {'.', window.KEY_PERIOD}, {'/', window.KEY_SLASH}, {';', window.KEY_SEMICOLON},
+    {'=', window.KEY_EQUAL}, {'[', window.KEY_LEFT_BRACKET}, {'\\', window.KEY_BACKSLASH},
+    {']', window.KEY_RIGHT_BRACKET}, {'`', window.KEY_GRAVE},
+    {0xff1b, window.KEY_ESCAPE}, {0xff0d, window.KEY_ENTER}, {0xff09, window.KEY_TAB},
+    {0xff08, window.KEY_BACKSPACE}, {0xff63, window.KEY_INSERT}, {0xffff, window.KEY_DELETE},
+    {0xff53, window.KEY_RIGHT}, {0xff51, window.KEY_LEFT}, {0xff54, window.KEY_DOWN},
+    {0xff52, window.KEY_UP}, {0xff55, window.KEY_PAGE_UP}, {0xff56, window.KEY_PAGE_DOWN},
+    {0xff50, window.KEY_HOME}, {0xff57, window.KEY_END}, {0xffe5, window.KEY_CAPS_LOCK},
+    {0xff14, window.KEY_SCROLL_LOCK}, {0xff7f, window.KEY_NUM_LOCK},
+    {0xff61, window.KEY_PRINT_SCREEN}, {0xff13, window.KEY_PAUSE}, {0xff67, window.KEY_MENU},
+    {0xffbe, window.KEY_F1}, {0xffc9, window.KEY_F12},
+    {0xffb0, window.KEY_KP_0}, {0xffb5, window.KEY_KP_5}, {0xffb9, window.KEY_KP_9},
+    {0xffae, window.KEY_KP_DECIMAL}, {0xffaf, window.KEY_KP_DIVIDE},
+    {0xffaa, window.KEY_KP_MULTIPLY}, {0xffad, window.KEY_KP_SUBTRACT},
+    {0xffab, window.KEY_KP_ADD}, {0xff8d, window.KEY_KP_ENTER},
+    {0xffe1, window.KEY_LEFT_SHIFT}, {0xffe3, window.KEY_LEFT_CTRL}, {0xffe9, window.KEY_LEFT_ALT},
+    {0xffeb, window.KEY_LEFT_SUPER}, {0xffe2, window.KEY_RIGHT_SHIFT}, {0xffe4, window.KEY_RIGHT_CTRL},
+    {0xffec, window.KEY_RIGHT_SUPER},
+};
+
+int main() {
+    void *x11 = dlopen("libX11.so.6", RTLD_NOW);
+    if (!x11) {
+        printf("no libX11\n");
+        return 1;
+    }
+    void *p = dlsym(x11, "XKeysymToKeycode");
+    memcpy(&to_code, &p, sizeof p);
+    p = dlsym(x11, "XSendEvent");
+    memcpy(&send, &p, sizeof p);
+    p = dlsym(x11, "XSync");
+    memcpy(&sync, &p, sizeof p);
+    window.Window *win = window.open("window_keys", 100, 80);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    win.next();
+    int right = 0, wrong = 0, missing = 0;
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        const Case *c = &cases[k];
+        if (!send_key(win, c.sym, true)) {
+            missing++;
+            continue;
+        }
+        win.next();
+        bool down = win.key(c.key) && win.pressed(c.key);
+        send_key(win, c.sym, false);
+        win.next();
+        bool up = !win.key(c.key) && !win.pressed(c.key);
+        if (down && up) {
+            right++;
+        } else {
+            wrong++;
+            printf("key %#lx: down %d, up %d\n", c.sym, down, up);
+        }
+    }
+    printf("%d keys as expected, %d not, %d not on this keyboard\n", right, wrong, missing);
+
+    // either side's Shift: held while either is
+    send_key(win, 0xffe1, true);                 // left down
+    win.next();
+    bool a = win.key(window.KEY_SHIFT) && win.pressed(window.KEY_SHIFT);
+    send_key(win, 0xffe2, true);                 // right down
+    send_key(win, 0xffe1, false);                // left up
+    win.next();
+    bool b = win.key(window.KEY_SHIFT) && !win.pressed(window.KEY_SHIFT) &&
+             win.key(window.KEY_RIGHT_SHIFT) && !win.key(window.KEY_LEFT_SHIFT);
+    send_key(win, 0xffe2, false);                // right up
+    win.next();
+    bool c = !win.key(window.KEY_SHIFT);
+    printf("either Shift: %d %d %d; 'a' as 'A': %d\n", a, b, c, window.KEY_A == 'A');
+    return 0;
+}
