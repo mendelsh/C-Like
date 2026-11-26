@@ -225,8 +225,13 @@ void wait_group(void) {
 bool run(size_t n, ...);
 
 // gpu.draw({w, h}, img, n, corner, { ... }, paint, { ... }): clc writes
-// it as draw_now (draw.c-l).
-bool draw(size_t w, ...);
+// it as draw_now (draw.c-l); into a batch, gpu.draw(&b, {w, h}, ...) or
+// b.draw({w, h}, ...), as add_draw, so this never runs. (A Batch * first
+// and a body: b.draw finds it; a plain gpu.draw isn't checked against it.)
+bool draw(Batch *b, ...) {
+    (void)b;
+    return fail("gpu.draw wasn't written as draw_now or add_draw (a clc bug)");
+}
 
 // gpu.store(a), gpu.load(a), gpu.drop(a): clc writes them as store_now,
 // load_now, drop_now (above).

@@ -1,0 +1,62 @@
+// needs: gpu
+// Draws in a batch: a gpu.run's work (b.add) moves the corners, then a
+// draw reads them there (no copy between), then another draw over the same
+// picture (keep). The same as running them one by one.
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+void spin(size_t i, const vec.vec2 from[..], vec.vec2 to[..], float a) {
+    float c = math.cos(a), s = math.sin(a);
+    to[i] = (vec.vec2){c * from[i].x - s * from[i].y, s * from[i].x + c * from[i].y};
+}
+
+gpu.Place place(size_t i, const vec.vec2 pos[..]) {
+    return (gpu.Place){pos[i].x, pos[i].y, 0, 1};
+}
+
+vec.vec4 white(void) {
+    return (vec.vec4){1, 1, 1, 1};
+}
+
+vec.vec4 tinted(size_t x, float k) {
+    return (vec.vec4){k, (float)(x % 4) / 4, 0, 1};
+}
+
+enum { W = 48, H = 48, N = 6 };
+
+int main() {
+    vec.vec2 base[N] = {{-0.9f, -0.9f}, {0.9f, -0.9f}, {0, 0.9f}, {-0.3f, 0.2f}, {0.6f, 0.4f}, {0, 0.95f}};
+    vec.vec2 moved[N], cpu_moved[N];
+    vec.vec2 other[3] = {{-1, -1}, {-0.2f, -1}, {-1, 0}};
+    static uint32_t img[W * H], cpu[W * H];
+
+    gpu.Batch b = {};
+    b.add(N, spin, {gpu.INDEX, base, moved, 0.5f});
+    b.draw({W, H}, img, N, place, {gpu.INDEX, moved}, white, {});
+    gpu.draw(&b, {W, H}, img, 3, place, {gpu.INDEX, other}, tinted, {gpu.X, 0.75f},
+             (gpu.Draw){.keep = true});
+    bool ok = b.submit() && b.wait();
+    b.free();
+
+    // one by one: the spin on the CPU, then the two draws
+    for (size_t i = 0; i < N; i++) spin(i, base, cpu_moved, 0.5f);
+    bool ok2 = gpu.draw({W, H}, cpu, N, place, {gpu.INDEX, cpu_moved}, white, {}) &&
+               gpu.draw({W, H}, cpu, 3, place, {gpu.INDEX, other}, tinted, {gpu.X, 0.75f},
+                        (gpu.Draw){.keep = true});
+    bool same_moved = true;
+    for (int i = 0; i < N; i++) {
+        float dx = moved[i].x - cpu_moved[i].x, dy = moved[i].y - cpu_moved[i].y;
+        same_moved = same_moved && dx * dx + dy * dy < 1e-10f;
+    }
+    int lit = 0;
+    for (int i = 0; i < W * H; i++) lit += img[i] != 0;
+    printf("batch: %s; corners moved there: %s; pixels: %s (%d drawn)\n",
+           ok && ok2 ? "ran" : gpu.why(), same_moved ? "the GPU's = the CPU's" : "DIFFERENT",
+           memcmp(img, cpu, sizeof img) == 0 ? "the same as one by one" : "DIFFERENT", lit);
+    gpu.close();
+    return 0;
+}

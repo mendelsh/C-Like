@@ -33,6 +33,10 @@
 //     .blend   gpu.BLEND_ALPHA (over it by alpha), gpu.BLEND_ADD
 //     .shape   gpu.TRIANGLES, gpu.LINES (2 corners each), gpu.POINTS (a pixel each)
 // No index list: the corner function reads pos[idx[i]] itself.
+//
+// In a batch (gpu.c-l's batches): b.draw({w, h}, img, ...) or gpu.draw(&b,
+// {w, h}, img, ...), with b.add's runs: slices stay there between them
+// (a run's results drawn with no copy), each in order.
 #module gpu
 
 #import std/list

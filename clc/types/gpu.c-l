@@ -1247,23 +1247,40 @@ static bool gpu_draw_items(Typer *w, ast.Node *items, program.File *m, ast.Node 
 // arguments }). false if n isn't one.
 bool gpu_draw_call(Typer *w, ast.Node *n) {
     ast.Node *callee = n.kids[0];
-    if (callee.kind != ast.NAME) return false;
-    str.Str cname = w.toks[callee.first].text;
-    if (cname.len < 4 || !str.eq(cname[cname.len - 4..cname.len], "draw") ||
-        !gpu_name(w.f, callee.first, "draw")) {
-        return false;
+    // gpu.draw({w, h}, ...); gpu.draw(&b, {w, h}, ...) and b.draw({w, h}, ...)
+    // into batch b
+    int form = -1;
+    if (callee.kind == ast.NAME) {
+        str.Str cname = w.toks[callee.first].text;
+        if (cname.len < 4 || !str.eq(cname[cname.len - 4..cname.len], "draw") ||
+            !gpu_name(w.f, callee.first, "draw")) {
+            return false;
+        }
+        form = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? GPU_ADD : GPU_RUN;
+    } else if (callee.kind == ast.MEMBER && str.eq(w.toks[callee.name].text, "draw") &&
+               gpu_imported(w.f)) {
+        Type *xt;
+        ast.Node *gdef;
+        program.File *fo = NULL;
+        ast.Node *f = method_of(w, callee, &xt, &gdef, &fo);
+        if (f && fo && fo.in_std && str.eq(fo.module, "gpu")) form = GPU_ADD_RECEIVER;
     }
+    if (form < 0) return false;
+    if (form == GPU_ADD_RECEIVER) type_visit(w, callee.kids[0]);
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
     char msg[500];
-    if (n.kids.len != 8 && n.kids.len != 9) {
-        error_w(w, callee.first, "gpu.draw takes 7 things: the picture's size, the picture, how "
+    size_t at = form == GPU_ADD ? 2 : 1;         // the size's place in n.kids
+    if (n.kids.len != at + 7 && n.kids.len != at + 8) {
+        error_w(w, callee.kind == ast.MEMBER ? callee.name : callee.first,
+                "gpu.draw takes 7 things: the picture's size, the picture, how "
                 "many corners, the corner function and its { }, the pixel function and its { } "
                 "(and its settings, a gpu.Draw): gpu.draw({w, h}, img, n, corner, {gpu.INDEX, ...}, "
-                "paint, {gpu.CORNER, ...})");
+                "paint, {gpu.CORNER, ...}) (into a batch: gpu.draw(&b, {w, h}, ...), b.draw({w, h}, "
+                "...))");
         return true;
     }
-    ast.Node *settings = n.kids.len == 9 ? n.kids[8] : NULL;
+    ast.Node *settings = n.kids.len == at + 8 ? n.kids[at + 7] : NULL;
     if (settings) {                              // (gpu.Draw){...}, or a gpu.Draw variable
         Type *stt = expr_type(w, settings);
         Type *sr = real(stt);
@@ -1278,8 +1295,8 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
             return true;
         }
     }
-    ast.Node *size = n.kids[1], *pic = n.kids[2], *count = n.kids[3], *fv = n.kids[4];
-    ast.Node *iv = n.kids[5], *ff = n.kids[6], *iff = n.kids[7];
+    ast.Node *size = n.kids[at], *pic = n.kids[at + 1], *count = n.kids[at + 2], *fv = n.kids[at + 3];
+    ast.Node *iv = n.kids[at + 4], *ff = n.kids[at + 5], *iff = n.kids[at + 6];
     bool plain = size.kind == ast.INIT_LIST && size.kids.len == 2;
     for (size_t k = 0; plain && k < 2; k++) {
         ast.Node *a = size.kids[k];
@@ -1399,13 +1416,13 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         return true;
     }
     char where[300];
-    const text.Token *at = &w.toks[callee.first];
+    const text.Token *where_tok = &w.toks[callee.kind == ast.MEMBER ? callee.name : callee.first];
     snprintf(where, sizeof where, "// gpu.draw(..., %.*s, ...) at %.*s:%u (each corner)\n",
-             (int)vname.len, vname.ptr, (int)w.f.path.len, w.f.path.ptr, at.line);
+             (int)vname.len, vname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glv);
     snprintf(where, sizeof where, "// gpu.draw(..., %.*s, ...) at %.*s:%u (each pixel)\n",
-             (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, at.line);
+             (int)fname.len, fname.ptr, (int)w.f.path.len, w.f.path.ptr, where_tok.line);
     the_prog.glsl.add(str.from_c(where));
     the_prog.glsl.add(glf);
     if (!the_prog.glsl_only && (!platform.spirv_stage(glv, "vertex", &spv_v, &why) ||
@@ -1414,8 +1431,28 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
         error_w(w, callee.first, why.ptr);
         return true;
     }
-    // draw_now(&kv, &kf, w, h, (slice){img}, n, (void *[]){ ... })
-    tw_set(w, callee.first, "cl_module_std_gpu_draw_now");
+    // draw_now(&kv, &kf, w, h, (slice){img}, n, (void *[]){ ... }, settings);
+    // add_draw(&b, &kv, ...)
+    if (form == GPU_RUN) {
+        tw_set(w, callee.first, "cl_module_std_gpu_draw_now");
+    } else if (form == GPU_ADD) {
+        tw_set(w, callee.first, "cl_module_std_gpu_add_draw");
+    } else {                                     // b.draw(...): add_draw(&(b), ...)
+        ast.Node *x = callee.kids[0];
+        bool ptr = depth(expr_type(w, x)) > 0;
+        TText pre = {}, post = {};
+        defer {
+            pre.text.free();
+            post.text.free();
+        }
+        tt_add(&pre, ptr ? "cl_module_std_gpu_add_draw((" : "cl_module_std_gpu_add_draw(&(");
+        tt_add(&post, ")");
+        wrap_typed(w, x.first, &pre, NULL);
+        wrap_typed(w, x.last, NULL, &post);
+        tw_set(w, callee.op, "");                // .
+        tw_set(w, callee.name, "");              // draw
+        tw_set(w, callee.last + 1, ", ");        // (
+    }
     TText head = {}, open = {}, close = {};
     defer {
         head.text.free();

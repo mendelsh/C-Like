@@ -206,6 +206,7 @@ b.add(n, blur, {gpu.INDEX, img, tmp});             // (or gpu.add(&b, ...)): rec
 b.add(n, sharpen, {gpu.INDEX, tmp, out});          // tmp stays on the GPU
 b.submit();                                        // starts them, returns at once
 b.wait();                                          // waits, copies back (false: gpu.why())
+                                                   // (b.draw(...), gpu.draw(&b, ...) too)
 b.free();
 
 gpu.store(pos);                                    // copies pos there now; it stays
