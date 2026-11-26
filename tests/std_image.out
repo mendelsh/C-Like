@@ -1,0 +1,5 @@
+saved 1, loaded 5 x 3: the same pixels
+24-bit 3 x 2: ff28323c ff29333d ff2a343e ff0a141e ff0b151f ff0c1620
+32-bit top down 2 x 2: ff010203 ff040506 ff070809 ff0a0b0c
+not read: 1 1 1 1 (0 x 0)
+not w x h: 0

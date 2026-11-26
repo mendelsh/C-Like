@@ -1,0 +1,157 @@
+// std/image: pictures as files. A picture is uint32_t pixels, row by row
+// from the top, w x h of them, each 0xAABBGGRR (its bytes red, green,
+// blue, alpha: what gpu.draw makes).
+//
+//     #import std/image
+//
+//     if (!image.save_bmp("out.bmp", img, w, h)) ...       // false if it can't
+//
+//     size_t w, h;
+//     uint32_t px[..] = image.load_bmp("in.bmp", &w, &h);  // ptr NULL if it can't
+//     ...
+//     mem.free(px.ptr);
+//
+// BMP: save_bmp writes 32 bits a pixel with its alpha (a BITMAPV4HEADER;
+// every system's viewers open it). load_bmp reads uncompressed 24- and
+// 32-bit ones (no palette, not RLE), from the bottom up or the top down;
+// 24-bit ones (and 32-bit ones without an alpha mask) are opaque (alpha
+// 255).
+#module image
+
+#import std/file
+#import std/mem
+#import c
+#include <stdint.h>
+#include <string.h>
+
+static {
+
+    void put16(unsigned char *p, uint32_t v) {
+        p[0] = (unsigned char)v;
+        p[1] = (unsigned char)(v >> 8);
+    }
+
+    void put32(unsigned char *p, uint32_t v) {
+        put16(p, v);
+        put16(p + 2, v >> 16);
+    }
+
+    uint32_t get16(const unsigned char *p) {
+        return (uint32_t)p[0] | (uint32_t)p[1] << 8;
+    }
+
+    uint32_t get32(const unsigned char *p) {
+        return get16(p) | get16(p + 2) << 16;
+    }
+
+    // The byte a mask picks out of a 32-bit pixel (its lowest bit's place;
+    // an 8-bit mask), or -1 (none, or not 8 bits in a row).
+    int mask_shift(uint32_t mask) {
+        for (int s = 0; s <= 24; s += 8) {
+            if (mask == 0xffu << s) return s;
+        }
+        return -1;
+    }
+
+    #define HEADERS 122                  // the file's header 14, BITMAPV4HEADER 108
+    #define MAX_SIDE 65536
+
+}
+
+// px (w x h, from the top) as a 32-bit BMP file at path (made or
+// replaced). false if it can't (px isn't w x h, or the file).
+bool save_bmp(const char path[..], const uint32_t px[..], size_t w, size_t h) {
+    if (!w || !h || w > MAX_SIDE || h > MAX_SIDE || px.len != w * h) return false;
+    size_t bytes = HEADERS + 4 * w * h;
+    if (bytes > 0xffffffffu) return false;
+    unsigned char *d = mem.zero(bytes);
+    if (!d) return false;
+    defer mem.free(d);
+    d[0] = 'B';
+    d[1] = 'M';
+    put32(d + 2, (uint32_t)bytes);
+    put32(d + 10, HEADERS);              // where the pixels start
+    put32(d + 14, 108);                  // BITMAPV4HEADER
+    put32(d + 18, (uint32_t)w);
+    put32(d + 22, (uint32_t)h);          // (> 0: the bottom row first)
+    put16(d + 26, 1);                    // planes
+    put16(d + 28, 32);                   // bits a pixel
+    put32(d + 30, 3);                    // BI_BITFIELDS: the masks below
+    put32(d + 34, (uint32_t)(4 * w * h));
+    put32(d + 38, 2835);                 // 72 dots an inch (pixels a meter)
+    put32(d + 42, 2835);
+    put32(d + 54, 0x00ff0000u);          // red, green, blue, alpha
+    put32(d + 58, 0x0000ff00u);
+    put32(d + 62, 0x000000ffu);
+    put32(d + 66, 0xff000000u);
+    put32(d + 70, 0x73524742u);          // LCS_sRGB ("sRGB")
+    unsigned char *out = d + HEADERS;
+    for (size_t y = 0; y < h; y++) {
+        const uint32_t *row = &px[(h - 1 - y) * w];
+        for (size_t x = 0; x < w; x++, out += 4) {
+            uint32_t p = row[x];         // R, G, B, A -> B, G, R, A
+            out[0] = (unsigned char)(p >> 16);
+            out[1] = (unsigned char)(p >> 8);
+            out[2] = (unsigned char)p;
+            out[3] = (unsigned char)(p >> 24);
+        }
+    }
+    return file.write_all(path, ((const char *)d)[0..bytes]);
+}
+
+// The BMP file at path as pixels (from the top, 0xAABBGGRR); *w, *h its
+// size. ptr NULL (and *w, *h 0) if it can't (no file, not a BMP this
+// reads). Free it with mem.free(px.ptr).
+uint32_t[..] load_bmp(const char path[..], size_t *w, size_t *h) {
+    uint32_t none[..] = {};
+    *w = 0;
+    *h = 0;
+    char data[..] = file.read_all(path);
+    if (!data.ptr) return none;
+    defer mem.free(data.ptr);
+    const unsigned char *d = (const unsigned char *)data.ptr;
+    size_t n = data.len;
+    if (n < 54 || d[0] != 'B' || d[1] != 'M') return none;
+    uint32_t start = get32(d + 10), head = get32(d + 14);
+    int32_t sw = (int32_t)get32(d + 18), sh = (int32_t)get32(d + 22);
+    uint32_t bits = get16(d + 28), how = get32(d + 30);
+    if (head < 40 || sw <= 0 || sh == 0 || sw > MAX_SIDE || sh > MAX_SIDE || sh < -MAX_SIDE) return none;
+    if (!(bits == 24 && how == 0) && !(bits == 32 && (how == 0 || how == 3))) return none;
+    // a pixel's bytes: blue, green, red (, alpha), or as its masks say
+    int rs = 16, gs = 8, bs = 0, as = -1;
+    if (how == 3) {                      // (the masks: in the header, or after a 40-byte one)
+        if (n < 14 + 40 + 12) return none;
+        rs = mask_shift(get32(d + 54));
+        gs = mask_shift(get32(d + 58));
+        bs = mask_shift(get32(d + 62));
+        as = head >= 56 ? mask_shift(get32(d + 66)) : -1;
+        if (rs < 0 || gs < 0 || bs < 0) return none;
+    }
+    size_t cols = (size_t)sw, rows = (size_t)(sh < 0 ? -(int64_t)sh : sh);
+    size_t step = (cols * bits / 8 + 3) / 4 * 4;      // a row's bytes (4s)
+    if (start > n || (n - start) / step < rows) return none;
+    uint32_t *px = mem.alloc(cols * rows);
+    if (!px) return none;
+    for (size_t y = 0; y < rows; y++) {
+        const unsigned char *in = d + start + (sh > 0 ? rows - 1 - y : y) * step;
+        uint32_t *row = px + y * cols;
+        for (size_t x = 0; x < cols; x++) {
+            uint32_t r, g, b, a = 255;
+            if (bits == 24) {
+                b = in[3 * x];
+                g = in[3 * x + 1];
+                r = in[3 * x + 2];
+            } else {
+                uint32_t p = get32(in + 4 * x);
+                r = p >> rs & 255;
+                g = p >> gs & 255;
+                b = p >> bs & 255;
+                if (as >= 0) a = p >> as & 255;
+            }
+            row[x] = r | g << 8 | b << 16 | a << 24;
+        }
+    }
+    *w = cols;
+    *h = rows;
+    return px[0..cols * rows];
+}

@@ -176,6 +176,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
 | `vec` | vectors and matrices |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
+| `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
 
 Every `std` type is freed with `x.free()`.
 

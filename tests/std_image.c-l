@@ -1,0 +1,80 @@
+// std/image: a picture saved as BMP and loaded back (the same pixels, its
+// alpha too); BMPs written by hand: 24-bit from the bottom up (rows padded
+// to 4 bytes), 32-bit from the top down with no alpha mask; files it
+// doesn't read; a picture that isn't w x h.
+#import std/image
+#import std/file
+#import std/mem
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+// A BMP's headers (40-byte info header) into d: w x h (h < 0: from the
+// top), bits a pixel, its pixels' bytes.
+size_t bmp_head(unsigned char *d, int32_t w, int32_t h, int bits, size_t pixels) {
+    memset(d, 0, 54);
+    d[0] = 'B';
+    d[1] = 'M';
+    uint32_t v[] = {(uint32_t)(54 + pixels), 0, 54, 40, (uint32_t)w, (uint32_t)h};
+    for (int k = 0; k < 6; k++) {
+        for (int b = 0; b < 4; b++) d[2 + 4 * k + b] = (unsigned char)(v[k] >> (8 * b));
+    }
+    d[26] = 1;
+    d[28] = (unsigned char)bits;
+    return 54 + pixels;
+}
+
+int main() {
+    const char path[..] = "build/std_image_test.bmp";
+    uint32_t px[15];
+    for (uint32_t i = 0; i < 15; i++) px[i] = 0x01020304u * (i + 1) ^ (i << 28);
+    bool saved = image.save_bmp(path, px, 5, 3);
+    size_t w, h;
+    uint32_t got[..] = image.load_bmp(path, &w, &h);
+    printf("saved %d, loaded %zu x %zu: %s\n", saved, w, h,
+           got.ptr && got.len == 15 && memcmp(got.ptr, px, sizeof px) == 0 ? "the same pixels" :
+           "DIFFERENT");
+    mem.free(got.ptr);
+
+    // 24-bit, 3 x 2, from the bottom up: rows of 9 bytes padded to 12
+    unsigned char d[200];
+    size_t n = bmp_head(d, 3, 2, 24, 24);
+    unsigned char rows[24] = {
+        10, 20, 30, 11, 21, 31, 12, 22, 32, 0, 0, 0,     // the bottom row: B, G, R each
+        40, 50, 60, 41, 51, 61, 42, 52, 62, 0, 0, 0,     // the top row
+    };
+    memcpy(d + 54, rows, 24);
+    file.write_all(path, ((const char *)d)[0..n]);
+    got = image.load_bmp(path, &w, &h);
+    printf("24-bit %zu x %zu:", w, h);
+    for (size_t i = 0; i < got.len; i++) printf(" %08x", got[i]);
+    printf("\n");
+    mem.free(got.ptr);
+
+    // 32-bit, 2 x 2, from the top down (a negative height), no masks: opaque
+    n = bmp_head(d, 2, -2, 32, 16);
+    unsigned char px32[16] = {1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0};
+    memcpy(d + 54, px32, 16);
+    file.write_all(path, ((const char *)d)[0..n]);
+    got = image.load_bmp(path, &w, &h);
+    printf("32-bit top down %zu x %zu:", w, h);
+    for (size_t i = 0; i < got.len; i++) printf(" %08x", got[i]);
+    printf("\n");
+    mem.free(got.ptr);
+
+    // not read: cut short, an 8-bit (palette) one, not a BMP, no file
+    n = bmp_head(d, 3, 2, 24, 24);
+    file.write_all(path, ((const char *)d)[0..n - 5]);
+    uint32_t short_px[..] = image.load_bmp(path, &w, &h);
+    n = bmp_head(d, 2, 2, 8, 8);
+    file.write_all(path, ((const char *)d)[0..n]);
+    uint32_t pal[..] = image.load_bmp(path, &w, &h);
+    file.write_all(path, "PNG, not BMP, but long enough to have a header's size in it......");
+    uint32_t other[..] = image.load_bmp(path, &w, &h);
+    remove("build/std_image_test.bmp");
+    uint32_t gone[..] = image.load_bmp(path, &w, &h);
+    printf("not read: %d %d %d %d (%zu x %zu)\n", short_px.ptr == NULL, pal.ptr == NULL,
+           other.ptr == NULL, gone.ptr == NULL, w, h);
+    printf("not w x h: %d\n", image.save_bmp(path, px, 4, 3));
+    return 0;
+}
