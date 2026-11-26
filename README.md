@@ -243,7 +243,7 @@ arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
 arrays; generic functions work (`[double]f` to pick one).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code (`examples/nbody.c-l`: a whole program, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+the GPU's code (`examples/nbody.c-l` and `examples/cube.c-l`: whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
 `gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
 both functions' slices are `const`, the picture starts cleared.
