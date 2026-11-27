@@ -1,0 +1,155 @@
+// std/gfx: 3D drawing on std/gpu, the parts every program needs (the plan:
+// DECIDED, std/gfx). Not an engine: the loop is the program's own.
+//
+//     #import std/gfx
+//     #import std/window
+//
+//     defer gfx.close();                            // (at the end: after win.close())
+//     window.Window *win = window.open("cube", 800, 600);
+//     defer win.close();
+//     gfx.Target screen = gfx.window(win);         // or gfx.picture(w, h, px)
+//     gfx.Mesh cube = gfx.cube();                  // or {.pos = p, .index = ix}
+//     defer cube.free();
+//     gfx.Camera cam = {.pos = {0, 2, 5}};         // looking at the origin
+//     gfx.Transform t = {};                        // where the mesh is: here
+//     while (win.next()) {
+//         t.turn = vec.quat_axis((vec.vec3){0, 1, 0}, a);
+//         gfx.clear(screen, 0xff202020);           // the frame starts
+//         gfx.draw_mesh(screen, &cube, &cam, t, {1, 0.5f, 0.2f, 1});   // its color
+//         win.show();                              // all of it sent now
+//     }
+//
+// A Mesh keeps each of its parts as an array of its own: pos (always),
+// normal, uv, color (one each per pos, or empty: not there) and index
+// (three for each triangle, or empty: pos in order). draw_mesh draws it
+// unlit: its colors, or the one color it is given (white).
+//
+// A Target is where it draws, chosen when the program runs: a window's
+// frame (shown by win.show()) or a picture in memory (RGBA, 0xAABBGGRR,
+// row 0 the top), so one function can draw a scene into either.
+//
+// A Camera (pos, target, up, fov, near, far: zeros mean {0, 0, 0}, {0, 1,
+// 0}, 60 degrees, 0.1, 100) gives its view and projection; a Transform
+// (pos, turn, scale: {} is no move, no turn, size 1) its mesh's place in
+// the world. Its turn is a vec.quat, or angles: [gfx.Angles]gfx.Transform
+// (around x, then y, then z). Radians everywhere.
+//
+// Errors: draw_mesh is false, and gfx.why() says why (a part of the wrong
+// length, or the GPU's gpu.why()).
+//
+// Not yet: lighting (the paint function is where it goes: a sub-module),
+// the depth shared by draws into one frame (std/gpu clears it at every
+// draw: meshes don't hide each other yet), meshes kept on the GPU
+// (copied at each draw now), textures, glTF.
+#module gfx
+
+#import std/vec
+#import std/math
+#import std/type
+#import std/window
+#import std/gpu
+#include <stdio.h>
+
+/// Where a draw goes: a window's frame, or a picture in memory.
+struct Target {
+    window.Window *win;          // a window's (or NULL)
+    uint32_t px[..];             // a picture's pixels (w * h), or empty
+    int w, h;                    // the picture's size (a window's: its own)
+};
+
+/// Into window win's frame (win.show() puts it on the screen).
+Target window(window.Window *win) {
+    Target t = {};
+    t.win = win;
+    return t;
+}
+
+/// Into the picture px (w * h pixels, RGBA: 0xAABBGGRR, row 0 the top).
+Target picture(int w, int h, uint32_t px[..]) {
+    Target t = {};
+    t.px = px;
+    t.w = w;
+    t.h = h;
+    return t;
+}
+
+/// Its width / height now (a window's changes with its size).
+float aspect(Target t) {
+    int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
+    return w > 0 && h > 0 ? (float)w / (float)h : 1;
+}
+
+/// A camera: at pos, looking at target, up its up (zeros: {0, 1, 0}),
+/// fov its angle top to bottom (radians; 0: 60 degrees), near and far
+/// what it sees between (0: 0.1 and 100).
+struct Camera {
+    vec.vec3 pos;
+    vec.vec3 target;
+    vec.vec3 up;
+    float fov;
+    float near, far;
+};
+
+/// World points into the camera's place (vec.look_at).
+vec.mat4 view(const Camera *c) {
+    vec.vec3 up = c.up;
+    if (up.x == 0 && up.y == 0 && up.z == 0) up = (vec.vec3){0, 1, 0};
+    return vec.look_at(c.pos, c.target, up);
+}
+
+/// The camera's place into what the GPU takes, for a target this wide
+/// per high (vec.perspective).
+vec.mat4 projection(const Camera *c, float aspect) {
+    float fov = c.fov > 0 ? c.fov : math.PI_F / 3;
+    float near = c.near > 0 ? c.near : 0.1f, far = c.far > 0 ? c.far : 100;
+    return vec.perspective(fov, aspect, near, far);
+}
+
+/// A rotation as angles (radians): around x, then y, then z (each the
+/// world's axis). Its own type, so [gfx.Angles]gfx.Transform says so.
+typedef vec.vec3 Angles;
+
+/// Where a mesh is in the world: moved by pos, turned by turn, scaled by
+/// scale (in that order backwards: scaled first). turn is a vec.quat
+/// (R = gfx.Angles: angles). {} is no move, no turn, size 1 (a quat or
+/// scale of zeros counts as none).
+[R = vec.quat] struct Transform {
+    vec.vec3 pos;
+    R turn;
+    vec.vec3 scale;
+};
+
+/// Its matrix (mesh points into the world).
+[R] vec.mat4 matrix(const [R]Transform *t) {
+    vec.vec3 k = t.scale;
+    if (k.x == 0 && k.y == 0 && k.z == 0) k = (vec.vec3){1, 1, 1};
+    vec.quat q;
+    if (type.kind(R, Angles)) {
+        q = vec.quat_angles(t.turn.x, t.turn.y, t.turn.z);
+    } else if (type.kind(R, vec.quat)) {
+        q = t.turn;
+        if (q.x == 0 && q.y == 0 && q.z == 0 && q.w == 0) q.w = 1;
+    } else {
+        _Static_assert(0, "gfx.Transform: its turn is a vec.quat or a gfx.Angles");
+        q = (vec.quat){0, 0, 0, 1};
+    }
+    return vec.translate(t.pos) @ vec.quat_mat4(q) @ vec.scale(k);
+}
+
+/// Frees what the GPU keeps for drawing (std/gpu's gpu.close): at the
+/// end, after the windows are closed (defer gfx.close() first).
+void close(void) {
+    gpu.close();
+}
+
+static char why_text[256];
+
+/// Why the last gfx call that failed did (std/gpu's why, or gfx's own).
+const char *why(void) {
+    return why_text[0] ? why_text : gpu.why();
+}
+
+static bool fail(const char *what) {
+    snprintf(why_text, sizeof why_text, "%s", what);
+    return false;
+}

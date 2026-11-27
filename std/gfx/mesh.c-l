@@ -1,0 +1,70 @@
+// std/gfx: meshes (one module: the folder std/gfx, see gfx.c-l).
+#module gfx
+
+#import std/vec
+#import std/mem
+
+/// A mesh: each part an array of its own (glTF's way). pos always; normal,
+/// uv, color: one per pos, or empty (not there); index: three per triangle
+/// (into pos), or empty (pos in order, three per triangle). One gfx made
+/// (cube, ...) owns its arrays (block): m.free() frees them; one written
+/// by hand ({.pos = p}) owns nothing, so free does nothing to its arrays.
+struct Mesh {
+    vec.vec3 pos[..];
+    vec.vec3 normal[..];
+    vec.vec2 uv[..];
+    vec.vec4 color[..];
+    uint32_t index[..];
+    void *block;                 // what it owns (or NULL)
+};
+
+/// Frees what m owns (nothing, if gfx didn't make it); m is empty after.
+void free(Mesh *m) {
+    mem.free(m.block);
+    *m = (Mesh){};
+}
+
+static {
+
+    // n vertices and k indices in one block: m's arrays point into it.
+    Mesh mesh_block(size_t n, size_t k) {
+        size_t bytes = n * (sizeof(vec.vec3) * 2 + sizeof(vec.vec2)) + k * sizeof(uint32_t);
+        uint8_t *b = mem.alloc(bytes);
+        Mesh m = {};
+        if (!b) return m;
+        m.block = b;
+        m.pos = ((vec.vec3 *)b)[0..n];
+        m.normal = ((vec.vec3 *)(b + n * sizeof(vec.vec3)))[0..n];
+        m.uv = ((vec.vec2 *)(b + 2 * n * sizeof(vec.vec3)))[0..n];
+        m.index = ((uint32_t *)(b + n * (2 * sizeof(vec.vec3) + sizeof(vec.vec2))))[0..k];
+        return m;
+    }
+
+}
+
+/// A cube of size 1 around the origin (from -0.5 to 0.5): 6 faces of 4
+/// corners each (each face its own normal and uv: 0 .. 1 over it), 12
+/// triangles turning counterclockwise seen from outside. Empty (pos.len
+/// 0) if there is no memory.
+Mesh cube(void) {
+    Mesh m = mesh_block(24, 36);
+    if (!m.block) return m;
+    for (int face = 0; face < 6; face++) {
+        int axis = face / 2;
+        float side = face % 2 ? -1.0f : 1.0f;
+        vec.vec3 n = {}, u = {}, v = {};          // the normal, and the face's two ways
+        n[axis] = side;
+        u[(axis + 1) % 3] = side;                 // (u, v, n turning right-handed)
+        v[(axis + 2) % 3] = 1;
+        static const float cu[4] = {-1, 1, 1, -1}, cv[4] = {-1, -1, 1, 1};
+        for (int k = 0; k < 4; k++) {
+            size_t i = (size_t)(face * 4 + k);
+            m.pos[i] = (n + u * cu[k] + v * cv[k]) * 0.5f;
+            m.normal[i] = n;
+            m.uv[i] = (vec.vec2){(cu[k] + 1) / 2, (cv[k] + 1) / 2};
+        }
+        static const uint32_t tri[6] = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 6; k++) m.index[(size_t)(face * 6 + k)] = (uint32_t)(face * 4) + tri[k];
+    }
+    return m;
+}

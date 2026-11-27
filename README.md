@@ -199,15 +199,16 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |
 | `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type (field by field; a union: a compile error) |
 | `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
-| `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2 |
+| `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2; `PI_F`, `PI_D` (no plain PI) |
 | `bits` | lsb, msb, count, is_pow2, next_pow2, swap |
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
-| `vec` | vectors and matrices |
+| `vec` | vectors and matrices; `translate`, `scale`, `rotate(axis, a)`, `look_at`, `perspective` (mat4); `vec.quat` (`quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp`) |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
 | `random` | `random.Rand r = random.seeded(42)` (fast; also `fresh()`), `secure()` (ChaCha20), `paranoid()` (every entropy, each call): `r.u64()`, `r.f64()`, `r.range(1, 6)`, `r.below(n)`, `r.shuffle(a)`, `r.bytes(buf)` |
 | `type` | questions answered at compile time: `type.kind(x, char *)` (exactly: a typedef that renames is its own type, `[int]pair` isn't `[double]pair`), `type.kind(T, struct)` (any struct; union, enum, `*`, `[]`, `[..]`); an `if` on them leaves out the branch that can't run |
 | `field` | `field.ITER(*x, n, t, { ... x.n ... #n ... t ... })`: the block once per field (n its name, `#n` as a string, t its type); `field.name(n, at)`: is it the field named at |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
+| `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`), `gfx.window(win)` / `gfx.picture(w, h, px)`, `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit) |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
 
 Every `std` type is freed with `x.free()`.

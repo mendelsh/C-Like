@@ -1,77 +1,38 @@
-// examples/window: examples/cube's lit cube, in a window, turning. The
-// arrow keys turn it, space stops and starts it, Escape (or the window's
-// close button) ends it; the mouse's left button held drags it around.
-// The loop runs at the screen's rate (win.show waits for its refresh).
+// examples/window: a cube in a window, turning, on std/gfx (its colored
+// faces; unlit for now). The arrow keys turn it, space stops and starts
+// it, Escape (or the window's close button) ends it; the mouse's left
+// button held drags it around. The loop runs at the screen's rate
+// (win.show waits for its refresh).
 //
 //     make examples && cd examples && ./window          (./window 5: ends after 5 s)
 #import std/window
-#import std/gpu
+#import std/gfx
 #import std/vec
-#import std/math
 #import std/time
 #include <stdio.h>
 #include <stdlib.h>
 
-struct Corner {
-    vec.vec3 normal;             // the face's, turned
-    vec.vec3 color;
-    gpu.Place at;
-};
-
-vec.vec3 unit(int axis) {
-    return (vec.vec3){axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f};
-}
-
-// Corner i of the cube (examples/cube.c-l says how), turned by turn, seen
-// from dist away; aspect: the window's width / height.
-Corner corner(size_t i, vec.mat4 turn, float dist, float focus, float aspect) {
-    int face = (int)(i / 6), k = (int)(i % 6);
-    int axis = face / 2;
-    float side = face % 2 ? -1.0f : 1.0f;
-    int quad = k < 3 ? k : k == 3 ? 0 : k - 2;
-    float s = quad == 1 || quad == 2 ? 1.0f : -1.0f, t = quad >= 2 ? 1.0f : -1.0f;
-    vec.vec3 n = unit(axis) * side;
-    vec.vec3 p = n + unit((axis + 1) % 3) * s + unit((axis + 2) % 3) * t;
-    vec.vec4 q = turn @ (vec.vec4){p.x, p.y, p.z, 1};
-    vec.vec4 m = turn @ (vec.vec4){n.x, n.y, n.z, 0};
-    float z = q.z + dist, near = 1, far = 2 * dist;
-    float colors[18] = {0.9f, 0.3f, 0.3f, 0.3f, 0.8f, 0.4f, 0.3f, 0.5f, 0.9f,
-                        0.9f, 0.8f, 0.3f, 0.8f, 0.4f, 0.9f, 0.3f, 0.8f, 0.8f};
-    Corner c = {};
-    c.normal = (vec.vec3){m.x, m.y, m.z};
-    c.color = (vec.vec3){colors[3 * face], colors[3 * face + 1], colors[3 * face + 2]};
-    c.at = (gpu.Place){q.x * focus / aspect, q.y * focus, (z - near) * far / (far - near), z};
-    return c;
-}
-
-vec.vec4 paint(Corner c) {
-    vec.vec3 light = vec.normalize((vec.vec3){-0.5f, 0.7f, -0.6f});
-    float d = vec.dot(vec.normalize(c.normal), light);
-    float lit = 0.25f + 0.75f * (d > 0 ? d : 0);
-    return (vec.vec4){c.color.x * lit, c.color.y * lit, c.color.z * lit, 1};
-}
-
-// Turned by a (around y) then b (around x).
-vec.mat4 turn_by(float a, float b) {
-    float ca = math.cos(a), sa = math.sin(a), cb = math.cos(b), sb = math.sin(b);
-    vec.mat4 y = vec.identity(), x = vec.identity();
-    y[0] = (vec.vec4){ca, 0, -sa, 0};
-    y[2] = (vec.vec4){sa, 0, ca, 0};
-    x[1] = (vec.vec4){0, cb, sb, 0};
-    x[2] = (vec.vec4){0, -sb, cb, 0};
-    return x @ y;
-}
-
 int main(int argc, char **argv) {
     double end = argc > 1 ? atof(argv[1]) : 0;          // (seconds; 0: until closed)
-    defer gpu.close();                                   // (at the end: after win.close())
+    defer gfx.close();                                   // (at the end: after win.close())
     window.Window *win = window.open("c-like: a cube (arrows, space, Escape)", 800, 600);
     if (!win) {
         printf("no window: %s\n", window.why());
         return 1;
     }
     defer win.close();
-    gpu.Draw how = {.depth = true, .clear = 0xff281e1e};
+    gfx.Target screen = gfx.window(win);
+
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    vec.vec4 faces[6] = {{0.9f, 0.3f, 0.3f, 1}, {0.3f, 0.8f, 0.4f, 1}, {0.3f, 0.5f, 0.9f, 1},
+                         {0.9f, 0.8f, 0.3f, 1}, {0.8f, 0.4f, 0.9f, 1}, {0.3f, 0.8f, 0.8f, 1}};
+    vec.vec4 colors[24];
+    for (int i = 0; i < 24; i++) colors[i] = faces[i / 4];
+    cube.color = colors;                                 // (the cube doesn't own these)
+
+    gfx.Camera cam = {.pos = {0, 0, 2.5f}};
+    gfx.Transform t = {.scale = {1.2f, 1.2f, 1.2f}};
     float a = 0.6f, b = 0.45f, spin = 0.01f;
     int last_x = 0, last_y = 0, frames = 0;
     uint64_t t0 = time.now_ns();
@@ -89,10 +50,10 @@ int main(int argc, char **argv) {
         last_x = win.mouse_x;
         last_y = win.mouse_y;
         a += spin;
-        float aspect = win.h ? (float)win.w / (float)win.h : 1;
-        if (!gpu.draw(win, 36, corner, {gpu.INDEX, turn_by(a, b), 5.0f, 2.2f, aspect}, paint,
-                      {gpu.CORNER}, how)) {
-            printf("no GPU drawing: %s\n", gpu.why());
+        // around y by a, then around x by b
+        t.turn = vec.quat_mul(vec.quat_axis((vec.vec3){1, 0, 0}, b), vec.quat_axis((vec.vec3){0, 1, 0}, a));
+        if (!gfx.clear(screen, 0xff281e1e) || !gfx.draw_mesh(screen, &cube, &cam, t)) {
+            printf("no GPU drawing: %s\n", gfx.why());
             break;
         }
         if (!win.show()) {
@@ -102,7 +63,6 @@ int main(int argc, char **argv) {
         frames++;
     }
     double secs = time.since(t0);
-    printf("%d frames in %.1f s (%.0f a second) on %s\n", frames, secs, frames / (secs > 0 ? secs : 1),
-           gpu.device());
+    printf("%d frames in %.1f s (%.0f a second)\n", frames, secs, frames / (secs > 0 ? secs : 1));
     return 0;
 }

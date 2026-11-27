@@ -1,0 +1,72 @@
+// needs: gpu
+// std/gfx: a cube from gfx.cube() drawn into a picture (head on, then
+// turned), a mesh written by hand (its own colors, no index), a Transform
+// by angles and by a quaternion (the same matrix), and the errors.
+#import std/gfx
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 24, H = 12 };
+
+void show(const uint32_t px[..]) {
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t p = px[(size_t)(y * W + x)];
+            putchar(p == 0xff000000u ? '.' : p == 0xff0000ffu ? '#' : (p & 0xffu) > (p >> 8 & 0xffu) ? 'r' : 'g');
+        }
+        putchar('\n');
+    }
+}
+
+int main(void) {
+    defer gfx.close();
+    uint32_t px[W * H];
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh cube = gfx.cube();
+    defer cube.free();
+    printf("cube: %zu corners, %zu triangles\n", cube.pos.len, cube.index.len / 3);
+
+    gfx.Camera front = {.pos = {0, 0, 3}};
+    gfx.Transform still = {};
+    if (!gfx.clear(pic, 0xff000000) || !gfx.draw_mesh(pic, &cube, &front, still, {1, 0, 0, 1})) {
+        printf("%s\n", gfx.why());
+        return 1;
+    }
+    show(px);
+
+    // from above, turned 45 degrees: wider, and its top seen
+    gfx.Camera above = {.pos = {0, 2, 3}};
+    gfx.Transform turned = {.turn = vec.quat_axis((vec.vec3){0, 1, 0}, math.PI_F / 4)};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh(pic, &cube, &above, turned, {1, 0, 0, 1});
+    show(px);
+
+    // by hand: one triangle, red to green, no index; placed by angles
+    vec.vec3 pos[3] = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    vec.vec4 color[3] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}};
+    gfx.Mesh tri = {.pos = pos, .color = color};
+    defer tri.free();                                   // (owns nothing: does nothing)
+    [gfx.Angles]gfx.Transform flat = {.pos = {0, 0, -1}, .turn = {0, 0, 0}, .scale = {1.5f, 1.5f, 1.5f}};
+    gfx.clear(pic, 0xff000000);
+    if (!gfx.draw_mesh(pic, &tri, &front, flat)) printf("%s\n", gfx.why());
+    show(px);
+
+    // angles and a quaternion for the same turn: the same matrix
+    [gfx.Angles]gfx.Transform by_angles = {.turn = {0, math.PI_F / 2, 0}};
+    gfx.Transform by_quat = {.turn = vec.quat_axis((vec.vec3){0, 1, 0}, math.PI_F / 2)};
+    vec.vec4 a = by_angles.matrix() @ (vec.vec4){1, 0, 0, 1}, b = by_quat.matrix() @ (vec.vec4){1, 0, 0, 1};
+    printf("angles %.3f %.3f %.3f, quat %.3f %.3f %.3f\n", a.x + 0.0f, a.y + 0.0f, a.z + 0.0f,
+           b.x + 0.0f, b.y + 0.0f, b.z + 0.0f);
+
+    // errors
+    vec.vec4 two[2] = {};
+    gfx.Mesh bad = {.pos = pos, .color = two};
+    if (!gfx.draw_mesh(pic, &bad, &front, still)) printf("%s\n", gfx.why());
+    uint32_t far[3] = {0, 1, 7};
+    gfx.Mesh past = {.pos = pos, .index = far};
+    if (!gfx.draw_mesh(pic, &past, &front, still)) printf("%s\n", gfx.why());
+    gfx.Target none = {};
+    if (!gfx.clear(none, 0)) printf("%s\n", gfx.why());
+    return 0;
+}

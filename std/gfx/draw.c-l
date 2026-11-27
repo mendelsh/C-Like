@@ -1,0 +1,104 @@
+// std/gfx: drawing meshes (one module: the folder std/gfx, see gfx.c-l).
+//
+// draw_mesh is one gpu.draw: the corner function moves each of the mesh's
+// corners by the camera's and the transform's matrices (one mat4, made on
+// the CPU), the pixel function gives its color. Which pair is picked by
+// the parts the mesh has (index or not, colors or one color): each has
+// only its own code on the GPU.
+#module gfx
+
+#import std/vec
+#import std/gpu
+
+static {
+
+    struct Corner {
+        vec.vec4 color;
+        gpu.Place at;
+    };
+
+    vec.vec4 corner_place(vec.mat4 m, vec.vec3 p) {
+        return m @ (vec.vec4){p.x, p.y, p.z, 1};
+    }
+
+    // pos in order, or by index; each corner's color, or one for all
+    Corner one_color(size_t i, vec.mat4 m, const vec.vec3 pos[..], vec.vec4 color) {
+        Corner c = {color, corner_place(m, pos[i])};
+        return c;
+    }
+    Corner own_color(size_t i, vec.mat4 m, const vec.vec3 pos[..], const vec.vec4 color[..]) {
+        Corner c = {color[i], corner_place(m, pos[i])};
+        return c;
+    }
+    Corner one_color_ix(size_t i, vec.mat4 m, const vec.vec3 pos[..], vec.vec4 color,
+                        const uint32_t index[..]) {
+        Corner c = {color, corner_place(m, pos[index[i]])};
+        return c;
+    }
+    Corner own_color_ix(size_t i, vec.mat4 m, const vec.vec3 pos[..], const vec.vec4 color[..],
+                        const uint32_t index[..]) {
+        uint32_t k = index[i];
+        Corner c = {color[k], corner_place(m, pos[k])};
+        return c;
+    }
+
+    vec.vec4 paint(Corner c) {
+        return c.color;
+    }
+
+    // gpu.draw into t (a window's frame or a picture): corner with its { }
+    // arguments, then paint.
+    #define DRAW_ON(t, n, corner, how, ...)                                                   \
+        ((t).win ? gpu.draw((t).win, n, corner, {__VA_ARGS__}, paint, {gpu.CORNER}, how)      \
+                 : gpu.draw({(t).w, (t).h}, (t).px, n, corner, {__VA_ARGS__}, paint,          \
+                            {gpu.CORNER}, how))
+
+    bool target_ok(Target t) {
+        if (!t.win && (t.w <= 0 || t.h <= 0 || t.px.len != (size_t)t.w * (size_t)t.h)) {
+            return fail("gfx: the target is neither a window nor a picture of w * h pixels "
+                        "(gfx.window(win), gfx.picture(w, h, px))");
+        }
+        return true;
+    }
+
+}
+
+/// The frame (or picture) starts again, all of it color (RGBA,
+/// 0xAABBGGRR). false (gfx.why()) if it can't.
+bool clear(Target t, uint32_t color) {
+    why_text[0] = '\0';
+    if (!target_ok(t)) return false;
+    vec.vec3 none[1] = {};
+    gpu.Draw how = {.clear = color, .depth = true};
+    vec.mat4 m = vec.identity();
+    return DRAW_ON(t, 0, one_color, how, gpu.INDEX, m, none, (vec.vec4){});
+}
+
+/// Mesh m as camera cam sees it, placed by tr, over what t has (unlit:
+/// m's colors, or color for all of it: white by default). false
+/// (gfx.why() says why) if m's parts don't fit (each one per pos, an index
+/// within pos) or the GPU can't.
+[R] bool draw_mesh(Target t, const Mesh *m, const Camera *cam, [R]Transform tr,
+                   vec.vec4 color = (vec.vec4){1, 1, 1, 1}) {
+    why_text[0] = '\0';
+    if (!target_ok(t)) return false;
+    size_t n = m.pos.len;
+    if (m.color.len && m.color.len != n) return fail("gfx.draw_mesh: the mesh's color isn't one per pos");
+    if (m.normal.len && m.normal.len != n) return fail("gfx.draw_mesh: the mesh's normal isn't one per pos");
+    if (m.uv.len && m.uv.len != n) return fail("gfx.draw_mesh: the mesh's uv isn't one per pos");
+    for (size_t i = 0; i < m.index.len; i++) {
+        if (m.index[i] >= n) return fail("gfx.draw_mesh: an index past the mesh's pos");
+    }
+    size_t corners = m.index.len ? m.index.len : n;
+    if (!corners) return true;
+    vec.mat4 all = cam.projection(aspect(t)) @ cam.view() @ tr.matrix();
+    gpu.Draw how = {.keep = true, .depth = true};
+    if (m.index.len && m.color.len) {
+        return DRAW_ON(t, corners, own_color_ix, how, gpu.INDEX, all, m.pos, m.color, m.index);
+    } else if (m.index.len) {
+        return DRAW_ON(t, corners, one_color_ix, how, gpu.INDEX, all, m.pos, color, m.index);
+    } else if (m.color.len) {
+        return DRAW_ON(t, corners, own_color, how, gpu.INDEX, all, m.pos, m.color);
+    }
+    return DRAW_ON(t, corners, one_color, how, gpu.INDEX, all, m.pos, color);
+}
