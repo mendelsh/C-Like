@@ -1862,10 +1862,12 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
 // type.kind(x, pattern): x is a value (its type) or a type (T, Point).
 // The pattern is a type, then x must be exactly it: const counts (char *
 // is not const char *), and a typedef is its own type (size_t is not
-// unsigned long, the same on every platform), but a struct's typedef is
-// the struct (Point = struct Point). Or a kind, any of it: struct, union,
-// enum, * (any pointer); a kind looks through typedefs (typedef char
-// *text: a text is a *).
+// unsigned long, the same on every platform; typedef vec.vec3 Angles: an
+// Angles is not a vec3), but a struct's typedef with its own name is the
+// struct (Point = struct Point); a generic struct's versions differ by
+// their types ([int]pair is not [double]pair). Or a kind, any of it:
+// struct, union, enum, * (any pointer), [] (array), [..] (slice); a kind
+// looks through typedefs (typedef char *text: a text is a *).
 //
 // An if on these leaves out the branch that can't run, so code there only
 // has to be valid for the types that take it; with a run-time part (&&
@@ -1873,7 +1875,7 @@ bool cl_module_text_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str
 // answers for its own types.
 /* #module type */
 
-#line 24 "std/type.c-l"
+#line 26 "std/type.c-l"
 // (clc answers it: there is no function to call)
 bool cl_module_std_type_kind();
 
@@ -16135,10 +16137,12 @@ return cl_24926735146765970685_ret; }
 // decided at compile time:
 //
 //     type.kind(x, char *)       x (a value, or a type: T) is exactly char *
-//     type.kind(T, const Point)  ... (const counts; a struct's typedef is
-//                                the struct: Point = struct Point; any
-//                                other typedef is its own type: size_t is
-//                                not unsigned long)
+//     type.kind(T, const Point)  ... (const counts; a struct's typedef
+//                                with its name is the struct: Point =
+//                                struct Point; any other typedef is its
+//                                own type: size_t is not unsigned long,
+//                                Angles (of vec3) not vec3; [int]pair is
+//                                not [double]pair)
 //     type.kind(T, struct)       any struct (union, enum, * any pointer,
 //                                [] any array, [..] any slice): through
 //                                typedefs
@@ -16150,17 +16154,17 @@ return cl_24926735146765970685_ret; }
 // value keeps both. Inside a generic each version answers for its types
 // (its body typed with them: Snap.open_ops).
 /* #module types */
-#line 21 "clc/types/kind.c-l"
-/* #import std/str */
-#line 22 "clc/types/kind.c-l"
-/* #import std/list */
 #line 23 "clc/types/kind.c-l"
-/* #import text */
+/* #import std/str */
 #line 24 "clc/types/kind.c-l"
-/* #import ast */
+/* #import std/list */
 #line 25 "clc/types/kind.c-l"
-/* #import program */
+/* #import text */
 #line 26 "clc/types/kind.c-l"
+/* #import ast */
+#line 27 "clc/types/kind.c-l"
+/* #import program */
+#line 28 "clc/types/kind.c-l"
 #include <string.h>
 #line 1 "clc/types/length.c-l"
 // .len of an array whose length clc knows, and parameters written int[4] a:
@@ -18290,29 +18294,33 @@ cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap cl_
 bool cl_module_types_field_iter_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 223 "clc/types/iter.c-l"
 bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 31 "clc/types/kind.c-l"
+#line 33 "clc/types/kind.c-l"
     static bool cl_module_types_has_param(const cl_module_types_Type *t);
-#line 46 "clc/types/kind.c-l"
+#line 48 "clc/types/kind.c-l"
     static cl_module_types_Type *cl_module_types_kind_subject(cl_module_types_Typer *w, cl_module_ast_Node *k);
-#line 58 "clc/types/kind.c-l"
+#line 60 "clc/types/kind.c-l"
     static bool cl_module_types_tag_body(const cl_module_types_Type *t, cl_module_program_File **g, size_t *open, cl_module_std_str_Str *word);
-#line 84 "clc/types/kind.c-l"
+#line 86 "clc/types/kind.c-l"
     static cl_module_std_str_Str cl_module_types_base_name(const cl_module_types_Type *t);
-#line 99 "clc/types/kind.c-l"
+#line 101 "clc/types/kind.c-l"
+    static bool cl_module_types_renames(const cl_module_types_Type *t);
+#line 111 "clc/types/kind.c-l"
+    static bool cl_module_types_same_value(const cl_module_types_Type *a, const cl_module_types_Type *b);
+#line 126 "clc/types/kind.c-l"
     static bool cl_module_types_exact_same(const cl_module_types_Type *a, const cl_module_types_Type *b);
-#line 120 "clc/types/kind.c-l"
+#line 162 "clc/types/kind.c-l"
     static bool cl_module_types_of_kind(const cl_module_types_Type *t, cl_module_std_str_Str word);
-#line 133 "clc/types/kind.c-l"
+#line 175 "clc/types/kind.c-l"
     static void cl_module_types_open_kind(cl_module_types_Typer *w);
-#line 141 "clc/types/kind.c-l"
+#line 183 "clc/types/kind.c-l"
 bool cl_module_types_type_kind_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 193 "clc/types/kind.c-l"
+#line 235 "clc/types/kind.c-l"
 int cl_module_types_type_kind_value(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *(*sub)(const cl_module_types_Type *));
-#line 222 "clc/types/kind.c-l"
+#line 264 "clc/types/kind.c-l"
 int cl_module_types_bound_cond(cl_module_types_Typer *w, cl_module_ast_Node *c, cl_module_types_Type *(*sub)(const cl_module_types_Type *));
-#line 241 "clc/types/kind.c-l"
+#line 283 "clc/types/kind.c-l"
 bool cl_module_types_open_fold(cl_module_ast_Node *c);
-#line 251 "clc/types/kind.c-l"
+#line 293 "clc/types/kind.c-l"
 int cl_module_types_const_cond(cl_module_types_Typer *w, cl_module_ast_Node *c);
 #line 25 "clc/types/length.c-l"
     static long long cl_module_types_written_len(const cl_module_types_Type *arr);
@@ -32264,7 +32272,7 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
     n->flags |= 16384u;
     return true;
 }
-#line 30 "clc/types/kind.c-l"
+#line 32 "clc/types/kind.c-l"
     // Does t use a generic's type name (T, T *, [T]pair)?
     static bool cl_module_types_has_param(const cl_module_types_Type *t) {
         for (; t; t = t->elem) {
@@ -32278,7 +32286,7 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         }
         return false;
     }
-#line 44 "clc/types/kind.c-l"
+#line 46 "clc/types/kind.c-l"
     // The type type.kind asks about: k is a type (int, T, Point), or a
     // value (its type). NULL if clc can't tell.
     static cl_module_types_Type *cl_module_types_kind_subject(cl_module_types_Typer *w, cl_module_ast_Node *k) {
@@ -32289,7 +32297,7 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         }
         return cl_module_types_expr_type(w, k);
     }
-#line 55 "clc/types/kind.c-l"
+#line 57 "clc/types/kind.c-l"
     // Is t a struct / union / enum (through typedefs; not a slice)? Then
     // where it is (*g, *open: its body, or an enum's tag) and its keyword
     // (*word).
@@ -32316,7 +32324,7 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         *word = toks.ptr[k].text;
         return true;
     }
-#line 82 "clc/types/kind.c-l"
+#line 84 "clc/types/kind.c-l"
     // A base type's name for exact_same: a typedef's (size_t, FILE), or
     // "" for C's own words (int, unsigned long: their Base says it).
     static cl_module_std_str_Str cl_module_types_base_name(const cl_module_types_Type *t) {
@@ -32330,18 +32338,65 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         }
         return n->text;
     }
-#line 96 "clc/types/kind.c-l"
+#line 98 "clc/types/kind.c-l"
+    // Is t a typedef that gives a struct (union, enum) another name
+    // (typedef vec.vec3 Angles; vec.vec3 itself: [3, float]vec)? Not one
+    // with the struct's own name (typedef struct Point Point).
+    static bool cl_module_types_renames(const cl_module_types_Type *t) {
+        if (!t || t->kind != cl_module_types_TY_BASE || !cl_module_types_is_typedef_name(t)) return false;
+        cl_module_types_Type *to = cl_module_types_typedef_of(t);
+        if (!to) return false;
+        const cl_module_text_Token *tn = &t->def_file->tokens.ptr[t->def_tok];
+        const cl_module_text_Token *sn = to->kind == cl_module_types_TY_GENERIC || to->tag != cl_module_types_TAG_NONE ? cl_module_types_name_token(to) : NULL;
+        return !sn || !cl_module_std_str_eq(sn->text, tn->text);
+    }
+#line 110 "clc/types/kind.c-l"
+    // The same value in [ ] ([2, float]vec's 2)? By its text.
+    static bool cl_module_types_same_value(const cl_module_types_Type *a, const cl_module_types_Type *b) {
+        cl_module_std_str_Buf x = { 0, 0 }, y = { 0, 0 };
+
+
+
+
+        cl_module_types_value_text(a, true, &x);
+        cl_module_types_value_text(b, true, &y);
+        { bool cl_24926735146765970685_ret = (cl_module_std_str_eq(slice_const__char(x), slice_const__char(y)));
+#line 113 "clc/types/kind.c-l"
+              {
+            x = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(x);
+            y = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(y);
+        }
+#line 119 "clc/types/kind.c-l"
+return cl_24926735146765970685_ret; }
+    }
+#line 122 "clc/types/kind.c-l"
     // Are a and b exactly the same type, as written: const counts at
-    // every level, a typedef is its own type (but a struct's is the
-    // struct).
+    // every level, a typedef is its own type (a struct's under its own
+    // name is the struct: Point = struct Point), a generic struct's
+    // versions differ by their types ([int]pair is not [double]pair).
     static bool cl_module_types_exact_same(const cl_module_types_Type *a, const cl_module_types_Type *b) {
         if (!a || !b) return false;
         if ((a->quals ^ b->quals) & (cl_module_types_TQ_CONST | cl_module_types_TQ_VOLATILE)) return false;
+        bool na = cl_module_types_renames(a), nb = cl_module_types_renames(b);       // Angles: its own type
+        if (na || nb) {
+            return na && nb && a->def_file == b->def_file && a->def_tok == b->def_tok;
+        }
         cl_module_program_File *ga, *gb;
         size_t oa, ob;
         cl_module_std_str_Str wa, wb;
         bool ta = cl_module_types_tag_body(a, &ga, &oa, &wa), tb = cl_module_types_tag_body(b, &gb, &ob, &wb);
-        if (ta || tb) return ta && tb && ga == gb && oa == ob;
+        if (ta || tb) {
+            if (!ta || !tb || ga != gb || oa != ob) return false;
+            cl_module_types_Type *ra = cl_module_types_real(a), *rb = cl_module_types_real(b);       // [int]pair, [double]pair
+            if (ra->kind != cl_module_types_TY_GENERIC && rb->kind != cl_module_types_TY_GENERIC) return true;
+            if (ra->kind != rb->kind || ra->args.len != rb->args.len) return false;
+            for (size_t k = 0; k < ra->args.len; k++) {
+                const cl_module_types_Type *x = ra->args.ptr[k], *y = rb->args.ptr[k];
+                if ((x->kind == cl_module_types_TY_VALUE) != (y->kind == cl_module_types_TY_VALUE)) return false;
+                if (x->kind == cl_module_types_TY_VALUE ? !cl_module_types_same_value(x, y) : !cl_module_types_exact_same(x, y)) return false;
+            }
+            return true;
+        }
         if (a->kind != b->kind) return false;
         if (a->kind == cl_module_types_TY_POINTER || a->kind == cl_module_types_TY_ARRAY || a->kind == cl_module_types_TY_SLICE) {
             return cl_module_types_exact_same(a->elem, b->elem);
@@ -32352,7 +32407,7 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         }
         return cl_module_types_same(a, b, false);
     }
-#line 118 "clc/types/kind.c-l"
+#line 160 "clc/types/kind.c-l"
     // Is t of kind word (struct, union, enum, *, [], [..]), through
     // typedefs?
     static bool cl_module_types_of_kind(const cl_module_types_Type *t, cl_module_std_str_Str word) {
@@ -32365,13 +32420,13 @@ bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Nod
         cl_module_std_str_Str w;
         return cl_module_types_tag_body(t, &g, &open, &w) && cl_module_std_str_eq(w, word);
     }
-#line 131 "clc/types/kind.c-l"
+#line 173 "clc/types/kind.c-l"
     // The generic being walked gets its versions typed each (its answer
     // depends on T).
     static void cl_module_types_open_kind(cl_module_types_Typer *w) {
         if (w->open_snap) cl_module_types_gen_of(w->f)->snaps.ptr[w->open_snap - 1].open_ops = true;
     }
-#line 139 "clc/types/kind.c-l"
+#line 181 "clc/types/kind.c-l"
 // type.kind(x, pattern) (std/type's): answered, the call written as 1 or
 // 0. false if n is not one.
 bool cl_module_types_type_kind_call(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -32410,18 +32465,18 @@ bool cl_module_types_type_kind_call(cl_module_types_Typer *w, cl_module_ast_Node
         if (!pt || (cl_module_types_unknown(pt) && pt->kind != cl_module_types_TY_PARAM)) {
             cl_module_types_error_w(w, p->first, "type.kind: this isn't a type (or a kind: struct, union, enum, *)");
             { bool cl_24926735146765970685_ret = (true);
-#line 166 "clc/types/kind.c-l"
+#line 208 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 176 "clc/types/kind.c-l"
+#line 218 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
         }
     }
     if (cl_module_types_has_param(t) || (pt && cl_module_types_has_param(pt))) {     // T open: each version answers
         cl_module_types_open_kind(w);
         { bool cl_24926735146765970685_ret = (true);
-#line 166 "clc/types/kind.c-l"
+#line 208 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 181 "clc/types/kind.c-l"
+#line 223 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
     }
     bool yes = is_kind ? cl_module_types_of_kind(t, word) : cl_module_types_exact_same(t, pt);
@@ -32429,12 +32484,12 @@ return cl_24926735146765970685_ret; }
     if (n->last != n->first) cl_module_types_tw_set(w, n->last, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
     n->flags |= 16384u;
     { bool cl_24926735146765970685_ret = (true);
-#line 166 "clc/types/kind.c-l"
+#line 208 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 187 "clc/types/kind.c-l"
+#line 229 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 190 "clc/types/kind.c-l"
+#line 232 "clc/types/kind.c-l"
 // type.kind(x, pattern) as clc answers it when its types are bound by sub
 // (the GPU's copy of a generic: T -> its type; NULL: as they are): 1, 0,
 // -1 (clc can't tell), or -2 (n is not a type.kind call).
@@ -32458,25 +32513,25 @@ int cl_module_types_type_kind_value(cl_module_types_Typer *w, cl_module_ast_Node
     if (cl_module_std_str_eq(word, slice_of__const_char("struct", sizeof("struct") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(word, slice_of__const_char("union", sizeof("union") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(word, slice_of__const_char("enum", sizeof("enum") - 1, 0, SIZE_MAX)) ||
         cl_module_std_str_eq(word, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(word, slice_of__const_char("[]", sizeof("[]") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(word, slice_of__const_char("[..]", sizeof("[..]") - 1, 0, SIZE_MAX))) {
         { int cl_24926735146765970685_ret = (cl_module_types_of_kind(t, word));
-#line 207 "clc/types/kind.c-l"
+#line 249 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 212 "clc/types/kind.c-l"
+#line 254 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_types_Type *pt = cl_module_types_written(w->f, p->first, p->last + 1);
     if (pt && sub) pt = sub(pt);
     if (!pt || cl_module_types_unknown(pt) || cl_module_types_has_param(pt)) { int cl_24926735146765970685_ret = (-1);
-#line 207 "clc/types/kind.c-l"
+#line 249 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 216 "clc/types/kind.c-l"
+#line 258 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
     { int cl_24926735146765970685_ret = (cl_module_types_exact_same(t, pt));
-#line 207 "clc/types/kind.c-l"
+#line 249 "clc/types/kind.c-l"
           wb = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(wb);
-#line 217 "clc/types/kind.c-l"
+#line 259 "clc/types/kind.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 220 "clc/types/kind.c-l"
+#line 262 "clc/types/kind.c-l"
 // What condition c is at compile time with types bound by sub (see
 // type_kind_value; && || ! ( ) of them): 1, 0, or -1.
 int cl_module_types_bound_cond(cl_module_types_Typer *w, cl_module_ast_Node *c, cl_module_types_Type *(*sub)(const cl_module_types_Type *)) {
@@ -32496,7 +32551,7 @@ int cl_module_types_bound_cond(cl_module_types_Typer *w, cl_module_ast_Node *c, 
     }
     return -1;
 }
-#line 240 "clc/types/kind.c-l"
+#line 282 "clc/types/kind.c-l"
 // Has c a std/type question left for each version (T open)?
 bool cl_module_types_open_fold(cl_module_ast_Node *c) {
     if ((c->flags & 8192u) && !(c->flags & 16384u)) return true;
@@ -32505,7 +32560,7 @@ bool cl_module_types_open_fold(cl_module_ast_Node *c) {
     }
     return false;
 }
-#line 249 "clc/types/kind.c-l"
+#line 291 "clc/types/kind.c-l"
 // What condition c is known to be at compile time from type.kind calls
 // (with && || ! and ( )): 1, 0, or -1 (it depends on run-time values).
 int cl_module_types_const_cond(cl_module_types_Typer *w, cl_module_ast_Node *c) {

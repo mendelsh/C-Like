@@ -2,10 +2,12 @@
 // decided at compile time:
 //
 //     type.kind(x, char *)       x (a value, or a type: T) is exactly char *
-//     type.kind(T, const Point)  ... (const counts; a struct's typedef is
-//                                the struct: Point = struct Point; any
-//                                other typedef is its own type: size_t is
-//                                not unsigned long)
+//     type.kind(T, const Point)  ... (const counts; a struct's typedef
+//                                with its name is the struct: Point =
+//                                struct Point; any other typedef is its
+//                                own type: size_t is not unsigned long,
+//                                Angles (of vec3) not vec3; [int]pair is
+//                                not [double]pair)
 //     type.kind(T, struct)       any struct (union, enum, * any pointer,
 //                                [] any array, [..] any slice): through
 //                                typedefs
@@ -93,17 +95,57 @@ static {
         return n.text;
     }
 
+    // Is t a typedef that gives a struct (union, enum) another name
+    // (typedef vec.vec3 Angles; vec.vec3 itself: [3, float]vec)? Not one
+    // with the struct's own name (typedef struct Point Point).
+    bool renames(const Type *t) {
+        if (!t || t.kind != TY_BASE || !is_typedef_name(t)) return false;
+        Type *to = typedef_of(t);
+        if (!to) return false;
+        const text.Token *tn = &t.def_file.tokens[t.def_tok];
+        const text.Token *sn = to.kind == TY_GENERIC || to.tag != TAG_NONE ? name_token(to) : NULL;
+        return !sn || !str.eq(sn.text, tn.text);
+    }
+
+    // The same value in [ ] ([2, float]vec's 2)? By its text.
+    bool same_value(const Type *a, const Type *b) {
+        str.Buf x = {}, y = {};
+        defer {
+            x.free();
+            y.free();
+        }
+        value_text(a, true, &x);
+        value_text(b, true, &y);
+        return str.eq(x, y);
+    }
+
     // Are a and b exactly the same type, as written: const counts at
-    // every level, a typedef is its own type (but a struct's is the
-    // struct).
+    // every level, a typedef is its own type (a struct's under its own
+    // name is the struct: Point = struct Point), a generic struct's
+    // versions differ by their types ([int]pair is not [double]pair).
     bool exact_same(const Type *a, const Type *b) {
         if (!a || !b) return false;
         if ((a.quals ^ b.quals) & (TQ_CONST | TQ_VOLATILE)) return false;
+        bool na = renames(a), nb = renames(b);       // Angles: its own type
+        if (na || nb) {
+            return na && nb && a.def_file == b.def_file && a.def_tok == b.def_tok;
+        }
         program.File *ga, *gb;
         size_t oa, ob;
         str.Str wa, wb;
         bool ta = tag_body(a, &ga, &oa, &wa), tb = tag_body(b, &gb, &ob, &wb);
-        if (ta || tb) return ta && tb && ga == gb && oa == ob;
+        if (ta || tb) {
+            if (!ta || !tb || ga != gb || oa != ob) return false;
+            Type *ra = real(a), *rb = real(b);       // [int]pair, [double]pair
+            if (ra.kind != TY_GENERIC && rb.kind != TY_GENERIC) return true;
+            if (ra.kind != rb.kind || ra.args.len != rb.args.len) return false;
+            for (size_t k = 0; k < ra.args.len; k++) {
+                const Type *x = ra.args[k], *y = rb.args[k];
+                if ((x.kind == TY_VALUE) != (y.kind == TY_VALUE)) return false;
+                if (x.kind == TY_VALUE ? !same_value(x, y) : !exact_same(x, y)) return false;
+            }
+            return true;
+        }
         if (a.kind != b.kind) return false;
         if (a.kind == TY_POINTER || a.kind == TY_ARRAY || a.kind == TY_SLICE) {
             return exact_same(a.elem, b.elem);

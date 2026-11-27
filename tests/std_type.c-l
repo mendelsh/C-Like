@@ -5,6 +5,7 @@
 // types), also in each version of a generic, and mixed with a run-time
 // part.
 #import std/type
+#import std/vec
 #include <stdio.h>
 #include <string.h>
 
@@ -43,6 +44,9 @@ bool counted(void) {
     return 0;
 }
 
+[T] struct pair { T a, b; };
+typedef vec.vec3 Angles;         // its own type for type.kind (still a vec3 in C)
+
 int main() {
     size_t n = 3;
     text t = "hi";
@@ -64,6 +68,18 @@ int main() {
            measure(9));
     int m1 = mixed(41), m2 = mixed(2.5);
     printf("mixed: %d %d, calls %d\n", m1, m2, calls);
+    // a generic struct's versions differ by their types; a typedef that
+    // renames a struct is its own type (one with the struct's name isn't)
+    vec.vec4 q = {};
+    vec.vec3 v3 = {};
+    Angles an = {};
+    [int]pair pi = {};
+    printf("vec4: vec3 %d, vec4 %d; pair: [double] %d, [int] %d, struct %d\n",
+           type.kind(q, vec.vec3), type.kind(q, vec.vec4), type.kind(pi, [double]pair),
+           type.kind(pi, [int]pair), type.kind(pi, struct));
+    printf("Angles: vec3 %d, Angles %d, struct %d; vec3: Angles %d, vec3 %d; length %g\n",
+           type.kind(an, vec.vec3), type.kind(an, Angles), type.kind(an, struct),
+           type.kind(v3, Angles), type.kind(v3, vec.vec3), vec.length(an + (vec.vec3){3, 4, 0}));
     if (type.kind(n, int)) {
         n.no_such_field = 1;     // left out: n isn't an int
     } else if (!type.kind(n, size_t)) {

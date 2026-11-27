@@ -205,7 +205,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `vec` | vectors and matrices |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
 | `random` | `random.Rand r = random.seeded(42)` (fast; also `fresh()`), `secure()` (ChaCha20), `paranoid()` (every entropy, each call): `r.u64()`, `r.f64()`, `r.range(1, 6)`, `r.below(n)`, `r.shuffle(a)`, `r.bytes(buf)` |
-| `type` | questions answered at compile time: `type.kind(x, char *)` (exactly), `type.kind(T, struct)` (any struct; union, enum, `*`); an `if` on them leaves out the branch that can't run |
+| `type` | questions answered at compile time: `type.kind(x, char *)` (exactly: a typedef that renames is its own type, `[int]pair` isn't `[double]pair`), `type.kind(T, struct)` (any struct; union, enum, `*`, `[]`, `[..]`); an `if` on them leaves out the branch that can't run |
 | `field` | `field.ITER(*x, n, t, { ... x.n ... #n ... t ... })`: the block once per field (n its name, `#n` as a string, t its type); `field.name(n, at)`: is it the field named at |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
