@@ -10,6 +10,8 @@
 //     math.min(a, b)   the smaller
 //     math.floor(x), math.ceil(x), math.round(x), math.trunc(x),
 //     math.sqrt(x)     in x's own precision (float: floorf, ...)
+//     math.PI_F, math.PI_D   pi as a float and as a double (no plain PI:
+//                      a float program doesn't get double math by mistake)
 //     math.sin(x), cos, tan, asin, acos, atan, math.atan2(y, x), sinh,
 //     cosh, tanh, exp, exp2, log, log2: C's (sinf, sin, sinl), also on
 //     the GPU (GLSL's, float only there, in its precision: asin, acos,
@@ -131,6 +133,10 @@ static {
 void abs_max_min_need_numbers(void);
 
 // x's type (promoted) picks the function; a + b's type for max / min
+// pi, in each precision (the digits are more than a long double holds)
+#define PI_F 3.14159265358979323846f
+#define PI_D 3.14159265358979323846
+
 #define abs(x) _Generic((x) + 0, NUMBERS(PICK_ABS) default: abs_max_min_need_numbers)(x)
 #define max(a, b) _Generic((a) + (b), NUMBERS(PICK_MAX) default: abs_max_min_need_numbers)((a), (b))
 #define min(a, b) _Generic((a) + (b), NUMBERS(PICK_MIN) default: abs_max_min_need_numbers)((a), (b))

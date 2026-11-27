@@ -1,0 +1,54 @@
+// std/vec's moves, turns, camera matrices and quaternions, against values
+// worked out by hand (rounded to 4 places: float).
+#import std/vec
+#import std/math
+#import std/type
+#include <stdio.h>
+
+void show(const char *name, vec.vec4 v) {
+    printf("%s %.4f %.4f %.4f %.4f\n", name, v.x + 0.0f, v.y + 0.0f, v.z + 0.0f, v.w + 0.0f);
+}
+vec.vec4 point(vec.vec3 p) { return (vec.vec4){p.x, p.y, p.z, 1}; }
+
+int main(void) {
+    vec.vec3 p = {1, 2, 3};
+    show("translate", vec.translate((vec.vec3){10, 20, 30}) @ point(p));      // 11 22 33 1
+    show("scale", vec.scale((vec.vec3){2, 3, 4}) @ point(p));                 // 2 6 12 1
+    show("rotate z", vec.rotate((vec.vec3){0, 0, 1}, math.PI_F / 2) @ point(p));   // -2 1 3 1
+    show("rotate y", vec.rotate((vec.vec3){0, 5, 0}, math.PI_F / 2) @ point(p));   // 3 2 -1 1
+    // a @ b: b first (scale, then move)
+    show("both", vec.translate((vec.vec3){1, 0, 0}) @ vec.scale((vec.vec3){2, 2, 2}) @ point(p));  // 3 4 6 1
+
+    // the camera at (0, 0, 5) looking at the origin: the origin is 5 in front (z -5)
+    vec.mat4 view = vec.look_at((vec.vec3){0, 0, 5}, (vec.vec3){0, 0, 0}, (vec.vec3){0, 1, 0});
+    show("look_at", view @ point((vec.vec3){0, 0, 0}));                       // 0 0 -5 1
+    show("look_at side", view @ point((vec.vec3){1, 0, 0}));                  // 1 0 -5 1
+    // depth 0 at near, 1 at far; x, y over w
+    vec.mat4 proj = vec.perspective(math.PI_F / 2, 2.0f, 1.0f, 10.0f);
+    vec.vec4 n = proj @ (vec.vec4){0, 0, -1, 1}, f = proj @ (vec.vec4){0, 0, -10, 1};
+    vec.vec4 e = proj @ (vec.vec4){2, 1, -1, 1};                              // the near plane's corner
+    printf("perspective near %.4f far %.4f corner %.4f %.4f\n", n.z / n.w, f.z / f.w, e.x / e.w, e.y / e.w);
+
+    // quaternions: the same turns as the matrices
+    vec.quat qz = vec.quat_axis((vec.vec3){0, 0, 1}, math.PI_F / 2);
+    vec.vec3 r = vec.quat_rotate(qz, p);
+    printf("quat_rotate %.4f %.4f %.4f\n", r.x, r.y, r.z);                   // -2 1 3
+    show("quat_mat4", vec.quat_mat4(qz) @ point(p));                         // -2 1 3 1
+    vec.quat qy = vec.quat_axis((vec.vec3){0, 1, 0}, math.PI_F / 2);
+    show("quat_mul", vec.quat_mat4(vec.quat_mul(qy, qz)) @ point(p));          // z first, then y: 3 1 2 1
+    show("mat order", vec.rotate((vec.vec3){0, 1, 0}, math.PI_F / 2) @ vec.rotate((vec.vec3){0, 0, 1}, math.PI_F / 2) @ point(p));
+    vec.quat qa = vec.quat_angles(0.0f, math.PI_F / 2, math.PI_F / 2);         // y then z
+    show("quat_angles", vec.quat_mat4(qa) @ point(p));                        // y first: -2 3 -1 1
+    // halfway, both ways
+    vec.quat id = {0, 0, 0, 1};
+    show("slerp", vec.slerp(id, qz, 0.5f));                                   // 45 degrees: 0 0 .3827 .9239
+    show("nlerp", vec.nlerp(id, qz, 0.5f));                                   // the same here
+    show("slerp short way", vec.slerp(id, -qz, 0.5f));                        // -qz is the same turn
+    [double]vec.quat dq = {0, 0, 0, 1};
+    printf("types: quat %d vec4 %d [double]quat %d %d\n", type.kind(qz, vec.quat), type.kind(qz, vec.vec4),
+           type.kind(dq, [double]vec.quat), type.kind(dq, vec.quat));
+    // doubles too
+    [double]vec.quat qd = vec.quat_axis(([double]vec.vec3){0, 0, 1}, math.PI_D / 2);
+    printf("double %.12f\n", qd.w);                                          // cos(pi / 4)
+    return 0;
+}

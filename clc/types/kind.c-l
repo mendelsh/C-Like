@@ -99,7 +99,7 @@ static {
     // (typedef vec.vec3 Angles; vec.vec3 itself: [3, float]vec)? Not one
     // with the struct's own name (typedef struct Point Point).
     bool renames(const Type *t) {
-        if (!t || t.kind != TY_BASE || !is_typedef_name(t)) return false;
+        if (!t || !is_typedef_name(t)) return false;  // (also a generic one: vec.quat)
         Type *to = typedef_of(t);
         if (!to) return false;
         const text.Token *tn = &t.def_file.tokens[t.def_tok];
@@ -128,7 +128,9 @@ static {
         if ((a.quals ^ b.quals) & (TQ_CONST | TQ_VOLATILE)) return false;
         bool na = renames(a), nb = renames(b);       // Angles: its own type
         if (na || nb) {
-            return na && nb && a.def_file == b.def_file && a.def_tok == b.def_tok;
+            if (!na || !nb || a.def_file != b.def_file || a.def_tok != b.def_tok) return false;
+            Type *da = typedef_of(a), *db = typedef_of(b);   // [double]quat, [float]quat
+            return da && db && (da.kind != TY_GENERIC || exact_same(da, db));
         }
         program.File *ga, *gb;
         size_t oa, ob;

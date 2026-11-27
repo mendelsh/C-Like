@@ -82,6 +82,11 @@
 [T = float] typedef [3, 3, T]mat mat3;
 [T = float] typedef [4, 4, T]mat mat4;
 
+/// A rotation as a quaternion: {x, y, z, w}, glTF's order (w the real
+/// part); a unit one turns, {0, 0, 0, 1} doesn't. Its own type for
+/// type.kind (a vec4 for everything else: q * 2, q.w, vec.normalize(q)).
+[T = float] typedef [4, T]vec quat;
+
 static {
 
     // the item functions: vec.floor(v) is math.floor of each item (in
@@ -617,4 +622,156 @@ VEC_MAP2(max, math.max)
         }
     }
     return r;
+}
+
+// --- moves, turns and the camera's matrices (mat4, column-major: m @ v
+// moves v; a @ b does b first). Angles are radians. ---
+
+/// Moved by d: v + d for a point (w = 1); a direction (w = 0) stays.
+[T] [4, 4, T]mat translate([3, T]vec d) {
+    [4, 4, T]mat m = [4, T]identity();
+    m.col[3].at[0] = d.at[0];
+    m.col[3].at[1] = d.at[1];
+    m.col[3].at[2] = d.at[2];
+    return m;
+}
+
+/// Each axis times k's item (k = {2, 2, 2}: twice the size).
+[T] [4, 4, T]mat scale([3, T]vec k) {
+    [4, 4, T]mat m = [4, T]identity();
+    m.col[0].at[0] = k.at[0];
+    m.col[1].at[1] = k.at[1];
+    m.col[2].at[2] = k.at[2];
+    return m;
+}
+
+/// Turned by angle (radians) around axis (any length but 0), the way a
+/// right hand's fingers curl around its thumb (Rodrigues' formula).
+[T] [4, 4, T]mat rotate([3, T]vec axis, T angle) {
+    [3, T]vec a = normalize(axis);
+    T c = (T)math.cos(angle), s = (T)math.sin(angle), k = 1 - c;
+    T x = a.at[0], y = a.at[1], z = a.at[2];
+    [4, 4, T]mat m = [4, T]identity();
+    m.col[0].at[0] = c + x * x * k;
+    m.col[0].at[1] = y * x * k + z * s;
+    m.col[0].at[2] = z * x * k - y * s;
+    m.col[1].at[0] = x * y * k - z * s;
+    m.col[1].at[1] = c + y * y * k;
+    m.col[1].at[2] = z * y * k + x * s;
+    m.col[2].at[0] = x * z * k + y * s;
+    m.col[2].at[1] = y * z * k - x * s;
+    m.col[2].at[2] = c + z * z * k;
+    return m;
+}
+
+/// The view from eye looking at target, up pointing up (not along the
+/// look): world points into the camera's own place, where it looks down
+/// -z with y up and x right (right-handed, as OpenGL's and glTF's).
+[T] [4, 4, T]mat look_at([3, T]vec eye, [3, T]vec target, [3, T]vec up) {
+    [3, T]vec f = normalize(target - eye);
+    [3, T]vec s = normalize(cross(f, up));
+    [3, T]vec u = cross(s, f);
+    [4, 4, T]mat m = [4, T]identity();
+    for (int i = 0; i < 3; i++) {
+        m.col[i].at[0] = s.at[i];
+        m.col[i].at[1] = u.at[i];
+        m.col[i].at[2] = -f.at[i];
+    }
+    m.col[3].at[0] = -dot(s, eye);
+    m.col[3].at[1] = -dot(u, eye);
+    m.col[3].at[2] = dot(f, eye);
+    return m;
+}
+
+/// A perspective camera's projection: fov_y the angle top to bottom
+/// (radians), aspect its width / height, near and far the nearest and
+/// farthest it sees (> 0). From look_at's place (looking down -z) to what
+/// the GPU takes (std/gpu's gpu.Place): x, y from -1 to 1 (y up) and the
+/// depth from 0 (near) to 1 (far) after the divide by w, as Vulkan's.
+[T] [4, 4, T]mat perspective(T fov_y, T aspect, T near, T far) {
+    T f = 1 / (T)math.tan(fov_y / 2);
+    [4, 4, T]mat m;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) m.col[i].at[j] = 0;
+    }
+    m.col[0].at[0] = f / aspect;
+    m.col[1].at[1] = f;
+    m.col[2].at[2] = far / (near - far);
+    m.col[2].at[3] = -1;
+    m.col[3].at[2] = near * far / (near - far);
+    return m;
+}
+
+// --- quaternions (vec.quat: {x, y, z, w}) ---
+
+/// A turn by angle (radians) around axis (any length but 0).
+[T] [T]quat quat_axis([3, T]vec axis, T angle) {
+    [3, T]vec a = normalize(axis);
+    T s = (T)math.sin(angle / 2);
+    [T]quat q = {{a.at[0] * s, a.at[1] * s, a.at[2] * s, (T)math.cos(angle / 2)}};
+    return q;
+}
+
+/// The turn of b, then of a (Hamilton's product; the order of a @ b for
+/// matrices).
+[T] [T]quat quat_mul([T]quat a, [T]quat b) {
+    T ax = a.at[0], ay = a.at[1], az = a.at[2], aw = a.at[3];
+    T bx = b.at[0], by = b.at[1], bz = b.at[2], bw = b.at[3];
+    [T]quat q = {{aw * bx + ax * bw + ay * bz - az * by,
+                  aw * by - ax * bz + ay * bw + az * bx,
+                  aw * bz + ax * by - ay * bx + az * bw,
+                  aw * bw - ax * bx - ay * by - az * bz}};
+    return q;
+}
+
+/// Turned around x by x, then around y by y, then around z by z
+/// (radians, each around the world's axis).
+[T] [T]quat quat_angles(T x, T y, T z) {
+    [3, T]vec ax = {{1, 0, 0}}, ay = {{0, 1, 0}}, az = {{0, 0, 1}};
+    return quat_mul(quat_axis(az, z), quat_mul(quat_axis(ay, y), quat_axis(ax, x)));
+}
+
+/// v turned by unit quaternion q.
+[T] [3, T]vec quat_rotate([T]quat q, [3, T]vec v) {
+    [3, T]vec u = {{q.at[0], q.at[1], q.at[2]}};
+    [3, T]vec t = cross(u, v) * 2;
+    return v + t * q.at[3] + cross(u, t);
+}
+
+/// Unit quaternion q's turn as a matrix.
+[T] [4, 4, T]mat quat_mat4([T]quat q) {
+    T x = q.at[0], y = q.at[1], z = q.at[2], w = q.at[3];
+    [4, 4, T]mat m = [4, T]identity();
+    m.col[0].at[0] = 1 - 2 * (y * y + z * z);
+    m.col[0].at[1] = 2 * (x * y + w * z);
+    m.col[0].at[2] = 2 * (x * z - w * y);
+    m.col[1].at[0] = 2 * (x * y - w * z);
+    m.col[1].at[1] = 1 - 2 * (x * x + z * z);
+    m.col[1].at[2] = 2 * (y * z + w * x);
+    m.col[2].at[0] = 2 * (x * z + w * y);
+    m.col[2].at[1] = 2 * (y * z - w * x);
+    m.col[2].at[2] = 1 - 2 * (x * x + y * y);
+    return m;
+}
+
+/// From a to b by t (0: a, 1: b), the short way round, as a unit
+/// quaternion: fast (a line, then made unit length: not at an even speed,
+/// close to it for small turns).
+[T] [T]quat nlerp([T]quat a, [T]quat b, T t) {
+    if (dot(a, b) < 0) b = -b;
+    return normalize(a + (b - a) * t);
+}
+
+/// From a to b by t, the short way round, at an even speed (for
+/// animation: glTF's).
+[T] [T]quat slerp([T]quat a, [T]quat b, T t) {
+    T d = dot(a, b);
+    if (d < 0) {
+        b = -b;
+        d = -d;
+    }
+    if (d > (T)0.9995) return nlerp(a, b, t);        // (nearly the same: a line)
+    T th = (T)math.acos(d);
+    T s = (T)math.sin(th);
+    return a * ((T)math.sin((1 - t) * th) / s) + b * ((T)math.sin(t * th) / s);
 }
