@@ -169,6 +169,7 @@ static {
         // structs the code uses: each once (s_0, s_1, ...: by its { body })
         [program.File *]list.List st_file;
         [size_t]list.List st_open;
+        [str.Str]list.List st_key;       // a generic struct's version: its C name ("": plain)
         str.Buf structs;
         // helpers the code uses (^^, <<<), written once before the functions
         str.Buf lib;
@@ -551,7 +552,7 @@ static {
             Type *r = real(t);
             if (r && r.kind == TY_ARRAY && !gpu_size_type(t)) {
                 dims.push('[');
-                for (size_t i = r.first + 1; r.file && i + 1 < r.end; i++) dims.add(r.file.tokens[i].text);
+                gl_dim(r, dims);
                 dims.push(']');
                 t = r.elem;
                 continue;
@@ -584,15 +585,56 @@ static {
         return false;
     }
 
-    // Is t (through typedefs) a plain struct (not std/vec's, not generic)?
+    // Is t (through typedefs) a struct: a plain one or a generic's version
+    // ([Skin, 2]Vert), not std/vec's vectors and matrices?
     bool gl_is_struct(const Type *t) {
         Type *r = real(t);
-        if (!r || r.kind != TY_BASE || r.base != T_NAMED) return false;
+        if (!r) return false;
+        if (r.kind == TY_GENERIC) {
+            if (vec_generic(r) || mat_generic(r)) return false;
+        } else if (r.kind != TY_BASE || r.base != T_NAMED) {
+            return false;
+        }
         program.File *sf;
         size_t open, close;
         if (!struct_body(r, &sf, &open, &close)) return false;
         return text.is_name(&sf.tokens[open - 1], "struct") ||
                (open >= 2 && text.is_name(&sf.tokens[open - 2], "struct"));
+    }
+
+    // Struct r's k-th field that has room (*name, *type): the ones that
+    // take none (an empty struct, a pointer to one, an array of 0) aren't
+    // on the GPU, as they aren't in C. false past the last.
+    bool gl_field(const Type *r, size_t k, str.Str *name, Type **type) {
+        str.Str nm;
+        for (size_t i = 0, n = 0; field_name_at(r, i, &nm); i++) {
+            Type *ft = field_type(r, nm);
+            if (takes_no_room(ft)) continue;
+            if (n++ == k) {
+                *name = nm;
+                *type = ft;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Is n (an INDEX) an item of a field that takes no room ([.., 0]Vert's
+    // uv[j]: an array of 0, not in the GPU's struct)?
+    bool gl_no_room_item(Typer *t, ast.Node *n) {
+        while (n.kind == ast.PAREN && n.kids.len == 1) n = n.kids[0];
+        if (n.kind != ast.INDEX || n.kids[0].kind != ast.MEMBER) return false;
+        return is_zero_array(gl_et(t, n.kids[0]));
+    }
+
+    // An array r's length as written into b: its own [ ] tokens, or the
+    // value a generic's version gave it (float uv[n] in [Skin, 2]Vert: 2).
+    void gl_dim(const Type *r, str.Buf *b) {
+        if (r.size_value && r.size_value.kind == TY_VALUE) {
+            value_text(r.size_value, false, b);
+            return;
+        }
+        for (size_t i = r.first + 1; r.file && i + 1 < r.end; i++) b.add(r.file.tokens[i].text);
     }
 
     // Struct t's GLSL name (s_N) into b; its declaration (once, after the
@@ -602,8 +644,11 @@ static {
         program.File *sf;
         size_t open, close;
         if (!struct_body(r, &sf, &open, &close)) return false;
+        str.Buf key = {};                        // a generic's version: its C name
+        defer key.free();
+        if (r.kind == TY_GENERIC) print(r, "", TY_EMIT, &key);
         for (size_t k = 0; k < g.st_file.len; k++) {
-            if (g.st_file[k] == sf && g.st_open[k] == open) {
+            if (g.st_file[k] == sf && g.st_open[k] == open && str.eq(g.st_key[k], key)) {
                 b.add("s_");
                 b.add_uint(k);
                 return true;
@@ -616,9 +661,9 @@ static {
             dims.free();
         }
         str.Str name;
+        Type *ft;
         size_t k = 0;
-        for (; field_name_at(r, k, &name); k++) {
-            Type *ft = field_type(r, name);
+        for (; gl_field(r, k, &name, &ft); k++) {
             tb.clear();
             dims.clear();
             if (!gl_type(g, f, tok, ft, &tb, &dims)) return false;
@@ -636,6 +681,7 @@ static {
         size_t at = g.st_file.len;
         g.st_file.push(sf);
         g.st_open.push(open);
+        g.st_key.push(str.from_c(program.keep(the_prog, key)));
         g.structs.add("struct s_");
         g.structs.add_uint(at);
         g.structs.add(" {\n");
@@ -685,9 +731,10 @@ static {
         }
         b.push('(');
         str.Str name;
-        for (size_t k = 0; field_name_at(r, k, &name); k++) {
+        Type *ft;
+        for (size_t k = 0; gl_field(r, k, &name, &ft); k++) {
             if (k) b.add(", ");
-            if (!gl_zero(g, f, tok, field_type(r, name), b)) return false;
+            if (!gl_zero(g, f, tok, ft, b)) return false;
         }
         b.push(')');
         return true;
@@ -1029,9 +1076,12 @@ static {
             b.add(ty);
             b.push('(');
             size_t k = 0;
+            bool any = false;
             for (; k < nf && field_name_at(r, k, &name); k++) {
-                if (k) b.add(", ");
                 Type *ft = field_type(r, name);
+                if (takes_no_room(ft)) continue;     // (not on the GPU: its item is left out)
+                if (any) b.add(", ");
+                any = true;
                 ast.Node *it = slot[k];
                 g.dbl = gl_dbl_type(ft);
                 if (!it) {
@@ -1320,6 +1370,15 @@ static {
 
     // A call in GPU code (the checker has passed it).
     void gl_call(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
+        int kv = type_kind_value(t, n, gl_sub);      // type.kind(T, ...): for this copy
+        if (kv >= 0) {
+            b.add(kv ? "true" : "false");
+            return;
+        }
+        if (kv == -1) {
+            gl_error(g, t.f, n.first, "type.kind: clc can't tell this one's type here");
+            return;
+        }
         ast.Node *callee = n.kids[0];
         while (callee.kind == ast.PAREN && callee.kids.len == 1) callee = callee.kids[0];
         [ast.Node *]list.List args = {};
@@ -2033,6 +2092,13 @@ static {
         case ast.BINARY: {
             str.Str op = t.toks[n.op].text;
             ast.Node *x = n.kids[0], *y = n.kids[1];
+            if (op.len && op[op.len - 1] == '=' && !str.eq(op, "==") && !str.eq(op, "!=") &&
+                !str.eq(op, "<=") && !str.eq(op, ">=") && gl_no_room_item(t, x)) {
+                b.push('(');                     // uv[j] = y with uv of 0: just y (it
+                gl_expr(g, t, y, b);             // never runs: j < 0)
+                b.push(')');
+                return;
+            }
             if (str.eq(op, "^^") || str.eq(op, "<<<") || str.eq(op, ">>>")) {
                 gl_power_rotate(g, t, n, op, x, y, b);
                 return;
@@ -2330,6 +2396,11 @@ static {
             gl_call(g, t, n, b);
             return;
         case ast.INDEX: {
+            if (gl_no_room_item(t, n)) {             // uv[j] with uv of 0: a zero (never
+                Type *at = real(gl_et(t, n.kids[0]));  // runs: j < 0)
+                gl_zero(g, t.f, n.first, at.elem, b);
+                return;
+            }
             int k = gl_buffer(g, t, n.kids[0]);
             if (k >= 0 && g.buf_three[k]) {
                 b.add("cl_get_v_");
@@ -2389,6 +2460,20 @@ static {
                 return;
             }
             Type *bt = gl_et(t, n.kids[0]);
+            Type *br = real(bt);
+            if (str.eq(f, "len") && br && br.kind == TY_ARRAY) {     // an array's .len
+                size_t len = gl_array_n(br);
+                if (len || is_zero_array(br)) {
+                    b.add("uint(");
+                    b.add_uint(len);
+                    b.push(')');
+                } else {
+                    b.add("uint(");
+                    gl_expr(g, t, n.kids[0], b);
+                    b.add(".length())");
+                }
+                return;
+            }
             if ((str.eq(f, "col") && mat_generic(bt)) || (str.eq(f, "at") && vec_generic(bt))) {
                 gl_expr(g, t, n.kids[0], b);     // m.col[c]: m[c]; v.at[k]: v[k] (GLSL's)
                 return;
@@ -2554,7 +2639,16 @@ static {
             return;
         case ast.EMPTY:
             return;
-        case ast.IF:
+        case ast.IF: {
+            int known = bound_cond(t, n.kids[0], gl_sub);   // type.kind(T, ...): only the
+            if (known == 1) {                                // branch this copy takes
+                gl_body(g, t, n.kids[1], b, depth);
+                return;
+            }
+            if (known == 0) {
+                if (n.kids.len > 2) gl_body(g, t, n.kids[2], b, depth);
+                return;
+            }
             indent(b, depth);
             b.add("if (");
             gl_cond(g, t, n.kids[0], b);
@@ -2566,6 +2660,7 @@ static {
                 gl_body(g, t, n.kids[2], b, depth);
             }
             return;
+        }
         case ast.WHILE:
             indent(b, depth);
             b.add("while (");
@@ -2902,6 +2997,13 @@ static {
     // An array type's size when written as one number ([5]), else 0.
     size_t gl_array_n(const Type *t) {
         Type *r = real(t);
+        if (r && r.kind == TY_ARRAY && r.size_value && r.size_value.kind == TY_VALUE) {
+            str.Buf b = {};                      // a generic's version: its value
+            defer b.free();
+            value_text(r.size_value, false, &b);
+            b.push('\0');
+            return (size_t)strtoull(b.ptr, NULL, 0);
+        }
         if (!r || r.kind != TY_ARRAY || !r.file || r.end != r.first + 3) return 0;
         const text.Token *k = &r.file.tokens[r.first + 1];
         return k.kind == text.NUMBER ? (size_t)strtoull(k.text.ptr, NULL, 0) : 0;
@@ -2919,9 +3021,10 @@ static {
             Type *r = real(t);
             size_t off = 0, al = 4;
             str.Str name;
-            for (size_t k = 0; field_name_at(r, k, &name); k++) {
+            Type *ft;
+            for (size_t k = 0; gl_field(r, k, &name, &ft); k++) {
                 size_t a = 4;
-                size_t sz = gl_std430(field_type(r, name), &a);
+                size_t sz = gl_std430(ft, &a);
                 if (!sz) return 0;
                 off = gl_round(off, a) + sz;
                 if (a > al) al = a;
@@ -2946,8 +3049,8 @@ static {
         if (gl_is_struct(t)) {
             size_t off = 0;
             str.Str name;
-            for (size_t k = 0; field_name_at(r, k, &name); k++) {
-                Type *ft = field_type(r, name);
+            Type *ft;
+            for (size_t k = 0; gl_field(r, k, &name, &ft); k++) {
                 size_t a = 4;
                 size_t sz = gl_std430(ft, &a);
                 if (!sz) {
@@ -3029,6 +3132,7 @@ static {
         g.consts.free();
         g.st_file.free();
         g.st_open.free();
+        g.st_key.free();
         g.structs.free();
         for (size_t k = 0; k < g.written_key.len; k++) free((void *)g.written_key[k].ptr);
         g.written_key.free();
@@ -3063,9 +3167,9 @@ static {
         if (!gl_struct(g, f, p, st, call)) return false;
         call.push('(');
         str.Str name;
-        for (size_t k = 0; field_name_at(r, k, &name); k++) {
+        Type *ft;
+        for (size_t k = 0; gl_field(r, k, &name, &ft); k++) {
             if (k) call.add(", ");
-            Type *ft = field_type(r, name);
             size_t ml = member.len;
             member.push('_');
             member.add_uint(k);
@@ -3266,8 +3370,8 @@ static void gl_corner(Glsl *g, GlDraw *d, str.Buf *ct, str.Buf *io, str.Buf *to_
     Type *r = real(d.corner);
     str.Str name;
     int loc = 0;
-    for (size_t k = 0; field_name_at(r, k, &name); k++) {
-        Type *ft = field_type(r, name);
+    Type *ft;
+    for (size_t k = 0; gl_field(r, k, &name, &ft); k++) {
         if (gpu_place(ft)) {
             to_out.add("    gl_Position = cl_c.v_");
             to_out.add(name);

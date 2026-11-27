@@ -187,6 +187,56 @@ bool type_kind_call(Typer *w, ast.Node *n) {
     return true;
 }
 
+// type.kind(x, pattern) as clc answers it when its types are bound by sub
+// (the GPU's copy of a generic: T -> its type; NULL: as they are): 1, 0,
+// -1 (clc can't tell), or -2 (n is not a type.kind call).
+int type_kind_value(Typer *w, ast.Node *n, Type *(*sub)(const Type *)) {
+    if (n.kind != ast.CALL || !n.kids.len) return -2;
+    ast.Node *callee = n.kids[0];
+    if (callee.kind != ast.NAME) return -2;
+    str.Str ct = w.toks[callee.first].text;
+    if (ct.len < 4 || !str.eq(ct[ct.len - 4..], "kind")) return -2;
+    const char *c = module_c_name(w.f, callee.first);
+    if (!c || !is_c_name(c, "std_type", "kind")) return -2;
+    if (n.kids.len != 3) return -1;
+    Type *t = kind_subject(w, n.kids[1]);
+    if (t && sub) t = sub(t);
+    if (!t || unknown(t) || has_param(t)) return -1;
+    ast.Node *p = n.kids[2];
+    str.Buf wb = {};
+    defer wb.free();
+    for (size_t i = p.first; i <= p.last && p.last - p.first < 3; i++) wb.add(w.toks[i].text);
+    str.Str word = wb;
+    if (str.eq(word, "struct") || str.eq(word, "union") || str.eq(word, "enum") ||
+        str.eq(word, "*") || str.eq(word, "[]") || str.eq(word, "[..]")) {
+        return of_kind(t, word);
+    }
+    Type *pt = written(w.f, p.first, p.last + 1);
+    if (pt && sub) pt = sub(pt);
+    if (!pt || unknown(pt) || has_param(pt)) return -1;
+    return exact_same(t, pt);
+}
+
+// What condition c is at compile time with types bound by sub (see
+// type_kind_value; && || ! ( ) of them): 1, 0, or -1.
+int bound_cond(Typer *w, ast.Node *c, Type *(*sub)(const Type *)) {
+    while (c.kind == ast.PAREN && c.kids.len == 1) c = c.kids[0];
+    int v = type_kind_value(w, c, sub);
+    if (v != -2) return v;
+    if (c.kind == ast.UNARY && c.kids.len == 1 && text.is_punct(&w.toks[c.op], "!")) {
+        v = bound_cond(w, c.kids[0], sub);
+        return v < 0 ? -1 : !v;
+    }
+    if (c.kind == ast.BINARY && c.kids.len == 2) {
+        bool is_and = text.is_punct(&w.toks[c.op], "&&");
+        if (!is_and && !text.is_punct(&w.toks[c.op], "||")) return -1;
+        int a = bound_cond(w, c.kids[0], sub), b = bound_cond(w, c.kids[1], sub);
+        if (is_and) return a == 0 || b == 0 ? 0 : a == 1 && b == 1 ? 1 : -1;
+        return a == 1 || b == 1 ? 1 : a == 0 && b == 0 ? 0 : -1;
+    }
+    return -1;
+}
+
 // Has c a std/type question left for each version (T open)?
 bool open_fold(ast.Node *c) {
     if ((c.flags & ast.FOLDS) && !(c.flags & ast.FOLDED)) return true;

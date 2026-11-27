@@ -298,6 +298,7 @@ static {
             return;
         }
         if (gpu_builtin_module(m)) return;           // the GPU has these
+        if (m.in_std && str.eq(m.module, "type")) return;   // type.kind: answered by clc
         if (m.in_std && str.eq(m.module, "gpu") && item.kind == ast.FUNC &&
             str.eq(m.tokens[item.name].text, "sample")) {
             return;                                  // gpu.sample: GLSL's textureLod
@@ -1416,21 +1417,13 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     GBind bind_v = gl_bind;                      // (a generic one's types; each function's
                                                  // in gl_bind while it is looked at)
     Type *ct = gl_sub(item_type(mv, kv, kv.name, true));
-    Type *rct = real(ct);
-    if (rct && rct.kind == TY_GENERIC && !gpu_place(ct) && !vec_generic(rct) && !mat_generic(rct)) {
-        snprintf(msg, sizeof msg, "gpu.draw: %.*s gives a generic struct: that isn't on the GPU "
-                 "yet (a plain struct is; the functions can be generic)", (int)vname.len, vname.ptr);
-        error_w(w, fv.first, msg);
-        return true;
-    }
     int places = 0;
     if (ct && gpu_place(ct)) {
         places = 1;
     } else if (ct && gl_is_struct(ct)) {
         str.Str fld;
-        for (size_t k = 0; field_name_at(real(ct), k, &fld); k++) {
-            places += gpu_place(field_type(real(ct), fld));
-        }
+        Type *ft;
+        for (size_t k = 0; gl_field(real(ct), k, &fld, &ft); k++) places += gpu_place(ft);
     }
     if (ct && !unknown(ct) && places != 1) {
         snprintf(msg, sizeof msg, "gpu.draw: %.*s (the corner function) must give a gpu.Place (where "

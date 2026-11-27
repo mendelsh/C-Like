@@ -1,0 +1,64 @@
+// needs: gpu
+// Generic structs on the GPU, each version its own GLSL struct, and the
+// fields that take no room left out there too (as in C): a [X, n]Vert slice
+// and value in a generic kernel (type.kind(X, ...) keeps only the branch
+// a version takes; uv.len a constant; an array of 0 not there), a plain
+// struct with an empty struct's field, and a generic corner struct in
+// gpu.draw ([float]Lit, and [none]Lit without its field).
+#import std/gpu
+#import std/type
+#import std/vec
+#include <stdio.h>
+struct none {};
+struct Skin { float w; float k; };
+struct Plain { float x; none extra; };       // C and GLSL: { float x; }
+void twice(size_t i, Plain v[..]) { v[i].x = v[i].x * 2; }
+[X = none, n = 0] struct Vert { float x; float uv[n]; X extra; };
+// one kernel for every version
+[X, n] void step(size_t i, [X, n]Vert v[..], [X, n]Vert add) {
+    float s = v[i].x + add.x;
+    for (size_t j = 0; j < v[i].uv.len; j++) s += v[i].uv[j];
+    if (type.kind(X, Skin)) s += v[i].extra.w;
+    v[i].x = s;
+}
+[T = none] struct Lit { vec.vec3 color; T extra; gpu.Place at; };
+[T] [T]Lit corner(size_t i) {
+    float xs[3] = {-1, 1, -1}, ys[3] = {-1, -1, 1};
+    [T]Lit c = {};
+    c.color = (vec.vec3){1, 0, 0};
+    if (type.kind(T, float)) c.extra = 0.5f;
+    c.at = (gpu.Place){xs[i], ys[i], 0, 1};
+    return c;
+}
+[T] vec.vec4 paint([T]Lit c) {
+    float k = 1;
+    if (type.kind(T, float)) k = c.extra;
+    return (vec.vec4){c.color.x * k, 0, 0, 1};
+}
+int main(void) {
+    defer gpu.close();
+    Vert a[2] = {{1}, {2}};
+    [Skin, 2]Vert b[2] = {{1, {0.5f, 0.25f}, {10, 0}}, {2, {1, 1}, {20, 0}}};
+    Vert add_a = {100};
+    [Skin, 2]Vert add_b = {100, {0, 0}, {0, 0}};
+    if (!gpu.run(2, step, {gpu.INDEX, a, add_a}) || !gpu.run(2, step, {gpu.INDEX, b, add_b})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    printf("%g %g | %g %g\n", a[0].x, a[1].x, b[0].x, b[1].x);
+    Plain p[2] = {{3}, {4}};
+    if (!gpu.run(2, twice, {gpu.INDEX, p})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    printf("%g %g\n", p[0].x, p[1].x);
+    uint32_t img[4 * 4];
+    uint32_t img2[4 * 4];
+    if (!gpu.draw({4, 4}, img, 3, [float]corner, {gpu.INDEX}, [float]paint, {gpu.CORNER}) ||
+        !gpu.draw({4, 4}, img2, 3, [none]corner, {gpu.INDEX}, [none]paint, {gpu.CORNER})) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    printf("%08x %08x | %08x %08x\n", img[3 * 4], img[3], img2[3 * 4], img2[3]);
+    return 0;
+}

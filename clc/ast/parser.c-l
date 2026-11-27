@@ -47,6 +47,12 @@ static {
         // Generic structs declared so far ([K, V] struct record): [int,
         // char *]record is a type then.
         [str.Str, bool]map.Map *generic_structs;
+
+        // The file's struct / union / enum names (struct Skin { ...): in
+        // [Skin]Lit f(...) Skin is a type, so it's not a generic's [T]
+        // (read once, when a [ ] at the top first needs them).
+        [str.Str, bool]map.Map *tags;
+        bool tags_read;
     };
 
     // --- nodes ---
@@ -290,10 +296,28 @@ static {
     // Is it  [T]  or  [K, V]  in front of a generic: only new names, none
     // of them a type? ([T] size_t count(...) is a generic, [int]pair x;
     // is not.)
+    // Is the name at i one of the file's struct / union / enum names?
+    bool is_tag_name(Parser *p, size_t i) {
+        if (!p.tags_read) {
+            p.tags_read = true;
+            for (size_t k = 0; k + 2 < p.toks.len && p.toks[k].kind != text.END; k++) {
+                if (p.toks[k].kind == text.NAME && kind_at(p, k + 1) == text.NAME &&
+                    punct(p, k + 2, "{") &&
+                    (word(p, k, "struct") || word(p, k, "union") || word(p, k, "enum"))) {
+                    str.Str key = p.toks[k + 1].text;
+                    bool yes = true;
+                    p.tags.insert(&key, &yes);
+                }
+            }
+        }
+        str.Str key = p.toks[i].text;
+        return p.tags.get_ptr(&key) != NULL;
+    }
+
     bool generic_header(Parser *p, size_t open) {
         size_t close = simple_match(p.toks, open);
         for (size_t i = open + 1; i < close;) {
-            if (kind_at(p, i) != text.NAME || starts_type(p, i)) return false;
+            if (kind_at(p, i) != text.NAME || starts_type(p, i) || is_tag_name(p, i)) return false;
             size_t j = i + 1;
             if (j != close && punct(p, j, "=")) {           // [T, n = 4]
                 j++;
@@ -1679,12 +1703,14 @@ Node *parse(str.Str path, Tokens toks, const str.Str types[..], diag.Diags *d,
     p.type_names = map.create_map();
     p.extra_types = map.create_map();
     p.generic_structs = map.create_map();
+    p.tags = map.create_map();
     defer {
         p.typedefs.free();
         p.param_typedef.free();
         p.type_names.free();
         p.extra_types.free();
         p.generic_structs.free();
+        p.tags.free();
     }
     for (size_t i = 0; i < types.len; i++) {
         str.Str key = types[i];

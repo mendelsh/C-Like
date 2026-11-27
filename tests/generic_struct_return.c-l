@@ -1,0 +1,18 @@
+// A function that gives a generic struct with a struct as its type, at
+// the top: [Skin]Lit mk(void) is a function of that type, not a generic
+// whose type name is Skin (the file's struct names are types there).
+#include <stdio.h>
+struct Skin { float w; };
+union Num { int i; float f; };
+enum Side { LEFT, RIGHT };
+[T] struct Lit { float c; T extra; };
+[Skin]Lit mk(void) { [Skin]Lit l = {1, {2}}; return l; }
+[Num]Lit mk_num(void) { [Num]Lit l = {3, {.i = 4}}; return l; }
+[Side]Lit mk_side(void) { [Side]Lit l = {5, RIGHT}; return l; }
+[T] [T]Lit twice([T]Lit l) { l.c *= 2; return l; }   // a generic still is one
+int main(void) {
+    [Skin]Lit a = twice(mk());
+    printf("%g %g %g %d %g %d\n", a.c, a.extra.w, mk_num().c, mk_num().extra.i, mk_side().c,
+           mk_side().extra == RIGHT);
+    return 0;
+}
