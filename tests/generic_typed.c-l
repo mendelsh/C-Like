@@ -1,0 +1,59 @@
+// A generic function's versions each typed with its types: on a T value,
+// v * 2, v + w, -v, v.x, v.yx, v.xy = ..., v ^^ 2 are std/vec's for a
+// vector T and C's for an int; p.x is p->x for a pointer T. The same
+// node's rewrite in one version doesn't leak into another (v ^^ 2: a
+// call for vec3, a multiplication for int).
+#import std/vec
+#include <stdio.h>
+
+struct point {
+    int x, y;
+};
+
+[T] T twice(T v) {
+    return v * 2;
+}
+
+[T] T add(T a, T b) {
+    return a + b;
+}
+
+[T] T neg(T v) {
+    return -v;
+}
+
+[T] float first(T v) {
+    return v.x;
+}
+
+[T] T flip(T v) {
+    v.xy = v.yx;
+    return v;
+}
+
+[T] T square(T v) {
+    return v ^^ 2;
+}
+
+[T] int get_x(T p) {
+    return p.x;
+}
+
+[T] T doubled(T v) {           // a generic calling one: its version for T
+    return add(v, v);
+}
+
+int main() {
+    vec.vec3 a = {1, 2, 3};
+    vec.vec2 b = {5, 7};
+    vec.vec3 t = twice(a), s = add(a, t), n = neg(a), q = square(a), d = doubled(a);
+    vec.vec2 f = flip(b), f2 = twice(b);
+    printf("twice %g %g %g, int %d, float %g\n", t.x, t.y, t.z, twice(21), twice(1.25f));
+    printf("add %g %g %g, neg %g %g %g\n", s.x, s.y, s.z, n.x, n.y, n.z);
+    printf("first %g %g, flip %g %g, twice2 %g %g\n", first(a), first(b), f.x, f.y, f2.x, f2.y);
+    printf("square %g %g %g, int %d, doubled %g %g %g, int %d\n", q.x, q.y, q.z, square(9),
+           d.x, d.y, d.z, doubled(4));
+    point p = {3, 4};
+    printf("get_x %d %d\n", get_x(&p), get_x(p));
+    return 0;
+}

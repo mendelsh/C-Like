@@ -354,7 +354,7 @@ static {
         }
         str.Buf before = {};
         defer before.free();
-        before.add(str.from_c(generic_version(w.f, the_prog.slices, def, types[0..1], w.item)));
+        before.add(str.from_c(generic_version(gen_file(w), the_prog.slices, def, types[0..1], gen_item(w))));
         before.add(str.from_c(open));
         tw_wrap(w, tok, before, "");
     }
@@ -1126,13 +1126,16 @@ static {
 
     void type_visit_node(Typer *w, ast.Node *n) {
         size_t mark = w.vars.len;
-        if (!w.in_generic) {                         // (for Instance.use_tok)
+        if (w.open_snap) note_open_op(w, n);
+        if (!w.in_generic && !w.ver) {               // (for Instance.use_tok)
             use_file_now = w.f;
             use_tok_now = n.first;
         }
         switch (n.kind) {
         case ast.FUNC:
-            for (size_t i = 0; i < n.names.len; i++) add_var(w, n.names[i], param_type(w.f, n, n.names[i]));
+            for (size_t i = 0; i < n.names.len; i++) {
+                add_var(w, n.names[i], bound_type(w.f, param_type(w.f, n, n.names[i])));
+            }
             type_visit(w, n.kids[0]);
             break;
         case ast.DECL: {
@@ -1197,6 +1200,8 @@ static {
             for (size_t i = 0; i < n.kids.len; i++) {
                 w.item = i;                          // for generic versions
                 w.in_generic = n.kids[i].kind == ast.GENERIC_DEF;
+                w.open_snap = 0;
+                if (w.in_generic && !w.print && snap(w.f, n.kids[i])) w.open_snap = gen_of(w.f).snaps.len;
                 w.want_node.len = 0;
                 w.want_type.len = 0;
                 type_visit(w, n.kids[i]);
@@ -1257,18 +1262,19 @@ static {
         case ast.RETURN: {
             ast.Node *func = w.f.tree.kids[w.item];
             if (func.kind == ast.GENERIC_DEF) func = func.kids[0];
+            Type *rt = func.kind == ast.FUNC ? bound_type(w.f, item_type(w.f, func, func.name, true)) : NULL;
             if (n.kids.len == 1 && func.kind == ast.FUNC) {      // return f()
-                want(w, n.kids[0], item_type(w.f, func, func.name, true));
-                room_list(w, n.kids[0], item_type(w.f, func, func.name, true));
+                want(w, n.kids[0], rt);
+                room_list(w, n.kids[0], rt);
             }
             visit_kids(w, n, 0);
             if (!w.print && n.kids.len == 1 && n.kids[0].kind == ast.INIT_LIST && vec_loaded() &&
                 func.kind == ast.FUNC) {                                 // return {1, 2, 3}
-                vec_list_braces(w, n.kids[0], item_type(w.f, func, func.name, true));
+                vec_list_braces(w, n.kids[0], rt);
             }
             // return a;  in a function that returns a slice
             if (!w.print && n.kids.len == 1 && func.kind == ast.FUNC) {
-                slice_from(w, n.kids[0], item_type(w.f, func, func.name, true), false);
+                slice_from(w, n.kids[0], rt, false);
             }
             return;
         }
@@ -1293,6 +1299,140 @@ static {
 
 }
 
+static {
+
+    // f's texts for generic def's tokens now (before the type rewrites).
+    // false: not a function.
+    bool snap(program.File *f, ast.Node *def) {
+        if (!def.kids.len || def.kids[0].kind != ast.FUNC) return false;
+        Snap s = {};
+        s.def = def;
+        s.first = def.first;
+        for (size_t t = def.first; t <= def.last; t++) {
+            const char *r = t < f.replace.len ? f.replace[t] : NULL;
+            s.texts.push(r);
+        }
+        gen_of(f).snaps.push(s);
+        return true;
+    }
+
+    // Is k (an operand) a T value itself (not a T *: p.x is p->x for
+    // every T), in the generic being walked?
+    // Then its versions are typed each with its types (Snap.open_ops).
+    void note_open(Typer *w, ast.Node *k) {
+        if (!w.open_snap || w.print || !w.in_generic) return;
+        Snap *s = &gen_of(w.f).snaps[w.open_snap - 1];
+        if (s.open_ops) return;
+        Type *t = expr_type(w, k);
+        if (t && real(t).kind == TY_PARAM) s.open_ops = true;   // (T itself: not T *)
+    }
+
+    // An operator, ., [ ] whose meaning a T value may change (v * 2, v.x,
+    // v[i], -v with T a std/vec vector; p.x with T a pointer).
+    void note_open_op(Typer *w, ast.Node *n) {
+        if (!w.open_snap || w.print) return;
+        if (n.kind == ast.MEMBER || n.kind == ast.INDEX) {
+            note_open(w, n.kids[0]);
+        } else if (n.kind == ast.BINARY && n.kids.len == 2) {
+            const text.Token *op = &w.toks[n.op];
+            if (text.is_punct(op, "=") || text.is_punct(op, ",") || text.is_punct(op, "&&") ||
+                text.is_punct(op, "||")) {
+                return;
+            }
+            note_open(w, n.kids[0]);
+            note_open(w, n.kids[1]);
+        } else if ((n.kind == ast.UNARY || n.kind == ast.POSTFIX) && n.kids.len == 1) {
+            const text.Token *op = &w.toks[n.op];
+            if (text.is_punct(op, "&") || text.is_punct(op, "*")) return;
+            note_open(w, n.kids[0]);
+        }
+    }
+
+    // A node's marks before a version's typing (put back after it).
+    struct NodeWas {
+        ast.Node *n;
+        unsigned flags;
+        const void *room;
+        int room_kind;
+    };
+
+    void nodes_were(ast.Node *n, [NodeWas]list.List *out) {
+        NodeWas was = { n, n.flags, n.room, n.room_kind };
+        out.push(was);
+        for (size_t i = 0; i < n.kids.len; i++) nodes_were(n.kids[i], out);
+    }
+
+    Snap *snap_of(program.File *f, ast.Node *def) {
+        Gen *g = gen_of(f);
+        for (size_t i = 0; i < g.snaps.len; i++) {
+            if (g.snaps[i].def == def) return &g.snaps[i];
+        }
+        return NULL;
+    }
+
+}
+
+// Version i of f (a generic function's): its body typed with its types,
+// from the texts before the type rewrites; what its copy writes is then
+// its own (Instance.texts; with no snapshot it isn't typed: the file's
+// rewrites stay). false on an error.
+bool type_version(program.File *f, size_t i) {
+    Instance *v = &gen_of(f).instances[i];
+    program.File *o = v.owner;
+    ast.Node *def = v.def;
+    ast.Node *func = def.kids[0];
+    Snap *s = snap_of(o, def);
+    if (!s || !s.open_ops || func.kind != ast.FUNC || !func.kids.len) return true;
+    size_t index = o.tree.kids.len;
+    for (size_t k = 0; k < o.tree.kids.len; k++) {
+        if (o.tree.kids[k] == def) index = k;
+    }
+    if (index == o.tree.kids.len) return true;
+    Typer w = {};
+    defer {
+        w.vars.free();
+        w.want_node.free();
+        w.want_type.free();
+    }
+    w.f = o;
+    w.toks = o.tokens;
+    w.item = index;
+    w.ver = true;
+    w.ver_first = s.first;
+    w.ver_file = f;
+    w.ver_item = v.first_item;
+    for (size_t t = 0; t < s.texts.len; t++) w.ver_texts.push(s.texts[t]);
+    // the nodes are the generic's, for every version: its flags are kept
+    // apart (NodeFlags), the rest put back (room: the generic's, worked
+    // out per version by the emitter)
+    [NodeWas]list.List nodes = {};
+    defer nodes.free();
+    nodes_were(func, &nodes);
+    Bound was = bound;
+    bound.file = o;
+    bound.def = def;
+    bound.args = v.args;
+    bound.body_first = func.kids[0].first;
+    bound.body_last = func.kids[0].last;
+    type_visit(&w, func);
+    bound = was;
+    v = &gen_of(f).instances[i];                 // (the list may have grown)
+    for (size_t k = 0; k < nodes.len; k++) {
+        NodeWas *nw = &nodes[k];
+        if (nw.n.flags & ~nw.flags) {
+            NodeFlags nf = { nw.n, nw.n.flags & ~nw.flags };
+            v.node_flags.push(nf);
+        }
+        nw.n.flags = nw.flags;
+        nw.n.room = nw.room;
+        nw.n.room_kind = nw.room_kind;
+    }
+    v.typed = true;
+    v.texts_first = s.first;
+    v.texts = w.ver_texts;
+    return !w.failed;
+}
+
 // clc -types: every expression of f with its type ("?" when clc can't
 // tell), into *out. Changes nothing.
 void print_types(program.File *f, str.Buf *out) {
@@ -1312,6 +1452,12 @@ void print_types(program.File *f, str.Buf *out) {
 // The rewrites that need types (receivers, $ operators, . on pointers,
 // slices, default values). After module_renames (it uses f.replace).
 // false on an error.
+//
+// A generic's body is typed with its type names open here (T: TY_PARAM),
+// for its errors and what it needs; each version of a generic function is
+// typed again with its types (type_version, from generic_expand), from
+// the texts before these rewrites, so v.x and v * 2 with T a std/vec
+// vector, or p.x with T a pointer, are rewritten as in code with no T.
 bool type_rewrites(program.File *f) {
     Typer w = {};
     defer {

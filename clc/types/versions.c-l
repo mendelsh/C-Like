@@ -42,6 +42,13 @@ struct MapEntry {
     const char *text;
 };
 
+// In a version's copy, node n has these flags too (its typing's:
+// REWRITTEN, PLACE; see type_version).
+struct NodeFlags {
+    ast.Node *n;
+    unsigned added;
+};
+
 // A version of a generic used in a file: [int]max, [int]pair, int[..].
 struct Instance {
     program.File *owner;   // the file with the generic's text
@@ -56,6 +63,24 @@ struct Instance {
                            // call of another generic in the body:
                            // max__int here, max__double in another)
     bool expanded;         // what its copy needs is made (generic_expand)
+    // a function's: its body typed with its types (type_version): each
+    // token's text in its copy, from token texts_first (NULL: as it is),
+    // instead of the file's rewrites (made with T open)
+    bool typed;
+    size_t texts_first;
+    [const char *]list.List texts;
+    [NodeFlags]list.List node_flags;   // (the emitter puts them on while it
+                                       // writes the copy)
+};
+
+// A generic function's token texts before the type rewrites (module
+// names, ...): where each version's typing starts.
+struct Snap {
+    ast.Node *def;
+    size_t first;
+    [const char *]list.List texts;
+    bool open_ops;         // an operation on a T value itself (v.x, v * 2,
+                           // v[i], -v): only then are its versions typed
 };
 
 // A call of a generic inside another generic's body, with its types in
@@ -100,6 +125,7 @@ struct Gen {
     [InnerUse]list.List inner;       // uses of generics inside generics
     [InnerText]list.List inner_texts;   // texts with types inside generics
     [InnerRecv]list.List inner_recvs;   // receivers on a T inside generics
+    [Snap]list.List snaps;           // its generic functions' texts (type_rewrites)
     Index *index;                    // its top-level names (index_of)
 };
 
@@ -632,9 +658,13 @@ static {
     }
 
     // What token tok is written as in version v's copy so far: an earlier
-    // rewrite of this version, else the file's, else its own text.
+    // rewrite of this version, else its typing's (or the file's), else its
+    // own text.
     void add_token_so_far(program.File *o, Instance *v, size_t tok, str.Buf *b) {
         const char *s = tok < o.replace.len ? o.replace[tok] : NULL;
+        if (v.typed && tok >= v.texts_first && tok - v.texts_first < v.texts.len) {
+            s = v.texts[tok - v.texts_first];
+        }
         for (size_t k = 0; k < v.map.len; k++) {
             if (v.map[k].tok == tok) s = v.map[k].text;
         }
@@ -1101,10 +1131,15 @@ bool generic_expand(program.File *f) {
         }
         if (x.moved) continue;
 
+        // 2-3, 6 (below) for a generic function: its body typed with its
+        // types instead (type_version: as code with no T is)
+        if (def.kids[0].kind == ast.FUNC && !type_version(f, i)) return false;
+        bool typed = gen_of(f).instances[i].typed;
+
         // 2. the calls of generics in its body: their versions, and their
         //    names in this copy (in the order they were found: a later
         //    one goes around an earlier one on the same token)
-        for (size_t u = 0; u < og.inner.len; u++) {
+        for (size_t u = 0; !typed && u < og.inner.len; u++) {
             InnerUse *use = &og.inner[u];
             if (use.outer != def) continue;
             Type *types[MAX_TYPE_PARAMS];
@@ -1123,7 +1158,7 @@ bool generic_expand(program.File *f) {
             map_token(v, use.tok, b);
         }
         // 3. the texts with types in them, with this version's types
-        for (size_t u = 0; u < og.inner_texts.len; u++) {
+        for (size_t u = 0; !typed && u < og.inner_texts.len; u++) {
             InnerText *it = &og.inner_texts[u];
             if (it.outer != def) continue;
             Instance *v = &gen_of(f).instances[i];
@@ -1145,7 +1180,7 @@ bool generic_expand(program.File *f) {
         // 5. a hash or == written by clc: __clc_hash(x, seed)
         if (!derived_calls(f, i, def.kids[0])) return false;
         // 6. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
-        if (!receivers_on_t(f, i)) return false;
+        if (!typed && !receivers_on_t(f, i)) return false;
         gen_of(f).instances[i].expanded = true;
         i++;
     }

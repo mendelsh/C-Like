@@ -94,7 +94,9 @@ A whole module can be generic:
 #generic T, SHRINK = 0              // users write [int]list.List, [int, SHRINK = 4]list.List
 ```
 
-Each version is its own C copy (`max__int`). Inside a generic,
+Each version is its own C copy (`max__int`), typed with its types: with T a
+std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T a pointer,
+`p.x` is `p->x`. Inside a generic,
 `__clc_hash(x, seed)` and `__clc_eq(a, b)` work for any type (`std/hash` wraps them).
 
 ## Slices

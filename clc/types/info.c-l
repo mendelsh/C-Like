@@ -383,19 +383,51 @@ void resolve(Type *t) {
 
 // --- reading types (the reader, then resolve) ---
 
+// A generic function's version being typed (generic_expand: its body
+// typed with its types): inside its body (only: a call of the generic
+// itself still reads its head with T) its type names are those types.
+struct Bound {
+    program.File *file;
+    ast.Node *def;
+    Type *args[..];
+    size_t body_first, body_last;
+};
+
+static Bound bound;
+
+// t, read at token first of f: with the bound version's types if first is
+// inside its body.
+static Type *bound_at(program.File *f, size_t first, Type *t) {
+    if (!bound.def || !t || f != bound.file || first < bound.body_first || first > bound.body_last) {
+        return t;
+    }
+    Type *s = substitute(f, bound.def, bound.args, t);
+    return s ? s : t;
+}
+
+// t (a type in the bound version's generic: its head's) with its types.
+static Type *bound_type(program.File *f, Type *t) {
+    if (!bound.def || !t || f != bound.file) return t;
+    Type *s = substitute(f, bound.def, bound.args, t);
+    return s ? s : t;
+}
+
 // A type written without a name (toks[first .. end-1]): int, char *,
 // [int]pair, int[..], void (*)(int). NULL if clc can't read it.
 Type *written(program.File *f, size_t first, size_t end) {
     Type *t = read_type(f, generic_def_of(f, first), first, end);
     resolve(t);
-    return t;
+    return bound_at(f, first, t);
 }
 
 // The declaration in tokens first .. end - 1 of f: a tree for each name,
 // resolved. false if clc can't read it.
 bool read_decl_resolved(program.File *f, size_t first, size_t end, TyDecl *d) {
     if (!read_decl(f, generic_def_of(f, first), first, end, d)) return false;
-    for (size_t k = 0; k < d.names.len; k++) resolve(d.names[k].type);
+    for (size_t k = 0; k < d.names.len; k++) {
+        resolve(d.names[k].type);
+        d.names[k].type = bound_at(f, first, d.names[k].type);
+    }
     return true;
 }
 

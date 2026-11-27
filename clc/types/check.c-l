@@ -198,7 +198,26 @@ static {
         // work_out leaves out arguments that are calls of an unknown type
         // (want_generic_args: l.push(zero()), T from l alone)
         bool skip_unknown_calls;
+        // typing a version's body (type_version): token texts in ver_texts
+        // (from token ver_first), not the file's; the versions it needs go
+        // to ver_file's, at its item ver_item
+        bool ver;
+        [const char *]list.List ver_texts;
+        size_t ver_first;
+        program.File *ver_file;
+        size_t ver_item;
+        size_t open_snap;        // the generic being walked's Snap (+ 1; 0: none)
     };
+
+    // Where versions this walk needs go: the file walked, or (typing a
+    // version) the version's file, at its item.
+    program.File *gen_file(Typer *w) {
+        return w.ver ? w.ver_file : w.f;
+    }
+
+    size_t gen_item(Typer *w) {
+        return w.ver ? w.ver_item : w.item;
+    }
 
     // Is n a call (in ( ) or not)?
     bool is_call(ast.Node *n) {
@@ -837,7 +856,7 @@ static {
         // the module's types for what the arguments don't say: make(n) in
         // twice() is [K, Hash]make(n)
         ast.Node *item = w.f.tree.kids[w.item];
-        if (w.in_generic && def.module_generic && item.module_generic && owner == w.f &&
+        if ((w.in_generic || w.ver) && def.module_generic && item.module_generic && owner == w.f &&
             item.names.len == count) {
             for (size_t k = 0; k < count; k++) {
                 if (have[k] && !unknown(types[k])) continue;
@@ -847,7 +866,7 @@ static {
                 p.name = p.first = p.def_tok = item.names[k];
                 p.end = p.first + 1;
                 p.index = k;
-                types[k] = p;
+                types[k] = bound_type(w.f, p);       // (typing a version: its types)
                 have[k] = true;
             }
         }
@@ -1191,8 +1210,21 @@ static {
     // --- rewriting x.name(args) ---
 
     str.Str tok_text(Typer *w, size_t i) {
+        if (w.ver && i >= w.ver_first && i - w.ver_first < w.ver_texts.len) {
+            const char *s = w.ver_texts[i - w.ver_first];
+            return s ? str.from_c(s) : w.toks[i].text;
+        }
         if (w.f.replace[i]) return str.from_c(w.f.replace[i]);
         return w.toks[i].text;
+    }
+
+    // Token i is written as s (typing a version: in its texts).
+    void tw_store(Typer *w, size_t i, char *s) {
+        if (!w.ver) {
+            w.f.replace[i] = s;
+        } else if (i >= w.ver_first && i - w.ver_first < w.ver_texts.len) {
+            w.ver_texts[i - w.ver_first] = s;
+        }
     }
 
     // Text goes before token i (a wrap): what module_c_name said of it
@@ -1207,17 +1239,17 @@ static {
 
     // Token i is written as  before + (its current text) + after.
     void tw_wrap(Typer *w, size_t i, str.Str before, str.Str after) {
-        if (before.len) keep_c_name(w.f, i);
+        if (before.len && !w.ver) keep_c_name(w.f, i);   // (a version: the file's has it)
         str.Buf b = {};
         defer b.free();
         b.add(before);
         b.add(tok_text(w, i));
         b.add(after);
-        w.f.replace[i] = program.keep(the_prog, b);
+        tw_store(w, i, program.keep(the_prog, b));
     }
 
     void tw_set(Typer *w, size_t i, str.Str s) {
-        w.f.replace[i] = program.keep(the_prog, s);
+        tw_store(w, i, program.keep(the_prog, s));
     }
 
     // The tokens first..last into a short text for messages.
@@ -1359,7 +1391,7 @@ static {
             *pt = substitute(m, gdef, types[0..gdef.names.len], p0);
             return true;
         }
-        cname.add(str.from_c(generic_version(w.f, m, gdef, types[0..gdef.names.len], w.item)));
+        cname.add(str.from_c(generic_version(gen_file(w), m, gdef, types[0..gdef.names.len], gen_item(w))));
         *pt = substitute(m, gdef, types[0..gdef.names.len], p0);
         return true;
     }
@@ -1932,7 +1964,7 @@ static {
         } else {
             str.Buf b = {};
             defer b.free();
-            b.add(str.from_c(generic_version(w.f, owner, def, types, w.item)));
+            b.add(str.from_c(generic_version(gen_file(w), owner, def, types, gen_item(w))));
             b.add(str.from_c(open));
             tw_wrap(w, first, b, "");
         }
@@ -2453,7 +2485,7 @@ static {
                       types[0..def.names.len], NULL);
         } else {
             tw_set(w, callee.first,
-                   str.from_c(generic_version(w.f, owner, def, types[0..def.names.len], w.item)));
+                   str.from_c(generic_version(gen_file(w), owner, def, types[0..def.names.len], gen_item(w))));
         }
     }
 

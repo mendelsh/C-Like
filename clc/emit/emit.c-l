@@ -1588,12 +1588,21 @@ static {
         const char *saved = e.pos;
         e.pos = first.text.ptr;
         begin_version(e, v, name_tok);
+        // its own node flags (its typing's) on while it is written
+        [unsigned]list.List was = {};
+        defer was.free();
+        for (size_t k = 0; k < v.node_flags.len; k++) {
+            ast.Node *n = v.node_flags[k].n;
+            was.push(n.flags);
+            n.flags |= v.node_flags[k].added;
+        }
         if (prototype) {                         // up to the {
             emit_head(e, item, e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
             e.out.push(';');
         } else {
             emit_node(e, item);
         }
+        for (size_t k = 0; k < v.node_flags.len; k++) v.node_flags[k].n.flags = was[k];
         e.generic = NULL;
         e.version = NULL;
         e.pos = saved;
@@ -1629,6 +1638,10 @@ const char *token_replacement(Emitter *e, size_t i) {
         if (i == e.generic_name_tok) return e.generic_name;
         for (size_t k = 0; k < e.version.map.len; k++) {   // [T]pair here
             if (e.version.map[k].tok == i) return e.version.map[k].text;
+        }
+        types.Instance *v = e.version;
+        if (v.typed && i >= v.texts_first && i - v.texts_first < v.texts.len) {
+            return v.texts[i - v.texts_first];          // its body typed with its types
         }
     }
     return i < e.file.replace.len ? e.file.replace[i] : NULL;
