@@ -1382,6 +1382,7 @@ static {
         if (n.room_kind == ast.ROOM_READ || n.room_kind == ast.ROOM_WRITE) {
             if (!types.takes_no_room(t)) return false;
             types.Type *r = types.real(t);
+            if (r && r.kind == types.TY_ARRAY) t = r = types.pointer(r.elem);   // uv[0]: ((float *)0)
             if (!r || r.kind != types.TY_POINTER) {
                 emit_error(e, n.first, "a field that is a struct with no fields holds nothing: "
                            "use a pointer to it");

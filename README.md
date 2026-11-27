@@ -99,6 +99,20 @@ std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T a pointer,
 `p.x` is `p->x`. `std/type` and `std/field` ask about T (std/hash's `of` / `eq`
 and std/sort's `cmp` for any type are written on them).
 
+Fields that cost nothing when they aren't used:
+
+```c
+struct none {};                             // a struct with no fields
+[X = none, n = 0] struct Vert { float pos[3]; float uv[n]; X extra; };
+Vert v;                     // C: { float pos[3]; }: uv (0 long) and extra are left out
+[Skin, 2]Vert s;            // C: { float pos[3]; float uv[2]; Skin extra; }
+v.uv.len;                   // 0 (v.uv: NULL); a { } list leaves their items out
+```
+
+A field that is an empty struct, a pointer to one (`heap *alloc`: NULL) or an
+array a generic's value makes 0 long is left out of its struct (also in a plain
+struct); `if (type.kind(X, Skin)) ... v.extra ...` is then only there where it is.
+
 ## Arrays: the type before the name
 
 ```c

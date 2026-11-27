@@ -722,12 +722,14 @@ bool is_empty(const Type *t) {
     return !next_field(g, &pos, &ff, &fe);
 }
 
-// Does a field of type t take no room: an empty struct, or a pointer to
-// one (heap *alloc)? Such a field is left out of its struct in C: reading
-// it gives NULL, writing it does nothing.
+// Does a field of type t take no room: an empty struct, a pointer to one
+// (heap *alloc), or an array a generic's value makes 0 long? Such a field
+// is left out of its struct in C: reading it gives NULL, writing it does
+// nothing.
 bool takes_no_room(const Type *t) {
     Type *r = real(t);
     if (r && r.kind == TY_POINTER) return is_empty(r.elem);
+    if (r && r.kind == TY_ARRAY) return is_zero_array(r);   // [0]Vert's float uv[n]
     return is_empty(t);
 }
 
@@ -771,10 +773,48 @@ int param_index(program.File *g, ast.Node *def, const Type *t) {
     return (int)t.index;
 }
 
-// Does t use one of def's type names (T, T *, [T]pair, T[..])?
+// Which of def's names array t's length is ([n] struct ...: float uv[n]),
+// or -1.
+int size_param(program.File *g, ast.Node *def, const Type *t) {
+    if (!def || !t || t.kind != TY_ARRAY || t.file != g || t.end != t.first + 3) return -1;
+    const text.Token *n = &g.tokens[t.first + 1];
+    if (n.kind != text.NAME) return -1;
+    for (size_t k = 0; k < def.names.len; k++) {
+        if (str.eq(g.tokens[def.names[k]].text, n.text)) return (int)k;
+    }
+    return -1;
+}
+
+// Is t an array whose length a generic's value makes 0 ([0]Vert's float
+// uv[n])? It takes no room (left out of its struct, like an empty one).
+bool is_zero_array(const Type *t) {
+    t = real(t);
+    if (!t || t.kind != TY_ARRAY || !t.size_value || t.size_value.kind != TY_VALUE) return false;
+    const Type *v = t.size_value;
+    if (!v.file) return false;
+    size_t i = v.first, end = v.end;
+    while (end > i + 1 && text.is_punct(&v.file.tokens[i], "(") &&
+           text.is_punct(&v.file.tokens[end - 1], ")")) {
+        i++;
+        end--;
+    }
+    if (end != i + 1 || v.file.tokens[i].kind != text.NUMBER) return false;
+    str.Str d = v.file.tokens[i].text;
+    for (size_t k = 0; k < d.len; k++) {
+        if (d[k] != '0' && d[k] != 'u' && d[k] != 'U' && d[k] != 'l' && d[k] != 'L') return false;
+    }
+    return d.len > 0;
+}
+
+// Does t use one of def's type names (T, T *, [T]pair, T[..], a length
+// float uv[n])?
 bool uses_param(program.File *g, ast.Node *def, const Type *t) {
     for (; t; t = t.elem) {
         if (param_index(g, def, t) >= 0) return true;
+        if (t.kind == TY_ARRAY &&
+            (size_param(g, def, t) >= 0 || (t.size_value && uses_param(g, def, t.size_value)))) {
+            return true;
+        }
         for (size_t i = 0; i < t.args.len; i++) {
             if (uses_param(g, def, t.args[i])) return true;
         }
@@ -812,6 +852,14 @@ Type *substitute_at(program.File *g, ast.Node *def, Type *args[..], const Type *
     }
     Type *c = copy(t);
     arena.Arena *mem = &the_prog.mem;
+    if (t.kind == TY_ARRAY) {                        // float uv[n]: its length
+        int sk = size_param(g, def, t);
+        if (sk >= 0 && (size_t)sk < args.len && args[sk]) {
+            c.size_value = args[sk];
+        } else if (t.size_value) {
+            c.size_value = substitute_at(g, def, args, t.size_value, false);
+        }
+    }
     if (t.elem) {
         // behind a pointer or in a slice: exactly T; an array's items, a
         // function's result: like the thing itself

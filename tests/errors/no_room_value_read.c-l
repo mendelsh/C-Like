@@ -1,0 +1,4 @@
+struct none {};
+struct V { float x; none extra; };   // left out of V: it can't be read
+void use(none n);
+int main(void) { struct V v = {1}; use(v.extra); return 0; }

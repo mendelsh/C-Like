@@ -93,7 +93,13 @@ bool array_len_rewrite(Typer *w, ast.Node *n, Type *xt) {
     int kind = len_kind(xt, r);
     str.Buf b = {};
     defer b.free();
-    if (kind == 1 || kind == 2) {                    // (sizeof(a) / sizeof(a)[0])
+    Type *arr = kind == 1 ? r : kind == 2 ? real(r.elem) : NULL;
+    if (arr && arr.size_value && arr.size_value.kind == TY_PARAM) return false;   // (per version)
+    if (arr && arr.size_value && arr.size_value.kind == TY_VALUE) {   // [4]Vert's uv[n]: ((size_t)(4))
+        b.add("((size_t)(");
+        value_text(arr.size_value, true, &b);
+        b.add("))");
+    } else if (kind == 1 || kind == 2) {             // (sizeof(a) / sizeof(a)[0])
         str.Buf xs = {};
         defer xs.free();
         if (kind == 2) xs.push('*');              // p.len: (sizeof(*p) / sizeof(*p)[0])
@@ -119,7 +125,8 @@ bool array_len_rewrite(Typer *w, ast.Node *n, Type *xt) {
     } else {
         return false;
     }
-    tw_set(w, n.first, b);                           // (each token: a type's [ ] is
+    n.flags |= ast.FOLDS | ast.FOLDED;               // written as its first token's text
+    tw_set(w, n.first, b);                           // (and each token: a type's [ ] is
     for (size_t i = n.first + 1; i <= n.last; i++) tw_set(w, i, "");   // copied by tokens)
     return true;
 }

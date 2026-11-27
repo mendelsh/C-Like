@@ -1,0 +1,45 @@
+// Fields that cost nothing when they aren't used: an empty struct's (by
+// value too, in a plain struct as in a generic's version) and an array a
+// generic's value makes 0 long. They're left out of the C struct.
+#import std/hash
+#import std/field
+#import std/type
+#include <stdio.h>
+
+struct none {};
+struct Skin { float weights[4]; int bones[4]; };
+
+struct Plain { float x; none extra; int y; };          // C: { float x; int y; }
+
+[X = none, n = 0] struct Vert {
+    float pos[3];
+    float uv[n];          // [.., 0]: left out
+    X extra;              // none: left out
+};
+
+// one function for every version: the left-out parts' code only where they're there
+[X, n] float weight(const [X, n]Vert *v) {
+    float s = 0;
+    for (size_t i = 0; i < v.uv.len; i++) s += v.uv[i];   // uv.len: 0 or n, a constant
+    if (type.kind(X, Skin)) s += v.extra.weights[0];
+    return s;
+}
+
+[X, n] int count_fields(const [X, n]Vert *v) {
+    int k = 0;
+    field.ITER(*v, f, t, { k++; });                   // the left-out fields aren't there
+    return k;
+}
+
+int main(void) {
+    struct Plain p = {1, {}, 2};                       // {} for it: left out too
+    Vert small = {{1, 2, 3}};
+    [Skin, 2]Vert big = {{1, 2, 3}, {0.5f, 0.25f}, {{2, 0, 0, 0}, {0}}};
+    [none, 0]Vert same = {.pos = {1, 2, 3}};
+    printf("%zu %g %d\n", sizeof p, p.x, p.y);
+    printf("%zu %zu %zu %zu\n", sizeof small, sizeof big, small.uv.len, big.uv.len);
+    printf("%g %g\n", weight(&small), weight(&big));
+    printf("%d %d\n", count_fields(&small), count_fields(&big));
+    printf("%d %d\n", hash.of(&small) == hash.of(&same), small.uv == NULL);
+    return 0;
+}

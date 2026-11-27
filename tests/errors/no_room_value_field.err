@@ -1,1 +1,0 @@
-tests/errors/no_room_value_field.c-l:2:32: error: a struct with no fields holds nothing (it isn't written to C): use it through a pointer (heap *h), not as a value

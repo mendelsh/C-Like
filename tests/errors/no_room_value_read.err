@@ -1,0 +1,1 @@
+tests/errors/no_room_value_read.c-l:4:40: error: a field that is a struct with no fields holds nothing: use a pointer to it

@@ -129,6 +129,10 @@ struct Type {
     // POINTER: a parameter written int[4] a (a pointer in C): that array,
     // its length a.len (info.c-l's read_param_decayed); or NULL
     const Type *len_from;
+    // ARRAY: its length when a generic's value gives it ([n] struct with
+    // float uv[n], in [4]Vert: the 4, a TY_VALUE; while n is still open:
+    // a TY_PARAM); NULL: its own tokens say it (substitute fills it in)
+    Type *size_value;
 };
 
 // A declaration: static const char *names[3], n = 2;

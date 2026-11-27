@@ -957,6 +957,7 @@ static {
         if (!w.in_generic) return false;
         ast.Node *def = w.f.tree.kids[w.item];
         Type *r = t.kind == TY_POINTER ? t.elem : t;
+        if (t.kind == TY_ARRAY && t.size_value && t.size_value.kind == TY_PARAM) return true;  // uv[n]
         return param_index(w.f, def, r) >= 0;
     }
 
@@ -1276,15 +1277,15 @@ static {
                     n.room = n.kids[0].room;
                     n.room_kind = ast.ROOM_WRITE;
                 } else if (is_compound_assign(&w.toks[n.op]) && takes_no_room(n.kids[0].room)) {
-                    error_w(w, n.op, "this field takes no room (a pointer to a struct with no "
-                            "fields is left out of its struct): only = can change it (it does "
-                            "nothing)");
+                    error_w(w, n.op, "this field takes no room (it is left out of its struct: a "
+                            "struct with no fields, a pointer to one, or an array of 0): only = "
+                            "can change it (it does nothing)");
                 }
             }
             if (n.kind == ast.UNARY && text.is_punct(&w.toks[n.op], "&") &&
                 n.kids[0].room_kind == ast.ROOM_READ && takes_no_room(n.kids[0].room)) {
-                error_w(w, n.op, "this field takes no room (a pointer to a struct with no fields "
-                        "is left out of its struct): it has no address");
+                error_w(w, n.op, "this field takes no room (it is left out of its struct: a struct "
+                        "with no fields, a pointer to one, or an array of 0): it has no address");
             }
             return;
         }
@@ -1389,6 +1390,10 @@ static {
             Type *t = w.in_generic ? expr_type(w, n.kids[0]) : NULL;
             if (t && t.kind == TY_POINTER) t = t.elem;
             if (t && real(t).kind == TY_PARAM) s.open_ops = true;
+            Type *r = t ? real(t) : NULL;                // v.uv.len, its length n: per version
+            if (r && r.kind == TY_ARRAY && r.size_value && r.size_value.kind == TY_PARAM) {
+                s.open_ops = true;
+            }
         } else if (n.kind == ast.MEMBER || n.kind == ast.INDEX) {
             note_open(w, n.kids[0]);
         } else if (n.kind == ast.BINARY && n.kids.len == 2) {

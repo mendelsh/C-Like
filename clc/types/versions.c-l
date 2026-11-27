@@ -157,6 +157,7 @@ static {
         [size_t]list.List locals;  // parameters and locals in scope (their
                                    // name tokens): they hide a generic's name
         int in_function;
+        int in_fields;             // reading a struct's fields (decl_use)
     };
 
     char *keep_c(str.Str s) {
@@ -326,20 +327,27 @@ static {
             bool any = false;
             while (!w.failed && next_field(f, &pos, &ff, &fe)) {
                 any = true;
+                w.in_fields++;
                 if (decl_use(w, host, ff, fe)) fields = true;
+                w.in_fields--;
                 // a field that takes no room (heap *alloc): left out in C
                 TyDecl fd;
                 if (read_decl_resolved(f, ff, fe, &fd)) {
                     for (size_t k = 0; k < fd.names.len; k++) {
                         if (takes_no_room(fd.names[k].type)) fields = true;
+                        // float uv[n] in a [n] struct: maybe 0 long (per version)
+                        if (w.in_generic && uses_param(f, f.tree.kids[w.item], fd.names[k].type)) {
+                            fields = true;
+                        }
                     }
                 }
             }
             // struct heap {};  (no fields): not written to C
             if (!any && d.names.len == 0 && d.base.tag == TAG_STRUCT) fields = true;
         }
-        // a variable (or a field) of a type with no fields: nothing to keep
-        for (size_t k = 0; k < d.names.len && !w.failed; k++) {
+        // a variable of a type with no fields: nothing to keep (a field of
+        // one is left out of its struct, as in a generic's version)
+        for (size_t k = 0; k < d.names.len && !w.failed && !w.in_fields; k++) {
             const TyName *n = &d.names[k];
             if (n.name != NO_TOKEN && !(d.storage & TS_TYPEDEF) && n.type.kind != TY_FUNC &&
                 is_empty(n.type)) {
