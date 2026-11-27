@@ -30,6 +30,14 @@
 // a member that is assigned to (v.xy = p, std/vec): its assignment
 // writes it, not the member itself
 #define PLACE 4096u
+// a std/type question (type.kind(x, char *)): answered by clc
+#define FOLDS 8192u
+// ... and its answer known (here, or in a generic's version): written as
+// its first token's text then its last's (1 or 0)
+#define FOLDED 16384u
+// a branch of an if that can't run (its condition known from std/type's
+// questions): written as { } (with its lines), not typed
+#define DROPPED 32768u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

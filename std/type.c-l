@@ -1,0 +1,25 @@
+// std/type: questions about types, answered by clc while it compiles
+// (each a constant 1 or 0).
+//
+//     #import std/type
+//
+//     if (type.kind(x, char *) || type.kind(x, const char *)) ...   // exactly that type
+//     if (type.kind(T, struct)) ...                // any struct
+//     if (type.kind(p, *)) ...                     // any pointer
+//
+// type.kind(x, pattern): x is a value (its type) or a type (T, Point).
+// The pattern is a type, then x must be exactly it: const counts (char *
+// is not const char *), and a typedef is its own type (size_t is not
+// unsigned long, the same on every platform), but a struct's typedef is
+// the struct (Point = struct Point). Or a kind, any of it: struct, union,
+// enum, * (any pointer); a kind looks through typedefs (typedef char
+// *text: a text is a *).
+//
+// An if on these leaves out the branch that can't run, so code there only
+// has to be valid for the types that take it; with a run-time part (&&
+// f()) both stay when the answer depends on it. In a generic each version
+// answers for its own types.
+#module type
+
+// (clc answers it: there is no function to call)
+bool kind();

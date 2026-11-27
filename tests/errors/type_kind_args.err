@@ -1,0 +1,1 @@
+tests/errors/type_kind_args.c-l:3:12: error: type.kind takes 2 things: a value or a type, then a type or a kind (struct, union, enum, *): type.kind(x, char *)

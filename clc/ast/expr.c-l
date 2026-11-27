@@ -183,6 +183,11 @@ static {
     // va_arg(ap, char *) or offsetof(struct point, x).
     bool arg_is_type(Parser *p, size_t i) {
         if (starts_type(p, i)) return true;
+        if (punct(p, i, "*")) {                          // type.kind(x, *): any pointer
+            size_t j = i;
+            while (punct(p, j, "*")) j++;
+            return punct(p, j, ",") || punct(p, j, ")");
+        }
         if (kind_at(p, i) != text.NAME) return false;
         size_t j = i + 1;
         if (!punct(p, j, "*")) return false;

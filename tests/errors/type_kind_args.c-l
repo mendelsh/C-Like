@@ -1,0 +1,4 @@
+#import std/type
+int main() {
+    return type.kind(3);
+}

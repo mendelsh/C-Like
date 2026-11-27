@@ -1,0 +1,198 @@
+// std/type's questions, answered here (constants) and an if on them
+// decided at compile time:
+//
+//     type.kind(x, char *)       x (a value, or a type: T) is exactly char *
+//     type.kind(T, const Point)  ... (const counts; a struct's typedef is
+//                                the struct: Point = struct Point; any
+//                                other typedef is its own type: size_t is
+//                                not unsigned long)
+//     type.kind(T, struct)       any struct (union, enum, * any pointer):
+//                                through typedefs
+//
+// The call is written as 1 or 0 (ast.FOLDED). An if whose condition is
+// these with && || ! ( ) leaves out the branch that can't run
+// (ast.DROPPED: written as { }, not typed), so code there need only be
+// valid for the types that take it; a part that depends on a run-time
+// value keeps both. Inside a generic each version answers for its types
+// (its body typed with them: Snap.open_ops).
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#include <string.h>
+
+static {
+
+    // Does t use a generic's type name (T, T *, [T]pair)?
+    bool has_param(const Type *t) {
+        for (; t; t = t.elem) {
+            if (t.kind == TY_PARAM) return true;
+            for (size_t i = 0; i < t.args.len; i++) {
+                if (has_param(t.args[i])) return true;
+            }
+            for (size_t i = 0; i < t.params.len; i++) {
+                if (has_param(t.params[i].type)) return true;
+            }
+        }
+        return false;
+    }
+
+    // The type type.kind asks about: k is a type (int, T, Point), or a
+    // value (its type). NULL if clc can't tell.
+    Type *kind_subject(Typer *w, ast.Node *k) {
+        if (k.kind == ast.TYPE) return written(w.f, k.first, k.last + 1);
+        if (k.kind == ast.NAME && !find_var(w, w.toks[k.first].text) && !is_enum_constant(w.f, k.first)) {
+            Type *t = written(w.f, k.first, k.last + 1);     // T, or a typedef's name
+            if (t && (t.kind == TY_PARAM || !unknown(t))) return t;
+        }
+        return expr_type(w, k);
+    }
+
+    // Is t a struct / union / enum (through typedefs; not a slice)? Then
+    // where it is (*g, *open: its body, or an enum's tag) and its keyword
+    // (*word).
+    bool tag_body(const Type *t, program.File **g, size_t *open, str.Str *word) {
+        Type *r = real(t);
+        if (!r || r.kind == TY_POINTER || r.kind == TY_ARRAY || r.kind == TY_SLICE) return false;
+        if (r.kind == TY_BASE && r.def_file &&                  // an enum (struct_body: not one)
+            (r.tag == TAG_ENUM ||
+             (r.def_tok != NO_TOKEN && r.def_tok > 0 &&
+              text.is_name(&r.def_file.tokens[r.def_tok - 1], "enum")))) {
+            *g = r.def_file;
+            *open = r.def_tok != NO_TOKEN ? r.def_tok : r.body;
+            *word = "enum";
+            return true;
+        }
+        size_t close;
+        if (!struct_body(t, g, open, &close)) return false;
+        text.Token toks[..] = (*g).tokens;
+        size_t k = *open - 1;
+        if (toks[k].kind == text.NAME && !text.is_name(&toks[k], "struct") &&
+            !text.is_name(&toks[k], "union") && !text.is_name(&toks[k], "enum")) {
+            k--;                                     // struct point {
+        }
+        *word = toks[k].text;
+        return true;
+    }
+
+    // A base type's name for exact_same: a typedef's (size_t, FILE), or
+    // "" for C's own words (int, unsigned long: their Base says it).
+    str.Str base_name(const Type *t) {
+        if (t.text) return str.from_c(t.text);
+        const text.Token *n = name_token(t);
+        if (!n) return (str.Str){};
+        static const char *const words[] = {"int", "char", "short", "long", "signed", "unsigned",
+                                            "float", "double", "void", "_Bool", "bool", NULL};
+        for (size_t i = 0; words[i]; i++) {
+            if (str.eq(n.text, str.from_c(words[i]))) return (str.Str){};
+        }
+        return n.text;
+    }
+
+    // Are a and b exactly the same type, as written: const counts at
+    // every level, a typedef is its own type (but a struct's is the
+    // struct).
+    bool exact_same(const Type *a, const Type *b) {
+        if (!a || !b) return false;
+        if ((a.quals ^ b.quals) & (TQ_CONST | TQ_VOLATILE)) return false;
+        program.File *ga, *gb;
+        size_t oa, ob;
+        str.Str wa, wb;
+        bool ta = tag_body(a, &ga, &oa, &wa), tb = tag_body(b, &gb, &ob, &wb);
+        if (ta || tb) return ta && tb && ga == gb && oa == ob;
+        if (a.kind != b.kind) return false;
+        if (a.kind == TY_POINTER || a.kind == TY_ARRAY || a.kind == TY_SLICE) {
+            return exact_same(a.elem, b.elem);
+        }
+        if (a.kind == TY_BASE && !a.def_file && !b.def_file && a.base != T_NAMED &&
+            a.base != T_UNKNOWN) {
+            return a.base == b.base && str.eq(base_name(a), base_name(b));
+        }
+        return same(a, b, false);
+    }
+
+    // Is t of kind word (struct, union, enum, *), through typedefs?
+    bool of_kind(const Type *t, str.Str word) {
+        if (str.eq(word, "*")) {
+            Type *r = real(t);
+            return r && r.kind == TY_POINTER;
+        }
+        program.File *g;
+        size_t open;
+        str.Str w;
+        return tag_body(t, &g, &open, &w) && str.eq(w, word);
+    }
+
+    // The generic being walked gets its versions typed each (its answer
+    // depends on T).
+    void open_kind(Typer *w) {
+        if (w.open_snap) gen_of(w.f).snaps[w.open_snap - 1].open_ops = true;
+    }
+
+}
+
+// type.kind(x, pattern) (std/type's): answered, the call written as 1 or
+// 0. false if n is not one.
+bool type_kind_call(Typer *w, ast.Node *n) {
+    ast.Node *callee = n.kids[0];
+    if (callee.kind != ast.NAME) return false;
+    str.Str ct = w.toks[callee.first].text;
+    if (ct.len < 4 || !str.eq(ct[ct.len - 4..], "kind")) return false;      // (cheap first)
+    const char *c = module_c_name(w.f, callee.first);
+    if (!c || !is_c_name(c, "std_type", "kind")) return false;
+    n.flags |= ast.FOLDS;
+    if (w.print) return true;
+    if (n.kids.len != 3) {
+        error_w(w, callee.first, "type.kind takes 2 things: a value or a type, then a type or a kind "
+                "(struct, union, enum, *): type.kind(x, char *)");
+        return true;
+    }
+    Type *t = kind_subject(w, n.kids[1]);
+    if (!t || (unknown(t) && t.kind != TY_PARAM)) {
+        error_w(w, n.kids[1].first, "type.kind: clc can't tell this one's type");
+        return true;
+    }
+    ast.Node *p = n.kids[2];
+    str.Str word = p.first == p.last ? w.toks[p.first].text : (str.Str){};
+    bool is_kind = str.eq(word, "struct") || str.eq(word, "union") || str.eq(word, "enum") ||
+                   str.eq(word, "*");
+    Type *pt = NULL;
+    if (!is_kind) {
+        pt = written(w.f, p.first, p.last + 1);
+        if (!pt || (unknown(pt) && pt.kind != TY_PARAM)) {
+            error_w(w, p.first, "type.kind: this isn't a type (or a kind: struct, union, enum, *)");
+            return true;
+        }
+    }
+    if (has_param(t) || (pt && has_param(pt))) {     // T open: each version answers
+        open_kind(w);
+        return true;
+    }
+    bool yes = is_kind ? of_kind(t, word) : exact_same(t, pt);
+    tw_set(w, n.first, yes ? "1" : "0");
+    if (n.last != n.first) tw_set(w, n.last, "");
+    n.flags |= ast.FOLDED;
+    return true;
+}
+
+// What condition c is known to be at compile time from type.kind calls
+// (with && || ! and ( )): 1, 0, or -1 (it depends on run-time values).
+int const_cond(Typer *w, ast.Node *c) {
+    while (c.kind == ast.PAREN && c.kids.len == 1) c = c.kids[0];
+    if (c.kind == ast.CALL && (c.flags & ast.FOLDED)) return str.eq(tok_text(w, c.first), "1") ? 1 : 0;
+    if (c.kind == ast.UNARY && c.kids.len == 1 && text.is_punct(&w.toks[c.op], "!")) {
+        int v = const_cond(w, c.kids[0]);
+        return v < 0 ? -1 : !v;
+    }
+    if (c.kind == ast.BINARY && c.kids.len == 2) {
+        bool is_and = text.is_punct(&w.toks[c.op], "&&");
+        if (!is_and && !text.is_punct(&w.toks[c.op], "||")) return -1;
+        int a = const_cond(w, c.kids[0]), b = const_cond(w, c.kids[1]);
+        if (is_and) return a == 0 || b == 0 ? 0 : a == 1 && b == 1 ? 1 : -1;
+        return a == 1 || b == 1 ? 1 : a == 0 && b == 0 ? 0 : -1;
+    }
+    return -1;
+}

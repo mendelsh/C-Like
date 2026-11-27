@@ -1,0 +1,6 @@
+size_t 1, unsigned long 0, Point 1, struct Point 1, const Point 0
+text: * 1, char * 0, text 1; const char *: char * 0, const char * 1
+struct 1 1, enum 1 1 (RED: an int 1), union 1, int: * 0, struct 0
+measure: 3 4 3 40 9
+mixed: 42 0, calls 1
+left out: the other branches

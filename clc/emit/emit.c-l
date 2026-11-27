@@ -52,11 +52,14 @@ enum {
     HAS_CLIKE = 32,   // ... has c-like types (ast.CLIKE)
     HAS_ROOM = 64,    // ... is marked as a field that may take no room
     HAS_POW = 128,    // ... is ^^ or ^^=
+    HAS_FOLD = 1 << 24,   // ... is a std/type question (ast.FOLDS) or
+                          // a branch left out (ast.DROPPED)
 };
 
 // Any of these: the node can't simply be copied.
 #define NEEDS_REWRITE \
-    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM | HAS_POW)
+    (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM | HAS_POW | \
+     HAS_FOLD)
 
 // How emit_decl writes a declaration.
 enum {
@@ -759,6 +762,7 @@ static {
         unsigned found = 0;
         if (n.flags & ast.CLIKE) found |= HAS_CLIKE;
         if (n.room_kind) found |= HAS_ROOM;
+        if (n.flags & (ast.FOLDS | ast.DROPPED)) found |= HAS_FOLD;
         if (is_rotate(n, toks)) found |= HAS_ROTATE;
         if (is_pow(n, toks)) found |= HAS_POW;
         if (n.kind == ast.DEFER) found |= HAS_DEFER;
@@ -1471,7 +1475,33 @@ static {
         return true;
     }
 
+    // The newlines in tokens first .. last of e (so what is left out keeps
+    // the lines after it where they are).
+    void add_lines_of(Emitter *e, size_t first, size_t last) {
+        for (unsigned k = e.toks[first].line; k < e.toks[last].line; k++) e.out.push('\n');
+    }
+
     void emit_node_inner(Emitter *e, ast.Node *n) {
+        if (n.flags & ast.DROPPED) {                 // a branch that can't run
+            copy_to(e, e.toks[n.first].text.ptr);
+            e.out.push('{');
+            add_lines_of(e, n.first, n.last);
+            e.out.push('}');
+            e.pos = token_end(e, n.last);
+            return;
+        }
+        if (n.flags & ast.FOLDED) {                  // type.kind(...): 1 or 0
+            copy_to(e, e.toks[n.first].text.ptr);
+            const char *a = token_replacement(e, n.first);
+            if (a) e.out.add(str.from_c(a));
+            if (n.last != n.first) {
+                add_lines_of(e, n.first, n.last);
+                const char *z = token_replacement(e, n.last);
+                if (z) e.out.add(str.from_c(z));
+            }
+            e.pos = token_end(e, n.last);
+            return;
+        }
         if (n.kind == ast.FUNC && e.inline_way == INLINE_ONE_COPY && !(n.flags & NEEDS_REWRITE)) {
             emit_head(e, n, DECL_NO_INLINE);         // the one copy: no inline
             copy_tokens(e, n.kids[0].first, n.last + 1);
@@ -1595,6 +1625,7 @@ static {
             ast.Node *n = v.node_flags[k].n;
             was.push(n.flags);
             n.flags |= v.node_flags[k].added;
+            if (n.flags & (ast.DROPPED | ast.FOLDED)) n.flags |= HAS_FOLD;   // (marked before)
         }
         if (prototype) {                         // up to the {
             emit_head(e, item, e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);

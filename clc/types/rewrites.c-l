@@ -1156,6 +1156,7 @@ static {
             return;                  // the names stay for the rest of the block
         }
         case ast.CALL: {
+            if (type_kind_call(w, n)) return;        // type.kind(x, char *): kind.c-l
             if (gpu_run_call(w, n)) return;          // gpu.run(n, f, { ... }): gpu.c-l
             gpu_alone_call(w, n);                    // f(..., gpu.ALONE): gpu.c-l
             // inner parts first: in b.with(1).count() the outer rewrite
@@ -1290,6 +1291,18 @@ static {
             visit_kids(w, n, 0);
             if (!w.print) slice_rewrite(w, n);
             return;
+        case ast.IF: {                               // a branch that can't run: left out
+            type_visit(w, n.kids[0]);
+            int known = w.print ? -1 : const_cond(w, n.kids[0]);
+            for (size_t i = 1; i < n.kids.len; i++) {
+                if ((i == 1 && known == 0) || (i == 2 && known == 1)) {
+                    n.kids[i].flags |= ast.DROPPED;
+                    continue;
+                }
+                type_visit(w, n.kids[i]);
+            }
+            break;
+        }
         default:
             visit_kids(w, n, 0);
             break;

@@ -1,0 +1,75 @@
+// std/type: type.kind(x, pattern) answered by clc (1 or 0): exact types
+// (const counts, a typedef is its own type, a struct's typedef the
+// struct), kinds (struct, union, enum, *: through typedefs); an if on it
+// leaves out the branch that can't run (code there valid only for other
+// types), also in each version of a generic, and mixed with a run-time
+// part.
+#import std/type
+#include <stdio.h>
+#include <string.h>
+
+struct Point {
+    int x, y;
+};
+
+typedef char *text;
+enum Color { RED, GREEN };
+union Bits {
+    int i;
+    float f;
+};
+
+[T] size_t measure(T v) {
+    if (type.kind(v, char *) || type.kind(v, const char *)) {
+        return strlen(v);
+    } else if (type.kind(T, struct)) {
+        return (size_t)(v.x + v.y);
+    } else if (type.kind(T, *)) {
+        return *v;
+    } else {
+        return (size_t)v;
+    }
+}
+
+int calls;
+
+bool counted(void) {
+    calls++;
+    return true;
+}
+
+[T] int mixed(T v) {
+    if (type.kind(T, int) && counted()) return v + 1;   // the run-time part: only for an int
+    return 0;
+}
+
+int main() {
+    size_t n = 3;
+    text t = "hi";
+    const char *s = "abc";
+    Point p = {1, 2};
+    enum Color c = GREEN;
+    union Bits b = {7};
+    printf("size_t %d, unsigned long %d, Point %d, struct Point %d, const Point %d\n",
+           type.kind(n, size_t), type.kind(n, unsigned long), type.kind(p, Point),
+           type.kind(p, struct Point), type.kind(p, const Point));
+    printf("text: * %d, char * %d, text %d; const char *: char * %d, const char * %d\n",
+           type.kind(t, *), type.kind(t, char *), type.kind(t, text), type.kind(s, char *),
+           type.kind(s, const char *));
+    printf("struct %d %d, enum %d %d (RED: an int %d), union %d, int: * %d, struct %d\n",
+           type.kind(p, struct), type.kind(Point, struct), type.kind(c, enum), type.kind(Color, enum),
+           type.kind(RED, int), type.kind(b, union), type.kind(n, *), type.kind(n, struct));
+    int k = 40;
+    printf("measure: %zu %zu %zu %zu %zu\n", measure(s), measure("four"), measure(p), measure(&k),
+           measure(9));
+    int m1 = mixed(41), m2 = mixed(2.5);
+    printf("mixed: %d %d, calls %d\n", m1, m2, calls);
+    if (type.kind(n, int)) {
+        n.no_such_field = 1;     // left out: n isn't an int
+    } else if (!type.kind(n, size_t)) {
+        n.nor_this = 2;
+    } else {
+        printf("left out: the other branches\n");
+    }
+    return 0;
+}
