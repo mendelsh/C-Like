@@ -1,0 +1,1 @@
+tests/errors/array_arg_slice.c-l:2:57: error: first takes int[4]: s is a slice, its length is known only when it runs (make first take a slice: int[..])

@@ -1,0 +1,2 @@
+int count(int a[4]) { return (int)a.len; }
+int main(void) { int[4] b = {0}; return count(b); }

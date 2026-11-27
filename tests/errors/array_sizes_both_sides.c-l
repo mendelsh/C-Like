@@ -1,0 +1,1 @@
+int main(void) { int[4] a[2]; (void)a; return 0; }

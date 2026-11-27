@@ -1128,6 +1128,10 @@ static {
             bool arrow = text.is_punct(&toks[n.op], "->");
             // p->x and p.x (p a pointer), or s.x
             int d = depth(x);
+            if (d) {                                     // a.len: length.c-l (an array
+                Type *lt = array_len_type(w, n, x);      // counts in depth)
+                if (lt) return lt;
+            }
             if (arrow ? d != 1 : d > 1) return t;
             size_t at[4], k;
             Type *elem;
@@ -2470,12 +2474,13 @@ static {
     }
 
     // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
-    void dot_on_pointer(Typer *w, ast.Node *n) {
+    // xt: p's type, if worked out already (or NULL).
+    void dot_on_pointer(Typer *w, ast.Node *n, Type *xt) {
         if (!text.is_punct(&w.toks[n.op], ".")) return;
         ast.Node *x = n.kids[0];
         // bitset.x is a module name, not a field
         if (x.kind == ast.NAME && str.find_char(w.toks[x.first].text, '.') != str.NONE) return;
-        int d = depth(expr_type(w, x));
+        int d = depth(xt ? xt : expr_type(w, x));
         if (d == 1) {
             tw_set(w, n.op, "->");
         } else if (d > 1) {

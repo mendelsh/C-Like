@@ -126,6 +126,9 @@ struct Type {
                              // struct with no tag: NO_TOKEN); PARAM: the T
                              // in the generic's [ ]
     const char *text;        // a made BASE's name: "size_t" (or NULL)
+    // POINTER: a parameter written int[4] a (a pointer in C): that array,
+    // its length a.len (info.c-l's read_param_decayed); or NULL
+    const Type *len_from;
 };
 
 // A declaration: static const char *names[3], n = 2;
@@ -820,6 +823,18 @@ bool next_field(program.File *f, size_t *pos, size_t *first, size_t *end) {
     *end = i;
     *pos = i;
     return true;
+}
+
+// Has t an array written before the name in it (int[4] a, int[] *p, a
+// parameter's)? Its declaration is written to C from its tree (int a[4]).
+bool has_prefix_array(const Type *t) {
+    for (; t; t = t.elem) {
+        if (t.kind == TY_ARRAY && t.prefix) return true;
+        for (size_t k = 0; k < t.params.len; k++) {
+            if (has_prefix_array(t.params[k].type)) return true;
+        }
+    }
+    return false;
 }
 
 // Does t have a c-like type in it: a slice, a generic struct, or a

@@ -6,7 +6,7 @@
 //   - [int]nope(...)          nope is not a generic function
 //   - [int, long]max(...)     max takes 1 type
 //   - &max                    max is generic: write which version
-//   - int[..] s               write int s[..]
+//   - int[4] a[2]             sizes on both sides of the name
 // A node with c-like types (a slice, a generic struct, a generic's T) is
 // marked ast.CLIKE: the emitter writes it from its trees. The versions
 // those types need are made here: [int]pair, int[..], [int]max.
@@ -291,31 +291,16 @@ static {
 
     // One declared name (or a parameter) and its type.
     void check_name(Walker *w, const TyName *n, size_t at) {
-        text.Token toks[..] = w.f.tokens;
         const Type *t = n.type;
-        // int[..] a: a declaration has the [..] after the name, like an array
-        if (n.name != NO_TOKEN && t.kind == TY_SLICE && t.prefix && t.file == w.f) {
-            const Type *base = t;
-            while (base.elem) base = base.elem;
-            static const char *const storage[] = {
-                "static", "extern", "typedef", "inline", "__inline", "register",
-                "auto", "_Thread_local", "thread_local", "constexpr", "_Noreturn",
-                "__extension__", NULL,
-            };
-            str.Buf type = {};
-            defer type.free();
-            for (size_t i = base.first; i < t.first; i++) {
-                if (toks[i].kind == text.NAME && word_in(toks[i].text, storage)) continue;
-                if (type.len) type.push(' ');
-                type.add(toks[i].text);
+        // int[4] a[2]: sizes on both sides of the name (write int[2][4] a)
+        for (const Type *u = t; u && u.elem; u = u.elem) {
+            const Type *e = u.elem;
+            if ((u.kind == TY_ARRAY || u.kind == TY_SLICE) && !u.prefix &&
+                (e.kind == TY_ARRAY || e.kind == TY_SLICE) && e.prefix && u.file == w.f) {
+                fail(w, u.first, "sizes on both sides of the name: write them all before it "
+                     "(int[2][4] a: 2 arrays of 4) or all after it (int a[2][4])");
+                return;
             }
-            char msg[256];
-            str.Str nm = toks[n.name].text;
-            snprintf(msg, sizeof msg, "write %.*s %.*s[..]: the [..] goes after the name, "
-                     "like an array's size", (int)type.len, type.len ? type.ptr : "",
-                     (int)nm.len, nm.ptr);
-            fail(w, t.first, str.from_c(msg));
-            return;
         }
         check_types(w, t, at);
     }
@@ -332,7 +317,7 @@ static {
         for (size_t k = 0; k < d.names.len && !w.failed; k++) {
             const TyName *n = &d.names[k];
             check_name(w, n, n.name != NO_TOKEN ? n.name : first);
-            if (is_clike(n.type)) clike = true;
+            if (is_clike(n.type) || has_prefix_array(n.type)) clike = true;
         }
         // the fields of a struct body are declarations too
         bool fields = false;

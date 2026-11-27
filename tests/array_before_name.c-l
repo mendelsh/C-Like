@@ -1,0 +1,59 @@
+// Array types written before the name: int[4] a, int[] a = {...},
+// int[..] s; .len where clc knows the length; int[4] a parameters.
+#import std/field
+#include <stdio.h>
+#include <string.h>
+
+struct P {
+    int[3] xyz;
+    char[8] name;
+    int n;
+};
+
+int[2][3] grid = {{1, 2, 3}, {4, 5, 6}};      // 2 arrays of 3 (C: int grid[2][3])
+
+int sum(const int[..] v) {
+    int s = 0;
+    for (size_t i = 0; i < v.len; i++) s += v[i];
+    return s;
+}
+
+// a.len is 4 (a is a pointer in C); a call passes at least 4
+int total(int[4] a) {
+    int s = 0;
+    for (size_t i = 0; i < a.len; i++) s += a[i];
+    return s + sum(a) + sum(a[1..]);
+}
+
+int pass(int[4] a) { return total(a); }       // a has 4: fine
+
+// in a generic: an array's .len and a slice's alike
+[T] size_t count(const T *x) { return x.len; }
+
+int main(void) {
+    int[4] a = {1, 2, 3, 4}, b;                // both arrays of 4
+    int[] c = {5, 6, 7};                       // 3, from its items
+    int[..] s = {1, 2};
+    int[4] *pa = &a;                           // a pointer to an array of 4
+    int *[2] ps = {&a[0], &a[1]};              // 2 pointers
+    int[8] big = {1, 1, 1, 1, 1, 1, 1, 1};
+    int[a.len] copy;                           // a length as a size
+    struct P p = {{1, 2, 3}, "hi", 4};
+    struct P *pp = &p;
+    b[0] = 9;
+    copy[0] = b[0];
+    printf("%d %d %d %d %d %s %d\n", sum(s), sum(c), (*pa)[3], *ps[1], copy[0], p.name, grid[1][2]);
+    printf("%zu %zu %zu %zu %zu %zu %zu %zu\n", a.len, b.len, c.len, grid.len, grid[0].len,
+           p.xyz.len, pp.name.len, copy.len);
+    printf("%d %d %d\n", total(a), total(big), pass(a));
+    printf("%zu %zu %zu\n", count(&a), count(&s), count(&grid));
+    field.ITER(p, n, t, {                      // t v for an array field: int v[3]
+        t v;
+        memcpy(&v, &p.n, sizeof v);
+        printf("%s %zu; ", #n, sizeof v);
+    });
+    printf("\n");
+    enum { N = c.len };                        // a constant
+    printf("%d %d\n", N, sizeof(struct P) == sizeof(int[3]) + 8 + sizeof(int));   // nothing stored
+    return 0;
+}

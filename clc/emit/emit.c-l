@@ -1916,7 +1916,7 @@ void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
     }
     bool clike = false;
     for (size_t k = 0; k < d.names.len; k++) {
-        if (types.is_clike(d.names[k].type)) clike = true;
+        if (types.is_clike(d.names[k].type) || types.has_prefix_array(d.names[k].type)) clike = true;
     }
     if ((opts & (DECL_ONLY_BODY | DECL_NO_BODY)) && d.base.body != types.NO_TOKEN) {
         size_t word = d.base.body;

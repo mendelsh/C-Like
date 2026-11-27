@@ -1,0 +1,170 @@
+// .len of an array whose length clc knows, and parameters written int[4] a:
+//
+//     int[4] a;      a.len       (sizeof(a) / sizeof(a)[0]): a constant,
+//     struct P { int[3] xyz; };  p.xyz.len   nothing stored
+//     void f(int[4] a) { a.len }  ((size_t)(4)): a is a pointer in C, its
+//                                 length as written
+//     f(small)                    checked here: small (an array) has at
+//                                 least 4; a pointer or a slice: an error
+//     void g(int a[4]) { a.len }  an error: C's own form, a pointer
+#module types
+
+#import std/str
+#import text
+#import ast
+#import program
+#import platform
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static {
+
+    // The length written in array arr's [ ] as a number, or -1 (an
+    // expression clc doesn't work out, or [ ]).
+    long long written_len(const Type *arr) {
+        if (!arr || arr.kind != TY_ARRAY || !arr.file || arr.end != arr.first + 3) return -1;
+        const text.Token *t = &arr.file.tokens[arr.first + 1];
+        if (t.kind != text.NUMBER) return -1;
+        char buf[32];
+        if (t.text.len >= sizeof buf) return -1;
+        memcpy(buf, t.text.ptr, t.text.len);
+        buf[t.text.len] = '\0';
+        char *rest;
+        unsigned long long v = strtoull(buf, &rest, 0);
+        if (*rest && *rest != 'u' && *rest != 'U' && *rest != 'l' && *rest != 'L') return -1;
+        return (long long)v;
+    }
+
+    // The C text of the length written in arr's [ ] (int[N] a: N).
+    void len_text(Typer *w, const Type *arr, str.Buf *b) {
+        if (arr.file == w.f) {
+            range_c_text(w, arr.first + 1, arr.end - 2, b);
+        } else {
+            value_text(value(arr.file, arr.first + 1, arr.end - 1), true, b);
+        }
+    }
+
+    bool is_len(Typer *w, ast.Node *n) {
+        return text.is_punct(&w.toks[n.op], ".") && n.name != NO_TOKEN &&
+               str.eq(member_name(w, n.name), "len");
+    }
+
+}
+
+// What kind of length x.len has, x's type t (and r: real(t)): 1 an
+// array's, 2 a pointer to an array's (p.len: . goes through one pointer),
+// 3 an int[4] a parameter's; 0 none of them (a slice's, a struct's field).
+static int len_kind(const Type *t, const Type *r) {
+    if (!r) return 0;
+    if (r.kind == TY_ARRAY) return 1;
+    if (t.kind == TY_POINTER && t.len_from) return 3;
+    if (r.kind == TY_POINTER && r.elem && r.elem.kind != TY_FUNC && is_array(r.elem)) return 2;
+    return 0;
+}
+
+// The type of x.len (a MEMBER) when x (its type t) is an array (or a
+// pointer to one) or a parameter written int[4] a: size_t. NULL if it is
+// something else's .len.
+Type *array_len_type(Typer *w, ast.Node *n, Type *t) {
+    if (!t || !is_len(w, n)) return NULL;
+    if (t.kind == TY_SLICE || t.kind == TY_GENERIC) return NULL;   // (the most: cheap first)
+    if (!len_kind(t, real(t))) return NULL;
+    return from_ctype(std_type_of(platform.SIZE_T));
+}
+
+// Is n x.len (a MEMBER with .)? Then the walk works out x's type once
+// (array_len_rewrite, dot_on_pointer).
+bool is_len_member(Typer *w, ast.Node *n) {
+    return is_len(w, n);
+}
+
+// x.len (a MEMBER, xt x's type): written as its length, for an array (or
+// a pointer to one) or an int[4] a parameter; an error for a pointer to
+// something else (C's int a[4] parameter is one). false if it is a
+// field's (s.len of a slice or a struct), or T's (each version has its
+// own).
+bool array_len_rewrite(Typer *w, ast.Node *n, Type *xt) {
+    if (!is_len(w, n)) return false;
+    ast.Node *x = n.kids[0];
+    if (x.kind == ast.NAME && str.find_char(w.toks[x.first].text, '.') != str.NONE) return false;
+    if (!xt || xt.kind == TY_SLICE || xt.kind == TY_GENERIC || unknown(xt)) return false;
+    Type *r = real(xt);
+    int kind = len_kind(xt, r);
+    str.Buf b = {};
+    defer b.free();
+    if (kind == 1 || kind == 2) {                    // (sizeof(a) / sizeof(a)[0])
+        str.Buf xs = {};
+        defer xs.free();
+        if (kind == 2) xs.push('*');              // p.len: (sizeof(*p) / sizeof(*p)[0])
+        range_c_text(w, x.first, x.last, &xs);
+        b.add("(sizeof(");
+        b.add(xs);
+        b.add(") / sizeof(");
+        b.add(xs);
+        b.add(")[0])");
+    } else if (kind == 3) {                          // int[4] a: ((size_t)(4))
+        b.add("((size_t)(");
+        len_text(w, xt.len_from, &b);
+        b.add("))");
+    } else if (r && r.kind == TY_POINTER && !is_function_pointer(r) && !has_param(xt) &&
+               !field_type(pointee(r), "len") && !unknown(pointee(r))) {
+        char xs[64], msg[400];
+        expr_text(w, x, xs, sizeof xs);
+        snprintf(msg, sizeof msg, "%s is a pointer: it has no .len (C makes an array parameter "
+                 "int a[4] a pointer; write int[4] a to keep its length, or int a[..] for a "
+                 "slice)", xs);
+        error_w(w, n.name, msg);
+        return true;
+    } else {
+        return false;
+    }
+    tw_set(w, n.first, b);                           // (each token: a type's [ ] is
+    for (size_t i = n.first + 1; i <= n.last; i++) tw_set(w, i, "");   // copied by tokens)
+    return true;
+}
+
+// The length of x (its type xt) as a C text for a slice made from it: an
+// int[4] a parameter's ("4"). false if it isn't one.
+bool param_len_text(Typer *w, const Type *xt, str.Buf *b) {
+    if (!xt || xt.kind != TY_POINTER || !xt.len_from) return false;
+    len_text(w, xt.len_from, b);
+    return true;
+}
+
+// f(arg) where f's parameter is written int[4] a (param: its type, as
+// read_param_decayed has it): arg must have at least 4 items. An array
+// clc knows the length of is checked; a pointer or a slice is an error
+// (its length isn't known when compiling).
+void array_arg_check(Typer *w, ast.Node *callee, ast.Node *arg, const Type *param) {
+    if (!param || param.kind != TY_POINTER || !param.len_from) return;
+    Type *at = expr_type(w, arg);
+    if (!at || unknown(at)) return;
+    long long need = written_len(param.len_from);
+    char what[64], fn[64], msg[400];
+    expr_text(w, arg, what, sizeof what);
+    expr_text(w, callee, fn, sizeof fn);
+    str.Buf want = {};
+    defer want.free();
+    print(param.len_from, "", 0, &want);
+    if (is_array(at) || at.len_from) {
+        long long have = written_len(is_array(at) ? real(at) : at.len_from);
+        if (need >= 0 && have >= 0 && have < need) {
+            snprintf(msg, sizeof msg, "%s takes %s (at least %lld items): %s has %lld", fn,
+                     want.ptr, need, what, have);
+            error_w(w, arg.first, msg);
+        }
+        return;
+    }
+    if (is_slice(at)) {
+        snprintf(msg, sizeof msg, "%s takes %s: %s is a slice, its length is known only when it "
+                 "runs (make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        error_w(w, arg.first, msg);
+        return;
+    }
+    if (at.kind == TY_POINTER && !is_function_pointer(at)) {
+        snprintf(msg, sizeof msg, "%s takes %s: %s is a pointer, clc can't tell how many items it "
+                 "has (give an array, or make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        error_w(w, arg.first, msg);
+    }
+}

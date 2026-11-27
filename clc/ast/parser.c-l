@@ -537,12 +537,40 @@ static {
         return true;
     }
 
+    // Is the [ at open after a type's words (int[4] a, char *[2] p,
+    // int[2][3] g: a size), not where a type starts ([int]pair p, static
+    // [int]pair p: a generic's types)?
+    bool after_type(Parser *p, size_t open) {
+        if (open == 0) return false;
+        if (punct(p, open - 1, "*")) return true;
+        if (punct(p, open - 1, "]")) {                   // int[2][3]: as its [ is; [T] [T]slice: no
+            size_t k = open - 1;
+            int depth = 0;
+            for (;;) {
+                if (punct(p, k, "]")) depth++;
+                else if (punct(p, k, "[") && --depth == 0) return after_type(p, k);
+                if (k == 0) return false;
+                k--;
+            }
+        }
+        if (kind_at(p, open - 1) != text.NAME) return false;
+        static const char *const words[] = {
+            "static", "extern", "typedef", "inline", "__inline", "register", "auto", "const",
+            "volatile", "restrict", "_Atomic", "_Thread_local", "thread_local", "constexpr",
+            "__extension__", "_Noreturn", "return", NULL,
+        };
+        for (size_t k = 0; words[k]; k++) {
+            if (word(p, open - 1, str.from_c(words[k]))) return false;
+        }
+        return true;
+    }
+
     // [ size ] at open (closed at close): its expression, unless it is [],
     // [[attribute]], [T]name (a generic type) or [..] (a slice type).
     bool add_array_size(Parser *p, Node *decl, size_t open, size_t close) {
         if (close == open + 1 || punct(p, open + 1, "[") ||
             (close == open + 2 && punct(p, open + 1, "..")) ||      // int[..]
-            kind_at(p, close + 1) == text.NAME) {
+            (kind_at(p, close + 1) == text.NAME && !after_type(p, open))) {
             return true;
         }
         return add_inner_expr(p, decl, open + 1, close - 1);

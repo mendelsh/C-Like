@@ -1,0 +1,2 @@
+int first(int[4] a) { return a[0]; }
+int main(void) { int[2] s = {1, 2}; return first(s); }

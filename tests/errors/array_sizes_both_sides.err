@@ -1,0 +1,1 @@
+tests/errors/array_sizes_both_sides.c-l:1:26: error: sizes on both sides of the name: write them all before it (int[2][4] a: 2 arrays of 4) or all after it (int a[2][4])

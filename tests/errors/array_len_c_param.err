@@ -1,0 +1,1 @@
+tests/errors/array_len_c_param.c-l:1:37: error: a is a pointer: it has no .len (C makes an array parameter int a[4] a pointer; write int[4] a to keep its length, or int a[..] for a slice)

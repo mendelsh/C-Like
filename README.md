@@ -99,10 +99,22 @@ std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T a pointer,
 `p.x` is `p->x`. `std/type` and `std/field` ask about T (std/hash's `of` / `eq`
 and std/sort's `cmp` for any type are written on them).
 
+## Arrays: the type before the name
+
+```c
+int[4] a, b;                // both arrays of 4 (C's int a[4], b[4] works too)
+int[] c = {5, 6, 7};        // 3, from its items
+int[2][3] g;                // 2 arrays of 3 (C: int g[2][3]); int[3] g[2]: an error
+int[4] *p;  int *[4] q;     // a pointer to an array of 4; 4 pointers
+a.len; g[0].len; x.xyz.len  // a constant (sizeof / sizeof): nothing stored, fields too
+int total(int[4] a);        // a.len is 4; a call must pass an array of at least 4
+                            // (a pointer or a slice: an error); int a[4] is C's: no .len
+```
+
 ## Slices
 
 ```c
-int s[..] = {1, 5, 9};      // a pointer and a length: s.ptr, s.len
+int[..] s = {1, 5, 9};      // a pointer and a length: s.ptr, s.len (int s[..] too)
 int sum(const int v[..]);   // arrays, strings, lists and { } pass as they are
 s[1]; s[1..3]; s[2..]; s[..n];
 char t[..] = "abc";          // not const: a writable copy of the string

@@ -1,0 +1,1 @@
+tests/errors/array_arg_short.c-l:2:50: error: first takes int[4] (at least 4 items): s has 2

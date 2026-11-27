@@ -1,0 +1,1 @@
+tests/errors/array_arg_pointer.c-l:2:55: error: first takes int[4]: p is a pointer, clc can't tell how many items it has (give an array, or make first take a slice: int[..])

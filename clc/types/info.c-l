@@ -938,10 +938,15 @@ void c_spelling(const Type *t, str.Buf *out) {
 }
 
 // One parameter (tokens first .. end - 1 of g), as it is inside the
-// function: int a[] is a pointer.
+// function: int a[] is a pointer. int[4] a (its size before the name, and
+// written): a pointer that keeps the array (len_from: a.len is 4).
 Type *read_param_decayed(program.File *g, size_t first, size_t end) {
     TyName p;
     if (!read_param(g, generic_def_of(g, first), first, end, &p)) return NULL;
     resolve(p.type);
-    return decay(p.type);
+    Type *d = decay(p.type);
+    if (d != p.type && p.type.kind == TY_ARRAY && p.type.prefix && p.type.end > p.type.first + 2) {
+        d.len_from = p.type;
+    }
+    return d;
 }

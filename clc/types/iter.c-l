@@ -77,6 +77,42 @@ static {
         return c && is_c_name(c, "std_field", nm);
     }
 
+    // In a copy for a field whose type has a part after the name (int[3]
+    // a, int (*p)[3]): a declaration t v, w; in the block becomes int v[3],
+    // w[3], or int (*v)[3], (*w)[3] (t: the type's words, each name: with
+    // what goes around it). words, before, after: the type printed around
+    // a name.
+    void iter_decls(Typer *w, ast.Node *n, str.Str tn, str.Str words, str.Str before,
+                    str.Str after, IterCopy *c, size_t first) {
+        if (n.kind == ast.DECL) {
+            size_t i = n.first;
+            while (i <= n.last && w.toks[i].kind == text.NAME &&
+                   (qual_flag(&w.toks[i]) || storage_flag(&w.toks[i]))) {
+                i++;
+            }
+            if (i <= n.last && w.toks[i].kind == text.NAME && str.eq(w.toks[i].text, tn)) {
+                TyDecl d;
+                if (!read_decl(w.f, NULL, n.first, n.last + 1, &d)) return;
+                c.texts[i - first] = program.keep(the_prog, words);
+                for (size_t k = 0; k < d.names.len; k++) {
+                    const TyName *nm = &d.names[k];
+                    if (nm.name == NO_TOKEN || nm.first != nm.name || nm.end != nm.name + 1) {
+                        error_w(w, nm.first, "this field's type has a part after the name "
+                                "(an array): only t name; works here (t name, other;)");
+                        return;
+                    }
+                    str.Buf b = {};
+                    defer b.free();
+                    b.add(before);
+                    b.add(w.toks[nm.name].text);
+                    b.add(after);
+                    c.texts[nm.name - first] = program.keep(the_prog, b);
+                }
+            }
+        }
+        for (size_t k = 0; k < n.kids.len; k++) iter_decls(w, n.kids[k], tn, words, before, after, c, first);
+    }
+
 }
 
 // field.ITER(thing, n, t, { block }): its block typed once per field
@@ -135,6 +171,20 @@ bool field_iter_call(Typer *w, ast.Node *n) {
             if (t.kind == text.NAME && str.eq(t.text, nn)) s = program.keep(the_prog, fields[k].name);
             else if (t.kind == text.NAME && str.eq(t.text, tn)) s = program.keep(the_prog, ty);
             c.texts.push(s);
+        }
+        str.Buf around = {}, words = {};             // int[3]: "int \x01[3]", "int"
+        defer {
+            around.free();
+            words.free();
+        }
+        print(fields[k].type, "\x01", TY_EMIT, &around);
+        const Type *leaf = fields[k].type;
+        while (leaf.elem && leaf.kind != TY_FUNC) leaf = leaf.elem;
+        print(leaf, "", TY_EMIT, &words);
+        size_t mark = str.find_char(around, '\x01');
+        if (mark != str.NONE && mark + 1 < around.len && str.starts_with(around, words)) {
+            iter_decls(w, block, tn, words, around[words.len..mark], around[mark + 1..], &c,
+                       block.first);
         }
         [NodeWas]list.List nodes = {};
         defer nodes.free();

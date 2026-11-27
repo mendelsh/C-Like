@@ -453,7 +453,13 @@ static {
         } else if (pointee(bt) && !unknown(bt)) {
             helper = "slice_of";
             elem = pointee(bt);
-            if (is_array(bt)) {                              // int a[3]
+            str.Buf plen = {};
+            defer plen.free();
+            if (param_len_text(w, bt, &plen)) {              // int[4] a (a parameter)
+                open.add("(");
+                open.add(plen);
+                open.add("), ");
+            } else if (is_array(bt)) {                       // int a[3]
                 str.Buf b = {};
                 defer b.free();
                 range_c_text(w, base.first, base.last, &b);
@@ -525,7 +531,10 @@ static {
             slice_helper_at(w, "slice_const", have, arg.first);
             return;
         }
-        if (!is_array(at)) {
+        str.Buf plen = {};                                   // int[4] a: "4"
+        defer plen.free();
+        bool from_param = param_len_text(w, at, &plen);
+        if (!is_array(at) && !from_param) {
             // a pointer where a slice goes: its length isn't known (C would
             // say "incompatible type", with clc's C names)
             // (its type as written: real() on every argument costs clc 0.3%;
@@ -560,11 +569,17 @@ static {
             wrap_typed(w, arg.last, NULL, &close);
             wrap_typed(w, arg.first, &open, NULL);
         }
-        tail.add(", sizeof(");
-        tail.add(b);
-        if (arg.kind == ast.STRING) {
+        if (from_param) {                                    // int[4] a: (4)
+            tail.add(", (");
+            tail.add(plen);
+            tail.push(')');
+        } else if (arg.kind == ast.STRING) {
+            tail.add(", sizeof(");
+            tail.add(b);
             tail.add(") - 1");
         } else {
+            tail.add(", sizeof(");
+            tail.add(b);
             tail.add(") / sizeof(");
             tail.add(b);
             tail.add(")[0]");
@@ -874,6 +889,7 @@ static {
             ast.Node *func = def.kids[0];
             for (size_t j = 1; j < n.kids.len; j++) {
                 Type *p = param_at(owner, func.name, j - 1);
+                array_arg_check(w, callee, n.kids[j], p);
                 slice_from(w, n.kids[j], substitute(owner, def, types[0..def.names.len], p), false);
             }
             return;
@@ -887,7 +903,11 @@ static {
             return;
         }
         if (item.kind != ast.FUNC && item.kind != ast.DECL) return;
-        for (size_t j = 1; j < n.kids.len; j++) slice_from(w, n.kids[j], param_at(m, name, j - 1), false);
+        for (size_t j = 1; j < n.kids.len; j++) {
+            Type *p = param_at(m, name, j - 1);
+            array_arg_check(w, callee, n.kids[j], p);
+            slice_from(w, n.kids[j], p, false);
+        }
     }
 
     // The name of declaration n that value v (after an =) is for, or
@@ -1211,7 +1231,14 @@ static {
             return;
         case ast.MEMBER:
             type_visit(w, n.kids[0]);
-            if (!w.print) dot_on_pointer(w, n);
+            if (!w.print) {
+                Type *xt = NULL;                         // (x.len: its type once)
+                if (is_len_member(w, n)) {
+                    xt = expr_type(w, n.kids[0]);
+                    if (array_len_rewrite(w, n, xt)) return;      // a.len: length.c-l
+                }
+                dot_on_pointer(w, n, xt);
+            }
             if (!w.print) swizzle_rewrite(w, n);     // v.x, v.zyx (std/vec)
             room_member(w, n);                       // h.alloc: maybe no room
             return;
@@ -1355,7 +1382,14 @@ static {
     // v[i], -v with T a std/vec vector; p.x with T a pointer).
     void note_open_op(Typer *w, ast.Node *n) {
         if (!w.open_snap || w.print) return;
-        if (n.kind == ast.MEMBER || n.kind == ast.INDEX) {
+        if (n.kind == ast.MEMBER && n.name != NO_TOKEN && str.eq(member_name(w, n.name), "len") &&
+            text.is_punct(&w.toks[n.op], ".")) {
+            // x.len with x a T or a T *: T may be an array (length.c-l)
+            Snap *s = &gen_of(w.f).snaps[w.open_snap - 1];
+            Type *t = w.in_generic ? expr_type(w, n.kids[0]) : NULL;
+            if (t && t.kind == TY_POINTER) t = t.elem;
+            if (t && real(t).kind == TY_PARAM) s.open_ops = true;
+        } else if (n.kind == ast.MEMBER || n.kind == ast.INDEX) {
             note_open(w, n.kids[0]);
         } else if (n.kind == ast.BINARY && n.kids.len == 2) {
             const text.Token *op = &w.toks[n.op];

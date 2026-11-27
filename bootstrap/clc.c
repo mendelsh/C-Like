@@ -2928,33 +2928,35 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str___Bool__
     static bool cl_module_ast_parse_params(cl_module_ast_Parser *p, cl_module_ast_Node *n, size_t open);
 #line 528 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_inner_expr(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t first, size_t last);
-#line 542 "clc/ast/parser.c-l"
+#line 543 "clc/ast/parser.c-l"
+    static bool cl_module_ast_after_type(cl_module_ast_Parser *p, size_t open);
+#line 570 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_array_size(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close);
-#line 554 "clc/ast/parser.c-l"
+#line 582 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_body_exprs(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close, bool is_enum);
-#line 603 "clc/ast/parser.c-l"
+#line 631 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_decl(cl_module_ast_Parser *p, size_t *pos, bool allow_func);
-#line 744 "clc/ast/parser.c-l"
+#line 772 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_expr_or_empty(cl_module_ast_Parser *p, size_t first, size_t last, size_t at);
-#line 750 "clc/ast/parser.c-l"
+#line 778 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_paren_expr(cl_module_ast_Parser *p, size_t *pos, const char *what);
-#line 771 "clc/ast/parser.c-l"
+#line 799 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_statement(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent);
-#line 780 "clc/ast/parser.c-l"
+#line 808 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_paren_expr(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent, const char *what);
-#line 788 "clc/ast/parser.c-l"
+#line 816 "clc/ast/parser.c-l"
     static bool cl_module_ast_add_expr(cl_module_ast_Parser *p, size_t first, size_t last, cl_module_ast_Node *parent);
-#line 798 "clc/ast/parser.c-l"
+#line 826 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_asm(cl_module_ast_Parser *p, size_t *pos);
-#line 827 "clc/ast/parser.c-l"
+#line 855 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_for(cl_module_ast_Parser *p, size_t *pos);
-#line 880 "clc/ast/parser.c-l"
+#line 908 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_define(const cl_module_text_Token *t);
-#line 891 "clc/ast/parser.c-l"
+#line 919 "clc/ast/parser.c-l"
     static size_t cl_module_ast_block_macro_call(cl_module_ast_Parser *p, size_t i);
-#line 906 "clc/ast/parser.c-l"
+#line 934 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_statement(cl_module_ast_Parser *p, size_t *pos);
-#line 1039 "clc/ast/parser.c-l"
+#line 1067 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_block(cl_module_ast_Parser *p, size_t *pos);
 #line 326 "std/map.c-l"
 _Bool cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **m, const cl_module_std_str_Str *key, const _Bool *value);
@@ -2974,17 +2976,17 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
     static inline void cl_module_std_map_passed_set__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
 #line 58 "std/map.c-l"
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
-#line 1063 "clc/ast/parser.c-l"
+#line 1091 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic(cl_module_ast_Parser *p, size_t *pos);
-#line 1161 "clc/ast/parser.c-l"
+#line 1189 "clc/ast/parser.c-l"
     static size_t cl_module_ast_parse_path(cl_module_ast_Parser *p, size_t j);
-#line 1175 "clc/ast/parser.c-l"
+#line 1203 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_import(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Kind kind);
-#line 1210 "clc/ast/parser.c-l"
+#line 1238 "clc/ast/parser.c-l"
     static _Bool cl_module_ast_uses_name(cl_module_ast_Parser *p, cl_module_ast_Node *n, slice__cl_module_std_str_Str names);
-#line 1224 "clc/ast/parser.c-l"
+#line 1252 "clc/ast/parser.c-l"
     static size_t cl_module_ast_struct_defined(cl_module_ast_Parser *p, cl_module_ast_Node *d);
-#line 1235 "clc/ast/parser.c-l"
+#line 1263 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_typedef_decl(cl_module_ast_Parser *p, cl_module_ast_Node *n);
 #line 3 "<clc slices>"
     slice__cl_module_std_str_Str slice_of__cl_module_std_str_Str(cl_module_std_str_Str *p, size_t n, size_t lo, size_t hi);
@@ -2994,19 +2996,19 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
     slice__const_size_t slice_const__size_t(slice__size_t s);
 #line 81 "std/mem.c-l"
     static inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n);
-#line 1244 "clc/ast/parser.c-l"
+#line 1272 "clc/ast/parser.c-l"
     static bool cl_module_ast_wrap_generic_items(cl_module_ast_Parser *p, cl_module_ast_Node *file, cl_module_ast_Node *line);
-#line 1305 "clc/ast/parser.c-l"
+#line 1333 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic_line(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *file);
-#line 1380 "clc/ast/parser.c-l"
+#line 1408 "clc/ast/parser.c-l"
     static bool cl_module_ast_parse_import_group(cl_module_ast_Parser *p, cl_module_ast_Node *file, size_t *pos);
-#line 1442 "clc/ast/parser.c-l"
+#line 1470 "clc/ast/parser.c-l"
     static bool cl_module_ast_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str w);
-#line 1451 "clc/ast/parser.c-l"
+#line 1479 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_file(cl_module_ast_Parser *p);
-#line 1554 "clc/ast/parser.c-l"
+#line 1582 "clc/ast/parser.c-l"
 bool cl_module_ast_is_type_word(const cl_module_text_Token *t);
-#line 1606 "clc/ast/parser.c-l"
+#line 1634 "clc/ast/parser.c-l"
 size_t cl_module_ast_declarator_name(cl_module_ast_Tokens toks, size_t first, size_t end);
 #line 261 "std/list.c-l"
 cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(cl_module_std_list_List__size_t__0__cl_module_std_heap_Heap l);
@@ -3024,7 +3026,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_ast_Cou
 #line 154 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
                      size_t *fp_off, size_t *counts_off);
-#line 1644 "clc/ast/parser.c-l"
+#line 1672 "clc/ast/parser.c-l"
 cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_ast_Tokens toks, slice__const_cl_module_std_str_Str types, cl_module_diag_Diags *d, cl_module_std_arena_Arena *mem);
 #line 48 "clc/ast/expr.c-l"
     // The precedence of token t as an operator between two values, or
@@ -5127,17 +5129,45 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str___Bool__
         return true;
     }
 #line 540 "clc/ast/parser.c-l"
+    // Is the [ at open after a type's words (int[4] a, char *[2] p,
+    // int[2][3] g: a size), not where a type starts ([int]pair p, static
+    // [int]pair p: a generic's types)?
+    static bool cl_module_ast_after_type(cl_module_ast_Parser *p, size_t open) {
+        if (open == 0) return false;
+        if (cl_module_ast_punct(p, open - 1, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) return true;
+        if (cl_module_ast_punct(p, open - 1, slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) {                   // int[2][3]: as its [ is; [T] [T]slice: no
+            size_t k = open - 1;
+            int depth = 0;
+            for (;;) {
+                if (cl_module_ast_punct(p, k, slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) depth++;
+                else if (cl_module_ast_punct(p, k, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && --depth == 0) return cl_module_ast_after_type(p, k);
+                if (k == 0) return false;
+                k--;
+            }
+        }
+        if (cl_module_ast_kind_at(p, open - 1) != cl_module_text_NAME) return false;
+        static const char *const words[] = {
+            "static", "extern", "typedef", "inline", "__inline", "register", "auto", "const",
+            "volatile", "restrict", "_Atomic", "_Thread_local", "thread_local", "constexpr",
+            "__extension__", "_Noreturn", "return", NULL,
+        };
+        for (size_t k = 0; words[k]; k++) {
+            if (cl_module_ast_word(p, open - 1, cl_module_std_str_from_c(words[k]))) return false;
+        }
+        return true;
+    }
+#line 568 "clc/ast/parser.c-l"
     // [ size ] at open (closed at close): its expression, unless it is [],
     // [[attribute]], [T]name (a generic type) or [..] (a slice type).
     static bool cl_module_ast_add_array_size(cl_module_ast_Parser *p, cl_module_ast_Node *decl, size_t open, size_t close) {
         if (close == open + 1 || cl_module_ast_punct(p, open + 1, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) ||
             (close == open + 2 && cl_module_ast_punct(p, open + 1, slice_of__const_char("..", sizeof("..") - 1, 0, SIZE_MAX))) ||      // int[..]
-            cl_module_ast_kind_at(p, close + 1) == cl_module_text_NAME) {
+            (cl_module_ast_kind_at(p, close + 1) == cl_module_text_NAME && !cl_module_ast_after_type(p, open))) {
             return true;
         }
         return cl_module_ast_add_inner_expr(p, decl, open + 1, close - 1);
     }
-#line 551 "clc/ast/parser.c-l"
+#line 579 "clc/ast/parser.c-l"
     // The expressions in a struct / union / enum body { ... } (open ..
     // close) of decl: enum values (A = 1 <<< 3), array sizes, bit field
     // widths, and the same in bodies inside it.
@@ -5180,7 +5210,7 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str___Bool__
         }
         return true;
     }
-#line 594 "clc/ast/parser.c-l"
+#line 622 "clc/ast/parser.c-l"
     // A declaration ending with ";", or (if allow_func) a function
     // definition: ... name(params) { body }.
     //
@@ -5292,9 +5322,9 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str___Bool__
                         m = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(m, '\0');
                         cl_module_ast_error_at(p, func_name, m.ptr);
                         { cl_module_ast_Node * cl_24926735146765970685_ret = (NULL);
-#line 699 "clc/ast/parser.c-l"
+#line 727 "clc/ast/parser.c-l"
                               m = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(m);
-#line 704 "clc/ast/parser.c-l"
+#line 732 "clc/ast/parser.c-l"
 return cl_24926735146765970685_ret; }
                     }
                     cl_module_ast_Node *func = cl_module_ast_new_node(p, cl_module_ast_FUNC, start, close);
@@ -5330,7 +5360,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return decl;
     }
-#line 740 "clc/ast/parser.c-l"
+#line 768 "clc/ast/parser.c-l"
     // --- statements ---
 
     // The expression first..last, or an EMPTY node at `at` if there are
@@ -5339,7 +5369,7 @@ return cl_24926735146765970685_ret; }
         if (first > last) return cl_module_ast_new_node(p, cl_module_ast_EMPTY, at, at);
         return cl_module_ast_parse_expr_range(p, first, last);
     }
-#line 749 "clc/ast/parser.c-l"
+#line 777 "clc/ast/parser.c-l"
     // "( expression )" at *pos: the condition of if / while.
     static cl_module_ast_Node *cl_module_ast_parse_paren_expr(cl_module_ast_Parser *p, size_t *pos, const char *what) {
         size_t open = *pos;
@@ -5360,7 +5390,7 @@ return cl_24926735146765970685_ret; }
         *pos = close + 1;
         return cl_module_ast_parse_expr_range(p, open + 1, close - 1);
     }
-#line 770 "clc/ast/parser.c-l"
+#line 798 "clc/ast/parser.c-l"
     // The statement at *pos, added to parent. false on an error.
     static bool cl_module_ast_add_statement(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent) {
         cl_module_ast_Node *s = cl_module_ast_parse_statement(p, pos);
@@ -5369,7 +5399,7 @@ return cl_24926735146765970685_ret; }
         if (s->last > parent->last) parent->last = s->last;
         return true;
     }
-#line 779 "clc/ast/parser.c-l"
+#line 807 "clc/ast/parser.c-l"
     // ( expression ) at *pos, added to parent. false on an error.
     static bool cl_module_ast_add_paren_expr(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *parent, const char *what) {
         cl_module_ast_Node *e = cl_module_ast_parse_paren_expr(p, pos, what);
@@ -5377,7 +5407,7 @@ return cl_24926735146765970685_ret; }
         cl_module_ast_add_kid(p, parent, e);
         return true;
     }
-#line 787 "clc/ast/parser.c-l"
+#line 815 "clc/ast/parser.c-l"
     // first..last as an expression, added to parent. false on an error.
     static bool cl_module_ast_add_expr(cl_module_ast_Parser *p, size_t first, size_t last, cl_module_ast_Node *parent) {
         cl_module_ast_Node *e = cl_module_ast_parse_expr_range(p, first, last);
@@ -5385,7 +5415,7 @@ return cl_24926735146765970685_ret; }
         cl_module_ast_add_kid(p, parent, e);
         return true;
     }
-#line 795 "clc/ast/parser.c-l"
+#line 823 "clc/ast/parser.c-l"
     // __asm__ volatile ("template" : "=r"(out) : "r"(in) : "cc");  (gcc's,
     // clang's inline asm) kids: the operands' expressions (out, in),
     // typed and renamed as any; the rest is written as it is.
@@ -5416,7 +5446,7 @@ return cl_24926735146765970685_ret; }
         *pos = close + 2;
         return n;
     }
-#line 826 "clc/ast/parser.c-l"
+#line 854 "clc/ast/parser.c-l"
     // for ( init ; condition ; step ) body
     static cl_module_ast_Node *cl_module_ast_parse_for(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos + 1;
@@ -5469,7 +5499,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return n;
     }
-#line 879 "clc/ast/parser.c-l"
+#line 907 "clc/ast/parser.c-l"
     // Is t a #define line?
     static bool cl_module_ast_is_define(const cl_module_text_Token *t) {
         if (t->kind != cl_module_text_DIRECTIVE) return false;
@@ -5479,7 +5509,7 @@ return cl_24926735146765970685_ret; }
         return s.len - i > 6 && memcmp(s.ptr + i, "define", 6) == 0 &&
                (s.ptr[i + 6] == ' ' || s.ptr[i + 6] == '\t');
     }
-#line 889 "clc/ast/parser.c-l"
+#line 917 "clc/ast/parser.c-l"
     // NAME( ... ) at i with a block among its arguments and no ; after
     // it: the ) (else NO_TOKEN).
     static size_t cl_module_ast_block_macro_call(cl_module_ast_Parser *p, size_t i) {
@@ -5495,7 +5525,7 @@ return cl_24926735146765970685_ret; }
         }
         return SIZE_MAX;
     }
-#line 905 "clc/ast/parser.c-l"
+#line 933 "clc/ast/parser.c-l"
     // One statement.
     static cl_module_ast_Node *cl_module_ast_parse_statement(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos;
@@ -5629,7 +5659,7 @@ return cl_24926735146765970685_ret; }
         *pos = i;
         return n;
     }
-#line 1039 "clc/ast/parser.c-l"
+#line 1067 "clc/ast/parser.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_block(cl_module_ast_Parser *p, size_t *pos) {
         size_t open = *pos;
         size_t close = cl_module_ast_match_group(p, open);
@@ -5765,7 +5795,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i) {
         m->bits[i >> 6].used |= 1ull << (i & 63);
     }
-#line 1059 "clc/ast/parser.c-l"
+#line 1087 "clc/ast/parser.c-l"
     // --- the file ---
 
     // [T] T max(T a, T b) { ... }   (only at the top level of a file)
@@ -5865,7 +5895,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
         *pos = i;
         return g;
     }
-#line 1159 "clc/ast/parser.c-l"
+#line 1187 "clc/ast/parser.c-l"
     // A module path at token j: name, or name/name/... (on one line). Its
     // last name's token, or NO_TOKEN after an error.
     static size_t cl_module_ast_parse_path(cl_module_ast_Parser *p, size_t j) {
@@ -5879,7 +5909,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
         }
         return j;
     }
-#line 1173 "clc/ast/parser.c-l"
+#line 1201 "clc/ast/parser.c-l"
     // #import name  #import name as alias  #module name   (only at the
     // top level; the line ends it, no ;)
     static cl_module_ast_Node *cl_module_ast_parse_import(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Kind kind) {
@@ -5914,7 +5944,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
         *pos = end + 1;
         return n;
     }
-#line 1208 "clc/ast/parser.c-l"
+#line 1236 "clc/ast/parser.c-l"
     // Does item n have a name token with one of these texts (a field,
     // x.Type, doesn't count)?
     static _Bool cl_module_ast_uses_name(cl_module_ast_Parser *p, cl_module_ast_Node *n, slice__cl_module_std_str_Str names) {
@@ -5928,7 +5958,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
         }
         return false;
     }
-#line 1222 "clc/ast/parser.c-l"
+#line 1250 "clc/ast/parser.c-l"
     // The struct / union defined by declaration d (struct List { ... }):
     // its name's token, or NO_TOKEN.
     static size_t cl_module_ast_struct_defined(cl_module_ast_Parser *p, cl_module_ast_Node *d) {
@@ -5940,7 +5970,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
         }
         return SIZE_MAX;
     }
-#line 1234 "clc/ast/parser.c-l"
+#line 1262 "clc/ast/parser.c-l"
     // Is declaration n a typedef of one name (typedef T *ptr_to;)?
     static bool cl_module_ast_is_typedef_decl(cl_module_ast_Parser *p, cl_module_ast_Node *n) {
         return n->names.len == 1 && cl_module_ast_word(p, n->first, slice_of__const_char("typedef", sizeof("typedef") - 1, 0, SIZE_MAX));
@@ -5967,7 +5997,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
     static inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(size_t));
 }
-#line 1239 "clc/ast/parser.c-l"
+#line 1267 "clc/ast/parser.c-l"
     // #generic Type: every function and struct of the module that uses
     // Type (or a struct that does, like List) becomes generic, as if
     // written with [Type] in front: wrapped in a GENERIC_DEF
@@ -6032,7 +6062,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
         }
         return ok;
     }
-#line 1304 "clc/ast/parser.c-l"
+#line 1332 "clc/ast/parser.c-l"
     // #generic Type, Other   (right after #module; the line ends it)
     static cl_module_ast_Node *cl_module_ast_parse_generic_line(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *file) {
         size_t i = *pos;
@@ -6102,7 +6132,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
         *pos = n->last + 1;
         return n;
     }
-#line 1374 "clc/ast/parser.c-l"
+#line 1402 "clc/ast/parser.c-l"
     // #import (
     //     vec
     //     bitset as bs
@@ -6168,7 +6198,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
         *pos = i + 1;
         return true;
     }
-#line 1440 "clc/ast/parser.c-l"
+#line 1468 "clc/ast/parser.c-l"
     // Is t c-like's #word (#module, #import; "# import" too)? The lexer
     // makes these one name token when a name follows.
     static bool cl_module_ast_is_hash(const cl_module_text_Token *t, cl_module_std_str_Str w) {
@@ -6178,7 +6208,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
         while (i < s.len && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
         return cl_module_std_str_eq(slice_part__const_char(s, i, SIZE_MAX), w);
     }
-#line 1450 "clc/ast/parser.c-l"
+#line 1478 "clc/ast/parser.c-l"
     // The whole file (tokens from 0 to the END).
     static cl_module_ast_Node *cl_module_ast_parse_file(cl_module_ast_Parser *p) {
         size_t last = p->toks.len - 1;          // the END token
@@ -6279,7 +6309,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
         }
         return file;
     }
-#line 1553 "clc/ast/parser.c-l"
+#line 1581 "clc/ast/parser.c-l"
 // Is t a word like int, const, struct, static, typedef, __attribute__?
 bool cl_module_ast_is_type_word(const cl_module_text_Token *t) {
     if (t->kind != cl_module_text_NAME || t->text.len < 3) return false;
@@ -6327,7 +6357,7 @@ bool cl_module_ast_is_type_word(const cl_module_text_Token *t) {
     }
     return cl_module_ast_in_words(t->text, words);
 }
-#line 1601 "clc/ast/parser.c-l"
+#line 1629 "clc/ast/parser.c-l"
 // The name declared in toks[first .. end-1], one part of a declaration
 // (between commas), or NO_TOKEN:
 //     int x[10]  -> x        struct node *next -> next
@@ -6423,7 +6453,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str___Bool__hash_eq_cl
     *counts_off = *fp_off + cap;
     return *counts_off + cap;
 }
-#line 1641 "clc/ast/parser.c-l"
+#line 1669 "clc/ast/parser.c-l"
 // The tree of a file's tokens (the last one is END), its nodes in *mem;
 // NULL on an error (in d). types: more type names the parser should
 // know, like bitset.t from an imported module.
@@ -6449,7 +6479,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(&(p.extra_types), &key, &yes);
     }
     { cl_module_ast_Node *cl_24926735146765970685_ret = (cl_module_ast_parse_file(&p));
-#line 1654 "clc/ast/parser.c-l"
+#line 1682 "clc/ast/parser.c-l"
           {
         p.typedefs = cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(p.typedefs);
         p.param_typedef = cl_module_std_list_free___Bool__0__cl_module_std_heap_Heap(p.param_typedef);
@@ -6457,7 +6487,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_std_map_free__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(p.extra_types);
         cl_module_std_map_free__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(p.generic_structs);
     }
-#line 1666 "clc/ast/parser.c-l"
+#line 1694 "clc/ast/parser.c-l"
 return cl_24926735146765970685_ret; }
 }
 
@@ -16103,6 +16133,33 @@ return cl_24926735146765970685_ret; }
 /* #import program */
 #line 26 "clc/types/kind.c-l"
 #include <string.h>
+#line 1 "clc/types/length.c-l"
+// .len of an array whose length clc knows, and parameters written int[4] a:
+//
+//     int[4] a;      a.len       (sizeof(a) / sizeof(a)[0]): a constant,
+//     struct P { int[3] xyz; };  p.xyz.len   nothing stored
+//     void f(int[4] a) { a.len }  ((size_t)(4)): a is a pointer in C, its
+//                                 length as written
+//     f(small)                    checked here: small (an array) has at
+//                                 least 4; a pointer or a slice: an error
+//     void g(int a[4]) { a.len }  an error: C's own form, a pointer
+/* #module types */
+#line 12 "clc/types/length.c-l"
+/* #import std/str */
+#line 13 "clc/types/length.c-l"
+/* #import text */
+#line 14 "clc/types/length.c-l"
+/* #import ast */
+#line 15 "clc/types/length.c-l"
+/* #import program */
+#line 16 "clc/types/length.c-l"
+/* #import platform */
+#line 17 "clc/types/length.c-l"
+#include <stdio.h>
+#line 18 "clc/types/length.c-l"
+#include <stdlib.h>
+#line 19 "clc/types/length.c-l"
+#include <string.h>
 #line 1 "clc/types/print.c-l"
 // The printer: a tree and a name -> C (int (*p)[3]), or the way it was
 // written, or in words ("pointer to int").
@@ -16197,7 +16254,7 @@ return cl_24926735146765970685_ret; }
 //   - [int]nope(...)          nope is not a generic function
 //   - [int, long]max(...)     max takes 1 type
 //   - &max                    max is generic: write which version
-//   - int[..] s               write int s[..]
+//   - int[4] a[2]             sizes on both sides of the name
 // A node with c-like types (a slice, a generic struct, a generic's T) is
 // marked ast.CLIKE: the emitter writes it from its trees. The versions
 // those types need are made here: [int]pair, int[..], [int]max.
@@ -16822,7 +16879,7 @@ typedef slice__cl_module_types_Snap cl_module_std_list_List__cl_module_types_Sna
         size_t cap;
         
     };
-#line 1375 "clc/types/rewrites.c-l"
+#line 1409 "clc/types/rewrites.c-l"
     // A node's marks before a version's typing (put back after it).
     struct cl_module_types_NodeWas {
         cl_module_ast_Node *n;
@@ -16930,8 +16987,11 @@ struct cl_module_types_Type {
                              // struct with no tag: NO_TOKEN); PARAM: the T
                              // in the generic's [ ]
     const char *text;        // a made BASE's name: "size_t" (or NULL)
+    // POINTER: a parameter written int[4] a (a pointer in C): that array,
+    // its length a.len (info.c-l's read_param_decayed); or NULL
+    const cl_module_types_Type *len_from;
 };
-#line 131 "clc/types/tree.c-l"
+#line 134 "clc/types/tree.c-l"
 // A declaration: static const char *names[3], n = 2;
 struct cl_module_types_TyDecl {
     cl_module_program_File *file;
@@ -16941,7 +17001,7 @@ struct cl_module_types_TyDecl {
                              // const char)
     cl_module_types_TyNames names;           // each name with its tree
 };
-#line 271 "clc/types/tree.c-l"
+#line 274 "clc/types/tree.c-l"
     // --- the reader ---
 
     struct cl_module_types_Reader {
@@ -16950,7 +17010,7 @@ struct cl_module_types_TyDecl {
         cl_module_ast_Node *generic;       // its type names are types (T), or NULL
         bool failed;             // something clc can't read
     };
-#line 302 "clc/types/tree.c-l"
+#line 305 "clc/types/tree.c-l"
     // Where a declarator is read, which decides what a ( with no name
     // before it is: the declarator in ( ), or a function's parameters.
     enum cl_module_types_Ctx {
@@ -17104,7 +17164,7 @@ struct cl_module_types_Gen {
         size_t cap;
         
     };
-#line 619 "clc/types/versions.c-l"
+#line 604 "clc/types/versions.c-l"
     struct cl_module_types_Expand {
         cl_module_program_File *f;             // the file that gets the versions
         cl_module_program_File *o;             // the generic's file
@@ -17291,26 +17351,26 @@ cl_module_std_list_List__cl_module_types_Var__0__cl_module_std_heap_Heap cl_modu
     slice__cl_module_ast_Node_p slice_of__cl_module_ast_Node_p(cl_module_ast_Node **p, size_t n, size_t lo, size_t hi);
 #line 1032 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_expr_type(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1207 "clc/types/check.c-l"
+#line 1211 "clc/types/check.c-l"
     static bool cl_module_types_has_address(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1225 "clc/types/check.c-l"
+#line 1229 "clc/types/check.c-l"
     static cl_module_std_str_Str cl_module_types_tok_text(cl_module_types_Typer *w, size_t i);
-#line 1239 "clc/types/check.c-l"
+#line 1243 "clc/types/check.c-l"
     static void cl_module_types_tw_store(cl_module_types_Typer *w, size_t i, char *s);
-#line 1252 "clc/types/check.c-l"
+#line 1256 "clc/types/check.c-l"
     static void cl_module_types_keep_c_name(cl_module_program_File *f, size_t i);
-#line 1260 "clc/types/check.c-l"
+#line 1264 "clc/types/check.c-l"
     static void cl_module_types_tw_wrap(cl_module_types_Typer *w, size_t i, cl_module_std_str_Str before, cl_module_std_str_Str after);
-#line 1270 "clc/types/check.c-l"
+#line 1274 "clc/types/check.c-l"
     static void cl_module_types_tw_set(cl_module_types_Typer *w, size_t i, cl_module_std_str_Str s);
-#line 1275 "clc/types/check.c-l"
+#line 1279 "clc/types/check.c-l"
     static void cl_module_types_expr_text(cl_module_types_Typer *w, cl_module_ast_Node *n, char *buf, size_t size);
-#line 1302 "clc/types/check.c-l"
+#line 1306 "clc/types/check.c-l"
     static bool cl_module_types_start_call(cl_module_types_Typer *w, cl_module_program_File *m, cl_module_std_str_Str cname, cl_module_types_Type *pt, cl_module_std_str_Str nt, cl_module_ast_Node *x,
                     cl_module_types_Type *xt, size_t err_tok, const char *use, cl_module_std_str_Str lead);
-#line 1390 "clc/types/check.c-l"
+#line 1394 "clc/types/check.c-l"
     static _Bool cl_module_types_call_target(cl_module_types_Typer *w, cl_module_program_File *m, cl_module_ast_Node *func, cl_module_ast_Node *gdef, cl_module_std_str_Str nt, slice__cl_module_ast_Node_p args, size_t err_tok, cl_module_std_str_Buf *cname, cl_module_types_Type **pt);
-#line 1420 "clc/types/check.c-l"
+#line 1424 "clc/types/check.c-l"
     static _Bool cl_module_types_returns_param(slice__cl_module_text_Token toks, cl_module_ast_Node *n, cl_module_std_str_Str p, size_t *count);
 #line 216 "std/map.c-l"
 int *cl_module_std_map_get_ptr__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena(const cl_module_std_map_Map__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena *m, cl_module_ast_Node *const *key);
@@ -17345,21 +17405,21 @@ static size_t cl_module_std_map_block_size__cl_module_ast_Node_p__int__hash_eq_c
 #line 154 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
                      size_t *fp_off, size_t *counts_off);
-#line 1436 "clc/types/check.c-l"
+#line 1440 "clc/types/check.c-l"
     static bool cl_module_types_returns_first_param(cl_module_program_File *g, cl_module_ast_Node *func);
-#line 1451 "clc/types/check.c-l"
+#line 1455 "clc/types/check.c-l"
     static void cl_module_types_receiver_call(cl_module_types_Typer *w, cl_module_ast_Node *call);
-#line 1547 "clc/types/check.c-l"
+#line 1551 "clc/types/check.c-l"
     static void cl_module_types_operator_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1643 "clc/types/check.c-l"
+#line 1647 "clc/types/check.c-l"
     static bool cl_module_types_vec_loaded();
-#line 1664 "clc/types/check.c-l"
+#line 1668 "clc/types/check.c-l"
     static bool cl_module_types_vec_type(const cl_module_types_Type *t, size_t *count, cl_module_types_Type **elem);
-#line 1683 "clc/types/check.c-l"
+#line 1687 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_vec_generic(const cl_module_types_Type *t);
-#line 1688 "clc/types/check.c-l"
-    static cl_module_types_Type *cl_module_types_mat_generic(const cl_module_types_Type *t);
 #line 1692 "clc/types/check.c-l"
+    static cl_module_types_Type *cl_module_types_mat_generic(const cl_module_types_Type *t);
+#line 1696 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_std_vec_generic(const cl_module_types_Type *t, const char *name, size_t nargs);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl_module_std_list_push__cl_module_types_Type_p__0__cl_module_std_arena_Arena(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena l, cl_module_types_Type *x);
@@ -17375,59 +17435,59 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
     static cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl_module_std_list_set_cap__cl_module_types_Type_p__0__cl_module_std_arena_Arena(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_arena_Arena *cl_module_std_list_alloc_of__cl_module_types_Type_p__0__cl_module_std_arena_Arena(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena l);
-#line 1709 "clc/types/check.c-l"
+#line 1713 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_std_vec_type(const cl_module_types_Type *like, const char *name, slice__cl_module_types_Type_p args);
-#line 1723 "clc/types/check.c-l"
+#line 1727 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_mat_column(const cl_module_types_Type *m);
-#line 1731 "clc/types/check.c-l"
+#line 1735 "clc/types/check.c-l"
     static size_t cl_module_types_swizzle_of(cl_module_std_str_Str name, size_t count, size_t at[4]);
-#line 1748 "clc/types/check.c-l"
+#line 1752 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_small_vec(const cl_module_types_Type *vt, size_t k, cl_module_types_Type *elem);
-#line 1773 "clc/types/check.c-l"
+#line 1777 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_swizzle_member(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *x, size_t at[4], size_t *k, cl_module_types_Type **elem);
-#line 1787 "clc/types/check.c-l"
+#line 1791 "clc/types/check.c-l"
     static void cl_module_types_swizzle_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1846 "clc/types/check.c-l"
+#line 1850 "clc/types/check.c-l"
     static void cl_module_types_swizzle_mark_place(cl_module_types_Typer *w, cl_module_ast_Node *place);
-#line 1859 "clc/types/check.c-l"
+#line 1863 "clc/types/check.c-l"
     static bool cl_module_types_swizzle_assign(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1954 "clc/types/check.c-l"
+#line 1958 "clc/types/check.c-l"
     static void cl_module_types_swizzle_place_error(cl_module_types_Typer *w, cl_module_ast_Node *place, size_t err_tok);
 #line 8 "<clc slices>"
     slice__cl_module_types_Type_p slice_part__cl_module_types_Type_p(slice__cl_module_types_Type_p s, size_t lo, size_t hi);
-#line 1970 "clc/types/check.c-l"
+#line 1974 "clc/types/check.c-l"
     static bool cl_module_types_vec_call(cl_module_types_Typer *w, const char *fn, cl_module_types_Type *vt, size_t first, size_t last, const char *open);
-#line 1976 "clc/types/check.c-l"
+#line 1980 "clc/types/check.c-l"
     static _Bool cl_module_types_vec_call_types(cl_module_types_Typer *w, const char *fn, cl_module_types_Type *like, slice__cl_module_types_Type_p types, size_t first, size_t last, const char *open);
-#line 1997 "clc/types/check.c-l"
+#line 2001 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_mat_op_type(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2027 "clc/types/check.c-l"
+#line 2031 "clc/types/check.c-l"
     static bool cl_module_types_number_side(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_ast_Node *num, cl_module_types_Type *nt, cl_module_types_Type *elem, const char *as,
                      const char *bs);
-#line 2051 "clc/types/check.c-l"
+#line 2055 "clc/types/check.c-l"
     static bool cl_module_types_same_elem(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *x, cl_module_types_Type *y, cl_module_types_Type *at, cl_module_types_Type *bt, const char *as,
                    const char *bs);
-#line 2071 "clc/types/check.c-l"
+#line 2075 "clc/types/check.c-l"
     static bool cl_module_types_same_size(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *x, cl_module_types_Type *y, const char *what);
-#line 2093 "clc/types/check.c-l"
+#line 2097 "clc/types/check.c-l"
     static bool cl_module_types_mat_operator(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2254 "clc/types/check.c-l"
+#line 2258 "clc/types/check.c-l"
     static bool cl_module_types_op_is_set(cl_module_std_str_Str op);
-#line 2261 "clc/types/check.c-l"
+#line 2265 "clc/types/check.c-l"
     static const char *cl_module_types_vec_op_name(cl_module_std_str_Str op);
-#line 2276 "clc/types/check.c-l"
+#line 2280 "clc/types/check.c-l"
     static bool cl_module_types_whole_only(const char *name);
-#line 2283 "clc/types/check.c-l"
+#line 2287 "clc/types/check.c-l"
     static bool cl_module_types_whole_elem(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *elem);
-#line 2297 "clc/types/check.c-l"
+#line 2301 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_vec_op_type(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2324 "clc/types/check.c-l"
+#line 2328 "clc/types/check.c-l"
     static void cl_module_types_vec_operator(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2473 "clc/types/check.c-l"
-    static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2493 "clc/types/check.c-l"
+#line 2478 "clc/types/check.c-l"
+    static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *xt);
+#line 2498 "clc/types/check.c-l"
     static void cl_module_types_generic_call_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 2518 "clc/types/check.c-l"
+#line 2523 "clc/types/check.c-l"
 bool cl_module_types_receiver_target(cl_module_types_Type *xt, cl_module_std_str_Str name, cl_module_std_str_Buf *cname, cl_module_types_Type **pt, bool *gives_back);
 #line 45 "clc/types/ctypes.c-l"
     static inline cl_module_types_CType cl_module_types_make(cl_module_types_Base b);
@@ -18104,7 +18164,7 @@ bool cl_module_types_has_field(const cl_module_types_Type *t, cl_module_std_str_
 void cl_module_types_type_text(const cl_module_types_Type *t, cl_module_std_str_Buf *out);
 #line 935 "clc/types/info.c-l"
 void cl_module_types_c_spelling(const cl_module_types_Type *t, cl_module_std_str_Buf *out);
-#line 942 "clc/types/info.c-l"
+#line 943 "clc/types/info.c-l"
 cl_module_types_Type *cl_module_types_read_param_decayed(cl_module_program_File *g, size_t first, size_t end);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_FieldOf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap l, cl_module_types_FieldOf x);
@@ -18126,6 +18186,9 @@ cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_
     static const char *cl_module_types_cur_text(cl_module_types_Typer *w, size_t i);
 #line 70 "clc/types/iter.c-l"
     static bool cl_module_types_is_field_call(cl_module_types_Typer *w, cl_module_ast_Node *n, const char *name);
+#line 85 "clc/types/iter.c-l"
+    static void cl_module_types_iter_decls(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_std_str_Str tn, cl_module_std_str_Str words, cl_module_std_str_Str before,
+                    cl_module_std_str_Str after, cl_module_types_IterCopy *c, size_t first);
 #line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_FieldOf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap l);
 #line 261 "std/list.c-l"
@@ -18178,9 +18241,9 @@ cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap cl_
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_IterCopy__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_IterCopy__0__cl_module_std_heap_Heap l);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_IterUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap l);
-#line 84 "clc/types/iter.c-l"
+#line 120 "clc/types/iter.c-l"
 bool cl_module_types_field_iter_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 173 "clc/types/iter.c-l"
+#line 223 "clc/types/iter.c-l"
 bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 31 "clc/types/kind.c-l"
     static bool cl_module_types_has_param(const cl_module_types_Type *t);
@@ -18202,6 +18265,24 @@ bool cl_module_types_type_kind_call(cl_module_types_Typer *w, cl_module_ast_Node
 bool cl_module_types_open_fold(cl_module_ast_Node *c);
 #line 201 "clc/types/kind.c-l"
 int cl_module_types_const_cond(cl_module_types_Typer *w, cl_module_ast_Node *c);
+#line 25 "clc/types/length.c-l"
+    static long long cl_module_types_written_len(const cl_module_types_Type *arr);
+#line 40 "clc/types/length.c-l"
+    static void cl_module_types_len_text(cl_module_types_Typer *w, const cl_module_types_Type *arr, cl_module_std_str_Buf *b);
+#line 48 "clc/types/length.c-l"
+    static bool cl_module_types_is_len(cl_module_types_Typer *w, cl_module_ast_Node *n);
+#line 58 "clc/types/length.c-l"
+static int cl_module_types_len_kind(const cl_module_types_Type *t, const cl_module_types_Type *r);
+#line 69 "clc/types/length.c-l"
+cl_module_types_Type *cl_module_types_array_len_type(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *t);
+#line 78 "clc/types/length.c-l"
+bool cl_module_types_is_len_member(cl_module_types_Typer *w, cl_module_ast_Node *n);
+#line 87 "clc/types/length.c-l"
+bool cl_module_types_array_len_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *xt);
+#line 129 "clc/types/length.c-l"
+bool cl_module_types_param_len_text(cl_module_types_Typer *w, const cl_module_types_Type *xt, cl_module_std_str_Buf *b);
+#line 139 "clc/types/length.c-l"
+void cl_module_types_array_arg_check(cl_module_types_Typer *w, cl_module_ast_Node *callee, cl_module_ast_Node *arg, const cl_module_types_Type *param);
 #line 57 "clc/types/print.c-l"
     static bool cl_module_types_token_text(cl_module_program_File *f, size_t i, int flags, cl_module_std_str_Str *out);
 #line 77 "clc/types/print.c-l"
@@ -18297,51 +18378,51 @@ void cl_module_types_describe(const cl_module_types_Type *t, cl_module_std_str_B
     static bool cl_module_types_slice_place(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 436 "clc/types/rewrites.c-l"
     static void cl_module_types_slice_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 505 "clc/types/rewrites.c-l"
+#line 511 "clc/types/rewrites.c-l"
     static void cl_module_types_slice_from(cl_module_types_Typer *w, cl_module_ast_Node *arg, cl_module_types_Type *st, bool brace);
-#line 588 "clc/types/rewrites.c-l"
+#line 603 "clc/types/rewrites.c-l"
     static void cl_module_types_slice_from_list(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *st);
-#line 648 "clc/types/rewrites.c-l"
+#line 663 "clc/types/rewrites.c-l"
     static bool cl_module_types_vec_list_braces(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *t);
-#line 695 "clc/types/rewrites.c-l"
+#line 710 "clc/types/rewrites.c-l"
     static bool cl_module_types_value_count(const cl_module_types_Type *t, size_t *k);
-#line 714 "clc/types/rewrites.c-l"
+#line 729 "clc/types/rewrites.c-l"
     static void cl_module_types_list_slices(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *t);
-#line 758 "clc/types/rewrites.c-l"
+#line 773 "clc/types/rewrites.c-l"
     static void cl_module_types_typed_list(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *t);
-#line 786 "clc/types/rewrites.c-l"
+#line 801 "clc/types/rewrites.c-l"
     static void cl_module_types_list_args(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 850 "clc/types/rewrites.c-l"
+#line 865 "clc/types/rewrites.c-l"
     static cl_module_types_Type *cl_module_types_param_at(cl_module_program_File *g, size_t name, size_t j);
-#line 868 "clc/types/rewrites.c-l"
+#line 883 "clc/types/rewrites.c-l"
     static void cl_module_types_slice_args(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 895 "clc/types/rewrites.c-l"
+#line 915 "clc/types/rewrites.c-l"
     static size_t cl_module_types_value_name(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_ast_Node *v);
-#line 905 "clc/types/rewrites.c-l"
+#line 925 "clc/types/rewrites.c-l"
     static void cl_module_types_slice_decl_values(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 922 "clc/types/rewrites.c-l"
+#line 942 "clc/types/rewrites.c-l"
     static bool cl_module_types_is_compound_assign(const cl_module_text_Token *op);
-#line 934 "clc/types/rewrites.c-l"
+#line 954 "clc/types/rewrites.c-l"
     static bool cl_module_types_may_take_no_room(cl_module_types_Typer *w, cl_module_types_Type *t);
-#line 945 "clc/types/rewrites.c-l"
+#line 965 "clc/types/rewrites.c-l"
     static void cl_module_types_room_member(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 955 "clc/types/rewrites.c-l"
+#line 975 "clc/types/rewrites.c-l"
     static void cl_module_types_room_list(cl_module_types_Typer *w, cl_module_ast_Node *items, cl_module_types_Type *st);
-#line 1010 "clc/types/rewrites.c-l"
+#line 1030 "clc/types/rewrites.c-l"
     static void cl_module_types_want_decl_values(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1023 "clc/types/rewrites.c-l"
+#line 1043 "clc/types/rewrites.c-l"
     static void cl_module_types_want_args(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1042 "clc/types/rewrites.c-l"
+#line 1062 "clc/types/rewrites.c-l"
     static void cl_module_types_want_generic_args(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1091 "clc/types/rewrites.c-l"
+#line 1111 "clc/types/rewrites.c-l"
     static bool cl_module_types_is_value(cl_module_ast_Node *n);
-#line 1097 "clc/types/rewrites.c-l"
+#line 1117 "clc/types/rewrites.c-l"
     static void cl_module_types_print_expr_type(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1113 "clc/types/rewrites.c-l"
+#line 1133 "clc/types/rewrites.c-l"
     static void cl_module_types_type_visit(cl_module_types_Typer *w, cl_module_ast_Node *n);
-#line 1123 "clc/types/rewrites.c-l"
+#line 1143 "clc/types/rewrites.c-l"
     static void cl_module_types_visit_kids(cl_module_types_Typer *w, cl_module_ast_Node *n, size_t from);
-#line 1127 "clc/types/rewrites.c-l"
+#line 1147 "clc/types/rewrites.c-l"
     static void cl_module_types_type_visit_node(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_Snap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap l, cl_module_types_Snap x);
@@ -18357,11 +18438,11 @@ cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_mod
     static cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_Snap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_Snap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap l);
-#line 1330 "clc/types/rewrites.c-l"
+#line 1357 "clc/types/rewrites.c-l"
     static bool cl_module_types_snap(cl_module_program_File *f, cl_module_ast_Node *def);
-#line 1346 "clc/types/rewrites.c-l"
+#line 1373 "clc/types/rewrites.c-l"
     static void cl_module_types_note_open(cl_module_types_Typer *w, cl_module_ast_Node *k);
-#line 1356 "clc/types/rewrites.c-l"
+#line 1383 "clc/types/rewrites.c-l"
     static void cl_module_types_note_open_op(cl_module_types_Typer *w, cl_module_ast_Node *n);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap l, cl_module_types_NodeWas x);
@@ -18371,100 +18452,102 @@ static inline cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std
 cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap l, size_t n);
-#line 1383 "clc/types/rewrites.c-l"
+#line 1417 "clc/types/rewrites.c-l"
     static void cl_module_types_nodes_were(cl_module_ast_Node *n, cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap *out);
-#line 1389 "clc/types/rewrites.c-l"
+#line 1423 "clc/types/rewrites.c-l"
     static cl_module_types_Snap *cl_module_types_snap_of(cl_module_program_File *f, cl_module_ast_Node *def);
 #line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap l);
-#line 1403 "clc/types/rewrites.c-l"
+#line 1437 "clc/types/rewrites.c-l"
 bool cl_module_types_type_version(cl_module_program_File *f, size_t i);
-#line 1463 "clc/types/rewrites.c-l"
+#line 1497 "clc/types/rewrites.c-l"
 void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Buf *out);
 #line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_IterUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap l);
-#line 1486 "clc/types/rewrites.c-l"
+#line 1520 "clc/types/rewrites.c-l"
 bool cl_module_types_type_rewrites(cl_module_program_File *f);
-#line 146 "clc/types/tree.c-l"
+#line 149 "clc/types/tree.c-l"
     static void *cl_module_types_alloc(size_t n);
-#line 157 "clc/types/tree.c-l"
+#line 160 "clc/types/tree.c-l"
     static unsigned cl_module_types_storage_flag(const cl_module_text_Token *t);
-#line 174 "clc/types/tree.c-l"
+#line 177 "clc/types/tree.c-l"
     static unsigned cl_module_types_qual_flag(const cl_module_text_Token *t);
-#line 187 "clc/types/tree.c-l"
+#line 190 "clc/types/tree.c-l"
     static bool cl_module_types_is_attr_word(const cl_module_text_Token *t);
-#line 196 "clc/types/tree.c-l"
+#line 199 "clc/types/tree.c-l"
     static bool cl_module_types_is_typeof_word(const cl_module_text_Token *t);
-#line 203 "clc/types/tree.c-l"
+#line 206 "clc/types/tree.c-l"
     static bool cl_module_types_is_builtin(const cl_module_text_Token *t);
-#line 212 "clc/types/tree.c-l"
+#line 215 "clc/types/tree.c-l"
     static size_t cl_module_types_match_in(slice__const_cl_module_text_Token toks, size_t open, size_t end);
-#line 222 "clc/types/tree.c-l"
+#line 225 "clc/types/tree.c-l"
     static size_t cl_module_types_next_comma(slice__const_cl_module_text_Token toks, size_t i, size_t end);
-#line 233 "clc/types/tree.c-l"
+#line 236 "clc/types/tree.c-l"
     static bool cl_module_types_is_bare_attr_word(const cl_module_text_Token *t);
-#line 246 "clc/types/tree.c-l"
+#line 249 "clc/types/tree.c-l"
     static size_t cl_module_types_skip_attr(slice__const_cl_module_text_Token toks, size_t i, size_t end);
-#line 262 "clc/types/tree.c-l"
+#line 265 "clc/types/tree.c-l"
     static _Bool cl_module_types_is_bracket(slice__const_cl_module_text_Token toks, size_t i, size_t end);
-#line 266 "clc/types/tree.c-l"
+#line 269 "clc/types/tree.c-l"
     static inline bool cl_module_types_is_word_char(char c);
-#line 280 "clc/types/tree.c-l"
+#line 283 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_new_type(cl_module_types_Reader *r, cl_module_types_Kind kind);
-#line 291 "clc/types/tree.c-l"
+#line 294 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_made(cl_module_types_Kind kind, cl_module_types_Type *elem);
-#line 311 "clc/types/tree.c-l"
+#line 314 "clc/types/tree.c-l"
     static int cl_module_types_type_param(cl_module_types_Reader *r, const cl_module_text_Token *t);
-#line 320 "clc/types/tree.c-l"
+#line 323 "clc/types/tree.c-l"
     static void cl_module_types_read_args(cl_module_types_Reader *r, size_t open, size_t close, cl_module_types_Type *base);
 #line 3 "<clc slices>"
     slice__cl_module_text_Token slice_of__cl_module_text_Token(cl_module_text_Token *p, size_t n, size_t lo, size_t hi);
-#line 359 "clc/types/tree.c-l"
+#line 362 "clc/types/tree.c-l"
     static size_t cl_module_types_read_specs(cl_module_types_Reader *r, size_t first, size_t end, cl_module_types_Type *base, unsigned *storage);
-#line 453 "clc/types/tree.c-l"
+#line 456 "clc/types/tree.c-l"
     static size_t cl_module_types_skip_quals(cl_module_types_Reader *r, size_t i, size_t end, unsigned *quals);
-#line 469 "clc/types/tree.c-l"
+#line 472 "clc/types/tree.c-l"
     static bool cl_module_types_is_nested(cl_module_types_Reader *r, size_t i, size_t end, cl_module_types_Ctx ctx);
-#line 483 "clc/types/tree.c-l"
+#line 486 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_read_params(cl_module_types_Reader *r, size_t open, size_t close);
-#line 514 "clc/types/tree.c-l"
+#line 517 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_read_prefix(cl_module_types_Reader *r, size_t i, size_t end, cl_module_types_Type *base, size_t *after);
-#line 566 "clc/types/tree.c-l"
+#line 569 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_read_declarator(cl_module_types_Reader *r, size_t *pos, size_t end, cl_module_types_Type *base, cl_module_types_Ctx ctx,
                           size_t *name);
-#line 637 "clc/types/tree.c-l"
+#line 640 "clc/types/tree.c-l"
     static bool cl_module_types_read_tail(cl_module_types_Reader *r, cl_module_types_TyName *n, size_t end);
-#line 655 "clc/types/tree.c-l"
+#line 658 "clc/types/tree.c-l"
     static bool cl_module_types_read_one(cl_module_types_Reader *r, size_t first, size_t end, cl_module_types_Ctx ctx, cl_module_types_TyName *out);
-#line 676 "clc/types/tree.c-l"
+#line 679 "clc/types/tree.c-l"
 void cl_module_types_start(cl_module_program_Program *prog);
-#line 682 "clc/types/tree.c-l"
+#line 685 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_base_type(cl_module_types_Base b);
-#line 688 "clc/types/tree.c-l"
+#line 691 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_named(cl_module_types_Base b, const char *name);
-#line 694 "clc/types/tree.c-l"
+#line 697 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_pointer(cl_module_types_Type *elem);
-#line 695 "clc/types/tree.c-l"
+#line 698 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_array(cl_module_types_Type *elem);
-#line 696 "clc/types/tree.c-l"
-cl_module_types_Type *cl_module_types_slice(cl_module_types_Type *elem);
 #line 699 "clc/types/tree.c-l"
+cl_module_types_Type *cl_module_types_slice(cl_module_types_Type *elem);
+#line 702 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_copy(const cl_module_types_Type *t);
-#line 709 "clc/types/tree.c-l"
+#line 712 "clc/types/tree.c-l"
 bool cl_module_types_value_start(const cl_module_text_Token *t);
-#line 717 "clc/types/tree.c-l"
+#line 720 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_value(cl_module_program_File *f, size_t first, size_t end);
-#line 731 "clc/types/tree.c-l"
+#line 734 "clc/types/tree.c-l"
 void cl_module_types_value_text(const cl_module_types_Type *t, bool c_names, cl_module_std_str_Buf *b);
-#line 747 "clc/types/tree.c-l"
+#line 750 "clc/types/tree.c-l"
 bool cl_module_types_read_decl(cl_module_program_File *f, cl_module_ast_Node *generic, size_t first, size_t end, cl_module_types_TyDecl *out);
-#line 788 "clc/types/tree.c-l"
+#line 791 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_read_type(cl_module_program_File *f, cl_module_ast_Node *generic, size_t first, size_t end);
-#line 797 "clc/types/tree.c-l"
+#line 800 "clc/types/tree.c-l"
 bool cl_module_types_read_param(cl_module_program_File *f, cl_module_ast_Node *generic, size_t first, size_t end, cl_module_types_TyName *out);
-#line 805 "clc/types/tree.c-l"
+#line 808 "clc/types/tree.c-l"
 bool cl_module_types_next_field(cl_module_program_File *f, size_t *pos, size_t *first, size_t *end);
-#line 827 "clc/types/tree.c-l"
+#line 830 "clc/types/tree.c-l"
+bool cl_module_types_has_prefix_array(const cl_module_types_Type *t);
+#line 842 "clc/types/tree.c-l"
 bool cl_module_types_is_clike(const cl_module_types_Type *t);
 #line 162 "clc/types/versions.c-l"
     static char *cl_module_types_keep_c(cl_module_std_str_Str s);
@@ -18486,15 +18569,15 @@ bool cl_module_types_is_clike(const cl_module_types_Type *t);
     static void cl_module_types_check_types(cl_module_types_Walker *w, const cl_module_types_Type *t, size_t at);
 #line 293 "clc/types/versions.c-l"
     static void cl_module_types_check_name(cl_module_types_Walker *w, const cl_module_types_TyName *n, size_t at);
-#line 326 "clc/types/versions.c-l"
+#line 311 "clc/types/versions.c-l"
     static bool cl_module_types_decl_use(cl_module_types_Walker *w, cl_module_ast_Node *host, size_t first, size_t end);
-#line 386 "clc/types/versions.c-l"
+#line 371 "clc/types/versions.c-l"
     static bool cl_module_types_gpu_generic_arg(cl_module_program_File *f, cl_module_ast_Node *n, size_t at);
-#line 398 "clc/types/versions.c-l"
+#line 383 "clc/types/versions.c-l"
     static size_t cl_module_types_gpu_function_args(cl_module_program_File *f, cl_module_ast_Node *n, size_t at[2]);
-#line 444 "clc/types/versions.c-l"
+#line 429 "clc/types/versions.c-l"
     static void cl_module_types_walk_versions(cl_module_types_Walker *w, cl_module_ast_Node *n);
-#line 552 "clc/types/versions.c-l"
+#line 537 "clc/types/versions.c-l"
     static int cl_module_types_version_index(cl_module_types_Gen *g, cl_module_std_str_Str name);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_MapEntry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap l, cl_module_types_MapEntry x);
@@ -18510,40 +18593,40 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
     static cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_MapEntry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_MapEntry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap l);
-#line 560 "clc/types/versions.c-l"
+#line 545 "clc/types/versions.c-l"
     static void cl_module_types_map_token(cl_module_types_Instance *v, size_t tok, cl_module_std_str_Str s);
-#line 573 "clc/types/versions.c-l"
+#line 558 "clc/types/versions.c-l"
     static void cl_module_types_move_version(cl_module_types_Gen *g, size_t from, size_t to);
-#line 581 "clc/types/versions.c-l"
+#line 566 "clc/types/versions.c-l"
     static void cl_module_types_put_before(cl_module_types_Gen *g, cl_module_std_str_Str name, cl_module_std_str_Str before, bool *moved);
-#line 591 "clc/types/versions.c-l"
+#line 576 "clc/types/versions.c-l"
     static void cl_module_types_need_tree(cl_module_program_File *f, const cl_module_types_Type *t, size_t item, cl_module_std_str_Str before, bool *moved);
-#line 629 "clc/types/versions.c-l"
+#line 614 "clc/types/versions.c-l"
     static cl_module_types_Type *cl_module_types_with_types(cl_module_types_Expand *x, const cl_module_types_Type *t);
-#line 633 "clc/types/versions.c-l"
+#line 618 "clc/types/versions.c-l"
     static void cl_module_types_expand_decl(cl_module_types_Expand *x, size_t first, size_t end);
-#line 648 "clc/types/versions.c-l"
+#line 633 "clc/types/versions.c-l"
     static void cl_module_types_expand_node(cl_module_types_Expand *x, cl_module_ast_Node *n);
-#line 676 "clc/types/versions.c-l"
+#line 661 "clc/types/versions.c-l"
     static void cl_module_types_add_token_so_far(cl_module_program_File *o, cl_module_types_Instance *v, size_t tok, cl_module_std_str_Buf *b);
-#line 691 "clc/types/versions.c-l"
+#line 676 "clc/types/versions.c-l"
     static const char *cl_module_types_function_arg(cl_module_program_File *f, size_t item, cl_module_types_Type *t);
-#line 725 "clc/types/versions.c-l"
+#line 710 "clc/types/versions.c-l"
     static bool cl_module_types_function_names(cl_module_program_File *f, size_t vi, cl_module_ast_Node *n);
-#line 759 "clc/types/versions.c-l"
+#line 744 "clc/types/versions.c-l"
     static bool cl_module_types_receivers_on_t(cl_module_program_File *f, size_t i);
-#line 825 "clc/types/versions.c-l"
+#line 810 "clc/types/versions.c-l"
 cl_module_types_Gen *cl_module_types_gen_of(cl_module_program_File *f);
-#line 836 "clc/types/versions.c-l"
+#line 821 "clc/types/versions.c-l"
 bool cl_module_types_generic_count_ok(cl_module_ast_Node *def, size_t n);
-#line 845 "clc/types/versions.c-l"
+#line 830 "clc/types/versions.c-l"
 bool cl_module_types_generic_defaults(cl_module_program_File *owner, cl_module_ast_Node *def, cl_module_types_Type **types, size_t given);
-#line 857 "clc/types/versions.c-l"
+#line 842 "clc/types/versions.c-l"
 _Bool cl_module_types_generic_place_args(cl_module_program_File *f, slice__cl_module_types_Type_p args, slice__const_size_t names, cl_module_program_File *owner, cl_module_ast_Node *def, cl_module_types_Type **types, cl_module_std_str_Buf *why);
-#line 919 "clc/types/versions.c-l"
+#line 904 "clc/types/versions.c-l"
 bool cl_module_types_generic_instance_args(cl_module_program_File *f, cl_module_ast_Node *inst, cl_module_program_File *owner, cl_module_ast_Node *def,
                            cl_module_types_Type **types, cl_module_std_str_Buf *why);
-#line 943 "clc/types/versions.c-l"
+#line 928 "clc/types/versions.c-l"
 void cl_module_types_version_name_of_types(cl_module_program_File *owner, cl_module_ast_Node *def, slice__cl_module_types_Type_p args, cl_module_std_str_Buf *out);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_Instance__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap l, cl_module_types_Instance x);
@@ -18559,9 +18642,9 @@ cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap cl
     static cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_Instance__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_Instance__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap l);
-#line 962 "clc/types/versions.c-l"
+#line 947 "clc/types/versions.c-l"
 const char *cl_module_types_generic_version(cl_module_program_File *f, cl_module_program_File *owner, cl_module_ast_Node *def, slice__cl_module_types_Type_p args, size_t item);
-#line 1003 "clc/types/versions.c-l"
+#line 988 "clc/types/versions.c-l"
 bool cl_module_types_generic_versions(cl_module_program_File *f);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_InnerUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap l, cl_module_types_InnerUse x);
@@ -18577,7 +18660,7 @@ cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap cl
     static cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_InnerUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap l);
-#line 1020 "clc/types/versions.c-l"
+#line 1005 "clc/types/versions.c-l"
 void cl_module_types_inner_use(cl_module_program_File *f, cl_module_ast_Node *outer, size_t tok, cl_module_program_File *owner, cl_module_ast_Node *target, slice__cl_module_types_Type_p types, const char *open);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap l, cl_module_types_InnerRecv x);
@@ -18593,11 +18676,11 @@ cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap c
     static cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap l);
-#line 1035 "clc/types/versions.c-l"
+#line 1020 "clc/types/versions.c-l"
 void cl_module_types_inner_recv(cl_module_program_File *f, cl_module_ast_Node *outer, cl_module_ast_Node *call, cl_module_types_Type *xt);
-#line 1042 "clc/types/versions.c-l"
+#line 1027 "clc/types/versions.c-l"
 void cl_module_types_inner_lead(cl_module_program_File *f, const char *lead);
-#line 1050 "clc/types/versions.c-l"
+#line 1035 "clc/types/versions.c-l"
 void cl_module_types_generic_text(cl_module_std_str_Str s, slice__cl_module_types_Type_p types, cl_module_std_str_Buf *out);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_InnerText__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap l, cl_module_types_InnerText x);
@@ -18613,9 +18696,9 @@ cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap c
     static cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_types_InnerText__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerText__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap l);
-#line 1067 "clc/types/versions.c-l"
+#line 1052 "clc/types/versions.c-l"
 void cl_module_types_inner_text(cl_module_program_File *f, cl_module_ast_Node *outer, size_t tok, _Bool after, const char *s, slice__cl_module_types_Type_p types);
-#line 1083 "clc/types/versions.c-l"
+#line 1068 "clc/types/versions.c-l"
 bool cl_module_types_generic_expand(cl_module_program_File *f);
 #line 50 "clc/types/ctypes.c-l"
     static const char *const cl_module_types_builtin_words[] = {
@@ -18812,14 +18895,14 @@ static cl_module_types_IterBound cl_module_types_iter_bound;
     static cl_module_types_Writer *cl_module_types_writer;
 #line 51 "clc/types/print.c-l"
     static void *cl_module_types_writer_ctx;
-#line 141 "clc/types/tree.c-l"
+#line 144 "clc/types/tree.c-l"
 // Where trees are (they live as long as the program).
 static cl_module_program_Program *cl_module_types_the_prog;
-#line 996 "clc/types/versions.c-l"
+#line 981 "clc/types/versions.c-l"
 // Where the program asks for a version now (the version walker's node;
 // in generic_expand: the version being expanded's own place).
 static cl_module_program_File *cl_module_types_use_file_now;
-#line 999 "clc/types/versions.c-l"
+#line 984 "clc/types/versions.c-l"
 static size_t cl_module_types_use_tok_now;
 #line 41 "clc/types/check.c-l"
     // --- small helpers ---
@@ -20140,6 +20223,10 @@ return cl_24926735146765970685_ret; }
             bool arrow = cl_module_text_is_punct(&toks.ptr[n->op], slice_of__const_char("->", sizeof("->") - 1, 0, SIZE_MAX));
             // p->x and p.x (p a pointer), or s.x
             int d = cl_module_types_depth(x);
+            if (d) {                                     // a.len: length.c-l (an array
+                cl_module_types_Type *lt = cl_module_types_array_len_type(w, n, x);      // counts in depth)
+                if (lt) return lt;
+            }
             if (arrow ? d != 1 : d > 1) return t;
             size_t at[4], k;
             cl_module_types_Type *elem;
@@ -20214,7 +20301,7 @@ return cl_24926735146765970685_ret; }
             return t;
         }
     }
-#line 1206 "clc/types/check.c-l"
+#line 1210 "clc/types/check.c-l"
     // Does n name a place in memory (so & can be taken)?
     static bool cl_module_types_has_address(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         switch (n->kind) {
@@ -20231,7 +20318,7 @@ return cl_24926735146765970685_ret; }
             return false;
         }
     }
-#line 1223 "clc/types/check.c-l"
+#line 1227 "clc/types/check.c-l"
     // --- rewriting x.name(args) ---
 
     static cl_module_std_str_Str cl_module_types_tok_text(cl_module_types_Typer *w, size_t i) {
@@ -20246,7 +20333,7 @@ return cl_24926735146765970685_ret; }
         if (w->f->replace.ptr[i]) return cl_module_std_str_from_c(w->f->replace.ptr[i]);
         return w->toks.ptr[i].text;
     }
-#line 1238 "clc/types/check.c-l"
+#line 1242 "clc/types/check.c-l"
     // Token i is written as s (typing a version: in its texts).
     static void cl_module_types_tw_store(cl_module_types_Typer *w, size_t i, char *s) {
         if (w->copy_texts && i >= w->copy_first && i - w->copy_first < w->copy_texts->len) {
@@ -20257,7 +20344,7 @@ return cl_24926735146765970685_ret; }
             w->ver_texts.ptr[i - w->ver_first] = s;
         }
     }
-#line 1249 "clc/types/check.c-l"
+#line 1253 "clc/types/check.c-l"
     // Text goes before token i (a wrap): what module_c_name said of it
     // first is kept in names_c (its module C name, or "": none), as its
     // text starts with the wrap now (v * 2 -> "cl_..._mul_n(v").
@@ -20267,7 +20354,7 @@ return cl_24926735146765970685_ret; }
         char *old = f->replace.ptr[i];
         f->names_c.ptr[i] = old && strncmp(old, "cl_module_", 10) == 0 ? old : (char *)"";
     }
-#line 1259 "clc/types/check.c-l"
+#line 1263 "clc/types/check.c-l"
     // Token i is written as  before + (its current text) + after.
     static void cl_module_types_tw_wrap(cl_module_types_Typer *w, size_t i, cl_module_std_str_Str before, cl_module_std_str_Str after) {
         if (before.len && !w->ver) cl_module_types_keep_c_name(w->f, i);   // (a version: the file's has it)
@@ -20277,16 +20364,16 @@ return cl_24926735146765970685_ret; }
         b = cl_module_std_str_add(b, cl_module_types_tok_text(w, i));
         b = cl_module_std_str_add(b, after);
         cl_module_types_tw_store(w, i, cl_module_program_keep(cl_module_types_the_prog, slice_const__char(b)));
-#line 1263 "clc/types/check.c-l"
-              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
 #line 1267 "clc/types/check.c-l"
+              b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 1271 "clc/types/check.c-l"
 
     }
-#line 1270 "clc/types/check.c-l"
+#line 1274 "clc/types/check.c-l"
     static void cl_module_types_tw_set(cl_module_types_Typer *w, size_t i, cl_module_std_str_Str s) {
         cl_module_types_tw_store(w, i, cl_module_program_keep(cl_module_types_the_prog, s));
     }
-#line 1274 "clc/types/check.c-l"
+#line 1278 "clc/types/check.c-l"
     // The tokens first..last into a short text for messages.
     static void cl_module_types_expr_text(cl_module_types_Typer *w, cl_module_ast_Node *n, char *buf, size_t size) {
         size_t used = 0;
@@ -20305,7 +20392,7 @@ return cl_24926735146765970685_ret; }
         }
         if (used + 1 >= size && size > 4) strcpy(buf + size - 4, "...");
     }
-#line 1293 "clc/types/check.c-l"
+#line 1297 "clc/types/check.c-l"
     // The start of a call to module function func (named nt, in module m)
     // with x (of type xt) as its first argument: checks the first
     // parameter's type, adds & or * as needed, and writes
@@ -20384,14 +20471,14 @@ return cl_24926735146765970685_ret; }
                 l = cl_module_std_str_add(l, lead);
                 l = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(l, '\0');
                 cl_module_types_inner_lead(w->f, l.ptr);
-#line 1367 "clc/types/check.c-l"
+#line 1371 "clc/types/check.c-l"
                       l = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(l);
-#line 1370 "clc/types/check.c-l"
+#line 1374 "clc/types/check.c-l"
 
             }
-#line 1360 "clc/types/check.c-l"
+#line 1364 "clc/types/check.c-l"
                   open = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open);
-#line 1371 "clc/types/check.c-l"
+#line 1375 "clc/types/check.c-l"
 
         } else {
             if (lead.len) {
@@ -20405,12 +20492,12 @@ return cl_24926735146765970685_ret; }
         }
         if (wrap_x) cl_module_types_tw_wrap(w, x->last, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
         { bool cl_24926735146765970685_ret = (true);
-#line 1348 "clc/types/check.c-l"
+#line 1352 "clc/types/check.c-l"
               before = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(before);
-#line 1383 "clc/types/check.c-l"
+#line 1387 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 1386 "clc/types/check.c-l"
+#line 1390 "clc/types/check.c-l"
     // The C name to call and its first parameter's type, for module
     // function func (of module m) called on x: cl_module_m_set; for a
     // generic one the version for the types worked out from x and the
@@ -20441,7 +20528,7 @@ return cl_24926735146765970685_ret; }
         *pt = cl_module_types_substitute(m, gdef, slice_of__cl_module_types_Type_p(types, sizeof(types) / sizeof(types)[0], 0, gdef->names.len), p0);
         return true;
     }
-#line 1418 "clc/types/check.c-l"
+#line 1422 "clc/types/check.c-l"
     // Does every return in n (and below) give back the first parameter
     // itself (return l;)? *count: how many returns.
     static _Bool cl_module_types_returns_param(slice__cl_module_text_Token toks, cl_module_ast_Node *n, cl_module_std_str_Str p, size_t *count) {
@@ -20698,7 +20785,7 @@ static size_t cl_module_std_map_layout__cl_module_ast_Node_p__int__hash_eq_cl_mo
     *counts_off = *fp_off + cap;
     return *counts_off + cap;
 }
-#line 1433 "clc/types/check.c-l"
+#line 1437 "clc/types/check.c-l"
     // Module function func (of file g) gives back its first parameter:
     // every return is  return l;  (l that parameter). Then x.f(...); as a
     // statement writes the result back: x = f(x, ...);
@@ -20715,7 +20802,7 @@ static size_t cl_module_std_map_layout__cl_module_ast_Node_p__int__hash_eq_cl_mo
         cl_module_std_map_add__cl_module_ast_Node_p__int__hash_eq_cl_module_ast_Node_p__hash_of_cl_module_ast_Node_p__cl_module_std_arena_Arena(&(x->gives_back), &func, &yes);
         return yes;
     }
-#line 1450 "clc/types/check.c-l"
+#line 1454 "clc/types/check.c-l"
     // x.set(3)  ->  cl_module_m_set(&x, 3)
     static void cl_module_types_receiver_call(cl_module_types_Typer *w, cl_module_ast_Node *call) {
         cl_module_ast_Node *callee = call->kids.ptr[0];
@@ -20782,11 +20869,11 @@ static size_t cl_module_std_map_layout__cl_module_ast_Node_p__int__hash_eq_cl_mo
         }
         ok = ok && cl_module_types_start_call(w, m, slice_const__char(cname), pt, nt, x, xt, name, use, slice_const__char(lead));
         if (!ok) {
-#line 1506 "clc/types/check.c-l"
+#line 1510 "clc/types/check.c-l"
               lead = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(lead);
-#line 1501 "clc/types/check.c-l"
+#line 1505 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1515 "clc/types/check.c-l"
+#line 1519 "clc/types/check.c-l"
 return; }
 
         cl_module_types_tw_set(w, callee->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                                 // .
@@ -20808,34 +20895,34 @@ return; }
         cl_module_ast_Node *d = gdef ? gdef->kids.ptr[0] : cl_module_types_defaults_in(m, nt, &dg);
         cl_module_types_Type *types[16];
         if (!d || !d->defaults.len) {
-#line 1506 "clc/types/check.c-l"
+#line 1510 "clc/types/check.c-l"
               lead = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(lead);
-#line 1501 "clc/types/check.c-l"
+#line 1505 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1535 "clc/types/check.c-l"
+#line 1539 "clc/types/check.c-l"
 return; }
         if (gdef && !cl_module_types_work_out(w, fo, gdef, slice_of__cl_module_ast_Node_p(args, sizeof(args) / sizeof(args)[0], 0, nargs), true, name, types, false, NULL)) {
-#line 1506 "clc/types/check.c-l"
+#line 1510 "clc/types/check.c-l"
               lead = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(lead);
-#line 1501 "clc/types/check.c-l"
+#line 1505 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1536 "clc/types/check.c-l"
+#line 1540 "clc/types/check.c-l"
 return; }
         cl_module_types_TText b = {};
 
         if (cl_module_types_defaults_text(w, d, dg, gdef, types, nargs, name, &b)) {
             cl_module_types_wrap_typed(w, call->last, &b, NULL);              // before the )
         }
-#line 1538 "clc/types/check.c-l"
+#line 1542 "clc/types/check.c-l"
               b.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b.text);
-#line 1506 "clc/types/check.c-l"
+#line 1510 "clc/types/check.c-l"
               lead = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(lead);
-#line 1501 "clc/types/check.c-l"
+#line 1505 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1541 "clc/types/check.c-l"
+#line 1545 "clc/types/check.c-l"
 
     }
-#line 1544 "clc/types/check.c-l"
+#line 1548 "clc/types/check.c-l"
     // a $set b  ->  cl_module_m_set(a, b)      $lsb a  ->  cl_module_m_lsb(a)
     // m is the module of a's type. Unlike x.name(), there is no plain C
     // meaning to fall back to, so anything that doesn't fit is an error.
@@ -20864,9 +20951,9 @@ return; }
                 snprintf(msg, sizeof msg, "%.*s: the %s must have a module type (like bitset.t), "
                          "but %s has type %s", (int)op.len, op.ptr,
                          binary ? "left side" : "value", xs, tt.ptr);
-#line 1567 "clc/types/check.c-l"
-                      tt = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tt);
 #line 1571 "clc/types/check.c-l"
+                      tt = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tt);
+#line 1575 "clc/types/check.c-l"
 
             }
             cl_module_types_error_w(w, n->op, msg);
@@ -20918,27 +21005,27 @@ return; }
         bool ok = cl_module_types_call_target(w, fo, func, gdef, fn, n->kids, n->op, &cname, &pt) &&
                   cl_module_types_start_call(w, m, slice_const__char(cname), pt, fn, x, xt, n->op, use, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
         if (!ok) {
-#line 1617 "clc/types/check.c-l"
-              cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
 #line 1621 "clc/types/check.c-l"
+              cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
+#line 1625 "clc/types/check.c-l"
 return; }
         cl_module_types_TText end = {};
 
         if (d) {
             cl_module_types_Type *types[16];
             if (gdef && !cl_module_types_work_out(w, fo, gdef, n->kids, true, n->op, types, false, NULL)) {
-#line 1623 "clc/types/check.c-l"
+#line 1627 "clc/types/check.c-l"
               end.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(end.text);
-#line 1617 "clc/types/check.c-l"
+#line 1621 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1626 "clc/types/check.c-l"
+#line 1630 "clc/types/check.c-l"
 return; }
             if (!cl_module_types_defaults_text(w, d, dg, gdef, types, need, n->op, &end)) {
-#line 1623 "clc/types/check.c-l"
-              end.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(end.text);
-#line 1617 "clc/types/check.c-l"
-              cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
 #line 1627 "clc/types/check.c-l"
+              end.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(end.text);
+#line 1621 "clc/types/check.c-l"
+              cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
+#line 1631 "clc/types/check.c-l"
 return; }
         }
         end.text = cl_module_std_str_add(end.text, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
@@ -20949,14 +21036,14 @@ return; }
             cl_module_types_tw_set(w, n->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                             // $lsb (now before a)
             cl_module_types_wrap_typed(w, x->last, NULL, &end);
         }
-#line 1623 "clc/types/check.c-l"
+#line 1627 "clc/types/check.c-l"
               end.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(end.text);
-#line 1617 "clc/types/check.c-l"
+#line 1621 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1636 "clc/types/check.c-l"
+#line 1640 "clc/types/check.c-l"
 
     }
-#line 1639 "clc/types/check.c-l"
+#line 1643 "clc/types/check.c-l"
     // --- std/vec's vectors: v[i], v.x, v.zyx ---
 
     // Is std/vec in the program? (If not there is nothing to look for: it
@@ -20978,7 +21065,7 @@ return; }
         }
         return found;
     }
-#line 1661 "clc/types/check.c-l"
+#line 1665 "clc/types/check.c-l"
     // t (through typedefs: vec3 is [3, float]vec) is std/vec's [n, T]vec:
     // its n (*count; inside a generic, where n is a name: 4, as many as a
     // swizzle can name, and C checks the version) and T (*elem).
@@ -20997,23 +21084,23 @@ return; }
         *count = whole ? k : 4;
         *elem = v->args.ptr[1];
         { bool cl_24926735146765970685_ret = (true);
-#line 1668 "clc/types/check.c-l"
+#line 1672 "clc/types/check.c-l"
               b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 1678 "clc/types/check.c-l"
+#line 1682 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 1681 "clc/types/check.c-l"
+#line 1685 "clc/types/check.c-l"
     // The std/vec [n, T]vec that t is (through typedefs), or NULL (also
     // for a pointer to one).
     static cl_module_types_Type *cl_module_types_vec_generic(const cl_module_types_Type *t) {
         return cl_module_types_std_vec_generic(t, "vec", 2);
     }
-#line 1687 "clc/types/check.c-l"
+#line 1691 "clc/types/check.c-l"
     // The same for std/vec's [c, r, T]mat.
     static cl_module_types_Type *cl_module_types_mat_generic(const cl_module_types_Type *t) {
         return cl_module_types_std_vec_generic(t, "mat", 3);
     }
-#line 1692 "clc/types/check.c-l"
+#line 1696 "clc/types/check.c-l"
     static cl_module_types_Type *cl_module_types_std_vec_generic(const cl_module_types_Type *t, const char *name, size_t nargs) {
         if (!cl_module_types_vec_loaded()) return NULL;
         for (int s = 0; t && s < 32; s++) {
@@ -21089,7 +21176,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
     static inline cl_module_std_arena_Arena *cl_module_std_list_alloc_of__cl_module_types_Type_p__0__cl_module_std_arena_Arena(cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena l) {
         return l.ptr ? cl_module_std_list_head__cl_module_types_Type_p__0__cl_module_std_arena_Arena(l.ptr)->alloc : NULL;
     }
-#line 1706 "clc/types/check.c-l"
+#line 1710 "clc/types/check.c-l"
     // std/vec's generic `name` (vec, mat) with these types: [n, T]vec for
     // a matrix's column, [c, r, T]mat for a product. like: a vec or mat
     // type of std/vec (for its file).
@@ -21105,13 +21192,13 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         for (size_t i = 0; i < args.len; i++) t->args = cl_module_std_list_push__cl_module_types_Type_p__0__cl_module_std_arena_Arena(t->args, args.ptr[i]);
         return t;
     }
-#line 1722 "clc/types/check.c-l"
+#line 1726 "clc/types/check.c-l"
     // A matrix's column type: [r, T]vec for [c, r, T]mat.
     static cl_module_types_Type *cl_module_types_mat_column(const cl_module_types_Type *m) {
         cl_module_types_Type *a[2] = {m->args.ptr[1], m->args.ptr[2]};
         return cl_module_types_std_vec_type(m, "vec", slice_of__cl_module_types_Type_p(a, sizeof(a) / sizeof(a)[0], 0, 2));
     }
-#line 1728 "clc/types/check.c-l"
+#line 1732 "clc/types/check.c-l"
     // name as a swizzle of a vector with count items: x y z w (or r g b
     // a, not mixed), one to four, each within the vector. The items'
     // indexes into at; how many (0: not a swizzle).
@@ -21129,7 +21216,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         }
         return 0;
     }
-#line 1746 "clc/types/check.c-l"
+#line 1750 "clc/types/check.c-l"
     // std/vec's [T]vecK (K from 2 to 4), with the same file as vector type
     // vt.
     static cl_module_types_Type *cl_module_types_small_vec(const cl_module_types_Type *vt, size_t k, cl_module_types_Type *elem) {
@@ -21151,7 +21238,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         t->args = cl_module_std_list_push__cl_module_types_Type_p__0__cl_module_std_arena_Arena(t->args, elem);
         return t;
     }
-#line 1768 "clc/types/check.c-l"
+#line 1772 "clc/types/check.c-l"
     // The vector a member n (v.x, p->zyx) reads from, if it is a swizzle:
     // its type (the vector's, not behind a pointer), how many items, which.
     // x: the type of n's left side (known already: expr_type isn't run
@@ -21168,7 +21255,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         *k = cl_module_types_swizzle_of(cl_module_types_member_name(w, n->name), count, at);
         return *k ? vt : NULL;
     }
-#line 1785 "clc/types/check.c-l"
+#line 1789 "clc/types/check.c-l"
     // v.x  ->  v.at[0];  v.zyx  ->  cl_..._pick3__3__float(v, 2, 1, 0)
     // (std/vec's pick3: v is read once, like any call).
     static void cl_module_types_swizzle_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -21217,9 +21304,9 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_arena_Arena cl
         bool ok = cl_module_types_call_target(w, fo, func, gdef, cl_module_std_str_from_c(fn), slice_of__cl_module_ast_Node_p(args, sizeof(args) / sizeof(args)[0], 0, 1), n->name, &cname, &pt) &&
                   cl_module_types_start_call(w, cl_module_types_under(mt)->def_file, slice_const__char(cname), pt, cl_module_std_str_from_c(fn), xn, xt, n->name, use, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
         if (!ok) {
-#line 1827 "clc/types/check.c-l"
+#line 1831 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1832 "clc/types/check.c-l"
+#line 1836 "clc/types/check.c-l"
 return; }
         cl_module_types_tw_set(w, n->op, slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
         cl_module_std_str_Buf idx = { 0, 0 };
@@ -21230,14 +21317,14 @@ return; }
         }
         idx = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(idx, ')');
         cl_module_types_tw_set(w, n->name, slice_const__char(idx));
-#line 1835 "clc/types/check.c-l"
+#line 1839 "clc/types/check.c-l"
               idx = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(idx);
-#line 1827 "clc/types/check.c-l"
+#line 1831 "clc/types/check.c-l"
               cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 1841 "clc/types/check.c-l"
+#line 1845 "clc/types/check.c-l"
 
     }
-#line 1844 "clc/types/check.c-l"
+#line 1848 "clc/types/check.c-l"
     // v.xy = p, v.zx += q: before the walk goes into the left side, it is
     // marked, so it stays a place (not a pick2 call)
     static void cl_module_types_swizzle_mark_place(cl_module_types_Typer *w, cl_module_ast_Node *place) {
@@ -21249,7 +21336,7 @@ return; }
             place->flags |= 4096u;
         }
     }
-#line 1856 "clc/types/check.c-l"
+#line 1860 "clc/types/check.c-l"
     // v.xy = q  ->  put2(&(v), 0, 1, q);  v.zx += q  ->  add_put2(&(v), 2, 0,
     // q);  v.xy *= 2  ->  mul_put2_n(&(v), 0, 1, 2)  (v read once). true if
     // n is one (written, or an error said).
@@ -21307,12 +21394,12 @@ return; }
                          "too, but %s is %s", ps, (int)op.len, op.ptr, bs, ps, p.ptr, bs, q.ptr);
                 cl_module_types_error_w(w, n->op, msg);
                 { bool cl_24926735146765970685_ret = (true);
-#line 1903 "clc/types/check.c-l"
+#line 1907 "clc/types/check.c-l"
                       {
                     p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
                     q = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(q);
                 }
-#line 1912 "clc/types/check.c-l"
+#line 1916 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
             }
         } else if (!plain) {
@@ -21351,12 +21438,12 @@ return cl_24926735146765970685_ret; }
         cl_module_types_tw_set(w, n->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
         n->flags |= 2048u;
         { bool cl_24926735146765970685_ret = (true);
-#line 1938 "clc/types/check.c-l"
+#line 1942 "clc/types/check.c-l"
               mid = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(mid);
-#line 1949 "clc/types/check.c-l"
+#line 1953 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 1952 "clc/types/check.c-l"
+#line 1956 "clc/types/check.c-l"
     // v.xy = p, &v.xy, v.xy++: a swizzle of more than one item is a new
     // value, not a place (not yet)
     static void cl_module_types_swizzle_place_error(cl_module_types_Typer *w, cl_module_ast_Node *place, size_t err_tok) {
@@ -21374,7 +21461,7 @@ return cl_24926735146765970685_ret; }
     if (hi == SIZE_MAX) hi = s.len;
     return (slice__cl_module_types_Type_p){ lo ? s.ptr + lo : s.ptr, hi - lo };
 }
-#line 1965 "clc/types/check.c-l"
+#line 1969 "clc/types/check.c-l"
     // --- std/vec's operators: + - * / item by item ---
 
     // A call of std/vec's generic fn for vector type vt ([n, T]vec: its
@@ -21383,7 +21470,7 @@ return cl_24926735146765970685_ret; }
     static bool cl_module_types_vec_call(cl_module_types_Typer *w, const char *fn, cl_module_types_Type *vt, size_t first, size_t last, const char *open) {
         return cl_module_types_vec_call_types(w, fn, vt, slice_part__cl_module_types_Type_p(vt->args, 0, vt->args.len), first, last, open);
     }
-#line 1974 "clc/types/check.c-l"
+#line 1978 "clc/types/check.c-l"
     // The same with the function's types given ([k, r, c, T] for
     // mat_product); like: a std/vec type (for its file).
     static _Bool cl_module_types_vec_call_types(cl_module_types_Typer *w, const char *fn, cl_module_types_Type *like, slice__cl_module_types_Type_p types, size_t first, size_t last, const char *open) {
@@ -21398,15 +21485,15 @@ return cl_24926735146765970685_ret; }
             b = cl_module_std_str_add(b, cl_module_std_str_from_c(cl_module_types_generic_version(cl_module_types_gen_file(w), owner, def, types, cl_module_types_gen_item(w))));
             b = cl_module_std_str_add(b, cl_module_std_str_from_c(open));
             cl_module_types_tw_wrap(w, first, slice_const__char(b), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
-#line 1985 "clc/types/check.c-l"
+#line 1989 "clc/types/check.c-l"
                   b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 1988 "clc/types/check.c-l"
+#line 1992 "clc/types/check.c-l"
 
         }
         cl_module_types_tw_wrap(w, last, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
         return true;
     }
-#line 1994 "clc/types/check.c-l"
+#line 1998 "clc/types/check.c-l"
     // --- matrices: m[i], + - * / -m (item by item), @, == != ---
 
     // The type of an operator with a matrix on a side, or NULL.
@@ -21437,7 +21524,7 @@ return cl_24926735146765970685_ret; }
         if (!cl_module_types_vec_op_name(op)) return NULL;
         return ma ? ma : !cl_module_types_op_is_set(op) ? mb : NULL;
     }
-#line 2025 "clc/types/check.c-l"
+#line 2029 "clc/types/check.c-l"
     // The number side of a matrix or vector operator: fine, or an error
     // (and false). num: that side, nt: its type, elem: the other side's T.
     static bool cl_module_types_number_side(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_ast_Node *num, cl_module_types_Type *nt, cl_module_types_Type *elem, const char *as,
@@ -21462,7 +21549,7 @@ return cl_24926735146765970685_ret; }
         }
         return true;
     }
-#line 2050 "clc/types/check.c-l"
+#line 2054 "clc/types/check.c-l"
     // a and b's T (the last of their types) are the same; else an error.
     static bool cl_module_types_same_elem(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *x, cl_module_types_Type *y, cl_module_types_Type *at, cl_module_types_Type *bt, const char *as,
                    const char *bs) {
@@ -21480,15 +21567,15 @@ return cl_24926735146765970685_ret; }
                  "%s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as, p.ptr, bs, q.ptr);
         cl_module_types_error_w(w, n->op, msg);
         { bool cl_24926735146765970685_ret = (false);
-#line 2057 "clc/types/check.c-l"
+#line 2061 "clc/types/check.c-l"
               {
             p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
             q = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(q);
         }
-#line 2066 "clc/types/check.c-l"
+#line 2070 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 2069 "clc/types/check.c-l"
+#line 2073 "clc/types/check.c-l"
     // Sizes x (as written: 3, or n in a generic) and y that must be the
     // same; else an error saying what.
     static bool cl_module_types_same_size(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *x, cl_module_types_Type *y, const char *what) {
@@ -21508,15 +21595,15 @@ return cl_24926735146765970685_ret; }
                  bs, what, (int)p.len, p.ptr, (int)q.len, q.ptr);
         cl_module_types_error_w(w, n->op, msg);
         { bool cl_24926735146765970685_ret = (false);
-#line 2078 "clc/types/check.c-l"
+#line 2082 "clc/types/check.c-l"
               {
             p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
             q = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(q);
         }
-#line 2087 "clc/types/check.c-l"
+#line 2091 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 2090 "clc/types/check.c-l"
+#line 2094 "clc/types/check.c-l"
     // An operator with a matrix on a side: written as std/vec's mat_
     // functions (mat_add, mat_vec, mat_product, ...). true if n was one
     // (rewritten, or an error said).
@@ -21648,12 +21735,12 @@ return cl_24926735146765970685_ret; }
                          p.ptr, bs, q.ptr);
                 cl_module_types_error_w(w, n->op, msg);
                 { bool cl_24926735146765970685_ret = (true);
-#line 2210 "clc/types/check.c-l"
+#line 2214 "clc/types/check.c-l"
                       {
                     p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
                     q = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(q);
                 }
-#line 2220 "clc/types/check.c-l"
+#line 2224 "clc/types/check.c-l"
 return cl_24926735146765970685_ret; }
             }
             snprintf(fn, sizeof fn, set ? "mat_%s_set" : "mat_%s", name);
@@ -21685,14 +21772,14 @@ return cl_24926735146765970685_ret; }
         }
         return true;
     }
-#line 2252 "clc/types/check.c-l"
+#line 2256 "clc/types/check.c-l"
     // Is op an operator that changes its left side (+= <<<= ^^= ...; not
     // == != <= >=)?
     static bool cl_module_types_op_is_set(cl_module_std_str_Str op) {
         return op.len >= 2 && op.ptr[op.len - 1] == '=' && !cl_module_std_str_eq(op, slice_of__const_char("==", sizeof("==") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(op, slice_of__const_char("!=", sizeof("!=") - 1, 0, SIZE_MAX)) &&
                !cl_module_std_str_eq(op, slice_of__const_char("<=", sizeof("<=") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(op, slice_of__const_char(">=", sizeof(">=") - 1, 0, SIZE_MAX));
     }
-#line 2259 "clc/types/check.c-l"
+#line 2263 "clc/types/check.c-l"
     // An operator (also with =) taken item by item by std/vec: its
     // function's name (+ "add", <<< "rotl", ^^ "power"), or NULL.
     static const char *cl_module_types_vec_op_name(cl_module_std_str_Str op) {
@@ -21707,14 +21794,14 @@ return cl_24926735146765970685_ret; }
         }
         return NULL;
     }
-#line 2274 "clc/types/check.c-l"
+#line 2278 "clc/types/check.c-l"
     // Is std/vec's function `name` one for whole numbers only (% & | ^
     // << >> <<< >>> ~)?
     static bool cl_module_types_whole_only(const char *name) {
         return !strcmp(name, "mod") || !strncmp(name, "bit_", 4) || !strcmp(name, "shl") ||
                !strcmp(name, "shr") || !strcmp(name, "rotl") || !strcmp(name, "rotr");
     }
-#line 2281 "clc/types/check.c-l"
+#line 2285 "clc/types/check.c-l"
     // A vector of T with a whole-number-only operator: fine if T is a
     // whole number (or a generic's T); else an error.
     static bool cl_module_types_whole_elem(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *elem) {
@@ -21728,7 +21815,7 @@ return cl_24926735146765970685_ret; }
         cl_module_types_error_w(w, n->op, msg);
         return false;
     }
-#line 2295 "clc/types/check.c-l"
+#line 2299 "clc/types/check.c-l"
     // The type of a + b, -a, a += b with a vector (std/vec), or NULL if
     // it isn't one.
     static cl_module_types_Type *cl_module_types_vec_op_type(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -21754,7 +21841,7 @@ return cl_24926735146765970685_ret; }
         if (va) return va;
         return !cl_module_types_op_is_set(op) ? cl_module_types_vec_generic(cl_module_types_expr_type(w, n->kids.ptr[1])) : NULL;
     }
-#line 2321 "clc/types/check.c-l"
+#line 2325 "clc/types/check.c-l"
     // a + b  ->  cl_..._add__3__float(a, b);  v * 2  ->  mul_n(v, 2);
     // 2 * v  ->  n_mul(2, v);  -v  ->  neg(v);  v += w  ->  add_set(&(v), w)
     // (std/vec's functions, item by item; v read once).
@@ -21819,12 +21906,12 @@ return cl_24926735146765970685_ret; }
                      at_op ? "@ (here: the dot product)" : "comparing", as, x.ptr, bs, y.ptr);
             cl_module_types_error_w(w, n->op, msg);
             {
-#line 2374 "clc/types/check.c-l"
+#line 2378 "clc/types/check.c-l"
                   {
                 x = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(x);
                 y = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(y);
             }
-#line 2384 "clc/types/check.c-l"
+#line 2388 "clc/types/check.c-l"
 return; }
         }
         if (at_op || equal) {                        // dot(a, b), same(a, b), differs(a, b)
@@ -21871,12 +21958,12 @@ return; }
                          "but %s is %s and %s is %s", as, (int)op.len, op.ptr, bs, as, x.ptr, bs, y.ptr);
                 cl_module_types_error_w(w, n->op, msg);
                 {
-#line 2420 "clc/types/check.c-l"
+#line 2424 "clc/types/check.c-l"
                       {
                     x = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(x);
                     y = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(y);
                 }
-#line 2429 "clc/types/check.c-l"
+#line 2433 "clc/types/check.c-l"
 return; }
             }
             snprintf(fn, sizeof fn, set ? "%s_set" : "%s", name);
@@ -21919,14 +22006,15 @@ return; }
         if (!cl_module_types_vec_call(w, fn, vt, a->first, b->last, set ? "(&(" : "(")) return;
         cl_module_types_tw_set(w, n->op, set ? slice_of__const_char("), ", sizeof("), ") - 1, 0, SIZE_MAX) : slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX));
     }
-#line 2472 "clc/types/check.c-l"
+#line 2476 "clc/types/check.c-l"
     // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
-    static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n) {
+    // xt: p's type, if worked out already (or NULL).
+    static void cl_module_types_dot_on_pointer(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *xt) {
         if (!cl_module_text_is_punct(&w->toks.ptr[n->op], slice_of__const_char(".", sizeof(".") - 1, 0, SIZE_MAX))) return;
         cl_module_ast_Node *x = n->kids.ptr[0];
         // bitset.x is a module name, not a field
         if (x->kind == cl_module_ast_NAME && cl_module_std_str_find_char(w->toks.ptr[x->first].text, '.') != SIZE_MAX) return;
-        int d = cl_module_types_depth(cl_module_types_expr_type(w, x));
+        int d = cl_module_types_depth(xt ? xt : cl_module_types_expr_type(w, x));
         if (d == 1) {
             cl_module_types_tw_set(w, n->op, slice_of__const_char("->", sizeof("->") - 1, 0, SIZE_MAX));
         } else if (d > 1) {
@@ -21939,7 +22027,7 @@ return; }
             cl_module_types_error_w(w, n->op, msg);
         }
     }
-#line 2492 "clc/types/check.c-l"
+#line 2497 "clc/types/check.c-l"
     // max(a, b)  ->  max__int(a, b): T worked out from the arguments.
     static void cl_module_types_generic_call_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         cl_module_ast_Node *callee = n->kids.ptr[0];
@@ -21958,7 +22046,7 @@ return; }
                    cl_module_std_str_from_c(cl_module_types_generic_version(cl_module_types_gen_file(w), owner, def, slice_of__cl_module_types_Type_p(types, sizeof(types) / sizeof(types)[0], 0, def->names.len), cl_module_types_gen_item(w))));
         }
     }
-#line 2513 "clc/types/check.c-l"
+#line 2518 "clc/types/check.c-l"
 // For a receiver call x.name(...) with x of type xt (a version's type: a
 // module type, or a typedef of one): the C name of the function to call
 // (cl_module_alloc_grow, added to *cname), its first parameter's type,
@@ -31446,12 +31534,17 @@ void cl_module_types_c_spelling(const cl_module_types_Type *t, cl_module_std_str
 }
 #line 940 "clc/types/info.c-l"
 // One parameter (tokens first .. end - 1 of g), as it is inside the
-// function: int a[] is a pointer.
+// function: int a[] is a pointer. int[4] a (its size before the name, and
+// written): a pointer that keeps the array (len_from: a.len is 4).
 cl_module_types_Type *cl_module_types_read_param_decayed(cl_module_program_File *g, size_t first, size_t end) {
     cl_module_types_TyName p;
     if (!cl_module_types_read_param(g, cl_module_types_generic_def_of(g, first), first, end, &p)) return NULL;
     cl_module_types_resolve(p.type);
-    return cl_module_types_decay(p.type);
+    cl_module_types_Type *d = cl_module_types_decay(p.type);
+    if (d != p.type && p.type->kind == cl_module_types_TY_ARRAY && p.type->prefix && p.type->end > p.type->first + 2) {
+        d->len_from = p.type;
+    }
+    return d;
 }
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_types_FieldOf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap l, cl_module_types_FieldOf x) {
@@ -31560,6 +31653,46 @@ cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_
         if (ct.len < nm.len || !cl_module_std_str_eq(slice_part__const_char(ct, ct.len - nm.len, SIZE_MAX), nm)) return false;   // (cheap first)
         const char *c = cl_module_types_module_c_name(w->f, callee->first);
         return c && cl_module_types_is_c_name(c, slice_of__const_char("std_field", sizeof("std_field") - 1, 0, SIZE_MAX), nm);
+    }
+#line 80 "clc/types/iter.c-l"
+    // In a copy for a field whose type has a part after the name (int[3]
+    // a, int (*p)[3]): a declaration t v, w; in the block becomes int v[3],
+    // w[3], or int (*v)[3], (*w)[3] (t: the type's words, each name: with
+    // what goes around it). words, before, after: the type printed around
+    // a name.
+    static void cl_module_types_iter_decls(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_std_str_Str tn, cl_module_std_str_Str words, cl_module_std_str_Str before,
+                    cl_module_std_str_Str after, cl_module_types_IterCopy *c, size_t first) {
+        if (n->kind == cl_module_ast_DECL) {
+            size_t i = n->first;
+            while (i <= n->last && w->toks.ptr[i].kind == cl_module_text_NAME &&
+                   (cl_module_types_qual_flag(&w->toks.ptr[i]) || cl_module_types_storage_flag(&w->toks.ptr[i]))) {
+                i++;
+            }
+            if (i <= n->last && w->toks.ptr[i].kind == cl_module_text_NAME && cl_module_std_str_eq(w->toks.ptr[i].text, tn)) {
+                cl_module_types_TyDecl d;
+                if (!cl_module_types_read_decl(w->f, NULL, n->first, n->last + 1, &d)) return;
+                c->texts.ptr[i - first] = cl_module_program_keep(cl_module_types_the_prog, words);
+                for (size_t k = 0; k < d.names.len; k++) {
+                    const cl_module_types_TyName *nm = &d.names.ptr[k];
+                    if (nm->name == SIZE_MAX || nm->first != nm->name || nm->end != nm->name + 1) {
+                        cl_module_types_error_w(w, nm->first, "this field's type has a part after the name "
+                                "(an array): only t name; works here (t name, other;)");
+                        return;
+                    }
+                    cl_module_std_str_Buf b = { 0, 0 };
+
+                    b = cl_module_std_str_add(b, before);
+                    b = cl_module_std_str_add(b, w->toks.ptr[nm->name].text);
+                    b = cl_module_std_str_add(b, after);
+                    c->texts.ptr[nm->name - first] = cl_module_program_keep(cl_module_types_the_prog, slice_const__char(b));
+#line 105 "clc/types/iter.c-l"
+                          b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 109 "clc/types/iter.c-l"
+
+                }
+            }
+        }
+        for (size_t k = 0; k < n->kids.len; k++) cl_module_types_iter_decls(w, n->kids.ptr[k], tn, words, before, after, c, first);
     }
 #line 261 "std/list.c-l"
 cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_types_FieldOf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_FieldOf__0__cl_module_std_heap_Heap l) {
@@ -31779,7 +31912,7 @@ cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap cl_
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_IterUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 82 "clc/types/iter.c-l"
+#line 118 "clc/types/iter.c-l"
 // field.ITER(thing, n, t, { block }): its block typed once per field
 // (IterUse in w.iters). false if n is not one.
 bool cl_module_types_field_iter_call(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -31832,14 +31965,28 @@ bool cl_module_types_field_iter_call(cl_module_types_Typer *w, cl_module_ast_Nod
                 c.texts = cl_module_std_list_push__const_char_p__0__cl_module_std_heap_Heap(c.texts, cl_module_program_keep(cl_module_types_the_prog, slice_const__char(q)));
                 i++;
                 {
-#line 127 "clc/types/iter.c-l"
+#line 163 "clc/types/iter.c-l"
                       q = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(q);
-#line 133 "clc/types/iter.c-l"
+#line 169 "clc/types/iter.c-l"
 continue; }
             }
             if (t->kind == cl_module_text_NAME && cl_module_std_str_eq(t->text, nn)) s = cl_module_program_keep(cl_module_types_the_prog, fields.ptr[k].name);
             else if (t->kind == cl_module_text_NAME && cl_module_std_str_eq(t->text, tn)) s = cl_module_program_keep(cl_module_types_the_prog, slice_const__char(ty));
             c.texts = cl_module_std_list_push__const_char_p__0__cl_module_std_heap_Heap(c.texts, s);
+        }
+        cl_module_std_str_Buf around = { 0, 0 }, words = { 0, 0 };
+
+
+
+
+        cl_module_types_print(fields.ptr[k].type, slice_of__const_char("\x01", sizeof("\x01") - 1, 0, SIZE_MAX), cl_module_types_TY_EMIT, &around);
+        const cl_module_types_Type *leaf = fields.ptr[k].type;
+        while (leaf->elem && leaf->kind != cl_module_types_TY_FUNC) leaf = leaf->elem;
+        cl_module_types_print(leaf, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), cl_module_types_TY_EMIT, &words);
+        size_t mark = cl_module_std_str_find_char(slice_const__char(around), '\x01');
+        if (mark != SIZE_MAX && mark + 1 < around.len && cl_module_std_str_starts_with(slice_const__char(around), slice_const__char(words))) {
+            cl_module_types_iter_decls(w, block, tn, slice_const__char(words), slice_const__char(slice_part__char(around, words.len, mark)), slice_const__char(slice_part__char(around, mark + 1, SIZE_MAX)), &c,
+                       block->first);
         }
         cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap nodes = { 0, 0 };
 
@@ -31868,21 +32015,26 @@ continue; }
             nw->n->room_kind = nw->room_kind;
         }
         use.copies = cl_module_std_list_push__cl_module_types_IterCopy__0__cl_module_std_heap_Heap(use.copies, c);
-#line 140 "clc/types/iter.c-l"
+#line 190 "clc/types/iter.c-l"
               nodes = cl_module_std_list_free__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(nodes);
-#line 119 "clc/types/iter.c-l"
+#line 176 "clc/types/iter.c-l"
+              {
+            around = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(around);
+            words = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(words);
+        }
+#line 155 "clc/types/iter.c-l"
               ty = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(ty);
-#line 165 "clc/types/iter.c-l"
+#line 215 "clc/types/iter.c-l"
 
     }
     w->iters = cl_module_std_list_push__cl_module_types_IterUse__0__cl_module_std_heap_Heap(w->iters, use);
     { bool cl_24926735146765970685_ret = (true);
-#line 109 "clc/types/iter.c-l"
+#line 145 "clc/types/iter.c-l"
           fields = cl_module_std_list_free__cl_module_types_FieldOf__0__cl_module_std_heap_Heap(fields);
-#line 168 "clc/types/iter.c-l"
+#line 218 "clc/types/iter.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 171 "clc/types/iter.c-l"
+#line 221 "clc/types/iter.c-l"
 // field.name(n, at) inside field.ITER: is this field the one named at?
 // Written as 1 or 0 (like type.kind). false if n is not one.
 bool cl_module_types_field_name_call(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -32106,6 +32258,181 @@ int cl_module_types_const_cond(cl_module_types_Typer *w, cl_module_ast_Node *c) 
         return a == 1 || b == 1 ? 1 : a == 0 && b == 0 ? 0 : -1;
     }
     return -1;
+}
+#line 23 "clc/types/length.c-l"
+    // The length written in array arr's [ ] as a number, or -1 (an
+    // expression clc doesn't work out, or [ ]).
+    static long long cl_module_types_written_len(const cl_module_types_Type *arr) {
+        if (!arr || arr->kind != cl_module_types_TY_ARRAY || !arr->file || arr->end != arr->first + 3) return -1;
+        const cl_module_text_Token *t = &arr->file->tokens.ptr[arr->first + 1];
+        if (t->kind != cl_module_text_NUMBER) return -1;
+        char buf[32];
+        if (t->text.len >= sizeof buf) return -1;
+        memcpy(buf, t->text.ptr, t->text.len);
+        buf[t->text.len] = '\0';
+        char *rest;
+        unsigned long long v = strtoull(buf, &rest, 0);
+        if (*rest && *rest != 'u' && *rest != 'U' && *rest != 'l' && *rest != 'L') return -1;
+        return (long long)v;
+    }
+#line 39 "clc/types/length.c-l"
+    // The C text of the length written in arr's [ ] (int[N] a: N).
+    static void cl_module_types_len_text(cl_module_types_Typer *w, const cl_module_types_Type *arr, cl_module_std_str_Buf *b) {
+        if (arr->file == w->f) {
+            cl_module_types_range_c_text(w, arr->first + 1, arr->end - 2, b);
+        } else {
+            cl_module_types_value_text(cl_module_types_value(arr->file, arr->first + 1, arr->end - 1), true, b);
+        }
+    }
+#line 48 "clc/types/length.c-l"
+    static bool cl_module_types_is_len(cl_module_types_Typer *w, cl_module_ast_Node *n) {
+        return cl_module_text_is_punct(&w->toks.ptr[n->op], slice_of__const_char(".", sizeof(".") - 1, 0, SIZE_MAX)) && n->name != SIZE_MAX &&
+               cl_module_std_str_eq(cl_module_types_member_name(w, n->name), slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX));
+    }
+#line 55 "clc/types/length.c-l"
+// What kind of length x.len has, x's type t (and r: real(t)): 1 an
+// array's, 2 a pointer to an array's (p.len: . goes through one pointer),
+// 3 an int[4] a parameter's; 0 none of them (a slice's, a struct's field).
+static int cl_module_types_len_kind(const cl_module_types_Type *t, const cl_module_types_Type *r) {
+    if (!r) return 0;
+    if (r->kind == cl_module_types_TY_ARRAY) return 1;
+    if (t->kind == cl_module_types_TY_POINTER && t->len_from) return 3;
+    if (r->kind == cl_module_types_TY_POINTER && r->elem && r->elem->kind != cl_module_types_TY_FUNC && cl_module_types_is_array(r->elem)) return 2;
+    return 0;
+}
+#line 66 "clc/types/length.c-l"
+// The type of x.len (a MEMBER) when x (its type t) is an array (or a
+// pointer to one) or a parameter written int[4] a: size_t. NULL if it is
+// something else's .len.
+cl_module_types_Type *cl_module_types_array_len_type(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *t) {
+    if (!t || !cl_module_types_is_len(w, n)) return NULL;
+    if (t->kind == cl_module_types_TY_SLICE || t->kind == cl_module_types_TY_GENERIC) return NULL;   // (the most: cheap first)
+    if (!cl_module_types_len_kind(t, cl_module_types_real(t))) return NULL;
+    return cl_module_types_from_ctype(cl_module_types_std_type_of(cl_module_platform_SIZE_T));
+}
+#line 76 "clc/types/length.c-l"
+// Is n x.len (a MEMBER with .)? Then the walk works out x's type once
+// (array_len_rewrite, dot_on_pointer).
+bool cl_module_types_is_len_member(cl_module_types_Typer *w, cl_module_ast_Node *n) {
+    return cl_module_types_is_len(w, n);
+}
+#line 82 "clc/types/length.c-l"
+// x.len (a MEMBER, xt x's type): written as its length, for an array (or
+// a pointer to one) or an int[4] a parameter; an error for a pointer to
+// something else (C's int a[4] parameter is one). false if it is a
+// field's (s.len of a slice or a struct), or T's (each version has its
+// own).
+bool cl_module_types_array_len_rewrite(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_types_Type *xt) {
+    if (!cl_module_types_is_len(w, n)) return false;
+    cl_module_ast_Node *x = n->kids.ptr[0];
+    if (x->kind == cl_module_ast_NAME && cl_module_std_str_find_char(w->toks.ptr[x->first].text, '.') != SIZE_MAX) return false;
+    if (!xt || xt->kind == cl_module_types_TY_SLICE || xt->kind == cl_module_types_TY_GENERIC || cl_module_types_unknown(xt)) return false;
+    cl_module_types_Type *r = cl_module_types_real(xt);
+    int kind = cl_module_types_len_kind(xt, r);
+    cl_module_std_str_Buf b = { 0, 0 };
+
+    if (kind == 1 || kind == 2) {                    // (sizeof(a) / sizeof(a)[0])
+        cl_module_std_str_Buf xs = { 0, 0 };
+
+        if (kind == 2) xs = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(xs, '*');              // p.len: (sizeof(*p) / sizeof(*p)[0])
+        cl_module_types_range_c_text(w, x->first, x->last, &xs);
+        b = cl_module_std_str_add(b, slice_of__const_char("(sizeof(", sizeof("(sizeof(") - 1, 0, SIZE_MAX));
+        b = cl_module_std_str_add(b, slice_const__char(xs));
+        b = cl_module_std_str_add(b, slice_of__const_char(") / sizeof(", sizeof(") / sizeof(") - 1, 0, SIZE_MAX));
+        b = cl_module_std_str_add(b, slice_const__char(xs));
+        b = cl_module_std_str_add(b, slice_of__const_char(")[0])", sizeof(")[0])") - 1, 0, SIZE_MAX));
+#line 98 "clc/types/length.c-l"
+              xs = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(xs);
+#line 105 "clc/types/length.c-l"
+
+    } else if (kind == 3) {                          // int[4] a: ((size_t)(4))
+        b = cl_module_std_str_add(b, slice_of__const_char("((size_t)(", sizeof("((size_t)(") - 1, 0, SIZE_MAX));
+        cl_module_types_len_text(w, xt->len_from, &b);
+        b = cl_module_std_str_add(b, slice_of__const_char("))", sizeof("))") - 1, 0, SIZE_MAX));
+    } else if (r && r->kind == cl_module_types_TY_POINTER && !cl_module_types_is_function_pointer(r) && !cl_module_types_has_param(xt) &&
+               !cl_module_types_field_type(cl_module_types_pointee(r), slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX)) && !cl_module_types_unknown(cl_module_types_pointee(r))) {
+        char xs[64], msg[400];
+        cl_module_types_expr_text(w, x, xs, sizeof xs);
+        snprintf(msg, sizeof msg, "%s is a pointer: it has no .len (C makes an array parameter "
+                 "int a[4] a pointer; write int[4] a to keep its length, or int a[..] for a "
+                 "slice)", xs);
+        cl_module_types_error_w(w, n->name, msg);
+        { bool cl_24926735146765970685_ret = (true);
+#line 95 "clc/types/length.c-l"
+          b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 118 "clc/types/length.c-l"
+return cl_24926735146765970685_ret; }
+    } else {
+        { bool cl_24926735146765970685_ret = (false);
+#line 95 "clc/types/length.c-l"
+          b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 120 "clc/types/length.c-l"
+return cl_24926735146765970685_ret; }
+    }
+    cl_module_types_tw_set(w, n->first, slice_const__char(b));                           // (each token: a type's [ ] is
+    for (size_t i = n->first + 1; i <= n->last; i++) cl_module_types_tw_set(w, i, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));   // copied by tokens)
+    { bool cl_24926735146765970685_ret = (true);
+#line 95 "clc/types/length.c-l"
+          b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
+#line 124 "clc/types/length.c-l"
+return cl_24926735146765970685_ret; }
+}
+#line 127 "clc/types/length.c-l"
+// The length of x (its type xt) as a C text for a slice made from it: an
+// int[4] a parameter's ("4"). false if it isn't one.
+bool cl_module_types_param_len_text(cl_module_types_Typer *w, const cl_module_types_Type *xt, cl_module_std_str_Buf *b) {
+    if (!xt || xt->kind != cl_module_types_TY_POINTER || !xt->len_from) return false;
+    cl_module_types_len_text(w, xt->len_from, b);
+    return true;
+}
+#line 135 "clc/types/length.c-l"
+// f(arg) where f's parameter is written int[4] a (param: its type, as
+// read_param_decayed has it): arg must have at least 4 items. An array
+// clc knows the length of is checked; a pointer or a slice is an error
+// (its length isn't known when compiling).
+void cl_module_types_array_arg_check(cl_module_types_Typer *w, cl_module_ast_Node *callee, cl_module_ast_Node *arg, const cl_module_types_Type *param) {
+    if (!param || param->kind != cl_module_types_TY_POINTER || !param->len_from) return;
+    cl_module_types_Type *at = cl_module_types_expr_type(w, arg);
+    if (!at || cl_module_types_unknown(at)) return;
+    long long need = cl_module_types_written_len(param->len_from);
+    char what[64], fn[64], msg[400];
+    cl_module_types_expr_text(w, arg, what, sizeof what);
+    cl_module_types_expr_text(w, callee, fn, sizeof fn);
+    cl_module_std_str_Buf want = { 0, 0 };
+
+    cl_module_types_print(param->len_from, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), 0, &want);
+    if (cl_module_types_is_array(at) || at->len_from) {
+        long long have = cl_module_types_written_len(cl_module_types_is_array(at) ? cl_module_types_real(at) : at->len_from);
+        if (need >= 0 && have >= 0 && have < need) {
+            snprintf(msg, sizeof msg, "%s takes %s (at least %lld items): %s has %lld", fn,
+                     want.ptr, need, what, have);
+            cl_module_types_error_w(w, arg->first, msg);
+        }
+        {
+#line 148 "clc/types/length.c-l"
+          want = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(want);
+#line 157 "clc/types/length.c-l"
+return; }
+    }
+    if (cl_module_types_is_slice(at)) {
+        snprintf(msg, sizeof msg, "%s takes %s: %s is a slice, its length is known only when it "
+                 "runs (make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        cl_module_types_error_w(w, arg->first, msg);
+        {
+#line 148 "clc/types/length.c-l"
+          want = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(want);
+#line 163 "clc/types/length.c-l"
+return; }
+    }
+    if (at->kind == cl_module_types_TY_POINTER && !cl_module_types_is_function_pointer(at)) {
+        snprintf(msg, sizeof msg, "%s takes %s: %s is a pointer, clc can't tell how many items it "
+                 "has (give an array, or make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        cl_module_types_error_w(w, arg->first, msg);
+    }
+#line 148 "clc/types/length.c-l"
+          want = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(want);
+#line 169 "clc/types/length.c-l"
+
 }
 #line 53 "clc/types/print.c-l"
     // What token i of f is written as: itself, or with TY_C its C text
@@ -33178,7 +33505,13 @@ return; }
         } else if (cl_module_types_pointee(bt) && !cl_module_types_unknown(bt)) {
             helper = "slice_of";
             elem = cl_module_types_pointee(bt);
-            if (cl_module_types_is_array(bt)) {                              // int a[3]
+            cl_module_std_str_Buf plen = { 0, 0 };
+
+            if (cl_module_types_param_len_text(w, bt, &plen)) {              // int[4] a (a parameter)
+                open = cl_module_std_str_add(open, slice_of__const_char("(", sizeof("(") - 1, 0, SIZE_MAX));
+                open = cl_module_std_str_add(open, slice_const__char(plen));
+                open = cl_module_std_str_add(open, slice_of__const_char("), ", sizeof("), ") - 1, 0, SIZE_MAX));
+            } else if (cl_module_types_is_array(bt)) {                       // int a[3]
                 cl_module_std_str_Buf b = { 0, 0 };
 
                 cl_module_types_range_c_text(w, base->first, base->last, &b);
@@ -33191,22 +33524,28 @@ return; }
                     open = cl_module_std_str_add(open, slice_const__char(b));
                     open = cl_module_std_str_add(open, slice_of__const_char(")[0], ", sizeof(")[0], ") - 1, 0, SIZE_MAX));
                 }
-#line 458 "clc/types/rewrites.c-l"
+#line 464 "clc/types/rewrites.c-l"
                       b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 468 "clc/types/rewrites.c-l"
+#line 474 "clc/types/rewrites.c-l"
 
             } else if (!hi) {
                 snprintf(msg, sizeof msg, "%s is a pointer: write where the slice ends, like "
                          "%s[2..n]", xs, xs);
                 cl_module_types_error_w(w, n->last, msg);
                 {
+#line 457 "clc/types/rewrites.c-l"
+                  plen = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plen);
 #line 448 "clc/types/rewrites.c-l"
               open = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open);
-#line 473 "clc/types/rewrites.c-l"
+#line 479 "clc/types/rewrites.c-l"
 return; }
             } else {
                 open = cl_module_std_str_add(open, slice_of__const_char("SIZE_MAX, ", sizeof("SIZE_MAX, ") - 1, 0, SIZE_MAX));                      // a pointer: no size
             }
+#line 457 "clc/types/rewrites.c-l"
+                  plen = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plen);
+#line 482 "clc/types/rewrites.c-l"
+
         } else {
             if (cl_module_types_unknown(bt)) {
                 snprintf(msg, sizeof msg, "can't make a slice of %s: its type is not known", xs);
@@ -33216,16 +33555,16 @@ return; }
                 cl_module_types_type_c_str(bt, &tt);
                 snprintf(msg, sizeof msg, "can't make a slice of %s (type %s): only of an array, "
                          "a pointer or a slice", xs, tt.ptr);
-#line 482 "clc/types/rewrites.c-l"
+#line 488 "clc/types/rewrites.c-l"
                       tt = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tt);
-#line 485 "clc/types/rewrites.c-l"
+#line 491 "clc/types/rewrites.c-l"
 
             }
             cl_module_types_error_w(w, n->name, msg);
             {
 #line 448 "clc/types/rewrites.c-l"
               open = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open);
-#line 488 "clc/types/rewrites.c-l"
+#line 494 "clc/types/rewrites.c-l"
 return; }
         }
         cl_module_std_str_Buf end = { 0, 0 };
@@ -33237,14 +33576,14 @@ return; }
         cl_module_types_tw_set(w, n->op, has_lo ? slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX) : slice_of__const_char("0, ", sizeof("0, ") - 1, 0, SIZE_MAX));              // ..
         cl_module_types_tw_set(w, n->last, slice_const__char(end));                              // ]
         cl_module_types_slice_helper_at(w, helper, elem, base->first);
-#line 491 "clc/types/rewrites.c-l"
+#line 497 "clc/types/rewrites.c-l"
               end = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(end);
 #line 448 "clc/types/rewrites.c-l"
               open = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open);
-#line 498 "clc/types/rewrites.c-l"
+#line 504 "clc/types/rewrites.c-l"
 
     }
-#line 501 "clc/types/rewrites.c-l"
+#line 507 "clc/types/rewrites.c-l"
     // arg is an array or a string where slice type st is wanted: written
     // as slice_of__int(a, sizeof(a) / sizeof(a)[0], 0, SIZE_MAX), or with
     // brace (an initializer, also of a global) as { a, sizeof(a) /
@@ -33272,7 +33611,10 @@ return; }
             cl_module_types_slice_helper_at(w, "slice_const", have, arg->first);
             return;
         }
-        if (!cl_module_types_is_array(at)) {
+        cl_module_std_str_Buf plen = { 0, 0 };
+
+        bool from_param = cl_module_types_param_len_text(w, at, &plen);
+        if (!cl_module_types_is_array(at) && !from_param) {
             // a pointer where a slice goes: its length isn't known (C would
             // say "incompatible type", with clc's C names)
             // (its type as written: real() on every argument costs clc 0.3%;
@@ -33284,10 +33626,18 @@ return; }
                          "no length): give %s[0..n], or a slice, or an array", what, what);
                 cl_module_types_error_w(w, arg->first, msg);
             }
-            return;
+            {
+#line 535 "clc/types/rewrites.c-l"
+              plen = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plen);
+#line 549 "clc/types/rewrites.c-l"
+return; }
         }
         // (int m[2][3] is a slice of arrays, not of int: left to C)
-        if (cl_module_types_is_array(cl_module_types_pointee(at)) && !cl_module_types_is_array(cl_module_types_slice_elem(st))) return;
+        if (cl_module_types_is_array(cl_module_types_pointee(at)) && !cl_module_types_is_array(cl_module_types_slice_elem(st))) {
+#line 535 "clc/types/rewrites.c-l"
+              plen = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plen);
+#line 552 "clc/types/rewrites.c-l"
+return; }
         cl_module_std_str_Buf b = { 0, 0 }, tail = { 0, 0 };
 
 
@@ -33306,19 +33656,25 @@ return; }
             cl_module_types_tt_add(&close, slice_of__const_char("}", sizeof("}") - 1, 0, SIZE_MAX));
             cl_module_types_wrap_typed(w, arg->last, NULL, &close);
             cl_module_types_wrap_typed(w, arg->first, &open, NULL);
-#line 552 "clc/types/rewrites.c-l"
+#line 561 "clc/types/rewrites.c-l"
                   {
                 open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
                 close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
             }
-#line 561 "clc/types/rewrites.c-l"
+#line 570 "clc/types/rewrites.c-l"
 
         }
-        tail = cl_module_std_str_add(tail, slice_of__const_char(", sizeof(", sizeof(", sizeof(") - 1, 0, SIZE_MAX));
-        tail = cl_module_std_str_add(tail, slice_const__char(b));
-        if (arg->kind == cl_module_ast_STRING) {
+        if (from_param) {                                    // int[4] a: (4)
+            tail = cl_module_std_str_add(tail, slice_of__const_char(", (", sizeof(", (") - 1, 0, SIZE_MAX));
+            tail = cl_module_std_str_add(tail, slice_const__char(plen));
+            tail = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(tail, ')');
+        } else if (arg->kind == cl_module_ast_STRING) {
+            tail = cl_module_std_str_add(tail, slice_of__const_char(", sizeof(", sizeof(", sizeof(") - 1, 0, SIZE_MAX));
+            tail = cl_module_std_str_add(tail, slice_const__char(b));
             tail = cl_module_std_str_add(tail, slice_of__const_char(") - 1", sizeof(") - 1") - 1, 0, SIZE_MAX));
         } else {
+            tail = cl_module_std_str_add(tail, slice_of__const_char(", sizeof(", sizeof(", sizeof(") - 1, 0, SIZE_MAX));
+            tail = cl_module_std_str_add(tail, slice_const__char(b));
             tail = cl_module_std_str_add(tail, slice_of__const_char(") / sizeof(", sizeof(") / sizeof(") - 1, 0, SIZE_MAX));
             tail = cl_module_std_str_add(tail, slice_const__char(b));
             tail = cl_module_std_str_add(tail, slice_of__const_char(")[0]", sizeof(")[0]") - 1, 0, SIZE_MAX));
@@ -33334,15 +33690,17 @@ return; }
             cl_module_types_tw_wrap(w, arg->last, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), slice_const__char(tail));                  // (before the name: in a
             cl_module_types_slice_helper_at(w, "slice_of", cl_module_types_slice_elem(st), arg->first);   // generic it
         }
-#line 545 "clc/types/rewrites.c-l"
+#line 554 "clc/types/rewrites.c-l"
               {
             b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
             tail = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(tail);
         }
-#line 582 "clc/types/rewrites.c-l"
+#line 535 "clc/types/rewrites.c-l"
+              plen = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plen);
+#line 597 "clc/types/rewrites.c-l"
                                                     // takes the token's text)
     }
-#line 585 "clc/types/rewrites.c-l"
+#line 600 "clc/types/rewrites.c-l"
     // int a[..] = {1, 5, 9}: a hidden array and its slice, { (int[]){1, 5,
     // 9}, 3 } (for globals too: the array is static there). Items for a
     // slice of slices or of strings become slices the same way.
@@ -33396,22 +33754,22 @@ return; }
             cl_module_types_tt_add(&close, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
             cl_module_types_tt_add(&close, slice_const__char(all));
             cl_module_types_tt_add(&close, slice_of__const_char(")[0] }", sizeof(")[0] }") - 1, 0, SIZE_MAX));
-#line 627 "clc/types/rewrites.c-l"
+#line 642 "clc/types/rewrites.c-l"
                   all = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(all);
-#line 637 "clc/types/rewrites.c-l"
+#line 652 "clc/types/rewrites.c-l"
 
         }
         cl_module_types_wrap_typed(w, items->last, NULL, &close);
         cl_module_types_wrap_typed(w, items->first, &open, NULL);
-#line 603 "clc/types/rewrites.c-l"
+#line 618 "clc/types/rewrites.c-l"
               {
             open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
             close.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(close.text);
         }
-#line 640 "clc/types/rewrites.c-l"
+#line 655 "clc/types/rewrites.c-l"
 
     }
-#line 643 "clc/types/rewrites.c-l"
+#line 658 "clc/types/rewrites.c-l"
     // vec3 v = {1, 2, 3} is {{1, 2, 3}} in C (the items are in its at[]:
     // C's -Wall warns of missing braces otherwise); mat2 m = {1, 2, 3, 4}
     // is {{{{1, 2}}, {{3, 4}}}} (column by column), mat2 m = {a, b} (two
@@ -33461,7 +33819,7 @@ return; }
         for (size_t k = rows; k < count; k += rows) cl_module_types_tw_set(w, items->kids.ptr[k - 1]->last + 1, slice_of__const_char("}}, {{", sizeof("}}, {{") - 1, 0, SIZE_MAX));
         return true;
     }
-#line 693 "clc/types/rewrites.c-l"
+#line 708 "clc/types/rewrites.c-l"
     // A number given in [ ] that is a whole number written out (3): its
     // value.
     static bool cl_module_types_value_count(const cl_module_types_Type *t, size_t *k) {
@@ -33477,12 +33835,12 @@ return; }
         }
         *k = n;
         { bool cl_24926735146765970685_ret = (whole);
-#line 698 "clc/types/rewrites.c-l"
+#line 713 "clc/types/rewrites.c-l"
               b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 707 "clc/types/rewrites.c-l"
+#line 722 "clc/types/rewrites.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 710 "clc/types/rewrites.c-l"
+#line 725 "clc/types/rewrites.c-l"
     // { ... } for a value of type t: its items that are arrays or strings
     // where a slice is wanted become slices, also inside (a struct's
     // fields, an array's items, nested lists). Items in order, or by
@@ -33526,7 +33884,7 @@ return cl_24926735146765970685_ret; }
             else cl_module_types_slice_from(w, item, it, true);
         }
     }
-#line 754 "clc/types/rewrites.c-l"
+#line 769 "clc/types/rewrites.c-l"
     // { ... } where a value of type t goes (an argument, x = { ... }): a C
     // compound literal of it (step 83): (struct point){ ... }; a slice:
     // (slice__int){ (int[]){1, 2}, 2 }; a pointer (an array parameter is
@@ -33555,12 +33913,12 @@ return cl_24926735146765970685_ret; }
         cl_module_types_tt_type(&open, lit);
         cl_module_types_tt_add(&open, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
         cl_module_types_wrap_typed(w, items->first, &open, NULL);
-#line 777 "clc/types/rewrites.c-l"
+#line 792 "clc/types/rewrites.c-l"
               open.text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(open.text);
-#line 781 "clc/types/rewrites.c-l"
+#line 796 "clc/types/rewrites.c-l"
 
     }
-#line 784 "clc/types/rewrites.c-l"
+#line 799 "clc/types/rewrites.c-l"
     // f(n, {1, 2, 3}): each { ... } argument gets its parameter's type (a
     // plain, module, generic or receiver call).
     static void cl_module_types_list_args(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -33624,7 +33982,7 @@ return cl_24926735146765970685_ret; }
             cl_module_types_typed_list(w, arg, pt);
         }
     }
-#line 848 "clc/types/rewrites.c-l"
+#line 863 "clc/types/rewrites.c-l"
     // The type of parameter j of the function named by token name of g
     // (int[..] s; also without a name: int[..]).
     static cl_module_types_Type *cl_module_types_param_at(cl_module_program_File *g, size_t name, size_t j) {
@@ -33643,7 +34001,7 @@ return cl_24926735146765970685_ret; }
         }
         return NULL;
     }
-#line 867 "clc/types/rewrites.c-l"
+#line 882 "clc/types/rewrites.c-l"
     // f(a) with a slice parameter: an array or string argument becomes one.
     static void cl_module_types_slice_args(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         cl_module_ast_Node *callee = n->kids.ptr[0];
@@ -33654,6 +34012,7 @@ return cl_24926735146765970685_ret; }
             cl_module_ast_Node *func = def->kids.ptr[0];
             for (size_t j = 1; j < n->kids.len; j++) {
                 cl_module_types_Type *p = cl_module_types_param_at(owner, func->name, j - 1);
+                cl_module_types_array_arg_check(w, callee, n->kids.ptr[j], p);
                 cl_module_types_slice_from(w, n->kids.ptr[j], cl_module_types_substitute(owner, def, slice_of__cl_module_types_Type_p(types, sizeof(types) / sizeof(types)[0], 0, def->names.len), p), false);
             }
             return;
@@ -33667,9 +34026,13 @@ return cl_24926735146765970685_ret; }
             return;
         }
         if (item->kind != cl_module_ast_FUNC && item->kind != cl_module_ast_DECL) return;
-        for (size_t j = 1; j < n->kids.len; j++) cl_module_types_slice_from(w, n->kids.ptr[j], cl_module_types_param_at(m, name, j - 1), false);
+        for (size_t j = 1; j < n->kids.len; j++) {
+            cl_module_types_Type *p = cl_module_types_param_at(m, name, j - 1);
+            cl_module_types_array_arg_check(w, callee, n->kids.ptr[j], p);
+            cl_module_types_slice_from(w, n->kids.ptr[j], p, false);
+        }
     }
-#line 893 "clc/types/rewrites.c-l"
+#line 913 "clc/types/rewrites.c-l"
     // The name of declaration n that value v (after an =) is for, or
     // NO_TOKEN.
     static size_t cl_module_types_value_name(cl_module_types_Typer *w, cl_module_ast_Node *n, cl_module_ast_Node *v) {
@@ -33680,7 +34043,7 @@ return cl_24926735146765970685_ret; }
         }
         return name;
     }
-#line 904 "clc/types/rewrites.c-l"
+#line 924 "clc/types/rewrites.c-l"
     // int[..] s = a, t = "abc";  the values (also of globals): { a, ... }
     static void cl_module_types_slice_decl_values(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         for (size_t k = 0; k < n->kids.len; k++) {
@@ -33697,7 +34060,7 @@ return cl_24926735146765970685_ret; }
             }
         }
     }
-#line 921 "clc/types/rewrites.c-l"
+#line 941 "clc/types/rewrites.c-l"
     // +=, -=, <<=, ... (not = or ==, !=, <=, >=)
     static bool cl_module_types_is_compound_assign(const cl_module_text_Token *op) {
         static const char *const ops[] = {
@@ -33706,7 +34069,7 @@ return cl_24926735146765970685_ret; }
         };
         return op->kind == cl_module_text_PUNCT && cl_module_types_word_in(op->text, ops);
     }
-#line 930 "clc/types/rewrites.c-l"
+#line 950 "clc/types/rewrites.c-l"
     // --- fields with no room ---
 
     // Might a field of type t take no room (heap *alloc)? Known now, or
@@ -33719,7 +34082,7 @@ return cl_24926735146765970685_ret; }
         cl_module_types_Type *r = t->kind == cl_module_types_TY_POINTER ? t->elem : t;
         return cl_module_types_param_index(w->f, def, r) >= 0;
     }
-#line 943 "clc/types/rewrites.c-l"
+#line 963 "clc/types/rewrites.c-l"
     // x.f with f a field that may take no room: marked (the emitter
     // writes NULL).
     static void cl_module_types_room_member(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -33728,7 +34091,7 @@ return cl_24926735146765970685_ret; }
         n->room = ft;
         n->room_kind = cl_module_ast_ROOM_READ;
     }
-#line 952 "clc/types/rewrites.c-l"
+#line 972 "clc/types/rewrites.c-l"
     // A { } list for type st (a struct, or an array of structs): marked if
     // one of its fields may take no room (the emitter leaves that field's
     // item out); the lists inside it too.
@@ -33785,7 +34148,7 @@ return cl_24926735146765970685_ret; }
             at++;
         }
     }
-#line 1009 "clc/types/rewrites.c-l"
+#line 1029 "clc/types/rewrites.c-l"
     // int x = f(), y = g();  each value's call gets its name's type.
     static void cl_module_types_want_decl_values(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         for (size_t k = 0; k < n->kids.len; k++) {
@@ -33797,7 +34160,7 @@ return cl_24926735146765970685_ret; }
             cl_module_types_room_list(w, v, t);                          // struct box b = { ... }
         }
     }
-#line 1021 "clc/types/rewrites.c-l"
+#line 1041 "clc/types/rewrites.c-l"
     // f(g()): each argument's call gets its parameter's type (f a plain
     // or module function; for a generic f the types are not known yet).
     static void cl_module_types_want_args(cl_module_types_Typer *w, cl_module_ast_Node *n) {
@@ -33814,7 +34177,7 @@ return cl_24926735146765970685_ret; }
         if (item->kind != cl_module_ast_FUNC && item->kind != cl_module_ast_DECL) return;
         for (size_t j = 1; j < n->kids.len; j++) cl_module_types_want(w, n->kids.ptr[j], cl_module_types_param_at(m, name, j - 1));
     }
-#line 1038 "clc/types/rewrites.c-l"
+#line 1058 "clc/types/rewrites.c-l"
     // f(g()) and x.f(g()) with f generic, or x.f a module's function: each
     // argument's call gets its parameter's type, f's types worked out from
     // its other arguments (l.push(zero()) with [int]list.List l: T = int,
@@ -33864,7 +34227,7 @@ return cl_24926735146765970685_ret; }
             if (p) cl_module_types_want(w, args[j], p);
         }
     }
-#line 1088 "clc/types/rewrites.c-l"
+#line 1108 "clc/types/rewrites.c-l"
     // --- the visits ---
 
     // Expressions whose type -types prints (not type names or { } lists).
@@ -33872,7 +34235,7 @@ return cl_24926735146765970685_ret; }
         return n->kind >= cl_module_ast_NAME && n->kind != cl_module_ast_TYPE && n->kind != cl_module_ast_INIT_LIST &&
                n->kind != cl_module_ast_DESIGNATED && n->kind != cl_module_ast_GENERIC_CASE;
     }
-#line 1096 "clc/types/rewrites.c-l"
+#line 1116 "clc/types/rewrites.c-l"
     // clc -types: one line per expression: where, the expression, its type.
     static void cl_module_types_print_expr_type(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         char expr[64];
@@ -33888,12 +34251,12 @@ return cl_24926735146765970685_ret; }
         snprintf(line, (size_t)len + 1, "%4u:%-3u %*s%-*s %s\n", t->line, t->col, w->indent * 2, "",
                  width, expr, type.ptr);
         *(w->out) = cl_module_std_str_add(*(w->out), slice_const__char(slice_of__char(line, SIZE_MAX, 0, (size_t)len)));
-#line 1101 "clc/types/rewrites.c-l"
+#line 1121 "clc/types/rewrites.c-l"
               type = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(type);
-#line 1110 "clc/types/rewrites.c-l"
+#line 1130 "clc/types/rewrites.c-l"
 
     }
-#line 1113 "clc/types/rewrites.c-l"
+#line 1133 "clc/types/rewrites.c-l"
     static void cl_module_types_type_visit(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         bool value = w->print && cl_module_types_is_value(n);
         if (value) {
@@ -33903,11 +34266,11 @@ return cl_24926735146765970685_ret; }
         cl_module_types_type_visit_node(w, n);
         if (value) w->indent--;
     }
-#line 1123 "clc/types/rewrites.c-l"
+#line 1143 "clc/types/rewrites.c-l"
     static void cl_module_types_visit_kids(cl_module_types_Typer *w, cl_module_ast_Node *n, size_t from) {
         for (size_t i = from; i < n->kids.len; i++) cl_module_types_type_visit(w, n->kids.ptr[i]);
     }
-#line 1127 "clc/types/rewrites.c-l"
+#line 1147 "clc/types/rewrites.c-l"
     static void cl_module_types_type_visit_node(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         size_t mark = w->vars.len;
         if (w->open_snap) cl_module_types_note_open_op(w, n);
@@ -33995,7 +34358,14 @@ return cl_24926735146765970685_ret; }
             return;
         case cl_module_ast_MEMBER:
             cl_module_types_type_visit(w, n->kids.ptr[0]);
-            if (!w->print) cl_module_types_dot_on_pointer(w, n);
+            if (!w->print) {
+                cl_module_types_Type *xt = NULL;                         // (x.len: its type once)
+                if (cl_module_types_is_len_member(w, n)) {
+                    xt = cl_module_types_expr_type(w, n->kids.ptr[0]);
+                    if (cl_module_types_array_len_rewrite(w, n, xt)) return;      // a.len: length.c-l
+                }
+                cl_module_types_dot_on_pointer(w, n, xt);
+            }
             if (!w->print) cl_module_types_swizzle_rewrite(w, n);     // v.x, v.zyx (std/vec)
             cl_module_types_room_member(w, n);                       // h.alloc: maybe no room
             return;
@@ -34166,7 +34536,7 @@ cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_mod
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_Snap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 1328 "clc/types/rewrites.c-l"
+#line 1355 "clc/types/rewrites.c-l"
     // f's texts for generic def's tokens now (before the type rewrites).
     // false: not a function.
     static bool cl_module_types_snap(cl_module_program_File *f, cl_module_ast_Node *def) {
@@ -34181,7 +34551,7 @@ cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_mod
         cl_module_types_gen_of(f)->snaps = cl_module_std_list_push__cl_module_types_Snap__0__cl_module_std_heap_Heap(cl_module_types_gen_of(f)->snaps, s);
         return true;
     }
-#line 1343 "clc/types/rewrites.c-l"
+#line 1370 "clc/types/rewrites.c-l"
     // Is k (an operand) a T value itself (not a T *: p.x is p->x for
     // every T), in the generic being walked?
     // Then its versions are typed each with its types (Snap.open_ops).
@@ -34192,12 +34562,19 @@ cl_module_std_list_List__cl_module_types_Snap__0__cl_module_std_heap_Heap cl_mod
         cl_module_types_Type *t = cl_module_types_expr_type(w, k);
         if (t && cl_module_types_real(t)->kind == cl_module_types_TY_PARAM) s->open_ops = true;   // (T itself: not T *)
     }
-#line 1354 "clc/types/rewrites.c-l"
+#line 1381 "clc/types/rewrites.c-l"
     // An operator, ., [ ] whose meaning a T value may change (v * 2, v.x,
     // v[i], -v with T a std/vec vector; p.x with T a pointer).
     static void cl_module_types_note_open_op(cl_module_types_Typer *w, cl_module_ast_Node *n) {
         if (!w->open_snap || w->print) return;
-        if (n->kind == cl_module_ast_MEMBER || n->kind == cl_module_ast_INDEX) {
+        if (n->kind == cl_module_ast_MEMBER && n->name != SIZE_MAX && cl_module_std_str_eq(cl_module_types_member_name(w, n->name), slice_of__const_char("len", sizeof("len") - 1, 0, SIZE_MAX)) &&
+            cl_module_text_is_punct(&w->toks.ptr[n->op], slice_of__const_char(".", sizeof(".") - 1, 0, SIZE_MAX))) {
+            // x.len with x a T or a T *: T may be an array (length.c-l)
+            cl_module_types_Snap *s = &cl_module_types_gen_of(w->f)->snaps.ptr[w->open_snap - 1];
+            cl_module_types_Type *t = w->in_generic ? cl_module_types_expr_type(w, n->kids.ptr[0]) : NULL;
+            if (t && t->kind == cl_module_types_TY_POINTER) t = t->elem;
+            if (t && cl_module_types_real(t)->kind == cl_module_types_TY_PARAM) s->open_ops = true;
+        } else if (n->kind == cl_module_ast_MEMBER || n->kind == cl_module_ast_INDEX) {
             cl_module_types_note_open(w, n->kids.ptr[0]);
         } else if (n->kind == cl_module_ast_BINARY && n->kids.len == 2) {
             const cl_module_text_Token *op = &w->toks.ptr[n->op];
@@ -34263,13 +34640,13 @@ cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap cl_
         l.ptr = (cl_module_types_NodeWas *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_types_NodeWas__0__cl_module_std_heap_Heap) + (alignof(cl_module_types_NodeWas) > 2 * sizeof(size_t) ? alignof(cl_module_types_NodeWas) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_types_NodeWas) > 2 * sizeof(size_t) ? alignof(cl_module_types_NodeWas) : 2 * sizeof(size_t)) * (alignof(cl_module_types_NodeWas) > 2 * sizeof(size_t) ? alignof(cl_module_types_NodeWas) : 2 * sizeof(size_t))));
         return l;
     }
-#line 1383 "clc/types/rewrites.c-l"
+#line 1417 "clc/types/rewrites.c-l"
     static void cl_module_types_nodes_were(cl_module_ast_Node *n, cl_module_std_list_List__cl_module_types_NodeWas__0__cl_module_std_heap_Heap *out) {
         cl_module_types_NodeWas was = { n, n->flags, n->room, n->room_kind };
         *(out) = cl_module_std_list_push__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(*out, was);
         for (size_t i = 0; i < n->kids.len; i++) cl_module_types_nodes_were(n->kids.ptr[i], out);
     }
-#line 1389 "clc/types/rewrites.c-l"
+#line 1423 "clc/types/rewrites.c-l"
     static cl_module_types_Snap *cl_module_types_snap_of(cl_module_program_File *f, cl_module_ast_Node *def) {
         cl_module_types_Gen *g = cl_module_types_gen_of(f);
         for (size_t i = 0; i < g->snaps.len; i++) {
@@ -34287,7 +34664,7 @@ cl_module_std_list_List__cl_module_types_Type_p__0__cl_module_std_heap_Heap cl_m
     l.len = 0;
     return l;
 }
-#line 1399 "clc/types/rewrites.c-l"
+#line 1433 "clc/types/rewrites.c-l"
 // Version i of f (a generic function's): its body typed with its types,
 // from the texts before the type rewrites; what its copy writes is then
 // its own (Instance.texts; with no snapshot it isn't typed: the file's
@@ -34348,18 +34725,18 @@ bool cl_module_types_type_version(cl_module_program_File *f, size_t i) {
     v->texts = w.ver_texts;
     v->iters = w.iters;
     { bool cl_24926735146765970685_ret = (!w.failed);
-#line 1433 "clc/types/rewrites.c-l"
+#line 1467 "clc/types/rewrites.c-l"
           nodes = cl_module_std_list_free__cl_module_types_NodeWas__0__cl_module_std_heap_Heap(nodes);
-#line 1416 "clc/types/rewrites.c-l"
+#line 1450 "clc/types/rewrites.c-l"
           {
         w.vars = cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(w.vars);
         w.want_node = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(w.want_node);
         w.want_type = cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(w.want_type);
     }
-#line 1458 "clc/types/rewrites.c-l"
+#line 1492 "clc/types/rewrites.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1461 "clc/types/rewrites.c-l"
+#line 1495 "clc/types/rewrites.c-l"
 // clc -types: every expression of f with its type ("?" when clc can't
 // tell), into *out. Changes nothing.
 void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Buf *out) {
@@ -34374,13 +34751,13 @@ void cl_module_types_print_types(cl_module_program_File *f, cl_module_std_str_Bu
     w.print = true;
     w.out = out;
     cl_module_types_type_visit(&w, f->tree);
-#line 1465 "clc/types/rewrites.c-l"
+#line 1499 "clc/types/rewrites.c-l"
           {
         w.vars = cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(w.vars);
         w.want_node = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(w.want_node);
         w.want_type = cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(w.want_type);
     }
-#line 1474 "clc/types/rewrites.c-l"
+#line 1508 "clc/types/rewrites.c-l"
 
 }
 #line 261 "std/list.c-l"
@@ -34393,7 +34770,7 @@ cl_module_std_list_List__cl_module_types_IterUse__0__cl_module_std_heap_Heap cl_
     l.len = 0;
     return l;
 }
-#line 1477 "clc/types/rewrites.c-l"
+#line 1511 "clc/types/rewrites.c-l"
 // The rewrites that need types (receivers, $ operators, . on pointers,
 // slices, default values). After module_renames (it uses f.replace).
 // false on an error.
@@ -34417,16 +34794,16 @@ bool cl_module_types_type_rewrites(cl_module_program_File *f) {
     for (size_t i = 0; i < w.iters.len; i++) g->iters = cl_module_std_list_push__cl_module_types_IterUse__0__cl_module_std_heap_Heap(g->iters, w.iters.ptr[i]);
     w.iters = cl_module_std_list_free__cl_module_types_IterUse__0__cl_module_std_heap_Heap(w.iters);
     { bool cl_24926735146765970685_ret = (!w.failed);
-#line 1488 "clc/types/rewrites.c-l"
+#line 1522 "clc/types/rewrites.c-l"
           {
         w.vars = cl_module_std_list_free__cl_module_types_Var__0__cl_module_std_heap_Heap(w.vars);
         w.want_node = cl_module_std_list_free__cl_module_ast_Node_p__0__cl_module_std_heap_Heap(w.want_node);
         w.want_type = cl_module_std_list_free__cl_module_types_Type_p__0__cl_module_std_heap_Heap(w.want_type);
     }
-#line 1499 "clc/types/rewrites.c-l"
+#line 1533 "clc/types/rewrites.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 146 "clc/types/tree.c-l"
+#line 149 "clc/types/tree.c-l"
     static void *cl_module_types_alloc(size_t n) {
         void *p = cl_module_std_arena_alloc(&(cl_module_types_the_prog->mem), n);
         if (!p) {
@@ -34436,7 +34813,7 @@ return cl_24926735146765970685_ret; }
         memset(p, 0, n);
         return p;
     }
-#line 156 "clc/types/tree.c-l"
+#line 159 "clc/types/tree.c-l"
     // static, typedef, inline, ...: TS_..., or 0 if t is none of them.
     static unsigned cl_module_types_storage_flag(const cl_module_text_Token *t) {
         static const char *const other[] = {
@@ -34453,7 +34830,7 @@ return cl_24926735146765970685_ret; }
         if (cl_module_types_word_in(t->text, other)) return cl_module_types_TS_OTHER;
         return 0;
     }
-#line 173 "clc/types/tree.c-l"
+#line 176 "clc/types/tree.c-l"
     // const, volatile, restrict, _Atomic: TQ_..., or 0.
     static unsigned cl_module_types_qual_flag(const cl_module_text_Token *t) {
         static const char *const consts[] = {"const", "__const", "__const__", NULL};
@@ -34466,7 +34843,7 @@ return cl_24926735146765970685_ret; }
         if (cl_module_std_str_eq(t->text, slice_of__const_char("_Atomic", sizeof("_Atomic") - 1, 0, SIZE_MAX))) return cl_module_types_TQ_ATOMIC;
         return 0;
     }
-#line 186 "clc/types/tree.c-l"
+#line 189 "clc/types/tree.c-l"
     // Words with ( ... ) after them that are not part of the type.
     static bool cl_module_types_is_attr_word(const cl_module_text_Token *t) {
         static const char *const words[] = {
@@ -34475,7 +34852,7 @@ return cl_24926735146765970685_ret; }
         };
         return t->kind == cl_module_text_NAME && cl_module_types_word_in(t->text, words);
     }
-#line 195 "clc/types/tree.c-l"
+#line 198 "clc/types/tree.c-l"
     // Words with ( ... ) after them that are a type: typeof(x).
     static bool cl_module_types_is_typeof_word(const cl_module_text_Token *t) {
         static const char *const words[] = {
@@ -34483,14 +34860,14 @@ return cl_24926735146765970685_ret; }
         };
         return t->kind == cl_module_text_NAME && cl_module_types_word_in(t->text, words);
     }
-#line 203 "clc/types/tree.c-l"
+#line 206 "clc/types/tree.c-l"
     static bool cl_module_types_is_builtin(const cl_module_text_Token *t) {
         static const char *const more[] = {
             "_Complex", "_Imaginary", "__int128", "__signed__", "__signed", NULL,
         };
         return cl_module_types_is_builtin_word(t) || (t->kind == cl_module_text_NAME && cl_module_types_word_in(t->text, more));
     }
-#line 210 "clc/types/tree.c-l"
+#line 213 "clc/types/tree.c-l"
     // The token closing the ( [ { at open, or end if it is not closed
     // before end.
     static size_t cl_module_types_match_in(slice__const_cl_module_text_Token toks, size_t open, size_t end) {
@@ -34501,7 +34878,7 @@ return cl_24926735146765970685_ret; }
         }
         return end;
     }
-#line 221 "clc/types/tree.c-l"
+#line 224 "clc/types/tree.c-l"
     // The next , outside brackets in toks[i .. end - 1], or end.
     static size_t cl_module_types_next_comma(slice__const_cl_module_text_Token toks, size_t i, size_t end) {
         for (; i < end; i++) {
@@ -34510,7 +34887,7 @@ return cl_24926735146765970685_ret; }
         }
         return end;
     }
-#line 230 "clc/types/tree.c-l"
+#line 233 "clc/types/tree.c-l"
     // Words with nothing after them that are not part of the type: MSVC's
     // calling conventions and pointer notes (int __cdecl puts(...), in
     // the Windows headers; also in a declarator: int (__cdecl *f)(void)).
@@ -34524,7 +34901,7 @@ return cl_24926735146765970685_ret; }
         if (t->kind != cl_module_text_NAME || t->text.len < 5 || t->text.ptr[0] != '_') return false;
         return cl_module_types_word_in(t->text, words);
     }
-#line 244 "clc/types/tree.c-l"
+#line 247 "clc/types/tree.c-l"
     // An attribute at i: __attribute__((...)), [[...]] or __cdecl. The
     // token after it, or i if there is none.
     static size_t cl_module_types_skip_attr(slice__const_cl_module_text_Token toks, size_t i, size_t end) {
@@ -34541,17 +34918,17 @@ return cl_24926735146765970685_ret; }
         }
         return i;
     }
-#line 261 "clc/types/tree.c-l"
+#line 264 "clc/types/tree.c-l"
     // Does an array's [3] or a slice's [..] start at i (not an attribute)?
     static _Bool cl_module_types_is_bracket(slice__const_cl_module_text_Token toks, size_t i, size_t end) {
         return i < end && cl_module_text_is_punct(&toks.ptr[i], slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && cl_module_types_skip_attr(toks, i, end) == i;
     }
-#line 266 "clc/types/tree.c-l"
+#line 269 "clc/types/tree.c-l"
     static inline bool cl_module_types_is_word_char(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                (c >= '0' && c <= '9') || c == '_';
     }
-#line 280 "clc/types/tree.c-l"
+#line 283 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_new_type(cl_module_types_Reader *r, cl_module_types_Kind kind) {
         cl_module_types_Type *t = cl_module_types_alloc(sizeof(cl_module_types_Type));
         t->kind = kind;
@@ -34562,7 +34939,7 @@ return cl_24926735146765970685_ret; }
         t->def_tok = SIZE_MAX;
         return t;
     }
-#line 291 "clc/types/tree.c-l"
+#line 294 "clc/types/tree.c-l"
     static cl_module_types_Type *cl_module_types_made(cl_module_types_Kind kind, cl_module_types_Type *elem) {
         cl_module_types_Type *t = cl_module_types_alloc(sizeof(cl_module_types_Type));
         t->kind = kind;
@@ -34573,7 +34950,7 @@ return cl_24926735146765970685_ret; }
         t->def_tok = SIZE_MAX;
         return t;
     }
-#line 310 "clc/types/tree.c-l"
+#line 313 "clc/types/tree.c-l"
     // Which of the generic's type names token t is (T), or -1.
     static int cl_module_types_type_param(cl_module_types_Reader *r, const cl_module_text_Token *t) {
         cl_module_ast_Node *g = r->generic;
@@ -34582,7 +34959,7 @@ return cl_24926735146765970685_ret; }
         }
         return -1;
     }
-#line 319 "clc/types/tree.c-l"
+#line 322 "clc/types/tree.c-l"
     // The types in [ ] before a generic struct's name: [int, char *]record.
     static void cl_module_types_read_args(cl_module_types_Reader *r, size_t open, size_t close, cl_module_types_Type *base) {
         size_t a = open + 1;
@@ -34620,7 +34997,7 @@ return cl_24926735146765970685_ret; }
     if (hi == SIZE_MAX) hi = n;
     return (slice__cl_module_text_Token){ lo ? p + lo : p, hi - lo };
 }
-#line 352 "clc/types/tree.c-l"
+#line 355 "clc/types/tree.c-l"
     // The words before the first name: static const unsigned long,
     // struct point { ... }, size_t, [int]pair, T. Fills *base (a BASE,
     // GENERIC or PARAM) and *storage. Where they end.
@@ -34720,7 +35097,7 @@ return cl_24926735146765970685_ret; }
         base->end = i;
         return i;
     }
-#line 452 "clc/types/tree.c-l"
+#line 455 "clc/types/tree.c-l"
     // const and attributes after a *: where they end.
     static size_t cl_module_types_skip_quals(cl_module_types_Reader *r, size_t i, size_t end, unsigned *quals) {
         for (;;) {
@@ -34735,7 +35112,7 @@ return cl_24926735146765970685_ret; }
             }
         }
     }
-#line 467 "clc/types/tree.c-l"
+#line 470 "clc/types/tree.c-l"
     // Is the ( at i a declarator in ( ): (*p), (x)? Else it starts a
     // function's parameters: (int a), (), (void).
     static bool cl_module_types_is_nested(cl_module_types_Reader *r, size_t i, size_t end, cl_module_types_Ctx ctx) {
@@ -34750,7 +35127,7 @@ return cl_24926735146765970685_ret; }
         // int (cmp)(int): a name in ( ); int (size_t): a parameter
         return i + 2 < end && cl_module_text_is_punct(&r->toks.ptr[i + 2], slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX)) && cl_module_types_std_type(n).base == cl_module_types_T_UNKNOWN;
     }
-#line 482 "clc/types/tree.c-l"
+#line 485 "clc/types/tree.c-l"
     // A function's parameters: the ( at open, closed at close.
     static cl_module_types_Type *cl_module_types_read_params(cl_module_types_Reader *r, size_t open, size_t close) {
         cl_module_types_Type *f = cl_module_types_new_type(r, cl_module_types_TY_FUNC);
@@ -34778,7 +35155,7 @@ return cl_24926735146765970685_ret; }
         }
         return f;
     }
-#line 510 "clc/types/tree.c-l"
+#line 513 "clc/types/tree.c-l"
     // A type written before the name, with the base: int[..] f(void),
     // const char *[..] names(void). It is there when [ comes right after
     // the words (and their *). The type (base, if there is none); *after:
@@ -34824,7 +35201,7 @@ return cl_24926735146765970685_ret; }
         *after = i;
         return t;
     }
-#line 556 "clc/types/tree.c-l"
+#line 559 "clc/types/tree.c-l"
     // A declarator from *pos (not past end), for a name of type base:
     //
     //     * const        pointers: nearest to the base
@@ -34902,7 +35279,7 @@ return cl_24926735146765970685_ret; }
         }
         return t;
     }
-#line 634 "clc/types/tree.c-l"
+#line 637 "clc/types/tree.c-l"
     // What follows a declarator up to end (its tail): nothing, = value,
     // : width, or attributes. Sets n.tail_end and n.value. false for
     // anything else (the declarator was not read to its end).
@@ -34921,7 +35298,7 @@ return cl_24926735146765970685_ret; }
         }
         return true;
     }
-#line 653 "clc/types/tree.c-l"
+#line 656 "clc/types/tree.c-l"
     // One parameter, or a type with no name: its words, then its
     // declarator. Tokens first .. end - 1. false if it can't be read.
     static bool cl_module_types_read_one(cl_module_types_Reader *r, size_t first, size_t end, cl_module_types_Ctx ctx, cl_module_types_TyName *out) {
@@ -34941,12 +35318,12 @@ return cl_24926735146765970685_ret; }
         if (ctx == cl_module_types_D_ABSTRACT && pos != end) r->failed = true;
         return !r->failed;
     }
-#line 675 "clc/types/tree.c-l"
+#line 678 "clc/types/tree.c-l"
 // Trees are made in prog's memory: call before reading any.
 void cl_module_types_start(cl_module_program_Program *prog) {
     cl_module_types_the_prog = prog;
 }
-#line 680 "clc/types/tree.c-l"
+#line 683 "clc/types/tree.c-l"
 // --- making types (not read from a file) ---
 
 cl_module_types_Type *cl_module_types_base_type(cl_module_types_Base b) {                        // int
@@ -34954,26 +35331,26 @@ cl_module_types_Type *cl_module_types_base_type(cl_module_types_Base b) {       
     t->base = b;
     return t;
 }
-#line 688 "clc/types/tree.c-l"
+#line 691 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_named(cl_module_types_Base b, const char *name) {          // size_t (name is kept)
     cl_module_types_Type *t = cl_module_types_base_type(b);
     t->text = name;
     return t;
 }
-#line 694 "clc/types/tree.c-l"
+#line 697 "clc/types/tree.c-l"
 cl_module_types_Type *cl_module_types_pointer(cl_module_types_Type *elem) { return cl_module_types_made(cl_module_types_TY_POINTER, elem); }
-#line 695 "clc/types/tree.c-l"
-cl_module_types_Type *cl_module_types_array(cl_module_types_Type *elem) { return cl_module_types_made(cl_module_types_TY_ARRAY, elem); }
-#line 696 "clc/types/tree.c-l"
-cl_module_types_Type *cl_module_types_slice(cl_module_types_Type *elem) { return cl_module_types_made(cl_module_types_TY_SLICE, elem); }
 #line 698 "clc/types/tree.c-l"
+cl_module_types_Type *cl_module_types_array(cl_module_types_Type *elem) { return cl_module_types_made(cl_module_types_TY_ARRAY, elem); }
+#line 699 "clc/types/tree.c-l"
+cl_module_types_Type *cl_module_types_slice(cl_module_types_Type *elem) { return cl_module_types_made(cl_module_types_TY_SLICE, elem); }
+#line 701 "clc/types/tree.c-l"
 // A copy of one node (to change it).
 cl_module_types_Type *cl_module_types_copy(const cl_module_types_Type *t) {
     cl_module_types_Type *c = cl_module_types_alloc(sizeof(cl_module_types_Type));
     *c = *t;
     return c;
 }
-#line 705 "clc/types/tree.c-l"
+#line 708 "clc/types/tree.c-l"
 // --- values in [ ] ---
 
 // Can token t start a value in [ ] (a number, -1, (1 << 4))? (A name is
@@ -34984,7 +35361,7 @@ bool cl_module_types_value_start(const cl_module_text_Token *t) {
     return cl_module_std_str_eq(t->text, slice_of__const_char("-", sizeof("-") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(t->text, slice_of__const_char("+", sizeof("+") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(t->text, slice_of__const_char("(", sizeof("(") - 1, 0, SIZE_MAX)) ||
            cl_module_std_str_eq(t->text, slice_of__const_char("~", sizeof("~") - 1, 0, SIZE_MAX)) || cl_module_std_str_eq(t->text, slice_of__const_char("!", sizeof("!") - 1, 0, SIZE_MAX));
 }
-#line 716 "clc/types/tree.c-l"
+#line 719 "clc/types/tree.c-l"
 // A value's tree: tokens first .. end - 1 of f.
 cl_module_types_Type *cl_module_types_value(cl_module_program_File *f, size_t first, size_t end) {
     cl_module_types_Type *v = cl_module_types_alloc(sizeof(cl_module_types_Type));
@@ -34998,7 +35375,7 @@ cl_module_types_Type *cl_module_types_value(cl_module_program_File *f, size_t fi
     v->def_tok = SIZE_MAX;
     return v;
 }
-#line 730 "clc/types/tree.c-l"
+#line 733 "clc/types/tree.c-l"
 // A value's text (c_names: with module names as C writes them).
 void cl_module_types_value_text(const cl_module_types_Type *t, bool c_names, cl_module_std_str_Buf *b) {
     cl_module_program_File *f = t->file;
@@ -35010,7 +35387,7 @@ void cl_module_types_value_text(const cl_module_types_Type *t, bool c_names, cl_
         else *(b) = cl_module_std_str_add(*b, f->tokens.ptr[i].text);
     }
 }
-#line 742 "clc/types/tree.c-l"
+#line 745 "clc/types/tree.c-l"
 // --- the reader ---
 
 // The declaration in tokens first .. end - 1 of f: up to its ; or, for a
@@ -35054,7 +35431,7 @@ bool cl_module_types_read_decl(cl_module_program_File *f, cl_module_ast_Node *ge
     }
     return true;
 }
-#line 786 "clc/types/tree.c-l"
+#line 789 "clc/types/tree.c-l"
 // A type written without a name (a cast, sizeof, a type in [ ]): tokens
 // first .. end - 1. NULL if clc can't read it.
 cl_module_types_Type *cl_module_types_read_type(cl_module_program_File *f, cl_module_ast_Node *generic, size_t first, size_t end) {
@@ -35063,14 +35440,14 @@ cl_module_types_Type *cl_module_types_read_type(cl_module_program_File *f, cl_mo
     if (!cl_module_types_read_one(&r, first, end, cl_module_types_D_ABSTRACT, &n)) return NULL;
     return n.type;
 }
-#line 795 "clc/types/tree.c-l"
+#line 798 "clc/types/tree.c-l"
 // One parameter (int a, char *names[], int (*cmp)(int), int = with or
 // without a name): tokens first .. end - 1. false if clc can't read it.
 bool cl_module_types_read_param(cl_module_program_File *f, cl_module_ast_Node *generic, size_t first, size_t end, cl_module_types_TyName *out) {
     cl_module_types_Reader r = { f, f->tokens, generic, false };
     return cl_module_types_read_one(&r, first, end, cl_module_types_D_EITHER, out);
 }
-#line 802 "clc/types/tree.c-l"
+#line 805 "clc/types/tree.c-l"
 // The declarations in a struct / union body, one per call: start with
 // *pos = the { + 1. Sets *first / *end (like read_decl takes them) and
 // moves *pos on. false at the }.
@@ -35093,7 +35470,19 @@ bool cl_module_types_next_field(cl_module_program_File *f, size_t *pos, size_t *
     *pos = i;
     return true;
 }
-#line 825 "clc/types/tree.c-l"
+#line 828 "clc/types/tree.c-l"
+// Has t an array written before the name in it (int[4] a, int[] *p, a
+// parameter's)? Its declaration is written to C from its tree (int a[4]).
+bool cl_module_types_has_prefix_array(const cl_module_types_Type *t) {
+    for (; t; t = t->elem) {
+        if (t->kind == cl_module_types_TY_ARRAY && t->prefix) return true;
+        for (size_t k = 0; k < t->params.len; k++) {
+            if (cl_module_types_has_prefix_array(t->params.ptr[k].type)) return true;
+        }
+    }
+    return false;
+}
+#line 840 "clc/types/tree.c-l"
 // Does t have a c-like type in it: a slice, a generic struct, or a
 // generic's type name (T)?
 bool cl_module_types_is_clike(const cl_module_types_Type *t) {
@@ -35250,39 +35639,20 @@ return; }
 #line 292 "clc/types/versions.c-l"
     // One declared name (or a parameter) and its type.
     static void cl_module_types_check_name(cl_module_types_Walker *w, const cl_module_types_TyName *n, size_t at) {
-        slice__cl_module_text_Token toks = w->f->tokens;
         const cl_module_types_Type *t = n->type;
-        // int[..] a: a declaration has the [..] after the name, like an array
-        if (n->name != SIZE_MAX && t->kind == cl_module_types_TY_SLICE && t->prefix && t->file == w->f) {
-            const cl_module_types_Type *base = t;
-            while (base->elem) base = base->elem;
-            static const char *const storage[] = {
-                "static", "extern", "typedef", "inline", "__inline", "register",
-                "auto", "_Thread_local", "thread_local", "constexpr", "_Noreturn",
-                "__extension__", NULL,
-            };
-            cl_module_std_str_Buf type = { 0, 0 };
-
-            for (size_t i = base->first; i < t->first; i++) {
-                if (toks.ptr[i].kind == cl_module_text_NAME && cl_module_types_word_in(toks.ptr[i].text, storage)) continue;
-                if (type.len) type = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(type, ' ');
-                type = cl_module_std_str_add(type, toks.ptr[i].text);
+        // int[4] a[2]: sizes on both sides of the name (write int[2][4] a)
+        for (const cl_module_types_Type *u = t; u && u->elem; u = u->elem) {
+            const cl_module_types_Type *e = u->elem;
+            if ((u->kind == cl_module_types_TY_ARRAY || u->kind == cl_module_types_TY_SLICE) && !u->prefix &&
+                (e->kind == cl_module_types_TY_ARRAY || e->kind == cl_module_types_TY_SLICE) && e->prefix && u->file == w->f) {
+                cl_module_types_fail(w, u->first, slice_of__const_char("sizes on both sides of the name: write them all before it "
+                     "(int[2][4] a: 2 arrays of 4) or all after it (int a[2][4])", sizeof("sizes on both sides of the name: write them all before it " "(int[2][4] a: 2 arrays of 4) or all after it (int a[2][4])") - 1, 0, SIZE_MAX));
+                return;
             }
-            char msg[256];
-            cl_module_std_str_Str nm = toks.ptr[n->name].text;
-            snprintf(msg, sizeof msg, "write %.*s %.*s[..]: the [..] goes after the name, "
-                     "like an array's size", (int)type.len, type.len ? type.ptr : "",
-                     (int)nm.len, nm.ptr);
-            cl_module_types_fail(w, t->first, cl_module_std_str_from_c(msg));
-            {
-#line 306 "clc/types/versions.c-l"
-                  type = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(type);
-#line 318 "clc/types/versions.c-l"
-return; }
         }
         cl_module_types_check_types(w, t, at);
     }
-#line 323 "clc/types/versions.c-l"
+#line 308 "clc/types/versions.c-l"
     // The declaration in tokens first .. end - 1 (in node host: a
     // declaration, a function's head, a struct's field). true if it has
     // c-like types.
@@ -35295,7 +35665,7 @@ return; }
         for (size_t k = 0; k < d.names.len && !w->failed; k++) {
             const cl_module_types_TyName *n = &d.names.ptr[k];
             cl_module_types_check_name(w, n, n->name != SIZE_MAX ? n->name : first);
-            if (cl_module_types_is_clike(n->type)) clike = true;
+            if (cl_module_types_is_clike(n->type) || cl_module_types_has_prefix_array(n->type)) clike = true;
         }
         // the fields of a struct body are declarations too
         bool fields = false;
@@ -35343,7 +35713,7 @@ return; }
         }
         return clike || fields;
     }
-#line 384 "clc/types/versions.c-l"
+#line 369 "clc/types/versions.c-l"
     // Is n.kids[at] a generic function named alone ([float]f, or f with its
     // types worked out by gpu.c-l)?
     static bool cl_module_types_gpu_generic_arg(cl_module_program_File *f, cl_module_ast_Node *n, size_t at) {
@@ -35354,7 +35724,7 @@ return; }
         cl_module_program_File *owner;
         return cl_module_types_generic_lookup(f, fn->first, false, &owner) != NULL;
     }
-#line 395 "clc/types/versions.c-l"
+#line 380 "clc/types/versions.c-l"
     // In a gpu.run / gpu.add / gpu.reduce / gpu.draw call (std/gpu's), the
     // places in n.kids of its functions that are generic (a draw has two:
     // the corner and the pixel function), into at[]; how many.
@@ -35403,7 +35773,7 @@ return; }
         at[0] = first;
         return 1;
     }
-#line 444 "clc/types/versions.c-l"
+#line 429 "clc/types/versions.c-l"
     static void cl_module_types_walk_versions(cl_module_types_Walker *w, cl_module_ast_Node *n) {
         cl_module_program_File *f = w->f;
         if (w->failed) return;
@@ -35509,7 +35879,7 @@ return; }
             if (n->defaults.ptr[i]) cl_module_types_walk_versions(w, n->defaults.ptr[i]);
         }
     }
-#line 550 "clc/types/versions.c-l"
+#line 535 "clc/types/versions.c-l"
     // --- generics inside generics ---
 
     static int cl_module_types_version_index(cl_module_types_Gen *g, cl_module_std_str_Str name) {
@@ -35580,7 +35950,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_MapEntry__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 559 "clc/types/versions.c-l"
+#line 544 "clc/types/versions.c-l"
     // In version v's copy, token tok is written as s.
     static void cl_module_types_map_token(cl_module_types_Instance *v, size_t tok, cl_module_std_str_Str s) {
         for (size_t i = 0; i < v->map.len; i++) {
@@ -35592,7 +35962,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
         cl_module_types_MapEntry e = { tok, cl_module_types_keep_c(s) };
         v->map = cl_module_std_list_push__cl_module_types_MapEntry__0__cl_module_std_heap_Heap(v->map, e);
     }
-#line 571 "clc/types/versions.c-l"
+#line 556 "clc/types/versions.c-l"
     // Moves version from to place to (to < from), keeping the rest in
     // order.
     static void cl_module_types_move_version(cl_module_types_Gen *g, size_t from, size_t to) {
@@ -35600,7 +35970,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
         memmove(&g->instances.ptr[to + 1], &g->instances.ptr[to], (from - to) * sizeof(cl_module_types_Instance));
         g->instances.ptr[to] = v;
     }
-#line 579 "clc/types/versions.c-l"
+#line 564 "clc/types/versions.c-l"
     // Moves version name before version before if it comes after it (a
     // struct must be written before what holds it). Sets *moved then.
     static void cl_module_types_put_before(cl_module_types_Gen *g, cl_module_std_str_Str name, cl_module_std_str_Str before, bool *moved) {
@@ -35610,7 +35980,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
             *moved = true;
         }
     }
-#line 589 "clc/types/versions.c-l"
+#line 574 "clc/types/versions.c-l"
     // The versions the types in tree t need (like tree_versions), each
     // before version before.
     static void cl_module_types_need_tree(cl_module_program_File *f, const cl_module_types_Type *t, size_t item, cl_module_std_str_Str before, bool *moved) {
@@ -35640,11 +36010,11 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
             if (t->kind == cl_module_types_TY_SLICE) return;          // (its element: done)
         }
     }
-#line 629 "clc/types/versions.c-l"
+#line 614 "clc/types/versions.c-l"
     static cl_module_types_Type *cl_module_types_with_types(cl_module_types_Expand *x, const cl_module_types_Type *t) {
         return cl_module_types_substitute(x->o, x->def, x->args, t);
     }
-#line 633 "clc/types/versions.c-l"
+#line 618 "clc/types/versions.c-l"
     static void cl_module_types_expand_decl(cl_module_types_Expand *x, size_t first, size_t end) {
         cl_module_types_TyDecl d;
         if (!cl_module_types_read_decl_resolved(x->o, first, end, &d)) return;
@@ -35656,7 +36026,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
             while (cl_module_types_next_field(x->o, &pos, &ff, &fe)) cl_module_types_expand_decl(x, ff, fe);
         }
     }
-#line 645 "clc/types/versions.c-l"
+#line 630 "clc/types/versions.c-l"
     // The versions the copy of a generic needs for the c-like types in
     // node n (and below it), with T as this version's type: [T]pair is
     // [int]pair.
@@ -35684,7 +36054,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
         }
         for (size_t i = 0; i < n->kids.len; i++) cl_module_types_expand_node(x, n->kids.ptr[i]);
     }
-#line 673 "clc/types/versions.c-l"
+#line 658 "clc/types/versions.c-l"
     // What token tok is written as in version v's copy so far: an earlier
     // rewrite of this version, else its typing's (or the file's), else its
     // own text.
@@ -35699,7 +36069,7 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
         if (s) *(b) = cl_module_std_str_add(*b, cl_module_std_str_from_c(s));
         else *(b) = cl_module_std_str_add(*b, o->tokens.ptr[tok].text);
     }
-#line 688 "clc/types/versions.c-l"
+#line 673 "clc/types/versions.c-l"
     // The C name of a function given in [ ]: [int, h]map gives h, and
     // [int, ops.hash]map cl_module_ops_hash. NULL if t is not a plain name
     // that is not a type.
@@ -35714,9 +36084,9 @@ cl_module_std_list_List__cl_module_types_MapEntry__0__cl_module_std_heap_Heap cl
             b = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(b, ')');
             const char *c = cl_module_types_keep_c(slice_const__char(b));
             { const char * cl_24926735146765970685_ret = (c);
-#line 696 "clc/types/versions.c-l"
+#line 681 "clc/types/versions.c-l"
                   b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 701 "clc/types/versions.c-l"
+#line 686 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (t && t->kind == cl_module_types_TY_GENERIC && !t->def_file && t->file &&
@@ -35736,7 +36106,7 @@ return cl_24926735146765970685_ret; }
         if (r) return r;
         return cl_module_types_keep_c(t->file->tokens.ptr[t->name].text);
     }
-#line 721 "clc/types/versions.c-l"
+#line 706 "clc/types/versions.c-l"
     // A type name of the generic used as a value in its body, like Hash
     // in Hash(&key): the function given for it in [ ]. Each version
     // writes its function there, so [int, h1]map and [int, h2]map are two
@@ -35762,9 +36132,9 @@ return cl_24926735146765970685_ret; }
                              (int)p.len, p.ptr, (int)got.len, got.ptr);
                     cl_module_types_gen_error(o, n->first, cl_module_std_str_from_c(msg));
                     { bool cl_24926735146765970685_ret = (false);
-#line 739 "clc/types/versions.c-l"
+#line 724 "clc/types/versions.c-l"
                           got = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(got);
-#line 745 "clc/types/versions.c-l"
+#line 730 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
                 }
                 cl_module_types_map_token(&cl_module_types_gen_of(f)->instances.ptr[vi], n->first, cl_module_std_str_from_c(c));
@@ -35776,7 +36146,7 @@ return cl_24926735146765970685_ret; }
         }
         return ok;
     }
-#line 757 "clc/types/versions.c-l"
+#line 742 "clc/types/versions.c-l"
     // The receiver calls on a T in version i's generic (InnerRecv): each
     // written as the call of its version's module function.
     static bool cl_module_types_receivers_on_t(cl_module_program_File *f, size_t i) {
@@ -35803,11 +36173,11 @@ return cl_24926735146765970685_ret; }
                          (int)name.len, name.ptr, (int)ts.len, ts.ptr);
                 cl_module_types_gen_error(o, callee->name, cl_module_std_str_from_c(msg));
                 { bool cl_24926735146765970685_ret = (false);
-#line 775 "clc/types/versions.c-l"
+#line 760 "clc/types/versions.c-l"
                       ts = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(ts);
-#line 770 "clc/types/versions.c-l"
+#line 755 "clc/types/versions.c-l"
                   cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 782 "clc/types/versions.c-l"
+#line 767 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
             }
             int diff = cl_module_types_depth(pt) - cl_module_types_depth(xv);
@@ -35817,9 +36187,9 @@ return cl_24926735146765970685_ret; }
                          "than this", v0.name, (int)name.len, name.ptr);
                 cl_module_types_gen_error(o, callee->name, cl_module_std_str_from_c(msg));
                 { bool cl_24926735146765970685_ret = (false);
-#line 770 "clc/types/versions.c-l"
+#line 755 "clc/types/versions.c-l"
                   cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 790 "clc/types/versions.c-l"
+#line 775 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
             }
             cl_module_types_Instance *v = &cl_module_types_gen_of(f)->instances.ptr[i];
@@ -35844,24 +36214,24 @@ return cl_24926735146765970685_ret; }
                 cl_module_types_add_token_so_far(o, v, x->last, &last);
                 last = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(last, ')');
                 cl_module_types_map_token(v, x->last, slice_const__char(last));
-#line 810 "clc/types/versions.c-l"
+#line 795 "clc/types/versions.c-l"
                       last = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(last);
-#line 813 "clc/types/versions.c-l"
+#line 798 "clc/types/versions.c-l"
 
             }
             cl_module_types_map_token(v, callee->op, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                        // .
             cl_module_types_map_token(v, callee->name, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));                      // grow
             cl_module_types_map_token(v, callee->last + 1, call->kids.len > 1 ? slice_of__const_char(", ", sizeof(", ") - 1, 0, SIZE_MAX) : slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
-#line 795 "clc/types/versions.c-l"
+#line 780 "clc/types/versions.c-l"
                   first = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(first);
-#line 770 "clc/types/versions.c-l"
+#line 755 "clc/types/versions.c-l"
                   cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 817 "clc/types/versions.c-l"
+#line 802 "clc/types/versions.c-l"
    // (
         }
         return true;
     }
-#line 824 "clc/types/versions.c-l"
+#line 809 "clc/types/versions.c-l"
 // What the types module keeps for file f (made the first time).
 cl_module_types_Gen *cl_module_types_gen_of(cl_module_program_File *f) {
     if (!f->gen) {
@@ -35871,7 +36241,7 @@ cl_module_types_Gen *cl_module_types_gen_of(cl_module_program_File *f) {
     }
     return f->gen;
 }
-#line 834 "clc/types/versions.c-l"
+#line 819 "clc/types/versions.c-l"
 // Can generic def be given n types in [ ] (all, or the ones before its
 // defaults)?
 bool cl_module_types_generic_count_ok(cl_module_ast_Node *def, size_t n) {
@@ -35879,7 +36249,7 @@ bool cl_module_types_generic_count_ok(cl_module_ast_Node *def, size_t n) {
     if (n > def->names.len || !def->type_default.len) return false;
     return def->type_default.ptr[n] != SIZE_MAX;      // the rest have one too
 }
-#line 842 "clc/types/versions.c-l"
+#line 827 "clc/types/versions.c-l"
 // Generic def (in file owner) given only its first `given` types: fills
 // in the rest from their defaults (#generic K, Hash = [K]hash.of), each
 // with the types before it put in. false if one has no default.
@@ -35887,7 +36257,7 @@ bool cl_module_types_generic_defaults(cl_module_program_File *owner, cl_module_a
     for (size_t k = given; k < def->names.len && k < 16; k++) types[k] = NULL;
     return cl_module_types_fill_defaults(owner, def, types);
 }
-#line 850 "clc/types/versions.c-l"
+#line 835 "clc/types/versions.c-l"
 // The types given to generic def (in file owner), written in file f:
 // args, names[k] the name token arg k was given with ([int, shrink = 4])
 // or NO_TOKEN (names empty: none). Puts each in its place in types[0 ..
@@ -35902,9 +36272,9 @@ _Bool cl_module_types_generic_place_args(cl_module_program_File *f, slice__cl_mo
     bool ok = false;
     if (def->names.len > 16) {
         { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 864 "clc/types/versions.c-l"
+#line 849 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
     }
     for (size_t k = 0; k < def->names.len; k++) types[k] = NULL;
@@ -35922,17 +36292,17 @@ return cl_24926735146765970685_ret; }
                 *(why) = cl_module_std_str_add(*why, slice_of__const_char("it has no type name ", sizeof("it has no type name ") - 1, 0, SIZE_MAX));
                 *(why) = cl_module_std_str_add(*why, n);
                 { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 880 "clc/types/versions.c-l"
+#line 865 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
             }
         } else if (named_any) {
             *(why) = cl_module_std_str_add(*why, slice_of__const_char("a type without a name can't come after one with a name", sizeof("a type without a name can't come after one with a name") - 1, 0, SIZE_MAX));
             { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 884 "clc/types/versions.c-l"
+#line 869 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
         } else {
             pos++;
@@ -35943,18 +36313,18 @@ return cl_24926735146765970685_ret; }
                      def->names.len == 1 ? "" : "s", args.len);
             *(why) = cl_module_std_str_add(*why, cl_module_std_str_from_c(msg));
             { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 893 "clc/types/versions.c-l"
+#line 878 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
         }
         if (types[k]) {
             *(why) = cl_module_std_str_add(*why, owner->tokens.ptr[def->names.ptr[k]].text);
             *(why) = cl_module_std_str_add(*why, slice_of__const_char(" is given twice", sizeof(" is given twice") - 1, 0, SIZE_MAX));
             { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 898 "clc/types/versions.c-l"
+#line 883 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
         }
         types[k] = args.ptr[i];
@@ -35965,27 +36335,27 @@ return cl_24926735146765970685_ret; }
         *(why) = cl_module_std_str_add(*why, owner->tokens.ptr[def->names.ptr[k]].text);
         *(why) = cl_module_std_str_add(*why, slice_of__const_char(" is not given (and has no default)", sizeof(" is not given (and has no default)") - 1, 0, SIZE_MAX));
         { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 907 "clc/types/versions.c-l"
+#line 892 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
     }
     if (!cl_module_types_fill_defaults(owner, def, types)) {
         *(why) = cl_module_std_str_add(*why, slice_of__const_char("clc can't read one of its default types", sizeof("clc can't read one of its default types") - 1, 0, SIZE_MAX));
         { _Bool cl_24926735146765970685_ret = (false);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 911 "clc/types/versions.c-l"
+#line 896 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
     }
     ok = true;
     { _Bool cl_24926735146765970685_ret = (ok);
-#line 860 "clc/types/versions.c-l"
+#line 845 "clc/types/versions.c-l"
           dummy = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dummy);
-#line 914 "clc/types/versions.c-l"
+#line 899 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 917 "clc/types/versions.c-l"
+#line 902 "clc/types/versions.c-l"
 // The same for [ ... ]name written as an instance node (its kids: one per
 // type, "shrink = 4" too): [int, shrink = 4]list.make.
 bool cl_module_types_generic_instance_args(cl_module_program_File *f, cl_module_ast_Node *inst, cl_module_program_File *owner, cl_module_ast_Node *def,
@@ -36009,7 +36379,7 @@ bool cl_module_types_generic_instance_args(cl_module_program_File *f, cl_module_
     }
     return cl_module_types_generic_place_args(f, slice_of__cl_module_types_Type_p(args, sizeof(args) / sizeof(args)[0], 0, count), slice_const__size_t(slice_of__size_t(names, sizeof(names) / sizeof(names)[0], 0, count)), owner, def, types, why);
 }
-#line 941 "clc/types/versions.c-l"
+#line 926 "clc/types/versions.c-l"
 // The C name of generic def's version with these types (trees), added to
 // *out: max__int, pair__int__char_p.
 void cl_module_types_version_name_of_types(cl_module_program_File *owner, cl_module_ast_Node *def, slice__cl_module_types_Type_p args, cl_module_std_str_Buf *out) {
@@ -36025,12 +36395,12 @@ void cl_module_types_version_name_of_types(cl_module_program_File *owner, cl_mod
         texts = cl_module_std_list_push__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(texts, b);
     }
     cl_module_types_version_name_of_texts(owner, def, slice_const__cl_module_std_str_Buf(texts), out);
-#line 945 "clc/types/versions.c-l"
+#line 930 "clc/types/versions.c-l"
           {
         for (size_t i = 0; i < texts.len; i++) texts.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(texts.ptr[i]);
         texts = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(texts);
     }
-#line 955 "clc/types/versions.c-l"
+#line 940 "clc/types/versions.c-l"
 
 }
 #line 165 "std/list.c-l"
@@ -36095,7 +36465,7 @@ cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap cl
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_Instance__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_Instance__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 958 "clc/types/versions.c-l"
+#line 943 "clc/types/versions.c-l"
 // The version of generic def (in file owner) with these types (trees:
 // int, char *), first used in top-level item `item` of f: added to f's
 // versions if new (and the versions its types need: [[int]pair]pair
@@ -36114,9 +36484,9 @@ const char *cl_module_types_generic_version(cl_module_program_File *f, cl_module
         if (cl_module_std_str_eq(cl_module_std_str_from_c(g->instances.ptr[i].name), slice_const__char(cname))) {   // already there
             if (item < g->instances.ptr[i].first_item) g->instances.ptr[i].first_item = item;
             { const char *cl_24926735146765970685_ret = (g->instances.ptr[i].name);
-#line 970 "clc/types/versions.c-l"
+#line 955 "clc/types/versions.c-l"
           cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 976 "clc/types/versions.c-l"
+#line 961 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
         }
     }
@@ -36135,12 +36505,12 @@ return cl_24926735146765970685_ret; }
     v.use_tok = cl_module_types_use_tok_now;
     g->instances = cl_module_std_list_push__cl_module_types_Instance__0__cl_module_std_heap_Heap(g->instances, v);
     { const char *cl_24926735146765970685_ret = (v.name);
-#line 970 "clc/types/versions.c-l"
+#line 955 "clc/types/versions.c-l"
           cname = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cname);
-#line 993 "clc/types/versions.c-l"
+#line 978 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1001 "clc/types/versions.c-l"
+#line 986 "clc/types/versions.c-l"
 // Checks the c-like types of f, marks their nodes (ast.CLIKE) and makes
 // the versions they need. false on an error.
 bool cl_module_types_generic_versions(cl_module_program_File *f) {
@@ -36154,9 +36524,9 @@ bool cl_module_types_generic_versions(cl_module_program_File *f) {
         cl_module_types_walk_versions(&w, item);
     }
     { bool cl_24926735146765970685_ret = (!w.failed);
-#line 1005 "clc/types/versions.c-l"
+#line 990 "clc/types/versions.c-l"
           w.locals = cl_module_std_list_free__size_t__0__cl_module_std_heap_Heap(w.locals);
-#line 1013 "clc/types/versions.c-l"
+#line 998 "clc/types/versions.c-l"
 return cl_24926735146765970685_ret; }
 }
 #line 165 "std/list.c-l"
@@ -36221,7 +36591,7 @@ cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap cl
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerUse__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerUse__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 1016 "clc/types/versions.c-l"
+#line 1001 "clc/types/versions.c-l"
 // Records a call of generic target inside generic outer's body, with
 // types in terms of outer's type names (trees: T, T *, int). In each
 // version's copy token tok is the version's name; with open (or NULL):
@@ -36299,21 +36669,21 @@ cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap c
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 1033 "clc/types/versions.c-l"
+#line 1018 "clc/types/versions.c-l"
 // A receiver call inside generic outer on a value of type xt (a T or T
 // *): resolved for each version (see InnerRecv).
 void cl_module_types_inner_recv(cl_module_program_File *f, cl_module_ast_Node *outer, cl_module_ast_Node *call, cl_module_types_Type *xt) {
     cl_module_types_InnerRecv r = { outer, call, xt };
     cl_module_types_gen_of(f)->inner_recvs = cl_module_std_list_push__cl_module_types_InnerRecv__0__cl_module_std_heap_Heap(cl_module_types_gen_of(f)->inner_recvs, r);
 }
-#line 1040 "clc/types/versions.c-l"
+#line 1025 "clc/types/versions.c-l"
 // The last inner_use gets lead written before the version's name: l =
 // push__int(l, ...).
 void cl_module_types_inner_lead(cl_module_program_File *f, const char *lead) {
     cl_module_types_Gen *g = cl_module_types_gen_of(f);
     if (g->inner.len) g->inner.ptr[g->inner.len - 1].lead = cl_module_types_keep_c(cl_module_std_str_from_c(lead));
 }
-#line 1047 "clc/types/versions.c-l"
+#line 1032 "clc/types/versions.c-l"
 // A text with types in it: TYPE_MARK and a letter ('a' + k) where
 // types[k] goes. Its C text into *out, each type as C writes it: int,
 // void (*)(int), slice__int.
@@ -36393,7 +36763,7 @@ cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap c
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_types_InnerText__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_types_InnerText__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 1065 "clc/types/versions.c-l"
+#line 1050 "clc/types/versions.c-l"
 // Records a text with types in generic outer's copies: before (or after)
 // token tok's own text.
 void cl_module_types_inner_text(cl_module_program_File *f, cl_module_ast_Node *outer, size_t tok, _Bool after, const char *s, slice__cl_module_types_Type_p types) {
@@ -36406,7 +36776,7 @@ void cl_module_types_inner_text(cl_module_program_File *f, cl_module_ast_Node *o
     for (size_t i = 0; i < types.len; i++) u.types = cl_module_std_list_push__cl_module_types_Type_p__0__cl_module_std_arena_Arena(u.types, types.ptr[i]);
     cl_module_types_gen_of(f)->inner_texts = cl_module_std_list_push__cl_module_types_InnerText__0__cl_module_std_heap_Heap(cl_module_types_gen_of(f)->inner_texts, u);
 }
-#line 1079 "clc/types/versions.c-l"
+#line 1064 "clc/types/versions.c-l"
 // For every version (also the ones this makes): makes the versions its
 // body needs, with T replaced ([T]pair in first__int -> pair__int), and
 // the rewrites for its copy. Struct versions are ordered so a struct
@@ -36467,9 +36837,9 @@ bool cl_module_types_generic_expand(cl_module_program_File *f) {
                 cl_module_types_add_token_so_far(o, v, use->tok, &b);
             }
             cl_module_types_map_token(v, use->tok, slice_const__char(b));
-#line 1131 "clc/types/versions.c-l"
+#line 1116 "clc/types/versions.c-l"
                   b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 1138 "clc/types/versions.c-l"
+#line 1123 "clc/types/versions.c-l"
 
         }
         // 3. the texts with types in them, with this version's types
@@ -36489,11 +36859,11 @@ bool cl_module_types_generic_expand(cl_module_program_File *f) {
             cl_module_types_add_token_so_far(o, v, it->tok, &b);
             if (it->after) b = cl_module_std_str_add(b, slice_const__char(t));
             cl_module_types_map_token(v, it->tok, slice_const__char(b));
-#line 1152 "clc/types/versions.c-l"
+#line 1137 "clc/types/versions.c-l"
                   b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 1149 "clc/types/versions.c-l"
+#line 1134 "clc/types/versions.c-l"
                   t = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(t);
-#line 1156 "clc/types/versions.c-l"
+#line 1141 "clc/types/versions.c-l"
 
         }
         // 4. its type names used as functions: Hash(&key) -> h(&key)
@@ -40909,7 +41279,7 @@ void cl_module_emit_emit_decl(cl_module_emit_Emitter *e, cl_module_ast_Node *hos
     }
     bool clike = false;
     for (size_t k = 0; k < d.names.len; k++) {
-        if (cl_module_types_is_clike(d.names.ptr[k].type)) clike = true;
+        if (cl_module_types_is_clike(d.names.ptr[k].type) || cl_module_types_has_prefix_array(d.names.ptr[k].type)) clike = true;
     }
     if ((opts & (cl_module_emit_DECL_ONLY_BODY | cl_module_emit_DECL_NO_BODY)) && d.base->body != SIZE_MAX) {
         size_t word = d.base->body;

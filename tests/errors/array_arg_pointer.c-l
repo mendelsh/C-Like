@@ -1,0 +1,2 @@
+int first(int[4] a) { return a[0]; }
+int main(void) { int x = 0; int *p = &x; return first(p); }
