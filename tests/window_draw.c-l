@@ -1,7 +1,7 @@
 // needs: window
 // std/window and drawing into it (gpu.draw(win, ...), win.show()): a frame of
-// two draws (the second over the first, with depth) grabbed from the
-// screen (win.grab) and compared with the same draws into a picture; a
+// two draws (the second over the first, with depth) grabbed (win.grab)
+// and compared with the same draws into a picture; a
 // frame with no draws is black. (The runner runs it in Xvfb on lavapipe:
 // no window on the screen.)
 #import std/window
@@ -23,7 +23,7 @@ vec.vec4 paint(Point p) {
     return (vec.vec4){p.color.x, p.color.y, p.color.z, 1};
 }
 
-enum { W = 160, H = 120 };
+enum { W = 320, H = 240 };   // (above Windows' smallest window: 176 wide at 150%)
 
 int main() {
     defer gpu.close();
@@ -51,6 +51,13 @@ int main() {
                  gpu.draw({W, H}, want, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over);
     printf("two draws: %s, %s: %s\n", ok ? "shown" : gpu.why(), grabbed ? "grabbed" : window.why(),
            drawn && memcmp(shown, want, sizeof want) == 0 ? "the window = the picture" : "DIFFERENT");
+    if (grabbed && memcmp(shown, want, sizeof want) != 0) {   // (how: to find why)
+        int off = 0;
+        for (int i = 0; i < W * H; i++) off += shown[i] != want[i];
+        int mid = H / 2 * W + W / 2;
+        printf("  %d pixels differ; corner %#x, want %#x; middle %#x, want %#x\n", off, shown[0],
+               want[0], shown[mid], want[mid]);
+    }
 
     // no draws: black
     for (int f = 0; f < 3 && ok && win.next(); f++) ok = gpu.show(win);   // (gpu.show: the same)
@@ -58,6 +65,7 @@ int main() {
     int black = 0;
     for (int i = 0; i < W * H; i++) black += shown[i] == 0xff000000u;
     printf("no draws: %s, %d of %d pixels black\n", ok && grabbed ? "shown" : gpu.why(), black, W * H);
+    if (grabbed && black != W * H) printf("  corner %#x, middle %#x\n", shown[0], shown[H / 2 * W + W / 2]);
 
     uint32_t small[4];
     printf("grab into 4 pixels: %d (%s)\n", win.grab(small), window.why());

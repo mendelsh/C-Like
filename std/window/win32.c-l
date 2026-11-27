@@ -96,6 +96,10 @@ static {
     typedef int (*DeleteObject_f)(void *);
     typedef int (*DeleteDC_f)(void *);
     typedef unsigned (*MapVirtualKeyW_f)(unsigned, unsigned);
+    typedef int (*SetProcessDpiAwarenessContext_f)(void *);
+    typedef int (*SetProcessDPIAware_f)(void);
+    typedef long (*DwmFlush_f)(void);
+    typedef int (*PrintWindow_f)(void *, void *, unsigned);
 
     // The functions (loaded once).
     struct Win32 {
@@ -124,6 +128,8 @@ static {
         DeleteObject_f DeleteObject;
         DeleteDC_f DeleteDC;
         MapVirtualKeyW_f MapVirtualKeyW;
+        DwmFlush_f DwmFlush;                     // (may be NULL)
+        PrintWindow_f PrintWindow;
     };
 
     Win32 w32;
@@ -153,6 +159,8 @@ static {
     #define SW_SHOW 5
     #define IDC_ARROW 32512
     #define SRCCOPY 0x00CC0020u
+    #define PW_CLIENTONLY 1u
+    #define PW_RENDERFULLCONTENT 2u
     #define CS_OWNDC 0x0020u
     #define CP_UTF8 65001u
 
@@ -205,6 +213,20 @@ static {
         W32(g32, DeleteObject);
         W32(g32, DeleteDC);
         W32(u32, MapVirtualKeyW);
+        W32(u32, PrintWindow);
+        // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
+        // stretch the window's picture, and give grab other places)
+        SetProcessDpiAwarenessContext_f aware_v2;
+        SetProcessDPIAware_f aware;
+        void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
+        memcpy(&aware_v2, &p, sizeof p);
+        p = w32_fn(u32, "SetProcessDPIAware");
+        memcpy(&aware, &p, sizeof p);
+        if (!aware_v2 || !aware_v2((void *)(intptr_t)-4)) {   // (PER_MONITOR_AWARE_V2)
+            if (aware) aware();                  // (before Windows 10 1703)
+        }
+        p = w32_fn(load("dwmapi.dll"), "DwmFlush");
+        memcpy(&w32.DwmFlush, &p, sizeof p);
         w32_ok = true;
         return true;
     #else
@@ -368,9 +390,14 @@ static {
         s.hwnd = NULL;
     }
 
-    // The window's inside as the screen shows it (copied from the screen:
-    // it must be in front), into px.
+    // The window's inside as it was last shown, into px: its own picture
+    // (PrintWindow: also behind other windows, while it fades in), else
+    // copied from the screen (then it must be in front).
     bool win32_grab(Window *win, Sys *s, uint32_t *px) {
+        if (w32.DwmFlush) {                      // (the last shown frame composed)
+            w32.DwmFlush();
+            w32.DwmFlush();
+        }
         int32_t at[2] = {0, 0};
         w32.ClientToScreen(s.hwnd, at);
         int w = (int)win.w, h = (int)win.h;
@@ -380,7 +407,8 @@ static {
         bool ok = screen && mem && bmp;
         if (ok) {
             void *old = w32.SelectObject(mem, bmp);
-            ok = w32.BitBlt(mem, 0, 0, w, h, screen, at[0], at[1], SRCCOPY) != 0;
+            ok = w32.PrintWindow(s.hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+            if (!ok) ok = w32.BitBlt(mem, 0, 0, w, h, screen, at[0], at[1], SRCCOPY) != 0;
             w32.SelectObject(mem, old);
         }
         if (ok) {

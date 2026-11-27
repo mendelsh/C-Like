@@ -1,5 +1,5 @@
 show before any draw: 0 (win.show(): nothing draws into this window yet (std/gpu: gpu.draw(win, ...) first))
-open: 160 x 120, key A 0, closing 0
+open: 320 x 240, key A 0, closing 0
 two draws: shown, grabbed: the window = the picture
-no draws: shown, 19200 of 19200 pixels black
-grab into 4 pixels: 0 (window.grab: 4 pixels for a 160 x 120 window)
+no draws: shown, 76800 of 76800 pixels black
+grab into 4 pixels: 0 (window.grab: 4 pixels for a 320 x 240 window)

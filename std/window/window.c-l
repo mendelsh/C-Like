@@ -169,8 +169,10 @@ const char *why(void) {
     return why_text;
 }
 
-// A window w x h (its inside) called title, on the screen now. NULL if it
-// can't be (no display, ...): window.why() says why.
+// A window w x h (its inside, in the screen's pixels) called title, on the
+// screen now; win.w x win.h is what it got (Windows' smallest window with a
+// title bar is wider than a very small w). NULL if it can't be (no display,
+// ...): window.why() says why.
 Window *open(const char title[..], size_t w, size_t h) {
     why_text[0] = '\0';
     if (!w || !h || w > 32768 || h > 32768) {
@@ -223,9 +225,10 @@ bool pressed(Window *win, int k) {
     return at >= 0 && s.went[at];
 }
 
-// Its pixels as they are on the screen now, into px (w x h of them, its
-// size now; each 0xAABBGGRR, alpha 255), for tests and screenshots. false
-// (window.why() says why) if it can't.
+// Its pixels as last shown, into px (w x h of them, its size now; each
+// 0xAABBGGRR, alpha 255), for tests and screenshots. X11: from the screen
+// (it must be in front); Windows: its own picture (also while it fades in,
+// behind others). false (window.why() says why) if it can't.
 bool grab(Window *win, uint32_t px[..]) {
     why_text[0] = '\0';
     if (px.len != (size_t)win.w * win.h) {
