@@ -11,10 +11,16 @@
 //     mem.move(a + 1, a, 9);           // the same, they may overlap
 //     mem.set_zero(a, 10);
 //     bool same = mem.same(a, b, 10);  // the same bytes
+//     mem.wipe(key, 32);               // set_zero the compiler can't drop (secrets)
 //     mem.free(a);
+//
+//     uint32_t w = mem.load(bytes + 6);   // a T from any address (unaligned too)
+//     mem.store(bytes + 6, w);            // (T from the value)
+//     f = mem.load(&p);                   // also another type's bits: void * to a function's
 //
 //     void *raw = mem.alloc_bytes(100);   // bytes, for any pointer type
 //     raw = mem.grow_bytes(raw, 200);
+//     mem.copy_bytes(to, from, n);        // also move_bytes, set_bytes(p, 0xff, n), same_bytes
 #module mem
 
 #import c
@@ -28,6 +34,10 @@ static {
     inline bool fits(size_t n, size_t size) {
         return size == 0 || n <= SIZE_MAX / size;
     }
+
+    // memset through a volatile pointer: the compiler can't know it's
+    // memset, so it can't drop the zeroing of memory not read again.
+    void *(*volatile wipe_set)(void *, int, size_t) = memset;
 
 }
 
@@ -82,4 +92,41 @@ inline void *grow_bytes(void *p, size_t n) {
 
 [T] inline bool same(const T *a, const T *b, size_t n) {
     return n == 0 || memcmp(a, b, n * sizeof(T)) == 0;
+}
+
+// set_zero that the compiler keeps also when p isn't read again (a key, a
+// password: their last copies erased).
+[T] void wipe(T *p, size_t n) {
+    if (n) wipe_set(p, 0, n * sizeof(T));
+}
+
+// A T from the bytes at p, any address (unaligned too); T from where it
+// goes. Also another type's bits as T: float f = mem.load(&u).
+[T] inline T load(const void *p) {
+    T v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+
+// v's bytes at p, any address (unaligned too).
+[T] inline void store(void *p, T v) {
+    memcpy(p, &v, sizeof v);
+}
+
+// The same as copy, move, set_zero, same, in bytes (for void * and sizes
+// known only at run time); set_bytes sets each to b.
+inline void copy_bytes(void *to, const void *from, size_t n) {
+    if (n) memcpy(to, from, n);
+}
+
+inline void move_bytes(void *to, const void *from, size_t n) {
+    if (n) memmove(to, from, n);
+}
+
+inline void set_bytes(void *p, uint8_t b, size_t n) {
+    if (n) memset(p, b, n);
+}
+
+inline bool same_bytes(const void *a, const void *b, size_t n) {
+    return n == 0 || memcmp(a, b, n) == 0;
 }

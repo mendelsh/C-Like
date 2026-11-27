@@ -40,10 +40,9 @@
 #module gpu
 
 #import std/list
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static {
@@ -519,7 +518,7 @@ static {
         run.keep = d.keep;
         run.depth = d.depth;
         run.push_size = kv.push_size > kf.push_size ? kv.push_size : kf.push_size;
-        memcpy(run.push, &run.n[0], 4);          // n (the corners)
+        mem.store(run.push, run.n[0]);           // n (the corners)
         if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
             return batch_fail(st);
         }

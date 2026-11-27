@@ -9,7 +9,7 @@
 #module time
 
 #import c
-#include <string.h>
+#import std/mem
 #if defined(_WIN32) && !defined(_WIN64)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -17,6 +17,10 @@
 #elif !defined(_WIN32)
 #include <time.h>
 #endif
+
+// (outside the #if: mem.load's copy for it isn't put in the #if yet,
+// plan.c-l's Fixes)
+typedef int (*Query_f)(long long *);
 
 #if defined(_WIN64)
 static {
@@ -26,11 +30,9 @@ static {
     // functions (c.: C's own names, not the module's).
     extern void *c.__imp_QueryPerformanceCounter;
     extern void *c.__imp_QueryPerformanceFrequency;
-    typedef int (*Query_f)(long long *);
 
     long long query(void *at) {
-        Query_f f;
-        memcpy(&f, &at, sizeof f);
+        Query_f f = mem.load(&at);
         long long v = 0;
         f(&v);
         return v;

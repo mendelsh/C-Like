@@ -5,10 +5,8 @@
 #module window
 
 #import c
-#include <stddef.h>
+#import std/mem
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
@@ -68,14 +66,12 @@ static {
     };
 
     int ev_int(const XEv *e, size_t at) {
-        int v;
-        memcpy(&v, (const char *)e + at, sizeof v);
+        int v = mem.load((const char *)e + at);
         return v;
     }
 
     unsigned long ev_ulong(const XEv *e, size_t at) {
-        unsigned long v;
-        memcpy(&v, (const char *)e + at, sizeof v);
+        unsigned long v = mem.load((const char *)e + at);
         return v;
     }
 
@@ -110,7 +106,7 @@ static {
         void *h = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
         if (!h) h = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
         if (!h) return false;
-        #define XL(name) { void *p = dlsym(h, "X" #name); memcpy(&xl.name, &p, sizeof p); \
+        #define XL(name) { void *p = dlsym(h, "X" #name); xl.name = mem.load(&p); \
                            if (!p) return false; }
         XL(OpenDisplay);
         XL(CloseDisplay);
@@ -244,7 +240,7 @@ static {
             } else if (type == X_CLIENT_MESSAGE) {
                 if (ev_ulong(&e, X_DATA0) == s.wm_delete) win.closing = true;
             } else if (type == X_FOCUS_OUT) {    // (its keys' releases go elsewhere)
-                memset(s.held, 0, sizeof s.held);
+                mem.set_zero(s.held, KEYS);
                 win.buttons = 0;
             }
         }
@@ -275,28 +271,22 @@ static {
         xl.Sync(s.dpy, 0);                       // (what was drawn: there)
         char *im = xl.GetImage(s.dpy, s.xwin, 0, 0, win.w, win.h, ~0ul, X_ZPIXMAP);
         if (!im) return fail("window.grab: X11 gave no picture of the window");
-        int w, h, line, bits;
-        char *data;
+        int w = mem.load(im + XI_WIDTH), h = mem.load(im + XI_HEIGHT);
+        int line = mem.load(im + XI_LINE), bits = mem.load(im + XI_BITS);
+        char *data = mem.load(im + XI_DATA);
         unsigned long masks[3];
-        memcpy(&w, im + XI_WIDTH, 4);
-        memcpy(&h, im + XI_HEIGHT, 4);
-        memcpy(&data, im + XI_DATA, sizeof data);
-        memcpy(&line, im + XI_LINE, 4);
-        memcpy(&bits, im + XI_BITS, 4);
-        memcpy(masks, im + XI_RED, sizeof masks);
+        mem.copy_bytes(masks, im + XI_RED, sizeof masks);
         bool ok = bits == 32 && w == (int)win.w && h == (int)win.h;
         int rs = mask_low(masks[0]), gs = mask_low(masks[1]), bs = mask_low(masks[2]);
         ok = ok && rs >= 0 && gs >= 0 && bs >= 0;
         for (int y = 0; ok && y < h; y++) {
             for (int x = 0; x < w; x++) {
-                uint32_t p;
-                memcpy(&p, data + (size_t)y * (size_t)line + 4 * (size_t)x, 4);
+                uint32_t p = mem.load(data + (size_t)y * (size_t)line + 4 * (size_t)x);
                 px[(size_t)y * win.w + (size_t)x] = (p >> rs & 255) | (p >> gs & 255) << 8 |
                                                     (p >> bs & 255) << 16 | 0xffu << 24;
             }
         }
-        int (*destroy)(void *);
-        memcpy(&destroy, im + XI_DESTROY, sizeof destroy);
+        int (*destroy)(void *) = mem.load(im + XI_DESTROY);
         destroy(im);
         return ok || fail("window.grab: the window's pixels aren't 32-bit RGB");
     }

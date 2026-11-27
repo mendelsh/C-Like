@@ -52,7 +52,7 @@ typedef [char]list.List Buf;
 // --- compare ---
 
 bool eq(Str a, Str b) {
-    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);
+    return a.len == b.len && mem.same(a.ptr, b.ptr, a.len);
 }
 
 // < 0, 0 or > 0, like strcmp: by bytes, a shorter one first when the
@@ -79,7 +79,7 @@ size_t find(Str s, Str part) {
     if (part.len == 0) return 0;
     if (part.len > s.len) return NONE;
     for (size_t i = 0; i + part.len <= s.len; i++) {
-        if (s[i] == part[0] && memcmp(s.ptr + i, part.ptr, part.len) == 0) return i;
+        if (s[i] == part[0] && mem.same(s.ptr + i, part.ptr, part.len)) return i;
     }
     return NONE;
 }
@@ -197,7 +197,7 @@ bool to_uint(Str s, uint64_t *out) {
 bool to_float(Str s, double *out) {
     char buf[128];
     if (s.len == 0 || s.len >= sizeof buf) return false;
-    memcpy(buf, s.ptr, s.len);
+    mem.copy(buf, s.ptr, s.len);
     buf[s.len] = '\0';
     char *end;
     double d = strtod(buf, &end);
@@ -283,7 +283,7 @@ static {
     Str put_text(char buf[..], const char *tmp, size_t len) {
         Str none = {};
         if (len > buf.len) return none;
-        memcpy(buf.ptr, tmp, len);
+        mem.copy(buf.ptr, tmp, len);
         return buf[0..len];
     }
 

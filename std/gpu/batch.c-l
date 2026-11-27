@@ -2,10 +2,9 @@
 #module gpu
 
 #import std/list
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -169,8 +168,8 @@ static {
     // A copy of n leaves (owned: freed with what has it), or NULL.
     Leaf *leaves_copy(const Leaf *leaves, int n) {
         if (!leaves || n <= 0) return NULL;
-        Leaf *c2 = c.malloc((size_t)n * sizeof(Leaf));
-        if (c2) memcpy(c2, leaves, (size_t)n * sizeof(Leaf));
+        Leaf *c2 = mem.alloc((size_t)n);
+        if (c2) mem.copy(c2, leaves, (size_t)n);
         return c2;
     }
 
@@ -242,7 +241,7 @@ static {
 
     // The batch's state (made the first time).
     State *state_of(Batch *b) {
-        if (!b.state) b.state = c.calloc(1, sizeof(State));
+        if (!b.state) b.state = [State]mem.zero(1);
         return b.state;
     }
 
@@ -257,7 +256,7 @@ static {
     // failed submit).
     // st's slots gone (their leaves freed).
     void slots_clear(State *st) {
-        for (size_t i = 0; i < st.slots.len; i++) c.free(st.slots[i].leaves);
+        for (size_t i = 0; i < st.slots.len; i++) mem.free(st.slots[i].leaves);
         st.slots.len = 0;
     }
 
@@ -320,11 +319,11 @@ static {
         if (!p) return false;
         Run run = {};
         run.pipe = (size_t)(p - &pipes[0]);
-        memcpy(run.n, n, sizeof run.n);
+        mem.copy(run.n, n, 3);
         run.dims = k.dims;
         run.push_size = k.push_size;
         for (int d = 0; d < 3; d++) run.local[d] = k.local[d] ? k.local[d] : 1;
-        memcpy(run.push, n, 4 * (size_t)k.dims);    // n (, n_y, n_z)
+        mem.copy_bytes(run.push, n, 4 * (size_t)k.dims);   // n (, n_y, n_z)
         if (!record_params(st, &run, k, args)) return false;
         st.runs.push(run);
         return true;
@@ -337,7 +336,7 @@ static {
             const Param *pa = &k.params[a];
             if (pa.kind == 4) {                  // a slice's length
                 uint32_t len = (uint32_t)((AnySlice *)args[pa.arg]).len;
-                memcpy(run.push + pa.offset, &len, 4);
+                mem.store(run.push + pa.offset, len);
                 continue;
             }
             if (pa.kind == 3) {                  // a value: packed now
@@ -346,17 +345,17 @@ static {
                 if (pa.conv == 6 || pa.conv == 7) {
                     copy_value(to, (unsigned char *)v, pa.size, pa.conv, 0, true);
                 } else if (pa.conv == 1) {
-                    memcpy(to, v, 4);            // (its low 4 bytes: little-endian)
+                    mem.copy(to, v, 4);          // (its low 4 bytes: little-endian)
                 } else if (pa.conv == 2) {
                     uint32_t one = *(const bool *)v ? 1 : 0;
-                    memcpy(to, &one, 4);
+                    mem.store(to, one);
                 } else if (pa.conv == 3) {       // vec3 / dvec3 columns: 16 / 32 there
                     size_t col = pa.size / (size_t)pa.cols;
                     for (int cc = 0; cc < pa.cols; cc++) {
-                        memcpy(to + (col == 12 ? 16 : 32) * cc, v + col * cc, col);
+                        mem.copy(to + (col == 12 ? 16 : 32) * cc, v + col * cc, col);
                     }
                 } else {
-                    memcpy(to, v, pa.size);
+                    mem.copy(to, v, pa.size);
                 }
                 continue;
             }
@@ -452,9 +451,9 @@ static {
             with += st.runs[i].nb > 0;
         }
         VkDescriptorSet sets[64];
-        VkDescriptorSet *set_of = with <= 64 ? sets : c.calloc(with, sizeof(VkDescriptorSet));
+        VkDescriptorSet *set_of = with <= 64 ? sets : [VkDescriptorSet]mem.zero(with);
         defer {
-            if (set_of != sets) c.free(set_of);
+            if (set_of != sets) mem.free(set_of);
         }
         if (!set_of) return fail("no memory");
         if (with) {
@@ -881,7 +880,7 @@ void free(Batch *b) {
     st.runs = list.free(st.runs);
     slots_clear(st);
     st.slots = list.free(st.slots);
-    c.free(st);
+    mem.free(st);
     b.state = NULL;
 }
 

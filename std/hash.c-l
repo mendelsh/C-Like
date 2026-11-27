@@ -43,6 +43,7 @@
 //   SOFTWARE.
 #module hash
 
+#import std/mem
 #include <string.h>
 #if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
@@ -81,8 +82,7 @@ static {
 
     // little-endian reads (the same hash on every machine)
     inline uint64_t read64(const uint8_t *p) {
-        uint64_t v;
-        memcpy(&v, p, 8);
+        uint64_t v = mem.load(p);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         v = __builtin_bswap64(v);
 #endif
@@ -90,8 +90,7 @@ static {
     }
 
     inline uint64_t read32(const uint8_t *p) {
-        uint32_t v;
-        memcpy(&v, p, 4);
+        uint32_t v = mem.load(p);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         v = __builtin_bswap32(v);
 #endif
@@ -114,8 +113,7 @@ inline uint64_t u64(uint64_t v, uint64_t seed) {
 // A double as a number to hash: 0.0 and -0.0 are the same.
 inline uint64_t float_bits(double v) {
     if (v == 0) return 0;
-    uint64_t bits;
-    memcpy(&bits, &v, sizeof bits);
+    uint64_t bits = mem.load(&v);
     return bits;
 }
 

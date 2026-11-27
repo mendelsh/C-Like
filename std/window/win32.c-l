@@ -7,7 +7,7 @@
 #module window
 
 #import c
-#include <stddef.h>
+#import std/mem
 #include <stdio.h>
 #include <string.h>
 
@@ -167,9 +167,8 @@ static {
     // A function of lib by name (NULL: none).
     void *w32_fn(void *lib, const char *name) {
     #if defined(_WIN32)
-        GetProc_f get;
         void *at = c.__imp_GetProcAddress;
-        memcpy(&get, &at, sizeof get);
+        GetProc_f get = mem.load(&at);
         return lib ? get(lib, name) : NULL;
     #else
         (void)lib;
@@ -182,11 +181,10 @@ static {
     #if defined(_WIN32) && defined(_WIN64)
         if (w32_tried) return w32_ok;
         w32_tried = true;
-        LoadLib_f load;
         void *at = c.__imp_LoadLibraryA;
-        memcpy(&load, &at, sizeof load);
+        LoadLib_f load = mem.load(&at);
         void *k32 = load("kernel32.dll"), *u32 = load("user32.dll"), *g32 = load("gdi32.dll");
-        #define W32(lib, name) { void *p = w32_fn(lib, #name); memcpy(&w32.name, &p, sizeof p); \
+        #define W32(lib, name) { void *p = w32_fn(lib, #name); w32.name = mem.load(&p); \
                                  if (!p) return false; }
         W32(k32, GetModuleHandleW);
         W32(k32, MultiByteToWideChar);
@@ -216,17 +214,15 @@ static {
         W32(u32, PrintWindow);
         // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
         // stretch the window's picture, and give grab other places)
-        SetProcessDpiAwarenessContext_f aware_v2;
-        SetProcessDPIAware_f aware;
         void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
-        memcpy(&aware_v2, &p, sizeof p);
+        SetProcessDpiAwarenessContext_f aware_v2 = mem.load(&p);
         p = w32_fn(u32, "SetProcessDPIAware");
-        memcpy(&aware, &p, sizeof p);
+        SetProcessDPIAware_f aware = mem.load(&p);
         if (!aware_v2 || !aware_v2((void *)(intptr_t)-4)) {   // (PER_MONITOR_AWARE_V2)
             if (aware) aware();                  // (before Windows 10 1703)
         }
         p = w32_fn(load("dwmapi.dll"), "DwmFlush");
-        memcpy(&w32.DwmFlush, &p, sizeof p);
+        w32.DwmFlush = mem.load(&p);
         w32_ok = true;
         return true;
     #else
@@ -333,7 +329,7 @@ static {
             return 0;
         }
         case WM_KILLFOCUS:                       // (its keys' releases go elsewhere)
-            memset(s.held, 0, sizeof s.held);
+            mem.set_zero(s.held, KEYS);
             win.buttons = 0;
             return 0;
         default:

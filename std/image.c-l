@@ -21,7 +21,6 @@
 #import std/file
 #import std/mem
 #import c
-#include <string.h>
 
 static {
 

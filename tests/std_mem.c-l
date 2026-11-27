@@ -1,9 +1,14 @@
-// std/mem: typed memory; the type comes from where the result goes.
+// std/mem: typed memory; the type comes from where the result goes. Also
+// load / store, the byte functions, wipe.
 #include <stdio.h>
 
 #import std/mem
 
 struct point { int x, y; };
+
+int twice(int x) {
+    return 2 * x;
+}
 
 int main(void) {
     int *a = mem.alloc(4);
@@ -23,5 +28,23 @@ int main(void) {
     mem.free(b);
     mem.free(p);
     mem.free(d);
+
+    // load / store at any address (unaligned too), another type's bits,
+    // a function from a void *; the byte functions; wipe
+    uint8_t raw[12] = {9, 0x78, 0x56, 0x34, 0x12};
+    uint32_t w = mem.load(raw + 1);
+    mem.store(raw + 7, (uint16_t)0xbeef);
+    float f = 1.5f;
+    uint32_t bits = mem.load(&f);
+    void *at = (void *)twice;
+    int (*fn)(int) = mem.load(&at);
+    printf("load %#x, store %02x %02x, bits %#x, fn %d\n", w, raw[7], raw[8], bits, fn(21));
+    uint8_t key[16];
+    mem.set_bytes(key, 0xab, 16);
+    mem.copy_bytes(raw, key, 4);
+    mem.move_bytes(raw + 1, raw, 4);
+    mem.wipe(key, 16);
+    printf("bytes %02x %02x, same %d %d, wiped %d\n", raw[0], raw[4], mem.same_bytes(raw, raw + 1, 3),
+           mem.same_bytes(raw, key, 4), key[0] == 0 && key[15] == 0);
     return 0;
 }

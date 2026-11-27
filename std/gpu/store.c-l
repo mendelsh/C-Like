@@ -2,10 +2,9 @@
 #module gpu
 
 #import std/list
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -57,7 +56,7 @@ bool store_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleav
         sd.bytes = sv.len * item_size(size, conv, gpu_size);
         // (in the GPU's own memory on every GPU: the runs use it most)
         if (!mem_get(MEM_GPU, sd.bytes, &sd.on)) {
-            c.free(sd.leaves);
+            mem.free(sd.leaves);
             return false;
         }
         stored.push(sd);
@@ -96,7 +95,7 @@ bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
     if (at < 0) return true;
     vk.QueueWaitIdle(queue);
     mem_put(&stored[(size_t)at].on);
-    c.free(stored[(size_t)at].leaves);
+    mem.free(stored[(size_t)at].leaves);
     stored[(size_t)at] = stored[stored.len - 1];
     stored.len--;
     return true;

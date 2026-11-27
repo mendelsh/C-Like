@@ -43,11 +43,11 @@
 #module random
 
 #import c
+#import std/mem
 #import std/sha256
 #import std/time
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
@@ -71,14 +71,16 @@ static {
     extern void *c.__imp_GetProcAddress;
     extern void *c.__imp_GetCurrentProcessId;
     extern void *c.__imp_GetCurrentThreadId;
-    typedef void *(*LoadLib_f)(const char *);
-    typedef void *(*GetProc_f)(void *, const char *);
-    typedef long (*GenRandom_f)(void *, uint8_t *, unsigned long, unsigned long);
-    typedef unsigned long (*GetId_f)(void);
     #else
     extern int c.getentropy(void *buf, size_t n);
     extern int c.getpid(void);
     #endif
+    // (Windows' functions; outside the #if: mem.load's copies for them
+    // aren't put in its #if yet, plan.c-l's Fixes)
+    typedef void *(*LoadLib_f)(const char *);
+    typedef void *(*GetProc_f)(void *, const char *);
+    typedef long (*GenRandom_f)(void *, uint8_t *, unsigned long, unsigned long);
+    typedef unsigned long (*GetId_f)(void);
 
     _Thread_local uint8_t thread_mark;   // (its address: this thread's)
 
@@ -117,10 +119,10 @@ static {
     // ChaCha20's block (RFC 8439, 2.3) of key at counter, nonce 0.
     void chacha_block(const uint32_t key[8], uint32_t counter, uint8_t out[64]) {
         uint32_t in[16] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574};   // "expand 32-byte k"
-        memcpy(&in[4], key, 32);
+        mem.copy(&in[4], key, 8);
         in[12] = counter;                    // (in[13 .. 15]: the nonce, 0)
         uint32_t x[16];
-        memcpy(x, in, sizeof x);
+        mem.copy(x, in, 16);
         for (int i = 0; i < 10; i++) {
             QR(0, 4, 8, 12);
             QR(1, 5, 9, 13);
@@ -138,7 +140,7 @@ static {
             out[i * 4 + 2] = (uint8_t)(v >> 16);
             out[i * 4 + 3] = (uint8_t)(v >> 24);
         }
-        memset(x, 0, sizeof x);
+        mem.wipe(x, 16);
     }
 
     void key_from(uint32_t key[8], const uint8_t b[32]) {
@@ -159,8 +161,8 @@ static {
         uint8_t blocks[256];
         for (uint32_t i = 0; i < 4; i++) chacha_block(r.key, i, &blocks[i * 64]);
         key_from(r.key, blocks);
-        memcpy(r.buf, &blocks[32], sizeof r.buf);
-        memset(blocks, 0, sizeof blocks);
+        mem.copy(r.buf, &blocks[32], sizeof r.buf);
+        mem.wipe(blocks, sizeof blocks);
         r.pos = 0;
     }
 
@@ -170,8 +172,8 @@ static {
             if (r.pos == sizeof r.buf) refill(r);
             size_t m = sizeof r.buf - r.pos;
             if (m > n) m = n;
-            memcpy(out, &r.buf[r.pos], m);
-            memset(&r.buf[r.pos], 0, m);
+            mem.copy(out, &r.buf[r.pos], m);
+            mem.wipe(&r.buf[r.pos], m);
             r.pos += m;
             out += m;
             n -= m;
@@ -236,7 +238,7 @@ static {
     // The CPU's own random numbers (RDRAND, RDSEED; x86-64), into hw (0
     // where none).
     void cpu_random(uint64_t hw[8]) {
-        memset(hw, 0, 8 * sizeof hw[0]);
+        mem.set_zero(hw, 8);
     #if (defined(__x86_64__) && defined(__GNUC__)) || defined(_M_X64)
         unsigned leaf1_c, leaf7_b;           // (CPUID 1: ECX bit 30 RDRAND; 7: EBX bit 18 RDSEED)
         #if defined(_MSC_VER)
@@ -301,7 +303,7 @@ static {
     };
 
     void collect(Rand *r, Pool *p) {
-        memset(p, 0, sizeof *p);
+        mem.set_zero(p, 1);
         if (!os(p.sys)) stop("the system gave no random bytes");
         cpu_random(p.hw);
         uint64_t spin = 0;                   // the clocks between bits of work
@@ -310,22 +312,23 @@ static {
             p.clock[i * 2 + 1] = cycles();
             for (int k = 0; k < 16 + (int)(p.clock[i * 2 + 1] & 15); k++) spin = spin * 31 + (uint64_t)k;
         }
-        void *heap = malloc(64);
+        void *heap = mem.alloc_bytes(64);
         void (*fn)(Rand *, Pool *) = collect;
         p.where[0] = (uint64_t)(uintptr_t)p;     // (on the caller's stack)
         p.where[1] = (uint64_t)(uintptr_t)r;
-        memcpy(&p.where[2], &fn, sizeof fn < 8 ? sizeof fn : 8);
+        uintptr_t fn_at = mem.load(&fn);
+        p.where[2] = fn_at;
         p.where[3] = (uint64_t)(uintptr_t)heap;
         p.where[4] = (uint64_t)(uintptr_t)&thread_mark;
         p.where[5] = spin;
-        free(heap);
+        mem.free(heap);
     #if defined(_WIN32)
         GetId_f id;
         void *at = c.__imp_GetCurrentProcessId;
-        memcpy(&id, &at, sizeof id);
+        id = mem.load(&at);
         p.ids[0] = id();
         at = c.__imp_GetCurrentThreadId;
-        memcpy(&id, &at, sizeof id);
+        id = mem.load(&at);
         p.ids[1] = id();
     #else
         p.ids[0] = (uint64_t)c.getpid();
@@ -343,9 +346,9 @@ static {
         uint8_t digest[32];
         sha256.multi(digest, {k, ((uint8_t *)&p)[0..sizeof p]});
         key_from(r.key, digest);
-        memset(&p, 0, sizeof p);
-        memset(k, 0, sizeof k);
-        memset(digest, 0, sizeof digest);
+        mem.wipe(&p, 1);
+        mem.wipe(k, 32);
+        mem.wipe(digest, 32);
         refill(r);
     }
 
@@ -381,14 +384,13 @@ bool os(uint8_t out[..]) {
     LoadLib_f load;
     GetProc_f get;
     void *at = c.__imp_LoadLibraryA;
-    memcpy(&load, &at, sizeof load);
+    load = mem.load(&at);
     at = c.__imp_GetProcAddress;
-    memcpy(&get, &at, sizeof get);
+    get = mem.load(&at);
     void *lib = load("bcrypt.dll");
     void *p = lib ? get(lib, "BCryptGenRandom") : NULL;
     if (!p) return false;
-    GenRandom_f gen;
-    memcpy(&gen, &p, sizeof gen);
+    GenRandom_f gen = mem.load(&p);
     for (size_t done = 0; done < out.len;) {
         size_t n = out.len - done > 1u << 30 ? 1u << 30 : out.len - done;
         if (gen(NULL, &out[done], (unsigned long)n, 2) != 0) return false;   // (SYSTEM_PREFERRED_RNG)
@@ -425,8 +427,7 @@ Rand seeded(uint64_t seed) {
 Rand fresh(void) {
     uint8_t b[8];
     if (!os(b)) stop("the system gave no random bytes");
-    uint64_t seed;
-    memcpy(&seed, b, 8);
+    uint64_t seed = mem.load(b);
     return seeded(seed);
 }
 
@@ -445,7 +446,7 @@ Rand secure(void) {
     uint8_t k[32];
     if (!os(k)) stop("the system gave no random bytes");
     Rand r = secure_seeded(k);
-    memset(k, 0, sizeof k);
+    mem.wipe(k, 32);
     return r;
 }
 

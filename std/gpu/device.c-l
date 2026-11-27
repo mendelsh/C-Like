@@ -2,8 +2,8 @@
 #module gpu
 
 #import std/list
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,17 +65,18 @@ static {
     // import entries, linked into every program, hold the two functions.
     extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
     extern void *c.__imp_GetProcAddress;
+    #endif
+    // (outside the #if: mem.load's copies for them aren't put in its #if
+    // yet, plan.c-l's Fixes)
     typedef void *(*LoadLibrary_f)(const char *);
     typedef PfnVoid (*GetProcAddress_f)(void *, const char *);
-    #endif
 
     void *load_lib() {
     #if defined(_WIN32) && !defined(_WIN64)
         return NULL;                             // (32-bit Windows: not yet)
     #elif defined(_WIN32)
-        LoadLibrary_f load;
         void *at = c.__imp_LoadLibraryA;
-        memcpy(&load, &at, sizeof load);
+        LoadLibrary_f load = mem.load(&at);
         return load("vulkan-1.dll");
     #elif defined(__APPLE__)
         void *h = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
@@ -89,13 +90,12 @@ static {
     PfnVoid lib_function(const char *name) {
         PfnVoid f = NULL;
     #if defined(_WIN32)
-        GetProcAddress_f get;
         void *at = c.__imp_GetProcAddress;
-        memcpy(&get, &at, sizeof get);
+        GetProcAddress_f get = mem.load(&at);
         f = get(lib, name);
     #else
         void *p = dlsym(lib, name);
-        memcpy(&f, &p, sizeof f);
+        f = mem.load(&p);
     #endif
         return f;
     }
@@ -119,9 +119,9 @@ static {
         uint32_t n = 0;
         VkResult r = inst ? inst(NULL, &n, NULL) : devs(phys, NULL, &n, NULL);
         if (r || !n) return false;
-        VkExtensionProperties *all = c.calloc(n, sizeof(VkExtensionProperties));
+        VkExtensionProperties *all = mem.zero(n);
         if (!all) return false;
-        defer c.free(all);
+        defer mem.free(all);
         r = inst ? inst(NULL, &n, all) : devs(phys, NULL, &n, all);
         if (r && r != 5) return false;           // (5: VK_INCOMPLETE)
         for (uint32_t i = 0; i < n; i++) {
@@ -212,7 +212,7 @@ static {
         uint32_t best_family = 0;
         for (uint32_t d = 0; d < count; d++) {
             uint64_t props[256];
-            memset(props, 0, sizeof props);
+            mem.set_zero(props, 256);
             vk.GetPhysicalDeviceProperties(devs[d], props);
             const VkPhysicalDevicePropertiesStart *p = (const VkPhysicalDevicePropertiesStart *)props;
             VkQueueFamilyProperties fams[16];
@@ -234,8 +234,8 @@ static {
                         p.deviceType == TYPE_VIRTUAL ? 3 : p.deviceType == TYPE_CPU ? 2 : 1;
             if (want) score = has_part(p.deviceName, want) ? 10 : -1;
             if (score > best_score) {
-                memcpy(&max_group, (const char *)props + LIMIT_GROUP_ITEMS, 4);
-                memcpy(max_group_size, (const char *)props + LIMIT_GROUP_SIZE, 12);
+                max_group = mem.load((const char *)props + LIMIT_GROUP_ITEMS);
+                mem.copy_bytes(max_group_size, (const char *)props + LIMIT_GROUP_SIZE, 12);
                 best = (int)d;
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;
@@ -266,8 +266,8 @@ static {
         // double and 64-bit integers: on if the GPU has them (a kernel
         // that uses them says so: Kernel.needs)
         uint32_t has[FEATURE_COUNT], on[FEATURE_COUNT];
-        memset(has, 0, sizeof has);
-        memset(on, 0, sizeof on);
+        mem.set_zero(has, FEATURE_COUNT);
+        mem.set_zero(on, FEATURE_COUNT);
         if (vk.GetPhysicalDeviceFeatures) vk.GetPhysicalDeviceFeatures(phys, has);
         on[FEATURE_FLOAT64] = has[FEATURE_FLOAT64];
         on[FEATURE_INT64] = has[FEATURE_INT64];
@@ -415,18 +415,18 @@ static {
 
     // Kernel k's code as a shader module.
     bool module_for(const Kernel *k, VkShaderModule *out) {
-        uint32_t *code = c.malloc(k.spirv_len);  // (a string isn't 4-byte aligned)
+        uint32_t *code = mem.alloc_bytes(k.spirv_len);  // (a string isn't 4-byte aligned)
         if (!code) return fail("no memory");
         for (size_t at = 0; at < k.spirv_len; at += SPIRV_PIECE) {
             size_t left = k.spirv_len - at;
-            memcpy((char *)code + at, k.spirv[at / SPIRV_PIECE], left < SPIRV_PIECE ? left : SPIRV_PIECE);
+            mem.copy_bytes((char *)code + at, k.spirv[at / SPIRV_PIECE], left < SPIRV_PIECE ? left : SPIRV_PIECE);
         }
         VkShaderModuleCreateInfo sci = {};
         sci.sType = ST_SHADER_MODULE_CREATE_INFO;
         sci.codeSize = k.spirv_len;
         sci.pCode = code;
         VkResult r = vk.CreateShaderModule(dev, &sci, NULL, out);
-        c.free(code);
+        mem.free(code);
         return !r || fail_vk("the GPU didn't take the kernel's code", r);
     }
 
@@ -520,41 +520,39 @@ static {
                 int32_t v = 0;
                 if (size == 1) v = conv == 6 ? (int32_t)*(const int8_t *)h : (int32_t)*h;
                 else {
-                    uint16_t u;
-                    memcpy(&u, h, 2);
+                    uint16_t u = mem.load(h);
                     v = conv == 6 ? (int32_t)(int16_t)u : (int32_t)u;
                 }
-                memcpy(g, &v, 4);
+                mem.store(g, v);
             } else {
-                memcpy(h, g, size);              // (its low bytes: little-endian)
+                mem.copy(h, g, size);            // (its low bytes: little-endian)
             }
         } else if (conv == 2) {                  // bool <-> uint
             if (there) {
                 uint32_t v = *(const bool *)h ? 1 : 0;
-                memcpy(g, &v, 4);
+                mem.store(g, v);
             } else {
-                uint32_t v;
-                memcpy(&v, g, 4);
+                uint32_t v = mem.load(g);
                 *(bool *)h = v != 0;
             }
         } else if ((conv == 1 || conv == 4) && size > 4) {
             if (there) {                         // its low 4 bytes (little-endian)
-                memcpy(g, h, 4);
+                mem.copy(g, h, 4);
             } else {                             // widened: zeros, or its sign
                 bool neg = conv == 4 && (g[3] & 0x80);
-                memset(h, neg ? 0xff : 0, size);
-                memcpy(h, g, 4);
+                mem.set_bytes(h, neg ? 0xff : 0, size);
+                mem.copy(h, g, 4);
             }
         } else if (conv == 3) {                  // vec3 / dvec3 columns: 16 / 32 apart there
             size_t col = size / (size_t)cols;
             for (int c = 0; c < cols; c++) {
-                if (there) memcpy(g + (col == 12 ? 16 : 32) * c, h + col * c, col);
-                else memcpy(h + col * c, g + (col == 12 ? 16 : 32) * c, col);
+                if (there) mem.copy(g + (col == 12 ? 16 : 32) * c, h + col * c, col);
+                else mem.copy(h + col * c, g + (col == 12 ? 16 : 32) * c, col);
             }
         } else if (there) {
-            memcpy(g, h, size);
+            mem.copy(g, h, size);
         } else {
-            memcpy(h, g, size);
+            mem.copy(h, g, size);
         }
     }
 
@@ -564,7 +562,7 @@ static {
                     int nleaves, size_t gpu_size, bool there) {
         unsigned char *g = gpu, *h = here;
         if (conv == 5) {                         // structs: field by field
-            if (there) memset(g, 0, n * gpu_size);   // (the gaps)
+            if (there) mem.set_zero(g, n * gpu_size);   // (the gaps)
             for (size_t i = 0; i < n; i++) {
                 for (int l = 0; l < nleaves; l++) {
                     const Leaf *lf = &leaves[l];
@@ -575,8 +573,8 @@ static {
             return;
         }
         if (item_size(size, conv, gpu_size) == size) {
-            if (there) memcpy(g, h, n * size);
-            else memcpy(h, g, n * size);
+            if (there) mem.copy(g, h, n * size);
+            else mem.copy(h, g, n * size);
             return;
         }
         for (size_t i = 0; i < n; i++) {
@@ -584,18 +582,17 @@ static {
             if (conv == 2) {                     // bool <-> uint
                 if (there) {
                     uint32_t v = *(const bool *)hi ? 1 : 0;
-                    memcpy(gi, &v, 4);
+                    mem.store(gi, v);
                 } else {
-                    uint32_t v;
-                    memcpy(&v, gi, 4);
+                    uint32_t v = mem.load(gi);
                     *(bool *)hi = v != 0;
                 }
             } else if (there) {                  // its low 4 bytes (little-endian)
-                memcpy(gi, hi, 4);
+                mem.copy(gi, hi, 4);
             } else {                             // widened: zeros, or its sign
                 bool neg = conv == 4 && (gi[3] & 0x80);
-                memset(hi, neg ? 0xff : 0, size);
-                memcpy(hi, gi, 4);
+                mem.set_bytes(hi, neg ? 0xff : 0, size);
+                mem.copy(hi, gi, 4);
             }
         }
     }

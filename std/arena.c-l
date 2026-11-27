@@ -17,9 +17,7 @@
 // std/heap).
 #module arena
 
-#import c
-#include <stdlib.h>
-#include <string.h>
+#import std/mem
 
 struct Block {
     Block *prev;           // the block before (the first: NULL)
@@ -55,7 +53,7 @@ void *alloc(Arena *a, size_t n) {
     if (!a.last || a.last.size - a.used < n) {
         size_t size = a.last ? a.last.size * 2 : FIRST_BLOCK;
         while (size < n) size *= 2;
-        Block *b = c.malloc(HEAD + size);
+        Block *b = mem.alloc_bytes(HEAD + size);
         if (!b) return NULL;
         b.prev = a.last;
         b.size = size;
@@ -76,7 +74,7 @@ void *grow(Arena *a, void *p, size_t old, size_t n) {
         return p;
     }
     void *q = alloc(a, n);
-    if (q) memcpy(q, p, old < n ? old : n);
+    if (q) mem.copy_bytes(q, p, old < n ? old : n);
     return q;
 }
 
@@ -93,7 +91,7 @@ void free_all(Arena *a) {
     Block *b = a.last;
     while (b) {
         Block *prev = b.prev;
-        c.free(b);
+        mem.free(b);
         b = prev;
     }
     a.last = NULL;

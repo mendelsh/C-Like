@@ -12,24 +12,23 @@
 // All give NULL when there is no memory (grow: p still works then).
 #module heap
 
-#import c
-#include <stdlib.h>
+#import std/mem
 
 struct Heap {};
 
 void *alloc(Heap *h, size_t n) {
     (void)h;
-    return c.malloc(n ? n : 1);
+    return mem.alloc_bytes(n);
 }
 
 void *grow(Heap *h, void *p, size_t old, size_t n) {
     (void)h;
     (void)old;
-    return c.realloc(p, n ? n : 1);
+    return mem.grow_bytes(p, n);
 }
 
 void free(Heap *h, void *p, size_t n) {
     (void)h;
     (void)n;
-    c.free(p);
+    mem.free(p);
 }

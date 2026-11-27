@@ -45,7 +45,7 @@ static {
     // s with a '\0' after it, in buf (false if it doesn't fit)
     bool c_text(const char s[..], char *buf, size_t size) {
         if (s.len >= size || (s.len && memchr(s.ptr, '\0', s.len))) return false;
-        if (s.len) memcpy(buf, s.ptr, s.len);
+        mem.copy(buf, s.ptr, s.len);
         buf[s.len] = '\0';
         return true;
     }
@@ -61,7 +61,7 @@ File open(const char path[..], const char mode[..]) {
     if (!memchr(m, 'b', mode.len)) {
         size_t at = mode.len;
         if (at && m[at - 1] == 'x') at--;          // "wx": "wbx" (x stays last)
-        memmove(m + at + 1, m + at, mode.len - at + 1);
+        mem.move(m + at + 1, m + at, mode.len - at + 1);
         m[at] = 'b';
     }
     return c.fopen(p, m);

@@ -2,10 +2,9 @@
 #module gpu
 
 #import std/list
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -43,15 +42,15 @@ bool reduce_now(const char *const *spirv, size_t spirv_len, int needs, const cha
                      "answer)", name);
             return false;
         }
-        memset(out, 0, size);
+        mem.set_bytes(out, 0, size);
         return true;
     }
     if (sv.len > 0xffffffffu) return fail("more than 4294967295 items in a reduction (32-bit there)");
     size_t groups = (sv.len + REDUCE_GROUP - 1) / REDUCE_GROUP;
     if (groups > REDUCE_GROUPS) groups = REDUCE_GROUPS;
-    void *part = c.calloc(groups, size);
+    void *part = mem.zero_bytes(groups * size);
     if (!part) return fail("no memory");
-    defer c.free(part);
+    defer mem.free(part);
     // push constants: n (not used), the items, the stride (the items that
     // start: one each)
     uint32_t count1 = (uint32_t)sv.len, count2 = (uint32_t)groups;

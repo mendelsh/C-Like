@@ -22,10 +22,9 @@
 
 #import std/list
 #import std/vec
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static {
@@ -76,7 +75,7 @@ static {
                 vkd.DestroyImage(dev, x.image, NULL);
                 vk.FreeMemory(dev, x.mem, NULL);
             }
-            c.free(x.px);
+            mem.free(x.px);
         }
         texs = list.free(texs);
         for (int k = 0; k < 4; k++) {
@@ -124,12 +123,12 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
     Tex x = {};
     x.w = (uint32_t)w;
     x.h = (uint32_t)h;
-    x.px = c.malloc(w * h * 4);
+    x.px = mem.alloc_bytes(w * h * 4);
     if (!x.px) {
         fail("no memory");
         return t;
     }
-    memcpy(x.px, px.ptr, w * h * 4);
+    mem.copy_bytes(x.px, px.ptr, w * h * 4);
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
     ici.imageType = IMAGE_2D;
@@ -145,7 +144,7 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
     bool ok = image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
               mem_get(MEM_UP, w * h * 4, &stage) && once_begin();
     if (ok) {                                    // the pixels there, then readable
-        memcpy(stage.map, px.ptr, w * h * 4);
+        mem.copy_bytes(stage.map, px.ptr, w * h * 4);
         VkImageMemoryBarrier ib = {};
         ib.sType = ST_IMAGE_MEMORY_BARRIER;
         ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
@@ -174,7 +173,7 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
         if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
         if (x.image) vkd.DestroyImage(dev, x.image, NULL);
         if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
-        c.free(x.px);
+        mem.free(x.px);
         return t;
     }
     x.used = true;
@@ -204,7 +203,7 @@ void drop_texture(Texture t) {
         vkd.DestroyImage(dev, x.image, NULL);
         vk.FreeMemory(dev, x.mem, NULL);
     }
-    c.free(x.px);
+    mem.free(x.px);
     *x = (Tex){};
 }
 

@@ -24,10 +24,9 @@
 
 #import std/list
 #import std/window
+#import std/mem
 #import c
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static {
@@ -98,7 +97,7 @@ static {
         }
         sc.surface = 0;
         sc.got = 0;
-        memset(sc.done, 0, sizeof sc.done);
+        mem.set_zero(sc.done, MAX_PICTURES);
         sc.chain = 0;
         sc.gen = ~0u;                            // (dead: made again if it's used)
     }
@@ -122,7 +121,7 @@ static {
                 break;
             }
         }
-        c.free(sc);
+        mem.free(sc);
         win.gpu = NULL;
         win.gone = NULL;
         win.shows = NULL;
@@ -159,7 +158,7 @@ static {
         }
         bool fresh = !sc;
         if (fresh) {
-            sc = c.calloc(1, sizeof(Screen));
+            sc = mem.zero(1);
             if (!sc) {
                 fail("no memory");
                 return NULL;
@@ -192,7 +191,7 @@ static {
             fail(r ? "the GPU can't show pictures in this window (no surface for it)" :
                  !shows ? "this GPU's queue can't show pictures in this window" : "the GPU: no semaphores");
             screen_free(sc, true);
-            if (fresh) c.free(sc);
+            if (fresh) mem.free(sc);
             else win.gpu = sc;                   // (dead: tried again at its next use)
             return NULL;
         }

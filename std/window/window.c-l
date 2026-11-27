@@ -30,11 +30,8 @@
 #module window
 
 #import std/list
-#import c
-#include <stddef.h>
+#import std/mem
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 // A window (from window.open; freed by close).
 struct Window {
@@ -181,13 +178,13 @@ Window *open(const char title[..], size_t w, size_t h) {
     }
     char name[256];
     size_t n = title.len < sizeof name - 1 ? title.len : sizeof name - 1;
-    if (n) memcpy(name, title.ptr, n);
+    mem.copy(name, title.ptr, n);
     name[n] = '\0';
-    Window *win = c.calloc(1, sizeof(Window));
-    Sys *s = c.calloc(1, sizeof(Sys));
+    Window *win = mem.zero(1);
+    Sys *s = mem.zero(1);
     if (!win || !s) {
-        c.free(win);
-        c.free(s);
+        mem.free(win);
+        mem.free(s);
         fail("no memory");
         return NULL;
     }
@@ -195,8 +192,8 @@ Window *open(const char title[..], size_t w, size_t h) {
     win.w = (uint32_t)w;
     win.h = (uint32_t)h;
     if (!sys_open(win, s, name)) {
-        c.free(s);
-        c.free(win);
+        mem.free(s);
+        mem.free(win);
         return NULL;
     }
     return win;
@@ -206,7 +203,7 @@ Window *open(const char title[..], size_t w, size_t h) {
 // false once it's closed (its close button pressed).
 bool next(Window *win) {
     Sys *s = win.sys;
-    memset(s.went, 0, sizeof s.went);
+    mem.set_zero(s.went, KEYS);
     sys_events(win, s);
     return !win.closing;
 }
@@ -256,8 +253,8 @@ void close(Window *win) {
     if (!win) return;
     if (win.gone) win.gone(win);
     sys_close(win.sys);
-    c.free(win.sys);
-    c.free(win);
+    mem.free(win.sys);
+    mem.free(win);
 }
 
 // The system's window, for code that draws into it (std/gpu): 1 X11 (*a

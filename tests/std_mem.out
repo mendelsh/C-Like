@@ -1,2 +1,4 @@
 1 1 2 3 | 1 2 0 0 | 0 0 | 1 1
 0
+load 0x12345678, store ef be, bits 0x3fc00000, fn 42
+bytes ab ab, same 1 0, wiped 1
