@@ -1,0 +1,106 @@
+// std/random: seeded streams against the references (xoshiro256** with
+// splitmix64; ChaCha20's RFC 8439 A.1 vectors through secure_seeded's key
+// erasure), the methods' ranges and evenness, shuffle, and the system's
+// kinds (fresh, secure, paranoid: only that they run and differ).
+#import std/random
+#include <stdio.h>
+#include <string.h>
+
+void hex(const char *what, const uint8_t b[..]) {
+    printf("%s ", what);
+    for (size_t i = 0; i < b.len; i++) printf("%02x", b[i]);
+    printf("\n");
+}
+
+int main() {
+    // xoshiro256**, seed 42 (Python's reference: the same four)
+    random.Rand r = random.seeded(42);
+    for (int i = 0; i < 4; i++) printf("seeded(42) %#llx\n", (unsigned long long)r.u64());
+    random.Rand a = random.seeded(7), b = random.seeded(7), c = random.seeded(8);
+    bool same = true, other = false;
+    for (int i = 0; i < 100; i++) {
+        uint64_t x = a.u64();
+        same = same && x == b.u64();
+        other = other || x != c.u64();
+    }
+    printf("seeded(7) twice: %s; seeded(8): %s\n", same ? "the same" : "DIFFERENT",
+           other ? "other" : "THE SAME");
+
+    // ChaCha20, the zero key: the first block's first 32 bytes are the next
+    // key, so the stream is A.1 #1's last 32 bytes, then A.1 #2 (block 1)
+    uint8_t zero[32] = {};
+    random.Rand s = random.secure_seeded(zero);
+    uint8_t out[300];
+    s.bytes(out);
+    hex("A.1 #1 32..63", out[0..32]);
+    hex("A.1 #2 0..31 ", out[32..64]);
+    hex("next key's   ", out[224..256]);   // (after the key erasure: the new key's stream)
+    random.Rand s2 = random.secure_seeded(zero);
+    uint8_t piece[300];
+    for (size_t i = 0; i < 300; i += 3) s2.bytes(piece[i..i + 3]);
+    printf("in pieces: %s\n", memcmp(out, piece, 300) == 0 ? "the same" : "DIFFERENT");
+
+    // range: in bounds, every face, about evenly
+    int faces[7] = {};
+    bool inside = true;
+    for (int i = 0; i < 600000; i++) {
+        int64_t d = r.range(1, 6);
+        inside = inside && d >= 1 && d <= 6;
+        if (inside) faces[d]++;
+    }
+    bool even = true;
+    for (int f = 1; f <= 6; f++) even = even && faces[f] > 99000 && faces[f] < 101000;
+    printf("range(1, 6): inside %d, even %d\n", inside, even);
+    printf("range(5, 5) %lld, below(1) %llu, below(0) any, range(min, max) %s\n",
+           (long long)r.range(5, 5), (unsigned long long)r.below(1),
+           r.range(INT64_MIN, INT64_MAX) != r.range(INT64_MIN, INT64_MAX) ? "varies" : "STUCK");
+    uint64_t big = (1ull << 63) + 1, top = 0;   // (a bound past half: most rejected)
+    for (int i = 0; i < 1000; i++) {
+        uint64_t v = r.below(big);
+        if (v >= big) top++;
+    }
+    printf("below(2^63 + 1): %llu out of range\n", (unsigned long long)top);
+
+    // f64, f32: 0 <= x < 1, mean near a half
+    double sum = 0, lo = 1, hi = 0;
+    for (int i = 0; i < 100000; i++) {
+        double d = r.f64();
+        sum += d;
+        if (d < lo) lo = d;
+        if (d > hi) hi = d;
+    }
+    float g = 0;
+    for (int i = 0; i < 1000; i++) g = r.f32() > g ? r.f32() : g;
+    printf("f64: in [0, 1) %d, mean %.2f; f32 < 1 %d\n", lo >= 0 && hi < 1, sum / 100000, g < 1);
+
+    // shuffle: the same items, another order; the same seed the same order
+    int cards[10];
+    for (int i = 0; i < 10; i++) cards[i] = i;
+    random.Rand q = random.seeded(1);
+    q.shuffle(cards);
+    int seen = 0;
+    for (int i = 0; i < 10; i++) seen |= 1 << cards[i];
+    printf("shuffle(seed 1):");
+    for (int i = 0; i < 10; i++) printf(" %d", cards[i]);
+    printf(" (all there: %d)\n", seen == 0x3ff);
+    const char *words[3] = {"a", "b", "c"};
+    random.Rand w = random.seeded(7);
+    w.shuffle(words);
+    printf("words: %s %s %s\n", words[0], words[1], words[2]);
+
+    // the system's kinds
+    random.Rand f1 = random.fresh(), f2 = random.fresh();
+    random.Rand k1 = random.secure(), k2 = random.secure();
+    random.Rand p1 = random.paranoid(), p2 = random.paranoid();
+    uint8_t sys[64];
+    printf("os %d; fresh %s, secure %s, paranoid %s\n", random.os(sys),
+           f1.u64() != f2.u64() ? "differ" : "THE SAME", k1.u64() != k2.u64() ? "differ" : "THE SAME",
+           p1.u64() != p2.u64() ? "differ" : "THE SAME");
+    uint8_t pb[1000];
+    p1.bytes(pb);
+    int ones = 0;
+    for (int i = 0; i < 8000; i++) ones += pb[i / 8] >> (i % 8) & 1;
+    printf("paranoid bytes: %s; range %d\n", ones > 3700 && ones < 4300 ? "about half ones" : "ODD",
+           (int)p1.range(1, 6) >= 1);
+    return 0;
+}

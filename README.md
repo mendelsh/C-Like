@@ -176,6 +176,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
 | `vec` | vectors and matrices |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
+| `random` | `random.Rand r = random.seeded(42)` (fast; also `fresh()`), `secure()` (ChaCha20), `paranoid()` (every entropy, each call): `r.u64()`, `r.f64()`, `r.range(1, 6)`, `r.below(n)`, `r.shuffle(a)`, `r.bytes(buf)` |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
 

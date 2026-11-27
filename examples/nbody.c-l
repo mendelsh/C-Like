@@ -7,6 +7,7 @@
 #import std/vec
 #import std/math
 #import std/time
+#import std/random
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -81,20 +82,12 @@ void glow(size_t x, size_t y, const struct Body b[..], uint8_t rgb[..], size_t w
     rgb[at + 2] = (uint8_t)(255 * math.min(1.0f, l));
 }
 
-// A small random number generator (xorshift): 0 .. 1.
-float random01(uint32_t *s) {
-    *s ^= *s << 13;
-    *s ^= *s >> 17;
-    *s ^= *s << 5;
-    return (float)(*s >> 8) / 16777216.0f;
-}
-
 // A disc that turns, with a heavy middle.
 void start(struct Body b[..]) {
-    uint32_t seed = 12345;
+    random.Rand rnd = random.seeded(12345);          // (the same disc every run)
     for (size_t i = 0; i < b.len; i++) {
-        float r = 0.1f + 1.4f * random01(&seed), a = 6.2831853f * random01(&seed);
-        float z = (random01(&seed) - 0.5f) * 0.05f;
+        float r = 0.1f + 1.4f * rnd.f32(), a = 6.2831853f * rnd.f32();
+        float z = (rnd.f32() - 0.5f) * 0.05f;
         vec.vec3 p = {r * math.cos(a), r * math.sin(a), z};
         float speed = math.sqrt(0.5f / r) * 0.9f;
         b[i] = (struct Body){p, {-math.sin(a) * speed, math.cos(a) * speed, 0}, 0.5f / (float)b.len};

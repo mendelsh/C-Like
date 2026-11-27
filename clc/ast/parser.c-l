@@ -357,6 +357,12 @@ static {
         return kind_at(p, j) == text.NAME;
     }
 
+    // __asm__ / __asm / asm (gcc's, clang's inline asm).
+    inline bool is_asm_word(const text.Token *t) {
+        if (t.text.len < 3 || (t.text.ptr[0] != '_' && t.text.ptr[0] != 'a')) return false;
+        return str.eq(t.text, "__asm__") || str.eq(t.text, "__asm") || str.eq(t.text, "asm");
+    }
+
     // Names followed by ( that are not a function's name, like
     // int f(void) __attribute__((noreturn)) { ... }
     bool is_not_func_name(const text.Token *t) {
@@ -786,6 +792,37 @@ static {
         return true;
     }
 
+    // __asm__ volatile ("template" : "=r"(out) : "r"(in) : "cc");  (gcc's,
+    // clang's inline asm) kids: the operands' expressions (out, in),
+    // typed and renamed as any; the rest is written as it is.
+    Node *parse_asm(Parser *p, size_t *pos) {
+        static const char *const quals[] = {
+            "volatile", "__volatile__", "__volatile", "goto", "inline", "__inline__", NULL,
+        };
+        size_t i = *pos;
+        Node *n = new_node(p, ASM, i, i);
+        i++;
+        while (kind_at(p, i) == text.NAME && in_words(p.toks[i].text, quals)) i++;
+        if (!punct(p, i, "(")) {
+            error_tok(p, i, "expected '(' after asm, found ", "");
+            return NULL;
+        }
+        size_t close = match_group(p, i);
+        if (close == NO_TOKEN) return NULL;
+        for (size_t k = i + 1; k < close; k++) {
+            if (kind_at(p, k) == text.STRING && punct(p, k + 1, "(")) {   // "=r"(out)
+                size_t end = match_group(p, k + 1);
+                if (end == NO_TOKEN) return NULL;
+                if (!add_expr(p, k + 2, end - 1, n)) return NULL;
+                k = end;
+            }
+        }
+        if (!expect(p, close + 1, ";")) return NULL;
+        n.last = close + 1;
+        *pos = close + 2;
+        return n;
+    }
+
     // for ( init ; condition ; step ) body
     Node *parse_for(Parser *p, size_t *pos) {
         size_t i = *pos + 1;
@@ -975,6 +1012,9 @@ static {
             if (!n) return NULL;
             n.flags |= STATEMENT;
             i = close + 1;
+        } else if (is_asm_word(t)) {
+            n = parse_asm(p, &i);
+            if (!n) return NULL;
         } else if (looks_like_decl(p, i)) {
             return parse_decl(p, pos, false);
         } else {

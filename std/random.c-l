@@ -1,0 +1,528 @@
+// std/random: random numbers, from Mendel's random.h (every entropy there
+// is, hashed together) and the usual generators.
+//
+//     #import std/random
+//
+//     random.Rand r = random.seeded(42);   // fast, the same numbers every run
+//     random.Rand f = random.fresh();      // fast, seeded from the system
+//     random.Rand s = random.secure();     // ChaCha20, from the system: keys, tokens
+//     random.Rand p = random.paranoid();   // ChaCha20, every entropy at each call
+//
+//     uint64_t x = r.u64();                // also r.u32()
+//     double d = r.f64();                  // 0 <= d < 1 (also r.f32())
+//     int die = r.range(1, 6);             // 1 .. 6, each as likely
+//     uint64_t i = r.below(n);             // 0 .. n - 1
+//     r.shuffle(cards);                    // any slice (an array: its slice)
+//     r.bytes(buf);                        // fill a slice of bytes
+//     random.os(buf);                      // straight from the system (false: none)
+//
+// The kinds (one type: each method works on all four):
+//   - seeded / fresh: xoshiro256** (Blackman and Vigna; the seed through
+//     splitmix64). Fast (about a nanosecond), good for simulations,
+//     games, tests; not secure: its output tells its state.
+//   - secure: ChaCha20 (RFC 8439) with key erasure: 4 blocks at a time,
+//     the first 32 bytes the next key, the rest given out (and erased as
+//     given), so a state found later doesn't tell what was given before.
+//     From the system's 256 bits, or secure_seeded(key) (32 bytes: the
+//     same stream every run, for tests).
+//   - paranoid: ChaCha20 too, and at every call (u64, bytes, each number
+//     of range and shuffle) everything it can collect is hashed into the
+//     key (SHA-256): the system's bytes, the CPU's RDRAND / RDSEED, a
+//     nanosecond clock and the CPU's cycle counter read in turns, ASLR's
+//     addresses (a local, a function, a heap block, the thread's own
+//     variable), the process and thread, and what was left on the stack
+//     (see residue below). About 15 microseconds a call (a Ryzen laptop:
+//     the system call, RDSEED): for keys, not millions of numbers.
+// Speeds (the same laptop, -O2): seeded 3.5 ns a u64, secure 36 ns (3.5 ns
+// a byte: one block at a time, plain C).
+// The system's bytes: getentropy (Linux, macOS; else /dev/urandom),
+// BCryptGenRandom (Windows). If there are none, fresh, secure and
+// paranoid stop the program (a weaker fallback would hide it).
+//
+// Not for threads at once: each thread its own Rand.
+#module random
+
+#import c
+#import std/sha256
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
+enum Kind { FAST = 1, SECURE, PARANOID };
+
+/// A random number generator: from seeded, fresh, secure, secure_seeded
+/// or paranoid (a Rand = {} is none: its methods stop the program).
+struct Rand {
+    int kind;
+    uint64_t s[4];          // FAST: xoshiro256**'s state; PARANOID: s[0] counts calls
+    uint32_t key[8];        // SECURE, PARANOID: ChaCha20's key
+    uint8_t buf[224];       // ChaCha20's output not given yet: buf[pos..]
+    size_t pos;
+};
+
+static {
+
+    #if defined(_WIN32)
+    extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+    extern void *c.__imp_GetCurrentProcessId;
+    extern void *c.__imp_GetCurrentThreadId;
+    typedef void *(*LoadLib_f)(const char *);
+    typedef void *(*GetProc_f)(void *, const char *);
+    typedef long (*GenRandom_f)(void *, uint8_t *, unsigned long, unsigned long);
+    typedef unsigned long (*GetId_f)(void);
+    #else
+    extern int c.getentropy(void *buf, size_t n);
+    extern int c.getpid(void);
+    #endif
+
+    _Thread_local uint8_t thread_mark;   // (its address: this thread's)
+
+    void stop(const char *why) {
+        fprintf(stderr, "random: %s\n", why);
+        abort();
+    }
+
+    // splitmix64: the next of *x (seeding xoshiro: any seed, also 0).
+    uint64_t splitmix(uint64_t *x) {
+        uint64_t z = (*x += 0x9e3779b97f4a7c15ull);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
+    }
+
+    // xoshiro256**'s next.
+    inline uint64_t xo_next(uint64_t s[4]) {
+        uint64_t result = (s[1] * 5 <<< 7) * 9;
+        uint64_t t = s[1] << 17;
+        s[2] ^= s[0];
+        s[3] ^= s[1];
+        s[1] ^= s[2];
+        s[0] ^= s[3];
+        s[2] ^= t;
+        s[3] = s[3] <<< 45;
+        return result;
+    }
+
+    #define QR(a, b, c, d)                     \
+        x[a] += x[b], x[d] ^= x[a], x[d] = x[d] <<< 16, \
+        x[c] += x[d], x[b] ^= x[c], x[b] = x[b] <<< 12, \
+        x[a] += x[b], x[d] ^= x[a], x[d] = x[d] <<< 8,  \
+        x[c] += x[d], x[b] ^= x[c], x[b] = x[b] <<< 7
+
+    // ChaCha20's block (RFC 8439, 2.3) of key at counter, nonce 0.
+    void chacha_block(const uint32_t key[8], uint32_t counter, uint8_t out[64]) {
+        uint32_t in[16] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574};   // "expand 32-byte k"
+        memcpy(&in[4], key, 32);
+        in[12] = counter;                    // (in[13 .. 15]: the nonce, 0)
+        uint32_t x[16];
+        memcpy(x, in, sizeof x);
+        for (int i = 0; i < 10; i++) {
+            QR(0, 4, 8, 12);
+            QR(1, 5, 9, 13);
+            QR(2, 6, 10, 14);
+            QR(3, 7, 11, 15);
+            QR(0, 5, 10, 15);
+            QR(1, 6, 11, 12);
+            QR(2, 7, 8, 13);
+            QR(3, 4, 9, 14);
+        }
+        for (int i = 0; i < 16; i++) {
+            uint32_t v = x[i] + in[i];       // little-endian, by hand (every machine)
+            out[i * 4] = (uint8_t)v;
+            out[i * 4 + 1] = (uint8_t)(v >> 8);
+            out[i * 4 + 2] = (uint8_t)(v >> 16);
+            out[i * 4 + 3] = (uint8_t)(v >> 24);
+        }
+        memset(x, 0, sizeof x);
+    }
+
+    void key_from(uint32_t key[8], const uint8_t b[32]) {
+        for (int i = 0; i < 8; i++) {
+            key[i] = (uint32_t)b[i * 4] | (uint32_t)b[i * 4 + 1] << 8 | (uint32_t)b[i * 4 + 2] << 16 |
+                     (uint32_t)b[i * 4 + 3] << 24;
+        }
+    }
+
+    void key_bytes(const uint32_t key[8], uint8_t b[32]) {
+        for (int i = 0; i < 8; i++) {
+            for (int k = 0; k < 4; k++) b[i * 4 + k] = (uint8_t)(key[i] >> (8 * k));
+        }
+    }
+
+    // 4 blocks: the first 32 bytes the next key, the other 224 to give.
+    void refill(Rand *r) {
+        uint8_t blocks[256];
+        for (uint32_t i = 0; i < 4; i++) chacha_block(r.key, i, &blocks[i * 64]);
+        key_from(r.key, blocks);
+        memcpy(r.buf, &blocks[32], sizeof r.buf);
+        memset(blocks, 0, sizeof blocks);
+        r.pos = 0;
+    }
+
+    // n bytes of ChaCha20's output, each erased as it is given.
+    void take(Rand *r, uint8_t *out, size_t n) {
+        while (n > 0) {
+            if (r.pos == sizeof r.buf) refill(r);
+            size_t m = sizeof r.buf - r.pos;
+            if (m > n) m = n;
+            memcpy(out, &r.buf[r.pos], m);
+            memset(&r.buf[r.pos], 0, m);
+            r.pos += m;
+            out += m;
+            n -= m;
+        }
+    }
+
+    // Tell valgrind (its client request: an instruction sequence that does
+    // nothing elsewhere; valgrind.h's, written here) and MSan that n bytes
+    // at p are set.
+    void checkers_defined(const void *p, size_t n) {
+    #if defined(__x86_64__) && defined(__GNUC__) && !defined(_WIN32)
+        volatile unsigned long args[6] = {0x4d430002ul, (unsigned long)p, n, 0, 0, 0};
+        unsigned long res;                   // (MAKE_MEM_DEFINED: TOOL_BASE('M','C') + 2)
+        __asm__ volatile("rolq $3, %%rdi ; rolq $13, %%rdi\n\t"
+                         "rolq $61, %%rdi ; rolq $51, %%rdi\n\t"
+                         "xchgq %%rbx,%%rbx"
+                         : "=d"(res)
+                         : "a"(&args[0]), "0"(0ul)
+                         : "cc", "memory");
+        (void)res;
+    #elif defined(__aarch64__) && defined(__GNUC__) && defined(__linux__)
+        volatile unsigned long args[6] = {0x4d430002ul, (unsigned long)p, n, 0, 0, 0};
+        unsigned long res;
+        __asm__ volatile("mov x3, %1\n\t"
+                         "mov x4, %2\n\t"
+                         "ror x12, x12, #3  ;  ror x12, x12, #13 \n\t"
+                         "ror x12, x12, #51 ;  ror x12, x12, #61 \n\t"
+                         "orr x10, x10, x10\n\t"
+                         "mov %0, x3"
+                         : "=r"(res)
+                         : "r"(0ul), "r"(&args[0])
+                         : "cc", "memory", "x3", "x4");
+        (void)res;
+    #else
+        (void)p;
+        (void)n;
+    #endif
+    #if defined(__has_feature)
+    #if __has_feature(memory_sanitizer)
+        extern void __msan_unpoison(const volatile void *, size_t);
+        __msan_unpoison(p, n);
+    #endif
+    #endif
+    }
+
+    // What was left on the stack (64 bytes never set): read past the
+    // compiler, which may treat such bytes as anything (C: undefined) and
+    // so drop what they are mixed with. gcc / clang: an empty asm that
+    // "may write them" (to the compiler they're set then); MSVC: through a
+    // volatile pointer (it reads them as they are). Then marked set for
+    // valgrind and MSan.
+    void residue(uint8_t out[64]) {
+        uint8_t left[64];
+    #if defined(__GNUC__)
+        __asm__ volatile("" : "+m"(left));
+    #endif
+        volatile uint8_t *v = left;
+        for (int i = 0; i < 64; i++) out[i] = v[i];
+        checkers_defined(out, 64);
+    }
+
+    // The CPU's own random numbers (RDRAND, RDSEED; x86-64), into hw (0
+    // where none).
+    void cpu_random(uint64_t hw[8]) {
+        memset(hw, 0, 8 * sizeof hw[0]);
+    #if (defined(__x86_64__) && defined(__GNUC__)) || defined(_M_X64)
+        unsigned leaf1_c, leaf7_b;           // (CPUID 1: ECX bit 30 RDRAND; 7: EBX bit 18 RDSEED)
+        #if defined(_MSC_VER)
+        int info[4];
+        __cpuidex(info, 1, 0);
+        leaf1_c = (unsigned)info[2];
+        __cpuidex(info, 7, 0);
+        leaf7_b = (unsigned)info[1];
+        #else
+        unsigned a, b, cx, d;
+        __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(cx), "=d"(d) : "a"(1), "c"(0));
+        leaf1_c = cx;
+        __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(cx), "=d"(d) : "a"(7), "c"(0));
+        leaf7_b = b;
+        #endif
+        bool has_rdrand = leaf1_c >> 30 & 1, has_rdseed = leaf7_b >> 18 & 1;
+        for (int i = 0; i < 4; i++) {
+            unsigned long long v = 0;
+            unsigned char ok = 0;
+            if (has_rdrand) {
+        #if defined(_MSC_VER)
+                ok = (unsigned char)_rdrand64_step(&v);
+        #else
+                __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
+        #endif
+                if (ok) hw[i] = v;
+            }
+            if (has_rdseed) {
+                ok = 0;
+        #if defined(_MSC_VER)
+                ok = (unsigned char)_rdseed64_step(&v);
+        #else
+                __asm__ volatile("rdseed %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
+        #endif
+                if (ok) hw[4 + i] = v;
+            }
+        }
+    #endif
+    }
+
+    inline uint64_t cycles(void) {
+    #if defined(_M_X64)
+        return __rdtsc();
+    #elif defined(__x86_64__) && defined(__GNUC__)
+        unsigned lo, hi;
+        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        return (uint64_t)hi << 32 | lo;
+    #else
+        return 0;
+    #endif
+    }
+
+    // Everything paranoid collects (see the top).
+    struct Pool {
+        uint8_t sys[32];
+        uint64_t hw[8];
+        uint64_t clock[16];
+        uint64_t where[6];
+        uint64_t ids[2];
+        uint64_t count;
+        uint8_t left[64];
+    };
+
+    void collect(Rand *r, Pool *p) {
+        memset(p, 0, sizeof *p);
+        if (!os(p.sys)) stop("the system gave no random bytes");
+        cpu_random(p.hw);
+        uint64_t spin = 0;                   // the clocks between bits of work
+        for (int i = 0; i < 8; i++) {
+            p.clock[i * 2] = time.now_ns();
+            p.clock[i * 2 + 1] = cycles();
+            for (int k = 0; k < 16 + (int)(p.clock[i * 2 + 1] & 15); k++) spin = spin * 31 + (uint64_t)k;
+        }
+        void *heap = malloc(64);
+        void (*fn)(Rand *, Pool *) = collect;
+        p.where[0] = (uint64_t)(uintptr_t)p;     // (on the caller's stack)
+        p.where[1] = (uint64_t)(uintptr_t)r;
+        memcpy(&p.where[2], &fn, sizeof fn < 8 ? sizeof fn : 8);
+        p.where[3] = (uint64_t)(uintptr_t)heap;
+        p.where[4] = (uint64_t)(uintptr_t)&thread_mark;
+        p.where[5] = spin;
+        free(heap);
+    #if defined(_WIN32)
+        GetId_f id;
+        void *at = c.__imp_GetCurrentProcessId;
+        memcpy(&id, &at, sizeof id);
+        p.ids[0] = id();
+        at = c.__imp_GetCurrentThreadId;
+        memcpy(&id, &at, sizeof id);
+        p.ids[1] = id();
+    #else
+        p.ids[0] = (uint64_t)c.getpid();
+    #endif
+        p.count = ++r.s[0];
+        residue(p.left);
+    }
+
+    // Paranoid's every call: the key = SHA-256(the key, everything).
+    void stir(Rand *r) {
+        Pool p;
+        collect(r, &p);
+        uint8_t k[32];
+        key_bytes(r.key, k);
+        uint8_t digest[32];
+        sha256.multi(digest, {k, ((uint8_t *)&p)[0..sizeof p]});
+        key_from(r.key, digest);
+        memset(&p, 0, sizeof p);
+        memset(k, 0, sizeof k);
+        memset(digest, 0, sizeof digest);
+        refill(r);
+    }
+
+    // The 128-bit product of a and b: its high half (the low in *lo).
+    inline uint64_t mul_hi(uint64_t a, uint64_t b, uint64_t *lo) {
+    #if defined(__SIZEOF_INT128__)
+        __uint128_t m = (__uint128_t)a * b;
+        *lo = (uint64_t)m;
+        return (uint64_t)(m >> 64);
+    #elif defined(_MSC_VER) && defined(_M_X64)
+        uint64_t hi;
+        *lo = _umul128(a, b, &hi);
+        return hi;
+    #elif defined(_MSC_VER) && defined(_M_ARM64)
+        *lo = a * b;
+        return __umulh(a, b);
+    #else
+        uint64_t ha = a >> 32, hb = b >> 32, la = (uint32_t)a, lb = (uint32_t)b;
+        uint64_t rh = ha * hb, rm0 = ha * lb, rm1 = hb * la, rl = la * lb;
+        uint64_t t = rl + (rm0 << 32), carry = t < rl;
+        uint64_t l = t + (rm1 << 32);
+        carry += l < t;
+        *lo = l;
+        return rh + (rm0 >> 32) + (rm1 >> 32) + carry;
+    #endif
+    }
+
+}
+
+/// The system's random bytes into out (false: it gave none).
+bool os(uint8_t out[..]) {
+#if defined(_WIN32)
+    LoadLib_f load;
+    GetProc_f get;
+    void *at = c.__imp_LoadLibraryA;
+    memcpy(&load, &at, sizeof load);
+    at = c.__imp_GetProcAddress;
+    memcpy(&get, &at, sizeof get);
+    void *lib = load("bcrypt.dll");
+    void *p = lib ? get(lib, "BCryptGenRandom") : NULL;
+    if (!p) return false;
+    GenRandom_f gen;
+    memcpy(&gen, &p, sizeof gen);
+    for (size_t done = 0; done < out.len;) {
+        size_t n = out.len - done > 1u << 30 ? 1u << 30 : out.len - done;
+        if (gen(NULL, &out[done], (unsigned long)n, 2) != 0) return false;   // (SYSTEM_PREFERRED_RNG)
+        done += n;
+    }
+    return true;
+#else
+    size_t done = 0;
+    while (done < out.len) {
+        size_t n = out.len - done > 256 ? 256 : out.len - done;   // (getentropy's most)
+        if (c.getentropy(&out[done], n) != 0) break;
+        done += n;
+    }
+    if (done < out.len) {                    // (a kernel before getrandom)
+        FILE *f = fopen("/dev/urandom", "rb");
+        if (f) {
+            done += fread(&out[done], 1, out.len - done, f);
+            fclose(f);
+        }
+    }
+    return done == out.len;
+#endif
+}
+
+/// Fast, the same numbers for the same seed every run (any seed).
+Rand seeded(uint64_t seed) {
+    Rand r = {};
+    r.kind = FAST;
+    for (int i = 0; i < 4; i++) r.s[i] = splitmix(&seed);
+    return r;
+}
+
+/// Fast, seeded from the system.
+Rand fresh(void) {
+    uint8_t b[8];
+    if (!os(b)) stop("the system gave no random bytes");
+    uint64_t seed;
+    memcpy(&seed, b, 8);
+    return seeded(seed);
+}
+
+/// ChaCha20 with this key (32 bytes): the same stream every run.
+Rand secure_seeded(const uint8_t key[..]) {
+    if (key.len != 32) stop("secure_seeded: the key is 32 bytes");
+    Rand r = {};
+    r.kind = SECURE;
+    key_from(r.key, key.ptr);
+    r.pos = sizeof r.buf;                    // (nothing yet: the first take refills)
+    return r;
+}
+
+/// ChaCha20 from the system's 256 bits.
+Rand secure(void) {
+    uint8_t k[32];
+    if (!os(k)) stop("the system gave no random bytes");
+    Rand r = secure_seeded(k);
+    memset(k, 0, sizeof k);
+    return r;
+}
+
+/// ChaCha20, everything there is mixed into its key at every call.
+Rand paranoid(void) {
+    Rand r = {};
+    r.kind = PARANOID;
+    r.pos = sizeof r.buf;
+    stir(&r);
+    return r;
+}
+
+/// A number from 0 to 2^64 - 1.
+uint64_t u64(Rand *r) {
+    if (r.kind == FAST) return xo_next(r.s);
+    if (r.kind == PARANOID) stir(r);
+    else if (r.kind != SECURE) stop("a Rand from random.seeded, fresh, secure or paranoid first");
+    uint8_t b[8];
+    take(r, b, 8);
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; i--) v = v << 8 | b[i];
+    return v;
+}
+
+/// A number from 0 to 2^32 - 1.
+uint32_t u32(Rand *r) {
+    return (uint32_t)(u64(r) >> 32);
+}
+
+/// 0 <= d < 1, any of 2^53 evenly spaced (a double's every bit).
+double f64(Rand *r) {
+    return (double)(u64(r) >> 11) * (1.0 / 9007199254740992.0);
+}
+
+/// 0 <= f < 1, any of 2^24 evenly spaced.
+float f32(Rand *r) {
+    return (float)(u64(r) >> 40) * (1.0f / 16777216.0f);
+}
+
+/// 0 .. n - 1, each as likely (Lemire's way: no % bias); n = 0: any u64.
+uint64_t below(Rand *r, uint64_t n) {
+    if (n == 0) return u64(r);
+    uint64_t lo, hi = mul_hi(u64(r), n, &lo);
+    if (lo < n) {
+        uint64_t least = (0 - n) % n;        // (2^64 mod n: the uneven part)
+        while (lo < least) hi = mul_hi(u64(r), n, &lo);
+    }
+    return hi;
+}
+
+/// lo .. hi (both in), each as likely.
+int64_t range(Rand *r, int64_t lo, int64_t hi) {
+    if (hi < lo) stop("range: hi below lo");
+    uint64_t span = (uint64_t)hi - (uint64_t)lo + 1;   // (0: the whole 2^64)
+    return (int64_t)((uint64_t)lo + below(r, span));
+}
+
+/// out filled with random bytes (paranoid: stirred once for all of them).
+void bytes(Rand *r, uint8_t out[..]) {
+    if (r.kind == FAST) {
+        for (size_t i = 0; i < out.len; i += 8) {
+            uint64_t v = xo_next(r.s);
+            for (size_t k = 0; k < 8 && i + k < out.len; k++) out[i + k] = (uint8_t)(v >> (8 * k));
+        }
+        return;
+    }
+    if (r.kind == PARANOID) stir(r);
+    else if (r.kind != SECURE) stop("a Rand from random.seeded, fresh, secure or paranoid first");
+    take(r, out.ptr, out.len);
+}
+
+/// items in a random order, each order as likely (Fisher-Yates).
+[T] void shuffle(Rand *r, T items[..]) {
+    for (size_t i = items.len; i > 1; i--) {
+        size_t j = (size_t)below(r, i);
+        T t = items[i - 1];
+        items[i - 1] = items[j];
+        items[j] = t;
+    }
+}

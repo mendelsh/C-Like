@@ -1,0 +1,26 @@
+// An asm statement (gcc's, clang's inline asm): its operands are
+// expressions, so c-like's rewrites reach them (p.x with p a pointer is
+// p->x, a slice's item); the template, its qualifiers and the clobbers
+// are written as they are. (Its operands are typed too: a name that
+// isn't there is an error.)
+// needs: gnu (__asm__)
+#include <stdio.h>
+
+struct point {
+    int x, y;
+};
+
+int main(void) {
+    struct point a = {1, 2}, *p = &a;
+    int s[..] = {4, 5, 6};
+    __asm__ volatile("" : "+r"(p.x), "+m"(s[1]) : "r"(p.y) : "memory");
+    __asm__ __volatile__("");
+    __asm("");
+    int sum = 0;
+    for (size_t i = 0; i < s.len; i++) {
+        __asm__("" : "+r"(sum));        // (an if's, a loop's statement too)
+        sum += s[i];
+    }
+    printf("%d %d %d %d\n", p.x, p.y, s[1], sum);
+    return 0;
+}

@@ -65,6 +65,8 @@ enum Kind {
     CONTINUE,
     GOTO,           // goto name;  (goto *p; has the expression as kid)
     DEFER,          // defer statement;  kid: the statement (runs later)
+    ASM,            // __asm__ volatile ("..." : "=r"(a) : "r"(b));  (gcc,
+                    // clang) kids: the operands' expressions (a, b)
 
     // --- expressions (expr.c-l) ---
     NAME,           // x
@@ -169,6 +171,7 @@ const char *kind_name(Kind k) {
     case CONTINUE:     return "continue";
     case GOTO:         return "goto";
     case DEFER:        return "defer";
+    case ASM:          return "asm";
     case NAME:         return "name";
     case NUMBER:       return "number";
     case STRING:       return "string";
