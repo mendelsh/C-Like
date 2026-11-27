@@ -1707,14 +1707,21 @@ static {
             ast.Node *n = v.node_flags[k].n;
             was.push(n.flags);
             n.flags |= v.node_flags[k].added;
-            if (n.flags & (ast.DROPPED | ast.FOLDED)) n.flags |= HAS_FOLD;   // (marked before)
         }
+        [ast.Node *]list.List marked = {};           // (marked before them: what's around
+        [unsigned]list.List marked_was = {};         // their std/type questions, too)
+        defer {
+            marked.free();
+            marked_was.free();
+        }
+        if (v.node_flags.len) mark_folds(item, &marked, &marked_was);
         if (prototype) {                         // up to the {
             emit_head(e, item, e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
             e.out.push(';');
         } else {
             emit_node(e, item);
         }
+        for (size_t k = marked.len; k-- > 0;) marked[k].flags = marked_was[k];
         for (size_t k = 0; k < v.node_flags.len; k++) v.node_flags[k].n.flags = was[k];
         e.generic = NULL;
         e.version = NULL;

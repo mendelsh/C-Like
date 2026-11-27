@@ -130,9 +130,9 @@ static {
 
     // A type with no name: a cast, sizeof(type), a type in [ ].
     void check_type(Checker *c, ast.Node *generic, size_t first, size_t end) {
-        bool stars = true;                           // type.kind(x, *): a kind, not a type
-        for (size_t i = first; i < end; i++) stars = stars && text.is_punct(&c.f.tokens[i], "*");
-        if (stars) return;
+        bool marks = true;                           // type.kind(x, *), [], [..]: a kind, not a type
+        for (size_t i = first; i < end; i++) marks = marks && c.f.tokens[i].kind == text.PUNCT;
+        if (marks) return;
         Type *t = read_type(c.f, generic, first, end);
         if (!t) {
             decl_error(c, first, "clc can't read this type", "");

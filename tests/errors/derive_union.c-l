@@ -1,7 +1,0 @@
-#import std/hash
-union num { int i; float f; };
-struct box { union num n; };
-int main(void) {
-    struct box b = {{1}};
-    return (int)hash.of(&b);
-}

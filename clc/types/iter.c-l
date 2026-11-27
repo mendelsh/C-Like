@@ -11,8 +11,10 @@
 // union; a variable, *p, or a type), each time with n, t and #n as that
 // field's, its texts and node flags its own (IterCopy, like a generic's
 // versions); the emitter writes the copies one after another, in { }. A
-// thing with no fields: no copies. Inside a generic, a thing whose type
-// is T is done per version (its body typed with its types).
+// thing with no fields: no copies; a field that takes no room (a pointer
+// to an empty struct: not in C's struct) is left out. Inside a generic, a
+// thing whose type is T is done per version (its body typed with its
+// types).
 #module types
 
 #import std/str
@@ -49,6 +51,7 @@ static {
                     Type *s = substitute(r.def_file, generic_def_of(r.def_file, r.def_tok), r.args, ft);
                     if (s) ft = s;
                 }
+                if (takes_no_room(ft)) continue;     // (left out of the struct in C)
                 FieldOf f = { g.tokens[d.names[k].name].text, ft };
                 out.push(f);
             }

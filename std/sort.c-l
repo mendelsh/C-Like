@@ -6,10 +6,10 @@
 //     sort.sort(a);                           // 1 2 3
 //     size_t i = sort.find(a, &key);          // its index, or sort.NONE
 //
-// The order is made by clc for any type (like hash.eq): numbers by value,
+// The order is for any type (like hash.eq; std/type, std/field): numbers by value,
 // strings (char *, const char[..]) by their bytes, structs field by field
 // (the first field first), arrays and slices item by item (then the
-// shorter first). A union, or a type clc can't find, is an error. Another
+// shorter first). A union is a compile error (a static assertion). Another
 // order: give a function bool less(const T *a, const T *b) in [ ]:
 //
 //     bool by_age(const person *a, const person *b) { return a.age < b.age; }
@@ -25,6 +25,8 @@
 // short parts, heapsort if the parts get bad (never n * n).
 #module sort
 
+#import std/type
+#import std/field
 #include <string.h>
 
 // find: not there.
@@ -37,11 +39,38 @@ static {
 
 }
 
-// a < b: -1, a > b: 1, else 0 (clc writes it for T).
+// a < b: -1, a > b: 1, else 0 (see the top).
 [T] int cmp(const T *a, const T *b) {
-    int r = 0;
-    (void)r;
-    return __clc_cmp(a, b, r);
+    if (type.kind(T, struct)) {                  // the first field that differs
+        (void)a;                                 // (a struct with no fields)
+        (void)b;
+        field.ITER(*a, n, t, {
+            int c;
+            if (type.kind(t, [])) c = cmp_n(a.n, sizeof(a.n) / sizeof(a.n[0]), b.n, sizeof(b.n) / sizeof(b.n[0]));
+            else c = cmp_value(a.n, b.n);        // (a bit-field has no address)
+            if (c) return c;
+        });
+        return 0;
+    } else if (type.kind(T, union)) {
+        _Static_assert(0, "sort: a union has no order (which of its fields is in use?): give "
+                          "your own less function instead");
+        return 0;
+    } else if (type.kind(T, [])) {
+        size_t n = sizeof(*a) / sizeof((*a)[0]);
+        return cmp_n(*a, n, *b, n);
+    } else if (type.kind(T, [..])) {
+        return cmp_n(a.ptr, a.len, b.ptr, b.len);
+    } else if (type.kind(T, *)) {
+        if (type.kind(**a, char) || type.kind(**a, const char)) return str_cmp(*a, *b);   // C strings
+        return *a < *b ? -1 : *a > *b;
+    } else {
+        return *a < *b ? -1 : *a > *b;
+    }
+}
+
+// cmp of two values (for a struct's field: also a bit-field).
+[T] int cmp_value(T a, T b) {
+    return cmp(&a, &b);
 }
 
 [T] bool less(const T *a, const T *b) {

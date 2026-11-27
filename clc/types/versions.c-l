@@ -464,11 +464,6 @@ static {
             return;
         }
         case ast.CALL: {
-            if (derive_kind(f, n) && !w.in_generic) {
-                fail(w, n.first, "__clc_hash, __clc_eq and __clc_cmp only work inside a "
-                     "generic (use std/hash and std/sort)");
-                return;
-            }
             // max(a, b): the expression types work out T from the arguments
             program.File *owner;
             if (n.kids[0].kind == ast.NAME && !is_local(w, n.kids[0].first) &&
@@ -824,39 +819,6 @@ static {
         return true;
     }
 
-    // __clc_hash(x, seed) / __clc_eq(a, b) in generic def's body (node n
-    // and below): each version gets its own C for them.
-    bool derived_calls(program.File *f, size_t i, ast.Node *n) {
-        program.File *o = gen_of(f).instances[i].owner;
-        if (derive_kind(o, n)) {
-            Instance copy_v = gen_of(f).instances[i];    // (versions may be added)
-            str.Buf args[4] = {};
-            defer {
-                for (size_t k = 0; k < 4; k++) args[k].free();
-            }
-            for (size_t k = 1; k < n.kids.len && k <= 4; k++) {
-                ast.Node *a = n.kids[k];
-                for (size_t t = a.first; t <= a.last; t++) {
-                    if (args[k - 1].len) args[k - 1].push(' ');
-                    add_token_so_far(o, &copy_v, t, &args[k - 1]);
-                }
-            }
-            str.Buf out = {};
-            defer out.free();
-            bool ok = derive_text(f, &copy_v, n, args[0..4], &out);
-            if (ok) {
-                Instance *v = &gen_of(f).instances[i];
-                map_token(v, n.first, out);
-                for (size_t t = n.first + 1; t <= n.last; t++) map_token(v, t, "");
-            }
-            return ok;
-        }
-        for (size_t k = 0; k < n.kids.len; k++) {
-            if (!derived_calls(f, i, n.kids[k])) return false;
-        }
-        return true;
-    }
-
 }
 
 // What the types module keeps for file f (made the first time).
@@ -1149,7 +1111,7 @@ bool generic_expand(program.File *f) {
         }
         if (x.moved) continue;
 
-        // 2-3, 6 (below) for a generic function: its body typed with its
+        // 2-3, 5 (below) for a generic function: its body typed with its
         // types instead (type_version: as code with no T is)
         if (def.kids[0].kind == ast.FUNC && !type_version(f, i)) return false;
         bool typed = gen_of(f).instances[i].typed;
@@ -1195,9 +1157,7 @@ bool generic_expand(program.File *f) {
         }
         // 4. its type names used as functions: Hash(&key) -> h(&key)
         if (!function_names(f, i, def.kids[0])) return false;
-        // 5. a hash or == written by clc: __clc_hash(x, seed)
-        if (!derived_calls(f, i, def.kids[0])) return false;
-        // 6. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
+        // 5. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
         if (!typed && !receivers_on_t(f, i)) return false;
         gen_of(f).instances[i].expanded = true;
         i++;

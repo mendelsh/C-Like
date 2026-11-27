@@ -6,8 +6,9 @@
 //                                the struct: Point = struct Point; any
 //                                other typedef is its own type: size_t is
 //                                not unsigned long)
-//     type.kind(T, struct)       any struct (union, enum, * any pointer):
-//                                through typedefs
+//     type.kind(T, struct)       any struct (union, enum, * any pointer,
+//                                [] any array, [..] any slice): through
+//                                typedefs
 //
 // The call is written as 1 or 0 (ast.FOLDED). An if whose condition is
 // these with && || ! ( ) leaves out the branch that can't run
@@ -114,12 +115,13 @@ static {
         return same(a, b, false);
     }
 
-    // Is t of kind word (struct, union, enum, *), through typedefs?
+    // Is t of kind word (struct, union, enum, *, [], [..]), through
+    // typedefs?
     bool of_kind(const Type *t, str.Str word) {
-        if (str.eq(word, "*")) {
-            Type *r = real(t);
-            return r && r.kind == TY_POINTER;
-        }
+        Type *r = real(t);
+        if (str.eq(word, "*")) return r && r.kind == TY_POINTER;
+        if (str.eq(word, "[]")) return r && r.kind == TY_ARRAY;
+        if (str.eq(word, "[..]")) return r && r.kind == TY_SLICE;
         program.File *g;
         size_t open;
         str.Str w;
@@ -152,13 +154,20 @@ bool type_kind_call(Typer *w, ast.Node *n) {
     }
     Type *t = kind_subject(w, n.kids[1]);
     if (!t || (unknown(t) && t.kind != TY_PARAM)) {
+        if (w.in_generic) {                      // (**x with T open: each version)
+            open_kind(w);
+            return true;
+        }
         error_w(w, n.kids[1].first, "type.kind: clc can't tell this one's type");
         return true;
     }
     ast.Node *p = n.kids[2];
-    str.Str word = p.first == p.last ? w.toks[p.first].text : (str.Str){};
+    str.Buf wb = {};
+    defer wb.free();
+    for (size_t i = p.first; i <= p.last && p.last - p.first < 3; i++) wb.add(w.toks[i].text);
+    str.Str word = wb;
     bool is_kind = str.eq(word, "struct") || str.eq(word, "union") || str.eq(word, "enum") ||
-                   str.eq(word, "*");
+                   str.eq(word, "*") || str.eq(word, "[]") || str.eq(word, "[..]");
     Type *pt = NULL;
     if (!is_kind) {
         pt = written(w.f, p.first, p.last + 1);
@@ -176,6 +185,15 @@ bool type_kind_call(Typer *w, ast.Node *n) {
     if (n.last != n.first) tw_set(w, n.last, "");
     n.flags |= ast.FOLDED;
     return true;
+}
+
+// Has c a std/type question left for each version (T open)?
+bool open_fold(ast.Node *c) {
+    if ((c.flags & ast.FOLDS) && !(c.flags & ast.FOLDED)) return true;
+    for (size_t i = 0; i < c.kids.len; i++) {
+        if (open_fold(c.kids[i])) return true;
+    }
+    return false;
 }
 
 // What condition c is known to be at compile time from type.kind calls

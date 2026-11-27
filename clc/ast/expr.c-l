@@ -188,6 +188,10 @@ static {
             while (punct(p, j, "*")) j++;
             return punct(p, j, ",") || punct(p, j, ")");
         }
+        if (punct(p, i, "[")) {                          // type.kind(x, []), [..]: any array, slice
+            size_t j = punct(p, i + 1, "..") ? i + 2 : i + 1;
+            return punct(p, j, "]") && (punct(p, j + 1, ",") || punct(p, j + 1, ")"));
+        }
         if (kind_at(p, i) != text.NAME) return false;
         size_t j = i + 1;
         if (!punct(p, j, "*")) return false;

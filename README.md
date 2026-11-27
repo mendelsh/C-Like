@@ -96,8 +96,8 @@ A whole module can be generic:
 
 Each version is its own C copy (`max__int`), typed with its types: with T a
 std/vec vector, `v * 2`, `v.x`, `v.yx` are the vector's; with T a pointer,
-`p.x` is `p->x`. Inside a generic,
-`__clc_hash(x, seed)` and `__clc_eq(a, b)` work for any type (`std/hash` wraps them).
+`p.x` is `p->x`. `std/type` and `std/field` ask about T (std/hash's `of` / `eq`
+and std/sort's `cmp` for any type are written on them).
 
 ## Slices
 
@@ -171,7 +171,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `str` | `str.Str` (a `const char[..]`), `str.Buf` (a char list): find, cut, trim, to_int, add, ... |
 | `mem` | typed memory: `int *a = mem.alloc(10)` (10 ints), zero, grow, copy, move, same, free; `wipe` (kept by the compiler: secrets), `uint32_t w = mem.load(p)` / `store` (any address), `*_bytes` |
 | `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |
-| `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type |
+| `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type (field by field; a union: a compile error) |
 | `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
 | `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2 |
 | `bits` | lsb, msb, count, is_pow2, next_pow2, swap |

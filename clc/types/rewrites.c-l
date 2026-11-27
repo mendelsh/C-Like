@@ -1300,6 +1300,10 @@ static {
             return;
         case ast.IF: {                               // a branch that can't run: left out
             type_visit(w, n.kids[0]);
+            if (!w.print && w.in_generic && open_fold(n.kids[0])) {
+                open_kind(w);                        // T open: each version types its branch
+                break;
+            }
             int known = w.print ? -1 : const_cond(w, n.kids[0]);
             for (size_t i = 1; i < n.kids.len; i++) {
                 if ((i == 1 && known == 0) || (i == 2 && known == 1)) {

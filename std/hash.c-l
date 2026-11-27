@@ -1,5 +1,5 @@
 // std/hash: fast hashing (rapidhash) and, for any type, a hash and an
-// equality made by clc field by field.
+// equality field by field (std/type's type.kind, std/field's field.ITER).
 //
 //     #import std/hash
 //
@@ -15,8 +15,8 @@
 //     text (strcmp), not by the pointer.
 //   - floats: 0.0 and -0.0 are the same; NaN is never equal to itself
 //     (like ==), so it can't be found in a map.
-// A union can't be hashed (clc doesn't know which field is used): give
-// your own functions for it.
+// A union can't be hashed (which of its fields is in use?): a compile
+// error (a static assertion); give your own functions for it.
 //
 // The hash is not made to resist attacks (the seed is fixed): don't use
 // it for a map that takes keys from people who might try to slow it down.
@@ -44,6 +44,8 @@
 #module hash
 
 #import std/mem
+#import std/type
+#import std/field
 #include <string.h>
 #if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
@@ -196,9 +198,38 @@ inline bool str_eq(const char *a, const char *b) {
     return a == b || (a && b && strcmp(a, b) == 0);
 }
 
-// Any type's hash, made by clc field by field (see the top), from seed.
+// Any type's hash, field by field (see the top), from seed.
 [T] uint64_t of_seed(const T *x, uint64_t seed) {
-    return __clc_hash(x, seed);
+    if (type.kind(T, struct)) {
+        (void)x;                                 // (a struct with no fields)
+        field.ITER(*x, n, t, {
+            if (type.kind(t, [])) seed = of_n(x.n, sizeof(x.n) / sizeof(x.n[0]), seed);   // (an array)
+            else seed = of_value(x.n, seed);     // (a bit-field has no address)
+        });
+        return seed;
+    } else if (type.kind(T, union)) {
+        _Static_assert(0, "hash.of / hash.eq: a union can't be hashed (which of its fields is in "
+                          "use?): give your own functions instead");
+        return seed;
+    } else if (type.kind(T, [])) {
+        return of_n(*x, sizeof(*x) / sizeof((*x)[0]), seed);
+    } else if (type.kind(T, [..])) {             // its length, then its items
+        return of_n(x.ptr, x.len, u64(x.len, seed));
+    } else if (type.kind(T, *)) {
+        if (type.kind(**x, char) || type.kind(**x, const char)) return str(*x, seed);   // a C string
+        return u64((uint64_t)(uintptr_t)*x, seed);
+    } else if (type.kind(T, bool)) {
+        return u64((uint64_t)*x, seed);
+    } else if ((T)0.5 != 0) {                    // a float (0.0 and -0.0 the same)
+        return u64(float_bits((double)*x), seed);
+    } else {                                     // an integer, an enum
+        return u64((uint64_t)*x, seed);
+    }
+}
+
+// The hash of value v (of_seed's, for a struct's field: also a bit-field).
+[T] uint64_t of_value(T v, uint64_t seed) {
+    return of_seed(&v, seed);
 }
 
 // Any type's hash.
@@ -208,7 +239,36 @@ inline bool str_eq(const char *a, const char *b) {
 
 // Are *a and *b the same, field by field (see the top)?
 [T] bool eq(const T *a, const T *b) {
-    return __clc_eq(a, b);
+    if (type.kind(T, struct)) {
+        (void)a;                                 // (a struct with no fields)
+        (void)b;
+        field.ITER(*a, n, t, {
+            if (type.kind(t, [])) {
+                if (!eq_n(a.n, b.n, sizeof(a.n) / sizeof(a.n[0]))) return false;
+            } else if (!eq_value(a.n, b.n)) {
+                return false;
+            }
+        });
+        return true;
+    } else if (type.kind(T, union)) {
+        _Static_assert(0, "hash.of / hash.eq: a union can't be compared (which of its fields is "
+                          "in use?): give your own functions instead");
+        return false;
+    } else if (type.kind(T, [])) {
+        return eq_n(*a, *b, sizeof(*a) / sizeof((*a)[0]));
+    } else if (type.kind(T, [..])) {
+        return a.len == b.len && eq_n(a.ptr, b.ptr, a.len);
+    } else if (type.kind(T, *)) {
+        if (type.kind(**a, char) || type.kind(**a, const char)) return str_eq(*a, *b);   // C strings
+        return *a == *b;
+    } else {
+        return *a == *b;
+    }
+}
+
+// a == b (eq's, for a struct's field: also a bit-field).
+[T] bool eq_value(T a, T b) {
+    return eq(&a, &b);
 }
 
 // n items at p, after seed.
