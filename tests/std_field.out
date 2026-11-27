@@ -1,0 +1,14 @@
+show:
+  x = 1
+  y = 2
+  label = "home"
+  at = 0.5
+  in = {...}
+Point: 5 fields, 28 bytes of fields
+same 1, after a change 0
+mix: equal 1, after a change 0
+pair key 3
+pair value three
+union i
+union f
+an int: no fields

@@ -1157,6 +1157,7 @@ static {
         }
         case ast.CALL: {
             if (type_kind_call(w, n)) return;        // type.kind(x, char *): kind.c-l
+            if (field_iter_call(w, n) || field_name_call(w, n)) return;   // iter.c-l
             if (gpu_run_call(w, n)) return;          // gpu.run(n, f, { ... }): gpu.c-l
             gpu_alone_call(w, n);                    // f(..., gpu.ALONE): gpu.c-l
             // inner parts first: in b.with(1).count() the outer rewrite
@@ -1290,6 +1291,12 @@ static {
         case ast.SLICE:
             visit_kids(w, n, 0);
             if (!w.print) slice_rewrite(w, n);
+            return;
+        case ast.NAME_TEXT:                          // #n
+            if (!w.copy_texts && !w.in_generic && !w.print) {
+                error_w(w, n.first, "#n (a name as a string) is for a field's name inside a "
+                        "field.ITER block");
+            }
             return;
         case ast.IF: {                               // a branch that can't run: left out
             type_visit(w, n.kids[0]);
@@ -1443,6 +1450,7 @@ bool type_version(program.File *f, size_t i) {
     v.typed = true;
     v.texts_first = s.first;
     v.texts = w.ver_texts;
+    v.iters = w.iters;
     return !w.failed;
 }
 
@@ -1481,5 +1489,8 @@ bool type_rewrites(program.File *f) {
     w.f = f;
     w.toks = f.tokens;
     type_visit(&w, f.tree);
+    Gen *g = gen_of(f);
+    for (size_t i = 0; i < w.iters.len; i++) g.iters.push(w.iters[i]);
+    w.iters.free();
     return !w.failed;
 }

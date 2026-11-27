@@ -395,9 +395,43 @@ struct Bound {
 
 static Bound bound;
 
+// A field.ITER block being typed for one field: inside it (tokens first ..
+// last of file) the name t is that field's type.
+struct IterBound {
+    program.File *file;
+    size_t first, last;
+    str.Str name;
+    Type *type;
+};
+
+static IterBound iter_bound;
+
+// t with iter_bound's name (a type name no one declared) as its type.
+static Type *iter_sub(Type *t) {
+    if (!t) return t;
+    if (t.kind == TY_BASE && !t.def_file) {
+        const text.Token *n = name_token(t);
+        if (n && str.eq(n.text, iter_bound.name)) {
+            Type *r = copy(iter_bound.type);
+            r.quals |= t.quals;
+            return r;
+        }
+        return t;
+    }
+    Type *e = iter_sub(t.elem);
+    if (e == t.elem) return t;
+    Type *c = copy(t);
+    c.elem = e;
+    return c;
+}
+
 // t, read at token first of f: with the bound version's types if first is
-// inside its body.
+// inside its body (and a field.ITER's t inside its block).
 static Type *bound_at(program.File *f, size_t first, Type *t) {
+    if (iter_bound.type && t && f == iter_bound.file && first >= iter_bound.first &&
+        first <= iter_bound.last) {
+        t = iter_sub(t);
+    }
     if (!bound.def || !t || f != bound.file || first < bound.body_first || first > bound.body_last) {
         return t;
     }

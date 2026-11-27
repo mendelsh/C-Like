@@ -1,0 +1,23 @@
+// std/field: a struct's fields, one at a time, while clc compiles.
+//
+//     #import std/field
+//
+//     field.ITER(*x, n, t, {                  // the block once per field of *x
+//         seed = hash.of(&x.n, seed);         // n: the field's name (x.n, b.n: b's)
+//         printf("%s\n", #n);                 // #n: its name as a string
+//         t copy = x.n;                       // t: its type
+//         if (field.name(n, at)) ...          // is this the field named at? (1 or 0)
+//     });
+//     field.ITER(Point, n, t, { ... });       // a type: its fields' names and types
+//
+// The thing is a variable, *p, or a type (also a generic's T: each
+// version its own fields); a struct or a union. With no fields (an int):
+// the block isn't written. n and t are the names the block uses; each
+// copy is typed on its own, so an if on type.kind(t, ...) or field.name
+// leaves out what doesn't fit that field. break / continue inside: they'd
+// act on a loop around it.
+#module field
+
+// (clc does both: there are no functions to call)
+void ITER();
+bool name();

@@ -1,0 +1,103 @@
+// std/field: field.ITER(thing, n, t, { block }) writes the block once per
+// field (n the field's name, #n it as a string, t its type), each copy
+// typed on its own (type.kind(t, ...) and field.name(n, at) leave out what
+// doesn't fit); on a variable, *p, a type, a generic's T, a generic
+// struct, a union; nothing for a thing with no fields. A recursive hash:
+// each field's own version of the generic.
+#import std/field
+#import std/type
+#import std/hash
+#include <stdio.h>
+#include <string.h>
+
+struct Inner {
+    short a;
+    char b;
+};
+
+struct Point {
+    int x, y;
+    const char *label;
+    double at;
+    Inner in;
+};
+
+[K, V] struct Pair {
+    K key;
+    V value;
+};
+
+union Num {
+    int i;
+    float f;
+};
+
+void show(const Point *p) {
+    field.ITER(*p, n, t, {
+        if (type.kind(t, const char *)) printf("  %s = \"%s\"\n", #n, p.n);
+        else if (type.kind(t, double)) printf("  %s = %g\n", #n, p.n);
+        else if (type.kind(t, struct)) printf("  %s = {...}\n", #n);
+        else printf("  %s = %d\n", #n, p.n);
+    });
+}
+
+[T] bool same(const T *a, const T *b) {
+    if (type.kind(T, struct)) {
+        field.ITER(*a, n, t, {
+            if (field.name(n, label)) {
+                if (strcmp(a.n, b.n) != 0) return false;
+            } else if (!same(&a.n, &b.n)) {
+                return false;
+            }
+        });
+        return true;
+    } else {
+        return *a == *b;
+    }
+}
+
+[T] uint64_t mix(const T *x, uint64_t seed) {     // field by field (no padding bytes)
+    if (type.kind(T, struct)) {
+        field.ITER(*x, n, t, { seed = mix(&x.n, seed); });
+        return seed;
+    } else if (type.kind(T, const char *)) {
+        return hash.str(*x, seed);
+    } else if (type.kind(T, double)) {
+        return hash.u64(hash.float_bits(*x), seed);
+    } else {
+        return hash.u64((uint64_t)*x, seed);
+    }
+}
+
+int main() {
+    Point p = {1, 2, "home", 0.5, {7, 'z'}}, q = p;
+    printf("show:\n");
+    show(&p);
+    int count = 0;
+    size_t bytes = 0;
+    field.ITER(Point, n, t, {
+        count++;
+        bytes += sizeof(t);
+    });
+    printf("Point: %d fields, %zu bytes of fields\n", count, bytes);
+    printf("same %d", same(&p, &q));
+    q.in.b = 'y';
+    printf(", after a change %d\n", same(&p, &q));
+    q = p;
+    char other[5] = "home";
+    q.label = other;                               // the same text, another pointer
+    printf("mix: equal %d", mix(&p, 1) == mix(&q, 1));
+    q.at = 0.25;
+    printf(", after a change %d\n", mix(&p, 1) == mix(&q, 1));
+    [int, const char *]Pair pr = {3, "three"};
+    field.ITER(pr, n, t, {
+        if (type.kind(t, int)) printf("pair %s %d\n", #n, pr.n);
+        else printf("pair %s %s\n", #n, pr.n);
+    });
+    union Num u = {5};
+    field.ITER(u, n, t, { printf("union %s\n", #n); });
+    int plain = 4;
+    field.ITER(plain, n, t, { printf("never\n"); });
+    printf("an int: no fields\n");
+    return 0;
+}

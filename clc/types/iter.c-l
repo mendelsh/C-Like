@@ -1,0 +1,193 @@
+// std/field's field.ITER and field.name, done here:
+//
+//     field.ITER(*x, n, t, {
+//         seed = of(&x.n, seed);              // n: the field's name (x.n, b.n)
+//         printf("%s\n", #n);                 // #n: its name as a string
+//         t copy = x.n;                       // t: its type
+//         if (field.name(n, at)) { ... }      // this field named at? (1 or 0)
+//     });
+//
+// The block is typed once per field of the thing's type (a struct or a
+// union; a variable, *p, or a type), each time with n, t and #n as that
+// field's, its texts and node flags its own (IterCopy, like a generic's
+// versions); the emitter writes the copies one after another, in { }. A
+// thing with no fields: no copies. Inside a generic, a thing whose type
+// is T is done per version (its body typed with its types).
+#module types
+
+#import std/str
+#import std/list
+#import text
+#import ast
+#import program
+#include <string.h>
+
+static {
+
+    struct FieldOf {
+        str.Str name;
+        Type *type;
+    };
+
+    // The named fields of struct / union t (through typedefs; a generic
+    // struct's with its types), into out. false if t has no body here.
+    bool fields_of(const Type *t, [FieldOf]list.List *out) {
+        program.File *g;
+        size_t open, close;
+        Type *r = real(t);
+        if (!r || r.kind == TY_POINTER || r.kind == TY_SLICE || !struct_body(t, &g, &open, &close)) {
+            return false;
+        }
+        size_t pos = open + 1, ff, fe;
+        while (next_field(g, &pos, &ff, &fe)) {
+            TyDecl d;
+            if (!read_decl_resolved(g, ff, fe, &d)) continue;
+            for (size_t k = 0; k < d.names.len; k++) {
+                if (d.names[k].name == NO_TOKEN) continue;    // (int : 3; a struct with no name)
+                Type *ft = d.names[k].type;
+                if (r.kind == TY_GENERIC) {
+                    Type *s = substitute(r.def_file, generic_def_of(r.def_file, r.def_tok), r.args, ft);
+                    if (s) ft = s;
+                }
+                FieldOf f = { g.tokens[d.names[k].name].text, ft };
+                out.push(f);
+            }
+        }
+        return true;
+    }
+
+    // Token i's text now (in this walk's texts): NULL is its own.
+    const char *cur_text(Typer *w, size_t i) {
+        if (w.ver && i >= w.ver_first && i - w.ver_first < w.ver_texts.len) {
+            return w.ver_texts[i - w.ver_first];
+        }
+        return i < w.f.replace.len ? w.f.replace[i] : NULL;
+    }
+
+    bool is_field_call(Typer *w, ast.Node *n, const char *name) {
+        ast.Node *callee = n.kids[0];
+        if (callee.kind != ast.NAME) return false;
+        str.Str ct = w.toks[callee.first].text;
+        str.Str nm = str.from_c(name);
+        if (ct.len < nm.len || !str.eq(ct[ct.len - nm.len..], nm)) return false;   // (cheap first)
+        const char *c = module_c_name(w.f, callee.first);
+        return c && is_c_name(c, "std_field", nm);
+    }
+
+}
+
+// field.ITER(thing, n, t, { block }): its block typed once per field
+// (IterUse in w.iters). false if n is not one.
+bool field_iter_call(Typer *w, ast.Node *n) {
+    if (!is_field_call(w, n, "ITER")) return false;
+    n.flags |= ast.ITERS | ast.FOLDS;
+    if (w.print) return true;
+    ast.Node *callee = n.kids[0];
+    if (n.kids.len != 5 || n.kids[2].kind != ast.NAME || n.kids[3].kind != ast.NAME ||
+        n.kids[4].kind != ast.BLOCK) {
+        error_w(w, callee.first, "field.ITER takes 4 things: what (a variable, *p, or a type), the "
+                "name and the type name its fields get, and a { block }: field.ITER(*x, n, t, { ... })");
+        return true;
+    }
+    if (w.copy_texts) {
+        error_w(w, callee.first, "field.ITER inside field.ITER: not yet");
+        return true;
+    }
+    Type *tt = kind_subject(w, n.kids[1]);
+    if (!tt || (unknown(tt) && tt.kind != TY_PARAM)) {
+        error_w(w, n.kids[1].first, "field.ITER: clc can't tell this one's type");
+        return true;
+    }
+    if (has_param(tt)) {                         // T open: each version does it
+        open_kind(w);
+        return true;
+    }
+    [FieldOf]list.List fields = {};
+    defer fields.free();
+    fields_of(tt, &fields);
+    ast.Node *block = n.kids[4];
+    str.Str nn = w.toks[n.kids[2].first].text, tn = w.toks[n.kids[3].first].text;
+    IterUse use = {};
+    use.call = n;
+    use.first = block.first;
+    for (size_t k = 0; k < fields.len; k++) {
+        IterCopy c = {};
+        str.Buf ty = {};
+        defer ty.free();
+        print(fields[k].type, "", TY_EMIT, &ty);
+        for (size_t i = block.first; i <= block.last; i++) {
+            const text.Token *t = &w.toks[i];
+            const char *s = cur_text(w, i);
+            if (text.is_punct(t, "#") && i < block.last && str.eq(w.toks[i + 1].text, nn)) {
+                c.texts.push("");                    // #n: "its name"
+                str.Buf q = {};
+                defer q.free();
+                q.push('"');
+                q.add(fields[k].name);
+                q.push('"');
+                c.texts.push(program.keep(the_prog, q));
+                i++;
+                continue;
+            }
+            if (t.kind == text.NAME && str.eq(t.text, nn)) s = program.keep(the_prog, fields[k].name);
+            else if (t.kind == text.NAME && str.eq(t.text, tn)) s = program.keep(the_prog, ty);
+            c.texts.push(s);
+        }
+        [NodeWas]list.List nodes = {};
+        defer nodes.free();
+        nodes_were(block, &nodes);
+        IterBound was = iter_bound;
+        iter_bound.file = w.f;
+        iter_bound.first = block.first;
+        iter_bound.last = block.last;
+        iter_bound.name = tn;
+        iter_bound.type = fields[k].type;
+        w.copy_texts = &c.texts;
+        w.copy_first = block.first;
+        w.iter_n = nn;
+        w.iter_field = fields[k].name;
+        type_visit(w, block);
+        w.copy_texts = NULL;
+        iter_bound = was;
+        for (size_t j = 0; j < nodes.len; j++) {
+            NodeWas *nw = &nodes[j];
+            if (nw.n.flags & ~nw.flags) {
+                NodeFlags nf = { nw.n, nw.n.flags & ~nw.flags };
+                c.node_flags.push(nf);
+            }
+            nw.n.flags = nw.flags;
+            nw.n.room = nw.room;
+            nw.n.room_kind = nw.room_kind;
+        }
+        use.copies.push(c);
+    }
+    w.iters.push(use);
+    return true;
+}
+
+// field.name(n, at) inside field.ITER: is this field the one named at?
+// Written as 1 or 0 (like type.kind). false if n is not one.
+bool field_name_call(Typer *w, ast.Node *n) {
+    if (!is_field_call(w, n, "name")) return false;
+    n.flags |= ast.FOLDS;
+    if (w.print) return true;
+    ast.Node *callee = n.kids[0];
+    if (n.kids.len != 3 || n.kids[1].kind != ast.NAME || n.kids[2].kind != ast.NAME) {
+        error_w(w, callee.first, "field.name takes 2 names: the field's (field.ITER's n) and the one "
+                "to ask about: field.name(n, at)");
+        return true;
+    }
+    if (!w.copy_texts) {
+        if (!w.in_generic) error_w(w, callee.first, "field.name is for inside a field.ITER block");
+        return true;
+    }
+    if (!str.eq(w.toks[n.kids[1].first].text, w.iter_n)) {
+        error_w(w, n.kids[1].first, "field.name: the first is the field.ITER's name for its fields");
+        return true;
+    }
+    bool yes = str.eq(w.iter_field, w.toks[n.kids[2].first].text);
+    tw_set(w, n.first, yes ? "1" : "0");
+    if (n.last != n.first) tw_set(w, n.last, "");
+    n.flags |= ast.FOLDED;
+    return true;
+}

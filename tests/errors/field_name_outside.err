@@ -1,0 +1,1 @@
+tests/errors/field_name_outside.c-l:4:12: error: field.name is for inside a field.ITER block

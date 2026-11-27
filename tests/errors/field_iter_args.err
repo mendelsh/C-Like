@@ -1,0 +1,1 @@
+tests/errors/field_iter_args.c-l:4:5: error: field.ITER takes 4 things: what (a variable, *p, or a type), the name and the type name its fields get, and a { block }: field.ITER(*x, n, t, { ... })

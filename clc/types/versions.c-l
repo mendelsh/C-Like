@@ -71,6 +71,23 @@ struct Instance {
     [const char *]list.List texts;
     [NodeFlags]list.List node_flags;   // (the emitter puts them on while it
                                        // writes the copy)
+    [IterUse]list.List iters;          // its field.ITERs' copies
+};
+
+// One copy of a field.ITER block (for one field): its token texts from the
+// block's first token (NULL: as it is), and its node flags (as a
+// version's).
+struct IterCopy {
+    [const char *]list.List texts;
+    [NodeFlags]list.List node_flags;
+};
+
+// A field.ITER call's copies (in plain code: Gen.iters; in a generic's
+// version: Instance.iters).
+struct IterUse {
+    ast.Node *call;
+    size_t first;          // its block's first token
+    [IterCopy]list.List copies;
 };
 
 // A generic function's token texts before the type rewrites (module
@@ -126,6 +143,7 @@ struct Gen {
     [InnerText]list.List inner_texts;   // texts with types inside generics
     [InnerRecv]list.List inner_recvs;   // receivers on a T inside generics
     [Snap]list.List snaps;           // its generic functions' texts (type_rewrites)
+    [IterUse]list.List iters;        // its field.ITERs' copies (not in generics)
     Index *index;                    // its top-level names (index_of)
 };
 

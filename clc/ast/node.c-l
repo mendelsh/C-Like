@@ -38,6 +38,9 @@
 // a branch of an if that can't run (its condition known from std/type's
 // questions): written as { } (with its lines), not typed
 #define DROPPED 32768u
+// a field.ITER(thing, n, t, { block }) (std/field's): written as its
+// block once per field (types.IterUse)
+#define ITERS 65536u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;
@@ -73,6 +76,7 @@ enum Kind {
     CONTINUE,
     GOTO,           // goto name;  (goto *p; has the expression as kid)
     DEFER,          // defer statement;  kid: the statement (runs later)
+    NAME_TEXT,      // #n: a name as a string (inside field.ITER: the field's)
     ASM,            // __asm__ volatile ("..." : "=r"(a) : "r"(b));  (gcc,
                     // clang) kids: the operands' expressions (a, b)
 
@@ -179,6 +183,7 @@ const char *kind_name(Kind k) {
     case CONTINUE:     return "continue";
     case GOTO:         return "goto";
     case DEFER:        return "defer";
+    case NAME_TEXT:    return "#name";
     case ASM:          return "asm";
     case NAME:         return "name";
     case NUMBER:       return "number";

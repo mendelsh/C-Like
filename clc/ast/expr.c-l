@@ -619,6 +619,12 @@ static {
             return n;
         }
 
+        if (is_punct(t, "#") && kind_at(p, i + 1) == text.NAME) {   // #n (field.ITER's)
+            Node *n = new_node(p, NAME_TEXT, i, i + 1);
+            *pos = i + 2;
+            return n;
+        }
+
         if (is_name(t, "__extension__")) {   // GNU: just a marker, skipped
             *pos = i + 1;
             return parse_unary(p, pos);

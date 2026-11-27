@@ -1,0 +1,6 @@
+#import std/field
+int main() {
+    int x = 0;
+    field.ITER(x, n, { x++; });
+    return 0;
+}

@@ -1,0 +1,1 @@
+tests/errors/field_name_text.c-l:4:20: error: #n (a name as a string) is for a field's name inside a field.ITER block

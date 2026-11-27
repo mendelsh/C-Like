@@ -97,6 +97,9 @@ struct Emitter {
     types.Instance *version;   // the version being written (its rewrites)
     size_t generic_name_tok;   // the function's name token
     const char *generic_name;  // "max__int"
+    // writing a field.ITER block's copy: its texts (from copy_first)
+    types.IterCopy *copy;
+    size_t copy_first;
     bool no_line_marks;        // a .h for C code: no #line to .c-l files
     bool header;               // writing a .h (its static inline copies
                                // need no CL_UNUSED_: they're in a header)
@@ -1475,6 +1478,77 @@ static {
         return true;
     }
 
+    // HAS_FOLD on n and what is around a std/type question or a branch
+    // left out inside it (a field.ITER copy's: typed only there, so not
+    // marked before), their flags before in *was. Is one inside n?
+    bool mark_folds(ast.Node *n, [ast.Node *]list.List *nodes, [unsigned]list.List *was) {
+        bool found = (n.flags & (ast.FOLDS | ast.FOLDED | ast.DROPPED | ast.ITERS)) != 0;
+        for (size_t k = 0; k < n.kids.len; k++) found = mark_folds(n.kids[k], nodes, was) || found;
+        if (found) {
+            nodes.push(n);
+            was.push(n.flags);
+            n.flags |= HAS_FOLD;
+        }
+        return found;
+    }
+
+    // field.ITER(thing, n, t, { block }): its block once per field, each
+    // copy with its own texts and node flags (types.IterUse), in { }; the
+    // lines after it where they were.
+    void emit_iter(Emitter *e, ast.Node *n) {
+        types.IterUse *use = NULL;
+        if (e.version) {
+            for (size_t k = 0; k < e.version.iters.len && !use; k++) {
+                if (e.version.iters[k].call == n) use = &e.version.iters[k];
+            }
+        }
+        types.Gen *g = types.gen_of(e.file);
+        for (size_t k = 0; k < g.iters.len && !use; k++) {
+            if (g.iters[k].call == n) use = &g.iters[k];
+        }
+        if (!use) {
+            emit_error(e, n.first, "field.ITER: its fields weren't worked out here (clc's own bug)");
+            return;
+        }
+        ast.Node *block = n.kids[n.kids.len - 1];
+        copy_to(e, e.toks[n.first].text.ptr);
+        e.out.push('{');
+        [unsigned]list.List was = {};
+        defer was.free();
+        for (size_t c = 0; c < use.copies.len; c++) {
+            types.IterCopy *cp = &use.copies[c];
+            add_line_mark(e, e.toks[block.first].line);    // (its errors: in the block)
+            was.len = 0;
+            for (size_t k = 0; k < cp.node_flags.len; k++) {
+                ast.Node *m = cp.node_flags[k].n;
+                was.push(m.flags);
+                m.flags |= cp.node_flags[k].added;
+                if (m.flags & (ast.DROPPED | ast.FOLDED)) m.flags |= HAS_FOLD;
+            }
+            types.IterCopy *outer = e.copy;
+            size_t outer_first = e.copy_first;
+            e.copy = cp;
+            e.copy_first = use.first;
+            [ast.Node *]list.List marked = {};
+            [unsigned]list.List marked_was = {};
+            defer {
+                marked.free();
+                marked_was.free();
+            }
+            mark_folds(block, &marked, &marked_was);
+            e.pos = e.toks[block.first].text.ptr;
+            emit_node(e, block);
+            for (size_t k = marked.len; k-- > 0;) marked[k].flags = marked_was[k];
+            e.copy = outer;
+            e.copy_first = outer_first;
+            for (size_t k = 0; k < cp.node_flags.len; k++) cp.node_flags[k].n.flags = was[k];
+        }
+        e.out.push('}');
+        if (use.copies.len) add_line_mark(e, e.toks[n.last].line);
+        else add_lines_of(e, n.first, n.last);
+        e.pos = token_end(e, n.last);
+    }
+
     // The newlines in tokens first .. last of e (so what is left out keeps
     // the lines after it where they are).
     void add_lines_of(Emitter *e, size_t first, size_t last) {
@@ -1483,11 +1557,19 @@ static {
 
     void emit_node_inner(Emitter *e, ast.Node *n) {
         if (n.flags & ast.DROPPED) {                 // a branch that can't run
+            size_t last = n.last;                    // (a statement's ; too: else may follow)
+            if (n.kind != ast.BLOCK && last + 1 < e.toks.len && text.is_punct(&e.toks[last + 1], ";")) {
+                last++;
+            }
             copy_to(e, e.toks[n.first].text.ptr);
             e.out.push('{');
-            add_lines_of(e, n.first, n.last);
+            add_lines_of(e, n.first, last);
             e.out.push('}');
-            e.pos = token_end(e, n.last);
+            e.pos = token_end(e, last);
+            return;
+        }
+        if (n.flags & ast.ITERS) {                   // field.ITER(x, n, t, { ... })
+            emit_iter(e, n);
             return;
         }
         if (n.flags & ast.FOLDED) {                  // type.kind(...): 1 or 0
@@ -1665,6 +1747,9 @@ void copy_to(Emitter *e, const char *to) {
 // The text token i is written as, if not its own: a generic copy's name
 // or one of its rewrites, or File.replace. NULL: the token as it is.
 const char *token_replacement(Emitter *e, size_t i) {
+    if (e.copy && i >= e.copy_first && i - e.copy_first < e.copy.texts.len) {
+        return e.copy.texts[i - e.copy_first];      // a field.ITER block's copy
+    }
     if (e.generic) {
         if (i == e.generic_name_tok) return e.generic_name;
         for (size_t k = 0; k < e.version.map.len; k++) {   // [T]pair here
