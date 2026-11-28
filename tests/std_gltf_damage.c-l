@@ -1,0 +1,145 @@
+// std/gltf on damaged files: tests/data/gltf_all.glb (made by a script:
+// most of what std/gltf reads: skins, morph targets, animations, sparse,
+// quantized, instancing, lights, variants, a texture transform, a PNG)
+// cut at every length, each byte flipped (all bits; the lowest), each
+// digit of its JSON made 9 and 0. Each copy is read or refused, never
+// past its data; one read is used all through (every index, attribute,
+// target, animation, skin, instance, variant: their numbers checked
+// against what they point into). Run under ASan / valgrind by hand too.
+#import std/gltf
+#import std/file
+#import std/str
+#import std/vec
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+static int broken;
+
+void check(bool ok, const char *what) {
+    if (!ok && broken++ < 5) printf("BROKEN: %s\n", what);
+}
+
+// everything in m used, and checked against what it points into
+void use_all(gltf.Model *m) {
+    for (size_t i = 0; i < m.meshes.len; i++) {
+        for (size_t k = 0; k < m.meshes[i].parts.len; k++) {
+            gltf.Primitive *p = &m.meshes[i].parts[k];
+            size_t n = p.pos.len;
+            for (size_t j = 0; j < p.index.len; j++) check(p.index[j] < n, "an index past its corners");
+            for (size_t a = 0; a < p.attributes.len; a++) {
+                check(p.attributes[a].values.len == n * p.attributes[a].comps, "an attribute's count");
+            }
+            check(p.material >= -1 && p.material < (int)m.materials.len, "a primitive's material");
+            for (size_t t = 0; t < p.targets.len; t++) {
+                check(!p.targets[t].pos.len || p.targets[t].pos.len == n, "a target's count");
+            }
+            for (size_t q = 0; q < p.mappings.len; q++) {
+                check(p.mappings[q].material >= 0 && p.mappings[q].material < (int)m.materials.len, "a mapping");
+            }
+            for (int v = -1; v < (int)m.variants.len; v++) {
+                int mt = gltf.material_for(p, v);
+                check(mt >= -1 && mt < (int)m.materials.len, "material_for");
+            }
+            vec.vec3 *pos = mem.alloc(n + 1), *nrm = mem.alloc(n + 1);
+            gltf.morph(p, p.targets.len ? m.meshes[i].weights : (float[..]){}, pos[0..n], nrm[0..n]);
+            mem.free(pos);
+            mem.free(nrm);
+        }
+    }
+    for (size_t i = 0; i < m.materials.len; i++) {
+        gltf.TextureRef refs[4] = {m.materials[i].base_texture, m.materials[i].normal_texture,
+                                   m.materials[i].clearcoat.texture, m.materials[i].emissive_texture};
+        for (int k = 0; k < 4; k++) {
+            check(refs[k].texture >= -1 && refs[k].texture < (int)m.textures.len, "a texture ref");
+            gltf.uv_at(refs[k], (vec.vec2){1, 0});
+        }
+    }
+    for (size_t i = 0; i < m.textures.len; i++) {
+        check(m.textures[i].image >= -1 && m.textures[i].image < (int)m.images.len, "a texture's image");
+    }
+    uint32_t sum = 0;
+    for (size_t i = 0; i < m.images.len; i++) {
+        for (size_t k = 0; k < m.images[i].bytes.len; k++) sum += m.images[i].bytes[k];
+    }
+    for (size_t i = 0; i < m.nodes.len; i++) {
+        gltf.Node *n = &m.nodes[i];
+        check(n.mesh >= -1 && n.mesh < (int)m.meshes.len && n.skin >= -1 && n.skin < (int)m.skins.len &&
+              n.light >= -1 && n.light < (int)m.lights.len && n.camera >= -1 && n.camera < (int)m.cameras.len,
+              "a node's mesh, skin, light or camera");
+        for (size_t k = 0; k < n.children.len; k++) {
+            check(n.children[k] >= 0 && n.children[k] < (int)m.nodes.len, "a node's child");
+        }
+    }
+    for (size_t k = 0; k < m.animations.len; k++) {
+        for (int s = 0; s <= 4; s++) gltf.animate(m, (int)k, (float)s * 0.6f - 0.2f);
+    }
+    vec.mat4 J[64];
+    for (size_t d = 0; d < m.draws.len; d++) {
+        gltf.Draw *dr = &m.draws[d];
+        check(dr.mesh >= 0 && dr.mesh < (int)m.meshes.len, "a draw's mesh");
+        size_t nj = gltf.joint_matrices(m, dr.skin, J[0..64]);
+        gltf.Mesh *mesh = &m.meshes[(size_t)dr.mesh];
+        for (size_t k = 0; nj && k < mesh.parts.len; k++) {
+            for (size_t i = 0; i < mesh.parts[k].pos.len; i++) gltf.skin_matrix(&mesh.parts[k], i, J[0..nj]);
+        }
+    }
+    for (int s = -1; s < (int)m.scenes.len; s++) gltf.draws_of(m, s);
+    (void)sum;
+}
+
+int main(void) {
+    char data[..] = file.read_all("tests/data/gltf_all.glb");
+    if (!data.ptr) {
+        printf("can't read tests/data/gltf_all.glb\n");
+        return 1;
+    }
+    defer mem.free(data.ptr);
+    uint8_t *copy = mem.alloc(data.len);
+    defer mem.free(copy);
+    const uint8_t whole[..] = ((const uint8_t *)data.ptr)[0..data.len];
+    gltf.Model m = gltf.read(whole, NULL);
+    printf("the whole file: ok %d %s; meshes %zu, skins %zu, animations %zu, lights %zu, variants %zu\n", m.ok, m.why,
+           m.meshes.len, m.skins.len, m.animations.len, m.lights.len, m.variants.len);
+    use_all(&m);
+    m.free();
+
+    // cut: every length short of the whole (each its own allocation: a read
+    // past it is the sanitizer's to see)
+    size_t cut_read = 0;
+    for (size_t n = 0; n < data.len; n++) {
+        uint8_t *c = mem.alloc(n + 1);
+        mem.copy_bytes(c, data.ptr, n);
+        gltf.Model e = gltf.read(c[0..n], NULL);
+        if (e.ok) {
+            cut_read++;
+            use_all(&e);
+        }
+        e.free();
+        mem.free(c);
+    }
+    printf("cut at each of %zu lengths: %zu read (a .glb cut short is refused)\n", data.len, cut_read);
+
+    // flipped bytes, and the JSON's digits changed
+    size_t tried = 0, read = 0;
+    for (size_t i = 0; i < data.len; i++) {
+        uint8_t was = (uint8_t)data[i];
+        uint8_t to[4] = {(uint8_t)(was ^ 0xff), (uint8_t)(was ^ 1), '9', '0'};
+        int kinds = was >= '0' && was <= '9' ? 4 : 2;
+        for (int k = 0; k < kinds; k++) {
+            mem.copy_bytes(copy, data.ptr, data.len);
+            copy[i] = to[k];
+            gltf.Model e = gltf.read(copy[0..data.len], NULL);
+            tried++;
+            if (e.ok) {
+                read++;
+                use_all(&e);
+            }
+            e.free();
+        }
+    }
+    printf("changed one byte, %zu ways: each read or refused; read and used all through: %s\n", tried,
+           read > 0 ? "some" : "none");
+    printf("broken: %d\n", broken);
+    return 0;
+}

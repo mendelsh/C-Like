@@ -25,6 +25,7 @@ tests/**
 !tests/run.sh
 !tests/speed.sh
 !tests/data/*
+!tests/tools/*.py
 
 # cl/: c-like programs; clc writes NAME.c and NAME next to them
 /cl/*

@@ -1,0 +1,4 @@
+the whole file: ok 1 ; meshes 2, skins 1, animations 1, lights 1, variants 2
+cut at each of 5124 lengths: 0 read (a .glb cut short is refused)
+changed one byte, 10996 ways: each read or refused; read and used all through: some
+broken: 0

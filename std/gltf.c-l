@@ -1666,7 +1666,7 @@ vec.mat4 skin_matrix(const Primitive *p, size_t i, const vec.mat4 J[..]) {
                 w4[c] = p.joint_weights[i][c];
             }
         } else {
-            char jn[16], wn[16];
+            char jn[24], wn[24];
             snprintf(jn, sizeof jn, "JOINTS_%d", set);
             snprintf(wn, sizeof wn, "WEIGHTS_%d", set);
             Attribute *ja = attribute(p, jn), *wa = attribute(p, wn);
