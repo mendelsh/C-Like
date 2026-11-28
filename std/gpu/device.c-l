@@ -37,6 +37,12 @@ static {
     uint32_t max_group, max_group_size[3];
     #define LIMIT_GROUP_ITEMS 528
     #define LIMIT_GROUP_SIZE 532
+    // the sample counts (MSAA) a picture can have, color and depth both
+    // (framebufferColorSampleCounts & framebufferDepthSampleCounts: bytes
+    // 672 and 676): bit k, 2^k samples
+    uint32_t sample_counts;
+    #define LIMIT_COLOR_SAMPLES 672
+    #define LIMIT_DEPTH_SAMPLES 676
     // slices go through the GPU's own memory (copied there and back in the
     // run: a discrete GPU, whose memory this program can't see fast); else
     // each is a buffer in memory both see (an integrated GPU, a CPU one)
@@ -237,6 +243,8 @@ static {
             if (score > best_score) {
                 max_group = mem.load((const char *)props + LIMIT_GROUP_ITEMS);
                 mem.copy_bytes(max_group_size, (const char *)props + LIMIT_GROUP_SIZE, 12);
+                sample_counts = [uint32_t]mem.load((const char *)props + LIMIT_COLOR_SAMPLES) &
+                                [uint32_t]mem.load((const char *)props + LIMIT_DEPTH_SAMPLES);
                 best = (int)d;
                 best_score = score;
                 staging = p.deviceType == TYPE_DISCRETE;

@@ -1,9 +1,10 @@
 // examples/pbr: examples/model with physically based shading (std/gfx/pbr):
 // a glTF model's every texture (base color, normal, metallic-roughness,
 // occlusion, emissive: std/gfx/model's FULL), a sun and the sky, its
-// shadow on a floor, drawn in linear light past 1 and tone mapped onto the
-// window. The camera circles it: drag with the mouse's left button or use
-// the arrow keys; + and - change the exposure; Escape ends it.
+// shadow on a floor, drawn in linear light past 1 (4 samples a pixel:
+// MSAA) and tone mapped onto the window. The camera circles it: drag
+// with the mouse's left button or use the arrow keys; + and - change the
+// exposure; Escape ends it.
 //
 //     make examples && cd examples && ./pbr DamagedHelmet.glb   (./pbr x.glb 5: ends after 5 s)
 //
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
     pbr.Sun sun[1] = {{.dir = {-0.4f, -1, -0.3f}}};
     light.Sun sun_l = {.dir = sun[0].dir};
     pbr.Sky sky[1] = {pbr.sky()};
-    pbr.Frame frame = {};
+    pbr.Frame frame = {.samples = 4};                   // (MSAA: smooth edges)
     defer frame.free();
     float exposure = 1;
     light.Shadow shadow = light.shadow(2048);

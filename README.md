@@ -211,7 +211,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`, or `[vec.mat4]`: any matrix), `gfx.window(win)` / `gfx.picture(w, h, px)` / `gfx.texture(t)` (a `gpu.target`), `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit), `gfx.draw_mesh_with(t, &m, &cam, tr, paint, extras...)` (its own pixel function: `paint(gfx.Corner c, ...)`, c's world place, normal, uv, color) |
 | `gfx/model` | a glTF model (std/gltf) as std/gfx meshes: `model.Model m = model.of(&g)` (`model.of(&g, model.FULL)`: every texture, colors as sRGB, mipmapped), `m.parts[i]` (`.mesh`, `.world`, `.base_color`, `.base_texture`: decoded, on the GPU, `.look`: the rest of its material, `.at(place)`: its Transform), `m.store()`, `model.bounds(&m, &lo, &hi)`, `m.report`; the drawing (paint, look) the program's |
 | `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient); shadows: `light.shadow(size)`, `light.aim`, `light.cast`, `light.shadowed`; textures: `light.textured`, `textured_shadowed` |
-| `gfx/pbr` | physically based shading (glTF's metallic-roughness) for `draw_mesh_with`: `pbr.shade` / `pbr.shadowed` with `pbr.Sun`s, a `pbr.Sky` (`pbr.sky()`), `pbr.Look` (`pbr.look_of(part)`) and the part's five textures; tone mapping: `gfx.Target hdr = pbr.begin(&f, t)` (a half-float target), draw into it, `pbr.end(&f, t, exposure)` (ACES, sRGB) |
+| `gfx/pbr` | physically based shading (glTF's metallic-roughness) for `draw_mesh_with`: `pbr.shade` / `pbr.shadowed` with `pbr.Sun`s, a `pbr.Sky` (`pbr.sky()`), `pbr.Look` (`pbr.look_of(part)`) and the part's five textures; tone mapping: `gfx.Target hdr = pbr.begin(&f, t)` (a half-float target; `pbr.Frame f = {.samples = 4}`: MSAA), draw into it, `pbr.end(&f, t, exposure)` (ACES, sRGB) |
 | `json` | reading JSON: `json.Doc d = json.parse(text)` (`d.ok`, `d.why`: "line:col: ..."), `d.root.get("a").at(0).number(0)` (missing: the default), `count`, `integer`, `string`, `boolean`, `is`; `d.free()` |
 | `gltf` | glTF 2.0 files to plain data (no GPU): `gltf.Model m = gltf.load("x.glb")` (`.gltf` too), `m.meshes[i].parts[k]` (pos, normal, uv, color, index: std/gfx's arrays), `m.draws` (mesh and world matrix), `m.materials`, `m.textures`, `m.images` (bytes), `m.report` (what it skipped); `m.free()` |
 | `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
@@ -281,6 +281,7 @@ gpu.ddx(c.uv); gpu.ddy(c.uv);                      // in a pixel function: the c
 gpu.Texture photo = gpu.texture(px, w, h, gpu.SRGB);   // sRGB colors: read linear (asked for)
 gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RGBA, SRGB, HALF: HDR): on the GPU,
 gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample)
+gpu.Texture hdr = gpu.target(w, h, gpu.HALF, 4);    // MSAA: 4 samples a pixel (smooth edges), averaged
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
 defer win.close();

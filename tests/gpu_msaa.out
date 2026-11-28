@@ -1,0 +1,7 @@
+1 sample: white 32, grey (the edge, part covered) none
+  kept: bottom left white 1, right red 1
+  depth: right green 1, left blue 1
+4 samples: white 28, grey (the edge, part covered) some
+  kept: bottom left white 1, right red 1
+  depth: right green 1, left blue 1
+3 samples: id 0, refused

@@ -1,0 +1,81 @@
+// needs: gpu
+// std/gpu's MSAA (gpu.target(w, h, format, samples)): a white triangle on
+// black, its slanted edge's pixels part covered: in between grey with 4
+// samples, only black or white with 1; a .keep draw over it (the
+// multisampled picture kept between draws); depth with samples (the
+// nearer square hides the farther drawn after it); a count the GPU has
+// no use for (3) refused.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { N = 8 };
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t) { return gpu.sample(t, q.uv); }
+
+gpu.Place tri(size_t i) {
+    float xs[3] = {-1, 1.1f, -1}, ys[3] = {-1, -1, 0.9f};
+    return (gpu.Place){xs[i], ys[i], 0, 1};
+}
+// two squares: the first the right half at depth 0.2 (nearer), the second
+// all of it at 0.6
+gpu.Place square(size_t i, float x0, float z) {
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    return (gpu.Place){x0 + xs[i] * (1 - x0), ys[i], z, 1};
+}
+vec.vec4 color(gpu.Place p, vec.vec4 c) { return c; }
+
+// t (N x N) as it reads, nearest: into img
+void read(gpu.Texture t, uint32_t img[N * N]) {
+    t.nearest = true;
+    gpu.draw({N, N}, img[0..N * N], 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
+}
+
+int main(void) {
+    defer gpu.close();
+    uint32_t img[N * N];
+    for (int samples = 1; samples <= 4; samples *= 4) {
+        gpu.Texture t = gpu.target(N, N, gpu.RGBA, samples);
+        if (!t.id) {
+            printf("%s\n", gpu.why());
+            return 1;
+        }
+        gpu.Draw how = {.clear = 0xff000000u};
+        if (!gpu.draw(t, 3, tri, {gpu.INDEX}, color, {gpu.CORNER, (vec.vec4){1, 1, 1, 1}}, how)) {
+            printf("%s\n", gpu.why());
+        }
+        read(t, img);
+        int grey = 0, white = 0;
+        for (int i = 0; i < N * N; i++) {
+            int v = (int)(img[i] & 255);
+            grey += v > 20 && v < 235;
+            white += v >= 235;
+        }
+        printf("%d sample%s: white %d, grey (the edge, part covered) %s\n", samples, samples > 1 ? "s" : "", white,
+               grey ? "some" : "none");
+        // drawn over (.keep): the right half red; the triangle's left part stays
+        gpu.Draw over = {.keep = true};
+        gpu.draw(t, 6, square, {gpu.INDEX, 0.0f, 0.5f}, color, {gpu.CORNER, (vec.vec4){1, 0, 0, 1}}, over);
+        read(t, img);
+        printf("  kept: bottom left white %d, right red %d\n", img[(N - 1) * N] == 0xffffffffu,
+               img[N - 1] == 0xff0000ffu);
+        // depth: the nearer right half (green) first, all of it (blue) after
+        gpu.Draw deep = {.depth = true, .clear = 0xff000000u}, deep_keep = {.depth = true, .keep = true};
+        gpu.draw(t, 6, square, {gpu.INDEX, 0.0f, 0.2f}, color, {gpu.CORNER, (vec.vec4){0, 1, 0, 1}}, deep);
+        gpu.draw(t, 6, square, {gpu.INDEX, -1.0f, 0.6f}, color, {gpu.CORNER, (vec.vec4){0, 0, 1, 1}}, deep_keep);
+        read(t, img);
+        printf("  depth: right green %d, left blue %d\n", img[N - 1] == 0xff00ff00u, img[0] == 0xffff0000u);
+        gpu.drop_texture(t);
+    }
+    gpu.Texture bad = gpu.target(N, N, gpu.RGBA, 3);
+    printf("3 samples: id %u, %s\n", bad.id,
+           strncmp(gpu.why(), "gpu.target: 3 samples (MSAA): this GPU has 1, ", 46) == 0 ? "refused" : gpu.why());
+    return 0;
+}

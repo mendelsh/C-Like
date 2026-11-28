@@ -10,7 +10,7 @@
 //     model.Model m = model.of(&g, model.FULL);    // every texture, colors read linear
 //     pbr.Sun suns[1] = {{.dir = {-0.4f, -1, -0.3f}, .strength = 3}};
 //     pbr.Sky sky[1] = {pbr.sky()};                // light from everywhere: a gradient
-//     pbr.Frame f = {};                            // defer f.free()
+//     pbr.Frame f = {.samples = 4};                // MSAA (optional); defer f.free()
 //     while (win.next()) {
 //         gfx.Target hdr = pbr.begin(&f, screen);  // a half-float target the screen's size
 //         for each part p:
@@ -194,14 +194,18 @@ vec.vec4 shadowed(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3
 // the screen ---
 
 /// The HDR picture a frame is drawn into (pbr.begin makes it the target's
-/// size).
+/// size). samples: MSAA (smooth edges; 0, 1: none; 4 every GPU has), set
+/// by the program: pbr.Frame f = {.samples = 4};
 struct Frame {
+    int samples;
     gpu.Texture hdr;
+    int made_samples;            // (hdr's)
 };
 
 void free(Frame *f) {
     if (f.hdr.id) gpu.drop_texture(f.hdr);
-    *f = (Frame){};
+    f.hdr = (gpu.Texture){};
+    f.made_samples = 0;
 }
 
 /// The frame's start: f's HDR target (a gpu.HALF one, made again if t's
@@ -211,9 +215,11 @@ gfx.Target begin(Frame *f, gfx.Target t) {
     int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    if (!f.hdr.id || (int)f.hdr.w != w || (int)f.hdr.h != h) {
+    int samples = f.samples > 1 ? f.samples : 1;
+    if (!f.hdr.id || (int)f.hdr.w != w || (int)f.hdr.h != h || f.made_samples != samples) {
         if (f.hdr.id) gpu.drop_texture(f.hdr);
-        f.hdr = gpu.target((size_t)w, (size_t)h, gpu.HALF);
+        f.hdr = gpu.target((size_t)w, (size_t)h, gpu.HALF, samples);
+        f.made_samples = samples;
     }
     gfx.Target hdr = gfx.texture(f.hdr);
     if (f.hdr.id) gfx.clear(hdr, 0);

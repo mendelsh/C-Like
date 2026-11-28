@@ -52,7 +52,11 @@ static {
     // format: kind 1 with a depth (8: as the draws before left it, loaded;
     // else cleared; stored either way), 2 keeping the picture (drawn over: it
     // was copied there; else cleared), 4 a window's (its picture shown
-    // after, not copied out; keep: as it was shown).
+    // after, not copied out; keep: as it was shown), 16 a gpu.target's;
+    // samples << 8 (MSAA, a target's: more than 1; 0 is 1): drawn into
+    // its multisampled picture (kept there, as its depth), then resolved
+    // (each pixel's samples averaged) into the texture: attachments 0 the
+    // multisampled one, 1 the texture, 2 the depth.
     struct Pass {
         int kind, format;
         VkRenderPass pass;
@@ -66,7 +70,9 @@ static {
         }
         bool depth = kind & 1, keep = kind & 2, window = kind & 4, depth_load = kind & 8;
         bool texture = kind & 16;                // (a gpu.target: read by shaders after)
-        VkAttachmentDescription at[2] = {};
+        uint32_t samples = (uint32_t)kind >> 8;
+        bool ms = samples > 1;
+        VkAttachmentDescription at[3] = {};
         at[0].format = format;
         at[0].samples = SAMPLES_1;
         at[0].loadOp = keep ? LOAD_LOAD : LOAD_CLEAR;
@@ -76,20 +82,32 @@ static {
         at[0].initialLayout = !keep ? LAYOUT_UNDEFINED : window ? LAYOUT_PRESENT :
                               texture ? LAYOUT_SHADER_READ : LAYOUT_TRANSFER_DST;
         at[0].finalLayout = window ? LAYOUT_PRESENT : texture ? LAYOUT_SHADER_READ : LAYOUT_TRANSFER_SRC;
-        at[1].format = depth_format;             // (the depth: kept for the next draw there)
-        at[1].samples = SAMPLES_1;
-        at[1].loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
-        at[1].storeOp = STORE_STORE;
-        at[1].stencilLoadOp = LOAD_DONT_CARE;
-        at[1].stencilStoreOp = STORE_DONT_CARE;
-        at[1].initialLayout = depth_load ? LAYOUT_DEPTH_ATTACHMENT : LAYOUT_UNDEFINED;
-        at[1].finalLayout = LAYOUT_DEPTH_ATTACHMENT;
+        uint32_t d_at = 1;
+        if (ms) {                                // (the multisampled picture: stays a picture
+            at[1] = at[0];                       // to draw into; the texture: all written)
+            at[0].samples = samples;
+            at[0].initialLayout = keep ? LAYOUT_COLOR_ATTACHMENT : LAYOUT_UNDEFINED;
+            at[0].finalLayout = LAYOUT_COLOR_ATTACHMENT;
+            at[1].loadOp = LOAD_DONT_CARE;
+            at[1].initialLayout = LAYOUT_UNDEFINED;
+            d_at = 2;
+        }
+        at[d_at].format = depth_format;          // (the depth: kept for the next draw there)
+        at[d_at].samples = ms ? samples : SAMPLES_1;
+        at[d_at].loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
+        at[d_at].storeOp = STORE_STORE;
+        at[d_at].stencilLoadOp = LOAD_DONT_CARE;
+        at[d_at].stencilStoreOp = STORE_DONT_CARE;
+        at[d_at].initialLayout = depth_load ? LAYOUT_DEPTH_ATTACHMENT : LAYOUT_UNDEFINED;
+        at[d_at].finalLayout = LAYOUT_DEPTH_ATTACHMENT;
         VkAttachmentReference ref = {0, LAYOUT_COLOR_ATTACHMENT};
-        VkAttachmentReference dref = {1, LAYOUT_DEPTH_ATTACHMENT};
+        VkAttachmentReference rref = {1, LAYOUT_COLOR_ATTACHMENT};
+        VkAttachmentReference dref = {d_at, LAYOUT_DEPTH_ATTACHMENT};
         VkSubpassDescription sub = {};
         sub.pipelineBindPoint = BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1;
         sub.pColorAttachments = &ref;
+        if (ms) sub.pResolveAttachments = &rref;
         if (depth) sub.pDepthStencilAttachment = &dref;
         // before: the picture made writable (after its copy there, keep; a
         // window's after the GPU has it: the wait for it is at this stage);
@@ -111,7 +129,7 @@ static {
         };
         VkRenderPassCreateInfo rpi = {};
         rpi.sType = ST_RENDER_PASS_CREATE_INFO;
-        rpi.attachmentCount = depth ? 2 : 1;
+        rpi.attachmentCount = d_at + (depth ? 1 : 0);
         rpi.pAttachments = at;
         rpi.subpassCount = 1;
         rpi.pSubpasses = &sub;
@@ -134,7 +152,8 @@ static {
     }
 
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
-    // shape (8, 16); into a window (32).
+    // shape (8, 16); into a window (32), a target (64); its samples << 8
+    // (a target's MSAA; 0: 1).
     int draw_mode(const Draw *d) {
         return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3;
     }
@@ -155,7 +174,7 @@ static {
         }
         // (keep or not: the same to a pipeline)
         VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0) |
-                                     (mode & MODE_TEXTURE ? 16 : 0), format);
+                                     (mode & MODE_TEXTURE ? 16 : 0) | (mode >> 8) << 8, format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
@@ -240,7 +259,7 @@ static {
         ras.lineWidth = 1;                                      // (fill, both sides)
         VkPipelineMultisampleStateCreateInfo ms = {};
         ms.sType = ST_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        ms.rasterizationSamples = SAMPLES_1;
+        ms.rasterizationSamples = mode >> 8 > 1 ? (uint32_t)mode >> 8 : SAMPLES_1;
         // blending: over what is there by the alpha (its own alpha: added
         // over), or added
         VkPipelineColorBlendAttachmentState bl = {};
@@ -486,18 +505,23 @@ static {
                                   &mb, 0, NULL, 1, &ib);
             vkd.CmdCopyBufferToImage(cmd, buf, run.image, LAYOUT_TRANSFER_DST, 1, &region);
         }
-        VkClearValue clear[2] = {};              // the color (0 .. 1 each), the depth: 1
+        // the color (0 .. 1 each), the depth: 1 (multisampled: the
+        // texture's between, not cleared)
+        uint32_t samples = run.target_tex ? tex_samples(run.target_tex) : 1;
+        uint32_t d_at = samples > 1 ? 2 : 1;
+        VkClearValue clear[3] = {};
         for (int k = 0; k < 4; k++) clear[0].color[k] = (float)(run.clear >> (8 * k) & 255) / 255;
-        clear[1].color[0] = 1;
+        clear[d_at].color[0] = 1;
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
         rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0) |
-                                 (run.depth && run.depth_load ? 8 : 0) | (run.target_tex ? 16 : 0),
+                                 (run.depth && run.depth_load ? 8 : 0) | (run.target_tex ? 16 : 0) |
+                                 (samples > 1 ? (int)samples << 8 : 0),
                                  run.screen ? screen_format(run) :
                                  run.target_tex ? tex_format(run.target_tex) : FORMAT_RGBA8);
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
-        rb.clearValueCount = run.depth ? 2 : 1;
+        rb.clearValueCount = d_at + (run.depth ? 1 : 0);
         rb.pClearValues = clear;
         vkd.CmdBeginRenderPass(cmd, &rb, 0);
         if (!p) {                                // (a window's clear: show with no draws)
@@ -581,8 +605,9 @@ static {
         }
         if (!st.runs.len) st.rec_gen = gen;
         int format = screen ? screen_format_of(screen) : tex ? tex_format(tex) : FORMAT_RGBA8;
+        int samples = tex ? (int)tex_samples(tex) : 1;
         Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0) |
-                                (tex ? MODE_TEXTURE : 0), format);
+                                (tex ? MODE_TEXTURE : 0) | (samples > 1 ? samples << 8 : 0), format);
         if (!p) return batch_fail(st);
         Run run = {};
         run.draw = true;
