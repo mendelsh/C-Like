@@ -30,6 +30,7 @@ static {
     unsigned gen;                // + 1 at each close (a batch's GPU things are gone then)
     char device_name[256];
     bool has_float64, has_int64;     // the GPU has double, 64-bit integers (turned on)
+    bool has_aniso;                  // ... anisotropic filtering (turned on: mipmapped textures)
     // its largest group: items in all, and per axis (VkPhysicalDeviceLimits'
     // maxComputeWorkGroupInvocations and maxComputeWorkGroupSize: bytes 528
     // and 532 of VkPhysicalDeviceProperties on 64-bit, from vulkan_core.h)
@@ -271,6 +272,8 @@ static {
         if (vk.GetPhysicalDeviceFeatures) vk.GetPhysicalDeviceFeatures(phys, has);
         on[FEATURE_FLOAT64] = has[FEATURE_FLOAT64];
         on[FEATURE_INT64] = has[FEATURE_INT64];
+        on[FEATURE_ANISOTROPY] = has[FEATURE_ANISOTROPY];
+        has_aniso = has[FEATURE_ANISOTROPY] != 0;
         has_float64 = has[FEATURE_FLOAT64] != 0;
         has_int64 = has[FEATURE_INT64] != 0;
         VkDeviceCreateInfo dci = {};
@@ -367,6 +370,7 @@ static {
         DRAW_FN(CmdDraw);
         DRAW_FN(CmdCopyImageToBuffer);
         DRAW_FN(CmdCopyBufferToImage);
+        DRAW_FN(CmdBlitImage);
         DRAW_FN(CreateSampler);
         DRAW_FN(DestroySampler);
         #define SEMAPHORE_FN(name) vkw.name = (Pfn##name)vk.GetDeviceProcAddr(dev, "vk" #name)

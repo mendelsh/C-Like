@@ -36,7 +36,7 @@ layout(push_constant) uniform P {
     layout(offset = 0) uint n;
 } cl_p;
 vec4 f_paint(s_0 v_c, sampler2D v_t) {
-    return textureLod(v_t, v_c.v_uv, 0.0);
+    return texture(v_t, v_c.v_uv);
 }
 
 layout(location = 0) in vec2 cl_v_uv;
@@ -108,7 +108,7 @@ layout(push_constant) uniform P {
     layout(offset = 0) uint n;
 } cl_p;
 vec4 f_paint(s_0 v_c, sampler2D v_t) {
-    return textureLod(v_t, v_c.v_uv, 0.0);
+    return texture(v_t, v_c.v_uv);
 }
 
 layout(location = 0) in vec2 cl_v_uv;

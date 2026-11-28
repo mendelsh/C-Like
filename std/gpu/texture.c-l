@@ -59,6 +59,7 @@ static {
         VkDeviceMemory dmem;
         VkImageView dview;
         bool depth_drawn;            // a draw left its depth (a .keep one loads it)
+        uint32_t levels;             // its mipmaps' levels (gpu.mipmap; 0, 1: none)
     };
 
     // x's GPU parts, freed.
@@ -144,8 +145,9 @@ static {
     typedef [Tex]list.List Texs;
     Texs texs;
 
-    // The samplers (made the first time): nearest (1), repeat (2).
-    VkSampler samplers[4];
+    // The samplers (made the first time): nearest (1), repeat (2),
+    // mipmapped (4: its levels blended, anisotropic where the GPU has it).
+    VkSampler samplers[8];
 
     VkSampler sampler_for(int mode) {
         if (samplers[mode]) return samplers[mode];
@@ -153,6 +155,14 @@ static {
         sci.sType = ST_SAMPLER_CREATE_INFO;
         sci.magFilter = sci.minFilter = mode & 1 ? FILTER_NEAREST : FILTER_LINEAR;
         sci.addressModeU = sci.addressModeV = sci.addressModeW = mode & 2 ? ADDRESS_REPEAT : ADDRESS_CLAMP;
+        if (mode & 4) {                          // (else level 0 only: maxLod 0)
+            sci.mipmapMode = mode & 1 ? 0 : 1;   // (nearest, linear)
+            sci.maxLod = 1000;
+            if (has_aniso && !(mode & 1)) {
+                sci.anisotropyEnable = 1;
+                sci.maxAnisotropy = 8;           // (every GPU that has it: 16 at least)
+            }
+        }
         VkResult r = vkd.CreateSampler(dev, &sci, NULL, &samplers[mode]);
         if (r) {
             samplers[mode] = 0;
@@ -175,7 +185,7 @@ static {
             mem.free(x.px);
         }
         texs = list.free(texs);
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < 8; k++) {
             if (alive && samplers[k]) vkd.DestroySampler(dev, samplers[k], NULL);
             samplers[k] = 0;
         }
@@ -349,6 +359,107 @@ Texture target(size_t w, size_t h, int format = RGBA) {
     t.w = x.w;
     t.h = x.h;
     t.nearest = format == FLOAT;
+    return t;
+}
+
+// t with mipmaps (its picture at every half size, made on the GPU from
+// its pixels): drawn small or far, it's read from the size that fits,
+// blended (anisotropic where the GPU has it), not shimmering. t itself
+// back (its id the same); as it was if it can't be (gpu.why()), or is a
+// target or has them already.
+Texture mipmap(Texture t) {
+    why_text[0] = '\0';
+    Tex *x = tex_of(&t);
+    if (!x || x.target || x.levels > 1 || !x.px) return t;
+    uint32_t levels = 1, side = x.w > x.h ? x.w : x.h;
+    while (side > 1) {
+        side /= 2;
+        levels++;
+    }
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = x.format ? x.format : FORMAT_RGBA8;
+    ici.extent = (VkExtent3D){x.w, x.h, 1};
+    ici.mipLevels = levels;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST | IMAGE_USAGE_TRANSFER_SRC;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    VkImage image = 0;
+    VkDeviceMemory imem = 0;
+    VkImageView view = 0;
+    size_t bytes = (size_t)x.w * x.h * 4;
+    Mem stage = {};
+    bool ok = image_make(&ici, ASPECT_COLOR, &image, &imem, &view) && mem_get(MEM_UP, bytes, &stage) &&
+              once_begin();
+    if (ok) {
+        mem.copy_bytes(stage.map, x.px, bytes);
+        VkImageMemoryBarrier ib = {};            // all levels: to be written
+        ib.sType = ST_IMAGE_MEMORY_BARRIER;
+        ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.oldLayout = LAYOUT_UNDEFINED;
+        ib.newLayout = LAYOUT_TRANSFER_DST;
+        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+        ib.image = image;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, levels, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = ici.extent;
+        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, image, LAYOUT_TRANSFER_DST, 1, &region);
+        int32_t w = (int32_t)x.w, h = (int32_t)x.h;
+        for (uint32_t k = 1; k < levels; k++) {  // each level from the one before (halved, blended)
+            ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, k - 1, 1, 0, 1};
+            ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+            ib.dstAccessMask = ACCESS_TRANSFER_READ;
+            ib.oldLayout = LAYOUT_TRANSFER_DST;
+            ib.newLayout = LAYOUT_TRANSFER_SRC;
+            vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+            int32_t nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+            VkImageBlit blit = {};
+            blit.srcSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, k - 1, 0, 1};
+            blit.srcOffsets[1] = (VkOffset3D){w, h, 1};
+            blit.dstSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, k, 0, 1};
+            blit.dstOffsets[1] = (VkOffset3D){nw, nh, 1};
+            vkd.CmdBlitImage(copy_cmd, image, LAYOUT_TRANSFER_SRC, image, LAYOUT_TRANSFER_DST, 1, &blit,
+                             FILTER_LINEAR);
+            w = nw;
+            h = nh;
+        }
+        // to be read: the levels read from (TRANSFER_SRC), the last one (TRANSFER_DST)
+        ib.srcAccessMask = ACCESS_TRANSFER_READ | ACCESS_TRANSFER_WRITE;
+        ib.dstAccessMask = ACCESS_SHADER_READ;
+        ib.newLayout = LAYOUT_SHADER_READ;
+        if (levels > 1) {
+            ib.oldLayout = LAYOUT_TRANSFER_SRC;
+            ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, levels - 1, 0, 1};
+            vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                                  PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
+        }
+        ib.oldLayout = LAYOUT_TRANSFER_DST;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, levels - 1, 1, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                              PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
+        ok = once_end();
+    }
+    mem_put(&stage);
+    if (!ok) {
+        if (view) vkd.DestroyImageView(dev, view, NULL);
+        if (image) vkd.DestroyImage(dev, image, NULL);
+        if (imem) vk.FreeMemory(dev, imem, NULL);
+        return t;
+    }
+    vk.QueueWaitIdle(queue);                     // (the old picture: no draw uses it now)
+    vkd.DestroyImageView(dev, x.view, NULL);
+    vkd.DestroyImage(dev, x.image, NULL);
+    vk.FreeMemory(dev, x.mem, NULL);
+    x.image = image;
+    x.mem = imem;
+    x.view = view;
+    x.levels = levels;
     return t;
 }
 

@@ -2,7 +2,9 @@
 // std/gpu's formats: an SRGB texture read linear (0x80: 0.2158, written
 // as 55 into an RGBA picture; gpu.sample on the CPU the same), an SRGB
 // target (linear 0.2158 drawn: 0x80 kept, read back linear), a HALF target
-// holding a value past 1 (2.5, read back and scaled by 1/4: 0.625: 159).
+// holding a value past 1 (2.5, read back and scaled by 1/4: 0.625: 159);
+// mipmaps (a 64 x 64 one-pixel checkerboard drawn 4 x 4, its nearest
+// pixel: without them black or white, with them its average grey).
 #import std/gpu
 #import std/vec
 #include <stdio.h>
@@ -38,6 +40,29 @@ int main(void) {
     gpu.draw(half, 6, quad, {gpu.INDEX}, value, {gpu.CORNER, 2.5f});
     gpu.draw({2, 2}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, half, 0.25f});
     printf("HALF target: 2.5 kept, read back / 4: %u (159)\n", img[0] & 255);
+    static uint32_t board[64 * 64];
+    for (int i = 0; i < 64 * 64; i++) board[i] = (i / 64 + i % 64) % 2 ? 0xffffffffu : 0xff000000u;
+    gpu.Texture flat = gpu.texture(board, 64, 64), mipped = gpu.mipmap(gpu.texture(board, 64, 64));
+    flat.nearest = mipped.nearest = true;        // (the nearest: without mipmaps black or white)
+    uint32_t small[16];
+    gpu.draw({4, 4}, small, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, flat, 1.0f});
+    int lo = 255, hi = 0;
+    for (int i = 0; i < 16; i++) {
+        int v = (int)(small[i] & 255);
+        lo = v < lo ? v : lo;
+        hi = v > hi ? v : hi;
+    }
+    printf("no mipmaps: from %d to %d\n", lo, hi);
+    gpu.draw({4, 4}, small, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, mipped, 1.0f});
+    lo = 255;
+    hi = 0;
+    for (int i = 0; i < 16; i++) {
+        int v = (int)(small[i] & 255);
+        lo = v < lo ? v : lo;
+        hi = v > hi ? v : hi;
+    }
+    printf("mipmaps: from %d to %d (all near 128: %d), the same id %d\n", lo, hi, lo > 118 && hi < 138,
+           mipped.id != 0);
     gpu.Texture bad = gpu.texture(grey, 2, 2, gpu.HALF);
     printf("a HALF texture from pixels: %u %s\n", bad.id, gpu.why());
     return 0;

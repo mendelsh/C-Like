@@ -131,6 +131,7 @@ static {
     // One kernel's GLSL being written.
     struct Glsl {
         GpuCheck c;                      // errors (and the chain of calls)
+        bool pixel;                      // a gpu.draw's pixel function (gpu.sample: mipmaps)
         str.Buf funcs;                   // the functions, callees first
         str.Buf consts;                  // the const globals used
         [ast.Node *]list.List written;   // functions written
@@ -1424,12 +1425,12 @@ static {
             return;
         }
         if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "sample") &&
-            args.len == 2) {                     // gpu.sample(t, uv): no mipmaps, level 0
-            b.add("textureLod(");
+            args.len == 2) {                     // gpu.sample(t, uv): a pixel function's by
+            b.add(g.pixel ? "texture(" : "textureLod(");   // its pixels' rate (mipmaps), else level 0
             gl_expr(g, t, args[0], b);
             b.add(", ");
             gl_expr(g, t, args[1], b);
-            b.add(", 0.0)");
+            b.add(g.pixel ? ")" : ", 0.0)");
             return;
         }
         if (m.in_std && str.eq(m.module, "atomic")) {      // atomic.add(&a[i], v)
@@ -3537,6 +3538,7 @@ bool gpu_glsl(GpuCheck *c, program.File *m, ast.Node *func, const int axis[..], 
               [GpuLeaf]list.List *leaves_out, size_t *push_size, int *needs, GlDraw *draw) {
     Glsl g = {};
     defer gl_free(&g);
+    g.pixel = draw && draw.stage == 2;
     g.c.w = c.w;                                 // (its own lists: errors only)
     g.c.at = c.at;
     g.c.call = c.call;

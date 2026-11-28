@@ -320,6 +320,13 @@ static {
         VkExtent3D imageExtent;
     };
 
+    struct VkImageBlit {
+        VkImageSubresourceLayers srcSubresource;
+        VkOffset3D srcOffsets[2];
+        VkImageSubresourceLayers dstSubresource;
+        VkOffset3D dstOffsets[2];
+    };
+
     struct VkImageMemoryBarrier {
         int sType;
         const void *pNext;
@@ -470,6 +477,8 @@ static {
     typedef void (*PfnCmdCopyBufferToImage)(VkCommandBuffer, VkBuffer, VkImage, int, uint32_t,
                                             const VkBufferImageCopy *);
     typedef void (*PfnGetPhysicalDeviceFormatProperties)(VkPhysicalDevice, int, VkFormatProperties *);
+    typedef void (*PfnCmdBlitImage)(VkCommandBuffer, VkImage, int, VkImage, int, uint32_t,
+                                    const VkImageBlit *, int);
     typedef VkResult (*PfnCreateSampler)(VkDevice, const VkSamplerCreateInfo *, const void *, VkSampler *);
     typedef void (*PfnDestroySampler)(VkDevice, VkSampler, const void *);
 
@@ -493,6 +502,7 @@ static {
         PfnCmdDraw CmdDraw;
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PfnCmdCopyBufferToImage CmdCopyBufferToImage;
+        PfnCmdBlitImage CmdBlitImage;
         PfnGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;   // (the instance's)
         PfnCreateSampler CreateSampler;
         PfnDestroySampler DestroySampler;

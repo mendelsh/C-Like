@@ -323,7 +323,7 @@ static {
         vci.image = *image;
         vci.viewType = IMAGE_2D;
         vci.format = ici.format;
-        vci.subresourceRange = (VkImageSubresourceRange){aspect, 0, 1, 0, 1};
+        vci.subresourceRange = (VkImageSubresourceRange){aspect, 0, ici.mipLevels, 0, 1};
         r = vkd.CreateImageView(dev, &vci, NULL, view);
         if (r) {
             *view = 0;
