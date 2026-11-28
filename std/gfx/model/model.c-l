@@ -24,7 +24,8 @@
 // function, its look) is the program's: the bridge only gives what the
 // file says (base_color: its material's base color factor; base_texture:
 // its base color texture, decoded (std/image: PNG, JPEG) and on the GPU,
-// or the model's white one; material: its index, -1 none). An image it
+// or the model's white one; look: the rest of the material, its textures
+// with model.of(&g, model.FULL); material: its index, -1 none). An image it
 // can't decode is white, and m.report says why.
 #module model
 
@@ -38,31 +39,56 @@
 #import std/str
 #include <stdio.h>
 
+/// How much of a model's materials model.of makes: SIMPLE, the base color
+/// texture as its bytes are (light.textured's); FULL, every texture of
+/// the metallic-roughness model, the color ones (base, emissive) read
+/// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's).
+enum Kind { SIMPLE, FULL };
+
+/// A part's material (FULL: all of it; SIMPLE: its factors, and textures
+/// the model's stand-ins): the textures white where the file has none
+/// (normal: a flat one), so a paint function reads them all the same.
+struct Material {
+    gpu.Texture normal_texture;  // tangent space (0.5, 0.5, 1: flat)
+    gpu.Texture metal_texture;   // roughness in .g, metallic in .b
+    gpu.Texture occlusion_texture;   // in .r
+    gpu.Texture emissive_texture;
+    float metallic, roughness;   // times the texture's
+    float normal_scale, occlusion;   // how much of each
+    vec.vec3 emissive;           // times the texture's
+    gltf.Alpha alpha;
+    float alpha_cutoff;
+    bool double_sided;
+};
+
 struct Part {
     gfx.Mesh mesh;
     vec.mat4 world;
     int material;
     vec.vec4 base_color;
     gpu.Texture base_texture;    // (the model's white one if it has none)
+    Material look;
 };
 
 struct Model {
     [Part]list.List parts;
-    [gpu.Texture]list.List textures;   // the ones made (base_texture's), the white one first
+    [gpu.Texture]list.List textures;   // the ones made; the stand-ins first: white, flat normal
     str.Buf report;                    // images it couldn't use, a line each
 };
 
 static {
 
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
-    // yet), or the white one if it can't be.
-    gpu.Texture texture_of(Model *m, const gltf.Model *g, int k, uint32_t *made) {
-        gpu.Texture white = m.textures[0];
-        if (k < 0 || (size_t)k >= g.textures.len) return white;
+    // yet; made[n + k] read linear), or the stand-in none if it can't be.
+    // full: mipmapped; srgb: its colors sRGB (read linear).
+    gpu.Texture texture_of(Model *m, const gltf.Model *g, int k, uint32_t *made, bool full, bool srgb,
+                           gpu.Texture none) {
+        if (k < 0 || (size_t)k >= g.textures.len) return none;
+        if (srgb) made += g.textures.len;
         if (made[k]) return m.textures[made[k]];
         const gltf.Texture *t = &g.textures[(size_t)k];
         made[k] = 0;
-        if (t.image < 0) return white;
+        if (t.image < 0) return none;
         const gltf.Image *im = &g.images[(size_t)t.image];
         size_t w, h;
         uint32_t px[..] = image.read(im.bytes, &w, &h);
@@ -71,15 +97,16 @@ static {
             snprintf(line, sizeof line, "image %d (%.*s): %s\n", t.image, (int)(im.mime.len < 30 ? im.mime.len : 30),
                      im.mime.ptr, image.why());
             m.report.add(str.from_c(line));
-            return white;
+            return none;
         }
-        gpu.Texture made_t = gpu.texture(px, w, h);
+        gpu.Texture made_t = gpu.texture(px, w, h, srgb ? gpu.SRGB : gpu.RGBA);
         mem.free(px.ptr);
+        if (full && made_t.id) made_t = gpu.mipmap(made_t);
         if (!made_t.id) {
             m.report.add("a texture the GPU couldn't take: ");
             m.report.add(str.from_c(gpu.why()));
             m.report.push('\n');
-            return white;
+            return none;
         }
         made_t.nearest = t.nearest;
         made_t.repeat = t.repeat;
@@ -90,13 +117,17 @@ static {
 
 }
 
-/// Model g's default scene as parts, their base color textures decoded and
-/// on the GPU. m.parts is empty if g has none (or there is no memory).
-Model of(const gltf.Model *g) {
+/// Model g's default scene as parts, their textures decoded and on the GPU
+/// (kind SIMPLE: the base color's; FULL: every one, see Kind). m.parts is
+/// empty if g has none (or there is no memory).
+Model of(const gltf.Model *g, Kind kind = SIMPLE) {
     Model m = {};
-    uint32_t white_px[1] = {0xffffffffu};
+    bool full = kind == FULL;
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
     m.textures.push(gpu.texture(white_px, 1, 1));
-    uint32_t *made = mem.zero(g.textures.len + 1);
+    m.textures.push(gpu.texture(flat_px, 1, 1));
+    gpu.Texture white = m.textures[0], flat = m.textures[1];
+    uint32_t *made = mem.zero(2 * g.textures.len + 1);
     defer mem.free(made);
     [Part]list.List parts = {};
     for (size_t d = 0; d < g.draws.len; d++) {
@@ -113,8 +144,28 @@ Model of(const gltf.Model *g) {
             part.material = p.material;
             part.base_color = p.material >= 0 ? g.materials[(size_t)p.material].base_color :
                                                 (vec.vec4){1, 1, 1, 1};
-            part.base_texture = p.material >= 0 && made ?
-                texture_of(&m, g, g.materials[(size_t)p.material].base_texture, made) : m.textures[0];
+            part.base_texture = white;
+            Material *look = &part.look;
+            *look = (Material){white, white, white, white, 1, 1, 1, 1, {0, 0, 0}, gltf.OPAQUE, 0.5f, false};
+            look.normal_texture = flat;
+            if (p.material >= 0 && made) {
+                const gltf.Material *gm = &g.materials[(size_t)p.material];
+                part.base_texture = texture_of(&m, g, gm.base_texture, made, full, full, white);
+                look.metallic = gm.metallic;
+                look.roughness = gm.roughness;
+                look.normal_scale = gm.normal_scale;
+                look.occlusion = gm.occlusion;
+                look.emissive = gm.emissive;
+                look.alpha = gm.alpha;
+                look.alpha_cutoff = gm.alpha_cutoff;
+                look.double_sided = gm.double_sided;
+                if (full) {
+                    look.normal_texture = texture_of(&m, g, gm.normal_texture, made, true, false, flat);
+                    look.metal_texture = texture_of(&m, g, gm.metal_texture, made, true, false, white);
+                    look.occlusion_texture = texture_of(&m, g, gm.occlusion_texture, made, true, false, white);
+                    look.emissive_texture = texture_of(&m, g, gm.emissive_texture, made, true, true, white);
+                }
+            }
             parts.push(part);
         }
     }

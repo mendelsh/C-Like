@@ -81,7 +81,7 @@ int main(void) {
     gltf.Model g2 = gltf.read(((const uint8_t *)json2)[0..strlen(json2)], NULL);
     if (!g2.ok) printf("%s\n", g2.why);
     model.Model m2 = model.of(&g2);
-    printf("textures %zu (the white one first), nearest %d, report: %.*s", m2.textures.len,
+    printf("textures %zu (the stand-ins first: white, flat), nearest %d, report: %.*s", m2.textures.len,
            m2.parts[0].base_texture.nearest, (int)m2.report.len, m2.report.ptr);
     gfx.clear(pic, 0xff000000);
     for (size_t i = 0; i < m2.parts.len; i++) {
@@ -96,6 +96,14 @@ int main(void) {
         putchar('\n');
     }
     m2.free();
+    // FULL: the same, base colors read linear (sRGB) and mipmapped; no
+    // normal, metal, occlusion or emissive textures: the stand-ins
+    model.Model m3 = model.of(&g2, model.FULL);
+    model.Material *k = &m3.parts[0].look;
+    printf("FULL: textures %zu, normal flat %d, metal white %d, roughness %g, base made %d\n", m3.textures.len,
+           k.normal_texture.id == m3.textures[1].id, k.metal_texture.id == m3.textures[0].id, k.roughness,
+           m3.parts[0].base_texture.id != m3.textures[0].id);
+    m3.free();
     g2.free();
 
     // the whole model moved by place: both parts with it
