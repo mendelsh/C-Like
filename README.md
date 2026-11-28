@@ -213,6 +213,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient); shadows: `light.shadow(size)`, `light.aim`, `light.cast`, `light.shadowed` |
 | `json` | reading JSON: `json.Doc d = json.parse(text)` (`d.ok`, `d.why`: "line:col: ..."), `d.root.get("a").at(0).number(0)` (missing: the default), `count`, `integer`, `string`, `boolean`, `is`; `d.free()` |
 | `gltf` | glTF 2.0 files to plain data (no GPU): `gltf.Model m = gltf.load("x.glb")` (`.gltf` too), `m.meshes[i].parts[k]` (pos, normal, uv, color, index: std/gfx's arrays), `m.draws` (mesh and world matrix), `m.materials`, `m.textures`, `m.images` (bytes), `m.report` (what it skipped); `m.free()` |
+| `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
 
 Every `std` type is freed with `x.free()`.

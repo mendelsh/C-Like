@@ -1,0 +1,12 @@
+tests/data/zlib_stored.z: 1 48740 2436536354 
+tests/data/zlib_fast.z: 1 48740 2436536354 
+tests/data/zlib_best.z: 1 48740 2436536354 
+tests/data/zlib_fixed.z: 1 51 2682214622 
+tests/data/zlib_raw.deflate: 1 3000 1008907830 
+tests/data/zlib_best.z: 0 820 0 zlib: more than it should be
+damaged at 100: 0 (an error)
+damaged at 1877: 0 (an error)
+damaged at 3654: 0 (an error)
+damaged at 5431: 0 (an error)
+not zlib: 0 zlib: not zlib data (its header)
+crc of "123456789": cbf43926 (cbf43926)

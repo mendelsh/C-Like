@@ -1,0 +1,49 @@
+// std/zlib: inflate of zlib data from Python's zlib (stored, level 1, level
+// 9, a fixed-Huffman block), raw deflate, the CRC-32 of what came out
+// (Python's: 2436536354, 2682214622, 1008907830); damaged data, a limit.
+#import std/zlib
+#import std/file
+#import std/list
+#import std/mem
+#import std/str
+#include <stdio.h>
+
+void one(const char *path, bool raw, size_t max) {
+    char data[..] = file.read_all(str.from_c(path));
+    if (!data.ptr) {
+        printf("can't read %s\n", path);
+        return;
+    }
+    defer mem.free(data.ptr);
+    [uint8_t]list.List out = {};
+    defer out.free();
+    const uint8_t in[..] = ((const uint8_t *)data.ptr)[0..data.len];
+    bool ok = raw ? zlib.inflate_raw(in, &out, max) : zlib.inflate(in, &out, max);
+    printf("%s: %d %zu %u %s\n", path, ok, out.len, ok ? zlib.crc32(out) : 0, ok ? "" : zlib.why());
+}
+
+int main(void) {
+    one("tests/data/zlib_stored.z", false, 0);
+    one("tests/data/zlib_fast.z", false, 0);
+    one("tests/data/zlib_best.z", false, 0);
+    one("tests/data/zlib_fixed.z", false, 0);
+    one("tests/data/zlib_raw.deflate", true, 0);
+    one("tests/data/zlib_best.z", false, 1000);           // more than it should be
+    // damaged: a byte changed (the check, or the codes, says so)
+    char data[..] = file.read_all("tests/data/zlib_best.z");
+    defer mem.free(data.ptr);
+    [uint8_t]list.List out = {};
+    defer out.free();
+    for (size_t at = 100; at < data.len; at += 1777) {
+        data[at] ^= 0x5a;
+        out.clear();
+        printf("damaged at %zu: %d (%s)\n", at, zlib.inflate(((const uint8_t *)data.ptr)[0..data.len], &out),
+               zlib.why()[0] ? "an error" : "none");
+        data[at] ^= 0x5a;
+    }
+    uint8_t not_zlib[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    printf("not zlib: %d %s\n", zlib.inflate(not_zlib, &out), zlib.why());
+    uint8_t nine[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    printf("crc of \"123456789\": %x (cbf43926)\n", zlib.crc32(nine));
+    return 0;
+}
