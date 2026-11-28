@@ -152,6 +152,8 @@ static {
         program.File *at_file;   // the file being expanded, and the token
         size_t at;               // read last (where a use is)
         bool only_modules;       // only modules' macros (CLC_NO_EXPAND)
+        [program.File *]list.List need;   // the modules qualify_body named under a
+                                          // hidden prefix (in the file being scanned)
     };
 
     inline bool is_p(const XTok *t, str.Str s) {
@@ -408,7 +410,7 @@ static {
         size_t ei = *tab.index.get_ptr(&e.name);
         Macro d;
         read_define(tab, line, &d);
-        if (prefix.len) qualify_body(tab, &d, prefix, m);
+        if (prefix.len) qualify_body(tab, &d, prefix, m, f);
         d.prefix = prefix;
         d.module = m;
         d.regional = region;
@@ -445,14 +447,58 @@ static {
     }
 
     // The names in d's body that are module m's (its functions, types,
-    // macros): prefix.name, so they mean m's names where it's used.
-    void qualify_body(Table *tab, Macro *d, str.Str prefix, program.File *m) {
+    // macros): prefix.name, so they mean m's names where it's used. And
+    // the names of the modules its file g imports (gpu.draw in std/gfx's
+    // macro): hidden.name (hidden_prefix), which a file importing m has
+    // too (hide_import), so they mean g's, whatever that file imports.
+    void qualify_body(Table *tab, Macro *d, str.Str prefix, program.File *m, program.File *g) {
         for (size_t k = 0; k < d.body.len; k++) {
             XTok *x = &d.body[k];
             if (x.kind != text.NAME || x.param >= 0) continue;
             if (k > 0 && (is_p(&d.body[k - 1], ".") || is_p(&d.body[k - 1], "->"))) continue;
+            // gpu . draw (a name, then .): gpu one of g's module prefixes
+            if (g && k + 2 < d.body.len && is_p(&d.body[k + 1], ".") &&
+                d.body[k + 2].kind == text.NAME) {
+                program.File *im = names.module_for_prefix(g, x.text);
+                if (im && d.body[k + 2].param < 0) {     // one name, as a use's is
+                    bool had = false;
+                    for (size_t q = 0; q < tab.need.len && !had; q++) had = tab.need[q] == im;
+                    if (!had) tab.need.push(im);
+                    str.Buf h = {};
+                    defer h.free();
+                    hidden_prefix(prefix, im, &h);
+                    x.text = qualified(tab, h, d.body[k + 2].text);
+                    for (size_t j = k + 1; j + 2 < d.body.len; j++) d.body[j] = d.body[j + 2];
+                    d.body.len -= 2;
+                    continue;
+                }
+            }
             if (names.module_has(m, x.text)) x.text = qualified(tab, prefix, x.text);
         }
+    }
+
+    // The prefix a module's macros (used as prefix.NAME) use for a module
+    // im their own file imports: prefix__im (gfx__std_gpu.draw; see
+    // qualify_body). A name, so clc -expand's text reads back.
+    void hidden_prefix(str.Str prefix, program.File *im, str.Buf *out) {
+        out.add(prefix);
+        out.add("__");
+        out.add(im.c_module.len ? im.c_module : im.module);
+    }
+
+    // File f imports a module as prefix, whose macros name module im (by
+    // its file's prefix for it): f gets im as a hidden import, prefix__im,
+    // so those macros mean what they mean in their module.
+    void hide_import(program.File *f, str.Str prefix, program.File *im) {
+        str.Buf h = {};
+        defer h.free();
+        hidden_prefix(prefix, im, &h);
+        if (names.module_for_prefix(f, h)) return;
+        program.Import hid = {};
+        hid.module = im;
+        hid.prefix.add(h);
+        hid.hidden = true;
+        f.imports.push(hid);
     }
 
     // An #if branch being read: where it starts, and its #define lines
@@ -1460,6 +1506,8 @@ bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d
     str.Str no_prefix = {};
     [program.File *]list.List read = {};         // imported modules' files read,
     [str.Str]list.List read_as = {};             // and as which prefix
+    [size_t]list.List need_r = {};               // read[need_r[q]]'s macros name the
+    [program.File *]list.List need_m = {};       // module need_m[q] (hide_import)
     for (size_t k = 0; k < files.len; k++) {
         scan_file(&tab, files[k], false, no_prefix, NULL);
         for (size_t h = 0; h < files[k].headers.len; h++) {
@@ -1469,22 +1517,38 @@ bool expand_macros(program.Program *prog, program.File *files[..], diag.Diags *d
         for (size_t i = 0; i < files[k].imports.len; i++) {
             program.Import *im = &files[k].imports[i];
             if (im.open || !im.module || !im.prefix.len) continue;
-            for (size_t p = 0; p < program.part_count(im.module); p++) {
-                program.File *g = program.part_of(im.module, p);
-                bool had = false;
-                for (size_t r = 0; r < read.len && !had; r++) {
-                    had = read[r] == g && str.eq(read_as[r], im.prefix);
+            program.File *mod = im.module;
+            str.Str pre = im.prefix;                 // (its text stays where it is)
+            for (size_t p = 0; p < program.part_count(mod); p++) {
+                program.File *g = program.part_of(mod, p);
+                size_t at = read.len;
+                for (size_t r = 0; r < read.len && at == read.len; r++) {
+                    if (read[r] == g && str.eq(read_as[r], pre)) at = r;
                 }
-                if (had || g == files[k]) continue;
-                read.push(g);
-                str.Str as = im.prefix;
-                read_as.push(as);
-                scan_file(&tab, g, false, im.prefix, im.module);
+                if (at == read.len) {
+                    if (g == files[k]) continue;
+                    read.push(g);
+                    read_as.push(pre);
+                    tab.need.len = 0;
+                    scan_file(&tab, g, false, pre, mod);
+                    for (size_t q = 0; q < tab.need.len; q++) {
+                        need_r.push(at);
+                        need_m.push(tab.need[q]);
+                    }
+                }
+                // the modules its macros name: hidden imports here (imports
+                // grows: im may move)
+                for (size_t q = 0; q < need_r.len; q++) {
+                    if (need_r[q] == at) hide_import(files[k], pre, need_m[q]);
+                }
             }
         }
     }
     read.free();
     read_as.free();
+    need_r.free();
+    need_m.free();
+    tab.need.free();
     decide(&tab);
     bool ok = true;
     for (size_t k = 0; ok && tab.usable && k < files.len; k++) {

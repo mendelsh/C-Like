@@ -4,7 +4,6 @@
 //
 //     #import std/gfx
 //     #import std/gfx/light
-//     #import std/gpu                              // (for gfx.draw_mesh_with)
 //
 //     light.Sun suns[1] = {{.dir = {-0.5f, -1, -0.6f}}};   // where the light goes
 //     light.Look red = {.color = {0.9f, 0.2f, 0.2f, 1}, .shine = 32};

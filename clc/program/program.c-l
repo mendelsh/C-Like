@@ -41,6 +41,8 @@ struct Import {
     File *module;
     str.Buf prefix;
     bool open;
+    bool hidden;           // made for a module's macros (macro.c-l's hide_imports):
+                           // not the file's own, never named in a message
 };
 
 // What a module (all of its files) has, by name.

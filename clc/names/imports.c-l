@@ -304,6 +304,7 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
             // bitset.set after  #import bitset as bs  -> say so
             for (size_t k = 0; k < f.imports.len; k++) {
                 program.Import *im = &f.imports[k];
+                if (im.hidden) continue;             // (made for a module's macros: macro.c-l)
                 // (only if the module has that name: a local struct
                 // variable may be called like the module, a.x is fine)
                 if (!str.eq(t.text, im.module.module) || module_for_prefix(f, t.text) ||

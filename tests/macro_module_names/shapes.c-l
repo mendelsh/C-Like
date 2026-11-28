@@ -1,0 +1,12 @@
+// A module whose macros name a module it imports (std/math as m2): used
+// from a file that doesn't import std/math, they still mean std/math's.
+#module shapes
+
+#import std/math as m2
+
+#define AREA(r) (m2.PI_F * (r) * (r))
+#macro BIGGER(a, b)
+    m2.max((a), (b))
+#endmacro
+
+float unit(void) { return AREA(1.0f); }

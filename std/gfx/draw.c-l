@@ -24,11 +24,8 @@ struct Corner {
     gpu.Place at;
 };
 
-// the parts a mesh has (#define: an enum's constant isn't in GPU code yet)
-#define HAS_NORMAL 1u
-#define HAS_UV 2u
-#define HAS_COLOR 4u
-#define HAS_INDEX 8u
+// the parts a mesh has (Prepared.parts)
+enum { HAS_NORMAL = 1, HAS_UV = 2, HAS_COLOR = 4, HAS_INDEX = 8 };
 
 /// gfx's corner function (gfx.draw_mesh_with gives it its arguments): corner
 /// i of the mesh. mats: [0] world to the target (projection @ view), [1]

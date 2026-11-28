@@ -272,7 +272,9 @@ static {
     }
 
     // Is a constant called name in an enum { } at the top of g?
-    bool enum_in(program.File *g, str.Str name) {
+    // Where enum constant name is in g: its declaration (*decl), the
+    // enum's { (*open), the constant's token (*tok). false if g has none.
+    bool enum_at(program.File *g, str.Str name, ast.Node **decl, size_t *open, size_t *tok) {
         text.Token toks[..] = g.tokens;
         for (size_t i = 0; i < g.tree.kids.len; i++) {
             ast.Node *d = g.tree.kids[i];
@@ -287,6 +289,9 @@ static {
                     // a constant: a name right after { or ,
                     if (toks[c].kind == text.NAME && str.eq(toks[c].text, name) &&
                         (text.is_punct(&toks[c - 1], "{") || text.is_punct(&toks[c - 1], ","))) {
+                        *decl = d;
+                        *open = k;
+                        *tok = c;
                         return true;
                     }
                 }
@@ -299,6 +304,16 @@ static {
     // Is token i of f an enum constant (RED, geo.RED, or RED from a module
     // imported as _)?
     bool is_enum_constant(program.File *f, size_t i) {
+        program.File *g;
+        ast.Node *d;
+        size_t open, tok;
+        return enum_constant_at(f, i, &g, &d, &open, &tok);
+    }
+
+    // Where token i of f, an enum constant, is declared: its file (*g) and
+    // as enum_at says. false if it is no enum constant.
+    bool enum_constant_at(program.File *f, size_t i, program.File **gout, ast.Node **decl,
+                          size_t *open, size_t *tok) {
         str.Str t = f.tokens[i].text;
         size_t dot = str.find_char(t, '.');
         if (dot != str.NONE) {                       // geo.RED
@@ -307,7 +322,8 @@ static {
                 if (!im.open && str.eq(im.prefix, t[0..dot])) {
                     program.File *m = im.module;
                     for (size_t q = 0; q < program.part_count(m); q++) {
-                        if (enum_in(program.part_of(m, q), t[dot + 1..])) return true;
+                        *gout = program.part_of(m, q);
+                        if (enum_at(*gout, t[dot + 1..], decl, open, tok)) return true;
                     }
                     return false;
                 }
@@ -319,7 +335,8 @@ static {
         for (size_t k = 0; k < n; k++) {
             program.File *g = seen_file(f, k);
             if (c ? (g.module.len && is_c_name(c, g.c_module, t)) : plain_names_in(f, g)) {
-                if (enum_in(g, t)) return true;
+                *gout = g;
+                if (enum_at(g, t, decl, open, tok)) return true;
             }
         }
         return false;

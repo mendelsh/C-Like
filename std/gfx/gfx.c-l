@@ -45,7 +45,7 @@
 // and color (gfx.Corner) and its own arguments after them:
 //
 //     vec.vec4 sunlit(gfx.Corner c, vec.vec3 sun) { ... }
-//     gfx.draw_mesh_with(screen, &m, &cam, t, sunlit, sun);   // (#import std/gpu too)
+//     gfx.draw_mesh_with(screen, &m, &cam, t, sunlit, sun);
 //
 // std/gfx/light has ready ones (light.shade: suns, a highlight), written
 // the same way: std/gfx itself has no lighting of its own.

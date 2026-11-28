@@ -1951,6 +1951,71 @@ static {
         g.dbl = saved;
     }
 
+    // Token tok of t's file, an enum constant: c_NAME, its enum's constants
+    // written once before the functions (const int, in order: each its = 
+    // value, or the one before + 1). false if tok is no enum constant.
+    bool gl_enum_constant(Glsl *g, Typer *t, size_t tok, str.Buf *b) {
+        program.File *m;
+        ast.Node *d;
+        size_t open, at;
+        if (!enum_constant_at(t.f, tok, &m, &d, &open, &at)) return false;
+        text.Token toks[..] = m.tokens;
+        const char *c = module_c_name(m, at);
+        str.Str cname = c ? str.from_c(c) : toks[at].text;
+        bool done = false;
+        for (size_t k = 0; k < g.const_names.len; k++) done = done || str.eq(g.const_names[k], cname);
+        if (!done) {                             // the whole enum, in order
+            size_t close = text.match(toks, open);
+            Typer ct = {};
+            defer ct.vars.free();
+            ct.f = m;
+            ct.toks = toks;
+            str.Buf prev = {};
+            defer prev.free();
+            for (size_t i = open + 1; i < close; i++) {
+                if (toks[i].kind != text.NAME || !(text.is_punct(&toks[i - 1], "{") ||
+                                                    text.is_punct(&toks[i - 1], ","))) {
+                    continue;
+                }
+                const char *ci = module_c_name(m, i);
+                str.Str iname = ci ? str.from_c(ci) : toks[i].text;
+                str.Buf val = {};
+                defer val.free();
+                if (text.is_punct(&toks[i + 1], "=")) {      // its value: the decl's kid there
+                    for (size_t j = 0; j < d.kids.len; j++) {
+                        if (d.kids[j].first == i + 2) {
+                            val.add("int(");
+                            gl_expr(g, &ct, d.kids[j], &val);
+                            val.push(')');
+                            break;
+                        }
+                    }
+                    if (!val.len) {
+                        gl_error(g, m, i, "an enum's value clc can't write for the GPU here");
+                        return true;
+                    }
+                } else if (prev.len) {
+                    val.add("c_");
+                    val.add(prev);
+                    val.add(" + 1");
+                } else {
+                    val.add("0");
+                }
+                g.const_names.push(iname);
+                g.consts.add("const int c_");
+                g.consts.add(iname);
+                g.consts.add(" = ");
+                g.consts.add(val);
+                g.consts.add(";\n");
+                prev.clear();
+                prev.add(iname);
+            }
+        }
+        b.add("c_");
+        b.add(cname);
+        return true;
+    }
+
     void gl_expr_now(Glsl *g, Typer *t, ast.Node *n, str.Buf *b) {
         switch (n.kind) {
         case ast.NUMBER:
@@ -2027,7 +2092,8 @@ static {
                 b.add(cname);
                 return;
             }
-            gl_error(g, t.f, n.first, "a name the GPU can't have yet (an enum's constant?)");
+            if (gl_enum_constant(g, t, n.first, b)) return;
+            gl_error(g, t.f, n.first, "a name the GPU can't have yet");
             return;
         }
         case ast.PAREN:

@@ -1,0 +1,14 @@
+// The names in a module's macro mean the module's, wherever it's used: its
+// own (shapes.unit) and the modules it imports (m2.PI_F: std/math), though
+// this file doesn't import std/math and has an m2 of its own; the
+// arguments mean this file's.
+#import shapes
+#include <stdio.h>
+
+struct pair { int max; };
+
+int main(void) {
+    struct pair m2 = {7};                    // this file's m2
+    printf("%.4f %.4f %d\n", shapes.AREA(2.0f), shapes.unit(), shapes.BIGGER(m2.max, 3));
+    return 0;
+}
