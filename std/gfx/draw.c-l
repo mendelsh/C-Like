@@ -83,11 +83,10 @@ bool clear(Target t, uint32_t color) {
     why_text[0] = '\0';
     if (!target_ok(t)) return false;
     size_t n = m.pos.len;
-    if (m.color.len && m.color.len != n) return fail("gfx.draw_mesh: the mesh's color isn't one per pos");
-    if (m.normal.len && m.normal.len != n) return fail("gfx.draw_mesh: the mesh's normal isn't one per pos");
-    if (m.uv.len && m.uv.len != n) return fail("gfx.draw_mesh: the mesh's uv isn't one per pos");
-    for (size_t i = 0; i < m.index.len; i++) {
-        if (m.index[i] >= n) return fail("gfx.draw_mesh: an index past the mesh's pos");
+    const char *wrong = m.stored ? NULL : mesh_wrong(m);    // (a stored one was checked)
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.draw_mesh: %s", wrong);
+        return false;
     }
     size_t corners = m.index.len ? m.index.len : n;
     if (!corners) return true;

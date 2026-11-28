@@ -3,6 +3,9 @@
 
 #import std/vec
 #import std/mem
+#import std/gpu
+#import std/math
+#include <stdio.h>
 
 /// A mesh: each part an array of its own (glTF's way). pos always; normal,
 /// uv, color: one per pos, or empty (not there); index: three per triangle
@@ -16,12 +19,54 @@ struct Mesh {
     vec.vec4 color[..];
     uint32_t index[..];
     void *block;                 // what it owns (or NULL)
+    bool stored;                 // its parts are on the GPU (m.store())
 };
 
-/// Frees what m owns (nothing, if gfx didn't make it); m is empty after.
+/// Frees what m owns (nothing, if gfx didn't make it) and its copies on
+/// the GPU; m is empty after.
 void free(Mesh *m) {
+    if (m.stored) {
+        if (m.pos.len) gpu.drop(m.pos);
+        if (m.normal.len) gpu.drop(m.normal);
+        if (m.uv.len) gpu.drop(m.uv);
+        if (m.color.len) gpu.drop(m.color);
+        if (m.index.len) gpu.drop(m.index);
+    }
     mem.free(m.block);
     *m = (Mesh){};
+}
+
+/// Why m's parts don't fit (each one per pos, an index within pos), or
+/// NULL.
+const char *mesh_wrong(const Mesh *m) {
+    size_t n = m.pos.len;
+    if (m.color.len && m.color.len != n) return "the mesh's color isn't one per pos";
+    if (m.normal.len && m.normal.len != n) return "the mesh's normal isn't one per pos";
+    if (m.uv.len && m.uv.len != n) return "the mesh's uv isn't one per pos";
+    for (size_t i = 0; i < m.index.len; i++) {
+        if (m.index[i] >= n) return "an index past the mesh's pos";
+    }
+    return NULL;
+}
+
+/// Copies m's parts to the GPU now; they stay there, so draws don't copy
+/// them again (and aren't checked again), until m.free(). Changed here:
+/// m.store() again. false (gfx.why() says why) if they don't fit or the GPU
+/// can't.
+bool store(Mesh *m) {
+    why_text[0] = '\0';
+    const char *wrong = mesh_wrong(m);
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.store: %s", wrong);
+        return false;
+    }
+    if ((m.pos.len && !gpu.store(m.pos)) || (m.normal.len && !gpu.store(m.normal)) ||
+        (m.uv.len && !gpu.store(m.uv)) || (m.color.len && !gpu.store(m.color)) ||
+        (m.index.len && !gpu.store(m.index))) {
+        return false;
+    }
+    m.stored = true;
+    return true;
 }
 
 static {
@@ -65,6 +110,52 @@ Mesh cube(void) {
         }
         static const uint32_t tri[6] = {0, 1, 2, 0, 2, 3};
         for (int k = 0; k < 6; k++) m.index[(size_t)(face * 6 + k)] = (uint32_t)(face * 4) + tri[k];
+    }
+    return m;
+}
+
+/// A square of size 1 around the origin, flat on y = 0 (from -0.5 to 0.5
+/// in x and z), facing up (normal {0, 1, 0}; uv 0 .. 1 over it).
+Mesh plane(void) {
+    Mesh m = mesh_block(4, 6);
+    if (!m.block) return m;
+    static const float cx[4] = {-1, 1, 1, -1}, cz[4] = {1, 1, -1, -1};
+    for (size_t k = 0; k < 4; k++) {
+        m.pos[k] = (vec.vec3){cx[k] * 0.5f, 0, cz[k] * 0.5f};
+        m.normal[k] = (vec.vec3){0, 1, 0};
+        m.uv[k] = (vec.vec2){(cx[k] + 1) / 2, (1 - cz[k]) / 2};
+    }
+    static const uint32_t tri[6] = {0, 1, 2, 0, 2, 3};
+    for (size_t k = 0; k < 6; k++) m.index[k] = tri[k];
+    return m;
+}
+
+/// A sphere of size 1 around the origin (radius 0.5): segments around
+/// (at least 3), half as many rings from top to bottom (at least 2); each
+/// corner its normal (outwards) and uv (u around from +z, v from the top).
+Mesh sphere(int segments) {
+    int segs = segments < 3 ? 3 : segments, rings = segs / 2 < 2 ? 2 : segs / 2;
+    size_t row = (size_t)segs + 1;
+    Mesh m = mesh_block(row * (size_t)(rings + 1), (size_t)(segs * rings * 6));
+    if (!m.block) return m;
+    for (int i = 0; i <= rings; i++) {
+        float th = math.PI_F * (float)i / (float)rings;
+        for (int j = 0; j <= segs; j++) {
+            float ph = 2 * math.PI_F * (float)j / (float)segs;
+            vec.vec3 n = {math.sin(th) * math.sin(ph), math.cos(th), math.sin(th) * math.cos(ph)};
+            size_t k = (size_t)i * row + (size_t)j;
+            m.pos[k] = n * 0.5f;
+            m.normal[k] = n;
+            m.uv[k] = (vec.vec2){(float)j / (float)segs, (float)i / (float)rings};
+        }
+    }
+    size_t t = 0;
+    for (int i = 0; i < rings; i++) {
+        for (int j = 0; j < segs; j++) {
+            uint32_t a = (uint32_t)((size_t)i * row + (size_t)j), b = a + (uint32_t)row;
+            uint32_t tri[6] = {a, b, a + 1, a + 1, b, b + 1};    // counterclockwise from outside
+            for (int k = 0; k < 6; k++) m.index[t++] = tri[k];
+        }
     }
     return m;
 }

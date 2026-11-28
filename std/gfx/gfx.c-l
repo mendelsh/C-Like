@@ -40,8 +40,11 @@
 // Meshes drawn into one frame (or picture) hide each other by their depth
 // (gfx.clear starts it again).
 //
+// A mesh is copied to the GPU at each draw, unless m.store() put it there
+// to stay (until m.free(); changed: m.store() again).
+//
 // Not yet: lighting (the paint function is where it goes: a sub-module),
-// meshes kept on the GPU (copied at each draw now), textures, glTF.
+// textures, glTF.
 #module gfx
 
 #import std/vec
