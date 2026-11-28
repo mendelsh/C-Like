@@ -223,6 +223,7 @@ static {
                 key_now(s, x11_key(xl.LookupKeysym(&e, 0), xl.LookupKeysym(&e, 1)), type == X_KEY_PRESS);
             } else if (type == X_BUTTON_PRESS || type == X_BUTTON_RELEASE) {
                 int b = ev_int(&e, X_CODE);       // 1 left, 2 middle, 3 right (4, 5: the wheel)
+                if (type == X_BUTTON_PRESS && (b == 4 || b == 5)) win.wheel += b == 4 ? 1 : -1;
                 int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;
                 if (type == X_BUTTON_PRESS) win.buttons |= bit;
                 else win.buttons &= ~bit;

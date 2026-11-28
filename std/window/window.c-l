@@ -19,7 +19,8 @@
 // keys with a character as that character (window.KEY_A, KEY_SEMICOLON,
 // ... name them too); the rest window.KEY_LEFT, KEY_ESCAPE, KEY_F1, KEY_KP_7
 // (the number pad's), KEY_LEFT_SHIFT, KEY_SHIFT (either side's), .... buttons: 1 left,
-// 2 right, 4 middle (held). w, h: its inside's size now (it changes when
+// 2 right, 4 middle (held). wheel: the mouse wheel's steps since the last
+// next() (+ rolled away from you, - toward; a fine wheel's: fractions). w, h: its inside's size now (it changes when
 // it's resized). The close button: next() is false (and win.closing).
 //
 // Each system's own windows: X11 on Linux (loaded when a window opens:
@@ -38,6 +39,7 @@ struct Window {
     uint32_t w, h;               // its inside's size now, in pixels
     int mouse_x, mouse_y;        // the mouse, in pixels from the inside's top left
     int buttons;                 // held: 1 left, 2 right, 4 middle
+    float wheel;                 // the mouse wheel's steps since the last next() (+: away, up)
     bool closing;                // its close button was pressed
     void *sys;                   // the system's window (std/window's)
     void *gpu;                   // what drawing code keeps for it (std/gpu's)
@@ -204,6 +206,7 @@ Window *open(const char title[..], size_t w, size_t h) {
 bool next(Window *win) {
     Sys *s = win.sys;
     mem.set_zero(s.went, KEYS);
+    win.wheel = 0;
     sys_events(win, s);
     return !win.closing;
 }

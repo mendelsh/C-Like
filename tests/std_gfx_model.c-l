@@ -7,6 +7,8 @@
 // white, in m.report). Animated (model.update after gltf.animate): a
 // node's translation (its part moves), its child hidden by an animation
 // pointer (KHR_node_visibility), the material's base color by another.
+// Copies (EXT_mesh_gpu_instancing): a part's instances, each copy's world
+// matrix, kept by model.update when its node moves.
 #import std/gltf
 #import std/gfx
 #import std/gfx/model
@@ -154,5 +156,35 @@ int main(void) {
     }
     m4.free();
     g3.free();
+
+    // two copies (at 1 0 0 and 0 2 0 within their node, the node at 10 0 0)
+    const char *json5 =
+        "{\"asset\": {\"version\": \"2.0\"}, \"extensionsUsed\": [\"EXT_mesh_gpu_instancing\"],"
+        " \"buffers\": [{\"byteLength\": 60, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAA\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 60}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 36, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}}]}],"
+        " \"nodes\": [{\"mesh\": 0, \"translation\": [10, 0, 0], \"extensions\": {\"EXT_mesh_gpu_instancing\":"
+        "   {\"attributes\": {\"TRANSLATION\": 1}}}}], \"scenes\": [{\"nodes\": [0]}]}";
+    gltf.Model g5 = gltf.read(((const uint8_t *)json5)[0..strlen(json5)], NULL);
+    if (!g5.ok) printf("%s\n", g5.why);
+    model.Model m5 = model.of(&g5);
+    for (int round = 0; round < 2; round++) {
+        model.Part *p = &m5.parts[0];
+        printf("copies: %zu,", p.instances.len);
+        for (size_t k = 0; k < p.instances.len; k++) {
+            vec.vec4 o = p.instances[k] @ (vec.vec4){0, 0, 0, 1};
+            printf(" at %g %g %g", o.x, o.y, o.z);
+        }
+        vec.vec3 lo, hi;
+        model.bounds(&m5, &lo, &hi);
+        printf("; bounds x %g .. %g, y %g .. %g\n", lo.x, hi.x, lo.y, hi.y);
+        g5.nodes[0].translation.x = 20;          // moved: model.update
+        gltf.update(&g5);
+        model.update(&m5, &g5);
+    }
+    m5.free();
+    g5.free();
     return 0;
 }

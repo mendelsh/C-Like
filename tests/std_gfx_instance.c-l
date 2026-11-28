@@ -1,0 +1,52 @@
+// needs: gpu
+// std/gfx's copies of a mesh in one draw (gfx.draw_instanced_with): a
+// small square at three places (left, middle, right; the right one turned
+// 90 degrees about y: edge on, unseen), the draw's place moving all of
+// them up; normals turned with each copy (the paint function shows normal
+// z as blue). No places: nothing drawn. Pixels compared, not printed.
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 48, H = 16 };
+static uint32_t px[W * H];
+
+vec.vec4 facing(gfx.Corner c) {
+    vec.vec3 n = vec.normalize(c.normal);
+    return (vec.vec4){1, 1, n.z > 0 ? n.z : 0, 1};
+}
+
+bool lit(int x, int y) { return px[y * W + x] != 0xff000000u; }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    vec.vec3 pos[4] = {{-0.3f, -0.3f, 0}, {0.3f, -0.3f, 0}, {-0.3f, 0.3f, 0}, {0.3f, 0.3f, 0}};
+    vec.vec3 nrm[4] = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    uint32_t index[6] = {0, 1, 3, 0, 3, 2};
+    gfx.Mesh square = {.pos = pos, .normal = nrm, .index = index};
+    gfx.Camera cam = {.pos = {0, 0, 4}, .ortho = 1};
+    vec.mat4 id = vec.identity();
+    vec.mat4 places[3] = {vec.translate((vec.vec3){-2, 0, 0}), id,
+                          vec.translate((vec.vec3){2, 0, 0}) @ vec.rotate((vec.vec3){0, 1, 0}, math.PI_F / 2)};
+    gfx.Transform here = {};
+    gfx.clear(pic, 0xff000000u);
+    if (!gfx.draw_instanced_with(pic, &square, &cam, here, places, facing)) printf("%s\n", gfx.why());
+    printf("three copies: left %d, middle %d, right (edge on) empty %d\n", lit(8, 8), lit(24, 8), !lit(40, 8));
+    printf("  facing the camera: blue %d\n", (px[8 * W + 24] >> 16 & 255) > 200);
+
+    gfx.Transform up = {.pos = {0, 0.5f, 0}};
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_instanced_with(pic, &square, &cam, up, places, facing);
+    printf("the draw's place moves them all: middle's old place's bottom empty %d, up lit %d\n", !lit(24, 11),
+           lit(24, 4));
+
+    gfx.clear(pic, 0xff000000u);
+    bool ok = gfx.draw_instanced_with(pic, &square, &cam, here, places[0..0], facing);
+    int any = 0;
+    for (int i = 0; i < W * H; i++) any += lit(i % W, i / W);
+    printf("no places: %d, %d pixels\n", ok, any);
+    return 0;
+}

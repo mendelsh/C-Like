@@ -36,7 +36,10 @@
 //
 // A skinned part (p.skin: a gfx.Skin, NULL if it has none) is drawn with
 // gfx.draw_skinned_with, a morphed one (p.morph: a gfx.Morph, its weights
-// its node's in g: gltf.animate moves them) with gfx.draw_morphed_with;
+// its node's in g: gltf.animate moves them) with gfx.draw_morphed_with, one
+// its node puts at many places (EXT_mesh_gpu_instancing: p.instances, each
+// copy's world matrix, model.update keeps them) with
+// gfx.draw_instanced_with;
 // model.draw(t, p, &cam, place, paint, extras...) picks the draw itself
 // (all of them built where it's used: a program whose models are never
 // skinned or morphed can call gfx.draw_mesh_with on &p.mesh itself, as
@@ -80,6 +83,7 @@ struct Part {
     gfx.Mesh mesh;
     gfx.Skin *skin;              // its skin (std/gltf's joints, its draw's pose), or NULL
     gfx.Morph *morph;            // its morph targets (their offsets; its node's weights), or NULL
+    vec.mat4 instances[..];      // its copies' world matrices (its node's instances), or empty
     vec.mat4 world;              // (a skinned one's: none, its pose is in the world)
     bool visible;                // its node shown (model.update keeps it)
     int draw;                    // its draw in g (g.draws)
@@ -238,6 +242,18 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                     mem.free(mo);
                 }
             }
+            const gltf.Node *gn = &g.nodes[(size_t)g.draws[d].node];
+            if (gn.instances.len) {              // copies: each its world matrix
+                vec.mat4 *copies = mem.alloc(gn.instances.len);
+                if (copies) {
+                    for (size_t i = 0; i < gn.instances.len; i++) copies[i] = gn.world @ gn.instances[i];
+                    part.instances = copies[0..gn.instances.len];
+                    part.world = vec.identity();
+                }
+                if ((part.skin || part.morph) && str.find(m.report, "copies") == str.NONE) {
+                    m.report.add("copies (instancing) of a skinned or morphed mesh: one drawn\n");
+                }
+            }
             part.visible = g.draws[d].visible;
             part.draw = (int)d;
             part.material = p.material;
@@ -284,7 +300,9 @@ void update(Model *m, const gltf.Model *g) {
     for (size_t i = 0; i < m.parts.len; i++) {
         Part *p = &m.parts[i];
         if (p.draw < 0 || (size_t)p.draw >= g.draws.len) continue;
-        if (!p.skin) p.world = g.draws[(size_t)p.draw].world;
+        if (!p.skin && !p.instances.len) p.world = g.draws[(size_t)p.draw].world;
+        const gltf.Node *gn = &g.nodes[(size_t)g.draws[(size_t)p.draw].node];
+        for (size_t k = 0; k < p.instances.len && k < gn.instances.len; k++) p.instances[k] = gn.world @ gn.instances[k];
         p.visible = g.draws[(size_t)p.draw].visible;
         if (p.material >= 0 && (size_t)p.material < g.materials.len) factors(p, &g.materials[(size_t)p.material]);
     }
@@ -300,6 +318,7 @@ void free(Model *m) {
             gfx.free_skin(m.parts[i].skin);
             mem.free(m.parts[i].skin);
         }
+        mem.free(m.parts[i].instances.ptr);
         gfx.Morph *mo = m.parts[i].morph;
         if (mo) {
             gfx.free_morph(mo);
@@ -338,13 +357,16 @@ bool store(Model *m) {
 
 /// Part p (a pointer) drawn into t as cam sees it, the model placed by
 /// place, shaded by paint with extras: gfx.draw_morphed_with if p has a
-/// morph (and its skin), gfx.draw_skinned_with if a skin, else
-/// gfx.draw_mesh_with. false (gfx.why()) if it can't.
+/// morph (and its skin), gfx.draw_skinned_with if a skin,
+/// gfx.draw_instanced_with if copies, else gfx.draw_mesh_with. false
+/// (gfx.why()) if it can't.
 #define draw(t, p, cam, place, paint, ...)                                                    \
     ((p)->morph ? gfx.draw_morphed_with((t), &(p)->mesh, (p)->morph, (p)->skin, (cam), at((p), (place)), paint, \
                                         __VA_ARGS__)                                          \
      : (p)->skin ? gfx.draw_skinned_with((t), &(p)->mesh, (p)->skin, (cam), at((p), (place)), paint, __VA_ARGS__) \
-                 : gfx.draw_mesh_with((t), &(p)->mesh, (cam), at((p), (place)), paint, __VA_ARGS__))
+     : (p)->instances.len ? gfx.draw_instanced_with((t), &(p)->mesh, (cam), at((p), (place)), (p)->instances, paint, \
+                                                    __VA_ARGS__)                              \
+                          : gfx.draw_mesh_with((t), &(p)->mesh, (cam), at((p), (place)), paint, __VA_ARGS__))
 
 /// Part p where the whole model is placed by place: its Transform for
 /// gfx.draw_mesh / draw_mesh_with (the model's place, then the part's
@@ -375,6 +397,19 @@ bool bounds(const Model *m, vec.vec3 *lo, vec.vec3 *hi) {
                     if (j < p.skin.matrices.len) to = to + p.skin.matrices[j] * p.skin.weights[k][c];
                 }
             }
+            for (size_t c = 0; c < p.instances.len; c++) {   // (each copy's)
+                vec.vec4 cw = p.instances[c] @ (vec.vec4){q.x, q.y, q.z, 1};
+                vec.vec3 cv = {cw.x, cw.y, cw.z};
+                if (!any) {
+                    *lo = cv;
+                    *hi = cv;
+                    any = true;
+                } else {
+                    *lo = vec.min(*lo, cv);
+                    *hi = vec.max(*hi, cv);
+                }
+            }
+            if (p.instances.len) continue;
             vec.vec4 w = to @ (vec.vec4){q.x, q.y, q.z, 1};
             vec.vec3 v = {w.x, w.y, w.z};
             if (!any) {

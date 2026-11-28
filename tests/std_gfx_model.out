@@ -38,3 +38,5 @@ FULL: textures 3, normal flat 1, metal white 1, roughness 1, base made 1
 part 1's origin, placed up: 0.5 0 0
 animated, t 0: part 0 at 0 0, shown, color 1 0 0; part 1 at 0 1, shown, color 1 0 0;
 animated, t 1: part 0 at 2 0, shown, color 0 0 1; part 1 at 2 1, hidden, color 0 0 1;
+copies: 2, at 11 0 0 at 10 2 0; bounds x 10 .. 12, y 0 .. 3
+copies: 2, at 21 0 0 at 20 2 0; bounds x 20 .. 22, y 0 .. 3

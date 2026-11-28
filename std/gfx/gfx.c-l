@@ -57,8 +57,9 @@
 // A skinned mesh (bent by a skeleton: skin.c-l): a gfx.Skin (each corner's
 // joints and weights, the pose) and gfx.draw_skinned_with; a morphed one
 // (morph.c-l): a gfx.Morph (its targets' offsets, a weight each) and
-// gfx.draw_morphed_with (a skin too, or NULL). The same paint functions; a
-// plain Mesh and its draw are unchanged by them.
+// gfx.draw_morphed_with (a skin too, or NULL); one mesh at many places in
+// one draw (instance.c-l): gfx.draw_instanced_with (a matrix a copy). The
+// same paint functions; a plain Mesh and its draw are unchanged by them.
 //
 // A mesh is copied to the GPU at each draw, unless m.store() put it there
 // to stay (until m.free(); changed: m.store() again).

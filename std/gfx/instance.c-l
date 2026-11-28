@@ -1,0 +1,114 @@
+// std/gfx: one mesh at many places in one draw (instancing; one module:
+// the folder std/gfx, see gfx.c-l).
+//
+//     vec.mat4 places[1000];                      // each copy's place (within the draw's)
+//     gfx.draw_instanced_with(screen, &tree, &cam, forest, places, light.shade, suns, cam.pos, look);
+//
+// One draw instead of one per copy (each draw costs the CPU its sending,
+// the GPU its start): the copies' corners in one go. A plain gfx.Mesh and
+// its draw are unchanged by it: a program that never draws copies never
+// builds this one's code (its own corner function).
+#module gfx
+
+#import std/vec
+#import std/gpu
+#import std/list
+#include <stdio.h>
+
+/// gfx's corner function for copies of a mesh: corner i is copy i / per's
+/// (per: the mesh's corners) corner i % per; mats: [0] world to the
+/// target, then for each copy its matrix and its normals' (the draw's place
+/// times its own).
+Corner instanced_corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
+                        const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+                        vec.vec4 one_color, uint32_t parts, uint32_t per) {
+    size_t copy = i / per, c = i % per;
+    size_t k = parts & HAS_INDEX ? index[c] : c;
+    vec.vec3 p = pos[k];
+    vec.vec4 w = mats[1 + 2 * copy] @ (vec.vec4){p.x, p.y, p.z, 1};
+    Corner co = {};
+    co.world = (vec.vec3){w.x, w.y, w.z};
+    if (parts & HAS_NORMAL) {
+        vec.vec3 n = normal[k];
+        vec.vec4 wn = mats[2 + 2 * copy] @ (vec.vec4){n.x, n.y, n.z, 0};
+        co.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
+    }
+    if (parts & HAS_UV) co.uv = uv[k];
+    co.color = parts & HAS_COLOR ? color[k] : one_color;
+    co.at = mats[0] @ w;
+    return co;
+}
+
+/// What a draw of copies gives instanced_corner beyond prepared's (made by
+/// prepare_instanced).
+struct PreparedCopies {
+    const vec.mat4 mat_list[..];     // [0] world to the target, then 2 a copy
+    uint32_t per;
+};
+
+PreparedCopies prepared_copies;
+
+static {
+
+    [vec.mat4]list.List copies_scratch;  // (a picture's or texture's draw: copied at the call)
+
+}
+
+/// Gets prepared and prepared_copies ready for drawing mesh m at each of
+/// places (each within tr). false (gfx.why()) if it can't (none: nothing
+/// to draw, true).
+[R] bool prepare_instanced(Target t, const Mesh *m, const Camera *cam, [R]Transform tr, const vec.mat4 places[..],
+                           vec.vec4 one_color) {
+    if (!prepare(t, m, cam, tr, one_color)) return false;
+    size_t per = prepared.corners, n = places.len;
+    if (!per || !n) {
+        prepared.corners = 0;
+        return true;
+    }
+    if (n > 0xffffffffu / per) return fail("gfx.draw_instanced: more copies' corners than one draw takes (2^32)");
+    size_t count = 1 + 2 * n;
+    vec.mat4 *all;
+    if (t.win) {                                 // (read when its frame is sent)
+        all = keep_block(t.win, count);
+    } else {
+        copies_scratch.resize(count);
+        all = copies_scratch.len == count ? copies_scratch.ptr : NULL;
+    }
+    if (!all) return fail("no memory");
+    all[0] = prepared.mats[0];
+    vec.mat4 place = prepared.mats[1];
+    for (size_t i = 0; i < n; i++) {
+        vec.mat4 mm = place @ places[i];
+        all[1 + 2 * i] = mm;
+        all[2 + 2 * i] = vec.transpose(vec.inverse(mm));
+    }
+    prepared.corners = per * n;
+    prepared_copies = (PreparedCopies){all[0..count], (uint32_t)per};
+    return true;
+}
+
+// gpu.draw into t of what prepared and prepared_copies have, shaded by paint.
+#define DRAW_INSTANCED(t, paint, ...)                                                         \
+    ((t).win ? gpu.draw((t).win, prepared.corners, instanced_corner,                          \
+                        {gpu.INDEX, prepared_copies.mat_list, prepared.pos, prepared.normal,  \
+                         prepared.uv, prepared.color, prepared.index, prepared.one_color,     \
+                         prepared.parts, prepared_copies.per},                                \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, instanced_corner,                     \
+                        {gpu.INDEX, prepared_copies.mat_list, prepared.pos, prepared.normal,  \
+                         prepared.uv, prepared.color, prepared.index, prepared.one_color,     \
+                         prepared.parts, prepared_copies.per},                                \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, instanced_corner,           \
+                        {gpu.INDEX, prepared_copies.mat_list, prepared.pos, prepared.normal,  \
+                         prepared.uv, prepared.color, prepared.index, prepared.one_color,     \
+                         prepared.parts, prepared_copies.per},                                \
+                        paint, {__VA_ARGS__}, prepared.how))
+
+/// Mesh m at each of places (each copy's matrix, within tr's place: tr @
+/// places[i]), all in one draw into t as cam sees it, shaded by paint (as
+/// gfx.draw_mesh_with: paint(gfx.Corner c, extras...)). false (gfx.why())
+/// if it can't.
+#define draw_instanced_with(t, m, cam, tr, places, paint, ...)                                \
+    (prepare_instanced((t), (m), (cam), (tr), (places), (vec.vec4){1, 1, 1, 1}) &&            \
+     (!prepared.corners || DRAW_INSTANCED((t), paint, gpu.CORNER, __VA_ARGS__)))

@@ -4,7 +4,8 @@
 // pressed then released; each must come as our key: held and pressed after
 // the press, not held after the release. The number pad's keys with
 // NumLock off are KEY_KP_*; a side's Shift (Ctrl, Alt) also KEY_SHIFT
-// while either is held. (In Xvfb: the runner's.)
+// while either is held. The mouse wheel (buttons 4, 5: away, toward): its
+// steps since the last next() in win.wheel. (In Xvfb: the runner's.)
 #import std/window
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +42,25 @@ bool send_key(window.Window *win, unsigned long sym, bool down) {
     send(dpy, xwin, 0, down ? 1L : 2L, ev);
     sync(dpy, 0);                                // (here before the next next())
     return true;
+}
+
+// The mouse button b of win's display pressed (4, 5: the wheel's steps).
+void send_button(window.Window *win, unsigned int b) {
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    long ev[24];
+    memset(ev, 0, sizeof ev);
+    int type = 4, one = 1;                       // ButtonPress (as a key's: button where keycode is)
+    memcpy((char *)ev, &type, 4);
+    memcpy((char *)ev + 24, &dpy, 8);
+    memcpy((char *)ev + 32, &xwin, 8);
+    when += 10;
+    memcpy((char *)ev + 56, &when, 8);
+    memcpy((char *)ev + 84, &b, 4);
+    memcpy((char *)ev + 88, &one, 4);
+    send(dpy, xwin, 0, 4L, ev);                  // (ButtonPressMask)
+    sync(dpy, 0);
 }
 
 struct Case {
@@ -124,5 +144,14 @@ int main() {
     win.next();
     bool c = !win.key(window.KEY_SHIFT);
     printf("either Shift: %d %d %d; 'a' as 'A': %d\n", a, b, c, window.KEY_A == 'A');
+
+    // the wheel: two steps away, one toward: 1; none since: 0
+    send_button(win, 4);
+    send_button(win, 4);
+    send_button(win, 5);
+    win.next();
+    float rolled = win.wheel;
+    win.next();
+    printf("wheel: %g, then %g\n", rolled, win.wheel);
     return 0;
 }

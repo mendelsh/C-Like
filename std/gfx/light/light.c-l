@@ -155,6 +155,13 @@ bool aim(Shadow *sh, Sun sun, vec.vec3 center, float radius) {
     return gfx.draw_skinned_with(t, m, s, &sh.from, tr, depth);
 }
 
+/// As cast, mesh m at each of places (within tr: gfx.draw_instanced_with).
+/// (Generic: built only where it's used.)
+[R] bool cast_instanced(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr, const vec.mat4 places[..]) {
+    gfx.Target t = gfx.texture(sh.map);
+    return gfx.draw_instanced_with(t, m, &sh.from, tr, places, depth);
+}
+
 /// As cast, mesh m moved by morph mo (and bent by skin s: NULL none;
 /// gfx.draw_morphed_with). (Generic: built only where it's used.)
 [R] bool cast_morphed(Shadow *sh, const gfx.Mesh *m, const gfx.Morph *mo, const gfx.Skin *s,

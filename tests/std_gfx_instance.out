@@ -1,0 +1,4 @@
+three copies: left 1, middle 1, right (edge on) empty 1
+  facing the camera: blue 1
+the draw's place moves them all: middle's old place's bottom empty 1, up lit 1
+no places: 1, 0 pixels

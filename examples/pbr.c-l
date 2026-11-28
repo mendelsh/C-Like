@@ -3,8 +3,8 @@
 // occlusion, emissive: std/gfx/model's FULL), a sun and the sky, its
 // shadow on a floor, drawn in linear light past 1 (4 samples a pixel:
 // MSAA) and tone mapped onto the window. The camera circles it: drag
-// with the mouse's left button or use the arrow keys; + and - change the
-// exposure; a model with animations plays them (gltf.animate, then
+// with the mouse's left button or use the arrow keys; the mouse wheel (or
+// W and S) moves it nearer and farther; + and - change the exposure; a model with animations plays them (gltf.animate, then
 // model.update: N the next one); P changes how frames reach the screen
 // (gpu.present: vsync, relaxed, mailbox, immediate: the last two not
 // waiting for the screen); Escape ends it.
@@ -76,6 +76,7 @@ int main(int argc, char **argv) {
     pbr.Frame frame = {.samples = 4};                   // (MSAA: smooth edges)
     defer frame.free();
     float exposure = 1;
+    float away = 2.6f;                                   // (the camera's distance: times the model's size)
     light.Shadow shadow = light.shadow(2048);
     if (!shadow.map.id) {
         printf("no shadow map: %s\n", gfx.why());
@@ -96,6 +97,10 @@ int main(int argc, char **argv) {
         if (win.key(window.KEY_RIGHT)) a += 0.03f;
         if (win.key(window.KEY_UP)) b += 0.02f;
         if (win.key(window.KEY_DOWN)) b -= 0.02f;
+        if (win.key(window.KEY_W)) away /= 1.02f;
+        if (win.key(window.KEY_S)) away *= 1.02f;
+        away *= 0.9f ^^ win.wheel;                       // (a step: a tenth nearer)
+        away = away < 0.3f ? 0.3f : away > 30 ? 30 : away;
         if (win.key(window.KEY_EQUAL)) exposure *= 1.02f;
         if (win.key(window.KEY_MINUS)) exposure /= 1.02f;
         if (win.pressed(window.KEY_P)) {
@@ -122,7 +127,7 @@ int main(int argc, char **argv) {
         last_y = win.mouse_y;
         b = b < -0.2f ? -0.2f : b > 1.4f ? 1.4f : b;
         vec.vec3 around = {math.cos(b) * math.sin(a), math.sin(b), math.cos(b) * math.cos(a)};
-        gfx.Camera cam = {.pos = mid + around * (r * 2.6f), .target = mid, .near = r * 0.02f, .far = r * 30};
+        gfx.Camera cam = {.pos = mid + around * (r * away), .target = mid, .near = r * 0.01f, .far = r * 60};
 
         // the shadow map (the model as the sun sees it), then the scene in
         // linear light, then tone mapped onto the window
@@ -132,6 +137,7 @@ int main(int argc, char **argv) {
             if (!p.visible) continue;
             ok = p.morph ? light.cast_morphed(&shadow, &p.mesh, p.morph, p.skin, p.at(place)) :
                  p.skin ? light.cast_skinned(&shadow, &p.mesh, p.skin, p.at(place)) :
+                 p.instances.len ? light.cast_instanced(&shadow, &p.mesh, p.at(place), p.instances) :
                           light.cast(&shadow, &p.mesh, p.at(place));
         }
         gfx.Target hdr = pbr.begin(&frame, screen);
