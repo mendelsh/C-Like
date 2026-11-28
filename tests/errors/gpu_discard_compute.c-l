@@ -1,0 +1,3 @@
+#import std/gpu
+void bad(size_t i, float v[..]) { if (v[i] < 0) gpu.discard(); }   // no pixel to drop: an error
+int main(void) { float v[4] = {}; return !gpu.run(4, bad, {gpu.INDEX, v}); }

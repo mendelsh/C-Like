@@ -4,7 +4,9 @@
 // color in a slice changed between two draws), more of them than one
 // batch holds (300 one-pixel draws, each kept), a texture made between
 // them (std/gpu's list of them grows), a stored slice dropped while a draw
-// reading it waits to be sent. Read back through a picture.
+// reading it waits to be sent; a line drawn into a target (gpu.LINES: its
+// shape once taken from the wrong bits there, drawn as triangles: none).
+// Read back through a picture.
 #import std/gpu
 #import std/vec
 #include <stdio.h>
@@ -33,6 +35,7 @@ gpu.Place dot(size_t i, int k) {
     return (gpu.Place){(x + xs[i]) / N * 2 - 1, 1 - (y + ys[i]) / N * 2, 0, 1};
 }
 vec.vec4 white(gpu.Place p) { return (vec.vec4){1, 1, 1, 1}; }
+gpu.Place line(size_t i) { return (gpu.Place){i ? 1.0f : -1.0f, 0.1f, 0, 1}; }
 
 static uint32_t img[N * N];
 
@@ -82,6 +85,12 @@ int main(void) {
     blue[0] = (vec.vec4){1, 1, 0, 1};
     read(t);
     printf("a stored slice dropped after a draw: blue %d\n", img[N * 4 + 2] == 0xffff0000u);
+    gpu.Draw as_lines = {.clear = 0xff000000u, .shape = gpu.LINES};
+    gpu.draw(t, 2, line, {gpu.INDEX}, white, {gpu.CORNER}, as_lines);
+    read(t);
+    int on_line = 0;
+    for (int i = 0; i < N * N; i++) on_line += img[i] == 0xffffffffu;
+    printf("a line across a target: %d pixels (%d)\n", on_line, N);
     gpu.drop_texture(t);
     return 0;
 }

@@ -50,6 +50,7 @@ struct Look {
     vec.vec4 color;
     float shine;
     float ambient;
+    float cutoff;                // a cut-out: where alpha is under it, no pixel (0: none)
 };
 
 /// The paint function: corner c lit by suns, seen from eye (the camera's
@@ -177,6 +178,7 @@ static vec.vec4 lit(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, f
     if (look.color.x != 0 || look.color.y != 0 || look.color.z != 0 || look.color.w != 0) {
         base = base * look.color;
     }
+    if (base.w < look.cutoff) gpu.discard();     // (a cut-out's hole)
     if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) return base;   // (no normals)
     vec.vec3 n = vec.normalize(c.normal);
     vec.vec3 v = vec.normalize(eye - c.world);

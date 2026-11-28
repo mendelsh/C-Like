@@ -1425,6 +1425,15 @@ static {
             return;
         }
         str.Str gname = m.tokens[name].text;
+        if (m.in_std && str.eq(m.module, "gpu") && str.eq(gname, "discard") && args.len == 0) {
+            if (!g.pixel) {                      // gpu.discard(): GLSL's discard (a pixel function's)
+                gl_error(g, t.f, n.first, "gpu.discard is for a gpu.draw's pixel function (its pixel not "
+                         "drawn)");
+                return;
+            }
+            b.add("discard");
+            return;
+        }
         if (m.in_std && str.eq(m.module, "gpu") && (str.eq(gname, "ddx") || str.eq(gname, "ddy")) &&
             args.len == 1) {                     // gpu.ddx(v): GLSL's dFdx (a pixel function's)
             if (!g.pixel) {

@@ -1,0 +1,2 @@
+tests/errors/gpu_discard_compute.c-l:2:49: error: can't run on the GPU: gpu.discard is for a gpu.draw's pixel function (its pixel not drawn)
+tests/errors/gpu_discard_compute.c-l:3:43: note: on the GPU because of this gpu.run: bad

@@ -1,0 +1,30 @@
+// needs: gpu
+// gpu.discard() in a pixel function (GLSL's discard): a square drawn over
+// a red picture, its left half's pixels discarded (the red stays, and their
+// depth isn't written: a square behind drawn after shows there); on the
+// CPU nothing.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i, float z) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], z, 1}};
+    return q;
+}
+vec.vec4 cut(Q q) {
+    if (q.uv.x < 0.5f) gpu.discard();
+    return (vec.vec4){0, 1, 0, 1};
+}
+vec.vec4 blue(Q q) { return (vec.vec4){0, 0, 1, 1}; }
+int main(void) {
+    defer gpu.close();
+    uint32_t img[64];
+    gpu.Draw first = {.clear = 0xff0000ffu, .depth = true}, after = {.keep = true, .depth = true};
+    if (!gpu.draw({8, 8}, img, 6, quad, {gpu.INDEX, 0.2f}, cut, {gpu.CORNER}, first)) printf("%s\n", gpu.why());
+    printf("discarded: left red %d, right green %d\n", img[8 * 3 + 1] == 0xff0000ffu, img[8 * 3 + 6] == 0xff00ff00u);
+    gpu.draw({8, 8}, img, 6, quad, {gpu.INDEX, 0.6f}, blue, {gpu.CORNER}, after);
+    printf("behind it, drawn after: left blue (no depth there) %d, right still green %d; on the CPU: fine %d\n",
+           img[8 * 3 + 1] == 0xffff0000u, img[8 * 3 + 6] == 0xff00ff00u, cut((Q){{0.7f, 0}, {}}).y == 1);
+    return 0;
+}

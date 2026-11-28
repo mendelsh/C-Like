@@ -576,3 +576,9 @@ vec.vec4 sample(Texture t, vec.vec2 uv) {
     T zero = v - v;
     return zero;
 }
+
+/// In a gpu.draw's pixel function: this pixel isn't drawn (nothing of it:
+/// its color, its depth; GLSL's discard), and the function ends. A cut-out
+/// (alpha under a cutoff: leaves, fences). On the CPU: nothing.
+void discard(void) {
+}

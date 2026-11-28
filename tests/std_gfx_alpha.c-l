@@ -1,0 +1,80 @@
+// needs: gpu
+// Alpha in std/gfx: a cut-out (light.Look's cutoff: a texture whose left
+// half's alpha is under it: no pixel there, its depth not written either);
+// a see-through square (gfx.blended: half red over blue: purple), hidden
+// by what's nearer but hiding nothing drawn after it; std/gfx/model's
+// model.back_to_front (the see-through parts, the farthest first; the
+// others left out). Pixels compared, not printed.
+#import std/gfx
+#import std/gfx/light
+#import std/gfx/model
+#import std/gltf
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { W = 32, H = 32 };
+static uint32_t px[W * H];
+
+vec.vec4 flat(gfx.Corner c, vec.vec4 color) { return color; }
+
+uint32_t at(int x, int y) { return px[y * W + x]; }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    vec.vec3 pos[4] = {{-1, -1, 0}, {1, -1, 0}, {-1, 1, 0}, {1, 1, 0}};
+    vec.vec2 uv[4] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}};
+    uint32_t index[6] = {0, 1, 3, 0, 3, 2};
+    gfx.Mesh square = {.pos = pos, .uv = uv, .index = index};
+    gfx.Camera cam = {.pos = {0, 0, 3}, .ortho = 1};
+    gfx.Transform near = {.pos = {0, 0, 0.5f}}, mid = {}, far = {.pos = {0, 0, -0.5f}};
+    light.Sun one_sun[1] = {};
+    const light.Sun none[..] = one_sun[0..0];    // (no sun: its ambient only)
+
+    // the cut-out: a 2 x 1 texture, its left texel's alpha 0.1 (under 0.5)
+    uint32_t two[2] = {0x1affffffu, 0xffffffffu};
+    gpu.Texture t = gpu.texture(two, 2, 1);
+    t.nearest = true;
+    defer gpu.drop_texture(t);
+    light.Look cut = {.color = {1, 1, 1, 1}, .ambient = 1, .cutoff = 0.5f};
+    gfx.clear(pic, 0xff000000u);
+    if (!gfx.draw_mesh_with(pic, &square, &cam, near, light.textured, none, cam.pos, cut, t)) printf("%s\n", gfx.why());
+    printf("cut-out: left empty %d, right white %d\n", at(8, 16) == 0xff000000u, at(24, 16) == 0xffffffffu);
+    gfx.draw_mesh_with(pic, &square, &cam, far, flat, (vec.vec4){0, 0, 1, 1});
+    printf("  a square behind, drawn after: blue in its hole %d, not over it %d\n", at(8, 16) == 0xffff0000u,
+           at(24, 16) == 0xffffffffu);
+
+    // see-through: half red over blue
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_mesh_with(pic, &square, &cam, far, flat, (vec.vec4){0, 0, 1, 1});
+    gfx.draw_mesh_with(gfx.blended(pic), &square, &cam, mid, flat, (vec.vec4){1, 0, 0, 0.5f});
+    uint32_t c = at(16, 16);
+    int r = (int)(c & 255), b = (int)(c >> 16 & 255);
+    printf("blended: red %d, blue %d (half each: about 128)\n", r > 110 && r < 145, b > 110 && b < 145);
+    // nearer one (green), drawn after: over it (its depth wasn't written)
+    gfx.draw_mesh_with(pic, &square, &cam, near, flat, (vec.vec4){0, 1, 0, 1});
+    printf("  hides nothing drawn after it: green %d\n", at(16, 16) == 0xff00ff00u);
+    // and hidden by what's nearer: a see-through one behind the green
+    gfx.draw_mesh_with(gfx.blended(pic), &square, &cam, mid, flat, (vec.vec4){1, 0, 0, 0.5f});
+    printf("  hidden by what's nearer: still green %d\n", at(16, 16) == 0xff00ff00u);
+
+    // model.back_to_front: three see-through parts and a solid one
+    model.Model m = {};
+    float zs[4] = {-5, 2, -1, -9};
+    gltf.Alpha modes[4] = {gltf.BLEND, gltf.BLEND, gltf.BLEND, gltf.OPAQUE};
+    for (int i = 0; i < 4; i++) {
+        model.Part p = {};
+        p.world = vec.translate((vec.vec3){0, 0, zs[i]});
+        p.look.alpha = modes[i];
+        m.parts.push(p);
+    }
+    size_t order[8];
+    gfx.Transform here = {};
+    size_t n = model.back_to_front(&m, here, (vec.vec3){0, 0, 3}, order[0..8]);
+    printf("back to front: %zu of them:", n);
+    for (size_t k = 0; k < n; k++) printf(" %zu", order[k]);
+    printf(" (z -5, -1, 2: parts 0, 2, 1)\n");
+    m.parts.free();
+    return 0;
+}

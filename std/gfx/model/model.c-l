@@ -84,6 +84,7 @@ struct Part {
     gfx.Skin *skin;              // its skin (std/gltf's joints, its draw's pose), or NULL
     gfx.Morph *morph;            // its morph targets (their offsets; its node's weights), or NULL
     vec.mat4 instances[..];      // its copies' world matrices (its node's instances), or empty
+    vec.vec3 center;             // its box's middle (its mesh's: model.back_to_front)
     vec.mat4 world;              // (a skinned one's: none, its pose is in the world)
     bool visible;                // its node shown (model.update keeps it)
     int draw;                    // its draw in g (g.draws)
@@ -206,6 +207,7 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
             part.mesh.color = p.color;
             part.mesh.index = p.index;
             part.world = g.draws[d].world;
+            part.center = (p.lo + p.hi) * 0.5f;
             if (pose.len && p.joints.len && p.joint_weights.len) {   // skinned: bent by its pose
                 gfx.Skin *sk = mem.alloc(1);
                 if (sk) {
@@ -375,6 +377,37 @@ bool store(Model *m) {
     [vec.mat4]gfx.Transform t = {};
     t.turn = place.matrix() @ p.world;
     return t;
+}
+
+/// m's see-through parts (glTF's BLEND) in the order to draw them: the
+/// farthest from eye first (their boxes' middles, m placed by place), into
+/// order (their indices in m.parts; at most order.len). How many. Draw the
+/// others first, then these (gfx.blended).
+[R] size_t back_to_front(const Model *m, [R]gfx.Transform place, vec.vec3 eye, size_t order[..]) {
+    vec.mat4 at = place.matrix();
+    float far[..] = {};
+    size_t n = 0;
+    float *d = mem.alloc(m.parts.len + 1);
+    if (!d) return 0;
+    far = d[0..m.parts.len];
+    for (size_t i = 0; i < m.parts.len && n < order.len; i++) {
+        const Part *p = &m.parts[i];
+        if (p.look.alpha != gltf.BLEND) continue;
+        vec.vec3 c = p.center;
+        vec.vec4 w = at @ p.world @ (vec.vec4){c.x, c.y, c.z, 1};
+        vec.vec3 to = (vec.vec3){w.x, w.y, w.z} - eye;
+        float dist = vec.dot(to, to);
+        size_t k = n++;                          // (in by distance: farthest first)
+        while (k > 0 && far[k - 1] < dist) {
+            far[k] = far[k - 1];
+            order[k] = order[k - 1];
+            k--;
+        }
+        far[k] = dist;
+        order[k] = i;
+    }
+    mem.free(d);
+    return n;
 }
 
 /// The smallest box around m's parts (in the world, before a place; a

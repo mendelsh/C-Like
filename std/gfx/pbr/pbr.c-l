@@ -65,12 +65,14 @@ struct Look {
     vec.vec4 base_color;
     float metallic, roughness, normal_scale, occlusion;
     vec.vec3 emissive;
+    int alpha;                   // glTF's alpha mode: 0 OPAQUE (alpha 1), 1 MASK, 2 BLEND (kept)
+    float cutoff;                // MASK: where alpha is under it, no pixel
 };
 
 /// Part p's look (its material's factors, and its base color).
 Look look_of(const model.Part *p) {
     Look l = {p.base_color, p.look.metallic, p.look.roughness, p.look.normal_scale, p.look.occlusion,
-              p.look.emissive};
+              p.look.emissive, (int)p.look.alpha, p.look.alpha_cutoff};
     return l;
 }
 
@@ -98,6 +100,8 @@ static {
                       gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
                       gpu.Texture emis, float seen) {
         vec.vec4 b = look.base_color * c.color * gpu.sample(base, c.uv);
+        if (look.alpha == 1 && b.w < look.cutoff) gpu.discard();   // MASK: a cut-out's hole
+        if (look.alpha != 2) b.w = 1;            // (OPAQUE, MASK: solid; BLEND: kept)
         vec.vec3 albedo = {b.x, b.y, b.z};
         vec.vec4 mr = gpu.sample(metal, c.uv);
         float rough = math.min(math.max(look.roughness * mr.y, 0.045f), 1.0f);

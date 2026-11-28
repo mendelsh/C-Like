@@ -186,6 +186,10 @@ Prepared prepared;
               (m.color.len ? HAS_COLOR : 0) | (m.index.len ? HAS_INDEX : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
+    if (t.blend) {                               // (see-through: gfx.blended)
+        p.how.blend = gpu.BLEND_ALPHA;
+        p.how.see_through = true;
+    }
     return true;
 }
 

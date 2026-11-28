@@ -1,0 +1,6 @@
+cut-out: left empty 1, right white 1
+  a square behind, drawn after: blue in its hole 1, not over it 1
+blended: red 1, blue 1 (half each: about 128)
+  hides nothing drawn after it: green 1
+  hidden by what's nearer: still green 1
+back to front: 3 of them: 0 2 1 (z -5, -1, 2: parts 0, 2, 1)

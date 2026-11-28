@@ -33,6 +33,7 @@
 //              before drew, in this frame or into this picture: their depth is kept)
 //     .blend   gpu.BLEND_ALPHA (over it by alpha), gpu.BLEND_ADD
 //     .shape   gpu.TRIANGLES, gpu.LINES (2 corners each), gpu.POINTS (a pixel each)
+//     .see_through  with .depth: hidden by what's nearer, its depth not written
 // No index list: the corner function reads pos[idx[i]] itself.
 //
 // In a batch (gpu.c-l's batches): b.draw({w, h}, img, ...) or gpu.draw(&b,
@@ -152,10 +153,10 @@ static {
     }
 
     // A draw's pipeline settings in one number: depth (1), blend (2, 4),
-    // shape (8, 16); into a window (32), a target (64); its samples << 8
-    // (a target's MSAA; 0: 1).
+    // shape (8, 16); into a window (32), a target (64); depth not written
+    // (128: see_through); its samples << 8 (a target's MSAA; 0: 1).
     int draw_mode(const Draw *d) {
-        return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3;
+        return !d ? 0 : (d.depth ? 1 : 0) | d.blend << 1 | d.shape << 3 | (d.see_through ? 128 : 0);
     }
 
     #define MODE_WINDOW 32
@@ -248,7 +249,7 @@ static {
         vin.sType = ST_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;  // the corner function reads)
         VkPipelineInputAssemblyStateCreateInfo ia = {};
         ia.sType = ST_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        int shape = mode >> 3, blend = mode >> 1 & 3;
+        int shape = mode >> 3 & 3, blend = mode >> 1 & 3;   // (its own bits: not the target's above)
         ia.topology = shape == LINES ? TOPOLOGY_LINES : shape == POINTS ? TOPOLOGY_POINTS : TOPOLOGY_TRIANGLES;
         VkPipelineViewportStateCreateInfo vps = {};             // (set at each draw)
         vps.sType = ST_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -278,7 +279,7 @@ static {
         VkPipelineDepthStencilStateCreateInfo dss = {};
         dss.sType = ST_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         dss.depthTestEnable = 1;
-        dss.depthWriteEnable = 1;
+        dss.depthWriteEnable = mode & 128 ? 0 : 1;   // (see_through: tested, not written)
         dss.depthCompareOp = COMPARE_LESS;
         dss.maxDepthBounds = 1;
         int dyn[2] = {DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR};

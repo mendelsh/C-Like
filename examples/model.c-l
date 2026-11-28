@@ -99,7 +99,8 @@ int main(int argc, char **argv) {
                                 shadow.map, shadow.to_map);
         for (size_t i = 0; i < m.parts.len && ok; i++) {
             model.Part *p = &m.parts[i];
-            light.Look look = {.color = p.base_color, .shine = 32};
+            light.Look look = {.color = p.base_color, .shine = 32,   // (a cut-out: its holes)
+                               .cutoff = p.look.alpha == gltf.MASK ? p.look.alpha_cutoff : 0};
             ok = gfx.draw_mesh_with(screen, &p.mesh, &cam, p.at(place), light.textured_shadowed, sun,
                                     cam.pos, look, p.base_texture, shadow.map, shadow.to_map);
         }

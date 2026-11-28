@@ -83,6 +83,7 @@ struct Target {
     uint32_t px[..];             // a picture's pixels (w * h), or empty
     gpu.Texture tex;             // a gpu.target (id 0: none)
     int w, h;                    // the picture's or the texture's size (a window's: its own)
+    bool blend;                  // its draws over what's behind by their alpha (gfx.blended)
 };
 
 /// Into window win's frame (win.show() puts it on the screen).
@@ -109,6 +110,16 @@ Target texture(gpu.Texture t) {
     g.w = (int)t.w;
     g.h = (int)t.h;
     return g;
+}
+
+/// t, its draws see-through: each pixel over what's behind it by its
+/// alpha (the paint function's .w), hidden by what's nearer but hiding
+/// nothing drawn after it (its depth not written). Draw them after the
+/// solid ones, the farthest first (glTF's BLEND: std/gfx/model's
+/// model.back_to_front).
+Target blended(Target t) {
+    t.blend = true;
+    return t;
 }
 
 /// Its width / height now (a window's changes with its size).
