@@ -1,0 +1,14 @@
+animation walk: 5 samplers, 5 channels, from 0 to 2 s; node 2's weights at first 0 0
+t -1.0: move  0.00  0.00, turn 0.000 1.000, size 1; cubic x 0.000; weights 0.00 0.00; 1 0 0 lands at   1.00   0.00   0.00
+t  0.0: move  0.00  0.00, turn 0.000 1.000, size 1; cubic x 0.000; weights 0.00 0.00; 1 0 0 lands at   1.00   0.00   0.00
+t  0.5: move  5.00  0.00, turn 0.383 0.924, size 1; cubic x 0.875; weights 0.50 0.25; 1 0 0 lands at   5.71   0.00  -0.71
+t  1.0: move 10.00  0.00, turn 0.707 0.707, size 2; cubic x 1.000; weights 1.00 0.50; 1 0 0 lands at  10.00   0.00  -2.00
+t  1.5: move 10.00 10.00, turn 0.924 0.383, size 2; cubic x 1.000; weights 0.50 0.75; 1 0 0 lands at   8.59  10.00  -1.41
+t  2.0: move 10.00 20.00, turn 1.000 0.000, size 3; cubic x 1.000; weights 0.00 1.00; 1 0 0 lands at   7.00  20.00   0.00
+t  3.0: move 10.00 20.00, turn 1.000 0.000, size 3; cubic x 1.000; weights 0.00 1.00; 1 0 0 lands at   7.00  20.00   0.00
+report:
+morph targets
+animation channels with no node or another path (KHR_animation_pointer?)
+bad 0: 0 gltf: an animation's weights don't fit its node's morph targets
+bad 1: 0 gltf: an animation sampler's key times going back
+bad 2: 0 gltf: an animation channel's sampler or node that isn't there

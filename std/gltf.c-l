@@ -30,15 +30,17 @@
 // images[k].bytes, PNG or JPEG, not decoded here: std/image). Nodes keep
 // their translation, rotation and scale (gltf.update(&m) after changing
 // them: the world matrices again); every scene's draws:
-// gltf.draws_of(&m, k).
+// gltf.draws_of(&m, k). Animations: gltf.animate(&m, k, t) poses the
+// nodes at t seconds (m.animations[k].start .. end; STEP, LINEAR: slerp
+// for rotations, CUBICSPLINE), then updates them.
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
 //
 // Checked: a file that requires an extension std/gltf hasn't is refused;
 // an accessor or index past its data is an error (m.why). What it reads
-// past is listed in m.report, a line each: animations, skins' joints,
-// morph targets, extensions it uses. All of a Model is in its arena and
+// past is listed in m.report, a line each: skins' joints, morph targets,
+// animation channels it can't apply, extensions it uses. All of a Model is in its arena and
 // its JSON's: m.free() frees them.
 #module gltf
 
@@ -200,6 +202,40 @@ struct Scene {
     const json.Value *json;
 };
 
+/// How an animation's keys are blended between (glTF's interpolation).
+enum Interp { STEP, LINEAR, CUBICSPLINE };
+
+/// What a channel moves on its node.
+enum Path { TRANSLATION, ROTATION, SCALE, WEIGHTS };
+
+/// An animation's sampler: its key times (seconds, rising) and values,
+/// comps floats each (3 translation and scale, 4 rotation, the morph
+/// targets' count for weights); CUBICSPLINE: three per key (in-tangent,
+/// value, out-tangent).
+struct Keys {
+    Interp interp;
+    float times[..];
+    float values[..];
+    size_t comps;
+};
+
+/// One channel: keys (into its animation's) moving node's path.
+struct Channel {
+    int node;
+    Path path;
+    int keys;
+};
+
+/// An animation: its channels, their keys, from start to end (seconds:
+/// its first key's time and its last's). gltf.animate(&m, k, t) poses it.
+struct Animation {
+    str.Str name;
+    Keys keys[..];
+    Channel channels[..];
+    float start, end;
+    const json.Value *json;
+};
+
 /// A mesh to draw, and where (a scene's nodes with a mesh).
 struct Draw {
     int mesh;
@@ -218,6 +254,7 @@ struct Model {
     Sampler samplers[..];
     Image images[..];
     Scene scenes[..];
+    Animation animations[..];
     int scene;                   // the default one (-1: none: every root node)
     Draw draws[..];              // the default scene's
     str.Str report;              // what it read past, a line each ("": nothing)
@@ -902,9 +939,14 @@ static {
                     for (size_t k = 0; k < 4; k++) n.local[c][k] = (float)mat.at(c * 4 + k).number(c == k ? 1 : 0);
                 }
             }
-            json.Value *w = nj.get("weights");
-            if (!w && n.mesh >= 0) w = r.root.get("meshes").at((size_t)n.mesh).get("weights");
+            json.Value *w = nj.get("weights"), *mj = r.root.get("meshes").at(n.mesh < 0 ? (size_t)-1 : (size_t)n.mesh);
+            if (!w) w = mj.get("weights");
             n.weights = numbers(r, w);
+            size_t targets = mj.get("primitives").at(0).get("targets").count();
+            if (!w && targets) {                 // (none given: zeros, one per morph target)
+                float *z = alloc(r, targets * sizeof(float));
+                if (z) n.weights = z[0..targets];
+            }
             json.Value *kids = nj.get("children");
             int *ks = alloc(r, kids.count() * sizeof(int));
             if (!ks) return;
@@ -961,6 +1003,130 @@ static {
         r.m.cameras = cs[0..cams.count()];
     }
 
+    void read_animations(Reader *r) {
+        Model *m = r.m;
+        json.Value *anims = r.root.get("animations");
+        Animation *as = alloc(r, anims.count() * sizeof(Animation));
+        if (!as) return;
+        for (size_t i = 0; i < anims.count() && !r.failed; i++) {
+            json.Value *aj = anims.at(i), *samplers = aj.get("samplers"), *channels = aj.get("channels");
+            Animation *a = &as[i];
+            a.name = keep(r, aj.get("name").string(""));
+            a.json = aj;
+            Keys *ks = alloc(r, samplers.count() * sizeof(Keys));
+            Channel *cs = alloc(r, channels.count() * sizeof(Channel));
+            if (!ks || !cs) return;
+            bool first = true;
+            for (size_t k = 0; k < samplers.count(); k++) {
+                json.Value *sj = samplers.at(k);
+                str.Str in = sj.get("interpolation").string("LINEAR");
+                ks[k].interp = str.eq(in, "STEP") ? STEP : str.eq(in, "CUBICSPLINE") ? CUBICSPLINE : LINEAR;
+                size_t nt, nv, tc, vc;
+                float t[..], v[..];
+                if (!floats(r, sj.get("input").integer(-1), 1, &t, &nt, &tc) ||
+                    !floats(r, sj.get("output").integer(-1), 0, &v, &nv, &vc)) {
+                    return;
+                }
+                size_t per = ks[k].interp == CUBICSPLINE ? 3 : 1;
+                if (!nt || v.len % (nt * per)) {
+                    fail(r, "an animation sampler's output doesn't fit its keys (input)");
+                    return;
+                }
+                for (size_t j = 1; j < nt; j++) {
+                    if (t[j] < t[j - 1]) {
+                        fail(r, "an animation sampler's key times going back");
+                        return;
+                    }
+                }
+                ks[k].times = t;
+                ks[k].values = v;
+                ks[k].comps = v.len / (nt * per);
+                if (first || t[0] < a.start) a.start = t[0];
+                if (first || t[nt - 1] > a.end) a.end = t[nt - 1];
+                first = false;
+            }
+            size_t nc = 0;
+            for (size_t k = 0; k < channels.count(); k++) {
+                json.Value *cj = channels.at(k), *tj = cj.get("target");
+                long long node = tj.get("node").integer(-1), smp = cj.get("sampler").integer(-1);
+                str.Str path = tj.get("path").string("");
+                if (smp < 0 || (size_t)smp >= samplers.count() || node < -1 || node >= (long long)m.nodes.len) {
+                    fail(r, "an animation channel's sampler or node that isn't there");
+                    return;
+                }
+                bool known = str.eq(path, "translation") || str.eq(path, "rotation") || str.eq(path, "scale") ||
+                             str.eq(path, "weights");
+                if (node < 0 || !known) {        // (KHR_animation_pointer's, say)
+                    note(r, "animation channels with no node or another path (KHR_animation_pointer?)");
+                    continue;
+                }
+                Channel c = {(int)node, str.eq(path, "translation") ? TRANSLATION : str.eq(path, "rotation") ? ROTATION :
+                                        str.eq(path, "scale") ? SCALE : WEIGHTS, (int)smp};
+                size_t want = c.path == ROTATION ? 4 : c.path == WEIGHTS ? m.nodes[(size_t)node].weights.len : 3;
+                if (ks[smp].comps != want) {
+                    fail(r, c.path == WEIGHTS ? "an animation's weights don't fit its node's morph targets" :
+                                                "an animation's values aren't a VEC3 (VEC4: rotation)");
+                    return;
+                }
+                if (m.nodes[(size_t)node].has_matrix && c.path != WEIGHTS) {
+                    note(r, "animation channels on a node with a matrix (glTF allows none: not applied)");
+                    continue;
+                }
+                cs[nc++] = c;
+            }
+            a.keys = ks[0..samplers.count()];
+            a.channels = cs[0..nc];
+        }
+        m.animations = as[0..anims.count()];
+    }
+
+    // Keys k's value at time t (comps floats) into out: before its first
+    // key the first, after its last the last.
+    void sample(const Keys *k, float t, float *out, bool rotation) {
+        size_t n = k.times.len, c = k.comps, i = 0;
+        bool cubic = k.interp == CUBICSPLINE;
+        const float *v = k.values.ptr;
+        #define VALUE(j) (v + ((cubic ? (j) * 3 + 1 : (j)) * c))
+        if (!n) return;
+        if (t <= k.times[0] || n == 1) {
+            mem.copy_bytes(out, VALUE(0), c * sizeof(float));
+            return;
+        }
+        if (t >= k.times[n - 1]) {
+            mem.copy_bytes(out, VALUE(n - 1), c * sizeof(float));
+            return;
+        }
+        size_t lo = 0, hi = n - 1;               // times[lo] <= t < times[hi]
+        while (hi - lo > 1) {
+            size_t mid = (lo + hi) / 2;
+            if (k.times[mid] <= t) lo = mid;
+            else hi = mid;
+        }
+        i = lo;
+        float td = k.times[i + 1] - k.times[i], s = td > 0 ? (t - k.times[i]) / td : 0;
+        const float *a = VALUE(i), *b = VALUE(i + 1);
+        if (k.interp == STEP) {
+            mem.copy_bytes(out, a, c * sizeof(float));
+        } else if (k.interp == LINEAR) {
+            if (rotation) {
+                vec.quat q = vec.slerp((vec.quat){a[0], a[1], a[2], a[3]}, (vec.quat){b[0], b[1], b[2], b[3]}, s);
+                for (int j = 0; j < 4; j++) out[j] = q[j];
+            } else {
+                for (size_t j = 0; j < c; j++) out[j] = a[j] + (b[j] - a[j]) * s;
+            }
+        } else {                                 // Hermite: the values and their tangents
+            const float *out_t = v + (i * 3 + 2) * c, *in_t = v + ((i + 1) * 3) * c;
+            float s2 = s * s, s3 = s2 * s;
+            float h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+            for (size_t j = 0; j < c; j++) out[j] = h00 * a[j] + h10 * td * out_t[j] + h01 * b[j] + h11 * td * in_t[j];
+            if (rotation) {
+                float len = math.sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+                for (int j = 0; j < 4 && len > 0; j++) out[j] /= len;
+            }
+        }
+        #undef VALUE
+    }
+
     void read_scenes(Reader *r) {
         Model *m = r.m;
         json.Value *scenes = r.root.get("scenes");
@@ -1007,6 +1173,30 @@ void update(Model *m) {
         if (m.nodes[i].parent < 0) place_node(m, i, vec.identity());
     }
     for (size_t i = 0; i < m.draws.len; i++) m.draws[i].world = m.nodes[(size_t)m.draws[i].node].world;
+}
+
+/// m posed by animation k at time t (seconds; before its start: its first
+/// keys, after its end: its last: a loop is the program's, fmod): the
+/// channels' nodes' translation, rotation, scale and morph weights, then
+/// gltf.update. Nodes it doesn't move keep theirs.
+void animate(Model *m, int k, float t) {
+    if (k < 0 || k >= (int)m.animations.len) return;
+    Animation *a = &m.animations[(size_t)k];
+    for (size_t i = 0; i < a.channels.len; i++) {
+        Channel *c = &a.channels[i];
+        Node *n = &m.nodes[(size_t)c.node];
+        Keys *ks = &a.keys[(size_t)c.keys];
+        float v[4];
+        if (c.path == WEIGHTS) {
+            sample(ks, t, n.weights.ptr, false);
+            continue;
+        }
+        sample(ks, t, v, c.path == ROTATION);
+        if (c.path == TRANSLATION) n.translation = (vec.vec3){v[0], v[1], v[2]};
+        if (c.path == ROTATION) n.rotation = (vec.quat){v[0], v[1], v[2], v[3]};
+        if (c.path == SCALE) n.scale = (vec.vec3){v[0], v[1], v[2]};
+    }
+    update(m);
 }
 
 /// Scene k's meshes to draw, and where (k -1: every root node's), in m's
@@ -1107,7 +1297,6 @@ Model read(const uint8_t bytes[..], const char *dir) {
         snprintf(msg, sizeof msg, "the extension %.*s", (int)(e.len < 80 ? e.len : 80), e.ptr);
         note(&r, msg);
     }
-    if (r.root.get("animations").count()) note(&r, "animations");
     if (r.root.get("skins").count()) note(&r, "skins (their joints)");
     read_buffers(&r);
     if (!r.failed) read_meshes(&r);
@@ -1116,6 +1305,7 @@ Model read(const uint8_t bytes[..], const char *dir) {
     if (!r.failed) read_cameras(&r);
     if (!r.failed) read_nodes(&r);
     if (!r.failed) read_scenes(&r);
+    if (!r.failed) read_animations(&r);
     if (!r.failed) m.report = keep(&r, r.report);
     r.report.free();
     if (r.failed) {

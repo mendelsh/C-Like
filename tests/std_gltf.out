@@ -25,7 +25,6 @@ quantized (shorts): mesh 1's part 1 pos[3] 100 100 -300
 node 0 moved to x 20: draw 0's origin at 20.00 2.00 0.00
 report:
 the extension EXT_not_read_here
-animations
 glb: ok 1, draws 2, index[5] 3, pos[3].y 1
 bad 0: 0 gltf: not glTF 2 (its asset.version: "1.0")
 bad 1: 0 gltf: it requires the extension KHR_draco_mesh_compression, which std/gltf hasn't
