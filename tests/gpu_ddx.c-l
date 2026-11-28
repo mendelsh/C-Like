@@ -1,0 +1,22 @@
+// needs: gpu
+// gpu.ddx / gpu.ddy in a pixel function (GLSL's dFdx, dFdy): uv changing by
+// 1/8 a pixel, across and down; 0 the other way; on the CPU 0.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+// uv changes by 1/8 a pixel across, 1/8 down: ddx(uv.x) * 8 * 255, ddy(uv.y) * 8 * 255
+vec.vec4 rate(Q q) { return (vec.vec4){gpu.ddx(q.uv.x) * 8, gpu.ddy(q.uv).y * 8, gpu.ddx(q.uv.y) * 8 + 0.5f, 1}; }
+int main(void) {
+    defer gpu.close();
+    uint32_t img[64];
+    if (!gpu.draw({8, 8}, img, 6, quad, {gpu.INDEX}, rate, {gpu.CORNER})) { printf("%s\n", gpu.why()); return 1; }
+    printf("ddx(u) %u (255), ddy(v) %u (255), ddx(v) %u (128: 0); on the CPU %g\n", img[20] & 255, img[20] >> 8 & 255,
+           img[20] >> 16 & 255, gpu.ddx(2.5f));
+    return 0;
+}

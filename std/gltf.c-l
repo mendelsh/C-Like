@@ -1,6 +1,6 @@
 // std/gltf: glTF 2.0 files (.glb, .gltf) to plain data: meshes as
 // arrays, nodes as world matrices, materials, images' bytes. No GPU
-// (std/gfx/gltf draws a model; tools use this alone).
+// (std/gfx/model draws a model; tools use this alone).
 //
 //     #import std/gltf
 //

@@ -1424,6 +1424,19 @@ static {
             b.add("cl_wait_group()");
             return;
         }
+        str.Str gname = m.tokens[name].text;
+        if (m.in_std && str.eq(m.module, "gpu") && (str.eq(gname, "ddx") || str.eq(gname, "ddy")) &&
+            args.len == 1) {                     // gpu.ddx(v): GLSL's dFdx (a pixel function's)
+            if (!g.pixel) {
+                gl_error(g, t.f, n.first, "gpu.ddx and gpu.ddy are for a gpu.draw's pixel function "
+                         "(its neighbor pixels' values)");
+                return;
+            }
+            b.add(str.eq(gname, "ddx") ? "dFdx(" : "dFdy(");
+            gl_expr(g, t, args[0], b);
+            b.push(')');
+            return;
+        }
         if (m.in_std && str.eq(m.module, "gpu") && str.eq(m.tokens[name].text, "sample") &&
             args.len == 2) {                     // gpu.sample(t, uv): a pixel function's by
             b.add(g.pixel ? "texture(" : "textureLod(");   // its pixels' rate (mipmaps), else level 0

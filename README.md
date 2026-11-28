@@ -275,6 +275,8 @@ gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0
 vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1
 gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set on a copy
 gpu.drop_texture(t);                               // gpu.sample works on the CPU too
+gpu.Texture m = gpu.mipmap(gpu.texture(px, w, h));  // its half sizes too: no shimmer drawn small
+gpu.ddx(c.uv); gpu.ddy(c.uv);                      // in a pixel function: the change to the next pixel
 gpu.Texture photo = gpu.texture(px, w, h, gpu.SRGB);   // sRGB colors: read linear (asked for)
 gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RGBA, SRGB, HALF: HDR): on the GPU,
 gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample)

@@ -507,3 +507,18 @@ vec.vec4 sample(Texture t, vec.vec2 uv) {
     vec.vec4 top = a + (b - a) * ax, bottom = c2 + (d - c2) * ax;
     return top + (bottom - top) * ay;
 }
+
+/// In a gpu.draw's pixel function: how much v changes from this pixel to
+/// the next one to the right (ddx) or down (ddy) (GLSL's dFdx, dFdy: a
+/// normal map's frame, a line's width in pixels). v a float or a vector.
+/// On the CPU (no pixels around): 0.
+[T] T ddx(T v) {
+    T zero = v - v;
+    return zero;
+}
+
+/// As ddx, down a row.
+[T] T ddy(T v) {
+    T zero = v - v;
+    return zero;
+}

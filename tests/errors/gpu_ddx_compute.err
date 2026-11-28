@@ -1,0 +1,2 @@
+tests/errors/gpu_ddx_compute.c-l:2:42: error: can't run on the GPU: gpu.ddx and gpu.ddy are for a gpu.draw's pixel function (its neighbor pixels' values)
+tests/errors/gpu_ddx_compute.c-l:3:43: note: on the GPU because of this gpu.run: bad

@@ -49,7 +49,7 @@ struct Part {
 struct Model {
     [Part]list.List parts;
     [gpu.Texture]list.List textures;   // the ones made (base_texture's), the white one first
-    str.Buf report;              // images it couldn't use, a line each
+    str.Buf report;                    // images it couldn't use, a line each
 };
 
 static {
