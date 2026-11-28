@@ -1,0 +1,126 @@
+// std/gfx/model: a glTF model (std/gltf's data) as std/gfx meshes, ready
+// to draw (std/gfx's bridge to a file format: std/gltf has no GPU, std/gfx
+// no file formats).
+//
+//     #import std/gltf
+//     #import std/gfx/model
+//
+//     gltf.Model g = gltf.load("duck.glb");        // keep g: the meshes are its arrays
+//     defer g.free();
+//     model.Model m = model.of(&g);                // each part: a gfx.Mesh, its world matrix
+//     defer m.free();
+//     m.store();                                   // kept on the GPU (each mesh once)
+//     gfx.Transform place = {.scale = {0.01f, 0.01f, 0.01f}};   // the whole model's
+//     for (size_t i = 0; i < m.parts.len; i++) {
+//         model.Part *p = &m.parts[i];
+//         light.Look look = {.color = p.base_color};
+//         gfx.draw_mesh_with(screen, &p.mesh, &cam, p.at(place), light.shade, suns, cam.pos, look);
+//     }
+//
+// A part is one primitive where a node of the default scene draws it (a
+// mesh drawn by two nodes: two parts, one mesh). Its mesh's arrays are
+// g's (no copy): g must stay until m is freed. The drawing (its paint
+// function, its look) is the program's: the bridge only gives what the
+// file says (base_color: its material's base color factor; material: its
+// index, -1 none).
+#module model
+
+#import std/gltf
+#import std/gfx
+#import std/vec
+#import std/list
+
+struct Part {
+    gfx.Mesh mesh;
+    vec.mat4 world;
+    int material;
+    vec.vec4 base_color;
+};
+
+struct Model {
+    [Part]list.List parts;
+};
+
+/// Model g's default scene as parts. m.parts is empty if g has none (or
+/// there is no memory).
+Model of(const gltf.Model *g) {
+    [Part]list.List parts = {};
+    for (size_t d = 0; d < g.draws.len; d++) {
+        gltf.Mesh *gm = &g.meshes[(size_t)g.draws[d].mesh];
+        for (size_t k = 0; k < gm.parts.len; k++) {
+            gltf.Primitive *p = &gm.parts[k];
+            Part part = {};
+            part.mesh.pos = p.pos;
+            part.mesh.normal = p.normal;
+            part.mesh.uv = p.uv;
+            part.mesh.color = p.color;
+            part.mesh.index = p.index;
+            part.world = g.draws[d].world;
+            part.material = p.material;
+            part.base_color = p.material >= 0 ? g.materials[(size_t)p.material].base_color :
+                                                (vec.vec4){1, 1, 1, 1};
+            parts.push(part);
+        }
+    }
+    Model m = {};
+    m.parts = parts;
+    return m;
+}
+
+/// Frees m (its meshes' copies on the GPU too; g's arrays stay g's).
+void free(Model *m) {
+    for (size_t i = 0; i < m.parts.len; i++) {
+        bool first = true;                       // (a mesh two parts share: dropped once)
+        for (size_t j = 0; j < i && first; j++) first = m.parts[j].mesh.pos.ptr != m.parts[i].mesh.pos.ptr;
+        if (first) m.parts[i].mesh.free();       // (owns nothing: drops its GPU copies)
+    }
+    m.parts.free();
+    *m = (Model){};
+}
+
+/// Keeps m's meshes on the GPU (each once). false (gfx.why()) if it can't.
+bool store(Model *m) {
+    for (size_t i = 0; i < m.parts.len; i++) {
+        bool first = true;
+        for (size_t j = 0; j < i && first; j++) {
+            if (m.parts[j].mesh.pos.ptr == m.parts[i].mesh.pos.ptr) {
+                m.parts[i].mesh.stored = m.parts[j].mesh.stored;
+                first = false;
+            }
+        }
+        if (first && !m.parts[i].mesh.store()) return false;
+    }
+    return true;
+}
+
+/// Part p where the whole model is placed by place: its Transform for
+/// gfx.draw_mesh / draw_mesh_with (the model's place, then the part's
+/// world matrix in it).
+[R] [vec.mat4]gfx.Transform at(const Part *p, [R]gfx.Transform place) {
+    [vec.mat4]gfx.Transform t = {};
+    t.turn = place.matrix() @ p.world;
+    return t;
+}
+
+/// The smallest box around m's parts (in the world, before a place), into
+/// *lo, *hi. false if m has no corners.
+bool bounds(const Model *m, vec.vec3 *lo, vec.vec3 *hi) {
+    bool any = false;
+    for (size_t i = 0; i < m.parts.len; i++) {
+        const Part *p = &m.parts[i];
+        for (size_t k = 0; k < p.mesh.pos.len; k++) {
+            vec.vec3 q = p.mesh.pos[k];
+            vec.vec4 w = p.world @ (vec.vec4){q.x, q.y, q.z, 1};
+            vec.vec3 v = {w.x, w.y, w.z};
+            if (!any) {
+                *lo = v;
+                *hi = v;
+                any = true;
+            } else {
+                *lo = vec.min(*lo, v);
+                *hi = vec.max(*hi, v);
+            }
+        }
+    }
+    return any;
+}

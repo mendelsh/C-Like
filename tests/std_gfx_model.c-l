@@ -1,0 +1,65 @@
+// needs: gpu
+// std/gfx/model, the bridge from std/gltf to std/gfx: a glTF made here
+// (one triangle mesh drawn by two nodes, one moved by a matrix; a
+// material's base color), its parts (two, sharing one mesh: stored once),
+// their bounds, drawn into a picture where the nodes put them.
+#import std/gltf
+#import std/gfx
+#import std/gfx/model
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+enum { W = 32, H = 16 };
+static uint32_t px[W * H];
+
+vec.vec4 flat(gfx.Corner c) { return c.color; }
+
+int main(void) {
+    // a triangle 0..1 (POSITION, base64 of 9 floats), red, drawn at x -1 and +1
+    const char *json =
+        "{\"asset\": {\"version\": \"2.0\"},"
+        " \"buffers\": [{\"byteLength\": 36, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 36}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}],"
+        " \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorFactor\": [1, 0, 0, 1]}}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0}]}],"
+        " \"nodes\": [{\"mesh\": 0, \"translation\": [-1.5, -0.5, 0]},"
+        "   {\"mesh\": 0, \"matrix\": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0.5,-0.5,0,1]}],"
+        " \"scenes\": [{\"nodes\": [0, 1]}]}";
+    gltf.Model g = gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
+    if (!g.ok) {
+        printf("%s\n", g.why);
+        return 1;
+    }
+    defer g.free();
+    defer gfx.close();
+    model.Model m = model.of(&g);
+    defer m.free();
+    printf("parts %zu, one mesh %d, base color %g %g %g\n", m.parts.len,
+           m.parts[0].mesh.pos.ptr == m.parts[1].mesh.pos.ptr, m.parts[0].base_color.x,
+           m.parts[0].base_color.y, m.parts[0].base_color.z);
+    vec.vec3 lo, hi;
+    model.bounds(&m, &lo, &hi);
+    printf("bounds %g %g %g .. %g %g %g\n", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+    if (!m.store()) printf("%s\n", gfx.why());
+    printf("stored %d %d\n", m.parts[0].mesh.stored, m.parts[1].mesh.stored);
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Camera cam = {.pos = {0, 0, 2}, .ortho = 1};
+    gfx.Transform place = {};
+    gfx.clear(pic, 0xff000000);
+    for (size_t i = 0; i < m.parts.len; i++) {
+        model.Part *p = &m.parts[i];
+        gfx.draw_mesh(pic, &p.mesh, &cam, p.at(place), p.base_color);
+    }
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) putchar(px[y * W + x] == 0xff0000ffu ? '#' : '.');
+        putchar('\n');
+    }
+    // the whole model moved by place: both parts with it
+    gfx.Transform up = {.pos = {0, 0.5f, 0}};
+    [vec.mat4]gfx.Transform both = m.parts[1].at(up);
+    vec.vec4 o = both.matrix() @ (vec.vec4){0, 0, 0, 1};
+    printf("part 1's origin, placed up: %g %g %g\n", o.x, o.y, o.z);
+    return 0;
+}

@@ -148,8 +148,9 @@ typedef vec.vec3 Angles;
 
 /// Where a mesh is in the world: moved by pos, turned by turn, scaled by
 /// scale (in that order backwards: scaled first). turn is a vec.quat
-/// (R = gfx.Angles: angles). {} is no move, no turn, size 1 (a quat or
-/// scale of zeros counts as none).
+/// (R = gfx.Angles: angles; R = vec.mat4: any matrix, a glTF node's). {}
+/// is no move, no turn, size 1 (a quat, matrix or scale of zeros counts as
+/// none).
 [R = vec.quat] struct Transform {
     vec.vec3 pos;
     R turn;
@@ -166,8 +167,14 @@ typedef vec.vec3 Angles;
     } else if (type.kind(R, vec.quat)) {
         q = t.turn;
         if (q.x == 0 && q.y == 0 && q.z == 0 && q.w == 0) q.w = 1;
+    } else if (type.kind(R, vec.mat4)) {         // any matrix (zeros: none)
+        vec.mat4 m = t.turn;
+        bool zero = true;
+        for (int c = 0; c < 4; c++) zero = zero && m[c].x == 0 && m[c].y == 0 && m[c].z == 0 && m[c].w == 0;
+        if (zero) m = vec.identity();
+        return vec.translate(t.pos) @ m @ vec.scale(k);
     } else {
-        _Static_assert(0, "gfx.Transform: its turn is a vec.quat or a gfx.Angles");
+        _Static_assert(0, "gfx.Transform: its turn is a vec.quat, a gfx.Angles or a vec.mat4");
         q = (vec.quat){0, 0, 0, 1};
     }
     return vec.translate(t.pos) @ vec.quat_mat4(q) @ vec.scale(k);
