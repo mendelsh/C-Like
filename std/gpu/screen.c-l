@@ -46,7 +46,7 @@ static {
         VkImageView views[MAX_PICTURES];
         VkFramebuffer fbs[2][MAX_PICTURES];   // [depth][picture] (made when first drawn so)
         bool shown[MAX_PICTURES];    // drawn and shown once (keep: its pixels are there)
-        VkImage depth;               // the draws' depth (one: each draw clears it)
+        VkImage depth;               // the draws' depth (one: a .keep draw loads it)
         VkDeviceMemory depth_mem;
         VkImageView depth_view;
         VkSemaphore got;             // this frame's picture is the GPU's
@@ -54,6 +54,7 @@ static {
         uint32_t image;              // this frame's picture
         bool acquired;               // (this frame has one)
         bool drawn;                  // a draw into it this frame
+        bool depth_drawn;            // ... with a depth (a .keep draw loads it then)
         bool stale;                  // its pictures are made again at the next frame
         Batch batch;                 // this frame's draws
     };
@@ -306,6 +307,7 @@ static {
         if (r) return fail_vk("the GPU didn't give the window's next picture", r);
         sc.acquired = true;
         sc.drawn = false;
+        sc.depth_drawn = false;
         State *st = state_of(&sc.batch);
         if (!st) return fail("no memory");
         st.runs.len = 0;
@@ -370,6 +372,15 @@ static {
 
     void screen_note_draw(void *screen) {
         ((Screen *)screen).drawn = true;
+    }
+
+    // Has a draw this frame left its depth (a .keep draw with one loads it)?
+    bool screen_depth_drawn(void *screen) {
+        return ((Screen *)screen).depth_drawn;
+    }
+
+    void screen_note_depth(void *screen) {
+        ((Screen *)screen).depth_drawn = true;
     }
 
 }

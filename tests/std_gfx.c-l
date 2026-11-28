@@ -1,7 +1,9 @@
 // needs: gpu
 // std/gfx: a cube from gfx.cube() drawn into a picture (head on, then
-// turned), a mesh written by hand (its own colors, no index), a Transform
-// by angles and by a quaternion (the same matrix), and the errors.
+// turned), a mesh written by hand (its own colors, no index), two meshes
+// in one picture (the nearer drawn first still hides the farther: the
+// depth is kept between draws), a Transform by angles and by a quaternion
+// (the same matrix), and the errors.
 #import std/gfx
 #import std/vec
 #import std/math
@@ -50,6 +52,14 @@ int main(void) {
     [gfx.Angles]gfx.Transform flat = {.pos = {0, 0, -1}, .turn = {0, 0, 0}, .scale = {1.5f, 1.5f, 1.5f}};
     gfx.clear(pic, 0xff000000);
     if (!gfx.draw_mesh(pic, &tri, &front, flat)) printf("%s\n", gfx.why());
+    show(px);
+
+    // two cubes, the near one drawn first: the far one stays behind it
+    gfx.Camera wide = {.pos = {0, 0, 4}};
+    gfx.Transform near = {.pos = {0.3f, 0, 1}}, behind = {.pos = {-0.3f, 0, -1}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh(pic, &cube, &wide, near, {1, 0, 0, 1});
+    gfx.draw_mesh(pic, &cube, &wide, behind, {0, 1, 0, 1});
     show(px);
 
     // angles and a quaternion for the same turn: the same matrix

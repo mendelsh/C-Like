@@ -206,6 +206,10 @@ static {
         uint32_t pic, w, h;
         uint32_t clear;              // (gpu.Draw's settings)
         bool keep, depth;
+        bool depth_load;             // the depth as the draws before it left it (keep):
+                                     // loaded, not cleared
+        bool depth_cached;           // dimage is pic_depth's (kept for the next draw there)
+        const void *px;              // the picture's pixels (its slice's first item)
         VkImage image;               // (while submitted: the picture there)
         VkDeviceMemory image_mem;
         VkImageView view;

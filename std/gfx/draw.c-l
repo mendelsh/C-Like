@@ -79,7 +79,7 @@ bool clear(Target t, uint32_t color) {
 /// (gfx.why() says why) if m's parts don't fit (each one per pos, an index
 /// within pos) or the GPU can't.
 [R] bool draw_mesh(Target t, const Mesh *m, const Camera *cam, [R]Transform tr,
-                   vec.vec4 color = (vec.vec4){1, 1, 1, 1}) {
+                   vec.vec4 color = {1, 1, 1, 1}) {
     why_text[0] = '\0';
     if (!target_ok(t)) return false;
     size_t n = m.pos.len;

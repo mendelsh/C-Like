@@ -1,0 +1,20 @@
+// A default value written as { } for a struct (or vector) parameter: the
+// call gets it with its type, (struct p){1, 2}, as a { } argument does.
+#import std/vec
+#include <stdio.h>
+
+struct p { int x, y; };
+
+int add(int k, struct p by = {1, 2});                    // a prototype's default
+int add(int k, struct p by) { return k + by.x * 10 + by.y; }
+
+float tint(float k, vec.vec4 c = {0.5f, 0.25f, 0, 1}) { return k * c.x + c.y; }
+
+[T] T pick(T a, struct p at = {.y = 7}, vec.vec2 v = {}) { return a + (T)at.y + (T)v.x; }
+
+int main(void) {
+    printf("%d %d\n", add(100), add(100, (struct p){3, 4}));
+    printf("%g %g\n", tint(2), tint(2, (vec.vec4){1, 0, 0, 1}));
+    printf("%d %g\n", pick(1), pick(1.5));
+    return 0;
+}

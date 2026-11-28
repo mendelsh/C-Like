@@ -37,10 +37,11 @@
 // Errors: draw_mesh is false, and gfx.why() says why (a part of the wrong
 // length, or the GPU's gpu.why()).
 //
+// Meshes drawn into one frame (or picture) hide each other by their depth
+// (gfx.clear starts it again).
+//
 // Not yet: lighting (the paint function is where it goes: a sub-module),
-// the depth shared by draws into one frame (std/gpu clears it at every
-// draw: meshes don't hide each other yet), meshes kept on the GPU
-// (copied at each draw now), textures, glTF.
+// meshes kept on the GPU (copied at each draw now), textures, glTF.
 #module gfx
 
 #import std/vec

@@ -262,7 +262,8 @@ Corner corner(size_t i, const vec.vec2 p[..], const vec.vec3 c[..]) { ... }
 vec.vec4 paint(Corner c) { ... }                   // its pixel's color (0 .. 1); c blended
 uint32_t img[w * h];                               // RGBA (0xAABBGGRR), row 0 the top
 gpu.draw({w, h}, img, n, corner, {gpu.INDEX, p, c}, paint, {gpu.CORNER});  // n / 3 triangles
-gpu.draw(..., (gpu.Draw){.clear = 0xff000000, .depth = true, .keep = false,
+gpu.draw(..., (gpu.Draw){.clear = 0xff000000, .depth = true, .keep = false,   // .keep: over what's
+                                                                              // there, its depth too
                          .blend = gpu.BLEND_ALPHA, .shape = gpu.LINES});      // settings (0: default)
 
 gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0: gpu.why())

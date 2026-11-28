@@ -29,7 +29,8 @@
 // Settings, an optional last part (gpu.c-l's Draw; zero: the default):
 //     gpu.draw(..., paint, {gpu.CORNER}, (gpu.Draw){.depth = true, .clear = 0xff202020});
 //     .clear   the color it starts with      .keep    draw over the picture as it is
-//     .depth   nearer (smaller z) hides farther (each draw: its own depth)
+//     .depth   nearer (smaller z) hides farther (with .keep: also what the draws
+//              before drew, in this frame or into this picture: their depth is kept)
 //     .blend   gpu.BLEND_ALPHA (over it by alpha), gpu.BLEND_ADD
 //     .shape   gpu.TRIANGLES, gpu.LINES (2 corners each), gpu.POINTS (a pixel each)
 // No index list: the corner function reads pos[idx[i]] itself.
@@ -48,7 +49,8 @@
 static {
 
     // The render passes (made the first time), by kind and the picture's
-    // format: kind 1 with a depth, 2 keeping the picture (drawn over: it
+    // format: kind 1 with a depth (8: as the draws before left it, loaded;
+    // else cleared; stored either way), 2 keeping the picture (drawn over: it
     // was copied there; else cleared), 4 a window's (its picture shown
     // after, not copied out; keep: as it was shown).
     struct Pass {
@@ -62,7 +64,7 @@ static {
         for (size_t i = 0; i < passes.len; i++) {
             if (passes[i].kind == kind && passes[i].format == format) return passes[i].pass;
         }
-        bool depth = kind & 1, keep = kind & 2, window = kind & 4;
+        bool depth = kind & 1, keep = kind & 2, window = kind & 4, depth_load = kind & 8;
         VkAttachmentDescription at[2] = {};
         at[0].format = format;
         at[0].samples = SAMPLES_1;
@@ -72,13 +74,13 @@ static {
         at[0].stencilStoreOp = STORE_DONT_CARE;
         at[0].initialLayout = !keep ? LAYOUT_UNDEFINED : window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_DST;
         at[0].finalLayout = window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_SRC;
-        at[1].format = depth_format;             // (the depth: cleared, not kept)
+        at[1].format = depth_format;             // (the depth: kept for the next draw there)
         at[1].samples = SAMPLES_1;
-        at[1].loadOp = LOAD_CLEAR;
-        at[1].storeOp = STORE_DONT_CARE;
+        at[1].loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
+        at[1].storeOp = STORE_STORE;
         at[1].stencilLoadOp = LOAD_DONT_CARE;
         at[1].stencilStoreOp = STORE_DONT_CARE;
-        at[1].initialLayout = LAYOUT_UNDEFINED;
+        at[1].initialLayout = depth_load ? LAYOUT_DEPTH_ATTACHMENT : LAYOUT_UNDEFINED;
         at[1].finalLayout = LAYOUT_DEPTH_ATTACHMENT;
         VkAttachmentReference ref = {0, LAYOUT_COLOR_ATTACHMENT};
         VkAttachmentReference dref = {1, LAYOUT_DEPTH_ATTACHMENT};
@@ -96,7 +98,8 @@ static {
         VkFlags writes = ACCESS_COLOR_WRITE | ACCESS_COLOR_READ |
                          (depth ? ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE : 0);
         VkSubpassDependency deps[2] = {
-            {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER, stages, ACCESS_TRANSFER_WRITE, writes, 0},
+            {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER, stages,
+             ACCESS_TRANSFER_WRITE | (depth ? ACCESS_DEPTH_WRITE : 0), writes, 0},
             {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, window ? PIPE_STAGE_BOTTOM : PIPE_STAGE_TRANSFER,
              ACCESS_COLOR_WRITE, window ? 0 : ACCESS_TRANSFER_READ, 0},
         };
@@ -321,8 +324,72 @@ static {
         return true;
     }
 
+    // The depth of the last picture drawn with one (px, w x h): kept, so a
+    // .keep draw into the same picture hides what was drawn before it.
+    // One replaced (another picture) waits in retired: a batch still
+    // going may draw with it (freed at close, or a few at a time after
+    // the queue is idle).
+    struct PicDepth {
+        const void *px;
+        uint32_t w, h;
+        bool ready;                  // a draw has left its depth there
+        VkImage image;
+        VkDeviceMemory mem;
+        VkImageView view;
+    };
+    PicDepth pic_depth;
+    [PicDepth]list.List retired;
+
+    void pic_depth_free(PicDepth *d) {
+        if (d.view) vkd.DestroyImageView(dev, d.view, NULL);
+        if (d.image) vkd.DestroyImage(dev, d.image, NULL);
+        if (d.mem) vk.FreeMemory(dev, d.mem, NULL);
+        *d = (PicDepth){};
+    }
+
+    // What close does to them (alive: the GPU too).
+    void pic_depth_close(bool alive) {
+        if (alive) {
+            pic_depth_free(&pic_depth);
+            for (size_t i = 0; i < retired.len; i++) pic_depth_free(&retired[i]);
+        }
+        pic_depth = (PicDepth){};
+        retired = list.free(retired);
+    }
+
+    // run's depth: the picture's kept one (loaded if keep and a draw left
+    // it), or a new one for this picture (ici: the picture's, its format
+    // and use changed here).
+    bool picture_depth(Run *run, VkImageCreateInfo *ici) {
+        PicDepth *d = &pic_depth;
+        if (!(d.image && d.px == run.px && d.w == run.w && d.h == run.h)) {
+            if (d.image) {
+                if (retired.len >= 8) {          // (none of them is in use once it's idle)
+                    vk.QueueWaitIdle(queue);
+                    for (size_t i = 0; i < retired.len; i++) pic_depth_free(&retired[i]);
+                    retired.len = 0;
+                }
+                retired.push(*d);
+            }
+            *d = (PicDepth){};
+            ici.format = depth_format;
+            ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+            if (!image_make(ici, ASPECT_DEPTH, &d.image, &d.mem, &d.view)) return false;
+            d.px = run.px;
+            d.w = run.w;
+            d.h = run.h;
+        }
+        run.depth_load = run.keep && d.ready;
+        d.ready = true;
+        run.dimage = d.image;
+        run.dimage_mem = d.mem;
+        run.dview = d.view;
+        run.depth_cached = true;
+        return true;
+    }
+
     // run's picture on the GPU: an image (in its own memory), its view, its
-    // depth's (depth), a framebuffer.
+    // depth's (depth: the picture's kept one), a framebuffer.
     bool picture_make(Run *run) {
         if (run.screen) return screen_target(run);  // (a window's picture: screen.c-l)
         VkImageCreateInfo ici = {};
@@ -338,11 +405,7 @@ static {
                     (run.keep ? IMAGE_USAGE_TRANSFER_DST : 0);
         ici.initialLayout = LAYOUT_UNDEFINED;
         if (!image_make(&ici, ASPECT_COLOR, &run.image, &run.image_mem, &run.view)) return false;
-        if (run.depth) {
-            ici.format = depth_format;
-            ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
-            if (!image_make(&ici, ASPECT_DEPTH, &run.dimage, &run.dimage_mem, &run.dview)) return false;
-        }
+        if (run.depth && !picture_depth(run, &ici)) return false;
         VkImageView views[2] = {run.view, run.dview};
         VkFramebufferCreateInfo fci = {};
         fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
@@ -372,10 +435,13 @@ static {
             if (run.view) vkd.DestroyImageView(dev, run.view, NULL);
             if (run.image) vkd.DestroyImage(dev, run.image, NULL);
             if (run.image_mem) vk.FreeMemory(dev, run.image_mem, NULL);
-            if (run.dview) vkd.DestroyImageView(dev, run.dview, NULL);
-            if (run.dimage) vkd.DestroyImage(dev, run.dimage, NULL);
-            if (run.dimage_mem) vk.FreeMemory(dev, run.dimage_mem, NULL);
+            if (!run.depth_cached) {             // (pic_depth's: kept)
+                if (run.dview) vkd.DestroyImageView(dev, run.dview, NULL);
+                if (run.dimage) vkd.DestroyImage(dev, run.dimage, NULL);
+                if (run.dimage_mem) vk.FreeMemory(dev, run.dimage_mem, NULL);
+            }
         }
+        run.depth_cached = false;
         run.dview = 0;
         run.dimage = 0;
         run.dimage_mem = 0;
@@ -416,7 +482,8 @@ static {
         clear[1].color[0] = 1;
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
-        rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0),
+        rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0) |
+                                 (run.depth && run.depth_load ? 8 : 0),
                                  run.screen ? screen_format(run) : FORMAT_RGBA8);
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
@@ -525,6 +592,8 @@ static {
         if (screen) {                            // (keep: what it showed, if it has)
             run.screen = screen;
             run.keep = d.keep && screen_drawn(screen);
+            run.depth_load = run.depth && d.keep && screen_depth_drawn(screen);   // (this frame's)
+            if (run.depth) screen_note_depth(screen);
             screen_note_draw(screen);
             st.runs.push(run);
             return true;
@@ -535,6 +604,7 @@ static {
         st.slots[(size_t)at].write = true;
         if (d.keep) st.slots[(size_t)at].read = true;      // (copied there first)
         run.pic = (uint32_t)at;
+        run.px = ((AnySlice *)pic).ptr;
         st.runs.push(run);
         return true;
     }

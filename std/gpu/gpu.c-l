@@ -90,7 +90,8 @@ typedef vec.vec4 Place;
 //     gpu.draw(..., paint, {gpu.CORNER}, (gpu.Draw){.depth = true, .clear = 0xff000000});
 struct Draw {
     uint32_t clear;              // the picture's color first (0xAABBGGRR; 0: black, see-through)
-    bool keep;                   // no clear: draw over the picture as it is
+    bool keep;                   // no clear: draw over the picture as it is (with .depth: its
+                                 // depth too, as the draws before left it)
     bool depth;                  // a nearer pixel hides a farther one (smaller z: nearer)
     int blend;                   // 0: the color as given; BLEND_ALPHA: over what is there by
                                  // its alpha; BLEND_ADD: added to it
@@ -210,10 +211,12 @@ void close(void) {
             if (pipes[i].module2) vk.DestroyShaderModule(dev, pipes[i].module2, NULL);
         }
         passes_close(true);
+        pic_depth_close(true);
         vk.DestroyCommandPool(dev, pool, NULL);
         vk.DestroyDevice(dev, NULL);
     }
     if (instance && vk.DestroyInstance) vk.DestroyInstance(instance, NULL);
+    pic_depth_close(false);                      // (freed above if the GPU was there)
     pipes = list.free(pipes);
     kept = list.free(kept);
     kept_bytes = 0;
