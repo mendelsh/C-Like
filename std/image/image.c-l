@@ -11,13 +11,17 @@
 //     ...
 //     mem.free(px.ptr);
 //
-//     uint32_t px[..] = image.read(bytes, &w, &h);       // PNG, BMP (by its first bytes)
+//     uint32_t px[..] = image.read(bytes, &w, &h);       // PNG, JPEG, BMP (by its first bytes)
 //     uint32_t px[..] = image.load_png("in.png", &w, &h); // ptr NULL: image.why() says why
 //
 // PNG: every color type and bit depth (gray, RGB, a palette, gray and
 // alpha, RGBA; 1 to 16 bits: 16-bit ones to 8), its transparency (tRNS),
 // interlaced (Adam7) ones; each chunk's CRC checked; its gamma and color
 // profile not used (the bytes as they are).
+//
+// JPEG (jpeg.c-l): baseline and progressive, gray, YCbCr, Adobe's RGB;
+// within 3 of libjpeg's pixels. Not: arithmetic coding, 12-bit, lossless,
+// CMYK.
 //
 // BMP: save_bmp writes 32 bits a pixel with its alpha (a BITMAPV4HEADER;
 // every system's viewers open it). load_bmp reads uncompressed 24- and
@@ -447,14 +451,15 @@ uint32_t[..] load_png(const char path[..], size_t *w, size_t *h) {
     return read_png(((const uint8_t *)data.ptr)[0..data.len], w, h);
 }
 
-/// An image file's bytes (PNG, BMP: by their first bytes) as pixels, as
-/// read_png.
+/// An image file's bytes (PNG, JPEG, BMP: by their first bytes) as
+/// pixels, as read_png.
 uint32_t[..] read(const uint8_t bytes[..], size_t *w, size_t *h) {
     if (bytes.len >= 8 && bytes[0] == 0x89 && bytes[1] == 'P') return read_png(bytes, w, h);
+    if (bytes.len >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) return read_jpeg(bytes, w, h);
     if (bytes.len >= 2 && bytes[0] == 'B' && bytes[1] == 'M') return read_bmp(bytes, w, h);
     *w = 0;
     *h = 0;
-    return fail("an image of a kind this doesn't read (PNG, BMP)");
+    return fail("an image of a kind this doesn't read (PNG, JPEG, BMP)");
 }
 
 /// The image file at path (PNG, BMP), as read.

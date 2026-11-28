@@ -1,0 +1,684 @@
+// std/image: JPEG (one module: the folder std/image, see image.c-l).
+//
+// Baseline and progressive, Huffman-coded, 8-bit (SOF0, SOF1, SOF2), with
+// restart markers; gray, YCbCr and (Adobe's APP14 says so) RGB; its
+// colors' halves and quarters (4:2:2, 4:2:0, ...) made whole with
+// libjpeg's smooth "fancy" filter (2:1 ones; others the nearest). Every
+// scan's coefficients are kept, then each block goes through an integer
+// IDCT (libjpeg's islow). Not read (image.why() says so): arithmetic
+// coding, lossless and 12-bit JPEGs, CMYK.
+#module image
+
+#import std/mem
+#import std/file
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    const uint8_t zigzag[64 + 16] = {
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+        63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,   // (past 63: k + r of a broken file)
+    };
+
+    // A Huffman table: its codes' first 9 bits (index: the bits; value:
+    // symbol << 4 | length, 0: a longer code), and for each length its
+    // largest code and where its symbols start.
+    struct JHuff {
+        uint16_t fast[512];
+        int32_t maxcode[18];
+        int32_t delta[17];       // symbol index = code + delta[length]
+        uint8_t values[256];
+        bool made;
+    };
+
+    struct JComp {
+        int id, h, v, tq, td, ta;
+        int dc_pred;
+        size_t bw, bh;           // its blocks across, down (to whole MCUs)
+        size_t w, h_px;          // its samples across, down (the image's, by its factors)
+        int16_t *coef;           // bw * bh blocks of 64
+        uint8_t *plane;          // bw * 8 by bh * 8 samples
+    };
+
+    struct Jpeg {
+        const uint8_t *p, *end;
+        uint32_t buf;            // bits taken in (the next one the highest)
+        int count;
+        int marker;              // a marker met in the entropy data (0: none)
+        uint16_t q[4][64];
+        bool q_made[4];
+        JHuff dc[4], ac[4];
+        JComp comp[4];
+        int ncomp;
+        int hmax, vmax;
+        size_t mcux, mcuy;
+        uint32_t w, h;
+        bool progressive;
+        int ss, se, ah, al;
+        int eob_run;
+        int restart, adobe;      // the restart interval; Adobe's transform (-1: none)
+        int order[4], nscan;
+        bool frame;
+        char why[120];
+    };
+
+    bool jfail(Jpeg *j, const char *what) {
+        if (!j.why[0]) snprintf(j.why, sizeof j.why, "a JPEG: %s", what);
+        return false;
+    }
+
+    uint32_t be16(const uint8_t *p) {
+        return (uint32_t)p[0] << 8 | p[1];
+    }
+
+    void fill(Jpeg *j) {
+        while (j.count <= 24) {
+            uint32_t b = 0;
+            if (!j.marker && j.p < j.end) {
+                b = *j.p++;
+                if (b == 0xff) {
+                    uint32_t c = j.p < j.end ? *j.p : 0;
+                    while (c == 0xff && j.p < j.end) c = *++j.p;      // (fill bytes)
+                    if (c == 0) {
+                        j.p++;                   // 0xff 0x00: a 0xff byte
+                    } else {
+                        j.marker = (int)c;       // a marker: no more bits (zeros)
+                        j.p++;
+                        b = 0;
+                    }
+                }
+            }
+            j.buf |= b << (24 - j.count);
+            j.count += 8;
+        }
+    }
+
+    inline int jbits(Jpeg *j, int n) {
+        if (!n) return 0;
+        if (j.count < n) fill(j);
+        uint32_t v = j.buf >> (32 - n);
+        j.buf <<= n;
+        j.count -= n;
+        return (int)v;
+    }
+
+    inline int jbit(Jpeg *j) {
+        return jbits(j, 1);
+    }
+
+    // n bits as a signed value (JPEG's: a top bit 0 is negative).
+    inline int extend(Jpeg *j, int n) {
+        if (!n) return 0;
+        int v = jbits(j, n);
+        return v < (1 << (n - 1)) ? v - (1 << n) + 1 : v;
+    }
+
+    bool huff_make(JHuff *t, const uint8_t *counts, const uint8_t *values, int total) {
+        memset(t.fast, 0, sizeof t.fast);
+        memcpy(t.values, values, (size_t)total);
+        int code = 0, k = 0;
+        for (int l = 1; l <= 16; l++) {
+            t.delta[l] = k - code;
+            for (int i = 0; i < counts[l - 1]; i++, k++, code++) {
+                if (l <= 9) {
+                    int first = code << (9 - l), n = 1 << (9 - l);
+                    for (int e = 0; e < n; e++) t.fast[first + e] = (uint16_t)(values[k] << 4 | l);
+                }
+            }
+            if (code > (1 << l)) return false;   // (more codes than the length has)
+            t.maxcode[l] = code << (16 - l);     // (the codes of length l are below it, at 16 bits)
+            code <<= 1;
+        }
+        t.maxcode[17] = 0x7fffffff;
+        t.made = true;
+        return true;
+    }
+
+    int jdecode(Jpeg *j, const JHuff *t) {
+        if (j.count < 16) fill(j);
+        uint16_t f = t.fast[j.buf >> 23];
+        if (f) {
+            int l = f & 15;
+            j.buf <<= l;
+            j.count -= l;
+            return f >> 4;
+        }
+        uint32_t top = j.buf >> 16;              // (a longer code: its length by maxcode)
+        int l = 10;
+        while (l <= 16 && (int32_t)top >= t.maxcode[l]) l++;
+        if (l > 16) return -1;
+        int code = (int)(top >> (16 - l));
+        j.buf <<= l;
+        j.count -= l;
+        int idx = code + t.delta[l];
+        return idx >= 0 && idx < 256 ? t.values[idx] : -1;
+    }
+
+    // One block's coefficients (a baseline or a first scan of them).
+    bool block_first(Jpeg *j, JComp *c, int16_t *co, bool dc_only, bool ac_only) {
+        if (!ac_only) {                          // DC: its difference from the last one
+            if (j.ah) {                          // (a refinement: one more bit)
+                if (jbit(j)) co[0] = (int16_t)(co[0] | (1 << j.al));
+            } else {
+                int t = jdecode(j, &j.dc[c.td]);
+                if (t < 0 || t > 16) return jfail(j, "a DC code that isn't one");
+                c.dc_pred += extend(j, t);
+                co[0] = (int16_t)(c.dc_pred * (1 << j.al));
+            }
+            if (dc_only) return true;
+        }
+        int k = j.progressive ? j.ss : 1, end = j.progressive ? j.se : 63;
+        if (j.eob_run) {
+            j.eob_run--;
+            return true;
+        }
+        while (k <= end) {
+            int rs = jdecode(j, &j.ac[c.ta]);
+            if (rs < 0) return jfail(j, "an AC code that isn't one");
+            int r = rs >> 4, s = rs & 15;
+            if (!s) {
+                if (r < 15) {                    // the end of the block (a run of them)
+                    if (j.progressive) {
+                        j.eob_run = (1 << r) - 1;
+                        if (r) j.eob_run += jbits(j, r);
+                    }
+                    break;
+                }
+                k += 16;                         // sixteen zeros
+                continue;
+            }
+            k += r;
+            if (k > 63) return jfail(j, "an AC coefficient past the block");
+            co[zigzag[k]] = (int16_t)(extend(j, s) * (1 << j.al));
+            k++;
+        }
+        return true;
+    }
+
+    // A progressive AC refinement scan's block (libjpeg's decode_mcu_AC_refine).
+    bool block_refine(Jpeg *j, JComp *c, int16_t *co) {
+        int p1 = 1 << j.al, m1 = -p1;
+        int k = j.ss;
+        if (!j.eob_run) {
+            for (; k <= j.se; k++) {
+                int rs = jdecode(j, &j.ac[c.ta]);
+                if (rs < 0) return jfail(j, "an AC code that isn't one");
+                int r = rs >> 4, s = rs & 15, value = 0;
+                if (s) {
+                    if (s != 1) return jfail(j, "a refinement coefficient that isn't one bit");
+                    value = jbit(j) ? p1 : m1;
+                } else if (r != 15) {
+                    j.eob_run = 1 << r;
+                    if (r) j.eob_run += jbits(j, r);
+                    break;
+                }
+                do {                             // past r zeros (refining the nonzero ones)
+                    int16_t *cp = &co[zigzag[k]];
+                    if (*cp) {
+                        if (jbit(j) && (*cp & p1) == 0) *cp = (int16_t)(*cp + (*cp >= 0 ? p1 : m1));
+                    } else {
+                        if (--r < 0) break;
+                    }
+                    k++;
+                } while (k <= j.se);
+                if (value && k <= 63) co[zigzag[k]] = (int16_t)value;
+            }
+        }
+        if (j.eob_run > 0) {                     // the rest: only the nonzero ones refined
+            for (; k <= j.se; k++) {
+                int16_t *cp = &co[zigzag[k]];
+                if (*cp && jbit(j) && (*cp & p1) == 0) *cp = (int16_t)(*cp + (*cp >= 0 ? p1 : m1));
+            }
+            j.eob_run--;
+        }
+        return true;
+    }
+
+    // At a restart: the RSTn marker, then all starts again.
+    bool restart_at(Jpeg *j) {
+        if (!j.marker) {                         // (the bits left are padding: on to the marker)
+            j.buf = 0;
+            j.count = 0;
+            fill(j);
+        }
+        if (j.marker < 0xd0 || j.marker > 0xd7) return jfail(j, "a restart marker missing");
+        j.marker = 0;
+        j.buf = 0;
+        j.count = 0;
+        j.eob_run = 0;
+        for (int i = 0; i < j.ncomp; i++) j.comp[i].dc_pred = 0;
+        return true;
+    }
+
+    bool block_of(Jpeg *j, JComp *c, size_t bx, size_t by) {
+        int16_t *co = c.coef + (by * c.bw + bx) * 64;
+        if (!j.progressive) return block_first(j, c, co, false, false);
+        if (j.ss == 0) return block_first(j, c, co, true, false);
+        if (j.ah) return block_refine(j, c, co);
+        return block_first(j, c, co, false, true);
+    }
+
+    // A scan's entropy data (after its SOS), to its end.
+    bool scan(Jpeg *j) {
+        j.buf = 0;
+        j.count = 0;
+        j.marker = 0;
+        j.eob_run = 0;
+        for (int i = 0; i < j.ncomp; i++) j.comp[i].dc_pred = 0;
+        int todo = j.restart ? j.restart : 0x7fffffff;
+        if (j.nscan == 1) {                      // one component: its own blocks, in order
+            JComp *c = &j.comp[j.order[0]];
+            size_t bw = (c.w + 7) / 8, bh = (c.h_px + 7) / 8;
+            for (size_t by = 0; by < bh; by++) {
+                for (size_t bx = 0; bx < bw; bx++) {
+                    if (!block_of(j, c, bx, by)) return false;
+                    if (--todo <= 0 && (bx + 1 < bw || by + 1 < bh)) {
+                        if (!restart_at(j)) return false;
+                        todo = j.restart;
+                    }
+                }
+            }
+        } else {                                 // MCUs: each component's h x v blocks
+            for (size_t my = 0; my < j.mcuy; my++) {
+                for (size_t mx = 0; mx < j.mcux; mx++) {
+                    for (int s = 0; s < j.nscan; s++) {
+                        JComp *c = &j.comp[j.order[s]];
+                        for (int y = 0; y < c.v; y++) {
+                            for (int x = 0; x < c.h; x++) {
+                                if (!block_of(j, c, mx * (size_t)c.h + (size_t)x, my * (size_t)c.v + (size_t)y)) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    if (--todo <= 0 && (mx + 1 < j.mcux || my + 1 < j.mcuy)) {
+                        if (!restart_at(j)) return false;
+                        todo = j.restart;
+                    }
+                }
+            }
+        }
+        // past the data to the next marker
+        if (!j.marker) {
+            while (j.p + 1 < j.end && !(j.p[0] == 0xff && j.p[1] != 0 && (j.p[1] < 0xd0 || j.p[1] > 0xd7))) j.p++;
+        } else {
+            j.p -= 2;                            // (the marker met: read it as one)
+        }
+        return true;
+    }
+
+    // libjpeg's islow IDCT (12-bit fixed point), then +128 and clamped.
+    #define F2F(x) ((int)((x) * 4096 + 0.5))
+    #define IDCT_1D(s0, s1, s2, s3, s4, s5, s6, s7)                                          \
+        int t0, t1, t2, t3, p1, p2, p3, p4, p5, x0, x1, x2, x3;                               \
+        p2 = s2;                                                                              \
+        p3 = s6;                                                                              \
+        p1 = (p2 + p3) * F2F(0.5411961f);                                                     \
+        t2 = p1 + p3 * F2F(-1.847759065f);                                                    \
+        t3 = p1 + p2 * F2F(0.765366865f);                                                     \
+        p2 = s0;                                                                              \
+        p3 = s4;                                                                              \
+        t0 = (p2 + p3) * 4096;                                                                \
+        t1 = (p2 - p3) * 4096;                                                                \
+        x0 = t0 + t3;                                                                         \
+        x3 = t0 - t3;                                                                         \
+        x1 = t1 + t2;                                                                         \
+        x2 = t1 - t2;                                                                         \
+        t0 = s7;                                                                              \
+        t1 = s5;                                                                              \
+        t2 = s3;                                                                              \
+        t3 = s1;                                                                              \
+        p3 = t0 + t2;                                                                         \
+        p4 = t1 + t3;                                                                         \
+        p1 = t0 + t3;                                                                         \
+        p2 = t1 + t2;                                                                         \
+        p5 = (p3 + p4) * F2F(1.175875602f);                                                   \
+        t0 = t0 * F2F(0.298631336f);                                                          \
+        t1 = t1 * F2F(2.053119869f);                                                          \
+        t2 = t2 * F2F(3.072711026f);                                                          \
+        t3 = t3 * F2F(1.501321110f);                                                          \
+        p1 = p5 + p1 * F2F(-0.899976223f);                                                    \
+        p2 = p5 + p2 * F2F(-2.562915447f);                                                    \
+        p3 = p3 * F2F(-1.961570560f);                                                         \
+        p4 = p4 * F2F(-0.390180644f);                                                         \
+        t3 += p1 + p4;                                                                        \
+        t2 += p2 + p3;                                                                        \
+        t1 += p2 + p4;                                                                        \
+        t0 += p1 + p3;
+
+    inline uint8_t clamp8(int x) {
+        return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x);
+    }
+
+    void idct(const int16_t *in, const uint16_t *q, uint8_t *out, size_t stride) {
+        int v[64];
+        for (int i = 0; i < 8; i++) {            // columns
+            const int16_t *d = in + i;
+            int dq[8];
+            for (int k = 0; k < 8; k++) dq[k] = d[k * 8] * q[k * 8 + i];
+            if (!dq[1] && !dq[2] && !dq[3] && !dq[4] && !dq[5] && !dq[6] && !dq[7]) {
+                int dc = dq[0] * 4;              // (no AC: all the DC)
+                for (int k = 0; k < 8; k++) v[k * 8 + i] = dc;
+                continue;
+            }
+            IDCT_1D(dq[0], dq[1], dq[2], dq[3], dq[4], dq[5], dq[6], dq[7])
+            x0 += 512;
+            x1 += 512;
+            x2 += 512;
+            x3 += 512;
+            v[0 * 8 + i] = (x0 + t3) >> 10;
+            v[7 * 8 + i] = (x0 - t3) >> 10;
+            v[1 * 8 + i] = (x1 + t2) >> 10;
+            v[6 * 8 + i] = (x1 - t2) >> 10;
+            v[2 * 8 + i] = (x2 + t1) >> 10;
+            v[5 * 8 + i] = (x2 - t1) >> 10;
+            v[3 * 8 + i] = (x3 + t0) >> 10;
+            v[4 * 8 + i] = (x3 - t0) >> 10;
+        }
+        for (int i = 0; i < 8; i++, out += stride) {   // rows
+            int *s = v + i * 8;
+            IDCT_1D(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7])
+            x0 += 65536 + (128 << 17);           // (rounding, and +128)
+            x1 += 65536 + (128 << 17);
+            x2 += 65536 + (128 << 17);
+            x3 += 65536 + (128 << 17);
+            out[0] = clamp8((x0 + t3) >> 17);
+            out[7] = clamp8((x0 - t3) >> 17);
+            out[1] = clamp8((x1 + t2) >> 17);
+            out[6] = clamp8((x1 - t2) >> 17);
+            out[2] = clamp8((x2 + t1) >> 17);
+            out[5] = clamp8((x2 - t1) >> 17);
+            out[3] = clamp8((x3 + t0) >> 17);
+            out[4] = clamp8((x3 - t0) >> 17);
+        }
+    }
+
+    // Component c's sample for pixel (x, y) row by row (its plane made
+    // whole: 2:1 the smooth way, else the nearest): one row into row[w].
+    void upsample_row(const Jpeg *j, const JComp *c, size_t y, uint8_t *row) {
+        size_t pw = c.bw * 8, w = j.w;
+        int fx = j.hmax / c.h, fy = j.vmax / c.v;
+        if (fx == 1 && fy == 1) {
+            memcpy(row, c.plane + y * pw, w);
+            return;
+        }
+        // its rows around y (the nearer weighs 3, the other 1: libjpeg's v2)
+        const uint8_t *near_row, *far_row;
+        size_t cy = y / (size_t)fy;
+        if (fy == 2) {
+            size_t other = y % 2 ? (cy + 1 < c.h_px ? cy + 1 : cy) : (cy ? cy - 1 : 0);
+            near_row = c.plane + cy * pw;
+            far_row = c.plane + other * pw;
+        } else {
+            near_row = far_row = c.plane + cy * pw;
+        }
+        if (fx == 2) {                           // h2: 3/4 the nearer column, 1/4 the other
+            size_t cw = c.w;
+            for (size_t x = 0; x < w; x++) {     // (libjpeg's rounding: even and odd columns differ)
+                size_t cx = x / 2, ox = x % 2 ? (cx + 1 < cw ? cx + 1 : cx) : (cx ? cx - 1 : 0);
+                if (fy == 2) {
+                    int a = 3 * near_row[cx] + far_row[cx], b = 3 * near_row[ox] + far_row[ox];
+                    row[x] = (uint8_t)((3 * a + b + (x % 2 ? 7 : 8)) >> 4);
+                } else {
+                    row[x] = (uint8_t)((3 * near_row[cx] + near_row[ox] + (x % 2 ? 2 : 1)) >> 2);
+                }
+            }
+        } else if (fx == 1 && fy == 2) {
+            for (size_t x = 0; x < w; x++) row[x] = (uint8_t)((3 * near_row[x] + far_row[x] + 2) >> 2);
+        } else {                                 // (others: the nearest)
+            for (size_t x = 0; x < w; x++) row[x] = near_row[x / (size_t)fx];
+        }
+    }
+
+    bool frame_of(Jpeg *j, const uint8_t *d, size_t len) {
+        if (len < 6) return jfail(j, "a frame header cut short");
+        if (d[0] != 8) return jfail(j, "not 8-bit (12-bit JPEGs aren't read)");
+        j.h = be16(d + 1);
+        j.w = be16(d + 3);
+        j.ncomp = d[5];
+        if (!j.w || !j.h) return jfail(j, "a size of 0 (or one in a DNL marker: not read)");
+        if ((size_t)j.w * j.h > MAX_PIXELS) return jfail(j, "too big");
+        if (j.ncomp != 1 && j.ncomp != 3) return jfail(j, j.ncomp == 4 ? "CMYK (not read)" : "not 1 or 3 components");
+        if (len < 6 + 3 * (size_t)j.ncomp) return jfail(j, "a frame header cut short");
+        j.hmax = j.vmax = 1;
+        for (int i = 0; i < j.ncomp; i++) {
+            JComp *c = &j.comp[i];
+            c.id = d[6 + 3 * i];
+            c.h = d[7 + 3 * i] >> 4;
+            c.v = d[7 + 3 * i] & 15;
+            c.tq = d[8 + 3 * i];
+            if (c.h < 1 || c.h > 4 || c.v < 1 || c.v > 4 || c.tq > 3) return jfail(j, "a component's factors or table that aren't ones");
+            if (c.h > j.hmax) j.hmax = c.h;
+            if (c.v > j.vmax) j.vmax = c.v;
+        }
+        j.mcux = (j.w + 8 * (size_t)j.hmax - 1) / (8 * (size_t)j.hmax);
+        j.mcuy = (j.h + 8 * (size_t)j.vmax - 1) / (8 * (size_t)j.vmax);
+        for (int i = 0; i < j.ncomp; i++) {
+            JComp *c = &j.comp[i];
+            if (j.hmax % c.h || j.vmax % c.v) return jfail(j, "factors that don't divide (not read)");
+            c.bw = j.mcux * (size_t)c.h;
+            c.bh = j.mcuy * (size_t)c.v;
+            c.w = (j.w * (size_t)c.h + (size_t)j.hmax - 1) / (size_t)j.hmax;
+            c.h_px = (j.h * (size_t)c.v + (size_t)j.vmax - 1) / (size_t)j.vmax;
+            c.coef = mem.zero(c.bw * c.bh * 64);
+            if (!c.coef) return jfail(j, "no memory");
+        }
+        j.frame = true;
+        return true;
+    }
+
+    void jpeg_free(Jpeg *j) {
+        for (int i = 0; i < 4; i++) {
+            mem.free(j.comp[i].coef);
+            mem.free(j.comp[i].plane);
+        }
+    }
+
+}
+
+/// A JPEG file's bytes as pixels (from the top, 0xAABBGGRR, opaque); *w,
+/// *h its size. ptr NULL (and *w, *h 0) if it can't (image.why()). Free it
+/// with mem.free(px.ptr).
+uint32_t[..] read_jpeg(const uint8_t bytes[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    if (bytes.len < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) return fail("not a JPEG (its first bytes)");
+    Jpeg *j = mem.zero(1);
+    if (!j) return fail("no memory");
+    defer {
+        jpeg_free(j);
+        mem.free(j);
+    }
+    j.adobe = -1;
+    j.p = bytes.ptr + 2;
+    j.end = bytes.ptr + bytes.len;
+    bool done = false;
+    while (!done && !j.why[0]) {
+        while (j.p < j.end && *j.p != 0xff) j.p++;     // (to a marker)
+        while (j.p < j.end && *j.p == 0xff) j.p++;
+        if (j.p >= j.end) {
+            if (!j.frame) jfail(j, "no image in it");
+            break;                               // (no EOI: what was read is kept)
+        }
+        int m = *j.p++;
+        if (m == 0xd9) {                         // EOI
+            done = true;
+            break;
+        }
+        if (m >= 0xd0 && m <= 0xd7) continue;    // (a stray RSTn)
+        if (j.p + 2 > j.end) {
+            jfail(j, "cut short");
+            break;
+        }
+        size_t len = be16(j.p);
+        if (len < 2 || len > (size_t)(j.end - j.p)) {
+            jfail(j, "a segment past the file's end");
+            break;
+        }
+        const uint8_t *d = j.p + 2;
+        size_t n = len - 2;
+        j.p += len;
+        if (m == 0xdb) {                         // DQT: quantization tables
+            size_t at = 0;
+            while (at < n) {
+                int pq = d[at] >> 4, tq = d[at] & 15;
+                size_t size = pq ? 128 : 64;
+                if (tq > 3 || at + 1 + size > n) {
+                    jfail(j, "a quantization table that isn't one");
+                    break;
+                }
+                for (int k = 0; k < 64; k++) {
+                    j.q[tq][zigzag[k]] = (uint16_t)(pq ? be16(d + at + 1 + 2 * k) : d[at + 1 + k]);
+                }
+                j.q_made[tq] = true;
+                at += 1 + size;
+            }
+        } else if (m == 0xc4) {                  // DHT: Huffman tables
+            size_t at = 0;
+            while (at + 17 <= n) {
+                int tc = d[at] >> 4, th = d[at] & 15, total = 0;
+                for (int i = 0; i < 16; i++) total += d[at + 1 + (size_t)i];
+                if (tc > 1 || th > 3 || total > 256 || at + 17 + (size_t)total > n ||
+                    !huff_make(tc ? &j.ac[th] : &j.dc[th], d + at + 1, d + at + 17, total)) {
+                    jfail(j, "a Huffman table that isn't one");
+                    break;
+                }
+                at += 17 + (size_t)total;
+            }
+        } else if (m == 0xc0 || m == 0xc1 || m == 0xc2) {   // SOF: baseline, extended, progressive
+            if (j.frame) {
+                jfail(j, "two frames");
+                break;
+            }
+            j.progressive = m == 0xc2;
+            frame_of(j, d, n);
+        } else if (m >= 0xc3 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc) {
+            jfail(j, m == 0xc3 || m == 0xc7 || m == 0xcb || m == 0xcf ? "lossless (not read)" :
+                     "arithmetic coded or hierarchical (not read)");
+        } else if (m == 0xdd) {                  // DRI
+            if (n >= 2) j.restart = (int)be16(d);
+        } else if (m == 0xee) {                  // APP14: Adobe's color transform
+            if (n >= 12 && !memcmp(d, "Adobe", 5)) j.adobe = d[11];
+        } else if (m == 0xda) {                  // SOS: a scan
+            if (!j.frame) {
+                jfail(j, "a scan before its frame");
+                break;
+            }
+            if (n < 1 || n < 1 + 2 * (size_t)d[0] + 3) {
+                jfail(j, "a scan header cut short");
+                break;
+            }
+            j.nscan = d[0];
+            if (j.nscan < 1 || j.nscan > j.ncomp) {
+                jfail(j, "a scan's components that aren't ones");
+                break;
+            }
+            for (int s = 0; s < j.nscan; s++) {
+                int id = d[1 + 2 * s], found = -1;
+                for (int i = 0; i < j.ncomp; i++) {
+                    if (j.comp[i].id == id) found = i;
+                }
+                if (found < 0) {
+                    jfail(j, "a scan's component that the frame hasn't");
+                    break;
+                }
+                j.order[s] = found;
+                j.comp[found].td = d[2 + 2 * s] >> 4;
+                j.comp[found].ta = d[2 + 2 * s] & 15;
+                if (j.comp[found].td > 3 || j.comp[found].ta > 3) jfail(j, "a scan's table that isn't one");
+            }
+            size_t at = 1 + 2 * (size_t)j.nscan;
+            j.ss = d[at];
+            j.se = d[at + 1];
+            j.ah = d[at + 2] >> 4;
+            j.al = d[at + 2] & 15;
+            if (j.progressive) {
+                if (j.ss > j.se || j.se > 63 || (j.ss == 0 && j.se != 0) || (j.ss && j.nscan != 1) || j.al > 13) {
+                    jfail(j, "a progressive scan's range that isn't one");
+                    break;
+                }
+            } else {
+                j.ss = 0;
+                j.se = 63;
+                j.ah = j.al = 0;
+            }
+            for (int s = 0; s < j.nscan && !j.why[0]; s++) {    // its tables must be there
+                JComp *c = &j.comp[j.order[s]];
+                bool dc = j.ss == 0 && !j.ah, ac = j.se > 0;
+                if ((dc && !j.dc[c.td].made) || (ac && !j.ac[c.ta].made)) jfail(j, "a scan with no Huffman table");
+            }
+            if (!j.why[0]) scan(j);
+        }
+        // (APPn, COM, others: passed over)
+    }
+    if (j.why[0]) {
+        snprintf(why_text, sizeof why_text, "image: %s", j.why);
+        return (uint32_t[..]){};
+    }
+    if (!j.frame) return fail("a JPEG with no frame");
+    for (int i = 0; i < j.ncomp; i++) {          // each block to samples
+        JComp *c = &j.comp[i];
+        if (!j.q_made[c.tq]) return fail("a JPEG with no quantization table for a component");
+        c.plane = mem.alloc(c.bw * 8 * c.bh * 8);
+        if (!c.plane) return fail("no memory");
+        size_t pw = c.bw * 8;
+        for (size_t by = 0; by < c.bh; by++) {
+            for (size_t bx = 0; bx < c.bw; bx++) {
+                idct(c.coef + (by * c.bw + bx) * 64, j.q[c.tq], c.plane + by * 8 * pw + bx * 8, pw);
+            }
+        }
+    }
+    uint32_t *px = mem.alloc((size_t)j.w * j.h);
+    uint8_t *rows = mem.alloc((size_t)j.w * 3);
+    if (!px || !rows) {
+        mem.free(px);
+        mem.free(rows);
+        return fail("no memory");
+    }
+    defer mem.free(rows);
+    bool rgb = j.ncomp == 3 && (j.adobe == 0 || (j.comp[0].id == 'R' && j.comp[1].id == 'G'));
+    for (size_t y = 0; y < j.h; y++) {
+        uint32_t *out = px + y * j.w;
+        if (j.ncomp == 1) {
+            upsample_row(j, &j.comp[0], y, rows);
+            for (size_t x = 0; x < j.w; x++) out[x] = rows[x] * 0x010101u | 0xff000000u;
+            continue;
+        }
+        uint8_t *yy = rows, *cb = rows + j.w, *cr = rows + 2 * (size_t)j.w;
+        upsample_row(j, &j.comp[0], y, yy);
+        upsample_row(j, &j.comp[1], y, cb);
+        upsample_row(j, &j.comp[2], y, cr);
+        for (size_t x = 0; x < j.w; x++) {
+            int r, g, b;
+            if (rgb) {
+                r = yy[x];
+                g = cb[x];
+                b = cr[x];
+            } else {                             // YCbCr (JFIF's), in 16.16
+                int Y = yy[x] << 16, u = cb[x] - 128, v = cr[x] - 128;
+                r = (Y + v * 91881 + 32768) >> 16;
+                g = (Y - u * 22554 - v * 46802 + 32768) >> 16;
+                b = (Y + u * 116130 + 32768) >> 16;
+            }
+            out[x] = clamp8(r) | (uint32_t)clamp8(g) << 8 | (uint32_t)clamp8(b) << 16 | 0xff000000u;
+        }
+    }
+    why_text[0] = '\0';
+    *w = j.w;
+    *h = j.h;
+    return px[0..(size_t)j.w * j.h];
+}
+
+/// The JPEG file at path, as read_jpeg.
+uint32_t[..] load_jpeg(const char path[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    char data[..] = file.read_all(path);
+    if (!data.ptr) return fail("can't read the file");
+    defer mem.free(data.ptr);
+    return read_jpeg(((const uint8_t *)data.ptr)[0..data.len], w, h);
+}

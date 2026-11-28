@@ -1,0 +1,55 @@
+// std/image's JPEG: baseline (4:4:4, 4:2:2, 4:2:0), progressive (4:2:0,
+// 4:4:4, gray), optimized Huffman tables, restart markers (tests/data, made
+// by PIL: decoded within 3 of libjpeg's, most of them exactly; the CRC of
+// the pixels keeps this decoder's own, integer only: the same everywhere);
+// what it doesn't read: arithmetic coding, junk, a file cut short.
+#import std/image
+#import std/zlib
+#import std/mem
+#import std/file
+#import std/str
+#include <stdio.h>
+
+void one(const char *path) {
+    size_t w, h;
+    uint32_t px[..] = image.load(str.from_c(path), &w, &h);
+    if (!px.ptr) {
+        printf("%s: %s\n", path, image.why());
+        return;
+    }
+    defer mem.free(px.ptr);
+    uint32_t p = px[(h / 2) * w + w / 2];
+    printf("%s: %zu x %zu, crc %u, middle %u %u %u %u\n", path, w, h,
+           zlib.crc32(((const uint8_t *)px.ptr)[0..px.len * 4]), p & 255, p >> 8 & 255, p >> 16 & 255, p >> 24);
+}
+
+int main(void) {
+    one("tests/data/jpeg_b444.jpg");
+    one("tests/data/jpeg_b422.jpg");
+    one("tests/data/jpeg_b420.jpg");
+    one("tests/data/jpeg_p420.jpg");
+    one("tests/data/jpeg_p444.jpg");
+    one("tests/data/jpeg_gray.jpg");
+    one("tests/data/jpeg_grayp.jpg");
+    one("tests/data/jpeg_opt.jpg");
+    one("tests/data/jpeg_rst.jpg");
+    char data[..] = file.read_all("tests/data/jpeg_b420.jpg");
+    defer mem.free(data.ptr);
+    const uint8_t bytes[..] = ((const uint8_t *)data.ptr)[0..data.len];
+    size_t w, h;
+    for (size_t i = 0; i + 1 < data.len; i++) {  // its SOF0 made SOF9: arithmetic coding
+        if (bytes[i] == 0xff && bytes[i + 1] == 0xc0) {
+            data[i + 1] = (char)0xc9;
+            uint32_t px[..] = image.read(bytes, &w, &h);
+            printf("arithmetic: %d %s\n", px.ptr != NULL, image.why());
+            data[i + 1] = (char)0xc0;
+            break;
+        }
+    }
+    uint32_t cut[..] = image.read(bytes[0..200], &w, &h);
+    printf("cut short at 200 bytes: %d %s\n", cut.ptr != NULL, image.why());
+    const uint8_t junk[6] = {0xff, 0xd8, 0xff, 1, 2, 3};
+    uint32_t j[..] = image.read(junk, &w, &h);
+    printf("junk: %d %s\n", j.ptr != NULL, image.why());
+    return 0;
+}

@@ -1,0 +1,12 @@
+tests/data/jpeg_b444.jpg: 77 x 53, crc 698909653, middle 165 240 220 255
+tests/data/jpeg_b422.jpg: 77 x 53, crc 2832047829, middle 173 236 215 255
+tests/data/jpeg_b420.jpg: 77 x 53, crc 3545265912, middle 169 249 160 255
+tests/data/jpeg_p420.jpg: 77 x 53, crc 3545265912, middle 169 249 160 255
+tests/data/jpeg_p444.jpg: 77 x 53, crc 3386990559, middle 173 242 211 255
+tests/data/jpeg_gray.jpg: 77 x 53, crc 1526710903, middle 215 215 215 255
+tests/data/jpeg_grayp.jpg: 77 x 53, crc 1526710903, middle 215 215 215 255
+tests/data/jpeg_opt.jpg: 77 x 53, crc 291393703, middle 152 246 108 255
+tests/data/jpeg_rst.jpg: 77 x 53, crc 4241273332, middle 170 250 155 255
+arithmetic: 0 image: a JPEG: arithmetic coded or hierarchical (not read)
+cut short at 200 bytes: 0 image: a JPEG: a segment past the file's end
+junk: 0 image: a JPEG: a segment past the file's end
