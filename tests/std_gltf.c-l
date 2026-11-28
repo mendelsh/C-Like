@@ -1,0 +1,149 @@
+// std/gltf: a glTF made here (a .gltf with its buffer as a base64 data:
+// URI, and the same as a .glb): floats, normalized shorts (uv) and bytes
+// (a 3-item color), 16-bit indices, a triangle strip (made triangles), a
+// points primitive (read past: the report), nodes with TRS and a matrix
+// (world matrices), the default scene's draws; the errors.
+#import std/gltf
+#import std/str
+#import std/vec
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+static uint8_t buf[256];
+static size_t used;
+
+size_t put(const void *p, size_t n) {
+    size_t at = used;
+    memcpy(buf + used, p, n);
+    used += (n + 3) & ~(size_t)3;
+    return at;
+}
+
+void base64(const uint8_t *p, size_t n, str.Buf *out) {
+    const char *t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        out.push(t[v >> 18 & 63]);
+        out.push(t[v >> 12 & 63]);
+        char c3 = i + 1 < n ? t[v >> 6 & 63] : '=', c4 = i + 2 < n ? t[v & 63] : '=';
+        out.push(c3);
+        out.push(c4);
+    }
+}
+
+void show(gltf.Model *m) {
+    printf("ok %d %s\n", m.ok, m.why);
+    if (!m.ok) return;
+    for (size_t i = 0; i < m.meshes.len; i++) {
+        for (size_t k = 0; k < m.meshes[i].parts.len; k++) {
+            gltf.Primitive *p = &m.meshes[i].parts[k];
+            printf("mesh %zu part %zu: pos %zu normal %zu uv %zu color %zu index %zu:", i, k, p.pos.len,
+                   p.normal.len, p.uv.len, p.color.len, p.index.len);
+            for (size_t j = 0; j < p.index.len; j++) printf(" %u", p.index[j]);
+            printf("\n");
+            if (p.uv.len) printf("  uv[3] %.3f %.3f, color[1] %.3f %.3f %.3f %.3f\n", p.uv[3].x, p.uv[3].y,
+                                 p.color[1].x, p.color[1].y, p.color[1].z, p.color[1].w);
+        }
+    }
+    for (size_t i = 0; i < m.draws.len; i++) {
+        vec.vec4 o = m.draws[i].world @ (vec.vec4){0, 0, 0, 1};
+        printf("draw %zu: mesh %d node %d, its origin at %.2f %.2f %.2f\n", i, m.draws[i].mesh,
+               m.draws[i].node, o.x + 0.0f, o.y + 0.0f, o.z + 0.0f);
+    }
+    printf("material: base %.2f %.2f %.2f, metallic %.2f, alpha %d, double %d\n", m.materials[0].base_color.x,
+           m.materials[0].base_color.y, m.materials[0].base_color.z, m.materials[0].metallic,
+           m.materials[0].alpha, m.materials[0].double_sided);
+    printf("report:\n%.*s", (int)m.report.len, m.report.ptr);
+}
+
+int main(void) {
+    float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    float normal[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    uint16_t uv[8] = {0, 0, 65535, 0, 0, 65535, 65535, 32768};
+    uint8_t color[12] = {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255};   // 3 each
+    uint16_t index[6] = {0, 1, 2, 2, 1, 3};
+    size_t o_pos = put(pos, sizeof pos), o_normal = put(normal, sizeof normal), o_uv = put(uv, sizeof uv);
+    size_t o_color = put(color, sizeof color), o_index = put(index, sizeof index);
+    str.Buf b64 = {};
+    defer b64.free();
+    base64(buf, used, &b64);
+    char json[4096];
+    const char *body =
+        "\"asset\": {\"version\": \"2.0\"},\n"
+        "\"extensionsUsed\": [\"KHR_materials_emissive_strength\"],\n"
+        "\"bufferViews\": [{\"buffer\": 0, \"byteOffset\": %zu, \"byteLength\": 48},\n"
+        "  {\"buffer\": 0, \"byteOffset\": %zu, \"byteLength\": 48}, {\"buffer\": 0, \"byteOffset\": %zu, \"byteLength\": 16},\n"
+        "  {\"buffer\": 0, \"byteOffset\": %zu, \"byteLength\": 12}, {\"buffer\": 0, \"byteOffset\": %zu, \"byteLength\": 12}],\n"
+        "\"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\"},\n"
+        "  {\"bufferView\": 1, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\"},\n"
+        "  {\"bufferView\": 2, \"componentType\": 5123, \"normalized\": true, \"count\": 4, \"type\": \"VEC2\"},\n"
+        "  {\"bufferView\": 3, \"componentType\": 5121, \"normalized\": true, \"count\": 4, \"type\": \"VEC3\"},\n"
+        "  {\"bufferView\": 4, \"componentType\": 5123, \"count\": 6, \"type\": \"SCALAR\"}],\n"
+        "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorFactor\": [0.5, 0.25, 1, 1], \"metallicFactor\": 0.1},\n"
+        "  \"alphaMode\": \"MASK\", \"doubleSided\": true}],\n"
+        "\"meshes\": [{\"primitives\": [\n"
+        "  {\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2, \"COLOR_0\": 3}, \"indices\": 4, \"material\": 0},\n"
+        "  {\"attributes\": {\"POSITION\": 0}, \"mode\": 5},\n"
+        "  {\"attributes\": {\"POSITION\": 0, \"TANGENT\": 1}, \"mode\": 0}]}],\n"
+        "\"nodes\": [{\"children\": [1], \"translation\": [10, 0, 0]},\n"
+        "  {\"mesh\": 0, \"rotation\": [0, 0.7071068, 0, 0.7071068], \"translation\": [0, 2, 0]},\n"
+        "  {\"mesh\": 0, \"matrix\": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,-5,1]}],\n"
+        "\"scenes\": [{\"nodes\": [0, 2]}], \"scene\": 0,\n"
+        "\"animations\": [{}]\n";
+    char inner[3000];
+    snprintf(inner, sizeof inner, body, o_pos, o_normal, o_uv, o_color, o_index);
+    snprintf(json, sizeof json, "{\"buffers\": [{\"byteLength\": %zu, \"uri\": \"data:application/octet-stream;base64,%.*s\"}],\n%s}",
+             used, (int)b64.len, b64.ptr, inner);
+    gltf.Model m = gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
+    show(&m);
+    m.free();
+
+    // the same as a .glb: the JSON chunk (its buffer with no uri), then BIN
+    char glb_json[3200];
+    snprintf(glb_json, sizeof glb_json, "{\"buffers\": [{\"byteLength\": %zu}],\n%s}", used, inner);
+    size_t jl = (strlen(glb_json) + 3) & ~(size_t)3;
+    static uint8_t glb[8192];
+    memset(glb, ' ', sizeof glb);
+    uint32_t total = (uint32_t)(12 + 8 + jl + 8 + used);
+    memcpy(glb, "glTF", 4);
+    uint32_t two = 2, jlen = (uint32_t)jl, jtype = 0x4E4F534Au, blen = (uint32_t)used, btype = 0x004E4942u;
+    memcpy(glb + 4, &two, 4);
+    memcpy(glb + 8, &total, 4);
+    memcpy(glb + 12, &jlen, 4);
+    memcpy(glb + 16, &jtype, 4);
+    memcpy(glb + 20, glb_json, strlen(glb_json));
+    memcpy(glb + 20 + jl, &blen, 4);
+    memcpy(glb + 24 + jl, &btype, 4);
+    memcpy(glb + 28 + jl, buf, used);
+    gltf.Model g = gltf.read(glb[0..total], NULL);
+    printf("glb: ok %d, draws %zu, index[5] %u, pos[3].y %g\n", g.ok, g.draws.len,
+           g.ok ? g.meshes[0].parts[0].index[5] : 0, g.ok ? g.meshes[0].parts[0].pos[3].y : 0);
+    g.free();
+
+    // errors
+    const char *bad[] = {
+        "{\"asset\": {\"version\": \"1.0\"}}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"extensionsRequired\": [\"KHR_draco_mesh_compression\"]}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"buffers\": [{\"byteLength\": 4, \"uri\": \"data:,abcd\"}]}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"buffers\": [{\"byteLength\": 4, \"uri\": \"x.bin\"}]}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"buffers\": [{\"byteLength\": 8, \"uri\": \"data:;base64,AAAAAAAAAAA=\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 8}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 1, \"type\": \"VEC3\"}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}}]}]}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"buffers\": [{\"byteLength\": 18, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAAAAAAkA\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 12}, {\"buffer\": 0, \"byteOffset\": 12, \"byteLength\": 6}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 1, \"type\": \"VEC3\"},"
+        "  {\"bufferView\": 1, \"componentType\": 5123, \"count\": 3, \"type\": \"SCALAR\"}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 1}]}]}",
+        "{\"asset\": {\"version\": \"2.0\"}, \"nodes\": [{\"children\": [1]}, {\"children\": [0]}],"
+        " \"scenes\": [{\"nodes\": [0]}]}",
+        "{\"asset\": ",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        gltf.Model e = gltf.read(((const uint8_t *)bad[i])[0..strlen(bad[i])], NULL);
+        printf("bad %zu: %d %s\n", i, e.ok, e.why);
+        e.free();
+    }
+    return 0;
+}

@@ -1,0 +1,797 @@
+// std/gltf: glTF 2.0 files (.glb, .gltf) to plain data: meshes as
+// arrays, nodes as world matrices, materials, images' bytes. No GPU
+// (std/gfx/gltf draws a model; tools use this alone).
+//
+//     #import std/gltf
+//
+//     gltf.Model m = gltf.load("helmet.glb");      // or .gltf (its buffers next to it)
+//     defer m.free();
+//     if (!m.ok) printf("%s\n", m.why);
+//     if (m.report.len) printf("%.*s", (int)m.report.len, m.report.ptr);   // what it skipped
+//     for (size_t i = 0; i < m.draws.len; i++) {   // the default scene: each mesh and where
+//         gltf.Mesh *mesh = &m.meshes[m.draws[i].mesh];
+//         vec.mat4 world = m.draws[i].world;
+//         for (size_t k = 0; k < mesh.parts.len; k++) {
+//             gltf.Primitive *p = &mesh.parts[k];   // p.pos, p.normal, p.uv, p.color, p.index
+//         }
+//     }
+//
+// A primitive's arrays are std/gfx's: pos, normal (or empty), uv
+// (TEXCOORD_0, or empty), color (COLOR_0 as a vec4, or empty), index
+// (32-bit, three per triangle, or empty: pos in order). glTF's other
+// number types (normalized bytes, shorts) become floats; strips and fans
+// become triangles; an array already of tight floats is the loaded
+// buffer itself (no copy). A material has the metallic-roughness model's
+// factors and its textures' places (textures[i].image: images[k].bytes,
+// PNG or JPEG, not decoded here: std/image).
+//
+// Checked: a file that requires an extension std/gltf hasn't is refused;
+// an accessor or index past its data is an error (m.why). What it reads
+// past is listed in m.report, a line each: animations, skins, cameras,
+// morph targets, points and lines, other attributes (TANGENT,
+// TEXCOORD_1, JOINTS_0, ...), sparse accessors, extensions it uses.
+// All of a Model is in one arena: m.free() frees it.
+#module gltf
+
+#import std/json
+#import std/str
+#import std/vec
+#import std/arena
+#import std/mem
+#import std/file
+#import std/list
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/// How a material's alpha is used.
+enum Alpha { OPAQUE, MASK, BLEND };
+
+/// One drawable part of a mesh (one material).
+struct Primitive {
+    vec.vec3 pos[..];
+    vec.vec3 normal[..];
+    vec.vec2 uv[..];
+    vec.vec4 color[..];
+    uint32_t index[..];
+    int material;                // into materials, or -1 (glTF's default)
+};
+
+struct Mesh {
+    str.Str name;
+    Primitive parts[..];
+};
+
+/// A node: its mesh (or -1), its parent (or -1), its matrix and the
+/// world's (its parents' times its own).
+struct Node {
+    str.Str name;
+    int mesh;
+    int parent;
+    vec.mat4 local;
+    vec.mat4 world;
+};
+
+/// The metallic-roughness model (glTF's core): factors, and textures
+/// (into textures, or -1) with the uv set each reads.
+struct Material {
+    str.Str name;
+    vec.vec4 base_color;
+    int base_texture, base_uv;
+    float metallic, roughness;
+    int metal_texture;           // metallic in .b, roughness in .g
+    int normal_texture;
+    float normal_scale;
+    int occlusion_texture;
+    float occlusion;
+    vec.vec3 emissive;
+    int emissive_texture;
+    Alpha alpha;
+    float alpha_cutoff;
+    bool double_sided;
+};
+
+/// A texture: its image (into images, or -1) and how it's read.
+struct Texture {
+    int image;
+    bool nearest;                // magFilter NEAREST (else smooth)
+    bool repeat;                 // wrapS REPEAT (glTF's default; else the edge's)
+};
+
+/// An image's bytes as the file has them (PNG, JPEG: mime).
+struct Image {
+    str.Str name;
+    str.Str mime;
+    uint8_t bytes[..];
+};
+
+/// A mesh to draw, and where (the default scene's nodes with a mesh).
+struct Draw {
+    int mesh;
+    int node;
+    vec.mat4 world;
+};
+
+struct Model {
+    bool ok;
+    char why[200];
+    Mesh meshes[..];
+    Node nodes[..];
+    Material materials[..];
+    Texture textures[..];
+    Image images[..];
+    Draw draws[..];
+    str.Str report;              // what it read past, a line each ("": nothing)
+    arena.Arena mem;
+};
+
+/// Frees all of m (its arrays are no good after).
+void free(Model *m) {
+    m.mem.free_all();
+    *m = (Model){};
+}
+
+static {
+
+    struct View {
+        size_t buffer, offset, length, stride;
+    };
+
+    struct Reader {
+        Model *m;
+        const char *dir;         // where a .gltf's files are ("": none)
+        json.Value *root;
+        uint8_t buffers[64][..];
+        size_t nbuffers;
+        View views[..];
+        const uint8_t glb_bin[..];   // a .glb's BIN chunk
+        str.Buf report;
+        bool failed;
+    };
+
+    void fail(Reader *r, const char *what) {
+        if (r.failed) return;
+        r.failed = true;
+        snprintf(r.m.why, sizeof r.m.why, "gltf: %s", what);
+    }
+
+    // A line in the report, once.
+    void note(Reader *r, const char *line) {
+        str.Str l = str.from_c(line);
+        if (str.find(r.report, l) != str.NONE) return;
+        r.report.add(l);
+        r.report.push('\n');
+    }
+
+    void *alloc(Reader *r, size_t bytes) {
+        void *p = r.m.mem.alloc(bytes ? bytes : 1);
+        if (!p) fail(r, "no memory");
+        else memset(p, 0, bytes ? bytes : 1);
+        return p;
+    }
+
+    str.Str keep(Reader *r, str.Str s) {
+        char *c = alloc(r, s.len + 1);
+        if (!c) return (str.Str){};
+        mem.copy_bytes(c, s.ptr, s.len);
+        return c[0..s.len];
+    }
+
+    int b64(char c) {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+' || c == '-') return 62;
+        if (c == '/' || c == '_') return 63;
+        return -1;
+    }
+
+    // A data: URI's bytes (base64), or a file next to the .gltf: in the
+    // model's arena. false if it can't (r.failed).
+    bool uri_bytes(Reader *r, str.Str uri, uint8_t[..] *out) {
+        if (str.starts_with(uri, "data:")) {
+            size_t comma = str.find_char(uri, ',');
+            if (comma == str.NONE || str.find(uri[0..comma], ";base64") == str.NONE) {
+                fail(r, "a data: URI that isn't base64");
+                return false;
+            }
+            str.Str t = uri[comma + 1..];
+            uint8_t *b = alloc(r, t.len / 4 * 3 + 3);
+            if (!b) return false;
+            size_t n = 0, bits = 0;
+            uint32_t acc = 0;
+            for (size_t i = 0; i < t.len; i++) {
+                if (t[i] == '=') break;
+                int v = b64(t[i]);
+                if (v < 0) {
+                    fail(r, "a data: URI with a character base64 doesn't have");
+                    return false;
+                }
+                acc = acc << 6 | (uint32_t)v;
+                bits += 6;
+                if (bits >= 8) {
+                    bits -= 8;
+                    b[n++] = (uint8_t)(acc >> bits);
+                }
+            }
+            *out = b[0..n];
+            return true;
+        }
+        if (!r.dir) {
+            fail(r, "a buffer or image in a file of its own (gltf.load reads those, gltf.read can't)");
+            return false;
+        }
+        str.Buf path = {};
+        defer path.free();
+        path.add(str.from_c(r.dir));
+        for (size_t i = 0; i < uri.len; i++) {   // %20 and friends
+            if (uri[i] == '%' && i + 2 < uri.len) {
+                char h[3] = {uri[i + 1], uri[i + 2], 0};
+                path.push((char)strtol(h, NULL, 16));
+                i += 2;
+            } else {
+                path.push(uri[i]);
+            }
+        }
+        char data[..] = file.read_all(path);
+        if (!data.ptr) {
+            char msg[180];
+            snprintf(msg, sizeof msg, "can't read %.*s", (int)(path.len < 150 ? path.len : 150), path.ptr);
+            fail(r, msg);
+            return false;
+        }
+        uint8_t *b = alloc(r, data.len);
+        if (b) mem.copy_bytes(b, data.ptr, data.len);
+        mem.free(data.ptr);
+        if (!b) return false;
+        *out = b[0..data.len];
+        return true;
+    }
+
+    // The buffers and buffer views.
+    void read_buffers(Reader *r) {
+        json.Value *bufs = r.root.get("buffers");
+        if (bufs.count() > 64) {
+            fail(r, "more than 64 buffers");
+            return;
+        }
+        for (size_t i = 0; i < bufs.count() && !r.failed; i++) {
+            json.Value *b = bufs.at(i);
+            long long len = b.get("byteLength").integer(-1);
+            json.Value *uri = b.get("uri");
+            uint8_t data[..] = {};
+            if (uri) {
+                if (!uri_bytes(r, uri.string(""), &data)) return;
+            } else if (i == 0 && r.glb_bin.ptr) {  // a .glb's own
+                uint8_t *c = alloc(r, r.glb_bin.len);
+                if (!c) return;
+                mem.copy_bytes(c, r.glb_bin.ptr, r.glb_bin.len);
+                data = c[0..r.glb_bin.len];
+            } else {
+                fail(r, "a buffer with no uri (only a .glb's first has its data in the file)");
+                return;
+            }
+            if (len < 0 || (size_t)len > data.len) {
+                fail(r, "a buffer's byteLength past its data");
+                return;
+            }
+            r.buffers[i] = data[0..(size_t)len];
+            r.nbuffers = i + 1;
+        }
+        json.Value *views = r.root.get("bufferViews");
+        View *vs = alloc(r, views.count() * sizeof(View));
+        if (!vs) return;
+        for (size_t i = 0; i < views.count(); i++) {
+            json.Value *v = views.at(i);
+            long long b = v.get("buffer").integer(-1), off = v.get("byteOffset").integer(0);
+            long long len = v.get("byteLength").integer(-1), stride = v.get("byteStride").integer(0);
+            if (b < 0 || (size_t)b >= r.nbuffers || off < 0 || len < 0 || stride < 0 ||
+                (size_t)off > r.buffers[b].len || (size_t)len > r.buffers[b].len - (size_t)off) {
+                fail(r, "a buffer view past its buffer");
+                return;
+            }
+            vs[i] = (View){(size_t)b, (size_t)off, (size_t)len, (size_t)stride};
+        }
+        r.views = vs[0..views.count()];
+    }
+
+    size_t comps_of(str.Str type) {
+        if (str.eq(type, "SCALAR")) return 1;
+        if (str.eq(type, "VEC2")) return 2;
+        if (str.eq(type, "VEC3")) return 3;
+        if (str.eq(type, "VEC4")) return 4;
+        if (str.eq(type, "MAT4")) return 16;
+        return 0;
+    }
+
+    size_t size_of(long long ct) {
+        return ct == 5120 || ct == 5121 ? 1 : ct == 5122 || ct == 5123 ? 2 : ct == 5125 || ct == 5126 ? 4 : 0;
+    }
+
+    // One component at p as a float (normalized: to 0 .. 1 or -1 .. 1).
+    float component(const uint8_t *p, long long ct, bool normalized) {
+        switch (ct) {
+        case 5126: return mem.load(p);
+        case 5121: { uint8_t v = *p; return normalized ? (float)v / 255 : (float)v; }
+        case 5120: { int8_t v = (int8_t)*p; return normalized ? (v < -127 ? -1 : (float)v / 127) : (float)v; }
+        case 5123: { uint16_t v = mem.load(p); return normalized ? (float)v / 65535 : (float)v; }
+        case 5122: { int16_t v = mem.load(p); return normalized ? (v < -32767 ? -1 : (float)v / 32767) : (float)v; }
+        case 5125: { uint32_t v = mem.load(p); return (float)v; }
+        }
+        return 0;
+    }
+
+    // Accessor i as floats, comps each (its type must have that many;
+    // want_comps 0: any, then *comps says): count * comps floats, a slice
+    // into the buffer if they are tight floats there. false: r.failed.
+    bool floats(Reader *r, long long i, size_t want_comps, float[..] *out, size_t *count,
+                size_t *comps) {
+        json.Value *a = r.root.get("accessors").at(i < 0 ? (size_t)-1 : (size_t)i);
+        if (!a) {
+            fail(r, "an accessor that isn't there");
+            return false;
+        }
+        size_t c = comps_of(a.get("type").string(""));
+        long long ct = a.get("componentType").integer(-1);
+        size_t cs = size_of(ct);
+        long long n = a.get("count").integer(-1);
+        if (!c || !cs || n < 0 || (want_comps && c != want_comps)) {
+            fail(r, "an accessor of a type or component type that doesn't fit where it's used");
+            return false;
+        }
+        if (a.get("sparse")) note(r, "sparse accessors (their base values used)");
+        bool normalized = a.get("normalized").boolean(false);
+        size_t total = (size_t)n * c;
+        *count = (size_t)n;
+        if (comps) *comps = c;
+        json.Value *vi = a.get("bufferView");
+        if (!vi) {                               // no data: zeros (glTF's rule)
+            float *z = alloc(r, total * sizeof(float));
+            if (!z) return false;
+            *out = z[0..total];
+            return true;
+        }
+        long long v = vi.integer(-1);
+        if (v < 0 || (size_t)v >= r.views.len) {
+            fail(r, "an accessor's buffer view that isn't there");
+            return false;
+        }
+        View *view = &r.views[(size_t)v];
+        size_t elem = c * cs, stride = view.stride ? view.stride : elem;
+        long long off = a.get("byteOffset").integer(0);
+        size_t avail = off >= 0 && (size_t)off <= view.length ? view.length - (size_t)off : 0;
+        if (off < 0 || (size_t)off > view.length ||
+            (n > 0 && (elem > avail || (size_t)(n - 1) > (avail - elem) / stride))) {
+            fail(r, "an accessor past its buffer view");     // (the last item must fit)
+            return false;
+        }
+        const uint8_t *base = r.buffers[view.buffer].ptr + view.offset + (size_t)off;
+        if (ct == 5126 && stride == elem && ((uintptr_t)base & 3) == 0) {   // tight floats: as they are
+            *out = ((float *)base)[0..total];
+            return true;
+        }
+        float *f = alloc(r, total * sizeof(float));
+        if (!f) return false;
+        for (size_t k = 0; k < (size_t)n; k++) {
+            for (size_t j = 0; j < c; j++) f[k * c + j] = component(base + k * stride + j * cs, ct, normalized);
+        }
+        *out = f[0..total];
+        return true;
+    }
+
+    // Accessor i as indices (unsigned 8, 16 or 32-bit) into n corners.
+    bool indices(Reader *r, long long i, size_t n, uint32_t[..] *out) {
+        json.Value *a = r.root.get("accessors").at(i < 0 ? (size_t)-1 : (size_t)i);
+        long long ct = a.get("componentType").integer(-1);
+        if (!a || !str.eq(a.get("type").string(""), "SCALAR") || (ct != 5121 && ct != 5123 && ct != 5125)) {
+            fail(r, "indices that aren't unsigned 8, 16 or 32-bit numbers");
+            return false;
+        }
+        long long cnt = a.get("count").integer(-1);
+        long long v = a.get("bufferView").integer(-1);
+        if (cnt < 0 || v < 0 || (size_t)v >= r.views.len) {
+            fail(r, "indices with no buffer view");
+            return false;
+        }
+        View *view = &r.views[(size_t)v];
+        size_t cs = size_of(ct), stride = view.stride ? view.stride : cs;
+        long long off = a.get("byteOffset").integer(0);
+        if (off < 0 || (size_t)off > view.length ||
+            (cnt > 0 && (cs > view.length - (size_t)off ||
+                         (size_t)(cnt - 1) > (view.length - (size_t)off - cs) / stride))) {
+            fail(r, "indices past their buffer view");
+            return false;
+        }
+        const uint8_t *base = r.buffers[view.buffer].ptr + view.offset + (size_t)off;
+        uint32_t *ix = alloc(r, (size_t)cnt * sizeof(uint32_t));
+        if (!ix) return false;
+        for (size_t k = 0; k < (size_t)cnt; k++) {
+            const uint8_t *p = base + k * stride;
+            uint32_t x = ct == 5121 ? *p : ct == 5123 ? (uint32_t)[uint16_t]mem.load(p) : [uint32_t]mem.load(p);
+            if (x >= n) {
+                fail(r, "an index past its primitive's corners");
+                return false;
+            }
+            ix[k] = x;
+        }
+        *out = ix[0..(size_t)cnt];
+        return true;
+    }
+
+    // A strip's or a fan's corners (index, or 0 .. n - 1) as triangles.
+    uint32_t[..] triangles(Reader *r, const uint32_t ix[..], size_t n, bool fan) {
+        size_t k = ix.len ? ix.len : n;
+        size_t tris = k >= 3 ? k - 2 : 0;
+        uint32_t *t = alloc(r, tris * 3 * sizeof(uint32_t) + 4);
+        if (!t) return (uint32_t[..]){};
+        for (size_t i = 0; i < tris; i++) {
+            size_t a = fan ? 0 : i, b = i + 1, c = i + 2;
+            if (!fan && i % 2) {                 // (a strip's every other one turns back)
+                size_t s = b;
+                b = c;
+                c = s;
+            }
+            t[3 * i] = ix.len ? ix[a] : (uint32_t)a;
+            t[3 * i + 1] = ix.len ? ix[b] : (uint32_t)b;
+            t[3 * i + 2] = ix.len ? ix[c] : (uint32_t)c;
+        }
+        return t[0..tris * 3];
+    }
+
+    void read_meshes(Reader *r) {
+        json.Value *meshes = r.root.get("meshes");
+        Mesh *ms = alloc(r, meshes.count() * sizeof(Mesh));
+        if (!ms) return;
+        for (size_t i = 0; i < meshes.count() && !r.failed; i++) {
+            json.Value *mj = meshes.at(i);
+            ms[i].name = keep(r, mj.get("name").string(""));
+            json.Value *prims = mj.get("primitives");
+            Primitive *ps = alloc(r, prims.count() * sizeof(Primitive));
+            if (!ps) return;
+            size_t np = 0;
+            for (size_t k = 0; k < prims.count() && !r.failed; k++) {
+                json.Value *pj = prims.at(k);
+                long long mode = pj.get("mode").integer(4);
+                if (mode < 4 || mode > 6) {
+                    note(r, "points and lines (only triangles are read)");
+                    continue;
+                }
+                json.Value *at = pj.get("attributes");
+                for (size_t a = 0; a < at.count(); a++) {
+                    str.Str name = at.at(a).key;
+                    if (!str.eq(name, "POSITION") && !str.eq(name, "NORMAL") &&
+                        !str.eq(name, "TEXCOORD_0") && !str.eq(name, "COLOR_0")) {
+                        char msg[120];
+                        snprintf(msg, sizeof msg, "the attribute %.*s", (int)(name.len < 60 ? name.len : 60), name.ptr);
+                        note(r, msg);
+                    }
+                }
+                if (pj.get("targets")) note(r, "morph targets");
+                Primitive *p = &ps[np];
+                p.material = (int)pj.get("material").integer(-1);
+                if (p.material >= (int)r.root.get("materials").count()) {
+                    fail(r, "a primitive's material that isn't there");
+                    return;
+                }
+                float f[..];
+                size_t n, n2, comps;
+                if (!at.get("POSITION")) {
+                    fail(r, "a primitive with no POSITION");
+                    return;
+                }
+                if (!floats(r, at.get("POSITION").integer(-1), 3, &f, &n, NULL)) return;
+                p.pos = ((vec.vec3 *)f.ptr)[0..n];
+                if (at.get("NORMAL")) {
+                    if (!floats(r, at.get("NORMAL").integer(-1), 3, &f, &n2, NULL)) return;
+                    if (n2 != n) {
+                        fail(r, "a primitive's NORMAL count isn't its POSITION count");
+                        return;
+                    }
+                    p.normal = ((vec.vec3 *)f.ptr)[0..n];
+                }
+                if (at.get("TEXCOORD_0")) {
+                    if (!floats(r, at.get("TEXCOORD_0").integer(-1), 2, &f, &n2, NULL)) return;
+                    if (n2 != n) {
+                        fail(r, "a primitive's TEXCOORD_0 count isn't its POSITION count");
+                        return;
+                    }
+                    p.uv = ((vec.vec2 *)f.ptr)[0..n];
+                }
+                if (at.get("COLOR_0")) {
+                    if (!floats(r, at.get("COLOR_0").integer(-1), 0, &f, &n2, &comps)) return;
+                    if (n2 != n || (comps != 3 && comps != 4)) {
+                        fail(r, "a primitive's COLOR_0: not a VEC3 or VEC4 per POSITION");
+                        return;
+                    }
+                    if (comps == 4) {
+                        p.color = ((vec.vec4 *)f.ptr)[0..n];
+                    } else {                     // rgb: alpha 1
+                        vec.vec4 *c = alloc(r, n * sizeof(vec.vec4));
+                        if (!c) return;
+                        for (size_t j = 0; j < n; j++) c[j] = (vec.vec4){f[3 * j], f[3 * j + 1], f[3 * j + 2], 1};
+                        p.color = c[0..n];
+                    }
+                }
+                if (pj.get("indices") && !indices(r, pj.get("indices").integer(-1), n, &p.index)) return;
+                if (mode == 5 || mode == 6) p.index = triangles(r, p.index, n, mode == 6);
+                if (p.index.len % 3 || (!p.index.len && n % 3)) {
+                    fail(r, "a primitive's corners aren't whole triangles");
+                    return;
+                }
+                np++;
+            }
+            ms[i].parts = ps[0..np];
+        }
+        r.m.meshes = ms[0..meshes.count()];
+    }
+
+    int texture_of(json.Value *info, int *uv) {
+        if (uv) *uv = (int)info.get("texCoord").integer(0);
+        return (int)info.get("index").integer(-1);
+    }
+
+    void read_materials(Reader *r) {
+        json.Value *mats = r.root.get("materials");
+        Material *ms = alloc(r, mats.count() * sizeof(Material));
+        if (!ms) return;
+        for (size_t i = 0; i < mats.count(); i++) {
+            json.Value *mj = mats.at(i);
+            Material *m = &ms[i];
+            m.name = keep(r, mj.get("name").string(""));
+            json.Value *pbr = mj.get("pbrMetallicRoughness");
+            json.Value *bc = pbr.get("baseColorFactor");
+            m.base_color = (vec.vec4){bc.at(0).number(1), bc.at(1).number(1), bc.at(2).number(1),
+                                      bc.at(3).number(1)};
+            m.base_texture = texture_of(pbr.get("baseColorTexture"), &m.base_uv);
+            m.metallic = pbr.get("metallicFactor").number(1);
+            m.roughness = pbr.get("roughnessFactor").number(1);
+            m.metal_texture = texture_of(pbr.get("metallicRoughnessTexture"), NULL);
+            m.normal_texture = texture_of(mj.get("normalTexture"), NULL);
+            m.normal_scale = mj.get("normalTexture").get("scale").number(1);
+            m.occlusion_texture = texture_of(mj.get("occlusionTexture"), NULL);
+            m.occlusion = mj.get("occlusionTexture").get("strength").number(1);
+            json.Value *em = mj.get("emissiveFactor");
+            m.emissive = (vec.vec3){em.at(0).number(0), em.at(1).number(0), em.at(2).number(0)};
+            m.emissive_texture = texture_of(mj.get("emissiveTexture"), NULL);
+            str.Str alpha = mj.get("alphaMode").string("OPAQUE");
+            m.alpha = str.eq(alpha, "MASK") ? MASK : str.eq(alpha, "BLEND") ? BLEND : OPAQUE;
+            m.alpha_cutoff = mj.get("alphaCutoff").number(0.5);
+            m.double_sided = mj.get("doubleSided").boolean(false);
+            if (mj.get("extensions")) note(r, "material extensions (their core factors used)");
+        }
+        r.m.materials = ms[0..mats.count()];
+    }
+
+    void read_textures(Reader *r) {
+        json.Value *texs = r.root.get("textures"), *samplers = r.root.get("samplers");
+        Texture *ts = alloc(r, texs.count() * sizeof(Texture));
+        if (!ts) return;
+        for (size_t i = 0; i < texs.count(); i++) {
+            json.Value *t = texs.at(i);
+            ts[i].image = (int)t.get("source").integer(-1);
+            json.Value *s = samplers.at((size_t)t.get("sampler").integer(-1));
+            ts[i].nearest = s.get("magFilter").integer(9729) == 9728;
+            ts[i].repeat = s.get("wrapS").integer(10497) == 10497;
+            if (ts[i].image < -1 || ts[i].image >= (int)r.root.get("images").count()) {
+                fail(r, "a texture's image that isn't there");
+                return;
+            }
+        }
+        r.m.textures = ts[0..texs.count()];
+        json.Value *imgs = r.root.get("images");
+        Image *is = alloc(r, imgs.count() * sizeof(Image));
+        if (!is) return;
+        for (size_t i = 0; i < imgs.count() && !r.failed; i++) {
+            json.Value *ij = imgs.at(i);
+            is[i].name = keep(r, ij.get("name").string(""));
+            is[i].mime = keep(r, ij.get("mimeType").string(""));
+            if (ij.get("uri")) {
+                str.Str uri = ij.get("uri").string("");
+                if (!uri_bytes(r, uri, &is[i].bytes)) return;
+                if (!is[i].mime.len && str.starts_with(uri, "data:")) {
+                    size_t semi = str.find_char(uri, ';');
+                    if (semi != str.NONE) is[i].mime = keep(r, uri[5..semi]);
+                }
+            } else {
+                long long v = ij.get("bufferView").integer(-1);
+                if (v < 0 || (size_t)v >= r.views.len) {
+                    fail(r, "an image with neither a uri nor a buffer view");
+                    return;
+                }
+                View *view = &r.views[(size_t)v];
+                is[i].bytes = (r.buffers[view.buffer].ptr + view.offset)[0..view.length];
+            }
+        }
+        r.m.images = is[0..imgs.count()];
+    }
+
+    vec.mat4 trs(json.Value *n) {
+        json.Value *mat = n.get("matrix");
+        vec.mat4 m = vec.identity();
+        if (mat) {                               // column-major, as vec's
+            for (size_t c = 0; c < 4; c++) {
+                for (size_t k = 0; k < 4; k++) m[c][k] = (float)mat.at(c * 4 + k).number(c == k ? 1 : 0);
+            }
+            return m;
+        }
+        json.Value *t = n.get("translation"), *q = n.get("rotation"), *s = n.get("scale");
+        vec.vec3 tv = {t.at(0).number(0), t.at(1).number(0), t.at(2).number(0)};
+        vec.quat qv = {q.at(0).number(0), q.at(1).number(0), q.at(2).number(0), q.at(3).number(1)};
+        vec.vec3 sv = {s.at(0).number(1), s.at(1).number(1), s.at(2).number(1)};
+        return vec.translate(tv) @ vec.quat_mat4(vec.normalize(qv)) @ vec.scale(sv);
+    }
+
+    // Node i's world matrix (and its children's), from its parent's.
+    void place(Reader *r, size_t i, vec.mat4 parent, int depth, [Draw]list.List *draws) {
+        Model *m = r.m;
+        if (depth > 256) {
+            fail(r, "nodes nested more than 256 deep (a cycle?)");
+            return;
+        }
+        Node *n = &m.nodes[i];
+        n.world = parent @ n.local;
+        if (n.mesh >= 0) {
+            Draw d = {n.mesh, (int)i, n.world};
+            draws.push(d);
+        }
+        json.Value *kids = r.root.get("nodes").at(i).get("children");
+        for (size_t k = 0; k < kids.count() && !r.failed; k++) {
+            place(r, (size_t)kids.at(k).integer(0), n.world, depth + 1, draws);
+        }
+    }
+
+    void read_nodes(Reader *r) {
+        Model *m = r.m;
+        json.Value *nodes = r.root.get("nodes");
+        size_t nn = nodes.count();
+        Node *ns = alloc(r, nn * sizeof(Node));
+        if (!ns) return;
+        for (size_t i = 0; i < nn; i++) {
+            json.Value *nj = nodes.at(i);
+            ns[i].name = keep(r, nj.get("name").string(""));
+            ns[i].mesh = (int)nj.get("mesh").integer(-1);
+            ns[i].parent = -1;
+            ns[i].local = trs(nj);
+            if (ns[i].mesh >= (int)m.meshes.len) {
+                fail(r, "a node's mesh that isn't there");
+                return;
+            }
+            if (nj.get("skin")) note(r, "skins");
+            if (nj.get("camera")) note(r, "cameras");
+        }
+        for (size_t i = 0; i < nn; i++) {        // parents (each node has one at most)
+            json.Value *kids = nodes.at(i).get("children");
+            for (size_t k = 0; k < kids.count(); k++) {
+                long long c = kids.at(k).integer(-1);
+                if (c < 0 || (size_t)c >= nn || ns[c].parent >= 0 || (size_t)c == i) {
+                    fail(r, "a node's child that isn't there, or has two parents");
+                    return;
+                }
+                ns[c].parent = (int)i;
+            }
+        }
+        m.nodes = ns[0..nn];
+        [Draw]list.List draws = {};
+        defer draws.free();
+        json.Value *scenes = r.root.get("scenes");
+        json.Value *scene = scenes.at((size_t)r.root.get("scene").integer(0));
+        if (scene) {
+            json.Value *roots = scene.get("nodes");
+            for (size_t k = 0; k < roots.count() && !r.failed; k++) {
+                long long x = roots.at(k).integer(-1);
+                if (x < 0 || (size_t)x >= nn) {
+                    fail(r, "a scene's node that isn't there");
+                    return;
+                }
+                place(r, (size_t)x, vec.identity(), 0, &draws);
+            }
+        } else {                                 // no scene: every root node
+            for (size_t i = 0; i < nn && !r.failed; i++) {
+                if (ns[i].parent < 0) place(r, i, vec.identity(), 0, &draws);
+            }
+        }
+        if (scenes.count() > 1) note(r, "scenes past the default one");
+        Draw *ds = alloc(r, draws.len * sizeof(Draw));
+        if (!ds) return;
+        for (size_t i = 0; i < draws.len; i++) ds[i] = draws[i];
+        m.draws = ds[0..draws.len];
+    }
+
+}
+
+/// The glTF in bytes (a .glb, or a .gltf's JSON); dir is where its other
+/// files are (with its / at the end), or NULL (then it has none). m.ok
+/// false: m.why says why.
+Model read(const uint8_t bytes[..], const char *dir) {
+    Model m = {};
+    Reader r = {};
+    r.m = &m;
+    r.dir = dir;
+    str.Str text = ((const char *)bytes.ptr)[0..bytes.len];
+    if (bytes.len >= 12 && mem.same_bytes(bytes.ptr, "glTF", 4)) {   // .glb: a header, then chunks
+        uint32_t version = mem.load(bytes.ptr + 4), length = mem.load(bytes.ptr + 8);
+        if (version != 2 || length > bytes.len) {
+            snprintf(m.why, sizeof m.why, "gltf: a .glb that isn't version 2, or is cut short");
+            return m;
+        }
+        text = (str.Str){};
+        size_t at = 12;
+        while (at + 8 <= length) {
+            uint32_t clen = mem.load(bytes.ptr + at), ctype = mem.load(bytes.ptr + at + 4);
+            if (clen > length - at - 8) break;
+            if (ctype == 0x4E4F534Au && !text.len) text = ((const char *)bytes.ptr + at + 8)[0..clen];
+            if (ctype == 0x004E4942u && !r.glb_bin.ptr) r.glb_bin = (bytes.ptr + at + 8)[0..clen];
+            at += 8 + ((clen + 3) & ~3u);
+        }
+        if (!text.len) {
+            snprintf(m.why, sizeof m.why, "gltf: a .glb with no JSON chunk");
+            return m;
+        }
+    }
+    json.Doc doc = json.parse(text);
+    defer doc.free();
+    if (!doc.ok) {
+        snprintf(m.why, sizeof m.why, "gltf: its JSON: %s", doc.why);
+        return m;
+    }
+    r.root = doc.root;
+    str.Str version = r.root.get("asset").get("version").string("");
+    if (!str.starts_with(version, "2")) {
+        snprintf(m.why, sizeof m.why, "gltf: not glTF 2 (its asset.version: \"%.*s\")",
+                 (int)(version.len < 20 ? version.len : 20), version.ptr);
+        return m;
+    }
+    json.Value *required = r.root.get("extensionsRequired");
+    if (required.count()) {
+        str.Str e = required.at(0).string("");
+        snprintf(m.why, sizeof m.why, "gltf: it requires the extension %.*s, which std/gltf hasn't",
+                 (int)(e.len < 80 ? e.len : 80), e.ptr);
+        return m;
+    }
+    json.Value *used = r.root.get("extensionsUsed");
+    for (size_t i = 0; i < used.count(); i++) {
+        char msg[140];
+        str.Str e = used.at(i).string("");
+        snprintf(msg, sizeof msg, "the extension %.*s", (int)(e.len < 80 ? e.len : 80), e.ptr);
+        note(&r, msg);
+    }
+    if (r.root.get("animations").count()) note(&r, "animations");
+    if (r.root.get("skins").count()) note(&r, "skins");
+    if (r.root.get("cameras").count()) note(&r, "cameras");
+    read_buffers(&r);
+    if (!r.failed) read_meshes(&r);
+    if (!r.failed) read_materials(&r);
+    if (!r.failed) read_textures(&r);
+    if (!r.failed) read_nodes(&r);
+    if (!r.failed) m.report = keep(&r, r.report);
+    r.report.free();
+    if (r.failed) {
+        char why[200];
+        mem.copy_bytes(why, m.why, sizeof why);
+        m.mem.free_all();
+        m = (Model){};
+        mem.copy_bytes(m.why, why, sizeof why);
+        return m;
+    }
+    m.ok = true;
+    return m;
+}
+
+/// The glTF file at path (.glb, or .gltf with its files next to it).
+Model load(const char *path) {
+    char data[..] = file.read_all(str.from_c(path));
+    if (!data.ptr) {
+        Model m = {};
+        snprintf(m.why, sizeof m.why, "gltf: can't read %.150s", path);
+        return m;
+    }
+    defer mem.free(data.ptr);
+    str.Buf dir = {};
+    defer dir.free();
+    str.Str p = str.from_c(path);
+    size_t slash = p.len;
+    while (slash > 0 && p[slash - 1] != '/' && p[slash - 1] != '\\') slash--;
+    dir.add(p[0..slash]);
+    dir.push('\0');
+    return read(((const uint8_t *)data.ptr)[0..data.len], dir.ptr);
+}
