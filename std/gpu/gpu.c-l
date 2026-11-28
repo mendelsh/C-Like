@@ -105,8 +105,11 @@ enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 // gpu.texture(px, w, h), read with gpu.sample(t, uv) (also on the CPU),
 // given to a function in its { } like a value. Its two settings can be
 // changed on a copy: the GPU reads it as the copy given says.
-// A target's format (gpu.target): 4 bytes a pixel, or one 32-bit float.
-enum Format { RGBA = 0, FLOAT = 1 };
+// A texture's or a target's format: RGBA 4 bytes a pixel (its values as
+// they are); FLOAT one 32-bit float (targets); SRGB 4 bytes in sRGB (read:
+// made linear; drawn: linear made sRGB; asked for, never the default);
+// HALF 4 16-bit floats (targets: values past 1, HDR).
+enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3 };
 
 struct Texture {
     uint32_t id;                 // std/gpu's (0: none, gpu.texture failed)

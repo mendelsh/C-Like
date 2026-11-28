@@ -17,9 +17,12 @@
 // px is w x h pixels, each 0xAABBGGRR (std/image's, gpu.draw's), row 0
 // the top. A target (gpu.target) is drawn into by gpu.draw (it stays on
 // the GPU, nothing copied back; .keep: over what it has, its depth too);
-// gpu.RGBA (4 bytes a pixel, like a texture's) or gpu.FLOAT (one 32-bit
+// gpu.RGBA (4 bytes a pixel, like a texture's), gpu.FLOAT (one 32-bit
 // float: gpu.sample gives it in .x; read nearest: the GPU needn't blend
-// floats). On the CPU gpu.sample of a target is all 0 (it isn't here).
+// floats), gpu.SRGB (drawn linear, kept sRGB, read linear) or gpu.HALF
+// (four 16-bit floats: values past 1, HDR). A texture from pixels is
+// gpu.RGBA or gpu.SRGB (its colors sRGB: read linear, also by gpu.sample
+// on the CPU). On the CPU gpu.sample of a target is all 0 (it isn't here).
 // (u, v) is a place on it: u from 0 (its left edge) to 1 (its
 // right), v from 0 (its top) to 1 (its bottom), whatever its size. A copy
 // with .nearest = true reads the nearest pixel (else the 4 around the place
@@ -196,18 +199,30 @@ static {
             py = py < 0 ? 0 : py >= h ? h - 1 : py;
         }
         uint32_t p = x.px[(size_t)py * x.w + (size_t)px];
-        return (vec.vec4){(float)(p & 255) / 255, (float)(p >> 8 & 255) / 255,
-                          (float)(p >> 16 & 255) / 255, (float)(p >> 24) / 255};
+        vec.vec4 c = {(float)(p & 255) / 255, (float)(p >> 8 & 255) / 255,
+                      (float)(p >> 16 & 255) / 255, (float)(p >> 24) / 255};
+        if (x.format == FORMAT_SRGB8) {          // (as the GPU reads it: made linear)
+            for (int k = 0; k < 3; k++) {
+                float v = c[k];
+                c[k] = v <= 0.04045f ? v / 12.92f : ((v + 0.055f) / 1.055f) ^^ 2.4f;
+            }
+        }
+        return c;
     }
 
 }
 
 // px (w x h, from the top) as a texture: copied to the GPU now (and kept
-// here, for gpu.sample on the CPU). Its id is 0 if it can't be (gpu.why()
-// says why).
-Texture texture(const uint32_t px[..], size_t w, size_t h) {
+// here, for gpu.sample on the CPU). format gpu.RGBA (its values as they
+// are) or gpu.SRGB (its colors sRGB: read made linear; a photo's, a glTF
+// base color's). Its id is 0 if it can't be (gpu.why() says why).
+Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     Texture t = {};
     why_text[0] = '\0';
+    if (format != RGBA && format != SRGB) {
+        snprintf(why_text, sizeof why_text, "gpu.texture: its format gpu.RGBA or gpu.SRGB");
+        return t;
+    }
     if (!w || !h || w > 16384 || h > 16384 || px.len != w * h) {
         snprintf(why_text, sizeof why_text, "gpu.texture: %zu pixels for %zu x %zu (1 to 16384 "
                  "each side)", px.len, w, h);
@@ -223,10 +238,11 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
         return t;
     }
     mem.copy_bytes(x.px, px.ptr, w * h * 4);
+    x.format = format == SRGB ? FORMAT_SRGB8 : FORMAT_RGBA8;
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
     ici.imageType = IMAGE_2D;
-    ici.format = FORMAT_RGBA8;
+    ici.format = x.format;
     ici.extent = (VkExtent3D){x.w, x.h, 1};
     ici.mipLevels = 1;
     ici.arrayLayers = 1;
@@ -283,9 +299,9 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
 Texture target(size_t w, size_t h, int format = RGBA) {
     Texture t = {};
     why_text[0] = '\0';
-    if (!w || !h || w > 16384 || h > 16384 || (format != RGBA && format != FLOAT)) {
+    if (!w || !h || w > 16384 || h > 16384 || format < RGBA || format > HALF) {
         snprintf(why_text, sizeof why_text, "gpu.target: %zu x %zu (1 to 16384 each side), "
-                 "gpu.RGBA or gpu.FLOAT", w, h);
+                 "gpu.RGBA, FLOAT, SRGB or HALF", w, h);
         return t;
     }
     if (!start()) return t;
@@ -297,7 +313,8 @@ Texture target(size_t w, size_t h, int format = RGBA) {
     x.w = (uint32_t)w;
     x.h = (uint32_t)h;
     x.target = true;
-    x.format = format == FLOAT ? FORMAT_R32F : FORMAT_RGBA8;
+    x.format = format == FLOAT ? FORMAT_R32F : format == SRGB ? FORMAT_SRGB8 :
+               format == HALF ? FORMAT_RGBA16F : FORMAT_RGBA8;
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
     ici.imageType = IMAGE_2D;

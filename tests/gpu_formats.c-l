@@ -1,0 +1,44 @@
+// needs: gpu
+// std/gpu's formats: an SRGB texture read linear (0x80: 0.2158, written
+// as 55 into an RGBA picture; gpu.sample on the CPU the same), an SRGB
+// target (linear 0.2158 drawn: 0x80 kept, read back linear), a HALF target
+// holding a value past 1 (2.5, read back and scaled by 1/4: 0.625: 159).
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t, float k) { return gpu.sample(t, q.uv) * k; }
+vec.vec4 value(Q q, float v) { return (vec.vec4){v, v, v, 1}; }
+
+int main(void) {
+    defer gpu.close();
+    uint32_t grey[4] = {0xff808080u, 0xff808080u, 0xff808080u, 0xff808080u};
+    gpu.Texture plain = gpu.texture(grey, 2, 2), srgb = gpu.texture(grey, 2, 2, gpu.SRGB);
+    uint32_t img[4];
+    gpu.draw({2, 2}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, plain, 1.0f});
+    printf("RGBA texture: %u\n", img[0] & 255);
+    gpu.draw({2, 2}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, srgb, 1.0f});
+    printf("SRGB texture: %u (linear 0.2158: 55); on the CPU %.4f\n", img[0] & 255,
+           gpu.sample(srgb, (vec.vec2){0.5f, 0.5f}).x);
+
+    gpu.Texture st = gpu.target(2, 2, gpu.SRGB), half = gpu.target(2, 2, gpu.HALF);
+    if (!st.id || !half.id) {
+        printf("%s\n", gpu.why());
+        return 1;
+    }
+    gpu.draw(st, 6, quad, {gpu.INDEX}, value, {gpu.CORNER, 0.2158f});
+    gpu.draw({2, 2}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, st, 1.0f});
+    printf("SRGB target: read back %u (55)\n", img[0] & 255);
+    gpu.draw(half, 6, quad, {gpu.INDEX}, value, {gpu.CORNER, 2.5f});
+    gpu.draw({2, 2}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, half, 0.25f});
+    printf("HALF target: 2.5 kept, read back / 4: %u (159)\n", img[0] & 255);
+    gpu.Texture bad = gpu.texture(grey, 2, 2, gpu.HALF);
+    printf("a HALF texture from pixels: %u %s\n", bad.id, gpu.why());
+    return 0;
+}

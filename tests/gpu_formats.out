@@ -1,0 +1,5 @@
+RGBA texture: 128
+SRGB texture: 55 (linear 0.2158: 55); on the CPU 0.2159
+SRGB target: read back 55 (55)
+HALF target: 2.5 kept, read back / 4: 159 (159)
+a HALF texture from pixels: 0 gpu.texture: its format gpu.RGBA or gpu.SRGB
