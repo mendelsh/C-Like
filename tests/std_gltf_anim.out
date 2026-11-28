@@ -7,7 +7,6 @@ t  1.5: move 10.00 10.00, turn 0.924 0.383, size 2; cubic x 1.000; weights 0.50 
 t  2.0: move 10.00 20.00, turn 1.000 0.000, size 3; cubic x 1.000; weights 0.00 1.00; 1 0 0 lands at   7.00  20.00   0.00
 t  3.0: move 10.00 20.00, turn 1.000 0.000, size 3; cubic x 1.000; weights 0.00 1.00; 1 0 0 lands at   7.00  20.00   0.00
 report:
-morph targets
 animation channels with no node or another path (KHR_animation_pointer?)
 bad 0: 0 gltf: an animation's weights don't fit its node's morph targets
 bad 1: 0 gltf: an animation sampler's key times going back

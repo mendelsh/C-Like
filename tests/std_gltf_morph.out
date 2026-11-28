@@ -1,0 +1,9 @@
+targets 2: the first's pos 3 normal 3, the second's attributes POSITION TEXCOORD_0; mesh weights 0.5 0; report ""
+node 0, the mesh's weights (weights 0.5 0):  0 0 0.5  1 0 0.5  0 1 0.5; corner 0's normal 0.447 0.000 0.894
+node 1, its own (weights 0 1):  0 0 0  2 0 0  0 1 0; corner 0's normal 0.000 0.000 1.000
+node 0 at 0.5 s (weights 0.5 0.5):  0 0 0.5  1.5 0 0.5  0 1 0.5; corner 0's normal 0.447 0.000 0.894
+node 0 at 1 s (weights 1 1):  0 0 1  2 0 1  0 1 1; corner 0's normal 0.707 0.000 0.707
+bad 0: 0 gltf: a morph target's attribute: not one per corner (POSITION, NORMAL, TANGENT: a VEC3)
+bad 1: 0 gltf: a node's weights don't fit its mesh's morph targets
+bad 2: 0 gltf: a mesh's primitives with different counts of morph targets
+bad 3: 0 gltf: a mesh's weights don't fit its morph targets

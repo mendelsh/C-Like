@@ -1,0 +1,128 @@
+// std/gltf's morph targets: a glTF made here, a triangle (normals +z) with
+// two targets: the first lifts every corner by 1 in z and tips corner 0's
+// normal toward +x; the second moves corner 1 by 1 in x and has a
+// TEXCOORD_0 (its attributes). The mesh's weights 0.5 0 (node 0 takes
+// them), node 1 its own 0 1; an animation moving node 0's. Corners by
+// gltf.morph against hand values. The errors.
+#import std/gltf
+#import std/str
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+static uint8_t buf[512];
+static size_t used;
+
+size_t put(const void *p, size_t n) {
+    size_t at = used;
+    memcpy(buf + used, p, n);
+    used += (n + 3) & ~(size_t)3;
+    return at;
+}
+
+void base64(const uint8_t *p, size_t n, str.Buf *out) {
+    const char *t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        out.push(t[v >> 18 & 63]);
+        out.push(t[v >> 12 & 63]);
+        char c3 = i + 1 < n ? t[v >> 6 & 63] : '=', c4 = i + 2 < n ? t[v & 63] : '=';
+        out.push(c3);
+        out.push(c4);
+    }
+}
+
+// the glTF with the primitives, the mesh's weights and the nodes (the %s)
+gltf.Model make(const char *prims, const char *weights, const char *nodes) {
+    str.Buf b64 = {};
+    defer b64.free();
+    base64(buf, used, &b64);
+    static char json[8192];
+    snprintf(json, sizeof json,
+             "{\"asset\": {\"version\": \"2.0\"},\n"
+             "\"buffers\": [{\"byteLength\": %zu, \"uri\": \"data:;base64,%.*s\"}],\n"
+             "\"bufferViews\": [{\"buffer\": 0, \"byteLength\": %zu}],\n"
+             "\"accessors\": [\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 36, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 72, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 108, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 144, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 180, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 204, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 212, \"componentType\": 5126, \"count\": 4, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}],\n"
+             "\"meshes\": [{\"primitives\": [%s], \"weights\": [%s]}],\n"
+             "\"nodes\": [%s],\n"
+             "\"scenes\": [{\"nodes\": [0, 1]}],\n"
+             "\"animations\": [{\"samplers\": [{\"input\": 6, \"output\": 7}],\n"
+             "  \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"weights\"}}]}]}",
+             used, (int)b64.len, b64.ptr, used, prims, weights, nodes);
+    return gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
+}
+
+void show(const char *what, gltf.Model *m, int node) {
+    gltf.Primitive *p = &m.meshes[0].parts[0];
+    vec.vec3 pos[3], normal[3];
+    gltf.morph(p, m.nodes[(size_t)node].weights, pos[0..3], normal[0..3]);
+    printf("%s (weights %g %g):", what, m.nodes[(size_t)node].weights[0], m.nodes[(size_t)node].weights[1]);
+    for (int i = 0; i < 3; i++) printf("  %g %g %g", pos[i].x, pos[i].y, pos[i].z);
+    printf("; corner 0's normal %.3f %.3f %.3f\n", normal[0].x, normal[0].y, normal[0].z);
+}
+
+int main(void) {
+    float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    float normal[9] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+    float lift[9] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+    float tip[9] = {1, 0, 0, 0, 0, 0, 0, 0, 0};
+    float shift[9] = {0, 0, 0, 1, 0, 0, 0, 0, 0};
+    float uv[6] = {0.5f, 0, 0, 0, 0, 0};
+    float times[2] = {0, 1};
+    float keys[4] = {0, 0, 1, 1};
+    put(pos, sizeof pos);
+    put(normal, sizeof normal);
+    put(lift, sizeof lift);
+    put(tip, sizeof tip);
+    put(shift, sizeof shift);
+    put(uv, sizeof uv);
+    put(times, sizeof times);
+    put(keys, sizeof keys);
+    const char *prim = "{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"targets\": [{\"POSITION\": 2, \"NORMAL\": 3},\n"
+                       "  {\"POSITION\": 4, \"TEXCOORD_0\": 5}]}";
+    gltf.Model m = make(prim, "0.5, 0", "{\"mesh\": 0}, {\"mesh\": 0, \"weights\": [0, 1]}");
+    if (!m.ok) {
+        printf("%s\n", m.why);
+        return 1;
+    }
+    gltf.Primitive *p = &m.meshes[0].parts[0];
+    printf("targets %zu: the first's pos %zu normal %zu, the second's attributes %.*s %.*s; mesh weights %g %g; "
+           "report \"%.*s\"\n", p.targets.len, p.targets[0].pos.len, p.targets[0].normal.len,
+           (int)p.targets[1].attributes[0].name.len, p.targets[1].attributes[0].name.ptr,
+           (int)p.targets[1].attributes[1].name.len, p.targets[1].attributes[1].name.ptr, m.meshes[0].weights[0],
+           m.meshes[0].weights[1], (int)m.report.len, m.report.ptr);
+    show("node 0, the mesh's weights", &m, 0);
+    show("node 1, its own", &m, 1);
+    gltf.animate(&m, 0, 0.5f);
+    show("node 0 at 0.5 s", &m, 0);
+    gltf.animate(&m, 0, 1);
+    show("node 0 at 1 s", &m, 0);
+    m.free();
+
+    const char *one = "{\"attributes\": {\"POSITION\": 0}, \"targets\": [{\"POSITION\": 2}]}";
+    gltf.Model e = make("{\"attributes\": {\"POSITION\": 0}, \"targets\": [{\"POSITION\": 8}, {\"POSITION\": 4}]}", "0, 0",
+                        "{\"mesh\": 0}, {}");
+    printf("bad 0: %d %s\n", e.ok, e.why);
+    e.free();
+    e = make(prim, "0, 0", "{\"mesh\": 0, \"weights\": [1]}, {}");
+    printf("bad 1: %d %s\n", e.ok, e.why);
+    e.free();
+    char two[600];
+    snprintf(two, sizeof two, "%s, %s", prim, one);
+    e = make(two, "0, 0", "{\"mesh\": 0}, {}");
+    printf("bad 2: %d %s\n", e.ok, e.why);
+    e.free();
+    e = make(prim, "1", "{\"mesh\": 0}, {}");
+    printf("bad 3: %d %s\n", e.ok, e.why);
+    e.free();
+    return 0;
+}

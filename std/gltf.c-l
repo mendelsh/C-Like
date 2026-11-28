@@ -34,16 +34,18 @@
 // nodes at t seconds (m.animations[k].start .. end; STEP, LINEAR: slerp
 // for rotations, CUBICSPLINE), then updates them. Skins: m.skins, a draw's
 // skin; gltf.joint_matrices(&m, k, J) at the pose, gltf.skin_matrix(p, i,
-// J) a corner's (its place in the world: that @ its pos).
+// J) a corner's (its place in the world: that @ its pos). Morph targets:
+// p.targets, m.meshes[k].weights, a node's weights; gltf.morph(p, w, pos,
+// normal): the corners at weights w.
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
 //
 // Checked: a file that requires an extension std/gltf hasn't is refused;
 // an accessor or index past its data is an error (m.why). What it reads
-// past is listed in m.report, a line each: morph targets,
-// animation channels it can't apply, extensions it uses. All of a Model is in its arena and
-// its JSON's: m.free() frees them.
+// past is listed in m.report, a line each: animation channels it can't
+// apply, extensions it uses. All of a Model is in its arena and its
+// JSON's: m.free() frees them.
 #module gltf
 
 #import std/json
@@ -80,6 +82,16 @@ struct Attribute {
     float values[..];
 };
 
+/// A morph target: what it adds to each corner at weight 1 (POSITION,
+/// NORMAL, TANGENT: xyz; empty where it has none; every one, TEXCOORD_n
+/// and COLOR_n too, in attributes).
+struct Target {
+    vec.vec3 pos[..];
+    vec.vec3 normal[..];
+    vec.vec3 tangent[..];
+    Attribute attributes[..];
+};
+
 /// One drawable part of a mesh (one material).
 struct Primitive {
     Shape shape;
@@ -94,12 +106,14 @@ struct Primitive {
     int material;                // into materials, or -1 (glTF's default)
     vec.vec3 lo, hi;             // its corners' bounds (pos's min and max)
     Attribute attributes[..];    // every one (POSITION, ... too)
+    Target targets[..];          // its morph targets (gltf.morph)
     const json.Value *json;
 };
 
 struct Mesh {
     str.Str name;
     Primitive parts[..];
+    float weights[..];           // its morph targets' weights (the file's, else empty)
     const json.Value *json;
 };
 
@@ -688,7 +702,6 @@ static {
                     fail(r, "a primitive's mode isn't one of glTF's (0 to 6)");
                     return;
                 }
-                if (pj.get("targets")) note(r, "morph targets");
                 Primitive *p = &ps[np];
                 p.json = pj;
                 p.shape = mode >= 4 ? TRIANGLES : mode >= 1 ? LINES : POINTS;
@@ -755,6 +768,34 @@ static {
                     }
                 }
                 p.attributes = as[0..at.count()];
+                json.Value *tjs = pj.get("targets");
+                if (k > 0 && tjs.count() != ps[0].targets.len) {
+                    fail(r, "a mesh's primitives with different counts of morph targets");
+                    return;
+                }
+                Target *ts = alloc(r, tjs.count() * sizeof(Target));
+                if (!ts) return;
+                for (size_t t = 0; t < tjs.count(); t++) {
+                    json.Value *tj = tjs.at(t);
+                    Attribute *tas = alloc(r, tj.count() * sizeof(Attribute));
+                    if (!tas) return;
+                    for (size_t a = 0; a < tj.count(); a++) {
+                        json.Value *x = tj.at(a);
+                        if (!floats(r, x.integer(-1), 0, &f, &n2, &comps)) return;
+                        bool v3 = str.eq(x.key, "POSITION") || str.eq(x.key, "NORMAL") || str.eq(x.key, "TANGENT");
+                        if (n2 != n || (v3 && comps != 3)) {
+                            fail(r, "a morph target's attribute: not one per corner (POSITION, NORMAL, TANGENT: "
+                                    "a VEC3)");
+                            return;
+                        }
+                        tas[a] = (Attribute){keep(r, x.key), comps, f};
+                        if (str.eq(x.key, "POSITION")) ts[t].pos = ((vec.vec3 *)f.ptr)[0..n];
+                        if (str.eq(x.key, "NORMAL")) ts[t].normal = ((vec.vec3 *)f.ptr)[0..n];
+                        if (str.eq(x.key, "TANGENT")) ts[t].tangent = ((vec.vec3 *)f.ptr)[0..n];
+                    }
+                    ts[t].attributes = tas[0..tj.count()];
+                }
+                p.targets = ts[0..tjs.count()];
                 if (n) {                         // its bounds
                     p.lo = p.hi = p.pos[0];
                     for (size_t j = 1; j < n; j++) {
@@ -775,6 +816,11 @@ static {
                 np++;
             }
             ms[i].parts = ps[0..np];
+            ms[i].weights = numbers(r, mj.get("weights"));
+            if (ms[i].weights.len && (!np || ms[i].weights.len != ps[0].targets.len)) {
+                fail(r, "a mesh's weights don't fit its morph targets");
+                return;
+            }
         }
         r.m.meshes = ms[0..meshes.count()];
     }
@@ -970,6 +1016,10 @@ static {
             if (!w) w = mj.get("weights");
             n.weights = numbers(r, w);
             size_t targets = mj.get("primitives").at(0).get("targets").count();
+            if (w && n.mesh >= 0 && n.weights.len != targets) {
+                fail(r, "a node's weights don't fit its mesh's morph targets");
+                return;
+            }
             if (!w && targets) {                 // (none given: zeros, one per morph target)
                 float *z = alloc(r, targets * sizeof(float));
                 if (z) n.weights = z[0..targets];
@@ -1289,6 +1339,29 @@ void animate(Model *m, int k, float t) {
         if (c.path == SCALE) n.scale = (vec.vec3){v[0], v[1], v[2]};
     }
     update(m);
+}
+
+/// Primitive p's corners at morph weights w (a node's: its weights, posed
+/// by gltf.animate): pos (and normal, if not empty: made unit length) each
+/// its own plus every target's times its weight; one per corner (at most
+/// pos.len). Its tangents, uvs, colors: its targets' attributes, the same
+/// way.
+void morph(const Primitive *p, const float w[..], vec.vec3 pos[..], vec.vec3 normal[..]) {
+    size_t n = p.pos.len < pos.len ? p.pos.len : pos.len;
+    for (size_t i = 0; i < n; i++) pos[i] = p.pos[i];
+    bool normals = normal.len >= n && p.normal.len >= n;
+    for (size_t i = 0; normals && i < n; i++) normal[i] = p.normal[i];
+    for (size_t t = 0; t < p.targets.len && t < w.len; t++) {
+        float k = w[t];
+        if (k == 0) continue;
+        const Target *g = &p.targets[t];
+        for (size_t i = 0; i < n && g.pos.len; i++) pos[i] = pos[i] + g.pos[i] * k;
+        for (size_t i = 0; normals && i < n && g.normal.len; i++) normal[i] = normal[i] + g.normal[i] * k;
+    }
+    for (size_t i = 0; normals && i < n; i++) {
+        float l = vec.length(normal[i]);
+        if (l > 0) normal[i] = normal[i] * (1 / l);
+    }
 }
 
 /// Skin k's joint matrices at m's pose into out (each joint's world matrix
