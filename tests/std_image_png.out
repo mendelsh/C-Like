@@ -1,0 +1,23 @@
+tests/data/png_gray1.png: 13 x 9, crc 4024653055
+tests/data/png_gray2.png: 13 x 9, crc 4208853912
+tests/data/png_gray4.png: 13 x 9, crc 3628298914
+tests/data/png_gray8.png: 13 x 9, crc 1814676953
+tests/data/png_gray16.png: 13 x 9, crc 2403346258
+tests/data/png_gray8_key.png: 13 x 9, crc 1298974055
+tests/data/png_rgb8.png: 13 x 9, crc 4021889800
+tests/data/png_rgb16.png: 13 x 9, crc 2526671852
+tests/data/png_rgb8_key.png: 13 x 9, crc 1742098036
+tests/data/png_pal1.png: 13 x 9, crc 3215765308
+tests/data/png_pal2.png: 13 x 9, crc 3822370719
+tests/data/png_pal4.png: 13 x 9, crc 636901995
+tests/data/png_pal8.png: 13 x 9, crc 636901995
+tests/data/png_pal4_alpha.png: 13 x 9, crc 2353759016
+tests/data/png_ga8.png: 13 x 9, crc 2221356256
+tests/data/png_ga16.png: 13 x 9, crc 3422292389
+tests/data/png_rgba8.png: 13 x 9, crc 2656573356
+tests/data/png_rgba16.png: 13 x 9, crc 748432918
+tests/data/png_rgba8_adam7.png: 13 x 9, crc 2656573356
+tests/data/png_pal2_adam7.png: 13 x 9, crc 3822370719
+tests/data/png_gray16_adam7.png: 13 x 9, crc 2403346258
+damaged: 0 image: a PNG chunk's CRC differs: the file is damaged
+junk: 0 image: an image of a kind this doesn't read (PNG, BMP)

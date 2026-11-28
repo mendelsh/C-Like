@@ -11,6 +11,14 @@
 //     ...
 //     mem.free(px.ptr);
 //
+//     uint32_t px[..] = image.read(bytes, &w, &h);       // PNG, BMP (by its first bytes)
+//     uint32_t px[..] = image.load_png("in.png", &w, &h); // ptr NULL: image.why() says why
+//
+// PNG: every color type and bit depth (gray, RGB, a palette, gray and
+// alpha, RGBA; 1 to 16 bits: 16-bit ones to 8), its transparency (tRNS),
+// interlaced (Adam7) ones; each chunk's CRC checked; its gamma and color
+// profile not used (the bytes as they are).
+//
 // BMP: save_bmp writes 32 bits a pixel with its alpha (a BITMAPV4HEADER;
 // every system's viewers open it). load_bmp reads uncompressed 24- and
 // 32-bit ones (no palette, not RLE), from the bottom up or the top down;
@@ -20,7 +28,11 @@
 
 #import std/file
 #import std/mem
+#import std/zlib
+#import std/list
 #import c
+#include <stdio.h>
+#include <string.h>
 
 static {
 
@@ -53,7 +65,24 @@ static {
 
     #define HEADERS 122                  // the file's header 14, BITMAPV4HEADER 108
     #define MAX_SIDE 65536
+    #define MAX_PIXELS (1u << 28)
 
+    char why_text[160];
+
+    uint32_t[..] fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "image: %s", what);
+        return (uint32_t[..]){};
+    }
+
+    uint32_t be32(const uint8_t *p) {
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    }
+
+}
+
+/// Why the last read or load that failed did.
+const char *why(void) {
+    return why_text;
 }
 
 // px (w x h, from the top) as a 32-bit BMP file at path (made or
@@ -97,18 +126,15 @@ bool save_bmp(const char path[..], const uint32_t px[..], size_t w, size_t h) {
     return file.write_all(path, ((const char *)d)[0..bytes]);
 }
 
-// The BMP file at path as pixels (from the top, 0xAABBGGRR); *w, *h its
-// size. ptr NULL (and *w, *h 0) if it can't (no file, not a BMP this
-// reads). Free it with mem.free(px.ptr).
-uint32_t[..] load_bmp(const char path[..], size_t *w, size_t *h) {
-    uint32_t none[..] = {};
+// A BMP file's bytes as pixels (from the top, 0xAABBGGRR); *w, *h its
+// size. ptr NULL (and *w, *h 0) if it can't (not a BMP this reads:
+// image.why()). Free it with mem.free(px.ptr).
+uint32_t[..] read_bmp(const uint8_t bytes[..], size_t *w, size_t *h) {
+    uint32_t none[..] = fail("not a BMP this reads (24 or 32-bit, not RLE, no palette)");
     *w = 0;
     *h = 0;
-    char data[..] = file.read_all(path);
-    if (!data.ptr) return none;
-    defer mem.free(data.ptr);
-    const unsigned char *d = (const unsigned char *)data.ptr;
-    size_t n = data.len;
+    const unsigned char *d = (const unsigned char *)bytes.ptr;
+    size_t n = bytes.len;
     if (n < 54 || d[0] != 'B' || d[1] != 'M') return none;
     uint32_t start = get32(d + 10), head = get32(d + 14);
     int32_t sw = (int32_t)get32(d + 18), sh = (int32_t)get32(d + 22);
@@ -149,7 +175,294 @@ uint32_t[..] load_bmp(const char path[..], size_t *w, size_t *h) {
             row[x] = r | g << 8 | b << 16 | a << 24;
         }
     }
+    why_text[0] = '\0';
     *w = cols;
     *h = rows;
     return px[0..cols * rows];
+}
+
+// The BMP file at path, as read_bmp.
+uint32_t[..] load_bmp(const char path[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    char data[..] = file.read_all(path);
+    if (!data.ptr) return fail("can't read the file");
+    defer mem.free(data.ptr);
+    return read_bmp(((const uint8_t *)data.ptr)[0..data.len], w, h);
+}
+
+static {
+
+    // Unfilters one row (PNG's filters: none, sub, up, average, paeth):
+    // row and the one before it (prev; zeros for the first), bpp bytes a
+    // pixel (at least 1).
+    bool unfilter(uint8_t kind, uint8_t *row, const uint8_t *prev, size_t n, size_t bpp) {
+        switch (kind) {
+        case 0:
+            return true;
+        case 1:
+            for (size_t i = bpp; i < n; i++) row[i] = (uint8_t)(row[i] + row[i - bpp]);
+            return true;
+        // (3, 4: the first pixel's bytes have no left one, then the rest)
+        case 2:
+            for (size_t i = 0; i < n; i++) row[i] = (uint8_t)(row[i] + prev[i]);
+            return true;
+        case 3: {
+            size_t i = 0;
+            for (; i < bpp && i < n; i++) row[i] = (uint8_t)(row[i] + prev[i] / 2);   // (no left)
+            for (; i < n; i++) row[i] = (uint8_t)(row[i] + (row[i - bpp] + prev[i]) / 2);
+            return true;
+        }
+        case 4: {
+            size_t i = 0;
+            for (; i < bpp && i < n; i++) row[i] = (uint8_t)(row[i] + prev[i]);   // (a, c 0: b)
+            for (; i < n; i++) {
+                // the nearest of a, b, c to a + b - c (ties: a, then b, then c),
+                // picked with no branch (the rows' bytes make it a coin toss)
+                int a = row[i - bpp], b = prev[i], c = prev[i - bpp];
+                int pa = b - c, pb = a - c, pc = pa + pb;
+                pa = pa < 0 ? -pa : pa;
+                pb = pb < 0 ? -pb : pb;
+                pc = pc < 0 ? -pc : pc;
+                int best = a, bp = pa;
+                best = pb < bp ? b : best;
+                bp = pb < bp ? pb : bp;
+                best = pc < bp ? c : best;
+                row[i] = (uint8_t)(row[i] + best);
+            }
+            return true;
+        }
+        }
+        return false;
+    }
+
+    struct Png {
+        uint32_t w, h;
+        int depth, color, channels;  // color: 0 gray, 2 rgb, 3 palette, 4 gray+alpha, 6 rgba
+        uint32_t palette[256];       // 0xAABBGGRR (alpha from tRNS)
+        bool key;                    // tRNS: a gray or rgb that's see-through
+        uint16_t key_val[3];
+    };
+
+    // Sample k (of a row's channels * width) at depth bits, as is.
+    inline uint32_t sample(const uint8_t *row, size_t k, int depth) {
+        if (depth == 8) return row[k];
+        if (depth == 16) return (uint32_t)row[2 * k] << 8 | row[2 * k + 1];
+        size_t bit = k * (size_t)depth;
+        return (uint32_t)(row[bit / 8] >> (8 - depth - (int)(bit % 8))) & ((1u << depth) - 1);
+    }
+
+    // A row's pixels (w of them, unfiltered) into out, one every step.
+    void png_row(const Png *g, const uint8_t *row, uint32_t w, uint32_t *out, size_t step) {
+        int d = g.depth, max = (1 << d) - 1;
+        if (d == 8 && !g.key) {                  // (the usual ones: four bytes at a time)
+            if (g.color == 6) {
+                for (uint32_t x = 0; x < w; x++, out += step, row += 4) {
+                    *out = row[0] | (uint32_t)row[1] << 8 | (uint32_t)row[2] << 16 | (uint32_t)row[3] << 24;
+                }
+                return;
+            }
+            if (g.color == 2) {
+                for (uint32_t x = 0; x < w; x++, out += step, row += 3) {
+                    *out = row[0] | (uint32_t)row[1] << 8 | (uint32_t)row[2] << 16 | 0xff000000u;
+                }
+                return;
+            }
+            if (g.color == 3) {
+                for (uint32_t x = 0; x < w; x++, out += step) *out = g.palette[row[x]];
+                return;
+            }
+        }
+        for (uint32_t x = 0; x < w; x++, out += step) {
+            size_t k = (size_t)x * (size_t)g.channels;
+            uint32_t r, gr, b, a = 255;
+            switch (g.color) {
+            case 0: {
+                uint32_t v = sample(row, k, d);
+                r = gr = b = d == 16 ? v >> 8 : v * 255 / (uint32_t)max;
+                if (g.key && v == g.key_val[0]) a = 0;
+                break;
+            }
+            case 2: {
+                uint32_t rv = sample(row, k, d), gv = sample(row, k + 1, d), bv = sample(row, k + 2, d);
+                r = d == 16 ? rv >> 8 : rv;
+                gr = d == 16 ? gv >> 8 : gv;
+                b = d == 16 ? bv >> 8 : bv;
+                if (g.key && rv == g.key_val[0] && gv == g.key_val[1] && bv == g.key_val[2]) a = 0;
+                break;
+            }
+            case 3:
+                *out = g.palette[sample(row, k, d)];
+                continue;
+            case 4: {
+                uint32_t v = sample(row, k, d), av = sample(row, k + 1, d);
+                r = gr = b = d == 16 ? v >> 8 : v;
+                a = d == 16 ? av >> 8 : av;
+                break;
+            }
+            default: {                   // 6
+                r = sample(row, k, d);
+                gr = sample(row, k + 1, d);
+                b = sample(row, k + 2, d);
+                a = sample(row, k + 3, d);
+                if (d == 16) {
+                    r >>= 8;
+                    gr >>= 8;
+                    b >>= 8;
+                    a >>= 8;
+                }
+            }
+            }
+            *out = r | gr << 8 | b << 16 | a << 24;
+        }
+    }
+
+}
+
+/// A PNG file's bytes as pixels (from the top, 0xAABBGGRR); *w, *h its
+/// size. ptr NULL (and *w, *h 0) if it can't (image.why()). Free it with
+/// mem.free(px.ptr).
+uint32_t[..] read_png(const uint8_t bytes[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    if (bytes.len < 8 || memcmp(bytes.ptr, sig, 8) != 0) return fail("not a PNG (its first 8 bytes)");
+    Png g = {};
+    bool seen_header = false, ended = false;
+    uint32_t npal = 0;
+    [uint8_t]list.List idat = {};
+    defer idat.free();
+    int interlace = 0;
+    size_t at = 8;
+    while (!ended) {
+        if (at + 12 > bytes.len) return fail("a PNG cut short (no IEND)");
+        uint32_t len = be32(&bytes[at]);
+        const uint8_t *type = &bytes[at + 4];
+        if (len > bytes.len - at - 12) return fail("a PNG chunk past the file's end");
+        const uint8_t *data = &bytes[at + 8];
+        if (zlib.crc32(bytes[at + 4..at + 8 + len]) != be32(data + len)) return fail("a PNG chunk's CRC differs: the file is damaged");
+        if (!memcmp(type, "IHDR", 4)) {
+            if (len != 13) return fail("a PNG's IHDR isn't 13 bytes");
+            g.w = be32(data);
+            g.h = be32(data + 4);
+            g.depth = data[8];
+            g.color = data[9];
+            interlace = data[12];
+            int d = g.depth;
+            bool ok_depth = g.color == 0 ? (d == 1 || d == 2 || d == 4 || d == 8 || d == 16) :
+                            g.color == 3 ? (d == 1 || d == 2 || d == 4 || d == 8) :
+                            (g.color == 2 || g.color == 4 || g.color == 6) && (d == 8 || d == 16);
+            if (!ok_depth || data[10] || data[11] || interlace > 1) return fail("a PNG of a kind that isn't one (its color type, bit depth, ...)");
+            if (!g.w || !g.h || g.w > MAX_SIDE || g.h > MAX_SIDE || (size_t)g.w * g.h > MAX_PIXELS) return fail("a PNG's size past 65536 a side");
+            g.channels = g.color == 2 ? 3 : g.color == 4 ? 2 : g.color == 6 ? 4 : 1;
+            seen_header = true;
+        } else if (!seen_header) {
+            return fail("a PNG whose first chunk isn't IHDR");
+        } else if (!memcmp(type, "PLTE", 4)) {
+            if (len % 3 || len / 3 > 256) return fail("a PNG's palette isn't 3 bytes each, 256 at most");
+            npal = len / 3;
+            for (uint32_t i = 0; i < npal; i++) {
+                g.palette[i] = data[3 * i] | (uint32_t)data[3 * i + 1] << 8 | (uint32_t)data[3 * i + 2] << 16 | 0xff000000u;
+            }
+        } else if (!memcmp(type, "tRNS", 4)) {
+            if (g.color == 3) {
+                for (uint32_t i = 0; i < len && i < 256; i++) g.palette[i] = (g.palette[i] & 0xffffffu) | (uint32_t)data[i] << 24;
+            } else if (g.color == 0 && len >= 2) {
+                g.key = true;
+                g.key_val[0] = (uint16_t)(data[0] << 8 | data[1]);
+            } else if (g.color == 2 && len >= 6) {
+                g.key = true;
+                for (int c = 0; c < 3; c++) g.key_val[c] = (uint16_t)(data[2 * c] << 8 | data[2 * c + 1]);
+            }
+        } else if (!memcmp(type, "IDAT", 4)) {
+            idat.append(bytes[at + 8..at + 8 + len]);
+        } else if (!memcmp(type, "IEND", 4)) {
+            ended = true;
+        } else if (!(type[0] & 32)) {            // (an unknown critical chunk)
+            return fail("a PNG with a critical chunk this doesn't know");
+        }
+        at += 12 + len;
+    }
+    if (!seen_header || !idat.len) return fail("a PNG with no IHDR or no image data");
+    if (g.color == 3 && !npal) return fail("a palette PNG with no palette");
+    // the passes (one, or Adam7's seven): x, y they start at, and their steps
+    static const uint32_t ax[7] = {0, 4, 0, 2, 0, 1, 0}, ay[7] = {0, 0, 4, 0, 2, 0, 1};
+    static const uint32_t dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
+    int passes = interlace ? 7 : 1;
+    size_t bits = (size_t)g.channels * (size_t)g.depth, bpp = bits < 8 ? 1 : bits / 8;
+    size_t raw_size = 0;
+    for (int p = 0; p < passes; p++) {
+        uint32_t pw = interlace ? (g.w - ax[p] + dx[p] - 1) / dx[p] : g.w;
+        uint32_t ph = interlace ? (g.h - ay[p] + dy[p] - 1) / dy[p] : g.h;
+        if (g.w <= ax[p] || g.h <= ay[p]) pw = ph = 0;
+        if (pw && ph) raw_size += (size_t)ph * (1 + (pw * bits + 7) / 8);
+    }
+    [uint8_t]list.List raw = {};
+    defer raw.free();
+    if (!zlib.inflate(idat, &raw, raw_size)) {
+        snprintf(why_text, sizeof why_text, "image: a PNG's data: %.130s", zlib.why());
+        return (uint32_t[..]){};
+    }
+    if (raw.len != raw_size) return fail("a PNG's data isn't its size's");
+    uint32_t *px = mem.alloc((size_t)g.w * g.h);
+    uint8_t *prev = mem.zero(((size_t)g.w * bits + 7) / 8 + 1);
+    if (!px || !prev) {
+        mem.free(px);
+        mem.free(prev);
+        return fail("no memory");
+    }
+    defer mem.free(prev);
+    size_t pos = 0;
+    for (int p = 0; p < passes; p++) {
+        uint32_t pw = interlace ? (g.w - ax[p] + dx[p] - 1) / dx[p] : g.w;
+        uint32_t ph = interlace ? (g.h - ay[p] + dy[p] - 1) / dy[p] : g.h;
+        if (g.w <= ax[p] || g.h <= ay[p] || !pw || !ph) continue;
+        size_t row_bytes = (pw * bits + 7) / 8;
+        memset(prev, 0, row_bytes);
+        for (uint32_t y = 0; y < ph; y++) {
+            uint8_t *row = &raw[pos + 1];
+            if (!unfilter(raw[pos], row, prev, row_bytes, bpp)) {
+                mem.free(px);
+                return fail("a PNG row with a filter that isn't one");
+            }
+            uint32_t oy = interlace ? ay[p] + y * dy[p] : y, ox = interlace ? ax[p] : 0;
+            png_row(&g, row, pw, px + (size_t)oy * g.w + ox, interlace ? dx[p] : 1);
+            memcpy(prev, row, row_bytes);
+            pos += 1 + row_bytes;
+        }
+    }
+    why_text[0] = '\0';
+    *w = g.w;
+    *h = g.h;
+    return px[0..(size_t)g.w * g.h];
+}
+
+/// The PNG file at path, as read_png.
+uint32_t[..] load_png(const char path[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    char data[..] = file.read_all(path);
+    if (!data.ptr) return fail("can't read the file");
+    defer mem.free(data.ptr);
+    return read_png(((const uint8_t *)data.ptr)[0..data.len], w, h);
+}
+
+/// An image file's bytes (PNG, BMP: by their first bytes) as pixels, as
+/// read_png.
+uint32_t[..] read(const uint8_t bytes[..], size_t *w, size_t *h) {
+    if (bytes.len >= 8 && bytes[0] == 0x89 && bytes[1] == 'P') return read_png(bytes, w, h);
+    if (bytes.len >= 2 && bytes[0] == 'B' && bytes[1] == 'M') return read_bmp(bytes, w, h);
+    *w = 0;
+    *h = 0;
+    return fail("an image of a kind this doesn't read (PNG, BMP)");
+}
+
+/// The image file at path (PNG, BMP), as read.
+uint32_t[..] load(const char path[..], size_t *w, size_t *h) {
+    *w = 0;
+    *h = 0;
+    char data[..] = file.read_all(path);
+    if (!data.ptr) return fail("can't read the file");
+    defer mem.free(data.ptr);
+    return read(((const uint8_t *)data.ptr)[0..data.len], w, h);
 }

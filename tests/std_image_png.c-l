@@ -1,0 +1,58 @@
+// std/image's PNG: every color type and depth (gray 1-16, RGB 8 / 16, a
+// palette 1-8, gray + alpha, RGBA), tRNS (a gray and an RGB key, a
+// palette's alphas), interlaced (Adam7), each of the five filters, split
+// IDATs, an ancillary chunk: the pixels' CRC-32 against a Python encoder's
+// (tests/data); a damaged file, a BMP through image.read.
+#import std/image
+#import std/zlib
+#import std/mem
+#import std/file
+#import std/str
+#include <stdio.h>
+#include <string.h>
+
+void one(const char *path) {
+    size_t w, h;
+    uint32_t px[..] = image.load_png(str.from_c(path), &w, &h);
+    if (!px.ptr) {
+        printf("%s: %s\n", path, image.why());
+        return;
+    }
+    defer mem.free(px.ptr);
+    printf("%s: %zu x %zu, crc %u\n", path, w, h, zlib.crc32(((const uint8_t *)px.ptr)[0..px.len * 4]));
+}
+
+int main(void) {
+    one("tests/data/png_gray1.png");
+    one("tests/data/png_gray2.png");
+    one("tests/data/png_gray4.png");
+    one("tests/data/png_gray8.png");
+    one("tests/data/png_gray16.png");
+    one("tests/data/png_gray8_key.png");
+    one("tests/data/png_rgb8.png");
+    one("tests/data/png_rgb16.png");
+    one("tests/data/png_rgb8_key.png");
+    one("tests/data/png_pal1.png");
+    one("tests/data/png_pal2.png");
+    one("tests/data/png_pal4.png");
+    one("tests/data/png_pal8.png");
+    one("tests/data/png_pal4_alpha.png");
+    one("tests/data/png_ga8.png");
+    one("tests/data/png_ga16.png");
+    one("tests/data/png_rgba8.png");
+    one("tests/data/png_rgba16.png");
+    one("tests/data/png_rgba8_adam7.png");
+    one("tests/data/png_pal2_adam7.png");
+    one("tests/data/png_gray16_adam7.png");
+    // damaged: one byte of a chunk changed (its CRC says so)
+    char data[..] = file.read_all("tests/data/png_rgb8.png");
+    defer mem.free(data.ptr);
+    data[40] ^= 1;
+    size_t w, h;
+    uint32_t px[..] = image.read(((const uint8_t *)data.ptr)[0..data.len], &w, &h);
+    printf("damaged: %d %s\n", px.ptr != NULL, image.why());
+    const uint8_t junk[4] = {1, 2, 3, 4};
+    px = image.read(junk, &w, &h);
+    printf("junk: %d %s\n", px.ptr != NULL, image.why());
+    return 0;
+}

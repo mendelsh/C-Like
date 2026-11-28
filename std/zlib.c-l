@@ -139,7 +139,17 @@ static {
         return false;
     }
 
-    // One block's codes into out (until its end code).
+    // Room for n more bytes in out (it grows by half, at least 64 KB).
+    bool room(Bits *b, [uint8_t]list.List *out, size_t n) {
+        (void)b;
+        if (out.cap() - out.len >= n) return true;
+        size_t want = out.len + n, more = out.len / 2 > 65536 ? out.len / 2 : 65536;
+        out.reserve(want + more);
+        return out.cap() - out.len >= n || fail("no memory");
+    }
+
+    // One block's codes into out (until its end code): written into its
+    // room, its length set as it goes.
     bool codes(Bits *b, const Huff *lit, const Huff *dist, [uint8_t]list.List *out, size_t start,
                size_t max) {
         for (;;) {
@@ -147,7 +157,8 @@ static {
             if (s < 0 || b.over) return fail("a code that isn't one, or the data ends");
             if (s < 256) {
                 if (max && out.len - start >= max) return fail("more than it should be");
-                out.push((uint8_t)s);
+                if (!room(b, out, 1)) return false;
+                out.ptr[out.len++] = (uint8_t)s;
                 continue;
             }
             if (s == 256) return true;
@@ -159,9 +170,10 @@ static {
             size_t back = dist_base[d] + bits(b, dist_extra[d]);
             if (back > out.len - start) return fail("a distance back past the start");
             if (max && out.len - start + n > max) return fail("more than it should be");
-            out.reserve(out.len + n);
-            size_t from = out.len - back;
-            for (size_t i = 0; i < n; i++) out.push((*out)[from + i]);   // (may overlap: one by one)
+            if (!room(b, out, n)) return false;
+            uint8_t *to = out.ptr + out.len, *from = to - back;
+            for (size_t i = 0; i < n; i++) to[i] = from[i];       // (may overlap: one by one)
+            out.len += n;
         }
     }
 
@@ -253,10 +265,15 @@ bool inflate(const uint8_t in[..], [uint8_t]list.List *out, size_t max = 0) {
     if (flg & 32) return fail("zlib data with a preset dictionary");
     size_t start = out.len;
     if (!inflate_raw(in[2..in.len - 4], out, max)) return false;
-    uint32_t a = 1, b2 = 0;                       // Adler-32 of what came out
-    for (size_t i = start; i < out.len; i++) {
-        a = (a + (*out)[i]) % 65521;
-        b2 = (b2 + a) % 65521;
+    uint32_t a = 1, b2 = 0;                       // Adler-32 of what came out (the sums
+    for (size_t i = start; i < out.len;) {        // taken % 65521 every 5552: no overflow)
+        size_t end = out.len - i > 5552 ? i + 5552 : out.len;
+        for (; i < end; i++) {
+            a += (*out)[i];
+            b2 += a;
+        }
+        a %= 65521;
+        b2 %= 65521;
     }
     uint32_t want = (uint32_t)in[in.len - 4] << 24 | (uint32_t)in[in.len - 3] << 16 |
                     (uint32_t)in[in.len - 2] << 8 | in[in.len - 1];
