@@ -16,21 +16,30 @@
 //         }
 //     }
 //
-// A primitive's arrays are std/gfx's: pos, normal (or empty), uv
-// (TEXCOORD_0, or empty), color (COLOR_0 as a vec4, or empty), index
-// (32-bit, three per triangle, or empty: pos in order). glTF's other
-// number types (normalized bytes, shorts) become floats; strips and fans
-// become triangles; an array already of tight floats is the loaded
-// buffer itself (no copy). A material has the metallic-roughness model's
-// factors and its textures' places (textures[i].image: images[k].bytes,
-// PNG or JPEG, not decoded here: std/image).
+// A primitive's arrays are std/gfx's: pos, normal (or empty), tangent,
+// uv (TEXCOORD_0, or empty), color (COLOR_0 as a vec4, or empty), index
+// (32-bit: three per triangle, two per line, one per point; or empty: pos
+// in order); every attribute (those too, TEXCOORD_1, JOINTS_0, a custom
+// _NAME) as floats in p.attributes (gltf.attribute(p, "NAME"),
+// gltf.uv_set(p, k)). glTF's other number types (normalized bytes,
+// shorts) become floats; sparse accessors are applied; strips and fans
+// become triangles, line strips and loops lines; an array already of
+// tight floats is the loaded buffer itself (no copy). A material has the
+// metallic-roughness model's factors and its textures (each a
+// TextureRef: the texture and its uv set; textures[i].image:
+// images[k].bytes, PNG or JPEG, not decoded here: std/image). Nodes keep
+// their translation, rotation and scale (gltf.update(&m) after changing
+// them: the world matrices again); every scene's draws:
+// gltf.draws_of(&m, k).
+//
+// The file's JSON is kept: each object's .json is its own (extras, an
+// extension std/gltf doesn't read: n.json.get("extras")).
 //
 // Checked: a file that requires an extension std/gltf hasn't is refused;
 // an accessor or index past its data is an error (m.why). What it reads
-// past is listed in m.report, a line each: animations, skins, cameras,
-// morph targets, points and lines, other attributes (TANGENT,
-// TEXCOORD_1, JOINTS_0, ...), sparse accessors, extensions it uses.
-// All of a Model is in one arena: m.free() frees it.
+// past is listed in m.report, a line each: animations, skins' joints,
+// morph targets, extensions it uses. All of a Model is in its arena and
+// its JSON's: m.free() frees them.
 #module gltf
 
 #import std/json
@@ -47,55 +56,115 @@
 /// How a material's alpha is used.
 enum Alpha { OPAQUE, MASK, BLEND };
 
+/// What a primitive's corners make (strips, fans and loops made these).
+enum Shape { TRIANGLES, LINES, POINTS };
+
+/// A sampler's edges (glTF's 10497, 33071, 33648) and filters (glTF's
+/// 9728 ...; UNSET: the file has none, the program's choice).
+enum Wrap { REPEAT, CLAMP, MIRROR };
+enum Filter {
+    FILTER_UNSET, FILTER_NEAREST, FILTER_LINEAR, FILTER_NEAREST_MIPMAP_NEAREST,
+    FILTER_LINEAR_MIPMAP_NEAREST, FILTER_NEAREST_MIPMAP_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR
+};
+
+/// One vertex attribute as floats: count * comps of them (an integer
+/// one, JOINTS_0, as its numbers; normalized ones made 0 .. 1 or -1 .. 1).
+struct Attribute {
+    str.Str name;
+    size_t comps;
+    float values[..];
+};
+
 /// One drawable part of a mesh (one material).
 struct Primitive {
+    Shape shape;
     vec.vec3 pos[..];
     vec.vec3 normal[..];
-    vec.vec2 uv[..];
-    vec.vec4 color[..];
+    vec.vec4 tangent[..];        // TANGENT: xyz, w the bitangent's sign
+    vec.vec2 uv[..];             // TEXCOORD_0
+    vec.vec4 color[..];          // COLOR_0
     uint32_t index[..];
     int material;                // into materials, or -1 (glTF's default)
+    vec.vec3 lo, hi;             // its corners' bounds (pos's min and max)
+    Attribute attributes[..];    // every one (POSITION, ... too)
+    const json.Value *json;
 };
 
 struct Mesh {
     str.Str name;
     Primitive parts[..];
+    const json.Value *json;
 };
 
-/// A node: its mesh (or -1), its parent (or -1), its matrix and the
-/// world's (its parents' times its own).
+/// A node: its mesh, camera, skin (each -1: none), its parent (or -1) and
+/// children; its translation, rotation, scale (or a matrix: has_matrix);
+/// its matrix (local) and the world's (its parents' times its own).
 struct Node {
     str.Str name;
-    int mesh;
+    int mesh, camera, skin;
     int parent;
+    int children[..];
+    vec.vec3 translation;
+    vec.quat rotation;
+    vec.vec3 scale;
+    bool has_matrix;             // local is the file's matrix (TRS unused)
     vec.mat4 local;
     vec.mat4 world;
+    float weights[..];           // its morph weights (or its mesh's; or empty)
+    const json.Value *json;
 };
 
-/// The metallic-roughness model (glTF's core): factors, and textures
-/// (into textures, or -1) with the uv set each reads.
+/// A camera: perspective (yfov, aspect: 0 if not given; zfar 0: none, an
+/// infinite one) or ortho (xmag, ymag).
+struct Camera {
+    str.Str name;
+    bool ortho;
+    float yfov, aspect, znear, zfar;
+    float xmag, ymag;
+    const json.Value *json;
+};
+
+/// A material's texture: into textures (-1: none), its uv set (TEXCOORD_uv).
+struct TextureRef {
+    int texture;
+    int uv;
+};
+
+/// The metallic-roughness model (glTF's core): factors, and textures.
 struct Material {
     str.Str name;
     vec.vec4 base_color;
-    int base_texture, base_uv;
+    TextureRef base_texture;
     float metallic, roughness;
-    int metal_texture;           // metallic in .b, roughness in .g
-    int normal_texture;
+    TextureRef metal_texture;    // metallic in .b, roughness in .g
+    TextureRef normal_texture;
     float normal_scale;
-    int occlusion_texture;
+    TextureRef occlusion_texture;
     float occlusion;
     vec.vec3 emissive;
-    int emissive_texture;
+    TextureRef emissive_texture;
     Alpha alpha;
     float alpha_cutoff;
     bool double_sided;
+    const json.Value *json;
 };
 
-/// A texture: its image (into images, or -1) and how it's read.
+/// A texture: its image (into images, or -1), its sampler (or -1) and that
+/// sampler's settings (glTF's defaults without one).
 struct Texture {
+    str.Str name;
     int image;
-    bool nearest;                // magFilter NEAREST (else smooth)
-    bool repeat;                 // wrapS REPEAT (glTF's default; else the edge's)
+    int sampler;
+    Filter mag, min;
+    Wrap wrap_s, wrap_t;
+    const json.Value *json;
+};
+
+struct Sampler {
+    str.Str name;
+    Filter mag, min;
+    Wrap wrap_s, wrap_t;
+    const json.Value *json;
 };
 
 /// An image's bytes as the file has them (PNG, JPEG: mime).
@@ -103,9 +172,17 @@ struct Image {
     str.Str name;
     str.Str mime;
     uint8_t bytes[..];
+    const json.Value *json;
 };
 
-/// A mesh to draw, and where (the default scene's nodes with a mesh).
+/// A scene: its root nodes.
+struct Scene {
+    str.Str name;
+    int nodes[..];
+    const json.Value *json;
+};
+
+/// A mesh to draw, and where (a scene's nodes with a mesh).
 struct Draw {
     int mesh;
     int node;
@@ -117,18 +194,42 @@ struct Model {
     char why[200];
     Mesh meshes[..];
     Node nodes[..];
+    Camera cameras[..];
     Material materials[..];
     Texture textures[..];
+    Sampler samplers[..];
     Image images[..];
-    Draw draws[..];
+    Scene scenes[..];
+    int scene;                   // the default one (-1: none: every root node)
+    Draw draws[..];              // the default scene's
     str.Str report;              // what it read past, a line each ("": nothing)
+    const json.Value *json;      // the file's (asset, extras, extensions, ...)
+    json.Doc doc;
     arena.Arena mem;
 };
 
 /// Frees all of m (its arrays are no good after).
 void free(Model *m) {
     m.mem.free_all();
+    m.doc.free();
     *m = (Model){};
+}
+
+/// Primitive p's attribute name (NULL: it has none).
+Attribute *attribute(const Primitive *p, const char *name) {
+    for (size_t i = 0; i < p.attributes.len; i++) {
+        if (str.eq(p.attributes[i].name, str.from_c(name))) return &p.attributes[i];
+    }
+    return NULL;
+}
+
+/// Primitive p's uv set k (TEXCOORD_k: a TextureRef's uv), or empty.
+vec.vec2[..] uv_set(const Primitive *p, int k) {
+    char name[32];
+    snprintf(name, sizeof name, "TEXCOORD_%d", k);
+    Attribute *a = attribute(p, name);
+    if (!a || a.comps != 2) return (vec.vec2[..]){};
+    return ((vec.vec2 *)a.values.ptr)[0..a.values.len / 2];
 }
 
 static {
@@ -321,9 +422,51 @@ static {
         return 0;
     }
 
+    // The bytes of x (a sparse accessor's indices or values: its
+    // bufferView, byteOffset), len of them; NULL if they aren't there
+    // (r.failed).
+    const uint8_t *view_bytes(Reader *r, const json.Value *x, size_t len) {
+        long long v = x.get("bufferView").integer(-1), off = x.get("byteOffset").integer(0);
+        if (v < 0 || (size_t)v >= r.views.len || off < 0 || (size_t)off > r.views[(size_t)v].length ||
+            len > r.views[(size_t)v].length - (size_t)off) {
+            fail(r, "a sparse accessor's indices or values past their buffer view");
+            return NULL;
+        }
+        View *view = &r.views[(size_t)v];
+        return r.buffers[view.buffer].ptr + view.offset + (size_t)off;
+    }
+
+    // Accessor a's sparse part (its values in place of the base's at its
+    // indices) on f (n items of c components, each cs bytes of type ct).
+    bool sparse(Reader *r, const json.Value *sp, float *f, size_t n, size_t c, size_t cs, long long ct,
+                bool normalized) {
+        long long k = sp.get("count").integer(-1);
+        const json.Value *si = sp.get("indices"), *sv = sp.get("values");
+        long long ict = si.get("componentType").integer(-1);
+        if (k < 1 || (size_t)k > n || (ict != 5121 && ict != 5123 && ict != 5125) || !sv) {
+            fail(r, "a sparse accessor's count, indices or values");
+            return false;
+        }
+        size_t ics = size_of(ict), elem = c * cs;
+        const uint8_t *ip = view_bytes(r, si, (size_t)k * ics);
+        const uint8_t *vp = ip ? view_bytes(r, sv, (size_t)k * elem) : NULL;
+        if (!vp) return false;
+        for (size_t j = 0; j < (size_t)k; j++) {
+            const uint8_t *q = ip + j * ics;
+            uint32_t x = ict == 5121 ? *q : ict == 5123 ? (uint32_t)[uint16_t]mem.load(q) : [uint32_t]mem.load(q);
+            if (x >= n) {
+                fail(r, "a sparse accessor's index past its count");
+                return false;
+            }
+            for (size_t e = 0; e < c; e++) f[(size_t)x * c + e] = component(vp + j * elem + e * cs, ct, normalized);
+        }
+        return true;
+    }
+
     // Accessor i as floats, comps each (its type must have that many;
     // want_comps 0: any, then *comps says): count * comps floats, a slice
-    // into the buffer if they are tight floats there. false: r.failed.
+    // into the buffer if they are tight floats there (and not sparse).
+    // false: r.failed.
     bool floats(Reader *r, long long i, size_t want_comps, float[..] *out, size_t *count,
                 size_t *comps) {
         json.Value *a = r.root.get("accessors").at(i < 0 ? (size_t)-1 : (size_t)i);
@@ -339,17 +482,16 @@ static {
             fail(r, "an accessor of a type or component type that doesn't fit where it's used");
             return false;
         }
-        if (a.get("sparse")) note(r, "sparse accessors (their base values used)");
         bool normalized = a.get("normalized").boolean(false);
         size_t total = (size_t)n * c;
         *count = (size_t)n;
         if (comps) *comps = c;
-        json.Value *vi = a.get("bufferView");
+        json.Value *vi = a.get("bufferView"), *sp = a.get("sparse");
         if (!vi) {                               // no data: zeros (glTF's rule)
             float *z = alloc(r, total * sizeof(float));
             if (!z) return false;
             *out = z[0..total];
-            return true;
+            return !sp || sparse(r, sp, z, (size_t)n, c, cs, ct, normalized);
         }
         long long v = vi.integer(-1);
         if (v < 0 || (size_t)v >= r.views.len) {
@@ -366,7 +508,7 @@ static {
             return false;
         }
         const uint8_t *base = r.buffers[view.buffer].ptr + view.offset + (size_t)off;
-        if (ct == 5126 && stride == elem && ((uintptr_t)base & 3) == 0) {   // tight floats: as they are
+        if (ct == 5126 && stride == elem && ((uintptr_t)base & 3) == 0 && !sp) {   // tight floats: as they are
             *out = ((float *)base)[0..total];
             return true;
         }
@@ -376,15 +518,16 @@ static {
             for (size_t j = 0; j < c; j++) f[k * c + j] = component(base + k * stride + j * cs, ct, normalized);
         }
         *out = f[0..total];
-        return true;
+        return !sp || sparse(r, sp, f, (size_t)n, c, cs, ct, normalized);
     }
 
     // Accessor i as indices (unsigned 8, 16 or 32-bit) into n corners.
     bool indices(Reader *r, long long i, size_t n, uint32_t[..] *out) {
         json.Value *a = r.root.get("accessors").at(i < 0 ? (size_t)-1 : (size_t)i);
         long long ct = a.get("componentType").integer(-1);
-        if (!a || !str.eq(a.get("type").string(""), "SCALAR") || (ct != 5121 && ct != 5123 && ct != 5125)) {
-            fail(r, "indices that aren't unsigned 8, 16 or 32-bit numbers");
+        if (!a || !str.eq(a.get("type").string(""), "SCALAR") || (ct != 5121 && ct != 5123 && ct != 5125) ||
+            a.get("sparse")) {
+            fail(r, "indices that aren't unsigned 8, 16 or 32-bit numbers (or are sparse)");
             return false;
         }
         long long cnt = a.get("count").integer(-1);
@@ -438,6 +581,20 @@ static {
         return t[0..tris * 3];
     }
 
+    // A line strip's or loop's corners (index, or 0 .. n - 1) as lines.
+    uint32_t[..] lines(Reader *r, const uint32_t ix[..], size_t n, bool loop) {
+        size_t k = ix.len ? ix.len : n;
+        size_t segs = k >= 2 ? k - 1 + (loop ? 1 : 0) : 0;
+        uint32_t *t = alloc(r, segs * 2 * sizeof(uint32_t) + 4);
+        if (!t) return (uint32_t[..]){};
+        for (size_t i = 0; i < segs; i++) {
+            size_t a = i, b = (i + 1) % k;
+            t[2 * i] = ix.len ? ix[a] : (uint32_t)a;
+            t[2 * i + 1] = ix.len ? ix[b] : (uint32_t)b;
+        }
+        return t[0..segs * 2];
+    }
+
     void read_meshes(Reader *r) {
         json.Value *meshes = r.root.get("meshes");
         Mesh *ms = alloc(r, meshes.count() * sizeof(Mesh));
@@ -445,6 +602,7 @@ static {
         for (size_t i = 0; i < meshes.count() && !r.failed; i++) {
             json.Value *mj = meshes.at(i);
             ms[i].name = keep(r, mj.get("name").string(""));
+            ms[i].json = mj;
             json.Value *prims = mj.get("primitives");
             Primitive *ps = alloc(r, prims.count() * sizeof(Primitive));
             if (!ps) return;
@@ -452,70 +610,84 @@ static {
             for (size_t k = 0; k < prims.count() && !r.failed; k++) {
                 json.Value *pj = prims.at(k);
                 long long mode = pj.get("mode").integer(4);
-                if (mode < 4 || mode > 6) {
-                    note(r, "points and lines (only triangles are read)");
-                    continue;
-                }
-                json.Value *at = pj.get("attributes");
-                for (size_t a = 0; a < at.count(); a++) {
-                    str.Str name = at.at(a).key;
-                    if (!str.eq(name, "POSITION") && !str.eq(name, "NORMAL") &&
-                        !str.eq(name, "TEXCOORD_0") && !str.eq(name, "COLOR_0")) {
-                        char msg[120];
-                        snprintf(msg, sizeof msg, "the attribute %.*s", (int)(name.len < 60 ? name.len : 60), name.ptr);
-                        note(r, msg);
-                    }
+                if (mode < 0 || mode > 6) {
+                    fail(r, "a primitive's mode isn't one of glTF's (0 to 6)");
+                    return;
                 }
                 if (pj.get("targets")) note(r, "morph targets");
                 Primitive *p = &ps[np];
+                p.json = pj;
+                p.shape = mode >= 4 ? TRIANGLES : mode >= 1 ? LINES : POINTS;
                 p.material = (int)pj.get("material").integer(-1);
-                if (p.material >= (int)r.root.get("materials").count()) {
+                if (p.material < -1 || p.material >= (int)r.root.get("materials").count()) {
                     fail(r, "a primitive's material that isn't there");
                     return;
                 }
-                float f[..];
-                size_t n, n2, comps;
+                json.Value *at = pj.get("attributes");
                 if (!at.get("POSITION")) {
                     fail(r, "a primitive with no POSITION");
                     return;
                 }
+                float f[..];
+                size_t n, n2, comps;
                 if (!floats(r, at.get("POSITION").integer(-1), 3, &f, &n, NULL)) return;
                 p.pos = ((vec.vec3 *)f.ptr)[0..n];
-                if (at.get("NORMAL")) {
-                    if (!floats(r, at.get("NORMAL").integer(-1), 3, &f, &n2, NULL)) return;
+                Attribute *as = alloc(r, at.count() * sizeof(Attribute));
+                if (!as) return;
+                for (size_t a = 0; a < at.count(); a++) {   // every one, as floats
+                    json.Value *x = at.at(a);
+                    if (!floats(r, x.integer(-1), 0, &f, &n2, &comps)) return;
                     if (n2 != n) {
-                        fail(r, "a primitive's NORMAL count isn't its POSITION count");
+                        char msg[140];
+                        snprintf(msg, sizeof msg, "a primitive's %.*s count isn't its POSITION count",
+                                 (int)(x.key.len < 60 ? x.key.len : 60), x.key.ptr);
+                        fail(r, msg);
                         return;
                     }
-                    p.normal = ((vec.vec3 *)f.ptr)[0..n];
+                    as[a] = (Attribute){keep(r, x.key), comps, f};
+                    str.Str name = x.key;
+                    size_t want = str.eq(name, "NORMAL") ? 3 : str.eq(name, "TANGENT") ? 4 :
+                                  str.eq(name, "TEXCOORD_0") ? 2 : 0;
+                    if (want && comps != want) {
+                        char msg[140];
+                        snprintf(msg, sizeof msg, "a primitive's %.*s isn't a VEC%zu", (int)name.len, name.ptr, want);
+                        fail(r, msg);
+                        return;
+                    }
+                    if (str.eq(name, "NORMAL")) p.normal = ((vec.vec3 *)f.ptr)[0..n];
+                    if (str.eq(name, "TANGENT")) p.tangent = ((vec.vec4 *)f.ptr)[0..n];
+                    if (str.eq(name, "TEXCOORD_0")) p.uv = ((vec.vec2 *)f.ptr)[0..n];
+                    if (str.eq(name, "COLOR_0")) {
+                        if (comps != 3 && comps != 4) {
+                            fail(r, "a primitive's COLOR_0 isn't a VEC3 or VEC4");
+                            return;
+                        }
+                        if (comps == 4) {
+                            p.color = ((vec.vec4 *)f.ptr)[0..n];
+                        } else {                 // rgb: alpha 1
+                            vec.vec4 *c = alloc(r, n * sizeof(vec.vec4));
+                            if (!c) return;
+                            for (size_t j = 0; j < n; j++) c[j] = (vec.vec4){f[3 * j], f[3 * j + 1], f[3 * j + 2], 1};
+                            p.color = c[0..n];
+                        }
+                    }
                 }
-                if (at.get("TEXCOORD_0")) {
-                    if (!floats(r, at.get("TEXCOORD_0").integer(-1), 2, &f, &n2, NULL)) return;
-                    if (n2 != n) {
-                        fail(r, "a primitive's TEXCOORD_0 count isn't its POSITION count");
-                        return;
-                    }
-                    p.uv = ((vec.vec2 *)f.ptr)[0..n];
-                }
-                if (at.get("COLOR_0")) {
-                    if (!floats(r, at.get("COLOR_0").integer(-1), 0, &f, &n2, &comps)) return;
-                    if (n2 != n || (comps != 3 && comps != 4)) {
-                        fail(r, "a primitive's COLOR_0: not a VEC3 or VEC4 per POSITION");
-                        return;
-                    }
-                    if (comps == 4) {
-                        p.color = ((vec.vec4 *)f.ptr)[0..n];
-                    } else {                     // rgb: alpha 1
-                        vec.vec4 *c = alloc(r, n * sizeof(vec.vec4));
-                        if (!c) return;
-                        for (size_t j = 0; j < n; j++) c[j] = (vec.vec4){f[3 * j], f[3 * j + 1], f[3 * j + 2], 1};
-                        p.color = c[0..n];
+                p.attributes = as[0..at.count()];
+                if (n) {                         // its bounds
+                    p.lo = p.hi = p.pos[0];
+                    for (size_t j = 1; j < n; j++) {
+                        vec.vec3 q = p.pos[j];
+                        p.lo = (vec.vec3){q.x < p.lo.x ? q.x : p.lo.x, q.y < p.lo.y ? q.y : p.lo.y, q.z < p.lo.z ? q.z : p.lo.z};
+                        p.hi = (vec.vec3){q.x > p.hi.x ? q.x : p.hi.x, q.y > p.hi.y ? q.y : p.hi.y, q.z > p.hi.z ? q.z : p.hi.z};
                     }
                 }
                 if (pj.get("indices") && !indices(r, pj.get("indices").integer(-1), n, &p.index)) return;
                 if (mode == 5 || mode == 6) p.index = triangles(r, p.index, n, mode == 6);
-                if (p.index.len % 3 || (!p.index.len && n % 3)) {
-                    fail(r, "a primitive's corners aren't whole triangles");
+                if (mode == 2 || mode == 3) p.index = lines(r, p.index, n, mode == 2);
+                size_t each = p.shape == TRIANGLES ? 3 : p.shape == LINES ? 2 : 1;
+                if (p.index.len % each || (!p.index.len && n % each)) {
+                    fail(r, p.shape == TRIANGLES ? "a primitive's corners aren't whole triangles" :
+                                                   "a primitive's corners aren't whole lines");
                     return;
                 }
                 np++;
@@ -525,9 +697,12 @@ static {
         r.m.meshes = ms[0..meshes.count()];
     }
 
-    int texture_of(json.Value *info, int *uv) {
-        if (uv) *uv = (int)info.get("texCoord").integer(0);
-        return (int)info.get("index").integer(-1);
+    TextureRef texture_of(Reader *r, json.Value *info) {
+        TextureRef t = {(int)info.get("index").integer(-1), (int)info.get("texCoord").integer(0)};
+        if (t.texture < -1 || t.texture >= (int)r.root.get("textures").count() || t.uv < 0) {
+            fail(r, "a material's texture that isn't there");
+        }
+        return t;
     }
 
     void read_materials(Reader *r) {
@@ -538,21 +713,22 @@ static {
             json.Value *mj = mats.at(i);
             Material *m = &ms[i];
             m.name = keep(r, mj.get("name").string(""));
+            m.json = mj;
             json.Value *pbr = mj.get("pbrMetallicRoughness");
             json.Value *bc = pbr.get("baseColorFactor");
             m.base_color = (vec.vec4){bc.at(0).number(1), bc.at(1).number(1), bc.at(2).number(1),
                                       bc.at(3).number(1)};
-            m.base_texture = texture_of(pbr.get("baseColorTexture"), &m.base_uv);
+            m.base_texture = texture_of(r, pbr.get("baseColorTexture"));
             m.metallic = pbr.get("metallicFactor").number(1);
             m.roughness = pbr.get("roughnessFactor").number(1);
-            m.metal_texture = texture_of(pbr.get("metallicRoughnessTexture"), NULL);
-            m.normal_texture = texture_of(mj.get("normalTexture"), NULL);
+            m.metal_texture = texture_of(r, pbr.get("metallicRoughnessTexture"));
+            m.normal_texture = texture_of(r, mj.get("normalTexture"));
             m.normal_scale = mj.get("normalTexture").get("scale").number(1);
-            m.occlusion_texture = texture_of(mj.get("occlusionTexture"), NULL);
+            m.occlusion_texture = texture_of(r, mj.get("occlusionTexture"));
             m.occlusion = mj.get("occlusionTexture").get("strength").number(1);
             json.Value *em = mj.get("emissiveFactor");
             m.emissive = (vec.vec3){em.at(0).number(0), em.at(1).number(0), em.at(2).number(0)};
-            m.emissive_texture = texture_of(mj.get("emissiveTexture"), NULL);
+            m.emissive_texture = texture_of(r, mj.get("emissiveTexture"));
             str.Str alpha = mj.get("alphaMode").string("OPAQUE");
             m.alpha = str.eq(alpha, "MASK") ? MASK : str.eq(alpha, "BLEND") ? BLEND : OPAQUE;
             m.alpha_cutoff = mj.get("alphaCutoff").number(0.5);
@@ -562,16 +738,45 @@ static {
         r.m.materials = ms[0..mats.count()];
     }
 
+    Filter filter_of(long long f) {
+        return f == 9728 ? FILTER_NEAREST : f == 9729 ? FILTER_LINEAR : f == 9984 ? FILTER_NEAREST_MIPMAP_NEAREST :
+               f == 9985 ? FILTER_LINEAR_MIPMAP_NEAREST : f == 9986 ? FILTER_NEAREST_MIPMAP_LINEAR :
+               f == 9987 ? FILTER_LINEAR_MIPMAP_LINEAR : FILTER_UNSET;
+    }
+
+    Wrap wrap_of(long long w) {
+        return w == 33071 ? CLAMP : w == 33648 ? MIRROR : REPEAT;
+    }
+
     void read_textures(Reader *r) {
         json.Value *texs = r.root.get("textures"), *samplers = r.root.get("samplers");
+        Sampler *ss = alloc(r, samplers.count() * sizeof(Sampler));
+        if (!ss) return;
+        for (size_t i = 0; i < samplers.count(); i++) {
+            json.Value *sj = samplers.at(i);
+            ss[i] = (Sampler){keep(r, sj.get("name").string("")), filter_of(sj.get("magFilter").integer(0)),
+                              filter_of(sj.get("minFilter").integer(0)), wrap_of(sj.get("wrapS").integer(10497)),
+                              wrap_of(sj.get("wrapT").integer(10497)), sj};
+        }
+        r.m.samplers = ss[0..samplers.count()];
         Texture *ts = alloc(r, texs.count() * sizeof(Texture));
         if (!ts) return;
         for (size_t i = 0; i < texs.count(); i++) {
             json.Value *t = texs.at(i);
+            ts[i].name = keep(r, t.get("name").string(""));
+            ts[i].json = t;
             ts[i].image = (int)t.get("source").integer(-1);
-            json.Value *s = samplers.at((size_t)t.get("sampler").integer(-1));
-            ts[i].nearest = s.get("magFilter").integer(9729) == 9728;
-            ts[i].repeat = s.get("wrapS").integer(10497) == 10497;
+            ts[i].sampler = (int)t.get("sampler").integer(-1);
+            if (ts[i].sampler < -1 || ts[i].sampler >= (int)samplers.count()) {
+                fail(r, "a texture's sampler that isn't there");
+                return;
+            }
+            Sampler none = {.wrap_s = REPEAT, .wrap_t = REPEAT};
+            Sampler *sm = ts[i].sampler >= 0 ? &ss[ts[i].sampler] : &none;
+            ts[i].mag = sm.mag;
+            ts[i].min = sm.min;
+            ts[i].wrap_s = sm.wrap_s;
+            ts[i].wrap_t = sm.wrap_t;
             if (ts[i].image < -1 || ts[i].image >= (int)r.root.get("images").count()) {
                 fail(r, "a texture's image that isn't there");
                 return;
@@ -585,6 +790,7 @@ static {
             json.Value *ij = imgs.at(i);
             is[i].name = keep(r, ij.get("name").string(""));
             is[i].mime = keep(r, ij.get("mimeType").string(""));
+            is[i].json = ij;
             if (ij.get("uri")) {
                 str.Str uri = ij.get("uri").string("");
                 if (!uri_bytes(r, uri, &is[i].bytes)) return;
@@ -605,39 +811,32 @@ static {
         r.m.images = is[0..imgs.count()];
     }
 
-    vec.mat4 trs(json.Value *n) {
-        json.Value *mat = n.get("matrix");
-        vec.mat4 m = vec.identity();
-        if (mat) {                               // column-major, as vec's
-            for (size_t c = 0; c < 4; c++) {
-                for (size_t k = 0; k < 4; k++) m[c][k] = (float)mat.at(c * 4 + k).number(c == k ? 1 : 0);
-            }
-            return m;
-        }
-        json.Value *t = n.get("translation"), *q = n.get("rotation"), *s = n.get("scale");
-        vec.vec3 tv = {t.at(0).number(0), t.at(1).number(0), t.at(2).number(0)};
-        vec.quat qv = {q.at(0).number(0), q.at(1).number(0), q.at(2).number(0), q.at(3).number(1)};
-        vec.vec3 sv = {s.at(0).number(1), s.at(1).number(1), s.at(2).number(1)};
-        return vec.translate(tv) @ vec.quat_mat4(vec.normalize(qv)) @ vec.scale(sv);
-    }
-
     // Node i's world matrix (and its children's), from its parent's.
-    void place(Reader *r, size_t i, vec.mat4 parent, int depth, [Draw]list.List *draws) {
-        Model *m = r.m;
-        if (depth > 256) {
-            fail(r, "nodes nested more than 256 deep (a cycle?)");
-            return;
-        }
+    // (read_nodes checked: no cycles, at most MAX_DEPTH deep.)
+    void place_node(Model *m, size_t i, vec.mat4 parent) {
         Node *n = &m.nodes[i];
         n.world = parent @ n.local;
+        for (size_t k = 0; k < n.children.len; k++) place_node(m, (size_t)n.children[k], n.world);
+    }
+
+    #define MAX_DEPTH 1024
+
+    // Scene node i's draws (and its children's), into draws.
+    void draws_from(const Model *m, size_t i, [Draw]list.List *draws) {
+        const Node *n = &m.nodes[i];
         if (n.mesh >= 0) {
             Draw d = {n.mesh, (int)i, n.world};
             draws.push(d);
         }
-        json.Value *kids = r.root.get("nodes").at(i).get("children");
-        for (size_t k = 0; k < kids.count() && !r.failed; k++) {
-            place(r, (size_t)kids.at(k).integer(0), n.world, depth + 1, draws);
-        }
+        for (size_t k = 0; k < n.children.len; k++) draws_from(m, (size_t)n.children[k], draws);
+    }
+
+    // A JSON array of numbers as floats (in the model's arena).
+    float[..] numbers(Reader *r, const json.Value *a) {
+        float *f = alloc(r, a.count() * sizeof(float));
+        if (!f) return (float[..]){};
+        for (size_t i = 0; i < a.count(); i++) f[i] = (float)a.at(i).number(0);
+        return f[0..a.count()];
     }
 
     void read_nodes(Reader *r) {
@@ -646,23 +845,46 @@ static {
         size_t nn = nodes.count();
         Node *ns = alloc(r, nn * sizeof(Node));
         if (!ns) return;
-        for (size_t i = 0; i < nn; i++) {
+        int ncam = (int)r.root.get("cameras").count(), nskin = (int)r.root.get("skins").count();
+        for (size_t i = 0; i < nn && !r.failed; i++) {
             json.Value *nj = nodes.at(i);
-            ns[i].name = keep(r, nj.get("name").string(""));
-            ns[i].mesh = (int)nj.get("mesh").integer(-1);
-            ns[i].parent = -1;
-            ns[i].local = trs(nj);
-            if (ns[i].mesh >= (int)m.meshes.len) {
-                fail(r, "a node's mesh that isn't there");
+            Node *n = &ns[i];
+            n.name = keep(r, nj.get("name").string(""));
+            n.json = nj;
+            n.mesh = (int)nj.get("mesh").integer(-1);
+            n.camera = (int)nj.get("camera").integer(-1);
+            n.skin = (int)nj.get("skin").integer(-1);
+            n.parent = -1;
+            if (n.mesh < -1 || n.mesh >= (int)m.meshes.len || n.camera < -1 || n.camera >= ncam ||
+                n.skin < -1 || n.skin >= nskin) {
+                fail(r, "a node's mesh, camera or skin that isn't there");
                 return;
             }
-            if (nj.get("skin")) note(r, "skins");
-            if (nj.get("camera")) note(r, "cameras");
+            json.Value *t = nj.get("translation"), *q = nj.get("rotation"), *sc = nj.get("scale");
+            n.translation = (vec.vec3){t.at(0).number(0), t.at(1).number(0), t.at(2).number(0)};
+            n.rotation = (vec.quat){q.at(0).number(0), q.at(1).number(0), q.at(2).number(0), q.at(3).number(1)};
+            n.scale = (vec.vec3){sc.at(0).number(1), sc.at(1).number(1), sc.at(2).number(1)};
+            json.Value *mat = nj.get("matrix");
+            n.has_matrix = mat != NULL;
+            n.local = vec.identity();
+            if (mat) {                           // column-major, as vec's
+                for (size_t c = 0; c < 4; c++) {
+                    for (size_t k = 0; k < 4; k++) n.local[c][k] = (float)mat.at(c * 4 + k).number(c == k ? 1 : 0);
+                }
+            }
+            json.Value *w = nj.get("weights");
+            if (!w && n.mesh >= 0) w = r.root.get("meshes").at((size_t)n.mesh).get("weights");
+            n.weights = numbers(r, w);
+            json.Value *kids = nj.get("children");
+            int *ks = alloc(r, kids.count() * sizeof(int));
+            if (!ks) return;
+            for (size_t k = 0; k < kids.count(); k++) ks[k] = (int)kids.at(k).integer(-1);
+            n.children = ks[0..kids.count()];
         }
+        if (r.failed) return;
         for (size_t i = 0; i < nn; i++) {        // parents (each node has one at most)
-            json.Value *kids = nodes.at(i).get("children");
-            for (size_t k = 0; k < kids.count(); k++) {
-                long long c = kids.at(k).integer(-1);
+            for (size_t k = 0; k < ns[i].children.len; k++) {
+                int c = ns[i].children[k];
                 if (c < 0 || (size_t)c >= nn || ns[c].parent >= 0 || (size_t)c == i) {
                     fail(r, "a node's child that isn't there, or has two parents");
                     return;
@@ -670,33 +892,113 @@ static {
                 ns[c].parent = (int)i;
             }
         }
-        m.nodes = ns[0..nn];
-        [Draw]list.List draws = {};
-        defer draws.free();
-        json.Value *scenes = r.root.get("scenes");
-        json.Value *scene = scenes.at((size_t)r.root.get("scene").integer(0));
-        if (scene) {
-            json.Value *roots = scene.get("nodes");
-            for (size_t k = 0; k < roots.count() && !r.failed; k++) {
-                long long x = roots.at(k).integer(-1);
-                if (x < 0 || (size_t)x >= nn) {
-                    fail(r, "a scene's node that isn't there");
+        for (size_t i = 0; i < nn; i++) {        // no cycles, not too deep (the walks recurse)
+            int up = ns[i].parent;
+            for (int d = 0; up >= 0; d++) {
+                if (d >= MAX_DEPTH) {
+                    fail(r, "nodes nested more than 1024 deep, or their own ancestors (a cycle)");
                     return;
                 }
-                place(r, (size_t)x, vec.identity(), 0, &draws);
-            }
-        } else {                                 // no scene: every root node
-            for (size_t i = 0; i < nn && !r.failed; i++) {
-                if (ns[i].parent < 0) place(r, i, vec.identity(), 0, &draws);
+                up = ns[up].parent;
             }
         }
-        if (scenes.count() > 1) note(r, "scenes past the default one");
-        Draw *ds = alloc(r, draws.len * sizeof(Draw));
-        if (!ds) return;
-        for (size_t i = 0; i < draws.len; i++) ds[i] = draws[i];
-        m.draws = ds[0..draws.len];
+        m.nodes = ns[0..nn];
+        update(m);
     }
 
+    void read_cameras(Reader *r) {
+        json.Value *cams = r.root.get("cameras");
+        Camera *cs = alloc(r, cams.count() * sizeof(Camera));
+        if (!cs) return;
+        for (size_t i = 0; i < cams.count(); i++) {
+            json.Value *cj = cams.at(i);
+            Camera *c = &cs[i];
+            c.name = keep(r, cj.get("name").string(""));
+            c.json = cj;
+            c.ortho = str.eq(cj.get("type").string(""), "orthographic");
+            json.Value *p = cj.get(c.ortho ? "orthographic" : "perspective");
+            if (!p) {
+                fail(r, "a camera with neither perspective nor orthographic");
+                return;
+            }
+            c.yfov = (float)p.get("yfov").number(0);
+            c.aspect = (float)p.get("aspectRatio").number(0);
+            c.znear = (float)p.get("znear").number(0);
+            c.zfar = (float)p.get("zfar").number(0);
+            c.xmag = (float)p.get("xmag").number(0);
+            c.ymag = (float)p.get("ymag").number(0);
+        }
+        r.m.cameras = cs[0..cams.count()];
+    }
+
+    void read_scenes(Reader *r) {
+        Model *m = r.m;
+        json.Value *scenes = r.root.get("scenes");
+        Scene *ss = alloc(r, scenes.count() * sizeof(Scene));
+        if (!ss) return;
+        for (size_t i = 0; i < scenes.count(); i++) {
+            json.Value *sj = scenes.at(i), *roots = sj.get("nodes");
+            ss[i].name = keep(r, sj.get("name").string(""));
+            ss[i].json = sj;
+            int *ns = alloc(r, roots.count() * sizeof(int));
+            if (!ns) return;
+            for (size_t k = 0; k < roots.count(); k++) {
+                long long x = roots.at(k).integer(-1);
+                if (x < 0 || (size_t)x >= m.nodes.len || m.nodes[(size_t)x].parent >= 0) {
+                    fail(r, "a scene's node that isn't there, or isn't a root");
+                    return;
+                }
+                ns[k] = (int)x;
+            }
+            ss[i].nodes = ns[0..roots.count()];
+        }
+        m.scenes = ss[0..scenes.count()];
+        m.scene = scenes.count() ? (int)r.root.get("scene").integer(0) : -1;
+        if (m.scene < -1 || m.scene >= (int)scenes.count()) {
+            fail(r, "the default scene isn't there");
+            return;
+        }
+        m.draws = draws_of(m, m.scene);
+    }
+
+}
+
+/// m's nodes' matrices again from their translation, rotation and scale
+/// (a node with a matrix keeps it), then the world's (and m.draws'): after
+/// changing them (an animation's pose).
+void update(Model *m) {
+    for (size_t i = 0; i < m.nodes.len; i++) {
+        Node *n = &m.nodes[i];
+        if (!n.has_matrix) {
+            n.local = vec.translate(n.translation) @ vec.quat_mat4(vec.normalize(n.rotation)) @ vec.scale(n.scale);
+        }
+    }
+    for (size_t i = 0; i < m.nodes.len; i++) {
+        if (m.nodes[i].parent < 0) place_node(m, i, vec.identity());
+    }
+    for (size_t i = 0; i < m.draws.len; i++) m.draws[i].world = m.nodes[(size_t)m.draws[i].node].world;
+}
+
+/// Scene k's meshes to draw, and where (k -1: every root node's), in m's
+/// arena (a new array each call). Empty if k isn't one (or no memory).
+Draw[..] draws_of(Model *m, int k) {
+    Draw none[..] = {};
+    if (k < -1 || k >= (int)m.scenes.len) return none;
+    [Draw]list.List draws = {};
+    defer draws.free();
+    if (k >= 0) {
+        for (size_t i = 0; i < m.scenes[(size_t)k].nodes.len; i++) {
+            draws_from(m, (size_t)m.scenes[(size_t)k].nodes[i], &draws);
+        }
+    } else {
+        for (size_t i = 0; i < m.nodes.len; i++) {
+            if (m.nodes[i].parent < 0) draws_from(m, i, &draws);
+        }
+    }
+    Draw *ds = m.mem.alloc(draws.len * sizeof(Draw) + 1);
+    if (!ds) return none;
+    for (size_t i = 0; i < draws.len; i++) ds[i] = draws[i];
+    return ds[0..draws.len];
 }
 
 /// The glTF in bytes (a .glb, or a .gltf's JSON); dir is where its other
@@ -729,16 +1031,19 @@ Model read(const uint8_t bytes[..], const char *dir) {
         }
     }
     json.Doc doc = json.parse(text);
-    defer doc.free();
     if (!doc.ok) {
         snprintf(m.why, sizeof m.why, "gltf: its JSON: %s", doc.why);
+        doc.free();
         return m;
     }
+    m.doc = doc;                                 // (kept: each object's .json; freed on failure)
     r.root = doc.root;
+    m.json = doc.root;
     str.Str version = r.root.get("asset").get("version").string("");
     if (!str.starts_with(version, "2")) {
         snprintf(m.why, sizeof m.why, "gltf: not glTF 2 (its asset.version: \"%.*s\")",
                  (int)(version.len < 20 ? version.len : 20), version.ptr);
+        m.doc.free();
         return m;
     }
     json.Value *required = r.root.get("extensionsRequired");
@@ -746,6 +1051,7 @@ Model read(const uint8_t bytes[..], const char *dir) {
         str.Str e = required.at(0).string("");
         snprintf(m.why, sizeof m.why, "gltf: it requires the extension %.*s, which std/gltf hasn't",
                  (int)(e.len < 80 ? e.len : 80), e.ptr);
+        m.doc.free();
         return m;
     }
     json.Value *used = r.root.get("extensionsUsed");
@@ -756,19 +1062,21 @@ Model read(const uint8_t bytes[..], const char *dir) {
         note(&r, msg);
     }
     if (r.root.get("animations").count()) note(&r, "animations");
-    if (r.root.get("skins").count()) note(&r, "skins");
-    if (r.root.get("cameras").count()) note(&r, "cameras");
+    if (r.root.get("skins").count()) note(&r, "skins (their joints)");
     read_buffers(&r);
     if (!r.failed) read_meshes(&r);
     if (!r.failed) read_materials(&r);
     if (!r.failed) read_textures(&r);
+    if (!r.failed) read_cameras(&r);
     if (!r.failed) read_nodes(&r);
+    if (!r.failed) read_scenes(&r);
     if (!r.failed) m.report = keep(&r, r.report);
     r.report.free();
     if (r.failed) {
         char why[200];
         mem.copy_bytes(why, m.why, sizeof why);
         m.mem.free_all();
+        m.doc.free();
         m = (Model){};
         mem.copy_bytes(m.why, why, sizeof why);
         return m;

@@ -108,8 +108,8 @@ static {
             m.report.push('\n');
             return none;
         }
-        made_t.nearest = t.nearest;
-        made_t.repeat = t.repeat;
+        made_t.nearest = t.mag == gltf.FILTER_NEAREST;
+        made_t.repeat = t.wrap_s != gltf.CLAMP;      // (std/gpu has no mirrored repeat: repeat)
         m.textures.push(made_t);
         made[k] = (uint32_t)(m.textures.len - 1);
         return made_t;
@@ -134,6 +134,12 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
         gltf.Mesh *gm = &g.meshes[(size_t)g.draws[d].mesh];
         for (size_t k = 0; k < gm.parts.len; k++) {
             gltf.Primitive *p = &gm.parts[k];
+            if (p.shape != gltf.TRIANGLES) {         // (std/gfx's meshes are triangles)
+                if (str.find(m.report, "points and lines") == str.NONE) {
+                    m.report.add("points and lines (not drawn: std/gfx's meshes are triangles)\n");
+                }
+                continue;
+            }
             Part part = {};
             part.mesh.pos = p.pos;
             part.mesh.normal = p.normal;
@@ -150,7 +156,14 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
             look.normal_texture = flat;
             if (p.material >= 0 && made) {
                 const gltf.Material *gm = &g.materials[(size_t)p.material];
-                part.base_texture = texture_of(&m, g, gm.base_texture, made, full, full, white);
+                gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture,
+                                           gm.occlusion_texture, gm.emissive_texture};
+                for (int j = 0; j < 5; j++) {
+                    if (refs[j].texture >= 0 && refs[j].uv != 0 && str.find(m.report, "uv set") == str.NONE) {
+                        m.report.add("a texture on another uv set (TEXCOORD_1, ...): read with the first\n");
+                    }
+                }
+                part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white);
                 look.metallic = gm.metallic;
                 look.roughness = gm.roughness;
                 look.normal_scale = gm.normal_scale;
@@ -160,10 +173,10 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                 look.alpha_cutoff = gm.alpha_cutoff;
                 look.double_sided = gm.double_sided;
                 if (full) {
-                    look.normal_texture = texture_of(&m, g, gm.normal_texture, made, true, false, flat);
-                    look.metal_texture = texture_of(&m, g, gm.metal_texture, made, true, false, white);
-                    look.occlusion_texture = texture_of(&m, g, gm.occlusion_texture, made, true, false, white);
-                    look.emissive_texture = texture_of(&m, g, gm.emissive_texture, made, true, true, white);
+                    look.normal_texture = texture_of(&m, g, gm.normal_texture.texture, made, true, false, flat);
+                    look.metal_texture = texture_of(&m, g, gm.metal_texture.texture, made, true, false, white);
+                    look.occlusion_texture = texture_of(&m, g, gm.occlusion_texture.texture, made, true, false, white);
+                    look.emissive_texture = texture_of(&m, g, gm.emissive_texture.texture, made, true, true, white);
                 }
             }
             parts.push(part);

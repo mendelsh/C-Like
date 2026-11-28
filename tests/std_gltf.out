@@ -1,14 +1,27 @@
 ok 1 
-mesh 0 part 0: pos 4 normal 4 uv 4 color 4 index 6: 0 1 2 2 1 3
+mesh 0 part 0: triangles, pos 4 normal 4 uv 4 color 4 index 6: 0 1 2 2 1 3
+  attributes: POSITION/3 NORMAL/3 TEXCOORD_0/2 TEXCOORD_1/2 COLOR_0/3, bounds 0 0 0 .. 1 1 0, uv set 1: 4
   uv[3] 1.000 0.500, color[1] 0.000 1.000 0.000 1.000
-mesh 0 part 1: pos 4 normal 0 uv 0 color 0 index 6: 0 1 2 1 3 2
+mesh 0 part 1: triangles, pos 4 normal 0 uv 0 color 0 index 6: 0 1 2 1 3 2
+  attributes: POSITION/3, bounds 0 0 0 .. 1 1 0, uv set 1: 0
+mesh 0 part 2: points, pos 4 normal 0 uv 0 color 0 index 0:
+  attributes: POSITION/3 _TEMPERATURE/3, bounds 0 0 0 .. 1 1 0, uv set 1: 0
+mesh 0 part 3: lines, pos 4 normal 0 uv 0 color 0 index 6: 0 1 1 2 2 3
+  attributes: POSITION/3, bounds 0 0 0 .. 1 1 0, uv set 1: 0
+mesh 1 part 0: lines, pos 4 normal 0 uv 0 color 0 index 0:
+  attributes: POSITION/3, bounds 0 0 0 .. 5 6 7, uv set 1: 0
 draw 0: mesh 0 node 1, its origin at 10.00 2.00 0.00
 draw 1: mesh 0 node 2, its origin at 0.00 0.00 -5.00
-material: base 0.50 0.25 1.00, metallic 0.10, alpha 1, double 1
+material: base 0.50 0.25 1.00, metallic 0.10, alpha 1, double 1, texture 0 on uv set 1, extras.tag seen
+texture: image -1, sampler 0: mag 1 min 6, wrap 2 1
+camera 0: ortho 0, yfov 0.8 aspect 0 near 0.1 far 0, xmag 0 ymag 0
+camera 1: ortho 1, yfov 0 aspect 0 near 0 far 10, xmag 2 ymag 1
+node 3: camera 0; node 0: children 1, translation 10 0 0
+scenes 2, the default 0; scene 1 (second): mesh 1 node 4; sparse: mesh 1's pos[2] 5 6 7
+node 0 moved to x 20: draw 0's origin at 20.00 2.00 0.00
 report:
 the extension KHR_materials_emissive_strength
 animations
-points and lines (only triangles are read)
 glb: ok 1, draws 2, index[5] 3, pos[3].y 1
 bad 0: 0 gltf: not glTF 2 (its asset.version: "1.0")
 bad 1: 0 gltf: it requires the extension KHR_draco_mesh_compression, which std/gltf hasn't
@@ -16,5 +29,7 @@ bad 2: 0 gltf: a data: URI that isn't base64
 bad 3: 0 gltf: a buffer or image in a file of its own (gltf.load reads those, gltf.read can't)
 bad 4: 0 gltf: an accessor past its buffer view
 bad 5: 0 gltf: an index past its primitive's corners
-bad 6: 0 gltf: nodes nested more than 256 deep (a cycle?)
+bad 6: 0 gltf: nodes nested more than 1024 deep, or their own ancestors (a cycle)
 bad 7: 0 gltf: its JSON: 1:11: the text ends where a value goes
+bad 8: 0 gltf: a sparse accessor's index past its count
+bad 9: 0 gltf: a texture's sampler that isn't there
