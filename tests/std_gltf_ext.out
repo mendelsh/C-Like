@@ -1,0 +1,13 @@
+light 0 : directional, color 1 0.9 0.8, intensity 3, range 0, cone 0.000 .. 0.785
+light 1 bulb: point, color 1 1 1, intensity 40, range 12, cone 0.000 .. 0.785
+light 2 : spot, color 1 1 1, intensity 1, range 0, cone 0.200 .. 0.785
+node 1's light 0 shines toward 0.00 -1.00 0.00
+node 0: 2 instances, attributes TRANSLATION ROTATION SCALE _ID; _ID of the second 8
+  instance 0: its 1 0 0 at 11.00 100.00 0.00
+  instance 1: its 1 0 0 at -0.00 102.00 5.00
+variants 2 (red, blue): the material in none 0, red 1, blue 2, a variant past them 0
+report: ""
+bad 0: 0 gltf: a node's light that isn't there
+bad 1: 0 gltf: a light whose type isn't directional, point or spot
+bad 2: 0 gltf: a material variant mapping's variant that isn't there
+bad 3: 0 gltf: a node's instance attributes of different counts

@@ -36,7 +36,9 @@
 // skin; gltf.joint_matrices(&m, k, J) at the pose, gltf.skin_matrix(p, i,
 // J) a corner's (its place in the world: that @ its pos). Morph targets:
 // p.targets, m.meshes[k].weights, a node's weights; gltf.morph(p, w, pos,
-// normal): the corners at weights w.
+// normal): the corners at weights w. Extensions: gltf.reads_extension(e)
+// lists them; lights (m.lights, a node's light), instancing (a node's
+// instances), material variants (m.variants, gltf.material_for(p, v)).
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
@@ -92,6 +94,13 @@ struct Target {
     Attribute attributes[..];
 };
 
+/// KHR_materials_variants: a primitive's material in some of the model's
+/// variants (m.variants).
+struct Mapping {
+    int material;
+    int variants[..];
+};
+
 /// One drawable part of a mesh (one material).
 struct Primitive {
     Shape shape;
@@ -107,6 +116,7 @@ struct Primitive {
     vec.vec3 lo, hi;             // its corners' bounds (pos's min and max)
     Attribute attributes[..];    // every one (POSITION, ... too)
     Target targets[..];          // its morph targets (gltf.morph)
+    Mapping mappings[..];        // its material in variants (gltf.material_for)
     const json.Value *json;
 };
 
@@ -132,6 +142,25 @@ struct Node {
     vec.mat4 local;
     vec.mat4 world;
     float weights[..];           // its morph weights (or its mesh's; or empty)
+    int light;                   // KHR_lights_punctual: into m.lights (-1: none)
+    // EXT_mesh_gpu_instancing: its mesh drawn once per instance, each
+    // placed by its matrix within the node (world @ instances[i]; empty:
+    // once, as a plain node); every attribute (TRANSLATION, ROTATION,
+    // SCALE, a custom _ID) as floats
+    vec.mat4 instances[..];
+    Attribute instance_attributes[..];
+    const json.Value *json;
+};
+
+/// KHR_lights_punctual: a light (a node's, shining down its -z).
+enum LightType { DIRECTIONAL, POINT, SPOT };
+struct Light {
+    str.Str name;
+    LightType type;
+    vec.vec3 color;
+    float intensity;             // directional: lux; point, spot: candela
+    float range;                 // 0: none (no cutoff)
+    float inner_cone, outer_cone;    // spot: radians from its axis
     const json.Value *json;
 };
 
@@ -288,6 +317,8 @@ struct Model {
     Scene scenes[..];
     Animation animations[..];
     Skin skins[..];
+    Light lights[..];            // KHR_lights_punctual
+    str.Str variants[..];        // KHR_materials_variants: their names
     int scene;                   // the default one (-1: none: every root node)
     Draw draws[..];              // the default scene's
     str.Str report;              // what it read past, a line each ("": nothing)
@@ -303,12 +334,18 @@ void free(Model *m) {
     *m = (Model){};
 }
 
-/// Primitive p's attribute name (NULL: it has none).
-Attribute *attribute(const Primitive *p, const char *name) {
-    for (size_t i = 0; i < p.attributes.len; i++) {
-        if (str.eq(p.attributes[i].name, str.from_c(name))) return &p.attributes[i];
+/// The attribute name in as (a primitive's, a target's, a node's
+/// instances'), or NULL.
+Attribute *attribute_named(Attribute as[..], const char *name) {
+    for (size_t i = 0; i < as.len; i++) {
+        if (str.eq(as[i].name, str.from_c(name))) return &as[i];
     }
     return NULL;
+}
+
+/// Primitive p's attribute name (NULL: it has none).
+Attribute *attribute(const Primitive *p, const char *name) {
+    return attribute_named(p.attributes, name);
 }
 
 /// Primitive p's uv set k (TEXCOORD_k: a TextureRef's uv), or empty.
@@ -796,6 +833,29 @@ static {
                     ts[t].attributes = tas[0..tj.count()];
                 }
                 p.targets = ts[0..tjs.count()];
+                json.Value *maps = pj.get("extensions").get("KHR_materials_variants").get("mappings");
+                Mapping *mp = alloc(r, maps.count() * sizeof(Mapping));
+                if (!mp) return;
+                size_t nvar = r.root.get("extensions").get("KHR_materials_variants").get("variants").count();
+                for (size_t q = 0; q < maps.count(); q++) {
+                    json.Value *mq = maps.at(q), *vs = mq.get("variants");
+                    mp[q].material = (int)mq.get("material").integer(-1);
+                    int *vi = alloc(r, vs.count() * sizeof(int));
+                    if (!vi) return;
+                    for (size_t v = 0; v < vs.count(); v++) {
+                        vi[v] = (int)vs.at(v).integer(-1);
+                        if (vi[v] < 0 || (size_t)vi[v] >= nvar) {
+                            fail(r, "a material variant mapping's variant that isn't there");
+                            return;
+                        }
+                    }
+                    if (mp[q].material < 0 || mp[q].material >= (int)r.root.get("materials").count()) {
+                        fail(r, "a material variant mapping's material that isn't there");
+                        return;
+                    }
+                    mp[q].variants = vi[0..vs.count()];
+                }
+                p.mappings = mp[0..maps.count()];
                 if (n) {                         // its bounds
                     p.lo = p.hi = p.pos[0];
                     for (size_t j = 1; j < n; j++) {
@@ -1029,6 +1089,49 @@ static {
             if (!ks) return;
             for (size_t k = 0; k < kids.count(); k++) ks[k] = (int)kids.at(k).integer(-1);
             n.children = ks[0..kids.count()];
+            json.Value *ex = nj.get("extensions");
+            n.light = (int)ex.get("KHR_lights_punctual").get("light").integer(-1);
+            if (n.light < -1 || n.light >= (int)m.lights.len) {
+                fail(r, "a node's light that isn't there");
+                return;
+            }
+            json.Value *ia = ex.get("EXT_mesh_gpu_instancing").get("attributes");
+            if (ia.count()) {
+                Attribute *as = alloc(r, ia.count() * sizeof(Attribute));
+                if (!as) return;
+                size_t count = 0;
+                vec.vec3 tr[..] = {}, sc[..] = {};
+                vec.vec4 ro[..] = {};
+                for (size_t a = 0; a < ia.count(); a++) {
+                    json.Value *x = ia.at(a);
+                    float f[..];
+                    size_t cnt, comps;
+                    if (!floats(r, x.integer(-1), 0, &f, &cnt, &comps)) return;
+                    if (a > 0 && cnt != count) {
+                        fail(r, "a node's instance attributes of different counts");
+                        return;
+                    }
+                    count = cnt;
+                    as[a] = (Attribute){keep(r, x.key), comps, f};
+                    size_t want = str.eq(x.key, "ROTATION") ? 4 : str.eq(x.key, "TRANSLATION") || str.eq(x.key, "SCALE") ? 3 : 0;
+                    if (want && comps != want) {
+                        fail(r, "a node's instance TRANSLATION, SCALE (VEC3) or ROTATION (VEC4) of another type");
+                        return;
+                    }
+                    if (str.eq(x.key, "TRANSLATION")) tr = ((vec.vec3 *)f.ptr)[0..cnt];
+                    if (str.eq(x.key, "ROTATION")) ro = ((vec.vec4 *)f.ptr)[0..cnt];
+                    if (str.eq(x.key, "SCALE")) sc = ((vec.vec3 *)f.ptr)[0..cnt];
+                }
+                vec.mat4 *im = alloc(r, count * sizeof(vec.mat4));
+                if (!im) return;
+                for (size_t j = 0; j < count; j++) {
+                    vec.vec3 t = tr.len ? tr[j] : (vec.vec3){0, 0, 0}, z = sc.len ? sc[j] : (vec.vec3){1, 1, 1};
+                    vec.quat q = ro.len ? (vec.quat){ro[j].x, ro[j].y, ro[j].z, ro[j].w} : (vec.quat){0, 0, 0, 1};
+                    im[j] = vec.translate(t) @ vec.quat_mat4(vec.normalize(q)) @ vec.scale(z);
+                }
+                n.instances = im[0..count];
+                n.instance_attributes = as[0..ia.count()];
+            }
         }
         if (r.failed) return;
         for (size_t i = 0; i < nn; i++) {        // parents (each node has one at most)
@@ -1053,6 +1156,35 @@ static {
         }
         m.nodes = ns[0..nn];
         update(m);
+    }
+
+    void read_lights(Reader *r) {
+        json.Value *ls = r.root.get("extensions").get("KHR_lights_punctual").get("lights");
+        Light *out = alloc(r, ls.count() * sizeof(Light));
+        if (!out) return;
+        for (size_t i = 0; i < ls.count(); i++) {
+            json.Value *lj = ls.at(i), *c = lj.get("color"), *spot = lj.get("spot");
+            Light *l = &out[i];
+            l.name = keep(r, lj.get("name").string(""));
+            l.json = lj;
+            str.Str type = lj.get("type").string("");
+            if (!str.eq(type, "directional") && !str.eq(type, "point") && !str.eq(type, "spot")) {
+                fail(r, "a light whose type isn't directional, point or spot");
+                return;
+            }
+            l.type = str.eq(type, "directional") ? DIRECTIONAL : str.eq(type, "point") ? POINT : SPOT;
+            l.color = (vec.vec3){c.at(0).number(1), c.at(1).number(1), c.at(2).number(1)};
+            l.intensity = (float)lj.get("intensity").number(1);
+            l.range = (float)lj.get("range").number(0);
+            l.inner_cone = (float)spot.get("innerConeAngle").number(0);
+            l.outer_cone = (float)spot.get("outerConeAngle").number(0.7853981634);
+        }
+        r.m.lights = out[0..ls.count()];
+        json.Value *vs = r.root.get("extensions").get("KHR_materials_variants").get("variants");
+        str.Str *names = alloc(r, vs.count() * sizeof(str.Str));
+        if (!names) return;
+        for (size_t i = 0; i < vs.count(); i++) names[i] = keep(r, vs.at(i).get("name").string(""));
+        r.m.variants = names[0..vs.count()];
     }
 
     void read_cameras(Reader *r) {
@@ -1341,6 +1473,17 @@ void animate(Model *m, int k, float t) {
     update(m);
 }
 
+/// Primitive p's material in variant v (KHR_materials_variants: m.variants;
+/// -1, or a variant it has no mapping for: its own).
+int material_for(const Primitive *p, int v) {
+    for (size_t i = 0; v >= 0 && i < p.mappings.len; i++) {
+        for (size_t k = 0; k < p.mappings[i].variants.len; k++) {
+            if (p.mappings[i].variants[k] == v) return p.mappings[i].material;
+        }
+    }
+    return p.material;
+}
+
 /// Primitive p's corners at morph weights w (a node's: its weights, posed
 /// by gltf.animate): pos (and normal, if not empty: made unit length) each
 /// its own plus every target's times its weight; one per corner (at most
@@ -1441,6 +1584,9 @@ bool reads_extension(str.Str e) {
         "KHR_texture_transform",
         "KHR_materials_emissive_strength",
         "KHR_materials_unlit",
+        "KHR_lights_punctual",
+        "KHR_materials_variants",
+        "EXT_mesh_gpu_instancing",
     };
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
         if (str.eq(e, str.from_c(known[i]))) return true;
@@ -1515,6 +1661,7 @@ Model read(const uint8_t bytes[..], const char *dir) {
     if (!r.failed) read_materials(&r);
     if (!r.failed) read_textures(&r);
     if (!r.failed) read_cameras(&r);
+    if (!r.failed) read_lights(&r);
     if (!r.failed) read_nodes(&r);
     if (!r.failed) read_skins(&r);
     if (!r.failed) read_scenes(&r);
