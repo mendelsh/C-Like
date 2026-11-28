@@ -34,8 +34,10 @@ int main(void) {
     gpu.Texture white = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
     defer gpu.drop_texture(white);
     defer gpu.drop_texture(flat);
-    pbr.Sky none[0];
     pbr.Sun right[1] = {{.dir = {-1, 0, -0.3f}}};
+    pbr.Sky sky[1] = {pbr.sky()};
+    const pbr.Sky none[..] = sky[0..0];              // (no sky; no suns: likewise)
+    const pbr.Sun no_sun[..] = right[0..0];
 
     // a plastic ball lit from the right
     pbr.Look plastic = {{0.8f, 0.8f, 0.8f, 1}, 0, 0.5f, 1, 1, {0, 0, 0}};
@@ -61,8 +63,6 @@ int main(void) {
     printf("highlight: smooth brighter in the middle %d\n", smooth_peak > rough_peak + 0.1f);
 
     // a mirror-like metal ball and the sky: blue above, the ground below
-    pbr.Sky sky[1] = {pbr.sky()};
-    pbr.Sun no_sun[0];
     pbr.Look metal = {{1, 1, 1, 1}, 1, 0.1f, 1, 1, {0, 0, 0}};
     hdr = pbr.begin(&f, pic);
     gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, no_sun, sky, cam.pos, metal, white, flat, white, white,
