@@ -1,0 +1,438 @@
+// std/json: reading JSON (RFC 8259) into a tree.
+//
+//     #import std/json
+//
+//     json.Doc d = json.parse(text);               // all of it, now
+//     defer d.free();
+//     if (!d.ok) printf("%s\n", d.why);            // "3:14: expected , or ]"
+//     json.Value *meshes = d.root.get("meshes");   // NULL: not there
+//     for (size_t i = 0; i < meshes.count(); i++) {
+//         json.Value *m = meshes.at(i);            // an array's items: by index, at once
+//         str.Str name = m.get("name").string("");  // its default if missing
+//         double x = m.get("weights").at(0).number(0);
+//     }
+//
+// A Value is one of NIL (JSON's null), BOOL (.yes), NUMBER (.num, a
+// double), STRING (.text: unescaped, UTF-8), ARRAY and OBJECT (.len items
+// in .items; an object's each with its .key). The lookups (get, at, count,
+// number, integer, string, boolean, is) take NULL too and give their
+// default: a chain needs no check at each step. get finds an object's
+// first member of that name.
+//
+// All of a Doc is in one arena: d.free() frees it (the values and their
+// texts with it). Numbers are read by C's strtod (in the "C" locale, a
+// program's own unless it calls setlocale). Nesting deeper than 512 is an
+// error (no stack overflow on a hostile file).
+#module json
+
+#import std/str
+#import std/arena
+#import std/list
+#import std/mem
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/// What a value is (NIL: JSON's null).
+enum Kind { NIL, BOOL, NUMBER, STRING, ARRAY, OBJECT };
+
+/// One JSON value.
+struct Value {
+    Kind kind;
+    bool yes;                    // BOOL
+    double num;                  // NUMBER
+    str.Str text;                // STRING
+    str.Str key;                 // its name, if it is in an object
+    size_t len;                  // ARRAY, OBJECT: how many items
+    Value *items;                // ... and they, one after another
+};
+
+/// A parsed text: its root value (NULL if it isn't JSON: then ok is
+/// false and why says where and why).
+struct Doc {
+    Value *root;
+    bool ok;
+    char why[160];
+    arena.Arena mem;
+};
+
+/// Frees all of d (its values are no good after).
+void free(Doc *d) {
+    d.mem.free_all();
+    d.root = NULL;
+}
+
+/// Object v's member key (the first of that name), or NULL.
+Value *get(const Value *v, str.Str key) {
+    if (!v || v.kind != OBJECT) return NULL;
+    for (size_t i = 0; i < v.len; i++) {
+        if (str.eq(v.items[i].key, key)) return &v.items[i];
+    }
+    return NULL;
+}
+
+/// Array (or object) v's item i, or NULL.
+Value *at(const Value *v, size_t i) {
+    if (!v || (v.kind != ARRAY && v.kind != OBJECT) || i >= v.len) return NULL;
+    return &v.items[i];
+}
+
+/// How many items v has (an array, an object; else 0).
+size_t count(const Value *v) {
+    return v && (v.kind == ARRAY || v.kind == OBJECT) ? v.len : 0;
+}
+
+/// Is v there, of kind k?
+bool is(const Value *v, Kind k) {
+    return v && v.kind == k;
+}
+
+/// v's number, or def (not there, not a number).
+double number(const Value *v, double def) {
+    return v && v.kind == NUMBER ? v.num : def;
+}
+
+/// v's number as a whole number, or def (not there, not a number, not
+/// whole, or past what a long long holds).
+long long integer(const Value *v, long long def) {
+    if (!v || v.kind != NUMBER) return def;
+    double x = v.num;
+    if (x != x || x < -9.2e18 || x > 9.2e18 || (double)(long long)x != x) return def;
+    return (long long)x;
+}
+
+/// v's text, or def (not there, not a string).
+str.Str string(const Value *v, str.Str def) {
+    return v && v.kind == STRING ? v.text : def;
+}
+
+/// v's true or false, or def (not there, not a bool).
+bool boolean(const Value *v, bool def) {
+    return v && v.kind == BOOL ? v.yes : def;
+}
+
+static {
+
+    enum { MAX_DEPTH = 512 };
+
+    struct Parser {
+        const char s[..];
+        size_t pos;
+        Doc *doc;
+        [Value]list.List stack;  // the items of the arrays and objects being read
+        bool failed;
+    };
+
+    void fail(Parser *p, const char *what) {
+        if (p.failed) return;
+        p.failed = true;
+        size_t line = 1, col = 1;
+        for (size_t i = 0; i < p.pos && i < p.s.len; i++) {
+            if (p.s[i] == '\n') {
+                line++;
+                col = 1;
+            } else {
+                col++;
+            }
+        }
+        snprintf(p.doc.why, sizeof p.doc.why, "%zu:%zu: %s", line, col, what);
+    }
+
+    void space(Parser *p) {
+        while (p.pos < p.s.len) {
+            char c = p.s[p.pos];
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
+            p.pos++;
+        }
+    }
+
+    bool word(Parser *p, const char *w) {
+        size_t n = strlen(w);
+        if (p.pos + n > p.s.len || memcmp(&p.s[p.pos], w, n) != 0) return false;
+        p.pos += n;
+        return true;
+    }
+
+    int hex(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    // Four hex digits at pos (after \u): their value, or -1.
+    long hex4(Parser *p) {
+        if (p.pos + 4 > p.s.len) return -1;
+        long v = 0;
+        for (int k = 0; k < 4; k++) {
+            int h = hex(p.s[p.pos + (size_t)k]);
+            if (h < 0) return -1;
+            v = v * 16 + h;
+        }
+        p.pos += 4;
+        return v;
+    }
+
+    void utf8(str.Buf *b, long c) {
+        if (c < 0x80) {
+            b.push((char)c);
+        } else if (c < 0x800) {
+            b.push((char)(0xc0 | c >> 6));
+            b.push((char)(0x80 | (c & 0x3f)));
+        } else if (c < 0x10000) {
+            b.push((char)(0xe0 | c >> 12));
+            b.push((char)(0x80 | (c >> 6 & 0x3f)));
+            b.push((char)(0x80 | (c & 0x3f)));
+        } else {
+            b.push((char)(0xf0 | c >> 18));
+            b.push((char)(0x80 | (c >> 12 & 0x3f)));
+            b.push((char)(0x80 | (c >> 6 & 0x3f)));
+            b.push((char)(0x80 | (c & 0x3f)));
+        }
+    }
+
+    // A string (at its "): its text, unescaped, in the doc's arena.
+    str.Str string_at(Parser *p) {
+        p.pos++;                                 // "
+        size_t start = p.pos;
+        while (p.pos < p.s.len && p.s[p.pos] != '"' && p.s[p.pos] != '\\' &&
+               (unsigned char)p.s[p.pos] >= 0x20) {
+            p.pos++;
+        }
+        str.Buf b = {};
+        defer b.free();
+        b.add(p.s[start..p.pos]);                // (no escapes: as it is)
+        while (!p.failed) {
+            if (p.pos >= p.s.len) {
+                fail(p, "a string with no closing \"");
+                break;
+            }
+            char c = p.s[p.pos];
+            if (c == '"') {
+                p.pos++;
+                break;
+            }
+            if ((unsigned char)c < 0x20) {
+                fail(p, "a control character in a string (write it as \\n, \\t, \\u0001, ...)");
+                break;
+            }
+            if (c != '\\') {
+                b.push(c);
+                p.pos++;
+                continue;
+            }
+            p.pos++;
+            if (p.pos >= p.s.len) {
+                fail(p, "a string with no closing \"");
+                break;
+            }
+            char e = p.s[p.pos++];
+            if (e == '"' || e == '\\' || e == '/') b.push(e);
+            else if (e == 'b') b.push('\b');
+            else if (e == 'f') b.push('\f');
+            else if (e == 'n') b.push('\n');
+            else if (e == 'r') b.push('\r');
+            else if (e == 't') b.push('\t');
+            else if (e == 'u') {
+                long u = hex4(p);
+                if (u < 0) {
+                    fail(p, "\\u needs four hex digits");
+                    break;
+                }
+                if (u >= 0xd800 && u < 0xdc00) {     // a pair: 😀
+                    long lo = -1;
+                    if (p.pos + 1 < p.s.len && p.s[p.pos] == '\\' && p.s[p.pos + 1] == 'u') {
+                        p.pos += 2;
+                        lo = hex4(p);
+                    }
+                    if (lo < 0xdc00 || lo > 0xdfff) {
+                        fail(p, "a \\u high surrogate with no low one after it");
+                        break;
+                    }
+                    u = 0x10000 + ((u - 0xd800) << 10) + (lo - 0xdc00);
+                } else if (u >= 0xdc00 && u < 0xe000) {
+                    fail(p, "a \\u low surrogate with no high one before it");
+                    break;
+                }
+                utf8(&b, u);
+            } else {
+                p.pos--;
+                fail(p, "an escape JSON doesn't have (\\\" \\\\ \\/ \\b \\f \\n \\r \\t \\uXXXX)");
+                break;
+            }
+        }
+        char *t = p.doc.mem.alloc(b.len + 1);
+        if (!t) {
+            fail(p, "no memory");
+            return (str.Str){};
+        }
+        mem.copy_bytes(t, b.ptr, b.len);
+        t[b.len] = '\0';
+        return t[0..b.len];
+    }
+
+    bool digits(Parser *p) {
+        size_t start = p.pos;
+        while (p.pos < p.s.len && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') p.pos++;
+        return p.pos > start;
+    }
+
+    // A number (JSON's grammar: -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE]
+    // [+-]? [0-9]+)?), read by strtod.
+    double number_at(Parser *p) {
+        size_t start = p.pos;
+        if (p.s[p.pos] == '-') p.pos++;
+        if (p.pos < p.s.len && p.s[p.pos] == '0') {
+            p.pos++;
+        } else if (!digits(p)) {
+            fail(p, "a number needs a digit");
+            return 0;
+        }
+        if (p.pos < p.s.len && p.s[p.pos] == '.') {
+            p.pos++;
+            if (!digits(p)) {
+                fail(p, "a number needs a digit after its .");
+                return 0;
+            }
+        }
+        if (p.pos < p.s.len && (p.s[p.pos] == 'e' || p.s[p.pos] == 'E')) {
+            p.pos++;
+            if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) p.pos++;
+            if (!digits(p)) {
+                fail(p, "a number needs a digit in its exponent");
+                return 0;
+            }
+        }
+        size_t n = p.pos - start;
+        char small[64];
+        char *buf = n < sizeof small ? small : mem.alloc_bytes(n + 1);
+        if (!buf) {
+            fail(p, "no memory");
+            return 0;
+        }
+        mem.copy_bytes(buf, &p.s[start], n);
+        buf[n] = '\0';
+        double x = strtod(buf, NULL);
+        if (buf != small) mem.free(buf);
+        return x;
+    }
+
+    // The value at pos (after white space) into *out.
+    void value_at(Parser *p, Value *out, int depth) {
+        *out = (Value){};
+        space(p);
+        if (p.pos >= p.s.len) {
+            fail(p, "the text ends where a value goes");
+            return;
+        }
+        char c = p.s[p.pos];
+        if (c == '{' || c == '[') {
+            if (depth >= MAX_DEPTH) {
+                fail(p, "nested more than 512 deep");
+                return;
+            }
+            bool object = c == '{';
+            char close = object ? '}' : ']';
+            out.kind = object ? OBJECT : ARRAY;
+            p.pos++;
+            size_t mark = p.stack.len;
+            space(p);
+            if (p.pos < p.s.len && p.s[p.pos] == close) {
+                p.pos++;
+                return;
+            }
+            while (!p.failed) {
+                Value item = {};
+                if (object) {
+                    space(p);
+                    if (p.pos >= p.s.len || p.s[p.pos] != '"') {
+                        fail(p, "expected a member's name (a string)");
+                        break;
+                    }
+                    str.Str key = string_at(p);
+                    space(p);
+                    if (p.pos >= p.s.len || p.s[p.pos] != ':') {
+                        fail(p, "expected : after a member's name");
+                        break;
+                    }
+                    p.pos++;
+                    value_at(p, &item, depth + 1);
+                    item.key = key;
+                } else {
+                    value_at(p, &item, depth + 1);
+                }
+                if (p.failed) break;
+                p.stack.push(item);
+                space(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ',') {
+                    p.pos++;
+                    continue;
+                }
+                if (p.pos < p.s.len && p.s[p.pos] == close) {
+                    p.pos++;
+                    break;
+                }
+                fail(p, object ? "expected , or }" : "expected , or ]");
+            }
+            if (p.failed) {
+                p.stack.len = mark;
+                return;
+            }
+            size_t n = p.stack.len - mark;      // its items, together in the arena
+            Value *items = p.doc.mem.alloc(n * sizeof(Value));
+            if (!items) {
+                fail(p, "no memory");
+                return;
+            }
+            mem.copy_bytes(items, &p.stack[mark], n * sizeof(Value));
+            p.stack.len = mark;
+            out.len = n;
+            out.items = items;
+            return;
+        }
+        if (c == '"') {
+            out.kind = STRING;
+            out.text = string_at(p);
+        } else if (c == '-' || (c >= '0' && c <= '9')) {
+            out.kind = NUMBER;
+            out.num = number_at(p);
+        } else if (word(p, "true")) {
+            out.kind = BOOL;
+            out.yes = true;
+        } else if (word(p, "false")) {
+            out.kind = BOOL;
+        } else if (word(p, "null")) {
+            out.kind = NIL;
+        } else {
+            fail(p, "expected a value (an object, array, string, number, true, false or null)");
+        }
+    }
+
+}
+
+/// text as JSON: its tree, in a Doc of its own (d.free() frees it). Not
+/// JSON: d.ok false, d.why "line:col: what".
+Doc parse(str.Str text) {
+    Doc d = {};
+    Parser p = {};
+    p.s = text;
+    p.doc = &d;
+    Value *root = d.mem.alloc(sizeof(Value));
+    if (!root) {
+        snprintf(d.why, sizeof d.why, "no memory");
+        return d;
+    }
+    value_at(&p, root, 0);
+    if (!p.failed) {
+        space(&p);
+        if (p.pos < p.s.len) fail(&p, "more after the value (one value is all JSON has)");
+    }
+    p.stack.free();
+    if (p.failed) {
+        d.mem.free_all();
+        return d;
+    }
+    d.root = root;
+    d.ok = true;
+    return d;
+}

@@ -1,0 +1,79 @@
+// std/json: values of every kind, nesting, the lookups (NULL-safe, with
+// defaults), escapes (a \u surrogate pair), numbers, errors with their
+// line and column, the depth limit.
+#import std/json
+#import std/str
+#include <stdio.h>
+
+void error_of(const char *text) {
+    json.Doc d = json.parse(str.from_c(text));
+    defer d.free();
+    printf("%d %s\n", d.ok, d.ok ? "" : d.why);
+}
+
+int main(void) {
+    const char *text =
+        "{\n"
+        "  \"asset\": {\"version\": \"2.0\", \"generator\": \"c-like\"},\n"
+        "  \"meshes\": [{\"name\": \"cube\", \"weights\": [0.5, -1e-3, 2E2]}, {\"name\": \"\\u00e9t\\u00e9 \\ud83d\\ude00\"}],\n"
+        "  \"flags\": [true, false, null],\n"
+        "  \"count\": 12, \"big\": 1e308, \"zero\": -0, \"esc\": \"a\\\"b\\\\c\\/d\\n\",\n"
+        "  \"empty\": {}, \"none\": [], \"long\": 123456789012345678901234567890\n"
+        "}";
+    json.Doc d = json.parse(str.from_c(text));
+    defer d.free();
+    if (!d.ok) {
+        printf("%s\n", d.why);
+        return 1;
+    }
+    json.Value *root = d.root;
+    str.Str version = root.get("asset").get("version").string("?");
+    printf("version %.*s, members %zu\n", (int)version.len, version.ptr, root.count());
+    json.Value *meshes = root.get("meshes");
+    for (size_t i = 0; i < meshes.count(); i++) {
+        json.Value *m = meshes.at(i);
+        str.Str name = m.get("name").string("");
+        printf("mesh %zu: %.*s (%zu bytes), weights %zu: %g %g %g\n", i, (int)name.len, name.ptr,
+               name.len, m.get("weights").count(), m.get("weights").at(0).number(-1),
+               m.get("weights").at(1).number(-1), m.get("weights").at(2).number(-1));
+    }
+    json.Value *flags = root.get("flags");
+    printf("flags: %d %d %d (nil %d)\n", flags.at(0).boolean(false), flags.at(1).boolean(true),
+           flags.at(2).boolean(true), flags.at(2).is(json.NIL));
+    printf("count %lld, big %g, zero %g (whole %lld), half not whole %lld, long %g\n",
+           root.get("count").integer(-1), root.get("big").number(0), root.get("zero").number(1),
+           root.get("zero").integer(-1), meshes.at(0).get("weights").at(0).integer(-1),
+           root.get("long").number(0));
+    str.Str esc = root.get("esc").string("");
+    printf("escapes: [%.*s] (%zu)\n", (int)esc.len - 1, esc.ptr, esc.len);
+    printf("empty %zu %d, none %zu %d\n", root.get("empty").count(), root.get("empty").is(json.OBJECT),
+           root.get("none").count(), root.get("none").is(json.ARRAY));
+    // missing things: their defaults, no crash
+    printf("missing: %g %lld [%s] %zu %d\n", root.get("nope").get("deeper").at(3).number(7),
+           root.get("asset").integer(9), root.get("count").string("not a string").ptr,
+           root.get("meshes").at(5).count(), root.get("asset").at(0) != NULL);
+
+    error_of("[1, 2,]");
+    error_of("{\"a\" 1}");
+    error_of("{\"a\": tru}");
+    error_of("\"tab\there\"");
+    error_of("[01]");
+    error_of("[1.]");
+    error_of("\"\\ud800\"");
+    error_of("\"\\x\"");
+    error_of("[1] 2");
+    error_of("");
+    error_of("{\n  \"a\": [1,\n    2\n  ");
+    char deep[1200];
+    for (int i = 0; i < 600; i++) deep[i] = '[';
+    for (int i = 0; i < 600; i++) deep[600 + i] = ']';
+    deep[1199] = '\0';
+    deep[1198] = ']';
+    error_of(deep);
+    char ok[1100];
+    for (int i = 0; i < 500; i++) ok[i] = '[';
+    for (int i = 0; i < 500; i++) ok[500 + i] = ']';
+    ok[1000] = '\0';
+    error_of(ok);
+    return 0;
+}
