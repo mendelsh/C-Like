@@ -14,36 +14,90 @@
 //     for (size_t i = 0; i < m.parts.len; i++) {
 //         model.Part *p = &m.parts[i];
 //         light.Look look = {.color = p.base_color};
-//         gfx.draw_mesh_with(screen, &p.mesh, &cam, p.at(place), light.shade, suns, cam.pos, look);
+//         gfx.draw_mesh_with(screen, &p.mesh, &cam, p.at(place), light.textured, suns, cam.pos,
+//                            look, p.base_texture);
 //     }
 //
 // A part is one primitive where a node of the default scene draws it (a
 // mesh drawn by two nodes: two parts, one mesh). Its mesh's arrays are
 // g's (no copy): g must stay until m is freed. The drawing (its paint
 // function, its look) is the program's: the bridge only gives what the
-// file says (base_color: its material's base color factor; material: its
-// index, -1 none).
+// file says (base_color: its material's base color factor; base_texture:
+// its base color texture, decoded (std/image: PNG, JPEG) and on the GPU,
+// or the model's white one; material: its index, -1 none). An image it
+// can't decode is white, and m.report says why.
 #module model
 
 #import std/gltf
 #import std/gfx
+#import std/gpu
+#import std/image
 #import std/vec
 #import std/list
+#import std/mem
+#import std/str
+#include <stdio.h>
 
 struct Part {
     gfx.Mesh mesh;
     vec.mat4 world;
     int material;
     vec.vec4 base_color;
+    gpu.Texture base_texture;    // (the model's white one if it has none)
 };
 
 struct Model {
     [Part]list.List parts;
+    [gpu.Texture]list.List textures;   // the ones made (base_texture's), the white one first
+    str.Buf report;              // images it couldn't use, a line each
 };
 
-/// Model g's default scene as parts. m.parts is empty if g has none (or
-/// there is no memory).
+static {
+
+    // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
+    // yet), or the white one if it can't be.
+    gpu.Texture texture_of(Model *m, const gltf.Model *g, int k, uint32_t *made) {
+        gpu.Texture white = m.textures[0];
+        if (k < 0 || (size_t)k >= g.textures.len) return white;
+        if (made[k]) return m.textures[made[k]];
+        const gltf.Texture *t = &g.textures[(size_t)k];
+        made[k] = 0;
+        if (t.image < 0) return white;
+        const gltf.Image *im = &g.images[(size_t)t.image];
+        size_t w, h;
+        uint32_t px[..] = image.read(im.bytes, &w, &h);
+        if (!px.ptr) {
+            char line[200];
+            snprintf(line, sizeof line, "image %d (%.*s): %s\n", t.image, (int)(im.mime.len < 30 ? im.mime.len : 30),
+                     im.mime.ptr, image.why());
+            m.report.add(str.from_c(line));
+            return white;
+        }
+        gpu.Texture made_t = gpu.texture(px, w, h);
+        mem.free(px.ptr);
+        if (!made_t.id) {
+            m.report.add("a texture the GPU couldn't take: ");
+            m.report.add(str.from_c(gpu.why()));
+            m.report.push('\n');
+            return white;
+        }
+        made_t.nearest = t.nearest;
+        made_t.repeat = t.repeat;
+        m.textures.push(made_t);
+        made[k] = (uint32_t)(m.textures.len - 1);
+        return made_t;
+    }
+
+}
+
+/// Model g's default scene as parts, their base color textures decoded and
+/// on the GPU. m.parts is empty if g has none (or there is no memory).
 Model of(const gltf.Model *g) {
+    Model m = {};
+    uint32_t white_px[1] = {0xffffffffu};
+    m.textures.push(gpu.texture(white_px, 1, 1));
+    uint32_t *made = mem.zero(g.textures.len + 1);
+    defer mem.free(made);
     [Part]list.List parts = {};
     for (size_t d = 0; d < g.draws.len; d++) {
         gltf.Mesh *gm = &g.meshes[(size_t)g.draws[d].mesh];
@@ -59,10 +113,11 @@ Model of(const gltf.Model *g) {
             part.material = p.material;
             part.base_color = p.material >= 0 ? g.materials[(size_t)p.material].base_color :
                                                 (vec.vec4){1, 1, 1, 1};
+            part.base_texture = p.material >= 0 && made ?
+                texture_of(&m, g, g.materials[(size_t)p.material].base_texture, made) : m.textures[0];
             parts.push(part);
         }
     }
-    Model m = {};
     m.parts = parts;
     return m;
 }
@@ -75,6 +130,11 @@ void free(Model *m) {
         if (first) m.parts[i].mesh.free();       // (owns nothing: drops its GPU copies)
     }
     m.parts.free();
+    for (size_t i = 0; i < m.textures.len; i++) {
+        if (m.textures[i].id) gpu.drop_texture(m.textures[i]);
+    }
+    m.textures.free();
+    m.report.free();
     *m = (Model){};
 }
 

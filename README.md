@@ -209,8 +209,8 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `field` | `field.ITER(*x, n, t, { ... x.n ... #n ... t ... })`: the block once per field (n its name, `#n` as a string, t its type); `field.name(n, at)`: is it the field named at |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR): `image.load(path, &w, &h)` / `image.read(bytes, &w, &h)` (PNG: every type, interlaced; JPEG: baseline, progressive; BMP), `image.why()`; `image.save_bmp(path, img, w, h)` |
 | `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`, or `[vec.mat4]`: any matrix), `gfx.window(win)` / `gfx.picture(w, h, px)` / `gfx.texture(t)` (a `gpu.target`), `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit), `gfx.draw_mesh_with(t, &m, &cam, tr, paint, extras...)` (its own pixel function: `paint(gfx.Corner c, ...)`, c's world place, normal, uv, color) |
-| `gfx/model` | a glTF model (std/gltf) as std/gfx meshes: `model.Model m = model.of(&g)`, `m.parts[i]` (`.mesh`, `.world`, `.base_color`, `.at(place)`: its Transform), `m.store()`, `model.bounds(&m, &lo, &hi)`; the drawing (paint, look) the program's |
-| `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient); shadows: `light.shadow(size)`, `light.aim`, `light.cast`, `light.shadowed` |
+| `gfx/model` | a glTF model (std/gltf) as std/gfx meshes: `model.Model m = model.of(&g)`, `m.parts[i]` (`.mesh`, `.world`, `.base_color`, `.base_texture`: decoded, on the GPU, `.at(place)`: its Transform), `m.store()`, `model.bounds(&m, &lo, &hi)`, `m.report`; the drawing (paint, look) the program's |
+| `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient); shadows: `light.shadow(size)`, `light.aim`, `light.cast`, `light.shadowed`; textures: `light.textured`, `textured_shadowed` |
 | `json` | reading JSON: `json.Doc d = json.parse(text)` (`d.ok`, `d.why`: "line:col: ..."), `d.root.get("a").at(0).number(0)` (missing: the default), `count`, `integer`, `string`, `boolean`, `is`; `d.free()` |
 | `gltf` | glTF 2.0 files to plain data (no GPU): `gltf.Model m = gltf.load("x.glb")` (`.gltf` too), `m.meshes[i].parts[k]` (pos, normal, uv, color, index: std/gfx's arrays), `m.draws` (mesh and world matrix), `m.materials`, `m.textures`, `m.images` (bytes), `m.report` (what it skipped); `m.free()` |
 | `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
@@ -297,7 +297,7 @@ arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
 arrays; generic functions work (`[double]f` to pick one).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
-the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l`, `examples/cube.c-l` and `examples/window.c-l` (the cube in a window): whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
+the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l`, `examples/cube.c-l`, `examples/window.c-l` (the cube in a window, lit, its shadow) and `examples/model.c-l` (a glTF model, textured: `./model x.glb`): whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`
 where the GPU has them (else `gpu.run` is false and `gpu.why()` says so).
 `gpu.draw`'s pixel function can also take `gpu.X`, `gpu.Y` (its column, row);
 both functions can be generic (`[float]corner`, or worked out from the `{ }` and `gpu.CORNER`),

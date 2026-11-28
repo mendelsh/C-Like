@@ -1,0 +1,119 @@
+// examples/model: a glTF model (.glb, or .gltf with its files) in a window:
+// lit and textured (std/gfx/light), its shadow on a floor. The camera
+// circles it: drag with the mouse's left button or use the arrow keys;
+// Escape (or the window's close button) ends it.
+//
+//     make examples && cd examples && ./model DamagedHelmet.glb   (./model x.glb 5: ends after 5 s)
+//
+// Its parts, its world matrices and its materials' base colors and
+// textures come from std/gltf through std/gfx/model; the shading is
+// light.textured_shadowed (std/gfx/light), one paint function among
+// others: a program's own goes in the same place.
+#import std/gltf
+#import std/gfx
+#import std/gfx/model
+#import std/gfx/light
+#import std/window
+#import std/vec
+#import std/math
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        printf("give it a glTF file: ./model DamagedHelmet.glb [seconds]\n");
+        return 1;
+    }
+    double end = argc > 2 ? atof(argv[2]) : 0;
+    gltf.Model g = gltf.load(argv[1]);
+    if (!g.ok) {
+        printf("%s\n", g.why);
+        return 1;
+    }
+    defer g.free();
+    if (g.report.len) printf("not shown:\n%.*s", (int)g.report.len, g.report.ptr);
+    defer gfx.close();                                   // (at the end: after win.close())
+    window.Window *win = window.open("c-like: a glTF model (drag, arrows, Escape)", 1000, 750);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Target screen = gfx.window(win);
+
+    model.Model m = model.of(&g);
+    defer m.free();
+    if (m.report.len) printf("%.*s", (int)m.report.len, m.report.ptr);
+    if (!m.store()) {
+        printf("%s\n", gfx.why());
+        return 1;
+    }
+    vec.vec3 lo, hi;
+    if (!model.bounds(&m, &lo, &hi)) {
+        printf("nothing to draw in it\n");
+        return 1;
+    }
+    vec.vec3 mid = (lo + hi) * 0.5f;
+    float r = vec.length(hi - lo) * 0.5f;
+    gfx.Transform place = {};
+
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Transform under = {.pos = {mid.x, lo.y - r * 0.02f, mid.z}, .scale = {r * 6, 1, r * 6}};
+    light.Look grey = {.color = {0.5f, 0.5f, 0.55f, 1}};
+    light.Sun sun[1] = {{.dir = {-0.4f, -1, -0.3f}}};
+    light.Shadow shadow = light.shadow(2048);
+    if (!shadow.map.id) {
+        printf("no shadow map: %s\n", gfx.why());
+        return 1;
+    }
+    defer shadow.free();
+
+    float a = 0.6f, b = 0.35f;
+    int last_x = 0, last_y = 0, frames = 0;
+    uint64_t t0 = time.now_ns();
+    while (win.next() && !win.key(window.KEY_ESCAPE)) {
+        if (end > 0 && time.since(t0) > end) break;
+        if (win.key(window.KEY_LEFT)) a -= 0.03f;
+        if (win.key(window.KEY_RIGHT)) a += 0.03f;
+        if (win.key(window.KEY_UP)) b += 0.02f;
+        if (win.key(window.KEY_DOWN)) b -= 0.02f;
+        if (win.buttons & 1) {
+            a += 0.01f * (float)(win.mouse_x - last_x);
+            b += 0.01f * (float)(win.mouse_y - last_y);
+        }
+        last_x = win.mouse_x;
+        last_y = win.mouse_y;
+        b = b < -0.2f ? -0.2f : b > 1.4f ? 1.4f : b;
+        vec.vec3 around = {math.cos(b) * math.sin(a), math.sin(b), math.cos(b) * math.cos(a)};
+        gfx.Camera cam = {.pos = mid + around * (r * 2.6f), .target = mid, .near = r * 0.02f, .far = r * 30};
+
+        // the shadow map (the model as the sun sees it), then the scene
+        bool ok = light.aim(&shadow, sun[0], mid, r * 1.6f);
+        for (size_t i = 0; i < m.parts.len && ok; i++) {
+            ok = light.cast(&shadow, &m.parts[i].mesh, m.parts[i].at(place));
+        }
+        ok = ok && gfx.clear(screen, 0xff281e1e) &&
+             gfx.draw_mesh_with(screen, &floor, &cam, under, light.shadowed, sun, cam.pos, grey,
+                                shadow.map, shadow.to_map);
+        for (size_t i = 0; i < m.parts.len && ok; i++) {
+            model.Part *p = &m.parts[i];
+            light.Look look = {.color = p.base_color, .shine = 32};
+            ok = gfx.draw_mesh_with(screen, &p.mesh, &cam, p.at(place), light.textured_shadowed, sun,
+                                    cam.pos, look, p.base_texture, shadow.map, shadow.to_map);
+        }
+        if (!ok) {
+            printf("no GPU drawing: %s\n", gfx.why());
+            break;
+        }
+        if (!win.show()) {
+            printf("not shown: %s\n", window.why());
+            break;
+        }
+        frames++;
+    }
+    double secs = time.since(t0);
+    printf("%d frames in %.1f s (%.0f a second)\n", frames, secs, frames / (secs > 0 ? secs : 1));
+    return 0;
+}

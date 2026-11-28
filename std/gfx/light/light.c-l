@@ -77,6 +77,20 @@ vec.vec4 shadowed(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu
     return lit(c, suns, eye, look, seen);
 }
 
+/// As shade, its color times texture t's at the corner's uv (a model's
+/// base_texture: std/gfx/model).
+vec.vec4 textured(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu.Texture t) {
+    c.color = c.color * gpu.sample(t, c.uv);
+    return lit(c, suns, eye, look, 1);
+}
+
+/// As shadowed, its color times texture t's at the corner's uv.
+vec.vec4 textured_shadowed(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu.Texture t,
+                           gpu.Texture map, const vec.mat4 to_map[..]) {
+    c.color = c.color * gpu.sample(t, c.uv);
+    return shadowed(c, suns, eye, look, map, to_map);
+}
+
 /// The paint function light.cast draws a shadow map with: the depth.
 vec.vec4 depth(gfx.Corner c) {
     return (vec.vec4){c.at.z, 0, 0, 1};
