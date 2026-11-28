@@ -49,6 +49,7 @@
 #import std/mem
 #import std/file
 #import std/list
+#import std/math
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -125,16 +126,32 @@ struct Camera {
 };
 
 /// A material's texture: into textures (-1: none), its uv set (TEXCOORD_uv).
+/// KHR_texture_transform (if the file has it, else none: offset 0,
+/// rotation 0, scale 1): gltf.uv_at(ref, uv) gives where it reads.
 struct TextureRef {
     int texture;
     int uv;
+    vec.vec2 offset;
+    float rotation;              // radians, counterclockwise
+    vec.vec2 scale;
+    bool transformed;            // the file gave a transform
 };
+
+/// Where texture ref t reads for a corner's uv (its transform: scaled,
+/// rotated, then moved; uv itself if it has none).
+vec.vec2 uv_at(TextureRef t, vec.vec2 uv) {
+    if (!t.transformed) return uv;
+    float c = math.cos(t.rotation), s = math.sin(t.rotation);
+    vec.vec2 q = {uv.x * t.scale.x, uv.y * t.scale.y};
+    return (vec.vec2){c * q.x + s * q.y + t.offset.x, -s * q.x + c * q.y + t.offset.y};
+}
 
 /// The metallic-roughness model (glTF's core): factors, and textures.
 struct Material {
     str.Str name;
     vec.vec4 base_color;
     TextureRef base_texture;
+    bool unlit;                  // KHR_materials_unlit: its base color only, no light
     float metallic, roughness;
     TextureRef metal_texture;    // metallic in .b, roughness in .g
     TextureRef normal_texture;
@@ -142,6 +159,7 @@ struct Material {
     TextureRef occlusion_texture;
     float occlusion;
     vec.vec3 emissive;
+    float emissive_strength;     // KHR_materials_emissive_strength (1 without it): times emissive
     TextureRef emissive_texture;
     Alpha alpha;
     float alpha_cutoff;
@@ -699,6 +717,16 @@ static {
 
     TextureRef texture_of(Reader *r, json.Value *info) {
         TextureRef t = {(int)info.get("index").integer(-1), (int)info.get("texCoord").integer(0)};
+        t.scale = (vec.vec2){1, 1};
+        json.Value *x = info.get("extensions").get("KHR_texture_transform");
+        if (x) {                                 // (its texCoord, if given, in place of the info's)
+            t.transformed = true;
+            json.Value *o = x.get("offset"), *sc = x.get("scale");
+            t.offset = (vec.vec2){o.at(0).number(0), o.at(1).number(0)};
+            t.rotation = (float)x.get("rotation").number(0);
+            t.scale = (vec.vec2){sc.at(0).number(1), sc.at(1).number(1)};
+            t.uv = (int)x.get("texCoord").integer(t.uv);
+        }
         if (t.texture < -1 || t.texture >= (int)r.root.get("textures").count() || t.uv < 0) {
             fail(r, "a material's texture that isn't there");
         }
@@ -733,7 +761,9 @@ static {
             m.alpha = str.eq(alpha, "MASK") ? MASK : str.eq(alpha, "BLEND") ? BLEND : OPAQUE;
             m.alpha_cutoff = mj.get("alphaCutoff").number(0.5);
             m.double_sided = mj.get("doubleSided").boolean(false);
-            if (mj.get("extensions")) note(r, "material extensions (their core factors used)");
+            json.Value *ex = mj.get("extensions");
+            m.unlit = ex.get("KHR_materials_unlit") != NULL;
+            m.emissive_strength = (float)ex.get("KHR_materials_emissive_strength").get("emissiveStrength").number(1);
         }
         r.m.materials = ms[0..mats.count()];
     }
@@ -1001,6 +1031,20 @@ Draw[..] draws_of(Model *m, int k) {
     return ds[0..draws.len];
 }
 
+/// Does std/gltf read extension e (a file that requires it is read)?
+bool reads_extension(str.Str e) {
+    const char *known[] = {
+        "KHR_mesh_quantization",             // (any number type: read as floats anyway)
+        "KHR_texture_transform",
+        "KHR_materials_emissive_strength",
+        "KHR_materials_unlit",
+    };
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
+        if (str.eq(e, str.from_c(known[i]))) return true;
+    }
+    return false;
+}
+
 /// The glTF in bytes (a .glb, or a .gltf's JSON); dir is where its other
 /// files are (with its / at the end), or NULL (then it has none). m.ok
 /// false: m.why says why.
@@ -1047,8 +1091,9 @@ Model read(const uint8_t bytes[..], const char *dir) {
         return m;
     }
     json.Value *required = r.root.get("extensionsRequired");
-    if (required.count()) {
-        str.Str e = required.at(0).string("");
+    for (size_t i = 0; i < required.count(); i++) {
+        str.Str e = required.at(i).string("");
+        if (reads_extension(e)) continue;
         snprintf(m.why, sizeof m.why, "gltf: it requires the extension %.*s, which std/gltf hasn't",
                  (int)(e.len < 80 ? e.len : 80), e.ptr);
         m.doc.free();
@@ -1058,6 +1103,7 @@ Model read(const uint8_t bytes[..], const char *dir) {
     for (size_t i = 0; i < used.count(); i++) {
         char msg[140];
         str.Str e = used.at(i).string("");
+        if (reads_extension(e)) continue;
         snprintf(msg, sizeof msg, "the extension %.*s", (int)(e.len < 80 ? e.len : 80), e.ptr);
         note(&r, msg);
     }

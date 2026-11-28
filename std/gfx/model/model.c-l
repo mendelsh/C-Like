@@ -54,6 +54,7 @@ struct Material {
     gpu.Texture occlusion_texture;   // in .r
     gpu.Texture emissive_texture;
     float metallic, roughness;   // times the texture's
+    bool unlit;                  // its base color only (KHR_materials_unlit)
     float normal_scale, occlusion;   // how much of each
     vec.vec3 emissive;           // times the texture's
     gltf.Alpha alpha;
@@ -152,8 +153,9 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                                                 (vec.vec4){1, 1, 1, 1};
             part.base_texture = white;
             Material *look = &part.look;
-            *look = (Material){white, white, white, white, 1, 1, 1, 1, {0, 0, 0}, gltf.OPAQUE, 0.5f, false};
-            look.normal_texture = flat;
+            *look = (Material){.normal_texture = flat, .metal_texture = white, .occlusion_texture = white,
+                               .emissive_texture = white, .metallic = 1, .roughness = 1, .normal_scale = 1,
+                               .occlusion = 1, .alpha = gltf.OPAQUE, .alpha_cutoff = 0.5f};
             if (p.material >= 0 && made) {
                 const gltf.Material *gm = &g.materials[(size_t)p.material];
                 gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture,
@@ -162,13 +164,17 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                     if (refs[j].texture >= 0 && refs[j].uv != 0 && str.find(m.report, "uv set") == str.NONE) {
                         m.report.add("a texture on another uv set (TEXCOORD_1, ...): read with the first\n");
                     }
+                    if (refs[j].texture >= 0 && refs[j].transformed && str.find(m.report, "transform") == str.NONE) {
+                        m.report.add("a texture's transform (KHR_texture_transform): not applied\n");
+                    }
                 }
                 part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white);
                 look.metallic = gm.metallic;
                 look.roughness = gm.roughness;
                 look.normal_scale = gm.normal_scale;
                 look.occlusion = gm.occlusion;
-                look.emissive = gm.emissive;
+                look.emissive = gm.emissive * gm.emissive_strength;
+                look.unlit = gm.unlit;
                 look.alpha = gm.alpha;
                 look.alpha_cutoff = gm.alpha_cutoff;
                 look.double_sided = gm.double_sided;

@@ -10,17 +10,21 @@ mesh 0 part 3: lines, pos 4 normal 0 uv 0 color 0 index 6: 0 1 1 2 2 3
   attributes: POSITION/3, bounds 0 0 0 .. 1 1 0, uv set 1: 0
 mesh 1 part 0: lines, pos 4 normal 0 uv 0 color 0 index 0:
   attributes: POSITION/3, bounds 0 0 0 .. 5 6 7, uv set 1: 0
+mesh 1 part 1: points, pos 4 normal 0 uv 0 color 0 index 0:
+  attributes: POSITION/3, bounds 0 0 -300 .. 100 100 0, uv set 1: 0
 draw 0: mesh 0 node 1, its origin at 10.00 2.00 0.00
 draw 1: mesh 0 node 2, its origin at 0.00 0.00 -5.00
-material: base 0.50 0.25 1.00, metallic 0.10, alpha 1, double 1, texture 0 on uv set 1, extras.tag seen
+material: base 0.50 0.25 1.00, metallic 0.10, alpha 1, double 1, texture 0 on uv set 0, extras.tag seen
+  emissive 1.00 0.50 0.00 strength 4, unlit 1; its texture's transform: 1, offset 0.5 0, rotation 1.5708, scale 2 2, uv set 0: uv 1 0 reads at 0.500 -2.000
 texture: image -1, sampler 0: mag 1 min 6, wrap 2 1
 camera 0: ortho 0, yfov 0.8 aspect 0 near 0.1 far 0, xmag 0 ymag 0
 camera 1: ortho 1, yfov 0 aspect 0 near 0 far 10, xmag 2 ymag 1
 node 3: camera 0; node 0: children 1, translation 10 0 0
 scenes 2, the default 0; scene 1 (second): mesh 1 node 4; sparse: mesh 1's pos[2] 5 6 7
+quantized (shorts): mesh 1's part 1 pos[3] 100 100 -300
 node 0 moved to x 20: draw 0's origin at 20.00 2.00 0.00
 report:
-the extension KHR_materials_emissive_strength
+the extension EXT_not_read_here
 animations
 glb: ok 1, draws 2, index[5] 3, pos[3].y 1
 bad 0: 0 gltf: not glTF 2 (its asset.version: "1.0")
