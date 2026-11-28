@@ -1,0 +1,6 @@
+weight 0: top middle 1, top moved right 0, bottom 1
+weight 1: top middle 0, top moved right 1, bottom 1
+weight 0.5: top middle 1, top moved right 0, bottom 1
+morphed, then skinned: top middle empty 1, turned up left 1, its moved end raised 1
+normals: tipped at the top 1, as they were at the bottom 1
+weights past its targets: 0 gfx.draw_morphed: the morph's pos offsets aren't one per corner of each target

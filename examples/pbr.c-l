@@ -130,7 +130,8 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < m.parts.len && ok; i++) {
             model.Part *p = &m.parts[i];
             if (!p.visible) continue;
-            ok = p.skin ? light.cast_skinned(&shadow, &p.mesh, p.skin, p.at(place)) :
+            ok = p.morph ? light.cast_morphed(&shadow, &p.mesh, p.morph, p.skin, p.at(place)) :
+                 p.skin ? light.cast_skinned(&shadow, &p.mesh, p.skin, p.at(place)) :
                           light.cast(&shadow, &p.mesh, p.at(place));
         }
         gfx.Target hdr = pbr.begin(&frame, screen);

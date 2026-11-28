@@ -1,0 +1,76 @@
+// needs: gpu
+// std/gfx's morphed draws: a bar (x -0.2 .. 0.2, y 0 .. 1) with one
+// target moving its top corners right by 0.5 (and tipping their normals
+// toward +x). Weight 0: as it is; 1: the top moved right; 0.5: half way;
+// with a skin too (morphed, then bent: its top joint turned 90 degrees
+// about z); the normals tipped (the paint function shows normal x as red).
+// The errors. Pixels compared, not printed.
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 32, H = 32 };
+static uint32_t px[W * H];
+
+vec.vec4 flat(gfx.Corner c) { return (vec.vec4){1, 1, 1, 1}; }
+vec.vec4 tipped(gfx.Corner c) {
+    vec.vec3 n = vec.normalize(c.normal);
+    return (vec.vec4){n.x > 0 ? n.x : 0, 0, n.z > 0 ? n.z : 0, 1};
+}
+
+bool lit(int x, int y) { return px[y * W + x] != 0xff000000u; }
+int red(int x, int y) { return (int)(px[y * W + x] & 255); }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    vec.vec3 pos[6] = {{-0.2f, 0, 0}, {0.2f, 0, 0}, {-0.2f, 0.5f, 0}, {0.2f, 0.5f, 0}, {-0.2f, 1, 0}, {0.2f, 1, 0}};
+    vec.vec3 nrm[6] = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    uint32_t index[12] = {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+    vec.vec3 moves[6] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0.5f, 0, 0}, {0.5f, 0, 0}};
+    vec.vec3 turns[6] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {2, 0, 0}, {2, 0, 0}};
+    float weights[1] = {0};
+    gfx.Mesh bar = {.pos = pos, .normal = nrm, .index = index};
+    gfx.Morph mo = {.pos = moves, .normal = turns, .weights = weights};
+    gfx.Camera cam = {.pos = {0, 0.5f, 3}, .target = {0, 0.5f, 0}, .ortho = 1.2f};
+    gfx.Transform here = {};
+
+    // the bar's top at rows 10 .. 13, x 13 .. 18; moved by 0.5: its end at x 20 .. 24
+    float ws[3] = {0, 1, 0.5f};
+    for (int i = 0; i < 3; i++) {
+        weights[0] = ws[i];
+        gfx.clear(pic, 0xff000000u);
+        if (!gfx.draw_morphed_with(pic, &bar, &mo, NULL, &cam, here, flat)) printf("%s\n", gfx.why());
+        printf("weight %g: top middle %d, top moved right %d, bottom %d\n", ws[i], lit(16, 11), lit(21, 10),
+               lit(16, 21));
+    }
+
+    // stored, with a skin: its top joint turned 90 degrees about z around
+    // (0, 0.5) (the morph first: the top moved right, then turned up)
+    if (!gfx.store_morph(&mo, &bar)) printf("%s\n", gfx.why());
+    vec.vec4 joints[6] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    vec.vec4 jw[6] = {{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    vec.mat4 id = vec.identity();
+    vec.mat4 pose[2] = {id, vec.translate((vec.vec3){0, 0.5f, 0}) @ vec.rotate((vec.vec3){0, 0, 1}, math.PI_F / 2) @
+                            vec.translate((vec.vec3){0, -0.5f, 0})};
+    gfx.Skin skin = {.joints = joints, .weights = jw, .matrices = pose};
+    weights[0] = 1;
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_morphed_with(pic, &bar, &mo, &skin, &cam, here, flat);
+    printf("morphed, then skinned: top middle empty %d, turned up left %d, its moved end raised %d\n", !lit(16, 11),
+           lit(11, 11), lit(10, 8));
+
+    // the normals tipped toward +x at the top (red), not at the bottom
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_morphed_with(pic, &bar, &mo, NULL, &cam, here, tipped);
+    printf("normals: tipped at the top %d, as they were at the bottom %d\n", red(20, 11) > 150, red(16, 21) < 20);
+
+    float two[2] = {1, 1};
+    gfx.Morph bad = {.pos = moves, .weights = two};
+    bool drawn = gfx.draw_morphed_with(pic, &bar, &bad, NULL, &cam, here, flat);
+    printf("weights past its targets: %d %s\n", drawn, gfx.why());
+    gfx.free_morph(&mo);
+    return 0;
+}

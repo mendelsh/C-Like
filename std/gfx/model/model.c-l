@@ -35,10 +35,12 @@
 // part's pose (its joints' matrices).
 //
 // A skinned part (p.skin: a gfx.Skin, NULL if it has none) is drawn with
-// gfx.draw_skinned_with; model.draw(t, p, &cam, place, paint, extras...)
-// picks the plain draw or that one itself (both built where it's used: a
-// program whose models are never skinned can call gfx.draw_mesh_with on
-// &p.mesh itself, as before).
+// gfx.draw_skinned_with, a morphed one (p.morph: a gfx.Morph, its weights
+// its node's in g: gltf.animate moves them) with gfx.draw_morphed_with;
+// model.draw(t, p, &cam, place, paint, extras...) picks the draw itself
+// (all of them built where it's used: a program whose models are never
+// skinned or morphed can call gfx.draw_mesh_with on &p.mesh itself, as
+// before).
 #module model
 
 #import std/gltf
@@ -77,6 +79,7 @@ struct Material {
 struct Part {
     gfx.Mesh mesh;
     gfx.Skin *skin;              // its skin (std/gltf's joints, its draw's pose), or NULL
+    gfx.Morph *morph;            // its morph targets (their offsets; its node's weights), or NULL
     vec.mat4 world;              // (a skinned one's: none, its pose is in the world)
     bool visible;                // its node shown (model.update keeps it)
     int draw;                    // its draw in g (g.draws)
@@ -210,6 +213,31 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                     m.report.add("corners on more than four joints (JOINTS_1): the first four drawn\n");
                 }
             }
+            if (p.targets.len) {                 // morphed: its targets' offsets in one block each
+                size_t n = p.pos.len, nt = p.targets.len;
+                bool normals = p.normal.len > 0;
+                vec.vec3 *moves = mem.zero(nt * n + 1), *turns = normals ? [vec.vec3]mem.zero(nt * n + 1) : NULL;
+                gfx.Morph *mo = mem.zero(1);
+                float w[..] = g.nodes[(size_t)g.draws[d].node].weights;
+                if (moves && mo && (!normals || turns) && w.len == nt) {
+                    bool any_normal = false;
+                    for (size_t t = 0; t < nt; t++) {
+                        for (size_t i = 0; i < n && p.targets[t].pos.len; i++) moves[t * n + i] = p.targets[t].pos[i];
+                        for (size_t i = 0; turns && i < n && p.targets[t].normal.len; i++) {
+                            turns[t * n + i] = p.targets[t].normal[i];
+                            any_normal = true;
+                        }
+                    }
+                    *mo = (gfx.Morph){.pos = moves[0..nt * n], .weights = w};
+                    if (any_normal) mo.normal = turns[0..nt * n];
+                    else mem.free(turns);
+                    part.morph = mo;
+                } else {
+                    mem.free(moves);
+                    mem.free(turns);
+                    mem.free(mo);
+                }
+            }
             part.visible = g.draws[d].visible;
             part.draw = (int)d;
             part.material = p.material;
@@ -272,6 +300,13 @@ void free(Model *m) {
             gfx.free_skin(m.parts[i].skin);
             mem.free(m.parts[i].skin);
         }
+        gfx.Morph *mo = m.parts[i].morph;
+        if (mo) {
+            gfx.free_morph(mo);
+            mem.free(mo.pos.ptr);
+            mem.free(mo.normal.ptr);
+            mem.free(mo);
+        }
     }
     m.parts.free();
     for (size_t i = 0; i < m.poses.len; i++) mem.free(m.poses[i].matrices.ptr);
@@ -296,16 +331,20 @@ bool store(Model *m) {
         }
         if (first && !m.parts[i].mesh.store()) return false;
         if (m.parts[i].skin && !gfx.store_skin(m.parts[i].skin, &m.parts[i].mesh)) return false;
+        if (m.parts[i].morph && !gfx.store_morph(m.parts[i].morph, &m.parts[i].mesh)) return false;
     }
     return true;
 }
 
 /// Part p (a pointer) drawn into t as cam sees it, the model placed by
-/// place, shaded by paint with extras: gfx.draw_skinned_with if p has a
-/// skin, else gfx.draw_mesh_with. false (gfx.why()) if it can't.
+/// place, shaded by paint with extras: gfx.draw_morphed_with if p has a
+/// morph (and its skin), gfx.draw_skinned_with if a skin, else
+/// gfx.draw_mesh_with. false (gfx.why()) if it can't.
 #define draw(t, p, cam, place, paint, ...)                                                    \
-    ((p)->skin ? gfx.draw_skinned_with((t), &(p)->mesh, (p)->skin, (cam), at((p), (place)), paint, __VA_ARGS__) \
-               : gfx.draw_mesh_with((t), &(p)->mesh, (cam), at((p), (place)), paint, __VA_ARGS__))
+    ((p)->morph ? gfx.draw_morphed_with((t), &(p)->mesh, (p)->morph, (p)->skin, (cam), at((p), (place)), paint, \
+                                        __VA_ARGS__)                                          \
+     : (p)->skin ? gfx.draw_skinned_with((t), &(p)->mesh, (p)->skin, (cam), at((p), (place)), paint, __VA_ARGS__) \
+                 : gfx.draw_mesh_with((t), &(p)->mesh, (cam), at((p), (place)), paint, __VA_ARGS__))
 
 /// Part p where the whole model is placed by place: its Transform for
 /// gfx.draw_mesh / draw_mesh_with (the model's place, then the part's
@@ -317,13 +356,17 @@ bool store(Model *m) {
 }
 
 /// The smallest box around m's parts (in the world, before a place; a
-/// skinned one's as posed), into *lo, *hi. false if m has no corners.
+/// skinned or morphed one's as posed), into *lo, *hi. false if m has no
+/// corners.
 bool bounds(const Model *m, vec.vec3 *lo, vec.vec3 *hi) {
     bool any = false;
     for (size_t i = 0; i < m.parts.len; i++) {
         const Part *p = &m.parts[i];
         for (size_t k = 0; k < p.mesh.pos.len; k++) {
             vec.vec3 q = p.mesh.pos[k];
+            for (size_t t = 0; p.morph && t < p.morph.weights.len; t++) {   // (as morphed now)
+                q = q + p.morph.pos[t * p.mesh.pos.len + k] * p.morph.weights[t];
+            }
             vec.mat4 to = p.world;
             if (p.skin && k < p.skin.joints.len && p.skin.matrices.len) {   // (as posed)
                 to = (vec.mat4){};

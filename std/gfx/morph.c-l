@@ -1,0 +1,194 @@
+// std/gfx: morphed meshes (one module: the folder std/gfx, see gfx.c-l).
+//
+// A morph moves a mesh's corners by its targets: each target an offset
+// per corner (and per normal), added times its weight; the weights the
+// program's to change each frame (std/gltf's animations: a node's
+// weights):
+//
+//     gfx.Morph mo = {.pos = offsets, .weights = w};   // offsets: target after target
+//     gfx.draw_morphed_with(screen, &mesh, &mo, NULL, &cam, place, light.shade, suns, cam.pos, look);
+//
+// With a skin too (glTF's order: morphed, then bent by the skin) its
+// pointer for NULL. A plain gfx.Mesh and its draw, and a skinned one's,
+// are unchanged by it: a program that never draws a morph never builds
+// this one's code (its own corner function).
+#module gfx
+
+#import std/vec
+#import std/gpu
+#import std/list
+#include <stdio.h>
+
+/// A mesh's morph: its targets' offsets, all of one target's corners, then
+/// the next's (pos: targets * the mesh's pos.len; normal: the same, or
+/// empty), a weight per target (the program's, changing).
+struct Morph {
+    vec.vec3 pos[..];
+    vec.vec3 normal[..];
+    float weights[..];
+    bool stored;                 // pos, normal on the GPU (gfx.store_morph)
+};
+
+/// Why morph mo doesn't fit mesh m (offsets for each target's corners,
+/// a weight per target), or NULL.
+const char *morph_wrong(const Morph *mo, const Mesh *m) {
+    size_t n = m.pos.len, t = mo.weights.len;
+    if (!t) return "the morph has no weights (one per target)";
+    if (mo.pos.len != t * n) return "the morph's pos offsets aren't one per corner of each target";
+    if (mo.normal.len && mo.normal.len != t * n) return "the morph's normal offsets aren't one per corner of each target";
+    return NULL;
+}
+
+/// Copies mo's offsets to the GPU to stay (its weights, changing, go at
+/// each draw), checked against mesh m. false (gfx.why()) if they don't fit
+/// or the GPU can't.
+bool store_morph(Morph *mo, const Mesh *m) {
+    why_text[0] = '\0';
+    const char *wrong = morph_wrong(mo, m);
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.store: %s", wrong);
+        return false;
+    }
+    if (!gpu.store(mo.pos) || (mo.normal.len && !gpu.store(mo.normal))) return false;
+    mo.stored = true;
+    return true;
+}
+
+/// Drops mo's copies on the GPU (its arrays are the program's).
+void free_morph(Morph *mo) {
+    if (mo.stored) {
+        gpu.drop(mo.pos);
+        if (mo.normal.len) gpu.drop(mo.normal);
+    }
+    mo.stored = false;
+}
+
+// (a morph's parts: its normals; a skin after it)
+enum { MORPH_NORMAL = 1, MORPH_SKIN = 2 };
+
+/// gfx's corner function for a morphed mesh: its corner moved by the
+/// targets times their weights, then (MORPH_SKIN) bent by its joints (mats
+/// [3 ...]: the pose), then as gfx.corner.
+Corner morphed_corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
+                      const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+                      const vec.vec3 moves[..], const vec.vec3 turns[..], const float weights[..],
+                      const vec.vec4 joints[..], const vec.vec4 jweights[..], vec.vec4 one_color, uint32_t parts,
+                      uint32_t morph) {
+    size_t k = parts & HAS_INDEX ? index[i] : i;
+    size_t n = pos.len;
+    vec.vec3 p = pos[k];
+    vec.vec3 nm = parts & HAS_NORMAL ? normal[k] : (vec.vec3){0, 0, 0};
+    for (size_t t = 0; t < weights.len; t++) {
+        float w = weights[t];
+        if (w == 0) continue;
+        p = p + moves[t * n + k] * w;
+        if (morph & MORPH_NORMAL) nm = nm + turns[t * n + k] * w;
+    }
+    vec.vec4 q = {p.x, p.y, p.z, 1}, nq = {nm.x, nm.y, nm.z, 0};
+    if (morph & MORPH_SKIN) {                    // the pose: its joints' blended
+        vec.vec4 j = joints[k], jw = jweights[k];
+        size_t nj = mats.len - 3;
+        vec.mat4 sk = mats[3 + joint_at(j.x, nj)] * jw.x + mats[3 + joint_at(j.y, nj)] * jw.y +
+                      mats[3 + joint_at(j.z, nj)] * jw.z + mats[3 + joint_at(j.w, nj)] * jw.w;
+        q = sk @ q;
+        nq = sk @ nq;
+    }
+    vec.vec4 w4 = mats[1] @ q;
+    Corner c = {};
+    c.world = (vec.vec3){w4.x, w4.y, w4.z};
+    if (parts & HAS_NORMAL) {
+        vec.vec4 wn = mats[2] @ (vec.vec4){nq.x, nq.y, nq.z, 0};
+        c.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
+    }
+    if (parts & HAS_UV) c.uv = uv[k];
+    c.color = parts & HAS_COLOR ? color[k] : one_color;
+    c.at = mats[0] @ w4;
+    return c;
+}
+
+/// What a morphed draw gives morphed_corner beyond prepared's (made by
+/// prepare_morphed).
+struct PreparedMorph {
+    const vec.mat4 mat_list[..];     // the draw's 3 (then a skin's pose)
+    const vec.vec3 moves[..];
+    const vec.vec3 turns[..];
+    const float weights[..];
+    const vec.vec4 joints[..];
+    const vec.vec4 jweights[..];
+    uint32_t morph;
+};
+
+PreparedMorph prepared_morph;
+
+static {
+
+    [vec.mat4]list.List morph_scratch;   // (a picture's or texture's draw: copied at the call)
+    const vec.vec4 no_joints[1] = {};
+
+}
+
+/// Gets prepared and prepared_morph ready for drawing m moved by mo (and
+/// bent by skin s, if not NULL). false (gfx.why()) if it can't.
+[R] bool prepare_morphed(Target t, const Mesh *m, const Morph *mo, const Skin *s, const Camera *cam,
+                         [R]Transform tr, vec.vec4 one_color) {
+    if (!prepare(t, m, cam, tr, one_color)) return false;
+    const char *wrong = mo.stored ? (mo.weights.len && mo.pos.len == mo.weights.len * m.pos.len ? NULL :
+                                     "the morph's weights aren't one per target") :
+                                    morph_wrong(mo, m);
+    if (!wrong && s) {
+        wrong = s.stored ? (s.joints.len == m.pos.len && s.matrices.len ? NULL :
+                            "the skin's joints aren't one per pos, or it has no matrices") :
+                           skin_wrong(s, m);
+    }
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.draw_morphed: %s", wrong);
+        return false;
+    }
+    size_t n = 3 + (s ? s.matrices.len : 0);
+    vec.mat4 *all;
+    if (t.win) {                                 // (read when its frame is sent)
+        all = keep_block(t.win, n);
+    } else {
+        morph_scratch.resize(n);
+        all = morph_scratch.len == n ? morph_scratch.ptr : NULL;
+    }
+    if (!all) return fail("no memory");
+    for (size_t i = 0; i < 3; i++) all[i] = prepared.mats[i];
+    for (size_t i = 0; s && i < s.matrices.len; i++) all[3 + i] = s.matrices[i];
+    prepared_morph = (PreparedMorph){all[0..n], mo.pos, mo.normal.len ? mo.normal : mo.pos, mo.weights,
+                                     s ? s.joints : no_joints, s ? s.weights : no_joints,
+                                     (mo.normal.len ? MORPH_NORMAL : 0) | (s ? MORPH_SKIN : 0)};
+    return true;
+}
+
+// gpu.draw into t of what prepared and prepared_morph have, shaded by paint.
+#define DRAW_MORPHED(t, paint, ...)                                                           \
+    ((t).win ? gpu.draw((t).win, prepared.corners, morphed_corner,                            \
+                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
+                         prepared.uv, prepared.color, prepared.index, prepared_morph.moves,   \
+                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
+                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
+                         prepared_morph.morph},                                               \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, morphed_corner,                       \
+                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
+                         prepared.uv, prepared.color, prepared.index, prepared_morph.moves,   \
+                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
+                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
+                         prepared_morph.morph},                                               \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, morphed_corner,             \
+                        {gpu.INDEX, prepared_morph.mat_list, prepared.pos, prepared.normal,   \
+                         prepared.uv, prepared.color, prepared.index, prepared_morph.moves,   \
+                         prepared_morph.turns, prepared_morph.weights, prepared_morph.joints, \
+                         prepared_morph.jweights, prepared.one_color, prepared.parts,         \
+                         prepared_morph.morph},                                               \
+                        paint, {__VA_ARGS__}, prepared.how))
+
+/// Mesh m moved by morph mo (its weights now), then bent by skin s (NULL:
+/// none), drawn into t as cam sees it, the whole of it placed by tr,
+/// shaded by paint (as gfx.draw_mesh_with: paint(gfx.Corner c, extras...)).
+/// false (gfx.why()) if it can't.
+#define draw_morphed_with(t, m, mo, s, cam, tr, paint, ...)                                   \
+    (prepare_morphed((t), (m), (mo), (s), (cam), (tr), (vec.vec4){1, 1, 1, 1}) &&             \
+     (!prepared.corners || DRAW_MORPHED((t), paint, gpu.CORNER, __VA_ARGS__)))

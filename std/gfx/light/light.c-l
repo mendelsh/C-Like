@@ -155,6 +155,14 @@ bool aim(Shadow *sh, Sun sun, vec.vec3 center, float radius) {
     return gfx.draw_skinned_with(t, m, s, &sh.from, tr, depth);
 }
 
+/// As cast, mesh m moved by morph mo (and bent by skin s: NULL none;
+/// gfx.draw_morphed_with). (Generic: built only where it's used.)
+[R] bool cast_morphed(Shadow *sh, const gfx.Mesh *m, const gfx.Morph *mo, const gfx.Skin *s,
+                      [R]gfx.Transform tr) {
+    gfx.Target t = gfx.texture(sh.map);
+    return gfx.draw_morphed_with(t, m, mo, s, &sh.from, tr, depth);
+}
+
 // Corner c lit by suns, the first one's light times seen (0 .. 1: its
 // shadow).
 static vec.vec4 lit(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, float seen) {
