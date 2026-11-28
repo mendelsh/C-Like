@@ -53,6 +53,7 @@ static {
         VkSemaphore done[MAX_PICTURES];   // ... drawn (the screen waits for it)
         uint32_t image;              // this frame's picture
         bool acquired;               // (this frame has one)
+        size_t frames;               // shown so far (gpu.frame)
         bool drawn;                  // a draw into it this frame
         bool depth_drawn;            // ... with a depth (a .keep draw loads it then)
         bool stale;                  // its pictures are made again at the next frame
@@ -385,6 +386,14 @@ static {
 
 }
 
+// How many frames win has shown (its draws now go into the next one): 0
+// before the first. (A draw's slices are read when its frame is shown:
+// what changes them may wait for the next frame.)
+size_t frame(window.Window *win) {
+    Screen *sc = win.shows ? screen_of(win) : NULL;
+    return sc ? sc.frames : 0;
+}
+
 // What clc writes gpu.draw(win, n, corner, { ... }, paint, { ... }) as: a
 // draw into the window's frame (as add_draw into a picture).
 bool draw_window(window.Window *win, const Kernel *kv, const Kernel *kf, size_t n, void **args,
@@ -393,7 +402,7 @@ bool draw_window(window.Window *win, const Kernel *kv, const Kernel *kf, size_t 
     Screen *sc = screen_of(win);
     if (!sc) return false;
     if (!frame_begin(sc, win)) return why_text[0] == '\0';   // (minimized: nothing to do)
-    return add_draw_to(state_of(&sc.batch), kv, kf, sc.w, sc.h, NULL, sc, n, args, settings);
+    return add_draw_to(state_of(&sc.batch), kv, kf, sc.w, sc.h, NULL, sc, NULL, n, args, settings);
 }
 
 // The window's frame on the screen (its draws, in order; none: black),
@@ -445,6 +454,7 @@ bool show(window.Window *win) {
     pi.pImageIndices = &sc.image;
     VkResult r = vkw.QueuePresentKHR(queue, &pi);
     sc.shown[sc.image] = true;
+    sc.frames++;
     ok = wait(&sc.batch);
     if (r == VK_OUT_OF_DATE || r == VK_SUBOPTIMAL) sc.stale = true;
     else if (r && ok) ok = fail_vk("the GPU didn't show the window's picture", r);

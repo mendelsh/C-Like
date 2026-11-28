@@ -3,3 +3,4 @@ texture: left 1, right 1
 lit: right brighter 1, left only ambient 1
 highlight: the middle nearly white 1
 two lights: blue on the left 1, not on the right 1
+shadow: under the cube dark 1, away lit 1, without shadows lit 1

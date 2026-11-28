@@ -25,11 +25,15 @@
 // unlit: its colors, or the one color it is given (white).
 //
 // A Target is where it draws, chosen when the program runs: a window's
-// frame (shown by win.show()) or a picture in memory (RGBA, 0xAABBGGRR,
-// row 0 the top), so one function can draw a scene into either.
+// frame (shown by win.show()), a picture in memory (RGBA, 0xAABBGGRR, row
+// 0 the top) or a texture on the GPU (gfx.texture(gpu.target(...)): read
+// by later draws, as a shadow map is), so one function can draw a scene
+// into any of them. (A window's draws are sent when its frame is shown;
+// gfx keeps what they need until then.)
 //
 // A Camera (pos, target, up, fov, near, far: zeros mean {0, 0, 0}, {0, 1,
-// 0}, 60 degrees, 0.1, 100) gives its view and projection; a Transform
+// 0}, 60 degrees, 0.1, 100; ortho > 0: parallel lines, a sun's view) gives
+// its view and projection; a Transform
 // (pos, turn, scale: {} is no move, no turn, size 1) its mesh's place in
 // the world. Its turn is a vec.quat, or angles: [gfx.Angles]gfx.Transform
 // (around x, then y, then z). Radians everywhere.
@@ -53,7 +57,8 @@
 // A mesh is copied to the GPU at each draw, unless m.store() put it there
 // to stay (until m.free(); changed: m.store() again).
 //
-// Not yet: shadows (drawing into a texture: std/gpu), glTF.
+// Shadows: std/gfx/light (a shadow map: a texture target drawn from the
+// sun, read by its paint function). Not yet: glTF.
 #module gfx
 
 #import std/vec
@@ -61,13 +66,16 @@
 #import std/type
 #import std/window
 #import std/gpu
+#import std/list
 #include <stdio.h>
 
-/// Where a draw goes: a window's frame, or a picture in memory.
+/// Where a draw goes: a window's frame, a picture in memory, or a texture
+/// on the GPU (gpu.target: read by later draws).
 struct Target {
     window.Window *win;          // a window's (or NULL)
     uint32_t px[..];             // a picture's pixels (w * h), or empty
-    int w, h;                    // the picture's size (a window's: its own)
+    gpu.Texture tex;             // a gpu.target (id 0: none)
+    int w, h;                    // the picture's or the texture's size (a window's: its own)
 };
 
 /// Into window win's frame (win.show() puts it on the screen).
@@ -86,6 +94,16 @@ Target picture(int w, int h, uint32_t px[..]) {
     return t;
 }
 
+/// Into texture t, a gpu.target (gpu.target(w, h, format)): on the GPU,
+/// read by later draws (gpu.sample).
+Target texture(gpu.Texture t) {
+    Target g = {};
+    g.tex = t;
+    g.w = (int)t.w;
+    g.h = (int)t.h;
+    return g;
+}
+
 /// Its width / height now (a window's changes with its size).
 float aspect(Target t) {
     int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
@@ -94,13 +112,15 @@ float aspect(Target t) {
 
 /// A camera: at pos, looking at target, up its up (zeros: {0, 1, 0}),
 /// fov its angle top to bottom (radians; 0: 60 degrees), near and far
-/// what it sees between (0: 0.1 and 100).
+/// what it sees between (0: 0.1 and 100). ortho > 0: parallel lines (a
+/// sun's view), ortho half the height it sees (fov not used).
 struct Camera {
     vec.vec3 pos;
     vec.vec3 target;
     vec.vec3 up;
     float fov;
     float near, far;
+    float ortho;
 };
 
 /// World points into the camera's place (vec.look_at).
@@ -115,6 +135,10 @@ vec.mat4 view(const Camera *c) {
 vec.mat4 projection(const Camera *c, float aspect) {
     float fov = c.fov > 0 ? c.fov : math.PI_F / 3;
     float near = c.near > 0 ? c.near : 0.1f, far = c.far > 0 ? c.far : 100;
+    if (c.ortho > 0) {
+        float h = c.ortho, w = c.ortho * aspect;
+        return vec.ortho(-w, w, -h, h, near, far);
+    }
     return vec.perspective(fov, aspect, near, far);
 }
 
@@ -152,6 +176,8 @@ typedef vec.vec3 Angles;
 /// Frees what the GPU keeps for drawing (std/gpu's gpu.close): at the
 /// end, after the windows are closed (defer gfx.close() first).
 void close(void) {
+    for (size_t i = 0; i < kept.len; i++) kept[i].mats.free();
+    kept = list.free(kept);
     gpu.close();
 }
 

@@ -215,6 +215,7 @@ static {
         VkImageView view;
         void *screen;                // a window's draw (screen.c-l's Screen: its picture);
                                      // pipe NO_PIPE: only its clear
+        void *target_tex;            // a texture's draw (texture.c-l's Tex; gpu.target)
         VkImage dimage;              // its depth (depth only)
         VkDeviceMemory dimage_mem;
         VkImageView dview;

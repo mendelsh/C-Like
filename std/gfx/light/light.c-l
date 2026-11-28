@@ -13,10 +13,25 @@
 // plus Blinn-Phong's highlight (shine: how small and sharp; 0 none), and a
 // little light from everywhere (Look.ambient). A mesh with no normals is
 // drawn in its color (nothing to light).
+//
+// Shadows from the first sun: a shadow map (its depths as the sun sees an
+// area), drawn each frame before the scene, read by light.shadowed:
+//
+//     light.Shadow sh = light.shadow(2048);       // defer sh.free()
+//     light.aim(&sh, suns[0], (vec.vec3){0, 0, 0}, 4);   // the area: around 0, radius 4
+//     light.cast(&sh, &floor, under);             // each mesh that casts a shadow
+//     light.cast(&sh, &ball, at);
+//     gfx.draw_mesh_with(screen, &ball, &cam, at, light.shadowed, suns, cam.pos, red,
+//                        sh.map, sh.to_map);      // lit, shadowed
+//
+// A place outside the area isn't shadowed. A bigger map, or a smaller
+// area, gives sharper shadows; the edges are softened (3 x 3 places read).
 #module light
 
 #import std/gfx
+#import std/gpu
 #import std/vec
+#import std/mem
 
 /// A light from far away (the sun): dir is where its light goes (any
 /// length but 0); color (zeros: white) times strength (0: 1).
@@ -39,6 +54,88 @@ struct Look {
 /// The paint function: corner c lit by suns, seen from eye (the camera's
 /// pos), its surface as look says.
 vec.vec4 shade(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look) {
+    return lit(c, suns, eye, look, 1);
+}
+
+/// As shade, with the first sun's light where shadow map map (light.Shadow's,
+/// to_map its matrix) says nothing is in the way.
+vec.vec4 shadowed(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, gpu.Texture map,
+                  const vec.mat4 to_map[..]) {
+    vec.vec4 p = to_map[0] @ (vec.vec4){c.world.x, c.world.y, c.world.z, 1};
+    vec.vec2 uv = {p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f};
+    float seen = 1;
+    if (uv.x > 0 && uv.x < 1 && uv.y > 0 && uv.y < 1 && p.z < 1) {
+        float step = 1 / (float)map.w, sum = 0;
+        for (int dy = -1; dy <= 1; dy++) {             // 3 x 3 places: soft edges
+            for (int dx = -1; dx <= 1; dx++) {
+                float d = gpu.sample(map, (vec.vec2){uv.x + (float)dx * step, uv.y + (float)dy * step}).x;
+                if (p.z - 0.003f <= d) sum += 1;
+            }
+        }
+        seen = sum / 9;
+    }
+    return lit(c, suns, eye, look, seen);
+}
+
+/// The paint function light.cast draws a shadow map with: the depth.
+vec.vec4 depth(gfx.Corner c) {
+    return (vec.vec4){c.at.z, 0, 0, 1};
+}
+
+/// A shadow map for the first sun: map (size x size depths), the sun's
+/// camera over the area (from), and to_map (world to the map; for
+/// light.shadowed).
+struct Shadow {
+    gpu.Texture map;
+    gfx.Camera from;
+    vec.mat4 to_map[..];         // (one, on the heap: it stays where it is)
+};
+
+/// A shadow map of size x size (a FLOAT gpu.target). Its map's id is 0 if
+/// it can't be (gfx.why()). sh.free() when done.
+Shadow shadow(size_t size) {
+    Shadow sh = {};
+    sh.map = gpu.target(size, size, gpu.FLOAT);
+    if (!sh.map.id) return sh;
+    vec.mat4 *m = mem.zero(1);
+    if (!m) {
+        gpu.drop_texture(sh.map);
+        sh.map = (gpu.Texture){};
+        return sh;
+    }
+    sh.to_map = m[0..1];
+    return sh;
+}
+
+void free(Shadow *sh) {
+    if (sh.map.id) gpu.drop_texture(sh.map);
+    mem.free(sh.to_map.ptr);
+    *sh = (Shadow){};
+}
+
+/// Points sh from sun over the area around center (radius: how far it
+/// goes each way), and clears its map: then light.cast each mesh that
+/// casts a shadow. false (gfx.why()) if it can't.
+bool aim(Shadow *sh, Sun sun, vec.vec3 center, float radius) {
+    vec.vec3 dir = vec.normalize(sun.dir);
+    vec.vec3 up = {0, 1, 0};
+    if (dir.y > 0.99f || dir.y < -0.99f) up = (vec.vec3){0, 0, 1};
+    sh.from = (gfx.Camera){.pos = center - dir * (radius * 2), .target = center, .up = up,
+                           .ortho = radius, .near = 0.01f, .far = radius * 4};
+    if (sh.to_map.len) sh.to_map[0] = sh.from.projection(1) @ sh.from.view();
+    gfx.Target t = gfx.texture(sh.map);
+    return gfx.clear(t, 0xffffffffu);            // (a FLOAT map: depth 1, far)
+}
+
+/// Draws mesh m's depth (placed by tr) into sh's map: it casts a shadow.
+[R] bool cast(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr) {
+    gfx.Target t = gfx.texture(sh.map);
+    return gfx.draw_mesh_with(t, m, &sh.from, tr, depth);
+}
+
+// Corner c lit by suns, the first one's light times seen (0 .. 1: its
+// shadow).
+static vec.vec4 lit(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look, float seen) {
     vec.vec4 base = c.color;
     if (look.color.x != 0 || look.color.y != 0 || look.color.z != 0 || look.color.w != 0) {
         base = base * look.color;
@@ -56,6 +153,7 @@ vec.vec4 shade(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look) {
         vec.vec3 l = vec.normalize(suns[i].dir) * -1.0f;
         float d = vec.dot(n, l);
         if (d <= 0) continue;
+        if (i == 0) col = col * seen;                // (its shadow)
         out = out + rgb * col * d;
         if (look.shine > 0) {
             float s = vec.dot(n, vec.normalize(l + v));

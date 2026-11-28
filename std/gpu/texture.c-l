@@ -10,8 +10,17 @@
 //
 //     gpu.drop_texture(wood);                        // frees it (gpu.close does too)
 //
+//     gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT);   // one to draw into (cleared)
+//     gpu.draw(map, n, corner, { ... }, depth_of, {gpu.CORNER}, how);   // into it, on the GPU
+//     gpu.draw(win, ..., paint, {gpu.CORNER, map});  // read by the next draws (gpu.sample)
+//
 // px is w x h pixels, each 0xAABBGGRR (std/image's, gpu.draw's), row 0
-// the top. (u, v) is a place on it: u from 0 (its left edge) to 1 (its
+// the top. A target (gpu.target) is drawn into by gpu.draw (it stays on
+// the GPU, nothing copied back; .keep: over what it has, its depth too);
+// gpu.RGBA (4 bytes a pixel, like a texture's) or gpu.FLOAT (one 32-bit
+// float: gpu.sample gives it in .x; read nearest: the GPU needn't blend
+// floats). On the CPU gpu.sample of a target is all 0 (it isn't here).
+// (u, v) is a place on it: u from 0 (its left edge) to 1 (its
 // right), v from 0 (its top) to 1 (its bottom), whatever its size. A copy
 // with .nearest = true reads the nearest pixel (else the 4 around the place
 // blended: smooth); with .repeat = true a place past an edge is the picture
@@ -38,7 +47,96 @@ static {
         uint32_t w, h;
         uint32_t *px;
         bool used;
+        // a target (gpu.target): its format, framebuffers (without and with
+        // a depth), its depth (made at the first draw with one)
+        bool target;
+        int format;
+        VkFramebuffer fbs[2];
+        VkImage dimage;
+        VkDeviceMemory dmem;
+        VkImageView dview;
+        bool depth_drawn;            // a draw left its depth (a .keep one loads it)
     };
+
+    // x's GPU parts, freed.
+    void tex_free(Tex *x) {
+        for (int d = 0; d < 2; d++) {
+            if (x.fbs[d]) vkd.DestroyFramebuffer(dev, x.fbs[d], NULL);
+        }
+        if (x.dview) vkd.DestroyImageView(dev, x.dview, NULL);
+        if (x.dimage) vkd.DestroyImage(dev, x.dimage, NULL);
+        if (x.dmem) vk.FreeMemory(dev, x.dmem, NULL);
+        vkd.DestroyImageView(dev, x.view, NULL);
+        vkd.DestroyImage(dev, x.image, NULL);
+        vk.FreeMemory(dev, x.mem, NULL);
+    }
+
+    // A target's format (Vulkan's), for its draws' pipelines and passes.
+    int tex_format(void *tex) {
+        return ((Tex *)tex).format;
+    }
+
+    bool tex_depth_drawn(void *tex) {
+        return ((Tex *)tex).depth_drawn;
+    }
+
+    void tex_note_depth(void *tex) {
+        ((Tex *)tex).depth_drawn = true;
+    }
+
+    // A draw into a target: its framebuffer (and its depth, made the first
+    // time).
+    bool tex_target(Run *run) {
+        Tex *x = run.target_tex;
+        int d = run.depth ? 1 : 0;
+        if (d && !x.dimage) {
+            VkImageCreateInfo ici = {};
+            ici.sType = ST_IMAGE_CREATE_INFO;
+            ici.imageType = IMAGE_2D;
+            ici.format = depth_format;
+            ici.extent = (VkExtent3D){x.w, x.h, 1};
+            ici.mipLevels = 1;
+            ici.arrayLayers = 1;
+            ici.samples = SAMPLES_1;
+            ici.tiling = TILING_OPTIMAL;
+            ici.usage = IMAGE_USAGE_DEPTH_ATTACHMENT;
+            ici.initialLayout = LAYOUT_UNDEFINED;
+            if (!image_make(&ici, ASPECT_DEPTH, &x.dimage, &x.dmem, &x.dview)) return false;
+        }
+        if (!x.fbs[d]) {
+            VkImageView views[2] = {x.view, x.dview};
+            VkFramebufferCreateInfo fci = {};
+            fci.sType = ST_FRAMEBUFFER_CREATE_INFO;
+            fci.renderPass = pass_for(d | 16, x.format);
+            if (!fci.renderPass) return false;
+            fci.attachmentCount = d ? 2 : 1;
+            fci.pAttachments = views;
+            fci.width = x.w;
+            fci.height = x.h;
+            fci.layers = 1;
+            VkResult r = vkd.CreateFramebuffer(dev, &fci, NULL, &x.fbs[d]);
+            if (r) {
+                x.fbs[d] = 0;
+                return fail_vk("the GPU: no framebuffer for a target texture", r);
+            }
+        }
+        run.fb = x.fbs[d];
+        return true;
+    }
+
+    // x's place in texs (a dropped one's, else a new one): its id.
+    uint32_t tex_add(Tex *x) {
+        size_t at = texs.len;
+        for (size_t i = 0; i < texs.len; i++) {
+            if (!texs[i].used) {
+                at = i;
+                break;
+            }
+        }
+        if (at == texs.len) texs.push(*x);
+        else texs[at] = *x;
+        return (uint32_t)at + 1;
+    }
 
     typedef [Tex]list.List Texs;
     Texs texs;
@@ -70,11 +168,7 @@ static {
     void textures_close(bool alive) {
         for (size_t i = 0; i < texs.len; i++) {
             Tex *x = &texs[i];
-            if (alive && x.used) {
-                vkd.DestroyImageView(dev, x.view, NULL);
-                vkd.DestroyImage(dev, x.image, NULL);
-                vk.FreeMemory(dev, x.mem, NULL);
-            }
+            if (alive && x.used) tex_free(x);
             mem.free(x.px);
         }
         texs = list.free(texs);
@@ -177,19 +271,81 @@ Texture texture(const uint32_t px[..], size_t w, size_t h) {
         return t;
     }
     x.used = true;
-    size_t at = texs.len;                        // (a dropped one's place, else a new one)
-    for (size_t i = 0; i < texs.len; i++) {
-        if (!texs[i].used) {
-            at = i;
-            break;
-        }
-    }
-    if (at == texs.len) texs.push(x);
-    else texs[at] = x;
-    t.id = (uint32_t)at + 1;
+    t.id = tex_add(&x);
     t.w = x.w;
     t.h = x.h;
     return t;
+}
+
+// A texture to draw into (gpu.draw(t, ...)), w x h, cleared (0: black,
+// see-through; a FLOAT's 0): format gpu.RGBA or gpu.FLOAT (then .nearest:
+// read nearest). Its id is 0 if it can't be (gpu.why() says why).
+Texture target(size_t w, size_t h, int format = RGBA) {
+    Texture t = {};
+    why_text[0] = '\0';
+    if (!w || !h || w > 16384 || h > 16384 || (format != RGBA && format != FLOAT)) {
+        snprintf(why_text, sizeof why_text, "gpu.target: %zu x %zu (1 to 16384 each side), "
+                 "gpu.RGBA or gpu.FLOAT", w, h);
+        return t;
+    }
+    if (!start()) return t;
+    if (!can_draw) {
+        fail("this GPU's Vulkan only computes (no queue that draws)");
+        return t;
+    }
+    Tex x = {};
+    x.w = (uint32_t)w;
+    x.h = (uint32_t)h;
+    x.target = true;
+    x.format = format == FLOAT ? FORMAT_R32F : FORMAT_RGBA8;
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = x.format;
+    ici.extent = (VkExtent3D){x.w, x.h, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_COLOR_ATTACHMENT;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    if (!image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view)) return t;
+    x.used = true;
+    uint32_t id = tex_add(&x);
+    Tex *in = &texs[id - 1];
+    State *st = one_fresh();                     // cleared: a draw of nothing
+    Run run = {};
+    run.draw = true;
+    run.pipe = NO_PIPE;
+    run.target_tex = in;
+    run.w = x.w;
+    run.h = x.h;
+    if (!st.runs.len) st.rec_gen = gen;
+    st.runs.push(run);
+    if (!submit(&one) || !wait(&one)) {
+        vk.QueueWaitIdle(queue);
+        tex_free(in);
+        *in = (Tex){};
+        return t;
+    }
+    t.id = id;
+    t.w = x.w;
+    t.h = x.h;
+    t.nearest = format == FLOAT;
+    return t;
+}
+
+// What clc writes gpu.draw(t, n, corner, { ... }, paint, { ... }) as (t a
+// gpu.target): a draw into it, now (a batch of one).
+bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void **args,
+                  const Draw *settings) {
+    why_text[0] = '\0';
+    Tex *x = tex_of(&t);
+    if (!x || !x.target) return fail("gpu.draw: this texture isn't one to draw into (gpu.target)");
+    State *st = one_fresh();
+    if (!add_draw_to(st, kv, kf, x.w, x.h, NULL, NULL, x, n, args, settings)) return false;
+    if (!st.runs.len) return true;
+    return submit(&one) && wait(&one);
 }
 
 // Frees t's texture (waiting for the GPU first). Its copies (and t) are
@@ -199,9 +355,7 @@ void drop_texture(Texture t) {
     if (!x) return;
     if (ready) {
         vk.QueueWaitIdle(queue);
-        vkd.DestroyImageView(dev, x.view, NULL);
-        vkd.DestroyImage(dev, x.image, NULL);
-        vk.FreeMemory(dev, x.mem, NULL);
+        tex_free(x);
     }
     mem.free(x.px);
     *x = (Tex){};

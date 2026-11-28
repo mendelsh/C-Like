@@ -202,14 +202,14 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2; `PI_F`, `PI_D` (no plain PI) |
 | `bits` | lsb, msb, count, is_pow2, next_pow2, swap |
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
-| `vec` | vectors and matrices; `translate`, `scale`, `rotate(axis, a)`, `look_at`, `perspective` (mat4); `vec.quat` (`quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp`) |
+| `vec` | vectors and matrices; `translate`, `scale`, `rotate(axis, a)`, `look_at`, `perspective`, `ortho` (mat4); `vec.quat` (`quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp`) |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
 | `random` | `random.Rand r = random.seeded(42)` (fast; also `fresh()`), `secure()` (ChaCha20), `paranoid()` (every entropy, each call): `r.u64()`, `r.f64()`, `r.range(1, 6)`, `r.below(n)`, `r.shuffle(a)`, `r.bytes(buf)` |
 | `type` | questions answered at compile time: `type.kind(x, char *)` (exactly: a typedef that renames is its own type, `[int]pair` isn't `[double]pair`), `type.kind(T, struct)` (any struct; union, enum, `*`, `[]`, `[..]`); an `if` on them leaves out the branch that can't run |
 | `field` | `field.ITER(*x, n, t, { ... x.n ... #n ... t ... })`: the block once per field (n its name, `#n` as a string, t its type); `field.name(n, at)`: is it the field named at |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
-| `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`), `gfx.window(win)` / `gfx.picture(w, h, px)`, `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit), `gfx.draw_mesh_with(t, &m, &cam, tr, paint, extras...)` (its own pixel function: `paint(gfx.Corner c, ...)`, c's world place, normal, uv, color) |
-| `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient) |
+| `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`), `gfx.window(win)` / `gfx.picture(w, h, px)` / `gfx.texture(t)` (a `gpu.target`), `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit), `gfx.draw_mesh_with(t, &m, &cam, tr, paint, extras...)` (its own pixel function: `paint(gfx.Corner c, ...)`, c's world place, normal, uv, color) |
+| `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient); shadows: `light.shadow(size)`, `light.aim`, `light.cast`, `light.shadowed` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
 
 Every `std` type is freed with `x.free()`.
@@ -271,6 +271,8 @@ gpu.Texture t = gpu.texture(px, w, h);             // a picture on the GPU (id 0
 vec.vec4 paint(Point p, gpu.Texture t) { return gpu.sample(t, p.uv); }   // (u, v): 0 .. 1
 gpu.draw(..., paint, {gpu.CORNER, t});             // t.nearest, t.repeat: set on a copy
 gpu.drop_texture(t);                               // gpu.sample works on the CPU too
+gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RGBA too): on the GPU,
+gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample)
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
 defer win.close();

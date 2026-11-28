@@ -1,6 +1,7 @@
-// examples/window: a cube in a window, turning, on std/gfx: its colored
-// faces lit by std/gfx/light (a paint function: one's own would go in the
-// same place). The arrow keys turn it, space stops and starts
+// examples/window: a cube in a window, turning over a floor, on std/gfx:
+// its colored faces lit by std/gfx/light, its shadow on the floor from a
+// shadow map drawn each frame (light.shadowed: a paint function; one's own
+// would go in the same place). The arrow keys turn it, space stops and starts
 // it, Escape (or the window's close button) ends it; the mouse's left
 // button held drags it around. The loop runs at the screen's rate
 // (win.show waits for its refresh).
@@ -33,9 +34,20 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 24; i++) colors[i] = faces[i / 4];
     cube.color = colors;                                 // (the cube doesn't own these)
 
-    gfx.Camera cam = {.pos = {0, 0, 2.5f}};
-    light.Sun sun[1] = {{.dir = {0.1f, -0.5f, -0.85f}}};    // from above, in front
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Transform under = {.pos = {0, -1.1f, 0}, .scale = {5, 1, 5}};
+    light.Look grey = {.color = {0.55f, 0.55f, 0.6f, 1}};
+
+    gfx.Camera cam = {.pos = {0, 0.6f, 3}};
+    light.Sun sun[1] = {{.dir = {0.3f, -1, -0.5f}}};        // from above, in front
     light.Look look = {.shine = 24};
+    light.Shadow shadow = light.shadow(1024);
+    if (!shadow.map.id) {
+        printf("no shadow map: %s\n", gfx.why());
+        return 1;
+    }
+    defer shadow.free();
     gfx.Transform t = {.scale = {1.2f, 1.2f, 1.2f}};
     float a = 0.6f, b = 0.45f, spin = 0.01f;
     int last_x = 0, last_y = 0, frames = 0;
@@ -56,8 +68,13 @@ int main(int argc, char **argv) {
         a += spin;
         // around y by a, then around x by b
         t.turn = vec.quat_mul(vec.quat_axis((vec.vec3){1, 0, 0}, b), vec.quat_axis((vec.vec3){0, 1, 0}, a));
-        if (!gfx.clear(screen, 0xff281e1e) ||
-            !gfx.draw_mesh_with(screen, &cube, &cam, t, light.shade, sun, cam.pos, look)) {
+        // the shadow map first (the cube's depth as the sun sees it), then the scene
+        if (!light.aim(&shadow, sun[0], (vec.vec3){0, -0.5f, 0}, 2.5f) ||
+            !light.cast(&shadow, &cube, t) || !gfx.clear(screen, 0xff281e1e) ||
+            !gfx.draw_mesh_with(screen, &floor, &cam, under, light.shadowed, sun, cam.pos, grey,
+                                shadow.map, shadow.to_map) ||
+            !gfx.draw_mesh_with(screen, &cube, &cam, t, light.shadowed, sun, cam.pos, look,
+                                shadow.map, shadow.to_map)) {
             printf("no GPU drawing: %s\n", gfx.why());
             break;
         }

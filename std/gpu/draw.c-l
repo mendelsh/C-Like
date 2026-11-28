@@ -65,6 +65,7 @@ static {
             if (passes[i].kind == kind && passes[i].format == format) return passes[i].pass;
         }
         bool depth = kind & 1, keep = kind & 2, window = kind & 4, depth_load = kind & 8;
+        bool texture = kind & 16;                // (a gpu.target: read by shaders after)
         VkAttachmentDescription at[2] = {};
         at[0].format = format;
         at[0].samples = SAMPLES_1;
@@ -72,8 +73,9 @@ static {
         at[0].storeOp = STORE_STORE;
         at[0].stencilLoadOp = LOAD_DONT_CARE;
         at[0].stencilStoreOp = STORE_DONT_CARE;
-        at[0].initialLayout = !keep ? LAYOUT_UNDEFINED : window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_DST;
-        at[0].finalLayout = window ? LAYOUT_PRESENT : LAYOUT_TRANSFER_SRC;
+        at[0].initialLayout = !keep ? LAYOUT_UNDEFINED : window ? LAYOUT_PRESENT :
+                              texture ? LAYOUT_SHADER_READ : LAYOUT_TRANSFER_DST;
+        at[0].finalLayout = window ? LAYOUT_PRESENT : texture ? LAYOUT_SHADER_READ : LAYOUT_TRANSFER_SRC;
         at[1].format = depth_format;             // (the depth: kept for the next draw there)
         at[1].samples = SAMPLES_1;
         at[1].loadOp = depth_load ? LOAD_LOAD : LOAD_CLEAR;
@@ -97,11 +99,15 @@ static {
         VkFlags stages = PIPE_STAGE_COLOR_OUT | (depth ? PIPE_STAGE_EARLY_TESTS | PIPE_STAGE_LATE_TESTS : 0);
         VkFlags writes = ACCESS_COLOR_WRITE | ACCESS_COLOR_READ |
                          (depth ? ACCESS_DEPTH_READ | ACCESS_DEPTH_WRITE : 0);
+        // (a texture: after the shaders that read it before; before the
+        // shaders that read it after)
+        VkFlags shaders = PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT;
         VkSubpassDependency deps[2] = {
-            {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER, stages,
+            {SUBPASS_EXTERNAL, 0, stages | PIPE_STAGE_TRANSFER | (texture ? shaders : 0), stages,
              ACCESS_TRANSFER_WRITE | (depth ? ACCESS_DEPTH_WRITE : 0), writes, 0},
-            {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT, window ? PIPE_STAGE_BOTTOM : PIPE_STAGE_TRANSFER,
-             ACCESS_COLOR_WRITE, window ? 0 : ACCESS_TRANSFER_READ, 0},
+            {0, SUBPASS_EXTERNAL, PIPE_STAGE_COLOR_OUT,
+             window ? PIPE_STAGE_BOTTOM : texture ? shaders : PIPE_STAGE_TRANSFER,
+             ACCESS_COLOR_WRITE, window ? 0 : texture ? ACCESS_SHADER_READ : ACCESS_TRANSFER_READ, 0},
         };
         VkRenderPassCreateInfo rpi = {};
         rpi.sType = ST_RENDER_PASS_CREATE_INFO;
@@ -134,6 +140,7 @@ static {
     }
 
     #define MODE_WINDOW 32
+    #define MODE_TEXTURE 64
 
     // The pipeline for a draw: corner function kv, pixel function kf, its
     // settings' mode (draw_mode, MODE_WINDOW), the picture's format; made
@@ -147,7 +154,8 @@ static {
             }
         }
         // (keep or not: the same to a pipeline)
-        VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0), format);
+        VkRenderPass pass = pass_for((mode & 1) | (mode & MODE_WINDOW ? 4 : 0) |
+                                     (mode & MODE_TEXTURE ? 16 : 0), format);
         if (!pass) return NULL;
         Pipe p = {};
         p.mode = mode;
@@ -392,6 +400,7 @@ static {
     // depth's (depth: the picture's kept one), a framebuffer.
     bool picture_make(Run *run) {
         if (run.screen) return screen_target(run);  // (a window's picture: screen.c-l)
+        if (run.target_tex) return tex_target(run); // (a gpu.target: texture.c-l)
         VkImageCreateInfo ici = {};
         ici.sType = ST_IMAGE_CREATE_INFO;
         ici.imageType = IMAGE_2D;
@@ -426,7 +435,7 @@ static {
 
     // What picture_make made, freed (alive: the GPU is still the one).
     void picture_free(Run *run, bool alive) {
-        if (run.screen) {                        // (the window's: it keeps them)
+        if (run.screen || run.target_tex) {      // (the window's, the texture's: kept there)
             run.fb = 0;
             return;
         }
@@ -455,11 +464,11 @@ static {
     // copied into its slot's buffer.
     void picture_draw(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
         Pipe *p = run.pipe == NO_PIPE ? NULL : &pipes[run.pipe];
-        VkBuffer buf = run.screen ? 0 : st.slots[run.pic].on.buf;
+        VkBuffer buf = run.screen || run.target_tex ? 0 : st.slots[run.pic].on.buf;
         VkBufferImageCopy region = {};
         region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
         region.imageExtent = (VkExtent3D){run.w, run.h, 1};
-        if (run.keep && !run.screen) {           // the picture as it is, there first
+        if (run.keep && !run.screen && !run.target_tex) {   // the picture as it is, first
             VkMemoryBarrier mb = {};
             mb.sType = ST_MEMORY_BARRIER;
             mb.srcAccessMask = ACCESS_TRANSFER_WRITE | ACCESS_HOST_WRITE;
@@ -483,8 +492,9 @@ static {
         VkRenderPassBeginInfo rb = {};
         rb.sType = ST_RENDER_PASS_BEGIN_INFO;
         rb.renderPass = pass_for((run.depth ? 1 : 0) | (run.keep ? 2 : 0) | (run.screen ? 4 : 0) |
-                                 (run.depth && run.depth_load ? 8 : 0),
-                                 run.screen ? screen_format(run) : FORMAT_RGBA8);
+                                 (run.depth && run.depth_load ? 8 : 0) | (run.target_tex ? 16 : 0),
+                                 run.screen ? screen_format(run) :
+                                 run.target_tex ? tex_format(run.target_tex) : FORMAT_RGBA8);
         rb.framebuffer = run.fb;
         rb.renderArea = (VkRect2D){{0, 0}, {run.w, run.h}};
         rb.clearValueCount = run.depth ? 2 : 1;
@@ -506,7 +516,7 @@ static {
                             run.push);
         vkd.CmdDraw(cmd, run.n[0], 1, 0, 0);
         vkd.CmdEndRenderPass(cmd);
-        if (run.screen) return;                  // (shown, not copied out)
+        if (run.screen || run.target_tex) return;   // (shown, or read there: not copied out)
         if (run.keep) {                          // (the buffer was read for the copy there)
             vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 0,
                                   NULL);
@@ -533,7 +543,7 @@ static {
     // A draw into st: into the picture pic (w x h) or a window's (screen:
     // screen.c-l, its size w x h). See add_draw.
     bool add_draw_to(State *st, const Kernel *kv, const Kernel *kf, size_t w, size_t h, AnySlice *pic,
-                     void *screen, size_t n, void **args, const Draw *settings) {
+                     void *screen, void *tex, size_t n, void **args, const Draw *settings) {
         why_text[0] = '\0';
         if (!st) return fail("no memory");
         if (st.failed) {
@@ -542,7 +552,7 @@ static {
         }
         if (st.going) return fail("gpu.draw: this batch is running (gpu.wait first)");
         if (w == 0 || h == 0) return true;
-        if (!screen && (w > 65536 || h > 65536 || pic.len != w * h)) {
+        if (!screen && !tex && (w > 65536 || h > 65536 || pic.len != w * h)) {
             snprintf(why_text, sizeof why_text, "gpu.draw: the picture has %zu pixels, but its size is "
                      "%zu x %zu (%zu)", pic.len, w, h, w * h);
             return batch_fail(st);
@@ -570,8 +580,9 @@ static {
             return batch_fail(st);
         }
         if (!st.runs.len) st.rec_gen = gen;
-        int format = screen ? screen_format_of(screen) : FORMAT_RGBA8;
-        Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0), format);
+        int format = screen ? screen_format_of(screen) : tex ? tex_format(tex) : FORMAT_RGBA8;
+        Pipe *p = pipe_for_draw(kv, kf, draw_mode(&d) | (screen ? MODE_WINDOW : 0) |
+                                (tex ? MODE_TEXTURE : 0), format);
         if (!p) return batch_fail(st);
         Run run = {};
         run.draw = true;
@@ -588,6 +599,13 @@ static {
         mem.store(run.push, run.n[0]);           // n (the corners)
         if (!record_params(st, &run, kv, args) || !record_params(st, &run, kf, args)) {
             return batch_fail(st);
+        }
+        if (tex) {                               // a gpu.target: kept there between draws
+            run.target_tex = tex;
+            run.depth_load = run.depth && d.keep && tex_depth_drawn(tex);
+            if (run.depth) tex_note_depth(tex);
+            st.runs.push(run);
+            return true;
         }
         if (screen) {                            // (keep: what it showed, if it has)
             run.screen = screen;
@@ -618,7 +636,7 @@ static {
 // (NULL: none).
 bool add_draw(Batch *b, const Kernel *kv, const Kernel *kf, size_t w, size_t h, void *picture, size_t n,
               void **args, const Draw *settings) {
-    return add_draw_to(state_of(b), kv, kf, w, h, picture, NULL, n, args, settings);
+    return add_draw_to(state_of(b), kv, kf, w, h, picture, NULL, NULL, n, args, settings);
 }
 
 // gpu.draw alone (a batch of one: add, submit, wait).

@@ -1,7 +1,9 @@
 // needs: gpu
 // std/gfx's plug point and std/gfx/light: a program's own paint function
 // (gfx.draw_mesh_with: c.normal, c.uv, c.world, c.color reach it; a
-// texture by c.uv), and light.shade (a sun, a highlight, two lights).
+// texture by c.uv), and light.shade (a sun, a highlight, two lights),
+// light.shadowed (a cube's shadow on a floor, from a shadow map: a
+// gpu.target drawn into, then read).
 // Pixels are compared, not printed (GPUs round differently).
 #import std/gfx
 #import std/gfx/light
@@ -67,5 +69,28 @@ int main(void) {
     printf("two lights: blue on the left %d, not on the right %d\n",
            blue(W / 2 - 12, H / 2) > red(W / 2 - 12, H / 2) + 0.3f,
            blue(W / 2 + 12, H / 2) < red(W / 2 + 12, H / 2) + 0.05f);
+
+    // a shadow: a cube over a floor, the sun from above and behind (its
+    // shadow falls toward the camera); there the floor is dark, away from
+    // it lit (and all lit with light.shade)
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Camera above = {.pos = {0, 3, 1.5f}};
+    light.Sun down[1] = {{.dir = {0, -1, 1}}};
+    gfx.Transform under = {.scale = {4, 1, 4}}, cube_at = {.pos = {0, 1, 0}, .scale = {0.8f, 0.8f, 0.8f}};
+    light.Shadow sh = light.shadow(256);
+    defer sh.free();
+    if (!light.aim(&sh, down[0], (vec.vec3){0, 0, 0}, 2) || !light.cast(&sh, &floor, under) ||
+        !light.cast(&sh, &cube, cube_at)) {
+        printf("%s\n", gfx.why());
+    }
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh_with(pic, &floor, &above, under, light.shadowed, down, above.pos, matte, sh.map, sh.to_map);
+    float under_cube = red(W / 2, H / 2 + 14), away = red(4, H - 4);
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh_with(pic, &floor, &above, under, light.shade, down, above.pos, matte);
+    float unshadowed = red(W / 2, H / 2 + 14);
+    printf("shadow: under the cube dark %d, away lit %d, without shadows lit %d\n", under_cube < 0.2f,
+           away > 0.6f, unshadowed > 0.6f);
     return 0;
 }

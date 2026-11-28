@@ -382,6 +382,7 @@ static {
 
     #define QUEUE_GRAPHICS 0x1u
     #define FORMAT_RGBA8 37                  // VK_FORMAT_R8G8B8A8_UNORM
+    #define FORMAT_R32F 100                  // VK_FORMAT_R32_SFLOAT
     #define IMAGE_2D 1                       // (image type and view type)
     #define SAMPLES_1 0x1u
     #define TILING_OPTIMAL 0

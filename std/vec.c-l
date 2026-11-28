@@ -702,6 +702,21 @@ VEC_MAP2(max, math.max)
     return m;
 }
 
+/// An orthographic camera's projection (parallel lines stay parallel: a
+/// sun's view, plans): the box left .. right, bottom .. top, near .. far in
+/// front of look_at's place (looking down -z) to what the GPU takes, x, y
+/// from -1 to 1 (y up), the depth from 0 (near) to 1 (far).
+[T] [4, 4, T]mat ortho(T left, T right, T bottom, T top, T near, T far) {
+    [4, 4, T]mat m = [4, T]identity();
+    m.col[0].at[0] = 2 / (right - left);
+    m.col[1].at[1] = 2 / (top - bottom);
+    m.col[2].at[2] = 1 / (near - far);
+    m.col[3].at[0] = -(right + left) / (right - left);
+    m.col[3].at[1] = -(top + bottom) / (top - bottom);
+    m.col[3].at[2] = near / (near - far);
+    return m;
+}
+
 // --- quaternions (vec.quat: {x, y, z, w}) ---
 
 /// A turn by angle (radians) around axis (any length but 0).

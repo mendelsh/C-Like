@@ -1324,8 +1324,10 @@ static bool gpu_draw_items(Typer *w, ast.Node *items, program.File *m, ast.Node 
 bool gpu_draw_call(Typer *w, ast.Node *n) {
     ast.Node *callee = n.kids[0];
     // gpu.draw({w, h}, ...); gpu.draw(&b, {w, h}, ...) and b.draw({w, h}, ...)
-    // into batch b
+    // into batch b; gpu.draw(win, ...), gpu.draw(t, ...) (a gpu.target: as a
+    // window's, to_texture)
     int form = -1;
+    bool to_texture = false;
     if (callee.kind == ast.NAME) {
         str.Str cname = w.toks[callee.first].text;
         if (cname.len < 4 || !str.eq(cname[cname.len - 4..cname.len], "draw") ||
@@ -1333,7 +1335,12 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
             return false;
         }
         form = n.kids.len > 1 && n.kids[1].kind != ast.INIT_LIST ? GPU_ADD : GPU_RUN;
-        if (form == GPU_ADD && gpu_window_type(expr_type(w, n.kids[1]))) form = GPU_WINDOW;
+        Type *first = form == GPU_ADD ? expr_type(w, n.kids[1]) : NULL;
+        if (first && gpu_window_type(first)) form = GPU_WINDOW;
+        if (first && gl_is_texture(first)) {     // gpu.draw(t, ...): into a gpu.target
+            form = GPU_WINDOW;
+            to_texture = true;
+        }
     } else if (callee.kind == ast.MEMBER && str.eq(w.toks[callee.name].text, "draw") &&
                gpu_imported(w.f)) {
         Type *xt;
@@ -1514,7 +1521,8 @@ bool gpu_draw_call(Typer *w, ast.Node *n) {
     if (form == GPU_RUN) {
         tw_set(w, callee.first, "cl_module_std_gpu_draw_now");
     } else if (form == GPU_WINDOW) {             // draw_window(win, &kv, &kf, n, ...)
-        tw_set(w, callee.first, "cl_module_std_gpu_draw_window");
+        tw_set(w, callee.first, to_texture ? "cl_module_std_gpu_draw_texture" :
+                                             "cl_module_std_gpu_draw_window");
     } else if (form == GPU_ADD) {
         tw_set(w, callee.first, "cl_module_std_gpu_add_draw");
     } else {                                     // b.draw(...): add_draw(&(b), ...)
