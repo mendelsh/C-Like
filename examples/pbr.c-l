@@ -118,7 +118,10 @@ int main(int argc, char **argv) {
         // linear light, then tone mapped onto the window
         bool ok = light.aim(&shadow, sun_l, mid, r * 1.6f);
         for (size_t i = 0; i < m.parts.len && ok; i++) {
-            if (m.parts[i].visible) ok = light.cast(&shadow, &m.parts[i].mesh, m.parts[i].at(place));
+            model.Part *p = &m.parts[i];
+            if (!p.visible) continue;
+            ok = p.skin ? light.cast_skinned(&shadow, &p.mesh, p.skin, p.at(place)) :
+                          light.cast(&shadow, &p.mesh, p.at(place));
         }
         gfx.Target hdr = pbr.begin(&frame, screen);
         ok = ok && hdr.tex.id &&
@@ -127,7 +130,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < m.parts.len && ok; i++) {
             model.Part *p = &m.parts[i];
             if (!p.visible) continue;
-            ok = gfx.draw_mesh_with(hdr, &p.mesh, &cam, p.at(place), pbr.shadowed, sun, sky, cam.pos,
+            ok = model.draw(hdr, p, &cam, place, pbr.shadowed, sun, sky, cam.pos,
                                     pbr.look_of(p), p.base_texture, p.look.normal_texture,
                                     p.look.metal_texture, p.look.occlusion_texture, p.look.emissive_texture,
                                     shadow.map, shadow.to_map);

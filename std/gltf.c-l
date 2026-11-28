@@ -804,6 +804,34 @@ static {
         return t[0..tris * 3];
     }
 
+    // A skinned primitive's weights (WEIGHTS_0, _1, ...) made to sum to 1 at
+    // each corner, as glTF requires (a file with them off: noted; all 0:
+    // left, not moved).
+    void normalize_weights(Reader *r, Primitive *p) {
+        Attribute *ws[8];
+        int nw = 0;
+        for (int set = 0; set < 8; set++) {
+            char name[24];
+            snprintf(name, sizeof name, "WEIGHTS_%d", set);
+            Attribute *a = attribute(p, name);
+            if (!a || a.comps != 4) break;
+            ws[nw++] = a;
+        }
+        bool off = false;
+        for (size_t i = 0; nw && i < p.pos.len; i++) {
+            float sum = 0;
+            for (int k = 0; k < nw; k++) {
+                for (int c = 0; c < 4; c++) sum += ws[k].values[i * 4 + (size_t)c];
+            }
+            if (sum <= 0 || (sum > 0.9999f && sum < 1.0001f)) continue;
+            off = true;
+            for (int k = 0; k < nw; k++) {
+                for (int c = 0; c < 4; c++) ws[k].values[i * 4 + (size_t)c] /= sum;
+            }
+        }
+        if (off) note(r, "skin weights not summing to 1 at some corners: made to (glTF requires it)");
+    }
+
     // A line strip's or loop's corners (index, or 0 .. n - 1) as lines.
     uint32_t[..] lines(Reader *r, const uint32_t ix[..], size_t n, bool loop) {
         size_t k = ix.len ? ix.len : n;
@@ -903,6 +931,7 @@ static {
                     }
                 }
                 p.attributes = as[0..at.count()];
+                normalize_weights(r, p);
                 json.Value *tjs = pj.get("targets");
                 if (k > 0 && tjs.count() != ps[0].targets.len) {
                     fail(r, "a mesh's primitives with different counts of morph targets");

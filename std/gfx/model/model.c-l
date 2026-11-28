@@ -31,7 +31,14 @@
 // Animated (std/gltf: gltf.animate moves g's nodes, and any property an
 // animation pointer names): model.update(&m, &g) after it gives the parts
 // their new matrices, whether they're shown (KHR_node_visibility: a hidden
-// part's p.visible false) and their material's factors.
+// part's p.visible false), their material's factors, and a skinned
+// part's pose (its joints' matrices).
+//
+// A skinned part (p.skin: a gfx.Skin, NULL if it has none) is drawn with
+// gfx.draw_skinned_with; model.draw(t, p, &cam, place, paint, extras...)
+// picks the plain draw or that one itself (both built where it's used: a
+// program whose models are never skinned can call gfx.draw_mesh_with on
+// &p.mesh itself, as before).
 #module model
 
 #import std/gltf
@@ -69,7 +76,8 @@ struct Material {
 
 struct Part {
     gfx.Mesh mesh;
-    vec.mat4 world;
+    gfx.Skin *skin;              // its skin (std/gltf's joints, its draw's pose), or NULL
+    vec.mat4 world;              // (a skinned one's: none, its pose is in the world)
     bool visible;                // its node shown (model.update keeps it)
     int draw;                    // its draw in g (g.draws)
     int material;
@@ -78,8 +86,16 @@ struct Part {
     Material look;
 };
 
+// A skinned draw's pose (its skin's joint matrices), shared by its parts.
+struct Pose {
+    int draw;
+    int skin;
+    vec.mat4 matrices[..];
+};
+
 struct Model {
     [Part]list.List parts;
+    [Pose]list.List poses;
     [gpu.Texture]list.List textures;   // the ones made; the stand-ins first: white, flat normal
     str.Buf report;                    // images it couldn't use, a line each
 };
@@ -156,6 +172,18 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
     [Part]list.List parts = {};
     for (size_t d = 0; d < g.draws.len; d++) {
         gltf.Mesh *gm = &g.meshes[(size_t)g.draws[d].mesh];
+        int skin = g.draws[d].skin;
+        vec.mat4 pose[..] = {};
+        if (skin >= 0) {                         // its pose, as g is now
+            size_t nj = g.skins[(size_t)skin].joints.len;
+            vec.mat4 *mats = mem.alloc(nj);
+            if (mats) {
+                pose = mats[0..nj];
+                gltf.joint_matrices(g, skin, pose);
+                Pose ps = {(int)d, skin, pose};
+                m.poses.push(ps);
+            }
+        }
         for (size_t k = 0; k < gm.parts.len; k++) {
             gltf.Primitive *p = &gm.parts[k];
             if (p.shape != gltf.TRIANGLES) {         // (std/gfx's meshes are triangles)
@@ -171,6 +199,17 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
             part.mesh.color = p.color;
             part.mesh.index = p.index;
             part.world = g.draws[d].world;
+            if (pose.len && p.joints.len && p.joint_weights.len) {   // skinned: bent by its pose
+                gfx.Skin *sk = mem.alloc(1);
+                if (sk) {
+                    *sk = (gfx.Skin){.joints = p.joints, .weights = p.joint_weights, .matrices = pose};
+                    part.skin = sk;
+                    part.world = vec.identity();
+                }
+                if (gltf.attribute(p, "JOINTS_1") && str.find(m.report, "four joints") == str.NONE) {
+                    m.report.add("corners on more than four joints (JOINTS_1): the first four drawn\n");
+                }
+            }
             part.visible = g.draws[d].visible;
             part.draw = (int)d;
             part.material = p.material;
@@ -213,10 +252,11 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
 /// material's factors (base color, metallic, roughness, emissive, ...;
 /// textures stay). g must be the one m was made from.
 void update(Model *m, const gltf.Model *g) {
+    for (size_t i = 0; i < m.poses.len; i++) gltf.joint_matrices(g, m.poses[i].skin, m.poses[i].matrices);
     for (size_t i = 0; i < m.parts.len; i++) {
         Part *p = &m.parts[i];
         if (p.draw < 0 || (size_t)p.draw >= g.draws.len) continue;
-        p.world = g.draws[(size_t)p.draw].world;
+        if (!p.skin) p.world = g.draws[(size_t)p.draw].world;
         p.visible = g.draws[(size_t)p.draw].visible;
         if (p.material >= 0 && (size_t)p.material < g.materials.len) factors(p, &g.materials[(size_t)p.material]);
     }
@@ -228,8 +268,14 @@ void free(Model *m) {
         bool first = true;                       // (a mesh two parts share: dropped once)
         for (size_t j = 0; j < i && first; j++) first = m.parts[j].mesh.pos.ptr != m.parts[i].mesh.pos.ptr;
         if (first) m.parts[i].mesh.free();       // (owns nothing: drops its GPU copies)
+        if (m.parts[i].skin) {
+            gfx.free_skin(m.parts[i].skin);
+            mem.free(m.parts[i].skin);
+        }
     }
     m.parts.free();
+    for (size_t i = 0; i < m.poses.len; i++) mem.free(m.poses[i].matrices.ptr);
+    m.poses.free();
     for (size_t i = 0; i < m.textures.len; i++) {
         if (m.textures[i].id) gpu.drop_texture(m.textures[i]);
     }
@@ -249,9 +295,17 @@ bool store(Model *m) {
             }
         }
         if (first && !m.parts[i].mesh.store()) return false;
+        if (m.parts[i].skin && !gfx.store_skin(m.parts[i].skin, &m.parts[i].mesh)) return false;
     }
     return true;
 }
+
+/// Part p (a pointer) drawn into t as cam sees it, the model placed by
+/// place, shaded by paint with extras: gfx.draw_skinned_with if p has a
+/// skin, else gfx.draw_mesh_with. false (gfx.why()) if it can't.
+#define draw(t, p, cam, place, paint, ...)                                                    \
+    ((p)->skin ? gfx.draw_skinned_with((t), &(p)->mesh, (p)->skin, (cam), at((p), (place)), paint, __VA_ARGS__) \
+               : gfx.draw_mesh_with((t), &(p)->mesh, (cam), at((p), (place)), paint, __VA_ARGS__))
 
 /// Part p where the whole model is placed by place: its Transform for
 /// gfx.draw_mesh / draw_mesh_with (the model's place, then the part's
@@ -262,15 +316,23 @@ bool store(Model *m) {
     return t;
 }
 
-/// The smallest box around m's parts (in the world, before a place), into
-/// *lo, *hi. false if m has no corners.
+/// The smallest box around m's parts (in the world, before a place; a
+/// skinned one's as posed), into *lo, *hi. false if m has no corners.
 bool bounds(const Model *m, vec.vec3 *lo, vec.vec3 *hi) {
     bool any = false;
     for (size_t i = 0; i < m.parts.len; i++) {
         const Part *p = &m.parts[i];
         for (size_t k = 0; k < p.mesh.pos.len; k++) {
             vec.vec3 q = p.mesh.pos[k];
-            vec.vec4 w = p.world @ (vec.vec4){q.x, q.y, q.z, 1};
+            vec.mat4 to = p.world;
+            if (p.skin && k < p.skin.joints.len && p.skin.matrices.len) {   // (as posed)
+                to = (vec.mat4){};
+                for (int c = 0; c < 4; c++) {
+                    size_t j = (size_t)p.skin.joints[k][c];
+                    if (j < p.skin.matrices.len) to = to + p.skin.matrices[j] * p.skin.weights[k][c];
+                }
+            }
+            vec.vec4 w = to @ (vec.vec4){q.x, q.y, q.z, 1};
             vec.vec3 v = {w.x, w.y, w.z};
             if (!any) {
                 *lo = v;

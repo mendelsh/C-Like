@@ -13,6 +13,7 @@
 #import std/stable_list
 #import std/list
 #import std/window
+#import std/mem
 #include <stdio.h>
 
 /// What gfx's corner function gives a pixel function (blended over the
@@ -81,12 +82,13 @@ static {
         window.Window *win;
         size_t frame;
         [Mats]stable_list.List mats;
+        [void *]list.List blocks;    // (draws' longer matrix lists: a skin's pose)
     };
     [Kept]list.List kept;
 
     // Room for one draw's matrices into window win, kept until its frame
     // is shown.
-    Mats *keep_mats(window.Window *win) {
+    Kept *kept_for(window.Window *win) {
         Kept *k = NULL;
         for (size_t i = 0; i < kept.len && !k; i++) {
             if (kept[i].win == win) k = &kept[i];
@@ -100,11 +102,32 @@ static {
         size_t f = gpu.frame(win);
         if (k.frame != f) {                      // (a new frame: the last one's were sent)
             k.mats.clear();
+            for (size_t i = 0; i < k.blocks.len; i++) mem.free(k.blocks[i]);
+            k.blocks.len = 0;
             k.frame = f;
         }
+        return k;
+    }
+
+    Mats *keep_mats(window.Window *win) {
+        Kept *k = kept_for(win);
         Mats none = {};
         k.mats.push(none);
         return k.mats.at(k.mats.len - 1);
+    }
+
+    // Room for n matrices of one draw into window win, kept until its
+    // frame is shown (NULL: no memory).
+    vec.mat4 *keep_block(window.Window *win, size_t n) {
+        Kept *k = kept_for(win);
+        vec.mat4 *b = mem.alloc(n ? n : 1);
+        size_t had = k.blocks.len;
+        if (b) k.blocks.push((void *)b);
+        if (b && k.blocks.len == had) {          // (no memory for its place in the list)
+            mem.free(b);
+            return NULL;
+        }
+        return b;
     }
 
     // stand-ins for the parts a mesh hasn't (a GPU buffer can't be empty)

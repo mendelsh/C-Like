@@ -1,0 +1,4 @@
+as bound: its top lit 1, the left empty 1
+posed: its top empty 1, the left lit 1, the bottom still 1
+a joint past the pose: 0 gfx.draw_skinned: a corner's joint past the skin's matrices
+joints not one per pos: 0 gfx.draw_skinned: the skin's joints and weights aren't one per pos

@@ -4,7 +4,8 @@
 // (0 1.5 0), and one moved by JOINTS_1 / WEIGHTS_1 only (0 2 0, a second
 // set: more than four joints a corner). Joint 2 turned 90 degrees about z
 // by an animation: the corners through gltf.joint_matrices and
-// gltf.skin_matrix, against hand values. The errors.
+// gltf.skin_matrix, against hand values. Weights not summing to 1 (a
+// corner's 0.25 0.25): made to (0.5 0.5), the report says so. The errors.
 #import std/gltf
 #import std/str
 #import std/vec
@@ -34,7 +35,7 @@ void base64(const uint8_t *p, size_t n, str.Buf *out) {
 }
 
 // the glTF with skins (its JSON: the %s) and JOINTS_0 accessor joints0
-gltf.Model make(const char *skins, int joints0) {
+gltf.Model make(const char *skins, int joints0, int weights0 = 2) {
     str.Buf b64 = {};
     defer b64.free();
     base64(buf, used, &b64);
@@ -52,8 +53,9 @@ gltf.Model make(const char *skins, int joints0) {
              "  {\"bufferView\": 0, \"byteOffset\": 208, \"componentType\": 5126, \"count\": 2, \"type\": \"MAT4\"},\n"
              "  {\"bufferView\": 0, \"byteOffset\": 336, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
              "  {\"bufferView\": 0, \"byteOffset\": 344, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n"
-             "  {\"bufferView\": 0, \"byteOffset\": 376, \"componentType\": 5121, \"count\": 4, \"type\": \"VEC4\"}],\n"
-             "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": %d, \"WEIGHTS_0\": 2,\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 376, \"componentType\": 5121, \"count\": 4, \"type\": \"VEC4\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 392, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC4\"}],\n"
+             "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": %d, \"WEIGHTS_0\": %d,\n"
              "  \"JOINTS_1\": 3, \"WEIGHTS_1\": 4}, \"mode\": 0}]}],\n"
              "\"nodes\": [{\"mesh\": 0, \"skin\": 0, \"translation\": [50, 0, 0]}, {\"children\": [2]},\n"
              "  {\"translation\": [0, 1, 0]}],\n"
@@ -61,7 +63,7 @@ gltf.Model make(const char *skins, int joints0) {
              "\"scenes\": [{\"nodes\": [0, 1]}],\n"
              "\"animations\": [{\"samplers\": [{\"input\": 6, \"output\": 7}],\n"
              "  \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 2, \"path\": \"rotation\"}}]}]}",
-             used, (int)b64.len, b64.ptr, used, joints0, skins);
+             used, (int)b64.len, b64.ptr, used, joints0, weights0, skins);
     return gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
 }
 
@@ -89,6 +91,7 @@ int main(void) {
     float times[2] = {0, 1};
     float turns[8] = {0, 0, 0, 1, 0, 0, 0.7071068f, 0.7071068f};
     uint8_t joints_bad[16] = {0, 0, 0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+    float weights_off[16] = {1, 0, 0, 0, 1, 0, 0, 0, 0.25f, 0.25f, 0, 0, 0, 0, 0, 0};
     put(pos, sizeof pos);
     put(joints0, sizeof joints0);
     put(weights0, sizeof weights0);
@@ -98,6 +101,7 @@ int main(void) {
     put(times, sizeof times);
     put(turns, sizeof turns);
     put(joints_bad, sizeof joints_bad);
+    put(weights_off, sizeof weights_off);
     gltf.Model m = make("{\"joints\": [1, 2], \"inverseBindMatrices\": 5, \"skeleton\": 1}", 1);
     if (!m.ok) {
         printf("%s\n", m.why);
@@ -112,6 +116,11 @@ int main(void) {
     show(&m, 1);                                 // joint 2 turned: 0 2 0 to -1 1 0, the middle half of it
     show(&m, 0.5f);
     m.free();
+
+    gltf.Model w = make("{\"joints\": [1, 2], \"inverseBindMatrices\": 5}", 1, 9);
+    printf("weights 0.25 0.25 read as %g %g; report: %.*s", w.meshes[0].parts[0].joint_weights[2].x,
+           w.meshes[0].parts[0].joint_weights[2].y, (int)w.report.len, w.report.ptr);
+    w.free();
 
     const char *bad[] = {
         "{\"joints\": [1, 7]}",

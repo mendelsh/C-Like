@@ -1,0 +1,171 @@
+// std/gfx: skinned meshes (one module: the folder std/gfx, see gfx.c-l).
+//
+// A skin bends a mesh by a skeleton: each corner follows up to four
+// joints, by its weights; the pose is one matrix per joint (from the
+// mesh's space as it was bound to the world as posed: std/gltf's
+// gltf.joint_matrices), the program's to change each frame:
+//
+//     gfx.Skin skin = {.joints = j, .weights = w, .matrices = pose};
+//     gfx.draw_skinned_with(screen, &mesh, &skin, &cam, place, light.shade, suns, cam.pos, look);
+//
+// A plain gfx.Mesh is unchanged by it, and gfx.draw_mesh_with's code
+// too: a program that never draws a skin never builds this one's (its
+// own corner function). The paint functions are the same (a gfx.Corner,
+// its world place and normal bent).
+#module gfx
+
+#import std/vec
+#import std/gpu
+#import std/list
+#include <stdio.h>
+
+/// A mesh's skin: per corner (one per its pos) its four joints (into
+/// matrices; their numbers as floats) and their weights (0: none); the
+/// pose: a matrix per joint, to the world (before the draw's place).
+struct Skin {
+    vec.vec4 joints[..];
+    vec.vec4 weights[..];
+    vec.mat4 matrices[..];
+    bool stored;                 // joints, weights on the GPU (gfx.store_skin(&s, &m))
+};
+
+/// Why skin s doesn't fit mesh m (a joint and weight per pos, joints
+/// within its matrices), or NULL.
+const char *skin_wrong(const Skin *s, const Mesh *m) {
+    if (s.joints.len != m.pos.len || s.weights.len != m.pos.len) {
+        return "the skin's joints and weights aren't one per pos";
+    }
+    if (!s.matrices.len) return "the skin has no matrices (its pose)";
+    for (size_t i = 0; i < s.joints.len; i++) {
+        for (int c = 0; c < 4; c++) {
+            float j = s.joints[i][c];
+            if (j < 0 || j >= (float)s.matrices.len) return "a corner's joint past the skin's matrices";
+        }
+    }
+    return NULL;
+}
+
+/// Copies s's joints and weights to the GPU to stay (as m.store(): its
+/// pose, changing, goes at each draw), checked against mesh m. false
+/// (gfx.why()) if they don't fit or the GPU can't.
+bool store_skin(Skin *s, const Mesh *m) {
+    why_text[0] = '\0';
+    const char *wrong = skin_wrong(s, m);
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.store: %s", wrong);
+        return false;
+    }
+    if (!gpu.store(s.joints) || !gpu.store(s.weights)) return false;
+    s.stored = true;
+    return true;
+}
+
+/// Drops s's copies on the GPU (its arrays are the program's).
+void free_skin(Skin *s) {
+    if (s.stored) {
+        gpu.drop(s.joints);
+        gpu.drop(s.weights);
+    }
+    s.stored = false;
+}
+
+/// (Joint j of n, clamped: a bad one reads the last, not past them.)
+size_t joint_at(float j, size_t n) {
+    size_t x = j > 0 ? (size_t)j : 0;
+    return x < n ? x : n - 1;
+}
+
+/// gfx's corner function for a skinned mesh: as gfx.corner, the corner
+/// first bent by its joints (mats [3 ...]: the pose; joints past them
+/// clamped).
+Corner skinned_corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
+                      const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+                      const vec.vec4 joints[..], const vec.vec4 weights[..], vec.vec4 one_color, uint32_t parts) {
+    size_t k = parts & HAS_INDEX ? index[i] : i;
+    vec.vec4 j = joints[k], w = weights[k];
+    size_t n = mats.len - 3;
+    vec.mat4 s = mats[3 + joint_at(j.x, n)] * w.x + mats[3 + joint_at(j.y, n)] * w.y +
+                 mats[3 + joint_at(j.z, n)] * w.z + mats[3 + joint_at(j.w, n)] * w.w;
+    vec.vec3 p = pos[k];
+    vec.vec4 w4 = mats[1] @ (s @ (vec.vec4){p.x, p.y, p.z, 1});
+    Corner c = {};
+    c.world = (vec.vec3){w4.x, w4.y, w4.z};
+    if (parts & HAS_NORMAL) {
+        vec.vec3 n = normal[k];
+        vec.vec4 bent = s @ (vec.vec4){n.x, n.y, n.z, 0};
+        vec.vec4 wn = mats[2] @ (vec.vec4){bent.x, bent.y, bent.z, 0};
+        c.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
+    }
+    if (parts & HAS_UV) c.uv = uv[k];
+    c.color = parts & HAS_COLOR ? color[k] : one_color;
+    c.at = mats[0] @ w4;
+    return c;
+}
+
+/// What a skinned draw gives skinned_corner beyond prepared's (made by
+/// prepare_skinned).
+struct PreparedSkin {
+    const vec.mat4 mat_list[..];     // the draw's 3, then the pose
+    const vec.vec4 joints[..];
+    const vec.vec4 weights[..];
+};
+
+PreparedSkin prepared_skin;
+
+static {
+
+    [vec.mat4]list.List scratch;         // (a picture's or texture's draw: drawn now)
+
+}
+
+/// Gets prepared and prepared_skin ready for drawing m bent by skin s
+/// (false, gfx.why(), if it can't).
+[R] bool prepare_skinned(Target t, const Mesh *m, const Skin *s, const Camera *cam, [R]Transform tr,
+                         vec.vec4 one_color) {
+    if (!prepare(t, m, cam, tr, one_color)) return false;
+    const char *wrong = s.stored ? (s.joints.len == m.pos.len && s.matrices.len ? NULL :
+                                    "the skin's joints aren't one per pos, or it has no matrices") :
+                                   skin_wrong(s, m);
+    if (wrong) {
+        snprintf(why_text, sizeof why_text, "gfx.draw_skinned: %s", wrong);
+        return false;
+    }
+    size_t n = 3 + s.matrices.len;
+    vec.mat4 *all;
+    if (t.win) {                                 // (read when its frame is shown)
+        all = keep_block(t.win, n);
+    } else {
+        scratch.resize(n);
+        all = scratch.len == n ? scratch.ptr : NULL;
+    }
+    if (!all) return fail("no memory");
+    for (size_t i = 0; i < 3; i++) all[i] = prepared.mats[i];
+    for (size_t i = 0; i < s.matrices.len; i++) all[3 + i] = s.matrices[i];
+    prepared_skin = (PreparedSkin){all[0..n], s.joints, s.weights};
+    return true;
+}
+
+// gpu.draw into t of what prepared and prepared_skin have, shaded by paint.
+#define DRAW_SKINNED(t, paint, ...)                                                           \
+    ((t).win ? gpu.draw((t).win, prepared.corners, skinned_corner,                            \
+                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
+                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+     : (t).tex.id ? gpu.draw((t).tex, prepared.corners, skinned_corner,                       \
+                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
+                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
+                        paint, {__VA_ARGS__}, prepared.how)                                   \
+             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, skinned_corner,             \
+                        {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
+                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared_skin.weights, prepared.one_color, prepared.parts},          \
+                        paint, {__VA_ARGS__}, prepared.how))
+
+/// Mesh m bent by skin s (its pose), drawn into t as cam sees it, the
+/// whole of it placed by tr, shaded by paint (as gfx.draw_mesh_with:
+/// paint(gfx.Corner c, extras...)). false (gfx.why()) if it can't.
+#define draw_skinned_with(t, m, s, cam, tr, paint, ...)                                       \
+    (prepare_skinned((t), (m), (s), (cam), (tr), (vec.vec4){1, 1, 1, 1}) &&                   \
+     (!prepared.corners || DRAW_SKINNED((t), paint, gpu.CORNER, __VA_ARGS__)))

@@ -21,6 +21,7 @@
 //     light.aim(&sh, suns[0], (vec.vec3){0, 0, 0}, 4);   // the area: around 0, radius 4
 //     light.cast(&sh, &floor, under);             // each mesh that casts a shadow
 //     light.cast(&sh, &ball, at);
+//     light.cast_skinned(&sh, &body, &skin, at);  // (a skinned mesh: as posed)
 //     gfx.draw_mesh_with(screen, &ball, &cam, at, light.shadowed, suns, cam.pos, red,
 //                        sh.map, sh.to_map);      // lit, shadowed
 //
@@ -145,6 +146,13 @@ bool aim(Shadow *sh, Sun sun, vec.vec3 center, float radius) {
 [R] bool cast(Shadow *sh, const gfx.Mesh *m, [R]gfx.Transform tr) {
     gfx.Target t = gfx.texture(sh.map);
     return gfx.draw_mesh_with(t, m, &sh.from, tr, depth);
+}
+
+/// As cast, mesh m bent by skin s (gfx.draw_skinned_with): its shadow as
+/// posed. (Generic: built only where it's used.)
+[R] bool cast_skinned(Shadow *sh, const gfx.Mesh *m, const gfx.Skin *s, [R]gfx.Transform tr) {
+    gfx.Target t = gfx.texture(sh.map);
+    return gfx.draw_skinned_with(t, m, s, &sh.from, tr, depth);
 }
 
 // Corner c lit by suns, the first one's light times seen (0 .. 1: its

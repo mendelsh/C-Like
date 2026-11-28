@@ -1,0 +1,59 @@
+// needs: gpu
+// std/gfx's skinned draws: a bar of two squares (bottom on joint 0, top on
+// joint 1), drawn with the pose turning joint 1 by 90 degrees about z
+// around the bar's middle: the top half now lies to the left. Drawn into a
+// picture with gfx.draw_skinned_with, the same pixel function as a plain
+// draw; the pose stored once and changed (a second draw); a skin that
+// doesn't fit refused. Pixels compared, not printed.
+#import std/gfx
+#import std/gpu
+#import std/vec
+#import std/math
+#include <stdio.h>
+
+enum { W = 32, H = 32 };
+static uint32_t px[W * H];
+
+vec.vec4 flat(gfx.Corner c) { return c.color; }
+
+bool lit(int x, int y) { return px[y * W + x] != 0xff000000u; }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    // a bar: x -0.2 .. 0.2, y 0 .. 1 (its bottom square, y 0 .. 0.5, joint
+    // 0's; its top one joint 1's)
+    vec.vec3 pos[6] = {{-0.2f, 0, 0}, {0.2f, 0, 0}, {-0.2f, 0.5f, 0}, {0.2f, 0.5f, 0}, {-0.2f, 1, 0}, {0.2f, 1, 0}};
+    uint32_t index[12] = {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+    vec.vec4 joints[6] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    vec.vec4 weights[6] = {{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    gfx.Mesh bar = {.pos = pos, .index = index};
+    vec.mat4 id = vec.identity();
+    vec.mat4 pose[2] = {id, id};
+    gfx.Skin skin = {.joints = joints, .weights = weights, .matrices = pose};
+    gfx.Camera cam = {.pos = {0, 0.5f, 3}, .target = {0, 0.5f, 0}, .ortho = 1.2f};
+    gfx.Transform here = {};
+
+    gfx.clear(pic, 0xff000000u);
+    if (!gfx.draw_skinned_with(pic, &bar, &skin, &cam, here, flat)) printf("%s\n", gfx.why());
+    printf("as bound: its top lit %d, the left empty %d\n", lit(16, 12), !lit(11, 15));
+
+    // joint 1 turned 90 degrees about z around (0, 0.5): the top half to the left
+    pose[1] = vec.translate((vec.vec3){0, 0.5f, 0}) @ vec.rotate((vec.vec3){0, 0, 1}, math.PI_F / 2) @
+              vec.translate((vec.vec3){0, -0.5f, 0});
+    if (!gfx.store_skin(&skin, &bar)) printf("%s\n", gfx.why());
+    gfx.clear(pic, 0xff000000u);
+    gfx.draw_skinned_with(pic, &bar, &skin, &cam, here, flat);
+    printf("posed: its top empty %d, the left lit %d, the bottom still %d\n", !lit(16, 11), lit(11, 15),
+           lit(16, 21));
+
+    vec.vec4 bad_j[6] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {7, 0, 0, 0}, {1, 0, 0, 0}};
+    gfx.Skin bad = {.joints = bad_j, .weights = weights, .matrices = pose};
+    bool drawn = gfx.draw_skinned_with(pic, &bar, &bad, &cam, here, flat);
+    printf("a joint past the pose: %d %s\n", drawn, gfx.why());
+    gfx.Skin short_ = {.joints = joints[0..3], .weights = weights, .matrices = pose};
+    drawn = gfx.draw_skinned_with(pic, &bar, &short_, &cam, here, flat);
+    printf("joints not one per pos: %d %s\n", drawn, gfx.why());
+    gfx.free_skin(&skin);
+    return 0;
+}

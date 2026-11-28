@@ -54,6 +54,10 @@
 // std/gfx/light has ready ones (light.shade: suns, a highlight), written
 // the same way: std/gfx itself has no lighting of its own.
 //
+// A skinned mesh (bent by a skeleton: skin.c-l): a gfx.Skin (each corner's
+// joints and weights, the pose) and gfx.draw_skinned_with, the same paint
+// functions; a plain Mesh and its draw are unchanged by it.
+//
 // A mesh is copied to the GPU at each draw, unless m.store() put it there
 // to stay (until m.free(); changed: m.store() again).
 //
