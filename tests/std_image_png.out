@@ -20,4 +20,4 @@ tests/data/png_rgba8_adam7.png: 13 x 9, crc 2656573356
 tests/data/png_pal2_adam7.png: 13 x 9, crc 3822370719
 tests/data/png_gray16_adam7.png: 13 x 9, crc 2403346258
 damaged: 0 image: a PNG chunk's CRC differs: the file is damaged
-junk: 0 image: an image of a kind this doesn't read (PNG, BMP)
+junk: 0 image: an image of a kind this doesn't read (PNG, JPEG, BMP)
