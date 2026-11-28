@@ -2,7 +2,10 @@
 // lights, a node's; its direction from the node's world), the
 // EXT_mesh_gpu_instancing (two instances: translation, rotation, scale, a
 // custom _ID; their world places), KHR_materials_variants (two variants,
-// a primitive's material in each). The errors.
+// a primitive's material in each), the KHR_materials_* ones (ior,
+// dispersion, specular, clearcoat, transmission, volume, sheen,
+// iridescence, anisotropy, diffuse transmission, specular-glossiness: a
+// material with each, another with none: their defaults). The errors.
 #import std/gltf
 #import std/str
 #import std/vec
@@ -72,7 +75,20 @@ int main(void) {
         "    {\"name\": \"bulb\", \"type\": \"point\", \"intensity\": 40, \"range\": 12},\n"
         "    {\"type\": \"spot\", \"spot\": {\"innerConeAngle\": 0.2}}]},\n"
         "  \"KHR_materials_variants\": {\"variants\": [{\"name\": \"red\"}, {\"name\": \"blue\"}]}},\n"
-        "\"materials\": [{\"name\": \"plain\"}, {\"name\": \"red\"}, {\"name\": \"blue\"}],\n"
+        "\"materials\": [{\"name\": \"plain\"}, {\"name\": \"red\"}, {\"name\": \"blue\"},\n"
+        "  {\"name\": \"all\", \"extensions\": {\"KHR_materials_ior\": {\"ior\": 1.4},\n"
+        "    \"KHR_materials_dispersion\": {\"dispersion\": 0.1},\n"
+        "    \"KHR_materials_specular\": {\"specularFactor\": 0.5, \"specularColorFactor\": [1, 0, 0], \"specularTexture\": {\"index\": 0}},\n"
+        "    \"KHR_materials_clearcoat\": {\"clearcoatFactor\": 1, \"clearcoatRoughnessFactor\": 0.2,\n"
+        "      \"clearcoatNormalTexture\": {\"index\": 0, \"texCoord\": 1, \"scale\": 0.5}},\n"
+        "    \"KHR_materials_transmission\": {\"transmissionFactor\": 0.9},\n"
+        "    \"KHR_materials_volume\": {\"thicknessFactor\": 2, \"attenuationDistance\": 3, \"attenuationColor\": [0.5, 1, 1]},\n"
+        "    \"KHR_materials_sheen\": {\"sheenColorFactor\": [1, 1, 0], \"sheenRoughnessFactor\": 0.3},\n"
+        "    \"KHR_materials_iridescence\": {\"iridescenceFactor\": 1, \"iridescenceThicknessMaximum\": 500},\n"
+        "    \"KHR_materials_anisotropy\": {\"anisotropyStrength\": 0.6, \"anisotropyRotation\": 1},\n"
+        "    \"KHR_materials_diffuse_transmission\": {\"diffuseTransmissionFactor\": 0.25},\n"
+        "    \"KHR_materials_pbrSpecularGlossiness\": {\"glossinessFactor\": 0.4}}}],\n"
+        "\"textures\": [{}],\n"
         "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0,\n"
         "  \"extensions\": {\"KHR_materials_variants\": {\"mappings\": [{\"material\": 1, \"variants\": [0]},\n"
         "    {\"material\": 2, \"variants\": [1]}]}}}]}],\n"
@@ -109,6 +125,25 @@ int main(void) {
     printf("variants %zu (%.*s, %.*s): the material in none %d, red %d, blue %d, a variant past them %d\n",
            m.variants.len, (int)m.variants[0].len, m.variants[0].ptr, (int)m.variants[1].len, m.variants[1].ptr,
            gltf.material_for(p, -1), gltf.material_for(p, 0), gltf.material_for(p, 1), gltf.material_for(p, 5));
+    for (int i = 0; i < 4; i += 3) {
+        gltf.Material *t = &m.materials[(size_t)i];
+        printf("material %.*s: ior %g, dispersion %g\n", (int)t.name.len, t.name.ptr, t.ior, t.dispersion);
+        printf("  specular %d: %g, color %g %g %g, texture %d\n", t.specular.on, t.specular.factor, t.specular.color.x,
+               t.specular.color.y, t.specular.color.z, t.specular.texture.texture);
+        printf("  clearcoat %d: %g, roughness %g, normal texture %d (uv set %d, scale %g)\n", t.clearcoat.on,
+               t.clearcoat.factor, t.clearcoat.roughness, t.clearcoat.normal_texture.texture,
+               t.clearcoat.normal_texture.uv, t.clearcoat.normal_scale);
+        printf("  transmission %d: %g; volume %d: thickness %g, attenuation %g, %g %g %g\n", t.transmission.on,
+               t.transmission.factor, t.volume.on, t.volume.thickness, t.volume.attenuation_distance,
+               t.volume.attenuation_color.x, t.volume.attenuation_color.y, t.volume.attenuation_color.z);
+        printf("  sheen %d: %g %g %g, roughness %g; iridescence %d: %g, ior %g, %g .. %g nm\n", t.sheen.on,
+               t.sheen.color.x, t.sheen.color.y, t.sheen.color.z, t.sheen.roughness, t.iridescence.on,
+               t.iridescence.factor, t.iridescence.ior, t.iridescence.thickness_min, t.iridescence.thickness_max);
+        printf("  anisotropy %d: %g, rotation %g; diffuse transmission %d: %g, color %g; spec-gloss %d: diffuse %g, "
+               "glossiness %g\n", t.anisotropy.on, t.anisotropy.strength, t.anisotropy.rotation,
+               t.diffuse_transmission.on, t.diffuse_transmission.factor, t.diffuse_transmission.color.x,
+               t.spec_gloss.on, t.spec_gloss.diffuse.x, t.spec_gloss.glossiness);
+    }
     printf("report: \"%.*s\"\n", (int)m.report.len, m.report.ptr);
     m.free();
 
@@ -118,8 +153,9 @@ int main(void) {
         "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"extensions\": {\"KHR_materials_variants\":\n"
         "  {\"mappings\": [{\"material\": 0, \"variants\": [0]}]}}}]}]",
         "\"nodes\": [{\"extensions\": {\"EXT_mesh_gpu_instancing\": {\"attributes\": {\"TRANSLATION\": 1, \"_ID\": 5}}}}]",
+        "\"materials\": [{\"extensions\": {\"KHR_materials_clearcoat\": {\"clearcoatTexture\": {\"index\": 3}}}}]",
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         gltf.Model e = make(bad[i]);
         printf("bad %d: %d %s\n", i, e.ok, e.why);
         e.free();

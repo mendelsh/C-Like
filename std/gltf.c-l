@@ -38,7 +38,8 @@
 // p.targets, m.meshes[k].weights, a node's weights; gltf.morph(p, w, pos,
 // normal): the corners at weights w. Extensions: gltf.reads_extension(e)
 // lists them; lights (m.lights, a node's light), instancing (a node's
-// instances), material variants (m.variants, gltf.material_for(p, v)).
+// instances), material variants (m.variants, gltf.material_for(p, v)),
+// the material ones (a material's specular, clearcoat, ...: each .on).
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
@@ -195,7 +196,76 @@ vec.vec2 uv_at(TextureRef t, vec.vec2 uv) {
     return (vec.vec2){c * q.x + s * q.y + t.offset.x, -s * q.x + c * q.y + t.offset.y};
 }
 
-/// The metallic-roughness model (glTF's core): factors, and textures.
+// The KHR_materials_* extensions, each on a material (on: the file has
+// it; else its defaults, which change nothing). A texture's channel as
+// the extension says (R: .x of it, ...).
+struct Specular {                // KHR_materials_specular
+    bool on;
+    float factor;                // 1
+    TextureRef texture;          // A
+    vec.vec3 color;              // 1 1 1
+    TextureRef color_texture;    // RGB (sRGB)
+};
+struct Clearcoat {               // KHR_materials_clearcoat
+    bool on;
+    float factor;                // 0
+    TextureRef texture;          // R
+    float roughness;             // 0
+    TextureRef roughness_texture;    // G
+    TextureRef normal_texture;
+    float normal_scale;          // 1
+};
+struct Transmission {            // KHR_materials_transmission
+    bool on;
+    float factor;                // 0
+    TextureRef texture;          // R
+};
+struct Volume {                  // KHR_materials_volume
+    bool on;
+    float thickness;             // 0
+    TextureRef thickness_texture;    // G
+    float attenuation_distance;  // 0: none (infinite)
+    vec.vec3 attenuation_color;  // 1 1 1
+};
+struct Sheen {                   // KHR_materials_sheen
+    bool on;
+    vec.vec3 color;              // 0 0 0
+    TextureRef color_texture;    // RGB (sRGB)
+    float roughness;             // 0
+    TextureRef roughness_texture;    // A
+};
+struct Iridescence {             // KHR_materials_iridescence
+    bool on;
+    float factor;                // 0
+    TextureRef texture;          // R
+    float ior;                   // 1.3
+    float thickness_min, thickness_max;  // 100, 400 (nanometers)
+    TextureRef thickness_texture;    // G
+};
+struct Anisotropy {              // KHR_materials_anisotropy
+    bool on;
+    float strength;              // 0
+    float rotation;              // 0 (radians)
+    TextureRef texture;          // RG: direction, B: strength
+};
+struct DiffuseTransmission {     // KHR_materials_diffuse_transmission
+    bool on;
+    float factor;                // 0
+    TextureRef texture;          // A
+    vec.vec3 color;              // 1 1 1
+    TextureRef color_texture;    // RGB (sRGB)
+};
+struct SpecularGlossiness {      // KHR_materials_pbrSpecularGlossiness (archived; older files)
+    bool on;
+    vec.vec4 diffuse;            // 1 1 1 1
+    TextureRef diffuse_texture;  // (sRGB)
+    vec.vec3 specular;           // 1 1 1
+    float glossiness;            // 1
+    TextureRef specular_glossiness_texture;  // RGB specular, A glossiness (sRGB)
+};
+
+/// The metallic-roughness model (glTF's core): factors, and textures; and
+/// the material extensions.
 struct Material {
     str.Str name;
     vec.vec4 base_color;
@@ -213,6 +283,17 @@ struct Material {
     Alpha alpha;
     float alpha_cutoff;
     bool double_sided;
+    float ior;                   // KHR_materials_ior (1.5 without it; 0: infinite)
+    float dispersion;            // KHR_materials_dispersion (0)
+    Specular specular;
+    Clearcoat clearcoat;
+    Transmission transmission;
+    Volume volume;
+    Sheen sheen;
+    Iridescence iridescence;
+    Anisotropy anisotropy;
+    DiffuseTransmission diffuse_transmission;
+    SpecularGlossiness spec_gloss;
     const json.Value *json;
 };
 
@@ -903,6 +984,56 @@ static {
         return t;
     }
 
+    vec.vec3 vec3_of(const json.Value *a, float d) {
+        return (vec.vec3){a.at(0).number(d), a.at(1).number(d), a.at(2).number(d)};
+    }
+
+    void read_material_extensions(Reader *r, Material *m, json.Value *ex) {
+        json.Value *x;
+        m.ior = (float)ex.get("KHR_materials_ior").get("ior").number(1.5);
+        m.dispersion = (float)ex.get("KHR_materials_dispersion").get("dispersion").number(0);
+        x = ex.get("KHR_materials_specular");
+        m.specular = (Specular){x != NULL, (float)x.get("specularFactor").number(1), texture_of(r, x.get("specularTexture")),
+                                vec3_of(x.get("specularColorFactor"), 1), texture_of(r, x.get("specularColorTexture"))};
+        x = ex.get("KHR_materials_clearcoat");
+        m.clearcoat = (Clearcoat){x != NULL, (float)x.get("clearcoatFactor").number(0),
+                                  texture_of(r, x.get("clearcoatTexture")),
+                                  (float)x.get("clearcoatRoughnessFactor").number(0),
+                                  texture_of(r, x.get("clearcoatRoughnessTexture")),
+                                  texture_of(r, x.get("clearcoatNormalTexture")),
+                                  (float)x.get("clearcoatNormalTexture").get("scale").number(1)};
+        x = ex.get("KHR_materials_transmission");
+        m.transmission = (Transmission){x != NULL, (float)x.get("transmissionFactor").number(0),
+                                        texture_of(r, x.get("transmissionTexture"))};
+        x = ex.get("KHR_materials_volume");
+        m.volume = (Volume){x != NULL, (float)x.get("thicknessFactor").number(0), texture_of(r, x.get("thicknessTexture")),
+                            (float)x.get("attenuationDistance").number(0), vec3_of(x.get("attenuationColor"), 1)};
+        x = ex.get("KHR_materials_sheen");
+        m.sheen = (Sheen){x != NULL, vec3_of(x.get("sheenColorFactor"), 0), texture_of(r, x.get("sheenColorTexture")),
+                          (float)x.get("sheenRoughnessFactor").number(0), texture_of(r, x.get("sheenRoughnessTexture"))};
+        x = ex.get("KHR_materials_iridescence");
+        m.iridescence = (Iridescence){x != NULL, (float)x.get("iridescenceFactor").number(0),
+                                      texture_of(r, x.get("iridescenceTexture")), (float)x.get("iridescenceIor").number(1.3),
+                                      (float)x.get("iridescenceThicknessMinimum").number(100),
+                                      (float)x.get("iridescenceThicknessMaximum").number(400),
+                                      texture_of(r, x.get("iridescenceThicknessTexture"))};
+        x = ex.get("KHR_materials_anisotropy");
+        m.anisotropy = (Anisotropy){x != NULL, (float)x.get("anisotropyStrength").number(0),
+                                    (float)x.get("anisotropyRotation").number(0), texture_of(r, x.get("anisotropyTexture"))};
+        x = ex.get("KHR_materials_diffuse_transmission");
+        m.diffuse_transmission = (DiffuseTransmission){x != NULL, (float)x.get("diffuseTransmissionFactor").number(0),
+                                                       texture_of(r, x.get("diffuseTransmissionTexture")),
+                                                       vec3_of(x.get("diffuseTransmissionColorFactor"), 1),
+                                                       texture_of(r, x.get("diffuseTransmissionColorTexture"))};
+        x = ex.get("KHR_materials_pbrSpecularGlossiness");
+        json.Value *df = x.get("diffuseFactor");
+        m.spec_gloss = (SpecularGlossiness){x != NULL, (vec.vec4){df.at(0).number(1), df.at(1).number(1),
+                                                                  df.at(2).number(1), df.at(3).number(1)},
+                                            texture_of(r, x.get("diffuseTexture")), vec3_of(x.get("specularFactor"), 1),
+                                            (float)x.get("glossinessFactor").number(1),
+                                            texture_of(r, x.get("specularGlossinessTexture"))};
+    }
+
     void read_materials(Reader *r) {
         json.Value *mats = r.root.get("materials");
         Material *ms = alloc(r, mats.count() * sizeof(Material));
@@ -934,6 +1065,7 @@ static {
             json.Value *ex = mj.get("extensions");
             m.unlit = ex.get("KHR_materials_unlit") != NULL;
             m.emissive_strength = (float)ex.get("KHR_materials_emissive_strength").get("emissiveStrength").number(1);
+            read_material_extensions(r, m, ex);
         }
         r.m.materials = ms[0..mats.count()];
     }
@@ -1587,6 +1719,17 @@ bool reads_extension(str.Str e) {
         "KHR_lights_punctual",
         "KHR_materials_variants",
         "EXT_mesh_gpu_instancing",
+        "KHR_materials_ior",
+        "KHR_materials_dispersion",
+        "KHR_materials_specular",
+        "KHR_materials_clearcoat",
+        "KHR_materials_transmission",
+        "KHR_materials_volume",
+        "KHR_materials_sheen",
+        "KHR_materials_iridescence",
+        "KHR_materials_anisotropy",
+        "KHR_materials_diffuse_transmission",
+        "KHR_materials_pbrSpecularGlossiness",
     };
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
         if (str.eq(e, str.from_c(known[i]))) return true;
