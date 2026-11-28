@@ -1,0 +1,133 @@
+// examples/pbr: examples/model with physically based shading (std/gfx/pbr):
+// a glTF model's every texture (base color, normal, metallic-roughness,
+// occlusion, emissive: std/gfx/model's FULL), a sun and the sky, its
+// shadow on a floor, drawn in linear light past 1 and tone mapped onto the
+// window. The camera circles it: drag with the mouse's left button or use
+// the arrow keys; + and - change the exposure; Escape ends it.
+//
+//     make examples && cd examples && ./pbr DamagedHelmet.glb   (./pbr x.glb 5: ends after 5 s)
+//
+// examples/model is the same model with std/gfx/light's simpler shading:
+// each is an option, std/gfx itself has none.
+#import std/gltf
+#import std/gfx
+#import std/gfx/model
+#import std/gfx/light
+#import std/gfx/pbr
+#import std/window
+#import std/gpu
+#import std/vec
+#import std/math
+#import std/time
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        printf("give it a glTF file: ./pbr DamagedHelmet.glb [seconds]\n");
+        return 1;
+    }
+    double end = argc > 2 ? atof(argv[2]) : 0;
+    gltf.Model g = gltf.load(argv[1]);
+    if (!g.ok) {
+        printf("%s\n", g.why);
+        return 1;
+    }
+    defer g.free();
+    if (g.report.len) printf("not shown:\n%.*s", (int)g.report.len, g.report.ptr);
+    defer gfx.close();                                   // (at the end: after win.close())
+    window.Window *win = window.open("c-like: a glTF model, PBR (drag, arrows, + -, Escape)", 1000, 750);
+    if (!win) {
+        printf("no window: %s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    gfx.Target screen = gfx.window(win);
+
+    model.Model m = model.of(&g, model.FULL);
+    defer m.free();
+    if (m.report.len) printf("%.*s", (int)m.report.len, m.report.ptr);
+    if (!m.store()) {
+        printf("%s\n", gfx.why());
+        return 1;
+    }
+    vec.vec3 lo, hi;
+    if (!model.bounds(&m, &lo, &hi)) {
+        printf("nothing to draw in it\n");
+        return 1;
+    }
+    vec.vec3 mid = (lo + hi) * 0.5f;
+    float r = vec.length(hi - lo) * 0.5f;
+    gfx.Transform place = {};
+
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Transform under = {.pos = {mid.x, lo.y - r * 0.02f, mid.z}, .scale = {r * 6, 1, r * 6}};
+    pbr.Look grey = {{0.5f, 0.5f, 0.55f, 1}, 0, 0.8f, 1, 1, {0, 0, 0}};
+    gpu.Texture white = m.textures[0], flat = m.textures[1];   // (the model's stand-ins)
+    pbr.Sun sun[1] = {{.dir = {-0.4f, -1, -0.3f}}};
+    light.Sun sun_l = {.dir = sun[0].dir};
+    pbr.Sky sky[1] = {pbr.sky()};
+    pbr.Frame frame = {};
+    defer frame.free();
+    float exposure = 1;
+    light.Shadow shadow = light.shadow(2048);
+    if (!shadow.map.id) {
+        printf("no shadow map: %s\n", gfx.why());
+        return 1;
+    }
+    defer shadow.free();
+
+    float a = 0.6f, b = 0.35f;
+    int last_x = 0, last_y = 0, frames = 0;
+    uint64_t t0 = time.now_ns();
+    while (win.next() && !win.key(window.KEY_ESCAPE)) {
+        if (end > 0 && time.since(t0) > end) break;
+        if (win.key(window.KEY_LEFT)) a -= 0.03f;
+        if (win.key(window.KEY_RIGHT)) a += 0.03f;
+        if (win.key(window.KEY_UP)) b += 0.02f;
+        if (win.key(window.KEY_DOWN)) b -= 0.02f;
+        if (win.key(window.KEY_EQUAL)) exposure *= 1.02f;
+        if (win.key(window.KEY_MINUS)) exposure /= 1.02f;
+        if (win.buttons & 1) {
+            a += 0.01f * (float)(win.mouse_x - last_x);
+            b += 0.01f * (float)(win.mouse_y - last_y);
+        }
+        last_x = win.mouse_x;
+        last_y = win.mouse_y;
+        b = b < -0.2f ? -0.2f : b > 1.4f ? 1.4f : b;
+        vec.vec3 around = {math.cos(b) * math.sin(a), math.sin(b), math.cos(b) * math.cos(a)};
+        gfx.Camera cam = {.pos = mid + around * (r * 2.6f), .target = mid, .near = r * 0.02f, .far = r * 30};
+
+        // the shadow map (the model as the sun sees it), then the scene in
+        // linear light, then tone mapped onto the window
+        bool ok = light.aim(&shadow, sun_l, mid, r * 1.6f);
+        for (size_t i = 0; i < m.parts.len && ok; i++) {
+            ok = light.cast(&shadow, &m.parts[i].mesh, m.parts[i].at(place));
+        }
+        gfx.Target hdr = pbr.begin(&frame, screen);
+        ok = ok && hdr.tex.id &&
+             gfx.draw_mesh_with(hdr, &floor, &cam, under, pbr.shadowed, sun, sky, cam.pos, grey, white, flat,
+                                white, white, white, shadow.map, shadow.to_map);
+        for (size_t i = 0; i < m.parts.len && ok; i++) {
+            model.Part *p = &m.parts[i];
+            ok = gfx.draw_mesh_with(hdr, &p.mesh, &cam, p.at(place), pbr.shadowed, sun, sky, cam.pos,
+                                    pbr.look_of(p), p.base_texture, p.look.normal_texture,
+                                    p.look.metal_texture, p.look.occlusion_texture, p.look.emissive_texture,
+                                    shadow.map, shadow.to_map);
+        }
+        ok = ok && pbr.end(&frame, screen, exposure);
+        if (!ok) {
+            printf("no GPU drawing: %s\n", gfx.why());
+            break;
+        }
+        if (!win.show()) {
+            printf("not shown: %s\n", window.why());
+            break;
+        }
+        frames++;
+    }
+    double secs = time.since(t0);
+    printf("%d frames in %.1f s (%.0f a second)\n", frames, secs, frames / (secs > 0 ? secs : 1));
+    return 0;
+}

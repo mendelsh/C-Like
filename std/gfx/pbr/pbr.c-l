@@ -1,0 +1,258 @@
+// std/gfx/pbr: physically based shading for std/gfx (glTF's metallic-
+// roughness model): a paint function for gfx.draw_mesh_with, and tone
+// mapping (the scene drawn in linear light past 1, then onto the screen).
+// One option among others (std/gfx/light is the simple one; a program's
+// own goes in the same place): std/gfx itself has no lighting.
+//
+//     #import std/gfx/pbr
+//     #import std/gfx/model
+//
+//     model.Model m = model.of(&g, model.FULL);    // every texture, colors read linear
+//     pbr.Sun suns[1] = {{.dir = {-0.4f, -1, -0.3f}, .strength = 3}};
+//     pbr.Sky sky[1] = {pbr.sky()};                // light from everywhere: a gradient
+//     pbr.Frame f = {};                            // defer f.free()
+//     while (win.next()) {
+//         gfx.Target hdr = pbr.begin(&f, screen);  // a half-float target the screen's size
+//         for each part p:
+//             gfx.draw_mesh_with(hdr, &p.mesh, &cam, p.at(place), pbr.shade, suns, sky, cam.pos,
+//                                pbr.look_of(p), p.base_texture, p.look.normal_texture,
+//                                p.look.metal_texture, p.look.occlusion_texture,
+//                                p.look.emissive_texture);
+//         pbr.end(&f, screen, 1);                  // tone mapped (ACES), sRGB, onto it
+//         win.show();
+//     }
+//
+// The model: Cook-Torrance (GGX's distribution, Smith's correlated
+// visibility, Schlick's Fresnel) for each sun, Lambert's diffuse; the
+// normal map through a tangent frame from the pixel's derivatives
+// (gpu.ddx: no tangents needed); occlusion; emission; the sky's light and
+// reflection (blurred toward its average as the surface is rougher).
+// pbr.shadowed: the first sun's light where a shadow map (std/gfx/light's
+// light.Shadow: sh.map, sh.to_map) sees nothing in the way. Not yet:
+// alpha MASK / BLEND (drawn opaque), image-based light.
+#module pbr
+
+#import std/gfx
+#import std/gfx/model
+#import std/gpu
+#import std/vec
+#import std/math
+
+/// A light from far away: dir where its light goes; color (zeros: white)
+/// times strength (0: 3, about a bright sun under ACES at exposure 1).
+struct Sun {
+    vec.vec3 dir;
+    vec.vec3 color;
+    float strength;
+};
+
+/// The light from everywhere: a gradient from up (zenith) to horizon to
+/// down (the ground's), times strength.
+struct Sky {
+    vec.vec3 up, horizon, down;
+    float strength;
+};
+
+/// A clear day's sky (pale blue above, grey below).
+Sky sky(void) {
+    Sky s = {{0.35f, 0.5f, 0.8f}, {0.75f, 0.8f, 0.85f}, {0.25f, 0.23f, 0.2f}, 1};
+    return s;
+}
+
+/// A surface's factors (times its textures'): glTF's, as std/gfx/model's
+/// Part has them (pbr.look_of(p)).
+struct Look {
+    vec.vec4 base_color;
+    float metallic, roughness, normal_scale, occlusion;
+    vec.vec3 emissive;
+};
+
+/// Part p's look (its material's factors, and its base color).
+Look look_of(const model.Part *p) {
+    Look l = {p.base_color, p.look.metallic, p.look.roughness, p.look.normal_scale, p.look.occlusion,
+              p.look.emissive};
+    return l;
+}
+
+static {
+
+    vec.vec3 sky_at(Sky s, vec.vec3 d) {
+        float y = d.y;
+        vec.vec3 c = y >= 0 ? s.horizon + (s.up - s.horizon) * math.sqrt(y) :
+                              s.horizon + (s.down - s.horizon) * math.sqrt(-y);
+        return c * s.strength;
+    }
+
+    // Karis' fit of the split-sum environment BRDF (no table).
+    vec.vec3 env_brdf(vec.vec3 f0, float rough, float nv) {
+        vec.vec4 c0 = {-1, -0.0275f, -0.572f, 0.022f}, c1 = {1, 0.0425f, 1.04f, -0.04f};
+        vec.vec4 r = c0 * rough + c1;
+        float a004 = math.min(r.x * r.x, 2.0f ^^ (-9.28f * nv)) * r.x + r.y;
+        float ax = a004 * -1.04f + r.z, ay = a004 * 1.04f + r.w;
+        return f0 * ax + (vec.vec3){ay, ay, ay};
+    }
+
+    // The color of corner c (its surface's look and textures), lit by suns
+    // (the first one's light times seen) and the sky, seen from eye.
+    vec.vec4 light_it(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+                      gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
+                      gpu.Texture emis, float seen) {
+        vec.vec4 b = look.base_color * c.color * gpu.sample(base, c.uv);
+        vec.vec3 albedo = {b.x, b.y, b.z};
+        vec.vec4 mr = gpu.sample(metal, c.uv);
+        float rough = math.min(math.max(look.roughness * mr.y, 0.045f), 1.0f);
+        float metallic = math.min(math.max(look.metallic * mr.z, 0.0f), 1.0f);
+        float ao = 1 + (gpu.sample(occl, c.uv).x - 1) * look.occlusion;
+        vec.vec4 e = gpu.sample(emis, c.uv);
+        vec.vec3 emitted = look.emissive * (vec.vec3){e.x, e.y, e.z};
+        if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) {   // (no normals: unlit)
+            return (vec.vec4){albedo.x + emitted.x, albedo.y + emitted.y, albedo.z + emitted.z, b.w};
+        }
+        vec.vec3 n = vec.normalize(c.normal);
+        // the normal map: a tangent frame from how place and uv change to the next pixels
+        vec.vec4 tn4 = gpu.sample(normal, c.uv);
+        vec.vec3 tn = {(tn4.x * 2 - 1) * look.normal_scale, (tn4.y * 2 - 1) * look.normal_scale, tn4.z * 2 - 1};
+        vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
+        vec.vec2 dux = gpu.ddx(c.uv), duy = gpu.ddy(c.uv);
+        float det = dux.x * duy.y - duy.x * dux.y;
+        if (det > 1e-12f || det < -1e-12f) {
+            vec.vec3 t = (dpx * duy.y - dpy * dux.y) * (1 / det);
+            t = t - n * vec.dot(n, t);
+            if (vec.dot(t, t) > 1e-12f) {
+                t = vec.normalize(t);
+                vec.vec3 bt = vec.cross(n, t);
+                n = vec.normalize(t * tn.x + bt * tn.y + n * tn.z);
+            }
+        }
+        vec.vec3 v = vec.normalize(eye - c.world);
+        float nv = math.max(vec.dot(n, v), 1e-4f);
+        vec.vec3 f0 = (vec.vec3){0.04f, 0.04f, 0.04f} * (1 - metallic) + albedo * metallic;
+        vec.vec3 diffuse = albedo * (1 - metallic);
+        float a = rough * rough, a2 = a * a;
+        vec.vec3 out = emitted;
+        for (size_t i = 0; i < suns.len; i++) {
+            vec.vec3 col = suns[i].color;
+            if (col.x == 0 && col.y == 0 && col.z == 0) col = (vec.vec3){1, 1, 1};
+            col = col * (suns[i].strength > 0 ? suns[i].strength : 3.0f);
+            if (i == 0) col = col * seen;
+            vec.vec3 l = vec.normalize(suns[i].dir) * -1.0f;
+            float nl = vec.dot(n, l);
+            if (nl <= 0) continue;
+            vec.vec3 h = vec.normalize(l + v);
+            float nh = math.max(vec.dot(n, h), 0.0f), vh = math.max(vec.dot(v, h), 0.0f);
+            float dd = nh * nh * (a2 - 1) + 1;
+            float d = a2 / (math.PI_F * dd * dd);
+            float vis = 0.5f / (nl * math.sqrt(nv * nv * (1 - a2) + a2) + nv * math.sqrt(nl * nl * (1 - a2) + a2));
+            vec.vec3 f = f0 + ((vec.vec3){1, 1, 1} - f0) * ((1 - vh) ^^ 5.0f);
+            vec.vec3 spec = f * (d * vis);
+            vec.vec3 kd = ((vec.vec3){1, 1, 1} - f) * diffuse * (1 / math.PI_F);
+            out = out + (kd + spec) * col * nl;
+        }
+        if (sky_.len) {                          // the sky: light from all around, and its reflection
+            vec.vec3 r = n * (2 * vec.dot(n, v)) - v;
+            vec.vec3 avg = (sky_[0].up + sky_[0].horizon * 2 + sky_[0].down) * (sky_[0].strength / 4);
+            vec.vec3 refl = sky_at(sky_[0], r);
+            refl = refl + (avg - refl) * rough;  // (rougher: blurrier, toward its average)
+            out = out + diffuse * sky_at(sky_[0], n) * ao + refl * env_brdf(f0, rough, nv) * ao;
+        }
+        return (vec.vec4){out.x, out.y, out.z, b.w};
+    }
+
+}
+
+/// The paint function: corner c with its look and textures (base, normal,
+/// metallic-roughness, occlusion, emissive: a part's, std/gfx/model FULL),
+/// lit by suns and the sky (an array of one; empty: none), seen from eye.
+/// Linear light, past 1 where bright: draw it into pbr.begin's target.
+vec.vec4 shade(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+               gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis) {
+    return light_it(c, suns, sky_, eye, look, base, normal, metal, occl, emis, 1);
+}
+
+/// As shade, the first sun's light where shadow map map (std/gfx/light's
+/// light.Shadow: sh.map, sh.to_map) sees nothing in the way.
+vec.vec4 shadowed(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+                  gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
+                  gpu.Texture emis, gpu.Texture map, const vec.mat4 to_map[..]) {
+    vec.vec4 p = to_map[0] @ (vec.vec4){c.world.x, c.world.y, c.world.z, 1};
+    vec.vec2 uv = {p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f};
+    float seen = 1;
+    if (uv.x > 0 && uv.x < 1 && uv.y > 0 && uv.y < 1 && p.z < 1) {
+        float step = 1 / (float)map.w, sum = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                float d = gpu.sample(map, (vec.vec2){uv.x + (float)dx * step, uv.y + (float)dy * step}).x;
+                if (p.z - 0.003f <= d) sum += 1;
+            }
+        }
+        seen = sum / 9;
+    }
+    return light_it(c, suns, sky_, eye, look, base, normal, metal, occl, emis, seen);
+}
+
+// --- tone mapping: the scene in linear light (a HALF target), then onto
+// the screen ---
+
+/// The HDR picture a frame is drawn into (pbr.begin makes it the target's
+/// size).
+struct Frame {
+    gpu.Texture hdr;
+};
+
+void free(Frame *f) {
+    if (f.hdr.id) gpu.drop_texture(f.hdr);
+    *f = (Frame){};
+}
+
+/// The frame's start: f's HDR target (a gpu.HALF one, made again if t's
+/// size changed), cleared: draw the scene into it, then pbr.end. Its target
+/// has no id (gfx.why()... gpu.why()) if it can't be made.
+gfx.Target begin(Frame *f, gfx.Target t) {
+    int w = t.win ? t.win.w : t.w, h = t.win ? t.win.h : t.h;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (!f.hdr.id || (int)f.hdr.w != w || (int)f.hdr.h != h) {
+        if (f.hdr.id) gpu.drop_texture(f.hdr);
+        f.hdr = gpu.target((size_t)w, (size_t)h, gpu.HALF);
+    }
+    gfx.Target hdr = gfx.texture(f.hdr);
+    if (f.hdr.id) gfx.clear(hdr, 0);
+    return hdr;
+}
+
+struct Screen {
+    vec.vec2 uv;
+    gpu.Place at;
+};
+
+/// (The tone map's corners: two triangles over all of it.)
+Screen screen_corner(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Screen s = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return s;
+}
+
+/// (Linear light 0 .. 1 as sRGB's.)
+float to_srgb(float v) {
+    v = math.min(math.max(v, 0.0f), 1.0f);
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * (v ^^ (1 / 2.4f)) - 0.055f;
+}
+
+/// (The tone map: exposure, ACES (Narkowicz's fit), then sRGB.)
+vec.vec4 tone_map(Screen s, gpu.Texture hdr, float exposure) {
+    vec.vec4 c = gpu.sample(hdr, s.uv);
+    vec.vec3 x = (vec.vec3){c.x, c.y, c.z} * exposure;
+    vec.vec3 y = (x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f);
+    return (vec.vec4){to_srgb(y.x), to_srgb(y.y), to_srgb(y.z), 1};
+}
+
+/// The frame onto t (a window's frame or a picture): f's HDR picture
+/// times exposure (1: as drawn), tone mapped, in sRGB. false (gpu.why())
+/// if it can't.
+bool end(Frame *f, gfx.Target t, float exposure) {
+    if (!f.hdr.id) return false;
+    gpu.Draw how = {.clear = 0xff000000u};
+    if (t.win) return gpu.draw(t.win, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
+    if (t.tex.id) return gpu.draw(t.tex, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
+    return gpu.draw({t.w, t.h}, t.px, 6, screen_corner, {gpu.INDEX}, tone_map, {gpu.CORNER, f.hdr, exposure}, how);
+}

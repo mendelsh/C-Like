@@ -1,0 +1,135 @@
+// needs: gpu
+// std/gfx/pbr: a sphere lit by a sun (the lit side bright, the far one
+// dark; rougher: a wider, dimmer highlight), a metal one reflecting the sky
+// (above it blue, below it the ground's), a normal map on a cube's face
+// (tilted toward the sun: brighter; away: darker), emission with no light,
+// the tone map (more exposure: brighter; far past 1: near white), a shadow
+// (pbr.shadowed). Drawn into pbr.begin's HDR target, then pbr.end onto
+// a picture. Pixels are compared, not printed (GPUs round differently).
+#import std/gfx
+#import std/gfx/pbr
+#import std/gfx/light
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { W = 64, H = 64 };
+static uint32_t px[W * H];
+
+float red(int x, int y) { return (float)(px[y * W + x] & 0xffu) / 255; }
+float green(int x, int y) { return (float)(px[y * W + x] >> 8 & 0xffu) / 255; }
+float blue(int x, int y) { return (float)(px[y * W + x] >> 16 & 0xffu) / 255; }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ball = gfx.sphere(32), cube = gfx.cube();
+    defer ball.free();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {0, 0, 2}};
+    gfx.Transform here = {};
+    pbr.Frame f = {};
+    defer f.free();
+    uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
+    gpu.Texture white = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
+    defer gpu.drop_texture(white);
+    defer gpu.drop_texture(flat);
+    pbr.Sky none[0];
+    pbr.Sun right[1] = {{.dir = {-1, 0, -0.3f}}};
+
+    // a plastic ball lit from the right
+    pbr.Look plastic = {{0.8f, 0.8f, 0.8f, 1}, 0, 0.5f, 1, 1, {0, 0, 0}};
+    gfx.Target hdr = pbr.begin(&f, pic);
+    if (!gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, right, none, cam.pos, plastic, white, flat,
+                            white, white, white)) {
+        printf("%s\n", gfx.why());
+    }
+    if (!pbr.end(&f, pic, 1)) printf("%s\n", gpu.why());
+    printf("lit: right bright %d, left dark %d, outside black %d\n", red(W / 2 + 10, H / 2) > 0.5f,
+           red(W / 2 - 12, H / 2) < 0.05f, px[0] == 0xff000000u);
+    float smooth_peak = 0, rough_peak = 0;
+    for (int k = 0; k < 2; k++) {
+        pbr.Look l = {{0.1f, 0.1f, 0.1f, 1}, 0, k ? 0.8f : 0.2f, 1, 1, {0, 0, 0}};
+        pbr.Sun front[1] = {{.dir = {0, 0, -1}}};
+        hdr = pbr.begin(&f, pic);
+        gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, front, none, cam.pos, l, white, flat, white, white,
+                           white);
+        pbr.end(&f, pic, 1);
+        if (k) rough_peak = red(W / 2, H / 2);
+        else smooth_peak = red(W / 2, H / 2);
+    }
+    printf("highlight: smooth brighter in the middle %d\n", smooth_peak > rough_peak + 0.1f);
+
+    // a mirror-like metal ball and the sky: blue above, the ground below
+    pbr.Sky sky[1] = {pbr.sky()};
+    pbr.Sun no_sun[0];
+    pbr.Look metal = {{1, 1, 1, 1}, 1, 0.1f, 1, 1, {0, 0, 0}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, no_sun, sky, cam.pos, metal, white, flat, white, white,
+                       white);
+    pbr.end(&f, pic, 1);
+    printf("sky: above blue %d, below not %d\n", blue(W / 2, H / 2 - 14) > red(W / 2, H / 2 - 14) + 0.1f,
+           blue(W / 2, H / 2 + 14) <= red(W / 2, H / 2 + 14));
+
+    // a normal map on the cube's front face (u across it, left to right):
+    // tilted toward +x (the sun's side), flat, toward -x
+    pbr.Sun side[1] = {{.dir = {-1, 0, -1}}};
+    uint32_t tilts[3] = {0xffb4805au, 0xffff8080u, 0xffb480a6u};   // (0xAABBGGRR: x in red)
+    float lit_by[3];
+    for (int k = 0; k < 3; k++) {
+        gpu.Texture nt = gpu.texture(tilts[k..k + 1], 1, 1);
+        hdr = pbr.begin(&f, pic);
+        gfx.draw_mesh_with(hdr, &cube, &cam, here, pbr.shade, side, none, cam.pos, plastic, white, nt, white,
+                           white, white);
+        pbr.end(&f, pic, 1);
+        lit_by[k] = red(W / 2, H / 2);
+        gpu.drop_texture(nt);
+    }
+    printf("normal map: toward the sun brighter %d, away darker %d\n", lit_by[2] > lit_by[1] + 0.05f,
+           lit_by[0] < lit_by[1] - 0.05f);
+
+    // emission, no light at all: its own color
+    pbr.Look glow = {{0, 0, 0, 1}, 0, 1, 1, 1, {0, 0.6f, 0}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, no_sun, none, cam.pos, glow, white, flat, white, white,
+                       white);
+    pbr.end(&f, pic, 1);
+    printf("emission: green %d, no red %d\n", green(W / 2, H / 2) > 0.4f, red(W / 2, H / 2) < 0.02f);
+
+    // the tone map: more exposure, brighter; very bright still below white
+    pbr.Sun strong[1] = {{.dir = {0, 0, -1}, .strength = 50}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, right, none, cam.pos, plastic, white, flat, white,
+                       white, white);
+    pbr.end(&f, pic, 1);
+    float at1 = red(W / 2, H / 2);
+    pbr.end(&f, pic, 3);
+    float at3 = red(W / 2, H / 2);
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, strong, none, cam.pos, plastic, white, flat, white,
+                       white, white);
+    pbr.end(&f, pic, 1);
+    printf("tone map: exposure 3 brighter %d, 50x the light near white %d\n", at3 > at1 + 0.1f,
+           red(W / 2, H / 2 + 8) > 0.9f);
+
+    // a shadow: a cube over a floor (std/gfx/light's shadow map), the sun
+    // from above and behind; under the cube dark, away lit
+    gfx.Mesh floor = gfx.plane();
+    defer floor.free();
+    gfx.Camera above = {.pos = {0, 3, 1.5f}};
+    pbr.Sun down[1] = {{.dir = {0, -1, 1}}};
+    light.Sun down_l = {.dir = {0, -1, 1}};
+    gfx.Transform under = {.scale = {4, 1, 4}}, cube_at = {.pos = {0, 1, 0}, .scale = {0.8f, 0.8f, 0.8f}};
+    light.Shadow sh = light.shadow(256);
+    defer sh.free();
+    if (!light.aim(&sh, down_l, (vec.vec3){0, 0, 0}, 2) || !light.cast(&sh, &floor, under) ||
+        !light.cast(&sh, &cube, cube_at)) {
+        printf("%s\n", gfx.why());
+    }
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &floor, &above, under, pbr.shadowed, down, none, above.pos, plastic, white, flat,
+                       white, white, white, sh.map, sh.to_map);
+    pbr.end(&f, pic, 1);
+    printf("shadow: under the cube dark %d, away lit %d\n", red(W / 2, H / 2 + 14) < 0.1f, red(4, H - 4) > 0.3f);
+    return 0;
+}
