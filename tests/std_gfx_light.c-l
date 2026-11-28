@@ -1,0 +1,71 @@
+// needs: gpu
+// std/gfx's plug point and std/gfx/light: a program's own paint function
+// (gfx.draw_mesh_with: c.normal, c.uv, c.world, c.color reach it; a
+// texture by c.uv), and light.shade (a sun, a highlight, two lights).
+// Pixels are compared, not printed (GPUs round differently).
+#import std/gfx
+#import std/gfx/light
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { W = 64, H = 64 };
+static uint32_t px[W * H];
+
+float red(int x, int y) { return (float)(px[y * W + x] & 0xffu) / 255; }
+float blue(int x, int y) { return (float)(px[y * W + x] >> 16 & 0xffu) / 255; }
+
+// the corner's normal as a color: its parts reach the paint function
+vec.vec4 normal_color(gfx.Corner c) {
+    vec.vec3 n = vec.normalize(c.normal);
+    return (vec.vec4){n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, n.z * 0.5f + 0.5f, 1};
+}
+vec.vec4 textured(gfx.Corner c, gpu.Texture t) { return gpu.sample(t, c.uv); }
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.Mesh ball = gfx.sphere(32), cube = gfx.cube();
+    defer ball.free();
+    defer cube.free();
+    gfx.Camera cam = {.pos = {0, 0, 2}};
+    gfx.Transform here = {};
+
+    // its own paint function: the sphere's right side faces +x (red), its
+    // middle +z (blue)
+    gfx.clear(pic, 0xff000000);
+    if (!gfx.draw_mesh_with(pic, &ball, &cam, here, normal_color)) printf("%s\n", gfx.why());
+    printf("normals: right is red %d, middle is blue %d, outside empty %d\n",
+           red(W / 2 + 12, H / 2) > 0.85f, blue(W / 2, H / 2) > 0.95f, px[0] == 0xff000000u);
+
+    // a texture by uv: the cube's front face, left half black, right half white
+    uint32_t two[2] = {0xff000000u, 0xffffffffu};
+    gpu.Texture t = gpu.texture(two, 2, 1);
+    t.nearest = true;
+    defer gpu.drop_texture(t);
+    gfx.clear(pic, 0xff0000ffu);
+    gfx.draw_mesh_with(pic, &cube, &cam, here, textured, t);
+    printf("texture: left %d, right %d\n", px[(H / 2) * W + W / 2 - 4] == 0xff000000u,
+           px[(H / 2) * W + W / 2 + 4] == 0xffffffffu);
+
+    // light.shade: lit from the right, the right side brighter than the left;
+    // a sharp highlight near white; a second light, blue, from the left
+    light.Sun right[1] = {{.dir = {-1, 0, -0.3f}}};
+    light.Look matte = {.color = {0.8f, 0.8f, 0.8f, 1}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh_with(pic, &ball, &cam, here, light.shade, right, cam.pos, matte);
+    printf("lit: right brighter %d, left only ambient %d\n", red(W / 2 + 10, H / 2) > red(W / 2 - 10, H / 2) + 0.3f,
+           red(W / 2 - 12, H / 2) < 0.2f);
+    light.Look shiny = {.color = {0.8f, 0.1f, 0.1f, 1}, .shine = 64};
+    light.Sun front[1] = {{.dir = {0, 0, -1}}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh_with(pic, &ball, &cam, here, light.shade, front, cam.pos, shiny);
+    printf("highlight: the middle nearly white %d\n", blue(W / 2, H / 2) > 0.8f);
+    light.Sun both[2] = {{.dir = {-1, 0, 0}}, {.dir = {1, 0, 0}, .color = {0, 0, 1}}};
+    gfx.clear(pic, 0xff000000);
+    gfx.draw_mesh_with(pic, &ball, &cam, here, light.shade, both, cam.pos, matte);
+    printf("two lights: blue on the left %d, not on the right %d\n",
+           blue(W / 2 - 12, H / 2) > red(W / 2 - 12, H / 2) + 0.3f,
+           blue(W / 2 + 12, H / 2) < red(W / 2 + 12, H / 2) + 0.05f);
+    return 0;
+}

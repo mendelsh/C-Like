@@ -1,0 +1,67 @@
+// std/gfx/light: ready lighting for std/gfx: a paint function for
+// gfx.draw_mesh_with (std/gfx's third layer: built only on what a program
+// has too; another model is another paint function).
+//
+//     #import std/gfx
+//     #import std/gfx/light
+//     #import std/gpu                              // (for gfx.draw_mesh_with)
+//
+//     light.Sun suns[1] = {{.dir = {-0.5f, -1, -0.6f}}};   // where the light goes
+//     light.Look red = {.color = {0.9f, 0.2f, 0.2f, 1}, .shine = 32};
+//     gfx.draw_mesh_with(screen, &m, &cam, t, light.shade, suns, cam.pos, red);
+//
+// The model: Lambert's (the light on a face by its angle to the light)
+// plus Blinn-Phong's highlight (shine: how small and sharp; 0 none), and a
+// little light from everywhere (Look.ambient). A mesh with no normals is
+// drawn in its color (nothing to light).
+#module light
+
+#import std/gfx
+#import std/vec
+
+/// A light from far away (the sun): dir is where its light goes (any
+/// length but 0); color (zeros: white) times strength (0: 1).
+struct Sun {
+    vec.vec3 dir;
+    vec.vec3 color;
+    float strength;
+};
+
+/// How a surface takes light: its color (all zeros: white; times the
+/// mesh's colors, if it has some), shine (its highlight's sharpness, 0:
+/// none; 8 dull, 64 sharp), ambient (light from everywhere, 0 .. 1; 0:
+/// 0.15).
+struct Look {
+    vec.vec4 color;
+    float shine;
+    float ambient;
+};
+
+/// The paint function: corner c lit by suns, seen from eye (the camera's
+/// pos), its surface as look says.
+vec.vec4 shade(gfx.Corner c, const Sun suns[..], vec.vec3 eye, Look look) {
+    vec.vec4 base = c.color;
+    if (look.color.x != 0 || look.color.y != 0 || look.color.z != 0 || look.color.w != 0) {
+        base = base * look.color;
+    }
+    if (c.normal.x == 0 && c.normal.y == 0 && c.normal.z == 0) return base;   // (no normals)
+    vec.vec3 n = vec.normalize(c.normal);
+    vec.vec3 v = vec.normalize(eye - c.world);
+    vec.vec3 rgb = {base.x, base.y, base.z};
+    float amb = look.ambient > 0 ? look.ambient : 0.15f;
+    vec.vec3 out = rgb * amb;
+    for (size_t i = 0; i < suns.len; i++) {
+        vec.vec3 col = suns[i].color;
+        if (col.x == 0 && col.y == 0 && col.z == 0) col = (vec.vec3){1, 1, 1};
+        col = col * (suns[i].strength > 0 ? suns[i].strength : 1.0f);
+        vec.vec3 l = vec.normalize(suns[i].dir) * -1.0f;
+        float d = vec.dot(n, l);
+        if (d <= 0) continue;
+        out = out + rgb * col * d;
+        if (look.shine > 0) {
+            float s = vec.dot(n, vec.normalize(l + v));
+            if (s > 0) out = out + col * (s ^^ look.shine);
+        }
+    }
+    return (vec.vec4){out.x, out.y, out.z, base.w};
+}

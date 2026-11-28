@@ -40,11 +40,20 @@
 // Meshes drawn into one frame (or picture) hide each other by their depth
 // (gfx.clear starts it again).
 //
+// Its own shading (lighting, textures, any model): a pixel function given
+// to gfx.draw_mesh_with, which gets the corner's world place, normal, uv
+// and color (gfx.Corner) and its own arguments after them:
+//
+//     vec.vec4 sunlit(gfx.Corner c, vec.vec3 sun) { ... }
+//     gfx.draw_mesh_with(screen, &m, &cam, t, sunlit, sun);   // (#import std/gpu too)
+//
+// std/gfx/light has ready ones (light.shade: suns, a highlight), written
+// the same way: std/gfx itself has no lighting of its own.
+//
 // A mesh is copied to the GPU at each draw, unless m.store() put it there
 // to stay (until m.free(); changed: m.store() again).
 //
-// Not yet: lighting (the paint function is where it goes: a sub-module),
-// textures, glTF.
+// Not yet: shadows (drawing into a texture: std/gpu), glTF.
 #module gfx
 
 #import std/vec

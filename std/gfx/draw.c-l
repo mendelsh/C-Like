@@ -1,57 +1,84 @@
 // std/gfx: drawing meshes (one module: the folder std/gfx, see gfx.c-l).
 //
-// draw_mesh is one gpu.draw: the corner function moves each of the mesh's
-// corners by the camera's and the transform's matrices (one mat4, made on
-// the CPU), the pixel function gives its color. Which pair is picked by
-// the parts the mesh has (index or not, colors or one color): each has
-// only its own code on the GPU.
+// A mesh's draw is one gpu.draw: gfx's corner function moves each corner
+// (its matrices in a small buffer: three mat4s are more than a draw's 128
+// bytes of values) and gives a gfx.Corner, the pixel function shades it:
+// gfx's own (unlit: its color) or the program's (gfx.draw_mesh_with). The
+// parts a mesh hasn't (normal, uv, color, index) are a bit each in parts,
+// and a one-item stand-in, so one corner function does every mesh.
 #module gfx
 
 #import std/vec
 #import std/gpu
+#include <stdio.h>
+
+/// What gfx's corner function gives a pixel function (blended over the
+/// triangle): the corner's place in the world, its normal there (not unit
+/// after blending: vec.normalize it; {0, 0, 0} if the mesh has none), its
+/// uv ({0, 0}: none) and color (the mesh's, or the draw's one color).
+struct Corner {
+    vec.vec3 world;
+    vec.vec3 normal;
+    vec.vec2 uv;
+    vec.vec4 color;
+    gpu.Place at;
+};
+
+// the parts a mesh has (#define: an enum's constant isn't in GPU code yet)
+#define HAS_NORMAL 1u
+#define HAS_UV 2u
+#define HAS_COLOR 4u
+#define HAS_INDEX 8u
+
+/// gfx's corner function (gfx.draw_mesh_with gives it its arguments): corner
+/// i of the mesh. mats: [0] world to the target (projection @ view), [1]
+/// the mesh's to the world, [2] its normals' (the inverse transposed).
+Corner corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
+              const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+              vec.vec4 one_color, uint32_t parts) {
+    size_t k = parts & HAS_INDEX ? index[i] : i;
+    vec.vec3 p = pos[k];
+    vec.vec4 w = mats[1] @ (vec.vec4){p.x, p.y, p.z, 1};
+    Corner c = {};
+    c.world = (vec.vec3){w.x, w.y, w.z};
+    if (parts & HAS_NORMAL) {
+        vec.vec3 n = normal[k];
+        vec.vec4 wn = mats[2] @ (vec.vec4){n.x, n.y, n.z, 0};
+        c.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
+    }
+    if (parts & HAS_UV) c.uv = uv[k];
+    c.color = parts & HAS_COLOR ? color[k] : one_color;
+    c.at = mats[0] @ w;
+    return c;
+}
+
+/// What a draw of a mesh gives gfx's corner function (made by prepare;
+/// gfx.draw_mesh_with uses it).
+struct Prepared {
+    size_t corners;
+    vec.mat4 mats[3];
+    const vec.mat4 mat_list[..];
+    const vec.vec3 pos[..];
+    const vec.vec3 normal[..];
+    const vec.vec2 uv[..];
+    const vec.vec4 color[..];
+    const uint32_t index[..];
+    vec.vec4 one_color;
+    uint32_t parts;
+    gpu.Draw how;
+};
 
 static {
 
-    struct Corner {
-        vec.vec4 color;
-        gpu.Place at;
-    };
+    // stand-ins for the parts a mesh hasn't (a GPU buffer can't be empty)
+    const vec.vec3 none3[1] = {};
+    const vec.vec2 none2[1] = {};
+    const vec.vec4 none4[1] = {};
+    const uint32_t none_index[1] = {};
 
-    vec.vec4 corner_place(vec.mat4 m, vec.vec3 p) {
-        return m @ (vec.vec4){p.x, p.y, p.z, 1};
-    }
-
-    // pos in order, or by index; each corner's color, or one for all
-    Corner one_color(size_t i, vec.mat4 m, const vec.vec3 pos[..], vec.vec4 color) {
-        Corner c = {color, corner_place(m, pos[i])};
-        return c;
-    }
-    Corner own_color(size_t i, vec.mat4 m, const vec.vec3 pos[..], const vec.vec4 color[..]) {
-        Corner c = {color[i], corner_place(m, pos[i])};
-        return c;
-    }
-    Corner one_color_ix(size_t i, vec.mat4 m, const vec.vec3 pos[..], vec.vec4 color,
-                        const uint32_t index[..]) {
-        Corner c = {color, corner_place(m, pos[index[i]])};
-        return c;
-    }
-    Corner own_color_ix(size_t i, vec.mat4 m, const vec.vec3 pos[..], const vec.vec4 color[..],
-                        const uint32_t index[..]) {
-        uint32_t k = index[i];
-        Corner c = {color[k], corner_place(m, pos[k])};
-        return c;
-    }
-
-    vec.vec4 paint(Corner c) {
+    vec.vec4 unlit(Corner c) {
         return c.color;
     }
-
-    // gpu.draw into t (a window's frame or a picture): corner with its { }
-    // arguments, then paint.
-    #define DRAW_ON(t, n, corner, how, ...)                                                   \
-        ((t).win ? gpu.draw((t).win, n, corner, {__VA_ARGS__}, paint, {gpu.CORNER}, how)      \
-                 : gpu.draw({(t).w, (t).h}, (t).px, n, corner, {__VA_ARGS__}, paint,          \
-                            {gpu.CORNER}, how))
 
     bool target_ok(Target t) {
         if (!t.win && (t.w <= 0 || t.h <= 0 || t.px.len != (size_t)t.w * (size_t)t.h)) {
@@ -63,41 +90,88 @@ static {
 
 }
 
-/// The frame (or picture) starts again, all of it color (RGBA,
-/// 0xAABBGGRR). false (gfx.why()) if it can't.
-bool clear(Target t, uint32_t color) {
-    why_text[0] = '\0';
-    if (!target_ok(t)) return false;
-    vec.vec3 none[1] = {};
-    gpu.Draw how = {.clear = color, .depth = true};
-    vec.mat4 m = vec.identity();
-    return DRAW_ON(t, 0, one_color, how, gpu.INDEX, m, none, (vec.vec4){});
-}
+/// The draw gfx.draw_mesh_with is about to make (one at a time).
+Prepared prepared;
 
-/// Mesh m as camera cam sees it, placed by tr, over what t has (unlit:
-/// m's colors, or color for all of it: white by default). false
-/// (gfx.why() says why) if m's parts don't fit (each one per pos, an index
-/// within pos) or the GPU can't.
-[R] bool draw_mesh(Target t, const Mesh *m, const Camera *cam, [R]Transform tr,
-                   vec.vec4 color = {1, 1, 1, 1}) {
+/// Gets prepared ready for drawing m (false, gfx.why(), if it can't:
+/// nothing to draw is true with corners 0).
+[R] bool prepare(Target t, const Mesh *m, const Camera *cam, [R]Transform tr, vec.vec4 one_color) {
     why_text[0] = '\0';
+    Prepared *p = &prepared;
+    *p = (Prepared){};
     if (!target_ok(t)) return false;
-    size_t n = m.pos.len;
     const char *wrong = m.stored ? NULL : mesh_wrong(m);    // (a stored one was checked)
     if (wrong) {
         snprintf(why_text, sizeof why_text, "gfx.draw_mesh: %s", wrong);
         return false;
     }
-    size_t corners = m.index.len ? m.index.len : n;
-    if (!corners) return true;
-    vec.mat4 all = cam.projection(aspect(t)) @ cam.view() @ tr.matrix();
-    gpu.Draw how = {.keep = true, .depth = true};
-    if (m.index.len && m.color.len) {
-        return DRAW_ON(t, corners, own_color_ix, how, gpu.INDEX, all, m.pos, m.color, m.index);
-    } else if (m.index.len) {
-        return DRAW_ON(t, corners, one_color_ix, how, gpu.INDEX, all, m.pos, color, m.index);
-    } else if (m.color.len) {
-        return DRAW_ON(t, corners, own_color, how, gpu.INDEX, all, m.pos, m.color);
-    }
-    return DRAW_ON(t, corners, one_color, how, gpu.INDEX, all, m.pos, color);
+    p.corners = m.index.len ? m.index.len : m.pos.len;
+    vec.mat4 model = tr.matrix();
+    p.mats[0] = cam.projection(aspect(t)) @ cam.view();
+    p.mats[1] = model;
+    p.mats[2] = vec.transpose(vec.inverse(model));
+    p.mat_list = p.mats;
+    p.pos = m.pos;
+    p.normal = m.normal.len ? m.normal : none3;
+    p.uv = m.uv.len ? m.uv : none2;
+    p.color = m.color.len ? m.color : none4;
+    p.index = m.index.len ? m.index : none_index;
+    p.parts = (m.normal.len ? HAS_NORMAL : 0) | (m.uv.len ? HAS_UV : 0) |
+              (m.color.len ? HAS_COLOR : 0) | (m.index.len ? HAS_INDEX : 0);
+    p.one_color = one_color;
+    p.how = (gpu.Draw){.keep = true, .depth = true};
+    return true;
+}
+
+// gpu.draw into t (a window's frame or a picture) of what prepared has,
+// shaded by paint with its { } arguments.
+#define DRAW_PREPARED(t, paint, ...)                                                          \
+    ((t).win ? gpu.draw((t).win, prepared.corners, corner,                            \
+                        {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal, \
+                         prepared.uv, prepared.color, prepared.index,             \
+                         prepared.one_color, prepared.parts},                         \
+                        paint, {__VA_ARGS__}, prepared.how)                               \
+             : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, corner,             \
+                        {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal, \
+                         prepared.uv, prepared.color, prepared.index,             \
+                         prepared.one_color, prepared.parts},                         \
+                        paint, {__VA_ARGS__}, prepared.how))
+
+/// Mesh m drawn into t as cam sees it, placed by tr, shaded by the
+/// program's own pixel function paint: paint(gfx.Corner c, extras...) gives
+/// the pixel's color (a vec4, 0 .. 1), extras its other arguments (values,
+/// slices, gpu.Texture; also gpu.X, gpu.Y). The mesh's colors, or white,
+/// are c.color. false (gfx.why() says why) if it can't.
+///     vec.vec4 sunlit(gfx.Corner c, vec.vec3 sun) { ... }
+///     gfx.draw_mesh_with(screen, &m, &cam, t, sunlit, sun);
+#define draw_mesh_with(t, m, cam, tr, paint, ...)                                             \
+    (prepare((t), (m), (cam), (tr), (vec.vec4){1, 1, 1, 1}) &&                           \
+     (!prepared.corners || DRAW_PREPARED((t), paint, gpu.CORNER, __VA_ARGS__)))
+
+/// The frame (or picture) starts again, all of it color (RGBA,
+/// 0xAABBGGRR), its depth too. false (gfx.why()) if it can't.
+bool clear(Target t, uint32_t color) {
+    why_text[0] = '\0';
+    if (!target_ok(t)) return false;
+    Prepared *p = &prepared;
+    *p = (Prepared){};
+    p.mat_list = p.mats;
+    p.pos = none3;
+    p.normal = none3;
+    p.uv = none2;
+    p.color = none4;
+    p.index = none_index;
+    p.how = (gpu.Draw){.clear = color, .depth = true};
+    return DRAW_PREPARED(t, unlit, gpu.CORNER);
+}
+
+/// Mesh m as camera cam sees it, placed by tr, over what t has, unlit: m's
+/// colors, or color for all of it (white by default). false (gfx.why()
+/// says why) if m's parts don't fit (each one per pos, an index within
+/// pos) or the GPU can't.
+[R] bool draw_mesh(Target t, const Mesh *m, const Camera *cam, [R]Transform tr,
+                   vec.vec4 color = {1, 1, 1, 1}) {
+    if (!prepare(t, m, cam, tr, color)) return false;
+    if (!prepared.corners) return true;
+    return DRAW_PREPARED(t, unlit, gpu.CORNER);
 }

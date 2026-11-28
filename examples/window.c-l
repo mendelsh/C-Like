@@ -1,5 +1,6 @@
-// examples/window: a cube in a window, turning, on std/gfx (its colored
-// faces; unlit for now). The arrow keys turn it, space stops and starts
+// examples/window: a cube in a window, turning, on std/gfx: its colored
+// faces lit by std/gfx/light (a paint function: one's own would go in the
+// same place). The arrow keys turn it, space stops and starts
 // it, Escape (or the window's close button) ends it; the mouse's left
 // button held drags it around. The loop runs at the screen's rate
 // (win.show waits for its refresh).
@@ -7,6 +8,8 @@
 //     make examples && cd examples && ./window          (./window 5: ends after 5 s)
 #import std/window
 #import std/gfx
+#import std/gfx/light
+#import std/gpu                                          // (for gfx.draw_mesh_with)
 #import std/vec
 #import std/time
 #include <stdio.h>
@@ -32,6 +35,8 @@ int main(int argc, char **argv) {
     cube.color = colors;                                 // (the cube doesn't own these)
 
     gfx.Camera cam = {.pos = {0, 0, 2.5f}};
+    light.Sun sun[1] = {{.dir = {0.1f, -0.5f, -0.85f}}};    // from above, in front
+    light.Look look = {.shine = 24};
     gfx.Transform t = {.scale = {1.2f, 1.2f, 1.2f}};
     float a = 0.6f, b = 0.45f, spin = 0.01f;
     int last_x = 0, last_y = 0, frames = 0;
@@ -52,7 +57,8 @@ int main(int argc, char **argv) {
         a += spin;
         // around y by a, then around x by b
         t.turn = vec.quat_mul(vec.quat_axis((vec.vec3){1, 0, 0}, b), vec.quat_axis((vec.vec3){0, 1, 0}, a));
-        if (!gfx.clear(screen, 0xff281e1e) || !gfx.draw_mesh(screen, &cube, &cam, t)) {
+        if (!gfx.clear(screen, 0xff281e1e) ||
+            !gfx.draw_mesh_with(screen, &cube, &cam, t, light.shade, sun, cam.pos, look)) {
             printf("no GPU drawing: %s\n", gfx.why());
             break;
         }

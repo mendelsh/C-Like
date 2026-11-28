@@ -1,0 +1,5 @@
+normals: right is red 1, middle is blue 1, outside empty 1
+texture: left 1, right 1
+lit: right brighter 1, left only ambient 1
+highlight: the middle nearly white 1
+two lights: blue on the left 1, not on the right 1

@@ -208,7 +208,8 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `type` | questions answered at compile time: `type.kind(x, char *)` (exactly: a typedef that renames is its own type, `[int]pair` isn't `[double]pair`), `type.kind(T, struct)` (any struct; union, enum, `*`, `[]`, `[..]`); an `if` on them leaves out the branch that can't run |
 | `field` | `field.ITER(*x, n, t, { ... x.n ... #n ... t ... })`: the block once per field (n its name, `#n` as a string, t its type); `field.name(n, at)`: is it the field named at |
 | `image` | pictures (`uint32_t` pixels, 0xAABBGGRR) as BMP files: `image.save_bmp(path, img, w, h)`, `load_bmp` |
-| `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`), `gfx.window(win)` / `gfx.picture(w, h, px)`, `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit) |
+| `gfx` | 3D on std/gpu: `gfx.Mesh` (pos, normal, uv, color, index: arrays), `gfx.cube()`, `gfx.sphere(n)`, `gfx.plane()`, `m.store()` (kept on the GPU), `gfx.Camera`, `gfx.Transform` (a `vec.quat`, or `[gfx.Angles]`), `gfx.window(win)` / `gfx.picture(w, h, px)`, `gfx.clear(t, c)`, `gfx.draw_mesh(t, &m, &cam, tr)` (unlit), `gfx.draw_mesh_with(t, &m, &cam, tr, paint, extras...)` (its own pixel function: `paint(gfx.Corner c, ...)`, c's world place, normal, uv, color) |
+| `gfx/light` | ready lighting for `draw_mesh_with`: `light.shade` with `light.Sun` (direction, color) and `light.Look` (color, shine, ambient) |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ... (X11, Win32) |
 
 Every `std` type is freed with `x.free()`.
