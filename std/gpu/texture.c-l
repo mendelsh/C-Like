@@ -151,6 +151,8 @@ static {
 
     // x's place in texs (a dropped one's, else a new one): its id.
     uint32_t tex_add(Tex *x) {
+        flush_textures();                        // (draws waiting to be sent point into texs:
+                                                 // sent before it can move)
         size_t at = texs.len;
         for (size_t i = 0; i < texs.len; i++) {
             if (!texs[i].used) {
@@ -506,16 +508,25 @@ Texture mipmap(Texture t) {
 }
 
 // What clc writes gpu.draw(t, n, corner, { ... }, paint, { ... }) as (t a
-// gpu.target): a draw into it, now (a batch of one).
+// gpu.target): a draw into it, recorded (its slices read now), sent with
+// the others before anything else goes to the GPU (batch.c-l's
+// tex_pending: a draw after it, a window's frame, sees it done). A GPU's
+// failure in them comes back from what sends them (a window's show, ...).
 bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void **args,
                   const Draw *settings) {
     why_text[0] = '\0';
     Tex *x = tex_of(&t);
     if (!x || !x.target) return fail("gpu.draw: this texture isn't one to draw into (gpu.target)");
-    State *st = one_fresh();
-    if (!add_draw_to(st, kv, kf, x.w, x.h, NULL, NULL, x, n, args, settings)) return false;
-    if (!st.runs.len) return true;
-    return submit(&one) && wait(&one);
+    bool before_ok;
+    State *st = tex_recording(&before_ok);
+    if (!before_ok || !st) return false;
+    if (!add_draw_to(st, kv, kf, x.w, x.h, NULL, NULL, x, n, args, settings)) {
+        tex_pending = NULL;                      // (this one failed: the ones before it lost too)
+        st.runs.len = 0;
+        slots_clear(st);
+        return false;
+    }
+    return st.runs.len < TEX_MAX || flush_textures();
 }
 
 // Frees t's texture (waiting for the GPU first). Its copies (and t) are
@@ -524,6 +535,7 @@ void drop_texture(Texture t) {
     Tex *x = tex_of(&t);
     if (!x) return;
     if (ready) {
+        flush_textures();                        // (draws into it, waiting to be sent)
         vk.QueueWaitIdle(queue);
         tex_free(x);
     }

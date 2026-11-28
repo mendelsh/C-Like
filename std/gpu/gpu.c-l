@@ -195,6 +195,7 @@ const char *device(void) {
 // starts again.
 void close(void) {
     free(&one);
+    tex_ring_close();                            // (batch.c-l: the draws into targets)
     if (ready) {
         vk.QueueWaitIdle(queue);
         for (size_t i = 0; i < kept.len; i++) mem_destroy(&kept[i]);

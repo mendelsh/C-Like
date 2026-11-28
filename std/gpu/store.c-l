@@ -93,6 +93,7 @@ bool drop_now(void *slice, size_t size, int conv, const Leaf *leaves, int nleave
     bool overlap;
     int at = ready ? stored_at(sv.ptr, sv.len, size, &overlap) : -1;
     if (at < 0) return true;
+    flush_textures();                            // (draws into targets reading it, sent first)
     vk.QueueWaitIdle(queue);
     mem_put(&stored[(size_t)at].on);
     mem.free(stored[(size_t)at].leaves);

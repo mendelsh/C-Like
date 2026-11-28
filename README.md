@@ -280,7 +280,8 @@ gpu.Texture m = gpu.mipmap(gpu.texture(px, w, h));  // its half sizes too: no sh
 gpu.ddx(c.uv); gpu.ddy(c.uv);                      // in a pixel function: the change to the next pixel
 gpu.Texture photo = gpu.texture(px, w, h, gpu.SRGB);   // sRGB colors: read linear (asked for)
 gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RGBA, SRGB, HALF: HDR): on the GPU,
-gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample)
+gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample); its draws
+                                                   // sent together (each reads its slices at the call)
 gpu.Texture hdr = gpu.target(w, h, gpu.HALF, 4);    // MSAA: 4 samples a pixel (smooth edges), averaged
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())

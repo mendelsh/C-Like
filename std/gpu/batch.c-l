@@ -242,6 +242,8 @@ static {
         VkDescriptorPool dpool;
         VkSemaphore wait_sem;        // a window's frame: wait for its picture (at the
         VkSemaphore signal_sem;      // drawing's stage), say when it's drawn (0: none)
+        bool snapshot;               // its slices copied when recorded (draws into targets:
+        [void *]list.List owned;     // sent later, as the program had them then): the copies
     };
 
     // The batch's state (made the first time).
@@ -282,12 +284,31 @@ static {
         }
         if (alive && st.dpool) vk.DestroyDescriptorPool(dev, st.dpool, NULL);
         st.dpool = 0;
+        for (size_t i = 0; i < st.owned.len; i++) mem.free(st.owned[i]);
+        st.owned.len = 0;
     }
 
     // The slot of slice sv (items as pa says) in st: the same slice as
     // before: its slot; a new one; -1 (why_text says why) if it shares
     // items with another one.
-    int slot_for(State *st, const AnySlice *sv, const Param *pa) {
+    int slot_for(State *st, const AnySlice *sv_in, const Param *pa) {
+        AnySlice copied = *sv_in;
+        const AnySlice *sv = sv_in;
+        bool overlap;
+        if (st.snapshot && pa.kind == 2 && sv_in.len && stored_at(sv_in.ptr, sv_in.len, pa.size, &overlap) < 0) {
+            size_t bytes = sv_in.len * pa.size;      // (read now: the program may change it after)
+            void *c = mem.alloc_bytes(bytes);
+            size_t had = st.owned.len;
+            if (c) st.owned.push(c);
+            if (!c || st.owned.len == had) {
+                mem.free(c);
+                fail("no memory");
+                return -1;
+            }
+            mem.copy_bytes(c, sv_in.ptr, bytes);
+            copied.ptr = c;
+            sv = &copied;
+        }
         const unsigned char *lo = sv.ptr, *hi = lo + sv.len * pa.size;
         for (size_t i = 0; i < st.slots.len; i++) {
             Slot *sl = &st.slots[i];
@@ -544,9 +565,20 @@ static {
                                   NULL, 0, NULL);
         }
         si = 0;
+        Run *open = NULL;                        // the draw whose render pass is open
         for (size_t i = 0; i < st.runs.len; i++) {
             Run *run = &st.runs[i];
             Pipe *p = &pipes[run.pipe];
+            if (open && run.draw && continues(open, run)) {   // in its pass: no barrier
+                VkDescriptorSet set = 0;
+                if (run.nb) set = set_of[si++];
+                picture_body(cmd, run, set);
+                continue;
+            }
+            if (open) {
+                picture_end(cmd, st, open);
+                open = NULL;
+            }
             if (i && !run.draw && !st.runs[i - 1].draw) {
                 VkMemoryBarrier mb = {};
                 mb.sType = ST_MEMORY_BARRIER;
@@ -564,7 +596,9 @@ static {
             if (run.draw) {
                 VkDescriptorSet set = 0;
                 if (run.nb) set = set_of[si++];
-                picture_draw(cmd, st, run, set);
+                picture_begin(cmd, st, run);
+                picture_body(cmd, run, set);
+                open = run;
                 continue;
             }
             vk.CmdBindPipeline(cmd, BIND_POINT_COMPUTE, p.pipeline);
@@ -600,6 +634,7 @@ static {
                 }
             }
         }
+        if (open) picture_end(cmd, st, open);
         VkMemoryBarrier mb = {};
         mb.sType = ST_MEMORY_BARRIER;
         // (a draw's picture: copied into its slot's buffer, a transfer)
@@ -670,6 +705,7 @@ static {
     // A one-time command buffer (copy_cmd), begun; once_end submits it and
     // waits. (gpu.store / load's copies, gpu.texture's upload.)
     bool once_begin(void) {
+        if (!flush_textures()) return false;     // (draws into targets before this copy)
         VkResult r;
         if (!copy_cmd || copy_gen != gen) {
             VkCommandBufferAllocateInfo cai = {};
@@ -744,6 +780,57 @@ static {
 
     // gpu.run's own batch (kept: its command buffer, fence)
     Batch one;
+
+    // Draws into a gpu.target: recorded together into tex_pending (their
+    // slices copied as the program has them then), sent all at once, not
+    // waited for (flush_textures: before anything else goes to the GPU, a
+    // window's frame too, or every TEX_MAX of them). The GPU runs them in
+    // the order sent, so what reads the texture after sees it drawn. Sent
+    // ones take these batches in turn, each waited for only when its turn
+    // comes again (the GPU long done with it).
+    #define TEX_RING 4
+    #define TEX_MAX 256
+    Batch tex_ring[TEX_RING];
+    size_t tex_next;
+    Batch *tex_pending;              // the one recording now (NULL: none)
+
+    // The batch texture draws record into now (a free one of the ring:
+    // false, why_text, if the one it waited for failed on the GPU).
+    State *tex_recording(bool *ok) {
+        *ok = true;
+        if (tex_pending) return state_of(tex_pending);
+        Batch *b = &tex_ring[tex_next++ % TEX_RING];
+        State *st = state_of(b);
+        if (!st) {
+            *ok = fail("no memory");
+            return NULL;
+        }
+        if (st.going) *ok = wait(b);
+        st.runs.len = 0;
+        slots_clear(st);
+        st.failed = false;
+        st.snapshot = true;
+        tex_pending = b;
+        return st;
+    }
+
+    // The texture draws recorded so far sent to the GPU (not waited for).
+    // false (why_text) if they can't be.
+    bool flush_textures(void) {
+        Batch *b = tex_pending;
+        if (!b) return true;
+        tex_pending = NULL;
+        State *st = b.state;
+        if (!st || !st.runs.len) return true;
+        return submit(b);
+    }
+
+    // All of them sent, waited for and freed (gpu.close).
+    void tex_ring_close(void) {
+        flush_textures();
+        for (int i = 0; i < TEX_RING; i++) free(&tex_ring[i]);
+        tex_next = 0;
+    }
 
 }
 
@@ -836,6 +923,7 @@ bool add_launch(Batch *b, const Kernel *k, size_t nx, size_t ny, size_t nz, void
 bool submit(Batch *b) {
     State *st = b.state;
     why_text[0] = '\0';
+    if (b != tex_pending && tex_pending && !flush_textures()) return false;   // (the draws into targets first)
     if (!st) return true;                        // (nothing added)
     if (st.failed) {
         snprintf(why_text, sizeof why_text, "%s", st.why);
@@ -884,6 +972,7 @@ void free(Batch *b) {
         vk.FreeCommandBuffers(dev, pool, 1, &st.cmd);
     }
     st.runs = list.free(st.runs);
+    st.owned = list.free(st.owned);
     slots_clear(st);
     st.slots = list.free(st.slots);
     mem.free(st);

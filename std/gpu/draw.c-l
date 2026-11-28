@@ -479,10 +479,20 @@ static {
         run.image_mem = 0;
     }
 
-    // run's commands: the picture cleared (or copied there: keep), drawn,
-    // copied into its slot's buffer.
-    void picture_draw(VkCommandBuffer cmd, State *st, Run *run, VkDescriptorSet set) {
-        Pipe *p = run.pipe == NO_PIPE ? NULL : &pipes[run.pipe];
+    // Is run b drawn in run a's render pass, still open (b right after a):
+    // the same texture or window, drawn over (keep), the same depth
+    // setting and size? (One pass for many draws: the picture loaded and
+    // stored once, an MSAA one resolved once, no barrier between them.) A
+    // picture's draws aren't: each is copied out after.
+    bool continues(const Run *a, const Run *b) {
+        if (!a.draw || !b.draw || !b.keep || b.pipe == NO_PIPE) return false;
+        bool same = (a.target_tex && a.target_tex == b.target_tex) || (a.screen && a.screen == b.screen);
+        return same && a.depth == b.depth && a.w == b.w && a.h == b.h;
+    }
+
+    // run's render pass begun: the picture cleared (or copied there first:
+    // keep, a picture's).
+    void picture_begin(VkCommandBuffer cmd, State *st, Run *run) {
         VkBuffer buf = run.screen || run.target_tex ? 0 : st.slots[run.pic].on.buf;
         VkBufferImageCopy region = {};
         region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
@@ -524,10 +534,13 @@ static {
         rb.clearValueCount = d_at + (run.depth ? 1 : 0);
         rb.pClearValues = clear;
         vkd.CmdBeginRenderPass(cmd, &rb, 0);
-        if (!p) {                                // (a window's clear: show with no draws)
-            vkd.CmdEndRenderPass(cmd);
-            return;
-        }
+    }
+
+    // run's draw, in the render pass open (its own, or the one it
+    // continues).
+    void picture_body(VkCommandBuffer cmd, Run *run, VkDescriptorSet set) {
+        if (run.pipe == NO_PIPE) return;         // (a window's clear: show with no draws)
+        Pipe *p = &pipes[run.pipe];
         vk.CmdBindPipeline(cmd, BIND_POINT_GRAPHICS, p.pipeline);
         // y up: the viewport from the bottom row (a negative height,
         // Vulkan 1.1), so y = 1 is row 0, the top
@@ -539,8 +552,17 @@ static {
         vk.CmdPushConstants(cmd, p.layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, (run.push_size + 3) & ~3u,
                             run.push);
         vkd.CmdDraw(cmd, run.n[0], 1, 0, 0);
+    }
+
+    // The render pass run began ended (a picture's: copied into its slot's
+    // buffer).
+    void picture_end(VkCommandBuffer cmd, State *st, Run *run) {
         vkd.CmdEndRenderPass(cmd);
-        if (run.screen || run.target_tex) return;   // (shown, or read there: not copied out)
+        if (run.screen || run.target_tex || run.pipe == NO_PIPE) return;   // (shown, or read there)
+        VkBuffer buf = st.slots[run.pic].on.buf;
+        VkBufferImageCopy region = {};
+        region.imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, 0, 0, 1};
+        region.imageExtent = (VkExtent3D){run.w, run.h, 1};
         if (run.keep) {                          // (the buffer was read for the copy there)
             vk.CmdPipelineBarrier(cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 0,
                                   NULL);

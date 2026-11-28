@@ -1,0 +1,87 @@
+// needs: gpu
+// Draws into a gpu.target are recorded and sent together (not each waited
+// for): what they read is still what the program had at each call (a
+// color in a slice changed between two draws), more of them than one
+// batch holds (300 one-pixel draws, each kept), a texture made between
+// them (std/gpu's list of them grows), a stored slice dropped while a draw
+// reading it waits to be sent. Read back through a picture.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { N = 32 };
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t) { return gpu.sample(t, q.uv); }
+
+// a square: x from x0 to x1 (all of y), its color from a slice
+gpu.Place band(size_t i, float x0, float x1) {
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    return (gpu.Place){x0 + xs[i] * (x1 - x0), ys[i], 0, 1};
+}
+vec.vec4 from(gpu.Place p, const vec.vec4 c[..]) { return c[0]; }
+
+// one pixel's square (pixel k of the N x N target)
+gpu.Place dot(size_t i, int k) {
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {0, 0, 1, 0, 1, 1};
+    float x = (float)(k % N), y = (float)(k / N);
+    return (gpu.Place){(x + xs[i]) / N * 2 - 1, 1 - (y + ys[i]) / N * 2, 0, 1};
+}
+vec.vec4 white(gpu.Place p) { return (vec.vec4){1, 1, 1, 1}; }
+
+static uint32_t img[N * N];
+
+void read(gpu.Texture t) {
+    t.nearest = true;
+    gpu.draw({N, N}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
+}
+
+int main(void) {
+    defer gpu.close();
+    gpu.Texture t = gpu.target(N, N);
+    gpu.Draw over = {.keep = true};
+
+    // the color changed between two draws: each draws its own
+    vec.vec4 c[1] = {{1, 0, 0, 1}};
+    gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 0.0f}, from, {gpu.CORNER, c}, over);
+    c[0] = (vec.vec4){0, 1, 0, 1};
+    gpu.draw(t, 6, band, {gpu.INDEX, 0.0f, 1.0f}, from, {gpu.CORNER, c}, over);
+    read(t);
+    printf("a slice changed between draws: left red %d, right green %d\n", img[N * 4 + 2] == 0xff0000ffu,
+           img[N * 4 + N - 3] == 0xff00ff00u);
+
+    // 300 draws, each a pixel, kept: all there
+    gpu.Draw clear = {.clear = 0xff000000u};
+    gpu.draw(t, 0, band, {gpu.INDEX, 0.0f, 0.0f}, from, {gpu.CORNER, c}, clear);
+    for (int k = 0; k < 300; k++) gpu.draw(t, 6, dot, {gpu.INDEX, k}, white, {gpu.CORNER}, over);
+    read(t);
+    int lit = 0;
+    for (int i = 0; i < N * N; i++) lit += img[i] == 0xffffffffu;
+    printf("300 one-pixel draws: %d pixels white\n", lit);
+
+    // textures made between draws (std/gpu's list of them grows)
+    gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 1.0f}, from, {gpu.CORNER, c}, clear);
+    gpu.Texture more[20];
+    uint32_t px1[1] = {0xffffffffu};
+    for (int i = 0; i < 20; i++) more[i] = gpu.texture(px1, 1, 1);
+    gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 0.0f}, from, {gpu.CORNER, c}, over);
+    read(t);
+    printf("textures made between draws: green %d\n", img[N * 4 + 2] == 0xff00ff00u && img[N * 4 + N - 3] == 0xff00ff00u);
+    for (int i = 0; i < 20; i++) gpu.drop_texture(more[i]);
+
+    // a stored slice dropped while a draw reading it waits
+    vec.vec4 blue[1] = {{0, 0, 1, 1}};
+    gpu.store(blue);
+    gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 1.0f}, from, {gpu.CORNER, blue}, clear);
+    gpu.drop(blue);
+    blue[0] = (vec.vec4){1, 1, 0, 1};
+    read(t);
+    printf("a stored slice dropped after a draw: blue %d\n", img[N * 4 + 2] == 0xffff0000u);
+    gpu.drop_texture(t);
+    return 0;
+}
