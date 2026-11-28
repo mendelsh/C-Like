@@ -13,8 +13,14 @@
 //
 // Each frame: the window's next picture is the GPU's at the first draw (or
 // show); the draws go to it in order (each cleared first, unless .keep:
-// over what the frame has); show puts it on the screen and waits for the
-// screen's next refresh (vsync), so a loop runs at the screen's rate.
+// over what the frame has); show sends them and puts it on the screen. It
+// doesn't wait for the GPU to draw it: the program makes the next frame
+// meanwhile (two at most on their way: the third waits for the first). The
+// screen's pace is gpu.present(win, mode)'s: gpu.VSYNC (the default: each
+// frame at a refresh, a loop at the screen's rate), VSYNC_RELAXED (a late
+// frame shown at once, maybe torn), MAILBOX (no wait: the newest frame at
+// each refresh, never torn), IMMEDIATE (no wait: shown at once, maybe
+// torn).
 // show with no draws: a black frame. A resized window's pictures are made
 // again at the next frame (win.w, win.h); a minimized one has none (draws
 // and show do nothing). (u, v), corners: as gpu.draw's into a picture.
@@ -49,7 +55,7 @@ static {
         VkImage depth;               // the draws' depth (one: a .keep draw loads it)
         VkDeviceMemory depth_mem;
         VkImageView depth_view;
-        VkSemaphore got;             // this frame's picture is the GPU's
+        VkSemaphore gots[2];         // a frame's picture is the GPU's (each frame on its way)
         VkSemaphore done[MAX_PICTURES];   // ... drawn (the screen waits for it)
         uint32_t image;              // this frame's picture
         bool acquired;               // (this frame has one)
@@ -57,7 +63,9 @@ static {
         bool drawn;                  // a draw into it this frame
         bool depth_drawn;            // ... with a depth (a .keep draw loads it then)
         bool stale;                  // its pictures are made again at the next frame
-        Batch batch;                 // this frame's draws
+        Batch batches[2];            // the frames' draws: this one's, and the one on its way
+        int slot;                    // this frame's (batches, gots)
+        int present;                 // its present mode: Vulkan's + 1 (0: FIFO, the default)
     };
 
     typedef [Screen *]list.List Screens;
@@ -87,18 +95,21 @@ static {
 
     // All of sc's GPU things freed (the GPU is still there: alive).
     void screen_free(Screen *sc, bool alive) {
-        free(&sc.batch);
+        free(&sc.batches[0]);
+        free(&sc.batches[1]);
         if (alive && sc.gen == gen) {
             vk.QueueWaitIdle(queue);
             chain_free(sc);
             if (sc.surface) vkw.DestroySurfaceKHR(instance, sc.surface, NULL);
-            if (sc.got) vkw.DestroySemaphore(dev, sc.got, NULL);
+            for (int k = 0; k < 2; k++) {
+                if (sc.gots[k]) vkw.DestroySemaphore(dev, sc.gots[k], NULL);
+            }
             for (uint32_t i = 0; i < MAX_PICTURES; i++) {
                 if (sc.done[i]) vkw.DestroySemaphore(dev, sc.done[i], NULL);
             }
         }
         sc.surface = 0;
-        sc.got = 0;
+        sc.gots[0] = sc.gots[1] = 0;
         mem.set_zero(sc.done, MAX_PICTURES);
         sc.chain = 0;
         sc.gen = ~0u;                            // (dead: made again if it's used)
@@ -186,8 +197,9 @@ static {
         }
         VkBool32 shows = 0;
         if (!r) vkw.GetPhysicalDeviceSurfaceSupportKHR(phys, family, sc.surface, &shows);
-        sc.got = semaphore_new();
-        bool ok = !r && shows && sc.got;
+        sc.gots[0] = semaphore_new();
+        sc.gots[1] = semaphore_new();
+        bool ok = !r && shows && sc.gots[0] && sc.gots[1];
         for (uint32_t i = 0; ok && i < MAX_PICTURES; i++) ok = (sc.done[i] = semaphore_new()) != 0;
         if (!ok) {
             fail(r ? "the GPU can't show pictures in this window (no surface for it)" :
@@ -256,7 +268,7 @@ static {
         for (VkFlags bit = 1; !(caps.supportedCompositeAlpha & ci.compositeAlpha) && bit <= 8; bit <<= 1) {
             if (caps.supportedCompositeAlpha & bit) ci.compositeAlpha = bit;
         }
-        ci.presentMode = PRESENT_FIFO;           // (vsync: every GPU has it)
+        ci.presentMode = sc.present ? sc.present - 1 : PRESENT_FIFO;   // (vsync unless gpu.present chose)
         ci.clipped = 1;
         ci.oldSwapchain = sc.chain;
         VkSwapchainKHR made = 0;
@@ -295,11 +307,15 @@ static {
             if (!chain_make(sc, win)) return false;
         }
         if (!sc.chain) return false;             // (minimized)
-        VkResult r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, sc.got, 0, &sc.image);
+        Batch *b = &sc.batches[sc.slot];         // (the frame before the last: done first)
+        State *was = b.state;
+        if (was && was.going && !wait(b)) return false;
+        VkSemaphore got = sc.gots[sc.slot];
+        VkResult r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, got, 0, &sc.image);
         if (r == VK_OUT_OF_DATE) {               // resized as we asked: again
             if (!chain_make(sc, win)) return false;
             if (!sc.chain) return false;
-            r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, sc.got, 0, &sc.image);
+            r = vkw.AcquireNextImageKHR(dev, sc.chain, ~(uint64_t)0, got, 0, &sc.image);
         }
         if (r == VK_SUBOPTIMAL) {                // (it shows; made again next frame)
             sc.stale = true;
@@ -309,7 +325,7 @@ static {
         sc.acquired = true;
         sc.drawn = false;
         sc.depth_drawn = false;
-        State *st = state_of(&sc.batch);
+        State *st = state_of(b);
         if (!st) return fail("no memory");
         st.runs.len = 0;
         slots_clear(st);
@@ -402,7 +418,36 @@ bool draw_window(window.Window *win, const Kernel *kv, const Kernel *kf, size_t 
     Screen *sc = screen_of(win);
     if (!sc) return false;
     if (!frame_begin(sc, win)) return why_text[0] == '\0';   // (minimized: nothing to do)
-    return add_draw_to(state_of(&sc.batch), kv, kf, sc.w, sc.h, NULL, sc, NULL, n, args, settings);
+    return add_draw_to(state_of(&sc.batches[sc.slot]), kv, kf, sc.w, sc.h, NULL, sc, NULL, n, args, settings);
+}
+
+// How win's frames go to the screen (see the top): gpu.VSYNC (the
+// default), VSYNC_RELAXED, MAILBOX, IMMEDIATE; from its next frame. false
+// (gpu.why()) if this GPU or the window's system hasn't that mode (it keeps
+// the one it had; VSYNC every one has).
+bool present(window.Window *win, Present mode) {
+    why_text[0] = '\0';
+    Screen *sc = screen_of(win);
+    if (!sc) return false;
+    int vk_mode = mode == VSYNC ? PRESENT_FIFO : mode == VSYNC_RELAXED ? PRESENT_FIFO_RELAXED :
+                  mode == MAILBOX ? PRESENT_MAILBOX : mode == IMMEDIATE ? PRESENT_IMMEDIATE : -1;
+    if (vk_mode < 0) return fail("gpu.present: a mode that isn't one of gpu.VSYNC, VSYNC_RELAXED, MAILBOX, IMMEDIATE");
+    int modes[16];
+    uint32_t n = 16;
+    VkResult r = vkw.GetPhysicalDeviceSurfacePresentModesKHR(phys, sc.surface, &n, modes);
+    bool has = false;
+    for (uint32_t i = 0; (!r || r == 5) && i < n; i++) has = has || modes[i] == vk_mode;
+    if (!has && vk_mode != PRESENT_FIFO) {
+        const char *names[4] = {"VSYNC", "VSYNC_RELAXED", "MAILBOX", "IMMEDIATE"};
+        snprintf(why_text, sizeof why_text, "gpu.present: this GPU can't show in this window with %s",
+                 names[(int)mode]);
+        return false;
+    }
+    if (sc.present != vk_mode + 1) {
+        sc.present = vk_mode + 1;
+        sc.stale = true;                         // (its pictures made again, so)
+    }
+    return true;
 }
 
 // The window's frame on the screen (its draws, in order; none: black),
@@ -413,7 +458,8 @@ bool show(window.Window *win) {
     Screen *sc = screen_of(win);
     if (!sc) return false;
     if (!frame_begin(sc, win)) return why_text[0] == '\0';
-    State *st = state_of(&sc.batch);
+    Batch *b = &sc.batches[sc.slot];
+    State *st = state_of(b);
     if (st.failed) {                             // (a draw failed: a black frame, then false)
         st.runs.len = 0;
         slots_clear(st);
@@ -433,15 +479,15 @@ bool show(window.Window *win) {
         if (!st.runs.len) st.rec_gen = gen;
         st.runs.push(run);
     }
-    st.wait_sem = sc.got;
+    st.wait_sem = sc.gots[sc.slot];
     st.signal_sem = sc.done[sc.image];
-    bool ok = submit(&sc.batch);
+    bool ok = submit(b);
     st.wait_sem = st.signal_sem = 0;
     sc.acquired = false;
     if (!ok) {                                   // (got stays signaled: a new one)
         vk.QueueWaitIdle(queue);
-        vkw.DestroySemaphore(dev, sc.got, NULL);
-        sc.got = semaphore_new();
+        vkw.DestroySemaphore(dev, sc.gots[sc.slot], NULL);
+        sc.gots[sc.slot] = semaphore_new();
         sc.stale = true;
         return false;
     }
@@ -455,7 +501,7 @@ bool show(window.Window *win) {
     VkResult r = vkw.QueuePresentKHR(queue, &pi);
     sc.shown[sc.image] = true;
     sc.frames++;
-    ok = wait(&sc.batch);
+    sc.slot = 1 - sc.slot;                       // (not waited for: the next frame's made meanwhile)
     if (r == VK_OUT_OF_DATE || r == VK_SUBOPTIMAL) sc.stale = true;
     else if (r && ok) ok = fail_vk("the GPU didn't show the window's picture", r);
     if (ok && failed) {

@@ -285,11 +285,12 @@ gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later dr
 gpu.Texture hdr = gpu.target(w, h, gpu.HALF, 4);    // MSAA: 4 samples a pixel (smooth edges), averaged
 
 window.Window *win = window.open("cube", 800, 600); // std/window (NULL: window.why())
+gpu.present(win, gpu.MAILBOX);                     // its pace: VSYNC (default), VSYNC_RELAXED, MAILBOX, IMMEDIATE
 defer win.close();
 while (win.next()) {                               // its events; false once closed
     if (win.key(window.KEY_LEFT)) a -= 0.03f;      // held; win.pressed(' '): went down
     gpu.draw(win, 36, corner, {...}, paint, {gpu.CORNER}, how);   // into its frame
-    win.show();                                    // on the screen (waits for its refresh)
+    win.show();                                    // on the screen (sent: the next frame made meanwhile)
 }                                                  // win.mouse_x, .buttons, .w, .h; win.grab(px)
 ```
 

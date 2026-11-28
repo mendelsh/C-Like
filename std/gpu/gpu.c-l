@@ -111,6 +111,12 @@ enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 // HALF 4 16-bit floats (targets: values past 1, HDR).
 enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3 };
 
+// How a window's frames go to the screen (gpu.present(win, mode); see
+// screen.c-l): VSYNC each at a refresh (the default), VSYNC_RELAXED a late
+// one at once, MAILBOX the newest at each refresh (no waiting, no tearing),
+// IMMEDIATE at once (no waiting, maybe torn).
+enum Present { VSYNC = 0, VSYNC_RELAXED = 1, MAILBOX = 2, IMMEDIATE = 3 };
+
 struct Texture {
     uint32_t id;                 // std/gpu's (0: none, gpu.texture failed)
     uint32_t w, h;               // its size (t.w, t.h in GPU code too)

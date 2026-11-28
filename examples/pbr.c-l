@@ -5,7 +5,9 @@
 // MSAA) and tone mapped onto the window. The camera circles it: drag
 // with the mouse's left button or use the arrow keys; + and - change the
 // exposure; a model with animations plays them (gltf.animate, then
-// model.update: N the next one); Escape ends it.
+// model.update: N the next one); P changes how frames reach the screen
+// (gpu.present: vsync, relaxed, mailbox, immediate: the last two not
+// waiting for the screen); Escape ends it.
 //
 //     make examples && cd examples && ./pbr DamagedHelmet.glb   (./pbr x.glb 5: ends after 5 s)
 //
@@ -86,6 +88,8 @@ int main(int argc, char **argv) {
     uint64_t t0 = time.now_ns(), began = t0;
     int playing = 0;                                     // (its animation, if it has any)
     if (g.animations.len) printf("%zu animations: N plays the next\n", g.animations.len);
+    int pace = 0;                                        // (gpu.VSYNC)
+    const char *paces[4] = {"vsync", "vsync, relaxed", "mailbox", "immediate"};
     while (win.next() && !win.key(window.KEY_ESCAPE)) {
         if (end > 0 && time.since(t0) > end) break;
         if (win.key(window.KEY_LEFT)) a -= 0.03f;
@@ -94,6 +98,12 @@ int main(int argc, char **argv) {
         if (win.key(window.KEY_DOWN)) b -= 0.02f;
         if (win.key(window.KEY_EQUAL)) exposure *= 1.02f;
         if (win.key(window.KEY_MINUS)) exposure /= 1.02f;
+        if (win.pressed(window.KEY_P)) {
+            int next = (pace + 1) % 4;
+            while (next != pace && !gpu.present(win, (gpu.Present)next)) next = (next + 1) % 4;
+            pace = next;
+            printf("frames to the screen: %s\n", paces[pace]);
+        }
         if (win.pressed(window.KEY_N) && g.animations.len) {
             playing = (playing + 1) % (int)g.animations.len;
             began = time.now_ns();

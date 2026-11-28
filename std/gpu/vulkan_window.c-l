@@ -101,6 +101,8 @@ static {
     #define FORMAT_BGRA8 44                      // VK_FORMAT_B8G8R8A8_UNORM
     #define PRESENT_IMMEDIATE 0
     #define PRESENT_FIFO 2                       // (every GPU has it: vsync)
+    #define PRESENT_MAILBOX 1
+    #define PRESENT_FIFO_RELAXED 3
     #define COMPOSITE_OPAQUE 0x1u
     #define TRANSFORM_IDENTITY 0x1u
     #define PIPE_STAGE_BOTTOM 0x2000u
