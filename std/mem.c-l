@@ -35,10 +35,6 @@ static {
         return size == 0 || n <= SIZE_MAX / size;
     }
 
-    // memset through a volatile pointer: the compiler can't know it's
-    // memset, so it can't drop the zeroing of memory not read again.
-    void *(*volatile wipe_set)(void *, int, size_t) = memset;
-
 }
 
 [T] T *alloc(size_t n) {
@@ -97,6 +93,10 @@ inline void *grow_bytes(void *p, size_t n) {
 // set_zero that the compiler keeps also when p isn't read again (a key, a
 // password: their last copies erased).
 [T] void wipe(T *p, size_t n) {
+    // memset through a volatile pointer: the compiler can't know it's
+    // memset, so it can't drop the zeroing of memory not read again. (Here,
+    // not a static of the module's: unused there, clang's -Wall warns.)
+    static void *(*volatile wipe_set)(void *, int, size_t) = memset;
     if (n) wipe_set(p, 0, n * sizeof(T));
 }
 

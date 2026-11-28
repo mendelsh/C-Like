@@ -44,13 +44,13 @@
 
 #line 34 "std/mem.c-l"
     static CL_UNUSED_ inline bool cl_module_std_mem_fits(size_t n, size_t size);
-#line 61 "std/mem.c-l"
+#line 57 "std/mem.c-l"
 static CL_UNUSED_ inline void cl_module_std_mem_free(void *p);
-#line 66 "std/mem.c-l"
+#line 62 "std/mem.c-l"
 static CL_UNUSED_ inline void *cl_module_std_mem_alloc_bytes(size_t n);
-#line 71 "std/mem.c-l"
+#line 67 "std/mem.c-l"
 static CL_UNUSED_ inline void *cl_module_std_mem_zero_bytes(size_t n);
-#line 77 "std/mem.c-l"
+#line 73 "std/mem.c-l"
 static CL_UNUSED_ inline void *cl_module_std_mem_grow_bytes(void *p, size_t n);
 #line 118 "std/mem.c-l"
 static CL_UNUSED_ inline void cl_module_std_mem_copy_bytes(void *to, const void *from, size_t n);
@@ -60,30 +60,26 @@ static CL_UNUSED_ inline void cl_module_std_mem_move_bytes(void *to, const void 
 static CL_UNUSED_ inline void cl_module_std_mem_set_bytes(void *p, uint8_t b, size_t n);
 #line 130 "std/mem.c-l"
 static CL_UNUSED_ inline bool cl_module_std_mem_same_bytes(const void *a, const void *b, size_t n);
-#line 38 "std/mem.c-l"
-    // memset through a volatile pointer: the compiler can't know it's
-    // memset, so it can't drop the zeroing of memory not read again.
-    static void *(*volatile cl_module_std_mem_wipe_set)(void *, int, size_t) = memset;
 #line 33 "std/mem.c-l"
     // n items of `size` bytes fit in a size_t?
     static CL_UNUSED_ inline bool cl_module_std_mem_fits(size_t n, size_t size) {
         return size == 0 || n <= SIZE_MAX / size;
     }
-#line 61 "std/mem.c-l"
+#line 57 "std/mem.c-l"
 static CL_UNUSED_ inline void cl_module_std_mem_free(void *p) {
     free(p);
 }
-#line 65 "std/mem.c-l"
+#line 61 "std/mem.c-l"
 static CL_UNUSED_ // n bytes (not set). void *: any pointer type takes it, like malloc's.
 inline void *cl_module_std_mem_alloc_bytes(size_t n) {
     return malloc(n ? n : 1);
 }
-#line 70 "std/mem.c-l"
+#line 66 "std/mem.c-l"
 static CL_UNUSED_ // n bytes, all 0.
 inline void *cl_module_std_mem_zero_bytes(size_t n) {
     return calloc(n ? n : 1, 1);
 }
-#line 75 "std/mem.c-l"
+#line 71 "std/mem.c-l"
 static CL_UNUSED_ // p with room for n bytes (NULL if there is no memory: then p still
 // works).
 inline void *cl_module_std_mem_grow_bytes(void *p, size_t n) {
@@ -306,7 +302,7 @@ typedef cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_
         size_t cap;
         
     };
-#line 93 "std/mem.c-l"
+#line 89 "std/mem.c-l"
     static inline _Bool cl_module_std_mem_same__char(const char *a, const char *b, size_t n);
 #line 54 "std/str.c-l"
 bool cl_module_std_str_eq(cl_module_std_str_Str a, cl_module_std_str_Str b);
@@ -342,7 +338,7 @@ bool cl_module_std_str_next(cl_module_std_str_Str *rest, cl_module_std_str_Str s
 bool cl_module_std_str_to_int(cl_module_std_str_Str s, int64_t *out);
 #line 182 "std/str.c-l"
 bool cl_module_std_str_to_uint(cl_module_std_str_Str s, uint64_t *out);
-#line 81 "std/mem.c-l"
+#line 77 "std/mem.c-l"
     static inline void cl_module_std_mem_copy__char(char *to, const char *from, size_t n);
 #line 197 "std/str.c-l"
 bool cl_module_std_str_to_float(cl_module_std_str_Str s, double *out);
@@ -402,7 +398,7 @@ bool cl_module_std_str_write(FILE *f, cl_module_std_str_Str s);
 bool cl_module_std_str_print(cl_module_std_str_Str s);
 #line 322 "std/str.c-l"
 bool cl_module_std_str_println(cl_module_std_str_Str s);
-#line 93 "std/mem.c-l"
+#line 89 "std/mem.c-l"
     static inline _Bool cl_module_std_mem_same__char(const char *a, const char *b, size_t n) {
     return n == 0 || memcmp(a, b, n * sizeof(char)) == 0;
 }
@@ -548,7 +544,7 @@ bool cl_module_std_str_to_uint(cl_module_std_str_Str s, uint64_t *out) {
     *out = n;
     return true;
 }
-#line 81 "std/mem.c-l"
+#line 77 "std/mem.c-l"
     static inline void cl_module_std_mem_copy__char(char *to, const char *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(char));
 }
@@ -3004,7 +3000,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str___Bool__hash_eq
 cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list_append__size_t__0__cl_module_std_arena_Arena(cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena l, slice__const_size_t s);
 #line 13 "<clc slices>"
     slice__const_size_t slice_const__size_t(slice__size_t s);
-#line 81 "std/mem.c-l"
+#line 77 "std/mem.c-l"
     static inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n);
 #line 1296 "clc/ast/parser.c-l"
     static bool cl_module_ast_wrap_generic_items(cl_module_ast_Parser *p, cl_module_ast_Node *file, cl_module_ast_Node *line);
@@ -3031,7 +3027,7 @@ void cl_module_std_map_free__cl_module_std_str_Str___Bool__hash_eq_cl_module_std
 #line 154 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_ast_Count__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
                      size_t *fp_off, size_t *counts_off);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__uint8_t(uint8_t *p, size_t n);
 #line 154 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
@@ -6021,7 +6017,7 @@ cl_module_std_list_List__size_t__0__cl_module_std_arena_Arena cl_module_std_list
     slice__const_size_t slice_const__size_t(slice__size_t s) {
     return (slice__const_size_t){ s.ptr, s.len };
 }
-#line 81 "std/mem.c-l"
+#line 77 "std/mem.c-l"
     static inline void cl_module_std_mem_copy__size_t(size_t *to, const size_t *from, size_t n) {
     if (n) memcpy(to, from, n * sizeof(size_t));
 }
@@ -6466,7 +6462,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_ast_Cou
     *counts_off = *fp_off + cap;
     return *counts_off + cap;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__uint8_t(uint8_t *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(uint8_t));
 }
@@ -7130,7 +7126,7 @@ void cl_module_os_slashes(char *path) {
 typedef FILE *cl_module_std_file_File;
 #line 46 "std/file.c-l"
     static CL_UNUSED_ _Bool cl_module_std_file_c_text(slice__const_char s, char *buf, size_t size);
-#line 85 "std/mem.c-l"
+#line 81 "std/mem.c-l"
     static inline void cl_module_std_mem_move__char(char *to, const char *from, size_t n);
 #line 58 "std/file.c-l"
 cl_module_std_file_File cl_module_std_file_open(slice__const_char path, slice__const_char mode);
@@ -7148,9 +7144,9 @@ cl_module_std_list_List__char__0__cl_module_std_heap_Heap cl_module_std_list_pop
 bool cl_module_std_file_line(cl_module_std_file_File f, cl_module_std_str_Buf *out);
 #line 105 "std/file.c-l"
 _Bool cl_module_std_file_line_into(cl_module_std_file_File f, slice__char buf, cl_module_std_str_Str *part);
-#line 44 "std/mem.c-l"
+#line 40 "std/mem.c-l"
     char *cl_module_std_mem_alloc__char(size_t n);
-#line 56 "std/mem.c-l"
+#line 52 "std/mem.c-l"
     char *cl_module_std_mem_grow__char(char *p, size_t n);
 #line 122 "std/file.c-l"
 slice__char cl_module_std_file_read_all(slice__const_char path);
@@ -7164,7 +7160,7 @@ _Bool cl_module_std_file_write_all(slice__const_char path, slice__const_char dat
         buf[s.len] = '\0';
         return true;
     }
-#line 85 "std/mem.c-l"
+#line 81 "std/mem.c-l"
     static inline void cl_module_std_mem_move__char(char *to, const char *from, size_t n) {
     if (n) memmove(to, from, n * sizeof(char));
 }
@@ -7254,12 +7250,12 @@ _Bool cl_module_std_file_line_into(cl_module_std_file_File f, slice__char buf, c
     *part = slice_const__char(slice_part__char(buf, 0, n));
     return any && fits;
 }
-#line 44 "std/mem.c-l"
+#line 40 "std/mem.c-l"
     char *cl_module_std_mem_alloc__char(size_t n) {
     if (!cl_module_std_mem_fits(n, sizeof(char))) return NULL;
     return (char *)malloc(n ? n * sizeof(char) : 1);
 }
-#line 56 "std/mem.c-l"
+#line 52 "std/mem.c-l"
     char *cl_module_std_mem_grow__char(char *p, size_t n) {
     if (!cl_module_std_mem_fits(n, sizeof(char))) return NULL;
     return (char *)realloc(p, n ? n * sizeof(char) : 1);
@@ -10095,7 +10091,7 @@ cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File
 static inline cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_clear___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l);
 #line 238 "std/list.c-l"
 cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_resize___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l, size_t n);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n);
 #line 227 "clc/names/imports.c-l"
 bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_diag_Diags *d);
@@ -10200,7 +10196,7 @@ static inline cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_mod
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l, size_t n);
 #line 156 "std/list.c-l"
 cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_reserve__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l, size_t n);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__char_p(char **p, size_t n);
 #line 122 "std/list.c-l"
     static inline cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_after_take__char_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap l);
@@ -10698,7 +10694,7 @@ cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_re
     l = cl_module_std_list_after_take___Bool__0__cl_module_std_heap_Heap(l);
     return l;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(_Bool));
 }
@@ -11905,7 +11901,7 @@ cl_module_std_list_List__char_p__0__cl_module_std_heap_Heap cl_module_std_list_r
     l = cl_module_std_list_set_cap__char_p__0__cl_module_std_heap_Heap(l, c);
     return l;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__char_p(char **p, size_t n) {
     if (n) memset(p, 0, n * sizeof(char *));
 }
@@ -32958,8 +32954,8 @@ void cl_module_types_array_arg_check(cl_module_types_Typer *w, cl_module_ast_Nod
     if (cl_module_types_is_array(at) || at->len_from) {
         long long have = cl_module_types_written_len(cl_module_types_is_array(at) ? cl_module_types_real(at) : at->len_from);
         if (need >= 0 && have >= 0 && have < need) {
-            snprintf(msg, sizeof msg, "%s takes %s (at least %lld items): %s has %lld", fn,
-                     want.ptr, need, what, have);
+            snprintf(msg, sizeof msg, "%s takes %.*s (at least %lld items): %s has %lld", fn,
+                     (int)want.len, want.ptr, need, what, have);
             cl_module_types_error_w(w, arg->first, msg);
         }
         {
@@ -32969,8 +32965,8 @@ void cl_module_types_array_arg_check(cl_module_types_Typer *w, cl_module_ast_Nod
 return; }
     }
     if (cl_module_types_is_slice(at)) {
-        snprintf(msg, sizeof msg, "%s takes %s: %s is a slice, its length is known only when it "
-                 "runs (make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        snprintf(msg, sizeof msg, "%s takes %.*s: %s is a slice, its length is known only when it "
+                 "runs (make %s take a slice: int[..])", fn, (int)want.len, want.ptr, what, fn);
         cl_module_types_error_w(w, arg->first, msg);
         {
 #line 155 "clc/types/length.c-l"
@@ -32979,13 +32975,14 @@ return; }
 return; }
     }
     if (at->kind == cl_module_types_TY_POINTER && !cl_module_types_is_function_pointer(at)) {
-        snprintf(msg, sizeof msg, "%s takes %s: %s is a pointer, clc can't tell how many items it "
-                 "has (give an array, or make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        snprintf(msg, sizeof msg, "%s takes %.*s: %s is a pointer, clc can't tell how many items it "
+                 "has (give an array, or make %s take a slice: int[..])", fn, (int)want.len, want.ptr, what,
+                 fn);
         cl_module_types_error_w(w, arg->first, msg);
     }
 #line 155 "clc/types/length.c-l"
           want = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(want);
-#line 176 "clc/types/length.c-l"
+#line 177 "clc/types/length.c-l"
 
 }
 #line 53 "clc/types/print.c-l"
@@ -37550,7 +37547,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
                             cl_module_std_str_Str c_module);
 #line 238 "std/list.c-l"
 cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_resize__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l, size_t n);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_program_File_p(cl_module_program_File **p, size_t n);
 #line 122 "std/list.c-l"
     static inline cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l);
@@ -38209,7 +38206,7 @@ cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl
     l = cl_module_std_list_after_take__cl_module_program_File_p__0__cl_module_std_heap_Heap(l);
     return l;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_program_File_p(cl_module_program_File **p, size_t n) {
     if (n) memset(p, 0, n * sizeof(cl_module_program_File *));
 }
@@ -39286,13 +39283,13 @@ static inline size_t cl_module_std_list_cap__cl_module_emit_Emitter__0__cl_modul
 static inline size_t cl_module_std_list_cap__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l);
 #line 156 "std/list.c-l"
 cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l, size_t n);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_emit_Emitter(cl_module_emit_Emitter *p, size_t n);
 #line 122 "std/list.c-l"
     static inline cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap l);
 #line 156 "std/list.c-l"
 cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l, size_t n);
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap *p, size_t n);
 #line 122 "std/list.c-l"
     static inline cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap cl_module_std_list_after_take__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap l);
@@ -43537,7 +43534,7 @@ cl_module_std_list_List__cl_module_emit_Emitter__0__cl_module_std_heap_Heap cl_m
     l = cl_module_std_list_set_cap__cl_module_emit_Emitter__0__cl_module_std_heap_Heap(l, c);
     return l;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_emit_Emitter(cl_module_emit_Emitter *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(cl_module_emit_Emitter));
 }
@@ -43563,7 +43560,7 @@ cl_module_std_list_List__cl_module_std_list_List__cl_module_emit_Elem__0__cl_mod
     l = cl_module_std_list_set_cap__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap__0__cl_module_std_heap_Heap(l, c);
     return l;
 }
-#line 89 "std/mem.c-l"
+#line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero__cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(cl_module_std_list_List__cl_module_emit_Elem__0__cl_module_std_heap_Heap));
 }

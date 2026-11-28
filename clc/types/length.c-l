@@ -157,21 +157,22 @@ void array_arg_check(Typer *w, ast.Node *callee, ast.Node *arg, const Type *para
     if (is_array(at) || at.len_from) {
         long long have = written_len(is_array(at) ? real(at) : at.len_from);
         if (need >= 0 && have >= 0 && have < need) {
-            snprintf(msg, sizeof msg, "%s takes %s (at least %lld items): %s has %lld", fn,
-                     want.ptr, need, what, have);
+            snprintf(msg, sizeof msg, "%s takes %.*s (at least %lld items): %s has %lld", fn,
+                     (int)want.len, want.ptr, need, what, have);
             error_w(w, arg.first, msg);
         }
         return;
     }
     if (is_slice(at)) {
-        snprintf(msg, sizeof msg, "%s takes %s: %s is a slice, its length is known only when it "
-                 "runs (make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        snprintf(msg, sizeof msg, "%s takes %.*s: %s is a slice, its length is known only when it "
+                 "runs (make %s take a slice: int[..])", fn, (int)want.len, want.ptr, what, fn);
         error_w(w, arg.first, msg);
         return;
     }
     if (at.kind == TY_POINTER && !is_function_pointer(at)) {
-        snprintf(msg, sizeof msg, "%s takes %s: %s is a pointer, clc can't tell how many items it "
-                 "has (give an array, or make %s take a slice: int[..])", fn, want.ptr, what, fn);
+        snprintf(msg, sizeof msg, "%s takes %.*s: %s is a pointer, clc can't tell how many items it "
+                 "has (give an array, or make %s take a slice: int[..])", fn, (int)want.len, want.ptr, what,
+                 fn);
         error_w(w, arg.first, msg);
     }
 }

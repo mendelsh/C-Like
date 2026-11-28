@@ -51,6 +51,9 @@
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
+// (MSVC's intrinsics for CPUID, RDRAND, RDSEED; clang on Windows defines
+// _MSC_VER too, but its intrinsics need a target feature there: it
+// takes the asm.)
 
 enum Kind { FAST = 1, SECURE, PARANOID };
 
@@ -241,7 +244,7 @@ static {
         mem.set_zero(hw, 8);
     #if (defined(__x86_64__) && defined(__GNUC__)) || defined(_M_X64)
         unsigned leaf1_c, leaf7_b;           // (CPUID 1: ECX bit 30 RDRAND; 7: EBX bit 18 RDSEED)
-        #if defined(_MSC_VER)
+        #if defined(_MSC_VER) && !defined(__clang__)
         int info[4];
         __cpuidex(info, 1, 0);
         leaf1_c = (unsigned)info[2];
@@ -259,7 +262,7 @@ static {
             unsigned long long v = 0;
             unsigned char ok = 0;
             if (has_rdrand) {
-        #if defined(_MSC_VER)
+        #if defined(_MSC_VER) && !defined(__clang__)
                 ok = (unsigned char)_rdrand64_step(&v);
         #else
                 __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
@@ -268,7 +271,7 @@ static {
             }
             if (has_rdseed) {
                 ok = 0;
-        #if defined(_MSC_VER)
+        #if defined(_MSC_VER) && !defined(__clang__)
                 ok = (unsigned char)_rdseed64_step(&v);
         #else
                 __asm__ volatile("rdseed %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
