@@ -5,7 +5,12 @@
 // a primitive's material in each), the KHR_materials_* ones (ior,
 // dispersion, specular, clearcoat, transmission, volume, sheen,
 // iridescence, anisotropy, diffuse transmission, specular-glossiness: a
-// material with each, another with none: their defaults). The errors.
+// material with each, another with none: their defaults),
+// KHR_node_visibility (a hidden node hides its child), KHR_xmp_json_ld
+// (packets of the scene and a node), KHR_animation_pointer (a material's
+// color, a clearcoat factor, a texture transform's offset inside the
+// clearcoat, a light's intensity, a node's rotation and visible; one into
+// extras: the report). The errors.
 #import std/gltf
 #import std/str
 #import std/vec
@@ -51,7 +56,16 @@ gltf.Model make(const char *text) {
              "  {\"bufferView\": 0, \"byteOffset\": 60, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n"
              "  {\"bufferView\": 0, \"byteOffset\": 92, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"},\n"
              "  {\"bufferView\": 0, \"byteOffset\": 116, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
-             "  {\"bufferView\": 0, \"byteOffset\": 116, \"componentType\": 5126, \"count\": 1, \"type\": \"SCALAR\"}],\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 116, \"componentType\": 5126, \"count\": 1, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 124, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 132, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 164, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 172, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC2\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 188, \"componentType\": 5121, \"count\": 2, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 192, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 200, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 132, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"},\n"
+             "  {\"bufferView\": 0, \"byteOffset\": 232, \"componentType\": 5121, \"count\": 2, \"type\": \"SCALAR\"}],\n"
              "%s}", used, (int)b64.len, b64.ptr, used, text);
     return gltf.read(((const uint8_t *)json)[0..strlen(json)], NULL);
 }
@@ -62,19 +76,50 @@ int main(void) {
     float turns[8] = {0, 0, 0, 1, 0, 0, 0.7071068f, 0.7071068f};       // the second 90 degrees about z
     float sizes[6] = {1, 1, 1, 2, 2, 2};
     float ids[2] = {7, 8};
+    float times[2] = {0, 1};
+    float colors[8] = {1, 0, 0, 1, 0, 0, 1, 1};
+    float coats[2] = {0, 1};
+    float offsets[4] = {0, 0, 0.5f, 0.25f};
+    uint8_t shown[2] = {1, 0};
+    float powers[2] = {40, 80};
+    float spins[8] = {0, 0, 0, 1, 0, 0, 1, 0};
+    uint8_t appear[2] = {0, 1};
     put(pos, sizeof pos);
     put(moves, sizeof moves);
     put(turns, sizeof turns);
     put(sizes, sizeof sizes);
     put(ids, sizeof ids);
+    put(times, sizeof times);
+    put(colors, sizeof colors);
+    put(coats, sizeof coats);
+    put(offsets, sizeof offsets);
+    put(shown, sizeof shown);
+    put(powers, sizeof powers);
+    put(spins, sizeof spins);
+    put(appear, sizeof appear);
     const char *text =
-        "\"extensionsUsed\": [\"KHR_lights_punctual\", \"EXT_mesh_gpu_instancing\", \"KHR_materials_variants\"],\n"
+        "\"extensionsUsed\": [\"KHR_lights_punctual\", \"EXT_mesh_gpu_instancing\", \"KHR_materials_variants\",\n"
+        "  \"KHR_node_visibility\", \"KHR_xmp_json_ld\", \"KHR_animation_pointer\"],\n"
         "\"extensionsRequired\": [\"EXT_mesh_gpu_instancing\"],\n"
         "\"extensions\": {\"KHR_lights_punctual\": {\"lights\": [\n"
         "    {\"type\": \"directional\", \"color\": [1, 0.9, 0.8], \"intensity\": 3},\n"
         "    {\"name\": \"bulb\", \"type\": \"point\", \"intensity\": 40, \"range\": 12},\n"
         "    {\"type\": \"spot\", \"spot\": {\"innerConeAngle\": 0.2}}]},\n"
-        "  \"KHR_materials_variants\": {\"variants\": [{\"name\": \"red\"}, {\"name\": \"blue\"}]}},\n"
+        "  \"KHR_materials_variants\": {\"variants\": [{\"name\": \"red\"}, {\"name\": \"blue\"}]},\n"
+        "  \"KHR_xmp_json_ld\": {\"packets\": [{\"@context\": {\"dc\": \"http://purl.org/dc/elements/1.1/\"},\n"
+        "    \"dc:title\": \"a test\"}, {\"@context\": {}, \"dc:creator\": \"c-like\"}]}},\n"
+        "\"animations\": [{\"samplers\": [{\"input\": 6, \"output\": 7}, {\"input\": 6, \"output\": 8}, {\"input\": 6, \"output\": 9},\n"
+        "    {\"input\": 6, \"output\": 10, \"interpolation\": \"STEP\"}, {\"input\": 6, \"output\": 11}, {\"input\": 6, \"output\": 12},\n"
+        "    {\"input\": 6, \"output\": 14, \"interpolation\": \"STEP\"}],\n"
+        "  \"channels\": [\n"
+        "    {\"sampler\": 0, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/materials/3/pbrMetallicRoughness/baseColorFactor\"}}}},\n"
+        "    {\"sampler\": 1, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/materials/3/extensions/KHR_materials_clearcoat/clearcoatFactor\"}}}},\n"
+        "    {\"sampler\": 2, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/materials/3/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/offset\"}}}},\n"
+        "    {\"sampler\": 3, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/nodes/1/extensions/KHR_node_visibility/visible\"}}}},\n"
+        "    {\"sampler\": 4, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/extensions/KHR_lights_punctual/lights/1/intensity\"}}}},\n"
+        "    {\"sampler\": 5, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/nodes/1/rotation\"}}}},\n"
+        "    {\"sampler\": 6, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/nodes/0/extensions/KHR_node_visibility/visible\"}}}},\n"
+        "    {\"sampler\": 1, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/materials/3/extras/glow\"}}}}]}],\n"
         "\"materials\": [{\"name\": \"plain\"}, {\"name\": \"red\"}, {\"name\": \"blue\"},\n"
         "  {\"name\": \"all\", \"extensions\": {\"KHR_materials_ior\": {\"ior\": 1.4},\n"
         "    \"KHR_materials_dispersion\": {\"dispersion\": 0.1},\n"
@@ -92,10 +137,12 @@ int main(void) {
         "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0,\n"
         "  \"extensions\": {\"KHR_materials_variants\": {\"mappings\": [{\"material\": 1, \"variants\": [0]},\n"
         "    {\"material\": 2, \"variants\": [1]}]}}}]}],\n"
-        "\"nodes\": [{\"mesh\": 0, \"translation\": [0, 100, 0], \"extensions\": {\"EXT_mesh_gpu_instancing\":\n"
-        "    {\"attributes\": {\"TRANSLATION\": 1, \"ROTATION\": 2, \"SCALE\": 3, \"_ID\": 4}}}},\n"
-        "  {\"rotation\": [-0.7071068, 0, 0, 0.7071068], \"extensions\": {\"KHR_lights_punctual\": {\"light\": 0}}}],\n"
-        "\"scenes\": [{\"nodes\": [0, 1]}]";
+        "\"nodes\": [{\"mesh\": 0, \"translation\": [0, 100, 0], \"children\": [2], \"extensions\": {\"EXT_mesh_gpu_instancing\":\n"
+        "    {\"attributes\": {\"TRANSLATION\": 1, \"ROTATION\": 2, \"SCALE\": 3, \"_ID\": 4}},\n"
+        "    \"KHR_node_visibility\": {\"visible\": false}, \"KHR_xmp_json_ld\": {\"packet\": 1}}},\n"
+        "  {\"rotation\": [-0.7071068, 0, 0, 0.7071068], \"extensions\": {\"KHR_lights_punctual\": {\"light\": 0}}},\n"
+        "  {\"mesh\": 0}],\n"
+        "\"scenes\": [{\"nodes\": [0, 1], \"extensions\": {\"KHR_xmp_json_ld\": {\"packet\": 0}}}]";
     gltf.Model m = make(text);
     if (!m.ok) {
         printf("%s\n", m.why);
@@ -144,6 +191,30 @@ int main(void) {
                t.diffuse_transmission.on, t.diffuse_transmission.factor, t.diffuse_transmission.color.x,
                t.spec_gloss.on, t.spec_gloss.diffuse.x, t.spec_gloss.glossiness);
     }
+    // KHR_node_visibility: node 0 hidden, so is its child (node 2)
+    printf("visible: node 0 %d (shown %d), node 2 %d (shown %d); draws:", m.nodes[0].visible, m.nodes[0].shown,
+           m.nodes[2].visible, m.nodes[2].shown);
+    for (size_t i = 0; i < m.draws.len; i++) printf(" node %d %s", m.draws[i].node, m.draws[i].visible ? "shown" : "hidden");
+    printf("\n");
+    // KHR_xmp_json_ld
+    str.Str title = gltf.xmp_of(&m, m.scenes[0].json).get("dc:title").string("");
+    str.Str who = gltf.xmp_of(&m, m.nodes[0].json).get("dc:creator").string("");
+    printf("xmp: the scene's title \"%.*s\", node 0's creator \"%.*s\", node 1's packet %s\n", (int)title.len, title.ptr,
+           (int)who.len, who.ptr, gltf.xmp_of(&m, m.nodes[1].json) ? "some" : "none");
+    // KHR_animation_pointer
+    gltf.Animation *an = &m.animations[0];
+    printf("pointers: %zu channels (one into extras read past)\n", an.channels.len);
+    float at[3] = {0, 0.5f, 1};
+    for (int i = 0; i < 3; i++) {
+        gltf.animate(&m, 0, at[i]);
+        gltf.Material *t = &m.materials[3];
+        printf("  t %g: base %.2f %.2f %.2f, clearcoat %.2f, its normal texture's offset %.3f %.3f (transform %d), "
+               "light 1 %g, node 1 rotation z %.3f visible %d, node 0 visible %d: draw 0 %s\n", at[i],
+               t.base_color.x, t.base_color.y, t.base_color.z, t.clearcoat.factor, t.clearcoat.normal_texture.offset.x,
+               t.clearcoat.normal_texture.offset.y, t.clearcoat.normal_texture.transformed, m.lights[1].intensity,
+               m.nodes[1].rotation.z + 0.0f, m.nodes[1].visible, m.nodes[0].visible,
+               m.draws[0].visible ? "shown" : "hidden");
+    }
     printf("report: \"%.*s\"\n", (int)m.report.len, m.report.ptr);
     m.free();
 
@@ -154,8 +225,11 @@ int main(void) {
         "  {\"mappings\": [{\"material\": 0, \"variants\": [0]}]}}}]}]",
         "\"nodes\": [{\"extensions\": {\"EXT_mesh_gpu_instancing\": {\"attributes\": {\"TRANSLATION\": 1, \"_ID\": 5}}}}]",
         "\"materials\": [{\"extensions\": {\"KHR_materials_clearcoat\": {\"clearcoatTexture\": {\"index\": 3}}}}]",
+        "\"nodes\": [{\"extensions\": {\"KHR_xmp_json_ld\": {\"packet\": 0}}}]",
+        "\"materials\": [{}], \"animations\": [{\"samplers\": [{\"input\": 6, \"output\": 13}], \"channels\": [{\"sampler\": 0,\n"
+        "  \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\": {\"pointer\": \"/materials/0/pbrMetallicRoughness/baseColorFactor\"}}}}]}]",
     };
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 7; i++) {
         gltf.Model e = make(bad[i]);
         printf("bad %d: %d %s\n", i, e.ok, e.why);
         e.free();

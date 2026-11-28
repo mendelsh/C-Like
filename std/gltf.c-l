@@ -39,7 +39,11 @@
 // normal): the corners at weights w. Extensions: gltf.reads_extension(e)
 // lists them; lights (m.lights, a node's light), instancing (a node's
 // instances), material variants (m.variants, gltf.material_for(p, v)),
-// the material ones (a material's specular, clearcoat, ...: each .on).
+// the material ones (a material's specular, clearcoat, ...: each .on),
+// node visibility (a node's visible and shown, a draw's visible), XMP
+// metadata (gltf.xmp_of), animation pointers (gltf.animate moves any
+// property the glTF Object Model lets change: a material's, a camera's, a
+// light's, a texture transform, ...).
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
@@ -144,6 +148,8 @@ struct Node {
     vec.mat4 world;
     float weights[..];           // its morph weights (or its mesh's; or empty)
     int light;                   // KHR_lights_punctual: into m.lights (-1: none)
+    bool visible;                // KHR_node_visibility: its own (true without it)
+    bool shown;                  // it and every parent visible (gltf.update keeps it)
     // EXT_mesh_gpu_instancing: its mesh drawn once per instance, each
     // placed by its matrix within the node (world @ instances[i]; empty:
     // once, as a plain node); every attribute (TRANSLATION, ROTATION,
@@ -345,7 +351,7 @@ struct Scene {
 enum Interp { STEP, LINEAR, CUBICSPLINE };
 
 /// What a channel moves on its node.
-enum Path { TRANSLATION, ROTATION, SCALE, WEIGHTS };
+enum Path { TRANSLATION, ROTATION, SCALE, WEIGHTS, POINTER };
 
 /// An animation's sampler: its key times (seconds, rising) and values,
 /// comps floats each (3 translation and scale, 4 rotation, the morph
@@ -360,9 +366,18 @@ struct Keys {
 
 /// One channel: keys (into its animation's) moving node's path.
 struct Channel {
-    int node;
+    int node;                    // (-1: a POINTER's)
     Path path;
     int keys;
+    // POINTER (KHR_animation_pointer): pointer, the property it names (any
+    // the glTF Object Model lets change: a material's factors, a texture
+    // transform, a camera's, a light's, a node's visible, ...) as found in
+    // m: comps floats at to, or the bool flag
+    str.Str pointer;
+    float *to;
+    bool *flag;
+    size_t comps;
+    bool rotation;               // (a node's rotation: slerped)
 };
 
 /// An animation: its channels, their keys, from start to end (seconds:
@@ -383,6 +398,7 @@ struct Draw {
     int node;
     vec.mat4 world;
     int skin;
+    bool visible;                // its node shown (KHR_node_visibility; gltf.update keeps it)
 };
 
 struct Model {
@@ -404,6 +420,7 @@ struct Model {
     Draw draws[..];              // the default scene's
     str.Str report;              // what it read past, a line each ("": nothing)
     const json.Value *json;      // the file's (asset, extras, extensions, ...)
+    const json.Value *xmp;       // KHR_xmp_json_ld: its packets (gltf.xmp_of)
     json.Doc doc;
     arena.Arena mem;
 };
@@ -1145,10 +1162,11 @@ static {
 
     // Node i's world matrix (and its children's), from its parent's.
     // (read_nodes checked: no cycles, at most MAX_DEPTH deep.)
-    void place_node(Model *m, size_t i, vec.mat4 parent) {
+    void place_node(Model *m, size_t i, vec.mat4 parent, bool shown) {
         Node *n = &m.nodes[i];
         n.world = parent @ n.local;
-        for (size_t k = 0; k < n.children.len; k++) place_node(m, (size_t)n.children[k], n.world);
+        n.shown = shown && n.visible;
+        for (size_t k = 0; k < n.children.len; k++) place_node(m, (size_t)n.children[k], n.world, n.shown);
     }
 
     #define MAX_DEPTH 1024
@@ -1157,7 +1175,7 @@ static {
     void draws_from(const Model *m, size_t i, [Draw]list.List *draws) {
         const Node *n = &m.nodes[i];
         if (n.mesh >= 0) {
-            Draw d = {n.mesh, (int)i, n.world, n.skin};
+            Draw d = {n.mesh, (int)i, n.world, n.skin, n.shown};
             draws.push(d);
         }
         for (size_t k = 0; k < n.children.len; k++) draws_from(m, (size_t)n.children[k], draws);
@@ -1222,6 +1240,7 @@ static {
             for (size_t k = 0; k < kids.count(); k++) ks[k] = (int)kids.at(k).integer(-1);
             n.children = ks[0..kids.count()];
             json.Value *ex = nj.get("extensions");
+            n.visible = ex.get("KHR_node_visibility").get("visible").boolean(true);
             n.light = (int)ex.get("KHR_lights_punctual").get("light").integer(-1);
             if (n.light < -1 || n.light >= (int)m.lights.len) {
                 fail(r, "a node's light that isn't there");
@@ -1288,6 +1307,25 @@ static {
         }
         m.nodes = ns[0..nn];
         update(m);
+    }
+
+    // KHR_xmp_json_ld: the packets, and each object's index into them.
+    void read_xmp(Reader *r) {
+        r.m.xmp = r.root.get("extensions").get("KHR_xmp_json_ld").get("packets");
+        size_t n = r.m.xmp.count();
+        const char *kinds[6] = {"scenes", "nodes", "meshes", "materials", "images", "animations"};
+        for (int k = -1; k < 6; k++) {
+            json.Value *objs = k < 0 ? NULL : r.root.get(str.from_c(kinds[k]));
+            size_t count = k < 0 ? 1 : objs.count();
+            for (size_t i = 0; i < count; i++) {
+                json.Value *x = k < 0 ? r.root.get("asset") : objs.at(i);
+                json.Value *pk = x.get("extensions").get("KHR_xmp_json_ld").get("packet");
+                if (pk && (pk.integer(-1) < 0 || (size_t)pk.integer(-1) >= n)) {
+                    fail(r, "an XMP packet (KHR_xmp_json_ld) that isn't there");
+                    return;
+                }
+            }
+        }
     }
 
     void read_lights(Reader *r) {
@@ -1409,6 +1447,177 @@ static {
         }
     }
 
+    // A material's texture by its name in a pointer (the tokens before
+    // /extensions/KHR_texture_transform/...), or NULL.
+    TextureRef *texture_named(Material *t, const str.Str w[..]) {
+        if (w.len == 1) {
+            if (str.eq(w[0], "normalTexture")) return &t.normal_texture;
+            if (str.eq(w[0], "occlusionTexture")) return &t.occlusion_texture;
+            if (str.eq(w[0], "emissiveTexture")) return &t.emissive_texture;
+        }
+        if (w.len == 2 && str.eq(w[0], "pbrMetallicRoughness")) {
+            if (str.eq(w[1], "baseColorTexture")) return &t.base_texture;
+            if (str.eq(w[1], "metallicRoughnessTexture")) return &t.metal_texture;
+        }
+        if (w.len == 3 && str.eq(w[0], "extensions")) {
+            str.Str e = w[1], n = w[2];
+            if (str.eq(e, "KHR_materials_anisotropy") && str.eq(n, "anisotropyTexture")) return &t.anisotropy.texture;
+            if (str.eq(e, "KHR_materials_clearcoat")) {
+                if (str.eq(n, "clearcoatTexture")) return &t.clearcoat.texture;
+                if (str.eq(n, "clearcoatRoughnessTexture")) return &t.clearcoat.roughness_texture;
+                if (str.eq(n, "clearcoatNormalTexture")) return &t.clearcoat.normal_texture;
+            }
+            if (str.eq(e, "KHR_materials_iridescence")) {
+                if (str.eq(n, "iridescenceTexture")) return &t.iridescence.texture;
+                if (str.eq(n, "iridescenceThicknessTexture")) return &t.iridescence.thickness_texture;
+            }
+            if (str.eq(e, "KHR_materials_sheen")) {
+                if (str.eq(n, "sheenColorTexture")) return &t.sheen.color_texture;
+                if (str.eq(n, "sheenRoughnessTexture")) return &t.sheen.roughness_texture;
+            }
+            if (str.eq(e, "KHR_materials_specular")) {
+                if (str.eq(n, "specularTexture")) return &t.specular.texture;
+                if (str.eq(n, "specularColorTexture")) return &t.specular.color_texture;
+            }
+            if (str.eq(e, "KHR_materials_transmission") && str.eq(n, "transmissionTexture")) return &t.transmission.texture;
+            if (str.eq(e, "KHR_materials_volume") && str.eq(n, "thicknessTexture")) return &t.volume.thickness_texture;
+            if (str.eq(e, "KHR_materials_diffuse_transmission")) {
+                if (str.eq(n, "diffuseTransmissionTexture")) return &t.diffuse_transmission.texture;
+                if (str.eq(n, "diffuseTransmissionColorTexture")) return &t.diffuse_transmission.color_texture;
+            }
+        }
+        return NULL;
+    }
+
+    // A material's extension factor by extension and name: its float and
+    // how many.
+    float *material_factor(Material *t, str.Str e, str.Str n, size_t *comps) {
+        *comps = 1;
+        #define FACTOR(ext, name, field, k) \
+            if (str.eq(e, ext) && str.eq(n, name)) { *comps = k; return (float *)&t.field; }
+        FACTOR("KHR_materials_anisotropy", "anisotropyRotation", anisotropy.rotation, 1)
+        FACTOR("KHR_materials_anisotropy", "anisotropyStrength", anisotropy.strength, 1)
+        FACTOR("KHR_materials_clearcoat", "clearcoatFactor", clearcoat.factor, 1)
+        FACTOR("KHR_materials_clearcoat", "clearcoatRoughnessFactor", clearcoat.roughness, 1)
+        FACTOR("KHR_materials_dispersion", "dispersion", dispersion, 1)
+        FACTOR("KHR_materials_emissive_strength", "emissiveStrength", emissive_strength, 1)
+        FACTOR("KHR_materials_ior", "ior", ior, 1)
+        FACTOR("KHR_materials_iridescence", "iridescenceFactor", iridescence.factor, 1)
+        FACTOR("KHR_materials_iridescence", "iridescenceIor", iridescence.ior, 1)
+        FACTOR("KHR_materials_iridescence", "iridescenceThicknessMaximum", iridescence.thickness_max, 1)
+        FACTOR("KHR_materials_iridescence", "iridescenceThicknessMinimum", iridescence.thickness_min, 1)
+        FACTOR("KHR_materials_sheen", "sheenColorFactor", sheen.color, 3)
+        FACTOR("KHR_materials_sheen", "sheenRoughnessFactor", sheen.roughness, 1)
+        FACTOR("KHR_materials_specular", "specularColorFactor", specular.color, 3)
+        FACTOR("KHR_materials_specular", "specularFactor", specular.factor, 1)
+        FACTOR("KHR_materials_transmission", "transmissionFactor", transmission.factor, 1)
+        FACTOR("KHR_materials_volume", "attenuationColor", volume.attenuation_color, 3)
+        FACTOR("KHR_materials_volume", "attenuationDistance", volume.attenuation_distance, 1)
+        FACTOR("KHR_materials_volume", "thicknessFactor", volume.thickness, 1)
+        FACTOR("KHR_materials_diffuse_transmission", "diffuseTransmissionFactor", diffuse_transmission.factor, 1)
+        FACTOR("KHR_materials_diffuse_transmission", "diffuseTransmissionColorFactor", diffuse_transmission.color, 3)
+        #undef FACTOR
+        return NULL;
+    }
+
+    // An index token (digits only), or -1.
+    long long index_of(str.Str t) {
+        if (!t.len || t.len > 9) return -1;
+        long long v = 0;
+        for (size_t i = 0; i < t.len; i++) {
+            if (t[i] < '0' || t[i] > '9') return -1;
+            v = v * 10 + (t[i] - '0');
+        }
+        return v;
+    }
+
+    // Channel c's pointer (KHR_animation_pointer) as found in m: c.to and
+    // c.comps (or c.flag). false: not a property std/gltf has.
+    bool resolve(Model *m, Channel *c) {
+        str.Str p = c.pointer, w[12];
+        size_t n = 0;
+        if (!p.len || p[0] != '/') return false;
+        size_t at = 1;
+        while (n < 12) {                         // its tokens (glTF's names have no ~ escapes)
+            size_t end = at;
+            while (end < p.len && p[end] != '/') end++;
+            w[n++] = p[at..end];
+            if (end >= p.len) break;
+            at = end + 1;
+        }
+        if (n < 2) return false;
+        long long i = index_of(w[1]);
+        c.comps = 1;
+        if (str.eq(w[0], "nodes") && i >= 0 && (size_t)i < m.nodes.len) {
+            Node *x = &m.nodes[(size_t)i];
+            if (n == 3 && str.eq(w[2], "translation")) { c.to = (float *)&x.translation; c.comps = 3; return !x.has_matrix; }
+            if (n == 3 && str.eq(w[2], "rotation")) { c.to = (float *)&x.rotation; c.comps = 4; c.rotation = true; return !x.has_matrix; }
+            if (n == 3 && str.eq(w[2], "scale")) { c.to = (float *)&x.scale; c.comps = 3; return !x.has_matrix; }
+            if (n == 3 && str.eq(w[2], "weights") && x.weights.len) { c.to = x.weights.ptr; c.comps = x.weights.len; return true; }
+            long long k = n == 4 ? index_of(w[3]) : -1;
+            if (n == 4 && str.eq(w[2], "weights") && k >= 0 && (size_t)k < x.weights.len) { c.to = &x.weights[(size_t)k]; return true; }
+            if (n == 5 && str.eq(w[2], "extensions") && str.eq(w[3], "KHR_node_visibility") && str.eq(w[4], "visible")) {
+                c.flag = &x.visible;
+                return true;
+            }
+            return false;
+        }
+        if (str.eq(w[0], "materials") && i >= 0 && (size_t)i < m.materials.len) {
+            Material *t = &m.materials[(size_t)i];
+            if (n == 3 && str.eq(w[2], "alphaCutoff")) { c.to = &t.alpha_cutoff; return true; }
+            if (n == 3 && str.eq(w[2], "emissiveFactor")) { c.to = (float *)&t.emissive; c.comps = 3; return true; }
+            if (n == 4 && str.eq(w[2], "normalTexture") && str.eq(w[3], "scale")) { c.to = &t.normal_scale; return true; }
+            if (n == 4 && str.eq(w[2], "occlusionTexture") && str.eq(w[3], "strength")) { c.to = &t.occlusion; return true; }
+            if (n == 4 && str.eq(w[2], "pbrMetallicRoughness")) {
+                if (str.eq(w[3], "baseColorFactor")) { c.to = (float *)&t.base_color; c.comps = 4; return true; }
+                if (str.eq(w[3], "metallicFactor")) { c.to = &t.metallic; return true; }
+                if (str.eq(w[3], "roughnessFactor")) { c.to = &t.roughness; return true; }
+            }
+            if (n == 6 && str.eq(w[2], "extensions") && str.eq(w[3], "KHR_materials_clearcoat") &&
+                str.eq(w[4], "clearcoatNormalTexture") && str.eq(w[5], "scale")) {
+                c.to = &t.clearcoat.normal_scale;
+                return true;
+            }
+            if (n == 5 && str.eq(w[2], "extensions")) return (c.to = material_factor(t, w[3], w[4], &c.comps)) != NULL;
+            if (n >= 6 && str.eq(w[n - 3], "extensions") && str.eq(w[n - 2], "KHR_texture_transform")) {
+                TextureRef *tr = texture_named(t, w[2..n - 3]);
+                if (!tr) return false;
+                tr.transformed = true;           // (animated: its transform is used)
+                if (str.eq(w[n - 1], "offset")) { c.to = (float *)&tr.offset; c.comps = 2; return true; }
+                if (str.eq(w[n - 1], "rotation")) { c.to = &tr.rotation; return true; }
+                if (str.eq(w[n - 1], "scale")) { c.to = (float *)&tr.scale; c.comps = 2; return true; }
+            }
+            return false;
+        }
+        if (str.eq(w[0], "cameras") && i >= 0 && (size_t)i < m.cameras.len && n == 4) {
+            Camera *x = &m.cameras[(size_t)i];
+            if (str.eq(w[2], "perspective") && !x.ortho) {
+                if (str.eq(w[3], "yfov")) { c.to = &x.yfov; return true; }
+                if (str.eq(w[3], "aspectRatio")) { c.to = &x.aspect; return true; }
+                if (str.eq(w[3], "znear")) { c.to = &x.znear; return true; }
+                if (str.eq(w[3], "zfar")) { c.to = &x.zfar; return true; }
+            }
+            if (str.eq(w[2], "orthographic") && x.ortho) {
+                if (str.eq(w[3], "xmag")) { c.to = &x.xmag; return true; }
+                if (str.eq(w[3], "ymag")) { c.to = &x.ymag; return true; }
+                if (str.eq(w[3], "znear")) { c.to = &x.znear; return true; }
+                if (str.eq(w[3], "zfar")) { c.to = &x.zfar; return true; }
+            }
+            return false;
+        }
+        if (n >= 5 && str.eq(w[0], "extensions") && str.eq(w[1], "KHR_lights_punctual") && str.eq(w[2], "lights")) {
+            long long k = index_of(w[3]);
+            if (k < 0 || (size_t)k >= m.lights.len) return false;
+            Light *x = &m.lights[(size_t)k];
+            if (n == 5 && str.eq(w[4], "color")) { c.to = (float *)&x.color; c.comps = 3; return true; }
+            if (n == 5 && str.eq(w[4], "intensity")) { c.to = &x.intensity; return true; }
+            if (n == 5 && str.eq(w[4], "range")) { c.to = &x.range; return true; }
+            if (n == 6 && str.eq(w[4], "spot") && str.eq(w[5], "innerConeAngle")) { c.to = &x.inner_cone; return true; }
+            if (n == 6 && str.eq(w[4], "spot") && str.eq(w[5], "outerConeAngle")) { c.to = &x.outer_cone; return true; }
+        }
+        return false;
+    }
+
     void read_animations(Reader *r) {
         Model *m = r.m;
         json.Value *anims = r.root.get("animations");
@@ -1460,10 +1669,24 @@ static {
                     fail(r, "an animation channel's sampler or node that isn't there");
                     return;
                 }
+                if (str.eq(path, "pointer")) {   // KHR_animation_pointer
+                    Channel c = {-1, POINTER, (int)smp};
+                    c.pointer = keep(r, tj.get("extensions").get("KHR_animation_pointer").get("pointer").string(""));
+                    if (!resolve(m, &c)) {
+                        note(r, "animation pointers to properties std/gltf doesn't have (extras, ...): not applied");
+                        continue;
+                    }
+                    if (ks[smp].comps != c.comps) {
+                        fail(r, "an animation pointer's values don't fit the property it names");
+                        return;
+                    }
+                    cs[nc++] = c;
+                    continue;
+                }
                 bool known = str.eq(path, "translation") || str.eq(path, "rotation") || str.eq(path, "scale") ||
                              str.eq(path, "weights");
-                if (node < 0 || !known) {        // (KHR_animation_pointer's, say)
-                    note(r, "animation channels with no node or another path (KHR_animation_pointer?)");
+                if (node < 0 || !known) {
+                    note(r, "animation channels with no node or a path glTF doesn't have: not applied");
                     continue;
                 }
                 Channel c = {(int)node, str.eq(path, "translation") ? TRANSLATION : str.eq(path, "rotation") ? ROTATION :
@@ -1566,8 +1789,9 @@ static {
 }
 
 /// m's nodes' matrices again from their translation, rotation and scale
-/// (a node with a matrix keeps it), then the world's (and m.draws'): after
-/// changing them (an animation's pose).
+/// (a node with a matrix keeps it), then the world's (and m.draws'), and
+/// what's shown (KHR_node_visibility: a node and all its parents
+/// visible): after changing them (an animation's pose).
 void update(Model *m) {
     for (size_t i = 0; i < m.nodes.len; i++) {
         Node *n = &m.nodes[i];
@@ -1576,9 +1800,12 @@ void update(Model *m) {
         }
     }
     for (size_t i = 0; i < m.nodes.len; i++) {
-        if (m.nodes[i].parent < 0) place_node(m, i, vec.identity());
+        if (m.nodes[i].parent < 0) place_node(m, i, vec.identity(), true);
     }
-    for (size_t i = 0; i < m.draws.len; i++) m.draws[i].world = m.nodes[(size_t)m.draws[i].node].world;
+    for (size_t i = 0; i < m.draws.len; i++) {
+        m.draws[i].world = m.nodes[(size_t)m.draws[i].node].world;
+        m.draws[i].visible = m.nodes[(size_t)m.draws[i].node].shown;
+    }
 }
 
 /// m posed by animation k at time t (seconds; before its start: its first
@@ -1590,9 +1817,18 @@ void animate(Model *m, int k, float t) {
     Animation *a = &m.animations[(size_t)k];
     for (size_t i = 0; i < a.channels.len; i++) {
         Channel *c = &a.channels[i];
-        Node *n = &m.nodes[(size_t)c.node];
         Keys *ks = &a.keys[(size_t)c.keys];
         float v[4];
+        if (c.path == POINTER) {
+            if (c.flag) {                        // (a bool: 0 false, else true)
+                sample(ks, t, v, false);
+                *c.flag = v[0] != 0;
+            } else {
+                sample(ks, t, c.to, c.rotation);
+            }
+            continue;
+        }
+        Node *n = &m.nodes[(size_t)c.node];
         if (c.path == WEIGHTS) {
             sample(ks, t, n.weights.ptr, false);
             continue;
@@ -1603,6 +1839,14 @@ void animate(Model *m, int k, float t) {
         if (c.path == SCALE) n.scale = (vec.vec3){v[0], v[1], v[2]};
     }
     update(m);
+}
+
+/// The XMP packet (KHR_xmp_json_ld: JSON-LD metadata) of object x (its
+/// .json: m.json.get("asset") for the whole file's, a node's, a mesh's,
+/// ...), or NULL.
+const json.Value *xmp_of(const Model *m, const json.Value *x) {
+    long long k = x.get("extensions").get("KHR_xmp_json_ld").get("packet").integer(-1);
+    return k < 0 ? NULL : m.xmp.at((size_t)k);
 }
 
 /// Primitive p's material in variant v (KHR_materials_variants: m.variants;
@@ -1730,6 +1974,9 @@ bool reads_extension(str.Str e) {
         "KHR_materials_anisotropy",
         "KHR_materials_diffuse_transmission",
         "KHR_materials_pbrSpecularGlossiness",
+        "KHR_node_visibility",
+        "KHR_xmp_json_ld",
+        "KHR_animation_pointer",
     };
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
         if (str.eq(e, str.from_c(known[i]))) return true;
@@ -1805,6 +2052,7 @@ Model read(const uint8_t bytes[..], const char *dir) {
     if (!r.failed) read_textures(&r);
     if (!r.failed) read_cameras(&r);
     if (!r.failed) read_lights(&r);
+    if (!r.failed) read_xmp(&r);
     if (!r.failed) read_nodes(&r);
     if (!r.failed) read_skins(&r);
     if (!r.failed) read_scenes(&r);

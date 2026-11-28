@@ -18,9 +18,18 @@ material all: ior 1.4, dispersion 0.1
   transmission 1: 0.9; volume 1: thickness 2, attenuation 3, 0.5 1 1
   sheen 1: 1 1 0, roughness 0.3; iridescence 1: 1, ior 1.3, 100 .. 500 nm
   anisotropy 1: 0.6, rotation 1; diffuse transmission 1: 0.25, color 1; spec-gloss 1: diffuse 1, glossiness 0.4
-report: ""
+visible: node 0 0 (shown 0), node 2 1 (shown 0); draws: node 0 hidden node 2 hidden
+xmp: the scene's title "a test", node 0's creator "c-like", node 1's packet none
+pointers: 7 channels (one into extras read past)
+  t 0: base 1.00 0.00 0.00, clearcoat 0.00, its normal texture's offset 0.000 0.000 (transform 1), light 1 40, node 1 rotation z 0.000 visible 1, node 0 visible 0: draw 0 hidden
+  t 0.5: base 0.50 0.00 0.50, clearcoat 0.50, its normal texture's offset 0.250 0.125 (transform 1), light 1 60, node 1 rotation z 0.707 visible 1, node 0 visible 0: draw 0 hidden
+  t 1: base 0.00 0.00 1.00, clearcoat 1.00, its normal texture's offset 0.500 0.250 (transform 1), light 1 80, node 1 rotation z 1.000 visible 0, node 0 visible 1: draw 0 shown
+report: "animation pointers to properties std/gltf doesn't have (extras, ...): not applied
+"
 bad 0: 0 gltf: a node's light that isn't there
 bad 1: 0 gltf: a light whose type isn't directional, point or spot
 bad 2: 0 gltf: a material variant mapping's variant that isn't there
 bad 3: 0 gltf: a node's instance attributes of different counts
 bad 4: 0 gltf: a material's texture that isn't there
+bad 5: 0 gltf: an XMP packet (KHR_xmp_json_ld) that isn't there
+bad 6: 0 gltf: an animation pointer's values don't fit the property it names
