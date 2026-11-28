@@ -27,6 +27,11 @@
 // or the model's white one; look: the rest of the material, its textures
 // with model.of(&g, model.FULL); material: its index, -1 none). An image it
 // can't decode is white, and m.report says why.
+//
+// Animated (std/gltf: gltf.animate moves g's nodes, and any property an
+// animation pointer names): model.update(&m, &g) after it gives the parts
+// their new matrices, whether they're shown (KHR_node_visibility: a hidden
+// part's p.visible false) and their material's factors.
 #module model
 
 #import std/gltf
@@ -65,6 +70,8 @@ struct Material {
 struct Part {
     gfx.Mesh mesh;
     vec.mat4 world;
+    bool visible;                // its node shown (model.update keeps it)
+    int draw;                    // its draw in g (g.draws)
     int material;
     vec.vec4 base_color;
     gpu.Texture base_texture;    // (the model's white one if it has none)
@@ -78,6 +85,22 @@ struct Model {
 };
 
 static {
+
+    // Part p's factors from its material gm (made, or changed by an
+    // animation).
+    void factors(Part *p, const gltf.Material *gm) {
+        Material *look = &p.look;
+        p.base_color = gm.base_color;
+        look.metallic = gm.metallic;
+        look.roughness = gm.roughness;
+        look.normal_scale = gm.normal_scale;
+        look.occlusion = gm.occlusion;
+        look.emissive = gm.emissive * gm.emissive_strength;
+        look.unlit = gm.unlit;
+        look.alpha = gm.alpha;
+        look.alpha_cutoff = gm.alpha_cutoff;
+        look.double_sided = gm.double_sided;
+    }
 
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
     // yet; made[n + k] read linear), or the stand-in none if it can't be.
@@ -148,9 +171,10 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
             part.mesh.color = p.color;
             part.mesh.index = p.index;
             part.world = g.draws[d].world;
+            part.visible = g.draws[d].visible;
+            part.draw = (int)d;
             part.material = p.material;
-            part.base_color = p.material >= 0 ? g.materials[(size_t)p.material].base_color :
-                                                (vec.vec4){1, 1, 1, 1};
+            part.base_color = (vec.vec4){1, 1, 1, 1};
             part.base_texture = white;
             Material *look = &part.look;
             *look = (Material){.normal_texture = flat, .metal_texture = white, .occlusion_texture = white,
@@ -169,15 +193,7 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                     }
                 }
                 part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white);
-                look.metallic = gm.metallic;
-                look.roughness = gm.roughness;
-                look.normal_scale = gm.normal_scale;
-                look.occlusion = gm.occlusion;
-                look.emissive = gm.emissive * gm.emissive_strength;
-                look.unlit = gm.unlit;
-                look.alpha = gm.alpha;
-                look.alpha_cutoff = gm.alpha_cutoff;
-                look.double_sided = gm.double_sided;
+                factors(&part, gm);
                 if (full) {
                     look.normal_texture = texture_of(&m, g, gm.normal_texture.texture, made, true, false, flat);
                     look.metal_texture = texture_of(&m, g, gm.metal_texture.texture, made, true, false, white);
@@ -190,6 +206,20 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
     }
     m.parts = parts;
     return m;
+}
+
+/// m as g is now (after gltf.animate, or a program's own changes to g's
+/// nodes and gltf.update): each part's world matrix, visible, and its
+/// material's factors (base color, metallic, roughness, emissive, ...;
+/// textures stay). g must be the one m was made from.
+void update(Model *m, const gltf.Model *g) {
+    for (size_t i = 0; i < m.parts.len; i++) {
+        Part *p = &m.parts[i];
+        if (p.draw < 0 || (size_t)p.draw >= g.draws.len) continue;
+        p.world = g.draws[(size_t)p.draw].world;
+        p.visible = g.draws[(size_t)p.draw].visible;
+        if (p.material >= 0 && (size_t)p.material < g.materials.len) factors(p, &g.materials[(size_t)p.material]);
+    }
 }
 
 /// Frees m (its meshes' copies on the GPU too; g's arrays stay g's).

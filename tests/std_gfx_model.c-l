@@ -4,7 +4,9 @@
 // material's base color), its parts (two, sharing one mesh: stored once),
 // their bounds, drawn into a picture where the nodes put them; base color
 // textures (a PNG in a data: URI, read nearest; an image that isn't one:
-// white, in m.report).
+// white, in m.report). Animated (model.update after gltf.animate): a
+// node's translation (its part moves), its child hidden by an animation
+// pointer (KHR_node_visibility), the material's base color by another.
 #import std/gltf
 #import std/gfx
 #import std/gfx/model
@@ -111,5 +113,46 @@ int main(void) {
     [vec.mat4]gfx.Transform both = m.parts[1].at(up);
     vec.vec4 o = both.matrix() @ (vec.vec4){0, 0, 0, 1};
     printf("part 1's origin, placed up: %g %g %g\n", o.x, o.y, o.z);
+
+    // animated: node 0 moves 0 -> 2 in x, its child node 1 (visible, then
+    // not: a STEP), the material's color red -> blue
+    const char *json3 =
+        "{\"asset\": {\"version\": \"2.0\"}, \"extensionsUsed\": [\"KHR_node_visibility\", \"KHR_animation_pointer\"],"
+        " \"buffers\": [{\"byteLength\": 104, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwEAAAA=\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 104}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 36, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 44, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 68, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 100, \"componentType\": 5121, \"count\": 2, \"type\": \"SCALAR\"}],"
+        " \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorFactor\": [1, 0, 0, 1]}}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0}]}],"
+        " \"nodes\": [{\"mesh\": 0, \"children\": [1]}, {\"mesh\": 0, \"translation\": [0, 1, 0]}],"
+        " \"scenes\": [{\"nodes\": [0]}],"
+        " \"animations\": [{\"samplers\": [{\"input\": 1, \"output\": 2}, {\"input\": 1, \"output\": 3},"
+        "   {\"input\": 1, \"output\": 4, \"interpolation\": \"STEP\"}],"
+        "  \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"translation\"}},"
+        "   {\"sampler\": 1, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\":"
+        "     {\"pointer\": \"/materials/0/pbrMetallicRoughness/baseColorFactor\"}}}},"
+        "   {\"sampler\": 2, \"target\": {\"path\": \"pointer\", \"extensions\": {\"KHR_animation_pointer\":"
+        "     {\"pointer\": \"/nodes/1/extensions/KHR_node_visibility/visible\"}}}}]}]}";
+    gltf.Model g3 = gltf.read(((const uint8_t *)json3)[0..strlen(json3)], NULL);
+    if (!g3.ok) printf("%s\n", g3.why);
+    model.Model m4 = model.of(&g3);
+    float times[2] = {0, 1};
+    for (int i = 0; i < 2; i++) {
+        gltf.animate(&g3, 0, times[i]);
+        model.update(&m4, &g3);
+        printf("animated, t %g:", times[i]);
+        for (size_t k = 0; k < m4.parts.len; k++) {
+            model.Part *p = &m4.parts[k];
+            vec.vec4 at = p.world @ (vec.vec4){0, 0, 0, 1};
+            printf(" part %zu at %g %g, %s, color %g %g %g;", k, at.x, at.y, p.visible ? "shown" : "hidden",
+                   p.base_color.x, p.base_color.y, p.base_color.z);
+        }
+        printf("\n");
+    }
+    m4.free();
+    g3.free();
     return 0;
 }

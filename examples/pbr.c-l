@@ -4,7 +4,8 @@
 // shadow on a floor, drawn in linear light past 1 (4 samples a pixel:
 // MSAA) and tone mapped onto the window. The camera circles it: drag
 // with the mouse's left button or use the arrow keys; + and - change the
-// exposure; Escape ends it.
+// exposure; a model with animations plays them (gltf.animate, then
+// model.update: N the next one); Escape ends it.
 //
 //     make examples && cd examples && ./pbr DamagedHelmet.glb   (./pbr x.glb 5: ends after 5 s)
 //
@@ -22,6 +23,7 @@
 #import std/time
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -81,7 +83,9 @@ int main(int argc, char **argv) {
 
     float a = 0.6f, b = 0.35f;
     int last_x = 0, last_y = 0, frames = 0;
-    uint64_t t0 = time.now_ns();
+    uint64_t t0 = time.now_ns(), began = t0;
+    int playing = 0;                                     // (its animation, if it has any)
+    if (g.animations.len) printf("%zu animations: N plays the next\n", g.animations.len);
     while (win.next() && !win.key(window.KEY_ESCAPE)) {
         if (end > 0 && time.since(t0) > end) break;
         if (win.key(window.KEY_LEFT)) a -= 0.03f;
@@ -90,6 +94,16 @@ int main(int argc, char **argv) {
         if (win.key(window.KEY_DOWN)) b -= 0.02f;
         if (win.key(window.KEY_EQUAL)) exposure *= 1.02f;
         if (win.key(window.KEY_MINUS)) exposure /= 1.02f;
+        if (win.pressed(window.KEY_N) && g.animations.len) {
+            playing = (playing + 1) % (int)g.animations.len;
+            began = time.now_ns();
+        }
+        if (g.animations.len) {                          // its pose now, looped
+            gltf.Animation *an = &g.animations[(size_t)playing];
+            double len = an.end - an.start;
+            gltf.animate(&g, playing, an.start + (float)(len > 0 ? fmod(time.since(began), len) : 0));
+            model.update(&m, &g);
+        }
         if (win.buttons & 1) {
             a += 0.01f * (float)(win.mouse_x - last_x);
             b += 0.01f * (float)(win.mouse_y - last_y);
@@ -104,7 +118,7 @@ int main(int argc, char **argv) {
         // linear light, then tone mapped onto the window
         bool ok = light.aim(&shadow, sun_l, mid, r * 1.6f);
         for (size_t i = 0; i < m.parts.len && ok; i++) {
-            ok = light.cast(&shadow, &m.parts[i].mesh, m.parts[i].at(place));
+            if (m.parts[i].visible) ok = light.cast(&shadow, &m.parts[i].mesh, m.parts[i].at(place));
         }
         gfx.Target hdr = pbr.begin(&frame, screen);
         ok = ok && hdr.tex.id &&
@@ -112,6 +126,7 @@ int main(int argc, char **argv) {
                                 white, white, white, shadow.map, shadow.to_map);
         for (size_t i = 0; i < m.parts.len && ok; i++) {
             model.Part *p = &m.parts[i];
+            if (!p.visible) continue;
             ok = gfx.draw_mesh_with(hdr, &p.mesh, &cam, p.at(place), pbr.shadowed, sun, sky, cam.pos,
                                     pbr.look_of(p), p.base_texture, p.look.normal_texture,
                                     p.look.metal_texture, p.look.occlusion_texture, p.look.emissive_texture,
