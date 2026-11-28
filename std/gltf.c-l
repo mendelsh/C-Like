@@ -32,14 +32,16 @@
 // them: the world matrices again); every scene's draws:
 // gltf.draws_of(&m, k). Animations: gltf.animate(&m, k, t) poses the
 // nodes at t seconds (m.animations[k].start .. end; STEP, LINEAR: slerp
-// for rotations, CUBICSPLINE), then updates them.
+// for rotations, CUBICSPLINE), then updates them. Skins: m.skins, a draw's
+// skin; gltf.joint_matrices(&m, k, J) at the pose, gltf.skin_matrix(p, i,
+// J) a corner's (its place in the world: that @ its pos).
 //
 // The file's JSON is kept: each object's .json is its own (extras, an
 // extension std/gltf doesn't read: n.json.get("extras")).
 //
 // Checked: a file that requires an extension std/gltf hasn't is refused;
 // an accessor or index past its data is an error (m.why). What it reads
-// past is listed in m.report, a line each: skins' joints, morph targets,
+// past is listed in m.report, a line each: morph targets,
 // animation channels it can't apply, extensions it uses. All of a Model is in its arena and
 // its JSON's: m.free() frees them.
 #module gltf
@@ -86,6 +88,8 @@ struct Primitive {
     vec.vec4 tangent[..];        // TANGENT: xyz, w the bitangent's sign
     vec.vec2 uv[..];             // TEXCOORD_0
     vec.vec4 color[..];          // COLOR_0
+    vec.vec4 joints[..];         // JOINTS_0: into its node's skin's joints
+    vec.vec4 joint_weights[..];  // WEIGHTS_0: how much each moves it
     uint32_t index[..];
     int material;                // into materials, or -1 (glTF's default)
     vec.vec3 lo, hi;             // its corners' bounds (pos's min and max)
@@ -195,6 +199,17 @@ struct Image {
     const json.Value *json;
 };
 
+/// A skin: its joints (nodes), the inverse bind matrix of each (from the
+/// model's space to the joint's, as it was bound; identity if the file has
+/// none), its skeleton's root node (or -1).
+struct Skin {
+    str.Str name;
+    int joints[..];
+    vec.mat4 inverse_binds[..];
+    int skeleton;
+    const json.Value *json;
+};
+
 /// A scene: its root nodes.
 struct Scene {
     str.Str name;
@@ -236,11 +251,14 @@ struct Animation {
     const json.Value *json;
 };
 
-/// A mesh to draw, and where (a scene's nodes with a mesh).
+/// A mesh to draw, and where (a scene's nodes with a mesh). With a skin
+/// (skin >= 0) its corners are placed by their joints (gltf.skin_matrix:
+/// in the world already), not by world.
 struct Draw {
     int mesh;
     int node;
     vec.mat4 world;
+    int skin;
 };
 
 struct Model {
@@ -255,6 +273,7 @@ struct Model {
     Image images[..];
     Scene scenes[..];
     Animation animations[..];
+    Skin skins[..];
     int scene;                   // the default one (-1: none: every root node)
     Draw draws[..];              // the default scene's
     str.Str report;              // what it read past, a line each ("": nothing)
@@ -712,6 +731,14 @@ static {
                     if (str.eq(name, "NORMAL")) p.normal = ((vec.vec3 *)f.ptr)[0..n];
                     if (str.eq(name, "TANGENT")) p.tangent = ((vec.vec4 *)f.ptr)[0..n];
                     if (str.eq(name, "TEXCOORD_0")) p.uv = ((vec.vec2 *)f.ptr)[0..n];
+                    if (str.eq(name, "JOINTS_0") || str.eq(name, "WEIGHTS_0")) {
+                        if (comps != 4) {
+                            fail(r, "a primitive's JOINTS_0 or WEIGHTS_0 isn't a VEC4");
+                            return;
+                        }
+                        if (str.eq(name, "JOINTS_0")) p.joints = ((vec.vec4 *)f.ptr)[0..n];
+                        else p.joint_weights = ((vec.vec4 *)f.ptr)[0..n];
+                    }
                     if (str.eq(name, "COLOR_0")) {
                         if (comps != 3 && comps != 4) {
                             fail(r, "a primitive's COLOR_0 isn't a VEC3 or VEC4");
@@ -892,7 +919,7 @@ static {
     void draws_from(const Model *m, size_t i, [Draw]list.List *draws) {
         const Node *n = &m.nodes[i];
         if (n.mesh >= 0) {
-            Draw d = {n.mesh, (int)i, n.world};
+            Draw d = {n.mesh, (int)i, n.world, n.skin};
             draws.push(d);
         }
         for (size_t k = 0; k < n.children.len; k++) draws_from(m, (size_t)n.children[k], draws);
@@ -1001,6 +1028,71 @@ static {
             c.ymag = (float)p.get("ymag").number(0);
         }
         r.m.cameras = cs[0..cams.count()];
+    }
+
+    void read_skins(Reader *r) {
+        Model *m = r.m;
+        json.Value *skins = r.root.get("skins");
+        Skin *ks = alloc(r, skins.count() * sizeof(Skin));
+        if (!ks) return;
+        for (size_t i = 0; i < skins.count() && !r.failed; i++) {
+            json.Value *sj = skins.at(i), *joints = sj.get("joints");
+            Skin *k = &ks[i];
+            k.name = keep(r, sj.get("name").string(""));
+            k.json = sj;
+            k.skeleton = (int)sj.get("skeleton").integer(-1);
+            size_t nj = joints.count();
+            int *js = alloc(r, nj * sizeof(int));
+            if (!js) return;
+            for (size_t j = 0; j < nj; j++) {
+                long long x = joints.at(j).integer(-1);
+                if (x < 0 || (size_t)x >= m.nodes.len) {
+                    fail(r, "a skin's joint that isn't there");
+                    return;
+                }
+                js[j] = (int)x;
+            }
+            if (!nj || k.skeleton < -1 || k.skeleton >= (int)m.nodes.len) {
+                fail(r, "a skin with no joints, or its skeleton not there");
+                return;
+            }
+            k.joints = js[0..nj];
+            if (sj.get("inverseBindMatrices")) {
+                float f[..];
+                size_t n;
+                if (!floats(r, sj.get("inverseBindMatrices").integer(-1), 16, &f, &n, NULL)) return;
+                if (n < nj) {
+                    fail(r, "a skin with fewer inverse bind matrices than joints");
+                    return;
+                }
+                k.inverse_binds = ((vec.mat4 *)f.ptr)[0..nj];
+            } else {
+                vec.mat4 *ib = alloc(r, nj * sizeof(vec.mat4));
+                if (!ib) return;
+                for (size_t j = 0; j < nj; j++) ib[j] = vec.identity();
+                k.inverse_binds = ib[0..nj];
+            }
+        }
+        m.skins = ks[0..skins.count()];
+        for (size_t i = 0; i < m.nodes.len; i++) {   // a skinned mesh's joints are its skin's
+            Node *n = &m.nodes[i];
+            if (n.skin < 0 || n.mesh < 0) continue;
+            size_t nj = m.skins[(size_t)n.skin].joints.len;
+            Mesh *mesh = &m.meshes[(size_t)n.mesh];
+            for (size_t k = 0; k < mesh.parts.len; k++) {
+                Primitive *p = &mesh.parts[k];
+                for (size_t a = 0; a < p.attributes.len; a++) {
+                    if (!str.starts_with(p.attributes[a].name, "JOINTS_")) continue;
+                    float v[..] = p.attributes[a].values;
+                    for (size_t j = 0; j < v.len; j++) {
+                        if (v[j] < 0 || v[j] >= (float)nj) {
+                            fail(r, "a corner's joint past its skin's joints");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     void read_animations(Reader *r) {
@@ -1199,6 +1291,54 @@ void animate(Model *m, int k, float t) {
     update(m);
 }
 
+/// Skin k's joint matrices at m's pose into out (each joint's world matrix
+/// times its inverse bind matrix: from the model's space as bound to the
+/// world as posed): how many (its joints, at most out.len).
+size_t joint_matrices(const Model *m, int k, vec.mat4 out[..]) {
+    if (k < 0 || k >= (int)m.skins.len) return 0;
+    const Skin *s = &m.skins[(size_t)k];
+    size_t n = s.joints.len < out.len ? s.joints.len : out.len;
+    for (size_t j = 0; j < n; j++) out[j] = m.nodes[(size_t)s.joints[j]].world @ s.inverse_binds[j];
+    return n;
+}
+
+/// Corner i's skin matrix: its joints' matrices J (gltf.joint_matrices)
+/// blended by its weights (JOINTS_0 / WEIGHTS_0, and _1 ... if it has
+/// more). Its place in the world: skin_matrix(p, i, J) @ (pos, 1); its
+/// normal: the matrix's upper 3 x 3 (no shear in a skin: then made unit).
+vec.mat4 skin_matrix(const Primitive *p, size_t i, const vec.mat4 J[..]) {
+    vec.mat4 s = {};
+    float total = 0;
+    for (int set = 0; set < 8; set++) {
+        float j4[4], w4[4];
+        if (set == 0) {
+            if (i >= p.joints.len || i >= p.joint_weights.len) break;
+            for (int c = 0; c < 4; c++) {
+                j4[c] = p.joints[i][c];
+                w4[c] = p.joint_weights[i][c];
+            }
+        } else {
+            char jn[16], wn[16];
+            snprintf(jn, sizeof jn, "JOINTS_%d", set);
+            snprintf(wn, sizeof wn, "WEIGHTS_%d", set);
+            Attribute *ja = attribute(p, jn), *wa = attribute(p, wn);
+            if (!ja || !wa || ja.comps != 4 || wa.comps != 4) break;
+            for (int c = 0; c < 4; c++) {
+                j4[c] = ja.values[i * 4 + (size_t)c];
+                w4[c] = wa.values[i * 4 + (size_t)c];
+            }
+        }
+        for (int c = 0; c < 4; c++) {
+            size_t j = (size_t)j4[c];
+            if (w4[c] == 0 || j >= J.len) continue;
+            s = s + J[j] * w4[c];
+            total += w4[c];
+        }
+    }
+    if (total == 0) return vec.identity();       // (no joints: not moved)
+    return s;
+}
+
 /// Scene k's meshes to draw, and where (k -1: every root node's), in m's
 /// arena (a new array each call). Empty if k isn't one (or no memory).
 Draw[..] draws_of(Model *m, int k) {
@@ -1297,13 +1437,13 @@ Model read(const uint8_t bytes[..], const char *dir) {
         snprintf(msg, sizeof msg, "the extension %.*s", (int)(e.len < 80 ? e.len : 80), e.ptr);
         note(&r, msg);
     }
-    if (r.root.get("skins").count()) note(&r, "skins (their joints)");
     read_buffers(&r);
     if (!r.failed) read_meshes(&r);
     if (!r.failed) read_materials(&r);
     if (!r.failed) read_textures(&r);
     if (!r.failed) read_cameras(&r);
     if (!r.failed) read_nodes(&r);
+    if (!r.failed) read_skins(&r);
     if (!r.failed) read_scenes(&r);
     if (!r.failed) read_animations(&r);
     if (!r.failed) m.report = keep(&r, r.report);
