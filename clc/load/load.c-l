@@ -193,11 +193,14 @@ static {
         }
         bool has_real = os.real_path(found, &real);
         bool has_base = os.real_path(base.len ? base : ".", &rbase);
-        str.Str root = prog.root_real;
+        str.Str root = prog.root_real, home = prog.home;
         str.Str rel = {};
         bool has_rel = false;
-        if (has_real && root.len && str.starts_with(real, root) && real.len > root.len &&
-            real[root.len] == '/') {
+        if (has_real && in_std(prog, real)) {            // clc's std: std_... wherever the
+            rel = real[home.len + 1..];                  // project is (clc knows std_gpu's names)
+            has_rel = true;
+        } else if (has_real && root.len && str.starts_with(real, root) && real.len > root.len &&
+                   real[root.len] == '/') {
             rel = real[root.len + 1..];                  // in the project
             has_rel = true;
         } else if (has_real && has_base && str.starts_with(real, rbase) &&
