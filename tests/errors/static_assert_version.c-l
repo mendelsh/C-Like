@@ -1,0 +1,9 @@
+// A generic's _Static_assert(0, ...) in the branch its T takes: clc says
+// it at the use, the assertion noted (f(3)'s copy is fine).
+#import std/type
+[T] int f(T x) {
+    if (type.kind(T, union)) { _Static_assert(0, "f: no unions, " "please"); }
+    return 0;
+}
+union U { int i; };
+int main(void) { U u = {}; return f(3) + f(u); }

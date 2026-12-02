@@ -1,0 +1,9 @@
+// hash.of of a struct holding a union: std/hash's _Static_assert for a
+// union, said by clc at the program's use (not by C, in std/hash).
+#import std/hash
+union num { int i; float f; };
+struct box { union num n; };
+int main(void) {
+    struct box b = {{1}};
+    return (int)hash.of(&b);
+}

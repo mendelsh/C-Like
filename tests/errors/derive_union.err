@@ -1,0 +1,1 @@
+tests/errors/derive_union.c-l:8:26: error: hash.of / hash.eq: a union can't be hashed (which of its fields is in use?): give your own functions instead

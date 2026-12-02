@@ -1173,6 +1173,7 @@ static {
             type_visit(w, n.kids[0]);
             break;
         case ast.DECL: {
+            if (!w.print && !w.in_generic && assert_fails(w, n)) return;
             // in C a name is known right after its declarator, so add first
             TyDecl d;
             if (read_decl_resolved(w.f, n.first, n.last + 1, &d)) {
@@ -1381,6 +1382,42 @@ static {
         return true;
     }
 
+    // _Static_assert(0, "why") (or static_assert, false) in code clc
+    // keeps (a version's branch for its T: std/hash's for a union): clc
+    // says why, at the version's use (the program's), the assertion noted
+    // if it's the program's too. false: n isn't one.
+    bool assert_fails(Typer *w, ast.Node *n) {
+        const text.Token t[..] = w.toks;
+        size_t i = n.first;
+        if (!text.is_name(&t[i], "_Static_assert") && !text.is_name(&t[i], "static_assert")) return false;
+        if (i + 4 > n.last || !text.is_punct(&t[i + 1], "(") || !text.is_punct(&t[i + 3], ",") ||
+            !(str.eq(t[i + 2].text, "0") || str.eq(t[i + 2].text, "false"))) {
+            return false;
+        }
+        str.Buf m = {};
+        defer m.free();
+        for (size_t k = i + 4; k <= n.last && t[k].kind == text.STRING; k++) {
+            str.Str s = t[k].text;               // "..." (its \ escapes taken out)
+            for (size_t c = 1; c + 1 < s.len; c++) {
+                if (s[c] == '\\' && c + 2 < s.len) c++;
+                m.push(s[c]);
+            }
+        }
+        if (!m.len) m.add("a static assertion failed");
+        if (!w.ver || !w.use_file || w.use_tok >= w.use_file.tokens.len) {
+            error_w(w, i, str.c(&m));
+            return true;
+        }
+        if (w.failed) return true;
+        w.failed = true;
+        program.error_at(w.use_file, w.use_tok, the_prog.d, str.from_c(str.c(&m)));
+        if (!w.f.in_std) {
+            const text.Token *a = &t[i];
+            the_prog.d.note(w.f.path, a.line, a.col, str.from_c("this assertion, in the copy of the generic made for it"));
+        }
+        return true;
+    }
+
     // Is k (an operand) a T value itself (not a T *: p.x is p->x for
     // every T), in the generic being walked?
     // Then its versions are typed each with its types (Snap.open_ops).
@@ -1477,6 +1514,8 @@ bool type_version(program.File *f, size_t i) {
     w.ver_first = s.first;
     w.ver_file = f;
     w.ver_item = v.first_item;
+    w.use_file = v.use_file;
+    w.use_tok = v.use_tok;
     for (size_t t = 0; t < s.texts.len; t++) w.ver_texts.push(s.texts[t]);
     // the nodes are the generic's, for every version: its flags are kept
     // apart (NodeFlags), the rest put back (room: the generic's, worked

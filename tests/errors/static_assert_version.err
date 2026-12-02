@@ -1,0 +1,2 @@
+tests/errors/static_assert_version.c-l:9:44: error: f: no unions, please
+tests/errors/static_assert_version.c-l:5:32: note: this assertion, in the copy of the generic made for it

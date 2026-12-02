@@ -206,6 +206,8 @@ static {
         size_t ver_first;
         program.File *ver_file;
         size_t ver_item;
+        program.File *use_file;  // ... and where the version is used (its
+        size_t use_tok;          // errors' note), if known
         size_t open_snap;        // the generic being walked's Snap (+ 1; 0: none)
         // typing a field.ITER block for one field (iter.c-l): its token
         // texts in copy_texts (from copy_first), its n the field's name
