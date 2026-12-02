@@ -45,6 +45,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:28 (each corner)
 #version 450
@@ -93,6 +94,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:37 (each corner)
 #version 450
@@ -140,6 +142,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_value(cl_c, cl_p.v_v);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:38 (each corner)
 #version 450
@@ -188,6 +191,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:40 (each corner)
 #version 450
@@ -235,6 +239,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_value(cl_c, cl_p.v_v);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:41 (each corner)
 #version 450
@@ -283,6 +288,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:48 (each corner)
 #version 450
@@ -331,6 +337,7 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., quad, ...) at tests/gpu_formats.c-l:56 (each corner)
 #version 450
@@ -379,4 +386,5 @@ void main() {
     cl_c.v_uv = cl_v_uv;
     cl_c.v_at = gl_FragCoord;
     cl_color = f_show(cl_c, v_t, cl_p.v_k);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }

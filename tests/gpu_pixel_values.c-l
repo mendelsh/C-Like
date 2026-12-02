@@ -1,0 +1,55 @@
+// needs: gpu
+// A pixel function's values (its corner function's none, or its own):
+// each read where it is (lavapipe read them all from the push block's
+// start unless the shader read n too: zeros). Into a picture and a target.
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+enum { N = 8 };
+static uint32_t img[N * N];
+
+gpu.Place right(size_t i) {                      // two triangles: the right half
+    float xs[6] = {0, 1, 1, 0, 1, 0}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    return (gpu.Place){xs[i], ys[i], 0, 1};
+}
+gpu.Place right_k(size_t i, float k) { return right(i) * (gpu.Place){k, 1, 1, 1}; }
+vec.vec4 one(gpu.Place p, float r) { return (vec.vec4){r, 0, 0, 1}; }
+vec.vec4 second(gpu.Place p, float a, vec.vec4 c) { return c; }
+vec.vec4 three(gpu.Place p, float a, float b, float c) { return (vec.vec4){a, b, c, 1}; }
+vec.vec4 color(gpu.Place p, vec.vec4 c) { return c; }
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t) { return gpu.sample(t, q.uv); }
+
+uint32_t taken(void) {                           // a right-half pixel, then cleared
+    uint32_t v = img[N * 4 + N - 2];
+    for (int i = 0; i < N * N; i++) img[i] = 0;
+    return v;
+}
+
+int main(void) {
+    defer gpu.close();
+    gpu.draw({N, N}, img, 6, right, {gpu.INDEX}, one, {gpu.CORNER, 1.0f});
+    printf("a float: red %d\n", taken() == 0xff0000ffu);
+    gpu.draw({N, N}, img, 6, right, {gpu.INDEX}, second, {gpu.CORNER, 0.5f, (vec.vec4){0, 0, 1, 1}});
+    printf("a float, a vec4: blue %d\n", taken() == 0xffff0000u);
+    gpu.draw({N, N}, img, 6, right, {gpu.INDEX}, three, {gpu.CORNER, 1.0f, 0.0f, 1.0f});
+    printf("3 floats: magenta %d\n", taken() == 0xffff00ffu);
+    gpu.draw({N, N}, img, 6, right_k, {gpu.INDEX, 1.0f}, color, {gpu.CORNER, (vec.vec4){0, 1, 0, 1}});
+    printf("the corner's a float too: green %d\n", taken() == 0xff00ff00u);
+
+    gpu.Texture t = gpu.target(N, N);
+    defer gpu.drop_texture(t);
+    gpu.Draw d = {.clear = 0xff000000u};
+    gpu.draw(t, 6, right, {gpu.INDEX}, color, {gpu.CORNER, (vec.vec4){1, 0, 0, 1}}, d);
+    t.nearest = true;
+    gpu.draw({N, N}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
+    printf("into a target: red %d\n", taken() == 0xff0000ffu);
+    return 0;
+}

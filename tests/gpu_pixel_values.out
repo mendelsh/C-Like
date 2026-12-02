@@ -1,0 +1,5 @@
+a float: red 1
+a float, a vec4: blue 1
+3 floats: magenta 1
+the corner's a float too: green 1
+into a target: red 1

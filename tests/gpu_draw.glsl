@@ -79,6 +79,7 @@ void main() {
     vec4 cl_c;
     cl_c = gl_FragCoord;
     cl_color = f_checker(cl_i, cl_y, cl_p.v_alpha);
+    if (cl_p.n == 0u) cl_color = vec4(0);
 }
 // gpu.draw(..., corner, ...) at tests/gpu_draw.c-l:115 (each corner)
 #version 450

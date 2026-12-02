@@ -3551,6 +3551,10 @@ static void gl_draw_main(Glsl *g, program.File *m, ast.Node *func, const GBind *
         out.push('(');
         out.add(args);
         out.add(");\n");
+        // lavapipe (Mesa 25.2) reads a fragment shader's push values wrong
+        // unless it reads n (the block's first) too: read, never true (a
+        // draw of no corners has no pixels), no discard (early depth stays)
+        if (g.push.len) out.add("    if (cl_p.n == 0u) cl_color = vec4(0);\n");
     }
     out.add("}\n");
 }
