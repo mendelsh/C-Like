@@ -1327,6 +1327,10 @@ bool wrote_unused_mark() {
     return unused_mark;
 }
 
+void note_unused_mark() {
+    unused_mark = true;
+}
+
 // Is line (without its '\n') one of text's lines?
 static bool has_line(str.Str text, str.Str line) {
     str.Str rest = text, l;
