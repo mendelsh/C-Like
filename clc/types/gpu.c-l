@@ -88,10 +88,23 @@ static {
     };
 
     // An error at token i of g, and a note at gpu.run with the chain.
+    // The GPU errors said so far (a paint function used by many gpu.draws:
+    // its error said once, with the first).
+    struct Said {
+        program.File *g;
+        size_t i;
+    };
+    [Said]list.List said;
+
     void gpu_error(GpuCheck *c, program.File *g, size_t i, const char *what) {
         if (c.failed) return;
         c.failed = true;
         c.w.failed = true;
+        for (size_t k = 0; k < said.len; k++) {
+            if (said[k].g == g && said[k].i == i) return;   // (said already: failed all the same)
+        }
+        Said here = {g, i};
+        said.push(here);
         char msg[600];
         snprintf(msg, sizeof msg, "can't run on the GPU: %s", what);
         program.error_at(g, i, the_prog.d, str.from_c(msg));

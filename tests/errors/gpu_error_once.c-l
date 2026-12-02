@@ -1,0 +1,13 @@
+#import std/gpu
+#import std/vec
+struct S { float k; };
+gpu.Place corner(size_t i) { return (gpu.Place){(float)i, 0, 0, 1}; }
+vec.vec4 paint(gpu.Place p, const S *s) { return (vec.vec4){s.k, 0, 0, 1}; }   // a pointer: an error, said once
+int main(void) {
+    uint32_t img[4];
+    S s = {1};
+    gpu.draw({2, 2}, img, 3, corner, {gpu.INDEX}, paint, {gpu.CORNER, &s});
+    gpu.draw({2, 2}, img, 3, corner, {gpu.INDEX}, paint, {gpu.CORNER, &s});
+    gpu.draw({2, 2}, img, 3, corner, {gpu.INDEX}, paint, {gpu.CORNER, &s});
+    return 0;
+}

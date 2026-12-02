@@ -1,0 +1,2 @@
+tests/errors/gpu_error_once.c-l:5:38: error: can't run on the GPU: s is a pointer (GPU code has none: pass a slice, use an index)
+tests/errors/gpu_error_once.c-l:9:5: note: on the GPU because of this gpu.draw: paint
