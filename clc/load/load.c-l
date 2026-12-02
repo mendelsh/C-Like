@@ -675,6 +675,7 @@ bool load_program(program.Program *prog, str.Str path) {
         prog.root_real.clear();
     }
     find_home(prog);
+    names.std_home = prog.home;                 // (a missing #import std/x said by name)
     // library folders: -M dir (already in lib_dirs), then CLC_PATH (a:b)
     const char *env = getenv("CLC_PATH");
 #if defined(_WIN32)

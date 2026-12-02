@@ -1,0 +1,1 @@
+tests/errors/module_not_imported.c-l:2:72: error: vec.length: module vec isn't imported here (#import std/vec)

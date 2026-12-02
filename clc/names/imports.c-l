@@ -23,6 +23,7 @@
 #import text
 #import diag
 #import program
+#import os
 #include <stdio.h>
 #include <string.h>
 
@@ -305,6 +306,52 @@ static {
 
 }
 
+// clc's folder with std/ in it (load.c-l sets it): gpu.why() with no
+// #import std/gpu is said by clc (not C's "gpu undeclared").
+str.Str std_home;
+
+static {
+
+    // Names asked about, std's modules (true) or not: a hash map (its keys
+    // copies in kept: a macro's expanded text is freed).
+    [str.Str, bool]map.Map *std_asked;
+    [str.Buf]list.List kept;
+
+    // Is x one of std's modules (std/x.c-l, or a folder std/x)?
+    bool std_module(str.Str x) {
+        if (!std_asked) std_asked = map.create_map();
+        bool yes = false;
+        if (std_asked && std_asked.get(&x, &yes)) return yes;
+        str.Buf p = {};
+        defer p.free();
+        p.add(std_home);
+        p.add("/std/");
+        p.add(x);
+        size_t base = p.len;
+        yes = os.is_dir(p);
+        if (!yes) {
+            p.len = base;
+            p.add(".c-l");
+            yes = os.is_file(p);
+        }
+        str.Buf copy = {};
+        copy.add(x);
+        kept.push(copy);
+        str.Str key = copy;
+        if (std_asked) std_asked.insert(&key, &yes);
+        return yes;
+    }
+
+    // Does f declare a variable or parameter x anywhere?
+    bool declared_in(const program.File *f, str.Str x) {
+        for (size_t k = 1; k + 1 < f.tokens.len; k++) {
+            if (f.tokens[k].kind == text.NAME && str.eq(f.tokens[k].text, x) && declares(f, k)) return true;
+        }
+        return false;
+    }
+
+}
+
 // The module imported with prefix p (bs in bs.set), or NULL.
 program.File *module_for_prefix(program.File *f, str.Str p) {
     for (size_t i = 0; i < f.imports.len; i++) {
@@ -420,6 +467,17 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
                     snprintf(msg, sizeof msg, "module %.*s is imported as _ here; write just %.*s",
                              (int)im.module.module.len, im.module.module.ptr, (int)x.len, x.ptr);
                 }
+                program.error_at(f, i, d, str.from_c(msg));
+                return false;
+            }
+            // gpu.why() with no #import std/gpu: say so (not C's "gpu
+            // undeclared"); a variable of that name is fine (image.w)
+            if (std_home.len && !module_for_prefix(f, t.text) && std_module(t.text) && !declared_in(f, t.text)) {
+                char msg[240];
+                str.Str x = f.tokens[i + 2].text;
+                snprintf(msg, sizeof msg, "%.*s.%.*s: module %.*s isn't imported here (#import std/%.*s)",
+                         (int)t.text.len, t.text.ptr, (int)x.len, x.ptr, (int)t.text.len, t.text.ptr,
+                         (int)t.text.len, t.text.ptr);
                 program.error_at(f, i, d, str.from_c(msg));
                 return false;
             }

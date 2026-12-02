@@ -1,0 +1,2 @@
+#import std/str
+int main(void) { str.Str s = str.from_c("a"); return (int)s.len + (int)vec.length((float)1); }   // std/vec: not imported

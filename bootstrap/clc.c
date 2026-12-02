@@ -9904,10 +9904,12 @@ void cl_module_program_macro_note(cl_module_program_File *f, const cl_module_tex
 #line 25 "clc/names/imports.c-l"
 /* #import program */
 #line 26 "clc/names/imports.c-l"
-#include <stdio.h>
+/* #import os */
 #line 27 "clc/names/imports.c-l"
+#include <stdio.h>
+#line 28 "clc/names/imports.c-l"
 #include <string.h>
-#line 37 "clc/names/imports.c-l"
+#line 38 "clc/names/imports.c-l"
 #define cl_module_names_NO_TOKEN SIZE_MAX
 #line 1 "clc/names/module.c-l"
 // The module line and the module's names (after parsing).
@@ -9994,7 +9996,7 @@ typedef struct slice__cl_module_names_Shadow slice__cl_module_names_Shadow;
 typedef struct cl_module_std_list_Head__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_Head__cl_module_names_Shadow__0__cl_module_std_heap_Heap;
 typedef struct cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap;
 
-#line 29 "clc/names/imports.c-l"
+#line 30 "clc/names/imports.c-l"
 // One import line: #import name  or  #import name as alias, where name
 // can be a path: #import net/http
 struct cl_module_names_ImportLine {
@@ -10011,7 +10013,7 @@ typedef slice__cl_module_names_ImportLine cl_module_std_list_List__cl_module_nam
         size_t cap;
         
     };
-#line 217 "clc/names/imports.c-l"
+#line 218 "clc/names/imports.c-l"
 // A function that declares a local variable or parameter named like an
 // imported module's prefix: its tokens (from its parameters' ( to its
 // body's }), where name.x is that variable's member, not the module's (C's
@@ -10055,7 +10057,7 @@ struct cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_e
         int in_function;
         bool failed;               // an error was given
     };
-#line 43 "clc/names/imports.c-l"
+#line 44 "clc/names/imports.c-l"
     static size_t cl_module_names_path_end(slice__const_cl_module_text_Token toks, size_t j);
 #line 173 "std/map.c-l"
 cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_std_map_create_map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, cl_module_std_heap_Heap *a);
@@ -10065,7 +10067,7 @@ cl_module_program_Has *cl_module_std_map_get_ptr__cl_module_std_str_Str__cl_modu
 static _Bool cl_module_std_map_find__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key, uint64_t hash, size_t *out_w_idx);
 #line 102 "std/map.c-l"
 static inline void cl_module_std_map_pair_window__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i, uint64_t *used, uint64_t *passed);
-#line 53 "clc/names/imports.c-l"
+#line 54 "clc/names/imports.c-l"
     static cl_module_program_Has *cl_module_names_find_has(cl_module_program_File *m, cl_module_std_str_Str name);
 #line 326 "std/map.c-l"
 _Bool cl_module_std_map_insert__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **m, const cl_module_std_str_Str *key, const cl_module_program_Has *value);
@@ -10081,15 +10083,15 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_prog
     static inline void cl_module_std_map_passed_set__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
 #line 58 "std/map.c-l"
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
-#line 70 "clc/names/imports.c-l"
+#line 71 "clc/names/imports.c-l"
     static void cl_module_names_note_has(cl_module_program_File *first, cl_module_std_str_Str name, bool is_public);
-#line 82 "clc/names/imports.c-l"
+#line 83 "clc/names/imports.c-l"
     static const cl_module_text_Token *cl_module_names_shared_name(cl_module_program_File *a, cl_module_program_File *b);
-#line 97 "clc/names/imports.c-l"
+#line 98 "clc/names/imports.c-l"
 bool cl_module_names_module_has(cl_module_program_File *m, cl_module_std_str_Str name);
-#line 103 "clc/names/imports.c-l"
+#line 104 "clc/names/imports.c-l"
 bool cl_module_names_module_has_public(cl_module_program_File *m, cl_module_std_str_Str name);
-#line 109 "clc/names/imports.c-l"
+#line 110 "clc/names/imports.c-l"
 bool cl_module_names_module_is_private(cl_module_program_File *m, cl_module_std_str_Str name);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l, cl_module_names_ImportLine x);
@@ -10105,7 +10107,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
     static cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l);
-#line 116 "clc/names/imports.c-l"
+#line 117 "clc/names/imports.c-l"
 void cl_module_names_find_imports(slice__const_cl_module_text_Token toks, cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap *out);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_program_Import__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap l, cl_module_program_Import x);
@@ -10115,11 +10117,11 @@ static inline cl_module_std_list_List__cl_module_program_Import__0__cl_module_st
 cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_program_Import__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_program_Import__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap l, size_t n);
-#line 173 "clc/names/imports.c-l"
+#line 174 "clc/names/imports.c-l"
 bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_File *m, cl_module_names_ImportLine line, cl_module_diag_Diags *d);
-#line 228 "clc/names/imports.c-l"
+#line 229 "clc/names/imports.c-l"
     static bool cl_module_names_decl_keyword(cl_module_std_str_Str s);
-#line 239 "clc/names/imports.c-l"
+#line 240 "clc/names/imports.c-l"
     static bool cl_module_names_declares(const cl_module_program_File *f, size_t k);
 #line 165 "std/list.c-l"
 static inline cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, cl_module_names_Shadow x);
@@ -10135,11 +10137,17 @@ static inline size_t cl_module_std_list_cap__cl_module_names_Shadow__0__cl_modul
 cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l, size_t n);
-#line 249 "clc/names/imports.c-l"
+#line 250 "clc/names/imports.c-l"
     static cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_names_shadows_of(const cl_module_program_File *f);
-#line 299 "clc/names/imports.c-l"
+#line 300 "clc/names/imports.c-l"
     static _Bool cl_module_names_shadowed(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap shs, size_t i, cl_module_std_str_Str name);
-#line 309 "clc/names/imports.c-l"
+#line 200 "std/map.c-l"
+_Bool cl_module_std_map_get__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key, _Bool *out_value);
+#line 321 "clc/names/imports.c-l"
+    static bool cl_module_names_std_module(cl_module_std_str_Str x);
+#line 346 "clc/names/imports.c-l"
+    static bool cl_module_names_declared_in(const cl_module_program_File *f, cl_module_std_str_Str x);
+#line 356 "clc/names/imports.c-l"
 cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File *f, cl_module_std_str_Str p);
 #line 248 "std/list.c-l"
 static inline cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_clear___Bool__0__cl_module_std_heap_Heap(cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap l);
@@ -10149,9 +10157,9 @@ cl_module_std_list_List___Bool__0__cl_module_std_heap_Heap cl_module_std_list_re
 cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap l);
 #line 85 "std/mem.c-l"
     static inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n);
-#line 318 "clc/names/imports.c-l"
+#line 365 "clc/names/imports.c-l"
 bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_diag_Diags *d);
-#line 435 "clc/names/imports.c-l"
+#line 493 "clc/names/imports.c-l"
 void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out);
 #line 16 "clc/names/module.c-l"
     static inline bool cl_module_names_is_word_char(char c);
@@ -10275,7 +10283,17 @@ bool cl_module_names_module_renames(cl_module_program_Program *prog, cl_module_p
 void cl_module_names_tag_typedefs(cl_module_program_Program *prog, cl_module_program_File *f);
 #line 157 "clc/names/tags.c-l"
 void cl_module_names_static_blocks(cl_module_program_Program *prog, cl_module_program_File *f);
-#line 41 "clc/names/imports.c-l"
+#line 309 "clc/names/imports.c-l"
+// clc's folder with std/ in it (load.c-l sets it): gpu.why() with no
+// #import std/gpu is said by clc (not C's "gpu undeclared").
+cl_module_std_str_Str cl_module_names_std_home;
+#line 315 "clc/names/imports.c-l"
+    // Names asked about, std's modules (true) or not: a hash map (its keys
+    // copies in kept: a macro's expanded text is freed).
+    static cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *cl_module_names_std_asked;
+#line 318 "clc/names/imports.c-l"
+    static cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_names_kept;
+#line 42 "clc/names/imports.c-l"
     // A module path at token j: name, or name/name/... on one line. Its
     // last name's token, or NO_TOKEN if there is none.
     static size_t cl_module_names_path_end(slice__const_cl_module_text_Token toks, size_t j) {
@@ -10364,7 +10382,7 @@ static inline void cl_module_std_map_pair_window__cl_module_std_str_Str__cl_modu
         *passed |= b->passed << (64 - s);
     }
 }
-#line 52 "clc/names/imports.c-l"
+#line 53 "clc/names/imports.c-l"
     // What module m (all of its files) has by name: made the first time.
     static cl_module_program_Has *cl_module_names_find_has(cl_module_program_File *m, cl_module_std_str_Str name) {
         cl_module_program_File *first = cl_module_program_part_of(m, 0);
@@ -10471,7 +10489,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_prog
     static inline void cl_module_std_map_used_set__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i) {
         m->bits[i >> 6].used |= 1ull << (i & 63);
     }
-#line 70 "clc/names/imports.c-l"
+#line 71 "clc/names/imports.c-l"
     static void cl_module_names_note_has(cl_module_program_File *first, cl_module_std_str_Str name, bool is_public) {
         cl_module_program_Has *h = cl_module_std_map_get_ptr__cl_module_std_str_Str__cl_module_program_Has__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(first->has, &name);
         if (!h) {
@@ -10482,7 +10500,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_prog
         h->any = true;
         if (is_public) h->public_ = true;
     }
-#line 81 "clc/names/imports.c-l"
+#line 82 "clc/names/imports.c-l"
     // A top-level name in both a and b (that both show), or NULL.
     static const cl_module_text_Token *cl_module_names_shared_name(cl_module_program_File *a, cl_module_program_File *b) {
         for (size_t p = 0; p < cl_module_program_part_count(a); p++) {
@@ -10494,20 +10512,20 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_prog
         }
         return NULL;
     }
-#line 95 "clc/names/imports.c-l"
+#line 96 "clc/names/imports.c-l"
 // Does module m have a top-level name (or a #define) called name? (A
 // folder module: in any of its files.)
 bool cl_module_names_module_has(cl_module_program_File *m, cl_module_std_str_Str name) {
     cl_module_program_Has *h = cl_module_names_find_has(m, name);
     return h && h->any;
 }
-#line 102 "clc/names/imports.c-l"
+#line 103 "clc/names/imports.c-l"
 // Same, but only names other files may use (not static ones).
 bool cl_module_names_module_has_public(cl_module_program_File *m, cl_module_std_str_Str name) {
     cl_module_program_Has *h = cl_module_names_find_has(m, name);
     return h && h->public_;
 }
-#line 108 "clc/names/imports.c-l"
+#line 109 "clc/names/imports.c-l"
 // Is name a private name of module m (static: only m can use it)?
 bool cl_module_names_module_is_private(cl_module_program_File *m, cl_module_std_str_Str name) {
     cl_module_program_Has *h = cl_module_names_find_has(m, name);
@@ -10575,7 +10593,7 @@ cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap 
     static inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_names_ImportLine__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 114 "clc/names/imports.c-l"
+#line 115 "clc/names/imports.c-l"
 // The import lines at the top level of the tokens (before parsing, so
 // imports can be loaded first), added to *out.
 void cl_module_names_find_imports(slice__const_cl_module_text_Token toks, cl_module_std_list_List__cl_module_names_ImportLine__0__cl_module_std_heap_Heap *out) {
@@ -10681,7 +10699,7 @@ cl_module_std_list_List__cl_module_program_Import__0__cl_module_std_heap_Heap cl
         l.ptr = (cl_module_program_Import *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_program_Import__0__cl_module_std_heap_Heap) + (alignof(cl_module_program_Import) > 2 * sizeof(size_t) ? alignof(cl_module_program_Import) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_program_Import) > 2 * sizeof(size_t) ? alignof(cl_module_program_Import) : 2 * sizeof(size_t)) * (alignof(cl_module_program_Import) > 2 * sizeof(size_t) ? alignof(cl_module_program_Import) : 2 * sizeof(size_t))));
         return l;
     }
-#line 170 "clc/names/imports.c-l"
+#line 171 "clc/names/imports.c-l"
 // Adds the loaded file m (from import line `line`) to f's imports.
 // Checks: 'as' only for modules, no prefix used twice, no name in two
 // "as _" modules. false on an error (in d).
@@ -10728,7 +10746,7 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
     f->imports = cl_module_std_list_push__cl_module_program_Import__0__cl_module_std_heap_Heap(f->imports, im);
     return true;
 }
-#line 228 "clc/names/imports.c-l"
+#line 229 "clc/names/imports.c-l"
     static bool cl_module_names_decl_keyword(cl_module_std_str_Str s) {
         const char *k[] = {"return", "sizeof", "case", "goto", "else", "do", "typedef", "struct", "union",
                            "enum", "_Alignof", "alignof"};
@@ -10737,7 +10755,7 @@ bool cl_module_names_add_import(cl_module_program_File *f, cl_module_program_Fil
         }
         return false;
     }
-#line 237 "clc/names/imports.c-l"
+#line 238 "clc/names/imports.c-l"
     // Is token k (a name) declared there: a type's name or * before it, and
     // =, ;, ,, [ or ) after it (int list = 0;  Box *list,  f(Box list) ...)?
     static bool cl_module_names_declares(const cl_module_program_File *f, size_t k) {
@@ -10810,7 +10828,7 @@ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_m
         l.ptr = (cl_module_names_Shadow *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_names_Shadow__0__cl_module_std_heap_Heap) + (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t)) * (alignof(cl_module_names_Shadow) > 2 * sizeof(size_t) ? alignof(cl_module_names_Shadow) : 2 * sizeof(size_t))));
         return l;
     }
-#line 248 "clc/names/imports.c-l"
+#line 249 "clc/names/imports.c-l"
     // The functions where a local or parameter hides an import's prefix.
     static cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_module_names_shadows_of(const cl_module_program_File *f) {
         cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap out = { 0, 0 };
@@ -10861,14 +10879,64 @@ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_m
         }
         return out;
     }
-#line 299 "clc/names/imports.c-l"
+#line 300 "clc/names/imports.c-l"
     static _Bool cl_module_names_shadowed(cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap shs, size_t i, cl_module_std_str_Str name) {
         for (size_t k = 0; k < shs.len; k++) {
             if (i >= shs.ptr[k].from && i <= shs.ptr[k].to && cl_module_std_str_eq(shs.ptr[k].name, name)) return true;
         }
         return false;
     }
-#line 308 "clc/names/imports.c-l"
+#line 200 "std/map.c-l"
+_Bool cl_module_std_map_get__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key, _Bool *out_value) {
+    if (!m) return false;                        // (a NULL map: empty)
+    uint64_t hash = cl_module_std_hash_of__cl_module_std_str_Str(key);
+    size_t idx;
+    if (cl_module_std_map_find__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(m, key, hash, &idx)) {
+        if (out_value) {
+            *out_value = m->values[idx];
+        }
+        return true;
+    }
+    return false;
+}
+#line 320 "clc/names/imports.c-l"
+    // Is x one of std's modules (std/x.c-l, or a folder std/x)?
+    static bool cl_module_names_std_module(cl_module_std_str_Str x) {
+        if (!cl_module_names_std_asked) cl_module_names_std_asked = cl_module_std_map_create_map__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(64, NULL);
+        bool yes = false;
+        if (cl_module_names_std_asked && cl_module_std_map_get__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_names_std_asked, &x, &yes)) return yes;
+        cl_module_std_str_Buf p = { 0, 0 };
+
+        p = cl_module_std_str_add(p, cl_module_names_std_home);
+        p = cl_module_std_str_add(p, slice_of__const_char("/std/", sizeof("/std/") - 1, 0, SIZE_MAX));
+        p = cl_module_std_str_add(p, x);
+        size_t base = p.len;
+        yes = cl_module_os_is_dir(slice_const__char(p));
+        if (!yes) {
+            p.len = base;
+            p = cl_module_std_str_add(p, slice_of__const_char(".c-l", sizeof(".c-l") - 1, 0, SIZE_MAX));
+            yes = cl_module_os_is_file(slice_const__char(p));
+        }
+        cl_module_std_str_Buf copy = { 0, 0 };
+        copy = cl_module_std_str_add(copy, x);
+        cl_module_names_kept = cl_module_std_list_push__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_names_kept, copy);
+        cl_module_std_str_Str key = slice_const__char(copy);
+        if (cl_module_names_std_asked) cl_module_std_map_insert__cl_module_std_str_Str___Bool__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(&cl_module_names_std_asked, &key, &yes);
+        { bool cl_24926735146765970685_ret = (yes);
+#line 326 "clc/names/imports.c-l"
+              p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
+#line 342 "clc/names/imports.c-l"
+return cl_24926735146765970685_ret; }
+    }
+#line 345 "clc/names/imports.c-l"
+    // Does f declare a variable or parameter x anywhere?
+    static bool cl_module_names_declared_in(const cl_module_program_File *f, cl_module_std_str_Str x) {
+        for (size_t k = 1; k + 1 < f->tokens.len; k++) {
+            if (f->tokens.ptr[k].kind == cl_module_text_NAME && cl_module_std_str_eq(f->tokens.ptr[k].text, x) && cl_module_names_declares(f, k)) return true;
+        }
+        return false;
+    }
+#line 355 "clc/names/imports.c-l"
 // The module imported with prefix p (bs in bs.set), or NULL.
 cl_module_program_File *cl_module_names_module_for_prefix(cl_module_program_File *f, cl_module_std_str_Str p) {
     for (size_t i = 0; i < f->imports.len; i++) {
@@ -10904,7 +10972,7 @@ cl_module_std_list_List__cl_module_names_Shadow__0__cl_module_std_heap_Heap cl_m
     static inline void cl_module_std_mem_set_zero___Bool(_Bool *p, size_t n) {
     if (n) memset(p, 0, n * sizeof(_Bool));
 }
-#line 316 "clc/names/imports.c-l"
+#line 363 "clc/names/imports.c-l"
 // Turns  bs . set  (no spaces, bs the prefix of an imported module) into
 // one name token "bs.set". false on an error (an unknown name, in d).
 bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_diag_Diags *d) {
@@ -10952,9 +11020,9 @@ bool cl_module_names_merge_module_names(cl_module_program_File *f, cl_module_dia
                      f->tokens.ptr[i + 2].text.ptr);
             cl_module_program_error_at(f, i + 1, d, cl_module_std_str_from_c(msg));
             { bool cl_24926735146765970685_ret = (false);
-#line 325 "clc/names/imports.c-l"
+#line 372 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 362 "clc/names/imports.c-l"
+#line 409 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
         }
 
@@ -10983,9 +11051,9 @@ return cl_24926735146765970685_ret; }
                              m->module.ptr, (int)name->text.len, name->text.ptr);
                     cl_module_program_error_at(f, i + 2, d, cl_module_std_str_from_c(msg));
                     { bool cl_24926735146765970685_ret = (false);
-#line 325 "clc/names/imports.c-l"
+#line 372 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 389 "clc/names/imports.c-l"
+#line 436 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
                 }
                 if (!cl_module_names_module_has_public(m, name->text)) {
@@ -10993,9 +11061,9 @@ return cl_24926735146765970685_ret; }
                              (int)name->text.len, name->text.ptr, (int)m->module.len, m->module.ptr);
                     cl_module_program_error_at(f, i + 2, d, cl_module_std_str_from_c(msg));
                     { bool cl_24926735146765970685_ret = (false);
-#line 325 "clc/names/imports.c-l"
+#line 372 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 395 "clc/names/imports.c-l"
+#line 442 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
                 }
                 t.text = slice_of__const_char(t.text.ptr, SIZE_MAX, 0, (size_t)(name->text.ptr + name->text.len - t.text.ptr));
@@ -11026,9 +11094,24 @@ return cl_24926735146765970685_ret; }
                 }
                 cl_module_program_error_at(f, i, d, cl_module_std_str_from_c(msg));
                 { bool cl_24926735146765970685_ret = (false);
-#line 325 "clc/names/imports.c-l"
+#line 372 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 424 "clc/names/imports.c-l"
+#line 471 "clc/names/imports.c-l"
+return cl_24926735146765970685_ret; }
+            }
+            // gpu.why() with no #import std/gpu: say so (not C's "gpu
+            // undeclared"); a variable of that name is fine (image.w)
+            if (cl_module_names_std_home.len && !cl_module_names_module_for_prefix(f, t.text) && cl_module_names_std_module(t.text) && !cl_module_names_declared_in(f, t.text)) {
+                char msg[240];
+                cl_module_std_str_Str x = f->tokens.ptr[i + 2].text;
+                snprintf(msg, sizeof msg, "%.*s.%.*s: module %.*s isn't imported here (#import std/%.*s)",
+                         (int)t.text.len, t.text.ptr, (int)x.len, x.ptr, (int)t.text.len, t.text.ptr,
+                         (int)t.text.len, t.text.ptr);
+                cl_module_program_error_at(f, i, d, cl_module_std_str_from_c(msg));
+                { bool cl_24926735146765970685_ret = (false);
+#line 372 "clc/names/imports.c-l"
+          shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
+#line 482 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
             }
         }
@@ -11036,12 +11119,12 @@ return cl_24926735146765970685_ret; }
     }
     f->tokens.len = out;
     { bool cl_24926735146765970685_ret = (true);
-#line 325 "clc/names/imports.c-l"
+#line 372 "clc/names/imports.c-l"
           shadows = cl_module_std_list_free__cl_module_names_Shadow__0__cl_module_std_heap_Heap(shadows);
-#line 430 "clc/names/imports.c-l"
+#line 488 "clc/names/imports.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 433 "clc/names/imports.c-l"
+#line 491 "clc/names/imports.c-l"
 // The type names f knows from its imports: "bitset.t" (or just "t" for
 // import ... as _), added to *out (texts in prog's memory).
 void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out) {
@@ -11063,9 +11146,9 @@ void cl_module_names_import_type_names(cl_module_program_Program *prog, cl_modul
                 b = cl_module_std_str_add(b, name);
                 char *kept = cl_module_program_keep(prog, slice_const__char(b));
                 *(out) = cl_module_std_list_push__cl_module_std_str_Str__0__cl_module_std_heap_Heap(*out, slice_const__char(slice_of__char(kept, SIZE_MAX, 0, b.len)));
-#line 448 "clc/names/imports.c-l"
+#line 506 "clc/names/imports.c-l"
                       b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 453 "clc/names/imports.c-l"
+#line 511 "clc/names/imports.c-l"
 
             }
         }
@@ -38636,6 +38719,7 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
         prog->root_real = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(prog->root_real);
     }
     cl_module_load_find_home(prog);
+    cl_module_names_std_home = slice_const__char(prog->home);                 // (a missing #import std/x said by name)
     // library folders: -M dir (already in lib_dirs), then CLC_PATH (a:b)
     const char *env = getenv("CLC_PATH");
 #if defined(_WIN32)
@@ -38674,7 +38758,7 @@ bool cl_module_load_load_program(cl_module_program_Program *prog, cl_module_std_
     { bool cl_24926735146765970685_ret = (ok);
 #line 670 "clc/load/load.c-l"
           p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 713 "clc/load/load.c-l"
+#line 714 "clc/load/load.c-l"
 return cl_24926735146765970685_ret; }
 }
 
