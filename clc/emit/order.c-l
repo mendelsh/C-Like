@@ -17,9 +17,15 @@
 // go in too: struct versions with the types, function versions'
 // prototypes with the prototypes, their bodies with the bodies.
 //
-// An #if ... #endif group (at the top level) moves as one piece, to the
-// latest part of what is in it. Its functions get prototypes in part 3
-// inside the same #if lines (unless the group has a #define or #undef).
+// An #if ... #endif group (at the top level) of items only (its # lines all
+// #if / #elif / #else / #endif) is written part by part, each inside the
+// same #if lines: its types with the types, its functions' prototypes with
+// the prototypes, its variables, its bodies. A generic's version using one
+// of its types goes in it too, after that type (its prototype and body in
+// the same #if lines). Another group (with a #define, #include, ...)
+// moves as one piece, to the latest part of what is in it; its functions
+// get prototypes in part 3 inside the same #if lines (unless the group
+// has a #define or #undef).
 //
 // Sections: some # lines must stay between the items around them:
 // #pragma (not #pragma once), #undef, #line, and a #define of a name
@@ -92,6 +98,10 @@ static {
         size_t first, last;       // P_GROUP: its elements (#if .. #endif)
         bool has_define;          // P_GROUP: a #define / #undef inside
         bool has_func;            // P_GROUP: a function inside
+        bool split;               // P_GROUP: written part by part (part 0: not sorted)
+        int group;                // P_VERSION: in group piece group - 1 (0: none)
+        size_t group_at;          //   after its element group_at
+        int own_part;             //   its part (it has part 0: the group writes it)
         types.Instance *version;  // P_VERSION
         [PName]list.List pnames;  // what it declares
         [Need]list.List needs;    // the names it uses
@@ -537,22 +547,79 @@ static {
             tmp.first = j;
             tmp.last = end;
             tmp.part = PART_HEAD;
+            bool only_ifs = true, items = false;
             for (size_t k = j; k <= end; k++) {
                 if (!el[k].item) {
                     const text.Token *dt = &e.toks[el[k].tok];
                     if (directive_is(dt, "define") || directive_is(dt, "undef")) tmp.has_define = true;
                     if (directive_is(dt, "define")) note_macro(o, dt);
+                    if (!is_conditional(dt)) only_ifs = false;
                     continue;
                 }
                 int part = item_info(o, e, &tmp, el[k].item);
+                if (part) items = true;
                 if (el[k].item.kind == ast.FUNC) tmp.has_func = true;
                 if (part > tmp.part) tmp.part = part;
+            }
+            if (only_ifs && items && !o.header) {   // written part by part (see the top)
+                tmp.split = true;
+                tmp.part = 0;
             }
             Piece *p = new_piece(o, P_GROUP, fi);
             tmp.section = p.section;
             tmp.proto_section = p.section;
             *p = tmp;
             j = end;
+        }
+    }
+
+    // A generic's version using a type a split group declares goes in that
+    // group, after the type (versions of functions: their prototypes'
+    // names as their needs).
+    void attach_versions(Order *o) {
+        bool any = false;
+        for (size_t g = 0; g < o.pieces.len && !any; g++) any = o.pieces[g].kind == P_GROUP && o.pieces[g].split;
+        if (!any) return;
+        for (size_t k = 0; k < o.pieces.len; k++) {   // (a function version's needs: its head's)
+            Piece *v = &o.pieces[k];
+            if (v.kind != P_VERSION || v.version.def.kids[0].kind != ast.FUNC) continue;
+            Emitter sub;
+            str.Buf b = {};
+            defer b.free();
+            init(&sub, v.version.owner, &b, o.d);
+            sub.no_line_marks = true;
+            emit_version(&sub, v.version, true);
+            text_needs(o, v, b, false);
+        }
+        for (size_t g = 0; g < o.pieces.len; g++) {
+            if (o.pieces[g].kind != P_GROUP || !o.pieces[g].split) continue;
+            Piece *gp = &o.pieces[g];
+            Emitter *e = &o.em[gp.file];
+            [Elem]list.List el = o.elems[gp.file];
+            for (size_t k = gp.first; k <= gp.last; k++) {
+                if (!el[k].item) continue;
+                Piece declared = {};
+                item_info(o, e, &declared, el[k].item);
+                for (size_t m = 0; m < o.pieces.len; m++) {
+                    Piece *v = &o.pieces[m];
+                    if (v.kind != P_VERSION) continue;
+                    bool uses = false;
+                    for (size_t i = 0; i < v.needs.len && !uses; i++) {
+                        for (size_t n = 0; n < declared.pnames.len && !uses; n++) {
+                            uses = declared.pnames[n].kind != N_FUNC && declared.pnames[n].kind != N_VAR &&
+                                   str.eq(declared.pnames[n].text, v.needs[i].text);
+                        }
+                    }
+                    if (!uses) continue;
+                    if (!v.group) v.own_part = v.part;
+                    v.group = (int)g + 1;
+                    v.group_at = k;
+                    v.part = 0;                  // (the group writes it)
+                    gp = &o.pieces[g];
+                }
+                declared.pnames.free();
+                declared.needs.free();
+            }
         }
     }
 
@@ -721,6 +788,61 @@ static {
             } else if (el[k].item.kind == ast.FUNC &&
                        !(o.header && item_is_static(e.toks, el[k].item))) {
                 put_prototype(e, el[k].item, item_inline_way(o, p.file, el[k].item));
+            }
+        }
+    }
+
+    // Split group p's part: its # lines (all #if / #elif / #else / #endif)
+    // and what of it goes in that part; the versions in it after their
+    // types.
+    void put_split_group(Order *o, size_t gi, int part) {
+        Piece *p = &o.pieces[gi];
+        Emitter *e = &o.em[p.file];
+        [Elem]list.List el = o.elems[p.file];
+        for (size_t k = p.first; k <= p.last; k++) {
+            if (!el[k].item) {
+                put_directive(e, el[k].tok);
+                continue;
+            }
+            ast.Node *it = el[k].item;
+            Piece info = {};
+            int ip = item_info(o, e, &info, it);
+            info.pnames.free();
+            info.needs.free();
+            if (it.kind == ast.FUNC) {
+                if (part == PART_PROTO && !(o.header && item_is_static(e.toks, it))) {
+                    put_prototype(e, it, item_inline_way(o, p.file, it));
+                } else if (part == PART_FUNC) {
+                    put_func(e, it, item_inline_way(o, p.file, it));
+                }
+            } else if (ip == part && it.kind != ast.GENERIC_DEF && it.kind != ast.STATIC_MARK) {
+                put_item(e, it);
+            }
+            for (size_t m = 0; m < o.pieces.len; m++) {   // its versions, after their types
+                Piece *v = &o.pieces[m];
+                if (v.kind != P_VERSION || v.group != (int)gi + 1 || v.group_at != k) continue;
+                Emitter *ve = &o.em[v.file];
+                bool func = v.version.def.kids[0].kind == ast.FUNC;
+                if (func && part == PART_PROTO) {
+                    put_version(ve, v.version, true, version_way(o, v.version));
+                } else if (func && part == PART_FUNC) {
+                    put_version(ve, v.version, false, version_way(o, v.version));
+                    v.done = true;
+                } else if (!func && part == PART_TYPE) {
+                    if (!types.generic_is_typedef(v.version.owner, v.version.def)) emit_version_typedef(ve, v.version);
+                    put_version(ve, v.version, false, version_way(o, v.version));
+                    v.done = true;
+                }
+            }
+        }
+    }
+
+    // The split groups of section, their part.
+    void put_split_groups(Order *o, int part, int section) {
+        for (size_t g = 0; g < o.pieces.len; g++) {
+            if (o.pieces[g].kind == P_GROUP && o.pieces[g].split && o.pieces[g].section == section) {
+                put_split_group(o, g, part);
+                if (part == PART_FUNC) o.pieces[g].done = true;
             }
         }
     }
@@ -999,6 +1121,7 @@ static {
             }
         }
         if (!put_sorted(o, PART_TYPE, section)) return false;
+        put_split_groups(o, PART_TYPE, section);
         // 3. prototypes (in a .h only the public ones)
         for (size_t k = 0; k < o.pieces.len; k++) {
             Piece *p = &o.pieces[k];
@@ -1013,6 +1136,8 @@ static {
                 put_prototype(e, p.item, item_inline_way(o, p.file, p.item));
             } else if (p.kind == P_VERSION && p.part == PART_FUNC) {
                 put_version(e, p.version, true, version_way(o, p.version));
+            } else if (p.kind == P_GROUP && p.split) {
+                put_split_group(o, k, PART_PROTO);
             } else if (p.kind == P_GROUP && p.has_func && !p.has_define) {
                 put_group_prototypes(o, p);          // (in a .h: the public ones)
             }
@@ -1046,11 +1171,13 @@ static {
         }
         // 4. variables, sorted by use
         if (!put_sorted(o, PART_VAR, section)) return false;
+        put_split_groups(o, PART_VAR, section);
         // 5. function bodies
         for (size_t k = 0; k < o.pieces.len; k++) {
             Piece *p = &o.pieces[k];
             if (p.part == PART_FUNC && p.section == section) put_piece(o, p);
         }
+        put_split_groups(o, PART_FUNC, section);
         return true;
     }
 
@@ -1087,6 +1214,7 @@ static {
             make_pieces(&o, i);
         }
         prototype_sections(&o);
+        attach_versions(&o);
         bool ok = true;
         for (int s = 0; s < o.sections && ok; s++) ok = write_section(&o, s);
         out.push('\n');

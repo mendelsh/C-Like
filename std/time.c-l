@@ -18,11 +18,9 @@
 #include <time.h>
 #endif
 
-// (outside the #if: mem.load's copy for it isn't put in the #if yet,
-// plan.c-l's Fixes)
+#if defined(_WIN64)
 typedef int (*Query_f)(long long *);
 
-#if defined(_WIN64)
 static {
     // 64-bit Windows: no windows.h (its macros, near, far, ERROR, ... would
     // come into every program that imports std/time: one C file):

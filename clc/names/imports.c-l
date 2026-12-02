@@ -262,11 +262,16 @@ static {
             any = named && declares(f, k);
         }
         if (!any) return out;
-        int depth = 0;
+        int depth = 0, statics = 0;              // (static { } blocks open: their functions are top-level)
+        bool static_open[64];
         for (size_t i = 0; i < n; i++) {
             const text.Token *t = &f.tokens[i];
             if (text.is_punct(t, "{")) {
-                if (depth == 0 && i > 0 && text.is_punct(&f.tokens[i - 1], ")")) {   // a function's body
+                bool is_static = i > 0 && f.tokens[i - 1].kind == text.NAME && str.eq(f.tokens[i - 1].text, "static");
+                if (depth < 64) static_open[depth] = is_static;
+                if (is_static) statics++;
+                if (depth == statics - (is_static ? 1 : 0) && !is_static && i > 0 &&
+                    text.is_punct(&f.tokens[i - 1], ")")) {   // a function's body
                     size_t open = i - 1;             // its parameters' (
                     int pd = 0;
                     while (open > 0) {
@@ -292,6 +297,7 @@ static {
                 depth++;
             } else if (text.is_punct(t, "}")) {
                 depth--;
+                if (depth >= 0 && depth < 64 && static_open[depth]) statics--;
             }
         }
         return out;

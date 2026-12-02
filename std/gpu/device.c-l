@@ -72,11 +72,9 @@ static {
     // import entries, linked into every program, hold the two functions.
     extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
     extern void *c.__imp_GetProcAddress;
-    #endif
-    // (outside the #if: mem.load's copies for them aren't put in its #if
-    // yet, plan.c-l's Fixes)
     typedef void *(*LoadLibrary_f)(const char *);
     typedef PfnVoid (*GetProcAddress_f)(void *, const char *);
+    #endif
 
     void *load_lib() {
     #if defined(_WIN32) && !defined(_WIN64)

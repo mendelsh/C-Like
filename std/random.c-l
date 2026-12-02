@@ -74,16 +74,14 @@ static {
     extern void *c.__imp_GetProcAddress;
     extern void *c.__imp_GetCurrentProcessId;
     extern void *c.__imp_GetCurrentThreadId;
-    #else
-    extern int c.getentropy(void *buf, size_t n);
-    extern int c.getpid(void);
-    #endif
-    // (Windows' functions; outside the #if: mem.load's copies for them
-    // aren't put in its #if yet, plan.c-l's Fixes)
     typedef void *(*LoadLib_f)(const char *);
     typedef void *(*GetProc_f)(void *, const char *);
     typedef long (*GenRandom_f)(void *, uint8_t *, unsigned long, unsigned long);
     typedef unsigned long (*GetId_f)(void);
+    #else
+    extern int c.getentropy(void *buf, size_t n);
+    extern int c.getpid(void);
+    #endif
 
     _Thread_local uint8_t thread_mark;   // (its address: this thread's)
 

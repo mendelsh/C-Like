@@ -1,0 +1,24 @@
+// An #if group of a type and a function using it: the type with the types,
+// the function's prototype with the prototypes, each inside the group's
+// #if lines (once the prototype came before the type: an error when the
+// #if was true). A generic's copy using the type goes inside the same #if
+// lines (once written outside: an unknown type where the #if was false).
+// One group true everywhere, one false.
+#include <stdio.h>
+
+[T] T twice(T x) { return x + x; }
+
+#if defined(__STDC__)
+typedef long here_t;
+long use_here(here_t v) { return twice(v) + 1; }
+#endif
+
+#if defined(NOWHERE_AT_ALL)
+typedef struct { int a; } never_t;
+never_t use_never(never_t v) { return twice(v); }
+#endif
+
+int main(void) {
+    printf("%ld %d\n", use_here(20), twice(3));
+    return 0;
+}
