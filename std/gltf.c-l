@@ -1963,8 +1963,7 @@ vec.mat4 skin_matrix(const Primitive *p, size_t i, const vec.mat4 J[..]) {
 /// Scene k's meshes to draw, and where (k -1: every root node's), in m's
 /// arena (a new array each call). Empty if k isn't one (or no memory).
 Draw[..] draws_of(Model *m, int k) {
-    Draw none[..] = {};
-    if (k < -1 || k >= (int)m.scenes.len) return none;
+    if (k < -1 || k >= (int)m.scenes.len) return (Draw[..]){};
     [Draw]list.List draws = {};
     defer draws.free();
     if (k >= 0) {
@@ -1977,7 +1976,7 @@ Draw[..] draws_of(Model *m, int k) {
         }
     }
     Draw *ds = m.mem.alloc(draws.len * sizeof(Draw) + 1);
-    if (!ds) return none;
+    if (!ds) return (Draw[..]){};
     for (size_t i = 0; i < draws.len; i++) ds[i] = draws[i];
     return ds[0..draws.len];
 }

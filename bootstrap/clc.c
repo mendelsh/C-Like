@@ -2695,48 +2695,48 @@ struct cl_module_std_map_Map__cl_module_std_str_Str___Bool__hash_eq_cl_module_st
     static bool cl_module_ast_skip_lines(cl_module_ast_Parser *p, size_t *i);
 #line 150 "clc/ast/expr.c-l"
     static bool cl_module_ast_is_cast(cl_module_ast_Parser *p, size_t open, size_t close);
-#line 184 "clc/ast/expr.c-l"
+#line 195 "clc/ast/expr.c-l"
     static bool cl_module_ast_arg_is_type(cl_module_ast_Parser *p, size_t i);
-#line 204 "clc/ast/expr.c-l"
-    static bool cl_module_ast_block_arg(cl_module_ast_Parser *p, size_t i);
 #line 215 "clc/ast/expr.c-l"
+    static bool cl_module_ast_block_arg(cl_module_ast_Parser *p, size_t i);
+#line 226 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_init_list(cl_module_ast_Parser *p, size_t *pos);
-#line 261 "clc/ast/expr.c-l"
+#line 272 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_initializer(cl_module_ast_Parser *p, size_t *pos);
-#line 267 "clc/ast/expr.c-l"
+#line 278 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_generic_select(cl_module_ast_Parser *p, size_t *pos);
-#line 316 "clc/ast/expr.c-l"
+#line 327 "clc/ast/expr.c-l"
     static size_t cl_module_ast_paren_end(cl_module_ast_Parser *p, size_t open);
-#line 330 "clc/ast/expr.c-l"
+#line 341 "clc/ast/expr.c-l"
     static size_t cl_module_ast_string_run(cl_module_ast_Parser *p, size_t i);
-#line 361 "clc/ast/expr.c-l"
+#line 372 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_primary(cl_module_ast_Parser *p, size_t *pos);
-#line 418 "clc/ast/expr.c-l"
+#line 429 "clc/ast/expr.c-l"
     static bool cl_module_ast_slice_ahead(cl_module_ast_Parser *p, size_t open);
-#line 433 "clc/ast/expr.c-l"
+#line 444 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_slice(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n);
-#line 461 "clc/ast/expr.c-l"
+#line 472 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_postfix(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n);
-#line 549 "clc/ast/expr.c-l"
+#line 560 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_instance(cl_module_ast_Parser *p, size_t *pos);
-#line 579 "clc/ast/expr.c-l"
+#line 590 "clc/ast/expr.c-l"
     // Prefix operators, sizeof, casts, then a value with its postfix parts.
     static cl_module_ast_Node *cl_module_ast_parse_operand(cl_module_ast_Parser *p, size_t *pos);
-#line 582 "clc/ast/expr.c-l"
+#line 593 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_unary(cl_module_ast_Parser *p, size_t *pos);
-#line 677 "clc/ast/expr.c-l"
+#line 688 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_operand(cl_module_ast_Parser *p, size_t *pos);
-#line 705 "clc/ast/expr.c-l"
+#line 716 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_power(cl_module_ast_Parser *p, size_t *pos);
-#line 722 "clc/ast/expr.c-l"
+#line 733 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_binary(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Prec min_prec);
-#line 769 "clc/ast/expr.c-l"
+#line 780 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_range(cl_module_ast_Parser *p, size_t first, size_t last, bool init);
-#line 793 "clc/ast/expr.c-l"
+#line 804 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_expr_range(cl_module_ast_Parser *p, size_t first, size_t last);
-#line 799 "clc/ast/expr.c-l"
+#line 810 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_init_range(cl_module_ast_Parser *p, size_t first, size_t last);
-#line 805 "clc/ast/expr.c-l"
+#line 816 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_call_only(cl_module_ast_Parser *p, size_t first, size_t last);
 #line 155 "clc/ast/node.c-l"
 static CL_UNUSED_ inline bool cl_module_ast_is_statement(cl_module_ast_Kind k);
@@ -3166,9 +3166,20 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
                    cl_module_ast_is_punct(next, slice_of__const_char("!", sizeof("!") - 1, 0, SIZE_MAX)) || cl_module_ast_is_punct(next, slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX));
         }
         while (j < close && cl_module_ast_punct(p, j, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) j++;
+        if (j < close && cl_module_ast_punct(p, j, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX)) && cl_module_ast_is_punct(&p->toks.ptr[close + 1], slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX))) {
+            // (name[..]){ ... } (name[3]){ ... }: an array's or slice's
+            // compound literal (as a value, (a[..]) { would mean nothing)
+            size_t k = j + 1, depth = 1;
+            while (k < close && depth) {
+                if (cl_module_ast_punct(p, k, slice_of__const_char("[", sizeof("[") - 1, 0, SIZE_MAX))) depth++;
+                if (cl_module_ast_punct(p, k, slice_of__const_char("]", sizeof("]") - 1, 0, SIZE_MAX))) depth--;
+                k++;
+            }
+            return depth == 0 && k == close;
+        }
         return j == close;
     }
-#line 182 "clc/ast/expr.c-l"
+#line 193 "clc/ast/expr.c-l"
     // Is a type (not a value) the argument starting at i? For things like
     // va_arg(ap, char *) or offsetof(struct point, x).
     static bool cl_module_ast_arg_is_type(cl_module_ast_Parser *p, size_t i) {
@@ -3188,7 +3199,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         while (cl_module_ast_punct(p, j, slice_of__const_char("*", sizeof("*") - 1, 0, SIZE_MAX))) j++;
         return cl_module_ast_punct(p, j, slice_of__const_char(",", sizeof(",") - 1, 0, SIZE_MAX)) || cl_module_ast_punct(p, j, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX));
     }
-#line 202 "clc/ast/expr.c-l"
+#line 213 "clc/ast/expr.c-l"
     // Is the argument at i a block of statements, { x++; }, given to a
     // macro? (A { } with a ; anywhere in it: a list, { 1, 2 }, has none.)
     static bool cl_module_ast_block_arg(cl_module_ast_Parser *p, size_t i) {
@@ -3200,7 +3211,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return false;
     }
-#line 214 "clc/ast/expr.c-l"
+#line 225 "clc/ast/expr.c-l"
     // { a, .x = b, [2] = c, }  at *pos
     static cl_module_ast_Node *cl_module_ast_parse_init_list(cl_module_ast_Parser *p, size_t *pos) {
         size_t open = *pos;
@@ -3245,14 +3256,14 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 1;
         return items;
     }
-#line 259 "clc/ast/expr.c-l"
+#line 270 "clc/ast/expr.c-l"
     // A value after =, or inside { }: either { ... } or an expression
     // without top-level commas.
     static cl_module_ast_Node *cl_module_ast_parse_initializer(cl_module_ast_Parser *p, size_t *pos) {
         if (cl_module_ast_punct(p, *pos, slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX))) return cl_module_ast_parse_init_list(p, pos);
         return cl_module_ast_parse_binary(p, pos, cl_module_ast_PREC_ASSIGN);
     }
-#line 266 "clc/ast/expr.c-l"
+#line 277 "clc/ast/expr.c-l"
     // _Generic ( value , type : a , default : b )  at *pos
     static cl_module_ast_Node *cl_module_ast_parse_generic_select(cl_module_ast_Parser *p, size_t *pos) {
         size_t start = *pos;
@@ -3301,7 +3312,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 1;
         return g;
     }
-#line 315 "clc/ast/expr.c-l"
+#line 326 "clc/ast/expr.c-l"
     // The ) of the ( at token open (or the end of the file).
     static size_t cl_module_ast_paren_end(cl_module_ast_Parser *p, size_t open) {
         int depth = 0;
@@ -3311,7 +3322,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             if (cl_module_ast_punct(p, i, slice_of__const_char(")", sizeof(")") - 1, 0, SIZE_MAX)) && --depth == 0) return i;
         }
     }
-#line 325 "clc/ast/expr.c-l"
+#line 336 "clc/ast/expr.c-l"
     // Strings next to each other are one string, also with macros between,
     // before or after them: "%" PRIu64 "\n",  PREFIX "x",  "x=" FMT,
     // "a" STR(b) "c" (a name right next to a string can only be a macro).
@@ -3345,7 +3356,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return strings ? last : SIZE_MAX;
     }
-#line 359 "clc/ast/expr.c-l"
+#line 370 "clc/ast/expr.c-l"
     // A single value: name, number, "string", 'c', ( expr ), ({ block }),
     // _Generic(...)
     static cl_module_ast_Node *cl_module_ast_parse_primary(cl_module_ast_Parser *p, size_t *pos) {
@@ -3403,7 +3414,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_ast_error_in_expr(p, i, "expected a value before ");
         return NULL;
     }
-#line 417 "clc/ast/expr.c-l"
+#line 428 "clc/ast/expr.c-l"
     // Is there a .. directly inside the [ ] at open? (a[2..5], a[..n])
     static bool cl_module_ast_slice_ahead(cl_module_ast_Parser *p, size_t open) {
         int depth = 0;
@@ -3417,7 +3428,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return false;
     }
-#line 431 "clc/ast/expr.c-l"
+#line 442 "clc/ast/expr.c-l"
     // a[lo..hi] at the [ (*pos), a is n: lo and hi can be left out (a[2..],
     // a[..n]), not both.
     static cl_module_ast_Node *cl_module_ast_parse_slice(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n) {
@@ -3446,7 +3457,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = j + 1;
         return s;
     }
-#line 460 "clc/ast/expr.c-l"
+#line 471 "clc/ast/expr.c-l"
     // After a value: f(args)  a[i]  a.x  a->x  a++  a--
     static cl_module_ast_Node *cl_module_ast_parse_postfix(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Node *n) {
         for (;;) {
@@ -3533,7 +3544,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
             n = outer;
         }
     }
-#line 547 "clc/ast/expr.c-l"
+#line 558 "clc/ast/expr.c-l"
     // [int]max  or  [int, char *]pair: picks a version of a generic. In C
     // an expression never starts with [, so this can't mean anything else.
     static cl_module_ast_Node *cl_module_ast_parse_instance(cl_module_ast_Parser *p, size_t *pos) {
@@ -3565,7 +3576,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         *pos = close + 2;
         return n;
     }
-#line 582 "clc/ast/expr.c-l"
+#line 593 "clc/ast/expr.c-l"
     static cl_module_ast_Node *cl_module_ast_parse_unary(cl_module_ast_Parser *p, size_t *pos) {
         size_t i = *pos;
         const cl_module_text_Token *t = &p->toks.ptr[i];
@@ -3654,7 +3665,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         if (!n) return NULL;
         return cl_module_ast_parse_postfix(p, pos, n);
     }
-#line 671 "clc/ast/expr.c-l"
+#line 682 "clc/ast/expr.c-l"
     // A value (parse_unary), with # lines before it and #else choices for
     // it: 3 #else 4 #endif is another choice for the same operand (C reads
     // one of them): a CHOICES node with each one (each gets c-like's
@@ -3686,7 +3697,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return base;
     }
-#line 703 "clc/ast/expr.c-l"
+#line 714 "clc/ast/expr.c-l"
     // A value with its ^^ power, if any: a ^^ b, right to left (the power
     // can have - in front: x ^^ -1).
     static cl_module_ast_Node *cl_module_ast_parse_power(cl_module_ast_Parser *p, size_t *pos) {
@@ -3703,7 +3714,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         cl_module_ast_add_kid(p, n, power);
         return n;
     }
-#line 720 "clc/ast/expr.c-l"
+#line 731 "clc/ast/expr.c-l"
     // Operators between two values, with precedence (see the top). Only
     // operators with precedence >= min_prec are taken.
     static cl_module_ast_Node *cl_module_ast_parse_binary(cl_module_ast_Parser *p, size_t *pos, cl_module_ast_Prec min_prec) {
@@ -3751,7 +3762,7 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return left;
     }
-#line 768 "clc/ast/expr.c-l"
+#line 779 "clc/ast/expr.c-l"
     // Parses from first and checks that it ends right after last.
     static cl_module_ast_Node *cl_module_ast_parse_range(cl_module_ast_Parser *p, size_t first, size_t last, bool init) {
         size_t pos = first;
@@ -3775,18 +3786,18 @@ cl_module_ast_Node *cl_module_ast_parse(cl_module_std_str_Str path, cl_module_as
         }
         return n;
     }
-#line 792 "clc/ast/expr.c-l"
+#line 803 "clc/ast/expr.c-l"
     // first..last as one expression (commas allowed).
     static cl_module_ast_Node *cl_module_ast_parse_expr_range(cl_module_ast_Parser *p, size_t first, size_t last) {
         return cl_module_ast_parse_range(p, first, last, false);
     }
-#line 797 "clc/ast/expr.c-l"
+#line 808 "clc/ast/expr.c-l"
     // The same, for the value after = in a declaration: { ... } or an
     // expression without top-level commas.
     static cl_module_ast_Node *cl_module_ast_parse_init_range(cl_module_ast_Parser *p, size_t first, size_t last) {
         return cl_module_ast_parse_range(p, first, last, true);
     }
-#line 803 "clc/ast/expr.c-l"
+#line 814 "clc/ast/expr.c-l"
     // first..last as one call, f(...), and nothing after it (a macro's
     // statement with no ; after it).
     static cl_module_ast_Node *cl_module_ast_parse_call_only(cl_module_ast_Parser *p, size_t first, size_t last) {

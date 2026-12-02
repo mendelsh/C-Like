@@ -176,6 +176,17 @@ static {
                    is_punct(next, "!") || is_punct(next, "{");
         }
         while (j < close && punct(p, j, "*")) j++;
+        if (j < close && punct(p, j, "[") && is_punct(&p.toks[close + 1], "{")) {
+            // (name[..]){ ... } (name[3]){ ... }: an array's or slice's
+            // compound literal (as a value, (a[..]) { would mean nothing)
+            size_t k = j + 1, depth = 1;
+            while (k < close && depth) {
+                if (punct(p, k, "[")) depth++;
+                if (punct(p, k, "]")) depth--;
+                k++;
+            }
+            return depth == 0 && k == close;
+        }
         return j == close;
     }
 

@@ -1,0 +1,17 @@
+// An empty slice or an array of a struct of this file as a compound
+// literal: (D[..]){} and (D[2]){...} (once read as an index of D).
+#include <stdio.h>
+
+struct D { int a; };
+
+D[..] none(int k) {
+    if (k) return (D[..]){};
+    D one[1] = {{7}};
+    D got[..] = one;
+    return got;
+}
+
+int main(void) {
+    printf("%zu %d, %d\n", none(1).len, none(0).len ? 1 : 0, ((D[2]){{1}, {2}})[1].a);
+    return 0;
+}
