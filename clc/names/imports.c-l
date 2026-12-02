@@ -214,6 +214,97 @@ bool add_import(program.File *f, program.File *m, ImportLine line, diag.Diags *d
     return true;
 }
 
+// A function that declares a local variable or parameter named like an
+// imported module's prefix: its tokens (from its parameters' ( to its
+// body's }), where name.x is that variable's member, not the module's (C's
+// scoping: the local hides it).
+struct Shadow {
+    size_t from, to;
+    str.Str name;
+};
+
+static {
+
+    bool decl_keyword(str.Str s) {
+        const char *k[] = {"return", "sizeof", "case", "goto", "else", "do", "typedef", "struct", "union",
+                           "enum", "_Alignof", "alignof"};
+        for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+            if (str.eq(s, str.from_c(k[i]))) return true;
+        }
+        return false;
+    }
+
+    // Is token k (a name) declared there: a type's name or * before it, and
+    // =, ;, ,, [ or ) after it (int list = 0;  Box *list,  f(Box list) ...)?
+    bool declares(const program.File *f, size_t k) {
+        if (k == 0 || k + 1 >= f.tokens.len) return false;
+        const text.Token *prev = &f.tokens[k - 1], *next = &f.tokens[k + 1];
+        if (next.kind != text.PUNCT || next.text.len != 1) return false;   // (most names: here)
+        char c = next.text[0];
+        if (c != '=' && c != ';' && c != ',' && c != '[' && c != ')') return false;
+        return (prev.kind == text.NAME && !decl_keyword(prev.text)) || text.is_punct(prev, "*");
+    }
+
+    // The functions where a local or parameter hides an import's prefix.
+    [Shadow]list.List shadows_of(const program.File *f) {
+        [Shadow]list.List out = {};
+        size_t n = f.tokens.len;
+        bool any = false;                        // (most files: none, one quick pass)
+        for (size_t k = 1; k + 1 < n && !any; k++) {
+            const text.Token *t = &f.tokens[k], *next = &f.tokens[k + 1];
+            if (t.kind != text.NAME || next.kind != text.PUNCT || next.text.len != 1) continue;   // (cheap first)
+            bool named = false;
+            for (size_t m = 0; m < f.imports.len && !named; m++) {
+                str.Str p = f.imports[m].prefix;
+                named = !f.imports[m].open && p.len == t.text.len && str.eq(p, t.text);
+            }
+            any = named && declares(f, k);
+        }
+        if (!any) return out;
+        int depth = 0;
+        for (size_t i = 0; i < n; i++) {
+            const text.Token *t = &f.tokens[i];
+            if (text.is_punct(t, "{")) {
+                if (depth == 0 && i > 0 && text.is_punct(&f.tokens[i - 1], ")")) {   // a function's body
+                    size_t open = i - 1;             // its parameters' (
+                    int pd = 0;
+                    while (open > 0) {
+                        if (text.is_punct(&f.tokens[open], ")")) pd++;
+                        if (text.is_punct(&f.tokens[open], "(") && --pd == 0) break;
+                        open--;
+                    }
+                    size_t end = i;                  // its }
+                    int bd = 0;
+                    for (; end < n; end++) {
+                        if (text.is_punct(&f.tokens[end], "{")) bd++;
+                        if (text.is_punct(&f.tokens[end], "}") && --bd == 0) break;
+                    }
+                    for (size_t k = open; k < end && k < n; k++) {
+                        if (f.tokens[k].kind != text.NAME || !declares(f, k)) continue;
+                        for (size_t m = 0; m < f.imports.len; m++) {
+                            if (f.imports[m].open || !str.eq(f.imports[m].prefix, f.tokens[k].text)) continue;
+                            Shadow sh = {open, end, f.tokens[k].text};
+                            out.push(sh);
+                        }
+                    }
+                }
+                depth++;
+            } else if (text.is_punct(t, "}")) {
+                depth--;
+            }
+        }
+        return out;
+    }
+
+    bool shadowed([Shadow]list.List shs, size_t i, str.Str name) {
+        for (size_t k = 0; k < shs.len; k++) {
+            if (i >= shs[k].from && i <= shs[k].to && str.eq(shs[k].name, name)) return true;
+        }
+        return false;
+    }
+
+}
+
 // The module imported with prefix p (bs in bs.set), or NULL.
 program.File *module_for_prefix(program.File *f, str.Str p) {
     for (size_t i = 0; i < f.imports.len; i++) {
@@ -230,6 +321,8 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
     f.c_global.clear();
     if (f.c_prefix.len) f.c_global.resize(count + 1);    // (all false)
     str.Str cp = f.c_prefix;
+    [Shadow]list.List shadows = shadows_of(f);       // (locals hiding an import's prefix)
+    defer shadows.free();
 
     for (size_t i = 0; i < count; i++) {
         text.Token t = f.tokens[i];
@@ -276,6 +369,11 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
             t.text = t.text.ptr[0..(size_t)(name.text.ptr + name.text.len - t.text.ptr)];
             f.tokens[out++] = t;
             i += 2;
+            continue;
+        }
+
+        if (together && shadows.len && shadowed(shadows, i, t.text)) {   // a local's member
+            f.tokens[out++] = t;
             continue;
         }
 

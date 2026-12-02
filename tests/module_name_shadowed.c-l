@@ -1,0 +1,29 @@
+// A local variable or parameter named like an imported module hides the
+// module in its function (C's scoping): list.count and list.free are the
+// local's members there (std/list has a free too), while another function
+// of the file still uses the module (list.List, l.free()).
+#import std/list
+#include <stdio.h>
+
+struct Box {
+    int count;
+    int free;
+};
+
+int from_local(void) {
+    Box list = {3, 4};
+    return list.count + list.free;
+}
+
+int from_param(Box list) {
+    return list.count * 10;
+}
+
+int main(void) {
+    [int]list.List l = {};
+    l.push(5);
+    Box b = {2, 0};
+    printf("%d %d %zu\n", from_local(), from_param(b), l.len);
+    l.free();
+    return 0;
+}
