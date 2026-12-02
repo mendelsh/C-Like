@@ -1,0 +1,15 @@
+// A generic's const T * with T an array type keeps its const (once
+// written int (*)[3]: a const array given to it warned, discarded
+// qualifiers): const int (*)[3].
+#include <stdio.h>
+
+[T] int first(const T *a) { return (*a)[0]; }
+
+struct Row { int cells[3]; };
+
+int main(void) {
+    const Row r = {{7, 8, 9}};
+    int v[3] = {4, 5, 6};
+    printf("%d %d\n", [int[3]]first(&r.cells), [int[3]]first(&v));
+    return 0;
+}

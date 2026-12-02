@@ -837,17 +837,23 @@ Type *substitute(program.File *g, ast.Node *def, Type *args[..], const Type *t) 
     return substitute_at(g, def, args, t, true);
 }
 
+// r with quals (const) added: an array's on its items (C has no const
+// array, only an array of const items: const T with T = int[3] is const
+// int[3]).
+Type *with_quals(Type *r, unsigned quals) {
+    Type *c = copy(r);
+    if (r.kind == TY_ARRAY && r.elem) c.elem = with_quals(r.elem, quals);
+    else c.quals |= quals;
+    return c;
+}
+
 Type *substitute_at(program.File *g, ast.Node *def, Type *args[..], const Type *t, bool top) {
     if (!t || !def || !uses_param(g, def, t)) return (Type *)t;
     int k = param_index(g, def, t);
     if (k >= 0) {
         Type *r = args[k];
         if (top) r = without_top_const(r);
-        if (r && (t.quals & ~r.quals)) {             // const T
-            Type *c = copy(r);
-            c.quals |= t.quals;
-            r = c;
-        }
+        if (r && (t.quals & ~r.quals)) r = with_quals(r, t.quals);   // const T
         return r;
     }
     Type *c = copy(t);
