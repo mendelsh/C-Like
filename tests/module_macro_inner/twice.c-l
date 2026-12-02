@@ -1,0 +1,11 @@
+// A module whose own macros use another module's macros (std/math's abs,
+// max): written in this file by them, a plain function and a generic one.
+// (expand: more than C: C leaves math.abs, std/math's macro, as it is.)
+#module twice
+#import std/math
+
+#define ABS_OF(name) int name(int x) { return math.abs(x); }
+#define BIGGER(name) [T] T name(T a, T b) { return math.max(math.abs(a), math.abs(b)); }
+
+ABS_OF(abs_int)
+BIGGER(bigger)

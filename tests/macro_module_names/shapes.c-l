@@ -1,5 +1,7 @@
 // A module whose macros name a module it imports (std/math as m2): used
 // from a file that doesn't import std/math, they still mean std/math's.
+// (expand: more than C: AREA used here expands m2.PI_F, std/math's
+// macro, which C's own expansion leaves.)
 #module shapes
 
 #import std/math as m2

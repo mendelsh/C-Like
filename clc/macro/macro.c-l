@@ -1237,6 +1237,31 @@ static {
         return ok;
     }
 
+    // A macro's body's m . NAME (math.abs in a module's own macro): the
+    // file's tokens have it as one token (m.NAME), its #define line not.
+    // If m.NAME is a macro: t is it (the . and name read), else NULL.
+    Entry *module_macro(Stream *s, XTok *t) {
+        XTok dot, n;
+        if (!peek_tok(s, &dot) || !is_p(&dot, ".")) return NULL;
+        read_tok(s, &dot);
+        if (!peek_tok(s, &n) || n.kind != text.NAME || t.text.len + 1 + n.text.len > 255) {
+            s.pend.push(dot);
+            return NULL;
+        }
+        char both[256];
+        memcpy(both, t.text.ptr, t.text.len);
+        both[t.text.len] = '.';
+        memcpy(both + t.text.len + 1, n.text.ptr, n.text.len);
+        Entry *e = find(s.tab, both[0..t.text.len + 1 + n.text.len]);
+        if (!e) {
+            s.pend.push(dot);
+            return NULL;
+        }
+        read_tok(s, &n);
+        t.text = e.name;
+        return e;
+    }
+
     // The next token that is not a macro's use (uses are replaced on the
     // way). false: no more.
     bool next_out(Stream *s, XTok *t) {
@@ -1259,6 +1284,7 @@ static {
             }
             if (t.kind != text.NAME || t.noexp) return true;
             Entry *e = find(s.tab, t.text);
+            if (!e && !t.src) e = module_macro(s, t);
             if (!e) return true;
             XTok p;
             size_t pos = t.index != NO_TOKEN ? t.index : s.tab.at;

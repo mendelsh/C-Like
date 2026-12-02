@@ -1,0 +1,8 @@
+// A module's functions made by its macros, which use std/math's macros.
+#import twice
+#include <stdio.h>
+
+int main(void) {
+    printf("%d %d %g\n", twice.abs_int(-3), twice.bigger(-7, 5), twice.bigger(2.5, -1.5));
+    return 0;
+}
