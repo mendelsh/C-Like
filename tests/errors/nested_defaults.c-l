@@ -1,6 +1,0 @@
-// default values on a nested function: not yet
-int f(void) {
-    int g(int k = 2) { return k; }
-    return g();
-}
-int main(void) { return f(); }

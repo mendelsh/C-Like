@@ -329,11 +329,10 @@ static {
     // Default values of parameters (int b = 2) are not C: their tokens,
     // from the = on, are hidden in the output (calls get the value
     // instead).
-    void hide_defaults(program.File *f) {
-        for (size_t k = 0; k < f.tree.kids.len; k++) {
-            ast.Node *n = f.tree.kids[k];
-            if (n.kind == ast.GENERIC_DEF) n = n.kids[0];
-            if (!n.defaults.len) continue;
+    // n's default values (and its nested functions' if deep)
+    void hide_defaults_of(program.File *f, ast.Node *n, bool deep) {
+        if (n.kind == ast.GENERIC_DEF) n = n.kids[0];
+        if (n.defaults.len) {
             if (!f.hidden.len) f.hidden.resize(f.tokens.len);    // (all false)
             for (size_t i = 0; i < n.param_count; i++) {
                 ast.Node *d = n.defaults[i];
@@ -341,6 +340,13 @@ static {
                 for (size_t t = d.first - 1; t <= d.last; t++) f.hidden[t] = true;
             }
         }
+        if (!deep) return;
+        for (size_t k = 0; k < n.kids.len; k++) hide_defaults_of(f, n.kids[k], deep);
+    }
+
+    void hide_defaults(program.File *f) {
+        bool deep = f.tree.flags & ast.NESTED;          // (nested functions in it)
+        for (size_t k = 0; k < f.tree.kids.len; k++) hide_defaults_of(f, f.tree.kids[k], deep);
     }
 
     // #import path in f (tokens first .. name: net/http): loads path.c-l

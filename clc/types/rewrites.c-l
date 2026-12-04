@@ -51,7 +51,11 @@ static {
         if (callee.kind != ast.NAME) return NULL;
         size_t i = callee.first;
         str.Str t = w.toks[i].text;
-        if (find_var(w, t)) return NULL;             // a function pointer
+        Var *v = find_var(w, t);
+        if (v) {                                     // a nested function's own
+            *owner = w.f;
+            return v.nested;
+        }
         size_t dot = str.find_char(t, '.');
         if (dot != str.NONE) {                       // vec.make
             for (size_t k = 0; k < w.f.imports.len; k++) {
@@ -1172,6 +1176,7 @@ static {
                 // a nested function: a local from here on (in it too), a
                 // pointer to it (names/nested.c-l)
                 add_var(w, n.name, function_type(w.f, n, n.name));
+                w.vars[w.vars.len - 1].nested = n;
                 mark = w.vars.len;
                 w.nested = n;
             }

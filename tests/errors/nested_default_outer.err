@@ -1,0 +1,1 @@
+tests/errors/nested_default_outer.c-l:3:19: error: 'n' is f's: a nested function sees only its own names and the file's top-level ones (pass it as an argument)

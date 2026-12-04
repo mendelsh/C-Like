@@ -1,1 +1,0 @@
-tests/errors/nested_defaults.c-l:3:9: error: a nested function can't have default values (yet)

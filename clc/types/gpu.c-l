@@ -1016,7 +1016,8 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
     size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;     // ([float]f: f)
     str.Str nm = w.toks[fn_tok].text;
     *fname = nm;
-    if (fn.kind == ast.NAME && nested_func(w, find_var(w, nm))) {
+    Var *nv = fn.kind == ast.NAME ? find_var(w, nm) : NULL;
+    if (nv && nv.nested) {
         snprintf(msg, sizeof msg, "%s: %.*s is a nested function (on the GPU only a function "
                  "at the top of the file)", what, (int)nm.len, nm.ptr);
         error_w(w, fn.first, msg);

@@ -1,0 +1,6 @@
+// a nested function's default value uses the outer function's local
+int f(int n) {
+    int g(int a = n) { return a; }
+    return g();
+}
+int main(void) { return f(1); }

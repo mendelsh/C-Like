@@ -179,10 +179,6 @@ static {
                        "it at the top of the file)");
             return;
         }
-        if (n.defaults.len) {
-            nest_error(r, n.name, "a nested function can't have default values (yet)");
-            return;
-        }
         str.Buf b = {};
         defer b.free();
         b.add(text.PREFIX);
