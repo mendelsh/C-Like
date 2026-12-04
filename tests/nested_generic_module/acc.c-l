@@ -1,0 +1,11 @@
+// A nested function in a #generic module's function: one per version.
+#module acc
+#generic T
+
+struct Acc { T sum; int n; };
+
+void add(Acc *a, T v) {
+    T weight(T x) { return x * 2; }
+    a.sum += weight(v);
+    a.n++;
+}

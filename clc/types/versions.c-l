@@ -561,6 +561,38 @@ static {
         v.map.push(e);
     }
 
+    // The C names of the nested functions in the tree under n (of file o).
+    void nested_c_names(program.File *o, ast.Node *n, [const char *]list.List *out) {
+        if (n.kind == ast.FUNC && (n.flags & ast.NESTED)) out.push(o.replace[n.name]);
+        for (size_t i = 0; i < n.kids.len; i++) nested_c_names(o, n.kids[i], out);
+    }
+
+    // The nested functions in version i's generic function, one per copy:
+    // their names and uses in this copy (cl_<number>_add_3 ->
+    // cl_<number>_add_3_twice__int; names/nested.c-l gave each use the
+    // same text).
+    void nested_version_names(program.File *f, size_t i) {
+        Instance *v = &gen_of(f).instances[i];
+        program.File *o = v.owner;
+        ast.Node *func = v.def.kids[0];
+        if (!(o.tree.flags & ast.NESTED) || func.kind != ast.FUNC) return;
+        [const char *]list.List names = {};
+        defer names.free();
+        nested_c_names(o, func, &names);
+        for (size_t t = func.first; names.len && t <= func.last && t < o.replace.len; t++) {
+            for (size_t k = 0; k < names.len; k++) {
+                if (!o.replace[t] || o.replace[t] != names[k]) continue;
+                str.Buf b = {};
+                defer b.free();
+                b.add(str.from_c(names[k]));
+                b.push('_');
+                b.add(str.from_c(v.name));
+                map_token(v, t, b);
+                break;
+            }
+        }
+    }
+
     // Moves version from to place to (to < from), keeping the rest in
     // order.
     void move_version(Gen *g, size_t from, size_t to) {
@@ -1150,6 +1182,7 @@ bool generic_expand(program.File *f) {
         }
         // 4. its type names used as functions: Hash(&key) -> h(&key)
         if (!function_names(f, i, def.kids[0])) return false;
+        nested_version_names(f, i);                         // and its nested functions'
         // 5. receivers on a T: h.alloc.grow(p) -> cl_module_alloc_grow(h.alloc, p)
         if (!typed && !receivers_on_t(f, i)) return false;
         gen_of(f).instances[i].expanded = true;

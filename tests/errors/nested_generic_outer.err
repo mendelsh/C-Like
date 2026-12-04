@@ -1,0 +1,1 @@
+tests/errors/nested_generic_outer.c-l:3:29: error: 'a' is twice's: a nested function sees only its own names and the file's top-level ones (pass it as an argument)

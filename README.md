@@ -169,8 +169,9 @@ int sum_digits(const char *s) {
 A plain function with a private name: nested ones too, itself (recursion),
 a C function pointer (`qsort(a, n, 4, cmp)`). It sees its own names and the
 file's top-level ones, not the outer function's locals (an error: pass them
-as arguments). Default values too. No cost: in C a `static` function of its
-own. Not yet: inside a generic, on the GPU.
+as arguments). Default values too; inside a generic it uses T (one copy per
+copy of the generic). No cost: in C a `static` function of its own. Not yet:
+on the GPU.
 
 ## Macros
 

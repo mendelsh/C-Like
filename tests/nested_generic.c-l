@@ -1,0 +1,69 @@
+// Nested functions inside generics: one copy of each per copy of the
+// generic (twice__int's add, twice__double's add), T as its type.
+#include <stdio.h>
+#import std/list
+#import std/math
+#import std/type
+
+[T] struct pair { T a, b; };
+
+[T] T twice(T a) {
+    T add(T x, T y) { return x + y; }
+    return add(a, a);
+}
+
+// nested in nested
+[T] T sum3(T a, T b, T c) {
+    T both(T x, T y) {
+        T one(T v) { return v; }
+        return one(x) + one(y);
+    }
+    return both(both(a, b), c);
+}
+
+// a generic's call in it
+[T] T biggest(const T xs[..]) {
+    T bigger(T x, T y) { return math.max(x, y); }
+    T best = xs[0];
+    for (size_t i = 1; i < xs.len; i++) best = bigger(best, xs[i]);
+    return best;
+}
+
+// a T slice, default values (one with T), a generic struct of T, defer
+[T] T total(const T xs[..]) {
+    T add_all(const T v[..], T start = 0, T by = (T)1) {
+        [T]list.List l = {};
+        defer l.free();
+        for (size_t i = 0; i < v.len; i++) l.push(v[i]);
+        T s = start;
+        for (size_t i = 0; i < l.len; i++) s += l[i] * by;
+        return s;
+    }
+    return add_all(xs) + add_all(xs, 1);
+}
+
+// return { } of a [T]pair
+[T] [T]pair swapped([T]pair p) {
+    [T]pair flip([T]pair q) { return { q.b, q.a }; }
+    return flip(p);
+}
+
+// std/type's questions: each copy's own branch
+[T] int kind_of(T x) {
+    int which() {
+        if (type.kind(T, float) || type.kind(T, double)) return 2;
+        return 1;
+    }
+    (void)x;
+    return which();
+}
+
+int main(void) {
+    int a[] = {3, 9, 2};
+    double d[] = {0.5, 2.5};
+    [int]pair p = swapped(([int]pair){ 1, 2 });
+    printf("%d %g %d %g\n", twice(21), twice(1.25), sum3(1, 2, 3), sum3(0.5, 0.25, 0.125));
+    printf("%d %g %d %g %d %d %d %d\n", biggest(a), biggest(d), total(a), total(d),
+           p.a, p.b, kind_of(1), kind_of(1.0));
+    return 0;
+}

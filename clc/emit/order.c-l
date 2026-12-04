@@ -702,14 +702,19 @@ static {
 
     // The nested functions inside n (not n itself), each on its own: its
     // prototype, or its definition (static, its C name: names/nested.c-l).
-    // A function's nested ones come before it.
-    void put_nested(Emitter *e, ast.Node *n, bool prototype) {
+    // A function's nested ones come before it. unused: CL_UNUSED_ before
+    // each (a generic's copy).
+    void put_nested(Emitter *e, ast.Node *n, bool prototype, bool unused) {
         for (size_t i = 0; i < n.kids.len; i++) {
             ast.Node *kid = n.kids[i];
             if (!(kid.flags & HAS_NESTED)) continue;
-            put_nested(e, kid, prototype);
+            put_nested(e, kid, prototype, unused);
             if (!(kid.flags & ast.NESTED)) continue;
             start_at(e, kid.first);
+            if (unused) {
+                e.out.add("CL_UNUSED_ ");
+                note_unused_mark();
+            }
             if (prototype) {
                 emit_head(e, kid, 0);
                 e.out.push(';');
@@ -724,7 +729,7 @@ static {
 
     // A function's definition, written the way way says.
     void put_func(Emitter *e, ast.Node *n, int way) {
-        if (n.flags & HAS_NESTED) put_nested(e, n, false);
+        if (n.flags & HAS_NESTED) put_nested(e, n, false, false);
         start_with_comment(e, n.first);
         if (way == INLINE_STATIC) add_static_copy(e);
         int saved = e.inline_way;
@@ -739,7 +744,7 @@ static {
         if (body.first == 0 || text.is_punct(&e.toks[body.first - 1], ";")) {
             return;                    // old-style: int f(a) int a; { ... }
         }
-        if ((n.flags & HAS_NESTED) && !e.header) put_nested(e, n, true);   // (static ones)
+        if ((n.flags & HAS_NESTED) && !e.header) put_nested(e, n, true, false);   // (static ones)
         start_at(e, n.first);
         if (way == INLINE_STATIC) add_static_copy(e);
         emit_head(e, n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);

@@ -12,7 +12,8 @@
 // (variables, parameters, typedefs, enum constants, struct tags): that
 // is an error here. So it needs nothing from the outer function and is
 // written to C as a static function of its own, before it, with a
-// hidden name (cl_<number>_digit_1). Here: that name for its own name
+// hidden name (cl_<number>_digit_1; in a generic's copy one per copy,
+// cl_<number>_digit_1_max__int: versions.c-l). Here: that name for its own name
 // token and every use of it (f.replace), and "static " before it
 // (f.lead). The tree keeps it where it is (ast.NESTED); the emitter
 // leaves it out of the outer function and writes it on its own.
@@ -47,7 +48,6 @@ static {
         size_t fence;              // in a nested function: scope[0 .. fence-1]
                                    // are the functions around it
         ast.Node *func;            // the innermost function walked
-        ast.Node *top;             // the top-level item walked
         bool failed;
     };
 
@@ -174,11 +174,6 @@ static {
                        "(not the only statement of an if, a loop, ...)");
             return;
         }
-        if (r.top.kind == ast.GENERIC_DEF) {
-            nest_error(r, n.name, "a nested function inside a generic is not supported yet (write "
-                       "it at the top of the file)");
-            return;
-        }
         str.Buf b = {};
         defer b.free();
         b.add(text.PREFIX);
@@ -271,7 +266,6 @@ bool nested_functions(program.Program *prog, program.File *f, diag.Diags *d) {
     for (size_t k = 0; k < f.tree.kids.len && !r.failed; k++) {
         ast.Node *item = f.tree.kids[k];
         if (!nest_any(item)) continue;
-        r.top = item;
         r.scope.len = 0;
         r.fence = 0;
         nest_visit(&r, item.kind == ast.GENERIC_DEF ? item.kids[0] : item, NULL);

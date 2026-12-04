@@ -1,0 +1,6 @@
+// a nested function in a generic uses the generic's parameter
+[T] T twice(T a) {
+    T add(T x) { return x + a; }
+    return add(a);
+}
+int main(void) { return twice(1); }

@@ -1,0 +1,11 @@
+#include <stdio.h>
+#import acc
+int main(void) {
+    [int]acc.Acc a = {};
+    a.add(3);
+    a.add(4);
+    [double]acc.Acc b = {};
+    b.add(0.25);
+    printf("%d %d %g\n", a.sum, a.n, b.sum);
+    return 0;
+}

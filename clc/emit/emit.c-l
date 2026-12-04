@@ -1695,18 +1695,7 @@ static {
         ast.Node *item = v.def.kids[0];          // the function or the struct
         const text.Token *first = &e.toks[item.first];
         size_t name_tok = version_name_tok(e, item);
-        add_line_mark(e, first.line);
-        for (unsigned c = 1; c < first.col && !e.no_line_marks; c++) e.out.push(' ');
-        if (item.kind == ast.FUNC && !head_has_static(e, item.first, name_tok) &&
-            (v.def.static_block || e.inline_way == INLINE_STATIC)) {
-            e.out.add("static ");                // static { } block, or inline
-            if (!e.header) {                     // (its uses can all be in an #if
-                e.out.add("CL_UNUSED_ ");        //  branch left out here: X11's on
-                note_unused_mark();              //  Windows; clang warns)
-            }
-        }
         const char *saved = e.pos;
-        e.pos = first.text.ptr;
         begin_version(e, v, name_tok);
         // its own node flags (its typing's) on while it is written
         [unsigned]list.List was = {};
@@ -1723,6 +1712,22 @@ static {
             marked_was.free();
         }
         if (v.node_flags.len) mark_folds(item, &marked, &marked_was);
+        // its nested functions first (this copy's: their uses can all be
+        // in a branch left out, so CL_UNUSED_), see order.c-l
+        if (item.kind == ast.FUNC && (item.flags & HAS_NESTED) && !(prototype && e.header)) {
+            put_nested(e, item, prototype, !e.header);
+        }
+        add_line_mark(e, first.line);
+        for (unsigned c = 1; c < first.col && !e.no_line_marks; c++) e.out.push(' ');
+        if (item.kind == ast.FUNC && !head_has_static(e, item.first, name_tok) &&
+            (v.def.static_block || e.inline_way == INLINE_STATIC)) {
+            e.out.add("static ");                // static { } block, or inline
+            if (!e.header) {                     // (its uses can all be in an #if
+                e.out.add("CL_UNUSED_ ");        //  branch left out here: X11's on
+                note_unused_mark();              //  Windows; clang warns)
+            }
+        }
+        e.pos = first.text.ptr;
         if (prototype) {                         // up to the {
             emit_head(e, item, e.inline_way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
             e.out.push(';');
