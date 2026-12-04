@@ -1,0 +1,7 @@
+// ... an enum constant of the outer function
+int f(void) {
+    enum { RED, GREEN };
+    int g(void) { return GREEN; }
+    return g();
+}
+int main(void) { return f(); }

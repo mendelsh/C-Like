@@ -1,0 +1,6 @@
+// a nested function uses the outer function's parameter
+int f(int n) {
+    int g(int k) { return k + n; }
+    return g(1);
+}
+int main(void) { return f(1); }

@@ -1,0 +1,64 @@
+// Nested functions: a function inside a function is a plain function
+// whose name only its block sees (names/nested.c-l).
+#include <stdio.h>
+#include <stdlib.h>
+
+int digit = 100;    // a file-level name a nested function hides
+
+int sum_digits(const char *s) {
+    int digit(char c) { return c >= '0' && c <= '9' ? c - '0' : -1; }
+    int total = 0;
+    for (; *s; s++) {
+        int d = digit(*s);
+        if (d >= 0) total += d;
+    }
+    return total;
+}
+
+// nested in nested; calling itself, and the function it is in
+int fact_twice(int n) {
+    int fact(int k) {
+        int times(int a, int b) { return a * b; }
+        return k <= 1 ? 1 : times(k, fact(k - 1));
+    }
+    return fact(n) * 2;
+}
+
+// a plain function: a C function pointer (qsort's)
+void sort_desc(int *a, size_t n) {
+    int cmp(const void *x, const void *y) { return *(const int *)y - *(const int *)x; }
+    qsort(a, n, sizeof a[0], cmp);
+}
+
+// only its block sees it: the other block's is another function
+int two_blocks(int x) {
+    {
+        int f(int v) { return v + 1; }
+        x = f(x);
+    }
+    {
+        static int f(int v) { return v * 10; }   // (static: as written)
+        x = f(x);
+    }
+    return x;
+}
+
+// its own defer and return: not the outer function's
+int with_defer(int n) {
+    defer printf("with_defer done\n");
+    int clamp(int v) {
+        if (v > 10) return 10;
+        defer printf("clamped %d\n", v);
+        return v;
+    }
+    return clamp(n) + clamp(n * 10);
+}
+
+int main(void) {
+    int a[] = {3, 1, 2};
+    sort_desc(a, 3);
+    printf("%d %d %d %d %d\n", sum_digits("a1b2c3"), fact_twice(5), a[0], a[2], digit);
+    printf("%d\n", two_blocks(4));
+    printf("%d\n", with_defer(3));
+    return 0;
+}

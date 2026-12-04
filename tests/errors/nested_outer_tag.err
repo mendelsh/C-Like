@@ -1,0 +1,1 @@
+tests/errors/nested_outer_tag.c-l:4:26: error: struct 'pt' is f's: a nested function sees only its own names and the file's top-level ones (move it to the top of the file)

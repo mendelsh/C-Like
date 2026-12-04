@@ -88,7 +88,8 @@ static {
             labels.push(l);
             return;
         }
-        if (n.kind == ast.DEFER) return;     // (its body is its own)
+        // (a defer's body is its own, a nested function's too)
+        if (n.kind == ast.DEFER || n.kind == ast.FUNC) return;
         for (size_t i = 0; i < n.kids.len; i++) collect_labels(e, n.kids[i], path);
     }
 

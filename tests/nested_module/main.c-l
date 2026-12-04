@@ -1,0 +1,9 @@
+#include <stdio.h>
+#import shapes
+
+int main(void) {
+    int a[] = {1, 2, 3, 4};
+    shapes.pt p = shapes.corner(7);
+    printf("%d %d %d %d %d\n", shapes.area(3, 4), shapes.sum(a), p.x, p.y, shapes.squares(4));
+    return 0;
+}

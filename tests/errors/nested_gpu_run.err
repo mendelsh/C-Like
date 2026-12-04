@@ -1,0 +1,1 @@
+tests/errors/nested_gpu_run.c-l:6:16: error: gpu.run: twice is a nested function (on the GPU only a function at the top of the file)

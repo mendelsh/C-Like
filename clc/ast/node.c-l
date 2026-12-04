@@ -41,6 +41,10 @@
 // a field.ITER(thing, n, t, { block }) (std/field's): written as its
 // block once per field (types.IterUse)
 #define ITERS 65536u
+// a function written inside a function (a statement of a block): a plain
+// function private to its block (names/nested.c-l); on the UNIT: the file
+// has one
+#define NESTED 131072u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;
@@ -272,6 +276,7 @@ static {
 
         if (n.name != NO_TOKEN) put_token(out, toks, n.name);
         if (n.static_block) out.add("  [in static block]");
+        if (n.kind == FUNC && (n.flags & NESTED)) out.add("  [nested]");
 
         if (n.kind == IMPORT && n.names.len) {
             out.add(" as");

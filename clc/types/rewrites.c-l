@@ -1166,12 +1166,22 @@ static {
             use_tok_now = n.first;
         }
         switch (n.kind) {
-        case ast.FUNC:
+        case ast.FUNC: {
+            ast.Node *nested = w.nested;
+            if (n.flags & ast.NESTED) {
+                // a nested function: a local from here on (in it too), a
+                // pointer to it (names/nested.c-l)
+                add_var(w, n.name, function_type(w.f, n, n.name));
+                mark = w.vars.len;
+                w.nested = n;
+            }
             for (size_t i = 0; i < n.names.len; i++) {
                 add_var(w, n.names[i], bound_type(w.f, param_type(w.f, n, n.names[i])));
             }
             type_visit(w, n.kids[0]);
+            w.nested = nested;
             break;
+        }
         case ast.DECL: {
             if (!w.print && !w.in_generic && assert_fails(w, n)) return;
             // in C a name is known right after its declarator, so add first
@@ -1304,7 +1314,7 @@ static {
             return;
         }
         case ast.RETURN: {
-            ast.Node *func = w.f.tree.kids[w.item];
+            ast.Node *func = w.nested ? w.nested : w.f.tree.kids[w.item];
             if (func.kind == ast.GENERIC_DEF) func = func.kids[0];
             Type *rt = func.kind == ast.FUNC ? bound_type(w.f, item_type(w.f, func, func.name, true)) : NULL;
             if (n.kids.len == 1 && func.kind == ast.FUNC) {      // return f()

@@ -215,6 +215,7 @@ static {
         size_t copy_first;
         str.Str iter_n, iter_field;
         [IterUse]list.List iters;   // the field.ITERs typed (their copies)
+        ast.Node *nested;        // the nested function walked (its return), or NULL
     };
 
     // A member's name (x.n inside field.ITER: the field's).
@@ -266,6 +267,13 @@ static {
             if (str.eq(w.toks[w.vars[i - 1].tok].text, name)) return &w.vars[i - 1];
         }
         return NULL;
+    }
+
+    // Is v a nested function (names/nested.c-l: its name has a C name
+    // of clc's own)?
+    bool nested_func(Typer *w, Var *v) {
+        if (!v || w.ver || v.tok >= w.f.replace.len || !w.f.replace[v.tok]) return false;
+        return strncmp(w.f.replace[v.tok], text.PREFIX, strlen(text.PREFIX)) == 0;
     }
 
     void error_w(Typer *w, size_t i, const char *msg) {

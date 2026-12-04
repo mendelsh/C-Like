@@ -1,0 +1,284 @@
+// Nested functions: a function written inside a function's block.
+//
+//     int parse(const char *s) {
+//         int digit(char c) { return c >= '0' && c <= '9'; }
+//         ...
+//     }
+//
+// It is a plain function whose name is private to its block (from its
+// line on, like a local; also inside itself, and inside functions nested
+// in it). It sees what a function at the top of the file sees, and the
+// nested functions before it, but none of the outer function's locals
+// (variables, parameters, typedefs, enum constants, struct tags): that
+// is an error here. So it needs nothing from the outer function and is
+// written to C as a static function of its own, before it, with a
+// hidden name (cl_<number>_digit_1). Here: that name for its own name
+// token and every use of it (f.replace), and "static " before it
+// (f.lead). The tree keeps it where it is (ast.NESTED); the emitter
+// leaves it out of the outer function and writes it on its own.
+#module names
+
+#import std/str
+#import std/list
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // A name declared inside a function.
+    struct Local {
+        size_t tok;          // its token
+        bool tag;            // a struct / union / enum tag (their own names)
+        bool value;          // a variable or parameter (not a type, constant)
+        char *c_name;        // a nested function: its C name; else NULL
+        ast.Node *owner;     // the function it is declared in
+    };
+
+    struct Nester {
+        program.Program *prog;
+        program.File *f;
+        text.Token toks[..];
+        diag.Diags *d;
+        [Local]list.List scope;    // innermost last
+        size_t fence;              // in a nested function: scope[0 .. fence-1]
+                                   // are the functions around it
+        ast.Node *func;            // the innermost function walked
+        ast.Node *top;             // the top-level item walked
+        bool failed;
+    };
+
+    // Each nested function's C name gets its own number (program-wide).
+    int nested_count;
+
+    void nest_error(Nester *r, size_t i, const char *msg) {
+        if (r.failed) return;
+        program.error_at(r.f, i, r.d, str.from_c(msg));
+        r.failed = true;
+    }
+
+    void nest_push(Nester *r, size_t tok, bool tag, bool value, char *c_name) {
+        Local l = { tok, tag, value, c_name, r.func };
+        r.scope.push(l);
+    }
+
+    // Name token i used where tag says (after struct / union / enum or
+    // not): the C name of a nested function it names, an error if it is a
+    // local of a function around this nested one, else nothing.
+    void nest_use(Nester *r, size_t i, bool tag) {
+        str.Str t = r.toks[i].text;
+        for (size_t k = r.scope.len; k > 0; k--) {
+            Local *l = &r.scope[k - 1];
+            if (l.tag != tag || !str.eq(r.toks[l.tok].text, t)) continue;
+            if (l.c_name) {
+                r.f.replace[i] = l.c_name;
+            } else if (k - 1 < r.fence) {
+                char msg[300];
+                str.Str fn = r.toks[l.owner.name].text;
+                str.Str kw = tag ? r.toks[i - 1].text : str.from_c("");
+                snprintf(msg, sizeof msg, "%.*s%s'%.*s' is %.*s's: a nested function sees only "
+                         "its own names and the file's top-level ones (%s)", (int)kw.len, kw.ptr,
+                         tag ? " " : "", (int)t.len, t.ptr, (int)fn.len, fn.ptr,
+                         l.value ? "pass it as an argument" : "move it to the top of the file");
+                nest_error(r, i, msg);
+            }
+            return;
+        }
+    }
+
+    // struct { int n; }: field names are not names in scope
+    void nest_scan_struct_body(Nester *r, size_t open, size_t close) {
+        size_t part = open + 1;
+        for (size_t i = open + 1; i <= close; i++) {
+            if (i < close && text.is_open(&r.toks[i])) {
+                i = text.match(r.toks, i);
+                continue;
+            }
+            if (i == close || text.is_punct(&r.toks[i], ";") || text.is_punct(&r.toks[i], ",")) {
+                size_t field = ast.declarator_name(r.toks, part, i);
+                nest_scan_tokens(r, part, i, NULL, field, false);
+                part = i + 1;
+            }
+        }
+    }
+
+    // The names in tokens first .. end-1 (a declaration's, a type's),
+    // skipping the ranges of skip_kids' kids (visited as nodes) and the
+    // token skip_tok. declare: a struct / enum's tag and an enum's
+    // constants are new locals.
+    void nest_scan_tokens(Nester *r, size_t first, size_t end, ast.Node *skip_kids, size_t skip_tok,
+                     bool declare) {
+        size_t k = 0;
+        for (size_t i = first; i < end; i++) {
+            const text.Token *t = &r.toks[i];
+            if (skip_kids) {
+                while (k < skip_kids.kids.len && skip_kids.kids[k].last < i) k++;
+                if (k < skip_kids.kids.len && skip_kids.kids[k].first <= i) {
+                    i = skip_kids.kids[k].last;
+                    continue;
+                }
+            }
+            if (i == skip_tok || t.kind != text.NAME) continue;
+            if (str.eq(t.text, "struct") || str.eq(t.text, "union") || str.eq(t.text, "enum")) {
+                size_t j = i + 1;
+                bool body = r.toks[j].kind == text.NAME ? text.is_punct(&r.toks[j + 1], "{")
+                                                         : text.is_punct(&r.toks[j], "{");
+                if (r.toks[j].kind == text.NAME) {         // the tag
+                    if (body && declare) nest_push(r, j, true, false, NULL);
+                    else nest_use(r, j, true);
+                    j++;
+                }
+                if (text.is_punct(&r.toks[j], "{")) {
+                    size_t close = text.match(r.toks, j);
+                    if (str.eq(t.text, "enum")) {
+                        // its constants (RED) and the names in their values
+                        for (size_t e = j + 1; e < close; e++) {
+                            if (r.toks[e].kind != text.NAME) continue;
+                            bool constant = text.is_punct(&r.toks[e - 1], "{") ||
+                                            text.is_punct(&r.toks[e - 1], ",");
+                            if (constant && declare) nest_push(r, e, false, false, NULL);
+                            else if (!constant) nest_use(r, e, false);
+                        }
+                    } else {
+                        nest_scan_struct_body(r, j, close);
+                    }
+                    i = close;
+                } else {
+                    i = j - 1;
+                }
+                continue;
+            }
+            if (i > 0 && (text.is_punct(&r.toks[i - 1], ".") || text.is_punct(&r.toks[i - 1], "->"))) {
+                continue;                                     // a.field
+            }
+            nest_use(r, i, false);
+        }
+    }
+
+    // Does the head (tokens first .. name-1) say static?
+    bool nest_says_static(Nester *r, ast.Node *n) {
+        for (size_t i = n.first; i < n.name; i++) {
+            if (text.is_name(&r.toks[i], "static")) return true;
+        }
+        return false;
+    }
+
+    // Nested function n (inside block parent): its C name, then its body.
+    void nest_visit_nested(Nester *r, ast.Node *n, ast.Node *parent) {
+        str.Str name = r.toks[n.name].text;
+        if (!parent || parent.kind != ast.BLOCK) {
+            nest_error(r, n.first, "a nested function is a statement of a { } block of its own "
+                       "(not the only statement of an if, a loop, ...)");
+            return;
+        }
+        if (r.top.kind == ast.GENERIC_DEF) {
+            nest_error(r, n.name, "a nested function inside a generic is not supported yet (write "
+                       "it at the top of the file)");
+            return;
+        }
+        if (n.defaults.len) {
+            nest_error(r, n.name, "a nested function can't have default values (yet)");
+            return;
+        }
+        str.Buf b = {};
+        defer b.free();
+        b.add(text.PREFIX);
+        b.add(name);
+        b.push('_');
+        b.add_uint((size_t)++nested_count);
+        char *c_name = program.keep(r.prog, b);
+        r.f.replace[n.name] = c_name;
+        if (!nest_says_static(r, n)) r.f.lead[n.first] = "static ";
+        nest_push(r, n.name, false, false, c_name);  // known from here on, inside too
+
+        size_t fence = r.fence, mark = r.scope.len;
+        ast.Node *func = r.func;
+        r.fence = mark;
+        r.func = n;
+        for (size_t i = 0; i < n.names.len; i++) nest_push(r, n.names[i], false, true, NULL);
+        nest_scan_tokens(r, n.first, n.kids[0].first, NULL, n.name, false);   // its head's types
+        nest_visit(r, n.kids[0], n);
+        r.scope.len = mark;
+        r.fence = fence;
+        r.func = func;
+    }
+
+    void nest_visit(Nester *r, ast.Node *n, ast.Node *parent) {
+        size_t mark = r.scope.len;
+        switch (n.kind) {
+        case ast.FUNC:
+            if (n.flags & ast.NESTED) {
+                nest_visit_nested(r, n, parent);
+                return;
+            }
+            r.func = n;
+            for (size_t i = 0; i < n.names.len; i++) nest_push(r, n.names[i], false, true, NULL);
+            nest_visit(r, n.kids[0], n);
+            r.func = NULL;
+            break;
+        case ast.DECL:
+            // known right after its declarator (in its own = value too)
+            for (size_t i = 0; i < n.names.len; i++) {
+                nest_push(r, n.names[i], false, !text.is_name(&r.toks[n.first], "typedef"), NULL);
+            }
+            nest_scan_tokens(r, n.first, n.last + 1, n, ast.NO_TOKEN, true);
+            for (size_t i = 0; i < n.kids.len; i++) nest_visit(r, n.kids[i], n);
+            return;                  // the locals stay for the rest of the block
+        case ast.NAME:
+            nest_use(r, n.first, false);
+            return;
+        case ast.TYPE:
+            nest_scan_tokens(r, n.first, n.last + 1, NULL, ast.NO_TOKEN, false);
+            return;
+        case ast.MEMBER:             // a.x: only a
+            nest_visit(r, n.kids[0], n);
+            return;
+        case ast.UNARY:              // &&done: a label
+            if (str.eq(r.toks[n.op].text, "&&")) return;
+            for (size_t i = 0; i < n.kids.len; i++) nest_visit(r, n.kids[i], n);
+            return;
+        case ast.LABEL:
+        case ast.STRING:
+            return;
+        default:                     // blocks, for, ...: their own scope
+            for (size_t i = 0; i < n.kids.len; i++) nest_visit(r, n.kids[i], n);
+            break;
+        }
+        r.scope.len = mark;          // locals end with the block
+    }
+
+    // Is there a nested function in the tree under n?
+    bool nest_any(ast.Node *n) {
+        if (n.flags & ast.NESTED) return true;
+        for (size_t i = 0; i < n.kids.len; i++) {
+            if (nest_any(n.kids[i])) return true;
+        }
+        return false;
+    }
+
+}
+
+// The nested functions of f: their C names and "static " (f.replace,
+// f.lead), and errors for what they can't use. After module_renames
+// (whose names their own replace). false on an error (in d).
+bool nested_functions(program.Program *prog, program.File *f, diag.Diags *d) {
+    if (!f.tree || !(f.tree.flags & ast.NESTED)) return true;    // (none in it)
+    Nester r = {};
+    defer r.scope.free();
+    r.prog = prog;
+    r.f = f;
+    r.toks = f.tokens;
+    r.d = d;
+    for (size_t k = 0; k < f.tree.kids.len && !r.failed; k++) {
+        ast.Node *item = f.tree.kids[k];
+        if (!nest_any(item)) continue;
+        r.top = item;
+        r.scope.len = 0;
+        r.fence = 0;
+        nest_visit(&r, item.kind == ast.GENERIC_DEF ? item.kids[0] : item, NULL);
+    }
+    return !r.failed;
+}

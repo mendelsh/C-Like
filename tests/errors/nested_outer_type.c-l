@@ -1,0 +1,7 @@
+// ... a typedef of the outer function
+int f(int n) {
+    typedef long num;
+    num g(num k) { return k; }
+    return (int)g(n);
+}
+int main(void) { return f(1); }

@@ -54,12 +54,14 @@ enum {
     HAS_POW = 128,    // ... is ^^ or ^^=
     HAS_FOLD = 1 << 24,   // ... is a std/type question (ast.FOLDS) or
                           // a branch left out (ast.DROPPED)
+    HAS_NESTED = 1 << 25, // ... is a nested function (ast.NESTED: written
+                          // on its own, see order.c-l's put_nested)
 };
 
 // Any of these: the node can't simply be copied.
 #define NEEDS_REWRITE \
     (HAS_ROTATE | HAS_DEFER | HAS_IMPORT | HAS_RETURN_LIST | HAS_CLIKE | HAS_ROOM | HAS_POW | \
-     HAS_FOLD)
+     HAS_FOLD | HAS_NESTED)
 
 // How emit_decl writes a declaration.
 enum {
@@ -769,6 +771,7 @@ static {
         if (is_rotate(n, toks)) found |= HAS_ROTATE;
         if (is_pow(n, toks)) found |= HAS_POW;
         if (n.kind == ast.DEFER) found |= HAS_DEFER;
+        if (n.kind == ast.FUNC && (n.flags & ast.NESTED)) found |= HAS_NESTED;
         if (n.kind == ast.IMPORT || n.kind == ast.MODULE) found |= HAS_IMPORT;
         if (n.kind == ast.RETURN && n.kids.len && n.kids[0].kind == ast.INIT_LIST) {
             found |= HAS_RETURN_LIST;
@@ -2094,6 +2097,16 @@ bool return_type_text(Emitter *e, ast.Node *func, str.Str name, str.Buf *out) {
 void emit_node(Emitter *e, ast.Node *n) {
     if (n.kind != ast.FUNC) {
         emit_node_inner(e, n);
+        return;
+    }
+    if (e.func && (n.flags & ast.NESTED)) {
+        // a nested function, in the function around it: left out (only
+        // its lines), it is written on its own before (order.c-l)
+        copy_to(e, e.toks[n.first].text.ptr);
+        str.Buf *o = e.out;                          // (no spaces left on its line)
+        while (o.len && ((*o)[o.len - 1] == ' ' || (*o)[o.len - 1] == '\t')) o.len--;
+        add_lines_of(e, n.first, n.last);
+        e.pos = token_end(e, n.last);
         return;
     }
     ast.Node *outer = e.func;                        // for return { ... }

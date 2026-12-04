@@ -1,0 +1,7 @@
+// ... a struct of the function around it (its tag)
+int f(int n) {
+    struct pt { int x; };
+    int g(void) { struct pt p = {1}; return p.x; }
+    return g() + n;
+}
+int main(void) { return f(1); }

@@ -1,0 +1,11 @@
+// a nested function in GPU code
+#import std/gpu
+void square(size_t i, float xs[..]) {
+    float sq(float v) { return v * v; }
+    xs[i] = sq(xs[i]);
+}
+int main(void) {
+    float xs[4] = {1, 2, 3, 4};
+    gpu.run(4, square, {gpu.INDEX, xs});
+    return 0;
+}

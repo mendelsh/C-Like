@@ -1,0 +1,38 @@
+// Nested functions in a module: c-like's own types and calls in them.
+#module shapes
+#import std/list
+
+struct pt { int x, y; };
+
+int helper(int a) { return a + 1000; }
+
+int area(int w, int h) {
+    int helper(int a) { return a * 2; }      // hides the module's helper
+    return helper(w) * h;
+}
+
+int sum(const int xs[..]) {
+    int add_all(const int v[..]) {           // a slice parameter
+        int s = 0;
+        for (size_t i = 0; i < v.len; i++) s += v[i];
+        return s;
+    }
+    return add_all(xs) + helper(0) - 1000;   // the module's helper here
+}
+
+pt corner(int k) {
+    pt make(int a) { return { a, -a }; }     // return { ... }: its own type
+    return make(k);
+}
+
+int squares(int n) {
+    int fill(int count) {
+        [int]list.List l = {};
+        defer l.free();
+        for (int i = 0; i < count; i++) l.push(i * i);
+        int s = 0;
+        for (size_t i = 0; i < l.len; i++) s += l[i];
+        return s;
+    }
+    return fill(n);
+}

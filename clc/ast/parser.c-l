@@ -53,6 +53,7 @@ static {
         // (read once, when a [ ] at the top first needs them).
         [str.Str, bool]map.Map *tags;
         bool tags_read;
+        bool nested;               // a nested function was parsed
     };
 
     // --- nodes ---
@@ -1068,7 +1069,13 @@ static {
             n = parse_asm(p, &i);
             if (!n) return NULL;
         } else if (looks_like_decl(p, i)) {
-            return parse_decl(p, pos, false);
+            // int twice(int x) { ... }: a nested function (names/nested.c-l)
+            Node *d = parse_decl(p, pos, true);
+            if (d && d.kind == FUNC) {
+                d.flags |= NESTED;
+                p.nested = true;
+            }
+            return d;
         } else {
             // an expression statement: everything up to ;
             size_t stop = find_stop(p, i, ";", NULL);
@@ -1597,6 +1604,7 @@ static {
             !wrap_generic_items(p, file, file.kids[1])) {
             return NULL;
         }
+        if (p.nested) file.flags |= NESTED;    // (on the file too: it has some)
         return file;
     }
 

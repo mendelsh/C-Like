@@ -427,6 +427,10 @@ static {
         case ast.SIZEOF:
         case ast.TYPE:
             break;                               // types only
+        case ast.FUNC:                           // (a nested one)
+            gpu_error(c, g, n.name, "a nested function (on the GPU only a function at the "
+                      "top of the file)");
+            return;
         default:
             for (size_t k = 0; k < n.kids.len; k++) gpu_walk(c, t, n.kids[k]);
             break;
@@ -1012,6 +1016,12 @@ static bool gpu_kernel_func(Typer *w, ast.Node *fn, ast.Node *items, const char 
     size_t fn_tok = fn.kind == ast.INSTANCE ? fn.name : fn.first;     // ([float]f: f)
     str.Str nm = w.toks[fn_tok].text;
     *fname = nm;
+    if (fn.kind == ast.NAME && nested_func(w, find_var(w, nm))) {
+        snprintf(msg, sizeof msg, "%s: %.*s is a nested function (on the GPU only a function "
+                 "at the top of the file)", what, (int)nm.len, nm.ptr);
+        error_w(w, fn.first, msg);
+        return false;
+    }
     if ((fn.kind != ast.NAME && fn.kind != ast.INSTANCE) || find_var(w, nm)) {
         snprintf(msg, sizeof msg, "%s needs a function by its own name (not a pointer to one "
                  "or an expression: clc must know which function goes to the GPU)", what);

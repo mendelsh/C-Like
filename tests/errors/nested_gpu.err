@@ -1,0 +1,2 @@
+tests/errors/nested_gpu.c-l:4:11: error: can't run on the GPU: a nested function (on the GPU only a function at the top of the file)
+tests/errors/nested_gpu.c-l:9:5: note: on the GPU because of this gpu.run: square

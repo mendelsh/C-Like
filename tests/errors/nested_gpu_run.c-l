@@ -1,0 +1,8 @@
+// a nested function given to gpu.run
+#import std/gpu
+int main(void) {
+    void twice(size_t i, float xs[..]) { xs[i] *= 2; }
+    float xs[4] = {1, 2, 3, 4};
+    gpu.run(4, twice, {gpu.INDEX, xs});
+    return 0;
+}

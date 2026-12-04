@@ -1,0 +1,1 @@
+tests/errors/nested_not_in_block.c-l:3:12: error: a nested function is a statement of a { } block of its own (not the only statement of an if, a loop, ...)

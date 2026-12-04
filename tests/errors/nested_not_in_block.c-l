@@ -1,0 +1,6 @@
+// a nested function as the only statement of an if
+int f(int n) {
+    if (n) int g(void) { return 1; }
+    return 0;
+}
+int main(void) { return f(1); }

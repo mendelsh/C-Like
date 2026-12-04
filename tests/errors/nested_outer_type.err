@@ -1,0 +1,1 @@
+tests/errors/nested_outer_type.c-l:4:5: error: 'num' is f's: a nested function sees only its own names and the file's top-level ones (move it to the top of the file)

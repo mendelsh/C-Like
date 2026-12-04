@@ -491,6 +491,7 @@ static {
         for (size_t k = 0; ok && k < files.len; k++) ok = names.check_twice(files[k], d);
         for (size_t k = 0; ok && k < files.len; k++) {
             ok = names.module_renames(prog, files[k], d);
+            if (ok) ok = names.nested_functions(prog, files[k], d);
             if (!ok) break;
             names.static_blocks(prog, files[k]);      // static { ... }: static in C
             names.tag_typedefs(prog, files[k]);       // struct point -> also point

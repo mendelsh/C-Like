@@ -157,6 +157,21 @@ defer { a.free(); b.free(); }
 Last one first. `return x` reads `x` before the defers run. No cost: the
 code is copied to each exit.
 
+## Nested functions
+
+```c
+int sum_digits(const char *s) {
+    int digit(char c) { return c >= '0' && c <= '9' ? c - '0' : -1; }
+    ...  digit(*s) ...      // only this block sees digit (from its line on)
+}
+```
+
+A plain function with a private name: nested ones too, itself (recursion),
+a C function pointer (`qsort(a, n, 4, cmp)`). It sees its own names and the
+file's top-level ones, not the outer function's locals (an error: pass them
+as arguments). No cost: in C a `static` function of its own. Not yet: inside
+a generic, default values, on the GPU.
+
 ## Macros
 
 ```c
