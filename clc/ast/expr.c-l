@@ -193,6 +193,11 @@ static {
     // Is a type (not a value) the argument starting at i? For things like
     // va_arg(ap, char *) or offsetof(struct point, x).
     bool arg_is_type(Parser *p, size_t i) {
+        // f(Hash(&k)) with Hash a generic's type name: a call (a function
+        // given for it), as a statement's (looks_like_decl); Hash (*)(int) a type
+        if (punct(p, i + 1, "(") && !punct(p, i + 2, "*") && is_param_name(p, &p.toks[i])) {
+            return false;
+        }
         if (starts_type(p, i)) return true;
         if (punct(p, i, "*")) {                          // type.kind(x, *): any pointer
             size_t j = i;
@@ -411,6 +416,7 @@ static {
             size_t j = i + 1;
             Node *inner = parse_binary(p, &j, PREC_COMMA);
             if (!inner) return NULL;
+            skip_lines(p, &j);                       // # lines after it: (x * #if .. #endif)
             if (j != close) {
                 error_in_expr(p, j, "expected ')' before ");
                 return NULL;
@@ -618,8 +624,10 @@ static {
             Node *n = new_node(p, SIZEOF, i, i);
             n.op = i;
             size_t j = i + 1;
-            if (punct(p, j, "(") && starts_type(p, j + 1)) {
-                size_t close = match_group(p, j);   // sizeof(int)
+            // sizeof(int), sizeof(Node *) with Node a struct of the file
+            if (punct(p, j, "(") &&
+                (starts_type(p, j + 1) || (punct(p, j + 2, "*") && is_tag_name(p, j + 1)))) {
+                size_t close = match_group(p, j);
                 if (close == NO_TOKEN) return NULL;
                 add_kid(p, n, new_node(p, TYPE, j + 1, close - 1));
                 n.last = close;

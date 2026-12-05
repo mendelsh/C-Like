@@ -1,0 +1,11 @@
+// sizeof / alignof of a pointer to a struct named without "struct" (its
+// tag is a type name in c-like): sizeof(Node *) is a type, not a product.
+#include <stdio.h>
+
+struct Node { struct Node *next; int v; };
+
+int main(void) {
+    printf("%d %d %d\n", sizeof(Node *) == sizeof(void *), alignof(Node *) == alignof(void *),
+           sizeof(Node) == sizeof(struct Node));
+    return 0;
+}

@@ -1,0 +1,7 @@
+#include <stdio.h>
+#import lf
+
+int main(void) {
+    printf("%zu\n", lf.limit(100));
+    return 0;
+}

@@ -1,0 +1,25 @@
+// A generic's function parameter (H) called inside another call's
+// arguments: twice(H(k)) is a call of H, not a type (H(k) read as a
+// declaration), also with p.key on a pointer inside it.
+#module box
+#generic K, H = [K]hash.of
+#import std/hash
+
+struct Holder { K key; };
+
+static {
+    uint64_t twice(uint64_t h) { return h * 2; }
+}
+
+uint64_t direct(const K *k) {
+    uint64_t h = H(k);
+    return twice(h);
+}
+
+uint64_t nested(const K *k) {
+    return twice(H(k));
+}
+
+uint64_t through(const Holder *p) {
+    return twice(H(&p.key));
+}

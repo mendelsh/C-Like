@@ -1,0 +1,14 @@
+// A module's macro defined under #ifndef, used inside ( ): its use is
+// #if !defined(...) 0.95 #else ... #endif, and the #endif comes right
+// before the ) (it was "a # line in the middle of an expression").
+#module lf
+
+static {
+    #ifndef FACTOR
+    #define FACTOR 0.95
+    #endif
+}
+
+size_t limit(size_t cap) {
+    return (size_t)(cap * FACTOR) + cap * (FACTOR) + (FACTOR > 0.5);
+}
