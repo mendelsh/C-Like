@@ -4,4 +4,6 @@ sky: above blue 1, below not 1
 normal map: toward the sun brighter 1, away darker 1
 emission: green 1, no red 1
 tone map: exposure 3 brighter 1, 50x the light near white 1
+point: near side lit 1, far side dark 1, out of range dark 1
+spot: inside its cone lit 1, outside dark 1
 shadow: under the cube dark 1, away lit 1

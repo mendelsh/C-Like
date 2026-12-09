@@ -1981,6 +1981,19 @@ Draw[..] draws_of(Model *m, int k) {
     return ds[0..draws.len];
 }
 
+/// Is node i in scene k (k -1: in any root's tree; m.scene: the default
+/// one's)? Its root is one of the scene's.
+bool in_scene(const Model *m, int i, int k) {
+    if (i < 0 || (size_t)i >= m.nodes.len || k < -1 || k >= (int)m.scenes.len) return false;
+    size_t steps = 0;
+    while (m.nodes[(size_t)i].parent >= 0 && steps++ < m.nodes.len) i = m.nodes[(size_t)i].parent;
+    if (k < 0) return true;
+    for (size_t r = 0; r < m.scenes[(size_t)k].nodes.len; r++) {
+        if (m.scenes[(size_t)k].nodes[r] == i) return true;
+    }
+    return false;
+}
+
 /// Does std/gltf read extension e (a file that requires it is read)?
 bool reads_extension(str.Str e) {
     const char *known[] = {

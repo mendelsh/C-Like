@@ -34,10 +34,10 @@ int main(void) {
     gpu.Texture white = gpu.texture(white_px, 1, 1), flat = gpu.texture(flat_px, 1, 1);
     defer gpu.drop_texture(white);
     defer gpu.drop_texture(flat);
-    pbr.Sun right[1] = {{.dir = {-1, 0, -0.3f}}};
+    pbr.Light right[1] = {{.dir = {-1, 0, -0.3f}}};
     pbr.Sky sky[1] = {pbr.sky()};
     const pbr.Sky none[..] = sky[0..0];              // (no sky; no suns: likewise)
-    const pbr.Sun no_sun[..] = right[0..0];
+    const pbr.Light no_sun[..] = right[0..0];
 
     // a plastic ball lit from the right
     pbr.Look plastic = {{0.8f, 0.8f, 0.8f, 1}, 0, 0.5f, 1, 1, {0, 0, 0}};
@@ -52,7 +52,7 @@ int main(void) {
     float smooth_peak = 0, rough_peak = 0;
     for (int k = 0; k < 2; k++) {
         pbr.Look l = {{0.1f, 0.1f, 0.1f, 1}, 0, k ? 0.8f : 0.2f, 1, 1, {0, 0, 0}};
-        pbr.Sun front[1] = {{.dir = {0, 0, -1}}};
+        pbr.Light front[1] = {{.dir = {0, 0, -1}}};
         hdr = pbr.begin(&f, pic);
         gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, front, none, cam.pos, l, white, flat, white, white,
                            white);
@@ -73,7 +73,7 @@ int main(void) {
 
     // a normal map on the cube's front face (u across it, left to right):
     // tilted toward +x (the sun's side), flat, toward -x
-    pbr.Sun side[1] = {{.dir = {-1, 0, -1}}};
+    pbr.Light side[1] = {{.dir = {-1, 0, -1}}};
     uint32_t tilts[3] = {0xffb4805au, 0xffff8080u, 0xffb480a6u};   // (0xAABBGGRR: x in red)
     float lit_by[3];
     for (int k = 0; k < 3; k++) {
@@ -97,7 +97,7 @@ int main(void) {
     printf("emission: green %d, no red %d\n", green(W / 2, H / 2) > 0.4f, red(W / 2, H / 2) < 0.02f);
 
     // the tone map: more exposure, brighter; very bright still below white
-    pbr.Sun strong[1] = {{.dir = {0, 0, -1}, .strength = 50}};
+    pbr.Light strong[1] = {{.dir = {0, 0, -1}, .strength = 50}};
     hdr = pbr.begin(&f, pic);
     gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, right, none, cam.pos, plastic, white, flat, white,
                        white, white);
@@ -112,12 +112,37 @@ int main(void) {
     printf("tone map: exposure 3 brighter %d, 50x the light near white %d\n", at3 > at1 + 0.1f,
            red(W / 2, H / 2 + 8) > 0.9f);
 
+    // a point light at the ball's right: that side lit, the left dark; with
+    // a range short of the ball: none. A spot from the camera, a narrow
+    // cone at the middle: the middle lit, its side not.
+    pbr.Light lamp[1] = {{.kind = pbr.POINT, .pos = {1, 0, 0.5f}, .strength = 1}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, lamp, none, cam.pos, plastic, white, flat, white, white,
+                       white);
+    pbr.end(&f, pic, 1);
+    bool lamp_right = red(W / 2 + 10, H / 2) > 0.3f, lamp_left = red(W / 2 - 12, H / 2) < 0.05f;
+    lamp[0].range = 0.3f;
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, lamp, none, cam.pos, plastic, white, flat, white, white,
+                       white);
+    pbr.end(&f, pic, 1);
+    printf("point: near side lit %d, far side dark %d, out of range dark %d\n", lamp_right, lamp_left,
+           red(W / 2 + 10, H / 2) < 0.02f);
+    pbr.Light spot[1] = {{.kind = pbr.SPOT, .pos = {0, 0, 2}, .dir = {0, 0, -1}, .strength = 4, .inner = 0.04f,
+                          .outer = 0.08f}};
+    hdr = pbr.begin(&f, pic);
+    gfx.draw_mesh_with(hdr, &ball, &cam, here, pbr.shade, spot, none, cam.pos, plastic, white, flat, white, white,
+                       white);
+    pbr.end(&f, pic, 1);
+    printf("spot: inside its cone lit %d, outside dark %d\n", red(W / 2, H / 2) > 0.3f,
+           red(W / 2 + 10, H / 2) < 0.02f);
+
     // a shadow: a cube over a floor (std/gfx/light's shadow map), the sun
     // from above and behind; under the cube dark, away lit
     gfx.Mesh floor = gfx.plane();
     defer floor.free();
     gfx.Camera above = {.pos = {0, 3, 1.5f}};
-    pbr.Sun down[1] = {{.dir = {0, -1, 1}}};
+    pbr.Light down[1] = {{.dir = {0, -1, 1}}};
     light.Sun down_l = {.dir = {0, -1, 1}};
     gfx.Transform under = {.scale = {4, 1, 4}}, cube_at = {.pos = {0, 1, 0}, .scale = {0.8f, 0.8f, 0.8f}};
     light.Shadow sh = light.shadow(256);

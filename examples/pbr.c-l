@@ -7,7 +7,9 @@
 // W and S) moves it nearer and farther; + and - change the exposure; a model with animations plays them (gltf.animate, then
 // model.update: N the next one); P changes how frames reach the screen
 // (gpu.present: vsync, relaxed, mailbox, immediate: the last two not
-// waiting for the screen); Escape ends it.
+// waiting for the screen); the file's own lights (KHR_lights_punctual:
+// pbr.lights) light it too, L turns our sun off and on; C goes through
+// the file's cameras (model.cameras) and back to ours; Escape ends it.
 //
 //     make examples && cd examples && ./pbr DamagedHelmet.glb   (./pbr x.glb 5: ends after 5 s)
 //
@@ -75,8 +77,14 @@ int main(int argc, char **argv) {
     gfx.Transform under = {.pos = {mid.x, lo.y - r * 0.02f, mid.z}, .scale = {r * 6, 1, r * 6}};
     pbr.Look grey = {{0.5f, 0.5f, 0.55f, 1}, 0, 0.8f, 1, 1, {0, 0, 0}};
     gpu.Texture white = m.textures[0], flat = m.textures[1];   // (the model's stand-ins)
-    pbr.Sun sun[1] = {{.dir = {-0.4f, -1, -0.3f}}};
-    light.Sun sun_l = {.dir = sun[0].dir};
+    pbr.Light lights[9] = {{.dir = {-0.4f, -1, -0.3f}}};   // our sun, then the file's (its shadow: the sun's)
+    light.Sun sun_l = {.dir = lights[0].dir};
+    bool sun_on = true;
+    gfx.Camera file_cams[8];
+    int viewing = 0;                                     // (0: ours; k: the file's camera k - 1)
+    size_t n_cams = model.cameras(&g, place, file_cams), n_file_lights = pbr.lights(&g, place, lights[1..9]);
+    if (n_file_lights) printf("%zu lights in the file: L turns our sun off and on, + - the exposure\n", n_file_lights);
+    if (n_cams) printf("%zu cameras in the file: C goes through them\n", n_cams);
     pbr.Sky sky[1] = {pbr.sky()};
     pbr.Frame frame = {.samples = 4};                   // (MSAA: smooth edges)
     defer frame.free();
@@ -117,6 +125,8 @@ int main(int argc, char **argv) {
             pace = next;
             printf("frames to the screen: %s\n", paces[pace]);
         }
+        if (win.pressed(window.KEY_L)) sun_on = !sun_on;
+        if (win.pressed(window.KEY_C) && n_cams) viewing = (viewing + 1) % (int)(n_cams + 1);
         if (win.pressed(window.KEY_N) && g.animations.len) {
             playing = (playing + 1) % (int)g.animations.len;
             began = time.now_ns();
@@ -136,11 +146,16 @@ int main(int argc, char **argv) {
         b = b < -0.2f ? -0.2f : b > 1.4f ? 1.4f : b;
         vec.vec3 around = {math.cos(b) * math.sin(a), math.sin(b), math.cos(b) * math.cos(a)};
         gfx.Camera cam = {.pos = mid + around * (r * away), .target = mid, .near = r * 0.01f, .far = r * 60};
+        n_cams = model.cameras(&g, place, file_cams);    // (as animated now)
+        if (viewing > (int)n_cams) viewing = 0;
+        if (viewing) cam = file_cams[viewing - 1];
+        size_t n_lights = pbr.lights(&g, place, lights[1..9]) + 1;
+        pbr.Light sun[..] = sun_on ? lights[0..n_lights] : lights[1..n_lights];
 
         // the shadow map (the model as the sun sees it), then the scene in
         // linear light, then tone mapped onto the window
-        bool ok = light.aim(&shadow, sun_l, mid, r * 1.6f);
-        for (size_t i = 0; i < m.parts.len && ok; i++) {
+        bool ok = light.aim(&shadow, sun_l, mid, r * 1.6f);   // (our sun off: nothing in its map)
+        for (size_t i = 0; i < m.parts.len && ok && sun_on; i++) {
             model.Part *p = &m.parts[i];
             if (!p.visible) continue;
             ok = p.morph ? light.cast_morphed(&shadow, &p.mesh, p.morph, p.skin, p.at(place)) :

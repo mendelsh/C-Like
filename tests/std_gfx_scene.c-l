@@ -1,0 +1,70 @@
+// A glTF file's lights (pbr.lights) and cameras (model.cameras), where the
+// model is placed: a sun turned to shine down, a point and a spot under a
+// moved parent, a hidden spot (KHR_node_visibility) and a light outside
+// the default scene (both left out); a perspective camera, an ortho one,
+// an infinite one (on a hidden node: still a camera); the same placed
+// twice as big and moved (a point's light 4 times, its range twice).
+#import std/gltf
+#import std/gfx
+#import std/gfx/model
+#import std/gfx/pbr
+#import std/vec
+#include <stdio.h>
+#include <string.h>
+
+const char *text =
+    "{\"asset\": {\"version\": \"2.0\"}, \"scene\": 0, \"scenes\": [{\"nodes\": [0]}, {\"nodes\": [7]}],\n"
+    "\"extensionsUsed\": [\"KHR_lights_punctual\", \"KHR_node_visibility\"],\n"
+    "\"extensions\": {\"KHR_lights_punctual\": {\"lights\": [\n"
+    "  {\"type\": \"directional\", \"color\": [1, 0.5, 0.25], \"intensity\": 2},\n"
+    "  {\"type\": \"point\", \"intensity\": 40, \"range\": 6},\n"
+    "  {\"type\": \"spot\", \"intensity\": 7, \"spot\": {\"innerConeAngle\": 0.2, \"outerConeAngle\": 0.5}}]}},\n"
+    "\"cameras\": [{\"type\": \"perspective\", \"perspective\": {\"yfov\": 0.8, \"znear\": 0.1, \"zfar\": 50}},\n"
+    "  {\"type\": \"orthographic\", \"orthographic\": {\"xmag\": 3, \"ymag\": 2, \"znear\": 0.5, \"zfar\": 20}},\n"
+    "  {\"type\": \"perspective\", \"perspective\": {\"yfov\": 1, \"znear\": 0.01}}],\n"
+    "\"nodes\": [\n"
+    "  {\"children\": [1, 2, 4, 5, 6]},\n"
+    "  {\"rotation\": [-0.7071068, 0, 0, 0.7071068], \"extensions\": {\"KHR_lights_punctual\": {\"light\": 0}}},\n"
+    "  {\"translation\": [0, 3, 0], \"children\": [3], \"extensions\": {\"KHR_lights_punctual\": {\"light\": 1}}},\n"
+    "  {\"translation\": [1, 0, 0], \"extensions\": {\"KHR_lights_punctual\": {\"light\": 2}}},\n"
+    "  {\"translation\": [0, 1, 5], \"camera\": 0},\n"
+    "  {\"translation\": [0, 0, 9], \"camera\": 1, \"children\": [8]},\n"
+    "  {\"camera\": 2, \"extensions\": {\"KHR_node_visibility\": {\"visible\": false}}},\n"
+    "  {\"extensions\": {\"KHR_lights_punctual\": {\"light\": 1}}},\n"
+    "  {\"extensions\": {\"KHR_node_visibility\": {\"visible\": false}, \"KHR_lights_punctual\": {\"light\": 2}}}]}\n";
+
+void show_light(pbr.Light l) {
+    printf("  kind %d strength %g color %g %g %g pos %g %g %g dir %.2f %.2f %.2f range %g cones %g %g\n", l.kind,
+           l.strength, l.color.x, l.color.y, l.color.z, l.pos.x, l.pos.y, l.pos.z, l.dir.x + 0.0f,
+           l.dir.y + 0.0f, l.dir.z + 0.0f, l.range, l.inner, l.outer);
+}
+
+void show_camera(gfx.Camera c) {
+    printf("  pos %g %g %g target %g %g %g up %g %g %g fov %g near %g far %g ortho %g\n", c.pos.x, c.pos.y,
+           c.pos.z, c.target.x, c.target.y, c.target.z, c.up.x, c.up.y, c.up.z, c.fov, c.near, c.far, c.ortho);
+}
+
+int main(void) {
+    gltf.Model g = gltf.read(((const uint8_t *)text)[0..strlen(text)], NULL);
+    if (!g.ok) {
+        printf("%s\n", g.why);
+        return 1;
+    }
+    defer g.free();
+    pbr.Light ls[8];
+    gfx.Camera cs[8];
+    gfx.Transform here = {};
+    size_t nl = pbr.lights(&g, here, ls), nc = model.cameras(&g, here, cs);
+    printf("lights %zu\n", nl);
+    for (size_t i = 0; i < nl; i++) show_light(ls[i]);
+    printf("cameras %zu\n", nc);
+    for (size_t i = 0; i < nc; i++) show_camera(cs[i]);
+    gfx.Transform big = {.pos = {10, 0, 0}, .scale = {2, 2, 2}};
+    nl = pbr.lights(&g, big, ls);
+    nc = model.cameras(&g, big, cs);
+    printf("placed twice as big at x 10\n");
+    for (size_t i = 0; i < nl; i++) show_light(ls[i]);
+    for (size_t i = 0; i < nc; i++) show_camera(cs[i]);
+    printf("at most 1: %zu %zu\n", pbr.lights(&g, here, ls[0..1]), model.cameras(&g, here, cs[0..1]));
+    return 0;
+}

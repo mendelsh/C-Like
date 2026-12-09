@@ -8,7 +8,7 @@
 //     #import std/gfx/model
 //
 //     model.Model m = model.of(&g, model.FULL);    // every texture, colors read linear
-//     pbr.Sun suns[1] = {{.dir = {-0.4f, -1, -0.3f}, .strength = 3}};
+//     pbr.Light suns[1] = {{.dir = {-0.4f, -1, -0.3f}, .strength = 3}};   // (kind SUN)
 //     pbr.Sky sky[1] = {pbr.sky()};                // light from everywhere: a gradient
 //     pbr.Frame f = {.samples = 4};                // MSAA (optional); defer f.free()
 //     while (win.next()) {
@@ -22,29 +22,83 @@
 //         win.show();
 //     }
 //
+// Lights (pbr.Light): suns (from far away), points and spots (a place, a
+// fall-off by distance: 1 / d², to 0 at range; a spot's cones), glTF's
+// KHR_lights_punctual's; the file's own: pbr.lights(&g, place, out), each
+// frame if it's animated.
+//
 // The model: Cook-Torrance (GGX's distribution, Smith's correlated
-// visibility, Schlick's Fresnel) for each sun, Lambert's diffuse; the
+// visibility, Schlick's Fresnel) for each light, Lambert's diffuse; the
 // normal map through a tangent frame from the pixel's derivatives
 // (gpu.ddx: no tangents needed); occlusion; emission; the sky's light and
 // reflection (blurred toward its average as the surface is rougher).
-// pbr.shadowed: the first sun's light where a shadow map (std/gfx/light's
-// light.Shadow: sh.map, sh.to_map) sees nothing in the way. Not yet:
-// alpha MASK / BLEND (drawn opaque), image-based light.
+// pbr.shadowed: the first light's where a shadow map (std/gfx/light's
+// light.Shadow: sh.map, sh.to_map) sees nothing in the way (a sun's map:
+// make it the first). glTF's alpha modes: MASK a cut-out, BLEND kept (draw
+// those parts last: std/gfx/model's back_to_front, gfx.blended). Not
+// yet: image-based light.
 #module pbr
 
 #import std/gfx
 #import std/gfx/model
+#import std/gltf
 #import std/gpu
 #import std/vec
 #import std/math
 
-/// A light from far away: dir where its light goes; color (zeros: white)
-/// times strength (0: 3, about a bright sun under ACES at exposure 1).
-struct Sun {
+/// What a Light is: a sun (from far away: dir only), a point (pos, its
+/// light all around) or a spot (pos, dir: a cone).
+enum Kind { SUN, POINT, SPOT };
+
+/// A light. dir: where its light goes (a sun's, a spot's); color (zeros:
+/// white) times strength (0: 3, about a bright sun under ACES at exposure
+/// 1; glTF's intensity: a sun's lux, a point's candela, as the file has
+/// it: exposure scales it). kind (Kind: SUN, the default). A point's or
+/// spot's: pos; its light falls off as 1 / d², to none at range (0: no
+/// cutoff); a spot's lit inside cone outer (radians from dir; 0: a
+/// quarter turn's half, pi / 4), full inside inner.
+struct Light {
     vec.vec3 dir;
     vec.vec3 color;
     float strength;
+    int kind;                    // (Kind)
+    vec.vec3 pos;
+    float range;
+    float inner, outer;
 };
+
+/// glTF file g's lights (KHR_lights_punctual: its default scene's nodes',
+/// shown ones) where the model is placed by place, into out (at most
+/// out.len): how many. In the file's order of nodes; strength its
+/// intensity (a point's, a spot's times the place's size squared, and
+/// range times it: the model as lit at any size). Again each frame if g
+/// is animated (gltf.animate).
+[R] size_t lights(const gltf.Model *g, [R]gfx.Transform place, Light out[..]) {
+    vec.mat4 at = place.matrix();
+    size_t n = 0;
+    for (size_t i = 0; i < g.nodes.len && n < out.len; i++) {
+        const gltf.Node *nd = &g.nodes[i];
+        if (nd.light < 0 || (size_t)nd.light >= g.lights.len || !nd.shown) continue;
+        if (!gltf.in_scene(g, (int)i, g.scene)) continue;
+        const gltf.Light *gl = &g.lights[(size_t)nd.light];
+        if (gl.intensity <= 0) continue;
+        vec.mat4 w = at @ nd.world;
+        vec.vec3 z = {w[2].x, w[2].y, w[2].z};
+        float k = vec.length(z);                 // (the place's size: a range, a point's light)
+        if (k <= 0) continue;
+        Light l = {};
+        l.dir = z * (-1 / k);                    // (down its -z)
+        l.color = gl.color;
+        l.kind = gl.type == gltf.DIRECTIONAL ? SUN : gl.type == gltf.POINT ? POINT : SPOT;
+        l.strength = l.kind == SUN ? gl.intensity : gl.intensity * k * k;   // (as bright on it, bigger)
+        l.pos = (vec.vec3){w[3].x, w[3].y, w[3].z};
+        l.range = gl.range * k;
+        l.inner = gl.inner_cone;
+        l.outer = gl.outer_cone;
+        out[n++] = l;
+    }
+    return n;
+}
 
 /// The light from everywhere: a gradient from up (zenith) to horizon to
 /// down (the ground's), times strength.
@@ -96,7 +150,7 @@ static {
 
     // The color of corner c (its surface's look and textures), lit by suns
     // (the first one's light times seen) and the sky, seen from eye.
-    vec.vec4 light_it(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+    vec.vec4 light_it(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
                       gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
                       gpu.Texture emis, float seen) {
         vec.vec4 b = look.base_color * c.color * gpu.sample(base, c.uv);
@@ -140,6 +194,25 @@ static {
             col = col * (suns[i].strength > 0 ? suns[i].strength : 3.0f);
             if (i == 0) col = col * seen;
             vec.vec3 l = vec.normalize(suns[i].dir) * -1.0f;
+            if (suns[i].kind != SUN) {           // a point, a spot: from its place, falling off
+                vec.vec3 to = suns[i].pos - c.world;
+                float d2 = math.max(vec.dot(to, to), 1e-8f);
+                vec.vec3 from = to * (1 / math.sqrt(d2));
+                float fall = 1 / d2;
+                if (suns[i].range > 0) {         // (glTF's: to 0 at range)
+                    float q = d2 / (suns[i].range * suns[i].range);
+                    fall *= math.min(math.max(1 - q * q, 0.0f), 1.0f);
+                }
+                if (suns[i].kind == SPOT) {      // (its cones: smooth between them)
+                    float outer = suns[i].outer > 0 ? suns[i].outer : math.PI_F / 4;
+                    float co = math.cos(outer), ci = math.cos(math.min(suns[i].inner, outer));
+                    float t = (vec.dot(l, from) - co) / math.max(ci - co, 0.001f);
+                    t = math.min(math.max(t, 0.0f), 1.0f);
+                    fall *= t * t;
+                }
+                col = col * fall;
+                l = from;
+            }
             float nl = vec.dot(n, l);
             if (nl <= 0) continue;
             vec.vec3 h = vec.normalize(l + v);
@@ -166,16 +239,17 @@ static {
 
 /// The paint function: corner c with its look and textures (base, normal,
 /// metallic-roughness, occlusion, emissive: a part's, std/gfx/model FULL),
-/// lit by suns and the sky (an array of one; empty: none), seen from eye.
-/// Linear light, past 1 where bright: draw it into pbr.begin's target.
-vec.vec4 shade(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+/// lit by lights (suns, points, spots) and the sky (an array of one;
+/// empty: none), seen from eye. Linear light, past 1 where bright: draw it
+/// into pbr.begin's target.
+vec.vec4 shade(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
                gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl, gpu.Texture emis) {
     return light_it(c, suns, sky_, eye, look, base, normal, metal, occl, emis, 1);
 }
 
-/// As shade, the first sun's light where shadow map map (std/gfx/light's
+/// As shade, the first light's where shadow map map (std/gfx/light's
 /// light.Shadow: sh.map, sh.to_map) sees nothing in the way.
-vec.vec4 shadowed(gfx.Corner c, const Sun suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
+vec.vec4 shadowed(gfx.Corner c, const Light suns[..], const Sky sky_[..], vec.vec3 eye, Look look,
                   gpu.Texture base, gpu.Texture normal, gpu.Texture metal, gpu.Texture occl,
                   gpu.Texture emis, gpu.Texture map, const vec.mat4 to_map[..]) {
     vec.vec4 p = to_map[0] @ (vec.vec4){c.world.x, c.world.y, c.world.z, 1};

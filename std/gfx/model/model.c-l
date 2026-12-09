@@ -379,6 +379,41 @@ bool store(Model *m) {
     return t;
 }
 
+/// glTF file g's cameras (its default scene's nodes that have one, in the
+/// file's order of nodes) where the model is placed by place, as
+/// gfx.Cameras into out (at most out.len): how many. Its field of view,
+/// near and far (an infinite one's far: near times 100000), an ortho
+/// one's half height; its shape (glTF's aspect ratio) is the target's, as
+/// every gfx.Camera's. Again each frame if g is animated.
+[R] size_t cameras(const gltf.Model *g, [R]gfx.Transform place, gfx.Camera out[..]) {
+    vec.mat4 at = place.matrix();
+    size_t n = 0;
+    for (size_t i = 0; i < g.nodes.len && n < out.len; i++) {
+        const gltf.Node *nd = &g.nodes[i];
+        if (nd.camera < 0 || (size_t)nd.camera >= g.cameras.len) continue;
+        if (!gltf.in_scene(g, (int)i, g.scene)) continue;
+        const gltf.Camera *gc = &g.cameras[(size_t)nd.camera];
+        vec.mat4 w = at @ nd.world;
+        vec.vec3 y = {w[1].x, w[1].y, w[1].z}, z = {w[2].x, w[2].y, w[2].z};
+        float k = vec.length(y);                 // (the place's size: near, far, an ortho's height)
+        if (k <= 0 || vec.dot(z, z) <= 0) continue;
+        gfx.Camera c = {};
+        c.pos = (vec.vec3){w[3].x, w[3].y, w[3].z};
+        c.target = c.pos - vec.normalize(z);     // (looking down its -z)
+        c.up = y * (1 / k);
+        c.near = gc.znear * k;
+        if (gc.ortho) {
+            c.ortho = gc.ymag * k;
+            c.far = gc.zfar * k;
+        } else {
+            c.fov = gc.yfov;
+            c.far = gc.zfar > 0 ? gc.zfar * k : c.near * 100000;
+        }
+        out[n++] = c;
+    }
+    return n;
+}
+
 /// m's see-through parts (glTF's BLEND) in the order to draw them: the
 /// farthest from eye first (their boxes' middles, m placed by place), into
 /// order (their indices in m.parts; at most order.len). How many. Draw the
