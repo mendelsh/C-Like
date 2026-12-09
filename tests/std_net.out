@@ -1,0 +1,19 @@
+listening on 127.0.0.1, a free port: 1
+connected 1, accepted 1
+the same address both sides see 1
+sent 10
+got "hello, net"
+got "and back"
+non-blocking, nothing there: 0, AGAIN 1
+timeout: 0, AGAIN 1
+poll: 3 ready: listener 1, b 1, a writable 2
+poll again, nothing new: 0
+after close_send: 0, CLOSED 1
+4 MB: sent all 1, read all 1, the same bytes 1
+every address: listening 1, IPv4 connects 1
+udp: "one" "two!", from u1 1
+udp, a message cut to its buffer: "lo"
+broadcast allowed 1
+10.1.2.3:8080 port 8080 ip6 0; [::1]:443 ip6 1; not one: len 0
+localhost: 1
+refused: ok 0, FAILED 1, why given 1

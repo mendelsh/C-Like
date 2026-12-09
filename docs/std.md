@@ -19,6 +19,7 @@ All examples build and run (`docs/check.sh`).
 | [`json`](#json) | parse JSON into a tree |
 | [`type`, `field`](language.md#types-and-fields-at-compile-time) | compile-time type questions |
 | [`thread`](#thread) | threads, mutex, condition, once, thread-local |
+| [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
@@ -400,6 +401,66 @@ int main(void) {
 ```
 ```output
 499500 4000
+```
+
+## net
+
+One type, `net.Socket`, for a TCP connection, a TCP listener and a UDP
+socket. `s.ok` false: `net.why()`. After `recv` / `send` / `accept`,
+`s.status` is `net.OK`, `net.CLOSED` (the other side is done), `net.AGAIN`
+(non-blocking or timed out: nothing yet) or `net.FAILED`.
+
+| call | what |
+|---|---|
+| `net.tcp_connect(host, port)` | a connected TCP socket (a name or numbers: `"example.com"`, `"10.0.0.1"`, `"::1"`) |
+| `net.tcp_listen(host, port)` | a listener (`""`: every address, IPv6 and IPv4; port 0: a free one, `l.local().port()`) |
+| `l.accept()` | the next connection (waits, unless not blocking) |
+| `s.send(data)` | sends all of it (a string, `str.Buf`, `char[..]`): how many bytes went |
+| `char got[..] = s.recv(buf)` | the part of `buf` filled; empty: look at `s.status` |
+| `net.udp_open(host, port)` | a UDP socket (`""`, 0: any address, any port) |
+| `u.send_to(addr, data)`, `u.recv_from(buf, &from)` | one message each |
+| `s.close()`, `s.close_send()` | close; or just this side's sending (TCP) |
+| `s.set_blocking(false)`, `s.timeout(seconds)`, `s.no_delay(true)`, `u.broadcast(true)`, `u.join_group(addr)` | options |
+| `net.addr("1.2.3.4", 80)`, `net.resolve(host, port, out)` | an address from numbers; a name's addresses |
+| `a.text(buf)`, `a.port()`, `a.is_ip6()`, `net.same(&a, &b)`, `s.local()`, `s.peer()` | addresses |
+| `net.Poll p = {};` `p.add(s, net.READ \| net.WRITE)`, `p.wait(seconds)`, `p.items[i].got`, `p.remove(i)`, `p.free()` | many sockets on one thread |
+
+Windows (64-bit): ws2_32.dll, loaded at first use; no link flag. Not
+here: TLS, HTTP.
+
+```c
+#include <stdio.h>
+#import std/net
+
+int main(void) {
+    net.Socket l = net.tcp_listen("127.0.0.1", 0);   // a free port
+    defer l.close();
+    net.Addr at = l.local();
+    net.Socket a = net.tcp_connect("127.0.0.1", at.port());
+    defer a.close();
+    net.Socket b = l.accept();
+    defer b.close();
+
+    a.send("ping");
+    char buf[64];
+    char got[..] = b.recv(buf);
+    printf("%.*s\n", (int)got.len, got.ptr);
+
+    a.close_send();                                   // no more from a
+    got = b.recv(buf);
+    printf("%zu %d\n", got.len, b.status == net.CLOSED);
+
+    net.Addr x = net.addr("::1", 8080);
+    char text[64];
+    char t[..] = x.text(text);
+    printf("%.*s\n", (int)t.len, t.ptr);
+    return 0;
+}
+```
+```output
+ping
+0 1
+[::1]:8080
 ```
 
 ## Allocators

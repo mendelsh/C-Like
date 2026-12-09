@@ -1,0 +1,944 @@
+// std/net: the network, low level: TCP (a connection's bytes in order),
+// UDP (single messages), addresses (IPv4 and IPv6), and Poll (many
+// sockets on one thread).
+//
+//     #import std/net
+//
+//     net.Socket s = net.tcp_connect("example.com", 80);   // s.ok false: net.why()
+//     defer s.close();
+//     s.send("GET / HTTP/1.0\r\nHost: example.com\r\n\r\n");
+//     char buf[4096];
+//     char got[..];
+//     while ((got = s.recv(buf)).len > 0) ...           // the part of buf filled
+//     // empty: s.status says why: net.CLOSED (the other side is done),
+//     // net.AGAIN (non-blocking, or its timeout: nothing yet), net.FAILED
+//
+//     net.Socket l = net.tcp_listen("", 8080);           // "": every address
+//     defer l.close();
+//     net.Socket c = l.accept();                          // waits for one
+//
+//     net.Socket u = net.udp_open("", 9000);             // ("", 0: any port)
+//     u.send_to(net.addr("127.0.0.1", 9001), "hello");
+//     net.Addr from;
+//     char msg[..] = u.recv_from(buf, &from);            // one message
+//
+//     net.Poll p = {};                                    // defer p.free();
+//     p.add(l, net.READ);                                 // (its index)
+//     p.add(c, net.READ | net.WRITE);
+//     int ready = p.wait(1.5);                            // seconds (< 0: until one is)
+//     if (p.items[1].got & net.READ) ...                  // c has bytes (or is closed)
+//
+//     net.Addr a = net.addr("::1", 80);                  // numbers only: a.len 0 if not
+//     net.Addr all[8];
+//     size_t n = net.resolve("example.com", 443, all);   // a name's (getaddrinfo)
+//     char text[64];
+//     str.Str t = a.text(text);                           // "[::1]:80", "1.2.3.4:80"
+//
+// Options: s.set_blocking(false) (then recv / send / accept give AGAIN
+// rather than wait: use Poll), s.timeout(seconds) (a blocking one's
+// waits; 0: none), s.no_delay(true) (TCP: small writes sent at once),
+// u.broadcast(true), u.join_group(addr) (multicast), s.close_send() (TCP:
+// no more from this side; the other's recv sees CLOSED), s.local(),
+// s.peer() (addresses: a listen on port 0's port is s.local().port()).
+//
+// send sends all of data (a blocking socket) and gives how much it sent;
+// less only if it failed or (non-blocking) would wait: status AGAIN, the
+// rest to send again later. Hosts and data are strings (a literal, a
+// str.Buf, a char[..]); a host at most 255 chars. A socket's status is
+// its last call's. tcp_connect waits until it's connected (each of a
+// name's addresses in turn). Writing to a closed connection is FAILED,
+// never a signal that ends the program.
+//
+// Linux, macOS, the BSDs: the system's sockets. Windows (64-bit):
+// ws2_32.dll, loaded at the first use (WSAStartup then) by kernel32's
+// import entries: no winsock2.h or windows.h (their macros would come
+// into every program: one C file), no link flag. Not here: TLS, HTTP,
+// epoll / kqueue / IOCP (Poll is poll / WSAPoll).
+#module net
+
+#import c
+#import std/mem
+#import std/str
+#import std/list
+#include <stdio.h>
+#include <string.h>
+
+#if defined(_WIN32) && !defined(_WIN64)
+#error "std/net: 64-bit Windows only"
+#endif
+
+#if !defined(_WIN32)
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <netdb.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <sys/time.h>
+#endif
+
+/// What a socket's last call came to (s.status).
+enum Status { OK, CLOSED, AGAIN, FAILED };
+
+/// What Poll waits for (and what it found): bytes to read (or a
+/// connection to accept, or the other side closed), room to write.
+enum { READ = 1, WRITE = 2 };
+
+/// An address: IPv4 or IPv6, and a port (the system's sockaddr; len 0:
+/// none).
+struct Addr {
+    _Alignas(8) uint8_t raw[128];
+    uint32_t len;
+};
+
+/// A socket: a TCP connection, a TCP listener or a UDP one. ok: it is
+/// open (net.why() says why not). status: its last call's (Status).
+struct Socket {
+    intptr_t h;
+    bool ok;
+    Status status;
+};
+
+/// A socket Poll waits on: want (READ, WRITE), what it found (got), and
+/// data of the program's own.
+struct Item {
+    Socket s;
+    int want;
+    int got;
+    void *data;
+};
+
+/// Sockets to wait on at once (p.add, p.wait). {} is empty; p.free().
+struct Poll {
+    [Item]list.List items;
+    void *fds;                   // (the system's list, made in wait)
+    size_t fds_cap;
+};
+
+static {
+
+    thread_local char why_text[256];
+
+    const intptr_t N_INVALID = -1;               // (no socket)
+
+    void fail(const char *what, const char *detail) {
+        snprintf(why_text, sizeof why_text, "net.%s: %s", what, detail);
+    }
+
+    // host as a C string (into buf); false if too long. Empty: NULL.
+    bool c_host(str.Str host, char buf[256], const char **out) {
+        if (host.len >= 256) return false;
+        memcpy(buf, host.ptr, host.len);
+        buf[host.len] = '\0';
+        *out = host.len ? buf : NULL;
+        return true;
+    }
+
+#if defined(_WIN32)
+    // --- Windows: ws2_32.dll's functions, its structs' 64-bit layouts ---
+    enum {
+        N_AF_UNSPEC = 0,
+        N_AF_INET = 2,
+        N_AF_INET6 = 23,
+        N_SOCK_STREAM = 1,
+        N_SOCK_DGRAM = 2,
+        N_IPPROTO_TCP = 6,
+        N_IPPROTO_IP = 0,
+        N_IPPROTO_IPV6 = 41,
+        N_SOL_SOCKET = 0xffff,
+        N_SO_REUSEADDR = 4,
+        N_SO_BROADCAST = 0x20,
+        N_SO_RCVTIMEO = 0x1006,
+        N_SO_SNDTIMEO = 0x1005,
+        N_TCP_NODELAY = 1,
+        N_IPV6_V6ONLY = 27,
+        N_IP_ADD_MEMBERSHIP = 12,
+        N_IPV6_JOIN_GROUP = 12,
+        N_AI_PASSIVE = 1,
+        N_AI_NUMERICHOST = 4,
+        N_NI_NUMERICHOST = 2,
+        N_NI_NUMERICSERV = 8,
+        N_SHUT_WR = 1,
+        N_POLLRDNORM = 0x0100,
+        N_POLLWRNORM = 0x0010,
+        N_POLLERR = 0x0001,
+        N_POLLHUP = 0x0002,
+        N_POLLNVAL = 0x0004,
+    };
+
+    struct WAddrinfo {
+        int ai_flags, ai_family, ai_socktype, ai_protocol;
+        size_t ai_addrlen;
+        char *ai_canonname;
+        void *ai_addr;
+        WAddrinfo *ai_next;
+    };
+
+    struct WPollFd {
+        uintptr_t fd;
+        short events, revents;
+    };
+
+    extern void *c.__imp_LoadLibraryA;   // (c.: C's own names, not the module's)
+    extern void *c.__imp_GetProcAddress;
+
+    typedef void *(*LoadLib_f)(const char *);
+    typedef void *(*GetProc_f)(void *, const char *);
+
+    struct Ws {
+        int (*f_WSAStartup)(uint16_t, void *);
+        int (*f_WSAGetLastError)(void);
+        uintptr_t (*f_socket)(int, int, int);
+        int (*f_closesocket)(uintptr_t);
+        int (*f_connect)(uintptr_t, const void *, int);
+        int (*f_bind)(uintptr_t, const void *, int);
+        int (*f_listen)(uintptr_t, int);
+        uintptr_t (*f_accept)(uintptr_t, void *, int *);
+        int (*f_send)(uintptr_t, const char *, int, int);
+        int (*f_recv)(uintptr_t, char *, int, int);
+        int (*f_sendto)(uintptr_t, const char *, int, int, const void *, int);
+        int (*f_recvfrom)(uintptr_t, char *, int, int, void *, int *);
+        int (*f_shutdown)(uintptr_t, int);
+        int (*f_setsockopt)(uintptr_t, int, int, const char *, int);
+        int (*f_getsockname)(uintptr_t, void *, int *);
+        int (*f_getpeername)(uintptr_t, void *, int *);
+        int (*f_ioctlsocket)(uintptr_t, long, unsigned long *);
+        int (*f_getaddrinfo)(const char *, const char *, const WAddrinfo *, WAddrinfo **);
+        void (*f_freeaddrinfo)(WAddrinfo *);
+        int (*f_getnameinfo)(const void *, int, char *, unsigned long, char *, unsigned long, int);
+        int (*f_WSAPoll)(WPollFd *, unsigned long, int);
+    };
+    Ws ws;
+    int ws_state;                // 0 not tried, 1 ready, 2 not there
+
+    bool ready(const char *what) {
+        if (ws_state == 1) return true;
+        if (ws_state == 0) {
+            ws_state = 2;
+            void *at = c.__imp_LoadLibraryA;
+            LoadLib_f load = mem.load(&at);
+            at = c.__imp_GetProcAddress;
+            GetProc_f get = mem.load(&at);
+            void *lib = load("ws2_32.dll");
+            bool all = lib != NULL;
+            #define WS(field, name) { void *p = all ? get(lib, name) : NULL; ws.field = mem.load(&p); all = all && p; }
+            WS(f_WSAStartup, "WSAStartup"); WS(f_WSAGetLastError, "WSAGetLastError"); WS(f_socket, "socket");
+            WS(f_closesocket, "closesocket"); WS(f_connect, "connect"); WS(f_bind, "bind");
+            WS(f_listen, "listen"); WS(f_accept, "accept"); WS(f_send, "send"); WS(f_recv, "recv");
+            WS(f_sendto, "sendto"); WS(f_recvfrom, "recvfrom"); WS(f_shutdown, "shutdown");
+            WS(f_setsockopt, "setsockopt"); WS(f_getsockname, "getsockname");
+            WS(f_getpeername, "getpeername"); WS(f_ioctlsocket, "ioctlsocket");
+            WS(f_getaddrinfo, "getaddrinfo"); WS(f_freeaddrinfo, "freeaddrinfo");
+            WS(f_getnameinfo, "getnameinfo"); WS(f_WSAPoll, "WSAPoll");
+            _Alignas(8) uint8_t data[512];       // (a WSADATA)
+            if (all && ws.f_WSAStartup(0x0202, data) == 0) ws_state = 1;
+        }
+        if (ws_state != 1) fail(what, "no Windows sockets (ws2_32.dll)");
+        return ws_state == 1;
+    }
+
+    int last_error(void) {
+        return ws.f_WSAGetLastError();
+    }
+
+    bool would_block(int e) {
+        return e == 10035 || e == 10060;          // (WSAEWOULDBLOCK; WSAETIMEDOUT: a timeout's)
+    }
+
+    bool interrupted(int e) {
+        return e == 10004;                        // (WSAEINTR)
+    }
+
+    const char *error_text(int e) {
+        switch (e) {
+        case 10013: return "not allowed";
+        case 10048: return "address in use";
+        case 10049: return "address not available here";
+        case 10050: return "network down";
+        case 10051: return "network unreachable";
+        case 10053: return "connection aborted";
+        case 10054: return "connection reset";
+        case 10057: return "not connected";
+        case 10060: return "timed out";
+        case 10061: return "connection refused";
+        case 10065: return "host unreachable";
+        case 11001: return "host not found";
+        case 11002: return "host not found (try again)";
+        case 11004: return "no address for this host";
+        }
+        static thread_local char num[40];
+        snprintf(num, sizeof num, "Windows socket error %d", e);
+        return num;
+    }
+
+    void fail_os(const char *what) {
+        fail(what, error_text(last_error()));
+    }
+
+    intptr_t os_socket(int family, int type) {
+        uintptr_t h = ws.f_socket(family, type, 0);
+        return h == ~(uintptr_t)0 ? N_INVALID : (intptr_t)h;
+    }
+    int os_close(intptr_t h) { return ws.f_closesocket((uintptr_t)h); }
+    int os_connect(intptr_t h, const Addr *a) { return ws.f_connect((uintptr_t)h, a.raw, (int)a.len); }
+    int os_bind(intptr_t h, const Addr *a) { return ws.f_bind((uintptr_t)h, a.raw, (int)a.len); }
+    int os_listen(intptr_t h) { return ws.f_listen((uintptr_t)h, 0x7fffffff); }
+    intptr_t os_accept(intptr_t h) {
+        uintptr_t r = ws.f_accept((uintptr_t)h, NULL, NULL);
+        return r == ~(uintptr_t)0 ? N_INVALID : (intptr_t)r;
+    }
+    long os_send(intptr_t h, const char *p, size_t n) {
+        return ws.f_send((uintptr_t)h, p, n > 0x40000000 ? 0x40000000 : (int)n, 0);
+    }
+    long os_recv(intptr_t h, char *p, size_t n) {
+        return ws.f_recv((uintptr_t)h, p, n > 0x40000000 ? 0x40000000 : (int)n, 0);
+    }
+    long os_sendto(intptr_t h, const char *p, size_t n, const Addr *a) {
+        return ws.f_sendto((uintptr_t)h, p, n > 0x40000000 ? 0x40000000 : (int)n, 0, a.raw, (int)a.len);
+    }
+    long os_recvfrom(intptr_t h, char *p, size_t n, Addr *a) {
+        int len = (int)sizeof a.raw;
+        int r = ws.f_recvfrom((uintptr_t)h, p, n > 0x40000000 ? 0x40000000 : (int)n, 0, a.raw, &len);
+        a.len = r >= 0 ? (uint32_t)len : 0;
+        return r;
+    }
+    int os_shutdown_send(intptr_t h) { return ws.f_shutdown((uintptr_t)h, N_SHUT_WR); }
+    int os_setopt(intptr_t h, int level, int name, const void *v, size_t n) {
+        return ws.f_setsockopt((uintptr_t)h, level, name, (const char *)v, (int)n);
+    }
+    int os_name(intptr_t h, Addr *a, bool peer) {
+        int len = (int)sizeof a.raw;
+        int r = peer ? ws.f_getpeername((uintptr_t)h, a.raw, &len) : ws.f_getsockname((uintptr_t)h, a.raw, &len);
+        a.len = r == 0 ? (uint32_t)len : 0;
+        return r;
+    }
+    int os_blocking(intptr_t h, bool on) {
+        unsigned long v = on ? 0 : 1;
+        return ws.f_ioctlsocket((uintptr_t)h, (long)0x8004667Eu, &v);   // (FIONBIO)
+    }
+    int os_timeout(intptr_t h, int name, double seconds) {
+        unsigned long ms = seconds <= 0 ? 0 : seconds * 1000 < 1 ? 1 : (unsigned long)(seconds * 1000);
+        return os_setopt(h, N_SOL_SOCKET, name, &ms, sizeof ms);
+    }
+    int family_of(const Addr *a) {
+        uint16_t f;
+        memcpy(&f, a.raw, 2);
+        return f;
+    }
+#else
+    // --- Linux, macOS, the BSDs ---
+    enum {
+        N_AF_UNSPEC = AF_UNSPEC,
+        N_AF_INET = AF_INET,
+        N_AF_INET6 = AF_INET6,
+        N_SOCK_STREAM = SOCK_STREAM,
+        N_SOCK_DGRAM = SOCK_DGRAM,
+        N_IPPROTO_TCP = IPPROTO_TCP,
+        N_IPPROTO_IP = IPPROTO_IP,
+        N_IPPROTO_IPV6 = IPPROTO_IPV6,
+        N_SOL_SOCKET = SOL_SOCKET,
+        N_SO_REUSEADDR = SO_REUSEADDR,
+        N_SO_BROADCAST = SO_BROADCAST,
+        N_SO_RCVTIMEO = SO_RCVTIMEO,
+        N_SO_SNDTIMEO = SO_SNDTIMEO,
+        N_TCP_NODELAY = TCP_NODELAY,
+        N_IPV6_V6ONLY = IPV6_V6ONLY,
+        N_IP_ADD_MEMBERSHIP = IP_ADD_MEMBERSHIP,
+        N_IPV6_JOIN_GROUP = IPV6_JOIN_GROUP,
+        N_AI_PASSIVE = AI_PASSIVE,
+        N_AI_NUMERICHOST = AI_NUMERICHOST,
+        N_NI_NUMERICHOST = NI_NUMERICHOST,
+        N_NI_NUMERICSERV = NI_NUMERICSERV,
+        N_SHUT_WR = SHUT_WR,
+    };
+    #if defined(MSG_NOSIGNAL)
+    enum { N_SEND_FLAGS = MSG_NOSIGNAL };    // (no SIGPIPE: a closed connection is FAILED)
+    #else
+    enum { N_SEND_FLAGS = 0 };
+    #endif
+
+    bool ready(const char *what) {
+        (void)what;
+        return true;
+    }
+
+    int last_error(void) {
+        return errno;
+    }
+
+    bool would_block(int e) {
+        return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS;
+    }
+
+    bool interrupted(int e) {
+        return e == EINTR;
+    }
+
+    const char *error_text(int e) {
+        return strerror(e);
+    }
+
+    void fail_os(const char *what) {
+        fail(what, error_text(errno));
+    }
+
+    intptr_t os_socket(int family, int type) {
+        int h = c.socket(family, type, 0);
+        if (h < 0) return N_INVALID;
+        #if defined(SO_NOSIGPIPE)
+        int one = 1;                             // (macOS, BSD: no SIGPIPE)
+        c.setsockopt(h, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        #endif
+        #if defined(FD_CLOEXEC)
+        c.fcntl(h, F_SETFD, FD_CLOEXEC);         // (not into programs it starts)
+        #endif
+        return h;
+    }
+    int os_close(intptr_t h) { return c.close((int)h); }
+    int os_connect(intptr_t h, const Addr *a) {
+        int r;
+        do r = c.connect((int)h, (const struct sockaddr *)a.raw, (socklen_t)a.len); while (r < 0 && errno == EINTR);
+        return r;
+    }
+    int os_bind(intptr_t h, const Addr *a) { return c.bind((int)h, (const struct sockaddr *)a.raw, (socklen_t)a.len); }
+    int os_listen(intptr_t h) { return c.listen((int)h, SOMAXCONN); }
+    intptr_t os_accept(intptr_t h) {
+        int r = c.accept((int)h, NULL, NULL);
+        if (r < 0) return N_INVALID;
+        #if defined(SO_NOSIGPIPE)
+        int one = 1;
+        c.setsockopt(r, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        #endif
+        #if defined(FD_CLOEXEC)
+        c.fcntl(r, F_SETFD, FD_CLOEXEC);
+        #endif
+        return r;
+    }
+    long os_send(intptr_t h, const char *p, size_t n) { return (long)c.send((int)h, p, n, N_SEND_FLAGS); }
+    long os_recv(intptr_t h, char *p, size_t n) { return (long)c.recv((int)h, p, n, 0); }
+    long os_sendto(intptr_t h, const char *p, size_t n, const Addr *a) {
+        return (long)c.sendto((int)h, p, n, N_SEND_FLAGS, (const struct sockaddr *)a.raw, (socklen_t)a.len);
+    }
+    long os_recvfrom(intptr_t h, char *p, size_t n, Addr *a) {
+        socklen_t len = (socklen_t)sizeof a.raw;
+        long r = (long)c.recvfrom((int)h, p, n, 0, (struct sockaddr *)a.raw, &len);
+        a.len = r >= 0 ? (uint32_t)len : 0;
+        return r;
+    }
+    int os_shutdown_send(intptr_t h) { return c.shutdown((int)h, N_SHUT_WR); }
+    int os_setopt(intptr_t h, int level, int name, const void *v, size_t n) {
+        return c.setsockopt((int)h, level, name, v, (socklen_t)n);
+    }
+    int os_name(intptr_t h, Addr *a, bool peer) {
+        socklen_t len = (socklen_t)sizeof a.raw;
+        int r = peer ? c.getpeername((int)h, (struct sockaddr *)a.raw, &len) :
+                       c.getsockname((int)h, (struct sockaddr *)a.raw, &len);
+        a.len = r == 0 ? (uint32_t)len : 0;
+        return r;
+    }
+    int os_blocking(intptr_t h, bool on) {
+        int fl = c.fcntl((int)h, F_GETFL, 0);
+        if (fl < 0) return -1;
+        return c.fcntl((int)h, F_SETFL, on ? fl & ~O_NONBLOCK : fl | O_NONBLOCK);
+    }
+    int os_timeout(intptr_t h, int name, double seconds) {
+        struct timeval tv = {};
+        if (seconds > 0) {
+            tv.tv_sec = (time_t)seconds;
+            tv.tv_usec = (suseconds_t)((seconds - (double)tv.tv_sec) * 1e6);
+            if (tv.tv_sec == 0 && tv.tv_usec == 0) tv.tv_usec = 1;
+        }
+        return os_setopt(h, N_SOL_SOCKET, name, &tv, sizeof tv);
+    }
+    int family_of(const Addr *a) {
+        return ((const struct sockaddr *)a.raw)->sa_family;
+    }
+#endif
+
+    // host's addresses for a socket of type (N_SOCK_STREAM, N_SOCK_DGRAM)
+    // into out: how many (0: why says). passive: to listen on (empty host:
+    // every address); numeric: numbers only, no name lookup.
+    size_t lookup(const char *what, str.Str host, int port, int type, bool passive, bool numeric, Addr out[..]) {
+        char hb[256], sb[16];
+        const char *h;
+        if (!c_host(host, hb, &h)) {
+            fail(what, "a host name longer than 255 chars");
+            return 0;
+        }
+        if (port < 0 || port > 65535) {
+            fail(what, "a port outside 0 .. 65535");
+            return 0;
+        }
+        snprintf(sb, sizeof sb, "%d", port);
+        size_t n = 0;
+#if defined(_WIN32)
+        WAddrinfo hints = {}, *res = NULL;
+        hints.ai_family = N_AF_UNSPEC;
+        hints.ai_socktype = type;
+        hints.ai_flags = (passive ? N_AI_PASSIVE : 0) | (numeric ? N_AI_NUMERICHOST : 0);
+        int e = ws.f_getaddrinfo(h, sb, &hints, &res);
+        if (e) {
+            fail(what, error_text(e));
+            return 0;
+        }
+        for (WAddrinfo *r = res; r && n < out.len; r = r.ai_next) {
+            if (r.ai_addrlen > sizeof out[n].raw) continue;
+            memcpy(out[n].raw, r.ai_addr, r.ai_addrlen);
+            out[n].len = (uint32_t)r.ai_addrlen;
+            n++;
+        }
+        ws.f_freeaddrinfo(res);
+#else
+        struct addrinfo hints = {}, *res = NULL;
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = type;
+        hints.ai_flags = (passive ? AI_PASSIVE : 0) | (numeric ? AI_NUMERICHOST : 0);
+        int e = c.getaddrinfo(h, sb, &hints, &res);
+        if (e) {
+            fail(what, e == EAI_SYSTEM ? strerror(errno) : gai_strerror(e));
+            return 0;
+        }
+        for (struct addrinfo *r = res; r && n < out.len; r = r.ai_next) {
+            if (r.ai_addrlen > sizeof out[n].raw) continue;
+            memcpy(out[n].raw, r.ai_addr, r.ai_addrlen);
+            out[n].len = (uint32_t)r.ai_addrlen;
+            n++;
+        }
+        c.freeaddrinfo(res);
+#endif
+        if (!n) fail(what, "no address for this host");
+        return n;
+    }
+
+    Socket closed_socket(void) {
+        Socket s = {};
+        s.h = N_INVALID;
+        s.status = FAILED;
+        return s;
+    }
+
+    Socket opened(intptr_t h) {
+        Socket s = {};
+        s.h = h;
+        s.ok = true;
+        return s;
+    }
+
+    // A socket of type bound to host's port (a listener if type is TCP),
+    // ready (UDP: bound). empty host: every address, IPv6 and IPv4 at
+    // once where it can.
+    Socket bound(const char *what, str.Str host, int port, int type) {
+        if (!ready(what)) return closed_socket();
+        Addr as[16];
+        size_t n = 0;
+        if (!host.len) {                         // (both kinds: :: with IPv4 too, else 0.0.0.0)
+            n = lookup(what, "::", port, type, true, true, as[0..1]);
+            n += lookup(what, "0.0.0.0", port, type, true, true, as[n..n + 1]);
+        } else {
+            n = lookup(what, host, port, type, true, false, as);
+        }
+        if (!n) return closed_socket();
+        for (size_t i = 0; i < n; i++) {
+            int fam = family_of(&as[i]);
+            intptr_t h = os_socket(fam, type);
+            if (h == N_INVALID) {
+                fail_os(what);
+                continue;
+            }
+            int one = 1, zero = 0;
+#if !defined(_WIN32)
+            os_setopt(h, N_SOL_SOCKET, N_SO_REUSEADDR, &one, sizeof one);   // (a port just closed: again)
+#endif
+            if (fam == N_AF_INET6 && !host.len) os_setopt(h, N_IPPROTO_IPV6, N_IPV6_V6ONLY, &zero, sizeof zero);
+            (void)one;
+            if (os_bind(h, &as[i]) != 0 || (type == N_SOCK_STREAM && os_listen(h) != 0)) {
+                fail_os(what);
+                os_close(h);
+                continue;
+            }
+            return opened(h);
+        }
+        return closed_socket();
+    }
+
+    // n bytes of data still to send (a blocking socket: all of them).
+    size_t send_all(Socket *s, const char *p, size_t n) {
+        size_t sent = 0;
+        s.status = OK;
+        while (sent < n) {
+            long r = os_send(s.h, p + sent, n - sent);
+            if (r > 0) {
+                sent += (size_t)r;
+                continue;
+            }
+            int e = last_error();
+            if (r < 0 && interrupted(e)) continue;
+            if (r < 0 && would_block(e)) {
+                s.status = AGAIN;
+            } else {
+                s.status = FAILED;
+                fail("send", error_text(e));
+            }
+            break;
+        }
+        return sent;
+    }
+
+}
+
+/// Why the last thing that failed in this thread did.
+const char *why(void) {
+    return why_text;
+}
+
+/// A TCP connection to host's port (a name: each of its addresses in
+/// turn; or numbers: "10.0.0.1", "::1"), connected. s.ok false (net.why())
+/// if it couldn't.
+Socket tcp_connect(str.Str host, int port) {
+    if (!ready("tcp_connect")) return closed_socket();
+    Addr as[16];
+    size_t n = lookup("tcp_connect", host, port, N_SOCK_STREAM, false, false, as);
+    for (size_t i = 0; i < n; i++) {
+        intptr_t h = os_socket(family_of(&as[i]), N_SOCK_STREAM);
+        if (h == N_INVALID) {
+            fail_os("tcp_connect");
+            continue;
+        }
+        if (os_connect(h, &as[i]) == 0) return opened(h);
+        fail_os("tcp_connect");
+        os_close(h);
+    }
+    return closed_socket();
+}
+
+/// A TCP listener on host's port (host "": every address, IPv6 and IPv4;
+/// port 0: a free one, l.local().port()). l.accept() takes its
+/// connections. s.ok false (net.why()) if it couldn't.
+Socket tcp_listen(str.Str host, int port) {
+    return bound("tcp_listen", host, port, N_SOCK_STREAM);
+}
+
+/// The next connection to listener l (waits for one, unless l isn't
+/// blocking: then its status AGAIN if none is there).
+Socket accept(Socket *l) {
+    Socket s = closed_socket();
+    for (;;) {
+        intptr_t h = os_accept(l.h);
+        if (h != N_INVALID) {
+            l.status = OK;
+            return opened(h);
+        }
+        int e = last_error();
+        if (interrupted(e)) continue;
+        l.status = would_block(e) ? AGAIN : FAILED;
+        if (l.status == FAILED) fail("accept", error_text(e));
+        return s;
+    }
+}
+
+/// A UDP socket on host's port (host "": every address; port 0: a free
+/// one): its messages with u.send_to and u.recv_from.
+Socket udp_open(str.Str host, int port) {
+    return bound("udp_open", host, port, N_SOCK_DGRAM);
+}
+
+/// Closes s (and s is closed: ok false). Nothing if it isn't open.
+void close(Socket *s) {
+    if (s.ok) os_close(s.h);
+    s.ok = false;
+    s.h = N_INVALID;
+}
+
+/// Sends data on TCP connection s: how many bytes it sent (all of them;
+/// less if it failed, or s isn't blocking and would wait: its status
+/// AGAIN, send the rest later).
+size_t send(Socket *s, str.Str data) {
+    return send_all(s, data.ptr, data.len);
+}
+
+/// Bytes from TCP connection s into buf: the part filled (as many as
+/// were there, at least 1; waits for some if s is blocking). Empty: s's
+/// status CLOSED (the other side is done), AGAIN (nothing yet: not
+/// blocking, or its timeout) or FAILED (net.why()).
+char[..] recv(Socket *s, char buf[..]) {
+    for (;;) {
+        long r = os_recv(s.h, buf.ptr, buf.len);
+        if (r > 0) {
+            s.status = OK;
+            return buf[0..(size_t)r];
+        }
+        if (r == 0) {
+            s.status = buf.len ? CLOSED : OK;
+            return buf[0..0];
+        }
+        int e = last_error();
+        if (interrupted(e)) continue;
+        s.status = would_block(e) ? AGAIN : FAILED;
+        if (s.status == FAILED) fail("recv", error_text(e));
+        return buf[0..0];
+    }
+}
+
+/// No more from this side of TCP connection s (the other's recv: CLOSED,
+/// after what was sent); it can still read.
+bool close_send(Socket *s) {
+    bool ok = os_shutdown_send(s.h) == 0;
+    if (!ok) fail_os("close_send");
+    return ok;
+}
+
+/// Sends data as one message from UDP socket u to address to. false
+/// (net.why()) if it couldn't (u's status AGAIN: not blocking, no room).
+bool send_to(Socket *u, Addr to, str.Str data) {
+    for (;;) {
+        long r = os_sendto(u.h, data.ptr, data.len, &to);
+        if (r >= 0) {
+            u.status = OK;
+            return true;
+        }
+        int e = last_error();
+        if (interrupted(e)) continue;
+        u.status = would_block(e) ? AGAIN : FAILED;
+        fail("send_to", error_text(e));
+        return false;
+    }
+}
+
+/// The next message to UDP socket u, into buf (a longer one is cut to
+/// buf's size), and who sent it (*from, if not NULL). Empty: its status
+/// AGAIN (nothing yet: not blocking, or its timeout) or FAILED; OK: an
+/// empty message.
+char[..] recv_from(Socket *u, char buf[..], Addr *from = NULL) {
+    Addr a = {};
+    for (;;) {
+        long r = os_recvfrom(u.h, buf.ptr, buf.len, &a);
+        if (r >= 0) {
+            u.status = OK;
+            if (from) *from = a;
+            return buf[0..((size_t)r < buf.len ? (size_t)r : buf.len)];
+        }
+        int e = last_error();
+        if (interrupted(e)) continue;
+#if defined(_WIN32)
+        if (e == 10040) {                        // (WSAEMSGSIZE: cut to buf, as elsewhere)
+            u.status = OK;
+            if (from) *from = a;
+            return buf;
+        }
+#endif
+        u.status = would_block(e) ? AGAIN : FAILED;
+        if (u.status == FAILED) fail("recv_from", error_text(e));
+        return buf[0..0];
+    }
+}
+
+/// s waits in recv / send / accept (true: as made) or not (false: AGAIN
+/// at once; wait with Poll). false (net.why()) if it couldn't.
+bool set_blocking(Socket *s, bool on) {
+    bool ok = os_blocking(s.h, on) == 0;
+    if (!ok) fail_os("set_blocking");
+    return ok;
+}
+
+/// A blocking s's recv / send wait at most seconds (then AGAIN); 0: no
+/// limit.
+bool timeout(Socket *s, double seconds) {
+    bool ok = os_timeout(s.h, N_SO_RCVTIMEO, seconds) == 0 && os_timeout(s.h, N_SO_SNDTIMEO, seconds) == 0;
+    if (!ok) fail_os("timeout");
+    return ok;
+}
+
+/// TCP: small sends go at once (true), rather than a moment later with
+/// what follows (false, as made: Nagle's).
+bool no_delay(Socket *s, bool on) {
+    int v = on;
+    bool ok = os_setopt(s.h, N_IPPROTO_TCP, N_TCP_NODELAY, &v, sizeof v) == 0;
+    if (!ok) fail_os("no_delay");
+    return ok;
+}
+
+/// UDP: send_to may go to a broadcast address (255.255.255.255, a
+/// network's last one).
+bool broadcast(Socket *u, bool on) {
+    int v = on;
+    bool ok = os_setopt(u.h, N_SOL_SOCKET, N_SO_BROADCAST, &v, sizeof v) == 0;
+    if (!ok) fail_os("broadcast");
+    return ok;
+}
+
+/// UDP: u gets the messages sent to multicast group g (224.0.0.0/4,
+/// ff00::/8; its port is u's own), on the system's choice of network.
+bool join_group(Socket *u, Addr g) {
+    bool ok;
+    if (family_of(&g) == N_AF_INET) {
+        uint8_t req[8] = {};                     // (ip_mreq: the group, the interface: any)
+        memcpy(req, g.raw + 4, 4);
+        ok = os_setopt(u.h, N_IPPROTO_IP, N_IP_ADD_MEMBERSHIP, req, sizeof req) == 0;
+    } else {
+        uint8_t req[20] = {};                    // (ipv6_mreq: the group, the interface: 0)
+        memcpy(req, g.raw + 8, 16);
+        ok = os_setopt(u.h, N_IPPROTO_IPV6, N_IPV6_JOIN_GROUP, req, sizeof req) == 0;
+    }
+    if (!ok) fail_os("join_group");
+    return ok;
+}
+
+/// s's own address (a listener on port 0: its port).
+Addr local(const Socket *s) {
+    Addr a = {};
+    os_name(s.h, &a, false);
+    return a;
+}
+
+/// The address at the other end of TCP connection s.
+Addr peer(const Socket *s) {
+    Addr a = {};
+    os_name(s.h, &a, true);
+    return a;
+}
+
+/// The address of ip (numbers: "192.168.1.5", "::1"; no name lookup) and
+/// port; its len 0 (net.why()) if ip isn't one.
+Addr addr(str.Str ip, int port) {
+    Addr a[1] = {};
+    if (!ready("addr")) return a[0];
+    lookup("addr", ip, port, N_SOCK_DGRAM, false, true, a);
+    return a[0];
+}
+
+/// host's addresses (its name looked up: DNS, the hosts file; or
+/// numbers) with port, into out: how many (at most out.len; 0: net.why()).
+size_t resolve(str.Str host, int port, Addr out[..]) {
+    if (!ready("resolve")) return 0;
+    return lookup("resolve", host, port, N_SOCK_STREAM, false, false, out);
+}
+
+/// a's port.
+int port(const Addr *a) {
+    if (a.len < 4) return 0;
+    return a.raw[2] << 8 | a.raw[3];
+}
+
+/// Is a IPv6 (else IPv4)?
+bool is_ip6(const Addr *a) {
+    return a.len && family_of(a) == N_AF_INET6;
+}
+
+/// a as text into buf: "1.2.3.4:80", "[::1]:80" (the part filled; empty
+/// if a isn't one, or buf is too short).
+char[..] text(const Addr *a, char buf[..]) {
+    char host[80], serv[16];
+    if (!a.len || !ready("text")) return buf[0..0];
+#if defined(_WIN32)
+    int e = ws.f_getnameinfo(a.raw, (int)a.len, host, sizeof host, serv, sizeof serv,
+                           N_NI_NUMERICHOST | N_NI_NUMERICSERV);
+#else
+    int e = c.getnameinfo((const struct sockaddr *)a.raw, (socklen_t)a.len, host, sizeof host, serv,
+                          sizeof serv, N_NI_NUMERICHOST | N_NI_NUMERICSERV);
+#endif
+    if (e) return buf[0..0];
+    bool six = family_of(a) == N_AF_INET6;
+    int n = snprintf(buf.ptr, buf.len, six ? "[%s]:%s" : "%s:%s", host, serv);
+    if (n < 0 || (size_t)n >= buf.len) return buf[0..0];
+    return buf[0..(size_t)n];
+}
+
+/// Do a and b name the same place (address and port)?
+bool same(const Addr *a, const Addr *b) {
+    char x[80], y[80];
+    char tx[..] = text(a, x), ty[..] = text(b, y);
+    return tx.len && str.eq(tx, ty);
+}
+
+/// Waits on s too, for want (READ, WRITE: both with |), with data of the
+/// program's own (p.items[i].data). Its index in p.items.
+size_t add(Poll *p, Socket s, int want, void *data = NULL) {
+    Item it = {s, want, 0, data};
+    p.items.push(it);
+    return p.items.len - 1;
+}
+
+/// p's item i out (the last one takes its place).
+void remove(Poll *p, size_t i) {
+    if (i >= p.items.len) return;
+    p.items[i] = p.items[p.items.len - 1];
+    p.items.len--;
+}
+
+/// Waits until one of p's sockets has what it wants (or seconds have
+/// gone by; < 0: no limit; 0: just looks): how many have something, each
+/// item's got set (READ, WRITE; READ when its other side closed or it
+/// failed: its recv says). -1 (net.why()) if it couldn't.
+int wait(Poll *p, double seconds) {
+    if (!ready("wait")) return -1;
+    size_t n = p.items.len;
+    if (n > p.fds_cap) {
+        size_t cap = n < 16 ? 16 : n * 2;
+#if defined(_WIN32)
+        void *m = mem.grow_bytes(p.fds, cap * sizeof(WPollFd));
+#else
+        void *m = mem.grow_bytes(p.fds, cap * sizeof(struct pollfd));   // (not mem.grow: a generic's
+#endif                                                                  // copy is outside the #if)
+        if (!m) {
+            fail("wait", "no memory");
+            return -1;
+        }
+        p.fds = m;
+        p.fds_cap = cap;
+    }
+    int ms = seconds < 0 ? -1 : seconds * 1000 > 2000000000.0 ? 2000000000 : (int)(seconds * 1000 + 0.999);
+#if defined(_WIN32)
+    WPollFd *fds = p.fds;
+    for (size_t i = 0; i < n; i++) {
+        fds[i].fd = (uintptr_t)p.items[i].s.h;
+        fds[i].events = (short)((p.items[i].want & READ ? N_POLLRDNORM : 0) |
+                                (p.items[i].want & WRITE ? N_POLLWRNORM : 0));
+        fds[i].revents = 0;
+    }
+    int r = ws.f_WSAPoll(fds, (unsigned long)n, ms);
+    if (r < 0) {
+        fail_os("wait");
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) {
+        int got = 0, rv = fds[i].revents;
+        if (rv & N_POLLRDNORM) got |= READ;
+        if (rv & N_POLLWRNORM) got |= WRITE;
+        if (rv & (N_POLLERR | N_POLLHUP | N_POLLNVAL)) got |= READ | (p.items[i].want & WRITE);
+        p.items[i].got = got & (p.items[i].want | READ);
+    }
+#else
+    struct pollfd *fds = p.fds;
+    for (size_t i = 0; i < n; i++) {
+        fds[i].fd = (int)p.items[i].s.h;
+        fds[i].events = (short)((p.items[i].want & READ ? POLLIN : 0) | (p.items[i].want & WRITE ? POLLOUT : 0));
+        fds[i].revents = 0;
+    }
+    int r;
+    do r = c.poll(fds, (nfds_t)n, ms); while (r < 0 && errno == EINTR);
+    if (r < 0) {
+        fail_os("wait");
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) {
+        int got = 0, rv = fds[i].revents;
+        if (rv & POLLIN) got |= READ;
+        if (rv & POLLOUT) got |= WRITE;
+        if (rv & (POLLERR | POLLHUP | POLLNVAL)) got |= READ | (p.items[i].want & WRITE);
+        p.items[i].got = got & (p.items[i].want | READ);
+    }
+#endif
+    int ready_n = 0;
+    for (size_t i = 0; i < n; i++) ready_n += p.items[i].got != 0;
+    return ready_n;
+}
+
+/// Frees p's lists (its sockets stay open: they're the program's).
+void free(Poll *p) {
+    p.items.free();
+    mem.free(p.fds);
+    *p = (Poll){};
+}

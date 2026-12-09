@@ -1,0 +1,148 @@
+// std/net over 127.0.0.1: a TCP listener on a free port, a connection
+// to it, bytes both ways, close_send (the other side's recv: CLOSED); 4 MB
+// through it with a thread reading (std/thread); non-blocking (AGAIN);
+// a blocking recv's timeout; Poll (a listener with a connection waiting,
+// a connection with bytes, room to write); a listener on "" (IPv6 and
+// IPv4) reached by IPv4; UDP messages and who sent them; addresses (as
+// text, ports, a name looked up, not an address); a refused connection.
+#import std/net
+#import std/thread
+#import std/str
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+struct Reader {
+    net.Socket s;
+    size_t total;
+    uint32_t sum;
+};
+
+void read_all(Reader *r) {
+    char buf[65536];
+    char got[..];
+    while ((got = r.s.recv(buf)).len > 0) {
+        for (size_t i = 0; i < got.len; i++) r.sum = r.sum * 31 + (uint8_t)got[i];
+        r.total += got.len;
+    }
+}
+
+int main(void) {
+    net.Socket l = net.tcp_listen("127.0.0.1", 0);
+    if (!l.ok) {
+        printf("%s\n", net.why());
+        return 1;
+    }
+    defer l.close();
+    net.Addr at = l.local();
+    printf("listening on 127.0.0.1, a free port: %d\n", at.port() > 0);
+
+    net.Socket a = net.tcp_connect("127.0.0.1", at.port());
+    defer a.close();
+    net.Socket b = l.accept();
+    defer b.close();
+    printf("connected %d, accepted %d\n", a.ok, b.ok);
+    net.Addr pa = a.local(), pb = b.peer();
+    printf("the same address both sides see %d\n", net.same(&pa, &pb));
+
+    char buf[256];
+    printf("sent %zu\n", a.send("hello, net"));
+    char got[..] = b.recv(buf);
+    printf("got \"%.*s\"\n", (int)got.len, got.ptr);
+    b.send("and back");
+    got = a.recv(buf);
+    printf("got \"%.*s\"\n", (int)got.len, got.ptr);
+
+    // non-blocking: nothing there, AGAIN at once
+    b.set_blocking(false);
+    got = b.recv(buf);
+    printf("non-blocking, nothing there: %zu, AGAIN %d\n", got.len, b.status == net.AGAIN);
+    b.set_blocking(true);
+
+    // a blocking recv with a timeout: AGAIN after it
+    b.timeout(0.05);
+    got = b.recv(buf);
+    printf("timeout: %zu, AGAIN %d\n", got.len, b.status == net.AGAIN);
+    b.timeout(0);
+
+    // Poll: a connection waiting on the listener; bytes on b; room on a
+    net.Socket a2 = net.tcp_connect("127.0.0.1", at.port());
+    defer a2.close();
+    a.send("x");
+    net.Poll p = {};
+    defer p.free();
+    size_t il = p.add(l, net.READ), ib = p.add(b, net.READ), ia = p.add(a, net.WRITE);
+    int ready = p.wait(1);
+    printf("poll: %d ready: listener %d, b %d, a writable %d\n", ready, p.items[il].got, p.items[ib].got,
+           p.items[ia].got);
+    net.Socket b2 = l.accept();
+    defer b2.close();
+    b.recv(buf);
+    p.remove(ia);
+    ready = p.wait(0);
+    printf("poll again, nothing new: %d\n", ready);
+
+    // the other side done: CLOSED
+    a.close_send();
+    got = b.recv(buf);
+    printf("after close_send: %zu, CLOSED %d\n", got.len, b.status == net.CLOSED);
+
+    // 4 MB, a thread reading it
+    Reader r = {.s = b2};
+    thread.Thread t = thread.start(read_all, &r);
+    size_t n = 4 << 20;
+    char *big = mem.alloc(n);
+    uint32_t sum = 0;
+    for (size_t i = 0; i < n; i++) {
+        big[i] = (char)(i * 7 + i / 1000);
+        sum = sum * 31 + (uint8_t)big[i];
+    }
+    size_t sent = a2.send(big[0..n]);
+    a2.close();
+    t.join();
+    mem.free(big);
+    printf("4 MB: sent all %d, read all %d, the same bytes %d\n", sent == n, r.total == n, r.sum == sum);
+
+    // a listener on every address (IPv6 and IPv4), reached by IPv4
+    net.Socket any = net.tcp_listen("", 0);
+    defer any.close();
+    net.Addr any_at = any.local();
+    net.Socket c4 = net.tcp_connect("127.0.0.1", any_at.port());
+    defer c4.close();
+    printf("every address: listening %d, IPv4 connects %d\n", any.ok, c4.ok);
+
+    // UDP
+    net.Socket u1 = net.udp_open("127.0.0.1", 0), u2 = net.udp_open("127.0.0.1", 0);
+    defer u1.close();
+    defer u2.close();
+    net.Addr to = u2.local();
+    u1.send_to(to, "one");
+    u1.send_to(to, "two!");
+    net.Addr from;
+    char m1[..] = u2.recv_from(buf, &from);
+    printf("udp: \"%.*s\"", (int)m1.len, m1.ptr);
+    char m2[..] = u2.recv_from(buf, &from);
+    net.Addr u1_at = u1.local();
+    printf(" \"%.*s\", from u1 %d\n", (int)m2.len, m2.ptr, net.same(&from, &u1_at));
+    char small[2];
+    u1.send_to(to, "longer");
+    char cut[..] = u2.recv_from(small);
+    printf("udp, a message cut to its buffer: \"%.*s\"\n", (int)cut.len, cut.ptr);
+    printf("broadcast allowed %d\n", u1.broadcast(true));
+
+    // addresses
+    char text[64];
+    net.Addr x = net.addr("10.1.2.3", 8080), y = net.addr("::1", 443), z = net.addr("not.an.ip", 1);
+    str.Str tx = x.text(text);
+    printf("%.*s port %d ip6 %d; ", (int)tx.len, tx.ptr, x.port(), x.is_ip6());
+    str.Str ty = y.text(text);
+    printf("%.*s ip6 %d; not one: len %u\n", (int)ty.len, ty.ptr, y.is_ip6(), z.len);
+    net.Addr found[4];
+    printf("localhost: %d\n", net.resolve("localhost", 80, found) > 0);
+
+    // nothing listening: refused
+    any.close();
+    net.Socket no = net.tcp_connect("127.0.0.1", any_at.port());
+    printf("refused: ok %d, FAILED %d, why given %d\n", no.ok, no.status == net.FAILED, strlen(net.why()) > 20);
+    return 0;
+}
