@@ -1,0 +1,161 @@
+// std/thread: threads adding up parts of a sum (start's typed argument);
+// a mutex keeping 8 threads' 100,000 adds each all counted; try_lock; a
+// condition: a worker waiting until told, wait_for running out, a
+// broadcast waking every waiter; once (8 threads, one run); thread-local
+// variables (each thread its own); ids; join twice; cpus.
+#import std/thread
+#import std/time
+#include <stdio.h>
+
+struct Part {
+    int64_t from, to, sum;
+};
+
+void add_up(Part *p) {
+    for (int64_t i = p.from; i < p.to; i++) p.sum += i;
+}
+
+struct Shared {
+    thread.Mutex m;
+    thread.Cond told;
+    long count;
+    bool ready, done;
+    int woken, waiting;
+};
+
+void count_up(Shared *s) {
+    for (int i = 0; i < 100000; i++) {
+        s.m.lock();
+        s.count++;
+        s.m.unlock();
+    }
+}
+
+bool got_it;
+void try_it(Shared *s) {
+    got_it = s.m.try_lock();
+    if (got_it) s.m.unlock();
+}
+
+void wait_until_told(Shared *s) {
+    s.m.lock();
+    defer s.m.unlock();
+    while (!s.ready) s.told.wait(&s.m);
+    s.done = true;
+}
+
+void wait_with_others(Shared *s) {
+    s.m.lock();
+    defer s.m.unlock();
+    s.waiting++;
+    while (!s.ready) s.told.wait(&s.m);
+    s.woken++;
+}
+
+int set_ups;
+thread.Once once;
+void set_up(void) {
+    set_ups++;
+    thread.sleep(0.01);                          // (the others wait for it)
+}
+int after[8];
+void start_once(int *slot) {
+    once.run(set_up);
+    *slot = set_ups;
+}
+
+static thread.LOCAL int mine = 7;
+struct Own {
+    int got;
+    uint64_t id;
+};
+void own(Own *o) {
+    for (int i = 0; i < 1000; i++) mine++;
+    o.got = mine;
+    o.id = thread.id();
+}
+
+int main(void) {
+    // a sum in 8 parts
+    Part parts[8];
+    thread.Thread ts[8];
+    for (int i = 0; i < 8; i++) {
+        parts[i] = (Part){i * 125000, (i + 1) * 125000, 0};
+        ts[i] = thread.start(add_up, &parts[i]);
+    }
+    int64_t total = 0;
+    for (int i = 0; i < 8; i++) {
+        if (!ts[i].join()) printf("join %d failed\n", i);
+        total += parts[i].sum;
+    }
+    printf("sum 0 .. 999999: %lld (%d)\n", (long long)total, total == (int64_t)999999 * 1000000 / 2);
+
+    // a mutex: every add counted
+    Shared s = {};
+    for (int i = 0; i < 8; i++) ts[i] = thread.start(count_up, &s);
+    for (int i = 0; i < 8; i++) ts[i].join();
+    printf("mutex: %ld adds\n", s.count);
+
+    // try_lock: not while main has it; then yes
+    s.m.lock();
+    thread.Thread t = thread.start(try_it, &s);
+    t.join();
+    bool while_held = got_it;
+    s.m.unlock();
+    t = thread.start(try_it, &s);
+    t.join();
+    printf("try_lock: while main has it %d, after %d\n", while_held, got_it);
+    printf("join twice: %d\n", t.join());
+
+    // a condition: the worker waits until told
+    t = thread.start(wait_until_told, &s);
+    thread.sleep(0.02);
+    s.m.lock();
+    bool early = s.done;
+    s.ready = true;
+    s.told.signal();
+    s.m.unlock();
+    t.join();
+    printf("cond: not before told %d, after %d\n", !early, s.done);
+
+    // wait_for with no one to tell: the time runs out
+    s.m.lock();
+    uint64_t t0 = time.now_ns();
+    bool told = s.told.wait_for(&s.m, 0.05);
+    double took = time.since(t0);
+    s.m.unlock();
+    printf("wait_for: told %d, waited at least 0.05 s %d\n", told, took >= 0.045);
+
+    // broadcast: all four waiting wake
+    s.ready = false;
+    for (int i = 0; i < 4; i++) ts[i] = thread.start(wait_with_others, &s);
+    for (;;) {                                   // (until all four wait)
+        s.m.lock();
+        int n = s.waiting;
+        s.m.unlock();
+        if (n == 4) break;
+        thread.yield();
+    }
+    s.m.lock();
+    s.ready = true;
+    s.told.broadcast();
+    s.m.unlock();
+    for (int i = 0; i < 4; i++) ts[i].join();
+    printf("broadcast: %d woken\n", s.woken);
+
+    // once: one run, every thread after it
+    for (int i = 0; i < 8; i++) ts[i] = thread.start(start_once, &after[i]);
+    for (int i = 0; i < 8; i++) ts[i].join();
+    bool all_after = true;
+    for (int i = 0; i < 8; i++) all_after = all_after && after[i] == 1;
+    printf("once: %d run, every thread after it %d\n", set_ups, all_after);
+
+    // thread-local: each its own (from 7), main's unchanged
+    Own owns[3] = {};
+    for (int i = 0; i < 3; i++) ts[i] = thread.start(own, &owns[i]);
+    for (int i = 0; i < 3; i++) ts[i].join();
+    printf("local: %d %d %d, main's %d; ids differ %d\n", owns[0].got, owns[1].got, owns[2].got, mine,
+           owns[0].id != owns[1].id && owns[1].id != owns[2].id && owns[0].id != thread.id());
+    printf("cpus at least 1: %d\n", thread.cpus() >= 1);
+    return 0;
+}

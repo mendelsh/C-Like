@@ -1,0 +1,428 @@
+// std/thread: threads (each its own path through the program, at the same
+// time, sharing its memory), and what keeps them in order: a mutex (one
+// thread at a time), a condition (wait until another thread says so),
+// once (a start-up run by exactly one of them).
+//
+//     #import std/thread
+//
+//     struct Job { int from, to; long sum; };
+//     void add_up(Job *j) { for (int i = j.from; i < j.to; i++) j.sum += i; }
+//
+//     Job jobs[4] = ...;
+//     thread.Thread ts[4];
+//     for (int i = 0; i < 4; i++) ts[i] = thread.start(add_up, &jobs[i]);   // add_up(&jobs[i]), in a thread
+//     for (int i = 0; i < 4; i++) ts[i].join();                            // waits until it's done
+//
+//     thread.Mutex m = {};                // {}: ready (no free needed)
+//     m.lock();
+//     defer m.unlock();                   // (one thread at a time in here)
+//
+//     thread.Cond c = {};                 // with a mutex: wait until told
+//     m.lock();
+//     while (!ready) c.wait(&m);          // m unlocked while it waits
+//     m.unlock();
+//     ... in another thread: m.lock(); ready = true; c.signal(); m.unlock();
+//
+//     static thread.Once once;            // {}: not run yet
+//     once.run(set_up);                   // set_up() once, whoever comes first;
+//                                         // the others wait until it's done
+//     static thread.LOCAL int mine;       // a variable each thread has its own of
+//
+//     thread.cpus()                       how many the computer has
+//     thread.sleep(0.25)                  seconds
+//     thread.yield()                      lets another thread run
+//     thread.id()                         this thread's number
+//
+// start's function takes a pointer of any type (start checks its argument
+// is one), and returns nothing: results go back through what it points to.
+// A thread started must be joined once (t.join(): false if it couldn't);
+// start's t.ok is false if no thread could start (thread.why() says why).
+// Don't copy a Mutex, Cond or Once that is in use. std/atomic has
+// integers changed at once by many threads.
+//
+// Linux, the BSDs, macOS: pthreads (in the C library: no -pthread needed
+// with glibc 2.34 or later). Windows (64-bit): its own threads, SRW locks
+// and condition variables, kernel32's (no windows.h: its macros, near,
+// far, ... would come into every program, one C file).
+#module thread
+
+#import c
+#import std/mem
+#import std/atomic
+#include <stdio.h>
+
+#if defined(_WIN32) && !defined(_WIN64)
+#error "std/thread: 64-bit Windows only"
+#endif
+
+#if !defined(_WIN32)
+#include <pthread.h>
+#include <sched.h>
+#include <time.h>
+#include <errno.h>
+#include <unistd.h>
+#endif
+
+/// A variable each thread has its own of: static thread.LOCAL int x;
+#if defined(_MSC_VER) && !defined(__clang__)
+#define LOCAL __declspec(thread)
+#else
+#define LOCAL _Thread_local
+#endif
+
+/// A thread (thread.start). ok: it started.
+struct Thread {
+#if defined(_WIN32)
+    void *h;
+#else
+    pthread_t h;
+#endif
+    bool ok;
+};
+
+/// One thread at a time between m.lock() and m.unlock(). {} is ready.
+struct Mutex {
+#if defined(_WIN32)
+    void *srw;                   // (an SRWLOCK: zeros, ready)
+#else
+    pthread_mutex_t m;
+#if defined(__APPLE__)
+    int ready;                   // (macOS's needs its initializer: made at first use)
+#endif
+#endif
+};
+
+/// Waiting until another thread says so (with a Mutex). {} is ready.
+struct Cond {
+#if defined(_WIN32)
+    void *cv;                    // (a CONDITION_VARIABLE: zeros, ready)
+#else
+    pthread_cond_t c;
+#if defined(__APPLE__)
+    int ready;
+#endif
+#endif
+};
+
+/// A start-up run once (o.run(f)). {} is not run yet.
+struct Once {
+    int state;                   // 0 not run, 1 running, 2 done
+};
+
+#if defined(_WIN32)
+typedef void *(*Create_f)(void *, size_t, unsigned long (*)(void *), void *, unsigned long, unsigned long *);
+typedef unsigned long (*Wait_f)(void *, unsigned long);
+typedef int (*Handle_f)(void *);
+typedef void (*Lock_f)(void *);
+typedef unsigned char (*Try_f)(void *);
+typedef int (*Sleep_cv_f)(void *, void *, unsigned long, unsigned long);
+typedef unsigned long (*Count_f)(unsigned short);
+typedef void (*Sleep_f)(unsigned long);
+typedef int (*Switch_f)(void);
+typedef unsigned long (*Id_f)(void);
+typedef unsigned long (*Error_f)(void);
+#endif
+
+static {
+
+#if defined(_MSC_VER) && !defined(__clang__)
+    __declspec(thread) char why_text[200];
+#else
+    _Thread_local char why_text[200];
+#endif
+
+    struct Start {
+        void (*f)(void);         // (the program's function, its own type back in run)
+        void *arg;
+        void (*go)(Start *);     // (start's nested function for its T)
+    };
+
+    bool begin(Thread *t, Start *s);
+
+#if defined(_WIN32)
+    // kernel32's import entries (linked into every program) hold its
+    // functions (c.: C's own names, not the module's).
+    extern void *c.__imp_CreateThread;
+    extern void *c.__imp_WaitForSingleObject;
+    extern void *c.__imp_CloseHandle;
+    extern void *c.__imp_AcquireSRWLockExclusive;
+    extern void *c.__imp_ReleaseSRWLockExclusive;
+    extern void *c.__imp_TryAcquireSRWLockExclusive;
+    extern void *c.__imp_SleepConditionVariableSRW;
+    extern void *c.__imp_WakeConditionVariable;
+    extern void *c.__imp_WakeAllConditionVariable;
+    extern void *c.__imp_GetActiveProcessorCount;
+    extern void *c.__imp_Sleep;
+    extern void *c.__imp_SwitchToThread;
+    extern void *c.__imp_GetCurrentThreadId;
+    extern void *c.__imp_GetLastError;
+
+    unsigned long entry(void *p) {
+        Start *s = p;
+        s.go(s);
+        return 0;
+    }
+
+    bool begin(Thread *t, Start *s) {
+        Create_f create = mem.load(&c.__imp_CreateThread);
+        t.h = create(NULL, 0, entry, s, 0, NULL);
+        if (!t.h) {
+            Error_f last = mem.load(&c.__imp_GetLastError);
+            snprintf(why_text, sizeof why_text, "thread.start: no thread (Windows error %lu)", last());
+            return false;
+        }
+        return true;
+    }
+#else
+    void *entry(void *p) {
+        Start *s = p;
+        s.go(s);
+        return NULL;
+    }
+
+    bool begin(Thread *t, Start *s) {
+        int e = pthread_create(&t.h, NULL, entry, s);
+        if (e) {
+            snprintf(why_text, sizeof why_text, "thread.start: no thread (%s)",
+                     e == EAGAIN ? "too many, or no memory" : "error");
+            return false;
+        }
+        return true;
+    }
+#endif
+
+#if defined(__APPLE__)
+    // macOS: a Mutex's or Cond's pthread object made at its first use
+    // (its {} isn't its initializer); *ready 0 not made, 1 being made, 2 made.
+    bool making(int *ready) {
+        if (atomic.load(ready) == 2) return false;
+        if (atomic.compare_swap(ready, 0, 1) == 0) return true;
+        while (atomic.load(ready) != 2) sched_yield();
+        return false;
+    }
+
+    void ready_mutex(Mutex *m) {
+        if (making(&m.ready)) {
+            pthread_mutex_init(&m.m, NULL);
+            atomic.store(&m.ready, 2);
+        }
+    }
+
+    void ready_cond(Cond *cv) {
+        if (making(&cv.ready)) {
+            pthread_cond_init(&cv.c, NULL);
+            atomic.store(&cv.ready, 2);
+        }
+    }
+#endif
+
+}
+
+/// Why the last thing that failed in this thread did.
+const char *why(void) {
+    return why_text;
+}
+
+/// f(arg) in a thread of its own, starting now (f takes a pointer, of any
+/// type; arg must stay until the thread is done with it). t.ok is false
+/// (thread.why()) if it couldn't start. Join it once: t.join().
+[T] Thread start(void (*f)(T *), T *arg) {
+    void call_f(Start *s) {                      // (its T's: f's own type back)
+        void (*g)(T *) = (void (*)(T *))s.f;
+        T *a = (T *)s.arg;
+        mem.free(s);
+        g(a);
+    }
+    Thread t = {};
+    Start *s = mem.alloc(1);
+    if (!s) {
+        snprintf(why_text, sizeof why_text, "thread.start: no memory");
+        return t;
+    }
+    s.f = (void (*)(void))f;
+    s.arg = (void *)arg;
+    s.go = call_f;
+    if (!begin(&t, s)) {
+        mem.free(s);
+        return t;
+    }
+    t.ok = true;
+    return t;
+}
+
+/// Waits until t is done (its function returned); then t is over (t.ok
+/// false). false if t wasn't started, or was joined already.
+bool join(Thread *t) {
+    if (!t.ok) return false;
+    t.ok = false;
+#if defined(_WIN32)
+    Wait_f wait = mem.load(&c.__imp_WaitForSingleObject);
+    Handle_f close = mem.load(&c.__imp_CloseHandle);
+    bool done = wait(t.h, 0xffffffffu) == 0;
+    close(t.h);
+    return done;
+#else
+    return pthread_join(t.h, NULL) == 0;
+#endif
+}
+
+/// Waits until no other thread has m, then has it.
+void lock(Mutex *m) {
+#if defined(_WIN32)
+    Lock_f f = mem.load(&c.__imp_AcquireSRWLockExclusive);
+    f(&m.srw);
+#else
+#if defined(__APPLE__)
+    ready_mutex(m);
+#endif
+    pthread_mutex_lock(&m.m);
+#endif
+}
+
+/// Has m if no other thread has it: true; else false at once.
+bool try_lock(Mutex *m) {
+#if defined(_WIN32)
+    Try_f f = mem.load(&c.__imp_TryAcquireSRWLockExclusive);
+    return f(&m.srw) != 0;
+#else
+#if defined(__APPLE__)
+    ready_mutex(m);
+#endif
+    return pthread_mutex_trylock(&m.m) == 0;
+#endif
+}
+
+/// Lets m go (another thread waiting for it can have it). Only the thread
+/// that has m.
+void unlock(Mutex *m) {
+#if defined(_WIN32)
+    Lock_f f = mem.load(&c.__imp_ReleaseSRWLockExclusive);
+    f(&m.srw);
+#else
+    pthread_mutex_unlock(&m.m);
+#endif
+}
+
+/// Lets m go and waits until cv is signaled, then has m again. It can
+/// also wake for no reason: wait in a loop on what it waits for
+/// (while (!ready) cv.wait(&m);). The thread has m.
+void wait(Cond *cv, Mutex *m) {
+#if defined(_WIN32)
+    Sleep_cv_f f = mem.load(&c.__imp_SleepConditionVariableSRW);
+    f(&cv.cv, &m.srw, 0xffffffffu, 0);
+#else
+#if defined(__APPLE__)
+    ready_cond(cv);
+#endif
+    pthread_cond_wait(&cv.c, &m.m);
+#endif
+}
+
+/// As wait, for at most seconds: false if the time ran out first (m is the
+/// thread's again either way).
+bool wait_for(Cond *cv, Mutex *m, double seconds) {
+    if (seconds < 0) seconds = 0;
+#if defined(_WIN32)
+    Sleep_cv_f f = mem.load(&c.__imp_SleepConditionVariableSRW);
+    double ms = seconds * 1000 + 0.999;
+    unsigned long n = ms >= 4294967294.0 ? 0xfffffffeu : (unsigned long)ms;
+    return f(&cv.cv, &m.srw, n, 0) != 0;
+#else
+#if defined(__APPLE__)
+    ready_cond(cv);
+#endif
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);                 // (pthread's clock: the date's)
+    double whole = (double)(long long)seconds;
+    long long ns = (long long)ts.tv_nsec + (long long)((seconds - whole) * 1e9);
+    ts.tv_sec += (time_t)whole + (time_t)(ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    return pthread_cond_timedwait(&cv.c, &m.m, &ts) != ETIMEDOUT;
+#endif
+}
+
+/// Wakes one thread waiting on cv (if any).
+void signal(Cond *cv) {
+#if defined(_WIN32)
+    Lock_f f = mem.load(&c.__imp_WakeConditionVariable);
+    f(&cv.cv);
+#else
+#if defined(__APPLE__)
+    ready_cond(cv);
+#endif
+    pthread_cond_signal(&cv.c);
+#endif
+}
+
+/// Wakes every thread waiting on cv.
+void broadcast(Cond *cv) {
+#if defined(_WIN32)
+    Lock_f f = mem.load(&c.__imp_WakeAllConditionVariable);
+    f(&cv.cv);
+#else
+#if defined(__APPLE__)
+    ready_cond(cv);
+#endif
+    pthread_cond_broadcast(&cv.c);
+#endif
+}
+
+/// f() if no thread has run o yet; a thread that comes while it runs
+/// waits until it's done. After it, nothing.
+void run(Once *o, void (*f)(void)) {
+    if (atomic.load(&o.state) == 2) return;
+    if (atomic.compare_swap(&o.state, 0, 1) == 0) {
+        f();
+        atomic.store(&o.state, 2);
+        return;
+    }
+    while (atomic.load(&o.state) != 2) yield();
+}
+
+/// How many CPUs (cores the system counts: hyperthreads too) it has; at
+/// least 1.
+int cpus(void) {
+#if defined(_WIN32)
+    Count_f f = mem.load(&c.__imp_GetActiveProcessorCount);
+    unsigned long n = f(0xffff);                 // (ALL_PROCESSOR_GROUPS)
+    return n > 0 ? (int)n : 1;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int)n : 1;
+#endif
+}
+
+/// This thread does nothing for seconds (at least).
+void sleep(double seconds) {
+    if (seconds <= 0) return;
+#if defined(_WIN32)
+    Sleep_f f = mem.load(&c.__imp_Sleep);
+    double ms = seconds * 1000 + 0.999;
+    f(ms >= 4294967294.0 ? 0xfffffffeu : (unsigned long)ms);
+#else
+    struct timespec ts, left;
+    ts.tv_sec = (time_t)seconds;
+    ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+    while (nanosleep(&ts, &left) != 0 && errno == EINTR) ts = left;
+#endif
+}
+
+/// Lets another thread run now (this one goes on soon).
+void yield(void) {
+#if defined(_WIN32)
+    Switch_f f = mem.load(&c.__imp_SwitchToThread);
+    f();
+#else
+    sched_yield();
+#endif
+}
+
+/// This thread's number (no two running threads have the same).
+uint64_t id(void) {
+#if defined(_WIN32)
+    Id_f f = mem.load(&c.__imp_GetCurrentThreadId);
+    return (uint64_t)f();
+#else
+    return (uint64_t)(uintptr_t)pthread_self();
+#endif
+}

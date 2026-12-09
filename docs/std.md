@@ -18,6 +18,7 @@ All examples build and run (`docs/check.sh`).
 | [`arena`, `heap`, `fixed`](#allocators) | allocators for the containers |
 | [`json`](#json) | parse JSON into a tree |
 | [`type`, `field`](language.md#types-and-fields-at-compile-time) | compile-time type questions |
+| [`thread`](#thread) | threads, mutex, condition, once, thread-local |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
@@ -340,6 +341,65 @@ int main(void) {
 ```output
 3 1 4 128
 1 1
+```
+
+## thread
+
+| call | what |
+|---|---|
+| `thread.Thread t = thread.start(f, &arg)` | `f(&arg)` in a new thread; `f` takes a pointer of any type and returns nothing; `t.ok` false if it couldn't (`thread.why()`) |
+| `t.join()` | wait until it's done (once per thread; false if not started or joined already) |
+| `thread.Mutex m = {};` | `m.lock()`, `m.unlock()`, `m.try_lock()`; `{}` is ready, no free |
+| `thread.Cond c = {};` | `c.wait(&m)` (in a `while` loop), `c.wait_for(&m, seconds)` (false: timed out), `c.signal()`, `c.broadcast()` |
+| `static thread.Once o;` | `o.run(f)`: `f()` exactly once; the others wait until it's done |
+| `static thread.LOCAL int x;` | each thread has its own `x` |
+| `thread.cpus()`, `thread.sleep(s)`, `thread.yield()`, `thread.id()` | CPU count, sleep in seconds, let others run, this thread's number |
+
+Results go back through what the argument points to. Don't copy a
+`Mutex`, `Cond` or `Once` that is in use. Linux / macOS: pthreads;
+64-bit Windows: its own threads (no `windows.h`).
+
+```c
+#include <stdio.h>
+#import std/thread
+
+struct Part { int64_t from, to, sum; };
+
+void add_up(Part *p) {
+    for (int64_t i = p.from; i < p.to; i++) p.sum += i;
+}
+
+struct Counter { thread.Mutex m; int n; };
+
+void count(Counter *c) {
+    for (int i = 0; i < 1000; i++) {
+        c.m.lock();
+        c.n++;
+        c.m.unlock();
+    }
+}
+
+int main(void) {
+    Part parts[4];
+    thread.Thread ts[4];
+    for (int i = 0; i < 4; i++) {
+        parts[i] = (Part){i * 250, (i + 1) * 250, 0};
+        ts[i] = thread.start(add_up, &parts[i]);
+    }
+    int64_t total = 0;
+    for (int i = 0; i < 4; i++) {
+        ts[i].join();
+        total += parts[i].sum;
+    }
+    Counter c = {};
+    for (int i = 0; i < 4; i++) ts[i] = thread.start(count, &c);
+    for (int i = 0; i < 4; i++) ts[i].join();
+    printf("%lld %d\n", (long long)total, c.n);
+    return 0;
+}
+```
+```output
+499500 4000
 ```
 
 ## Allocators

@@ -1,0 +1,10 @@
+sum 0 .. 999999: 499999500000 (1)
+mutex: 800000 adds
+try_lock: while main has it 0, after 1
+join twice: 0
+cond: not before told 1, after 1
+wait_for: told 0, waited at least 0.05 s 1
+broadcast: 4 woken
+once: 1 run, every thread after it 1
+local: 1007 1007 1007, main's 7; ids differ 1
+cpus at least 1: 1
