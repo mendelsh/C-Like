@@ -54,6 +54,7 @@
 #import std/list
 #import std/mem
 #import std/str
+#import std/math
 #include <stdio.h>
 
 /// How much of a model's materials model.of makes: SIMPLE, the base color
@@ -77,6 +78,10 @@ struct Material {
     gltf.Alpha alpha;
     float alpha_cutoff;
     bool double_sided;
+    // where each texture reads (its uv set, its KHR_texture_transform):
+    // base color, normal, metallic-roughness, occlusion, emissive, in
+    // that order (std/gfx/pbr's shade takes them: p.look.uvs)
+    gfx.UV uvs[5];
 };
 
 struct Part {
@@ -110,6 +115,23 @@ struct Model {
 
 static {
 
+    // Where texture ref t reads: its uv set (0 or 1; a later one: 0, as
+    // the report says), its transform (scaled, rotated, moved: gltf.uv_at's
+    // as two rows; none: zeros).
+    gfx.UV uv_of(gltf.TextureRef t) {
+        gfx.UV r = {};
+        r.set = t.uv == 1 ? 1 : 0;
+        if (t.transformed) {
+            float c = math.cos(t.rotation), s = math.sin(t.rotation);
+            r.u = (vec.vec3){c * t.scale.x, s * t.scale.y, t.offset.x};
+            r.v = (vec.vec3){-s * t.scale.x, c * t.scale.y, t.offset.y};
+            if (r.u.x == 0 && r.u.y == 0 && r.u.z == 0 && r.v.x == 0 && r.v.y == 0 && r.v.z == 0) {
+                r.u.z = 1e-30f;                  // (a scale of 0: everything at 0, not "none")
+            }
+        }
+        return r;
+    }
+
     // Part p's factors from its material gm (made, or changed by an
     // animation).
     void factors(Part *p, const gltf.Material *gm) {
@@ -124,6 +146,9 @@ static {
         look.alpha = gm.alpha;
         look.alpha_cutoff = gm.alpha_cutoff;
         look.double_sided = gm.double_sided;
+        gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture, gm.occlusion_texture,
+                                   gm.emissive_texture};
+        for (int j = 0; j < 5; j++) look.uvs[j] = uv_of(refs[j]);
     }
 
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
@@ -270,11 +295,13 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE) {
                 gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture,
                                            gm.occlusion_texture, gm.emissive_texture};
                 for (int j = 0; j < 5; j++) {
-                    if (refs[j].texture >= 0 && refs[j].uv != 0 && str.find(m.report, "uv set") == str.NONE) {
-                        m.report.add("a texture on another uv set (TEXCOORD_1, ...): read with the first\n");
+                    if (refs[j].texture < 0) continue;
+                    if (refs[j].uv == 1 && !part.mesh.uv2.len) {   // (the second set: only if read)
+                        part.mesh.uv2 = gltf.uv_set(p, 1);
+                        if (part.mesh.uv2.len != p.pos.len) part.mesh.uv2 = (vec.vec2[..]){};
                     }
-                    if (refs[j].texture >= 0 && refs[j].transformed && str.find(m.report, "transform") == str.NONE) {
-                        m.report.add("a texture's transform (KHR_texture_transform): not applied\n");
+                    if (refs[j].uv > 1 && str.find(m.report, "uv set") == str.NONE) {
+                        m.report.add("a texture on a third uv set or later (TEXCOORD_2, ...): read with the first\n");
                     }
                 }
                 part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white);

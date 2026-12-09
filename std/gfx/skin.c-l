@@ -79,7 +79,7 @@ size_t joint_at(float j, size_t n) {
 /// first bent by its joints (mats [3 ...]: the pose; joints past them
 /// clamped).
 Corner skinned_corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
-                      const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+                      const vec.vec2 uv[..], const vec.vec2 uv2[..], const vec.vec4 color[..], const uint32_t index[..],
                       const vec.vec4 joints[..], const vec.vec4 weights[..], vec.vec4 one_color, uint32_t parts) {
     size_t k = parts & HAS_INDEX ? index[i] : i;
     vec.vec4 j = joints[k], w = weights[k];
@@ -97,6 +97,7 @@ Corner skinned_corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..],
         c.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
     }
     if (parts & HAS_UV) c.uv = uv[k];
+    if (parts & HAS_UV2) c.uv2 = uv2[k];
     c.color = parts & HAS_COLOR ? color[k] : one_color;
     c.at = mats[0] @ w4;
     return c;
@@ -149,17 +150,17 @@ static {
 #define DRAW_SKINNED(t, paint, ...)                                                           \
     ((t).win ? gpu.draw((t).win, prepared.corners, skinned_corner,                            \
                         {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
                          prepared_skin.weights, prepared.one_color, prepared.parts},          \
                         paint, {__VA_ARGS__}, prepared.how)                                   \
      : (t).tex.id ? gpu.draw((t).tex, prepared.corners, skinned_corner,                       \
                         {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
                          prepared_skin.weights, prepared.one_color, prepared.parts},          \
                         paint, {__VA_ARGS__}, prepared.how)                                   \
              : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, skinned_corner,             \
                         {gpu.INDEX, prepared_skin.mat_list, prepared.pos, prepared.normal,    \
-                         prepared.uv, prepared.color, prepared.index, prepared_skin.joints,   \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index, prepared_skin.joints,   \
                          prepared_skin.weights, prepared.one_color, prepared.parts},          \
                         paint, {__VA_ARGS__}, prepared.how))
 

@@ -8,7 +8,8 @@
 // node's translation (its part moves), its child hidden by an animation
 // pointer (KHR_node_visibility), the material's base color by another.
 // Copies (EXT_mesh_gpu_instancing): a part's instances, each copy's world
-// matrix, kept by model.update when its node moves.
+// matrix, kept by model.update when its node moves. Where textures read:
+// a second uv set (the mesh's uv2), a texture transform (p.look.uvs).
 #import std/gltf
 #import std/gfx
 #import std/gfx/model
@@ -186,5 +187,39 @@ int main(void) {
     }
     m5.free();
     g5.free();
+
+    // where textures read: the base color on the second uv set (the part's
+    // mesh gets it: uv2), the emissive one moved, turned a quarter and
+    // scaled (KHR_texture_transform: p.look.uvs[4], two rows), the others
+    // as they are (zeros); a third set's (TEXCOORD_2) in the report
+    const char *json6 =
+        "{\"asset\": {\"version\": \"2.0\"}, \"extensionsUsed\": [\"KHR_texture_transform\"],"
+        " \"buffers\": [{\"byteLength\": 84, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"
+        "AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAPwAAAD8AAIA/AAAAPwAAAD8AAIA/\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 84}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 36, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\"},"
+        "   {\"bufferView\": 0, \"byteOffset\": 60, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\"}],"
+        " \"textures\": [{}],"
+        " \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0, \"texCoord\": 1}},"
+        "   \"occlusionTexture\": {\"index\": 0, \"texCoord\": 2},"
+        "   \"emissiveTexture\": {\"index\": 0, \"extensions\": {\"KHR_texture_transform\":"
+        "     {\"offset\": [0.25, 0.5], \"rotation\": 1.5707963, \"scale\": [2, 3]}}}}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1, \"TEXCOORD_1\": 2},"
+        "   \"material\": 0}]}],"
+        " \"nodes\": [{\"mesh\": 0}], \"scenes\": [{\"nodes\": [0]}]}";
+    gltf.Model g6 = gltf.read(((const uint8_t *)json6)[0..strlen(json6)], NULL);
+    if (!g6.ok) printf("%s\n", g6.why);
+    defer g6.free();
+    model.Model m6 = model.of(&g6, model.FULL);
+    defer m6.free();
+    model.Part *p6 = &m6.parts[0];
+    printf("uv2: %zu, its second corner %g %g\n", p6.mesh.uv2.len, p6.mesh.uv2[1].x, p6.mesh.uv2[1].y);
+    for (int k = 0; k < 5; k++) {
+        gfx.UV r = p6.look.uvs[k];
+        printf("uvs[%d]: set %d, u %.2f %.2f %.2f, v %.2f %.2f %.2f\n", k, r.set, r.u.x + 0.0f, r.u.y + 0.0f, r.u.z,
+               r.v.x + 0.0f, r.v.y + 0.0f, r.v.z);
+    }
+    printf("report: %.*s", (int)m6.report.len, m6.report.ptr);
     return 0;
 }

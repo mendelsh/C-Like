@@ -86,6 +86,7 @@ int main(int argc, char **argv) {
     if (n_file_lights) printf("%zu lights in the file: L turns our sun off and on, + - the exposure\n", n_file_lights);
     if (n_cams) printf("%zu cameras in the file: C goes through them\n", n_cams);
     pbr.Sky sky[1] = {pbr.sky()};
+    gfx.UV no_uvs[1] = {};                               // (the floor's textures: at its uv)
     pbr.Frame frame = {.samples = 4};                   // (MSAA: smooth edges)
     defer frame.free();
     float exposure = 1;
@@ -166,14 +167,14 @@ int main(int argc, char **argv) {
         gfx.Target hdr = pbr.begin(&frame, screen);
         ok = ok && hdr.tex.id &&
              gfx.draw_mesh_with(hdr, &floor, &cam, under, pbr.shadowed, sun, sky, cam.pos, grey, white, flat,
-                                white, white, white, shadow.map, shadow.to_map);
+                                white, white, white, no_uvs, shadow.map, shadow.to_map);
         for (size_t i = 0; i < m.parts.len && ok; i++) {   // solid ones and cut-outs first
             model.Part *p = &m.parts[i];
             if (!p.visible || p.look.alpha == gltf.BLEND) continue;
             ok = model.draw(hdr, p, &cam, place, pbr.shadowed, sun, sky, cam.pos,
                                     pbr.look_of(p), p.base_texture, p.look.normal_texture,
                                     p.look.metal_texture, p.look.occlusion_texture, p.look.emissive_texture,
-                                    shadow.map, shadow.to_map);
+                                    p.look.uvs, shadow.map, shadow.to_map);
         }
         size_t blended = model.back_to_front(&m, place, cam.pos, order);   // then see-through ones
         for (size_t k = 0; k < blended && ok; k++) {
@@ -182,7 +183,7 @@ int main(int argc, char **argv) {
             ok = model.draw(gfx.blended(hdr), p, &cam, place, pbr.shadowed, sun, sky, cam.pos,
                             pbr.look_of(p), p.base_texture, p.look.normal_texture,
                             p.look.metal_texture, p.look.occlusion_texture, p.look.emissive_texture,
-                            shadow.map, shadow.to_map);
+                            p.look.uvs, shadow.map, shadow.to_map);
         }
         ok = ok && pbr.end(&frame, screen, exposure);
         if (!ok) {

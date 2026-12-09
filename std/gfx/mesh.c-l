@@ -8,7 +8,8 @@
 #include <stdio.h>
 
 /// A mesh: each part an array of its own (glTF's way). pos always; normal,
-/// uv, color: one per pos, or empty (not there); index: three per triangle
+/// uv, uv2 (a second uv set: glTF's TEXCOORD_1), color: one per pos, or
+/// empty (not there); index: three per triangle
 /// (into pos), or empty (pos in order, three per triangle). One gfx made
 /// (cube, ...) owns its arrays (block): m.free() frees them; one written
 /// by hand ({.pos = p}) owns nothing, so free does nothing to its arrays.
@@ -16,6 +17,7 @@ struct Mesh {
     vec.vec3 pos[..];
     vec.vec3 normal[..];
     vec.vec2 uv[..];
+    vec.vec2 uv2[..];
     vec.vec4 color[..];
     uint32_t index[..];
     void *block;                 // what it owns (or NULL)
@@ -29,6 +31,7 @@ void free(Mesh *m) {
         if (m.pos.len) gpu.drop(m.pos);
         if (m.normal.len) gpu.drop(m.normal);
         if (m.uv.len) gpu.drop(m.uv);
+        if (m.uv2.len) gpu.drop(m.uv2);
         if (m.color.len) gpu.drop(m.color);
         if (m.index.len) gpu.drop(m.index);
     }
@@ -43,6 +46,7 @@ const char *mesh_wrong(const Mesh *m) {
     if (m.color.len && m.color.len != n) return "the mesh's color isn't one per pos";
     if (m.normal.len && m.normal.len != n) return "the mesh's normal isn't one per pos";
     if (m.uv.len && m.uv.len != n) return "the mesh's uv isn't one per pos";
+    if (m.uv2.len && m.uv2.len != n) return "the mesh's uv2 isn't one per pos";
     for (size_t i = 0; i < m.index.len; i++) {
         if (m.index[i] >= n) return "an index past the mesh's pos";
     }
@@ -61,7 +65,7 @@ bool store(Mesh *m) {
         return false;
     }
     if ((m.pos.len && !gpu.store(m.pos)) || (m.normal.len && !gpu.store(m.normal)) ||
-        (m.uv.len && !gpu.store(m.uv)) || (m.color.len && !gpu.store(m.color)) ||
+        (m.uv.len && !gpu.store(m.uv)) || (m.uv2.len && !gpu.store(m.uv2)) || (m.color.len && !gpu.store(m.color)) ||
         (m.index.len && !gpu.store(m.index))) {
         return false;
     }

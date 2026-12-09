@@ -19,23 +19,41 @@
 /// What gfx's corner function gives a pixel function (blended over the
 /// triangle): the corner's place in the world, its normal there (not unit
 /// after blending: vec.normalize it; {0, 0, 0} if the mesh has none), its
-/// uv ({0, 0}: none) and color (the mesh's, or the draw's one color).
+/// uv and second uv set's uv2 ({0, 0}: none) and color (the mesh's, or the
+/// draw's one color).
 struct Corner {
     vec.vec3 world;
     vec.vec3 normal;
     vec.vec2 uv;
+    vec.vec2 uv2;
     vec.vec4 color;
     gpu.Place at;
 };
 
+/// Where a paint function reads a texture: uv set set (0: the corner's
+/// uv, 1: its uv2), moved by u and v (the new u: u.x * uv.x + u.y * uv.y
+/// + u.z; v likewise; both all zeros: not moved): glTF's
+/// KHR_texture_transform (std/gfx/model: a part's look.uvs). {}: c.uv.
+struct UV {
+    vec.vec3 u, v;
+    int set;
+};
+
+/// Corner c's uv for a texture read as t says (gfx.UV).
+vec.vec2 uv_at(Corner c, UV t) {
+    vec.vec2 uv = t.set == 1 ? c.uv2 : c.uv;
+    if (t.u.x == 0 && t.u.y == 0 && t.u.z == 0 && t.v.x == 0 && t.v.y == 0 && t.v.z == 0) return uv;
+    return (vec.vec2){t.u.x * uv.x + t.u.y * uv.y + t.u.z, t.v.x * uv.x + t.v.y * uv.y + t.v.z};
+}
+
 // the parts a mesh has (Prepared.parts)
-enum { HAS_NORMAL = 1, HAS_UV = 2, HAS_COLOR = 4, HAS_INDEX = 8 };
+enum { HAS_NORMAL = 1, HAS_UV = 2, HAS_COLOR = 4, HAS_INDEX = 8, HAS_UV2 = 16 };
 
 /// gfx's corner function (gfx.draw_mesh_with gives it its arguments): corner
 /// i of the mesh. mats: [0] world to the target (projection @ view), [1]
 /// the mesh's to the world, [2] its normals' (the inverse transposed).
 Corner corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const vec.vec3 normal[..],
-              const vec.vec2 uv[..], const vec.vec4 color[..], const uint32_t index[..],
+              const vec.vec2 uv[..], const vec.vec2 uv2[..], const vec.vec4 color[..], const uint32_t index[..],
               vec.vec4 one_color, uint32_t parts) {
     size_t k = parts & HAS_INDEX ? index[i] : i;
     vec.vec3 p = pos[k];
@@ -48,6 +66,7 @@ Corner corner(size_t i, const vec.mat4 mats[..], const vec.vec3 pos[..], const v
         c.normal = vec.normalize((vec.vec3){wn.x, wn.y, wn.z});
     }
     if (parts & HAS_UV) c.uv = uv[k];
+    if (parts & HAS_UV2) c.uv2 = uv2[k];
     c.color = parts & HAS_COLOR ? color[k] : one_color;
     c.at = mats[0] @ w;
     return c;
@@ -62,6 +81,7 @@ struct Prepared {
     const vec.vec3 pos[..];
     const vec.vec3 normal[..];
     const vec.vec2 uv[..];
+    const vec.vec2 uv2[..];
     const vec.vec4 color[..];
     const uint32_t index[..];
     vec.vec4 one_color;
@@ -180,9 +200,10 @@ Prepared prepared;
     p.pos = m.pos;
     p.normal = m.normal.len ? m.normal : none3;
     p.uv = m.uv.len ? m.uv : none2;
+    p.uv2 = m.uv2.len ? m.uv2 : none2;
     p.color = m.color.len ? m.color : none4;
     p.index = m.index.len ? m.index : none_index;
-    p.parts = (m.normal.len ? HAS_NORMAL : 0) | (m.uv.len ? HAS_UV : 0) |
+    p.parts = (m.normal.len ? HAS_NORMAL : 0) | (m.uv.len ? HAS_UV : 0) | (m.uv2.len ? HAS_UV2 : 0) |
               (m.color.len ? HAS_COLOR : 0) | (m.index.len ? HAS_INDEX : 0);
     p.one_color = one_color;
     p.how = (gpu.Draw){.keep = true, .depth = true};
@@ -198,17 +219,17 @@ Prepared prepared;
 #define DRAW_PREPARED(t, paint, ...)                                                          \
     ((t).win ? gpu.draw((t).win, prepared.corners, corner,                                    \
                         {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.color, prepared.index,                         \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
                          prepared.one_color, prepared.parts},                                 \
                         paint, {__VA_ARGS__}, prepared.how)                                   \
      : (t).tex.id ? gpu.draw((t).tex, prepared.corners, corner,                               \
                         {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.color, prepared.index,                         \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
                          prepared.one_color, prepared.parts},                                 \
                         paint, {__VA_ARGS__}, prepared.how)                                   \
              : gpu.draw({(t).w, (t).h}, (t).px, prepared.corners, corner,                     \
                         {gpu.INDEX, prepared.mat_list, prepared.pos, prepared.normal,         \
-                         prepared.uv, prepared.color, prepared.index,                         \
+                         prepared.uv, prepared.uv2, prepared.color, prepared.index,                         \
                          prepared.one_color, prepared.parts},                                 \
                         paint, {__VA_ARGS__}, prepared.how))
 
@@ -234,6 +255,7 @@ bool clear(Target t, uint32_t color) {
     p.pos = none3;
     p.normal = none3;
     p.uv = none2;
+    p.uv2 = none2;
     p.color = none4;
     p.index = none_index;
     p.how = (gpu.Draw){.clear = color, .depth = true};

@@ -40,3 +40,10 @@ animated, t 0: part 0 at 0 0, shown, color 1 0 0; part 1 at 0 1, shown, color 1 
 animated, t 1: part 0 at 2 0, shown, color 0 0 1; part 1 at 2 1, hidden, color 0 0 1;
 copies: 2, at 11 0 0 at 10 2 0; bounds x 10 .. 12, y 0 .. 3
 copies: 2, at 21 0 0 at 20 2 0; bounds x 20 .. 22, y 0 .. 3
+uv2: 3, its second corner 1 0.5
+uvs[0]: set 1, u 0.00 0.00 0.00, v 0.00 0.00 0.00
+uvs[1]: set 0, u 0.00 0.00 0.00, v 0.00 0.00 0.00
+uvs[2]: set 0, u 0.00 0.00 0.00, v 0.00 0.00 0.00
+uvs[3]: set 0, u 0.00 0.00 0.00, v 0.00 0.00 0.00
+uvs[4]: set 0, u 0.00 3.00 0.25, v -2.00 0.00 0.50
+report: a texture on a third uv set or later (TEXCOORD_2, ...): read with the first
