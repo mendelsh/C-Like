@@ -26,7 +26,7 @@
 //     static thread.Once once;            // {}: not run yet
 //     once.run(set_up);                   // set_up() once, whoever comes first;
 //                                         // the others wait until it's done
-//     static thread.LOCAL int mine;       // a variable each thread has its own of
+//     static thread_local int mine;       // each thread its own (C23's word, built in)
 //
 //     thread.cpus()                       how many the computer has
 //     thread.sleep(0.25)                  seconds
@@ -61,13 +61,6 @@
 #include <time.h>
 #include <errno.h>
 #include <unistd.h>
-#endif
-
-/// A variable each thread has its own of: static thread.LOCAL int x;
-#if defined(_MSC_VER) && !defined(__clang__)
-#define LOCAL __declspec(thread)
-#else
-#define LOCAL _Thread_local
 #endif
 
 /// A thread (thread.start). ok: it started.
@@ -125,11 +118,7 @@ typedef unsigned long (*Error_f)(void);
 
 static {
 
-#if defined(_MSC_VER) && !defined(__clang__)
-    __declspec(thread) char why_text[200];
-#else
-    _Thread_local char why_text[200];
-#endif
+    thread_local char why_text[200];
 
     struct Start {
         void (*f)(void);         // (the program's function, its own type back in run)

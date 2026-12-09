@@ -224,7 +224,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
 | `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2; `PI_F`, `PI_D` (no plain PI) |
 | `bits` | lsb, msb, count, is_pow2, next_pow2, swap |
-| `thread` | `thread.Thread t = thread.start(f, &arg)` (`f` takes a pointer of any type), `t.join()`; `thread.Mutex m = {}` (`lock`, `unlock`, `try_lock`), `thread.Cond` (`wait(&m)`, `wait_for(&m, s)`, `signal`, `broadcast`), `thread.Once` (`o.run(f)`), `static thread.LOCAL int x;` (each thread its own), `cpus()`, `sleep(s)`, `yield()`, `id()`; pthreads, or Windows' own |
+| `thread` | `thread.Thread t = thread.start(f, &arg)` (`f` takes a pointer of any type), `t.join()`; `thread.Mutex m = {}` (`lock`, `unlock`, `try_lock`), `thread.Cond` (`wait(&m)`, `wait_for(&m, s)`, `signal`, `broadcast`), `thread.Once` (`o.run(f)`), `static thread_local int x;` (each thread its own: C23's word, built in), `cpus()`, `sleep(s)`, `yield()`, `id()`; pthreads, or Windows' own |
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
 | `vec` | vectors and matrices; `translate`, `scale`, `rotate(axis, a)`, `look_at`, `perspective`, `ortho` (mat4); `vec.quat` (`quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp`) |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
@@ -247,7 +247,8 @@ Every `std` type is freed with `x.free()`.
 
 `defer` is a keyword. Names starting `cl_24926735146765970685_` are
 clc's. `bool`, `true`, `false` and the `<stdint.h>` / `<stddef.h>` names are
-always there (never `#include` them), and so are `alignof` / `alignas`.
+always there (never `#include` them), and so are `alignof` / `alignas` and
+`thread_local` (C23's words).
 A struct, union or enum tag is a type name too: `struct point {...};` then
 `point p;`.
 

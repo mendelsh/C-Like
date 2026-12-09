@@ -352,7 +352,7 @@ int main(void) {
 | `thread.Mutex m = {};` | `m.lock()`, `m.unlock()`, `m.try_lock()`; `{}` is ready, no free |
 | `thread.Cond c = {};` | `c.wait(&m)` (in a `while` loop), `c.wait_for(&m, seconds)` (false: timed out), `c.signal()`, `c.broadcast()` |
 | `static thread.Once o;` | `o.run(f)`: `f()` exactly once; the others wait until it's done |
-| `static thread.LOCAL int x;` | each thread has its own `x` |
+| `static thread_local int x;` | each thread has its own `x` (C23's word, built in) |
 | `thread.cpus()`, `thread.sleep(s)`, `thread.yield()`, `thread.id()` | CPU count, sleep in seconds, let others run, this thread's number |
 
 Results go back through what the argument points to. Don't copy a

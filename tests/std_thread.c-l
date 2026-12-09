@@ -64,7 +64,7 @@ void start_once(int *slot) {
     *slot = set_ups;
 }
 
-static thread.LOCAL int mine = 7;
+static thread_local int mine = 7;
 struct Own {
     int got;
     uint64_t id;

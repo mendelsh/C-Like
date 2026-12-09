@@ -15,9 +15,19 @@
 
 // Headers every .c-l file has without #include (like C23's bool and
 // alignof): the C output starts with them, and clc knows their names.
+// And C23's thread_local (a variable each thread has its own of): C11's
+// _Thread_local, MSVC's __declspec(thread) (as <threads.h> would, which
+// macOS hasn't).
 #define BUILTIN_INCLUDES \
     "#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n" \
-    "#include <stdalign.h>\n"
+    "#include <stdalign.h>\n" \
+    "#if !defined(thread_local) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)\n" \
+    "#if defined(_MSC_VER) && !defined(__clang__)\n" \
+    "#define thread_local __declspec(thread)\n" \
+    "#else\n" \
+    "#define thread_local _Thread_local\n" \
+    "#endif\n" \
+    "#endif\n"
 
 static {
 

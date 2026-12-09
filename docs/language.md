@@ -25,6 +25,7 @@ No `#include` needed (and never write `#include <stdint.h>` / `<stddef.h>`):
 | `bool`, `true`, `false` | like C23 |
 | `int8_t` … `uint64_t`, `intptr_t`, `uintptr_t`, `size_t`, `ptrdiff_t`, `NULL`, `offsetof`, ... | all of `<stdint.h>` / `<stddef.h>` |
 | `alignof`, `alignas` | like C23 |
+| `thread_local` | like C23: `static thread_local int x;` (each thread its own; [`std/thread`](std.md#thread)) |
 | struct / union / enum tags | usable without the keyword: `point p;` after `struct point {...};` |
 
 ```c

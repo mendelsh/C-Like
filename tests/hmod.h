@@ -7,6 +7,13 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdalign.h>
+#if !defined(thread_local) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define thread_local __declspec(thread)
+#else
+#define thread_local _Thread_local
+#endif
+#endif
 
 #include <stdint.h>
 #define cl_module_hmod_HMOD_MAX 4
