@@ -16,6 +16,13 @@ looks), `-print-glsl` (each `gpu.run`'s function as GLSL), `-O2`, `-g`, `-Wall`,
 `-DX=1`, `-lm`, ... (`clc` alone lists them).
 The full design, with every decision and why, is in `plan.c-l`.
 
+**New here (a person or an AI)? Read [docs/start.md](docs/start.md) first**:
+the language in one page, then [docs/language.md](docs/language.md) (every
+feature, gotchas), [docs/std.md](docs/std.md) (the library) and
+[docs/app.md](docs/app.md) (layout, building, a complete program). Every
+example in `docs/` is built and run by `docs/check.sh`. This file is the
+short syntax sheet.
+
 ## Modules
 
 ```c
@@ -239,7 +246,9 @@ Every `std` type is freed with `x.free()`.
 
 `defer` is a keyword. Names starting `cl_24926735146765970685_` are
 clc's. `bool`, `true`, `false` and the `<stdint.h>` / `<stddef.h>` names are
-always there.
+always there (never `#include` them), and so are `alignof` / `alignas`.
+A struct, union or enum tag is a type name too: `struct point {...};` then
+`point p;`.
 
 ## GPU (compute, on Vulkan)
 

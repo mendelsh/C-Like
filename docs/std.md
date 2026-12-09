@@ -1,0 +1,475 @@
+# c-like standard library (std/)
+
+`#import std/NAME`. Every std type is freed with `x.free()`; write the
+`defer x.free();` right after making it. The full comment at the top of
+each `std/NAME.c-l` is the detailed reference; this page is the summary.
+All examples build and run (`docs/check.sh`).
+
+| module | what |
+|---|---|
+| [`list`](#list) | growing array that is also a slice |
+| [`stable_list`](#stable_list) | growing list whose items never move |
+| [`map`](#map) | hash map, any key type |
+| [`str`](#str) | string views (`Str`) and builders (`Buf`) |
+| [`file`](#file) | read / write files, lines |
+| [`mem`](#mem) | typed malloc / copy / load / store |
+| [`sort`](#sort-and-hash), [`hash`](#sort-and-hash) | sort, search, hash and `==` for any type |
+| [`math`](#math-bits-time-random) , `bits`, `time`, `random` | numbers, bit tricks, a clock, random numbers |
+| [`arena`, `heap`, `fixed`](#allocators) | allocators for the containers |
+| [`json`](#json) | parse JSON into a tree |
+| [`type`, `field`](language.md#types-and-fields-at-compile-time) | compile-time type questions |
+| `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
+| `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
+| [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
+| [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
+
+## list
+
+`[T]list.List` is a `T[..]` slice (`l.ptr`, `l.len`, `l[i]`) with its
+capacity stored before `ptr[0]`. Empty: `{}`. Passes to any `T[..]`
+parameter.
+
+| call | |
+|---|---|
+| `l.push(x)` | add at the end (`l = list.push(l, x)`) |
+| `l.pop(&x)` / `l.pop()` | remove the last (nothing if empty) |
+| `l[i]`, `l.get(i)`, `l.set(i, x)`, `l.last()` | read / write; `last` is a `T *` (NULL if empty) |
+| `l.insert(i, x)`, `l.remove(i, &x)`, `l.swap_remove(i)` | in the middle (`remove` keeps order) |
+| `l.append(slice)` | add many |
+| `l.reserve(n)`, `l.resize(n)`, `l.clear()`, `l.shrink()`, `l.cap()` | capacity |
+| `l.free()` | free (empty again); never `free(l.ptr)` |
+| `[int, SHRINK = 4]list.List` | shrinks itself at 1/4 used |
+| `[int, ALLOC = arena.Arena]list.List l = list.with(&a)` | another allocator |
+
+```c
+#include <stdio.h>
+#import std/list
+
+int sum(const int v[..]) {
+    int s = 0;
+    for (size_t i = 0; i < v.len; i++) s += v[i];
+    return s;
+}
+
+int main(void) {
+    [int]list.List l = {};
+    defer l.free();
+    for (int i = 1; i <= 5; i++) l.push(i * 10);
+    l.remove(0);
+    l.insert(0, 1);
+    l.append({7, 8});
+    int last = 0;
+    l.pop(&last);
+    printf("%zu %d %d %d %d\n", l.len, l[0], *l.last(), last, sum(l));
+    return 0;
+}
+```
+```output
+6 1 7 8 148
+```
+
+A slice of a list (or a copy of the list) is invalid after it grows.
+Lists of structs work as you'd expect: `[point]list.List ps = {}; ps.push({1, 2});`.
+
+## stable_list
+
+`[T]stable_list.List`: `push`, `pop`, `at(i)` (a `T *` that stays valid
+while the list grows), `get`, `set`, `last`, `drop(n)`, `clear`, `free`.
+Not a slice: no `l[i]`. Use it when you keep pointers to items.
+
+```c
+#include <stdio.h>
+#import std/stable_list
+
+struct node { int id; node *parent; };
+
+int main(void) {
+    [node]stable_list.List nodes = {};
+    defer nodes.free();
+    nodes.push({0, NULL});
+    node *root = nodes.at(0);
+    for (int i = 1; i < 100; i++) nodes.push({i, root});   // root stays valid
+    printf("%zu %d\n", nodes.len, nodes.at(99).parent.id);
+    return 0;
+}
+```
+```output
+100 0
+```
+
+## map
+
+`[K, V]map.Map *m = map.create_map();` (NULL with no memory; a NULL map
+acts empty). Keys are hashed and compared by `std/hash`: numbers, structs
+field by field, `char *` and `str.Str` by their text. Keys and values are
+passed by pointer and copied in. **No iteration**: keep the keys in a list
+if you need to walk them.
+
+| call | |
+|---|---|
+| `m.add(&k, &v)` | false if `k` is there (or no memory) |
+| `m.insert(&k, &v)` | add or replace |
+| `m.get(&k, &v)` | true if found (`v` gets a copy); `m.get(&k)` just tests |
+| `m.get_ptr(&k)` | `V *` into the map, or NULL (invalid after the next add / insert) |
+| `m.remove(&k)` | |
+| `m.count`, `m.capacity` | fields |
+| `m.free()` | |
+| `[K, V, same, hash_fn]map.Map` | your own `bool same(const K *, const K *)`, `uint64_t hash_fn(const K *)` |
+| `map.create_map(64, &arena)` with `ALLOC = arena.Arena` | another allocator |
+
+```c
+#include <stdio.h>
+#import std/map
+#import std/str
+
+int main(void) {
+    [str.Str, int]map.Map *ages = map.create_map();
+    defer ages.free();
+    str.Str names[] = {"ada", "bob", "ada"};
+    for (size_t i = 0; i < names.len; i++) {
+        int *n = ages.get_ptr(&names[i]);
+        if (n) *n += 1;
+        else { int one = 1; ages.add(&names[i], &one); }
+    }
+    str.Str key = "ada";
+    int got = 0;
+    bool found = ages.get(&key, &got);
+    printf("%d %d %zu\n", found, got, ages.count);
+    return 0;
+}
+```
+```output
+1 2 2
+```
+
+A `str.Str` key points at its text: the text must outlive the map entry.
+
+## str
+
+`str.Str` is `const char[..]` (a view, no `'\0'`); `str.Buf` is
+`[char]list.List` (a string you build). Any `const char[..]` (a literal, a
+`char[..]`, a Buf) goes where a `Str` is wanted. Only `Buf` functions
+allocate.
+
+| group | calls |
+|---|---|
+| compare | `eq(a, b)`, `cmp`, `starts_with`, `ends_with`, `contains` |
+| search | `find(s, part)`, `find_char(s, c)` (both `str.NONE` if absent), `count(s, part)` |
+| cut | `trim`, `trim_start`, `trim_end`, `cut(s, sep, &before, &after)`, `next(&rest, sep, &part)` (split loop) |
+| numbers | `to_int(s, &i64)`, `to_uint(s, &u64)`, `to_float(s, &d)` (false if not a number) |
+| change | `lower(s)`, `upper(s)` (ASCII, in place on a `char[..]`) |
+| build | `b.add(s)`, `b.add_char(c)`, `b.add_int(n)`, `b.add_uint(n)`, `b.add_float(d)`, `b.push(c)`, `b.free()` |
+| into your buffer | `put_int(buf, n)`, `put_uint`, `put_float`: return the filled part |
+| C | `str.from_c(p)` (C string → Str), `b.c()` (Buf → C string, adds a `'\0'` past len) |
+| output | `str.print(s)`, `str.println(s)`, `str.write(FILE *, s)` |
+
+```c
+#include <stdio.h>
+#import std/str
+
+int main(void) {
+    str.Str rest = "red, green ,blue";
+    str.Str part;
+    str.Buf out = {};
+    defer out.free();
+    while (str.next(&rest, ",", &part)) {
+        out.add(part.trim());
+        out.add_char('|');
+    }
+    out.add_int(-42);
+    str.println(out);
+    printf("%s %zu %d\n", out.c(), str.find(out, "green"), str.eq("ab", "ab"));
+    return 0;
+}
+```
+```output
+red|green|blue|-42
+red|green|blue|-42 4 1
+```
+
+Print a `Str` with C: `printf("%.*s", (int)s.len, s.ptr)`.
+
+## file
+
+| call | |
+|---|---|
+| `char data[..] = file.read_all(path)` | whole file (`data.ptr` NULL on error); free with `mem.free(data.ptr)` |
+| `file.write_all(path, data)` | false on error |
+| `file.File f = file.open(path, "r")` | C's `FILE *` with receivers (NULL on error); always binary |
+| `f.read(buf)` | fills a slice, returns the filled part (`.len` 0 at the end) |
+| `f.write(s)`, `f.close()` | |
+| `f.line(&buf)` | next line into a `str.Buf`, no `'\n'` / `'\r'`; false at the end |
+| `f.line_into(buf, &part)` | next line into your memory |
+
+```c
+#include <stdio.h>
+#import std/file
+#import std/str
+#import std/mem
+
+int main(void) {
+    if (!file.write_all("notes.txt", "one\ntwo\nthree\n")) return 1;
+    char data[..] = file.read_all("notes.txt");
+    if (!data.ptr) return 1;
+    defer mem.free(data.ptr);
+
+    file.File f = file.open("notes.txt", "r");
+    if (!f) return 1;
+    defer f.close();
+    str.Buf line = {};
+    defer line.free();
+    int n = 0;
+    size_t longest = 0;
+    while (f.line(&line)) {
+        n++;
+        if (line.len > longest) longest = line.len;
+    }
+    printf("%zu bytes, %d lines, longest %zu\n", data.len, n, longest);
+    remove("notes.txt");
+    return 0;
+}
+```
+```output
+14 bytes, 3 lines, longest 5
+```
+
+## mem
+
+Typed memory: counts, not bytes; the type comes from where the result goes
+(or `[int]mem.alloc(10)`); a count too big gives NULL.
+
+| call | |
+|---|---|
+| `T *p = mem.alloc(n)`, `mem.zero(n)` | n items (zeroed) |
+| `p = mem.grow(p, n)` | realloc (NULL: p unchanged) |
+| `mem.copy(to, from, n)`, `mem.move(...)`, `mem.set_zero(p, n)`, `mem.same(a, b, n)` | |
+| `mem.free(p)` | |
+| `mem.wipe(p, n)` | zero that the compiler can't drop (secrets) |
+| `T v = mem.load(addr)`, `mem.store(addr, v)` | any address, unaligned too |
+| `alloc_bytes`, `zero_bytes`, `grow_bytes`, `copy_bytes`, `move_bytes`, `set_bytes`, `same_bytes` | untyped |
+
+```c
+#include <stdio.h>
+#import std/mem
+
+struct point { int x, y; };
+
+int main(void) {
+    point *ps = mem.zero(4);
+    if (!ps) return 1;
+    defer mem.free(ps);
+    ps[3] = (point){7, 8};
+    ps = mem.grow(ps, 8);
+    uint8_t bytes[8] = {0, 0x78, 0x56, 0x34, 0x12};
+    uint32_t w = mem.load(bytes + 1);            // little-endian machines
+    printf("%d %x\n", ps[3].y, w);
+    return 0;
+}
+```
+```output
+8 12345678
+```
+
+## sort and hash
+
+`sort.sort(s)` sorts any slice (or array, or list) in place by the default
+order: numbers by value, strings by bytes, structs field by field. Another
+order: `[T, less]sort.sort(s)` with `bool less(const T *a, const T *b)`.
+Also `is_sorted`, `lower(s, &key)`, `find(s, &key)` (`sort.NONE` if
+absent), `cmp`, `less`.
+
+`hash.of(&x)` and `hash.eq(&a, &b)` work on any type (field by field;
+`char *` by text; a union is a compile error). Raw: `hash.bytes(p, n, seed)`,
+`hash.str(cstr, seed)`, `hash.u64(v, seed)`. Not attack-resistant.
+
+```c
+#include <stdio.h>
+#import std/sort
+#import std/hash
+
+struct person { const char *name; int age; };
+
+bool by_age(const person *a, const person *b) { return a.age < b.age; }
+
+int main(void) {
+    int a[] = {5, 2, 9, 1};
+    sort.sort(a);
+    int key = 5;
+    person ps[] = {{"cy", 40}, {"ab", 30}, {"bo", 20}};
+    sort.sort(ps);                         // by name, then age
+    printf("%d%d%d%d %zu %s\n", a[0], a[1], a[2], a[3], sort.find(a, &key), ps[0].name);
+    [person, by_age]sort.sort(ps);
+    person q = {"bo", 20};
+    printf("%s %d\n", ps[0].name, hash.eq(&ps[0], &q) && hash.of(&ps[0]) == hash.of(&q));
+    return 0;
+}
+```
+```output
+1259 2 ab
+bo 1
+```
+
+## math, bits, time, random
+
+| module | calls |
+|---|---|
+| `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `sqrt` (any number type, in its own precision); `sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2`; `math.PI_F`, `math.PI_D` (no plain PI) |
+| `bits` | `lsb`, `msb`, `trailing`, `leading`, `count`, `is_pow2`, `next_pow2`, `swap` (byte order) |
+| `time` | `uint64_t t = time.now_ns()`, `time.since(t)` (seconds, double): a monotonic clock, not the date |
+| `random` | `random.Rand r = random.seeded(42)` (or `fresh()`, `secure()`, `paranoid()`); `r.u64()`, `r.u32()`, `r.f64()`, `r.f32()`, `r.range(lo, hi)` (inclusive), `r.below(n)`, `r.shuffle(slice)`, `r.bytes(buf)`. One Rand per thread |
+
+```c
+#include <stdio.h>
+#import std/math
+#import std/bits
+#import std/time
+#import std/random
+
+int main(void) {
+    uint64_t t0 = time.now_ns();
+    random.Rand r = random.seeded(1);
+    int die = (int)r.range(1, 6);
+    int cards[] = {1, 2, 3, 4};
+    r.shuffle(cards);
+    printf("%d %d %d %d\n", math.abs(-3), math.sqrt(2.0f) * math.PI_F > 4,
+           bits.count(0xF0u), bits.next_pow2(100u));
+    printf("%d %d\n", die >= 1 && die <= 6, time.since(t0) >= 0);
+    return 0;
+}
+```
+```output
+3 1 4 128
+1 1
+```
+
+## Allocators
+
+Containers take `ALLOC = ...` (default `heap.Heap`, which costs no
+room). An allocator is a struct with `alloc`, `grow`, `free`.
+
+| allocator | |
+|---|---|
+| `arena.Arena a = {};` | big blocks, `a.free_all()` frees everything at once; `a.alloc(n)` for raw memory |
+| `fixed.Fixed f = fixed.over(buf);` | inside your own buffer, never malloc; `f.reset()` |
+| `heap.Heap` | malloc (the default) |
+
+```c
+#include <stdio.h>
+#import std/list
+#import std/arena
+
+int main(void) {
+    arena.Arena a = {};
+    defer a.free_all();
+    [int, ALLOC = arena.Arena]list.List l = list.with(&a);
+    for (int i = 0; i < 1000; i++) l.push(i);
+    char *scratch = a.alloc(256);
+    printf("%zu %d %d\n", l.len, l[999], scratch != NULL);
+    return 0;
+}
+```
+```output
+1000 999 1
+```
+
+## json
+
+`json.Doc d = json.parse(text)` (`d.ok`, `d.why` like `"3:14: expected , or ]"`;
+free with `d.free()`). Lookups take NULL and return their default, so chains
+need no checks: `d.root.get("a").at(0).number(0)`. Also `count`, `integer`,
+`string` (a `str.Str`), `boolean`, `is(v, json.ARRAY)`. A `Value` has
+`.kind` (`NIL`, `BOOL`, `NUMBER`, `STRING`, `ARRAY`, `OBJECT`); objects keep
+their members in `.items` (each with `.key`).
+
+```c
+#include <stdio.h>
+#import std/json
+#import std/str
+
+int main(void) {
+    json.Doc d = json.parse("{\"name\": \"cube\", \"size\": [2, 3.5], \"on\": true}");
+    defer d.free();
+    if (!d.ok) { printf("%s\n", d.why); return 1; }
+    str.Str name = d.root.get("name").string("?");
+    printf("%.*s %g %zu %d %lld\n", (int)name.len, name.ptr,
+           d.root.get("size").at(1).number(0), d.root.get("size").count(),
+           d.root.get("on").boolean(false), d.root.get("missing").integer(-1));
+    return 0;
+}
+```
+```output
+cube 3.5 2 1 -1
+```
+
+## vec
+
+`#import std/vec as _` for short names. `vec2 vec3 vec4` (float),
+`[double]vec3`, `[int]vec4`; `mat2 mat3 mat4` (column-major: `m[i]` is a
+column); `quat`. Plain C layout (vec3 is 12 bytes).
+
+| | |
+|---|---|
+| arithmetic | `+ - * /` item by item, with a number too; `== !=` whole value |
+| products | `v @ w` dot, `m @ v`, `a @ b` matrix product |
+| swizzles | `v.xy`, `v.zyx`, assignable: `v.xy = w.yx` |
+| functions | `length`, `normalize`, `cross`, `mix`, `clamp`, `less(a, b)` |
+| matrices | `identity()`, `translate`, `scale`, `rotate(axis, angle)`, `look_at`, `perspective`, `ortho` |
+| quaternions | `quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp` |
+
+```c
+#include <stdio.h>
+#import std/vec as _
+
+int main(void) {
+    vec3 v = {1, 2, 3};
+    vec3 w = v * 2 + v;                      // {3, 6, 9}
+    float d = v @ w;
+    v.xy = w.zx;
+    mat4 m = identity();
+    vec4 p = m @ (vec4){1, 2, 3, 1};
+    printf("%g %g %g %g %g %d\n", d, v.x, v.y, length(cross(v, v)), p.w, v == w);
+    return 0;
+}
+```
+```output
+42 9 3 0 1 0
+```
+
+## GPU, window, graphics
+
+These need Vulkan to run and `glslc` to build (the Vulkan SDK on Windows).
+They are covered in [README.md's GPU section](../README.md#gpu-compute-on-vulkan)
+and by whole programs in `examples/` (`make examples`): `triangle` (the
+smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
+`model` / `pbr` (glTF files), `nbody` (compute).
+
+| module | in one line |
+|---|---|
+| `gpu` | `gpu.run(n, f, {gpu.INDEX, a, b, out})` runs a plain c-like function per item on the GPU; `gpu.draw(...)` rasterizes; `gpu.why()` after a false; `defer gpu.close();` |
+| `window` | `window.Window *win = window.open("t", w, h); defer win.close(); while (win.next()) { ... win.show(); }` (X11, Win32; not macOS yet) |
+| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); `gfx/light`, `gfx/pbr`, `gfx/model` |
+| `gltf` | glTF 2.0 files to plain data (no GPU): meshes, nodes, animations, skins, morphs, materials |
+| `image` | `image.load(path, &w, &h)` (PNG, JPEG, BMP) → `uint32_t[..]` pixels 0xAABBGGRR; `image.save_bmp` |
+
+```c
+#include <stdio.h>
+#import std/gpu
+
+void add(size_t i, const float a[..], const float b[..], float out[..]) {
+    out[i] = a[i] + b[i];
+}
+
+int main(void) {
+    defer gpu.close();
+    float a[4] = {1, 2, 3, 4}, b[4] = {10, 20, 30, 40}, out[4];
+    if (!gpu.run(4, add, {gpu.INDEX, a, b, out})) {
+        add(0, a, b, out);                   // no GPU: the same function on the CPU
+        for (size_t i = 1; i < 4; i++) add(i, a, b, out);
+    }
+    printf("%g %g\n", out[0], out[3]);
+    return 0;
+}
+```
+```output
+11 44
+```
