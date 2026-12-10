@@ -830,7 +830,8 @@ static {
         program.File *m = NULL;
         ast.Node *item = NULL;
         size_t name = NO_TOKEN;
-        int how = 0;                                 // 1 generic, 2 receiver, 3 plain
+        int how = 0;                                 // 1 generic, 2 receiver, 3 plain, 4 nested
+        Var *nv = callee.kind == ast.NAME ? find_var(w, w.toks[callee.first].text) : NULL;
         Type *mt[MAX_TYPE_PARAMS];
         if (generic_call(w, n, &owner, &def, types, false)) {
             how = 1;
@@ -846,7 +847,9 @@ static {
                     method = NULL;
                 }
             }
-        } else if (callee.kind == ast.NAME && !find_var(w, w.toks[callee.first].text) &&
+        } else if (nv && nv.nested) {
+            how = 4;
+        } else if (callee.kind == ast.NAME && !nv &&
                    (module_item(w.f, callee.first, &m, &item, &name) ||
                     plain_item(w.f, callee.first, &m, &item, &name))) {
             how = 3;
@@ -863,6 +866,8 @@ static {
                 if (mdef) pt = substitute(mo, mdef, mt[0..mdef.names.len], pt);
             } else if (how == 3 && (item.kind == ast.FUNC || item.kind == ast.DECL)) {
                 pt = param_at(m, name, j - 1);
+            } else if (how == 4) {
+                pt = bound_at(w.f, nv.nested.name, param_at(w.f, nv.nested.name, j - 1));
             } else if (how == 0 && callee.kind == ast.NAME &&
                        generic_lookup(w.f, callee.first, false, &m)) {
                 str.Str g = w.toks[callee.first].text;
@@ -911,7 +916,17 @@ static {
             }
             return;
         }
-        if (callee.kind != ast.NAME || find_var(w, w.toks[callee.first].text)) return;
+        if (callee.kind != ast.NAME) return;
+        Var *v = find_var(w, w.toks[callee.first].text);
+        if (v) {                                     // a nested function: its own parameters
+            if (!v.nested) return;
+            for (size_t j = 1; j < n.kids.len; j++) {
+                Type *p = bound_at(w.f, v.nested.name, param_at(w.f, v.nested.name, j - 1));   // (T: a version's)
+                array_arg_check(w, callee, n.kids[j], p);
+                slice_from(w, n.kids[j], p, false);
+            }
+            return;
+        }
         program.File *m;
         ast.Node *item;
         size_t name;

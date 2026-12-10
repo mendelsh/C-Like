@@ -277,7 +277,9 @@ A function inside a function body: a plain function whose name only that
 block sees (from its line on). It can call itself, other nested ones, and
 top-level names, and can be passed as a C function pointer. It **can't**
 use the outer function's locals (an error: pass them as arguments).
-Defaults work; inside a generic it can use `T`. In C it is a `static`
+Its calls work as any function's: defaults, an array or string given to a
+slice parameter, `{ ... }` for a struct parameter; inside a generic it can
+use `T`. In C it is a `static`
 function of its own: no cost.
 
 ```c
