@@ -34,6 +34,30 @@ static {
     typedef void *(*XGetImage_f)(void *, unsigned long, int, int, unsigned int, unsigned int,
                                  unsigned long, int);
     typedef int (*XSync_f)(void *, int);
+    typedef int (*XSendEvent_f)(void *, unsigned long, int, long, void *);
+    typedef int (*XChangeProperty_f)(void *, unsigned long, unsigned long, unsigned long, int, int,
+                                     const void *, int);
+    typedef int (*XDeleteProperty_f)(void *, unsigned long, unsigned long);
+    typedef int (*XGetWindowProperty_f)(void *, unsigned long, unsigned long, long, long, int,
+                                        unsigned long, unsigned long *, int *, unsigned long *,
+                                        unsigned long *, unsigned char **);
+    typedef int (*XFree_f)(void *);
+    typedef int (*XDisplayWidth_f)(void *, int);
+    typedef int (*XMoveResizeWindow_f)(void *, unsigned long, int, int, unsigned int, unsigned int);
+    typedef int (*XTranslateCoordinates_f)(void *, unsigned long, unsigned long, int, int, int *,
+                                           int *, unsigned long *);
+    typedef int (*XGrabPointer_f)(void *, unsigned long, int, unsigned int, int, int, unsigned long,
+                                  unsigned long, unsigned long);
+    typedef int (*XUngrabPointer_f)(void *, unsigned long);
+    typedef int (*XWarpPointer_f)(void *, unsigned long, unsigned long, int, int, unsigned int,
+                                  unsigned int, int, int);
+    typedef unsigned long (*XCreateBitmapFromData_f)(void *, unsigned long, const char *, unsigned int,
+                                                     unsigned int);
+    typedef unsigned long (*XCreatePixmapCursor_f)(void *, unsigned long, unsigned long, void *, void *,
+                                                   unsigned int, unsigned int);
+    typedef int (*XFreePixmap_f)(void *, unsigned long);
+    typedef int (*XDefineCursor_f)(void *, unsigned long, unsigned long);
+    typedef int (*XUndefineCursor_f)(void *, unsigned long);
 
     // Xlib's functions (loaded once).
     struct Xlib {
@@ -55,6 +79,23 @@ static {
         XFlush_f Flush;
         XGetImage_f GetImage;
         XSync_f Sync;
+        XSendEvent_f SendEvent;
+        XChangeProperty_f ChangeProperty;
+        XDeleteProperty_f DeleteProperty;
+        XGetWindowProperty_f GetWindowProperty;
+        XFree_f Free;
+        XDisplayWidth_f DisplayWidth;
+        XDisplayWidth_f DisplayHeight;
+        XMoveResizeWindow_f MoveResizeWindow;
+        XTranslateCoordinates_f TranslateCoordinates;
+        XGrabPointer_f GrabPointer;
+        XUngrabPointer_f UngrabPointer;
+        XWarpPointer_f WarpPointer;
+        XCreateBitmapFromData_f CreateBitmapFromData;
+        XCreatePixmapCursor_f CreatePixmapCursor;
+        XFreePixmap_f FreePixmap;
+        XDefineCursor_f DefineCursor;
+        XUndefineCursor_f UndefineCursor;
     };
 
     Xlib xl;
@@ -81,6 +122,7 @@ static {
     #define X_BUTTON_PRESS 4
     #define X_BUTTON_RELEASE 5
     #define X_MOTION 6
+    #define X_FOCUS_IN 9
     #define X_FOCUS_OUT 10
     #define X_CONFIGURE 22
     #define X_CLIENT_MESSAGE 33
@@ -126,6 +168,23 @@ static {
         XL(Flush);
         XL(GetImage);
         XL(Sync);
+        XL(SendEvent);
+        XL(ChangeProperty);
+        XL(DeleteProperty);
+        XL(GetWindowProperty);
+        XL(Free);
+        XL(DisplayWidth);
+        XL(DisplayHeight);
+        XL(MoveResizeWindow);
+        XL(TranslateCoordinates);
+        XL(GrabPointer);
+        XL(UngrabPointer);
+        XL(WarpPointer);
+        XL(CreateBitmapFromData);
+        XL(CreatePixmapCursor);
+        XL(FreePixmap);
+        XL(DefineCursor);
+        XL(UndefineCursor);
         xl_ok = true;
         return true;
     #endif
@@ -227,11 +286,9 @@ static {
                 int bit = b == 1 ? 1 : b == 3 ? 2 : b == 2 ? 4 : 0;
                 if (type == X_BUTTON_PRESS) win.buttons |= bit;
                 else win.buttons &= ~bit;
-                win.mouse_x = ev_int(&e, X_X);
-                win.mouse_y = ev_int(&e, X_Y);
+                mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
             } else if (type == X_MOTION) {
-                win.mouse_x = ev_int(&e, X_X);
-                win.mouse_y = ev_int(&e, X_Y);
+                mouse_at(win, s, ev_int(&e, X_X), ev_int(&e, X_Y));
             } else if (type == X_CONFIGURE) {
                 int w = ev_int(&e, X_WIDTH), h = ev_int(&e, X_HEIGHT);
                 if (w >= 0 && h >= 0) {
@@ -243,6 +300,13 @@ static {
             } else if (type == X_FOCUS_OUT) {    // (its keys' releases go elsewhere)
                 mem.set_zero(s.held, KEYS);
                 win.buttons = 0;
+                s.away = true;
+                if (s.held_mouse) {               // (the mouse is the other window's)
+                    xl.UngrabPointer(s.dpy, 0);
+                    s.held_mouse = false;
+                }
+            } else if (type == X_FOCUS_IN) {
+                s.away = false;
             }
         }
     }
@@ -295,6 +359,92 @@ static {
     void x11_title(Sys *s, const char *title) {
         xl.StoreName(s.dpy, s.xwin, title);
         xl.Flush(s.dpy);
+    }
+
+    // A property of window w is there (prop: its atom; 0: none).
+    bool x11_has(Sys *s, unsigned long w, unsigned long prop) {
+        if (!prop) return false;
+        unsigned long type = 0, n = 0, after = 0;
+        int format = 0;
+        unsigned char *data = NULL;
+        int r = xl.GetWindowProperty(s.dpy, w, prop, 0, 1, 0, 0, &type, &format, &n, &after, &data);
+        if (data) xl.Free(data);
+        return r == 0 && type != 0;
+    }
+
+    // Full screen (on) or back: a window manager's (EWMH's
+    // _NET_WM_STATE_FULLSCREEN: the screen of its monitor); with none, its
+    // size made the screen's (and back). Its new size: in a later next().
+    void x11_fullscreen(Window *win, Sys *s, bool on) {
+        int screen = xl.DefaultScreen(s.dpy);
+        unsigned long root = xl.RootWindow(s.dpy, screen);
+        unsigned long state = xl.InternAtom(s.dpy, "_NET_WM_STATE", 0);
+        unsigned long full = xl.InternAtom(s.dpy, "_NET_WM_STATE_FULLSCREEN", 0);
+        if (x11_has(s, root, xl.InternAtom(s.dpy, "_NET_SUPPORTING_WM_CHECK", 1))) {
+            // not yet the window manager's (just opened): its state when it is
+            if (!x11_has(s, s.xwin, xl.InternAtom(s.dpy, "WM_STATE", 1))) {
+                if (on) xl.ChangeProperty(s.dpy, s.xwin, state, 4, 32, 0, &full, 1);   // (XA_ATOM, replace)
+                else xl.DeleteProperty(s.dpy, s.xwin, state);
+            }
+            // a ClientMessage to the root window: type, window, message_type,
+            // format, data.l[0..3] (1 add / 0 remove, the state, none, a program's)
+            XEv e = {};
+            int type = X_CLIENT_MESSAGE, format = 32;
+            long l[4] = {on ? 1 : 0, (long)full, 0, 1};
+            mem.copy_bytes((char *)&e, &type, 4);
+            mem.copy_bytes((char *)&e + 32, &s.xwin, 8);
+            mem.copy_bytes((char *)&e + 40, &state, 8);
+            mem.copy_bytes((char *)&e + 48, &format, 4);
+            mem.copy_bytes((char *)&e + X_DATA0, l, sizeof l);
+            xl.SendEvent(s.dpy, root, 0, 1L << 20 | 1L << 19, &e);   // (SubstructureRedirect, -Notify)
+        } else if (on) {
+            unsigned long child;
+            xl.TranslateCoordinates(s.dpy, s.xwin, root, 0, 0, &s.old_x, &s.old_y, &child);
+            s.old_w = win.w;
+            s.old_h = win.h;
+            xl.MoveResizeWindow(s.dpy, s.xwin, 0, 0, (unsigned)xl.DisplayWidth(s.dpy, screen),
+                                (unsigned)xl.DisplayHeight(s.dpy, screen));
+        } else {
+            xl.MoveResizeWindow(s.dpy, s.xwin, s.old_x, s.old_y, s.old_w, s.old_h);
+        }
+        xl.Flush(s.dpy);
+    }
+
+    // The mouse locked (on: held in the window, its pointer not shown) or let go.
+    void x11_lock(Window *win, Sys *s, bool on) {
+        if (on) {
+            if (!s.blank) {                      // (a 1x1 cursor with nothing shown)
+                char none = 0;
+                unsigned long pix = xl.CreateBitmapFromData(s.dpy, s.xwin, &none, 1, 1);
+                long color[2] = {};              // (an XColor: black)
+                s.blank = xl.CreatePixmapCursor(s.dpy, pix, pix, color, color, 0, 0);
+                xl.FreePixmap(s.dpy, pix);
+            }
+            xl.DefineCursor(s.dpy, s.xwin, s.blank);
+            x11_center(win, s);
+        } else {
+            if (s.held_mouse) xl.UngrabPointer(s.dpy, 0);
+            s.held_mouse = false;
+            xl.UndefineCursor(s.dpy, s.xwin);
+        }
+        xl.Flush(s.dpy);
+    }
+
+    // The locked mouse: held in the window (while it has the keyboard), and
+    // back to its middle (mouse_x, mouse_y: there; its moves: from there).
+    void x11_center(Window *win, Sys *s) {
+        if (s.away) return;
+        if (!s.held_mouse) {                     // (buttons, motion: ours; kept in the window)
+            s.held_mouse = xl.GrabPointer(s.dpy, s.xwin, 1, 0x4 | 0x8 | 0x40, 1, 1, s.xwin, s.blank, 0) == 0;
+        }
+        int cx = (int)win.w / 2, cy = (int)win.h / 2;
+        if (win.mouse_x != cx || win.mouse_y != cy) {
+            xl.WarpPointer(s.dpy, 0, s.xwin, 0, 0, 0, 0, cx, cy);
+            xl.Flush(s.dpy);
+            win.mouse_x = cx;
+            win.mouse_y = cy;
+            s.mouse_known = true;
+        }
     }
 
     void x11_close(Sys *s) {

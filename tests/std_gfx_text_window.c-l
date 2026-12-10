@@ -1,7 +1,9 @@
 // needs: window
 // std/gfx's text into a window's frame (its letters kept until the frame
-// is shown) and its title changed: the frame grabbed (win.grab) is the
-// same text drawn into a picture.
+// is shown: the buffer is overwritten after each draw) and its title
+// changed: the frame grabbed (win.grab) is the same text drawn into a
+// picture. (Each frame the same, and frames until one is grabbed: a
+// shown frame can get to the screen frames later, under load.)
 #import std/window
 #import std/gfx
 #include <stdio.h>
@@ -19,20 +21,25 @@ int main(void) {
     defer win.close();
     win.title("text: 60 fps");
     gfx.Target screen = gfx.window(win);
-    bool ok = true;
-    for (int f = 0; f < 3 && ok && win.next(); f++) {
-        char line[32];
-        snprintf(line, sizeof line, "frame %d\nok!", f);   // (a buffer that changes: kept per frame)
-        ok = gfx.clear(screen, 0xff302010u) && gfx.text(screen, 8, 8, line, {1, 1, 0, 1}, 3) && win.show();
-    }
     static uint32_t shown[W * H], want[W * H];
-    bool grabbed = win.grab(shown);
     gfx.Target pic = gfx.picture(W, H, want);
     bool drawn = gfx.clear(pic, 0xff302010u) && gfx.text(pic, 8, 8, "frame 2\nok!", {1, 1, 0, 1}, 3);
+    bool ok = true, grabbed = false, same = false;
+    // frames until one is on the screen (a shown frame gets there later:
+    // under load, after a few more)
+    for (int f = 0; f < 60 && ok && !same && win.next(); f++) {
+        char line[32];
+        snprintf(line, sizeof line, "frame %d\nok!", 2);
+        ok = gfx.clear(screen, 0xff302010u) && gfx.text(screen, 8, 8, line, {1, 1, 0, 1}, 3);
+        memset(line, 'X', sizeof line - 1);      // (its letters were kept: not these)
+        ok = ok && win.show();
+        grabbed = f >= 2 && win.grab(shown);
+        same = grabbed && drawn && memcmp(shown, want, sizeof want) == 0;
+    }
     int lit = 0;
     for (int i = 0; i < W * H; i++) lit += want[i] == 0xff00ffffu;
     printf("text in a window: %s, %s: %s (%d yellow pixels)\n", ok ? "shown" : gfx.why(),
            grabbed ? "grabbed" : window.why(),
-           drawn && memcmp(shown, want, sizeof want) == 0 ? "the window = the picture" : "DIFFERENT", lit);
+           same ? "the window = the picture" : "DIFFERENT", lit);
     return 0;
 }

@@ -241,7 +241,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `json` | reading JSON: `json.Doc d = json.parse(text)` (`d.ok`, `d.why`: "line:col: ..."), `d.root.get("a").at(0).number(0)` (missing: the default), `count`, `integer`, `string`, `boolean`, `is`; `d.free()` |
 | `gltf` | glTF 2.0 files to plain data (no GPU): `gltf.Model m = gltf.load("x.glb")` (`.gltf` too), `m.meshes[i].parts[k]` (`.shape`: triangles, lines, points; pos, normal, tangent, uv, color, index: std/gfx's arrays; `.attributes`: every one as floats, `gltf.uv_set(p, k)`; `.lo`, `.hi`), `m.nodes` (TRS kept: change, then `gltf.update(&m)`), `m.animations` (`gltf.animate(&m, k, t)`: posed at t seconds, step / linear / cubic), `m.skins` (`gltf.joint_matrices(&m, k, J)`, `gltf.skin_matrix(p, i, J)`: a corner's, JOINTS_0 / WEIGHTS_0 and more sets), morph targets (`p.targets`, a node's `weights`; `gltf.morph(p, w, pos, normal)`), `m.draws` (the default scene's), `gltf.draws_of(&m, k)`, `m.scenes`, `m.cameras`, `m.materials` (each texture a `TextureRef`: texture, uv set), `m.textures` (sampler settings), `m.images` (bytes), every object's `.json` (extras, other extensions), `m.report` (what it skipped); `m.free()`. Extensions read: KHR_mesh_quantization, KHR_texture_transform (`gltf.uv_at(ref, uv)`), KHR_materials_emissive_strength, KHR_materials_unlit, KHR_lights_punctual (`m.lights`, a node's `light`), EXT_mesh_gpu_instancing (a node's `instances`: matrices), KHR_materials_variants (`m.variants`, `gltf.material_for(p, v)`), the KHR_materials_* ones (a material's `ior`, `dispersion`, `specular`, `clearcoat`, `transmission`, `volume`, `sheen`, `iridescence`, `anisotropy`, `diffuse_transmission`, `spec_gloss`: each `.on` and its factors and textures), KHR_node_visibility (a node's `visible`, `shown`; a draw's `visible`), KHR_xmp_json_ld (`gltf.xmp_of(&m, x.json)`), KHR_animation_pointer (animations move any property the Object Model lets change) (`gltf.reads_extension(name)`) |
 | `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
-| `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ..., `win.title("...")` (X11, Win32) |
+| `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ..., `win.title("...")`, `win.fullscreen(true)`, `win.lock_mouse(true)` (`win.mouse_dx`, `.mouse_dy`) (X11, Win32) |
 
 Every `std` type is freed with `x.free()`.
 
@@ -323,7 +323,7 @@ while (win.next()) {                               // its events; false once clo
     zoom *= 0.9f ^^ win.wheel;                     // the mouse wheel's steps since the last next()
     gpu.draw(win, 36, corner, {...}, paint, {gpu.CORNER}, how);   // into its frame
     win.show();                                    // on the screen (sent: the next frame made meanwhile)
-}                                                  // win.mouse_x, .buttons, .w, .h; win.grab(px)
+}                                                  // win.mouse_x, .mouse_dx, .buttons, .w, .h; win.grab(px)
 ```
 
 The function needs no mark. Its arguments go in `{ }`, checked like a call's,

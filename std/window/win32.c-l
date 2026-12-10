@@ -49,6 +49,22 @@ static {
         int32_t left, top, right, bottom;
     };
 
+    struct Point {
+        int32_t x, y;
+    };
+
+    struct WindowPlacement {
+        uint32_t length, flags, showCmd;
+        Point min, max;
+        Rect normal;
+    };
+
+    struct MonitorInfo {
+        uint32_t cbSize;
+        Rect rcMonitor, rcWork;
+        uint32_t dwFlags;
+    };
+
     struct BitmapInfoHeader {
         uint32_t biSize;
         int32_t biWidth;
@@ -101,6 +117,15 @@ static {
     typedef long (*DwmFlush_f)(void);
     typedef int (*PrintWindow_f)(void *, void *, unsigned);
     typedef int (*SetWindowTextW_f)(void *, const uint16_t *);
+    typedef int (*SetWindowPos_f)(void *, void *, int, int, int, int, unsigned);
+    typedef void *(*MonitorFromWindow_f)(void *, uint32_t);
+    typedef int (*GetMonitorInfoW_f)(void *, MonitorInfo *);
+    typedef int (*GetWindowPlacement_f)(void *, WindowPlacement *);
+    typedef int (*SetWindowPlacement_f)(void *, const WindowPlacement *);
+    typedef int (*GetClientRect_f)(void *, Rect *);
+    typedef int (*ClipCursor_f)(const Rect *);
+    typedef int (*SetCursorPos_f)(int, int);
+    typedef void *(*SetCursor_f)(void *);
 
     // The functions (loaded once).
     struct Win32 {
@@ -132,6 +157,15 @@ static {
         DwmFlush_f DwmFlush;                     // (may be NULL)
         PrintWindow_f PrintWindow;
         SetWindowTextW_f SetWindowTextW;
+        SetWindowPos_f SetWindowPos;
+        MonitorFromWindow_f MonitorFromWindow;
+        GetMonitorInfoW_f GetMonitorInfoW;
+        GetWindowPlacement_f GetWindowPlacement;
+        SetWindowPlacement_f SetWindowPlacement;
+        GetClientRect_f GetClientRect;
+        ClipCursor_f ClipCursor;
+        SetCursorPos_f SetCursorPos;
+        SetCursor_f SetCursor;
     };
 
     Win32 w32;
@@ -139,10 +173,14 @@ static {
     bool w32_class;                      // the window class is registered
     void *w32_instance;                  // the program's (GetModuleHandleW(NULL))
     uint16_t w32_class_name[16];         // "c-like window"
+    void *w32_arrow;                     // the usual pointer
 
+    #define WM_MOVE 0x0003
     #define WM_SIZE 0x0005
+    #define WM_SETFOCUS 0x0007
     #define WM_KILLFOCUS 0x0008
     #define WM_CLOSE 0x0010
+    #define WM_SETCURSOR 0x0020
     #define WM_KEYDOWN 0x0100
     #define WM_KEYUP 0x0101
     #define WM_SYSKEYDOWN 0x0104
@@ -158,6 +196,14 @@ static {
     #define WS_OVERLAPPEDWINDOW 0x00CF0000u
     #define CW_USEDEFAULT ((int)0x80000000)
     #define GWLP_USERDATA (-21)
+    #define GWL_STYLE (-16)
+    #define SWP_NOSIZE 0x0001u
+    #define SWP_NOMOVE 0x0002u
+    #define SWP_NOZORDER 0x0004u
+    #define SWP_FRAMECHANGED 0x0020u
+    #define SWP_NOOWNERZORDER 0x0200u
+    #define MONITOR_DEFAULTTONEAREST 2u
+    #define HTCLIENT 1
     #define PM_REMOVE 1u
     #define SW_SHOW 5
     #define IDC_ARROW 32512
@@ -216,6 +262,15 @@ static {
         W32(u32, MapVirtualKeyW);
         W32(u32, PrintWindow);
         W32(u32, SetWindowTextW);
+        W32(u32, SetWindowPos);
+        W32(u32, MonitorFromWindow);
+        W32(u32, GetMonitorInfoW);
+        W32(u32, GetWindowPlacement);
+        W32(u32, SetWindowPlacement);
+        W32(u32, GetClientRect);
+        W32(u32, ClipCursor);
+        W32(u32, SetCursorPos);
+        W32(u32, SetCursor);
         // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
         // stretch the window's picture, and give grab other places)
         void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
@@ -306,7 +361,23 @@ static {
         case WM_SIZE:
             win.w = (uint32_t)(lp & 0xffff);
             win.h = (uint32_t)((lp >> 16) & 0xffff);
+            if (s.held_mouse) {                  // (the mouse held in its new place)
+                w32.ClipCursor(NULL);
+                s.held_mouse = false;
+            }
             return 0;
+        case WM_MOVE:
+            if (s.held_mouse) {
+                w32.ClipCursor(NULL);
+                s.held_mouse = false;
+            }
+            return 0;
+        case WM_SETCURSOR:                       // (locked: no pointer shown in it)
+            if (win.mouse_locked && (lp & 0xffff) == HTCLIENT) {
+                w32.SetCursor(NULL);
+                return 1;
+            }
+            break;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
         case WM_KEYUP:
@@ -315,8 +386,7 @@ static {
             if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) break;   // (Alt+F4 and the like)
             return 0;
         case WM_MOUSEMOVE:
-            win.mouse_x = x;
-            win.mouse_y = y;
+            mouse_at(win, s, x, y);
             return 0;
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
@@ -328,8 +398,7 @@ static {
             bool down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
             if (down) win.buttons |= bit;
             else win.buttons &= ~bit;
-            win.mouse_x = x;
-            win.mouse_y = y;
+            mouse_at(win, s, x, y);
             return 0;
         }
         case WM_MOUSEWHEEL:                      // (120 a notch; finer wheels: less)
@@ -338,6 +407,14 @@ static {
         case WM_KILLFOCUS:                       // (its keys' releases go elsewhere)
             mem.set_zero(s.held, KEYS);
             win.buttons = 0;
+            s.away = true;
+            if (s.held_mouse) {                  // (the mouse is the other window's)
+                w32.ClipCursor(NULL);
+                s.held_mouse = false;
+            }
+            return 0;
+        case WM_SETFOCUS:
+            s.away = false;
             return 0;
         default:
             break;
@@ -356,7 +433,8 @@ static {
             wc.style = CS_OWNDC;
             wc.lpfnWndProc = win32_proc;
             wc.hInstance = w32_instance;
-            wc.hCursor = w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)IDC_ARROW);
+            w32_arrow = w32.LoadCursorW(NULL, (const uint16_t *)(uintptr_t)IDC_ARROW);
+            wc.hCursor = w32_arrow;
             wc.lpszClassName = w32_class_name;
             if (!w32.RegisterClassExW(&wc)) return fail("window.open: Windows didn't take its window class");
             w32_class = true;
@@ -393,8 +471,72 @@ static {
         w32.SetWindowTextW(s.hwnd, wide);
     }
 
+    // Full screen (on: no frame, its monitor's size and place) or back (its
+    // frame, its size and place before).
+    void win32_fullscreen(Window *win, Sys *s, bool on) {
+        (void)win;
+        intptr_t style = w32.GetWindowLongPtrW(s.hwnd, GWL_STYLE);
+        if (on) {
+            WindowPlacement wp = {};
+            wp.length = sizeof wp;
+            MonitorInfo mi = {};
+            mi.cbSize = sizeof mi;
+            if (!w32.GetWindowPlacement(s.hwnd, &wp) ||
+                !w32.GetMonitorInfoW(w32.MonitorFromWindow(s.hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+                win.full = false;
+                return;
+            }
+            mem.copy_bytes(s.place, &wp, sizeof wp);
+            w32.SetWindowLongPtrW(s.hwnd, GWL_STYLE, style & ~(intptr_t)WS_OVERLAPPEDWINDOW);
+            Rect r = mi.rcMonitor;
+            w32.SetWindowPos(s.hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        } else {
+            WindowPlacement wp;
+            mem.copy_bytes(&wp, s.place, sizeof wp);
+            w32.SetWindowLongPtrW(s.hwnd, GWL_STYLE, style | (intptr_t)WS_OVERLAPPEDWINDOW);
+            w32.SetWindowPlacement(s.hwnd, &wp);
+            w32.SetWindowPos(s.hwnd, NULL, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+    }
+
+    // The locked mouse: held in the window's inside (while it has the
+    // keyboard), and back to its middle (mouse_x, mouse_y: there).
+    void win32_center(Window *win, Sys *s) {
+        if (s.away) return;
+        if (!s.held_mouse) {
+            Rect r;
+            w32.GetClientRect(s.hwnd, &r);
+            w32.ClientToScreen(s.hwnd, &r.left);   // (its corners on the screen)
+            w32.ClientToScreen(s.hwnd, &r.right);
+            s.held_mouse = w32.ClipCursor(&r) != 0;
+        }
+        int cx = (int)win.w / 2, cy = (int)win.h / 2;
+        if (win.mouse_x != cx || win.mouse_y != cy) {
+            int32_t at[2] = {cx, cy};
+            w32.ClientToScreen(s.hwnd, at);
+            w32.SetCursorPos(at[0], at[1]);
+            win.mouse_x = cx;
+            win.mouse_y = cy;
+            s.mouse_known = true;
+        }
+    }
+
+    void win32_lock(Window *win, Sys *s, bool on) {
+        if (on) {
+            w32.SetCursor(NULL);
+            win32_center(win, s);
+        } else {
+            if (s.held_mouse) w32.ClipCursor(NULL);
+            s.held_mouse = false;
+            w32.SetCursor(w32_arrow);
+        }
+    }
+
     void win32_close(Sys *s) {
         if (!s.hwnd) return;
+        if (s.held_mouse) w32.ClipCursor(NULL);
         w32.SetWindowLongPtrW(s.hwnd, GWLP_USERDATA, 0);
         w32.DestroyWindow(s.hwnd);
         s.hwnd = NULL;
@@ -483,6 +625,41 @@ static {
         (void)title;
     #else
         x11_title(s, title);
+    #endif
+    }
+
+    void sys_fullscreen(Window *win, Sys *s, bool on) {
+    #if defined(_WIN32)
+        win32_fullscreen(win, s, on);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        (void)on;
+    #else
+        x11_fullscreen(win, s, on);
+    #endif
+    }
+
+    void sys_lock(Window *win, Sys *s, bool on) {
+    #if defined(_WIN32)
+        win32_lock(win, s, on);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+        (void)on;
+    #else
+        x11_lock(win, s, on);
+    #endif
+    }
+
+    void sys_center(Window *win, Sys *s) {
+    #if defined(_WIN32)
+        win32_center(win, s);
+    #elif defined(__APPLE__)
+        (void)win;
+        (void)s;
+    #else
+        x11_center(win, s);
     #endif
     }
 

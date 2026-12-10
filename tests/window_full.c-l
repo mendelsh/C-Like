@@ -1,0 +1,101 @@
+// needs: window
+// std/window's full screen and locked mouse on X11 (in Xvfb: no window
+// manager, so its size is made the screen's). The mouse moved by hand
+// (XWarpPointer, as a mouse would): its moves in mouse_dx, mouse_dy;
+// locked, it goes back to the middle each next(), and its moves keep
+// coming from there.
+#import std/window
+#include <stdio.h>
+#include <dlfcn.h>
+
+typedef int (*WarpPointer_f)(void *, unsigned long, unsigned long, int, int, unsigned, unsigned, int, int);
+typedef int (*Sync_f)(void *, int);
+typedef int (*DisplayWidth_f)(void *, int);
+
+WarpPointer_f warp;
+Sync_f sync;
+
+// The mouse to x, y in win (as if moved there).
+void move_to(window.Window *win, int x, int y) {
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    warp(dpy, 0, xwin, 0, 0, 0, 0, x, y);
+    sync(dpy, 0);
+}
+
+// X11's answers in (XSync: all asked for done, its events here), then next()
+void settle(window.Window *win) {
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    for (int i = 0; i < 3; i++) {
+        sync(dpy, 0);
+        win.next();
+    }
+}
+
+int main(void) {
+    void *x11 = dlopen("libX11.so.6", RTLD_NOW);
+    if (!x11) return 1;
+    *(void **)&warp = dlsym(x11, "XWarpPointer");
+    *(void **)&sync = dlsym(x11, "XSync");
+    DisplayWidth_f width, height;
+    *(void **)&width = dlsym(x11, "XDisplayWidth");
+    *(void **)&height = dlsym(x11, "XDisplayHeight");
+
+    window.Window *win = window.open("full", 320, 200);
+    if (!win) {
+        printf("%s\n", window.why());
+        return 1;
+    }
+    defer win.close();
+    settle(win);
+    void *dpy, *unused;
+    unsigned long xwin;
+    window.native(win, &dpy, &unused, &xwin);
+    int sw = width(dpy, 0), sh = height(dpy, 0);
+
+    win.fullscreen(true);
+    settle(win);
+    printf("full: %d, the screen's size: %d\n", win.full, win.w == (uint32_t)sw && win.h == (uint32_t)sh);
+    win.fullscreen(false);
+    settle(win);
+    printf("back: %d, %u x %u\n", win.full, win.w, win.h);
+
+    // not locked: its moves
+    move_to(win, 50, 60);
+    win.next();
+    move_to(win, 70, 55);
+    win.next();
+    printf("moved: at %d %d, by %d %d\n", win.mouse_x, win.mouse_y, win.mouse_dx, win.mouse_dy);
+    win.next();
+    printf("still: by %d %d\n", win.mouse_dx, win.mouse_dy);
+
+    // locked: at the middle; each move from there, then back there
+    win.lock_mouse(true);
+    settle(win);
+    printf("locked: %d, at %d %d, by %d %d\n", win.mouse_locked, win.mouse_x, win.mouse_y, win.mouse_dx,
+           win.mouse_dy);
+    int sum_x = 0, sum_y = 0;
+    for (int i = 0; i < 5; i++) {                // 5 moves of 30 right, 20 up: past its edge
+        move_to(win, 160 + 30, 100 - 20);
+        win.next();
+        sum_x += win.mouse_dx;
+        sum_y += win.mouse_dy;
+    }
+    win.next();
+    printf("5 moves: by %d %d, at %d %d\n", sum_x, sum_y, win.mouse_x, win.mouse_y);
+
+    // full screen and locked: the middle of the screen
+    win.fullscreen(true);
+    settle(win);
+    printf("full and locked: at the middle %d\n", win.mouse_x == sw / 2 && win.mouse_y == sh / 2);
+    win.lock_mouse(false);
+    win.fullscreen(false);
+    settle(win);
+    move_to(win, 10, 20);
+    win.next();
+    printf("let go: %d, at %d %d\n", win.mouse_locked, win.mouse_x, win.mouse_y);
+    return 0;
+}
