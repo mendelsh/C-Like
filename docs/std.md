@@ -567,8 +567,8 @@ smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
 | module | in one line |
 |---|---|
 | `gpu` | `gpu.run(n, f, {gpu.INDEX, a, b, out})` runs a plain c-like function per item on the GPU; `gpu.draw(...)` rasterizes; `gpu.why()` after a false; `defer gpu.close();` |
-| `window` | `window.Window *win = window.open("t", w, h); defer win.close(); while (win.next()) { ... win.show(); }` (X11, Win32; not macOS yet) |
-| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); `gfx/light`, `gfx/pbr`, `gfx/model` |
+| `window` | `window.Window *win = window.open("t", w, h); defer win.close(); while (win.next()) { ... win.show(); }`, `win.title("60 fps")` (X11, Win32; not macOS yet) |
+| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); text: `gfx.text(screen, 10, 10, "60 fps")` (a built-in font, ASCII, any whole size, color; a char buffer works as it is), `gfx.text_width(s)`; `gfx/light`, `gfx/pbr`, `gfx/model` |
 | `gltf` | glTF 2.0 files to plain data (no GPU): meshes, nodes, animations, skins, morphs, materials |
 | `image` | `image.load(path, &w, &h)` (PNG, JPEG, BMP) → `uint32_t[..]` pixels 0xAABBGGRR; `image.save_bmp` |
 

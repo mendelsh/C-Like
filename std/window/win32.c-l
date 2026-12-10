@@ -100,6 +100,7 @@ static {
     typedef int (*SetProcessDPIAware_f)(void);
     typedef long (*DwmFlush_f)(void);
     typedef int (*PrintWindow_f)(void *, void *, unsigned);
+    typedef int (*SetWindowTextW_f)(void *, const uint16_t *);
 
     // The functions (loaded once).
     struct Win32 {
@@ -130,6 +131,7 @@ static {
         MapVirtualKeyW_f MapVirtualKeyW;
         DwmFlush_f DwmFlush;                     // (may be NULL)
         PrintWindow_f PrintWindow;
+        SetWindowTextW_f SetWindowTextW;
     };
 
     Win32 w32;
@@ -213,6 +215,7 @@ static {
         W32(g32, DeleteDC);
         W32(u32, MapVirtualKeyW);
         W32(u32, PrintWindow);
+        W32(u32, SetWindowTextW);
         // Sizes in the screen's pixels, not scaled (125%, 150%: Windows would
         // stretch the window's picture, and give grab other places)
         void *p = w32_fn(u32, "SetProcessDpiAwarenessContext");
@@ -383,6 +386,13 @@ static {
         }
     }
 
+    void win32_title(Sys *s, const char *title) {
+        uint16_t wide[256];                      // (UTF-16, as at open)
+        if (!w32.MultiByteToWideChar(CP_UTF8, 0, title, -1, wide, 256)) wide[0] = 0;
+        wide[255] = 0;
+        w32.SetWindowTextW(s.hwnd, wide);
+    }
+
     void win32_close(Sys *s) {
         if (!s.hwnd) return;
         w32.SetWindowLongPtrW(s.hwnd, GWLP_USERDATA, 0);
@@ -462,6 +472,17 @@ static {
         return false;
     #else
         return x11_grab(win, s, px);
+    #endif
+    }
+
+    void sys_title(Sys *s, const char *title) {
+    #if defined(_WIN32)
+        win32_title(s, title);
+    #elif defined(__APPLE__)
+        (void)s;
+        (void)title;
+    #else
+        x11_title(s, title);
     #endif
     }
 

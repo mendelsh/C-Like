@@ -442,7 +442,13 @@ static {
                                : run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL);
             if (built == 0) {
                 if (has_line_start(src.ptr, "// needs: window")) {     // (in Xvfb, on lavapipe)
-                    run_prog(got.ptr, got.ptr, "xvfb-run", "-a", "env", "CLC_GPU=llvmpipe", prog.ptr, NULL);
+                    // its own display number to start from: two xvfb-run -a
+                    // started at once can take the same one, and their
+                    // windows (one screen) cover each other in a grab
+                    char num[24];
+                    snprintf(num, sizeof num, "%zu", 100 + j.index);
+                    run_prog(got.ptr, got.ptr, "xvfb-run", "-a", "-n", num, "env", "CLC_GPU=llvmpipe", prog.ptr,
+                             NULL);
                 } else {
                     run_prog(got.ptr, got.ptr, prog.ptr, NULL);
                 }

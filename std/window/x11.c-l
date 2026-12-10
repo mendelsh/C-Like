@@ -292,6 +292,11 @@ static {
         return ok || fail("window.grab: the window's pixels aren't 32-bit RGB");
     }
 
+    void x11_title(Sys *s, const char *title) {
+        xl.StoreName(s.dpy, s.xwin, title);
+        xl.Flush(s.dpy);
+    }
+
     void x11_close(Sys *s) {
         if (!s.dpy) return;
         xl.DestroyWindow(s.dpy, s.xwin);

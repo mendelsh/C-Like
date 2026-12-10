@@ -13,6 +13,7 @@
 //         win.show();                          // the frame on the screen
 //     }
 //     win.grab(px);                           // its pixels as shown (w x h, 0xAABBGGRR)
+//     win.title("cube: 60 fps");              // its title now
 //
 // Keys (the Key enum below: all of a usual keyboard's): letters as their
 // capital ('A' .. 'Z', also for 'a'), digits '0' .. '9', ' ' and other
@@ -237,6 +238,16 @@ bool grab(Window *win, uint32_t px[..]) {
         return false;
     }
     return sys_grab(win, win.sys, px.ptr);
+}
+
+// Its title (in its title bar and the task bar) is now t (UTF-8; at most
+// 255 bytes: an FPS counter, a file's name).
+void title(Window *win, const char t[..]) {
+    char name[256];
+    size_t n = t.len < sizeof name - 1 ? t.len : sizeof name - 1;
+    mem.copy(name, t.ptr, n);
+    name[n] = '\0';
+    sys_title(win.sys, name);
 }
 
 // What was drawn into it this frame, on the screen (std/gpu's draws:

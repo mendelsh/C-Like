@@ -1,0 +1,37 @@
+// needs: gpu
+// std/gfx's text: letters drawn into a picture, shown here as # (size 1:
+// the font's own pixels; size 2; a second line; g's and y's tails below),
+// its color, over what's there, a letter outside ' ' .. '~' as '?', its
+// width and height; then over a scene (blended at half alpha).
+#import std/gfx
+#import std/vec
+#include <stdio.h>
+
+enum { W = 64, H = 24 };
+static uint32_t px[W * H];
+
+void show(uint32_t on) {
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) putchar(px[y * W + x] == on ? '#' : px[y * W + x] == 0xff000000u ? '.' : '+');
+        putchar('\n');
+    }
+}
+
+int main(void) {
+    defer gfx.close();
+    gfx.Target pic = gfx.picture(W, H, px);
+    gfx.clear(pic, 0xff000000u);
+    if (!gfx.text(pic, 1, 1, "Hi! gy\n0123 A~", {1, 1, 1, 1}, 1)) printf("%s\n", gfx.why());
+    show(0xffffffffu);
+    gfx.clear(pic, 0xff000000u);
+    gfx.text(pic, 0, 2, "ok", {1, 0, 0, 1});       // red, size 2 (the default)
+    gfx.text(pic, 30, 2, "\x01");                  // not in the font: '?'
+    show(0xff0000ffu);
+    printf("width %d %d %d, height %d %d\n", gfx.text_width("ok"), gfx.text_width("ok", 1),
+           gfx.text_width("abc\nx"), gfx.text_height("ok"), gfx.text_height("a\nb", 1));
+    gfx.clear(pic, 0xff0000ffu);                   // over red, white at half alpha: pink
+    gfx.text(pic, 0, 0, "#", {1, 1, 1, 0.5f}, 1);
+    uint32_t c = px[1 * W + 1];
+    printf("half alpha over red: r %u g %u (both about 255, 128)\n", c & 255u, c >> 8 & 255u);
+    return 0;
+}

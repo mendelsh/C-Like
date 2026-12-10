@@ -201,6 +201,7 @@ typedef vec.vec3 Angles;
 /// Frees what the GPU keeps for drawing (std/gpu's gpu.close): at the
 /// end, after the windows are closed (defer gfx.close() first).
 void close(void) {
+    text_free();
     for (size_t i = 0; i < kept.len; i++) kept[i].mats.free();
     kept = list.free(kept);
     gpu.close();

@@ -7,7 +7,8 @@
 // W and S) moves it nearer and farther; + and - change the exposure; a model with animations plays them (gltf.animate, then
 // model.update: N the next one); P changes how frames reach the screen
 // (gpu.present: vsync, relaxed, mailbox, immediate: the last two not
-// waiting for the screen); the file's own lights (KHR_lights_punctual:
+// waiting for the screen); its frames a second on it (gfx.text) and in its
+// title (win.title); the file's own lights (KHR_lights_punctual:
 // pbr.lights) light it too, L turns our sun off and on; C goes through
 // the file's cameras (model.cameras) and back to ours; Escape ends it.
 //
@@ -107,6 +108,9 @@ int main(int argc, char **argv) {
     int playing = 0;                                     // (its animation, if it has any)
     if (g.animations.len) printf("%zu animations: N plays the next\n", g.animations.len);
     int pace = 0;                                        // (gpu.VSYNC)
+    char fps[32] = "";                                   // (frames a second: on it and in the title)
+    int fps_frames = 0;
+    uint64_t fps_from = t0;
     const char *paces[4] = {"vsync", "vsync, relaxed", "mailbox", "immediate"};
     while (win.next() && !win.key(window.KEY_ESCAPE)) {
         if (end > 0 && time.since(t0) > end) break;
@@ -186,6 +190,7 @@ int main(int argc, char **argv) {
                             p.look.uvs, shadow.map, shadow.to_map);
         }
         ok = ok && pbr.end(&frame, screen, exposure);
+        ok = ok && gfx.text(screen, 10, 10, fps);            // (over the picture: after pbr.end)
         if (!ok) {
             printf("no GPU drawing: %s\n", gfx.why());
             break;
@@ -195,6 +200,15 @@ int main(int argc, char **argv) {
             break;
         }
         frames++;
+        fps_frames++;
+        if (time.since(fps_from) >= 0.5) {                  // (twice a second)
+            snprintf(fps, sizeof fps, "%.0f fps", fps_frames / time.since(fps_from));
+            fps_frames = 0;
+            fps_from = time.now_ns();
+            char title[64];
+            snprintf(title, sizeof title, "c-like: a glTF model, PBR (%s)", fps);
+            win.title(title);
+        }
     }
     double secs = time.since(t0);
     printf("%d frames in %.1f s (%.0f a second)\n", frames, secs, frames / (secs > 0 ? secs : 1));
