@@ -170,7 +170,23 @@ void static_blocks(program.Program *prog, program.File *f) {
             }
             continue;
         }
-        if (!n.static_block) continue;
+        if (!n.static_block) {
+            // a module's own top-level static (static char why_text[256];):
+            // private to its module, as static { }'s: a split build drops it
+            size_t head_end = n.kind == ast.FUNC && n.name != ast.NO_TOKEN ? n.name :
+                              n.kind == ast.DECL && n.names.len > 0 &&
+                              !has_word(toks, n.first, n.last, "typedef") ? n.names[0] : 0;
+            if (!f.module.len || !head_end || has_word(toks, n.first, head_end, "inline")) continue;
+            for (size_t i = n.first; i < head_end; i++) {
+                if (!text.is_name(&toks[i], "static")) continue;
+                if (f.private_lead.len < f.tokens.len) f.private_lead.resize(f.tokens.len);
+                if (f.split_drop.len < f.tokens.len) f.split_drop.resize(f.tokens.len);
+                f.private_lead[n.first] = true;          // (not static in a split build)
+                f.split_drop[i] = true;
+                break;
+            }
+            continue;
+        }
         size_t end;
         if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN) {
             end = n.name;                                    // its head
@@ -190,6 +206,11 @@ void static_blocks(program.Program *prog, program.File *f) {
         // static function, so they are marked as maybe unused.
         bool mark = f.in_std && n.kind == ast.FUNC;
         f.lead[n.first] = program.keep(prog, mark ? "static CL_UNUSED_ " : "static ");
+        // (not an inline one: it stays static inline, its own in each unit)
+        if (!(n.kind == ast.FUNC && has_word(toks, n.first, end, "inline"))) {
+            if (f.private_lead.len < f.tokens.len) f.private_lead.resize(f.tokens.len);
+            f.private_lead[n.first] = true;
+        }
         if (mark) prog.unused_lead = true;
     }
 }

@@ -76,6 +76,13 @@ struct File {
     [char *]list.List names_c; // per token: its module C name ("": none) before
                                // a rewrite put text before it (mul_n(v...):
                                // module_c_name); made at the first one
+    [bool]list.List split_drop;    // per token: a module's own top-level "static"
+                               // (static char why_text[256];): a split build
+                               // leaves it out (private to the module as
+                               // static { }'s, private_lead)
+    [bool]list.List private_lead;  // per token: its lead is a static { } block's
+                               // "static" (a split build leaves it out: emit's
+                               // unit_build)
     [char *]list.List lead;    // per token: written before it, apart from
                                // its own text ("static " in static { })
     [bool]list.List hidden;    // per token: not written (a parameter's

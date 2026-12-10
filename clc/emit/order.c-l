@@ -231,6 +231,13 @@ static {
         return false;
     }
 
+    // Is item n static in the C written now? (item_is_static, but a split
+    // build's private ones aren't: emit's split_private.)
+    bool static_now(Emitter *e, ast.Node *n) {
+        if (split_private(e.file, n.first)) return false;
+        return item_is_static(e.toks, n);
+    }
+
     bool version_is_static(types.Instance *v) {
         return v.def.static_block || item_is_static(v.owner.tokens, v.def.kids[0]);
     }
@@ -289,6 +296,10 @@ static {
     // another module's generic is static (each C file that needs it makes
     // its own; the other module's C code may not have it).
     int version_way(Order *o, types.Instance *v) {
+        // a split build: each unit its own static copy of every function
+        // version it uses (in its declarations part too: an inline
+        // function copied there may call it)
+        if (is_unit_build() && v.def.kids[0].kind == ast.FUNC) return INLINE_STATIC;
         int way = version_inline_way(o, v);
         if (o.library && !o.header && v.def.kids[0].kind == ast.FUNC && !version_is_static(v) &&
             !program.same_module(v.owner, o.files[0])) {
@@ -467,6 +478,28 @@ static {
         o.elems[fi] = el;
     }
 
+    // Is item index of f an inline function outside any #if (its copy is
+    // written in another unit's declarations part: what it calls too)?
+    bool used_inline(program.File *f, size_t index) {
+        if (!f.tree || index >= f.tree.kids.len) return false;
+        ast.Node *n = f.tree.kids[index];
+        return n.kind == ast.FUNC && head_has_inline(f.tokens, n) && !item_in_if(f, index);
+    }
+
+    // Is item index of f inside an #if (its own C writes it in that # group)?
+    bool item_in_if(program.File *f, size_t index) {
+        if (!f.tree || index >= f.tree.kids.len) return false;
+        size_t to = f.tree.kids[index].first;
+        int depth = 0;
+        for (size_t i = 0; i < to; i++) {
+            const text.Token *t = &f.tokens[i];
+            if (t.kind != text.DIRECTIVE) continue;
+            if (opens_if(t)) depth++;
+            else if (directive_is(t, "endif") && depth > 0) depth--;
+        }
+        return depth > 0;
+    }
+
     // Version pieces for the versions file fi first uses in item index.
     void add_versions(Order *o, size_t fi, size_t index) {
         program.File *f = o.files[fi];
@@ -476,7 +509,10 @@ static {
             if (v.first_item != index || already_written(v.name)) continue;
             // declarations (a .h): not the versions of another module's
             // generics (their C code makes them static)
-            if (o.header && v.def.kids[0].kind == ast.FUNC && !program.same_module(v.owner, o.files[0])) {
+            if (o.header && v.def.kids[0].kind == ast.FUNC && !program.same_module(v.owner, o.files[0]) &&
+                (!is_unit_build() || !used_inline(f, index))) {
+                // (a split build writes one here if an inline function, which
+                // this declarations part copies, uses it first)
                 continue;
             }
             note_written(v.name);
@@ -697,7 +733,10 @@ static {
     // keeps it as written. false if it isn't one.
     bool put_include_full(Emitter *e, size_t tok) {
         const text.Token *t = &e.toks[tok];
-        if (e.header || !directive_is(t, "include")) return false;   // (a .h for others: as written)
+        if (!directive_is(t, "include")) return false;
+        // a .h for others: as written; a split build's declarations part
+        // (another unit's): not at all (the module's own C is its own unit's)
+        if (e.header && !is_unit_build()) return false;
         str.Str s = t.text;
         size_t q = 0;
         while (q < s.len && s[q] != '"' && s[q] != '<') q++;
@@ -715,6 +754,11 @@ static {
         next.add(path[0..slash]);
         next.add(name);
         if (!os.real_path(next, &full)) return false;
+        if (e.header) {                                  // (a split build's declarations part)
+            copy_to(e, s.ptr);
+            e.pos = s.ptr + s.len;
+            return true;
+        }
         for (size_t i = 0; i < full.len; i++) {
             if (full[i] == '\\') full[i] = '/';           // (Windows: C reads / there too)
         }
@@ -875,7 +919,7 @@ static {
             if (!el[k].item) {
                 if (is_conditional(&e.toks[el[k].tok])) put_directive(e, el[k].tok);
             } else if (el[k].item.kind == ast.FUNC &&
-                       !(o.header && item_is_static(e.toks, el[k].item))) {
+                       !(o.header && static_now(e, el[k].item))) {
                 put_prototype(e, el[k].item, item_inline_way(o, p.file, el[k].item));
             }
         }
@@ -1252,9 +1296,13 @@ static {
             Piece *p = &o.pieces[k];
             if (p.proto_section != section) continue;
             Emitter *e = &o.em[p.file];
-            bool is_static = p.kind == P_ITEM ? item_is_static(e.toks, p.item) :
+            bool is_static = p.kind == P_ITEM ? static_now(e, p.item) :
                              p.kind == P_VERSION ? version_is_static(p.version) : false;
-            if (header && is_static) continue;
+            // (a split build: every function version, static: its body comes after)
+            bool unit_version = is_unit_build() && p.kind == P_VERSION && p.part == PART_FUNC && !p.group;
+            if (header && is_static && !unit_version) continue;
+            // (a version in a # group: written with it, inside its #if)
+            if (header && is_unit_build() && p.kind == P_VERSION && p.group) continue;
             if (p.part == PART_PROTO) {
                 put_piece(o, p);
             } else if (p.kind == P_ITEM && p.item.kind == ast.FUNC) {
@@ -1276,7 +1324,7 @@ static {
                     continue;
                 }
                 Emitter *e = &o.em[p.file];
-                if (p.item.kind != ast.DECL || item_is_static(e.toks, p.item)) continue;
+                if (p.item.kind != ast.DECL || static_now(e, p.item)) continue;
                 if (p.item.names.len == 0) put_item(e, p.item);
                 else put_extern(e, p.item, with_type && has_pname(p, N_TAG));
             }
@@ -1288,7 +1336,15 @@ static {
                 if (p.kind == P_ITEM && p.item.kind == ast.FUNC &&
                     item_inline_way(o, p.file, p.item) == INLINE_STATIC) {
                     put_func(e, p.item, INLINE_STATIC);
-                } else if (p.kind == P_VERSION && version_inline_way(o, p.version) == INLINE_STATIC) {
+                } else if (p.kind == P_ITEM && p.item.kind == ast.FUNC && item_is_static(e.toks, p.item) &&
+                           head_has_inline(e.toks, p.item)) {
+                    // a private inline one too (static inline already): a public
+                    // macro may call it (math.sqrt(x): sqrt_f)
+                    put_func(e, p.item, INLINE_AS_WRITTEN);
+                } else if (p.kind == P_VERSION && !(is_unit_build() && p.group) &&
+                           (version_inline_way(o, p.version) == INLINE_STATIC ||
+                                                   (is_unit_build() && p.version.def.kids[0].kind == ast.FUNC &&
+                                                    !p.group))) {
                     put_version(e, p.version, false, INLINE_STATIC);
                 }
             }

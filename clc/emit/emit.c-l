@@ -1221,7 +1221,7 @@ static {
     // a static { } block, "f(&" for a receiver): its length, or 0 (*lead:
     // the text).
     size_t token_lead(Emitter *e, size_t i, const char **lead) {
-        const char *ld = i < e.file.lead.len ? e.file.lead[i] : NULL;
+        const char *ld = i < e.file.lead.len && !split_private(e.file, i) ? e.file.lead[i] : NULL;
         if (ld) {                                    // (static { }'s "static ")
             *lead = ld;
             return strlen(ld);
@@ -1767,6 +1767,7 @@ void copy_to(Emitter *e, const char *to) {
 // The text token i is written as, if not its own: a generic copy's name
 // or one of its rewrites, or File.replace. NULL: the token as it is.
 const char *token_replacement(Emitter *e, size_t i) {
+    if (unit_build && i < e.file.split_drop.len && e.file.split_drop[i]) return "";   // (its static)
     if (e.copy && i >= e.copy_first && i - e.copy_first < e.copy.texts.len) {
         return e.copy.texts[i - e.copy_first];      // a field.ITER block's copy
     }
@@ -1833,7 +1834,7 @@ void copy_tokens(Emitter *e, size_t first, size_t end) {
             e.pos = t.ptr + t.len;
             continue;
         }
-        const char *ld = i < f.lead.len ? f.lead[i] : NULL;
+        const char *ld = i < f.lead.len && !split_private(f, i) ? f.lead[i] : NULL;
         if (ld) {                                    // written before it (static)
             copy_to(e, t.ptr);
             e.out.add(str.from_c(ld));
@@ -2198,6 +2199,34 @@ bool already_written(const char *name) {
 
 void note_written(const char *name) {
     written.push((char *)name);
+}
+
+// Every version unwritten again: a program's next unit (a module's C on
+// its own) writes those it uses itself.
+void forget_written() {
+    written.len = 0;
+}
+
+// A split build (a program as units, each module's C apart, linked): a
+// module's private functions and variables (static { }) have external
+// linkage then, under their own C names (cl_module_std_thread_why_text),
+// and other units declare them: a generic's version written in another
+// unit (thread.start of bc's type) may use them. They stay private in
+// c-like.
+bool unit_build;
+
+void set_unit_build(bool on) {
+    unit_build = on;
+}
+
+bool is_unit_build() {
+    return unit_build;
+}
+
+// Is f's token i a static { } item's start, whose "static" a split build
+// leaves out?
+bool split_private(const program.File *f, size_t i) {
+    return unit_build && i < f.private_lead.len && f.private_lead[i];
 }
 
 // Sets the flags emit_node needs on f's nodes. The HAS_ROTATE / HAS_DEFER

@@ -538,6 +538,165 @@ bool make_c(Run *r, program.File *root, str.Buf *c) {
     return ok;
 }
 
+// The first file of f's module (a folder module: its first file; else f).
+program.File *group_head(program.File *f) {
+    return f.parts ? (*f.parts)[0] : f;
+}
+
+// Marks into need the modules (their first files) that f's module imports,
+// directly or not.
+void mark_imports(program.File *f, [program.File *]list.List *need) {
+    program.File *one[1] = {f};
+    program.File *files[..] = one[0..1];
+    if (f.parts) files = *f.parts;
+    for (size_t i = 0; i < files.len; i++) {
+        for (size_t k = 0; k < files[i].imports.len; k++) {
+            program.File *m = group_head(files[i].imports[k].module);
+            bool had = false;
+            for (size_t j = 0; j < need.len && !had; j++) had = (*need)[j] == m;
+            if (had) continue;
+            need.push(m);
+            mark_imports(m, need);
+        }
+    }
+}
+
+// One unit of the program's C: unit's module (or the main file) in full,
+// with every version it uses; the declarations of what it imports
+// (directly or not); nothing else: its C depends on those alone (a
+// cache can keep its object).
+bool make_unit(Run *r, program.File *unit, str.Buf *c) {
+    emit.forget_written();
+    emit.set_unit_build(true);
+    defer emit.set_unit_build(false);
+    str.Buf prelude = {};
+    defer prelude.free();
+    emit.emit_prelude(r.prog.order, &prelude);
+    [program.File *]list.List need = {};
+    defer need.free();
+    program.File *head = group_head(unit);
+    // the main unit: every file with no #module (plain C names: one unit)
+    bool main_unit = !head.module.len;
+    for (size_t i = 0; i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i];
+        if (f == head || (main_unit && !f.module.len)) mark_imports(f, &need);
+    }
+    str.Buf body = {};
+    defer body.free();
+    bool uses_rotate = false;
+    bool ok = true;
+    // the declarations of what it imports first (in the program's order),
+    // then its own C
+    for (size_t i = 0; ok && i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i];
+        if (f.parts && f != (*f.parts)[0]) continue;
+        program.File *one[1] = {f};
+        program.File *group[..] = one[0..1];
+        if (f.parts) group = *f.parts;
+        bool needed = false;
+        for (size_t j = 0; j < need.len && !needed; j++) needed = need[j] == f;
+        bool own_file = f == head || (main_unit && !f.module.len);
+        if (needed && !own_file) ok = emit.emit_declarations(&r.prog, group, &body, &uses_rotate);
+    }
+    for (size_t i = 0; ok && i < r.prog.order.len; i++) {    // then its own C
+        program.File *f = r.prog.order[i];
+        if (f.parts && f != (*f.parts)[0]) continue;
+        if (f != head && !(main_unit && !f.module.len)) continue;
+        program.File *one[1] = {f};
+        program.File *own[..] = one[0..1];
+        if (f.parts) own = *f.parts;
+        ok = emit.emit_files(&r.prog, own, &body, &uses_rotate, true);
+    }
+    if (ok) {
+        c.add(prelude);
+        c.add(str.from_c(program.BUILTIN_INCLUDES));
+        if (r.prog.checks) {
+            c.add("#include <stdio.h>\n#include <stdlib.h>\n");
+            emit.check_helpers(c);
+        }
+        c.add("#if defined(__GNUC__) || defined(__clang__)\n"
+              "#define CL_UNUSED_ __attribute__((unused))\n"
+              "#else\n#define CL_UNUSED_\n#endif\n");
+        if (uses_rotate) emit.helpers(c);
+        if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
+        c.add(body);
+    }
+    return ok;
+}
+
+// Builds the program from units (make_unit: each module's C apart, then
+// linked): CLC_SPLIT=1 (being made: the cache comes next). 0 if built.
+int build_units(Run *r, str.Str program_path) {
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "cc";
+    str.Buf dir = {};
+    defer dir.free();
+    dir.add(program_path);
+    dir.add(".units");
+    os.make_dir(dir);
+    str.Buf link = {};
+    defer link.free();
+    link.add(str.from_c(cc));
+    link.add(" -o ");
+    os.quote(&link, program_path);
+    bool main_done = false;
+    for (size_t i = 0; i < r.prog.order.len; i++) {
+        program.File *f = r.prog.order[i];
+        if (f.parts && f != (*f.parts)[0]) continue;
+        if (!f.module.len) {                     // (the files with no #module: one unit)
+            if (main_done) continue;
+            main_done = true;
+        }
+        str.Buf uc = {}, path = {}, obj = {}, cmd = {};
+        defer {
+            uc.free();
+            path.free();
+            obj.free();
+            cmd.free();
+        }
+        if (!make_unit(r, f, &uc)) {
+            r.d.print(stderr);
+            return 1;
+        }
+        path.add(dir);
+        char num[32];                            // (files with no #module: no C name)
+        snprintf(num, sizeof num, "/%03zu_", i);
+        path.add(str.from_c(num));
+        if (f.module.len && f.c_module.len) path.add(f.c_module);
+        else path.add("main");
+        obj.add(path);
+        path.add(".c");
+        obj.add(".o");
+        if (!write_file(path, uc)) return 1;
+        cmd.add(str.from_c(cc));
+        if (r.opt) {
+            cmd.push(' ');
+            cmd.add(str.from_c(r.opt));
+        }
+        cmd.add(" -c -o ");
+        os.quote(&cmd, obj);
+        cmd.push(' ');
+        os.quote(&cmd, path);
+        cmd.add(r.cflags);
+        bool gnu = str.contains(platform.facts().macros, "#define __GNUC__ ");
+        if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
+        str.Buf messages = {};                   // (as the one-file build's: notes for generics)
+        defer messages.free();
+        messages.add(path);
+        messages.add(".messages");
+        os.output_to(&cmd, messages);
+        int st = os.system_status(cmd);
+        explain_c_messages(&r.prog, str.c(&messages));
+        remove(str.c(&messages));
+        if (st != 0) return 1;
+        link.push(' ');
+        os.quote(&link, obj);
+    }
+    link.add(r.cflags);
+    if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) link.add(" -lm");
+    return os.system_status(link) == 0 ? 0 : 1;
+}
+
 // A version of a generic, for explain_c_messages.
 struct Copy {
     const char *name;            // max__int
@@ -845,35 +1004,40 @@ int compile(Run *r, int argc, char **argv) {
                 os.quote(&r.cflags, dir);
             }
         }
-        if (platform.facts().msvc) {
-            msvc_command(r, program_path, c_path, &cmd);
+        const char *split = getenv("CLC_SPLIT");
+        if (split && *split == '1' && !platform.facts().msvc) {
+            status = build_units(r, program_path);
         } else {
-            if (r.opt) {
+            if (platform.facts().msvc) {
+                msvc_command(r, program_path, c_path, &cmd);
+            } else {
+                if (r.opt) {
+                    cmd.push(' ');
+                    cmd.add(str.from_c(r.opt));
+                }
+                cmd.add(" -o ");
+                os.quote(&cmd, program_path);
                 cmd.push(' ');
-                cmd.add(str.from_c(r.opt));
+                os.quote(&cmd, c_path);
+                cmd.add(r.cflags);
+                // the math library: part of C's library, separate on some
+                // systems (glibc), so always linked (^^ may call pow, std/vec
+                // sqrt); Microsoft's C library has the math itself
+                if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) cmd.add(" -lm");
             }
-            cmd.add(" -o ");
-            os.quote(&cmd, program_path);
-            cmd.push(' ');
-            os.quote(&cmd, c_path);
-            cmd.add(r.cflags);
-            // the math library: part of C's library, separate on some
-            // systems (glibc), so always linked (^^ may call pow, std/vec
-            // sqrt); Microsoft's C library has the math itself
-            if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) cmd.add(" -lm");
+            // its messages through a file: an error inside a generic's copy
+            // gets a note with the use that made the copy (step 80)
+            bool gnu = !platform.facts().msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
+            if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
+            str.Buf messages = {};
+            defer messages.free();
+            messages.add(c_path);
+            messages.add(".messages");
+            os.output_to(&cmd, messages);
+            status = os.system_status(cmd) == 0 ? 0 : 1;
+            explain_c_messages(&r.prog, str.c(&messages));
+            remove(str.c(&messages));
         }
-        // its messages through a file: an error inside a generic's copy
-        // gets a note with the use that made the copy (step 80)
-        bool gnu = !platform.facts().msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
-        if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
-        str.Buf messages = {};
-        defer messages.free();
-        messages.add(c_path);
-        messages.add(".messages");
-        os.output_to(&cmd, messages);
-        status = os.system_status(cmd) == 0 ? 0 : 1;
-        explain_c_messages(&r.prog, str.c(&messages));
-        remove(str.c(&messages));
 
         if (status == 0 && r.mode == MODE_RUN) {
             // ./foo args...  ("./" so the shell doesn't search PATH)
