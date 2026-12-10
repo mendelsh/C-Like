@@ -17,6 +17,7 @@ make                      # builds build/clc from bootstrap/clc.c (needs a C com
 export PATH=$PWD/build:$PATH
 clc -run hello.c-l        # build with -O2 and run
 make test                 # all of clc's tests
+make test T="std_bc gpu"  # only those whose names have one of the words
 ```
 
 `clc` finds `std/` next to its binary or one folder up (or `CLC_HOME`).
