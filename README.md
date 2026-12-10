@@ -63,7 +63,8 @@ b.set(3);               // receiver: & or * added as needed (b, &b, *pp)
 b $with 3               // operator: 2 parameters infix, 1 prefix ($lsb b)
 ```
 
-- `.` works on pointers too (`p.x` is `p->x`); `->` still works.
+- `.` works on pointers too, through any number of them (`p.x` is `p->x`,
+  `pp.x` is `(*pp)->x`); `->` still works.
 - `l.push(5)` as a statement, with `push` returning its first parameter, is `l = push(l, 5)`.
 - No overloading: one name, one function.
 

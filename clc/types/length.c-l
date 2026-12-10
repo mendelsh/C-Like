@@ -53,7 +53,7 @@ static {
 }
 
 // What kind of length x.len has, x's type t (and r: real(t)): 1 an
-// array's, 2 a pointer to an array's (p.len: . goes through one pointer),
+// array's, 2 a pointer to an array's (p.len),
 // 3 an int[4] a parameter's; 0 none of them (a slice's, a struct's field).
 static int len_kind(const Type *t, const Type *r) {
     if (!r) return 0;
@@ -114,7 +114,7 @@ bool array_len_rewrite(Typer *w, ast.Node *n, Type *xt) {
         len_text(w, xt.len_from, &b);
         b.add("))");
     } else if (r && r.kind == TY_POINTER && !is_function_pointer(r) && !has_param(xt) &&
-               !field_type(pointee(r), "len") && !unknown(pointee(r))) {
+               !field_type(with_depth(r, 0), "len") && !unknown(with_depth(r, 0))) {   // (pp.len: a field)
         char xs[64], msg[400];
         expr_text(w, x, xs, sizeof xs);
         snprintf(msg, sizeof msg, "%s is a pointer: it has no .len (C makes an array parameter "

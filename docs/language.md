@@ -51,9 +51,9 @@ int main(void) {
 
 ## `.` on pointers
 
-`p.x` is `p->x`; `->` still works. Through one pointer only: with
-`point **pp`, `pp.x` is an error (write `(*pp).x`). Receiver calls
-(`pp.f()`) do follow any depth.
+`p.x` is `p->x`, through any number of pointers: with `point **pp`,
+`pp.x` is `(*pp)->x` (as receiver calls `pp.f()` pass `*pp`). `->` still
+works (C's: through exactly one).
 
 ## Arrays: type before the name
 

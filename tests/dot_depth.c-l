@@ -1,0 +1,56 @@
+// "." through any number of pointers, as receiver calls: pp.x is
+// (*pp)->x, ppp.x (**ppp)->x; read, written, ++, &, a field's field, a
+// pointer field after it, a call's result, inside a generic; std/vec's
+// swizzles (one item, several, written) and a list's len through two
+// pointers.
+#import std/vec
+#import std/list
+#include <stdio.h>
+
+struct inner {
+    int y;
+};
+
+struct node {
+    int x;
+    inner in;
+    node *next;
+};
+
+node *first;
+node **get_pp(void) { return &first; }
+
+[T] int sum_x(T **pp) {
+    return pp.x + pp.next.x;
+}
+
+int main(void) {
+    node b = {20, {2}, NULL}, a = {10, {1}, &b};
+    node *p = &a;
+    node **pp = &p;
+    node ***ppp = &pp;
+    printf("%d %d %d\n", p.x, pp.x, ppp.x);
+    pp.x = 11;
+    ppp.x++;
+    int *px = &pp.x;
+    *px += 1;
+    printf("%d %d %d %d\n", a.x, pp.in.y, ppp.next.x, pp.next.in.y);
+    first = &b;
+    printf("%d %d\n", get_pp().x, sum_x(pp));
+
+    vec.vec3 v = {1, 2, 3};
+    vec.vec3 *pv = &v;
+    vec.vec3 **ppv = &pv;
+    vec.vec3 z = ppv.zyx;
+    ppv.xy = (vec.vec2){7, 8};
+    printf("%g %g %g; %g %g %g\n", ppv.x, z.x, z.z, v.x, v.y, ppv.z);
+
+    [int]list.List l = {};
+    l.push(4);
+    l.push(5);
+    [int]list.List *pl = &l;
+    [int]list.List **ppl = &pl;
+    printf("len %zu\n", ppl.len);
+    l.free();
+    return 0;
+}

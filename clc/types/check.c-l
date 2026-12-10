@@ -1153,12 +1153,12 @@ static {
                 Type *lt = array_len_type(w, n, x);      // counts in depth)
                 if (lt) return lt;
             }
-            if (arrow ? d != 1 : d > 1) return t;
+            if (arrow && d != 1) return t;               // (. goes through any number of *)
             size_t at[4], k;
             Type *elem;
             Type *vt = swizzle_member(w, n, x, at, &k, &elem);
             if (vt) return k == 1 ? elem : small_vec(vt, k, elem);   // v.x, v.zyx
-            return field_type(d ? pointee(x) : x, member_name(w, n.name));
+            return field_type(with_depth(x, 0), member_name(w, n.name));
         }
         case ast.INDEX: {
             t = expr_type(w, n.kids[0]);
@@ -1799,8 +1799,8 @@ static {
         if (!vec_loaded() || !swizzle_of(member_name(w, n.name), 4, at)) return NULL;
         bool arrow = text.is_punct(&w.toks[n.op], "->");
         int d = depth(x);
-        if (arrow ? d != 1 : d > 1) return NULL;
-        Type *vt = d ? pointee(x) : x;
+        if (arrow && d != 1) return NULL;
+        Type *vt = with_depth(x, 0);
         size_t count;
         if (!vt || !vec_type(vt, &count, elem)) return NULL;
         *k = swizzle_of(member_name(w, n.name), count, at);
@@ -1818,7 +1818,7 @@ static {
         Type *vt = swizzle_member(w, n, x, at, &k, &elem);
         if (!vt) {
             // v.z with a vec2: letters of a swizzle, past the end
-            Type *t = depth(x) == 1 ? pointee(x) : x;
+            Type *t = with_depth(x, 0);
             size_t count;
             str.Str name = member_name(w, n.name);
             if (t && vec_type(t, &count, &elem) && swizzle_of(name, 4, at)) {
@@ -1958,10 +1958,18 @@ static {
         if (plain) snprintf(fn, sizeof fn, "put%zu", k);
         else snprintf(fn, sizeof fn, number ? "%s_put%zu_n" : "%s_put%zu", name, k);
         Type *ty[2] = {v.args[0], v.args[1]};
-        if (!vec_call_types(w, fn, v, ty[0..2], x.first, b.last, d ? "(" : "(&(")) return true;
+        char open[16] = "(&(";                   // (v: &v; p: p; pp: *pp, ...)
+        if (d) {
+            int o = 0;
+            open[o++] = '(';
+            for (int i = 1; i < d && o < 12; i++) open[o++] = '*';
+            if (d > 1) open[o++] = '(';
+            open[o] = '\0';
+        }
+        if (!vec_call_types(w, fn, v, ty[0..2], x.first, b.last, open)) return true;
         str.Buf mid = {};
         defer mid.free();
-        mid.add(d ? ", " : "), ");
+        mid.add(d == 1 ? ", " : "), ");
         for (size_t i = 0; i < k; i++) {
             char num[24];
             snprintf(num, sizeof num, "%zu, ", at[i]);
@@ -2494,25 +2502,29 @@ static {
         tw_set(w, n.op, set ? "), " : ", ");
     }
 
-    // p.x  ->  p->x  when p is a pointer: "." goes through one pointer.
-    // xt: p's type, if worked out already (or NULL).
+    // p.x  ->  p->x  when p is a pointer; through more: pp.x  ->
+    // (*pp)->x, ppp.x  ->  (**ppp)->x ("." goes through any number of
+    // *, as receiver calls do). xt: p's type, if worked out already (or
+    // NULL).
     void dot_on_pointer(Typer *w, ast.Node *n, Type *xt) {
         if (!text.is_punct(&w.toks[n.op], ".")) return;
         ast.Node *x = n.kids[0];
         // bitset.x is a module name, not a field
         if (x.kind == ast.NAME && str.find_char(w.toks[x.first].text, '.') != str.NONE) return;
-        int d = depth(xt ? xt : expr_type(w, x));
-        if (d == 1) {
-            tw_set(w, n.op, "->");
-        } else if (d > 1) {
-            char xs[64];
-            char msg[300];
-            expr_text(w, x, xs, sizeof xs);
-            str.Str f = member_name(w, n.name);
-            snprintf(msg, sizeof msg, "%s is a pointer to a pointer; . only goes through one "
-                     "pointer (write (*%s).%.*s)", xs, xs, (int)f.len, f.ptr);
-            error_w(w, n.op, msg);
-        }
+        if (!xt) xt = expr_type(w, x);
+        int d = depth(xt);
+        if (d < 1) return;
+        tw_set(w, n.op, "->");
+        if (d == 1) return;
+        size_t at[4], k;
+        Type *elem;
+        if (swizzle_member(w, n, xt, at, &k, &elem) && k > 1) return;   // (pp.zyx: a call, its * added there)
+        str.Buf stars = {};
+        defer stars.free();
+        stars.push('(');
+        for (int i = 1; i < d; i++) stars.push('*');
+        tw_wrap(w, x.first, stars, "");
+        tw_wrap(w, x.last, "", ")");
     }
 
     // max(a, b)  ->  max__int(a, b): T worked out from the arguments.

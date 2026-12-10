@@ -1,7 +1,8 @@
 struct point { int x, y; };
-#define GET_X(q) q.x
+#define LEN(q) q.len
 int main(void) {
-    struct point a = {1, 2}, *p = &a, **pp = &p;
-    return GET_X(a) +
-           GET_X(pp);
+    int a[4] = {0};
+    struct point v = {1, 2}, *p = &v;
+    return (int)LEN(a) +
+           (int)LEN(p);
 }

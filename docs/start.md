@@ -100,8 +100,7 @@ int main(void) {
 6. `defer` belongs right after the acquire; `if (x) defer f();` is an
    error (write `defer if (x) f();`).
 7. Nested functions can't read the outer function's locals.
-8. `.` follows one pointer level for fields (`(*pp).x` for `T **pp`).
-9. Some errors come from the C compiler on the generated C; they point at
+8. Some errors come from the C compiler on the generated C; they point at
    your `.c-l` line. `clc -emit-c` shows the C when in doubt.
 
 More in [language.md#gotchas-and-limits](language.md#gotchas-and-limits).

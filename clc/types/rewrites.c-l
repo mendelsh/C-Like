@@ -1442,6 +1442,10 @@ static {
         if (s.open_ops) return;
         Type *t = expr_type(w, k);
         if (t && real(t).kind == TY_PARAM) s.open_ops = true;   // (T itself: not T *)
+        // p.next.x with p a T *: p.next's type is T's (a pointer or not),
+        // known per version
+        while (k.kind == ast.PAREN && k.kids.len) k = k.kids[0];
+        if (!t && k.kind == ast.MEMBER) s.open_ops = true;
     }
 
     // An operator, ., [ ] whose meaning a T value may change (v * 2, v.x,
