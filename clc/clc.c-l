@@ -58,6 +58,8 @@
 #import load
 #import types
 #import emit
+#import std/sha256
+#import std/thread
 
 enum Mode {
     MODE_BUILD,     // write foo.c and run the C compiler
@@ -445,6 +447,7 @@ struct Run {
     str.Buf msvc_link;           // and after its /link: " /LIBPATH:dir"
     bool msvc_std;               // -std= was given (else /std:c11)
     int prog_args;               // -run: argv[prog_args..] go to the program
+    bool release;                // -release: one C file, the whole program (-O2)
     str.Buf base;                // the path without .c-l (a folder: itself)
     diag.Diags d;
     program.Program prog;
@@ -624,21 +627,107 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
     return ok;
 }
 
-// Builds the program from units (make_unit: each module's C apart, then
-// linked): CLC_SPLIT=1 (being made: the cache comes next). 0 if built.
+// A unit to compile (build_units): its C, its object, its command; or
+// its object already in the cache.
+struct UnitJob {
+    str.Buf c_path;              // its C (a temporary file in the cache)
+    str.Buf obj;                 // its object (in the cache, by its key)
+    str.Buf tmp_obj;             // compiled here first, then renamed to obj
+    str.Buf cmd;
+    str.Buf messages;            // the C compiler's (explained after)
+    bool cached;                 // obj was there: nothing to compile
+    int status;
+};
+
+// The units' compiles, shared by the threads that run them.
+struct UnitPool {
+    [UnitJob]list.List *jobs;
+    size_t next;
+    thread.Mutex m;
+};
+
+void compile_units(UnitPool *pool) {
+    for (;;) {
+        pool.m.lock();
+        size_t i = pool.next++;
+        pool.m.unlock();
+        if (i >= pool.jobs.len) return;
+        UnitJob *j = &(*pool.jobs)[i];
+        if (!j.cached) j.status = os.system_status(j.cmd);
+    }
+}
+
+// s without its words that end in .lib (MSVC's libraries: for the link,
+// not a compile).
+void without_libs(str.Str s, str.Buf *out) {
+    size_t i = 0;
+    while (i < s.len) {
+        size_t start = i;
+        while (i < s.len && s[i] != ' ') i++;
+        str.Str w = s[start..i];
+        if (w.len && !str.ends_with(w, ".lib")) {
+            out.push(' ');
+            out.add(w);
+        }
+        while (i < s.len && s[i] == ' ') i++;
+    }
+}
+
+// Builds the program from units (make_unit: each module's C apart): each
+// unit's object from the cache (CLC_CACHE, ~/.cache/clc: obj/, named by
+// the SHA-256 of its C, the compiler and the flags) or compiled, the
+// missing ones at once on every core, then linked. A module that didn't
+// change isn't compiled again; the program runs as fast (inline and
+// generic code is in each unit; -release: one C file). 0 if built.
 int build_units(Run *r, str.Str program_path) {
+    bool msvc = platform.facts().msvc;
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
     str.Buf dir = {};
     defer dir.free();
-    dir.add(program_path);
-    dir.add(".units");
+    if (platform.cache_dir(&dir)) {
+        dir.add("/obj");
+    } else {                                     // (no cache: next to the program)
+        dir.clear();
+        dir.add(program_path);
+        dir.add(".units");
+    }
     os.make_dir(dir);
-    str.Buf link = {};
-    defer link.free();
-    link.add(str.from_c(cc));
-    link.add(" -o ");
-    os.quote(&link, program_path);
+    // the compile command's start (and what names it: the key's start)
+    str.Buf flags = {};
+    defer flags.free();
+    flags.add(str.from_c(cc));
+    if (msvc) {
+        flags.add(" /nologo");
+        if (!r.msvc_std) flags.add(" /std:c11");
+        if (r.opt) {
+            const char *o = r.opt;
+            flags.add(strcmp(o, "-O0") == 0 ? " /Od" :
+                      strcmp(o, "-O1") == 0 || strcmp(o, "-Os") == 0 ? " /O1" : " /O2");
+        }
+        without_libs(r.msvc_flags, &flags);
+        flags.add(" /c");
+    } else {
+        if (r.opt) {
+            flags.push(' ');
+            flags.add(str.from_c(r.opt));
+        }
+        flags.add(r.cflags);
+        flags.add(" -c");
+    }
+    const char *ext = msvc ? ".obj" : ".o";
+    bool gnu = !msvc && str.contains(platform.facts().macros, "#define __GNUC__ ");
+    [UnitJob]list.List jobs = {};
+    defer {
+        for (size_t k = 0; k < jobs.len; k++) {
+            jobs[k].c_path.free();
+            jobs[k].obj.free();
+            jobs[k].tmp_obj.free();
+            jobs[k].cmd.free();
+            jobs[k].messages.free();
+        }
+        jobs.free();
+    }
     bool main_done = false;
     for (size_t i = 0; i < r.prog.order.len; i++) {
         program.File *f = r.prog.order[i];
@@ -647,53 +736,119 @@ int build_units(Run *r, str.Str program_path) {
             if (main_done) continue;
             main_done = true;
         }
-        str.Buf uc = {}, path = {}, obj = {}, cmd = {};
-        defer {
-            uc.free();
-            path.free();
-            obj.free();
-            cmd.free();
-        }
+        str.Buf uc = {};
+        defer uc.free();
         if (!make_unit(r, f, &uc)) {
             r.d.print(stderr);
             return 1;
         }
-        path.add(dir);
-        char num[32];                            // (files with no #module: no C name)
-        snprintf(num, sizeof num, "/%03zu_", i);
-        path.add(str.from_c(num));
-        if (f.module.len && f.c_module.len) path.add(f.c_module);
-        else path.add("main");
-        obj.add(path);
-        path.add(".c");
-        obj.add(".o");
-        if (!write_file(path, uc)) return 1;
-        cmd.add(str.from_c(cc));
-        if (r.opt) {
-            cmd.push(' ');
-            cmd.add(str.from_c(r.opt));
+        // its key: the compiler, the flags, the C
+        sha256.Ctx h;
+        sha256.init(&h);
+        sha256.update(&h, ((const uint8_t *)platform.facts().key.ptr)[0..platform.facts().key.len]);
+        sha256.update(&h, ((const uint8_t *)flags.ptr)[0..flags.len]);
+        sha256.update(&h, ((const uint8_t *)uc.ptr)[0..uc.len]);
+        uint8_t digest[32];
+        sha256.final(&h, digest);
+        char hex[40];
+        for (int k = 0; k < 16; k++) snprintf(hex + 2 * k, 3, "%02x", digest[k]);
+        UnitJob j = {};
+        j.obj.add(dir);
+        j.obj.push('/');
+        j.obj.add(str.from_c(hex));
+        j.obj.add(str.from_c(ext));
+        FILE *had = fopen(str.c(&j.obj), "rb");
+        if (had) {
+            fclose(had);
+            j.cached = true;
+            jobs.push(j);
+            continue;
         }
-        cmd.add(" -c -o ");
-        os.quote(&cmd, obj);
-        cmd.push(' ');
-        os.quote(&cmd, path);
-        cmd.add(r.cflags);
-        bool gnu = str.contains(platform.facts().macros, "#define __GNUC__ ");
-        if (gnu && os.errors_on_terminal()) cmd.add(" -fdiagnostics-color=always");
-        str.Buf messages = {};                   // (as the one-file build's: notes for generics)
-        defer messages.free();
-        messages.add(path);
-        messages.add(".messages");
-        os.output_to(&cmd, messages);
-        int st = os.system_status(cmd);
-        explain_c_messages(&r.prog, str.c(&messages));
-        remove(str.c(&messages));
-        if (st != 0) return 1;
-        link.push(' ');
-        os.quote(&link, obj);
+        char tmp[64];                            // (this run's: renamed once compiled)
+        snprintf(tmp, sizeof tmp, "/%s.%d", hex, os.pid());
+        j.c_path.add(dir);
+        j.c_path.add(str.from_c(tmp));
+        j.c_path.add(".c");
+        j.tmp_obj.add(dir);
+        j.tmp_obj.add(str.from_c(tmp));
+        j.tmp_obj.add(str.from_c(ext));
+        if (!write_file(j.c_path, uc)) return 1;
+        j.cmd.add(flags);
+        str.Buf a = {};
+        defer a.free();
+        if (msvc) {
+            a.add("/Fo:");
+            a.add(j.tmp_obj);
+            j.cmd.push(' ');
+            os.quote(&j.cmd, a);
+        } else {
+            j.cmd.add(" -o ");
+            os.quote(&j.cmd, j.tmp_obj);
+        }
+        j.cmd.push(' ');
+        os.quote(&j.cmd, j.c_path);
+        if (gnu && os.errors_on_terminal()) j.cmd.add(" -fdiagnostics-color=always");
+        j.messages.add(j.c_path);
+        j.messages.add(".messages");
+        os.output_to(&j.cmd, j.messages);
+        jobs.push(j);
     }
-    link.add(r.cflags);
-    if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) link.add(" -lm");
+    // the missing ones compiled at once (each a C compiler of its own)
+    UnitPool pool = {&jobs, 0, {}};
+    size_t n = (size_t)thread.cpus();
+    if (n < 1) n = 1;
+    if (n > 32) n = 32;
+    thread.Thread ts[32];
+    for (size_t k = 1; k < n; k++) ts[k] = thread.start(compile_units, &pool);
+    compile_units(&pool);
+    for (size_t k = 1; k < n; k++) {
+        if (ts[k].ok) ts[k].join();
+    }
+    bool ok = true;
+    for (size_t k = 0; k < jobs.len; k++) {
+        UnitJob *j = &jobs[k];
+        if (j.cached) continue;
+        explain_c_messages(&r.prog, str.c(&j.messages));
+        remove(str.c(&j.messages));
+        remove(str.c(&j.c_path));
+        if (j.status != 0) {
+            remove(str.c(&j.tmp_obj));
+            ok = false;
+        } else if (!os.replace_file(j.tmp_obj, j.obj)) {   // (another build may have put it there)
+            remove(str.c(&j.tmp_obj));
+        }
+    }
+    if (!ok) return 1;
+    // linked
+    str.Buf link = {};
+    defer link.free();
+    link.add(str.from_c(cc));
+    if (msvc) {
+        link.add(" /nologo");
+        str.Buf a = {};
+        defer a.free();
+        a.add("/Fe:");
+        a.add(program_path);
+        link.push(' ');
+        os.quote(&link, a);
+    } else {
+        link.add(" -o ");
+        os.quote(&link, program_path);
+    }
+    for (size_t k = 0; k < jobs.len; k++) {
+        link.push(' ');
+        os.quote(&link, jobs[k].obj);
+    }
+    if (msvc) {
+        link.add(r.msvc_flags);                  // (its libraries; /MT: the same C library)
+        if (r.msvc_link.len) {
+            link.add(" /link");
+            link.add(r.msvc_link);
+        }
+    } else {
+        link.add(r.cflags);
+        if (!platform.facts().msvc_lib && !str.contains(r.cflags, " -lm")) link.add(" -lm");
+    }
     return os.system_status(link) == 0 ? 0 : 1;
 }
 
@@ -1004,8 +1159,10 @@ int compile(Run *r, int argc, char **argv) {
                 os.quote(&r.cflags, dir);
             }
         }
+        // modules apart, cached (build_units), unless -release (one C file:
+        // every call can inline) or CLC_SPLIT=0
         const char *split = getenv("CLC_SPLIT");
-        if (split && *split == '1' && !platform.facts().msvc) {
+        if (!r.release && !(split && *split == '0')) {
             status = build_units(r, program_path);
         } else {
             if (platform.facts().msvc) {
@@ -1078,6 +1235,10 @@ int main(int argc, char **argv) {
         if (strcmp(arg, "-facts") == 0) {
             platform.print(platform.facts(), stdout);
             return 0;
+        }
+        if (strcmp(arg, "-release") == 0) {
+            r.release = true;
+            continue;
         }
         if (strcmp(arg, "-run") == 0) {
             r.mode = MODE_RUN;
