@@ -1,0 +1,76 @@
+// std/ktx: KTX2 files written and read back. A 37 x 29 picture's BC7
+// levels (bc.mipmapped: 6 of them, down to 1 x 1) saved, loaded: the same
+// bytes; the file as KTX2 has it (its identifier, vkFormat, typeSize 1,
+// faceCount 1, 6 levels, the smallest level first in the file, each at a
+// multiple of 16, the DFD's size and color model). An R8 one (pixels, a
+// byte each). What it won't read: not KTX2, supercompressed, a level cut short.
+#import std/ktx
+#import std/bc
+#import std/file
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+uint32_t get32(const char *p) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+int main(void) {
+    enum { W = 37, H = 29 };
+    static uint32_t px[W * H];
+    for (int i = 0; i < W * H; i++) px[i] = (uint32_t)(i * 2654435761u) | 0xff000000u;
+    size_t at[17];
+    int n = 0;
+    uint8_t all[..] = bc.mipmapped(px, W, H, bc.BC7, true, at, &n);
+    defer mem.free(all.ptr);
+    const uint8_t[16][..] levels;
+    for (int k = 0; k < n; k++) levels[k] = all[at[k]..at[k + 1]];
+    printf("levels: %d (6), level 5 %zu bytes (16: one block)\n", n, levels[5].len);
+    printf("saved: %d\n", ktx.save("build/std_ktx.ktx2", ktx.BC7_SRGB, W, H, levels[0..n]));
+    ktx.Texture t = ktx.load("build/std_ktx.ktx2");
+    defer t.free();
+    bool same = t.levels == n;
+    for (int k = 0; k < n && same; k++) same = t.level[k].len == levels[k].len && !memcmp(t.level[k].ptr, levels[k].ptr, levels[k].len);
+    printf("loaded: %u x %u, format %d (%d), %d levels, the same bytes %d\n", t.w, t.h, t.format, ktx.BC7_SRGB,
+           t.levels, same);
+    char raw[..] = file.read_all("build/std_ktx.ktx2");
+    defer mem.free(raw.ptr);
+    const uint8_t magic[12] = {0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A};
+    bool smallest_first = true, aligned = true;
+    for (int k = 0; k < n; k++) {
+        uint32_t off = get32(raw.ptr + 80 + 24 * k);
+        aligned = aligned && off % 16 == 0;
+        if (k) smallest_first = smallest_first && off < get32(raw.ptr + 80 + 24 * (k - 1));
+    }
+    uint32_t dfd_at = get32(raw.ptr + 48);
+    printf("file: KTX2 %d, vkFormat %u, typeSize %u, faceCount %u, levels %u, smallest first %d, at 16s %d\n",
+           !memcmp(raw.ptr, magic, 12), get32(raw.ptr + 12), get32(raw.ptr + 16), get32(raw.ptr + 36),
+           get32(raw.ptr + 40), smallest_first, aligned);
+    printf("DFD: %u bytes (44), dfdByteLength %u (44), version 2, 40 bytes: %#x, model %u (134), sRGB %u (2)\n",
+           get32(raw.ptr + dfd_at), get32(raw.ptr + 52), get32(raw.ptr + dfd_at + 8),
+           get32(raw.ptr + dfd_at + 12) & 255, get32(raw.ptr + dfd_at + 12) >> 16 & 255);
+    // R8: a byte a pixel
+    uint8_t reds[6] = {10, 20, 30, 40, 50, 60}, red1[1] = {35};
+    const uint8_t[2][..] rl = {reds[0..6], red1[0..1]};
+    ktx.save("build/std_ktx_r8.ktx2", ktx.R8, 3, 2, rl[0..1]);
+    ktx.Texture r = ktx.load("build/std_ktx_r8.ktx2");
+    printf("R8: %u x %u, %d level, %u %u\n", r.w, r.h, r.levels, r.level[0][0], r.level[0][5]);
+    r.free();
+    printf("R8, two levels where 3 x 2 has a 1 x 1: %d\n", ktx.save("build/std_ktx_r8.ktx2", ktx.R8, 3, 2, rl[0..2]));
+    printf("a level the wrong size: %d (%s)\n", ktx.save("build/std_ktx_x.ktx2", ktx.R8, 4, 2, rl[0..1]), ktx.why());
+    // what it won't read
+    uint8_t junk[100] = {};
+    printf("not KTX2: %d (%s)\n", ktx.read(junk).levels, ktx.why());
+    uint8_t *copy = mem.alloc(raw.len);
+    defer mem.free(copy);
+    memcpy(copy, raw.ptr, raw.len);
+    copy[44] = 2;                                // (supercompression: Zstandard)
+    printf("supercompressed: %d (%s)\n", ktx.read(copy[0..raw.len]).levels, ktx.why());
+    copy[44] = 0;
+    printf("cut short: %d (%s)\n", ktx.read(copy[0..raw.len - 100]).levels, ktx.why());
+    remove("build/std_ktx.ktx2");
+    remove("build/std_ktx_r8.ktx2");
+    return 0;
+}

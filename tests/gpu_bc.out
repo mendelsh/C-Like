@@ -6,9 +6,13 @@ BC7: drawn 1, as decoded (within 3): 1, format_of 1
 BC7_SRGB: drawn 1, as decoded (within 3): 1, format_of 1
 BC1 mipmapped, an eighth: drawn 1, its level 3 (within 3): 1
 BC7's 64 shapes: mode 1 with its shape 64 of 64, drawn = decoded 1
+texture_levels BC7: 1 levels 6, whole = level 0 1, an eighth = level 3 1
+texture_levels R8: 0xff00000a 0xff00003c (0xff00000a 0xff00003c); a level the wrong size: 0
 BC1: drawn 1, as decoded (within 3): 1, format_of 1
 BC1_SRGB: drawn 1, as decoded (within 3): 1, format_of 1
 BC4: drawn 1, as decoded (within 3): 1, format_of 1
 BC5: drawn 1, as decoded (within 3): 1, format_of 1
 BC7: drawn 1, as decoded (within 3): 1, format_of 1
 BC7_SRGB: drawn 1, as decoded (within 3): 1, format_of 1
+texture_levels BC7: 1 levels 6, whole = level 0 1, an eighth = level 3 1
+texture_levels R8: 0xff00000a 0xff00003c (0xff00000a 0xff00003c); a level the wrong size: 0

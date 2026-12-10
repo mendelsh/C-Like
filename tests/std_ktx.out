@@ -1,0 +1,11 @@
+levels: 6 (6), level 5 16 bytes (16: one block)
+saved: 1
+loaded: 37 x 29, format 146 (146), 6 levels, the same bytes 1
+file: KTX2 1, vkFormat 146, typeSize 1, faceCount 1, levels 6, smallest first 1, at 16s 1
+DFD: 44 bytes (44), dfdByteLength 44 (44), version 2, 40 bytes: 0x280002, model 134 (134), sRGB 2 (2)
+R8: 3 x 2, 1 level, 10 60
+R8, two levels where 3 x 2 has a 1 x 1: 1
+a level the wrong size: 0 (ktx.save: a level isn't its size)
+not KTX2: 0 (ktx: not a KTX2 file)
+supercompressed: 0 (ktx: supercompressed (Basis Universal, Zstandard, ...): std/ktx doesn't read it)
+cut short: 0 (ktx: a level's bytes aren't its size, or past the file's end)

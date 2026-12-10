@@ -1068,3 +1068,51 @@ void half(const uint32_t px[..], size_t w, size_t h, uint32_t out[..], bool srgb
         }
     }
 }
+
+// px (w x h) and each mipmap level below it (each half the one before,
+// down to 1 x 1: bc.half; srgb as there), each encoded in format, one
+// after another in one block (free it: mem.free(r.ptr)): level k from
+// at[k] to at[k + 1], *levels of them (at most 16). ptr NULL if it can't
+// be (no memory; format or the sizes not encode's).
+uint8_t[..] mipmapped(const uint32_t px[..], size_t w, size_t h, int format, bool srgb, size_t at[17],
+                      int *levels) {
+    uint8_t r[..] = {};
+    *levels = 0;
+    if (!block_bytes(format) || !w || !h || px.len < w * h) return r;
+    int n = 1;
+    size_t total = bytes(format, w, h);
+    at[0] = 0;
+    for (size_t lw = w, lh = h; (lw > 1 || lh > 1) && n < 16; n++) {
+        lw = lw > 1 ? lw / 2 : 1;
+        lh = lh > 1 ? lh / 2 : 1;
+        total += bytes(format, lw, lh);
+    }
+    uint8_t *out = mem.alloc(total);
+    uint32_t *a = mem.alloc((w / 2 + 1) * (h / 2 + 1)), *b = mem.alloc((w / 2 + 1) * (h / 2 + 1));
+    defer mem.free(a);
+    defer mem.free(b);
+    if (!out || !a || !b) {
+        mem.free(out);
+        return r;
+    }
+    const uint32_t *from = px.ptr;
+    size_t lw = w, lh = h, put = 0;
+    for (int k = 0; k < n; k++) {
+        if (k) {                                 // (the next level: the one before halved)
+            size_t nw = lw > 1 ? lw / 2 : 1, nh = lh > 1 ? lh / 2 : 1;
+            uint32_t *to = from == a ? b : a;
+            half(from[0..lw * lh], lw, lh, to[0..nw * nh], srgb);
+            from = to;
+            lw = nw;
+            lh = nh;
+        }
+        size_t nb = bytes(format, lw, lh);
+        encode(from[0..lw * lh], lw, lh, format, out[put..put + nb]);
+        at[k] = put;
+        put += nb;
+    }
+    at[n] = put;
+    *levels = n;
+    r = out[0..total];
+    return r;
+}

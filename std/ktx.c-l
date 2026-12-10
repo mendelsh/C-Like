@@ -1,0 +1,262 @@
+// std/ktx: KTX2 files (Khronos' texture container): a texture's mipmap
+// levels as the GPU keeps them (compressed BCn or plain pixels), read or
+// written. No GPU here (std/gpu: gpu.texture_levels(...) takes t.level);
+// std/gfx/model keeps its compressed textures in them (Settings.cache).
+//
+//     #import std/ktx
+//
+//     ktx.Texture t = ktx.load("rock.ktx2");     // t.levels 0: ktx.why()
+//     defer t.free();
+//     gpu.Texture g = gpu.texture_levels(gpu.BC7_SRGB, t.w, t.h, t.level[0..t.levels]);
+//
+//     ktx.save("rock.ktx2", ktx.BC7_SRGB, w, h, levels);   // levels[k]: level k's bytes
+//
+// Formats: Vulkan's numbers (a KTX2 file's vkFormat): ktx.RGBA8, SRGB8,
+// R8, RG8 (pixels: 4, 4, 1, 2 bytes, rows from the top, no padding),
+// BC1, BC1_SRGB, BC4, BC5, BC7, BC7_SRGB (4 x 4 blocks of 8 or 16 bytes:
+// std/bc's). A 2D texture only (no arrays, cube maps, depth), no
+// supercompression (Basis Universal, Zstandard): load says so. Level k is
+// w >> k by h >> k (at least 1), largest first in t.level (the file keeps
+// them smallest first, each aligned; save does that).
+#module ktx
+
+#import std/file
+#import std/mem
+#include <stdio.h>
+#include <string.h>
+
+enum Format { R8 = 9, RG8 = 16, RGBA8 = 37, SRGB8 = 43, BC1 = 133, BC1_SRGB = 134, BC4 = 139, BC5 = 141,
+              BC7 = 145, BC7_SRGB = 146 };
+
+// A texture from a file (load: its bytes its own; read: the caller's).
+struct Texture {
+    int format;                  // Vulkan's (ktx.BC7, ...)
+    uint32_t w, h;               // level 0's size
+    int levels;                  // 1 .. 16 (0: not read, ktx.why() says why)
+    const uint8_t[16][..] level; // each level's bytes, level 0 (the largest) first
+    uint8_t *own;                // (load's: the file's bytes)
+};
+
+static {
+
+    char why_text[200];
+
+    bool fail(const char *what) {
+        snprintf(why_text, sizeof why_text, "%s", what);
+        return false;
+    }
+
+    const uint8_t magic[12] = {0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A};
+
+    // A format's block: its bytes (0: not one of ours), and 4 x 4 or a pixel.
+    int block_bytes(int format) {
+        switch (format) {
+        case R8: return 1;
+        case RG8: return 2;
+        case RGBA8:
+        case SRGB8: return 4;
+        case BC1:
+        case BC1_SRGB:
+        case BC4: return 8;
+        case BC5:
+        case BC7:
+        case BC7_SRGB: return 16;
+        default: return 0;
+        }
+    }
+
+    bool blocks(int format) { return format >= BC1; }
+
+    uint32_t get32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+    uint64_t get64(const uint8_t *p) { return get32(p) | (uint64_t)get32(p + 4) << 32; }
+
+    void put32(uint8_t *p, uint32_t v) {
+        for (int k = 0; k < 4; k++) p[k] = (uint8_t)(v >> (8 * k));
+    }
+
+    void put64(uint8_t *p, uint64_t v) {
+        put32(p, (uint32_t)v);
+        put32(p + 4, (uint32_t)(v >> 32));
+    }
+
+    // The format's Data Format Descriptor (the Khronos Data Format spec's
+    // basic block: its color model, transfer, block size and samples),
+    // into out (at most 92 bytes); its bytes.
+    size_t dfd(int format, uint8_t *out) {
+        bool srgb = format == SRGB8 || format == BC1_SRGB || format == BC7_SRGB;
+        // each sample: bit offset, bits, channel id (| 0x10: linear), lower, upper
+        uint32_t s[4][5];
+        int n = 0, model = 1, bytes = block_bytes(format);   // (model 1: RGBSDA)
+        if (!blocks(format)) {
+            int ch = format == R8 ? 1 : format == RG8 ? 2 : 4;
+            for (int k = 0; k < ch; k++) {
+                uint32_t id = k == 3 ? 15u | (srgb ? 0x10u : 0) : (uint32_t)k;   // (alpha: 15; sRGB's linear)
+                uint32_t one[5] = {(uint32_t)k * 8, 8, id, 0, 255};
+                mem.copy(s[n++], one, 5);
+            }
+        } else if (format == BC5) {              // (two 64-bit halves: red, green)
+            model = 132;
+            uint32_t r[5] = {0, 64, 0, 0, 0xFFFFFFFFu}, g[5] = {64, 64, 1, 0, 0xFFFFFFFFu};
+            mem.copy(s[n++], r, 5);
+            mem.copy(s[n++], g, 5);
+        } else {
+            model = format == BC4 ? 131 : format == BC7 || format == BC7_SRGB ? 134 : 128;
+            uint32_t id = model == 128 ? 1 : 0;  // (BC1 with alpha: ALPHAPRESENT; BC4 DATA; BC7 COLOR)
+            uint32_t one[5] = {0, (uint32_t)bytes * 8, id, 0, 0xFFFFFFFFu};
+            mem.copy(s[n++], one, 5);
+        }
+        size_t block = 24 + 16 * (size_t)n;
+        mem.set_bytes(out, 0, 4 + block);
+        put32(out, (uint32_t)(4 + block));       // (dfdTotalSize)
+        uint8_t *b = out + 4;
+        put32(b, 0);                             // vendor 0, type 0: the basic block
+        put32(b + 4, 2 | (uint32_t)block << 16); // version 2, its size
+        put32(b + 8, (uint32_t)model | 1u << 8 | (srgb ? 2u : 1u) << 16);   // BT.709, sRGB / linear, straight alpha
+        put32(b + 12, blocks(format) ? 3u | 3u << 8 : 0);   // 4 x 4 (stored less one) or 1 x 1
+        b[16] = (uint8_t)bytes;                  // bytesPlane0
+        for (int i = 0; i < n; i++) {
+            uint8_t *p = b + 24 + 16 * i;
+            put32(p, s[i][0] | (s[i][1] - 1) << 16 | s[i][2] << 24);
+            put32(p + 8, s[i][3]);
+            put32(p + 12, s[i][4]);
+        }
+        return 4 + block;
+    }
+
+}
+
+// Why the last load / read / save failed.
+const char *why(void) {
+    return why_text;
+}
+
+// The bytes of a w x h level of format (0: not a format of std/ktx's).
+size_t level_bytes(int format, size_t w, size_t h) {
+    size_t b = (size_t)block_bytes(format);
+    return blocks(format) ? (w + 3) / 4 * ((h + 3) / 4) * b : w * h * b;
+}
+
+// A KTX2 file's bytes as a texture (its levels in bytes: keep them while
+// t is used). t.levels 0 if it isn't one std/ktx reads (ktx.why()).
+Texture read(const uint8_t bytes[..]) {
+    Texture t = {};
+    why_text[0] = '\0';
+    const uint8_t *p = bytes.ptr;
+    if (bytes.len < 80 || memcmp(p, magic, 12) != 0) {
+        fail("ktx: not a KTX2 file");
+        return t;
+    }
+    uint32_t format = get32(p + 12), w = get32(p + 20), h = get32(p + 24), depth = get32(p + 28);
+    uint32_t layers = get32(p + 32), faces = get32(p + 36), levels = get32(p + 40), super = get32(p + 44);
+    if (!block_bytes((int)format)) {
+        snprintf(why_text, sizeof why_text, "ktx: its format (vkFormat %u) isn't one std/ktx reads", format);
+        return t;
+    }
+    if (super) {
+        fail("ktx: supercompressed (Basis Universal, Zstandard, ...): std/ktx doesn't read it");
+        return t;
+    }
+    if (!w || !h || depth || layers || faces != 1) {
+        fail("ktx: not a 2D texture (an array, a cube map, 3D)");
+        return t;
+    }
+    if (!levels) levels = 1;
+    if (levels > 16 || bytes.len < 80 + 24 * (size_t)levels) {
+        fail("ktx: more than 16 levels, or cut short");
+        return t;
+    }
+    for (uint32_t k = 0; k < levels; k++) {
+        uint64_t at = get64(p + 80 + 24 * k), len = get64(p + 88 + 24 * k);
+        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        if (len != level_bytes((int)format, lw, lh) || at > bytes.len || len > bytes.len - at) {
+            fail("ktx: a level's bytes aren't its size, or past the file's end");
+            return t;
+        }
+        t.level[k] = bytes[(size_t)at..(size_t)(at + len)];
+    }
+    t.format = (int)format;
+    t.w = w;
+    t.h = h;
+    t.levels = (int)levels;
+    return t;
+}
+
+// The KTX2 file at path, read (t.free() frees it). t.levels 0 if it
+// can't be (ktx.why()).
+Texture load(const char path[..]) {
+    char data[..] = file.read_all(path);
+    if (!data.ptr) {
+        Texture t = {};
+        snprintf(why_text, sizeof why_text, "ktx: can't read %.*s", (int)(path.len < 150 ? path.len : 150), path.ptr);
+        return t;
+    }
+    Texture t = read(((const uint8_t *)data.ptr)[0..data.len]);
+    if (!t.levels) {
+        mem.free(data.ptr);
+        return t;
+    }
+    t.own = (uint8_t *)data.ptr;
+    return t;
+}
+
+void free(Texture *t) {
+    mem.free(t.own);
+    *t = (Texture){};
+}
+
+// levels (level 0, w x h, first; each the next half size, at least 1)
+// in format as a KTX2 file at path (made or replaced). false if a level
+// isn't its size, or the file can't be written (ktx.why()).
+bool save(const char path[..], int format, size_t w, size_t h, const uint8_t levels[..][..]) {
+    why_text[0] = '\0';
+    size_t n = levels.len;
+    if (!block_bytes(format) || !w || !h || !n || n > 16) return fail("ktx.save: its format, size or levels");
+    for (size_t k = 0; k < n; k++) {
+        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        if (levels[k].len != level_bytes(format, lw, lh)) return fail("ktx.save: a level isn't its size");
+    }
+    // header, level index, DFD, key / value data (KTXwriter), then the levels: the smallest first,
+    // each at a multiple of its block's bytes and 4
+    uint8_t desc[96];
+    size_t dfd_at = 80 + 24 * n, dfd_len = dfd(format, desc);
+    const char key[] = "KTXwriter", value[] = "c-like std/ktx";
+    size_t kv = sizeof key + sizeof value, kvd_at = dfd_at + dfd_len, kvd_len = (4 + kv + 3) / 4 * 4;
+    size_t align = blocks(format) ? (size_t)block_bytes(format) : 4;
+    size_t end = kvd_at + kvd_len, at[16];
+    for (size_t k = n; k-- > 0;) {
+        end = (end + align - 1) / align * align;
+        at[k] = end;
+        end += levels[k].len;
+    }
+    uint8_t *out = mem.zero(end);
+    if (!out) return fail("ktx.save: no memory");
+    defer mem.free(out);
+    memcpy(out, magic, 12);
+    put32(out + 12, (uint32_t)format);
+    put32(out + 16, 1);                          // typeSize: 1 (8-bit, blocks)
+    put32(out + 20, (uint32_t)w);
+    put32(out + 24, (uint32_t)h);
+    put32(out + 36, 1);                          // faceCount (depth, layers: 0)
+    put32(out + 40, (uint32_t)n);
+    put32(out + 48, (uint32_t)dfd_at);
+    put32(out + 52, (uint32_t)dfd_len);
+    put32(out + 56, (uint32_t)kvd_at);
+    put32(out + 60, (uint32_t)kvd_len);
+    for (size_t k = 0; k < n; k++) {
+        put64(out + 80 + 24 * k, at[k]);
+        put64(out + 88 + 24 * k, levels[k].len);
+        put64(out + 96 + 24 * k, levels[k].len);
+        memcpy(out + at[k], levels[k].ptr, levels[k].len);
+    }
+    memcpy(out + dfd_at, desc, dfd_len);
+    put32(out + kvd_at, (uint32_t)kv);
+    memcpy(out + kvd_at + 4, key, sizeof key);
+    memcpy(out + kvd_at + 4 + sizeof key, value, sizeof value);
+    if (!file.write_all(path, ((const char *)out)[0..end])) {
+        snprintf(why_text, sizeof why_text, "ktx.save: can't write %.*s", (int)(path.len < 150 ? path.len : 150),
+                 path.ptr);
+        return false;
+    }
+    return true;
+}

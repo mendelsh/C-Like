@@ -52,6 +52,12 @@ static {
         VkImageView view;
         uint32_t w, h;
         uint32_t *px;
+        // texture_levels' compressed level 0 (blocks_format: a Format), made
+        // px at the first gpu.sample on the CPU (a quarter of px's memory
+        // till then; decoding a big one takes a while)
+        uint8_t *blocks;
+        size_t blocks_len;
+        int blocks_format;
         bool used;
         // a target (gpu.target): its format, framebuffers (without and with
         // a depth), its depth (made at the first draw with one)
@@ -220,6 +226,7 @@ static {
             Tex *x = &texs[i];
             if (alive && x.used) tex_free(x);
             mem.free(x.px);
+            mem.free(x.blocks);
         }
         texs = list.free(texs);
         for (int k = 0; k < SAMPLER_MODES; k++) {
@@ -270,19 +277,54 @@ static {
         return format == FORMAT_R8 ? 1 : format == FORMAT_RG8 ? 2 : 4;
     }
 
-    // x's pixels (x.px) as its format has them on the GPU, into out
-    // (pixel_bytes a pixel).
-    void pack(const Tex *x, void *out) {
-        size_t n = (size_t)x.w * x.h, b = pixel_bytes(x.format);
+    // n pixels px as format (Vulkan's, not compressed) has them on the
+    // GPU, into out (pixel_bytes a pixel).
+    void pack_px(int format, const uint32_t *px, size_t n, void *out) {
+        size_t b = pixel_bytes(format);
         if (b == 4) {
-            mem.copy_bytes(out, x.px, n * 4);
+            mem.copy_bytes(out, px, n * 4);
             return;
         }
         uint8_t *o = out;
         for (size_t i = 0; i < n; i++) {
-            o[i * b] = (uint8_t)(x.px[i] & 255);
-            if (b == 2) o[i * b + 1] = (uint8_t)(x.px[i] >> 8 & 255);
+            o[i * b] = (uint8_t)(px[i] & 255);
+            if (b == 2) o[i * b + 1] = (uint8_t)(px[i] >> 8 & 255);
         }
+    }
+
+    // x's pixels here (x.px; from its blocks the first time: decoded);
+    // NULL if it has none (a target), or no memory.
+    uint32_t *px_of(Tex *x) {
+        if (x.px || !x.blocks) return x.px;
+        uint32_t *px = mem.alloc((size_t)x.w * x.h);
+        if (!px || !unpack(x.blocks_format, x.blocks[0..x.blocks_len], x.w, x.h, px)) {
+            mem.free(px);
+            return NULL;
+        }
+        x.px = px;
+        mem.free(x.blocks);
+        x.blocks = NULL;
+        return px;
+    }
+
+    // x's pixels (x.px) as its format has them on the GPU, into out.
+    void pack(const Tex *x, void *out) {
+        pack_px(x.format, x.px, (size_t)x.w * x.h, out);
+    }
+
+    // Level bytes as given (format: a Format, w x h) as pixels into px:
+    // compressed ones decoded (std/bc), 1 and 2 channels widened.
+    bool unpack(int format, const uint8_t level[..], size_t w, size_t h, uint32_t *px) {
+        int f = format == BC1 || format == BC1_SRGB ? bc.BC1 : format == BC4 ? bc.BC4 : format == BC5 ? bc.BC5 :
+                format == BC7 || format == BC7_SRGB ? bc.BC7 : 0;
+        if (f) return bc.decode(level, w, h, f, px[0..w * h]);
+        size_t b = format == R8 ? 1 : format == RG8 ? 2 : 4;
+        for (size_t i = 0; i < w * h; i++) {
+            const uint8_t *q = level.ptr + i * b;
+            px[i] = b == 4 ? (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24 :
+                    (uint32_t)q[0] | (b == 2 ? (uint32_t)q[1] << 8 : 0) | 0xff000000u;
+        }
+        return true;
     }
 
     // A whole number below v (or v).
@@ -620,7 +662,7 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
 Texture mipmap(Texture t) {
     why_text[0] = '\0';
     Tex *x = tex_of(&t);
-    if (!x || x.target || x.levels > 1 || !x.px) return t;
+    if (!x || x.target || x.levels > 1 || !px_of(x)) return t;
     uint32_t levels = 1, side = x.w > x.h ? x.w : x.h;
     while (side > 1) {
         side /= 2;
@@ -739,6 +781,137 @@ bool draw_texture(Texture t, const Kernel *kv, const Kernel *kf, size_t n, void 
 
 // Frees t's texture (waiting for the GPU first). Its copies (and t) are
 // no good after.
+// A texture from its levels as they are kept on the GPU (a .ktx2 file's:
+// std/ktx's t.level), not encoded or made here: format gpu.RGBA, SRGB,
+// R8, RG8 (pixels: 4, 4, 1, 2 bytes) or BC1 ... BC7_SRGB (std/bc's
+// blocks); levels[k]: level k, (w >> k) x (h >> k) (at least 1), the
+// largest first; two or more: mipmapped (t.aniso 4; all of them, down to
+// 1 x 1, or as many as given). A compressed one on a GPU without BCn:
+// decoded here (BC7: std/bc's modes). gpu.sample on the CPU reads level
+// 0. Its id is 0 if it can't be (gpu.why()).
+Texture texture_levels(int format, size_t w, size_t h, const uint8_t levels[..][..]) {
+    Texture t = {};
+    why_text[0] = '\0';
+    if (format != RGBA && format != SRGB && format != R8 && format != RG8 && format != BC1 &&
+        format != BC1_SRGB && format != BC4 && format != BC5 && format != BC7 && format != BC7_SRGB) {
+        fail("gpu.texture_levels: its format gpu.RGBA, SRGB, R8, RG8, BC1, BC1_SRGB, BC4, BC5, BC7 or BC7_SRGB");
+        return t;
+    }
+    if (!w || !h || w > 16384 || h > 16384 || !levels.len || levels.len > 15) {
+        fail("gpu.texture_levels: its size (1 to 16384 each side) or levels (1 to 15)");
+        return t;
+    }
+    int given = format == BC1 || format == BC1_SRGB ? bc.BC1 : format == BC4 ? bc.BC4 : format == BC5 ? bc.BC5 :
+                format == BC7 || format == BC7_SRGB ? bc.BC7 : 0;
+    size_t px_bytes = format == R8 ? 1 : format == RG8 ? 2 : 4;
+    for (size_t k = 0; k < levels.len; k++) {
+        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        if (levels[k].len != (given ? bc.bytes(given, lw, lh) : lw * lh * px_bytes)) {
+            fail("gpu.texture_levels: a level's bytes aren't its size");
+            return t;
+        }
+    }
+    if (!start()) return t;
+    Tex x = {};
+    x.w = (uint32_t)w;
+    x.h = (uint32_t)h;
+    x.format = texture_format(format);
+    if (given) {                                 // (decoded when the CPU first reads it)
+        x.blocks = mem.alloc_bytes(levels[0].len);
+        x.blocks_len = levels[0].len;
+        x.blocks_format = format;
+        if (x.blocks) mem.copy_bytes(x.blocks, levels[0].ptr, levels[0].len);
+    } else {
+        x.px = mem.alloc(w * h);
+        if (x.px) unpack(format, levels[0], w, h, x.px);
+    }
+    if (!x.px && !x.blocks) {
+        fail("gpu.texture_levels: no memory");
+        return t;
+    }
+    // (a GPU without BCn: each level decoded, then as its uncompressed format)
+    bool decode = given && !bc_of(x.format);
+    uint32_t n = (uint32_t)levels.len;
+    size_t total = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        size_t lw = w >> k ? w >> k : 1, lh = h >> k ? h >> k : 1;
+        total += decode ? lw * lh * pixel_bytes(x.format) : levels[k].len;
+    }
+    VkBufferImageCopy regions[16];
+    mem.set_zero(regions, 16);
+    VkImageCreateInfo ici = {};
+    ici.sType = ST_IMAGE_CREATE_INFO;
+    ici.imageType = IMAGE_2D;
+    ici.format = x.format;
+    ici.extent = (VkExtent3D){x.w, x.h, 1};
+    ici.mipLevels = n;
+    ici.arrayLayers = 1;
+    ici.samples = SAMPLES_1;
+    ici.tiling = TILING_OPTIMAL;
+    ici.usage = IMAGE_USAGE_SAMPLED | IMAGE_USAGE_TRANSFER_DST;
+    ici.initialLayout = LAYOUT_UNDEFINED;
+    Mem stage = {};
+    uint32_t *tmp = decode ? [uint32_t]mem.alloc(w * h) : NULL;
+    defer mem.free(tmp);
+    bool ok = (!decode || tmp) && image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
+              mem_get(MEM_UP, total, &stage);
+    size_t at = 0;
+    for (uint32_t k = 0; ok && k < n; k++) {
+        uint32_t lw = x.w >> k ? x.w >> k : 1, lh = x.h >> k ? x.h >> k : 1;
+        uint8_t *to = (uint8_t *)stage.map + at;
+        size_t nb = levels[k].len;
+        if (decode) {
+            ok = unpack(format, levels[k], lw, lh, tmp);
+            pack_px(x.format, tmp, (size_t)lw * lh, to);
+            nb = (size_t)lw * lh * pixel_bytes(x.format);
+        } else {
+            mem.copy_bytes(to, levels[k].ptr, nb);
+        }
+        regions[k].bufferOffset = at;
+        regions[k].imageSubresource = (VkImageSubresourceLayers){ASPECT_COLOR, k, 0, 1};
+        regions[k].imageExtent = (VkExtent3D){lw, lh, 1};
+        at += nb;
+    }
+    ok = ok && once_begin();
+    if (ok) {
+        VkImageMemoryBarrier ib = {};
+        ib.sType = ST_IMAGE_MEMORY_BARRIER;
+        ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.oldLayout = LAYOUT_UNDEFINED;
+        ib.newLayout = LAYOUT_TRANSFER_DST;
+        ib.srcQueueFamilyIndex = QUEUE_IGNORED;
+        ib.dstQueueFamilyIndex = QUEUE_IGNORED;
+        ib.image = x.image;
+        ib.subresourceRange = (VkImageSubresourceRange){ASPECT_COLOR, 0, n, 0, 1};
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_HOST, PIPE_STAGE_TRANSFER, 0, 0, NULL, 0, NULL, 1, &ib);
+        vkd.CmdCopyBufferToImage(copy_cmd, stage.buf, x.image, LAYOUT_TRANSFER_DST, n, regions);
+        ib.srcAccessMask = ACCESS_TRANSFER_WRITE;
+        ib.dstAccessMask = ACCESS_SHADER_READ;
+        ib.oldLayout = LAYOUT_TRANSFER_DST;
+        ib.newLayout = LAYOUT_SHADER_READ;
+        vk.CmdPipelineBarrier(copy_cmd, PIPE_STAGE_TRANSFER, PIPE_STAGE_VERTEX | PIPE_STAGE_FRAGMENT |
+                              PIPE_STAGE_COMPUTE, 0, 0, NULL, 0, NULL, 1, &ib);
+        ok = once_end();
+    }
+    mem_put(&stage);
+    if (!ok) {
+        if (x.view) vkd.DestroyImageView(dev, x.view, NULL);
+        if (x.image) vkd.DestroyImage(dev, x.image, NULL);
+        if (x.mem) vk.FreeMemory(dev, x.mem, NULL);
+        mem.free(x.px);
+        mem.free(x.blocks);
+        if (!why_text[0]) fail("gpu.texture_levels: no memory for it");
+        return t;
+    }
+    x.levels = n;
+    x.used = true;
+    t.id = tex_add(&x);
+    t.w = x.w;
+    t.h = x.h;
+    t.aniso = n > 1 ? 4 : 0;
+    return t;
+}
+
 // t's format as it is on the GPU (gpu.RGBA, SRGB, R8, ..., BC5): a
 // compressed one asked for on a GPU without BCn: its uncompressed one;
 // -1 if t isn't there.
@@ -770,6 +943,7 @@ void drop_texture(Texture t) {
         tex_free(x);
     }
     mem.free(x.px);
+    mem.free(x.blocks);
     *x = (Tex){};
 }
 
@@ -779,7 +953,7 @@ void drop_texture(Texture t) {
 // it as GLSL's textureLod.) A texture that isn't there: all 0.
 vec.vec4 sample(Texture t, vec.vec2 uv) {
     Tex *x = tex_of(&t);
-    if (!x || !x.px) return (vec.vec4){0, 0, 0, 0};
+    if (!x || !px_of(x)) return (vec.vec4){0, 0, 0, 0};
     float fx = uv.x * (float)x.w, fy = uv.y * (float)x.h;
     if (t.nearest) return texel(x, below(fx), below(fy), t.repeat);
     fx -= 0.5f;                                  // (pixel centers at .5)

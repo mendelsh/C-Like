@@ -55,6 +55,9 @@
 #import std/mem
 #import std/str
 #import std/math
+#import std/bc
+#import std/ktx
+#import std/sha256
 #include <stdio.h>
 
 /// How much of a model's materials model.of makes: SIMPLE, the base color
@@ -63,7 +66,8 @@
 /// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's); each with the
 /// channels it's read for: an occlusion texture alone gpu.R8, a normal
 /// map gpu.RG8 (pbr makes its z), the rest RGBA; compressed as
-/// Settings.compress says (default: all, colors BC7).
+/// Settings.compress says (default: all, colors BC7; Settings.cache: a
+/// folder they're kept in, made once).
 enum Kind { SIMPLE, FULL };
 
 /// Which FULL textures model.of compresses (std/bc, on the CPU when
@@ -81,6 +85,11 @@ struct Settings {
     int aniso;                   // mipmapped textures' anisotropic filtering: 0 the default
                                  // (4); 1 none (plain trilinear: the fastest); 2, 8, 16
     int compress;                // which are compressed (Compress): 0 the default (ALL)
+    // a folder (one that's there) where compressed textures are kept as
+    // .ktx2 files: made and written the first time, read after (no
+    // decoding or encoding then); a file each image and format, named by
+    // their SHA-256 (a changed image: a new one; old ones stay). NULL: none.
+    const char *cache;
 };
 
 /// A part's material (FULL: all of it; SIMPLE: its factors, and textures
@@ -201,6 +210,62 @@ static {
         return srgb ? gpu.SRGB : one ? gpu.R8 : two ? gpu.RG8 : gpu.RGBA;
     }
 
+    // A compressed format's std/bc and std/ktx (Vulkan) numbers (0: not one).
+    int bc_for(int format) {
+        return format == gpu.BC1 || format == gpu.BC1_SRGB ? bc.BC1 : format == gpu.BC4 ? bc.BC4 :
+               format == gpu.BC5 ? bc.BC5 : format == gpu.BC7 || format == gpu.BC7_SRGB ? bc.BC7 : 0;
+    }
+
+    int ktx_for(int format) {
+        switch (format) {
+        case gpu.BC1: return ktx.BC1;
+        case gpu.BC1_SRGB: return ktx.BC1_SRGB;
+        case gpu.BC4: return ktx.BC4;
+        case gpu.BC5: return ktx.BC5;
+        case gpu.BC7: return ktx.BC7;
+        case gpu.BC7_SRGB: return ktx.BC7_SRGB;
+        default: return 0;
+        }
+    }
+
+    // Image im in compressed format through the cache folder: its .ktx2
+    // file read if it's there (and right), else the image decoded, its
+    // levels made (bc.mipmapped), written there. id 0: it couldn't (the
+    // report says why).
+    gpu.Texture cached(Model *m, const gltf.Image *im, int format, bool srgb) {
+        gpu.Texture t = {};
+        uint8_t digest[32], tag[4] = {(uint8_t)format, srgb, 1, 0};   // (1: std/bc's version)
+        sha256.multi(digest, {im.bytes, tag[0..4]});
+        char path[4200];
+        int n = snprintf(path, sizeof path, "%s/", m.set.cache);
+        for (int i = 0; i < 16 && n > 0 && (size_t)n + 3 < sizeof path; i++) n += snprintf(path + n, 3, "%02x", digest[i]);
+        snprintf(path + n, sizeof path - (size_t)n, ".ktx2");
+        ktx.Texture kt = ktx.load(str.from_c(path));
+        defer kt.free();
+        if (kt.levels && kt.format == ktx_for(format)) {
+            t = gpu.texture_levels(format, kt.w, kt.h, kt.level[0..(size_t)kt.levels]);
+            if (t.id) return t;
+        }
+        size_t w, h;
+        uint32_t px[..] = image.read(im.bytes, &w, &h);
+        if (!px.ptr) return t;
+        defer mem.free(px.ptr);
+        size_t at[17];
+        int levels = 0;
+        uint8_t all[..] = bc.mipmapped(px, w, h, bc_for(format), srgb, at, &levels);
+        defer mem.free(all.ptr);
+        if (!all.ptr) return t;
+        const uint8_t[16][..] parts;
+        for (int k = 0; k < levels; k++) parts[k] = all[at[k]..at[k + 1]];
+        if (!ktx.save(str.from_c(path), ktx_for(format), w, h, parts[0..(size_t)levels]) &&
+            str.find(m.report, "cache") == str.NONE) {
+            m.report.add("the texture cache: ");
+            m.report.add(str.from_c(ktx.why()));
+            m.report.push('\n');
+        }
+        return gpu.texture_levels(format, w, h, parts[0..(size_t)levels]);
+    }
+
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
     // yet; made[n + k] read linear), or the stand-in none if it can't be.
     // full: mipmapped; srgb: its colors sRGB (read linear); chans: what's
@@ -214,19 +279,23 @@ static {
         made[k] = 0;
         if (t.image < 0) return none;
         const gltf.Image *im = &g.images[(size_t)t.image];
+        int format = format_for(m.set.compress, full, srgb, chans ? chans[k] : 15);
+        gpu.Texture made_t = {};
+        if (full && m.set.cache && bc_for(format)) made_t = cached(m, im, format, srgb);
         size_t w, h;
-        uint32_t px[..] = image.read(im.bytes, &w, &h);
-        if (!px.ptr) {
+        uint32_t px[..] = made_t.id ? (uint32_t[..]){} : image.read(im.bytes, &w, &h);
+        if (!made_t.id && !px.ptr) {
             char line[200];
             snprintf(line, sizeof line, "image %d (%.*s): %s\n", t.image, (int)(im.mime.len < 30 ? im.mime.len : 30),
                      im.mime.ptr, image.why());
             m.report.add(str.from_c(line));
             return none;
         }
-        int format = format_for(m.set.compress, full, srgb, chans ? chans[k] : 15);
-        gpu.Texture made_t = gpu.texture(px, w, h, format);
-        mem.free(px.ptr);
-        if (full && made_t.id) made_t = gpu.mipmap(made_t);
+        if (!made_t.id) {
+            made_t = gpu.texture(px, w, h, format);
+            mem.free(px.ptr);
+            if (full && made_t.id) made_t = gpu.mipmap(made_t);
+        }
         if (full && m.set.aniso) made_t.aniso = m.set.aniso;
         if (!made_t.id) {
             m.report.add("a texture the GPU couldn't take: ");

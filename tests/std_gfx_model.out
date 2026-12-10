@@ -53,4 +53,6 @@ occlusion alone: 200 0 0 255
 normal map: 200 100 0 255
 occlusion + metallic-roughness: 200 100 50 255
 formats: 8 9 6 (BC4 BC5 BC1: 8 9 6)
+cache: written 1 (BC4 1), report ""
+cache: read back 77 (77), BC4 1
 NONE: 4 5 0 (R8 RG8 RGBA: 4 5 0)

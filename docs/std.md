@@ -22,7 +22,8 @@ All examples build and run (`docs/check.sh`).
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
-| `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level) |
+| `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
+| `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
@@ -567,12 +568,13 @@ smallest draw), `texture`, `cube`, `window` (a lit cube in a window),
 
 | module | in one line |
 |---|---|
-| `gpu` | `gpu.run(n, f, {gpu.INDEX, a, b, out})` runs a plain c-like function per item on the GPU; `gpu.draw(...)` rasterizes; `gpu.texture(px, w, h)` (format `gpu.SRGB`, `gpu.R8`, `gpu.RG8`: red alone, red and green; compressed: `gpu.BC1`, `BC1_SRGB`, `BC4`, `BC5`, `BC7`, `BC7_SRGB`, encoded here; `gpu.format_of(t)`), `gpu.mipmap(t)` (then `t.aniso`: 4, 0 trilinear, 16; `t.nearest`, `t.repeat`); `gpu.why()` after a false; `defer gpu.close();` |
+| `gpu` | `gpu.run(n, f, {gpu.INDEX, a, b, out})` runs a plain c-like function per item on the GPU; `gpu.draw(...)` rasterizes; `gpu.texture(px, w, h)` (format `gpu.SRGB`, `gpu.R8`, `gpu.RG8`: red alone, red and green; compressed: `gpu.BC1`, `BC1_SRGB`, `BC4`, `BC5`, `BC7`, `BC7_SRGB`, encoded here; `gpu.texture_levels(format, w, h, levels)`: ready-made levels, a .ktx2 file's; `gpu.format_of(t)`), `gpu.mipmap(t)` (then `t.aniso`: 4, 0 trilinear, 16; `t.nearest`, `t.repeat`); `gpu.why()` after a false; `defer gpu.close();` |
 | `window` | `window.Window *win = window.open("t", w, h); defer win.close(); while (win.next()) { ... win.show(); }`, `win.title("60 fps")`, `win.fullscreen(true)` (`win.full`), `win.lock_mouse(true)`: pointer hidden and held, `win.mouse_dx`, `win.mouse_dy` its moves each `next()` (a mouse-turned camera) (X11, Win32; not macOS yet) |
-| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); text: `gfx.text(screen, 10, 10, "60 fps")` (a built-in font, ASCII, any whole size, color; a char buffer works as it is), `gfx.text_width(s)`; `gfx/light`, `gfx/pbr`, `gfx/model` (`model.of(&g, model.FULL, {.aniso = 16, .compress = model.COMPRESS_ALL})`: its settings, each zero the default; by default colors BC7, normal maps BC5, occlusion BC4, metallic-roughness BC1; `COMPRESS_DATA`: not the colors (faster to load), `COMPRESS_NONE`) |
+| `gfx` | meshes, cameras, transforms on top of `gpu` (`gfx.cube()`, `gfx.draw_mesh(...)`); text: `gfx.text(screen, 10, 10, "60 fps")` (a built-in font, ASCII, any whole size, color; a char buffer works as it is), `gfx.text_width(s)`; `gfx/light`, `gfx/pbr`, `gfx/model` (`model.of(&g, model.FULL, {.aniso = 16, .compress = model.COMPRESS_ALL})`: its settings, each zero the default; by default colors BC7, normal maps BC5, occlusion BC4, metallic-roughness BC1; `COMPRESS_DATA`: not the colors (faster to load), `COMPRESS_NONE`; `.cache = "folder"`: compressed textures kept there as .ktx2, made once) |
 | `gltf` | glTF 2.0 files to plain data (no GPU): meshes, nodes, animations, skins, morphs, materials |
 | `image` | `image.load(path, &w, &h)` (PNG, JPEG, BMP) → `uint32_t[..]` pixels 0xAABBGGRR; `image.save_bmp` |
-| `bc` | `bc.encode(px, w, h, bc.BC5, out[0..bc.bytes(bc.BC5, w, h)])`: BC1 color, BC4 one channel, BC5 two, BC7 color + alpha (best, slower) (std/gpu uses it: `gpu.BC7`, ...); `bc.decode`, `bc.half(px, w, h, out, srgb)` |
+| `bc` | `bc.encode(px, w, h, bc.BC5, out[0..bc.bytes(bc.BC5, w, h)])`: BC1 color, BC4 one channel, BC5 two, BC7 color + alpha (best, slower) (std/gpu uses it: `gpu.BC7`, ...); `bc.decode`, `bc.half(px, w, h, out, srgb)`, `bc.mipmapped(px, w, h, format, srgb, at, &n)` (every level, encoded) |
+| `ktx` | `ktx.Texture t = ktx.load("rock.ktx2"); defer t.free();` then `gpu.texture_levels(gpu.BC7_SRGB, t.w, t.h, t.level[0..t.levels])`; `ktx.save(path, format, w, h, levels)`; 2D, BCn and 8-bit formats, no supercompression |
 
 ```c
 #include <stdio.h>
