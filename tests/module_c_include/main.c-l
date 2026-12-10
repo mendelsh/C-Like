@@ -1,0 +1,10 @@
+// A module's own C file (#include "helper.c" next to calc.c-l, and what it
+// includes next to it): clc writes its full path into the C it compiles,
+// so the C compiler finds it wherever that C is.
+#import calc
+#include <stdio.h>
+
+int main(void) {
+    printf("%d (2 * 5 + 3: 13)\n", calc.add_twice(5, 3));
+    return 0;
+}

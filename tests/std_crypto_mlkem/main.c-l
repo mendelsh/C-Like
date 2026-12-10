@@ -1,0 +1,60 @@
+// std/crypto/mlkem: ML-KEM-512, 768, 1024. mlkem-native's own test
+// vectors (vectors.h: from its test/test_vectors, d, z and m given: the
+// keys, ciphertext and secret each set must give, byte for byte); then
+// random keys (the system's): both sides get the same secret, a changed
+// ciphertext gives another one (and still true: implicit rejection);
+// wrong sizes are refused.
+#import std/crypto/mlkem
+#include <stdio.h>
+#include <string.h>
+#include "vectors.h"
+
+bool same(const uint8_t *a, const uint8_t *b, size_t n) { return memcmp(a, b, n) == 0; }
+
+void known(const char *name, size_t np, size_t ns, size_t nc, const uint8_t *want_pk, const uint8_t *want_sk,
+           const uint8_t *want_ct, const uint8_t *want_ss) {
+    static uint8_t pk[1568], sk[3168], ct[1568];
+    uint8_t ss[32], back[32], seed[64];
+    memcpy(seed, test_vector_d, 32);
+    memcpy(seed + 32, test_vector_z, 32);
+    bool k = mlkem.keypair(pk[0..np], sk[0..ns], seed);
+    bool e = mlkem.encaps(ct[0..nc], ss, pk[0..np], test_vector_m);
+    bool d = mlkem.decaps(back, ct[0..nc], sk[0..ns]);
+    printf("%s: keypair %d (pk %d, sk %d), encaps %d (ct %d, secret %d), decaps %d (secret %d)\n", name, k,
+           same(pk, want_pk, np), same(sk, want_sk, ns), e, same(ct, want_ct, nc), same(ss, want_ss, 32), d,
+           same(back, want_ss, 32));
+}
+
+void fresh(const char *name, size_t np, size_t ns, size_t nc) {
+    static uint8_t pk[1568], sk[3168], ct[1568];
+    uint8_t bob[32], alice[32], wrong[32];
+    bool ok = mlkem.keypair(pk[0..np], sk[0..ns]) && mlkem.encaps(ct[0..nc], bob, pk[0..np]) &&
+              mlkem.decaps(alice, ct[0..nc], sk[0..ns]);
+    ct[5] ^= 1;
+    bool d2 = mlkem.decaps(wrong, ct[0..nc], sk[0..ns]);
+    printf("%s, random: %d, the same secret %d; a changed ciphertext: true %d, another secret %d\n", name, ok,
+           same(alice, bob, 32), d2, !same(wrong, bob, 32));
+}
+
+int main(void) {
+    known("ML-KEM-512", mlkem.PUBLIC_512, mlkem.SECRET_512, mlkem.CIPHERTEXT_512, test_vector_pk_512,
+          test_vector_sk_512, test_vector_ct_512, test_vector_ss_512);
+    known("ML-KEM-768", mlkem.PUBLIC_768, mlkem.SECRET_768, mlkem.CIPHERTEXT_768, test_vector_pk_768,
+          test_vector_sk_768, test_vector_ct_768, test_vector_ss_768);
+    known("ML-KEM-1024", mlkem.PUBLIC_1024, mlkem.SECRET_1024, mlkem.CIPHERTEXT_1024, test_vector_pk_1024,
+          test_vector_sk_1024, test_vector_ct_1024, test_vector_ss_1024);
+    fresh("ML-KEM-512", mlkem.PUBLIC_512, mlkem.SECRET_512, mlkem.CIPHERTEXT_512);
+    fresh("ML-KEM-768", mlkem.PUBLIC_768, mlkem.SECRET_768, mlkem.CIPHERTEXT_768);
+    fresh("ML-KEM-1024", mlkem.PUBLIC_1024, mlkem.SECRET_1024, mlkem.CIPHERTEXT_1024);
+    // refused: a size that isn't one, a secret key not the public key's set, a short secret
+    uint8_t pk[mlkem.PUBLIC_768], sk[mlkem.SECRET_512], ct[mlkem.CIPHERTEXT_768], ss[16];
+    printf("refused: pk 100 bytes %d, sk of another set %d, a 16-byte secret %d\n", !mlkem.keypair(pk[0..100], sk),
+           !mlkem.keypair(pk, sk), !mlkem.encaps(ct, ss, pk));
+    // a public key that isn't one (its numbers past q): encaps says so
+    uint8_t good_sk[mlkem.SECRET_768];
+    mlkem.keypair(pk, good_sk);
+    for (int i = 0; i < 64; i++) pk[i] = 0xff;
+    uint8_t s32[32];
+    printf("a public key that isn't valid: refused %d\n", !mlkem.encaps(ct, s32, pk));
+    return 0;
+}

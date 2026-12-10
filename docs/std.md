@@ -22,6 +22,7 @@ All examples build and run (`docs/check.sh`).
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
+| [`crypto/mlkem`](#crypto) | post-quantum key agreement (ML-KEM), from verified C |
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
@@ -557,6 +558,26 @@ int main(void) {
 ```output
 42 9 3 0 1 0
 ```
+
+## crypto
+
+From formally verified C, vendored unchanged (each `native/SOURCE.md`
+says the version and what's proved); c-like's interface on top.
+
+```c
+#import std/crypto/mlkem
+
+uint8_t pk[mlkem.PUBLIC_768], sk[mlkem.SECRET_768];   // the size picks 512 / 768 / 1024
+mlkem.keypair(pk, sk);                                // false: a wrong size, no randomness
+uint8_t ct[mlkem.CIPHERTEXT_768], bob[mlkem.SHARED];
+mlkem.encaps(ct, bob, pk);                            // send ct; bob: the secret
+uint8_t alice[mlkem.SHARED];
+mlkem.decaps(alice, ct, sk);                          // the same 32 bytes
+mlkem.wipe(sk);                                       // done with it
+```
+
+A changed ciphertext still decapsulates, to a different secret (FIPS
+203). The randomness is the system's (`random.os`).
 
 ## GPU, window, graphics
 

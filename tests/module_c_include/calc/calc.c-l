@@ -1,0 +1,8 @@
+#module calc
+
+#import c
+#include "helper.c"
+
+int add_twice(int a, int b) {
+    return c.helper_add_twice(a, b);
+}

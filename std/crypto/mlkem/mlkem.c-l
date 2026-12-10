@@ -1,0 +1,125 @@
+// std/crypto/mlkem: ML-KEM (FIPS 203), post-quantum key agreement: two
+// sides end up with the same 32-byte secret, safe from quantum
+// computers too. Then encrypt with it (a cipher that takes a key).
+//
+//     #import std/crypto/mlkem
+//
+//     // Alice: a key pair; she sends pk (her public key)
+//     uint8_t pk[mlkem.PUBLIC_768], sk[mlkem.SECRET_768];
+//     mlkem.keypair(pk, sk);
+//     // Bob: from pk, a ciphertext (he sends it) and the secret
+//     uint8_t ct[mlkem.CIPHERTEXT_768], bob[mlkem.SHARED];
+//     mlkem.encaps(ct, bob, pk);
+//     // Alice: from ct and her sk, the same secret
+//     uint8_t alice[mlkem.SHARED];
+//     mlkem.decaps(alice, ct, sk);              // alice == bob
+//
+// The size of pk picks ML-KEM-512, 768 or 1024 (each: its PUBLIC_,
+// SECRET_ and CIPHERTEXT_ sizes); 768 is the usual one (as TLS's
+// X25519MLKEM768), 1024 for the most margin. Each function is false if a
+// slice isn't its size (or the system has no random bytes; encaps: pk
+// isn't a valid key). decaps never says a ciphertext was wrong: a bad one
+// gives a secret that doesn't match (FIPS 203's "implicit rejection").
+// The random bytes: the system's (random.os). keypair's seed (64 bytes)
+// and encaps' coins (32) make them repeatable, for tests only.
+//
+// The code is mlkem-native (native/: its SOURCE.md says which version,
+// and what's proved about it: memory safety with CBMC), the portable C.
+// Secrets this module holds are wiped after use; pk, sk and the secrets
+// you hold are yours to wipe (mlkem.wipe(sk)).
+#module mlkem
+
+#import c
+#import std/random
+#include "mlkem_all.c"
+
+enum {
+    PUBLIC_512 = 800, SECRET_512 = 1632, CIPHERTEXT_512 = 768,
+    PUBLIC_768 = 1184, SECRET_768 = 2400, CIPHERTEXT_768 = 1088,
+    PUBLIC_1024 = 1568, SECRET_1024 = 3168, CIPHERTEXT_1024 = 1568,
+    SHARED = 32,                 // the secret both sides get
+    SEED = 64,                   // keypair's seed (d, then z)
+    COINS = 32,                  // encaps' randomness (m)
+};
+
+static {
+
+    // The parameter set whose public key is n bytes (0: none).
+    int level_of_public(size_t n) {
+        return n == PUBLIC_512 ? 512 : n == PUBLIC_768 ? 768 : n == PUBLIC_1024 ? 1024 : 0;
+    }
+
+    int level_of_secret(size_t n) {
+        return n == SECRET_512 ? 512 : n == SECRET_768 ? 768 : n == SECRET_1024 ? 1024 : 0;
+    }
+
+    size_t secret_of(int level) {
+        return level == 512 ? SECRET_512 : level == 768 ? SECRET_768 : SECRET_1024;
+    }
+
+    size_t ciphertext_of(int level) {
+        return level == 512 ? CIPHERTEXT_512 : level == 768 ? CIPHERTEXT_768 : CIPHERTEXT_1024;
+    }
+
+}
+
+// p's bytes set to 0, in a way the compiler keeps (a secret no longer used).
+void wipe(uint8_t p[..]) {
+    volatile uint8_t *v = p.ptr;
+    for (size_t i = 0; i < p.len; i++) v[i] = 0;
+}
+
+// A new key pair: pk (PUBLIC_512, _768 or _1024 bytes: which picks the
+// set), sk (its SECRET_ size). seed: SEED bytes to make it from (the same
+// seed, the same keys: tests); empty: the system's random bytes.
+bool keypair(uint8_t pk[..], uint8_t sk[..], const uint8_t seed[..] = {}) {
+    int level = level_of_public(pk.len);
+    if (!level || sk.len != secret_of(level) || (seed.len && seed.len != SEED)) return false;
+    uint8_t coins[SEED];
+    if (seed.len) {
+        for (size_t i = 0; i < SEED; i++) coins[i] = seed[i];
+    } else if (!random.os(coins)) {
+        return false;
+    }
+    int r = level == 512 ? c.PQCP_MLKEM_NATIVE_MLKEM512_keypair_derand(pk.ptr, sk.ptr, coins) :
+            level == 768 ? c.PQCP_MLKEM_NATIVE_MLKEM768_keypair_derand(pk.ptr, sk.ptr, coins) :
+                           c.PQCP_MLKEM_NATIVE_MLKEM1024_keypair_derand(pk.ptr, sk.ptr, coins);
+    wipe(coins);
+    return r == 0;
+}
+
+// From the other side's public key pk: ct (its CIPHERTEXT_ size: send it
+// to them) and shared (SHARED bytes: the secret they'll get from ct).
+// false if a size is wrong or pk isn't a valid key. coins: COINS bytes
+// to make it from (tests); empty: the system's.
+bool encaps(uint8_t ct[..], uint8_t shared[..], const uint8_t pk[..], const uint8_t coins[..] = {}) {
+    int level = level_of_public(pk.len);
+    if (!level || ct.len != ciphertext_of(level) || shared.len != SHARED || (coins.len && coins.len != COINS)) {
+        return false;
+    }
+    uint8_t m[COINS];
+    if (coins.len) {
+        for (size_t i = 0; i < COINS; i++) m[i] = coins[i];
+    } else if (!random.os(m)) {
+        return false;
+    }
+    int r = level == 512 ? c.PQCP_MLKEM_NATIVE_MLKEM512_enc_derand(ct.ptr, shared.ptr, pk.ptr, m) :
+            level == 768 ? c.PQCP_MLKEM_NATIVE_MLKEM768_enc_derand(ct.ptr, shared.ptr, pk.ptr, m) :
+                           c.PQCP_MLKEM_NATIVE_MLKEM1024_enc_derand(ct.ptr, shared.ptr, pk.ptr, m);
+    wipe(m);
+    if (r) wipe(shared);
+    return r == 0;
+}
+
+// With sk (its SECRET_ size: which picks the set), the secret in ct (its
+// CIPHERTEXT_ size), into shared (SHARED bytes). false only if a size is
+// wrong (or sk is damaged); a changed ct gives a different secret.
+bool decaps(uint8_t shared[..], const uint8_t ct[..], const uint8_t sk[..]) {
+    int level = level_of_secret(sk.len);
+    if (!level || ct.len != ciphertext_of(level) || shared.len != SHARED) return false;
+    int r = level == 512 ? c.PQCP_MLKEM_NATIVE_MLKEM512_dec(shared.ptr, ct.ptr, sk.ptr) :
+            level == 768 ? c.PQCP_MLKEM_NATIVE_MLKEM768_dec(shared.ptr, ct.ptr, sk.ptr) :
+                           c.PQCP_MLKEM_NATIVE_MLKEM1024_dec(shared.ptr, ct.ptr, sk.ptr);
+    if (r) wipe(shared);
+    return r == 0;
+}

@@ -1,0 +1,8 @@
+ML-KEM-512: keypair 1 (pk 1, sk 1), encaps 1 (ct 1, secret 1), decaps 1 (secret 1)
+ML-KEM-768: keypair 1 (pk 1, sk 1), encaps 1 (ct 1, secret 1), decaps 1 (secret 1)
+ML-KEM-1024: keypair 1 (pk 1, sk 1), encaps 1 (ct 1, secret 1), decaps 1 (secret 1)
+ML-KEM-512, random: 1, the same secret 1; a changed ciphertext: true 1, another secret 1
+ML-KEM-768, random: 1, the same secret 1; a changed ciphertext: true 1, another secret 1
+ML-KEM-1024, random: 1, the same secret 1; a changed ciphertext: true 1, another secret 1
+refused: pk 100 bytes 1, sk of another set 1, a 16-byte secret 1
+a public key that isn't valid: refused 1

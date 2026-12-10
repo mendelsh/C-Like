@@ -51,6 +51,7 @@
 #import program
 #import names
 #import types
+#import os
 #include <stdio.h>
 #include <string.h>
 
@@ -675,7 +676,44 @@ static {
 
     void put_directive(Emitter *e, size_t tok) {
         start_with_comment(e, tok);
+        if (put_include_full(e, tok)) return;
         copy_tokens(e, tok, tok + 1);
+    }
+
+    // #include "x" where x is next to the file: written with x's full path
+    // in the C clc compiles (the C compiler reads it somewhere else: x
+    // wouldn't be next to it; a module's own C, as std/crypto's, is found
+    // this way, and what x includes is next to x); a .h made for others
+    // keeps it as written. false if it isn't one.
+    bool put_include_full(Emitter *e, size_t tok) {
+        const text.Token *t = &e.toks[tok];
+        if (e.header || !directive_is(t, "include")) return false;   // (a .h for others: as written)
+        str.Str s = t.text;
+        size_t q = 0;
+        while (q < s.len && s[q] != '"' && s[q] != '<') q++;
+        if (q >= s.len || s[q] != '"') return false;
+        size_t end = q + 1;
+        while (end < s.len && s[end] != '"') end++;
+        if (end >= s.len) return false;
+        str.Str name = s[q + 1..end], path = e.file.path;
+        if (name.len && (name[0] == '/' || (name.len > 1 && name[1] == ':'))) return false;   // (already full)
+        size_t slash = path.len;
+        while (slash > 0 && path[slash - 1] != '/' && path[slash - 1] != '\\') slash--;
+        str.Buf next = {}, full = {};
+        defer next.free();
+        defer full.free();
+        next.add(path[0..slash]);
+        next.add(name);
+        if (!os.real_path(next, &full)) return false;
+        for (size_t i = 0; i < full.len; i++) {
+            if (full[i] == '\\') full[i] = '/';           // (Windows: C reads / there too)
+        }
+        copy_to(e, s.ptr);
+        e.out.add("#include \"");
+        e.out.add(full);
+        e.out.push('"');
+        e.pos = s.ptr + s.len;
+        return true;
     }
 
     void put_item(Emitter *e, ast.Node *n) {
