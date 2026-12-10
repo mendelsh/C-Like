@@ -392,6 +392,8 @@ static {
     #define FORMAT_R32F 100                  // VK_FORMAT_R32_SFLOAT
     #define FORMAT_SRGB8 43                  // VK_FORMAT_R8G8B8A8_SRGB
     #define FORMAT_RGBA16F 97                // VK_FORMAT_R16G16B16A16_SFLOAT
+    #define FORMAT_R8 9                      // VK_FORMAT_R8_UNORM
+    #define FORMAT_RG8 16                    // VK_FORMAT_R8G8_UNORM
     #define IMAGE_2D 1                       // (image type and view type)
     #define SAMPLES_1 0x1u
     #define TILING_OPTIMAL 0

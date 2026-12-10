@@ -227,6 +227,26 @@ static {
         }
     }
 
+    // Bytes a pixel of a texture made from pixels (format: its Vulkan one).
+    size_t pixel_bytes(int format) {
+        return format == FORMAT_R8 ? 1 : format == FORMAT_RG8 ? 2 : 4;
+    }
+
+    // x's pixels (x.px) as its format has them on the GPU, into out
+    // (pixel_bytes a pixel).
+    void pack(const Tex *x, void *out) {
+        size_t n = (size_t)x.w * x.h, b = pixel_bytes(x.format);
+        if (b == 4) {
+            mem.copy_bytes(out, x.px, n * 4);
+            return;
+        }
+        uint8_t *o = out;
+        for (size_t i = 0; i < n; i++) {
+            o[i * b] = (uint8_t)(x.px[i] & 255);
+            if (b == 2) o[i * b + 1] = (uint8_t)(x.px[i] >> 8 & 255);
+        }
+    }
+
     // A whole number below v (or v).
     int below(float v) {
         int i = (int)v;
@@ -247,6 +267,11 @@ static {
         uint32_t p = x.px[(size_t)py * x.w + (size_t)px];
         vec.vec4 c = {(float)(p & 255) / 255, (float)(p >> 8 & 255) / 255,
                       (float)(p >> 16 & 255) / 255, (float)(p >> 24) / 255};
+        if (x.format == FORMAT_R8 || x.format == FORMAT_RG8) {   // (its channels only)
+            c[1] = x.format == FORMAT_RG8 ? c[1] : 0;
+            c[2] = 0;
+            c[3] = 1;
+        }
         if (x.format == FORMAT_SRGB8) {          // (as the GPU reads it: made linear)
             for (int k = 0; k < 3; k++) {
                 float v = c[k];
@@ -260,13 +285,15 @@ static {
 
 // px (w x h, from the top) as a texture: copied to the GPU now (and kept
 // here, for gpu.sample on the CPU). format gpu.RGBA (its values as they
-// are) or gpu.SRGB (its colors sRGB: read made linear; a photo's, a glTF
-// base color's). Its id is 0 if it can't be (gpu.why() says why).
+// are), gpu.SRGB (its colors sRGB: read made linear; a photo's, a glTF
+// base color's), gpu.R8 (its red alone: a quarter of the memory; read
+// (r, 0, 0, 1)) or gpu.RG8 (red and green: a half; read (r, g, 0, 1)).
+// Its id is 0 if it can't be (gpu.why() says why).
 Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     Texture t = {};
     why_text[0] = '\0';
-    if (format != RGBA && format != SRGB) {
-        snprintf(why_text, sizeof why_text, "gpu.texture: its format gpu.RGBA or gpu.SRGB");
+    if (format != RGBA && format != SRGB && format != R8 && format != RG8) {
+        snprintf(why_text, sizeof why_text, "gpu.texture: its format gpu.RGBA, SRGB, R8 or RG8");
         return t;
     }
     if (!w || !h || w > 16384 || h > 16384 || px.len != w * h) {
@@ -284,7 +311,9 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
         return t;
     }
     mem.copy_bytes(x.px, px.ptr, w * h * 4);
-    x.format = format == SRGB ? FORMAT_SRGB8 : FORMAT_RGBA8;
+    x.format = format == SRGB ? FORMAT_SRGB8 : format == R8 ? FORMAT_R8 : format == RG8 ? FORMAT_RG8 :
+               FORMAT_RGBA8;
+    size_t bytes = w * h * pixel_bytes(x.format);
     VkImageCreateInfo ici = {};
     ici.sType = ST_IMAGE_CREATE_INFO;
     ici.imageType = IMAGE_2D;
@@ -298,9 +327,9 @@ Texture texture(const uint32_t px[..], size_t w, size_t h, int format = RGBA) {
     ici.initialLayout = LAYOUT_UNDEFINED;
     Mem stage = {};
     bool ok = image_make(&ici, ASPECT_COLOR, &x.image, &x.mem, &x.view) &&
-              mem_get(MEM_UP, w * h * 4, &stage) && once_begin();
+              mem_get(MEM_UP, bytes, &stage) && once_begin();
     if (ok) {                                    // the pixels there, then readable
-        mem.copy_bytes(stage.map, px.ptr, w * h * 4);
+        pack(&x, stage.map);
         VkImageMemoryBarrier ib = {};
         ib.sType = ST_IMAGE_MEMORY_BARRIER;
         ib.dstAccessMask = ACCESS_TRANSFER_WRITE;
@@ -448,12 +477,12 @@ Texture mipmap(Texture t) {
     VkImage image = 0;
     VkDeviceMemory imem = 0;
     VkImageView view = 0;
-    size_t bytes = (size_t)x.w * x.h * 4;
+    size_t bytes = (size_t)x.w * x.h * pixel_bytes(x.format);
     Mem stage = {};
     bool ok = image_make(&ici, ASPECT_COLOR, &image, &imem, &view) && mem_get(MEM_UP, bytes, &stage) &&
               once_begin();
     if (ok) {
-        mem.copy_bytes(stage.map, x.px, bytes);
+        pack(x, stage.map);
         VkImageMemoryBarrier ib = {};            // all levels: to be written
         ib.sType = ST_IMAGE_MEMORY_BARRIER;
         ib.dstAccessMask = ACCESS_TRANSFER_WRITE;

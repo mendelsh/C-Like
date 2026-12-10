@@ -60,7 +60,9 @@
 /// How much of a model's materials model.of makes: SIMPLE, the base color
 /// texture as its bytes are (light.textured's); FULL, every texture of
 /// the metallic-roughness model, the color ones (base, emissive) read
-/// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's).
+/// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's); each with the
+/// channels it's read for: an occlusion texture alone gpu.R8, a normal
+/// map gpu.RG8 (pbr makes its z), the rest RGBA.
 enum Kind { SIMPLE, FULL };
 
 /// How model.of makes its textures, when the defaults aren't what's
@@ -160,11 +162,30 @@ static {
         for (int j = 0; j < 5; j++) look.uvs[j] = uv_of(refs[j]);
     }
 
+    // The channels each of g's textures is read for (FULL), a bit each (1
+    // red, 2 green, 4 blue, 8 alpha), into chans (g.textures.len): an
+    // occlusion texture alone needs red only (gpu.R8), a normal map red
+    // and green (gpu.RG8: pbr makes its z), metallic-roughness green and
+    // blue, a color all.
+    void channels_of(const gltf.Model *g, uint8_t *chans) {
+        for (size_t i = 0; i < g.materials.len; i++) {
+            const gltf.Material *gm = &g.materials[i];
+            gltf.TextureRef refs[5] = {gm.base_texture, gm.normal_texture, gm.metal_texture,
+                                       gm.occlusion_texture, gm.emissive_texture};
+            uint8_t need[5] = {15, 3, 6, 1, 15};
+            for (int j = 0; j < 5; j++) {
+                int k = refs[j].texture;
+                if (k >= 0 && (size_t)k < g.textures.len) chans[k] |= need[j];
+            }
+        }
+    }
+
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
     // yet; made[n + k] read linear), or the stand-in none if it can't be.
-    // full: mipmapped; srgb: its colors sRGB (read linear).
+    // full: mipmapped; srgb: its colors sRGB (read linear); chans: what's
+    // read of each (channels_of; NULL: all).
     gpu.Texture texture_of(Model *m, const gltf.Model *g, int k, uint32_t *made, bool full, bool srgb,
-                           gpu.Texture none) {
+                           gpu.Texture none, const uint8_t *chans) {
         if (k < 0 || (size_t)k >= g.textures.len) return none;
         if (srgb) made += g.textures.len;
         if (made[k]) return m.textures[made[k]];
@@ -181,7 +202,9 @@ static {
             m.report.add(str.from_c(line));
             return none;
         }
-        gpu.Texture made_t = gpu.texture(px, w, h, srgb ? gpu.SRGB : gpu.RGBA);
+        int need = chans ? chans[k] : 15, format = srgb ? gpu.SRGB : need && !(need & ~1) ? gpu.R8 :
+                                                                need && !(need & ~3) ? gpu.RG8 : gpu.RGBA;
+        gpu.Texture made_t = gpu.texture(px, w, h, format);
         mem.free(px.ptr);
         if (full && made_t.id) made_t = gpu.mipmap(made_t);
         if (full && m.set.aniso) made_t.aniso = m.set.aniso;
@@ -214,6 +237,9 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE, Settings set = {}) {
     gpu.Texture white = m.textures[0], flat = m.textures[1];
     uint32_t *made = mem.zero(2 * g.textures.len + 1);
     defer mem.free(made);
+    uint8_t *chans = full ? [uint8_t]mem.zero(g.textures.len + 1) : NULL;
+    defer mem.free(chans);
+    if (chans) channels_of(g, chans);
     [Part]list.List parts = {};
     for (size_t d = 0; d < g.draws.len; d++) {
         gltf.Mesh *gm = &g.meshes[(size_t)g.draws[d].mesh];
@@ -316,13 +342,13 @@ Model of(const gltf.Model *g, Kind kind = SIMPLE, Settings set = {}) {
                         m.report.add("a texture on a third uv set or later (TEXCOORD_2, ...): read with the first\n");
                     }
                 }
-                part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white);
+                part.base_texture = texture_of(&m, g, gm.base_texture.texture, made, full, full, white, chans);
                 factors(&part, gm);
                 if (full) {
-                    look.normal_texture = texture_of(&m, g, gm.normal_texture.texture, made, true, false, flat);
-                    look.metal_texture = texture_of(&m, g, gm.metal_texture.texture, made, true, false, white);
-                    look.occlusion_texture = texture_of(&m, g, gm.occlusion_texture.texture, made, true, false, white);
-                    look.emissive_texture = texture_of(&m, g, gm.emissive_texture.texture, made, true, true, white);
+                    look.normal_texture = texture_of(&m, g, gm.normal_texture.texture, made, true, false, flat, chans);
+                    look.metal_texture = texture_of(&m, g, gm.metal_texture.texture, made, true, false, white, chans);
+                    look.occlusion_texture = texture_of(&m, g, gm.occlusion_texture.texture, made, true, false, white, chans);
+                    look.emissive_texture = texture_of(&m, g, gm.emissive_texture.texture, made, true, true, white, chans);
                 }
             }
             parts.push(part);

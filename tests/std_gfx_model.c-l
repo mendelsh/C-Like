@@ -225,5 +225,34 @@ int main(void) {
                r.v.x + 0.0f, r.v.y + 0.0f, r.v.z);
     }
     printf("report: %.*s", (int)m6.report.len, m6.report.ptr);
+
+    // FULL: each texture with the channels it's read for (one pixel 200,
+    // 100, 50): occlusion alone red (gpu.R8), a normal map red and green
+    // (RG8), occlusion and metallic-roughness from one texture (ORM) all
+    const char *json7 =
+        "{\"asset\": {\"version\": \"2.0\"},"
+        " \"buffers\": [{\"byteLength\": 60, \"uri\": \"data:;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAD8AAIA/AAAAPwAAAAAAAAA/\"}],"
+        " \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 36}, {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 24}],"
+        " \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},"
+        "   {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\"}],"
+        " \"images\": [{\"uri\": \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4kWL0HwAFtAJeHzr7ywAAAABJRU5ErkJggg==\"}],"
+        " \"textures\": [{\"source\": 0}, {\"source\": 0}, {\"source\": 0}],"
+        " \"materials\": [{\"occlusionTexture\": {\"index\": 0}, \"normalTexture\": {\"index\": 1}},"
+        "   {\"occlusionTexture\": {\"index\": 2}, \"pbrMetallicRoughness\": {\"metallicRoughnessTexture\": {\"index\": 2}}}],"
+        " \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"material\": 0}]},"
+        "   {\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"material\": 1}]}],"
+        " \"nodes\": [{\"mesh\": 0}, {\"mesh\": 1}], \"scenes\": [{\"nodes\": [0, 1]}]}";
+    gltf.Model g7 = gltf.read(((const uint8_t *)json7)[0..strlen(json7)], NULL);
+    if (!g7.ok) printf("%s\n", g7.why);
+    defer g7.free();
+    model.Model m7 = model.of(&g7, model.FULL);
+    defer m7.free();
+    gpu.Texture read7[3] = {m7.parts[0].look.occlusion_texture, m7.parts[0].look.normal_texture,
+                            m7.parts[1].look.occlusion_texture};
+    const char *what7[3] = {"occlusion alone", "normal map", "occlusion + metallic-roughness"};
+    for (int k = 0; k < 3; k++) {
+        vec.vec4 c = gpu.sample(read7[k], (vec.vec2){0.5f, 0.5f});
+        printf("%s: %.0f %.0f %.0f %.0f\n", what7[k], c.x * 255, c.y * 255, c.z * 255, c.w * 255);
+    }
     return 0;
 }

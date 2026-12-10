@@ -48,3 +48,6 @@ uvs[2]: set 0, u 0.00 0.00 0.00, v 0.00 0.00 0.00
 uvs[3]: set 0, u 0.00 0.00 0.00, v 0.00 0.00 0.00
 uvs[4]: set 0, u 0.00 3.00 0.25, v -2.00 0.00 0.50
 report: a texture on a third uv set or later (TEXCOORD_2, ...): read with the first
+occlusion alone: 200 0 0 255
+normal map: 200 100 0 255
+occlusion + metallic-roughness: 200 100 50 255

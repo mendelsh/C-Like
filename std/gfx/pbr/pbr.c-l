@@ -176,7 +176,10 @@ static {
         vec.vec3 n = vec.normalize(c.normal);
         // the normal map: a tangent frame from how place and uv change to the next pixels
         vec.vec4 tn4 = gpu.sample(normal, normal_uv);
-        vec.vec3 tn = {(tn4.x * 2 - 1) * look.normal_scale, (tn4.y * 2 - 1) * look.normal_scale, tn4.z * 2 - 1};
+        // (its z made from x, y: a 2-channel map (gpu.RG8, BC5) has none)
+        float tx = tn4.x * 2 - 1, ty = tn4.y * 2 - 1;
+        vec.vec3 tn = {tx * look.normal_scale, ty * look.normal_scale,
+                       math.sqrt(math.max(1 - tx * tx - ty * ty, 0.0f))};
         vec.vec3 dpx = gpu.ddx(c.world), dpy = gpu.ddy(c.world);
         vec.vec2 dux = gpu.ddx(normal_uv), duy = gpu.ddy(normal_uv);
         float det = dux.x * duy.y - duy.x * dux.y;

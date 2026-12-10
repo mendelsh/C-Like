@@ -111,8 +111,11 @@ enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 // A texture's or a target's format: RGBA 4 bytes a pixel (its values as
 // they are); FLOAT one 32-bit float (targets); SRGB 4 bytes in sRGB (read:
 // made linear; drawn: linear made sRGB; asked for, never the default);
-// HALF 4 16-bit floats (targets: values past 1, HDR).
-enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3 };
+// HALF 4 16-bit floats (targets: values past 1, HDR); R8 its pixels' red
+// alone, 1 byte (textures: a mask, roughness, occlusion; read (r, 0, 0,
+// 1)); RG8 their red and green, 2 bytes (a normal map's x, y; read (r, g,
+// 0, 1)).
+enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3, R8 = 4, RG8 = 5 };
 
 // How a window's frames go to the screen (gpu.present(win, mode); see
 // screen.c-l): VSYNC each at a refresh (the default), VSYNC_RELAXED a late

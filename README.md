@@ -310,6 +310,7 @@ m.aniso = 16;                                      // anisotropic (mipmap's: 4; 
 gpu.ddx(c.uv); gpu.ddy(c.uv);                      // in a pixel function: the change to the next pixel
 if (c.color.w < 0.5f) gpu.discard();               // in a pixel function: no pixel here (a cut-out)
 gpu.Texture photo = gpu.texture(px, w, h, gpu.SRGB);   // sRGB colors: read linear (asked for)
+gpu.Texture rough = gpu.texture(px, w, h, gpu.R8);     // its red alone (gpu.RG8: red, green): less memory
 gpu.Texture map = gpu.target(1024, 1024, gpu.FLOAT); // one to draw into (gpu.RGBA, SRGB, HALF: HDR): on the GPU,
 gpu.draw(map, n, corner, {...}, depth, {gpu.CORNER}, how);   // read by later draws (gpu.sample); its draws
                                                    // sent together (each reads its slices at the call)

@@ -4,4 +4,6 @@ SRGB target: read back 55 (55)
 HALF target: 2.5 kept, read back / 4: 159 (159)
 no mipmaps: from 0 to 0
 mipmaps: from 128 to 128 (all near 128: 1), the same id 1
-a HALF texture from pixels: 0 gpu.texture: its format gpu.RGBA or gpu.SRGB
+R8: 0xff0000c0 (0xff0000c0); on the CPU 192 0 0 255
+RG8 mipmapped: 0xff0080c0 (0xff0080c0); on the CPU 192 128 0 255
+a HALF texture from pixels: 0 gpu.texture: its format gpu.RGBA, SRGB, R8 or RG8
