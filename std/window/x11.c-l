@@ -124,6 +124,7 @@ static {
     #define X_MOTION 6
     #define X_FOCUS_IN 9
     #define X_FOCUS_OUT 10
+    #define X_MAP 19
     #define X_CONFIGURE 22
     #define X_CLIENT_MESSAGE 33
     #define X_INPUT_MASK (0x1L | 0x2L | 0x4L | 0x8L | 0x40L | 0x20000L | 0x200000L)
@@ -295,6 +296,11 @@ static {
                     win.w = (uint32_t)w;
                     win.h = (uint32_t)h;
                 }
+            } else if (type == X_MAP) {          // (shown: the window manager's now)
+                if (win.full && x11_has_wm(s)) {
+                    x11_ask_full(s, true);
+                    xl.Flush(s.dpy);
+                }
             } else if (type == X_CLIENT_MESSAGE) {
                 if (ev_ulong(&e, X_DATA0) == s.wm_delete) win.closing = true;
             } else if (type == X_FOCUS_OUT) {    // (its keys' releases go elsewhere)
@@ -372,31 +378,47 @@ static {
         return r == 0 && type != 0;
     }
 
+    // Is there a window manager (EWMH's: _NET_SUPPORTING_WM_CHECK on the root)?
+    bool x11_has_wm(Sys *s) {
+        unsigned long root = xl.RootWindow(s.dpy, xl.DefaultScreen(s.dpy));
+        return x11_has(s, root, xl.InternAtom(s.dpy, "_NET_SUPPORTING_WM_CHECK", 1));
+    }
+
+    // The window manager asked for full screen (on) or not: a ClientMessage
+    // to the root window: type, window, message_type, format, data.l[0..3]
+    // (1 add / 0 remove, the state, none, a program's).
+    void x11_ask_full(Sys *s, bool on) {
+        unsigned long root = xl.RootWindow(s.dpy, xl.DefaultScreen(s.dpy));
+        unsigned long state = xl.InternAtom(s.dpy, "_NET_WM_STATE", 0);
+        unsigned long full = xl.InternAtom(s.dpy, "_NET_WM_STATE_FULLSCREEN", 0);
+        XEv e = {};
+        int type = X_CLIENT_MESSAGE, format = 32;
+        long l[4] = {on ? 1 : 0, (long)full, 0, 1};
+        mem.copy_bytes((char *)&e, &type, 4);
+        mem.copy_bytes((char *)&e + 32, &s.xwin, 8);
+        mem.copy_bytes((char *)&e + 40, &state, 8);
+        mem.copy_bytes((char *)&e + 48, &format, 4);
+        mem.copy_bytes((char *)&e + X_DATA0, l, sizeof l);
+        xl.SendEvent(s.dpy, root, 0, 1L << 20 | 1L << 19, &e);   // (SubstructureRedirect, -Notify)
+    }
+
     // Full screen (on) or back: a window manager's (EWMH's
     // _NET_WM_STATE_FULLSCREEN: the screen of its monitor); with none, its
     // size made the screen's (and back). Its new size: in a later next().
+    // Just opened (not yet the window manager's): the property too, and
+    // asked again when it's shown (x11_events: its MapNotify), as the
+    // window manager may take it in between and miss both.
     void x11_fullscreen(Window *win, Sys *s, bool on) {
         int screen = xl.DefaultScreen(s.dpy);
         unsigned long root = xl.RootWindow(s.dpy, screen);
-        unsigned long state = xl.InternAtom(s.dpy, "_NET_WM_STATE", 0);
-        unsigned long full = xl.InternAtom(s.dpy, "_NET_WM_STATE_FULLSCREEN", 0);
-        if (x11_has(s, root, xl.InternAtom(s.dpy, "_NET_SUPPORTING_WM_CHECK", 1))) {
-            // not yet the window manager's (just opened): its state when it is
+        if (x11_has_wm(s)) {
             if (!x11_has(s, s.xwin, xl.InternAtom(s.dpy, "WM_STATE", 1))) {
+                unsigned long state = xl.InternAtom(s.dpy, "_NET_WM_STATE", 0);
+                unsigned long full = xl.InternAtom(s.dpy, "_NET_WM_STATE_FULLSCREEN", 0);
                 if (on) xl.ChangeProperty(s.dpy, s.xwin, state, 4, 32, 0, &full, 1);   // (XA_ATOM, replace)
                 else xl.DeleteProperty(s.dpy, s.xwin, state);
             }
-            // a ClientMessage to the root window: type, window, message_type,
-            // format, data.l[0..3] (1 add / 0 remove, the state, none, a program's)
-            XEv e = {};
-            int type = X_CLIENT_MESSAGE, format = 32;
-            long l[4] = {on ? 1 : 0, (long)full, 0, 1};
-            mem.copy_bytes((char *)&e, &type, 4);
-            mem.copy_bytes((char *)&e + 32, &s.xwin, 8);
-            mem.copy_bytes((char *)&e + 40, &state, 8);
-            mem.copy_bytes((char *)&e + 48, &format, 4);
-            mem.copy_bytes((char *)&e + X_DATA0, l, sizeof l);
-            xl.SendEvent(s.dpy, root, 0, 1L << 20 | 1L << 19, &e);   // (SubstructureRedirect, -Notify)
+            x11_ask_full(s, on);
         } else if (on) {
             unsigned long child;
             xl.TranslateCoordinates(s.dpy, s.xwin, root, 0, 0, &s.old_x, &s.old_y, &child);
