@@ -1,0 +1,5 @@
+gpu.mipmap: aniso 4
+trilinear (0, 1): grey 1 1
+4x: no more than 16x 1
+16x: stripes 1 (more than trilinear by 100: 1)
+32x: 16x's 1

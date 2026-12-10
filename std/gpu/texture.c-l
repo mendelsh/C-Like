@@ -27,7 +27,9 @@
 // right), v from 0 (its top) to 1 (its bottom), whatever its size. A copy
 // with .nearest = true reads the nearest pixel (else the 4 around the place
 // blended: smooth); with .repeat = true a place past an edge is the picture
-// again (tiles; else the edge's pixel). In GPU code t.w, t.h are its size.
+// again (tiles; else the edge's pixel); a mipmapped one's .aniso is how
+// sharp it stays seen from the side (gpu.mipmap: 4; 0 plain trilinear,
+// the fastest; 16 the sharpest). In GPU code t.w, t.h are its size.
 // gpu.sample works on the CPU too (the same blending, in C): a pixel
 // function stays a function you can call.
 #module gpu
@@ -169,8 +171,18 @@ static {
     Texs texs;
 
     // The samplers (made the first time): nearest (1), repeat (2),
-    // mipmapped (4: its levels blended, anisotropic where the GPU has it).
-    VkSampler samplers[8];
+    // mipmapped (4: its levels blended), and mode >> 3 its anisotropy's
+    // (0 none, 1 2x, 2 4x, 3 8x, 4 16x: mipmapped, not nearest, where the
+    // GPU has it; at most its most).
+    #define SAMPLER_MODES 40
+    VkSampler samplers[SAMPLER_MODES];
+
+    // t's sampler mode (samplers[]).
+    int mode_of(const Texture *t, uint32_t levels) {
+        int a = 0;
+        while (a < 4 && t.aniso >= 2 << a) a++;      // (2, 4, 8, 16: rounded down)
+        return (t.nearest ? 1 : 0) | (t.repeat ? 2 : 0) | (levels > 1 ? 4 | a << 3 : 0);
+    }
 
     VkSampler sampler_for(int mode) {
         if (samplers[mode]) return samplers[mode];
@@ -181,9 +193,10 @@ static {
         if (mode & 4) {                          // (else level 0 only: maxLod 0)
             sci.mipmapMode = mode & 1 ? 0 : 1;   // (nearest, linear)
             sci.maxLod = 1000;
-            if (has_aniso && !(mode & 1)) {
+            float most = (float)(1 << (mode >> 3));
+            if (has_aniso && !(mode & 1) && most > 1) {
                 sci.anisotropyEnable = 1;
-                sci.maxAnisotropy = 8;           // (every GPU that has it: 16 at least)
+                sci.maxAnisotropy = most < max_aniso ? most : max_aniso;
             }
         }
         VkResult r = vkd.CreateSampler(dev, &sci, NULL, &samplers[mode]);
@@ -208,7 +221,7 @@ static {
             mem.free(x.px);
         }
         texs = list.free(texs);
-        for (int k = 0; k < 8; k++) {
+        for (int k = 0; k < SAMPLER_MODES; k++) {
             if (alive && samplers[k]) vkd.DestroySampler(dev, samplers[k], NULL);
             samplers[k] = 0;
         }
@@ -408,9 +421,10 @@ Texture target(size_t w, size_t h, int format = RGBA, int samples = 1) {
 
 // t with mipmaps (its picture at every half size, made on the GPU from
 // its pixels): drawn small or far, it's read from the size that fits,
-// blended (anisotropic where the GPU has it), not shimmering. t itself
-// back (its id the same); as it was if it can't be (gpu.why()), or is a
-// target or has them already.
+// blended, not shimmering; t.aniso 4 (anisotropic: sharp on a surface
+// seen from the side; set it after: 0 plain trilinear, the fastest, 2, 8,
+// 16). t itself back (its id the same); as it was if it can't be
+// (gpu.why()), or is a target or has them already.
 Texture mipmap(Texture t) {
     why_text[0] = '\0';
     Tex *x = tex_of(&t);
@@ -504,6 +518,7 @@ Texture mipmap(Texture t) {
     x.mem = imem;
     x.view = view;
     x.levels = levels;
+    t.aniso = 4;
     return t;
 }
 

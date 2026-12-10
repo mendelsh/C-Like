@@ -108,6 +108,10 @@ int main(void) {
     printf("FULL: textures %zu, normal flat %d, metal white %d, roughness %g, base made %d\n", m3.textures.len,
            k.normal_texture.id == m3.textures[1].id, k.metal_texture.id == m3.textures[0].id, k.roughness,
            m3.parts[0].base_texture.id != m3.textures[0].id);
+    model.Model m3b = model.of(&g2, model.FULL, {.aniso = 16});
+    printf("FULL's aniso: %d by default, %d with {.aniso = 16}\n", m3.parts[0].base_texture.aniso,
+           m3b.parts[0].base_texture.aniso);
+    m3b.free();
     m3.free();
     g2.free();
 

@@ -26734,7 +26734,7 @@ return; }
                 if (!cl_module_std_str_eq(f, slice_of__const_char("w", sizeof("w") - 1, 0, SIZE_MAX)) && !cl_module_std_str_eq(f, slice_of__const_char("h", sizeof("h") - 1, 0, SIZE_MAX))) {
                     char what[300];
                     snprintf(what, sizeof what, ".%.*s of a gpu.Texture: GPU code has its .w and .h "
-                             "only (.nearest and .repeat are set on the copy given to gpu.run or "
+                             "only (.nearest, .repeat and .aniso are set on the copy given to gpu.run or "
                              "gpu.draw)", (int)f.len, f.ptr);
                     cl_module_types_gl_error(g, t->f, n->name, what);
                     return;

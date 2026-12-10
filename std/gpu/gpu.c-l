@@ -125,6 +125,10 @@ struct Texture {
     uint32_t w, h;               // its size (t.w, t.h in GPU code too)
     bool nearest;                // the nearest pixel (else smooth: the 4 around it blended)
     bool repeat;                 // past an edge: again from the other side (else the edge's)
+    // mipmapped: read anisotropic, up to aniso samples along the slant of
+    // a surface seen from the side (0, 1: none, plain trilinear; 2, 4, 8,
+    // 16; at most the GPU's most). gpu.mipmap sets 4.
+    int aniso;
 };
 
 // --- what clc writes a gpu.run call as (not used by hand) ---

@@ -394,8 +394,7 @@ static {
                 }
                 run.slot[run.nb] = TEX_SLOT;
                 run.tex[run.nb] = t.id - 1;
-                run.mode[run.nb] = (unsigned char)((t.nearest ? 1 : 0) | (t.repeat ? 2 : 0) |
-                                                   (texs[t.id - 1].levels > 1 ? 4 : 0));
+                run.mode[run.nb] = (unsigned char)mode_of(t, texs[t.id - 1].levels);
                 if (!sampler_for(run.mode[run.nb])) return false;
                 run.nb++;
                 continue;

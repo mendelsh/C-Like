@@ -63,6 +63,14 @@
 /// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's).
 enum Kind { SIMPLE, FULL };
 
+/// How model.of makes its textures, when the defaults aren't what's
+/// wanted: model.of(&g, model.FULL, {.aniso = 16}). Every field's zero is
+/// the default.
+struct Settings {
+    int aniso;                   // mipmapped textures' anisotropic filtering: 0 the default
+                                 // (4); 1 none (plain trilinear: the fastest); 2, 8, 16
+};
+
 /// A part's material (FULL: all of it; SIMPLE: its factors, and textures
 /// the model's stand-ins): the textures white where the file has none
 /// (normal: a flat one), so a paint function reads them all the same.
@@ -111,6 +119,7 @@ struct Model {
     [Pose]list.List poses;
     [gpu.Texture]list.List textures;   // the ones made; the stand-ins first: white, flat normal
     str.Buf report;                    // images it couldn't use, a line each
+    Settings set;                      // as model.of was given
 };
 
 static {
@@ -175,6 +184,7 @@ static {
         gpu.Texture made_t = gpu.texture(px, w, h, srgb ? gpu.SRGB : gpu.RGBA);
         mem.free(px.ptr);
         if (full && made_t.id) made_t = gpu.mipmap(made_t);
+        if (full && m.set.aniso) made_t.aniso = m.set.aniso;
         if (!made_t.id) {
             m.report.add("a texture the GPU couldn't take: ");
             m.report.add(str.from_c(gpu.why()));
@@ -192,9 +202,11 @@ static {
 
 /// Model g's default scene as parts, their textures decoded and on the GPU
 /// (kind SIMPLE: the base color's; FULL: every one, see Kind). m.parts is
-/// empty if g has none (or there is no memory).
-Model of(const gltf.Model *g, Kind kind = SIMPLE) {
+/// empty if g has none (or there is no memory). set: how its textures are
+/// made (see Settings; {}: the defaults).
+Model of(const gltf.Model *g, Kind kind = SIMPLE, Settings set = {}) {
     Model m = {};
+    m.set = set;
     bool full = kind == FULL;
     uint32_t white_px[1] = {0xffffffffu}, flat_px[1] = {0xffff8080u};
     m.textures.push(gpu.texture(white_px, 1, 1));

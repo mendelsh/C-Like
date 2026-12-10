@@ -35,6 +35,7 @@ textures 3 (the stand-ins first: white, flat), nearest 1, report: image 1 (image
 ................................
 ................................
 FULL: textures 3, normal flat 1, metal white 1, roughness 1, base made 1
+FULL's aniso: 4 by default, 16 with {.aniso = 16}
 part 1's origin, placed up: 0.5 0 0
 animated, t 0: part 0 at 0 0, shown, color 1 0 0; part 1 at 0 1, shown, color 1 0 0;
 animated, t 1: part 0 at 2 0, shown, color 0 0 1; part 1 at 2 1, hidden, color 0 0 1;

@@ -33,7 +33,7 @@ gpu.Place square(size_t i, float x0, float z) {
 vec.vec4 color(gpu.Place p, vec.vec4 c) { return c; }
 
 // t (N x N) as it reads, nearest: into img
-void read(gpu.Texture t, uint32_t img[N * N]) {
+void read_back(gpu.Texture t, uint32_t img[N * N]) {
     t.nearest = true;
     gpu.draw({N, N}, img[0..N * N], 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
 }
@@ -51,7 +51,7 @@ int main(void) {
         if (!gpu.draw(t, 3, tri, {gpu.INDEX}, color, {gpu.CORNER, (vec.vec4){1, 1, 1, 1}}, how)) {
             printf("%s\n", gpu.why());
         }
-        read(t, img);
+        read_back(t, img);
         int grey = 0, white = 0;
         for (int i = 0; i < N * N; i++) {
             int v = (int)(img[i] & 255);
@@ -63,14 +63,14 @@ int main(void) {
         // drawn over (.keep): the right half red; the triangle's left part stays
         gpu.Draw over = {.keep = true};
         gpu.draw(t, 6, square, {gpu.INDEX, 0.0f, 0.5f}, color, {gpu.CORNER, (vec.vec4){1, 0, 0, 1}}, over);
-        read(t, img);
+        read_back(t, img);
         printf("  kept: bottom left white %d, right red %d\n", img[(N - 1) * N] == 0xffffffffu,
                img[N - 1] == 0xff0000ffu);
         // depth: the nearer right half (green) first, all of it (blue) after
         gpu.Draw deep = {.depth = true, .clear = 0xff000000u}, deep_keep = {.depth = true, .keep = true};
         gpu.draw(t, 6, square, {gpu.INDEX, 0.0f, 0.2f}, color, {gpu.CORNER, (vec.vec4){0, 1, 0, 1}}, deep);
         gpu.draw(t, 6, square, {gpu.INDEX, -1.0f, 0.6f}, color, {gpu.CORNER, (vec.vec4){0, 0, 1, 1}}, deep_keep);
-        read(t, img);
+        read_back(t, img);
         printf("  depth: right green %d, left blue %d\n", img[N - 1] == 0xff00ff00u, img[0] == 0xffff0000u);
         gpu.drop_texture(t);
     }

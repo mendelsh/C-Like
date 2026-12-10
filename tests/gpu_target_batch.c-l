@@ -39,7 +39,7 @@ gpu.Place line(size_t i) { return (gpu.Place){i ? 1.0f : -1.0f, 0.1f, 0, 1}; }
 
 static uint32_t img[N * N];
 
-void read(gpu.Texture t) {
+void read_back(gpu.Texture t) {
     t.nearest = true;
     gpu.draw({N, N}, img, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
 }
@@ -54,7 +54,7 @@ int main(void) {
     gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 0.0f}, from, {gpu.CORNER, c}, over);
     c[0] = (vec.vec4){0, 1, 0, 1};
     gpu.draw(t, 6, band, {gpu.INDEX, 0.0f, 1.0f}, from, {gpu.CORNER, c}, over);
-    read(t);
+    read_back(t);
     printf("a slice changed between draws: left red %d, right green %d\n", img[N * 4 + 2] == 0xff0000ffu,
            img[N * 4 + N - 3] == 0xff00ff00u);
 
@@ -62,7 +62,7 @@ int main(void) {
     gpu.Draw clear = {.clear = 0xff000000u};
     gpu.draw(t, 0, band, {gpu.INDEX, 0.0f, 0.0f}, from, {gpu.CORNER, c}, clear);
     for (int k = 0; k < 300; k++) gpu.draw(t, 6, dot, {gpu.INDEX, k}, white, {gpu.CORNER}, over);
-    read(t);
+    read_back(t);
     int lit = 0;
     for (int i = 0; i < N * N; i++) lit += img[i] == 0xffffffffu;
     printf("300 one-pixel draws: %d pixels white\n", lit);
@@ -73,7 +73,7 @@ int main(void) {
     uint32_t px1[1] = {0xffffffffu};
     for (int i = 0; i < 20; i++) more[i] = gpu.texture(px1, 1, 1);
     gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 0.0f}, from, {gpu.CORNER, c}, over);
-    read(t);
+    read_back(t);
     printf("textures made between draws: green %d\n", img[N * 4 + 2] == 0xff00ff00u && img[N * 4 + N - 3] == 0xff00ff00u);
     for (int i = 0; i < 20; i++) gpu.drop_texture(more[i]);
 
@@ -83,11 +83,11 @@ int main(void) {
     gpu.draw(t, 6, band, {gpu.INDEX, -1.0f, 1.0f}, from, {gpu.CORNER, blue}, clear);
     gpu.drop(blue);
     blue[0] = (vec.vec4){1, 1, 0, 1};
-    read(t);
+    read_back(t);
     printf("a stored slice dropped after a draw: blue %d\n", img[N * 4 + 2] == 0xffff0000u);
     gpu.Draw as_lines = {.clear = 0xff000000u, .shape = gpu.LINES};
     gpu.draw(t, 2, line, {gpu.INDEX}, white, {gpu.CORNER}, as_lines);
-    read(t);
+    read_back(t);
     int on_line = 0;
     for (int i = 0; i < N * N; i++) on_line += img[i] == 0xffffffffu;
     printf("a line across a target: %d pixels (%d)\n", on_line, N);

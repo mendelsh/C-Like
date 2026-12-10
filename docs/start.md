@@ -102,5 +102,10 @@ int main(void) {
 7. Nested functions can't read the outer function's locals.
 8. Some errors come from the C compiler on the generated C; they point at
    your `.c-l` line. `clc -emit-c` shows the C when in doubt.
+9. A main-file function is a plain C function: one named like a C
+   library one (`read`, `write`, `open`, `close`, `send`, `index`) takes
+   its place for the whole program, libraries too (a GPU driver's
+   `read()` calls yours: a crash far away). Pick another name, make it
+   `static`, or put it in a module (module functions get their own C names).
 
 More in [language.md#gotchas-and-limits](language.md#gotchas-and-limits).

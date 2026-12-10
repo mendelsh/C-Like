@@ -1,0 +1,49 @@
+// needs: gpu
+// A mipmapped texture's anisotropic filtering (t.aniso): stripes 8 pixels
+// wide across a 256 x 256 texture, drawn 64 x 4 (squeezed 4 times across
+// the stripes, 64 times along them, as a floor far away). Trilinear reads
+// the level for the larger squeeze (4 x 4 pixels: grey); 16x the level for
+// 64 / 16 (stripes still there). gpu.mipmap gives 4; 32 is 16's (the most).
+#import std/gpu
+#import std/vec
+#include <stdio.h>
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t) { return gpu.sample(t, q.uv); }
+
+// Its middle row's darkest to lightest (0 .. 255).
+int contrast(gpu.Texture t) {
+    uint32_t px[64 * 4];
+    if (!gpu.draw({64, 4}, px, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t})) return -1;
+    int lo = 255, hi = 0;
+    for (int x = 0; x < 64; x++) {
+        int v = (int)(px[2 * 64 + x] & 255);
+        lo = v < lo ? v : lo;
+        hi = v > hi ? v : hi;
+    }
+    return hi - lo;
+}
+
+int main(void) {
+    defer gpu.close();
+    static uint32_t stripes[256 * 256];
+    for (int i = 0; i < 256 * 256; i++) stripes[i] = (i % 256) / 8 % 2 ? 0xffffffffu : 0xff000000u;
+    gpu.Texture t = gpu.mipmap(gpu.texture(stripes, 256, 256));
+    printf("gpu.mipmap: aniso %d\n", t.aniso);
+    int c[5];
+    int as[5] = {0, 1, 4, 16, 32};
+    for (int k = 0; k < 5; k++) {
+        t.aniso = as[k];
+        c[k] = contrast(t);
+    }
+    printf("trilinear (0, 1): grey %d %d\n", c[0] < 40, c[1] == c[0]);
+    printf("4x: no more than 16x %d\n", c[2] <= c[3]);
+    printf("16x: stripes %d (more than trilinear by 100: %d)\n", c[3] > 100, c[3] - c[0] > 100);
+    printf("32x: 16x's %d\n", c[4] == c[3]);
+    return 0;
+}
