@@ -260,7 +260,17 @@ static {
     }
 
     int inline_way_of(Order *o, program.File *g, ast.Node *func, bool is_static) {
-        if (is_static || !head_has_inline(g.tokens, func)) return INLINE_AS_WRITTEN;
+        if (is_static) return INLINE_AS_WRITTEN;
+        if (!head_has_inline(g.tokens, func)) {
+            // a program's module functions (and their generics' versions):
+            // static, the program one C file, so the C compiler drops the
+            // ones nothing calls before optimizing (about a fifth of an -O2
+            // build of examples/pbr). The main file's stay as written (C
+            // code may call them by name); a C project's module code too.
+            bool is_main = func.name != NO_TOKEN && text.is_name(&g.tokens[func.name], "main");
+            if (!o.library && !o.header && g.module.len && !is_main) return INLINE_STATIC;
+            return INLINE_AS_WRITTEN;
+        }
         if (!o.library && !o.header) return INLINE_STATIC;
         return uses_private(g, func) ? INLINE_ONE_COPY : INLINE_STATIC;
     }
@@ -926,8 +936,44 @@ static {
         }
     }
 
+    // Is declaration d (in file g) a prototype of a function g's module
+    // defines (int count(t *x, int upto = 32); then its body)? In a
+    // program, those functions are static (inline_way_of): so is it.
+    bool own_prototype(Order *o, program.File *g, ast.Node *d) {
+        if (o.library || o.header || !g.module.len || d.kind != ast.DECL || d.names.len != 1) return false;
+        if (item_is_static(g.tokens, d)) return false;           // (static already: a static { } block)
+        size_t at = d.names[0];
+        if (at + 1 > d.last || !text.is_punct(&g.tokens[at + 1], "(")) return false;
+        for (size_t i = d.first; i < at; i++) {
+            if (text.is_name(&g.tokens[i], "static") || text.is_name(&g.tokens[i], "extern") ||
+                text.is_name(&g.tokens[i], "inline") || text.is_name(&g.tokens[i], "typedef")) {
+                return false;
+            }
+        }
+        str.Str name = g.tokens[at].text;
+        program.File *one[1] = {g};
+        program.File *files[..] = one[0..1];
+        if (g.parts) files = *g.parts;
+        for (size_t f = 0; f < files.len; f++) {
+            ast.Node *tree = files[f].tree;
+            for (size_t k = 0; tree && k < tree.kids.len; k++) {
+                ast.Node *n = tree.kids[k];
+                if (n.kind == ast.FUNC && n.name != NO_TOKEN && str.eq(files[f].tokens[n.name].text, name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     void put_piece(Order *o, Piece *p) {
         Emitter *e = &o.em[p.file];
+        if (p.kind == P_ITEM && own_prototype(o, o.files[p.file], p.item)) {
+            start_with_comment(e, p.item.first);
+            add_static_copy(e);
+            emit_node(e, p.item);
+            return;
+        }
         switch (p.kind) {
         case P_DIRECTIVE:
             put_directive(e, p.tok);

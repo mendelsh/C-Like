@@ -62,12 +62,12 @@ for md in docs/*.md; do
         else
             prog="${src%.c-l}_top.c-l"
             { cat "$src"; echo; echo "int main(void) { return 0; }"; } > "$prog"
-            if ! "$CLC" -o "${prog%.c-l}" "$prog" >/dev/null 2>&1; then
+            if ! "$CLC" -O0 -o "${prog%.c-l}" "$prog" >/dev/null 2>&1; then
                 prog="${src%.c-l}_in.c-l"
                 { grep '^#' "$src"; echo "int main(void) {"; grep -v '^#' "$src"; echo "return 0; }"; } > "$prog"
             fi
         fi
-        if ! "$CLC" -o "${prog%.c-l}" "$prog" > "$dir/err" 2>&1; then
+        if ! "$CLC" -O0 -o "${prog%.c-l}" "$prog" > "$dir/err" 2>&1; then
             echo "FAIL (build): $name"; sed 's/^/    /' "$dir/err" | head -8; fail=$((fail + 1)); continue
         fi
         if ! (cd "$dir" && "${prog%.c-l}") > "$dir/got" 2>&1; then
@@ -84,7 +84,7 @@ for md in docs/*.md; do
         total=$((total + 1))
         ex=$(dirname "$main")
         name="$md example $(basename "$ex")"
-        if ! "$CLC" -o "$ex/main" "$main" > "$dir/err" 2>&1; then
+        if ! "$CLC" -O0 -o "$ex/main" "$main" > "$dir/err" 2>&1; then
             echo "FAIL (build): $name"; sed 's/^/    /' "$dir/err" | head -8; fail=$((fail + 1)); continue
         fi
         args=$(sed -n 's|^// run: ||p' "$main" | head -1)

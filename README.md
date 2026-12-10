@@ -6,7 +6,7 @@ headers, move code over bit by bit. `clc` turns `.c-l` files into **one**
 
 ```sh
 clc foo.c-l              # foo.c, then the program foo
-clc -run foo.c-l args    # build with -O2 and run
+clc -run foo.c-l args    # build with -O1 and run (plain clc foo.c-l: -O2)
 clc -emit-c foo.c-l      # only write foo.c
 clc -checks foo.c-l      # bounds checks (slices, vectors) with file:line
 ```

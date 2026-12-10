@@ -16,11 +16,11 @@
 //                            as a tree, in words (and check that each
 //                            declaration reads back as it was written)
 //   clc -facts               what clc knows about the platform
-//   clc -run foo.c-l a b     build foo with -O2, then run it with arguments
+//   clc -run foo.c-l a b     build foo with -O1, then run it with arguments
 //                            a b (clc's exit code is the program's)
 //
-//   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2
-//                            with -run, the C compiler's own otherwise)
+//   -O0 -O1 -O2 -O3 -Os      optimization for the C compiler (default: -O2;
+//                            -run: -O1, quicker to build)
 //   -M dir                   #import also looks in dir: first next to the
 //                            importing file, then in the project root, then
 //                            each -M dir, then each folder in CLC_PATH
@@ -237,7 +237,7 @@ void usage() {
         "                compute shader)\n"
         "  -expand       only print the file with its macros expanded\n"
         "  -facts        show what clc knows about the platform\n"
-        "  -run          build with -O2 and run; arguments after file.c-l\n"
+        "  -run          build with -O1 and run; arguments after file.c-l\n"
         "                go to the program\n"
         "  -M dir        #import also looks in dir (after the file's folder\n"
         "                and the project root; also CLC_PATH=a:b)\n"
@@ -245,7 +245,8 @@ void usage() {
         "                -emit-h the file to write\n"
         "  -checks       slices check their bounds: s[i] or a[lo..hi] outside\n"
         "                them stops the program with file:line\n"
-        "  -O0 ... -O3, -Os   optimization for the C compiler\n"
+        "  -O0 ... -O3, -Os   optimization for the C compiler (default -O2;\n"
+        "                -run: -O1)\n"
         "  -lm -L dir -I dir -DX=1 -UX -Wall -f... -m... -g -std=... -pthread\n"
         "  -static       passed to the C compiler (before file.c-l; -lm is left\n"
         "                out for Microsoft's C library, which has the math)\n");
@@ -826,7 +827,9 @@ int compile(Run *r, int argc, char **argv) {
         // after the C file, where the linker needs them)
         const char *cc = getenv("CC");
         if (!cc || !*cc) cc = "cc";
-        if (!r.opt && r.mode == MODE_RUN) r.opt = "-O2";
+        // -O2 for a program (what it'll run as), -O1 to try it (-run: half
+        // the C compiler's time, nearly as fast); -O0 and the rest: asked for
+        if (!r.opt) r.opt = r.mode == MODE_RUN ? "-O1" : "-O2";
         str.Buf cmd = {};
         defer cmd.free();
         cmd.add(str.from_c(cc));

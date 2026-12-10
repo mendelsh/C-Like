@@ -15,7 +15,7 @@ build, a complete program). `README.md` is the short syntax sheet;
 ```sh
 make                      # builds build/clc from bootstrap/clc.c (needs a C compiler)
 export PATH=$PWD/build:$PATH
-clc -run hello.c-l        # build with -O2 and run
+clc -run hello.c-l        # build with -O1 and run (plain clc: -O2)
 make test                 # all of clc's tests
 make test T="std_bc gpu"  # only those whose names have one of the words
 ```

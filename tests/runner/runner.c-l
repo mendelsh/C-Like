@@ -441,8 +441,10 @@ static {
             // a line "// strict": no warning from the C compiler (gcc,
             // clang: -Wall -Wextra -Werror; MSVC's warnings differ)
             bool strict = !msvc && has_line_start(src.ptr, "// strict");
-            int built = strict ? run_clc(no_env, log.ptr, log.ptr, "-Wall", "-Wextra", "-Werror", copy.ptr, NULL)
-                               : run_clc(no_env, log.ptr, log.ptr, copy.ptr, NULL);
+            // -O0: quick to build (clc's own default is -O2)
+            int built = strict ? run_clc(no_env, log.ptr, log.ptr, "-O0", "-Wall", "-Wextra", "-Werror", copy.ptr,
+                                         NULL)
+                               : run_clc(no_env, log.ptr, log.ptr, "-O0", copy.ptr, NULL);
             if (built == 0) {
                 if (has_line_start(src.ptr, "// needs: window")) {     // (in Xvfb, on lavapipe)
                     // its own display number to start from: two xvfb-run -a

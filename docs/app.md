@@ -30,8 +30,8 @@ myapp/
 |---|---|
 | `clc main.c-l` | writes `main.c`, builds `./main` with `cc` (or `CC=clang`, `CC=cl` for MSVC) |
 | `clc -o app main.c-l` | `./app` (and `app.c`) |
-| `clc -run main.c-l args...` | build with `-O2` and run |
-| `clc -O2 main.c-l` | optimized (default: no `-O`) |
+| `clc -run main.c-l args...` | build with `-O1` (quicker to build) and run |
+| `clc main.c-l` | optimized: `-O2` by default (`-O0` builds fastest, for a quick try) |
 | `clc -g main.c-l` | debug info: gdb / lldb break and step on `.c-l` lines |
 | `clc -checks main.c-l` | slice bounds checks, `file:line` on failure |
 | `clc -Wall main.c-l` | C warnings (on the `.c-l` lines) |
@@ -46,7 +46,7 @@ Makefile rule:
 
 ```make
 app: main.c-l $(wildcard *.c-l)
-	clc -O2 -o $@ main.c-l
+	clc -o $@ main.c-l
 ```
 
 ## Idioms
@@ -160,7 +160,7 @@ bool add_text(Counts *c, str.Str text) {
 // file: words/main.c-l
 // words: the most frequent words of some files.
 //
-//     clc -O2 main.c-l && ./main [-n N] file...
+//     clc main.c-l && ./main [-n N] file...
 // run: -n 5 main.c-l counter.c-l
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,7 +218,7 @@ size_t total(const counter.Entry e[..]) {
    28  n
    17  str
    15  text
-531 words, 132 different
+530 words, 131 different
 ```
 
 Things to notice:
