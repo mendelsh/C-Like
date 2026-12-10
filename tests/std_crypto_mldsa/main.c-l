@@ -1,0 +1,71 @@
+// std/crypto/mldsa: ML-DSA-44, 65, 87. mldsa-native's own test vectors
+// (vectors.h: from its test/test_vectors; seed and rnd given, its message
+// and context: the keys and the signature each set must give, byte for
+// byte); its signature verifies; then random keys (the system's): a
+// signature verifies, not with a changed message, signature, context or
+// another key; wrong sizes are refused. And with std/crypto/mlkem in the
+// same program (both carry their own SHA-3: no clash).
+#import std/crypto/mldsa
+#import std/crypto/mlkem
+#include <stdio.h>
+#include <string.h>
+#include "vectors.h"
+
+bool same(const uint8_t *a, const uint8_t *b, size_t n) { return memcmp(a, b, n) == 0; }
+
+const uint8_t *msg = (const uint8_t *)TEST_VECTOR_MSG;
+const uint8_t *ctx = (const uint8_t *)TEST_VECTOR_CTX;
+
+void known(const char *name, size_t np, size_t ns, size_t ng, const uint8_t *want_pk, const uint8_t *want_sk,
+           const uint8_t *want_sig) {
+    static uint8_t pk[2592], sk[4896], sig[4627];
+    bool k = mldsa.keypair(pk[0..np], sk[0..ns], test_vector_rnd);
+    bool s = mldsa.sign(sig[0..ng], msg[0..TEST_VECTOR_MSG_LEN], sk[0..ns], ctx[0..TEST_VECTOR_CTX_LEN],
+                        test_vector_rnd);
+    bool v = mldsa.verify(sig[0..ng], msg[0..TEST_VECTOR_MSG_LEN], pk[0..np], ctx[0..TEST_VECTOR_CTX_LEN]);
+    printf("%s: keypair %d (pk %d, sk %d), sign %d (the signature %d), verify %d\n", name, k, same(pk, want_pk, np),
+           same(sk, want_sk, ns), s, same(sig, want_sig, ng), v);
+}
+
+void fresh(const char *name, size_t np, size_t ns, size_t ng) {
+    static uint8_t pk[2592], sk[4896], sig[4627], pk2[2592], sk2[4896];
+    uint8_t m[100];
+    for (int i = 0; i < 100; i++) m[i] = (uint8_t)i;
+    bool ok = mldsa.keypair(pk[0..np], sk[0..ns]) && mldsa.sign(sig[0..ng], m, sk[0..ns]);
+    bool v = mldsa.verify(sig[0..ng], m, pk[0..np]);
+    m[7] ^= 1;
+    bool changed_msg = mldsa.verify(sig[0..ng], m, pk[0..np]);
+    m[7] ^= 1;
+    sig[10] ^= 1;
+    bool changed_sig = mldsa.verify(sig[0..ng], m, pk[0..np]);
+    sig[10] ^= 1;
+    uint8_t other[3] = {'a', 'p', 'p'};
+    bool other_ctx = mldsa.verify(sig[0..ng], m, pk[0..np], other);
+    mldsa.keypair(pk2[0..np], sk2[0..ns]);
+    bool other_key = mldsa.verify(sig[0..ng], m, pk2[0..np]);
+    printf("%s, random: %d, verifies %d; not with a changed message %d, signature %d, context %d, key %d\n", name,
+           ok, v, !changed_msg, !changed_sig, !other_ctx, !other_key);
+}
+
+int main(void) {
+    known("ML-DSA-44", mldsa.PUBLIC_44, mldsa.SECRET_44, mldsa.SIGNATURE_44, test_vector_pk_44, test_vector_sk_44,
+          test_vector_sig_44);
+    known("ML-DSA-65", mldsa.PUBLIC_65, mldsa.SECRET_65, mldsa.SIGNATURE_65, test_vector_pk_65, test_vector_sk_65,
+          test_vector_sig_65);
+    known("ML-DSA-87", mldsa.PUBLIC_87, mldsa.SECRET_87, mldsa.SIGNATURE_87, test_vector_pk_87, test_vector_sk_87,
+          test_vector_sig_87);
+    fresh("ML-DSA-44", mldsa.PUBLIC_44, mldsa.SECRET_44, mldsa.SIGNATURE_44);
+    fresh("ML-DSA-65", mldsa.PUBLIC_65, mldsa.SECRET_65, mldsa.SIGNATURE_65);
+    fresh("ML-DSA-87", mldsa.PUBLIC_87, mldsa.SECRET_87, mldsa.SIGNATURE_87);
+    // refused: a size that isn't one, a signature of another set's size, a context of 256 bytes
+    static uint8_t pk[mldsa.PUBLIC_65], sk[mldsa.SECRET_65], sig[mldsa.SIGNATURE_44], big[256];
+    uint8_t m[1] = {1};
+    printf("refused: pk 100 bytes %d, a 44 signature with a 65 key %d, a 256-byte context %d\n",
+           !mldsa.keypair(pk[0..100], sk), !mldsa.sign(sig, m, sk), !mldsa.verify(sig, m, pk, big));
+    // ML-KEM in the same program
+    static uint8_t kp[mlkem.PUBLIC_768], ks[mlkem.SECRET_768], kc[mlkem.CIPHERTEXT_768];
+    uint8_t a[32], b[32];
+    printf("with ML-KEM: %d\n", mlkem.keypair(kp, ks) && mlkem.encaps(kc, a, kp) && mlkem.decaps(b, kc, ks) &&
+                                same(a, b, 32));
+    return 0;
+}

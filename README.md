@@ -243,6 +243,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC1, out)` (BC1 color, BC4 one channel, BC5 two, BC7 color + alpha; all cores), `bc.decode(...)`, `bc.bytes(format, w, h)`, `bc.half(px, w, h, out, srgb)` (a mipmap level), `bc.mipmapped(...)` (all of them) |
 | `ktx` | KTX2 texture files (a texture's levels as the GPU keeps them): `ktx.Texture t = ktx.load(path)` (`t.format`, `t.w`, `t.h`, `t.level[k]`), `t.free()`, `ktx.save(path, ktx.BC7_SRGB, w, h, levels)`, `ktx.why()` |
 | `crypto/mlkem` | ML-KEM (post-quantum key agreement), mlkem-native's verified C: `mlkem.keypair(pk, sk)`, `mlkem.encaps(ct, secret, pk)`, `mlkem.decaps(secret, ct, sk)` (sizes `mlkem.PUBLIC_768`, ...) |
+| `crypto/mldsa` | ML-DSA (post-quantum signatures), mldsa-native's: `mldsa.keypair(pk, sk)`, `mldsa.sign(sig, msg, sk, context)`, `mldsa.verify(sig, msg, pk, context)` (sizes `mldsa.PUBLIC_65`, ...) |
 | `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ..., `win.title("...")`, `win.fullscreen(true)`, `win.lock_mouse(true)` (`win.mouse_dx`, `.mouse_dy`) (X11, Win32) |
 

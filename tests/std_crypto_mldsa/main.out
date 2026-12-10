@@ -1,0 +1,8 @@
+ML-DSA-44: keypair 1 (pk 1, sk 1), sign 1 (the signature 1), verify 1
+ML-DSA-65: keypair 1 (pk 1, sk 1), sign 1 (the signature 1), verify 1
+ML-DSA-87: keypair 1 (pk 1, sk 1), sign 1 (the signature 1), verify 1
+ML-DSA-44, random: 1, verifies 1; not with a changed message 1, signature 1, context 1, key 1
+ML-DSA-65, random: 1, verifies 1; not with a changed message 1, signature 1, context 1, key 1
+ML-DSA-87, random: 1, verifies 1; not with a changed message 1, signature 1, context 1, key 1
+refused: pk 100 bytes 1, a 44 signature with a 65 key 1, a 256-byte context 1
+with ML-KEM: 1

@@ -22,7 +22,7 @@ All examples build and run (`docs/check.sh`).
 | [`net`](#net) | TCP, UDP, addresses, Poll (IPv4 and IPv6) |
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
-| [`crypto/mlkem`](#crypto) | post-quantum key agreement (ML-KEM), from verified C |
+| [`crypto/mlkem`, `crypto/mldsa`](#crypto) | post-quantum key agreement (ML-KEM) and signatures (ML-DSA), from verified C |
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
@@ -578,6 +578,16 @@ mlkem.wipe(sk);                                       // done with it
 
 A changed ciphertext still decapsulates, to a different secret (FIPS
 203). The randomness is the system's (`random.os`).
+
+```c
+#import std/crypto/mldsa
+
+uint8_t pk[mldsa.PUBLIC_65], sk[mldsa.SECRET_65];     // the size picks 44 / 65 / 87
+mldsa.keypair(pk, sk);
+uint8_t msg[3] = {1, 2, 3}, sig[mldsa.SIGNATURE_65];
+mldsa.sign(sig, msg, sk);                             // hedged: fresh randomness mixed in
+bool ok = mldsa.verify(sig, msg, pk);                 // a context (<= 255 bytes): both take one
+```
 
 ## GPU, window, graphics
 

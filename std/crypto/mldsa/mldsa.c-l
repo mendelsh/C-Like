@@ -1,0 +1,122 @@
+// std/crypto/mldsa: ML-DSA (FIPS 204), post-quantum signatures: whoever
+// has your public key can check that a message is yours, unchanged; safe
+// from quantum computers too.
+//
+//     #import std/crypto/mldsa
+//
+//     uint8_t pk[mldsa.PUBLIC_65], sk[mldsa.SECRET_65];
+//     mldsa.keypair(pk, sk);                           // pk: give it out; sk: keep it
+//     uint8_t sig[mldsa.SIGNATURE_65];
+//     mldsa.sign(sig, msg, sk);                        // msg: any bytes
+//     bool ok = mldsa.verify(sig, msg, pk);            // true: signed by sk, msg as it was
+//
+// The size of pk / sk picks ML-DSA-44, 65 or 87 (each: its PUBLIC_,
+// SECRET_ and SIGNATURE_ sizes); 65 is the usual one, 87 for the most
+// margin. context (up to 255 bytes, optional): what the signature is for
+// ("my-app login v1"): a signature made with one context doesn't verify
+// with another. Signing is hedged (FIPS 204's default): fresh random bytes
+// mixed in (the system's: random.os); rnd (RANDOM bytes) makes it
+// repeatable, for tests (all zeros: FIPS 204's deterministic variant).
+// keypair's seed (SEED bytes): the same keys from the same seed.
+//
+// The code is mldsa-native (native/: its SOURCE.md says which version,
+// and what's proved about it), the portable C. Secrets this module holds
+// are wiped after use; sk is yours to wipe (mldsa.wipe(sk)).
+#module mldsa
+
+#import c
+#import std/random
+#include "mldsa_all.c"
+
+enum {
+    PUBLIC_44 = 1312, SECRET_44 = 2560, SIGNATURE_44 = 2420,
+    PUBLIC_65 = 1952, SECRET_65 = 4032, SIGNATURE_65 = 3309,
+    PUBLIC_87 = 2592, SECRET_87 = 4896, SIGNATURE_87 = 4627,
+    SEED = 32,                   // keypair's seed (xi)
+    RANDOM = 32,                 // sign's randomness (rnd)
+    CONTEXT_MOST = 255,          // the longest context
+};
+
+static {
+
+    int level_of_public(size_t n) {
+        return n == PUBLIC_44 ? 44 : n == PUBLIC_65 ? 65 : n == PUBLIC_87 ? 87 : 0;
+    }
+
+    int level_of_secret(size_t n) {
+        return n == SECRET_44 ? 44 : n == SECRET_65 ? 65 : n == SECRET_87 ? 87 : 0;
+    }
+
+    size_t secret_of(int level) {
+        return level == 44 ? SECRET_44 : level == 65 ? SECRET_65 : SECRET_87;
+    }
+
+    size_t signature_of(int level) {
+        return level == 44 ? SIGNATURE_44 : level == 65 ? SIGNATURE_65 : SIGNATURE_87;
+    }
+
+}
+
+// p's bytes set to 0, in a way the compiler keeps (a secret no longer used).
+void wipe(uint8_t p[..]) {
+    volatile uint8_t *v = p.ptr;
+    for (size_t i = 0; i < p.len; i++) v[i] = 0;
+}
+
+// A new key pair: pk (PUBLIC_44, _65 or _87 bytes: which picks the set),
+// sk (its SECRET_ size). seed: SEED bytes to make it from (tests); empty:
+// the system's random bytes. false if a size is wrong (or no randomness).
+bool keypair(uint8_t pk[..], uint8_t sk[..], const uint8_t seed[..] = {}) {
+    int level = level_of_public(pk.len);
+    if (!level || sk.len != secret_of(level) || (seed.len && seed.len != SEED)) return false;
+    uint8_t xi[SEED];
+    if (seed.len) {
+        for (size_t i = 0; i < SEED; i++) xi[i] = seed[i];
+    } else if (!random.os(xi)) {
+        return false;
+    }
+    int r = level == 44 ? c.PQCP_MLDSA_NATIVE_MLDSA44_keypair_internal(pk.ptr, sk.ptr, xi) :
+            level == 65 ? c.PQCP_MLDSA_NATIVE_MLDSA65_keypair_internal(pk.ptr, sk.ptr, xi) :
+                          c.PQCP_MLDSA_NATIVE_MLDSA87_keypair_internal(pk.ptr, sk.ptr, xi);
+    wipe(xi);
+    return r == 0;
+}
+
+// msg signed with sk (its SECRET_ size: which picks the set), into sig
+// (its SIGNATURE_ size). context: up to 255 bytes (none: empty). rnd:
+// RANDOM bytes (tests); empty: the system's. false if a size is wrong.
+bool sign(uint8_t sig[..], const uint8_t msg[..], const uint8_t sk[..], const uint8_t context[..] = {},
+          const uint8_t rnd[..] = {}) {
+    int level = level_of_secret(sk.len);
+    if (!level || sig.len != signature_of(level) || context.len > CONTEXT_MOST || (rnd.len && rnd.len != RANDOM)) {
+        return false;
+    }
+    // FIPS 204's pure ML-DSA: the message after 0, the context's length, the context
+    uint8_t pre[2 + CONTEXT_MOST];
+    pre[0] = 0;
+    pre[1] = (uint8_t)context.len;
+    for (size_t i = 0; i < context.len; i++) pre[2 + i] = context[i];
+    uint8_t r32[RANDOM];
+    if (rnd.len) {
+        for (size_t i = 0; i < RANDOM; i++) r32[i] = rnd[i];
+    } else if (!random.os(r32)) {
+        return false;
+    }
+    size_t np = 2 + context.len;
+    int r = level == 44 ? c.PQCP_MLDSA_NATIVE_MLDSA44_signature_internal(sig.ptr, msg.ptr, msg.len, pre, np, r32, sk.ptr, 0) :
+            level == 65 ? c.PQCP_MLDSA_NATIVE_MLDSA65_signature_internal(sig.ptr, msg.ptr, msg.len, pre, np, r32, sk.ptr, 0) :
+                          c.PQCP_MLDSA_NATIVE_MLDSA87_signature_internal(sig.ptr, msg.ptr, msg.len, pre, np, r32, sk.ptr, 0);
+    wipe(r32);
+    return r == 0;
+}
+
+// Is sig (its SIGNATURE_ size) pk's signature of msg, with this context?
+// pk's size picks the set; false also if a size is wrong.
+bool verify(const uint8_t sig[..], const uint8_t msg[..], const uint8_t pk[..], const uint8_t context[..] = {}) {
+    int level = level_of_public(pk.len);
+    if (!level || sig.len != signature_of(level) || context.len > CONTEXT_MOST) return false;
+    int r = level == 44 ? c.PQCP_MLDSA_NATIVE_MLDSA44_verify(sig.ptr, msg.ptr, msg.len, context.ptr, context.len, pk.ptr) :
+            level == 65 ? c.PQCP_MLDSA_NATIVE_MLDSA65_verify(sig.ptr, msg.ptr, msg.len, context.ptr, context.len, pk.ptr) :
+                          c.PQCP_MLDSA_NATIVE_MLDSA87_verify(sig.ptr, msg.ptr, msg.len, context.ptr, context.len, pk.ptr);
+    return r == 0;
+}
