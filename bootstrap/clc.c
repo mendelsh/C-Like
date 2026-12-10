@@ -7538,9 +7538,9 @@ static CL_UNUSED_ void cl_module_platform_print(cl_module_platform_Facts *p, FIL
     static void cl_module_platform_write_macros(void *what, FILE *f);
 #line 252 "clc/platform/headers.c-l"
 static CL_UNUSED_ bool cl_module_platform_header_text(cl_module_std_str_Str name, cl_module_std_str_Buf *out, bool *macros_known);
-#line 286 "clc/platform/headers.c-l"
+#line 301 "clc/platform/headers.c-l"
 static CL_UNUSED_ bool cl_module_platform_header_macros(cl_module_std_str_Str name, cl_module_std_str_Buf *out);
-#line 306 "clc/platform/headers.c-l"
+#line 321 "clc/platform/headers.c-l"
 static CL_UNUSED_ void cl_module_platform_prefill();
 #line 23 "clc/platform/spirv.c-l"
     static bool cl_module_platform_find_glslc();
@@ -8469,8 +8469,33 @@ bool cl_module_platform_header_text(cl_module_std_str_Str name, cl_module_std_st
     }
 #line 264 "clc/platform/headers.c-l"
 return cl_24926735146765970685_ret; }
+    // a header this compiler hasn't (<windows.h> on Linux: std's modules
+    // include it in their #if _WIN32 parts): known, not asked again each
+    // build (a .none file; it's the compiler's: a new compiler, a new key)
+    cl_module_std_str_Buf none = { 0, 0 };
+
+    if (have_file) {
+        none = cl_module_std_str_add(none, slice_const__char(cache));
+        none = cl_module_std_str_add(none, slice_of__const_char(".none", sizeof(".none") - 1, 0, SIZE_MAX));
+        cl_module_std_file_File known_none = cl_module_std_file_open(slice_const__char(none), slice_of__const_char("r", sizeof("r") - 1, 0, SIZE_MAX));
+        if (known_none) {
+            cl_module_std_file_close(known_none);
+            { bool cl_24926735146765970685_ret = (false);
+#line 269 "clc/platform/headers.c-l"
+          none = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(none);
+#line 258 "clc/platform/headers.c-l"
+          {
+        cache = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cache);
+        deps = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(deps);
+        macros = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(macros);
+    }
+#line 276 "clc/platform/headers.c-l"
+return cl_24926735146765970685_ret; }
+        }
+    }
     *(out) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*out);
     bool ok = cl_module_platform_expand(p, name, out, &deps, &macros);
+    if (!ok && have_file) cl_module_std_file_write_all(slice_const__char(none), slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX));
     if (ok && have_file) {
         cl_module_std_str_Buf *parts[2] = {&deps, out};
         if (p->all_macros) {                      // (the .dm first: then the
@@ -8479,9 +8504,9 @@ return cl_24926735146765970685_ret; }
             dm = cl_module_std_str_add(dm, slice_const__char(cache));
             dm = cl_module_std_str_add(dm, slice_of__const_char(".dm", sizeof(".dm") - 1, 0, SIZE_MAX));
             cl_module_platform_save(slice_const__char(dm), cl_module_platform_write_macros, &macros);
-#line 271 "clc/platform/headers.c-l"
+#line 286 "clc/platform/headers.c-l"
                   dm = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dm);
-#line 274 "clc/platform/headers.c-l"
+#line 289 "clc/platform/headers.c-l"
 
         }
         cl_module_platform_save(slice_const__char(cache), cl_module_platform_write_cache, parts);
@@ -8489,16 +8514,18 @@ return cl_24926735146765970685_ret; }
     if (!ok) *(out) = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(*out);
     *macros_known = ok && p->all_macros;
     { bool cl_24926735146765970685_ret = (ok);
+#line 269 "clc/platform/headers.c-l"
+          none = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(none);
 #line 258 "clc/platform/headers.c-l"
           {
         cache = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cache);
         deps = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(deps);
         macros = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(macros);
     }
-#line 280 "clc/platform/headers.c-l"
+#line 295 "clc/platform/headers.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 283 "clc/platform/headers.c-l"
+#line 298 "clc/platform/headers.c-l"
 static CL_UNUSED_ // The macros after system header <name> (cc -dM -E: "#define NAME value"
 // lines, sorted by name, the compiler's own too) into *out, from its
 // cache. false if there are none (see header_text).
@@ -8518,12 +8545,12 @@ bool cl_module_platform_header_macros(cl_module_std_str_Str name, cl_module_std_
         }
     }
     { bool cl_24926735146765970685_ret = (ok);
-#line 289 "clc/platform/headers.c-l"
+#line 304 "clc/platform/headers.c-l"
           dm = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dm);
-#line 301 "clc/platform/headers.c-l"
+#line 316 "clc/platform/headers.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 304 "clc/platform/headers.c-l"
+#line 319 "clc/platform/headers.c-l"
 static CL_UNUSED_ // Expands and caches the standard C headers (stdio.h, stdlib.h, ...), so
 // programs never wait for them. Done once, when a compiler is new.
 void cl_module_platform_prefill() {
@@ -8541,9 +8568,9 @@ void cl_module_platform_prefill() {
     for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++) {
         cl_module_platform_header_text(cl_module_std_str_from_c(standard[i]), &text, &known);   // a missing one is fine
     }
-#line 316 "clc/platform/headers.c-l"
+#line 331 "clc/platform/headers.c-l"
           text = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(text);
-#line 320 "clc/platform/headers.c-l"
+#line 335 "clc/platform/headers.c-l"
 
 }
 #line 23 "clc/platform/spirv.c-l"

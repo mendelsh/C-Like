@@ -262,8 +262,23 @@ bool header_text(str.Str name, str.Buf *out, bool *macros_known) {
     }
     bool have_file = cache_file(p, name, &cache);
     if (have_file && read_cache(cache, out, macros_known)) return true;
+    // a header this compiler hasn't (<windows.h> on Linux: std's modules
+    // include it in their #if _WIN32 parts): known, not asked again each
+    // build (a .none file; it's the compiler's: a new compiler, a new key)
+    str.Buf none = {};
+    defer none.free();
+    if (have_file) {
+        none.add(cache);
+        none.add(".none");
+        file.File known_none = file.open(none, "r");
+        if (known_none) {
+            file.close(known_none);
+            return false;
+        }
+    }
     out.clear();
     bool ok = expand(p, name, out, &deps, &macros);
+    if (!ok && have_file) file.write_all(none, "");
     if (ok && have_file) {
         str.Buf *parts[2] = {&deps, out};
         if (p.all_macros) {                      // (the .dm first: then the
