@@ -39,7 +39,7 @@ build/runtests: tests/runner/runner.c-l tests/runner/proc.c-l $(BIN)
 	CLC_HOME=. $(BIN) -O2 -pthread -o $@ tests/runner/runner.c-l
 
 test: build/runtests
-	build/runtests
+	build/runtests $(T)
 
 # examples/: each program built (not run: some need a GPU); examples/nbody
 # then runs as examples/nbody [bodies] [steps]

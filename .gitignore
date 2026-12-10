@@ -22,6 +22,7 @@ tests/**
 !tests/**/*.glsl
 !tests/**/*.h
 !tests/*/main.c
+!tests/module_c_include/calc/helper.c
 !tests/run.sh
 !tests/speed.sh
 !tests/data/*

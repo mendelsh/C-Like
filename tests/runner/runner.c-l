@@ -4,6 +4,9 @@
 // Windows (each program a shell starts there is a slow fork).
 //
 //     make test        (builds it as build/runtests, runs it from the root)
+//     make test T="std_crypto gpu_bc"   (only the tests whose names have
+//                      one of these in it, not the passes over every file:
+//                      build/runtests std_crypto gpu_bc)
 //
 // Environment: CLC (default build/clc), CC (default cc; cl is MSVC), JOBS
 // (how many at once; default: the processors).
@@ -1078,13 +1081,26 @@ static {
         return str.cmp(*(const str.Buf *)a, *(const str.Buf *)b);
     }
 
+    // The tests asked for (build/runtests NAME...: a test whose name has
+    // one of these in it); empty: all of them, and the passes over every
+    // file (cli, checks, selfhost, decls, tokens, expand).
+    [str.Str]list.List only;
+
+    bool wanted(str.Str name) {
+        if (!only.len) return true;
+        for (size_t i = 0; i < only.len; i++) {
+            if (str.find(name, only[i]) != str.NONE) return true;
+        }
+        return false;
+    }
+
     void make_jobs() {
         [proc.Entry]list.List tests = {};
         proc.list_dir("tests", &tests);
         // one-file tests
         for (size_t i = 0; i < tests.len; i++) {
             proc.Entry *e = &tests[i];
-            if (e.is_dir || !str.ends_with(e.name, ".c-l")) continue;
+            if (e.is_dir || !str.ends_with(e.name, ".c-l") || !wanted(e.name[0..e.name.len - 4])) continue;
             Job *j = add_job(K_TEST, G_NONE, 1, e.name[0..e.name.len - 4]);
             j.dir.add("tests");
             j.base.add(j.name);
@@ -1093,7 +1109,7 @@ static {
         for (int pass = 0; pass < 2; pass++) {
             for (size_t i = 0; i < tests.len; i++) {
                 proc.Entry *e = &tests[i];
-                if (!e.is_dir) continue;
+                if (!e.is_dir || !wanted(e.name)) continue;
                 str.Buf mainf = path_of("tests/%.*s/%s", (int)e.name.len, e.name.ptr,
                                         pass == 0 ? "main.c-l" : "main.c");
                 if (proc.is_file(mainf.ptr)) {
@@ -1107,6 +1123,24 @@ static {
             }
         }
         proc.free_entries(&tests);
+        if (!only.len) make_file_jobs();
+        // error tests
+        [proc.Entry]list.List errs = {};
+        proc.list_dir("tests/errors", &errs);
+        for (size_t i = 0; i < errs.len; i++) {
+            str.Str n = errs[i].name;
+            if (errs[i].is_dir || !str.ends_with(n, ".err")) continue;
+            str.Buf name = path_of("errors/%.*s", (int)(n.len - 4), n.ptr);
+            if (wanted(name)) add_job(K_ERROR, G_NONE, 1, name);
+            name.free();
+        }
+        proc.free_entries(&errs);
+        order_jobs();
+    }
+
+    // The passes over every file (and the command line, the checks, clc
+    // built by itself): a whole run's.
+    void make_file_jobs() {
         add_job(K_CLI, G_NONE, 1, "cli");
         add_job(K_CHECKS, G_NONE, 1, "checks");
         add_job(K_SELFHOST, G_NONE, 1, "selfhost");
@@ -1130,19 +1164,9 @@ static {
         add_job(K_SUMMARY, G_EXPAND, 0, "expand");
         for (size_t i = 0; i < all.len; i++) all[i].free();
         all.free();
+    }
 
-        // error tests
-        [proc.Entry]list.List errs = {};
-        proc.list_dir("tests/errors", &errs);
-        for (size_t i = 0; i < errs.len; i++) {
-            str.Str n = errs[i].name;
-            if (errs[i].is_dir || !str.ends_with(n, ".err")) continue;
-            str.Buf name = path_of("errors/%.*s", (int)(n.len - 4), n.ptr);
-            add_job(K_ERROR, G_NONE, 1, name);
-            name.free();
-        }
-        proc.free_entries(&errs);
-
+    void order_jobs() {
         // the slow ones first (they run while the rest do)
         for (int k = 0; k < 2; k++) {
             for (size_t i = 0; i < jobs.len; i++) {
@@ -1239,7 +1263,8 @@ static {
 
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) only.push(str.from_c(argv[i]));
     proc.quiet_crashes();
     proc.set_env("CLC_CACHE", "build/cache");    // (not ~/.cache/clc)
     const char *c = getenv("CLC");
