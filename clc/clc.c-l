@@ -830,6 +830,18 @@ int compile(Run *r, int argc, char **argv) {
         str.Buf cmd = {};
         defer cmd.free();
         cmd.add(str.from_c(cc));
+        // the modules' own C files' folders (their libraries' include paths)
+        for (size_t i = 0; i < emit.own_include_dirs(); i++) {
+            str.Buf dir = {};
+            defer dir.free();
+            dir.add(emit.own_include_dir(i));
+            if (platform.facts().msvc) {
+                msvc_flag(r, "-I", str.c(&dir));
+            } else {
+                r.cflags.add(" -I");
+                os.quote(&r.cflags, dir);
+            }
+        }
         if (platform.facts().msvc) {
             msvc_command(r, program_path, c_path, &cmd);
         } else {

@@ -244,6 +244,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `ktx` | KTX2 texture files (a texture's levels as the GPU keeps them): `ktx.Texture t = ktx.load(path)` (`t.format`, `t.w`, `t.h`, `t.level[k]`), `t.free()`, `ktx.save(path, ktx.BC7_SRGB, w, h, levels)`, `ktx.why()` |
 | `crypto/mlkem` | ML-KEM (post-quantum key agreement), mlkem-native's verified C: `mlkem.keypair(pk, sk)`, `mlkem.encaps(ct, secret, pk)`, `mlkem.decaps(secret, ct, sk)` (sizes `mlkem.PUBLIC_768`, ...) |
 | `crypto/mldsa` | ML-DSA (post-quantum signatures), mldsa-native's: `mldsa.keypair(pk, sk)`, `mldsa.sign(sig, msg, sk, context)`, `mldsa.verify(sig, msg, pk, context)` (sizes `mldsa.PUBLIC_65`, ...) |
+| `crypto/x25519`, `ed25519`, `aead` | HACL*'s verified C: `x25519.keypair(pk, sk)`, `x25519.shared(secret, sk, their_pk)`; `ed25519.keypair`, `.sign(sig, msg, sk)`, `.verify(sig, msg, pk)`; `aead.seal(sealed, msg, key, nonce, extra)`, `aead.open(msg, sealed, key, nonce, extra)` (ChaCha20-Poly1305) |
 | `zlib` | inflate (zlib, raw deflate): `zlib.inflate(data, &out)` (a byte list; `max`: a limit), `zlib.why()`; `zlib.crc32(data)` |
 | `window` | a window, its keys and mouse: `window.open(title, w, h)`, `win.next()`, `win.key(k)`: `'A'`, `window.KEY_F1`, `KEY_KP_7`, `KEY_LEFT_SHIFT`, ..., `win.title("...")`, `win.fullscreen(true)`, `win.lock_mouse(true)` (`win.mouse_dx`, `.mouse_dy`) (X11, Win32) |
 

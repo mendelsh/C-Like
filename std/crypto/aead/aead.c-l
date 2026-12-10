@@ -1,0 +1,57 @@
+// std/crypto/aead: encryption with a 32-byte key that also proves the
+// message unchanged: ChaCha20-Poly1305 (RFC 8439). The key: from
+// std/crypto/mlkem or x25519 (hashed), or random.os.
+//
+//     #import std/crypto/aead
+//
+//     uint8_t nonce[aead.NONCE];                       // never twice with one key
+//     random.os(nonce);
+//     uint8_t sealed[sizeof msg + aead.TAG];
+//     aead.seal(sealed, msg, key, nonce);              // send nonce and sealed
+//     uint8_t back[sizeof msg];
+//     if (!aead.open(back, sealed, key, nonce)) ...    // changed or forged: refuse
+//
+// sealed is the ciphertext then a 16-byte tag (TAG). extra (optional, on
+// both sides): data not encrypted but checked with it (a header, a
+// sequence number). The nonce must never repeat with the same key: a
+// counter, or random (12 random bytes: fine for billions of messages a
+// key). Messages up to 4 GB. HACL*'s verified C (std/crypto/hacl).
+#module aead
+
+#import c
+#import std/crypto/hacl
+
+enum { KEY = 32, NONCE = 12, TAG = 16 };
+
+// msg encrypted with key and nonce into sealed (msg.len + TAG bytes: the
+// ciphertext, then the tag). false if a size is wrong.
+bool seal(uint8_t sealed[..], const uint8_t msg[..], const uint8_t key[..], const uint8_t nonce[..],
+          const uint8_t extra[..] = {}) {
+    if (key.len != KEY || nonce.len != NONCE || sealed.len != msg.len + TAG || msg.len > 0xffffffffu ||
+        extra.len > 0xffffffffu) {
+        return false;
+    }
+    c.Hacl_AEAD_Chacha20Poly1305_encrypt(sealed.ptr, sealed.ptr + msg.len, (uint8_t *)msg.ptr, (uint32_t)msg.len,
+                                         (uint8_t *)extra.ptr, (uint32_t)extra.len, (uint8_t *)key.ptr,
+                                         (uint8_t *)nonce.ptr);
+    return true;
+}
+
+// sealed (seal's) decrypted into msg (sealed.len - TAG bytes), if its tag
+// is right: false if it was changed, forged, or a size is wrong (msg
+// then untouched).
+bool open(uint8_t msg[..], const uint8_t sealed[..], const uint8_t key[..], const uint8_t nonce[..],
+          const uint8_t extra[..] = {}) {
+    if (key.len != KEY || nonce.len != NONCE || sealed.len < TAG || msg.len != sealed.len - TAG ||
+        msg.len > 0xffffffffu || extra.len > 0xffffffffu) {
+        return false;
+    }
+    return c.Hacl_AEAD_Chacha20Poly1305_decrypt(msg.ptr, (uint8_t *)sealed.ptr, (uint32_t)msg.len,
+                                                (uint8_t *)extra.ptr, (uint32_t)extra.len, (uint8_t *)key.ptr,
+                                                (uint8_t *)nonce.ptr, (uint8_t *)sealed.ptr + msg.len) == 0;
+}
+
+// p's bytes set to 0 (a key no longer used).
+void wipe(uint8_t p[..]) {
+    hacl.wipe(p);
+}

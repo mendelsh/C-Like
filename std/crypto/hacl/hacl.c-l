@@ -1,0 +1,22 @@
+// std/crypto/hacl: HACL*'s verified C (native/: its SOURCE.md says which
+// version, which files, what's proved) for std/crypto/x25519, ed25519 and
+// aead, which import it (once in a program: its C is here). Not for
+// direct use: their functions are the interface.
+#module hacl
+
+// HACL*'s C (native/: msvc-compatible, the portable C every compiler
+// takes): X25519, Ed25519 (and its SHA-512), ChaCha20-Poly1305. clc
+// compiles with -I native (their own C's folder: how their headers
+// include karamel's, "krml/internal/types.h").
+#include "native/Hacl_Hash_SHA2.c"
+#include "native/Hacl_Curve25519_51.c"
+#include "native/Hacl_Ed25519.c"
+#include "native/Hacl_Chacha20.c"
+#include "native/Hacl_MAC_Poly1305.c"
+#include "native/Hacl_AEAD_Chacha20Poly1305.c"
+
+// p's bytes set to 0, in a way the compiler keeps (a secret no longer used).
+void wipe(uint8_t p[..]) {
+    volatile uint8_t *v = p.ptr;
+    for (size_t i = 0; i < p.len; i++) v[i] = 0;
+}

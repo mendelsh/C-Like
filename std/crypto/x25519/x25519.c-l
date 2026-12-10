@@ -1,0 +1,49 @@
+// std/crypto/x25519: X25519 (RFC 7748), key agreement on Curve25519: two
+// sides, each with a key pair, get the same 32-byte secret from their own
+// secret key and the other's public key. Classic (not post-quantum): TLS
+// pairs it with ML-KEM (std/crypto/mlkem) so either one holding is enough.
+//
+//     #import std/crypto/x25519
+//
+//     uint8_t pk[x25519.KEY], sk[x25519.KEY];
+//     x25519.keypair(pk, sk);                          // send pk
+//     uint8_t secret[x25519.SHARED];
+//     if (!x25519.shared(secret, sk, their_pk)) ...    // a bad key: refuse
+//
+// Hash the secret (with both public keys) into the key you use: it's a
+// curve point's coordinate, not evenly random bits. shared is false for a
+// public key that makes the secret all zeros (a small-order point: someone
+// trying to force a known secret). HACL*'s verified C (std/crypto/hacl).
+#module x25519
+
+#import c
+#import std/random
+#import std/crypto/hacl
+
+enum { KEY = 32, SHARED = 32 };
+
+// A new key pair (each KEY bytes). seed: KEY bytes for sk (tests); empty:
+// the system's random bytes. false if a size is wrong (or no randomness).
+bool keypair(uint8_t pk[..], uint8_t sk[..], const uint8_t seed[..] = {}) {
+    if (pk.len != KEY || sk.len != KEY || (seed.len && seed.len != KEY)) return false;
+    if (seed.len) {
+        for (size_t i = 0; i < KEY; i++) sk[i] = seed[i];
+    } else if (!random.os(sk)) {
+        return false;
+    }
+    c.Hacl_Curve25519_51_secret_to_public(pk.ptr, sk.ptr);
+    return true;
+}
+
+// The secret from my sk and their pk (each KEY bytes), into out (SHARED
+// bytes). false if a size is wrong, or their key is a small-order point
+// (the secret would be all zeros: out zeroed).
+bool shared(uint8_t out[..], const uint8_t sk[..], const uint8_t their[..]) {
+    if (out.len != SHARED || sk.len != KEY || their.len != KEY) return false;
+    return c.Hacl_Curve25519_51_ecdh(out.ptr, (uint8_t *)sk.ptr, (uint8_t *)their.ptr);
+}
+
+// p's bytes set to 0 (a secret key, a secret no longer used).
+void wipe(uint8_t p[..]) {
+    hacl.wipe(p);
+}

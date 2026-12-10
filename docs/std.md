@@ -23,6 +23,7 @@ All examples build and run (`docs/check.sh`).
 | `atomic` | `atomic.add(&n, 1)`, `compare_swap`, `load`, `store` (threads, GPU) |
 | `sha256`, `zlib`, `image` | SHA-256; inflate + crc32; PNG / JPEG / BMP load, BMP save |
 | [`crypto/mlkem`, `crypto/mldsa`](#crypto) | post-quantum key agreement (ML-KEM) and signatures (ML-DSA), from verified C |
+| [`crypto/x25519`, `crypto/ed25519`, `crypto/aead`](#crypto) | key agreement, signatures, encryption (ChaCha20-Poly1305), from HACL*'s verified C |
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
@@ -588,6 +589,37 @@ uint8_t msg[3] = {1, 2, 3}, sig[mldsa.SIGNATURE_65];
 mldsa.sign(sig, msg, sk);                             // hedged: fresh randomness mixed in
 bool ok = mldsa.verify(sig, msg, pk);                 // a context (<= 255 bytes): both take one
 ```
+
+Classic ones, from HACL* (proved correct, memory safe and constant time):
+
+```c
+#import std/crypto/x25519
+#import std/crypto/ed25519
+#import std/crypto/aead
+#import std/random
+
+uint8_t pk[x25519.KEY], sk[x25519.KEY], peer_pk[x25519.KEY], peer_sk[x25519.KEY];
+x25519.keypair(pk, sk);
+x25519.keypair(peer_pk, peer_sk);
+uint8_t secret[x25519.SHARED];
+bool fine = x25519.shared(secret, sk, peer_pk);       // false: a bad key; hash secret before use
+
+uint8_t epk[ed25519.PUBLIC], esk[ed25519.SECRET], esig[ed25519.SIGNATURE];
+uint8_t msg[3] = {1, 2, 3};
+ed25519.keypair(epk, esk);
+ed25519.sign(esig, msg, esk);
+bool signed_ok = ed25519.verify(esig, msg, epk);
+
+uint8_t key[aead.KEY], nonce[aead.NONCE];             // a nonce never twice with one key
+random.os(key);
+random.os(nonce);
+uint8_t sealed[3 + aead.TAG], back[3];
+aead.seal(sealed, msg, key, nonce);                   // ciphertext, then a 16-byte tag
+bool opened = aead.open(back, sealed, key, nonce);    // false: changed or forged
+```
+
+Each has `wipe(p)` for secrets you're done with. No RSA: none of the
+verified libraries has one.
 
 ## GPU, window, graphics
 

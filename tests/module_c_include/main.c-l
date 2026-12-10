@@ -1,6 +1,8 @@
 // A module's own C file (#include "helper.c" next to calc.c-l, and what it
 // includes next to it): clc writes its full path into the C it compiles,
-// so the C compiler finds it wherever that C is.
+// so the C compiler finds it wherever that C is; and compiles with -I its
+// folder, so a header deeper in it including "inner/k.h" (by the
+// library's root, as C libraries do) is found too.
 #import calc
 #include <stdio.h>
 

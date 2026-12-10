@@ -1,0 +1,115 @@
+// std/crypto/x25519, ed25519, aead (HACL*'s verified C): the RFCs' own
+// test vectors. RFC 7748 6.1 (Alice and Bob: their public keys, the same
+// shared secret) and 5.2 (two scalar times u); RFC 8032 7.1 tests 1-3
+// (public key, signature, verifies; a changed message doesn't); RFC 8439
+// 2.8.2 (the sealed sunscreen sentence: ciphertext and tag, opens back;
+// a changed byte, tag or extra data: refused, the message untouched).
+// Then: a small-order public key refused (all-zero secret), sizes.
+#import std/crypto/x25519
+#import std/crypto/ed25519
+#import std/crypto/aead
+#include <stdio.h>
+#include <string.h>
+
+// hex (2 chars a byte) into out; its bytes
+size_t unhex(const char *hex, uint8_t *out) {
+    size_t n = strlen(hex) / 2;
+    for (size_t i = 0; i < n; i++) {
+        unsigned v;
+        sscanf(hex + 2 * i, "%2x", &v);
+        out[i] = (uint8_t)v;
+    }
+    return n;
+}
+
+bool is(const uint8_t *got, const char *hex) {
+    uint8_t want[200];
+    size_t n = unhex(hex, want);
+    return memcmp(got, want, n) == 0;
+}
+
+int main(void) {
+    // RFC 7748 6.1
+    uint8_t a_sk[32], b_sk[32], a_pk[32], b_pk[32], k1[32], k2[32];
+    unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", a_sk);
+    unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb", b_sk);
+    bool ka = x25519.keypair(a_pk, a_sk, a_sk), kb = x25519.keypair(b_pk, b_sk, b_sk);
+    bool s1 = x25519.shared(k1, a_sk, b_pk), s2 = x25519.shared(k2, b_sk, a_pk);
+    printf("X25519 Alice and Bob: keys %d %d (%d %d), shared %d %d, the secret %d %d\n", ka, kb,
+           is(a_pk, "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"),
+           is(b_pk, "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"), s1, s2,
+           is(k1, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"),
+           is(k2, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"));
+    // RFC 7748 5.2: scalar times u
+    const char *v[2][3] = {
+        {"a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+         "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+         "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"},
+        {"4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+         "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+         "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957"}};
+    for (int t = 0; t < 2; t++) {
+        uint8_t s[32], u[32], out[32];
+        unhex(v[t][0], s);
+        unhex(v[t][1], u);
+        bool ok = x25519.shared(out, s, u);
+        printf("X25519 5.2 vector %d: %d, right %d\n", t + 1, ok, is(out, v[t][2]));
+    }
+    // a small-order point (u = 0): an all-zero secret, refused
+    uint8_t zero_pk[32] = {}, out[32];
+    printf("X25519 small-order key: refused %d\n", !x25519.shared(out, a_sk, zero_pk));
+
+    // RFC 8032 7.1
+    const char *e[3][4] = {
+        {"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+         "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"},
+        {"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+         "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"},
+        {"c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+         "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82",
+         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"}};
+    for (int t = 0; t < 3; t++) {
+        uint8_t sk[32], pk[32], msg[2], sig[64];
+        unhex(e[t][0], sk);
+        size_t n = unhex(e[t][2], msg);
+        bool k = ed25519.keypair(pk, sk, sk);
+        bool s = ed25519.sign(sig, msg[0..n], sk);
+        bool good = ed25519.verify(sig, msg[0..n], pk);
+        sig[0] ^= 1;
+        bool changed = ed25519.verify(sig, msg[0..n], pk);
+        printf("Ed25519 test %d: public key %d, signature %d, verifies %d, a changed one doesn't %d\n", t + 1,
+               k && is(pk, e[t][1]), s && (sig[0] ^= 1, is(sig, e[t][3])), good, !changed);
+    }
+
+    // RFC 8439 2.8.2
+    const char *text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    size_t n = strlen(text);
+    uint8_t key[32], nonce[12], extra[12], sealed[114 + 16], back[114];
+    unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", key);
+    unhex("070000004041424344454647", nonce);
+    unhex("50515253c0c1c2c3c4c5c6c7", extra);
+    bool sealed_ok = aead.seal(sealed, ((const uint8_t *)text)[0..n], key, nonce, extra);
+    printf("ChaCha20-Poly1305: %zu bytes sealed %d, ciphertext %d, tag %d\n", n, sealed_ok,
+           is(sealed, "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"),
+           is(sealed + 114, "1ae10b594f09e26a7e902ecbd0600691"));
+    bool opened = aead.open(back, sealed, key, nonce, extra);
+    printf("  opened %d, the text back %d\n", opened, memcmp(back, text, n) == 0);
+    memset(back, '#', sizeof back);
+    sealed[3] ^= 1;
+    bool c1 = aead.open(back, sealed, key, nonce, extra);
+    sealed[3] ^= 1;
+    sealed[120] ^= 1;
+    bool c2 = aead.open(back, sealed, key, nonce, extra);
+    sealed[120] ^= 1;
+    extra[0] ^= 1;
+    bool c3 = aead.open(back, sealed, key, nonce, extra);
+    printf("  refused: a changed byte %d, tag %d, extra data %d; the message untouched %d\n", !c1, !c2, !c3,
+           back[0] == '#' && back[113] == '#');
+    // sizes
+    uint8_t small[10];
+    printf("sizes refused: %d %d %d\n", !x25519.keypair(small, a_sk), !ed25519.sign(small, small, a_sk),
+           !aead.seal(small, small, key, nonce));
+    return 0;
+}

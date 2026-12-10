@@ -1,0 +1,55 @@
+// std/crypto/ed25519: Ed25519 signatures (RFC 8032): whoever has your
+// public key can check that a message is yours, unchanged. Classic (not
+// post-quantum: std/crypto/mldsa is); small and fast (32-byte keys,
+// 64-byte signatures), deterministic (the same message, the same
+// signature).
+//
+//     #import std/crypto/ed25519
+//
+//     uint8_t pk[ed25519.PUBLIC], sk[ed25519.SECRET];
+//     ed25519.keypair(pk, sk);
+//     uint8_t sig[ed25519.SIGNATURE];
+//     ed25519.sign(sig, msg, sk);
+//     bool ok = ed25519.verify(sig, msg, pk);
+//
+// sk is RFC 8032's 32-byte private key (a seed). Messages up to 4 GB.
+// HACL*'s verified C (std/crypto/hacl).
+#module ed25519
+
+#import c
+#import std/random
+#import std/crypto/hacl
+
+enum { PUBLIC = 32, SECRET = 32, SIGNATURE = 64 };
+
+// A new key pair. seed: SECRET bytes for sk (tests); empty: the system's
+// random bytes. false if a size is wrong (or no randomness).
+bool keypair(uint8_t pk[..], uint8_t sk[..], const uint8_t seed[..] = {}) {
+    if (pk.len != PUBLIC || sk.len != SECRET || (seed.len && seed.len != SECRET)) return false;
+    if (seed.len) {
+        for (size_t i = 0; i < SECRET; i++) sk[i] = seed[i];
+    } else if (!random.os(sk)) {
+        return false;
+    }
+    c.Hacl_Ed25519_secret_to_public(pk.ptr, sk.ptr);
+    return true;
+}
+
+// msg signed with sk, into sig (SIGNATURE bytes). false if a size is
+// wrong (a message over 4 GB too).
+bool sign(uint8_t sig[..], const uint8_t msg[..], const uint8_t sk[..]) {
+    if (sig.len != SIGNATURE || sk.len != SECRET || msg.len > 0xffffffffu) return false;
+    c.Hacl_Ed25519_sign(sig.ptr, (uint8_t *)sk.ptr, (uint32_t)msg.len, (uint8_t *)msg.ptr);
+    return true;
+}
+
+// Is sig pk's signature of msg? false also if a size is wrong.
+bool verify(const uint8_t sig[..], const uint8_t msg[..], const uint8_t pk[..]) {
+    if (sig.len != SIGNATURE || pk.len != PUBLIC || msg.len > 0xffffffffu) return false;
+    return c.Hacl_Ed25519_verify((uint8_t *)pk.ptr, (uint32_t)msg.len, (uint8_t *)msg.ptr, (uint8_t *)sig.ptr);
+}
+
+// p's bytes set to 0 (a secret key no longer used).
+void wipe(uint8_t p[..]) {
+    hacl.wipe(p);
+}

@@ -708,10 +708,22 @@ static {
         for (size_t i = 0; i < full.len; i++) {
             if (full[i] == '\\') full[i] = '/';           // (Windows: C reads / there too)
         }
+        size_t cut = full.len;                           // its folder: -I (once)
+        while (cut > 0 && full[cut - 1] != '/') cut--;
+        str.Str dir = full[0..cut > 1 ? cut - 1 : cut];
+        bool had = false;
+        for (size_t i = 0; i < own_dirs.len && !had; i++) had = str.eq(own_dirs[i], dir);
+        if (!had) {
+            str.Buf d = {};
+            d.add(dir);
+            own_dirs.push(d);
+        }
         copy_to(e, s.ptr);
         e.out.add("#include \"");
         e.out.add(full);
-        e.out.push('"');
+        e.out.add("\"   /* (clc compiles with -I ");
+        e.out.add(dir);
+        e.out.add(") */");
         e.pos = s.ptr + s.len;
         return true;
     }
@@ -1392,6 +1404,19 @@ static bool unused_mark;
 
 bool wrote_unused_mark() {
     return unused_mark;
+}
+
+// The folders of the modules' own C files (put_include_full's: each x's
+// folder, once): clc compiles with -I each (what x includes by the
+// library's own -I paths, as "krml/internal/types.h", is found there).
+static [str.Buf]list.List own_dirs;
+
+size_t own_include_dirs() {
+    return own_dirs.len;
+}
+
+str.Str own_include_dir(size_t i) {
+    return own_dirs[i];
 }
 
 void note_unused_mark() {

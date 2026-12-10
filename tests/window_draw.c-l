@@ -41,14 +41,18 @@ int main() {
     vec.vec3 cb[3] = {{1, 1, 0}, {1, 1, 0}, {0, 1, 1}};
     gpu.Draw first = {.clear = 0xff204060}, over = {.keep = true, .depth = true};
     bool ok = true;
-    for (int f = 0; f < 3 && ok && win.next(); f++) {
-        ok = gpu.draw(win, 3, corner, {gpu.INDEX, a, ca}, paint, {gpu.CORNER}, first) &&
-             gpu.draw(win, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over) && win.show();
-    }
     static uint32_t shown[W * H], want[W * H];
-    bool grabbed = win.grab(shown);
     bool drawn = gpu.draw({W, H}, want, 3, corner, {gpu.INDEX, a, ca}, paint, {gpu.CORNER}, first) &&
                  gpu.draw({W, H}, want, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over);
+    // frames until one is on the screen (a shown frame gets there later:
+    // under load, after a few more)
+    bool grabbed = false;
+    for (int f = 0; f < 60 && ok && win.next(); f++) {
+        ok = gpu.draw(win, 3, corner, {gpu.INDEX, a, ca}, paint, {gpu.CORNER}, first) &&
+             gpu.draw(win, 3, corner, {gpu.INDEX, b, cb}, paint, {gpu.CORNER}, over) && win.show();
+        grabbed = f >= 2 && win.grab(shown);
+        if (grabbed && drawn && memcmp(shown, want, sizeof want) == 0) break;
+    }
     printf("two draws: %s, %s: %s\n", ok ? "shown" : gpu.why(), grabbed ? "grabbed" : window.why(),
            drawn && memcmp(shown, want, sizeof want) == 0 ? "the window = the picture" : "DIFFERENT");
     if (grabbed && memcmp(shown, want, sizeof want) != 0) {   // (how: to find why)
@@ -59,11 +63,15 @@ int main() {
                want[0], shown[mid], want[mid]);
     }
 
-    // no draws: black
-    for (int f = 0; f < 3 && ok && win.next(); f++) ok = gpu.show(win);   // (gpu.show: the same)
-    grabbed = win.grab(shown);
+    // no draws: black (frames until one is on the screen, as above)
     int black = 0;
-    for (int i = 0; i < W * H; i++) black += shown[i] == 0xff000000u;
+    for (int f = 0; f < 60 && ok && win.next(); f++) {
+        ok = gpu.show(win);                      // (gpu.show: the same)
+        grabbed = f >= 2 && win.grab(shown);
+        black = 0;
+        for (int i = 0; grabbed && i < W * H; i++) black += shown[i] == 0xff000000u;
+        if (black == W * H) break;
+    }
     printf("no draws: %s, %d of %d pixels black\n", ok && grabbed ? "shown" : gpu.why(), black, W * H);
     if (grabbed && black != W * H) printf("  corner %#x, middle %#x\n", shown[0], shown[H / 2 * W + W / 2]);
 
