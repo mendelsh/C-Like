@@ -1,0 +1,98 @@
+// needs: gpu
+// Compressed textures (gpu.BC1, BC1_SRGB, BC4, BC5): drawn one pixel to a
+// pixel, each the same as std/bc decodes its blocks (the GPU's own
+// decoding: within 3 of 255, its rounding); BC1_SRGB read linear. A
+// mipmapped one drawn at an eighth: its level 3 (made on the CPU: halved
+// 3 times, encoded). A GPU without BCn (CLC_GPU_NO_BC=1, after gpu.close): the same
+// pictures, not compressed.
+#import std/gpu
+#import std/bc
+#import std/vec
+#include <stdio.h>
+#include <stdlib.h>
+
+struct Q { vec.vec2 uv; gpu.Place at; };
+Q quad(size_t i) {
+    float xs[6] = {-1, 1, 1, -1, 1, -1}, ys[6] = {-1, -1, 1, -1, 1, 1};
+    Q q = {{(xs[i] + 1) / 2, (1 - ys[i]) / 2}, {xs[i], ys[i], 0, 1}};
+    return q;
+}
+vec.vec4 show(Q q, gpu.Texture t) { return gpu.sample(t, q.uv); }
+
+enum { W = 32, H = 24 };
+uint32_t px[W * H];
+
+// The largest difference (0 .. 255) between a and b, channels 0 .. n - 1.
+int off(const uint32_t *a, const uint32_t *b, size_t count, int n) {
+    int worst = 0;
+    for (size_t i = 0; i < count; i++) {
+        for (int k = 0; k < n; k++) {
+            int d = (int)(a[i] >> (8 * k) & 255) - (int)(b[i] >> (8 * k) & 255);
+            worst = d < 0 ? (-d > worst ? -d : worst) : (d > worst ? d : worst);
+        }
+    }
+    return worst;
+}
+
+void round_trip(bool has) {
+    int formats[4] = {gpu.BC1, gpu.BC1_SRGB, gpu.BC4, gpu.BC5}, bcs[4] = {bc.BC1, bc.BC1, bc.BC4, bc.BC5};
+    int chans[4] = {4, 4, 1, 2};
+    const char *names[4] = {"BC1", "BC1_SRGB", "BC4", "BC5"};
+    static uint8_t blocks[W * H];
+    static uint32_t want[W * H], got[W * H];
+    for (int f = 0; f < 4; f++) {
+        gpu.Texture t = gpu.texture(px, W, H, formats[f]);
+        t.nearest = true;
+        bool drawn = t.id && gpu.draw({W, H}, got, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, t});
+        if (has) {
+            bc.encode(px, W, H, bcs[f], blocks);
+            bc.decode(blocks, W, H, bcs[f], want);
+        } else {
+            for (int i = 0; i < W * H; i++) want[i] = px[i];
+        }
+        if (f == 1) {                            // (read linear: as an SRGB texture of want)
+            gpu.Texture s = gpu.texture(want, W, H, gpu.SRGB);
+            s.nearest = true;
+            gpu.draw({W, H}, want, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, s});
+        }
+        int worst = off(want, got, W * H, chans[f] == 4 ? 4 : chans[f]);
+        int fmts_none[4] = {gpu.RGBA, gpu.SRGB, gpu.R8, gpu.RG8};
+        printf("%s: drawn %d, as decoded (within 3): %d, format_of %d\n", names[f], drawn, worst <= 3,
+               gpu.format_of(t) == (has ? formats[f] : fmts_none[f]));
+        gpu.drop_texture(t);
+    }
+}
+
+int main(void) {
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t r = (uint32_t)(x * 8), g = (uint32_t)(y * 10), b = (uint32_t)((x + y) % 7 * 30);
+            px[y * W + x] = r | g << 8 | b << 16 | 0xff000000u;
+        }
+    }
+    round_trip(true);
+    // mipmapped: drawn 4 x 3 (an eighth): level 3, each pixel its 8 x 8's average
+    gpu.Texture m = gpu.mipmap(gpu.texture(px, W, H, gpu.BC1));
+    uint32_t small[12];
+    m.aniso = 0;
+    bool drawn = gpu.draw({4, 3}, small, 6, quad, {gpu.INDEX}, show, {gpu.CORNER, m});
+    // level 3 as std/bc makes it: halved 3 times, encoded, decoded
+    static uint32_t l1[16 * 12], l2[8 * 6], l3[4 * 3], l3back[4 * 3];
+    bc.half(px, W, H, l1);
+    bc.half(l1, 16, 12, l2);
+    bc.half(l2, 8, 6, l3);
+    uint8_t b3[8];
+    bc.encode(l3, 4, 3, bc.BC1, b3);
+    bc.decode(b3, 4, 3, bc.BC1, l3back);
+    printf("BC1 mipmapped, an eighth: drawn %d, its level 3 (within 3): %d\n", drawn,
+           off(l3back, small, 12, 4) <= 3);
+    gpu.close();
+#if defined(_WIN32)
+    _putenv("CLC_GPU_NO_BC=1");                  // (a GPU without: as it would be)
+#else
+    setenv("CLC_GPU_NO_BC", "1", 1);
+#endif
+    round_trip(false);
+    gpu.close();
+    return 0;
+}

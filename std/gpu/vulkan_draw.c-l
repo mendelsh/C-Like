@@ -320,6 +320,14 @@ static {
         VkExtent3D imageExtent;
     };
 
+    struct VkImageCopy {
+        VkImageSubresourceLayers srcSubresource;
+        VkOffset3D srcOffset;
+        VkImageSubresourceLayers dstSubresource;
+        VkOffset3D dstOffset;
+        VkExtent3D extent;
+    };
+
     struct VkImageBlit {
         VkImageSubresourceLayers srcSubresource;
         VkOffset3D srcOffsets[2];
@@ -394,6 +402,12 @@ static {
     #define FORMAT_RGBA16F 97                // VK_FORMAT_R16G16B16A16_SFLOAT
     #define FORMAT_R8 9                      // VK_FORMAT_R8_UNORM
     #define FORMAT_RG8 16                    // VK_FORMAT_R8G8_UNORM
+    #define FORMAT_BC1 133                   // VK_FORMAT_BC1_RGBA_UNORM_BLOCK
+    #define FORMAT_BC1_SRGB 134              // VK_FORMAT_BC1_RGBA_SRGB_BLOCK
+    #define FORMAT_BC4 139                   // VK_FORMAT_BC4_UNORM_BLOCK
+    #define FORMAT_BC5 141                   // VK_FORMAT_BC5_UNORM_BLOCK
+    #define FORMAT_BC7 145                   // VK_FORMAT_BC7_UNORM_BLOCK
+    #define FORMAT_BC7_SRGB 146              // VK_FORMAT_BC7_SRGB_BLOCK
     #define IMAGE_2D 1                       // (image type and view type)
     #define SAMPLES_1 0x1u
     #define TILING_OPTIMAL 0
@@ -481,6 +495,8 @@ static {
     typedef void (*PfnGetPhysicalDeviceFormatProperties)(VkPhysicalDevice, int, VkFormatProperties *);
     typedef void (*PfnCmdBlitImage)(VkCommandBuffer, VkImage, int, VkImage, int, uint32_t,
                                     const VkImageBlit *, int);
+    typedef void (*PfnCmdCopyImage)(VkCommandBuffer, VkImage, int, VkImage, int, uint32_t,
+                                    const VkImageCopy *);
     typedef VkResult (*PfnCreateSampler)(VkDevice, const VkSamplerCreateInfo *, const void *, VkSampler *);
     typedef void (*PfnDestroySampler)(VkDevice, VkSampler, const void *);
 
@@ -505,6 +521,7 @@ static {
         PfnCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PfnCmdCopyBufferToImage CmdCopyBufferToImage;
         PfnCmdBlitImage CmdBlitImage;
+        PfnCmdCopyImage CmdCopyImage;
         PfnGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties;   // (the instance's)
         PfnCreateSampler CreateSampler;
         PfnDestroySampler DestroySampler;

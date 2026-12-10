@@ -1,0 +1,106 @@
+// std/bc: BC1, BC4, BC5 encoded and decoded back. A 37 x 29 picture (its
+// last blocks part past the edge): smooth gradients with a little noise,
+// and a sharp edge; how close each comes back (PSNR, dB). A flat color
+// comes back as it was (one 5:6:5 step at most); BC1 keeps a cut-out's
+// clear pixels clear. A 1024 x 1024 one (in threads) the same as its
+// rows encoded alone. half: the next mipmap level (sRGB: blended as light).
+#import std/bc
+#import std/mem
+#import std/math
+#include <stdio.h>
+#include <math.h>
+
+uint32_t seed = 12345;
+int noise(void) {
+    seed = seed * 1664525u + 1013904223u;
+    return (int)(seed >> 24) % 9 - 4;
+}
+
+int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+// PSNR over channels 0 .. ch - 1.
+double psnr(const uint32_t *a, const uint32_t *b, size_t n, int ch) {
+    double se = 0;
+    for (size_t i = 0; i < n; i++) {
+        for (int k = 0; k < ch; k++) {
+            double d = (double)(a[i] >> (8 * k) & 255) - (double)(b[i] >> (8 * k) & 255);
+            se += d * d;
+        }
+    }
+    double mse = se / (double)(n * (size_t)ch);
+    return mse == 0 ? 99 : 10 * log10(255.0 * 255.0 / mse);
+}
+
+int main(void) {
+    enum { W = 37, H = 29 };
+    static uint32_t px[W * H], back[W * H];
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            int r = clamp255(x * 255 / W + noise()), g = clamp255(y * 255 / H + noise());
+            int b = x > 20 ? 220 : 30;           // (a sharp edge)
+            px[y * W + x] = (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | 0xff000000u;
+        }
+    }
+    printf("bytes: BC1 %zu, BC4 %zu, BC5 %zu (10 x 8 blocks)\n", bc.bytes(bc.BC1, W, H), bc.bytes(bc.BC4, W, H),
+           bc.bytes(bc.BC5, W, H));
+    uint8_t blocks[1280];
+    int formats[3] = {bc.BC1, bc.BC4, bc.BC5}, chans[3] = {3, 1, 2};
+    double floor_db[3] = {32, 40, 40};
+    const char *names[3] = {"BC1", "BC4", "BC5"};
+    for (int f = 0; f < 3; f++) {
+        bool ok = bc.encode(px, W, H, formats[f], blocks) && bc.decode(blocks, W, H, formats[f], back);
+        double db = psnr(px, back, W * H, chans[f]);
+        printf("%s: %d, PSNR over %g dB: %d\n", names[f], ok, floor_db[f], db > floor_db[f]);
+    }
+    // a flat color (not on the 5:6:5 grid): back within a step
+    uint32_t flat[16];
+    for (int i = 0; i < 16; i++) flat[i] = 0xff3c7bc9u;
+    uint32_t flat_back[16];
+    bc.encode(flat, 4, 4, bc.BC1, blocks);
+    bc.decode(blocks, 4, 4, bc.BC1, flat_back);
+    int worst = 0;
+    for (int k = 0; k < 3; k++) {
+        int d = (int)(flat[0] >> (8 * k) & 255) - (int)(flat_back[0] >> (8 * k) & 255);
+        worst = math.max(worst, d < 0 ? -d : d);
+    }
+    printf("flat BC1: off by %d at most (2 or less: %d), all the same %d\n", worst, worst <= 2,
+           flat_back[0] == flat_back[15]);
+    bc.encode(flat, 4, 4, bc.BC4, blocks);
+    bc.decode(blocks, 4, 4, bc.BC4, flat_back);
+    printf("flat BC4: %#x (0xff0000c9)\n", flat_back[5]);
+    // a cut-out: the left half clear
+    uint32_t cut[16];
+    for (int i = 0; i < 16; i++) cut[i] = i % 4 < 2 ? 0x00ffffffu : 0xff2040e0u;
+    uint32_t cut_back[16];
+    bc.encode(cut, 4, 4, bc.BC1, blocks);
+    bc.decode(blocks, 4, 4, bc.BC1, cut_back);
+    int clear = 0, opaque = 0;
+    for (int i = 0; i < 16; i++) {
+        clear += i % 4 < 2 && cut_back[i] == 0;
+        opaque += i % 4 >= 2 && cut_back[i] >> 24 == 255;
+    }
+    printf("cut-out: %d clear (8), %d opaque (8)\n", clear, opaque);
+    // big: threads; the same bytes as each block row encoded on its own
+    size_t bw = 1024, n = bc.bytes(bc.BC1, bw, bw);
+    uint32_t *big = mem.alloc(bw * bw);
+    uint8_t *all = mem.alloc(n), *one = mem.alloc(n);
+    defer mem.free(big);
+    defer mem.free(all);
+    defer mem.free(one);
+    for (size_t i = 0; i < bw * bw; i++) big[i] = (uint32_t)(i * 2654435761u) | 0xff000000u;
+    bc.encode(big[0..bw * bw], bw, bw, bc.BC1, all[0..n]);
+    for (size_t r = 0; r < bw / 4; r++) {        // (a row of blocks: 4 x 1024 pixels)
+        size_t rn = bc.bytes(bc.BC1, bw, 4);
+        bc.encode(big[r * 4 * bw..(r + 1) * 4 * bw], bw, 4, bc.BC1, one[r * rn..(r + 1) * rn]);
+    }
+    printf("1024 x 1024 in threads: the same %d\n", mem.same_bytes(all, one, n));
+    // half: 3 x 3 -> 1 x 1 (its 2 x 2 at the top left); sRGB 0 and 255 -> 188, not 128
+    uint32_t sq[9] = {0xff000000u, 0xffffffffu, 0, 0xffffffffu, 0xff000000u, 0, 0, 0, 0};
+    uint32_t h1[1];
+    bc.half(sq, 3, 3, h1);
+    printf("half, linear: %#x (0xff808080)\n", h1[0]);
+    bc.half(sq, 3, 3, h1, true);
+    printf("half, sRGB: %#x (0xffbcbcbc)\n", h1[0]);
+    printf("BC7: not yet %d\n", !bc.encode(px, W, H, bc.BC7, blocks));
+    return 0;
+}

@@ -1,0 +1,529 @@
+// std/bc: BCn block compression on the CPU: pictures in the GPU's
+// compressed texture formats (every desktop GPU reads them; a texture
+// a quarter to an eighth of RGBA's memory, and as much less read each
+// frame). std/gpu uses it (gpu.texture(px, w, h, gpu.BC1)); a file
+// format (KTX2) keeps what it made.
+//
+//     #import std/bc
+//
+//     size_t n = bc.bytes(bc.BC1, w, h);               // its blocks' bytes
+//     uint8_t *blocks = mem.alloc(n);
+//     bc.encode(px[0..w * h], w, h, bc.BC1, blocks[0..n]);   // (threads: big ones)
+//     bc.decode(blocks[0..n], w, h, bc.BC1, back[0..w * h]); // as the GPU reads it
+//     bc.half(px[0..w * h], w, h, smaller, srgb);       // the next mipmap level
+//
+// px: w x h pixels, each 0xAABBGGRR (std/image's), row 0 the top. Each
+// 4 x 4 pixels are one block (a side not a multiple of 4: its last
+// blocks' pixels past it repeat the edge's).
+//   BC1  color, 8 bytes a block (4 bits a pixel): two colors (5:6:5 bits)
+//        and 2 bits a pixel between them. Alpha: a pixel below 128 is
+//        clear (0), the rest opaque (a cut-out's; blending needs BC7).
+//   BC4  one channel (red: roughness, occlusion, a mask), 8 bytes a block:
+//        two 8-bit ends and 3 bits a pixel (8 steps).
+//   BC5  two channels (red, green: a normal map's x, y), two BC4 blocks.
+//   BC7  color with alpha, 16 bytes a block (8 bits a pixel): the best
+//        looking (std/bc: not yet).
+// encode's colors are as they are (an sRGB picture's: encoded as sRGB,
+// read made linear by the GPU's *_SRGB formats).
+#module bc
+
+#import std/mem
+#import std/thread
+#import std/math
+
+enum Format { BC1 = 1, BC4 = 4, BC5 = 5, BC7 = 7 };
+
+static {
+
+    // Bytes a block (BC1, BC4: 8; BC5, BC7: 16; 0: not a format).
+    size_t block_bytes(int format) {
+        return format == BC1 || format == BC4 ? 8 : format == BC5 || format == BC7 ? 16 : 0;
+    }
+
+    // Block (bx, by)'s 16 pixels (rows of 4; past an edge: the edge's).
+    void block_pixels(const uint32_t *px, size_t w, size_t h, size_t bx, size_t by, uint32_t p[16]) {
+        for (size_t y = 0; y < 4; y++) {
+            size_t sy = by * 4 + y < h ? by * 4 + y : h - 1;
+            for (size_t x = 0; x < 4; x++) {
+                size_t sx = bx * 4 + x < w ? bx * 4 + x : w - 1;
+                p[y * 4 + x] = px[sy * w + sx];
+            }
+        }
+    }
+
+    float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+    // --- BC1 ---
+
+    // 5 or 6 bits as 8 (as the GPU expands them).
+    int expand5(int v) { return v << 3 | v >> 2; }
+    int expand6(int v) { return v << 2 | v >> 4; }
+
+    // A 5:6:5 color's 8-bit r, g, b.
+    void rgb565(uint16_t c, int out[3]) {
+        out[0] = expand5(c >> 11 & 31);
+        out[1] = expand6(c >> 5 & 63);
+        out[2] = expand5(c & 31);
+    }
+
+    // r, g, b (0 .. 255, floats) as the nearest 5:6:5.
+    uint16_t to565(const float c[3]) {
+        int r = (int)(clampf(c[0], 0.0f, 255.0f) * 31 / 255 + 0.5f);
+        int g = (int)(clampf(c[1], 0.0f, 255.0f) * 63 / 255 + 0.5f);
+        int b = (int)(clampf(c[2], 0.0f, 255.0f) * 31 / 255 + 0.5f);
+        return (uint16_t)(r << 11 | g << 5 | b);
+    }
+
+    // The 4 colors of endpoints c0, c1 (four: c0 > c1; else three and clear).
+    void bc1_palette(uint16_t c0, uint16_t c1, int pal[4][3]) {
+        rgb565(c0, pal[0]);
+        rgb565(c1, pal[1]);
+        for (int k = 0; k < 3; k++) {
+            if (c0 > c1) {
+                pal[2][k] = (2 * pal[0][k] + pal[1][k]) / 3;
+                pal[3][k] = (pal[0][k] + 2 * pal[1][k]) / 3;
+            } else {
+                pal[2][k] = (pal[0][k] + pal[1][k]) / 2;
+                pal[3][k] = 0;
+            }
+        }
+    }
+
+    // A single 8-bit value v made best by 2/3 of one end and 1/3 of the
+    // other (bits: 5 or 6): best[v] = a << 8 | b. (Flat blocks: exact.)
+    uint16_t one5[256], one6[256];
+    thread.Once one_once;
+
+    void one_tables(void) {
+        for (int bits = 5; bits <= 6; bits++) {
+            int n = 1 << bits;
+            uint16_t *t = bits == 5 ? one5 : one6;
+            for (int v = 0; v < 256; v++) {
+                int best = 1 << 30;
+                for (int a = 0; a < n; a++) {
+                    for (int b = 0; b < n; b++) {
+                        int ea = bits == 5 ? expand5(a) : expand6(a), eb = bits == 5 ? expand5(b) : expand6(b);
+                        int d = (2 * ea + eb) / 3 - v;
+                        d = d < 0 ? -d : d;
+                        if (d < best) {
+                            best = d;
+                            t[v] = (uint16_t)(a << 8 | b);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Each pixel's nearest of pal's first n colors (its index), into idx;
+    // the squared error.
+    int bc1_match(const float col[16][3], const bool use[16], int pal[4][3], int n, int idx[16]) {
+        int err = 0;
+        for (int i = 0; i < 16; i++) {
+            if (!use[i]) continue;
+            int best = 1 << 30;
+            for (int k = 0; k < n; k++) {
+                int dr = (int)col[i][0] - pal[k][0], dg = (int)col[i][1] - pal[k][1], db = (int)col[i][2] - pal[k][2];
+                int d = dr * dr + dg * dg + db * db;
+                if (d < best) {
+                    best = d;
+                    idx[i] = k;
+                }
+            }
+            err += best;
+        }
+        return err;
+    }
+
+    // The ends a, b (floats) that best make the pixels from their indices
+    // (least squares: each pixel w a + (1 - w) b, w its index's share of a).
+    // false if the indices don't decide them (all one share).
+    bool bc1_fit(const float col[16][3], const bool use[16], const int idx[16], bool four, float a[3],
+                 float b[3]) {
+        float share4[4] = {1, 0, 2.0f / 3, 1.0f / 3}, share3[4] = {1, 0, 0.5f, 0};
+        float aa = 0, ab = 0, bb = 0, ax[3] = {}, bx[3] = {};
+        for (int i = 0; i < 16; i++) {
+            if (!use[i]) continue;
+            float w = four ? share4[idx[i]] : share3[idx[i]], v = 1 - w;
+            aa += w * w;
+            ab += w * v;
+            bb += v * v;
+            for (int k = 0; k < 3; k++) {
+                ax[k] += w * col[i][k];
+                bx[k] += v * col[i][k];
+            }
+        }
+        float det = aa * bb - ab * ab;
+        if (det < 1e-6f && det > -1e-6f) return false;
+        for (int k = 0; k < 3; k++) {
+            a[k] = (ax[k] * bb - bx[k] * ab) / det;
+            b[k] = (bx[k] * aa - ax[k] * ab) / det;
+        }
+        return true;
+    }
+
+    // ends c0, c1 and indices as 8 bytes (four colors: c0 > c1, the
+    // indices turned to match if they were swapped; three: c0 <= c1).
+    void bc1_put(uint16_t c0, uint16_t c1, int idx[16], bool four, uint8_t out[8]) {
+        if (four && c0 < c1) {
+            uint16_t t = c0;
+            c0 = c1;
+            c1 = t;
+            for (int i = 0; i < 16; i++) idx[i] ^= 1;   // (0 <-> 1, 2 <-> 3)
+        } else if (four && c0 == c1) {
+            for (int i = 0; i < 16; i++) idx[i] = 0;
+        } else if (!four && c0 > c1) {
+            uint16_t t = c0;
+            c0 = c1;
+            c1 = t;
+            for (int i = 0; i < 16; i++) idx[i] = idx[i] == 0 ? 1 : idx[i] == 1 ? 0 : idx[i];
+        }
+        uint32_t bits = 0;
+        for (int i = 0; i < 16; i++) bits |= (uint32_t)idx[i] << (2 * i);
+        out[0] = (uint8_t)c0;
+        out[1] = (uint8_t)(c0 >> 8);
+        out[2] = (uint8_t)c1;
+        out[3] = (uint8_t)(c1 >> 8);
+        for (int k = 0; k < 4; k++) out[4 + k] = (uint8_t)(bits >> (8 * k));
+    }
+
+    void bc1_block(const uint32_t p[16], uint8_t out[8]) {
+        float col[16][3];
+        bool use[16];
+        int idx[16];
+        int used = 0;
+        bool clear = false;
+        float mean[3] = {};
+        for (int i = 0; i < 16; i++) {
+            for (int k = 0; k < 3; k++) col[i][k] = (float)(p[i] >> (8 * k) & 255);
+            use[i] = (p[i] >> 24) >= 128;
+            idx[i] = 3;                          // (clear, in three-color blocks)
+            if (!use[i]) {
+                clear = true;
+                continue;
+            }
+            used++;
+            for (int k = 0; k < 3; k++) mean[k] += col[i][k];
+        }
+        bool four = !clear;
+        if (!used) {                             // all clear
+            bc1_put(0, 0, idx, false, out);
+            return;
+        }
+        for (int k = 0; k < 3; k++) mean[k] /= (float)used;
+        int first = 0;                           // (the first opaque one)
+        while (!use[first]) first++;
+        bool flat = true;
+        for (int i = 0; i < 16 && flat; i++) {
+            if (use[i]) flat = col[i][0] == col[first][0] && col[i][1] == col[first][1] && col[i][2] == col[first][2];
+        }
+        if (flat && four) {                      // one color: 2/3 of one end, 1/3 of the other
+            one_once.run(one_tables);
+            int r = (int)mean[0], g = (int)mean[1], b = (int)mean[2];
+            uint16_t c0 = (uint16_t)((one5[r] >> 8) << 11 | (one6[g] >> 8) << 5 | (one5[b] >> 8));
+            uint16_t c1 = (uint16_t)((one5[r] & 255) << 11 | (one6[g] & 255) << 5 | (one5[b] & 255));
+            for (int i = 0; i < 16; i++) idx[i] = 2;
+            bc1_put(c0, c1, idx, true, out);
+            return;
+        }
+        // the colors' main direction (their covariance's largest eigenvector)
+        float cov[6] = {};                       // rr rg rb gg gb bb
+        for (int i = 0; i < 16; i++) {
+            if (!use[i]) continue;
+            float d[3] = {col[i][0] - mean[0], col[i][1] - mean[1], col[i][2] - mean[2]};
+            cov[0] += d[0] * d[0];
+            cov[1] += d[0] * d[1];
+            cov[2] += d[0] * d[2];
+            cov[3] += d[1] * d[1];
+            cov[4] += d[1] * d[2];
+            cov[5] += d[2] * d[2];
+        }
+        float axis[3] = {1, 1, 1};
+        for (int it = 0; it < 8; it++) {
+            float n[3] = {cov[0] * axis[0] + cov[1] * axis[1] + cov[2] * axis[2],
+                          cov[1] * axis[0] + cov[3] * axis[1] + cov[4] * axis[2],
+                          cov[2] * axis[0] + cov[4] * axis[1] + cov[5] * axis[2]};
+            float len = math.max(math.max(math.abs(n[0]), math.abs(n[1])), math.abs(n[2]));
+            if (len < 1e-9f) break;
+            for (int k = 0; k < 3; k++) axis[k] = n[k] / len;
+        }
+        float lo = 1e30f, hi = -1e30f;
+        for (int i = 0; i < 16; i++) {
+            if (!use[i]) continue;
+            float t = (col[i][0] - mean[0]) * axis[0] + (col[i][1] - mean[1]) * axis[1] + (col[i][2] - mean[2]) * axis[2];
+            lo = math.min(lo, t);
+            hi = math.max(hi, t);
+        }
+        float len2 = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+        float a[3], b[3];
+        for (int k = 0; k < 3; k++) {
+            a[k] = mean[k] + axis[k] * hi / len2;
+            b[k] = mean[k] + axis[k] * lo / len2;
+        }
+        // the ends, then refit to the indices they give (twice); the best kept
+        uint16_t q0 = to565(a), q1 = to565(b);
+        // four colors: the larger first; three (some clear): the smaller first
+        uint16_t best0 = four == (q0 > q1) ? q0 : q1, best1 = best0 == q0 ? q1 : q0;
+        int best_idx[16], pal[4][3];
+        for (int i = 0; i < 16; i++) best_idx[i] = 3;
+        bc1_palette(best0, best1, pal);
+        int n = four && best0 != best1 ? 4 : 3;   // (equal ends: one color, three slots of it)
+        int best_err = bc1_match(col, use, pal, n, best_idx);
+        for (int it = 0; it < 2; it++) {
+            if (!bc1_fit(col, use, best_idx, n == 4, a, b)) break;
+            uint16_t e0 = to565(a), e1 = to565(b);
+            if (n == 4 && e0 < e1) {             // (indices: a is index 0's end)
+                uint16_t t = e0;
+                e0 = e1;
+                e1 = t;
+            }
+            if (n == 4 && e0 == e1) break;
+            if (n == 3 && e0 > e1) {
+                uint16_t t = e0;
+                e0 = e1;
+                e1 = t;
+            }
+            int try_idx[16];
+            for (int i = 0; i < 16; i++) try_idx[i] = 3;
+            bc1_palette(e0, e1, pal);
+            int err = bc1_match(col, use, pal, n, try_idx);
+            if (err >= best_err) break;
+            best_err = err;
+            best0 = e0;
+            best1 = e1;
+            mem.copy(best_idx, try_idx, 16);
+        }
+        bc1_put(best0, best1, best_idx, n == 4, out);
+    }
+
+    // --- BC4 ---
+
+    // The 8 values of ends e0 > e1 (or e0 <= e1: 6, then 0 and 255).
+    void bc4_palette(int e0, int e1, int pal[8]) {
+        pal[0] = e0;
+        pal[1] = e1;
+        if (e0 > e1) {
+            for (int i = 1; i <= 6; i++) pal[i + 1] = ((7 - i) * e0 + i * e1) / 7;
+        } else {
+            for (int i = 1; i <= 4; i++) pal[i + 1] = ((5 - i) * e0 + i * e1) / 5;
+            pal[6] = 0;
+            pal[7] = 255;
+        }
+    }
+
+    int bc4_match(const int v[16], const int pal[8], int idx[16]) {
+        int err = 0;
+        for (int i = 0; i < 16; i++) {
+            int best = 1 << 30;
+            for (int k = 0; k < 8; k++) {
+                int d = (v[i] - pal[k]) * (v[i] - pal[k]);
+                if (d < best) {
+                    best = d;
+                    idx[i] = k;
+                }
+            }
+            err += best;
+        }
+        return err;
+    }
+
+    // Channel ch (0 red, 1 green) of block p as a BC4 block.
+    void bc4_block(const uint32_t p[16], int ch, uint8_t out[8]) {
+        int v[16], lo = 255, hi = 0;
+        for (int i = 0; i < 16; i++) {
+            v[i] = (int)(p[i] >> (8 * ch) & 255);
+            lo = v[i] < lo ? v[i] : lo;
+            hi = v[i] > hi ? v[i] : hi;
+        }
+        int pal[8], idx[16], e0 = hi, e1 = lo;
+        bc4_palette(e0, e1, pal);
+        int err = hi > lo ? bc4_match(v, pal, idx) : 0;
+        if (hi == lo) {
+            for (int i = 0; i < 16; i++) idx[i] = 0;
+        }
+        // refit the ends to the indices (least squares), kept if better
+        float share[8] = {1, 0, 6.0f / 7, 5.0f / 7, 4.0f / 7, 3.0f / 7, 2.0f / 7, 1.0f / 7};
+        for (int it = 0; it < 2 && err > 0 && hi > lo; it++) {
+            float aa = 0, ab = 0, bb = 0, ax = 0, bx = 0;
+            for (int i = 0; i < 16; i++) {
+                float w = share[idx[i]], u = 1 - w;
+                aa += w * w;
+                ab += w * u;
+                bb += u * u;
+                ax += w * (float)v[i];
+                bx += u * (float)v[i];
+            }
+            float det = aa * bb - ab * ab;
+            if (det < 1e-6f && det > -1e-6f) break;
+            int na = (int)(clampf((ax * bb - bx * ab) / det, 0.0f, 255.0f) + 0.5f);
+            int nb = (int)(clampf((bx * aa - ax * ab) / det, 0.0f, 255.0f) + 0.5f);
+            if (na <= nb) break;
+            int npal[8], nidx[16];
+            bc4_palette(na, nb, npal);
+            int nerr = bc4_match(v, npal, nidx);
+            if (nerr >= err) break;
+            err = nerr;
+            e0 = na;
+            e1 = nb;
+            mem.copy(idx, nidx, 16);
+        }
+        out[0] = (uint8_t)e0;
+        out[1] = (uint8_t)e1;
+        uint64_t bits = 0;
+        for (int i = 0; i < 16; i++) bits |= (uint64_t)idx[i] << (3 * i);
+        for (int k = 0; k < 6; k++) out[2 + k] = (uint8_t)(bits >> (8 * k));
+    }
+
+    // --- whole pictures ---
+
+    // A part of an encode: block rows from, to.
+    struct Part {
+        const uint32_t *px;
+        size_t w, h;
+        int format;
+        uint8_t *out;
+        size_t from, to;
+    };
+
+    void encode_part(Part *j) {
+        size_t bw = (j.w + 3) / 4, bb = block_bytes(j.format);
+        uint32_t p[16];
+        for (size_t by = j.from; by < j.to; by++) {
+            for (size_t bx = 0; bx < bw; bx++) {
+                block_pixels(j.px, j.w, j.h, bx, by, p);
+                uint8_t *o = j.out + (by * bw + bx) * bb;
+                if (j.format == BC1) bc1_block(p, o);
+                else if (j.format == BC4) bc4_block(p, 0, o);
+                else {
+                    bc4_block(p, 0, o);
+                    bc4_block(p, 1, o + 8);
+                }
+            }
+        }
+    }
+
+    void bc4_decode(const uint8_t *b, int v[16]) {
+        int pal[8];
+        bc4_palette(b[0], b[1], pal);
+        uint64_t bits = 0;
+        for (int k = 0; k < 6; k++) bits |= (uint64_t)b[2 + k] << (8 * k);
+        for (int i = 0; i < 16; i++) v[i] = pal[bits >> (3 * i) & 7];
+    }
+
+    // sRGB 0 .. 255 as linear 0 .. 1 (made the first time).
+    float to_linear[256];
+    thread.Once linear_once;
+
+    void linear_table(void) {
+        for (int i = 0; i < 256; i++) {
+            float v = (float)i / 255;
+            to_linear[i] = v <= 0.04045f ? v / 12.92f : ((v + 0.055f) / 1.055f) ^^ 2.4f;
+        }
+    }
+
+    int to_srgb(float v) {
+        v = v <= 0.0031308f ? v * 12.92f : 1.055f * (v ^^ (1 / 2.4f)) - 0.055f;
+        return (int)(clampf(v, 0.0f, 1.0f) * 255 + 0.5f);
+    }
+
+}
+
+// The bytes of a w x h picture in format (its blocks: (w + 3) / 4 x
+// (h + 3) / 4 of them); 0 if format isn't one.
+size_t bytes(int format, size_t w, size_t h) {
+    return (w + 3) / 4 * ((h + 3) / 4) * block_bytes(format);
+}
+
+// px (w x h) in format (BC1, BC4: its red, BC5: its red and green), into
+// out (bc.bytes(format, w, h) of them): its blocks, a row of them at a
+// time from the top, each left to right. A big picture on all the
+// computer's cores (std/thread). false if the sizes don't fit, or
+// format isn't one it encodes (BC7: not yet).
+bool encode(const uint32_t px[..], size_t w, size_t h, int format, uint8_t out[..]) {
+    if (format != BC1 && format != BC4 && format != BC5) return false;
+    if (!w || !h || px.len < w * h || out.len < bytes(format, w, h)) return false;
+    size_t rows = (h + 3) / 4;
+    size_t n = (size_t)thread.cpus();
+    if (n > 16) n = 16;
+    if (n < 1 || rows * ((w + 3) / 4) < 1024) n = 1;   // (small: here)
+    if (n > rows) n = rows;
+    Part parts[16];
+    thread.Thread ts[16];
+    for (size_t k = 0; k < n; k++) {
+        parts[k] = (Part){px.ptr, w, h, format, out.ptr, rows * k / n, rows * (k + 1) / n};
+        ts[k] = k ? thread.start(encode_part, &parts[k]) : (thread.Thread){};
+    }
+    encode_part(&parts[0]);
+    for (size_t k = 1; k < n; k++) {
+        if (ts[k].ok) ts[k].join();
+        else encode_part(&parts[k]);         // (no thread: here)
+    }
+    return true;
+}
+
+// in (format's blocks of a w x h picture) as pixels, into out (w x h), as
+// the GPU reads them: BC1 its colors (clear: 0), BC4 red (green, blue 0,
+// alpha 255), BC5 red and green. false if the sizes don't fit.
+bool decode(const uint8_t in[..], size_t w, size_t h, int format, uint32_t out[..]) {
+    if (format != BC1 && format != BC4 && format != BC5) return false;
+    if (!w || !h || out.len < w * h || in.len < bytes(format, w, h)) return false;
+    size_t bw = (w + 3) / 4, bb = block_bytes(format);
+    for (size_t by = 0; by < (h + 3) / 4; by++) {
+        for (size_t bx = 0; bx < bw; bx++) {
+            const uint8_t *b = in.ptr + (by * bw + bx) * bb;
+            uint32_t p[16];
+            if (format == BC1) {
+                uint16_t c0 = (uint16_t)(b[0] | b[1] << 8), c1 = (uint16_t)(b[2] | b[3] << 8);
+                int pal[4][3];
+                bc1_palette(c0, c1, pal);
+                uint32_t bits = (uint32_t)b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
+                for (int i = 0; i < 16; i++) {
+                    int k = (int)(bits >> (2 * i) & 3);
+                    bool clear = c0 <= c1 && k == 3;
+                    p[i] = clear ? 0 : (uint32_t)pal[k][0] | (uint32_t)pal[k][1] << 8 | (uint32_t)pal[k][2] << 16 |
+                                       0xffu << 24;
+                }
+            } else {
+                int r[16], g[16] = {};
+                bc4_decode(b, r);
+                if (format == BC5) bc4_decode(b + 8, g);
+                for (int i = 0; i < 16; i++) p[i] = (uint32_t)r[i] | (uint32_t)g[i] << 8 | 0xff000000u;
+            }
+            for (size_t y = 0; y < 4; y++) {
+                for (size_t x = 0; x < 4; x++) {
+                    if (by * 4 + y < h && bx * 4 + x < w) out[(by * 4 + y) * w + bx * 4 + x] = p[y * 4 + x];
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// px (w x h) at half its size (each side halved, at least 1: the next
+// mipmap level), into out: each pixel the 2 x 2 it covers blended (an odd
+// side's last: its own). srgb: its colors blended as light (made linear,
+// then back), as the GPU's sRGB textures are.
+void half(const uint32_t px[..], size_t w, size_t h, uint32_t out[..], bool srgb = false) {
+    size_t nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+    if (srgb) linear_once.run(linear_table);
+    for (size_t y = 0; y < nh; y++) {
+        for (size_t x = 0; x < nw; x++) {
+            size_t x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : x0;
+            size_t y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : y0;
+            uint32_t q[4] = {px[y0 * w + x0], px[y0 * w + x1], px[y1 * w + x0], px[y1 * w + x1]};
+            uint32_t c = 0;
+            for (int k = 0; k < 4; k++) {
+                if (srgb && k < 3) {
+                    float s = 0;
+                    for (int i = 0; i < 4; i++) s += to_linear[q[i] >> (8 * k) & 255];
+                    c |= (uint32_t)to_srgb(s / 4) << (8 * k);
+                } else {
+                    uint32_t s = 0;
+                    for (int i = 0; i < 4; i++) s += q[i] >> (8 * k) & 255;
+                    c |= (s + 2) / 4 << (8 * k);
+                }
+            }
+            out[y * nw + x] = c;
+        }
+    }
+}

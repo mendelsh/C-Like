@@ -36,6 +36,7 @@ textures 3 (the stand-ins first: white, flat), nearest 1, report: image 1 (image
 ................................
 FULL: textures 3, normal flat 1, metal white 1, roughness 1, base made 1
 FULL's aniso: 4 by default, 16 with {.aniso = 16}
+ALL: the base color 7 (BC1_SRGB 7)
 part 1's origin, placed up: 0.5 0 0
 animated, t 0: part 0 at 0 0, shown, color 1 0 0; part 1 at 0 1, shown, color 1 0 0;
 animated, t 1: part 0 at 2 0, shown, color 0 0 1; part 1 at 2 1, hidden, color 0 0 1;
@@ -51,3 +52,5 @@ report: a texture on a third uv set or later (TEXCOORD_2, ...): read with the fi
 occlusion alone: 200 0 0 255
 normal map: 200 100 0 255
 occlusion + metallic-roughness: 200 100 50 255
+formats: 8 9 6 (BC4 BC5 BC1: 8 9 6)
+NONE: 4 5 0 (R8 RG8 RGBA: 4 5 0)

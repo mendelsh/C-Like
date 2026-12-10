@@ -112,6 +112,9 @@ int main(void) {
     printf("FULL's aniso: %d by default, %d with {.aniso = 16}\n", m3.parts[0].base_texture.aniso,
            m3b.parts[0].base_texture.aniso);
     m3b.free();
+    model.Model m3c = model.of(&g2, model.FULL, {.compress = model.COMPRESS_ALL});
+    printf("ALL: the base color %d (BC1_SRGB %d)\n", gpu.format_of(m3c.parts[0].base_texture), gpu.BC1_SRGB);
+    m3c.free();
     m3.free();
     g2.free();
 
@@ -254,5 +257,14 @@ int main(void) {
         vec.vec4 c = gpu.sample(read7[k], (vec.vec2){0.5f, 0.5f});
         printf("%s: %.0f %.0f %.0f %.0f\n", what7[k], c.x * 255, c.y * 255, c.z * 255, c.w * 255);
     }
+    // compressed by default (the ones that aren't colors: BC4, BC5, BC1); NONE: as read;
+    // ALL: the base color too (BC1_SRGB)
+    printf("formats: %d %d %d (BC4 BC5 BC1: %d %d %d)\n", gpu.format_of(read7[0]), gpu.format_of(read7[1]),
+           gpu.format_of(read7[2]), gpu.BC4, gpu.BC5, gpu.BC1);
+    model.Model m7n = model.of(&g7, model.FULL, {.compress = model.COMPRESS_NONE});
+    printf("NONE: %d %d %d (R8 RG8 RGBA: %d %d %d)\n", gpu.format_of(m7n.parts[0].look.occlusion_texture),
+           gpu.format_of(m7n.parts[0].look.normal_texture), gpu.format_of(m7n.parts[1].look.occlusion_texture),
+           gpu.R8, gpu.RG8, gpu.RGBA);
+    m7n.free();
     return 0;
 }

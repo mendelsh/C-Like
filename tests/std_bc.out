@@ -1,0 +1,11 @@
+bytes: BC1 640, BC4 640, BC5 1280 (10 x 8 blocks)
+BC1: 1, PSNR over 32 dB: 1
+BC4: 1, PSNR over 40 dB: 1
+BC5: 1, PSNR over 40 dB: 1
+flat BC1: off by 1 at most (2 or less: 1), all the same 1
+flat BC4: 0xff0000c9 (0xff0000c9)
+cut-out: 8 clear (8), 8 opaque (8)
+1024 x 1024 in threads: the same 1
+half, linear: 0xff808080 (0xff808080)
+half, sRGB: 0xffbcbcbc (0xffbcbcbc)
+BC7: not yet 1

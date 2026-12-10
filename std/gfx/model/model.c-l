@@ -62,8 +62,17 @@
 /// the metallic-roughness model, the color ones (base, emissive) read
 /// linear (gpu.SRGB), all mipmapped (std/gfx/pbr's); each with the
 /// channels it's read for: an occlusion texture alone gpu.R8, a normal
-/// map gpu.RG8 (pbr makes its z), the rest RGBA.
+/// map gpu.RG8 (pbr makes its z), the rest RGBA; compressed as
+/// Settings.compress says (default: the ones that aren't colors).
 enum Kind { SIMPLE, FULL };
+
+/// Which FULL textures model.of compresses (std/bc, on the CPU when
+/// loading; on the GPU a quarter to an eighth of the memory, read that
+/// much faster). DATA: the ones that aren't colors (a normal map BC5, an
+/// occlusion texture alone BC4, metallic-roughness BC1); ALL: the colors
+/// too (base, emissive: BC1, its alpha a cut-out's; one with soft alpha
+/// stays as it is); NONE: none. DEFAULT is DATA.
+enum Compress { COMPRESS_DEFAULT = 0, COMPRESS_NONE, COMPRESS_DATA, COMPRESS_ALL };
 
 /// How model.of makes its textures, when the defaults aren't what's
 /// wanted: model.of(&g, model.FULL, {.aniso = 16}). Every field's zero is
@@ -71,6 +80,7 @@ enum Kind { SIMPLE, FULL };
 struct Settings {
     int aniso;                   // mipmapped textures' anisotropic filtering: 0 the default
                                  // (4); 1 none (plain trilinear: the fastest); 2, 8, 16
+    int compress;                // which are compressed (Compress): 0 the default (DATA)
 };
 
 /// A part's material (FULL: all of it; SIMPLE: its factors, and textures
@@ -180,6 +190,24 @@ static {
         }
     }
 
+    // A texture's gpu format: what its channels need (chans_of's bits: red
+    // alone R8, red and green RG8), compressed as compress says (FULL ones
+    // only: mipmapped); srgb: a color.
+    int format_for(int compress, bool full, bool srgb, int need, const uint32_t px[..]) {
+        bool one = need && !(need & ~1), two = need && !(need & ~3);
+        if (!compress) compress = COMPRESS_DATA;
+        if (full && srgb && compress == COMPRESS_ALL) {
+            bool soft = false;                   // (alpha between: BC1 has none)
+            for (size_t i = 0; i < px.len && !soft; i++) {
+                uint32_t a = px[i] >> 24;
+                soft = a > 8 && a < 247;
+            }
+            if (!soft) return gpu.BC1_SRGB;
+        }
+        if (full && !srgb && compress != COMPRESS_NONE) return one ? gpu.BC4 : two ? gpu.BC5 : gpu.BC1;
+        return srgb ? gpu.SRGB : one ? gpu.R8 : two ? gpu.RG8 : gpu.RGBA;
+    }
+
     // glTF texture k as a gpu.Texture (made the first time: made[k], 0 not
     // yet; made[n + k] read linear), or the stand-in none if it can't be.
     // full: mipmapped; srgb: its colors sRGB (read linear); chans: what's
@@ -202,8 +230,7 @@ static {
             m.report.add(str.from_c(line));
             return none;
         }
-        int need = chans ? chans[k] : 15, format = srgb ? gpu.SRGB : need && !(need & ~1) ? gpu.R8 :
-                                                                need && !(need & ~3) ? gpu.RG8 : gpu.RGBA;
+        int format = format_for(m.set.compress, full, srgb, chans ? chans[k] : 15, px);
         gpu.Texture made_t = gpu.texture(px, w, h, format);
         mem.free(px.ptr);
         if (full && made_t.id) made_t = gpu.mipmap(made_t);
