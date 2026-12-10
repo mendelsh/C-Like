@@ -4,6 +4,7 @@
 // comes back as it was (one 5:6:5 step at most); BC1 keeps a cut-out's
 // clear pixels clear. A 1024 x 1024 one (in threads) the same as its
 // rows encoded alone. half: the next mipmap level (sRGB: blended as light).
+// BC7 (modes 6 and 1): closer than BC1, with alpha too.
 #import std/bc
 #import std/mem
 #import std/math
@@ -44,10 +45,10 @@ int main(void) {
     printf("bytes: BC1 %zu, BC4 %zu, BC5 %zu (10 x 8 blocks)\n", bc.bytes(bc.BC1, W, H), bc.bytes(bc.BC4, W, H),
            bc.bytes(bc.BC5, W, H));
     uint8_t blocks[1280];
-    int formats[3] = {bc.BC1, bc.BC4, bc.BC5}, chans[3] = {3, 1, 2};
-    double floor_db[3] = {32, 40, 40};
-    const char *names[3] = {"BC1", "BC4", "BC5"};
-    for (int f = 0; f < 3; f++) {
+    int formats[4] = {bc.BC1, bc.BC4, bc.BC5, bc.BC7}, chans[4] = {3, 1, 2, 4};
+    double floor_db[4] = {32, 40, 40, 38};
+    const char *names[4] = {"BC1", "BC4", "BC5", "BC7"};
+    for (int f = 0; f < 4; f++) {
         bool ok = bc.encode(px, W, H, formats[f], blocks) && bc.decode(blocks, W, H, formats[f], back);
         double db = psnr(px, back, W * H, chans[f]);
         printf("%s: %d, PSNR over %g dB: %d\n", names[f], ok, floor_db[f], db > floor_db[f]);
@@ -101,6 +102,34 @@ int main(void) {
     printf("half, linear: %#x (0xff808080)\n", h1[0]);
     bc.half(sq, 3, 3, h1, true);
     printf("half, sRGB: %#x (0xffbcbcbc)\n", h1[0]);
-    printf("BC7: not yet %d\n", !bc.encode(px, W, H, bc.BC7, blocks));
+    // BC7 with alpha: a gradient across, colors as before; and better than BC1 on the colors
+    for (int i = 0; i < W * H; i++) px[i] = (px[i] & 0xffffffu) | (uint32_t)(i % W * 255 / (W - 1)) << 24;
+    bc.encode(px, W, H, bc.BC7, blocks);
+    bc.decode(blocks, W, H, bc.BC7, back);
+    double db7 = psnr(px, back, W * H, 4);
+    int alpha_off = 0;
+    for (int i = 0; i < W * H; i++) {
+        int d = (int)(px[i] >> 24) - (int)(back[i] >> 24);
+        alpha_off = math.max(alpha_off, d < 0 ? -d : d);
+    }
+    printf("BC7 with alpha: PSNR over 34 dB %d, alpha off by 8 at most %d\n", db7 > 34, alpha_off <= 8);
+    // two colors that differ across (1, 1, 1): (64, 208, 240) and (64, 224, 224) (their main
+    // direction found, not lost: both kept, within 4)
+    uint32_t across[16], across_back[16];
+    for (int i = 0; i < 16; i++) across[i] = i % 3 ? 0xfff0d040u : 0xffe0e040u;
+    int fmts2[2] = {bc.BC1, bc.BC7};
+    for (int f = 0; f < 2; f++) {
+        bc.encode(across, 4, 4, fmts2[f], blocks);
+        bc.decode(blocks, 4, 4, fmts2[f], across_back);
+        int far = 0;
+        for (int i = 0; i < 16; i++) {
+            for (int k = 0; k < 3; k++) {
+                int d = (int)(across[i] >> (8 * k) & 255) - (int)(across_back[i] >> (8 * k) & 255);
+                far = math.max(far, d < 0 ? -d : d);
+            }
+        }
+        printf("two colors across (1, 1, 1), %s: within 4 %d\n", f ? "BC7" : "BC1", far <= 4);
+    }
+    printf("not a format: %d\n", !bc.encode(px, W, H, 3, blocks));
     return 0;
 }

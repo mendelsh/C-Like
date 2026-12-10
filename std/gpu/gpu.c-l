@@ -117,9 +117,10 @@ enum Shape { TRIANGLES = 0, LINES = 1, POINTS = 2 };
 // 0, 1)). Compressed (textures; std/bc encodes them, on the CPU): BC1
 // color, half a byte a pixel (an eighth of RGBA's; alpha a cut-out's:
 // below 128 clear), BC1_SRGB its colors sRGB; BC4 red alone, half a byte
-// (as R8); BC5 red and green, a byte (as RG8: normal maps).
+// (as R8); BC5 red and green, a byte (as RG8: normal maps); BC7 color and
+// alpha, a byte (a quarter of RGBA's; the best looking), BC7_SRGB.
 enum Format { RGBA = 0, FLOAT = 1, SRGB = 2, HALF = 3, R8 = 4, RG8 = 5, BC1 = 6, BC1_SRGB = 7, BC4 = 8,
-              BC5 = 9 };
+              BC5 = 9, BC7 = 10, BC7_SRGB = 11 };
 
 // How a window's frames go to the screen (gpu.present(win, mode); see
 // screen.c-l): VSYNC each at a refresh (the default), VSYNC_RELAXED a late
