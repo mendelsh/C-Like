@@ -1,0 +1,73 @@
+// needs: gpu
+// particles.nbody_gpu against the CPU's nbody: the same accelerations to
+// float's rounding, for bodies not a whole number of groups, with masses
+// and without (each 1), soft 0 (a body's own pull left out: no NaN), a
+// holding values already (added to), 2D points, one body and none.
+#include <stdio.h>
+#import std/physics/particles
+#import std/vec
+#import std/math
+#import std/random
+#import std/gpu
+
+// the largest difference over the largest acceleration
+[P] double apart(const P a[..], const P b[..]) {
+    double worst = 0, big = 0;
+    for (size_t i = 0; i < a.len; i++) {
+        P e = a[i] - b[i];
+        double d = 0, s = 0;
+        for (int k = 0; k < (int)(sizeof e / sizeof e[0]); k++) {
+            d += (double)e[k] * e[k];
+            s += (double)a[i][k] * a[i][k];
+        }
+        if (d != d) return 1e9;              // (NaN)
+        worst = math.max(worst, math.sqrt(d));
+        big = math.max(big, math.sqrt(s));
+    }
+    return big > 0 ? worst / big : worst;
+}
+
+int main(void) {
+    defer gpu.close();
+    random.Rand rnd = random.seeded(5);
+    enum { N = 1000 };
+    static vec.vec3 x[N], a[N], b[N];
+    static float m[N];
+    for (size_t i = 0; i < N; i++) {
+        x[i] = (vec.vec3){{rnd.f32(), rnd.f32(), rnd.f32()}};
+        m[i] = 0.5f + rnd.f32();
+    }
+    particles.clear(a);
+    particles.clear(b);
+    particles.nbody(a, x, m, 2.0, 0.01, 1);
+    if (!particles.nbody_gpu(b, x, m, 2.0, 0.01)) {
+        printf("no GPU: %s\n", gpu.why());
+        return 1;
+    }
+    printf("1000 bodies, masses: %s\n", apart(a, b) < 1e-5 ? "the same" : "DIFFERENT");
+
+    // soft 0, no masses, a not zero (added to)
+    float[..] none = {};
+    for (size_t i = 0; i < N; i++) a[i] = b[i] = (vec.vec3){{1, 2, 3}};
+    particles.nbody(a, x, none, 1.0, 0.0, 1);
+    bool ok = particles.nbody_gpu(b, x, none, 1.0, 0.0);
+    printf("soft 0, each mass 1, added to: %s\n", ok && apart(a, b) < 1e-5 ? "the same" : "DIFFERENT");
+
+    // 2D
+    static vec.vec2 x2[300], a2[300], b2[300];
+    for (size_t i = 0; i < 300; i++) x2[i] = (vec.vec2){{rnd.f32() * 10, rnd.f32() * 10}};
+    particles.clear(a2);
+    particles.clear(b2);
+    particles.nbody(a2, x2, none, 1.0, 0.1, 1);
+    ok = particles.nbody_gpu(b2, x2, none, 1.0, 0.1);
+    printf("2D: %s\n", ok && apart(a2, b2) < 1e-5 ? "the same" : "DIFFERENT");
+
+    // one body: no pull; none: nothing to do
+    vec.vec3[1] one = {{{5, 5, 5}}}, a1 = {{{0, 0, 0}}};
+    ok = particles.nbody_gpu(a1, one, none, 1.0, 0.0);
+    vec.vec3[..] empty = {};
+    bool ok0 = particles.nbody_gpu(empty, empty, none);
+    printf("one body: %s (%g %g %g), none: %s\n", ok ? "ran" : "failed", a1[0].x, a1[0].y, a1[0].z,
+           ok0 ? "fine" : "failed");
+    return 0;
+}

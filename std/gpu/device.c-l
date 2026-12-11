@@ -80,6 +80,23 @@ static {
     typedef PfnVoid (*GetProcAddress_f)(void *, const char *);
     #endif
 
+    // Environment variable name, or NULL (empty: as it is): getenv, but
+    // not on Windows: Microsoft's C library calls getenv unsafe, a warning
+    // (clang -Werror: an error in every program importing std/gpu).
+    const char *env_var(const char *name, char buf[..]) {
+    #if defined(_WIN32)
+        char *v = NULL;
+        size_t len = 0;
+        if (_dupenv_s(&v, &len, name) || !v) return NULL;
+        snprintf(buf.ptr, buf.len, "%s", v);
+        c.free(v);                               // (C's: gpu.free is a Batch's)
+        return buf.ptr;
+    #else
+        (void)buf;
+        return getenv(name);
+    #endif
+    }
+
     void *load_lib() {
     #if defined(_WIN32) && !defined(_WIN64)
         return NULL;                             // (32-bit Windows: not yet)
@@ -215,7 +232,8 @@ static {
         if ((r && r != 5) || !count) return fail("no GPU: Vulkan found none");   // (5: VK_INCOMPLETE)
         // which one: CLC_GPU=part of its name, else discrete, integrated,
         // virtual, CPU, other (and one that computes)
-        const char *want = getenv("CLC_GPU");
+        char want_buf[256];
+        const char *want = env_var("CLC_GPU", want_buf);
         if (want && !*want) want = NULL;
         int best = -1, best_score = -1;
         uint32_t best_family = 0;
@@ -265,7 +283,8 @@ static {
         }
         phys = devs[best];
         family = best_family;
-        const char *how = getenv("CLC_GPU_COPY");    // (for tests: staging, direct)
+        char how_buf[32];
+        const char *how = env_var("CLC_GPU_COPY", how_buf);    // (for tests: staging, direct)
         if (how && strcmp(how, "staging") == 0) staging = true;
         if (how && strcmp(how, "direct") == 0) staging = false;
         vk.GetPhysicalDeviceMemoryProperties(phys, &memory);
@@ -286,7 +305,8 @@ static {
         on[FEATURE_ANISOTROPY] = has[FEATURE_ANISOTROPY];
         has_aniso = has[FEATURE_ANISOTROPY] != 0;
         on[FEATURE_BC] = has[FEATURE_BC];
-        has_bc = has[FEATURE_BC] != 0 && !getenv("CLC_GPU_NO_BC");   // (tests: as a GPU without)
+        char no_bc[8];
+        has_bc = has[FEATURE_BC] != 0 && !env_var("CLC_GPU_NO_BC", no_bc);   // (tests: as a GPU without)
         has_float64 = has[FEATURE_FLOAT64] != 0;
         has_int64 = has[FEATURE_INT64] != 0;
         VkDeviceCreateInfo dci = {};

@@ -1645,6 +1645,12 @@ bool gpu_run_call(Typer *w, ast.Node *n) {
     if (form == GPU_ADD_RECEIVER) type_visit(w, callee.kids[0]);
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
+    if (w.in_generic) {
+        // inside a generic: the GPU's code is made per version (its types
+        // known then: [P]kernel with P a vec3), each version typed again
+        open_kind(w);
+        return true;
+    }
     char msg[400];
     size_t at = form == GPU_ADD ? 2 : 1;         // the count's place in n.kids
     if (n.kids.len != at + 3 && n.kids.len != at + 4) {
