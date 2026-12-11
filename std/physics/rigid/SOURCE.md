@@ -16,3 +16,5 @@
 - Ported to c-like (the same steps in the same order: tests/std_physics_rigid_determinism gives the
   same bits), its `.c` gone from `src/` and from `box3d_all.c`:
   - `constraint_graph.c` → `constraint_graph.c-l` (step 242)
+  - `solver_set.c` → `solver_set.c-l` (step 243)
+  - `contact_solver.c` → `contact_solver.c-l` (step 243)
