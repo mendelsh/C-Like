@@ -7,14 +7,49 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/name_cache.h"
 
-#include "src/recording.h"
 
 #include <string.h>
 
 // the map of name ids (C: name_cache_c.h says why)
 #include "name_cache_c.h"
+
+// --- from src/name_cache.h: its types, inline functions and macros ---
+
+#define B3_NULL_NAME 0u
+
+typedef struct b3NameEntry {
+    // Names are used for debugging and I'm favoring simplicity and
+    // minimal storage. Collisions will be logged.
+    uint32_t hash;
+    int length;
+    char *name;
+} b3NameEntry;
+
+b3DeclareArray(b3NameEntry);
+
+typedef struct b3NameCache {
+    b3DynamicArray_b3NameEntry entries;
+    void *map;
+} b3NameCache;
+
+b3NameCache b3CreateNameCache(void);
+void b3DestroyNameCache(b3NameCache *cache);
+
+uint32_t b3AddName(b3NameCache *cache, const char *name);
+const char *b3FindName(const b3NameCache *cache, uint32_t id);
+
+// Load a name from a recording. Name ownership is transferred.
+void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length);
+
+uint32_t b3Hash32(const void *data, size_t length);
+
+inline const char *b3FindNameWithDefault(const b3NameCache *cache, uint32_t id, const char *def) {
+    const char *name = b3FindName(cache, id);
+    return name == NULL ? def : name;
+}
+
+// --- (src/name_cache.h ends) ---
 
 #define FNV32_OFFSET_BASIS 0x811c9dc5u
 #define FNV32_PRIME 0x01000193u
@@ -22,7 +57,7 @@
 // This is designed to hash small strings and while avoiding collisions
 // for a 32-bit hash.
 // Note: changing this will break recordings
-uint32_t c.b3Hash32(const void *data, size_t length) {
+uint32_t b3Hash32(const void *data, size_t length) {
     // Cast to unsigned to avoid sign extension
     const unsigned char *p = data;
 
@@ -42,7 +77,7 @@ uint32_t c.b3Hash32(const void *data, size_t length) {
     return h;
 }
 
-b3NameCache c.b3CreateNameCache(void) {
+b3NameCache b3CreateNameCache(void) {
     b3NameCache cache = {0};
     b3Array_Create(cache.entries);
 
@@ -52,7 +87,7 @@ b3NameCache c.b3CreateNameCache(void) {
     return cache;
 }
 
-void c.b3DestroyNameCache(b3NameCache *cache) {
+void b3DestroyNameCache(b3NameCache *cache) {
     int count = cache.entries.count;
     for (int i = 0; i < count; ++i) {
         b3NameEntry *entry = cache.entries.data + i;
@@ -64,7 +99,7 @@ void c.b3DestroyNameCache(b3NameCache *cache) {
     b3Free(cache.map, sizeof(b3NameMap));
 }
 
-uint32_t c.b3AddName(b3NameCache *cache, const char *name) {
+uint32_t b3AddName(b3NameCache *cache, const char *name) {
     if (name == NULL || name[0] == 0) {
         return B3_NULL_NAME;
     }
@@ -99,7 +134,7 @@ uint32_t c.b3AddName(b3NameCache *cache, const char *name) {
     return id;
 }
 
-const char *c.b3FindName(const b3NameCache *cache, uint32_t id) {
+const char *b3FindName(const b3NameCache *cache, uint32_t id) {
     b3NameMap *map = cache.map;
     b3NameMap_itr itr = b3NameMap_get(map, id);
     if (b3NameMap_is_end(itr) == false) {
@@ -111,7 +146,7 @@ const char *c.b3FindName(const b3NameCache *cache, uint32_t id) {
     return NULL;
 }
 
-void c.b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
+void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
     if (name == NULL) {
         return;
     }

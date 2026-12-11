@@ -12,16 +12,65 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/solver_set.h"
-#include "src/body.h"
-#include "src/constraint_graph.h"
-#include "src/contact.h"
-#include "src/island.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
 #include <string.h>
 
-void c.b3DestroySolverSet(b3World *world, int setIndex) {
+// --- from src/solver_set.h: its types, inline functions and macros ---
+
+
+b3DeclareArray(b3BodySim);
+b3DeclareArray(b3BodyState);
+b3DeclareArray(b3JointSim);
+b3DeclareArray(b3IslandSim);
+
+// This holds solver set data. The following sets are used:
+// - static set for all static bodies and joints between static bodies
+// - active set for all active bodies with body states (no
+// contacts or joints)
+// - disabled set for disabled bodies and their joints
+// - all further sets are sleeping island sets along with their contacts and joints
+// The purpose of solver sets is to achieve high memory locality.
+// https://www.youtube.com/watch?v=nZNd5FjSquk
+typedef struct b3SolverSet {
+    // Body array. Empty for unused set.
+    b3DynamicArray_b3BodySim bodySims;
+
+    // Body state only exists for active set
+    b3DynamicArray_b3BodyState bodyStates;
+
+    // This holds sleeping/disabled joints. Empty for static/active set.
+    b3DynamicArray_b3JointSim jointSims;
+
+    // This holds all contacts for sleeping sets.
+    // This holds non-touching contacts for the awake set.
+    // This should be empty for the static and disabled sets.
+    b3DynamicArray_int contactIndices;
+
+    // The awake set has an array of islands. Sleeping sets normally have a single islands. However, joints
+    // created between sleeping sets causes the sets to merge, leaving them with multiple islands. These sleeping
+    // islands will be naturally merged with the set is woken.
+    // The static and disabled sets have no islands.
+    // Islands live in the solver sets to limit the number of islands that need to be considered for sleeping.
+    b3DynamicArray_b3IslandSim islandSims;
+
+    // Aligns with b3World::solverSetIdPool. Used to create a stable id for body/contact/joint/islands.
+    int setIndex;
+} b3SolverSet;
+
+void b3DestroySolverSet(b3World *world, int setIndex);
+
+void b3WakeSolverSet(b3World *world, int setIndex);
+void b3TrySleepIsland(b3World *world, int islandId);
+
+// Merge set 2 into set 1 then destroy set 2.
+// Warning: any pointers into these sets will be orphaned.
+void b3MergeSolverSets(b3World *world, int setIndex1, int setIndex2);
+
+void b3TransferBody(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Body *body);
+void b3TransferJoint(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Joint *joint);
+
+// --- (src/solver_set.h ends) ---
+
+void b3DestroySolverSet(b3World *world, int setIndex) {
     b3SolverSet *set = b3GetSolverSet(world, setIndex);
     b3Array_Destroy(set.bodySims);
     b3Array_Destroy(set.bodyStates);
@@ -37,7 +86,7 @@ void c.b3DestroySolverSet(b3World *world, int setIndex) {
 // touching, in the disabled set, (2) not touching, in the awake set
 // already, (3) touching, in this sleeping set: 1 and 3 are moved (2 needs
 // nothing).
-void c.b3WakeSolverSet(b3World *world, int setIndex) {
+void b3WakeSolverSet(b3World *world, int setIndex) {
     B3_ASSERT(setIndex >= b3_firstSleepingSet);
     b3SolverSet *set = b3GetSolverSet(world, setIndex);
     b3SolverSet *awakeSet = b3GetSolverSet(world, b3_awakeSet);
@@ -123,14 +172,14 @@ void c.b3WakeSolverSet(b3World *world, int setIndex) {
         b3IslandSim *islandDst = b3Array_Emplace(awakeSet.islandSims);
         memcpy(islandDst, islandSrc, sizeof(b3IslandSim));
     }
-    c.b3DestroySolverSet(world, setIndex);
+    b3DestroySolverSet(world, setIndex);
 }
 
 // Puts island islandId to sleep (not while a split is pending and it has
 // more than one body): a new sleeping set; its bodies, touching contacts,
 // joints and itself moved there; its contacts not touching to the
 // disabled set (when the body on their other end sleeps too).
-void c.b3TrySleepIsland(b3World *world, int islandId) {
+void b3TrySleepIsland(b3World *world, int islandId) {
     b3Island *island = b3Array_Get(world.islands, islandId);
     B3_ASSERT(island.setIndex == b3_awakeSet);
     if (island.constraintRemoveCount > 0 && island.bodies.count > 1) return;
@@ -318,7 +367,7 @@ void c.b3TrySleepIsland(b3World *world, int islandId) {
 // Joints made between sets: both asleep, they stay asleep, merged into
 // one (its islands merged when it wakes). The one with fewer bodies is
 // moved.
-void c.b3MergeSolverSets(b3World *world, int setId1, int setId2) {
+void b3MergeSolverSets(b3World *world, int setId1, int setId2) {
     B3_ASSERT(setId1 >= b3_firstSleepingSet);
     B3_ASSERT(setId2 >= b3_firstSleepingSet);
     b3SolverSet *set1 = b3GetSolverSet(world, setId1);
@@ -376,12 +425,12 @@ void c.b3MergeSolverSets(b3World *world, int setId1, int setId2) {
         memcpy(islandDst, islandSrc, sizeof(b3IslandSim));
     }
     // the merged set destroyed (careful: not what was moved, such as triangle caches)
-    c.b3DestroySolverSet(world, setId2);
+    b3DestroySolverSet(world, setId2);
     b3ValidateSolverSets(world);
 }
 
 // Body from sourceSet to targetSet (it has no contacts).
-void c.b3TransferBody(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Body *body) {
+void b3TransferBody(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Body *body) {
     B3_ASSERT(body.headContactKey == B3_NULL_INDEX);
     if (targetSet == sourceSet) return;
     int sourceIndex = body.localIndex;
@@ -414,7 +463,7 @@ void c.b3TransferBody(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourc
 }
 
 // Joint from sourceSet to targetSet.
-void c.b3TransferJoint(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Joint *joint) {
+void b3TransferJoint(b3World *world, b3SolverSet *targetSet, b3SolverSet *sourceSet, b3Joint *joint) {
     if (targetSet == sourceSet) return;
     int localIndex = joint.localIndex;
     int colorIndex = joint.colorIndex;

@@ -7,26 +7,91 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "broad_phase_c.h"             // (C: the cross-pair context, its seeds)
-#include "src/broad_phase.h"
 
-#include "src/aabb.h"
-#include "src/arena_allocator.h"
-#include "src/body.h"
-#include "src/compound.h"
-#include "src/contact.h"
 #include "src/core.h"
-#include "src/dynamic_tree.h"
-#include "src/parallel_for.h"
-#include "src/physics_world.h"
 #include "src/platform.h"
 #include "src/qsort.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
 #include <string.h>
 
-void c.b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
+// --- from src/broad_phase.h: its types, inline functions and macros ---
+
+#include "src/table.h"
+
+
+// Store the proxy type in the lower 2 bits of the proxy key. This leaves 30 bits for the id.
+#define B3_PROXY_TYPE( KEY ) ( (b3BodyType)( ( KEY ) & 3 ) )
+#define B3_PROXY_ID( KEY ) ( ( KEY ) >> 2 )
+#define B3_PROXY_KEY( ID, TYPE ) ( ( ( ID ) << 2 ) | ( TYPE ) )
+
+/// The broad-phase is used for computing pairs and performing volume queries and ray casts.
+/// This broad-phase does not persist pairs. Instead, this reports potentially new pairs.
+/// It is up to the client to consume the new pairs and to track subsequent overlap.
+typedef struct b3BroadPhase {
+    // One tree for each body type.
+    b3DynamicTree trees[b3_bodyTypeCount];
+
+    // The moved siblings gathered from the dynamic body tree.
+    int *movedSiblings;
+
+    struct b3CrossContext *crossContext;
+
+    // Tracks shape pairs that have a b3Contact
+    // todo pairSet can grow quite large on the first time step and remain large
+    b3HashSet pairSet;
+} b3BroadPhase;
+
+void b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity);
+void b3DestroyBroadPhase(b3BroadPhase *bp);
+
+int b3BroadPhase_CreateProxy(b3BroadPhase *bp, b3BodyType proxyType, b3AABB aabb, uint64_t categoryBits, int shapeIndex,
+                              bool forcePairCreation);
+void b3BroadPhase_DestroyProxy(b3BroadPhase *bp, int proxyKey);
+
+void b3BroadPhase_MoveProxy(b3BroadPhase *bp, int proxyKey, b3AABB aabb);
+
+int b3BroadPhase_GetShapeIndex(b3BroadPhase *bp, int proxyKey);
+
+bool b3BeginPairs(b3World *world);
+void b3StageSelfPairs(b3World *world);
+void b3EndPairs(b3World *world);
+bool b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxyKeyB);
+
+void b3ValidateBroadPhase(const b3BroadPhase *bp);
+void b3ValidateNoMoved(const b3BroadPhase *bp);
+
+inline void b3BroadPhase_MarkProxyMovedSerial(b3BroadPhase *bp, int proxyKey) {
+    b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
+    int proxyId = B3_PROXY_ID(proxyKey);
+    b3DynamicTree_MarkProxyMovedSerial(bp.trees + proxyType, proxyId);
+}
+
+inline void b3BroadPhase_MarkProxyMoved(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
+    b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
+    int proxyId = B3_PROXY_ID(proxyKey);
+    b3DynamicTree_MarkProxyMoved(bp.trees + proxyType, proxyId, aabb);
+}
+
+// --- (src/broad_phase.h ends) ---
+
+typedef struct b3NodePair {
+    b3TreeNode a;
+    b3TreeNode b;
+} b3NodePair;
+
+#define B3_CROSS_SEED_COUNT 64
+_Static_assert((B3_CROSS_SEED_COUNT & (B3_CROSS_SEED_COUNT - 1)) == 0, "must be power of 2");
+
+typedef struct b3CrossContext {
+    b3World *world;
+    b3NodePair seeds[2 * B3_CROSS_SEED_COUNT];
+    int staticSeedCount;
+    int crossMoveCount;
+    int dynamicMoveCount;
+    bool checkCompounds;
+} b3CrossContext;
+
+void b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
     _Static_assert(b3_bodyTypeCount == 3, "must be three body types");
 
     bp.pairSet = b3CreateSet(b3MaxInt(32, 2 * capacity.contactCount));
@@ -44,7 +109,7 @@ void c.b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
     bp.crossContext = NULL;
 }
 
-void c.b3DestroyBroadPhase(b3BroadPhase *bp) {
+void b3DestroyBroadPhase(b3BroadPhase *bp) {
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
         b3DynamicTree_Destroy(bp.trees + i);
     }
@@ -54,7 +119,7 @@ void c.b3DestroyBroadPhase(b3BroadPhase *bp) {
     memset(bp, 0, sizeof(b3BroadPhase));
 }
 
-int c.b3BroadPhase_CreateProxy(b3BroadPhase *bp, b3BodyType proxyType, b3AABB aabb, uint64_t categoryBits,
+int b3BroadPhase_CreateProxy(b3BroadPhase *bp, b3BodyType proxyType, b3AABB aabb, uint64_t categoryBits,
                               int shapeIndex, bool forcePairCreation) {
     B3_ASSERT(0 <= proxyType && proxyType < b3_bodyTypeCount);
 
@@ -65,7 +130,7 @@ int c.b3BroadPhase_CreateProxy(b3BroadPhase *bp, b3BodyType proxyType, b3AABB aa
     return proxyKey;
 }
 
-void c.b3BroadPhase_DestroyProxy(b3BroadPhase *bp, int proxyKey) {
+void b3BroadPhase_DestroyProxy(b3BroadPhase *bp, int proxyKey) {
     b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
 
@@ -73,7 +138,7 @@ void c.b3BroadPhase_DestroyProxy(b3BroadPhase *bp, int proxyKey) {
     b3DynamicTree_DestroyProxy(bp.trees + proxyType, proxyId);
 }
 
-void c.b3BroadPhase_MoveProxy(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
+void b3BroadPhase_MoveProxy(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
     b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
 
@@ -532,7 +597,7 @@ static void update_trees_task(void *context) {
 
 }
 
-bool c.b3BeginPairs(b3World *world) {
+bool b3BeginPairs(b3World *world) {
     b3BroadPhase *bp = &world.broadPhase;
 
     bool needUpdate = b3HasTreeMoved(bp.trees + b3_staticBody);
@@ -581,13 +646,13 @@ bool c.b3BeginPairs(b3World *world) {
     return true;
 }
 
-void c.b3StageSelfPairs(b3World *world) {
+void b3StageSelfPairs(b3World *world) {
     // Collide the dynamic body tree against itself.
     b3StageParallelFor(world, b3_taskPairs, &self_pairs_task, world.broadPhase.crossContext.dynamicMoveCount, 64,
                         world);
 }
 
-void c.b3EndPairs(b3World *world) {
+void b3EndPairs(b3World *world) {
     b3BroadPhase *bp = &world.broadPhase;
     b3Stack *alloc = &world.stack;
 
@@ -620,8 +685,8 @@ void c.b3EndPairs(b3World *world) {
     B3_ASSERT(keyCount == pairCount);
 
     {
-#define LESS( i, j ) ( pairKeys[(int)( i )] < pairKeys[(int)( j )] )
-#define SWAP( i, j )                                                                                                   \
+#define PAIR_KEY_LESS( i, j ) ( pairKeys[(int)( i )] < pairKeys[(int)( j )] )
+#define PAIR_KEY_SWAP( i, j )                                                                                                   \
     do                                                                                                                 \
     {                                                                                                                  \
         uint64_t tmp_ = pairKeys[(int)( i )];                                                                          \
@@ -630,10 +695,8 @@ void c.b3EndPairs(b3World *world) {
     }                                                                                                                  \
     while ( 0 )
 
-        QSORT(pairCount, LESS, SWAP);
+        QSORT(pairCount, PAIR_KEY_LESS, PAIR_KEY_SWAP);
 
-#undef LESS
-#undef SWAP
     }
 
     for (int i = 0; i < keyCount; ++i) {
@@ -667,7 +730,7 @@ void c.b3EndPairs(b3World *world) {
 
 }
 
-bool c.b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxyKeyB) {
+bool b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxyKeyB) {
     int typeIndexA = B3_PROXY_TYPE(proxyKeyA);
     int proxyIdA = B3_PROXY_ID(proxyKeyA);
     int typeIndexB = B3_PROXY_TYPE(proxyKeyB);
@@ -678,21 +741,21 @@ bool c.b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxy
     return b3AABB_Overlaps(aabbA, aabbB);
 }
 
-int c.b3BroadPhase_GetShapeIndex(b3BroadPhase *bp, int proxyKey) {
+int b3BroadPhase_GetShapeIndex(b3BroadPhase *bp, int proxyKey) {
     int typeIndex = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
 
     return (int)b3DynamicTree_GetUserData(bp.trees + typeIndex, proxyId);
 }
 
-void c.b3ValidateBroadPhase(const b3BroadPhase *bp) {
+void b3ValidateBroadPhase(const b3BroadPhase *bp) {
     b3DynamicTree_Validate(bp.trees + b3_dynamicBody);
     b3DynamicTree_Validate(bp.trees + b3_kinematicBody);
 
     // todo validate every shape AABB is contained in tree AABB
 }
 
-void c.b3ValidateNoMoved(const b3BroadPhase *bp) {
+void b3ValidateNoMoved(const b3BroadPhase *bp) {
 #if B3_ENABLE_VALIDATION == 1
     for (int j = 0; j < b3_bodyTypeCount; ++j) {
         const b3DynamicTree *tree = bp.trees + j;

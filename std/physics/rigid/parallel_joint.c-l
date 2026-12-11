@@ -7,18 +7,10 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
 #include "src/core.h"
-#include "src/joint.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
-#include "src/recording.h"
 
-#include "box3d/box3d.h"
 
-void c.b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz) {
+void b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -27,12 +19,12 @@ void c.b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     base.parallelJoint.hertz = hertz;
 }
 
-float c.b3ParallelJoint_GetSpringHertz(b3JointId jointId) {
+float b3ParallelJoint_GetSpringHertz(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
     return base.parallelJoint.hertz;
 }
 
-void c.b3ParallelJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3ParallelJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -41,12 +33,12 @@ void c.b3ParallelJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRat
     base.parallelJoint.dampingRatio = dampingRatio;
 }
 
-float c.b3ParallelJoint_GetSpringDampingRatio(b3JointId jointId) {
+float b3ParallelJoint_GetSpringDampingRatio(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
     return base.parallelJoint.dampingRatio;
 }
 
-void c.b3ParallelJoint_SetMaxTorque(b3JointId jointId, float maxForce) {
+void b3ParallelJoint_SetMaxTorque(b3JointId jointId, float maxForce) {
     B3_CHECK_INPUT(b3IsValidFloat(maxForce) && maxForce >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -55,19 +47,19 @@ void c.b3ParallelJoint_SetMaxTorque(b3JointId jointId, float maxForce) {
     base.parallelJoint.maxTorque = maxForce;
 }
 
-float c.b3ParallelJoint_GetMaxTorque(b3JointId jointId) {
+float b3ParallelJoint_GetMaxTorque(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
     return base.parallelJoint.maxTorque;
 }
 
-b3Vec3 c.b3GetParallelJointTorque(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base) {
     b3ParallelJoint *joint = &base.parallelJoint;
     b3Vec3 angularImpulse = b3Blend2(joint.perpImpulse.x, joint.perpAxisX, joint.perpImpulse.y, joint.perpAxisY);
     b3Vec3 torque = b3MulSV(world.inv_h, angularImpulse);
     return torque;
 }
 
-void c.b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_parallelJoint);
 
     b3World *world = context.world;
@@ -123,7 +115,7 @@ void c.b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_parallelJoint);
 
     b3Matrix3 iA = base.invIA;
@@ -154,7 +146,7 @@ void c.b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
+void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
     b3Matrix3 iA = base.invIA;
     b3Matrix3 iB = base.invIB;
 
@@ -231,7 +223,7 @@ void c.b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3DrawParallelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
+void b3DrawParallelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
     float length = 0.1f * scale;
 
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);

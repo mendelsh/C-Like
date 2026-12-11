@@ -7,11 +7,42 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/block_allocator.h"
 
 #include "src/core.h"
 
-b3BlockAllocator c.b3CreateBlockAllocator(int elementSize, int initialCount) {
+// --- from src/block_allocator.h: its types, inline functions and macros ---
+
+#include "box3d/base.h"
+
+#define B3_BLOCK_EXPONENT 8
+#define B3_BLOCK_SIZE ( 1 << B3_BLOCK_EXPONENT )
+#define B3_BLOCK_ALIGNMENT 16
+
+typedef struct b3Block {
+    char *memory;
+} b3Block;
+
+b3DeclareArray(b3Block);
+
+typedef struct b3BlockAllocator {
+    b3DynamicArray_b3Block blocks;
+    void *freeList;
+    int elementSize;
+    int nextIndex;
+    int allocationCount;
+} b3BlockAllocator;
+
+// Element must be large enough to hold a pointer. The element size is rounded up to B3_BLOCK_ALIGNMENT.
+b3BlockAllocator b3CreateBlockAllocator(int elementSize, int initialCount);
+void b3DestroyBlockAllocator(b3BlockAllocator *allocator);
+
+// Returns one element of elementSize contiguous bytes. Address is stable until freed.
+void *b3AllocateElement(b3BlockAllocator *allocator);
+void b3FreeElement(b3BlockAllocator *allocator, void *element);
+
+// --- (src/block_allocator.h ends) ---
+
+b3BlockAllocator b3CreateBlockAllocator(int elementSize, int initialCount) {
     B3_ASSERT(elementSize >= (int)sizeof(void *));
 
     // The free list stores a pointer inside each element, so the stride must keep every element aligned.
@@ -38,7 +69,7 @@ b3BlockAllocator c.b3CreateBlockAllocator(int elementSize, int initialCount) {
     return allocator;
 }
 
-void c.b3DestroyBlockAllocator(b3BlockAllocator *allocator) {
+void b3DestroyBlockAllocator(b3BlockAllocator *allocator) {
     for (int i = 0; i < allocator.blocks.count; ++i) {
         b3Free(allocator.blocks.data[i].memory, B3_BLOCK_SIZE * allocator.elementSize);
     }
@@ -46,7 +77,7 @@ void c.b3DestroyBlockAllocator(b3BlockAllocator *allocator) {
     b3Array_Destroy(allocator.blocks);
 }
 
-void *c.b3AllocateElement(b3BlockAllocator *allocator) {
+void *b3AllocateElement(b3BlockAllocator *allocator) {
     B3_ASSERT(allocator != NULL);
 
     allocator.allocationCount += 1;
@@ -77,7 +108,7 @@ void *c.b3AllocateElement(b3BlockAllocator *allocator) {
     return allocator.blocks.data[blockIndex].memory + blockOffset * allocator.elementSize;
 }
 
-void c.b3FreeElement(b3BlockAllocator *allocator, void *element) {
+void b3FreeElement(b3BlockAllocator *allocator, void *element) {
     B3_ASSERT(allocator != NULL);
     B3_ASSERT(element != NULL);
     B3_ASSERT(allocator.allocationCount > 0);

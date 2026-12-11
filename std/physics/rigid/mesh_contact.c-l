@@ -7,14 +7,8 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/contact.h"
 #include "src/ctz.h"
-#include "src/manifold.h"
-#include "src/physics_world.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
-#include "box3d/types.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1570,7 +1564,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     return clusterCount;
 }
 
-bool c.b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
+bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
                              const uint16_t *materialMap, const b3WorldTransform *transformA, const b3Shape *shapeB,
                              const b3WorldTransform *transformB, bool isFast, const b3Arena *parentArena) {
     b3WorldTransform xfA = *transformA;
@@ -1845,7 +1839,7 @@ static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3M
     return count;
 }
 
-int c.b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3HullData *hull,
+int b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3HullData *hull,
                           b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
     b3Shape hullShape = {
         .type = b3_hullShape,
@@ -1856,7 +1850,7 @@ int c.b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *me
                                   handleGhosts);
 }
 
-int c.b3CollideMeshAndSphere(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3Sphere *sphere,
+int b3CollideMeshAndSphere(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3Sphere *sphere,
                             b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
     b3Shape sphereShape = {
         .type = b3_sphereShape,

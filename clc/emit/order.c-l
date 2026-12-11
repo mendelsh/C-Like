@@ -90,6 +90,12 @@ static {
 
     enum PieceKind { P_DIRECTIVE, P_ITEM, P_GROUP, P_VERSION };
 
+    // A declared name in put_sorted's index: piece k's name m; the next
+    // entry with the same text (+ 1, 0: none).
+    struct DeclRef {
+        size_t piece, pname, next;
+    };
+
     // Something written as one unit.
     struct Piece {
         PieceKind kind;
@@ -101,6 +107,7 @@ static {
         bool has_define;          // P_GROUP: a #define / #undef inside
         bool has_func;            // P_GROUP: a function inside
         bool split;               // P_GROUP: written part by part (part 0: not sorted)
+        bool types_written;       // P_GROUP split: its types are written (sorted with the others)
         int group;                // P_VERSION: in group piece group - 1 (0: none)
         size_t group_at;          //   after its element group_at
         int own_part;             //   its part (it has part 0: the group writes it)
@@ -126,6 +133,9 @@ static {
         int section;              // the section new pieces go in
         int sections;             // how many there are
         [str.Str]list.List macros;   // the names #defined so far
+        // while sorting: each declared name's (piece, name) entries
+        [str.Str, size_t]map.Map *decl_first;    // name -> its first entry + 1
+        [DeclRef]list.List decl_refs;
         program.Program *prog;
         diag.Diags *d;
     };
@@ -736,7 +746,7 @@ static {
                 if (el[k].item.kind == ast.FUNC) tmp.has_func = true;
                 if (part > tmp.part) tmp.part = part;
             }
-            if (only_ifs && items && !o.header) {   // written part by part (see the top)
+            if (only_ifs && items) {                  // written part by part (see the top; a .h too)
                 tmp.split = true;
                 tmp.part = 0;
             }
@@ -1067,6 +1077,28 @@ static {
         }
     }
 
+    // A .h's copies of split group gi's inline functions (the ones a .h has
+    // of plain items: public ones written static inline, and private
+    // inline ones), in its #if lines: prototypes, or bodies.
+    void put_split_group_inline(Order *o, size_t gi, bool bodies) {
+        Piece *p = &o.pieces[gi];
+        Emitter *e = &o.em[p.file];
+        [Elem]list.List el = o.elems[p.file];
+        for (size_t k = p.first; k <= p.last; k++) {
+            if (!el[k].item) {
+                put_directive(e, el[k].tok);
+                continue;
+            }
+            ast.Node *it = el[k].item;
+            if (it.kind != ast.FUNC) continue;
+            bool pub = item_inline_way(o, p.file, it) == INLINE_STATIC && !item_is_static(e.toks, it);
+            bool priv = item_is_static(e.toks, it) && head_has_inline(e.toks, it);
+            if (!pub && !priv) continue;
+            if (bodies) put_func(e, it, pub ? INLINE_STATIC : INLINE_AS_WRITTEN);
+            else if (priv) put_prototype(e, it, INLINE_AS_WRITTEN, true);
+        }
+    }
+
     // Split group p's part: its # lines (all #if / #elif / #else / #endif)
     // and what of it goes in that part; the versions in it after their
     // types.
@@ -1116,6 +1148,7 @@ static {
     void put_split_groups(Order *o, int part, int section) {
         for (size_t g = 0; g < o.pieces.len; g++) {
             if (o.pieces[g].kind == P_GROUP && o.pieces[g].split && o.pieces[g].section == section) {
+                if (part == PART_TYPE && o.pieces[g].types_written) continue;     // (sorted already)
                 put_split_group(o, g, part);
                 if (part == PART_FUNC) o.pieces[g].done = true;
             }
@@ -1206,14 +1239,18 @@ static {
     bool blocked(Order *o, Piece *p) {
         for (size_t i = 0; i < p.needs.len; i++) {
             Need *need = &p.needs[i];
-            for (size_t k = 0; k < o.pieces.len; k++) {
+            size_t *head = o.decl_first ? o.decl_first.get_ptr(&need.text) : NULL;
+            for (size_t r = head ? *head : 0; r; r = o.decl_refs[r - 1].next) {
+                size_t k = o.decl_refs[r - 1].piece;
                 Piece *q = &o.pieces[k];
-                if (q == p || q.part != p.part || q.section != p.section || q.done || q.declared) {
+                // a split #if group's types are sorted with the types (part 0 otherwise)
+                bool group_types = p.part == PART_TYPE && q.kind == P_GROUP && q.split && !q.types_written;
+                if (q == p || (q.part != p.part && !group_types) || q.section != p.section || q.done ||
+                    q.declared) {
                     continue;
                 }
-                for (size_t m = 0; m < q.pnames.len; m++) {
-                    PName *nm = &q.pnames[m];
-                    if (!str.eq(nm.text, need.text)) continue;
+                {
+                    PName *nm = &q.pnames[o.decl_refs[r - 1].pname];
                     if (nm.kind == N_FUNC) continue;
                     if (nm.kind == N_TAG && need.pointer) continue;
                     // typedef struct x { ... } x;  the typedef x is the
@@ -1233,8 +1270,46 @@ static {
         return false;
     }
 
+    // Is p (or nothing) waiting for a split #if group's types?
+    bool blocked_by_group(Order *o, Piece *p) {
+        if (!p) return true;
+        for (size_t i = 0; i < p.needs.len; i++) {
+            for (size_t k = 0; k < o.pieces.len; k++) {
+                Piece *q = &o.pieces[k];
+                if (q.kind != P_GROUP || !q.split || q.types_written || q.section != p.section) continue;
+                for (size_t m = 0; m < q.pnames.len; m++) {
+                    if (q.pnames[m].kind != N_FUNC && q.pnames[m].kind != N_VAR &&
+                        str.eq(q.pnames[m].text, p.needs[i].text)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     // Writes the pieces of part in section, each after the ones it uses.
+    // The index blocked uses: each piece's declared names, by text.
+    void index_decls(Order *o) {
+        if (o.decl_first) o.decl_first.free();
+        o.decl_first = map.create_map();
+        o.decl_refs.clear();
+        for (size_t k = o.pieces.len; k-- > 0;) {      // (from the last: lists come out in order)
+            Piece *q = &o.pieces[k];
+            for (size_t m = q.pnames.len; m-- > 0;) {
+                str.Str t = q.pnames[m].text;
+                size_t *head = o.decl_first.get_ptr(&t);
+                DeclRef ref = {k, m, head ? *head : 0};
+                o.decl_refs.push(ref);
+                size_t at = o.decl_refs.len;
+                if (head) *head = at;
+                else o.decl_first.insert(&t, &at);
+            }
+        }
+    }
+
     bool put_sorted(Order *o, int part, int section) {
+        index_decls(o);
         for (;;) {
             Piece *next = NULL, *first_left = NULL;
             for (size_t k = 0; k < o.pieces.len && !next; k++) {
@@ -1242,6 +1317,23 @@ static {
                 if (p.part != part || p.section != section || p.done) continue;
                 if (!first_left) first_left = p;
                 if (!blocked(o, p)) next = p;
+            }
+            // the types: a split #if group (its types, in its #if lines) as
+            // soon as what it uses is written, before a type that uses it
+            if (part == PART_TYPE && (!next || blocked_by_group(o, first_left))) {
+                bool wrote = false;
+                for (size_t g = 0; g < o.pieces.len && !wrote; g++) {
+                    Piece *gp = &o.pieces[g];
+                    if (gp.kind != P_GROUP || !gp.split || gp.types_written || gp.section != section) continue;
+                    gp.part = PART_TYPE;             // (blocked compares parts)
+                    bool waits = blocked(o, gp);
+                    gp.part = 0;
+                    if (waits) continue;
+                    put_split_group(o, g, PART_TYPE);
+                    o.pieces[g].types_written = true;
+                    wrote = true;
+                }
+                if (wrote) continue;
             }
             if (!first_left) return true;
             if (!next && part == PART_TYPE) {
@@ -1486,6 +1578,10 @@ static {
                 // (CL_UNUSED_: this unit may not call it; clang would say so)
                 put_prototype(e, n, has ? INLINE_AS_WRITTEN : INLINE_STATIC, true);
             }
+            for (size_t k = 0; is_unit_build() && unit_late && k < o.pieces.len; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.kind == P_GROUP && p.split && p.section == section) put_split_group_inline(o, k, false);
+            }
             // 5. only the public inline functions, as static inline copies
             // (a split build: at the unit's end, unit_late)
             str.Buf *late = is_unit_build() && unit_late ? unit_late : NULL;
@@ -1511,6 +1607,10 @@ static {
                                                     !p.group))) {
                     put_version(e, p.version, false, INLINE_STATIC);
                 }
+            }
+            for (size_t k = 0; k < o.pieces.len; k++) {     // and the split groups'
+                Piece *p = &o.pieces[k];
+                if (p.kind == P_GROUP && p.split && p.section == section) put_split_group_inline(o, k, true);
             }
             return true;
         }
@@ -1539,6 +1639,8 @@ static {
             o.em.free();
             o.elems.free();
             o.macros.free();
+            if (o.decl_first) o.decl_first.free();
+            o.decl_refs.free();
         }
         o.files = files;
         o.out = out;

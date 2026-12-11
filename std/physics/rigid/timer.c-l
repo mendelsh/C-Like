@@ -64,7 +64,7 @@ void c.b3UnlockMutex(b3Mutex *m) {
 // A count, and waiting while it is 0.
 struct b3Semaphore {
     thread.Mutex m;
-    thread.Cond c;
+    thread.Cond cond;
     int count;
 };
 
@@ -82,7 +82,7 @@ void c.b3DestroySemaphore(b3Semaphore *s) {
 void c.b3WaitSemaphore(b3Semaphore *s) {
     s.m.lock();
     defer s.m.unlock();
-    while (s.count == 0) s.c.wait(&s.m);
+    while (s.count == 0) s.cond.wait(&s.m);
     s.count -= 1;
 }
 
@@ -90,7 +90,7 @@ void c.b3SignalSemaphore(b3Semaphore *s) {
     s.m.lock();
     defer s.m.unlock();
     s.count += 1;
-    s.c.signal();
+    s.cond.signal();
 }
 
 struct b3Thread {

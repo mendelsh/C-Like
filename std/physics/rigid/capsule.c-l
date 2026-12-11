@@ -7,14 +7,11 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/math_internal.h"
-#include "src/shape.h"
 
 #include "box3d/base.h"
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
-b3MassData c.b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
+b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
     b3Vec3 c1 = shape.center1;
     b3Vec3 c2 = shape.center2;
     float r = shape.radius;
@@ -56,7 +53,7 @@ b3MassData c.b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
     return out;
 }
 
-b3AABB c.b3ComputeCapsuleAABB(const b3Capsule *shape, b3Transform transform) {
+b3AABB b3ComputeCapsuleAABB(const b3Capsule *shape, b3Transform transform) {
     float r = shape.radius;
 
     b3Vec3 center1 = b3TransformPoint(transform, shape.center1);
@@ -69,7 +66,7 @@ b3AABB c.b3ComputeCapsuleAABB(const b3Capsule *shape, b3Transform transform) {
     return aabb;
 }
 
-b3AABB c.b3ComputeSweptCapsuleAABB(const b3Capsule *shape, b3Transform xf1, b3Transform xf2) {
+b3AABB b3ComputeSweptCapsuleAABB(const b3Capsule *shape, b3Transform xf1, b3Transform xf2) {
     b3Vec3 r = { shape.radius, shape.radius, shape.radius };
     b3Vec3 a = b3TransformPoint(xf1, shape.center1);
     b3Vec3 b = b3TransformPoint(xf1, shape.center2);
@@ -83,7 +80,7 @@ b3AABB c.b3ComputeSweptCapsuleAABB(const b3Capsule *shape, b3Transform xf1, b3Tr
     return aabb;
 }
 
-bool c.b3OverlapCapsule(const b3Capsule *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapCapsule(const b3Capsule *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
     b3DistanceInput input;
     input.proxyA = (b3ShapeProxy){ &shape.center1, 2, shape.radius };
     input.proxyB = *proxy;
@@ -97,7 +94,7 @@ bool c.b3OverlapCapsule(const b3Capsule *shape, b3Transform shapeTransform, cons
 
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
-b3CastOutput c.b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *input) {
+b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *input) {
     B3_ASSERT(b3IsValidRay(input));
 
     b3Vec3 c1 = shape.center1;
@@ -326,7 +323,7 @@ b3CastOutput c.b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *in
     return output;
 }
 
-b3CastOutput c.b3ShapeCastCapsule(const b3Capsule *capsule, const b3ShapeCastInput *input) {
+b3CastOutput b3ShapeCastCapsule(const b3Capsule *capsule, const b3ShapeCastInput *input) {
     b3ShapeCastPairInput pairInput;
     pairInput.proxyA = (b3ShapeProxy){ &capsule.center1, 2, capsule.radius };
     pairInput.proxyB = input.proxy;
@@ -339,7 +336,7 @@ b3CastOutput c.b3ShapeCastCapsule(const b3Capsule *capsule, const b3ShapeCastInp
     return output;
 }
 
-int c.b3CollideMoverAndCapsule(b3PlaneResult *result, const b3Capsule *shape, const b3Capsule *mover) {
+int b3CollideMoverAndCapsule(b3PlaneResult *result, const b3Capsule *shape, const b3Capsule *mover) {
     float totalRadius = mover.radius + shape.radius;
 
     b3SegmentDistanceResult approach = b3SegmentDistance(shape.center1, shape.center2, mover.center1, mover.center2);

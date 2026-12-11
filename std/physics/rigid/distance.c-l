@@ -9,15 +9,13 @@
 #include "box3d_config.h"             // (first: Box3D's switches)
 // Dirk Gregorius contributed portions of this code
 
-#include "src/math_internal.h"
 
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
 #define B3_MAX_SIMPLEX_VERTICES 4
 #define B3_MAX_GJK_ITERATIONS 32
 
-int c.b3GetProxySupport(const b3ShapeProxy *proxy, b3Vec3 axis) {
+int b3GetProxySupport(const b3ShapeProxy *proxy, b3Vec3 axis) {
     int count = proxy.count;
     const b3Vec3 *points = proxy.points;
 
@@ -43,7 +41,7 @@ int c.b3GetProxySupport(const b3ShapeProxy *proxy, b3Vec3 axis) {
     return maxIndex;
 }
 
-int c.b3GetPointSupport(const b3Vec3 *points, int count, b3Vec3 axis) {
+int b3GetPointSupport(const b3Vec3 *points, int count, b3Vec3 axis) {
     B3_ASSERT(count > 0);
     B3_ASSERT(points != NULL);
 
@@ -655,7 +653,7 @@ static void compute_witness_points(const b3Simplex *simplex, b3Vec3 *vertexA, b3
     }
 }
 
-b3DistanceOutput c.b3ShapeDistance(const b3DistanceInput *input, b3SimplexCache *cache, b3Simplex *simplexes, int simplexCapacity) {
+b3DistanceOutput b3ShapeDistance(const b3DistanceInput *input, b3SimplexCache *cache, b3Simplex *simplexes, int simplexCapacity) {
     // The query runs in frame A using the relative pose of B in A.
     b3Transform xf = input.transform;
 
@@ -963,7 +961,7 @@ b3DistanceOutput c.b3ShapeDistance(const b3DistanceInput *input, b3SimplexCache 
 // t = [target - (c2 - c1) * n] / [(dp2 - dp1) * n]
 // t = (target - d) / [(dp2 - dp1) * n]
 
-b3CastOutput c.b3ShapeCast(const b3ShapeCastPairInput *input) {
+b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input) {
     // Compute tolerance
     float linearSlop = B3_LINEAR_SLOP;
     float totalRadius = input.proxyA.radius + input.proxyB.radius;
@@ -1106,7 +1104,7 @@ b3CastOutput c.b3ShapeCast(const b3ShapeCastPairInput *input) {
     return output;
 }
 
-b3Transform c.b3GetSweepTransform(const b3Sweep *sweep, float time) {
+b3Transform b3GetSweepTransform(const b3Sweep *sweep, float time) {
     b3Transform transform;
     transform.q = b3NLerp(sweep.q1, sweep.q2, time);
     transform.p = b3Sub(b3Lerp(sweep.c1, sweep.c2, time), b3RotateVector(transform.q, sweep.localCenter));
@@ -1530,7 +1528,7 @@ static void force_fixed_axis(b3SeparationFunction *fcn, float beta) {
 }
 
 // Time of Impact using root finding
-b3TOIOutput c.b3TimeOfImpact(const b3TOIInput *input) {
+b3TOIOutput b3TimeOfImpact(const b3TOIInput *input) {
     b3TOIOutput output = {0};
 
     // Set these to invalid values so they can be validated on exit

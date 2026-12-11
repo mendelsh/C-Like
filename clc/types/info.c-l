@@ -12,6 +12,7 @@
 #import std/str
 #import std/list
 #import std/arena
+#import std/map
 #import text
 #import ast
 #import program
@@ -517,6 +518,35 @@ bool is_typedef_name(const Type *t) {
 
 // What typedef name t is, one step: typedef node_t *list;  -> node_t *.
 // NULL if clc can't read the typedef.
+// Read declarations kept (a typedef's type, a struct's field's), by where
+// they are: reading one again made a new tree in the types' arena each
+// time (a big module asked millions of times: gigabytes). Each use gets
+// its own top node (a shallow copy), as before.
+static [str.Str, Type *]map.Map *read_cache;
+
+static str.Str cache_key(const program.File *f, size_t tok, str.Str field) {
+    char buf[64];
+    int n = snprintf(buf, sizeof buf, "%p:%zu:", (const void *)f, tok);
+    char *k = alloc((size_t)n + field.len);
+    memcpy(k, buf, (size_t)n);
+    memcpy(k + n, field.ptr, field.len);
+    return k[0..(size_t)n + field.len];
+}
+
+static Type **cache_find(const program.File *f, size_t tok, str.Str field, str.Str *key) {
+    if (!read_cache) read_cache = map.create_map();
+    char buf[64];
+    int n = snprintf(buf, sizeof buf, "%p:%zu:", (const void *)f, tok);
+    char tmp[512];
+    if ((size_t)n + field.len > sizeof tmp) return NULL;
+    memcpy(tmp, buf, (size_t)n);
+    memcpy(tmp + n, field.ptr, field.len);
+    str.Str probe = tmp[0..(size_t)n + field.len];
+    Type **hit = read_cache.get_ptr(&probe);
+    if (!hit) *key = cache_key(f, tok, field);
+    return hit;
+}
+
 Type *typedef_of(const Type *t) {
     ast.Node *g = generic_typedef(t);
     if (g) {                                         // [int]ptr_to: int *
@@ -524,9 +554,13 @@ Type *typedef_of(const Type *t) {
         Type *raw = type_of_name(t.def_file, item.first, item.last + 1, t.def_tok);
         return substitute(t.def_file, g, t.args, raw);
     }
+    str.Str key = {};
+    Type **hit = cache_find(t.def_file, t.def_tok, "", &key);
+    if (hit) return *hit ? copy(*hit) : NULL;
     ast.Node *d = decl_of(t.def_file, t.def_tok);
-    if (!d) return NULL;
-    return type_of_name(t.def_file, d.first, d.last + 1, t.def_tok);
+    Type *r = d ? type_of_name(t.def_file, d.first, d.last + 1, t.def_tok) : NULL;
+    if (key.len) read_cache.insert(&key, &r);
+    return r ? copy(r) : NULL;
 }
 
 // What a typedef really is: u64 -> unsigned long, bitset.t -> uint64_t,
@@ -923,6 +957,12 @@ Type *field_type(const Type *t, str.Str field) {
     size_t open, close;
     if (!struct_body(t, &g, &open, &close)) return NULL;
     Type *ft = NULL;
+    str.Str key = {};
+    Type **hit = cache_find(g, open, field, &key);
+    if (hit) {
+        ft = *hit ? copy(*hit) : NULL;
+        return field_type_for(t, ft);
+    }
     size_t pos = open + 1, first, end;
     while (!ft && next_field(g, &pos, &first, &end)) {
         TyDecl d;
@@ -939,6 +979,13 @@ Type *field_type(const Type *t, str.Str field) {
             ft = field_type(&inner, field);
         }
     }
+    if (key.len) read_cache.insert(&key, &ft);
+    return field_type_for(t, ft ? copy(ft) : NULL);
+}
+
+// Field type ft (as read) for struct type t: a generic struct's names
+// become its types.
+static Type *field_type_for(const Type *t, Type *ft) {
     t = real(t);
     if (ft && t.kind == TY_SLICE) {                  // T *ptr: int *ptr
         Type *args[1] = {t.elem};

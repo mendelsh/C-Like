@@ -6,18 +6,11 @@
 #module rigid
 
 #import c
-#define _CRT_SECURE_NO_WARNINGS          // (MSVC: fopen and fscanf, not fopen_s and fscanf_s)
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/aabb.h"
 #include "src/algorithm.h"
-#include "src/body.h"
 #include "src/core.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
-#include "box3d/collision.h"
 #include "box3d/constants.h"
-#include "box3d/math_functions.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -146,7 +139,7 @@ static void mark_grid_boundary(uint8_t *vertexFlags, int index1, int index2) {
     vertexFlags[index2] = (uint8_t)(vertexFlags[index2] & ~b3_flatVertex);
 }
 
-b3HeightFieldData *c.b3CreateHeightField(const b3HeightFieldDef *data) {
+b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
     int columnCount = data.countX;
     int rowCount = data.countZ;
 
@@ -593,7 +586,7 @@ static inline void get_height_field_cell_corners(const b3HeightFieldData *hf, in
     corners[3] = b3Mul(scale, (b3Vec3){ x2, height22, z2 });
 }
 
-b3Triangle c.b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int triangleIndex) {
+b3Triangle b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int triangleIndex) {
     B3_ASSERT(0 <= triangleIndex);
     B3_ASSERT(triangleIndex < 2 * (heightField.columnCount - 1) * (heightField.rowCount - 1));
 
@@ -641,7 +634,7 @@ b3Triangle c.b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int 
     return triangle;
 }
 
-int c.b3GetHeightFieldMaterial(const b3HeightFieldData *heightField, int triangleIndex) {
+int b3GetHeightFieldMaterial(const b3HeightFieldData *heightField, int triangleIndex) {
     B3_ASSERT(0 <= triangleIndex);
     B3_ASSERT(triangleIndex < 2 * (heightField.columnCount - 1) * (heightField.rowCount - 1));
 
@@ -649,7 +642,7 @@ int c.b3GetHeightFieldMaterial(const b3HeightFieldData *heightField, int triangl
     return b3GetHeightFieldMaterialIndices(heightField)[cellIndex];
 }
 
-bool c.b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
+bool b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
     B3_ASSERT(0 <= triangleIndex && triangleIndex < b3GetHeightFieldTriangleCount(heightField));
     B3_ASSERT(0 <= edgeIndex && edgeIndex < 3);
 
@@ -690,7 +683,7 @@ bool c.b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int 
     return true;
 }
 
-bool c.b3IsHeightFieldVertexConvex(const b3HeightFieldData *heightField, int triangleIndex, int vertexIndex) {
+bool b3IsHeightFieldVertexConvex(const b3HeightFieldData *heightField, int triangleIndex, int vertexIndex) {
     B3_ASSERT(0 <= triangleIndex && triangleIndex < b3GetHeightFieldTriangleCount(heightField));
     B3_ASSERT(0 <= vertexIndex && vertexIndex < 3);
 
@@ -717,7 +710,7 @@ bool c.b3IsHeightFieldVertexConvex(const b3HeightFieldData *heightField, int tri
     return (vertexBits[index >> 3] & (1 << (index & 7))) != 0;
 }
 
-int c.b3GetHeightFieldVertexTriangles(const b3HeightFieldData *heightField, int vertex, int triangles[6]) {
+int b3GetHeightFieldVertexTriangles(const b3HeightFieldData *heightField, int vertex, int triangles[6]) {
     int columnCount = heightField.columnCount;
     int cellColumnCount = columnCount - 1;
     int cellRowCount = heightField.rowCount - 1;
@@ -752,11 +745,11 @@ int c.b3GetHeightFieldVertexTriangles(const b3HeightFieldData *heightField, int 
     return count;
 }
 
-b3AABB c.b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, b3Transform transform) {
+b3AABB b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, b3Transform transform) {
     return b3AABB_Transform(transform, shape.aabb);
 }
 
-b3CastOutput c.b3RayCastHeightField(const b3HeightFieldData *heightField, const b3RayCastInput *input) {
+b3CastOutput b3RayCastHeightField(const b3HeightFieldData *heightField, const b3RayCastInput *input) {
     b3ShapeCastInput shapeCastInput = {0};
     shapeCastInput.proxy = (b3ShapeProxy){ &input.origin, 1, 0.0f };
     shapeCastInput.translation = input.translation;
@@ -767,7 +760,7 @@ b3CastOutput c.b3RayCastHeightField(const b3HeightFieldData *heightField, const 
 
 // todo advance cast to the grid border immediately if it starts outside the row/column range
 // todo terminate the cast immediately if it leaves the row/column range
-b3CastOutput c.b3ShapeCastHeightField(const b3HeightFieldData *heightField, const b3ShapeCastInput *input) {
+b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const b3ShapeCastInput *input) {
     b3AABB shapeBounds = b3MakeAABB(input.proxy.points, input.proxy.count, input.proxy.radius);
     b3Vec3 shapeTranslation = input.translation;
     b3Vec3 scale = heightField.scale;
@@ -1143,7 +1136,7 @@ b3CastOutput c.b3ShapeCastHeightField(const b3HeightFieldData *heightField, cons
     return result;
 }
 
-bool c.b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
     b3Vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
     b3ShapeProxy localProxy = b3MakeLocalProxy(proxy, shapeTransform, buffer);
     b3AABB aabb = b3ComputeProxyAABB(&localProxy);
@@ -1235,7 +1228,7 @@ bool c.b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTra
     return false;
 }
 
-void c.b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
+void b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
     b3Vec3 scale = heightField.scale;
 
     int minRow = (int)floorf(bounds.lowerBound.z / scale.z);
@@ -1291,7 +1284,7 @@ void c.b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b
     }
 }
 
-int c.b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3HeightFieldData *shape, const b3Capsule *mover) {
+int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3HeightFieldData *shape, const b3Capsule *mover) {
     b3DistanceInput distanceInput = {0};
     distanceInput.proxyB = (b3ShapeProxy){ &mover.center1, 2, 0.0f };
     distanceInput.transform = b3Transform_identity;
@@ -1424,7 +1417,7 @@ int c.b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3
     return planeCount;
 }
 
-b3HeightFieldData *c.b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, bool makeHoles) {
+b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, bool makeHoles) {
     int heightCount = rowCount * columnCount;
     float *heights = (float *)b3Alloc(heightCount * sizeof(float));
 
@@ -1468,7 +1461,7 @@ b3HeightFieldData *c.b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, b
     return heightField;
 }
 
-b3HeightFieldData *c.b3CreateWave(int rowCount, int columnCount, b3Vec3 scale, float rowFrequency, float columnFrequency,
+b3HeightFieldData *b3CreateWave(int rowCount, int columnCount, b3Vec3 scale, float rowFrequency, float columnFrequency,
                                  bool makeHoles) {
     int heightCount = rowCount * columnCount;
     float *heights = (float *)b3Alloc(heightCount * sizeof(float));
@@ -1523,11 +1516,11 @@ b3HeightFieldData *c.b3CreateWave(int rowCount, int columnCount, b3Vec3 scale, f
     return heightField;
 }
 
-void c.b3DestroyHeightField(b3HeightFieldData *heightField) {
+void b3DestroyHeightField(b3HeightFieldData *heightField) {
     b3Free(heightField, heightField.byteCount);
 }
 
-void c.b3DumpHeightData(const b3HeightFieldDef *data, const char *fileName) {
+void b3DumpHeightData(const b3HeightFieldDef *data, const char *fileName) {
     FILE *file = fopen(fileName, "w");      // (MSVC: _CRT_SECURE_NO_WARNINGS above)
     if (file == NULL) {
         return;
@@ -1551,7 +1544,7 @@ void c.b3DumpHeightData(const b3HeightFieldDef *data, const char *fileName) {
 
 }
 
-b3HeightFieldData *c.b3LoadHeightField(const char *fileName) {
+b3HeightFieldData *b3LoadHeightField(const char *fileName) {
     FILE *file = fopen(fileName, "r");
     if (file == NULL) {
         return NULL;

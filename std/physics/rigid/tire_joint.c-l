@@ -7,16 +7,8 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
 #include "src/core.h"
-#include "src/joint.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
-#include "src/recording.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
 
-#include "box3d/box3d.h"
 
 #include <stdio.h>
 
@@ -24,7 +16,7 @@
 // on the suspension compression.
 #define B3_TIRE_MIN_COSINE 0.25f
 
-void c.b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 normal) {
+void b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 normal) {
     B3_CHECK_INPUT(b3IsValidVec3(localPointA));
     B3_CHECK_INPUT(b3IsValidVec3(normal) && b3IsNormalized(normal));
 
@@ -47,14 +39,14 @@ void c.b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 norm
     joint.localNormal = localNormal;
 }
 
-b3Vec3 c.b3TireJoint_GetNormal(b3JointId jointId) {
+b3Vec3 b3TireJoint_GetNormal(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     b3Quat rotationA = b3GetBodyTransform(world, base.bodyIdA).q;
     return b3RotateVector(rotationA, base.tireJoint.localNormal);
 }
 
-void c.b3TireJoint_SetBrakeForce(b3JointId jointId, float force) {
+void b3TireJoint_SetBrakeForce(b3JointId jointId, float force) {
     B3_CHECK_INPUT(b3IsValidFloat(force) && force >= 0.0f);
 
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
@@ -67,7 +59,7 @@ void c.b3TireJoint_SetBrakeForce(b3JointId jointId, float force) {
     base.tireJoint.brakeForce = force;
 }
 
-float c.b3TireJoint_GetBrakeForce(b3JointId jointId) {
+float b3TireJoint_GetBrakeForce(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.brakeForce;
 }
@@ -94,7 +86,7 @@ static float compute_suspension_length(const b3JointSim *base, b3WorldTransform 
     return clearance / cosine;
 }
 
-float c.b3TireJoint_GetSuspensionLength(b3JointId jointId) {
+float b3TireJoint_GetSuspensionLength(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
@@ -102,50 +94,50 @@ float c.b3TireJoint_GetSuspensionLength(b3JointId jointId) {
     return compute_suspension_length(base, transformA, transformB);
 }
 
-float c.b3TireJoint_GetNormalForce(b3JointId jointId) {
+float b3TireJoint_GetNormalForce(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return world.inv_h * (base.tireJoint.suspensionImpulse + base.tireJoint.stopImpulse);
 }
 
-float c.b3TireJoint_GetLateralForce(b3JointId jointId) {
+float b3TireJoint_GetLateralForce(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return world.inv_h * base.tireJoint.lateralImpulse;
 }
 
-float c.b3TireJoint_GetRollingForce(b3JointId jointId) {
+float b3TireJoint_GetRollingForce(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return world.inv_h * base.tireJoint.rollingImpulse;
 }
 
-bool c.b3TireJoint_IsSaturated(b3JointId jointId) {
+bool b3TireJoint_IsSaturated(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.saturated;
 }
 
-float c.b3TireJoint_GetSuspensionImpulse(b3JointId jointId) {
+float b3TireJoint_GetSuspensionImpulse(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.suspensionImpulse;
 }
 
-float c.b3TireJoint_GetStopImpulse(b3JointId jointId) {
+float b3TireJoint_GetStopImpulse(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.stopImpulse;
 }
 
-float c.b3TireJoint_GetLateralImpulse(b3JointId jointId) {
+float b3TireJoint_GetLateralImpulse(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.lateralImpulse;
 }
 
-float c.b3TireJoint_GetRollingImpulse(b3JointId jointId) {
+float b3TireJoint_GetRollingImpulse(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     return base.tireJoint.rollingImpulse;
 }
 
-b3Vec3 c.b3GetTireJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetTireJointForce(b3World *world, b3JointSim *base) {
     b3TireJoint *joint = &base.tireJoint;
     b3Vec3 impulse = b3MulSV(joint.suspensionImpulse + joint.stopImpulse, joint.normal);
     impulse = b3MulAdd(impulse, joint.lateralImpulse, joint.lateralAxis);
@@ -160,7 +152,7 @@ static float compute_axial_mass(float mA, float mB, b3Matrix3 iA, b3Matrix3 iB, 
     return k > 0.0f ? 1.0f / k : 0.0f;
 }
 
-void c.b3PrepareTireJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareTireJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_tireJoint);
 
     b3World *world = context.world;
@@ -249,7 +241,7 @@ void c.b3PrepareTireJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_tireJoint);
 
     float mA = base.invMassA;
@@ -283,7 +275,7 @@ void c.b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     B3_ASSERT(base.type == b3_tireJoint);
 
     float mA = base.invMassA;
@@ -469,7 +461,7 @@ void c.b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) 
     }
 }
 
-void c.b3DrawTireJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3WorldTransform transformA,
+void b3DrawTireJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3WorldTransform transformA,
                       b3WorldTransform transformB, float scale) {
     B3_ASSERT(base.type == b3_tireJoint);
     (void)scale;

@@ -12,16 +12,101 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/island.h"
-#include "src/body.h"
-#include "src/contact.h"
 #include "src/core.h"
-#include "src/id_pool.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
-#include "src/solver_set.h"
 
-b3Island *c.b3CreateIsland(b3World *world, int setIndex) {
+// --- from src/island.h: its types, inline functions and macros ---
+
+#include <stdint.h>
+
+
+// Cached contact data stored in the island for fast contiguous iteration.
+// Avoids touching b3Contact during union-find in b3SplitIsland.
+typedef struct b3ContactLink {
+    int contactId;
+    int bodyIdA;
+    int bodyIdB;
+} b3ContactLink;
+
+b3DeclareArray(b3ContactLink);
+
+// Cached joint data stored in the island for fast contiguous iteration.
+typedef struct b3JointLink {
+    int jointId;
+    int bodyIdA;
+    int bodyIdB;
+} b3JointLink;
+
+b3DeclareArray(b3JointLink);
+
+// Deterministic solver
+//
+// Collide all awake contacts
+// Use bit array to emit start/stop touching events in defined order, per thread. Try using contact index, assuming contacts are
+// created in a deterministic order. bit-wise OR together bit arrays and issue changes:
+// - start touching: merge islands - temporary linked list - mark root island dirty - wake all - largest island is root
+// - stop touching: increment constraintRemoveCount
+
+// Persistent island for awake bodies, joints, and contacts.
+// Contacts are touching.
+// Contacts and joints may connect to static bodies, but static bodies are not in the island.
+// https://en.wikipedia.org/wiki/Component_(graph_theory)
+// https://en.wikipedia.org/wiki/Dynamic_connectivity
+typedef struct b3Island {
+    // index of solver set stored in b3World
+    // may be B3_NULL_INDEX
+    int setIndex;
+
+    // island index within set
+    // may be B3_NULL_INDEX
+    int localIndex;
+
+    int islandId;
+
+    // Keeps track of how many contacts have been removed from this island.
+    // This is used to determine if an island is a candidate for splitting.
+    int constraintRemoveCount;
+
+    // I tried using a stack array for this but the data pointer goes out of
+    // sync when the world island array grows.
+    b3DynamicArray_int bodies;
+
+    // Contacts and joints that belong to this island. May connect to static
+    // bodies not in the island.
+    // Each link has the two body ids so that b3SplitIsland's union-find pass
+    // never needs to touch b3Contact/b3Joint.
+    b3DynamicArray_b3ContactLink contacts;
+    b3DynamicArray_b3JointLink joints;
+
+} b3Island;
+
+// This is used to move islands across solver sets
+typedef struct b3IslandSim {
+    int islandId;
+} b3IslandSim;
+
+b3Island *b3CreateIsland(b3World *world, int setIndex);
+void b3DestroyIsland(b3World *world, int islandId);
+
+// Link contacts into the island graph when it starts having contact points
+void b3LinkContact(b3World *world, b3Contact *contact);
+
+// Unlink contact from the island graph when it stops having contact points
+void b3UnlinkContact(b3World *world, b3Contact *contact);
+
+// Link a joint into the island graph when it is created
+void b3LinkJoint(b3World *world, b3Joint *joint);
+
+// Unlink a joint from the island graph when it is destroyed
+void b3UnlinkJoint(b3World *world, b3Joint *joint);
+
+void b3SplitIsland(b3World *world, int baseId);
+void b3SplitIslandTask(void *context);
+
+void b3ValidateIsland(b3World *world, int islandId);
+
+// --- (src/island.h ends) ---
+
+b3Island *b3CreateIsland(b3World *world, int setIndex) {
     B3_ASSERT(setIndex == b3_awakeSet || setIndex >= b3_firstSleepingSet);
     int islandId = b3AllocId(&world.islandIdPool);
     if (islandId == world.islands.count) {
@@ -45,7 +130,7 @@ b3Island *c.b3CreateIsland(b3World *world, int setIndex) {
 }
 
 // (the island empty already)
-void c.b3DestroyIsland(b3World *world, int islandId) {
+void b3DestroyIsland(b3World *world, int islandId) {
     if (world.splitIslandId == islandId) world.splitIslandId = B3_NULL_INDEX;
     b3Island *island = b3Array_Get(world.islands, islandId);
     b3SolverSet *set = b3GetSolverSet(world, island.setIndex);
@@ -117,7 +202,7 @@ static {
             }
         }
         bigIsland.constraintRemoveCount += smallIsland.constraintRemoveCount;   // (removed constraints counted)
-        c.b3DestroyIsland(world, smallIsland.islandId);
+        b3DestroyIsland(world, smallIsland.islandId);
         b3ValidateIsland(world, bigIslandId);
         return bigIslandId;
     }
@@ -204,7 +289,7 @@ static {
 
 // A contact into an island (touching now): sleeping bodies on it woken,
 // their islands merged.
-void c.b3LinkContact(b3World *world, b3Contact *contact) {
+void b3LinkContact(b3World *world, b3Contact *contact) {
     B3_ASSERT((contact.flags & b3_contactTouchingFlag) != 0);
     int bodyIdA = contact.edges[0].bodyId;
     int bodyIdB = contact.edges[1].bodyId;
@@ -227,7 +312,7 @@ void c.b3LinkContact(b3World *world, b3Contact *contact) {
 
 // A contact out of its island (no points now, or destroyed): counted as
 // removed (the island split later).
-void c.b3UnlinkContact(b3World *world, b3Contact *contact) {
+void b3UnlinkContact(b3World *world, b3Contact *contact) {
     B3_ASSERT(contact.islandId != B3_NULL_INDEX);
     int islandId = contact.islandId;
     b3Island *island = b3Array_Get(world.islands, islandId);
@@ -247,7 +332,7 @@ void c.b3UnlinkContact(b3World *world, b3Contact *contact) {
     b3ValidateIsland(world, islandId);
 }
 
-void c.b3LinkJoint(b3World *world, b3Joint *joint) {
+void b3LinkJoint(b3World *world, b3Joint *joint) {
     b3Body *bodyA = b3Array_Get(world.bodies, joint.edges[0].bodyId);
     b3Body *bodyB = b3Array_Get(world.bodies, joint.edges[1].bodyId);
     B3_ASSERT(bodyA.type == b3_dynamicBody || bodyB.type == b3_dynamicBody);
@@ -263,7 +348,7 @@ void c.b3LinkJoint(b3World *world, b3Joint *joint) {
     add_joint_to_island(world, finalIslandId, joint);
 }
 
-void c.b3UnlinkJoint(b3World *world, b3Joint *joint) {
+void b3UnlinkJoint(b3World *world, b3Joint *joint) {
     if (joint.islandId == B3_NULL_INDEX) return;
     int islandId = joint.islandId;
     b3Island *island = b3Array_Get(world.islands, islandId);
@@ -285,7 +370,7 @@ void c.b3UnlinkJoint(b3World *world, b3Joint *joint) {
 
 // Island baseId split into its connected parts (union-find over its
 // contacts and joints); still one: kept as it is.
-void c.b3SplitIsland(b3World *world, int baseId) {
+void b3SplitIsland(b3World *world, int baseId) {
     b3Island *baseIsland = b3Array_Get(world.islands, baseId);
     B3_ASSERT(baseIsland.constraintRemoveCount > 0);
     B3_ASSERT(baseIsland.setIndex == b3_awakeSet);
@@ -378,7 +463,7 @@ void c.b3SplitIsland(b3World *world, int baseId) {
     int[..] islandIds = ((int *)b3StackAlloc(alloc, islandCount * sizeof(int), "island ids"))[0..(size_t)islandCount];
     // the new islands, their arrays reserved (no growing, no copying)
     for (int i = 0; i < islandCount; ++i) {
-        b3Island *newIsland = c.b3CreateIsland(world, b3_awakeSet);   // (baseIsland no good now)
+        b3Island *newIsland = b3CreateIsland(world, b3_awakeSet);   // (baseIsland no good now)
         islandIds[i] = newIsland.islandId;
         b3Array_Reserve(newIsland.bodies, componentBodyCounts[i]);
         b3Array_Reserve(newIsland.contacts, componentContactCounts[i]);
@@ -421,7 +506,7 @@ void c.b3SplitIsland(b3World *world, int baseId) {
         B3_VALIDATE(targetIsland.joints.count < targetIsland.joints.capacity);
         b3Array_Push(targetIsland.joints, *link);
     }
-    c.b3DestroyIsland(world, baseId);
+    b3DestroyIsland(world, baseId);
     // the arrays taken off it freed here; the arena's in LIFO order
     b3Free(baseBodyIds, baseBodyCapacity * sizeof(int));
     b3Free(baseContacts, baseContactCapacity * sizeof(b3ContactLink));
@@ -441,17 +526,17 @@ void c.b3SplitIsland(b3World *world, int baseId) {
 // memory: can be slow. Contacts and joints with static bodies are in an
 // island but connect nothing; static bodies are in none. (No locks: no
 // other task touches these then.)
-void c.b3SplitIslandTask(void *context) {
+void b3SplitIslandTask(void *context) {
     uint64_t ticks = b3GetTicks();
     b3World *world = context;
     B3_ASSERT(world.splitIslandId != B3_NULL_INDEX);
-    c.b3SplitIsland(world, world.splitIslandId);
+    b3SplitIsland(world, world.splitIslandId);
     world.splitIslandId = B3_NULL_INDEX;
     world.profile.splitIslands += b3GetMilliseconds(ticks);
 }
 
 #if B3_ENABLE_VALIDATION
-void c.b3ValidateIsland(b3World *world, int islandId) {
+void b3ValidateIsland(b3World *world, int islandId) {
     if (islandId == B3_NULL_INDEX) return;
     b3Island *island = b3Array_Get(world.islands, islandId);
     B3_ASSERT(island.islandId == islandId);
@@ -486,7 +571,7 @@ void c.b3ValidateIsland(b3World *world, int islandId) {
     }
 }
 #else
-void c.b3ValidateIsland(b3World *world, int islandId) {
+void b3ValidateIsland(b3World *world, int islandId) {
     (void)world;
     (void)islandId;
 }

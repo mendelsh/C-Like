@@ -7,15 +7,7 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
-#include "src/joint.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
-#include "src/recording.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
 
-#include "box3d/box3d.h"
 
 // Point-to-point linear constraint
 // C = pB - pA
@@ -45,7 +37,7 @@
 // J = [0 0 -E 0 0 E]
 // K = invIA + invIB
 
-void c.b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
+void b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, RevoluteJointEnableLimit, jointId, enableLimit);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
@@ -56,22 +48,22 @@ void c.b3RevoluteJoint_EnableLimit(b3JointId jointId, bool enableLimit) {
     base.revoluteJoint.enableLimit = enableLimit;
 }
 
-bool c.b3RevoluteJoint_IsLimitEnabled(b3JointId jointId) {
+bool b3RevoluteJoint_IsLimitEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.enableLimit;
 }
 
-float c.b3RevoluteJoint_GetLowerLimit(b3JointId jointId) {
+float b3RevoluteJoint_GetLowerLimit(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.lowerAngle;
 }
 
-float c.b3RevoluteJoint_GetUpperLimit(b3JointId jointId) {
+float b3RevoluteJoint_GetUpperLimit(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.upperAngle;
 }
 
-void c.b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians) {
+void b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians) {
     B3_CHECK_INPUT(b3IsValidFloat(lowerLimitRadians));
     B3_CHECK_INPUT(b3IsValidFloat(upperLimitRadians));
 
@@ -86,7 +78,7 @@ void c.b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, flo
     base.revoluteJoint.upperAngle = b3ClampFloat(upperAngle, -0.99f * B3_PI, 0.99f * B3_PI);
 }
 
-float c.b3RevoluteJoint_GetAngle(b3JointId jointId) {
+float b3RevoluteJoint_GetAngle(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
@@ -105,7 +97,7 @@ float c.b3RevoluteJoint_GetAngle(b3JointId jointId) {
     return b3GetTwistAngle(relQ);
 }
 
-void c.b3RevoluteJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
+void b3RevoluteJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, RevoluteJointEnableSpring, jointId, enableSpring);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
@@ -115,12 +107,12 @@ void c.b3RevoluteJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
     base.revoluteJoint.enableSpring = enableSpring;
 }
 
-bool c.b3RevoluteJoint_IsSpringEnabled(b3JointId jointId) {
+bool b3RevoluteJoint_IsSpringEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.enableSpring;
 }
 
-void c.b3RevoluteJoint_SetTargetAngle(b3JointId jointId, float targetRadians) {
+void b3RevoluteJoint_SetTargetAngle(b3JointId jointId, float targetRadians) {
     B3_CHECK_INPUT(b3IsValidFloat(targetRadians) && -B3_PI <= targetRadians && targetRadians <= B3_PI);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -129,12 +121,12 @@ void c.b3RevoluteJoint_SetTargetAngle(b3JointId jointId, float targetRadians) {
     base.revoluteJoint.targetAngle = targetRadians;
 }
 
-float c.b3RevoluteJoint_GetTargetAngle(b3JointId jointId) {
+float b3RevoluteJoint_GetTargetAngle(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.targetAngle;
 }
 
-void c.b3RevoluteJoint_SetSpringHertz(b3JointId jointId, float hertz) {
+void b3RevoluteJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -143,12 +135,12 @@ void c.b3RevoluteJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     base.revoluteJoint.hertz = hertz;
 }
 
-float c.b3RevoluteJoint_GetSpringHertz(b3JointId jointId) {
+float b3RevoluteJoint_GetSpringHertz(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.hertz;
 }
 
-void c.b3RevoluteJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3RevoluteJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -157,12 +149,12 @@ void c.b3RevoluteJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRat
     base.revoluteJoint.dampingRatio = dampingRatio;
 }
 
-float c.b3RevoluteJoint_GetSpringDampingRatio(b3JointId jointId) {
+float b3RevoluteJoint_GetSpringDampingRatio(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.dampingRatio;
 }
 
-void c.b3RevoluteJoint_SetMaxSpringTorque(b3JointId jointId, float torque) {
+void b3RevoluteJoint_SetMaxSpringTorque(b3JointId jointId, float torque) {
     B3_CHECK_INPUT(b3IsValidFloat(torque) && torque >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -171,12 +163,12 @@ void c.b3RevoluteJoint_SetMaxSpringTorque(b3JointId jointId, float torque) {
     base.revoluteJoint.maxSpringTorque = torque;
 }
 
-float c.b3RevoluteJoint_GetMaxSpringTorque(b3JointId jointId) {
+float b3RevoluteJoint_GetMaxSpringTorque(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.maxSpringTorque;
 }
 
-void c.b3RevoluteJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
+void b3RevoluteJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, RevoluteJointEnableMotor, jointId, enableMotor);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
@@ -186,12 +178,12 @@ void c.b3RevoluteJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
     base.revoluteJoint.enableMotor = enableMotor;
 }
 
-bool c.b3RevoluteJoint_IsMotorEnabled(b3JointId jointId) {
+bool b3RevoluteJoint_IsMotorEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.enableMotor;
 }
 
-void c.b3RevoluteJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed) {
+void b3RevoluteJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed) {
     B3_CHECK_INPUT(b3IsValidFloat(motorSpeed));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -200,12 +192,12 @@ void c.b3RevoluteJoint_SetMotorSpeed(b3JointId jointId, float motorSpeed) {
     base.revoluteJoint.motorSpeed = motorSpeed;
 }
 
-float c.b3RevoluteJoint_GetMotorSpeed(b3JointId jointId) {
+float b3RevoluteJoint_GetMotorSpeed(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.motorSpeed;
 }
 
-void c.b3RevoluteJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
+void b3RevoluteJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
     B3_CHECK_INPUT(b3IsValidFloat(maxForce) && maxForce >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -214,23 +206,23 @@ void c.b3RevoluteJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
     base.revoluteJoint.maxMotorTorque = maxForce;
 }
 
-float c.b3RevoluteJoint_GetMaxMotorTorque(b3JointId jointId) {
+float b3RevoluteJoint_GetMaxMotorTorque(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return base.revoluteJoint.maxMotorTorque;
 }
 
-float c.b3RevoluteJoint_GetMotorTorque(b3JointId jointId) {
+float b3RevoluteJoint_GetMotorTorque(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     return world.inv_h * base.revoluteJoint.motorImpulse;
 }
 
-b3Vec3 c.b3GetRevoluteJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base) {
     b3Vec3 force = b3MulSV(world.inv_h, base.revoluteJoint.linearImpulse);
     return force;
 }
 
-b3Vec3 c.b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
     b3RevoluteJoint *joint = &base.revoluteJoint;
 
     float axialImpulse = joint.springImpulse + joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse;
@@ -241,7 +233,7 @@ b3Vec3 c.b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
     return b3MulSV(world.inv_h, angularImpulse);
 }
 
-void c.b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_revoluteJoint);
 
     b3World *world = context.world;
@@ -324,7 +316,7 @@ void c.b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_revoluteJoint);
 
     float mA = base.invMassA;
@@ -370,7 +362,7 @@ void c.b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     b3Matrix3 iA = base.invIA;
@@ -587,7 +579,7 @@ void c.b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBi
     }
 }
 
-void c.b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
+void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB,
                           float scale) {
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
 

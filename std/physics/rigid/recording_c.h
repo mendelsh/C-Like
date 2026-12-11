@@ -6,7 +6,6 @@
 #define B3_RECORDING_C_H
 #include "box3d_config.h"
 #include "src/core.h"
-#include "src/replay.h"
 
 #define NAME b3GeometryHashMap
 #define KEY_TY uint64_t
@@ -35,9 +34,5 @@
 #define MALLOC_FN b3Alloc
 #define FREE_FN b3Free
 #include "src/verstable.h"
-
-// replay.c-l's: reads one record and calls its b3RecDispatch_Name
-// (recording_ops.c). -1 at the end of the stream, or when it is broken.
-int b3RecDispatchOne(b3RecReader *rdr);
 
 #endif

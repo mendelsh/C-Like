@@ -9,16 +9,31 @@
 #include "box3d_config.h"             // (first: Box3D's switches)
 // Dirk Gregorius contributed portions of this code
 
-#include "src/container.h"
-#include "src/math_internal.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
-// its arrays' types, two structs, the vertex map: C (mesh_c.h says why)
-#include "mesh_c.h"
+// Node for a vertex linked list
+typedef struct b3VertexNode {
+    int32_t vertexIndex;
+    int nextNodeIndex;
+} b3VertexNode;
+
+typedef struct b3Primitive {
+    b3AABB aabb;
+    b3Vec3 center;
+    int triangleIndex;
+    int8_t binIndex[3];
+} b3Primitive;
+
+b3DeclareArray(b3VertexNode);
+b3DeclareArray(b3MeshNode);
+b3DeclareArray(b3MeshTriangle);
+b3DeclareArray(b3Vec3);
+b3DeclareArray(b3Primitive);
+b3DeclareArrayNative(uint8_t);
+
+// the vertex map (C: mesh_map.h says why)
+#include "mesh_map.h"
 
 #define B3_BIN_COUNT 8
 #define B3_DESIRED_TRIANGLES_PER_LEAF 4
@@ -140,7 +155,7 @@ static int mesh_node_height(const b3MeshNode *node) {
     return 1 + b3MaxInt(leftHeight, rightHeight);
 }
 
-int c.b3GetHeight(const b3MeshData *mesh) {
+int b3GetHeight(const b3MeshData *mesh) {
     const b3MeshNode *root = get_root(mesh);
     if (root == NULL) {
         return 0;
@@ -260,7 +275,7 @@ static bool is_consistent(const b3MeshData *mesh) {
     return true;
 }
 
-bool c.b3IsValidMesh(const b3MeshData *meshData) {
+bool b3IsValidMesh(const b3MeshData *meshData) {
     if (meshData == NULL) {
         return false;
     }
@@ -278,7 +293,7 @@ bool c.b3IsValidMesh(const b3MeshData *meshData) {
 
 #else
 
-bool c.b3IsValidMesh(const b3MeshData *meshData) {
+bool b3IsValidMesh(const b3MeshData *meshData) {
     if (meshData == NULL) {
         return false;
     }
@@ -1224,7 +1239,7 @@ static b3CosSin get_quantized_cos_sin(int code) {
     return cs;
 }
 
-int8_t c.b3QuantizeEdgeAngle(float radians) {
+int8_t b3QuantizeEdgeAngle(float radians) {
     float scaled = radians * (B3_EDGE_ANGLE_STEPS / B3_PI);
     int quantized = scaled >= 0.0f ? (int)(scaled + 0.5f) : -(int)(0.5f - scaled);
     return (int8_t)b3ClampInt(quantized, -127, 127);
@@ -1322,7 +1337,7 @@ static void encode_ring_entries(b3RingEncoder *encoder) {
     }
 }
 
-bool c.b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
+bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
     const b3MeshData *data = mesh.data;
     B3_ASSERT(0 <= triangleIndex && triangleIndex < data.triangleCount);
     B3_ASSERT(0 <= edgeIndex && edgeIndex < 3);
@@ -1385,7 +1400,7 @@ static int get_mesh_vertex_index(const b3Mesh *mesh, b3MeshTriangle triangle, in
     return indices[vertexIndex];
 }
 
-int c.b3GetMeshVertexFlag(const b3Mesh *mesh, int triangleIndex, int vertexIndex) {
+int b3GetMeshVertexFlag(const b3Mesh *mesh, int triangleIndex, int vertexIndex) {
     const b3MeshData *data = mesh.data;
     B3_ASSERT(0 <= triangleIndex && triangleIndex < data.triangleCount);
     B3_ASSERT(0 <= vertexIndex && vertexIndex < 3);
@@ -1401,7 +1416,7 @@ int c.b3GetMeshVertexFlag(const b3Mesh *mesh, int triangleIndex, int vertexIndex
 }
 
 // Is the candidate manifold normal in vertex Voronoi region?
-bool c.b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex, b3Vec3 normal, float tolerance) {
+bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex, b3Vec3 normal, float tolerance) {
     const b3MeshData *data = mesh.data;
     B3_ASSERT(0 <= triangleIndex && triangleIndex < data.triangleCount);
     B3_ASSERT(0 <= vertexIndex && vertexIndex < 3);
@@ -1934,7 +1949,7 @@ static b3MeshData *append_vertex_rings(b3MeshData *mesh, const b3Vec3 *normals) 
     return result;
 }
 
-b3MeshData *c.b3CreateGridMesh(int xCount, int zCount, float cellWidth, int materialCount, bool identifyEdges) {
+b3MeshData *b3CreateGridMesh(int xCount, int zCount, float cellWidth, int materialCount, bool identifyEdges) {
     B3_ASSERT(0 <= materialCount && materialCount <= UINT8_MAX);
 
     // Create vertices
@@ -2019,7 +2034,7 @@ b3MeshData *c.b3CreateGridMesh(int xCount, int zCount, float cellWidth, int mate
     return meshData;
 }
 
-b3MeshData *c.b3CreateWaveMesh(int xCount, int zCount, float cellWidth, float amplitude, float rowFrequency,
+b3MeshData *b3CreateWaveMesh(int xCount, int zCount, float cellWidth, float amplitude, float rowFrequency,
                               float columnFrequency) {
     // Create vertices
     int vertexCount = (xCount + 1) * (zCount + 1);
@@ -2102,7 +2117,7 @@ b3MeshData *c.b3CreateWaveMesh(int xCount, int zCount, float cellWidth, float am
     return meshData;
 }
 
-b3MeshData *c.b3CreateTorusMesh(int radialResolution, int tubularResolution, float radius, float thickness) {
+b3MeshData *b3CreateTorusMesh(int radialResolution, int tubularResolution, float radius, float thickness) {
     // Create vertices
     b3DynamicArray_b3Vec3 vertices = {0};
 
@@ -2156,7 +2171,7 @@ b3MeshData *c.b3CreateTorusMesh(int radialResolution, int tubularResolution, flo
     return meshData;
 }
 
-b3MeshData *c.b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges) {
+b3MeshData *b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges) {
     float x = extent.x;
     float y = extent.y;
     float z = extent.z;
@@ -2189,7 +2204,7 @@ b3MeshData *c.b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges) 
     return b3CreateMesh(&def, NULL, 0);
 }
 
-b3MeshData *c.b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent) {
+b3MeshData *b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent) {
     float x = extent.x;
     float y = extent.y;
     float z = extent.z;
@@ -2222,7 +2237,7 @@ b3MeshData *c.b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent) {
     return b3CreateMesh(&def, NULL, 0);
 }
 
-b3MeshData *c.b3CreatePlatformMesh(b3Vec3 center, float height, float topWidth, float bottomWidth) {
+b3MeshData *b3CreatePlatformMesh(b3Vec3 center, float height, float topWidth, float bottomWidth) {
     float hb = 0.5f * bottomWidth;
     float ht = 0.5f * topWidth;
     float hy = 0.5f * height;
@@ -2270,7 +2285,7 @@ static void copy_vertices_with_stride(b3Vec3 *dst, const b3Vec3 *src, int count,
 #define B3_MAX_STRIDE 4096
 
 // todo this should fail if the mesh has a height greater than B3_MESH_STACK_SIZE
-b3MeshData *c.b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, int degenerateCapacity) {
+b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, int degenerateCapacity) {
     if (def.stride != 0 && (def.stride < sizeof(b3Vec3) || B3_MAX_STRIDE < def.stride)) {
         return NULL;
     }
@@ -2514,11 +2529,11 @@ b3MeshData *c.b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices,
     return mesh;
 }
 
-void c.b3DestroyMesh(b3MeshData *mesh) {
+void b3DestroyMesh(b3MeshData *mesh) {
     b3Free(mesh, mesh.byteCount);
 }
 
-bool c.b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
     B3_ASSERT(proxy.count > 0);
     b3SimplexCache cache = {0};
 
@@ -2608,14 +2623,14 @@ bool c.b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Sh
     return false;
 }
 
-b3AABB c.b3ComputeMeshAABB(const b3MeshData *shape, b3Transform transform, b3Vec3 scale) {
+b3AABB b3ComputeMeshAABB(const b3MeshData *shape, b3Transform transform, b3Vec3 scale) {
     b3Vec3 scaledLower = b3Mul(scale, shape.bounds.lowerBound);
     b3Vec3 scaledUpper = b3Mul(scale, shape.bounds.upperBound);
     b3AABB bounds = { b3Min(scaledLower, scaledUpper), b3Max(scaledLower, scaledUpper) };
     return b3AABB_Transform(transform, bounds);
 }
 
-b3CastOutput c.b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
+b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
     const b3MeshData *data = mesh.data;
     b3Vec3 meshScale = mesh.scale;
 
@@ -2725,7 +2740,7 @@ b3CastOutput c.b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
     return bestOutput;
 }
 
-b3CastOutput c.b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) {
+b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) {
     const b3MeshData *data = mesh.data;
     b3Vec3 meshScale = mesh.scale;
 
@@ -2875,7 +2890,7 @@ b3CastOutput c.b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input
     return bestOutput;
 }
 
-int c.b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *shape, const b3Capsule *mover) {
+int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *shape, const b3Capsule *mover) {
     if (capacity == 0) {
         return 0;
     }
@@ -2994,7 +3009,7 @@ int c.b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *s
     return planeCount;
 }
 
-void c.b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
+void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
     b3Vec3 meshScale = mesh.scale;
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
 

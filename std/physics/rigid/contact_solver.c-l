@@ -19,22 +19,128 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/contact_solver.h"
-#include "src/body.h"
-#include "src/constraint_graph.h"
-#include "src/contact.h"
 #include "src/core.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
 #include "src/platform.h"
-#include "src/simd.h"
-#include "src/solver_set.h"
+
+// --- from src/contact_solver.h: its types, inline functions and macros ---
+
+// This is used to make a contact point fully rigid with no push out for a time of impact.
+// It behaves like a speculative contact point that is slightly offset.
+#define B3_TOI_RIGID_SEPARATION ( 0.01f * B3_LINEAR_SLOP )
+
+// This is used in combination with B3_TOI_RIGID_SEPARATION to avoid making a deeper contact point rigid in a
+// secondary TOI (inner sphere fallback or second triangle). These deeper contact points need the push out.
+#define B3_TOI_RIGID_SEPARATION_LIMIT ( -B3_MESH_REST_OFFSET - B3_LINEAR_SLOP )
+
+typedef struct b3ManifoldConstraintPoint {
+    b3Vec3 rA, rB;
+    float baseSeparation;
+    float relativeVelocity;
+    float normalImpulse;
+    float totalNormalImpulse;
+    float restitutionImpulse;
+    float normalMass;
+    float leverArm;
+} b3ManifoldConstraintPoint;
+
+typedef struct b3ManifoldConstraint {
+    b3ManifoldConstraintPoint points[B3_MAX_MANIFOLD_POINTS];
+    int pointCount;
+    b3Vec3 normal;
+    b3Vec3 tangent1;
+    b3Vec3 tangent2;
+    // Friction centers
+    b3Vec3 centerA, centerB;
+    float twistMass;
+    float twistImpulse;
+    b3Matrix2 tangentMass;
+    b3Vec2 frictionImpulse;
+    b3Vec3 rollingImpulse;
+    float tangentVelocity1;
+    float tangentVelocity2;
+} b3ManifoldConstraint;
+
+typedef struct b3ContactConstraint {
+    b3ManifoldConstraint *constraints;
+    struct b3Contact *contact;
+    int indexA;
+    int indexB;
+    float invMassA, invMassB;
+    b3Matrix3 invIA, invIB;
+    b3Softness softness;
+    b3Matrix3 rollingMass;
+    float friction;
+    float restitution;
+    float rollingResistance;
+    int manifoldCount;
+} b3ContactConstraint;
+
+int b3GetWideContactConstraintByteCount(int simdWidth);
+
+// Overflow contacts don't fit into the constraint graph coloring
+void b3PrepareContacts_Overflow(b3StepContext *context);
+void b3WarmStartContacts_Overflow(b3StepContext *context);
+void b3PushContacts_Overflow(b3StepContext *context);
+void b3SolveContacts_Overflow(b3StepContext *context);
+void b3ApplyRestitution_Overflow(b3StepContext *context);
+void b3StoreImpulses_Overflow(b3StepContext *context);
+
+void b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int workerIndex);
+
+void b3PrepareContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_ConvexW4(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_ConvexW4(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_ConvexW4(b3SolverBlock block, b3StepContext *context, int workerIndex);
+int b3GetWideContactConstraintByteCountW4(void);
+
+void b3PrepareContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_ConvexW8(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_ConvexW8(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_ConvexW8(b3SolverBlock block, b3StepContext *context, int workerIndex);
+int b3GetWideContactConstraintByteCountW8(void);
+
+void b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int workerIndex);
+int b3GetWideMeshConstraintByteCount(int simdWidth);
+int b3GetWideMeshManifoldByteCount(int simdWidth);
+
+void b3PrepareContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_MeshWideW4(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_MeshWideW4(b3SolverBlock block, b3StepContext *context, int workerIndex);
+int b3GetWideMeshConstraintByteCountW4(void);
+int b3GetWideMeshManifoldByteCountW4(void);
+
+void b3PrepareContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
+void b3WarmStartContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
+void b3PushContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
+void b3SolveContacts_MeshWideW8(b3SolverBlock block, b3StepContext *context);
+void b3ApplyRestitution_MeshWideW8(b3SolverBlock block, b3StepContext *context);
+void b3StoreImpulses_MeshWideW8(b3SolverBlock block, b3StepContext *context, int workerIndex);
+int b3GetWideMeshConstraintByteCountW8(void);
+int b3GetWideMeshManifoldByteCountW8(void);
+
+// --- (src/contact_solver.h ends) ---
 #if B3_ENABLE_VALIDATION
-#include "src/shape.h"
 #endif
 
 // The overflow contacts' constraints, from their manifolds.
-void c.b3PrepareContacts_Overflow(b3StepContext *context) {
+void b3PrepareContacts_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3BodySim *bodySims = context.sims;
     b3BodyState *states = context.states;
@@ -197,7 +303,7 @@ void c.b3PrepareContacts_Overflow(b3StepContext *context) {
 }
 
 // The last step's impulses applied again (warm starting).
-void c.b3WarmStartContacts_Overflow(b3StepContext *context) {
+void b3WarmStartContacts_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3SolverSet *awakeSet = b3GetSolverSet(world, b3_awakeSet);
@@ -251,7 +357,7 @@ void c.b3WarmStartContacts_Overflow(b3StepContext *context) {
 // The non-penetration constraints with the soft bias, no friction, no
 // restitution (normal and friction loops merged: much steadier for the
 // Jenga stack).
-void c.b3PushContacts_Overflow(b3StepContext *context) {
+void b3PushContacts_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3ContactConstraint *contactConstraints = color.contactConstraints;
@@ -320,7 +426,7 @@ void c.b3PushContacts_Overflow(b3StepContext *context) {
 }
 
 // The contacts solved: normal, twist friction, rolling resistance, friction.
-void c.b3SolveContacts_Overflow(b3StepContext *context) {
+void b3SolveContacts_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3ContactConstraint *contactConstraints = color.contactConstraints;
@@ -441,7 +547,7 @@ void c.b3SolveContacts_Overflow(b3StepContext *context) {
 
 // Restitution, after the substeps: a hit fast enough bounces (Poisson's
 // kinetic restitution: no energy gained).
-void c.b3ApplyRestitution_Overflow(b3StepContext *context) {
+void b3ApplyRestitution_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3GraphColor *color = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3ContactConstraint *contactConstraints = color.contactConstraints;
@@ -518,7 +624,7 @@ void c.b3ApplyRestitution_Overflow(b3StepContext *context) {
 
 // The impulses kept in the manifolds (the next step's warm start); hit
 // events flagged.
-void c.b3StoreImpulses_Overflow(b3StepContext *context) {
+void b3StoreImpulses_Overflow(b3StepContext *context) {
     b3World *world = context.world;
     b3GraphColor *overflow = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3ContactConstraint *base = overflow.contactConstraints;
@@ -565,7 +671,7 @@ void c.b3StoreImpulses_Overflow(b3StepContext *context) {
 
 // --- the wide (SIMD) solver's entry points: 8 wide (AVX2) or 4 ---
 
-void c.b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context) {
+void b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3PrepareContacts_ConvexW8(block, context);
@@ -575,7 +681,7 @@ void c.b3PrepareContacts_Convex(b3SolverBlock block, b3StepContext *context) {
     b3PrepareContacts_ConvexW4(block, context);
 }
 
-void c.b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context) {
+void b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3WarmStartContacts_ConvexW8(block, context);
@@ -585,7 +691,7 @@ void c.b3WarmStartContacts_Convex(b3SolverBlock block, b3StepContext *context) {
     b3WarmStartContacts_ConvexW4(block, context);
 }
 
-void c.b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context) {
+void b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3PushContacts_ConvexW8(block, context);
@@ -595,7 +701,7 @@ void c.b3PushContacts_Convex(b3SolverBlock block, b3StepContext *context) {
     b3PushContacts_ConvexW4(block, context);
 }
 
-void c.b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context) {
+void b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3SolveContacts_ConvexW8(block, context);
@@ -605,7 +711,7 @@ void c.b3SolveContacts_Convex(b3SolverBlock block, b3StepContext *context) {
     b3SolveContacts_ConvexW4(block, context);
 }
 
-void c.b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context) {
+void b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3ApplyRestitution_ConvexW8(block, context);
@@ -615,7 +721,7 @@ void c.b3ApplyRestitution_Convex(b3SolverBlock block, b3StepContext *context) {
     b3ApplyRestitution_ConvexW4(block, context);
 }
 
-void c.b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int workerIndex) {
+void b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int workerIndex) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3StoreImpulses_ConvexW8(block, context, workerIndex);
@@ -625,7 +731,7 @@ void c.b3StoreImpulses_Convex(b3SolverBlock block, b3StepContext *context, int w
     b3StoreImpulses_ConvexW4(block, context, workerIndex);
 }
 
-int c.b3GetWideContactConstraintByteCount(int simdWidth) {
+int b3GetWideContactConstraintByteCount(int simdWidth) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (simdWidth == 8) return b3GetWideContactConstraintByteCountW8();
 #else
@@ -634,7 +740,7 @@ int c.b3GetWideContactConstraintByteCount(int simdWidth) {
     return b3GetWideContactConstraintByteCountW4();
 }
 
-void c.b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
+void b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3PrepareContacts_MeshWideW8(block, context);
@@ -644,7 +750,7 @@ void c.b3PrepareContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
     b3PrepareContacts_MeshWideW4(block, context);
 }
 
-void c.b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
+void b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3WarmStartContacts_MeshWideW8(block, context);
@@ -654,7 +760,7 @@ void c.b3WarmStartContacts_MeshWide(b3SolverBlock block, b3StepContext *context)
     b3WarmStartContacts_MeshWideW4(block, context);
 }
 
-void c.b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
+void b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3PushContacts_MeshWideW8(block, context);
@@ -664,7 +770,7 @@ void c.b3PushContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
     b3PushContacts_MeshWideW4(block, context);
 }
 
-void c.b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
+void b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3SolveContacts_MeshWideW8(block, context);
@@ -674,7 +780,7 @@ void c.b3SolveContacts_MeshWide(b3SolverBlock block, b3StepContext *context) {
     b3SolveContacts_MeshWideW4(block, context);
 }
 
-void c.b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context) {
+void b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3ApplyRestitution_MeshWideW8(block, context);
@@ -684,7 +790,7 @@ void c.b3ApplyRestitution_MeshWide(b3SolverBlock block, b3StepContext *context) 
     b3ApplyRestitution_MeshWideW4(block, context);
 }
 
-void c.b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int workerIndex) {
+void b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int workerIndex) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (context.world.simdWidth == 8) {
         b3StoreImpulses_MeshWideW8(block, context, workerIndex);
@@ -694,7 +800,7 @@ void c.b3StoreImpulses_MeshWide(b3SolverBlock block, b3StepContext *context, int
     b3StoreImpulses_MeshWideW4(block, context, workerIndex);
 }
 
-int c.b3GetWideMeshConstraintByteCount(int simdWidth) {
+int b3GetWideMeshConstraintByteCount(int simdWidth) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (simdWidth == 8) return b3GetWideMeshConstraintByteCountW8();
 #else
@@ -703,7 +809,7 @@ int c.b3GetWideMeshConstraintByteCount(int simdWidth) {
     return b3GetWideMeshConstraintByteCountW4();
 }
 
-int c.b3GetWideMeshManifoldByteCount(int simdWidth) {
+int b3GetWideMeshManifoldByteCount(int simdWidth) {
 #if defined(B3_SIMD_HAS_WIDTH_8)
     if (simdWidth == 8) return b3GetWideMeshManifoldByteCountW8();
 #else

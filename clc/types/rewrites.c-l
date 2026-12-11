@@ -20,9 +20,26 @@ static {
     // The function (or its declaration) named t that has default values,
     // in g's module (g, or any file of a folder module). Sets *owner. One
     // in an #if branch the C compiler skips (ast.DEAD) only if no other.
-    ast.Node *defaults_in(program.File *g, str.Str t, program.File **owner) {
-        ast.Node *dead = NULL;
-        program.File *dead_owner = NULL;
+    // The items of a module (by its first file) that have default values,
+    // listed once (a big module has thousands of items, few of them with
+    // defaults; calls ask for each name).
+    struct DefaultsItem {
+        ast.Node *n;
+        program.File *h;
+        str.Str name;
+    };
+    struct DefaultsList {
+        program.File *first;
+        [DefaultsItem]list.List items;
+    };
+    [DefaultsList]list.List defaults_lists;
+
+    [DefaultsItem]list.List *defaults_of(program.File *g) {
+        program.File *first = program.part_of(g, 0);
+        for (size_t k = 0; k < defaults_lists.len; k++) {
+            if (defaults_lists[k].first == first) return &defaults_lists[k].items;
+        }
+        DefaultsList dl = {first, {}};
         for (size_t p = 0; p < program.part_count(g); p++) {
             program.File *h = program.part_of(g, p);
             if (!h.tree) continue;
@@ -30,15 +47,29 @@ static {
                 ast.Node *n = h.tree.kids[i];
                 if (!n.defaults.len) continue;
                 size_t name = n.kind == ast.FUNC ? n.name : n.defaults_for;
-                if (name == NO_TOKEN || !str.eq(h.tokens[name].text, t)) continue;
-                if (!(n.flags & ast.DEAD)) {
-                    *owner = h;
-                    return n;
-                }
-                if (!dead) {
-                    dead = n;
-                    dead_owner = h;
-                }
+                if (name == NO_TOKEN) continue;
+                DefaultsItem it = {n, h, h.tokens[name].text};
+                dl.items.push(it);
+            }
+        }
+        defaults_lists.push(dl);
+        return &defaults_lists[defaults_lists.len - 1].items;
+    }
+
+    ast.Node *defaults_in(program.File *g, str.Str t, program.File **owner) {
+        ast.Node *dead = NULL;
+        program.File *dead_owner = NULL;
+        [DefaultsItem]list.List *items = defaults_of(g);
+        for (size_t k = 0; k < items.len; k++) {
+            DefaultsItem *it = &(*items)[k];
+            if (!str.eq(it.name, t)) continue;
+            if (!(it.n.flags & ast.DEAD)) {
+                *owner = it.h;
+                return it.n;
+            }
+            if (!dead) {
+                dead = it.n;
+                dead_owner = it.h;
             }
         }
         if (dead) *owner = dead_owner;

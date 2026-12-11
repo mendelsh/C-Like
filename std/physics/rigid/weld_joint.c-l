@@ -7,16 +7,9 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
-#include "src/recording.h"
 
-#include "box3d/box3d.h"
 
-void c.b3WeldJoint_SetLinearHertz(b3JointId jointId, float hertz) {
+void b3WeldJoint_SetLinearHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -25,12 +18,12 @@ void c.b3WeldJoint_SetLinearHertz(b3JointId jointId, float hertz) {
     base.weldJoint.linearHertz = hertz;
 }
 
-float c.b3WeldJoint_GetLinearHertz(b3JointId jointId) {
+float b3WeldJoint_GetLinearHertz(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
     return base.weldJoint.linearHertz;
 }
 
-void c.b3WeldJoint_SetLinearDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3WeldJoint_SetLinearDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -39,12 +32,12 @@ void c.b3WeldJoint_SetLinearDampingRatio(b3JointId jointId, float dampingRatio) 
     base.weldJoint.linearDampingRatio = dampingRatio;
 }
 
-float c.b3WeldJoint_GetLinearDampingRatio(b3JointId jointId) {
+float b3WeldJoint_GetLinearDampingRatio(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
     return base.weldJoint.linearDampingRatio;
 }
 
-void c.b3WeldJoint_SetAngularHertz(b3JointId jointId, float hertz) {
+void b3WeldJoint_SetAngularHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -53,12 +46,12 @@ void c.b3WeldJoint_SetAngularHertz(b3JointId jointId, float hertz) {
     base.weldJoint.angularHertz = hertz;
 }
 
-float c.b3WeldJoint_GetAngularHertz(b3JointId jointId) {
+float b3WeldJoint_GetAngularHertz(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
     return base.weldJoint.angularHertz;
 }
 
-void c.b3WeldJoint_SetAngularDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3WeldJoint_SetAngularDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -67,21 +60,21 @@ void c.b3WeldJoint_SetAngularDampingRatio(b3JointId jointId, float dampingRatio)
     base.weldJoint.angularDampingRatio = dampingRatio;
 }
 
-float c.b3WeldJoint_GetAngularDampingRatio(b3JointId jointId) {
+float b3WeldJoint_GetAngularDampingRatio(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_weldJoint);
     return base.weldJoint.angularDampingRatio;
 }
 
-b3Vec3 c.b3GetWeldJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetWeldJointForce(b3World *world, b3JointSim *base) {
     b3Vec3 force = b3MulSV(world.inv_h, base.weldJoint.linearImpulse);
     return force;
 }
 
-b3Vec3 c.b3GetWeldJointTorque(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetWeldJointTorque(b3World *world, b3JointSim *base) {
     return b3MulSV(world.inv_h, base.weldJoint.angularImpulse);
 }
 
-void c.b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_weldJoint);
 
     b3World *world = context.world;
@@ -140,7 +133,7 @@ void c.b3PrepareWeldJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_weldJoint);
 
     float mA = base.invMassA;
@@ -181,7 +174,7 @@ void c.b3WarmStartWeldJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     b3Matrix3 iA = base.invIA;
@@ -276,7 +269,7 @@ void c.b3SolveWeldJoint(b3JointSim *base, b3StepContext *context, bool useBias) 
     }
 }
 
-void c.b3DrawWeldJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
+void b3DrawWeldJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
 

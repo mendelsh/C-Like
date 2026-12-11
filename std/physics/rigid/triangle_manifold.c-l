@@ -8,13 +8,9 @@
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
 #include "src/algorithm.h"
-#include "src/contact.h"
 #include "src/core.h"
-#include "src/manifold.h"
-#include "src/shape.h"
 
 #include "box3d/base.h"
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
 // cosine of hull normal versus edge axis tolerance.
@@ -52,7 +48,7 @@ static b3TriangleFeature get_triangle_feature(const b3SimplexCache *cache) {
     return s_triangle_features[mask];
 }
 
-void c.b3CollideTriangleAndSphere(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA, const b3Sphere *sphereB) {
+void b3CollideTriangleAndSphere(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA, const b3Sphere *sphereB) {
     manifold.pointCount = 0;
 
     if (capacity == 0) {
@@ -239,7 +235,7 @@ static b3SeparatingAxis query_triangle_and_capsule_edges(const b3Vec3 *vertices,
     };
 }
 
-void c.b3BuildTriangleAndCapsuleFaceContact(b3LocalManifold *manifold, const b3Vec3 *triangle, b3Plane plane,
+void b3BuildTriangleAndCapsuleFaceContact(b3LocalManifold *manifold, const b3Vec3 *triangle, b3Plane plane,
                                            const b3Capsule *capsule) {
     B3_ASSERT(manifold.pointCount == 0);
 
@@ -336,7 +332,7 @@ static void build_triangle_and_capsule_edge_contact(b3LocalManifold *manifold, c
     pt.pair = b3MakeFeaturePair(b3_featureShapeA, query.indexA, b3_featureShapeB, query.indexB);
 }
 
-void c.b3CollideTriangleAndCapsule(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA, const b3Capsule *capsuleB,
+void b3CollideTriangleAndCapsule(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA, const b3Capsule *capsuleB,
                                   b3SimplexCache *cache) {
     manifold.pointCount = 0;
 
@@ -876,7 +872,7 @@ static void collide_triangle_and_hull_edges(b3LocalManifold *manifold, int capac
 }
 
 // Triangle face contact wrapper.
-void c.b3BuildTriangleAndHullFaceContact(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangle, const b3HullData *hull,
+void b3BuildTriangleAndHullFaceContact(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangle, const b3HullData *hull,
                                          b3SATCache *cache, bool enableSpeculative) {
     manifold.pointCount = 0;
 
@@ -903,7 +899,7 @@ b3AtomicInt b3_triangleConvexCalls;
 b3AtomicInt b3_triangleCacheHits;
 
 // Triangle is in the local space of the hull for efficiency.
-void c.b3CollideTriangleAndHull(b3LocalManifold *manifold, int capacity, b3Vec3 v1, b3Vec3 v2, b3Vec3 v3,
+void b3CollideTriangleAndHull(b3LocalManifold *manifold, int capacity, b3Vec3 v1, b3Vec3 v2, b3Vec3 v3,
                                const b3HullData *hullB, b3SATCache *cache, bool enableSpeculative) {
     manifold.pointCount = 0;
     manifold.feature = b3_featureNone;

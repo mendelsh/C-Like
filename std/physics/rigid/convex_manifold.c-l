@@ -7,14 +7,10 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/manifold.h"
 
 #include "src/algorithm.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
 #include "box3d/base.h"
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
 #include <float.h>
@@ -193,7 +189,7 @@ static b3SeparatingAxis query_edge_direction_hull_and_capsule(const b3HullData *
     };
 }
 
-void c.b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere *sphereA, const b3Sphere *sphereB,
+void b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere *sphereA, const b3Sphere *sphereB,
                        b3Transform transformBtoA) {
     if (capacity == 0) {
         return;
@@ -234,7 +230,7 @@ void c.b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere 
     pt.pair = b3FeaturePair_single;
 }
 
-void c.b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Sphere *sphereB,
+void b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Sphere *sphereB,
                                 b3Transform transformBtoA) {
     manifold.pointCount = 0;
 
@@ -280,7 +276,7 @@ void c.b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const 
     pt.pair = b3FeaturePair_single;
 }
 
-void c.b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Sphere *sphereB,
+void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Sphere *sphereB,
                              b3Transform transformBtoA, b3SimplexCache *cache) {
     manifold.pointCount = 0;
 
@@ -370,7 +366,7 @@ void c.b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3H
     }
 }
 
-void c.b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Capsule *capsuleB,
+void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Capsule *capsuleB,
                         b3Transform transformBtoA) {
     manifold.pointCount = 0;
 
@@ -600,7 +596,7 @@ static bool build_hull_and_capsule_edge_contact(b3LocalManifold *manifold, int c
     return true;
 }
 
-void c.b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Capsule *capsuleB,
+void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Capsule *capsuleB,
                               b3Transform transformBtoA, b3SimplexCache *cache) {
     manifold.pointCount = 0;
 
@@ -1155,7 +1151,7 @@ static bool build_edge_contact(b3LocalManifold *manifold, const b3HullData *hull
     return true;
 }
 
-b3AxisQuery c.b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn,
+b3AxisQuery b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn,
                                             int simdWidth) {
 #if defined( B3_SIMD_HAS_WIDTH_8 )
     if (simdWidth == 8) {
@@ -1168,11 +1164,11 @@ b3AxisQuery c.b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3Hu
     return b3ComputeSeparatingAxisW4(hullA, hullB, xfB, earlyReturn);
 }
 
-b3AxisQuery c.b3ComputeSeparatingAxis(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn) {
+b3AxisQuery b3ComputeSeparatingAxis(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn) {
     return b3ComputeSeparatingAxisAtWidth(hullA, hullB, xfB, earlyReturn, b3GetSIMDWidth());
 }
 
-void c.b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
+void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
                             b3Transform transformBtoA, b3SATCache *cache, int simdWidth) {
     manifold.pointCount = 0;
 
@@ -1469,7 +1465,7 @@ void c.b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hu
     }
 }
 
-void c.b3CollideHulls(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
+void b3CollideHulls(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
                      b3Transform transformBtoA, b3SATCache *cache) {
     b3CollideHullsAtWidth(manifold, capacity, hullA, hullB, transformBtoA, cache, b3GetSIMDWidth());
 }

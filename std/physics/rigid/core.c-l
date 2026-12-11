@@ -20,23 +20,13 @@
 #include "src/rapidhash.h"
 
 #include "box3d/constants.h"
-#include "box3d/math_functions.h"
 
 #include <stdarg.h>
 #include <string.h>
 
-#ifdef BOX3D_PROFILE
-
-#include <tracy/TracyC.h>
-#define b3TracyCAlloc( ptr, size ) TracyCAlloc( ptr, size )
-#define b3TracyCFree( ptr ) TracyCFree( ptr )
-
-#else
-
+// (Box3D's Tracy profiling hooks: not built here)
 #define b3TracyCAlloc( ptr, size )
 #define b3TracyCFree( ptr )
-
-#endif
 
 #include "src/platform.h"
 
@@ -105,11 +95,7 @@ b3Version c.b3GetVersion(void) {
 }
 
 bool c.b3IsDoublePrecision(void) {
-#if defined( BOX3D_DOUBLE_PRECISION )
-    return true;
-#else
     return false;
-#endif
 }
 
 int c.b3GetMaxManifoldPoints(void) {

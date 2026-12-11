@@ -9,21 +9,38 @@
 #include "box3d_config.h"             // (first: Box3D's switches)
 // Dirk Gregorius contributed portions of this code
 
-#include "src/hull.h"
 
 #include "src/algorithm.h"
-#include "src/math_internal.h"
 #include "src/qsort.h"
-#include "src/shape.h"
-#include "src/simd.h"
 
-#include "box3d/collision.h"
 #include "box3d/constants.h"
-#include "box3d/math_functions.h"
 
 #include <float.h>
 #include <stdlib.h>
 #include <string.h>
+
+// --- from src/hull.h: its types, inline functions and macros ---
+
+#include <stddef.h>
+
+// Big enough to handle AVX2.
+#define B3_HULL_SOA_PADDING 8
+
+inline int b3GetHullSoaStride(int count) {
+    return (count + B3_HULL_SOA_PADDING - 1) & ~(B3_HULL_SOA_PADDING - 1);
+}
+
+uint64_t b3HashHullData(const b3HullData *hull);
+bool b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2);
+
+// Map keyed by hull content. The world hull database uses the value as a reference count,
+// while compound baking stores uses the value as a byte offset. Implementation is in hull.c.
+#include "hull_map.h"                  // (C: it says why)
+
+// Total map allocation in bytes, excluding the stored hull data
+size_t b3HullMapByteCount(b3HullMap *map);
+
+// --- (src/hull.h ends) ---
 
 #define B3_AXIS_X 0
 #define B3_AXIS_Y 1
@@ -40,7 +57,6 @@ typedef struct b3QHListNode {
     struct b3QHListNode *next;
 } b3QHListNode;
 
-typedef struct b3QHFace b3QHFace;
 
 typedef struct b3QHVertex {
     // Intrusive list link. Must be first so (b3QHVertex*)nodePtr is valid.
@@ -1518,7 +1534,7 @@ static void update_hull_edge_cosines(b3HullData *hull) {
     }
 }
 
-int c.b3FindHullSupportVertex(const b3HullData *hull, b3Vec3 direction) {
+int b3FindHullSupportVertex(const b3HullData *hull, b3Vec3 direction) {
     int bestIndex = B3_NULL_INDEX;
     float bestDot = -FLT_MAX;
 
@@ -1565,7 +1581,7 @@ int c.b3FindHullSupportVertex(const b3HullData *hull, b3Vec3 direction) {
     return bestIndex;
 }
 
-int c.b3FindHullSupportFace(const b3HullData *hull, b3Vec3 direction) {
+int b3FindHullSupportFace(const b3HullData *hull, b3Vec3 direction) {
     int bestIndex = B3_NULL_INDEX;
     float bestDot = -FLT_MAX;
 
@@ -1586,7 +1602,7 @@ int c.b3FindHullSupportFace(const b3HullData *hull, b3Vec3 direction) {
 
 #if B3_ENABLE_VALIDATION
 
-bool c.b3IsValidHull(const b3HullData *hull) {
+bool b3IsValidHull(const b3HullData *hull) {
     if (hull.version != B3_HULL_VERSION) {
         return false;
     }
@@ -1675,14 +1691,14 @@ bool c.b3IsValidHull(const b3HullData *hull) {
 
 #else
 
-bool c.b3IsValidHull(const b3HullData *hull) {
+bool b3IsValidHull(const b3HullData *hull) {
     (void)hull;
     return true;
 }
 
 #endif
 
-b3HullData *c.b3CreateCylinder(float height, float radius, float yOffset, int sides) {
+b3HullData *b3CreateCylinder(float height, float radius, float yOffset, int sides) {
     B3_ASSERT(height > 0.0f);
     B3_ASSERT(radius > 0.0f);
     B3_ASSERT(3 <= sides && sides <= 32);
@@ -1713,7 +1729,7 @@ b3HullData *c.b3CreateCylinder(float height, float radius, float yOffset, int si
     return hull;
 }
 
-b3HullData *c.b3CreateCone(float height, float radius1, float radius2, int slices) {
+b3HullData *b3CreateCone(float height, float radius1, float radius2, int slices) {
     B3_ASSERT(height > 0.0f);
     B3_ASSERT(radius1 > 0.0f);
     B3_ASSERT(radius2 > 0.0f);
@@ -1745,7 +1761,7 @@ b3HullData *c.b3CreateCone(float height, float radius1, float radius2, int slice
     return hull;
 }
 
-b3HullData *c.b3CreateRock(float radius) {
+b3HullData *b3CreateRock(float radius) {
     int pointCount = 10;
 
     // Golden ratio
@@ -1801,7 +1817,7 @@ static b3Vec3 complex_hull_random_direction(uint32_t *state) {
     return b3Normalize(point);
 }
 
-b3HullData *c.b3CreateComplexHull(float radius) {
+b3HullData *b3CreateComplexHull(float radius) {
     enum {
         pointCount = 32
     };
@@ -1952,7 +1968,7 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
     return true;
 }
 
-b3HullData *c.b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCount) {
+b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCount) {
     if (pointCount < 4) {
         return NULL;
     }
@@ -2158,7 +2174,7 @@ b3HullData *c.b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCo
     return hull;
 }
 
-b3HullData *c.b3CloneHull(const b3HullData *hull) {
+b3HullData *b3CloneHull(const b3HullData *hull) {
     if (hull == NULL || b3IsValidHull(hull) == false) {
         return NULL;
     }
@@ -2169,11 +2185,15 @@ b3HullData *c.b3CloneHull(const b3HullData *hull) {
     return clone;
 }
 
-uint64_t c.b3HashHullData(const b3HullData *hull) {
+uint64_t b3HashHullData(const b3HullData *hull) {
     return hull.hash;
 }
 
-bool c.b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2) {
+// The hull map's (hull_map.h: its keys are const void *)
+uint64_t c.b3HashHullKey(const void *hull) { return b3HashHullData(hull); }
+bool c.b3CompareHullKeys(const void *hull1, const void *hull2) { return b3CompareHullData(hull1, hull2); }
+
+bool b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2) {
     if (hull1 == hull2) {
         return true;
     }
@@ -2192,7 +2212,7 @@ _Static_assert(sizeof(b3BoxHull) == 696, "unexpected box hull size");
 
 // b3HullMap's implementation: box3d_all.c includes hull_map.h (C: it says why).
 
-size_t c.b3HullMapByteCount(b3HullMap *map) {
+size_t b3HullMapByteCount(b3HullMap *map) {
     // The map owns a combined bucket and metadata allocation, valid only when buckets exist
     size_t byteCount = sizeof(b3HullMap);
     if (b3HullMap_bucket_count(map) > 0) {
@@ -2201,7 +2221,7 @@ size_t c.b3HullMapByteCount(b3HullMap *map) {
     return byteCount;
 }
 
-b3HullData *c.b3CloneAndTransformHull(const b3HullData *original, b3Transform transform, b3Vec3 scale) {
+b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform transform, b3Vec3 scale) {
     if (original == NULL || b3IsValidHull(original) == false) {
         return NULL;
     }
@@ -2363,7 +2383,7 @@ b3HullData *c.b3CloneAndTransformHull(const b3HullData *original, b3Transform tr
     return hull;
 }
 
-void c.b3DestroyHull(b3HullData *hull) {
+void b3DestroyHull(b3HullData *hull) {
     if (hull == NULL) {
         return;
     }
@@ -2371,7 +2391,7 @@ void c.b3DestroyHull(b3HullData *hull) {
     b3Free(hull, hull.byteCount);
 }
 
-b3MassData c.b3ComputeHullMass(const b3HullData *shape, float density) {
+b3MassData b3ComputeHullMass(const b3HullData *shape, float density) {
     b3MassData out;
     out.mass = density * shape.volume;
     out.center = shape.center;
@@ -2381,17 +2401,17 @@ b3MassData c.b3ComputeHullMass(const b3HullData *shape, float density) {
     return out;
 }
 
-b3AABB c.b3ComputeHullAABB(const b3HullData *shape, b3Transform transform) {
+b3AABB b3ComputeHullAABB(const b3HullData *shape, b3Transform transform) {
     return b3AABB_Transform(transform, shape.aabb);
 }
 
-b3AABB c.b3ComputeSweptHullAABB(const b3HullData *shape, b3Transform xf1, b3Transform xf2) {
+b3AABB b3ComputeSweptHullAABB(const b3HullData *shape, b3Transform xf1, b3Transform xf2) {
     b3AABB aabb1 = b3AABB_Transform(xf1, shape.aabb);
     b3AABB aabb2 = b3AABB_Transform(xf2, shape.aabb);
     return b3AABB_Union(aabb1, aabb2);
 }
 
-bool c.b3OverlapHull(const b3HullData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapHull(const b3HullData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
     const b3Vec3 *points = b3GetHullPoints(shape);
 
     b3DistanceInput input;
@@ -2405,7 +2425,7 @@ bool c.b3OverlapHull(const b3HullData *shape, b3Transform shapeTransform, const 
     return output.distance < B3_OVERLAP_SLOP;
 }
 
-b3CastOutput c.b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input) {
+b3CastOutput b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input) {
     B3_ASSERT(b3IsValidRay(input));
     b3CastOutput output = {0};
 
@@ -2458,7 +2478,7 @@ b3CastOutput c.b3RayCastHull(const b3HullData *shape, const b3RayCastInput *inpu
     return output;
 }
 
-b3CastOutput c.b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *input) {
+b3CastOutput b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *input) {
     const b3Vec3 *points = b3GetHullPoints(shape);
 
     b3ShapeCastPairInput pairInput;
@@ -2473,7 +2493,7 @@ b3CastOutput c.b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *
     return output;
 }
 
-int c.b3CollideMoverAndHull(b3PlaneResult *result, const b3HullData *shape, const b3Capsule *mover) {
+int b3CollideMoverAndHull(b3PlaneResult *result, const b3HullData *shape, const b3Capsule *mover) {
     const b3Vec3 *points = b3GetHullPoints(shape);
     b3DistanceInput distanceInput;
     distanceInput.proxyA = (b3ShapeProxy){ points, shape.vertexCount, 0.0f };
@@ -2503,7 +2523,7 @@ int c.b3CollideMoverAndHull(b3PlaneResult *result, const b3HullData *shape, cons
     return 0;
 }
 
-b3ShapeExtent c.b3ComputeHullExtent(const b3HullData *hull, b3Vec3 origin) {
+b3ShapeExtent b3ComputeHullExtent(const b3HullData *hull, b3Vec3 origin) {
     const b3Vec3 *points = b3GetHullPoints(hull);
 
     b3ShapeExtent extent;
@@ -2517,7 +2537,7 @@ b3ShapeExtent c.b3ComputeHullExtent(const b3HullData *hull, b3Vec3 origin) {
     return extent;
 }
 
-float c.b3ComputeHullProjectedArea(const b3HullData *hull, b3Vec3 direction) {
+float b3ComputeHullProjectedArea(const b3HullData *hull, b3Vec3 direction) {
     float area = 0.0f;
 
     int faceCount = hull.faceCount;
@@ -2603,7 +2623,7 @@ static const b3BoxHull s_box_hull = {
         },
 };
 
-b3BoxHull c.b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform transform) {
+b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform transform) {
     B3_ASSERT(b3IsValidTransform(transform));
 
     b3BoxHull boxHull = s_box_hull;
@@ -2701,20 +2721,20 @@ b3BoxHull c.b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform t
     return boxHull;
 }
 
-b3BoxHull c.b3MakeCubeHull(float halfWidth) {
+b3BoxHull b3MakeCubeHull(float halfWidth) {
     return b3MakeBoxHull(halfWidth, halfWidth, halfWidth);
 }
 
-b3BoxHull c.b3MakeOffsetBoxHull(float hx, float hy, float hz, b3Vec3 offset) {
+b3BoxHull b3MakeOffsetBoxHull(float hx, float hy, float hz, b3Vec3 offset) {
     b3Transform transform = { .p = offset, .q = b3Quat_identity };
     return b3MakeTransformedBoxHull(hx, hy, hz, transform);
 }
 
-b3BoxHull c.b3MakeBoxHull(float hx, float hy, float hz) {
+b3BoxHull b3MakeBoxHull(float hx, float hy, float hz) {
     return b3MakeTransformedBoxHull(hx, hy, hz, b3Transform_identity);
 }
 
-void c.b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, float minHalfWidth) {
+void b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, float minHalfWidth) {
     B3_ASSERT(b3IsValidFloat(minHalfWidth) && minHalfWidth > 0.0f);
 
     b3Quat q = transform.q;
@@ -2762,7 +2782,7 @@ void c.b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, 
 }
 
 // todo use new hull scaling technique
-b3BoxHull c.b3MakeScaledBoxHull(b3Vec3 halfWidths, b3Transform transform, b3Vec3 postScale) {
+b3BoxHull b3MakeScaledBoxHull(b3Vec3 halfWidths, b3Transform transform, b3Vec3 postScale) {
     B3_ASSERT(b3IsValidTransform(transform));
 
     b3Vec3 h = halfWidths;
@@ -2779,7 +2799,7 @@ static inline float cross2_d(b3Vec2 a, b3Vec2 b, b3Vec2 cv) {
 }
 
 // Iteratively remove the vertices contributing the least area.
-int c.b3SimplifyHull2D(b3Point2D *hull, int count1, int target) {
+int b3SimplifyHull2D(b3Point2D *hull, int count1, int target) {
     B3_ASSERT(target >= 3);
 
     if (count1 <= 3) {
@@ -2881,13 +2901,13 @@ static int merge_exact2_d(b3Point2D *pts, int count1) {
 
 // Andrew's monotone chain convex hull algorithm
 // hull must have space for 2 * count1 points
-int c.b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
+int b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
     if (count <= 0) {
         return 0;
     }
 
-#define LESS( i, j ) is_point2_d_less( pts + (int)( i ), pts + (int)( j ) )
-#define SWAP( i, j )                                                                                                   \
+#define POINT2_LESS( i, j ) is_point2_d_less( pts + (int)( i ), pts + (int)( j ) )
+#define POINT2_SWAP( i, j )                                                                                                   \
     do                                                                                                                 \
     {                                                                                                                  \
         b3Point2D swapPoint = pts[(int)( i )];                                                                         \
@@ -2896,10 +2916,8 @@ int c.b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
     }                                                                                                                  \
     while ( 0 )
 
-    QSORT(count, LESS, SWAP);
+    QSORT(count, POINT2_LESS, POINT2_SWAP);
 
-#undef LESS
-#undef SWAP
 
     int count1;
     if (flags & b3_hull2DExactMerge) {
@@ -2965,8 +2983,8 @@ int c.b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
     B3_VALIDATE(count2 <= count1);
 
     if (flags & b3_hull2DIndexOrder) {
-#define LESS( i, j ) ( hull[(int)( i )].originalIndex < hull[(int)( j )].originalIndex )
-#define SWAP( i, j )                                                                                                   \
+#define HULL_INDEX_LESS( i, j ) ( hull[(int)( i )].originalIndex < hull[(int)( j )].originalIndex )
+#define HULL_INDEX_SWAP( i, j )                                                                                                   \
     do                                                                                                                 \
     {                                                                                                                  \
         b3Point2D swapPoint = hull[(int)( i )];                                                                        \
@@ -2975,10 +2993,8 @@ int c.b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
     }                                                                                                                  \
     while ( 0 )
 
-        QSORT(count2, LESS, SWAP);
+        QSORT(count2, HULL_INDEX_LESS, HULL_INDEX_SWAP);
 
-#undef LESS
-#undef SWAP
     }
 
     return count2;

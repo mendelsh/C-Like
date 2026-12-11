@@ -7,21 +7,120 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/dynamic_tree.h"
 
-#include "src/aabb.h"
 #include "src/algorithm.h"
 #include "src/core.h"
 #include "src/platform.h"
-#include "src/simd.h"
 
-#include "box3d/collision.h"
 #include "box3d/constants.h"
-#include "box3d/math_functions.h"
 
 #include <float.h>
 #include <stdio.h>
 #include <string.h>
+
+// --- from src/dynamic_tree.h: its types, inline functions and macros ---
+
+#define B3_TREE_STACK_SIZE 512
+
+// Used to mark a node as being moved such that pairs need to be generated and the tree
+// may need to be rebuilt. This mark comes from a few sources:
+// - updating the transform and AABB in the solver from movement
+// - a joint disabling collision
+// - creating a proxy
+// - setting the transform on a body
+
+#define B3_MOVED_NODE ( 1u << 30 )
+#define B3_LEAF_NODE ( 1u << 31 )
+#define B3_NODE_INDEX_MASK ( 0xFFFFFFFFu & ~( B3_MOVED_NODE | B3_LEAF_NODE ) )
+
+// Used to indicate empty nodes. It also passes as a leaf so that internal node
+// processing will naturally skip it.
+#define B3_EMPTY_NODE ( B3_NODE_INDEX_MASK | B3_LEAF_NODE )
+
+#define B3_ROOT_NODE 0
+
+inline bool b3IsLeaf(const b3TreeNode *node) {
+    return (node.flagIndex & B3_LEAF_NODE) == B3_LEAF_NODE;
+}
+
+inline bool b3IsNodeMoved(const b3TreeNode *node) {
+    return (node.flagIndex & B3_MOVED_NODE) == B3_MOVED_NODE;
+}
+
+inline bool b3IsEmptyNode(const b3TreeNode *node) {
+    return node.flagIndex == B3_EMPTY_NODE;
+}
+
+inline int b3GetLeftChild(const b3TreeNode *node) {
+    return (int)(node.flagIndex & B3_NODE_INDEX_MASK);
+}
+
+inline int b3GetProxyId(const b3TreeNode *node) {
+    return (int)(node.flagIndex & B3_NODE_INDEX_MASK);
+}
+
+inline int b3GetRootPair(const b3TreeNode *nodes) {
+    const b3TreeNode *root = nodes + B3_ROOT_NODE;
+    return b3IsLeaf(root) ? B3_ROOT_NODE : b3GetLeftChild(root);
+}
+
+inline b3TreeNode b3MakeEmptyNode(void) {
+    return (b3TreeNode){
+        .aabb = {
+                .lowerBound = { INFINITY, INFINITY, INFINITY },
+                .upperBound = { -INFINITY, -INFINITY, -INFINITY },
+            },
+        .flagIndex = B3_EMPTY_NODE,
+        .height = 0,
+    };
+}
+
+typedef struct b3TreeView {
+    const b3TreeNode *nodes;
+    const b3TreeProxy *proxies;
+} b3TreeView;
+
+inline b3TreeView b3MakeTreeView(const b3DynamicTree *tree) {
+    b3TreeView view = {
+        .nodes = tree.nodes,
+        .proxies = tree.proxies,
+    };
+    return view;
+}
+
+b3TreeStats b3TreeView_Query(const b3TreeView *view, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+                              b3TreeQueryCallbackFcn *callback, void *context);
+b3TreeStats b3TreeView_QueryClosest(const b3TreeView *view, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
+                                     b3TreeQueryClosestCallbackFcn *callback, void *context, float *minDistanceSqr);
+b3TreeStats b3TreeView_RayCast(const b3TreeView *view, const b3RayCastInput *input, uint64_t maskBits, bool requireAllBits,
+                                b3TreeRayCastCallbackFcn *callback, void *context);
+b3TreeStats b3TreeView_BoxCast(const b3TreeView *view, const b3BoxCastInput *input, uint64_t maskBits, bool requireAllBits,
+                                b3TreeBoxCastCallbackFcn *callback, void *context);
+
+inline bool b3HasTreeMoved(const b3DynamicTree *tree) {
+    return b3IsNodeMoved(tree.nodes + B3_ROOT_NODE);
+}
+
+inline bool b3NeedsRebuild(const b3DynamicTree *tree) {
+    return b3IsNodeMoved(tree.nodes + B3_ROOT_NODE) || tree.dfsOrdered == false;
+}
+
+int b3CreateTreeProxyInternal(b3DynamicTree *tree, b3AABB aabb, uint64_t categoryBits, uint64_t userData, bool markMoved);
+void b3DynamicTree_MoveProxyInternal(b3DynamicTree *tree, int proxyId, b3AABB aabb, bool markMoved);
+
+void b3DynamicTree_MarkProxyMovedSerial(b3DynamicTree *tree, int proxyId);
+void b3DynamicTree_MarkProxyMoved(b3DynamicTree *tree, int proxyId, b3AABB aabb);
+void b3DynamicTree_ClearMoved(b3DynamicTree *tree);
+b3TreeStats b3DynamicTree_QueryRelaxed(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+                                        b3TreeQueryCallbackFcn *callback, void *context);
+b3TreeStats b3DynamicTree_RayCastRelaxed(const b3DynamicTree *tree, const b3RayCastInput *input, uint64_t maskBits,
+                                          bool requireAllBits, b3TreeRayCastCallbackFcn *callback, void *context);
+b3TreeStats b3DynamicTree_BoxCastRelaxed(const b3DynamicTree *tree, const b3BoxCastInput *input, uint64_t maskBits,
+                                          bool requireAllBits, b3TreeBoxCastCallbackFcn *callback, void *context);
+int b3DynamicTree_GatherMovedProxies(const b3DynamicTree *tree, int *proxyIds);
+void b3DynamicTree_Refit(b3DynamicTree *tree);
+
+// --- (src/dynamic_tree.h ends) ---
 
 _Static_assert(B3_ROOT_NODE == 0, "bad root");
 _Static_assert(sizeof(b3TreeNode) == 32, "expected size");
@@ -66,7 +165,7 @@ static void free_pair(b3DynamicTree *tree, int pair) {
     tree.pairFreeList = pair;
 }
 
-b3DynamicTree c.b3DynamicTree_Create(int proxyCapacity) {
+b3DynamicTree b3DynamicTree_Create(int proxyCapacity) {
     int capacity = b3MaxInt(proxyCapacity, 16);
 
     // Intentionally _not_ initialized with brace initialization, which can leave
@@ -119,7 +218,7 @@ b3DynamicTree c.b3DynamicTree_Create(int proxyCapacity) {
     return tree;
 }
 
-void c.b3DynamicTree_Destroy(b3DynamicTree *tree) {
+void b3DynamicTree_Destroy(b3DynamicTree *tree) {
     b3Free(tree.nodes, tree.nodeCapacity * sizeof(b3TreeNode));
     b3Free(tree.parents, tree.nodeCapacity * sizeof(int32_t));
     b3Free(tree.proxies, tree.proxyCapacity * sizeof(b3TreeProxy));
@@ -520,7 +619,7 @@ static void remove_leaf(b3DynamicTree *tree, int proxyId) {
 
 // Create a proxy in the tree as a leaf node. We return the index of the node instead of a pointer so that we can grow
 // the node pool.
-int c.b3CreateTreeProxyInternal(b3DynamicTree *tree, b3AABB aabb, uint64_t categoryBits, uint64_t userData, bool markMoved) {
+int b3CreateTreeProxyInternal(b3DynamicTree *tree, b3AABB aabb, uint64_t categoryBits, uint64_t userData, bool markMoved) {
     B3_VALIDATE(b3IsValidAABB(aabb));
 
     int proxyId = allocate_proxy(tree);
@@ -535,22 +634,22 @@ int c.b3CreateTreeProxyInternal(b3DynamicTree *tree, b3AABB aabb, uint64_t categ
     return proxyId;
 }
 
-int c.b3DynamicTree_CreateProxy(b3DynamicTree *tree, b3AABB aabb, uint64_t categoryBits, uint64_t userData) {
+int b3DynamicTree_CreateProxy(b3DynamicTree *tree, b3AABB aabb, uint64_t categoryBits, uint64_t userData) {
     return b3CreateTreeProxyInternal(tree, aabb, categoryBits, userData, false);
 }
 
-void c.b3DynamicTree_DestroyProxy(b3DynamicTree *tree, int proxyId) {
+void b3DynamicTree_DestroyProxy(b3DynamicTree *tree, int proxyId) {
     B3_ASSERT(0 <= proxyId && proxyId < tree.proxyCapacity);
 
     remove_leaf(tree, proxyId);
     free_proxy(tree, proxyId);
 }
 
-int c.b3DynamicTree_GetProxyCount(const b3DynamicTree *tree) {
+int b3DynamicTree_GetProxyCount(const b3DynamicTree *tree) {
     return tree.proxyCount;
 }
 
-void c.b3DynamicTree_MoveProxyInternal(b3DynamicTree *tree, int proxyId, b3AABB aabb, bool markMoved) {
+void b3DynamicTree_MoveProxyInternal(b3DynamicTree *tree, int proxyId, b3AABB aabb, bool markMoved) {
     B3_VALIDATE(b3IsValidAABB(aabb));
     B3_VALIDATE(aabb.upperBound.x - aabb.lowerBound.x < B3_HUGE);
     B3_VALIDATE(aabb.upperBound.y - aabb.lowerBound.y < B3_HUGE);
@@ -563,11 +662,11 @@ void c.b3DynamicTree_MoveProxyInternal(b3DynamicTree *tree, int proxyId, b3AABB 
     insert_leaf(tree, aabb, proxyId, markMoved, shouldRotate);
 }
 
-void c.b3DynamicTree_MoveProxy(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
+void b3DynamicTree_MoveProxy(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
     b3DynamicTree_MoveProxyInternal(tree, proxyId, aabb, false);
 }
 
-void c.b3DynamicTree_EnlargeProxy(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
+void b3DynamicTree_EnlargeProxy(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
     B3_VALIDATE(b3IsValidAABB(aabb));
     B3_VALIDATE(aabb.upperBound.x - aabb.lowerBound.x < B3_HUGE);
     B3_VALIDATE(aabb.upperBound.y - aabb.lowerBound.y < B3_HUGE);
@@ -615,17 +714,17 @@ void c.b3DynamicTree_EnlargeProxy(b3DynamicTree *tree, int proxyId, b3AABB aabb)
     }
 }
 
-void c.b3DynamicTree_SetCategoryBits(b3DynamicTree *tree, int proxyId, uint64_t categoryBits) {
+void b3DynamicTree_SetCategoryBits(b3DynamicTree *tree, int proxyId, uint64_t categoryBits) {
     B3_ASSERT(0 <= proxyId && proxyId < tree.proxyCapacity);
     tree.proxies[proxyId].categoryBits = categoryBits;
 }
 
-uint64_t c.b3DynamicTree_GetCategoryBits(b3DynamicTree *tree, int proxyId) {
+uint64_t b3DynamicTree_GetCategoryBits(b3DynamicTree *tree, int proxyId) {
     B3_ASSERT(0 <= proxyId && proxyId < tree.proxyCapacity);
     return tree.proxies[proxyId].categoryBits;
 }
 
-int c.b3DynamicTree_GetHeight(const b3DynamicTree *tree) {
+int b3DynamicTree_GetHeight(const b3DynamicTree *tree) {
     return get_node_height(tree.nodes + B3_ROOT_NODE);
 }
 
@@ -634,7 +733,7 @@ int c.b3DynamicTree_GetHeight(const b3DynamicTree *tree) {
 // to minimize the area of all non-root internal nodes. Divide this
 // by the root area to make the metric non-dimensional.
 // So this becomes a meaningful measure of tree quality.
-float c.b3DynamicTree_GetAreaRatio(const b3DynamicTree *tree) {
+float b3DynamicTree_GetAreaRatio(const b3DynamicTree *tree) {
     if (tree.proxyCount == 0) {
         return 0.0f;
     }
@@ -657,7 +756,7 @@ float c.b3DynamicTree_GetAreaRatio(const b3DynamicTree *tree) {
     return internalArea / rootArea;
 }
 
-b3AABB c.b3DynamicTree_GetRootBounds(const b3DynamicTree *tree) {
+b3AABB b3DynamicTree_GetRootBounds(const b3DynamicTree *tree) {
     if (tree.proxyCount == 0) {
         return (b3AABB){ b3Vec3_zero, b3Vec3_zero };
     }
@@ -704,7 +803,7 @@ static int validate_subtree(const b3DynamicTree *tree, int nodeIndex, int *leafC
 
 #endif
 
-void c.b3DynamicTree_Validate(const b3DynamicTree *tree) {
+void b3DynamicTree_Validate(const b3DynamicTree *tree) {
 #if B3_ENABLE_VALIDATION
     B3_ASSERT(2 <= tree.nodeEnd && tree.nodeEnd <= tree.nodeCapacity);
     B3_ASSERT((tree.nodeEnd & 1) == 0);
@@ -749,7 +848,7 @@ void c.b3DynamicTree_Validate(const b3DynamicTree *tree) {
 #endif
 }
 
-void c.b3DynamicTree_ValidateNoMoved(const b3DynamicTree *tree) {
+void b3DynamicTree_ValidateNoMoved(const b3DynamicTree *tree) {
 #if B3_ENABLE_VALIDATION == 1
     const b3TreeNode *nodes = tree.nodes;
     int nodeEnd = tree.nodeEnd;
@@ -761,7 +860,7 @@ void c.b3DynamicTree_ValidateNoMoved(const b3DynamicTree *tree) {
 #endif
 }
 
-int c.b3DynamicTree_GetByteCount(const b3DynamicTree *tree) {
+int b3DynamicTree_GetByteCount(const b3DynamicTree *tree) {
     size_t size = sizeof(b3DynamicTree);
     size += tree.nodeCapacity * sizeof(b3TreeNode);
     size += tree.nodeCapacity * sizeof(int32_t);
@@ -1220,17 +1319,17 @@ static inline b3TreeStats query_dynamic_tree(const b3DynamicTree *tree, b3AABB a
     return query_tree_view(&view, aabb, maskBits, requireAllBits, callback, context, true, relaxedFlags);
 }
 
-b3TreeStats c.b3DynamicTree_Query(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3DynamicTree_Query(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
                                  b3TreeQueryCallbackFcn *callback, void *context) {
     return query_dynamic_tree(tree, aabb, maskBits, requireAllBits, callback, context, false);
 }
 
-b3TreeStats c.b3DynamicTree_QueryRelaxed(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3DynamicTree_QueryRelaxed(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
                                         b3TreeQueryCallbackFcn *callback, void *context) {
     return query_dynamic_tree(tree, aabb, maskBits, requireAllBits, callback, context, true);
 }
 
-b3TreeStats c.b3DynamicTree_QueryClosest(const b3DynamicTree *tree, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3DynamicTree_QueryClosest(const b3DynamicTree *tree, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
                                         b3TreeQueryClosestCallbackFcn *callback, void *context, float *minDistanceSqr) {
     if (tree.proxyCount == 0) {
         return (b3TreeStats){0};
@@ -1251,12 +1350,12 @@ static inline b3TreeStats ray_cast_dynamic_tree(const b3DynamicTree *tree, const
     return ray_cast_tree_view(&view, input, maskBits, requireAllBits, callback, context, true, relaxedFlags);
 }
 
-b3TreeStats c.b3DynamicTree_RayCast(const b3DynamicTree *tree, const b3RayCastInput *input, uint64_t maskBits,
+b3TreeStats b3DynamicTree_RayCast(const b3DynamicTree *tree, const b3RayCastInput *input, uint64_t maskBits,
                                    bool requireAllBits, b3TreeRayCastCallbackFcn *callback, void *context) {
     return ray_cast_dynamic_tree(tree, input, maskBits, requireAllBits, callback, context, false);
 }
 
-b3TreeStats c.b3DynamicTree_RayCastRelaxed(const b3DynamicTree *tree, const b3RayCastInput *input, uint64_t maskBits,
+b3TreeStats b3DynamicTree_RayCastRelaxed(const b3DynamicTree *tree, const b3RayCastInput *input, uint64_t maskBits,
                                           bool requireAllBits, b3TreeRayCastCallbackFcn *callback, void *context) {
     return ray_cast_dynamic_tree(tree, input, maskBits, requireAllBits, callback, context, true);
 }
@@ -1272,17 +1371,17 @@ static inline b3TreeStats box_cast_dynamic_tree(const b3DynamicTree *tree, const
     return box_cast_tree_view(&view, input, maskBits, requireAllBits, callback, context, true, relaxedFlags);
 }
 
-b3TreeStats c.b3DynamicTree_BoxCast(const b3DynamicTree *tree, const b3BoxCastInput *input, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3DynamicTree_BoxCast(const b3DynamicTree *tree, const b3BoxCastInput *input, uint64_t maskBits, bool requireAllBits,
                                    b3TreeBoxCastCallbackFcn *callback, void *context) {
     return box_cast_dynamic_tree(tree, input, maskBits, requireAllBits, callback, context, false);
 }
 
-b3TreeStats c.b3DynamicTree_BoxCastRelaxed(const b3DynamicTree *tree, const b3BoxCastInput *input, uint64_t maskBits,
+b3TreeStats b3DynamicTree_BoxCastRelaxed(const b3DynamicTree *tree, const b3BoxCastInput *input, uint64_t maskBits,
                                           bool requireAllBits, b3TreeBoxCastCallbackFcn *callback, void *context) {
     return box_cast_dynamic_tree(tree, input, maskBits, requireAllBits, callback, context, true);
 }
 
-b3TreeStats c.b3TreeView_Query(const b3TreeView *view, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3TreeView_Query(const b3TreeView *view, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
                               b3TreeQueryCallbackFcn *callback, void *context) {
     if (view.proxies == NULL) {
         return query_tree_view(view, aabb, maskBits, requireAllBits, callback, context, false, false);
@@ -1291,7 +1390,7 @@ b3TreeStats c.b3TreeView_Query(const b3TreeView *view, b3AABB aabb, uint64_t mas
     return query_tree_view(view, aabb, maskBits, requireAllBits, callback, context, true, false);
 }
 
-b3TreeStats c.b3TreeView_QueryClosest(const b3TreeView *view, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3TreeView_QueryClosest(const b3TreeView *view, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
                                      b3TreeQueryClosestCallbackFcn *callback, void *context, float *minDistanceSqr) {
     if (view.proxies == NULL) {
         return query_closest_tree_view(view, point, maskBits, requireAllBits, callback, context, minDistanceSqr, false);
@@ -1300,7 +1399,7 @@ b3TreeStats c.b3TreeView_QueryClosest(const b3TreeView *view, b3Vec3 point, uint
     return query_closest_tree_view(view, point, maskBits, requireAllBits, callback, context, minDistanceSqr, true);
 }
 
-b3TreeStats c.b3TreeView_RayCast(const b3TreeView *view, const b3RayCastInput *input, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3TreeView_RayCast(const b3TreeView *view, const b3RayCastInput *input, uint64_t maskBits, bool requireAllBits,
                                 b3TreeRayCastCallbackFcn *callback, void *context) {
     if (view.proxies == NULL) {
         return ray_cast_tree_view(view, input, maskBits, requireAllBits, callback, context, false, false);
@@ -1309,7 +1408,7 @@ b3TreeStats c.b3TreeView_RayCast(const b3TreeView *view, const b3RayCastInput *i
     return ray_cast_tree_view(view, input, maskBits, requireAllBits, callback, context, true, false);
 }
 
-b3TreeStats c.b3TreeView_BoxCast(const b3TreeView *view, const b3BoxCastInput *input, uint64_t maskBits, bool requireAllBits,
+b3TreeStats b3TreeView_BoxCast(const b3TreeView *view, const b3BoxCastInput *input, uint64_t maskBits, bool requireAllBits,
                                 b3TreeBoxCastCallbackFcn *callback, void *context) {
     if (view.proxies == NULL) {
         return box_cast_tree_view(view, input, maskBits, requireAllBits, callback, context, false, false);
@@ -1450,7 +1549,7 @@ static int partition_mid(int *indices, b3Vec3 *centers, int count) {
 
 #else
 
-#define B3_BIN_COUNT 8
+// (B3_BIN_COUNT: mesh.c-l's, the same 8)
 
 typedef struct b3TreeBin {
     b3AABB aabb;
@@ -1793,7 +1892,7 @@ static void build_tree(b3DynamicTree *tree, int leafCount) {
 // Rebuild the stale parts of the tree. The entire tree is put into DFS order. This makes
 // refitting much faster. This is done async with threading, so the cost is hidden.
 // Not safe to access tree during this operation.
-int c.b3DynamicTree_Rebuild(b3DynamicTree *tree, bool fullBuild) {
+int b3DynamicTree_Rebuild(b3DynamicTree *tree, bool fullBuild) {
     int proxyCount = tree.proxyCount;
     if (proxyCount == 0) {
         return 0;
@@ -1907,7 +2006,7 @@ int c.b3DynamicTree_Rebuild(b3DynamicTree *tree, bool fullBuild) {
 }
 
 // Set the moved flag on the ancestors of the proxy. Serial use case.
-void c.b3DynamicTree_MarkProxyMovedSerial(b3DynamicTree *tree, int proxyId) {
+void b3DynamicTree_MarkProxyMovedSerial(b3DynamicTree *tree, int proxyId) {
     B3_VALIDATE(0 <= proxyId && proxyId < tree.proxyCapacity);
 
     b3TreeNode *nodes = tree.nodes;
@@ -1924,7 +2023,7 @@ void c.b3DynamicTree_MarkProxyMovedSerial(b3DynamicTree *tree, int proxyId) {
 }
 
 // Update a proxy AABB and flag the ancestors as moved. Thread-safe using atomics.
-void c.b3DynamicTree_MarkProxyMoved(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
+void b3DynamicTree_MarkProxyMoved(b3DynamicTree *tree, int proxyId, b3AABB aabb) {
     B3_VALIDATE(0 <= proxyId && proxyId < tree.proxyCapacity);
 
     b3TreeNode *nodes = tree.nodes;
@@ -1961,7 +2060,7 @@ void c.b3DynamicTree_MarkProxyMoved(b3DynamicTree *tree, int proxyId, b3AABB aab
 }
 
 // Clear the moved flags from the entire tree.
-void c.b3DynamicTree_ClearMoved(b3DynamicTree *tree) {
+void b3DynamicTree_ClearMoved(b3DynamicTree *tree) {
     b3TreeNode *nodes = tree.nodes;
 
     b3TreeNode *root = nodes + B3_ROOT_NODE;
@@ -1997,7 +2096,7 @@ void c.b3DynamicTree_ClearMoved(b3DynamicTree *tree) {
     }
 }
 
-int c.b3DynamicTree_GatherMovedProxies(const b3DynamicTree *tree, int *proxyIds) {
+int b3DynamicTree_GatherMovedProxies(const b3DynamicTree *tree, int *proxyIds) {
     const b3TreeNode *nodes = tree.nodes;
     const b3TreeNode *root = nodes + B3_ROOT_NODE;
     if (b3IsNodeMoved(root) == false) {
@@ -2078,7 +2177,7 @@ static void refit_subtree(b3TreeNode *nodes, int rootIndex) {
     }
 }
 
-void c.b3DynamicTree_Refit(b3DynamicTree *tree) {
+void b3DynamicTree_Refit(b3DynamicTree *tree) {
     if (b3HasTreeMoved(tree) == false) {
         return;
     }
@@ -2135,7 +2234,7 @@ static FILE *open_tree_file(const char *fileName, const char *mode) {
     return file;
 }
 
-void c.b3DynamicTree_Save(const b3DynamicTree *tree, const char *fileName) {
+void b3DynamicTree_Save(const b3DynamicTree *tree, const char *fileName) {
     if (tree.nodes == NULL || tree.parents == NULL || tree.proxies == NULL) {
         return;
     }
@@ -2176,7 +2275,7 @@ void c.b3DynamicTree_Save(const b3DynamicTree *tree, const char *fileName) {
     fclose(file);
 }
 
-b3DynamicTree c.b3DynamicTree_Load(const char *fileName, float scale) {
+b3DynamicTree b3DynamicTree_Load(const char *fileName, float scale) {
     b3DynamicTree tree = {0};
 
     FILE *file = open_tree_file(fileName, "rb");

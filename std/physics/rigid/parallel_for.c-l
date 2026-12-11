@@ -7,15 +7,54 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/parallel_for.h"
 
 #include "src/core.h"
-#include "src/physics_world.h"
 #include "src/platform.h"
-#include "src/solver.h"
 
 #include "box3d/base.h"
 #include "box3d/constants.h"
+
+// --- from src/parallel_for.h: its types, inline functions and macros ---
+
+#include "src/core.h"
+
+// todo rename files to task.c and task.h
+
+
+// Callback invoked by a staged parallel-for to process a range of items. May be called
+// multiple times per worker: work is divided into blocks that workers claim
+// atomically, so a worker that finishes early picks up the next unclaimed
+// block instead of sitting idle. workerIndex is the worker identity and is
+// stable across all invocations from the same worker, so it is safe to use as
+// an index into per-worker state (e.g. world->taskContexts.data + workerIndex).
+typedef void b3ParallelForCallback(int startIndex, int endIndex, int workerIndex, void *context);
+
+typedef struct b3ParallelForShared {
+    b3AtomicInt nextBlock;
+    int blockCount;
+    int blockSize;
+    int itemCount;
+    b3ParallelForCallback *callback;
+    void *context;
+} b3ParallelForShared;
+
+typedef struct b3ParallelForTask {
+    b3ParallelForShared *shared;
+    int workerIndex;
+} b3ParallelForTask;
+
+void b3ResetTaskBatch(b3StepContext *stepContext);
+void b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context);
+void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context);
+
+// Divide [0, itemCount) into blocks and add up to world->workerCount tasks to the current
+// batch. Each task loops, atomically claiming the next unclaimed block until the range is
+// drained. minRange is the minimum block size. Block size grows once itemCount exceeds
+// 32 * workerCount * minRange so block count stays bounded.
+void b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *callback, int itemCount, int minRange,
+                         void *context);
+
+// --- (src/parallel_for.h ends) ---
 
 static void run_step_task(void *taskContext) {
     b3StepTask *task = taskContext;
@@ -35,13 +74,13 @@ static void run_step_task(void *taskContext) {
     }
 }
 
-void c.b3ResetTaskBatch(b3StepContext *stepContext) {
+void b3ResetTaskBatch(b3StepContext *stepContext) {
     stepContext.batchTaskBase = 1;
     stepContext.batchTaskCount = 0;
     stepContext.joinTree = false;
 }
 
-void c.b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
+void b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
     int index = stepContext.batchTaskBase + stepContext.batchTaskCount;
     B3_ASSERT(1 <= index && index < B3_STEP_TASK_CAPACITY);
 
@@ -61,7 +100,7 @@ void c.b3AddTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fc
     stepContext.taskCount += 1;
 }
 
-void c.b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
+void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCallback *fcn, void *context) {
     B3_ASSERT(stepContext.treeStaged == false);
 
     b3StepTask *stepTask = stepContext.stepTasks + 0;
@@ -108,7 +147,7 @@ static void parallel_for_trampoline(void *taskContext) {
     }
 }
 
-void c.b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *callback, int itemCount, int minRange,
+void b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *callback, int itemCount, int minRange,
                          void *context) {
     if (itemCount <= 0) {
         return;

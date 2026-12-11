@@ -20,13 +20,75 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/constraint_graph.h"
 #include "src/bitset.h"
-#include "src/body.h"
-#include "src/contact.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
 #include <string.h>
+
+// --- from src/constraint_graph.h: its types, inline functions and macros ---
+
+#include "src/bitset.h"
+#include "box3d/constants.h"
+
+
+// This holds constraints that cannot fit the graph color limit. This happens when a single dynamic body
+// is touching many other bodies.
+#define B3_OVERFLOW_INDEX ( B3_GRAPH_COLOR_COUNT - 1 )
+
+// This keeps constraints involving two dynamic bodies at a lower solver priority than constraints
+// involving a dynamic and static bodies. This reduces tunneling due to push through.
+#define B3_DYNAMIC_COLOR_COUNT ( B3_GRAPH_COLOR_COUNT - 4 )
+
+// todo optimize mesh contact constraints
+// They can be lumped with convex contacts and I can use the bitset event to re-link if the manifold count increases
+// Could also create a group for two wide manifolds and use bitset event
+// This could create ping-pong jitter so may need to pin to high water mark or introduce hysteresis somehow
+//
+// Dirk has the idea to do graph coloring based on manifolds. This suggests mesh contact will have manifolds
+// in multiple graph colors. So each manifold with have a color and local index.
+// Some concerns about this:
+// - manifolds don't have a strong identity, would this affect stability/jitter?
+// - this creates a lot of static graph colors and can overflow
+
+typedef struct b3GraphColor {
+    // This bitset is indexed by bodyId so this is over-sized to encompass static bodies
+    // however I never traverse these bits or use the bit count for anything
+    // This bitset is unused on the overflow color.
+    b3BitSet bodySet;
+
+    // cache friendly arrays
+    b3DynamicArray_b3JointSim jointSims;
+
+    b3DynamicArray_int convexContacts;
+    b3DynamicArray_b3ContactSpec contacts;
+
+    // These are used for convex contacts
+    void *wideConstraints;
+    int wideConstraintCount;
+
+    void *wideMeshConstraints;
+    int *wideMeshManifoldStarts;
+    int wideMeshConstraintCount;
+
+    // These are used for mesh and overflow contacts
+    struct b3ManifoldConstraint *manifoldConstraints;
+    struct b3ContactConstraint *contactConstraints;
+} b3GraphColor;
+
+typedef struct b3ConstraintGraph {
+    // including overflow at the end
+    b3GraphColor colors[B3_GRAPH_COLOR_COUNT];
+} b3ConstraintGraph;
+
+void b3CreateGraph(b3ConstraintGraph *graph, int bodyCapacity);
+void b3DestroyGraph(b3ConstraintGraph *graph);
+
+void b3AddContactToGraph(b3World *world, b3Contact *contact);
+void b3RemoveContactFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex, bool meshContact);
+
+b3JointSim *b3CreateJointInGraph(b3World *world, b3Joint *joint);
+void b3AddJointToGraph(b3World *world, b3JointSim *jointSim, b3Joint *joint);
+void b3RemoveJointFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex);
+
+// --- (src/constraint_graph.h ends) ---
 
 static {
 
@@ -74,12 +136,12 @@ static {
 
 }
 
-b3HexColor c.b3GetGraphColor(int index) {
+b3HexColor b3GetGraphColor(int index) {
     B3_ASSERT(0 <= index && index < B3_GRAPH_COLOR_COUNT);
     return graph_colors[index];
 }
 
-void c.b3CreateGraph(b3ConstraintGraph *graph, int bodyCapacity) {
+void b3CreateGraph(b3ConstraintGraph *graph, int bodyCapacity) {
     _Static_assert(B3_GRAPH_COLOR_COUNT >= 2, "must have at least two constraint graph colors");
     _Static_assert(B3_OVERFLOW_INDEX == B3_GRAPH_COLOR_COUNT - 1, "bad over flow index");
     *graph = (b3ConstraintGraph){0};
@@ -92,7 +154,7 @@ void c.b3CreateGraph(b3ConstraintGraph *graph, int bodyCapacity) {
     }
 }
 
-void c.b3DestroyGraph(b3ConstraintGraph *graph) {
+void b3DestroyGraph(b3ConstraintGraph *graph) {
     for (int i = 0; i < B3_GRAPH_COLOR_COUNT; ++i) {
         b3GraphColor *color = &graph.colors[i];
         B3_ASSERT(i != B3_OVERFLOW_INDEX || color.bodySet.bits == NULL);   // (the overflow color has none)
@@ -104,7 +166,7 @@ void c.b3DestroyGraph(b3ConstraintGraph *graph) {
 }
 
 // A contact starts not touching; it's cloned into the graph once it is.
-void c.b3AddContactToGraph(b3World *world, b3Contact *contact) {
+void b3AddContactToGraph(b3World *world, b3Contact *contact) {
     B3_ASSERT(contact.manifoldCount > 0);
     B3_ASSERT(contact.flags & b3_contactTouchingFlag);
     b3ConstraintGraph *graph = &world.constraintGraph;
@@ -131,7 +193,7 @@ void c.b3AddContactToGraph(b3World *world, b3Contact *contact) {
     }
 }
 
-void c.b3RemoveContactFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex,
+void b3RemoveContactFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex,
                                 bool meshContact) {
     b3ConstraintGraph *graph = &world.constraintGraph;
     B3_ASSERT(0 <= colorIndex && colorIndex < B3_GRAPH_COLOR_COUNT);
@@ -166,7 +228,7 @@ void c.b3RemoveContactFromGraph(b3World *world, int bodyIdA, int bodyIdB, int co
     }
 }
 
-b3JointSim *c.b3CreateJointInGraph(b3World *world, b3Joint *joint) {
+b3JointSim *b3CreateJointInGraph(b3World *world, b3Joint *joint) {
     b3ConstraintGraph *graph = &world.constraintGraph;
     int bodyIdA = joint.edges[0].bodyId, bodyIdB = joint.edges[1].bodyId;
     b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
@@ -179,12 +241,12 @@ b3JointSim *c.b3CreateJointInGraph(b3World *world, b3Joint *joint) {
     return jointSim;
 }
 
-void c.b3AddJointToGraph(b3World *world, b3JointSim *jointSim, b3Joint *joint) {
-    b3JointSim *jointDst = c.b3CreateJointInGraph(world, joint);
+void b3AddJointToGraph(b3World *world, b3JointSim *jointSim, b3Joint *joint) {
+    b3JointSim *jointDst = b3CreateJointInGraph(world, joint);
     memcpy(jointDst, jointSim, sizeof(b3JointSim));
 }
 
-void c.b3RemoveJointFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex) {
+void b3RemoveJointFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex) {
     b3ConstraintGraph *graph = &world.constraintGraph;
     B3_ASSERT(0 <= colorIndex && colorIndex < B3_GRAPH_COLOR_COUNT);
     b3GraphColor *color = &graph.colors[colorIndex];

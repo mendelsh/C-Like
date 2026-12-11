@@ -145,9 +145,23 @@ static {
 // The typedefs for struct / union / enum names (see the top). After
 // module_renames (in a module the names are the C names).
 void tag_typedefs(program.Program *prog, program.File *f) {
+    // a declaration inside #if ... #endif: its typedef goes right before it
+    // (inside the same #if lines: the struct may be another branch's, or
+    // none), not with the others before all types
+    text.Token toks[..] = f.tokens;
+    size_t tok = 0;
+    int depth = 0;
     for (size_t i = 0; i < f.tree.kids.len; i++) {
         ast.Node *n = f.tree.kids[i];
-        if (n.kind == ast.DECL) decl_typedefs(prog, f, n, true);
+        for (; tok < n.first && tok < toks.len; tok++) {
+            if (toks[tok].kind != text.DIRECTIVE) continue;
+            str.Str w = toks[tok].text;
+            size_t c = 1;
+            while (c < w.len && (w[c] == ' ' || w[c] == '\t')) c++;
+            if (str.starts_with(w[c..], "if")) depth++;
+            else if (str.starts_with(w[c..], "endif") && depth > 0) depth--;
+        }
+        if (n.kind == ast.DECL) decl_typedefs(prog, f, n, depth == 0);
         else visit_tags(prog, f, n);
     }
 }

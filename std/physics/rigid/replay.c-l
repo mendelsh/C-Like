@@ -6,22 +6,269 @@
 #module rigid
 
 #import c
-#define _CRT_SECURE_NO_WARNINGS          // (MSVC: fopen, not fopen_s)
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "recording_c.h"               // (C: its maps; the op-list code)
+#include "recording_c.h"               // (C: its maps)
 
-#include "src/replay.h"
 
-#include "src/body.h"
-#include "src/physics_world.h"
-#include "src/world_snapshot.h"
 
-#include "box3d/box3d.h"
 
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+
+// --- from src/replay.h: its types, inline functions and macros ---
+
+#include <stdbool.h>
+#include <stdint.h>
+
+
+// A single recorded callback hit, used both as reader scratch during a query replay and as the
+// per-frame draw store. For collide-mover, one hit is one plane, with planeCount and userReturnB
+// replicated across a shape's planes so the replay walker can re-group and compare per shape.
+typedef struct b3RecRecordedHit {
+    b3ShapeId id;
+    b3Pos point;
+    b3Vec3 normal;
+    float fraction;
+    uint64_t userMaterialId;
+    int triangleIndex;
+    int childIndex;
+    b3PlaneResult plane; // collide-mover: this plane
+    int planeCount;      // collide-mover: planes in this hit's shape group (replicated)
+    float userReturnF;   // cast queries
+    bool userReturnB;    // overlap / collide-mover (per shape, replicated)
+} b3RecRecordedHit;
+
+// Recorded query kind, matching the public b3RecQueryType order.
+typedef enum b3RecQueryKind {
+    B3_RECQ_OVERLAP_AABB,
+    B3_RECQ_OVERLAP_SHAPE,
+    B3_RECQ_CAST_RAY,
+    B3_RECQ_CAST_SHAPE,
+    B3_RECQ_CAST_RAY_CLOSEST,
+    B3_RECQ_CAST_MOVER,
+    B3_RECQ_COLLIDE_MOVER,
+} b3RecQueryKind;
+
+// Per-frame draw record for one query call. Self-contained (no aliased pointers) so the player's
+// frameQueries array can grow with a plain memcpy. Geometry is origin relative except the overlap
+// AABB, which is world space in 3D.
+typedef struct b3RecDrawQuery {
+    int kind;
+    uint64_t key; // identity key (hash of caller id+name), 0 = untagged
+    b3QueryFilter filter;
+    b3AABB aabb;                                  // world-space bounds of the query, swept for casts
+    b3Vec3 proxyPoints[B3_MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
+    int proxyCount;
+    float proxyRadius;
+    b3Capsule mover; // cast/collide mover, origin relative
+    b3Pos origin;
+    b3Vec3 translation;
+    float castFraction;    // cast-mover result fraction
+    b3RayResult rayResult; // cast-ray-closest result
+    b3ShapeId shape;
+    int hitStart; // first hit in the player's frameHits store
+    int hitCount;
+} b3RecDrawQuery;
+
+// One slot in the preloaded geometry registry. Loaded from the trailing block before any
+// ops run.
+typedef struct b3RegistrySlot {
+    b3GeometryKind kind;
+    int byteCount;
+    uint8_t *bytes; // raw bytes from the file (always freed at teardown)
+} b3RegistrySlot;
+
+// This is used to simplify the scratch buffer lifetime. Names longer than this probably
+// indicate a bug.
+#define B3_MAX_NAME_LENGTH 256
+
+// Reader state threaded through the replay loop and all dispatch functions
+typedef struct b3RecReader {
+    const uint8_t *data;
+    int size;
+    int cursor;
+    b3WorldId replayWorldId;
+    bool ok;       // false on read overrun or id mismatch, fatal stop
+    bool diverged; // a StateHash failed, non-fatal
+
+    // Player that owns this reader, or NULL during a headless b3ValidateReplay. Body
+    // create/destroy and the bounds record fold back into it for the outliner and camera framing.
+    b3RecPlayer *owner;
+
+    // Scratch for per-triangle materials in shape defs (grown on demand, freed at teardown)
+    b3SurfaceMaterial *matScratch;
+    int matScratchCap;
+
+    // Scratch for string reads. Used by b3RecR_STR to pass names to b3BodyDef and b3ShapeDef.
+    char stringBuffers[4][B3_MAX_NAME_LENGTH + 1];
+    int nextString;
+
+    // Preloaded geometry registry
+    b3RegistrySlot *slots;
+    int slotCount;
+
+    // Preloaded query-tag table (key -> id, name), loaded with the registry. Resolves the caller id and
+    // label for the viewer. tagMap maps a key to its tag index for O(1) lookup; opaque, owned by the player.
+    b3RecTag *tags;
+    int tagCount;    // tags that loaded; a truncated tail loads fewer
+    int tagCapacity; // tags allocated, used to free the array
+    void *tagMap;
+
+    // Key from the QueryTag op preceding the next query, consumed by the next stash. 0 = untagged.
+    uint64_t pendingQueryKey;
+
+    // Scratch for recorded query hits; grown on demand, freed with the player.
+    b3RecRecordedHit *hits;
+    int hitCap;
+
+    // Scratch for a shape-proxy point cloud read from the stream. b3ShapeProxy holds the points
+    // behind a pointer, so a decoded proxy borrows this until the next proxy read or teardown.
+    b3Vec3 *proxyScratch;
+    int proxyScratchCap;
+} b3RecReader;
+
+// Stored snapshot for fast backward seek.
+typedef struct b3RecKeyframe {
+    uint8_t *image; // serialized world image at the end of this frame
+    int imageSize;
+    int imageCapacity; // allocation size (may exceed imageSize)
+    int frame;         // frame index this restores to
+    int cursor;        // op-stream cursor for the frame AFTER this one
+    int divergeFrame;  // divergeFrame state at capture
+    bool diverged;     // rdr.diverged state at capture
+
+    // Outliner body list as it stood at this frame, restored verbatim so ordinals are stable.
+    b3BodyId *bodyIds;
+    int bodyIdCount;
+} b3RecKeyframe;
+
+typedef struct b3RecPlayer {
+    uint8_t *data; // owned copy of recording bytes
+    int size;
+    int headerEnd;   // first byte of op stream (past header + snapshot blob)
+    int registryEnd; // end of op stream = start of registry block (or size)
+    float lengthScale;
+    float previousLengthScale;
+    int frame;
+    int frameCount;
+    float recordedDt;
+    int recordedSubStepCount;
+    int recordedWorkerCount; // worker count requested for the replay world
+    b3AABB bounds;           // accumulated world bounds, decoded from the trailing record
+    bool atEnd;
+    // Indicates all ops for the step have been consumed up to the world step op. The next sub-step
+    // will clear this and perform the world step.
+    bool atPreStep;
+    int divergeFrame; // first frame that diverged, -1 until then
+
+    // Outliner body list, indexed by creation ordinal. Holes (null ids) mark destroyed bodies so
+    // later ordinals never shift. Snapshotted into each keyframe and the frame-0 copy, not rebuilt
+    // from the world, so a stored selection survives backward seeks.
+    b3BodyId *bodyIds;
+    int bodyIdCount;
+    int bodyIdCap;
+    b3BodyId *frame0BodyIds;
+    int frame0BodyIdCount;
+
+    // Per-frame query store, reset at the top of each StepFrame and filled by the query dispatchers.
+    // Drawn by b3RecPlayer_DrawFrameQueries and inspected via the public GetFrameQuery API.
+    b3RecDrawQuery *frameQueries;
+    int frameQueryCount;
+    int frameQueryCap;
+    b3RecRecordedHit *frameHits;
+    int frameHitCount;
+    int frameHitCap;
+
+    // Host debug-shape callbacks applied to every world the player creates. The 3D
+    // sample renderer builds GPU meshes here, so a replay world without them draws
+    // nothing. Set once via b3RecPlayer_SetDebugShapeCallbacks; persisted so a world
+    // rebuilt under new callbacks keeps drawing.
+    b3CreateDebugShapeCallback *createDebugShape;
+    b3DestroyDebugShapeCallback *destroyDebugShape;
+    void *debugShapeContext;
+
+    b3RecReader rdr;
+
+    // Frame-0 restore image, points into the owned data copy. Restart and backward seek
+    // deserialize this in place so the replay world id stays stable.
+    const uint8_t *frame0Image;
+    int frame0Size;
+
+    // Keyframe ring
+    b3RecKeyframe *keyframes;
+    int keyframeCount;
+    int keyframeCapacity;
+    size_t keyframeBudget;
+    size_t keyframeBytes;
+    int keyframeMinInterval;
+    int keyframeInterval;
+    int lastKeyframeFrame;
+
+    // Pre-populated recording used by b3SerializeWorld during keyframe capture.
+    // Its registry mirrors rdr.slots so geometry ids stay stable.
+    b3Recording *keyframeRec;
+} b3RecPlayer;
+
+// Read primitives
+uint8_t b3RecR_U8(b3RecReader *rdr);
+uint16_t b3RecR_U16(b3RecReader *rdr);
+uint32_t b3RecR_U24(b3RecReader *rdr);
+uint32_t b3RecR_U32(b3RecReader *rdr);
+uint64_t b3RecR_U64(b3RecReader *rdr);
+int32_t b3RecR_I32(b3RecReader *rdr);
+float b3RecR_F32(b3RecReader *rdr);
+double b3RecR_F64(b3RecReader *rdr);
+bool b3RecR_BOOL(b3RecReader *rdr);
+b3Vec3 b3RecR_VEC3(b3RecReader *rdr);
+b3Quat b3RecR_QUAT(b3RecReader *rdr);
+b3Transform b3RecR_TRANSFORM(b3RecReader *rdr);
+b3Pos b3RecR_POSITION(b3RecReader *rdr);
+b3WorldTransform b3RecR_WORLDXF(b3RecReader *rdr);
+b3Matrix3 b3RecR_MATRIX3(b3RecReader *rdr);
+b3AABB b3RecR_AABB(b3RecReader *rdr);
+b3WorldId b3RecR_WORLDID(b3RecReader *rdr);
+b3BodyId b3RecR_BODYID(b3RecReader *rdr);
+b3ShapeId b3RecR_SHAPEID(b3RecReader *rdr);
+b3JointId b3RecR_JOINTID(b3RecReader *rdr);
+b3Sphere b3RecR_SPHERE(b3RecReader *rdr);
+b3Capsule b3RecR_CAPSULE(b3RecReader *rdr);
+uint32_t b3RecR_GEOMID(b3RecReader *rdr);
+b3Filter b3RecR_FILTER(b3RecReader *rdr);
+b3SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr);
+b3MassData b3RecR_MASSDATA(b3RecReader *rdr);
+const char *b3RecR_STR(b3RecReader *rdr);
+b3ExplosionDef b3RecR_EXPLOSIONDEF(b3RecReader *rdr);
+b3BodyDef b3RecR_BODYDEF(b3RecReader *rdr);
+b3ShapeDef b3RecR_SHAPEDEF(b3RecReader *rdr);
+b3ParallelJointDef b3RecR_PARALLELJOINTDEF(b3RecReader *rdr);
+b3MotionLockJointDef b3RecR_MOTIONLOCKJOINTDEF(b3RecReader *rdr);
+b3DistanceJointDef b3RecR_DISTANCEJOINTDEF(b3RecReader *rdr);
+b3FilterJointDef b3RecR_FILTERJOINTDEF(b3RecReader *rdr);
+b3MotorJointDef b3RecR_MOTORJOINTDEF(b3RecReader *rdr);
+b3PrismaticJointDef b3RecR_PRISMATICJOINTDEF(b3RecReader *rdr);
+b3RevoluteJointDef b3RecR_REVOLUTEJOINTDEF(b3RecReader *rdr);
+b3SphericalJointDef b3RecR_SPHERICALJOINTDEF(b3RecReader *rdr);
+b3WeldJointDef b3RecR_WELDJOINTDEF(b3RecReader *rdr);
+b3WheelJointDef b3RecR_WHEELJOINTDEF(b3RecReader *rdr);
+b3MoverJointDef b3RecR_MOVERJOINTDEF(b3RecReader *rdr);
+b3PogoJointDef b3RecR_POGOJOINTDEF(b3RecReader *rdr);
+b3TireJointDef b3RecR_TIREJOINTDEF(b3RecReader *rdr);
+b3QueryFilter b3RecR_QUERYFILTER(b3RecReader *rdr);
+b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr);
+b3TreeStats b3RecR_TREESTATS(b3RecReader *rdr);
+b3RayResult b3RecR_RAYRESULT(b3RecReader *rdr);
+b3PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr);
+
+// Grow the reader's hit scratch to at least n entries, preserving contents. n is bounded by the
+// file size since every recorded hit consumes at least one byte.
+void b3RecEnsureHits(b3RecReader *rdr, int n);
+
+// Get a geometry slot with kind validation.
+b3RegistrySlot *b3RecGetSlot(b3RecReader *rdr, uint32_t id, b3GeometryKind kind);
+
+// --- (src/replay.h ends) ---
 
 // Read primitives
 
@@ -41,7 +288,7 @@ static void rec_rdr_blob(b3RecReader *rdr, void *out, int size) {
     rdr.cursor += size;
 }
 
-uint8_t c.b3RecR_U8(b3RecReader *rdr) {
+uint8_t b3RecR_U8(b3RecReader *rdr) {
     rec_rdr_check(rdr, 1);
     if (!rdr.ok) {
         return 0;
@@ -49,7 +296,7 @@ uint8_t c.b3RecR_U8(b3RecReader *rdr) {
     return rdr.data[rdr.cursor++];
 }
 
-uint16_t c.b3RecR_U16(b3RecReader *rdr) {
+uint16_t b3RecR_U16(b3RecReader *rdr) {
     rec_rdr_check(rdr, 2);
     if (!rdr.ok) {
         return 0;
@@ -59,7 +306,7 @@ uint16_t c.b3RecR_U16(b3RecReader *rdr) {
     return v;
 }
 
-uint32_t c.b3RecR_U24(b3RecReader *rdr) {
+uint32_t b3RecR_U24(b3RecReader *rdr) {
     rec_rdr_check(rdr, 3);
     if (!rdr.ok) {
         return 0;
@@ -70,7 +317,7 @@ uint32_t c.b3RecR_U24(b3RecReader *rdr) {
     return v;
 }
 
-uint32_t c.b3RecR_U32(b3RecReader *rdr) {
+uint32_t b3RecR_U32(b3RecReader *rdr) {
     rec_rdr_check(rdr, 4);
     if (!rdr.ok) {
         return 0;
@@ -81,7 +328,7 @@ uint32_t c.b3RecR_U32(b3RecReader *rdr) {
     return v;
 }
 
-uint64_t c.b3RecR_U64(b3RecReader *rdr) {
+uint64_t b3RecR_U64(b3RecReader *rdr) {
     rec_rdr_check(rdr, 8);
     if (!rdr.ok) {
         return 0;
@@ -94,29 +341,29 @@ uint64_t c.b3RecR_U64(b3RecReader *rdr) {
     return v;
 }
 
-int32_t c.b3RecR_I32(b3RecReader *rdr) {
+int32_t b3RecR_I32(b3RecReader *rdr) {
     return (int32_t)b3RecR_U32(rdr);
 }
 
-float c.b3RecR_F32(b3RecReader *rdr) {
+float b3RecR_F32(b3RecReader *rdr) {
     uint32_t bits = b3RecR_U32(rdr);
     float v;
     memcpy(&v, &bits, 4);
     return v;
 }
 
-double c.b3RecR_F64(b3RecReader *rdr) {
+double b3RecR_F64(b3RecReader *rdr) {
     uint64_t bits = b3RecR_U64(rdr);
     double v;
     memcpy(&v, &bits, 8);
     return v;
 }
 
-bool c.b3RecR_BOOL(b3RecReader *rdr) {
+bool b3RecR_BOOL(b3RecReader *rdr) {
     return b3RecR_U8(rdr) != 0u;
 }
 
-b3Vec3 c.b3RecR_VEC3(b3RecReader *rdr) {
+b3Vec3 b3RecR_VEC3(b3RecReader *rdr) {
     b3Vec3 v;
     v.x = b3RecR_F32(rdr);
     v.y = b3RecR_F32(rdr);
@@ -124,7 +371,7 @@ b3Vec3 c.b3RecR_VEC3(b3RecReader *rdr) {
     return v;
 }
 
-b3Quat c.b3RecR_QUAT(b3RecReader *rdr) {
+b3Quat b3RecR_QUAT(b3RecReader *rdr) {
     b3Quat q;
     q.v.x = b3RecR_F32(rdr);
     q.v.y = b3RecR_F32(rdr);
@@ -133,35 +380,29 @@ b3Quat c.b3RecR_QUAT(b3RecReader *rdr) {
     return q;
 }
 
-b3Transform c.b3RecR_TRANSFORM(b3RecReader *rdr) {
+b3Transform b3RecR_TRANSFORM(b3RecReader *rdr) {
     b3Transform t;
     t.p = b3RecR_VEC3(rdr);
     t.q = b3RecR_QUAT(rdr);
     return t;
 }
 
-b3Pos c.b3RecR_POSITION(b3RecReader *rdr) {
+b3Pos b3RecR_POSITION(b3RecReader *rdr) {
     b3Pos p;
-#if defined( BOX3D_DOUBLE_PRECISION )
-    p.x = b3RecR_F64(rdr);
-    p.y = b3RecR_F64(rdr);
-    p.z = b3RecR_F64(rdr);
-#else
     p.x = b3RecR_F32(rdr);
     p.y = b3RecR_F32(rdr);
     p.z = b3RecR_F32(rdr);
-#endif
     return p;
 }
 
-b3WorldTransform c.b3RecR_WORLDXF(b3RecReader *rdr) {
+b3WorldTransform b3RecR_WORLDXF(b3RecReader *rdr) {
     b3WorldTransform t;
     t.p = b3RecR_POSITION(rdr);
     t.q = b3RecR_QUAT(rdr);
     return t;
 }
 
-b3Matrix3 c.b3RecR_MATRIX3(b3RecReader *rdr) {
+b3Matrix3 b3RecR_MATRIX3(b3RecReader *rdr) {
     b3Matrix3 m;
     m.cx = b3RecR_VEC3(rdr);
     m.cy = b3RecR_VEC3(rdr);
@@ -169,14 +410,14 @@ b3Matrix3 c.b3RecR_MATRIX3(b3RecReader *rdr) {
     return m;
 }
 
-b3AABB c.b3RecR_AABB(b3RecReader *rdr) {
+b3AABB b3RecR_AABB(b3RecReader *rdr) {
     b3AABB v;
     v.lowerBound = b3RecR_VEC3(rdr);
     v.upperBound = b3RecR_VEC3(rdr);
     return v;
 }
 
-b3QueryFilter c.b3RecR_QUERYFILTER(b3RecReader *rdr) {
+b3QueryFilter b3RecR_QUERYFILTER(b3RecReader *rdr) {
     // id and name are not on the wire here, they ride the separate QueryTag op. Start from the default
     // so they keep the untagged sentinel instead of garbage.
     b3QueryFilter f = b3DefaultQueryFilter();
@@ -212,7 +453,7 @@ static bool rec_reserve_scratch(b3RecReader *rdr, void **data, int *cap, int nee
 
 // Variable length, mirrors b3RecW_SHAPEPROXY: count, count points, radius. The decoded proxy borrows
 // the reader's scratch for its point cloud, valid until the next proxy read.
-b3ShapeProxy c.b3RecR_SHAPEPROXY(b3RecReader *rdr) {
+b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr) {
     b3ShapeProxy p = {0};
     int count = b3RecR_I32(rdr);
     if (count < 0)
@@ -231,14 +472,14 @@ b3ShapeProxy c.b3RecR_SHAPEPROXY(b3RecReader *rdr) {
     return p;
 }
 
-b3TreeStats c.b3RecR_TREESTATS(b3RecReader *rdr) {
+b3TreeStats b3RecR_TREESTATS(b3RecReader *rdr) {
     b3TreeStats v;
     v.nodeVisits = b3RecR_I32(rdr);
     v.leafVisits = b3RecR_I32(rdr);
     return v;
 }
 
-b3RayResult c.b3RecR_RAYRESULT(b3RecReader *rdr) {
+b3RayResult b3RecR_RAYRESULT(b3RecReader *rdr) {
     b3RayResult v = {0};
     // shapeId keeps the recorded world0; b3RecMakeShapeId is applied at compare time
     v.shapeId = b3RecR_SHAPEID(rdr);
@@ -252,7 +493,7 @@ b3RayResult c.b3RecR_RAYRESULT(b3RecReader *rdr) {
     return v;
 }
 
-b3PlaneResult c.b3RecR_PLANERESULT(b3RecReader *rdr) {
+b3PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr) {
     b3PlaneResult v;
     v.plane.normal = b3RecR_VEC3(rdr);
     v.plane.offset = b3RecR_F32(rdr);
@@ -263,39 +504,39 @@ b3PlaneResult c.b3RecR_PLANERESULT(b3RecReader *rdr) {
     return v;
 }
 
-b3WorldId c.b3RecR_WORLDID(b3RecReader *rdr) {
+b3WorldId b3RecR_WORLDID(b3RecReader *rdr) {
     return b3LoadWorldId(b3RecR_U32(rdr));
 }
 
-b3BodyId c.b3RecR_BODYID(b3RecReader *rdr) {
+b3BodyId b3RecR_BODYID(b3RecReader *rdr) {
     return b3LoadBodyId(b3RecR_U64(rdr));
 }
 
-b3ShapeId c.b3RecR_SHAPEID(b3RecReader *rdr) {
+b3ShapeId b3RecR_SHAPEID(b3RecReader *rdr) {
     return b3LoadShapeId(b3RecR_U64(rdr));
 }
 
-b3JointId c.b3RecR_JOINTID(b3RecReader *rdr) {
+b3JointId b3RecR_JOINTID(b3RecReader *rdr) {
     return b3LoadJointId(b3RecR_U64(rdr));
 }
 
-b3Sphere c.b3RecR_SPHERE(b3RecReader *rdr) {
+b3Sphere b3RecR_SPHERE(b3RecReader *rdr) {
     b3Sphere s;
     rec_rdr_blob(rdr, &s, (int)sizeof(s));
     return s;
 }
 
-b3Capsule c.b3RecR_CAPSULE(b3RecReader *rdr) {
+b3Capsule b3RecR_CAPSULE(b3RecReader *rdr) {
     b3Capsule cv;
     rec_rdr_blob(rdr, &cv, (int)sizeof(cv));
     return cv;
 }
 
-uint32_t c.b3RecR_GEOMID(b3RecReader *rdr) {
+uint32_t b3RecR_GEOMID(b3RecReader *rdr) {
     return b3RecR_U32(rdr);
 }
 
-b3Filter c.b3RecR_FILTER(b3RecReader *rdr) {
+b3Filter b3RecR_FILTER(b3RecReader *rdr) {
     b3Filter f;
     f.categoryBits = b3RecR_U64(rdr);
     f.maskBits = b3RecR_U64(rdr);
@@ -303,7 +544,7 @@ b3Filter c.b3RecR_FILTER(b3RecReader *rdr) {
     return f;
 }
 
-b3SurfaceMaterial c.b3RecR_MATERIAL(b3RecReader *rdr) {
+b3SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr) {
     b3SurfaceMaterial m = b3DefaultSurfaceMaterial();
     m.friction = b3RecR_F32(rdr);
     m.restitution = b3RecR_F32(rdr);
@@ -314,7 +555,7 @@ b3SurfaceMaterial c.b3RecR_MATERIAL(b3RecReader *rdr) {
     return m;
 }
 
-b3MassData c.b3RecR_MASSDATA(b3RecReader *rdr) {
+b3MassData b3RecR_MASSDATA(b3RecReader *rdr) {
     b3MassData md;
     md.mass = b3RecR_F32(rdr);
     md.center = b3RecR_VEC3(rdr);
@@ -323,7 +564,7 @@ b3MassData c.b3RecR_MASSDATA(b3RecReader *rdr) {
 }
 
 // Rotating set of static string buffers, valid until the next 4 STR reads.
-const char *c.b3RecR_STR(b3RecReader *rdr) {
+const char *b3RecR_STR(b3RecReader *rdr) {
     char *buf = rdr.stringBuffers[rdr.nextString];
     rdr.nextString = (rdr.nextString + 1) & 3;
 
@@ -348,7 +589,7 @@ const char *c.b3RecR_STR(b3RecReader *rdr) {
 // Def readers: start from b3Default*Def() then overlay each serialized field
 // in the exact order the writer produced them.
 
-b3ExplosionDef c.b3RecR_EXPLOSIONDEF(b3RecReader *rdr) {
+b3ExplosionDef b3RecR_EXPLOSIONDEF(b3RecReader *rdr) {
     b3ExplosionDef def = b3DefaultExplosionDef();
     def.maskBits = b3RecR_U64(rdr);
     def.position = b3RecR_POSITION(rdr);
@@ -358,7 +599,7 @@ b3ExplosionDef c.b3RecR_EXPLOSIONDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3BodyDef c.b3RecR_BODYDEF(b3RecReader *rdr) {
+b3BodyDef b3RecR_BODYDEF(b3RecReader *rdr) {
     b3BodyDef def = b3DefaultBodyDef();
     def.type = (b3BodyType)b3RecR_I32(rdr);
     def.position = b3RecR_POSITION(rdr);
@@ -383,7 +624,7 @@ b3BodyDef c.b3RecR_BODYDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3ShapeDef c.b3RecR_SHAPEDEF(b3RecReader *rdr) {
+b3ShapeDef b3RecR_SHAPEDEF(b3RecReader *rdr) {
     b3ShapeDef def = b3DefaultShapeDef();
 
     def.name = b3RecR_STR(rdr);
@@ -441,7 +682,7 @@ static void rec_r_joint_base(b3RecReader *rdr, b3JointDef *base) {
     base.userData = NULL;
 }
 
-b3ParallelJointDef c.b3RecR_PARALLELJOINTDEF(b3RecReader *rdr) {
+b3ParallelJointDef b3RecR_PARALLELJOINTDEF(b3RecReader *rdr) {
     b3ParallelJointDef def = b3DefaultParallelJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.hertz = b3RecR_F32(rdr);
@@ -450,7 +691,7 @@ b3ParallelJointDef c.b3RecR_PARALLELJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3MotionLockJointDef c.b3RecR_MOTIONLOCKJOINTDEF(b3RecReader *rdr) {
+b3MotionLockJointDef b3RecR_MOTIONLOCKJOINTDEF(b3RecReader *rdr) {
     b3MotionLockJointDef def = b3DefaultMotionLockJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.lockLinearX = b3RecR_BOOL(rdr);
@@ -460,7 +701,7 @@ b3MotionLockJointDef c.b3RecR_MOTIONLOCKJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3DistanceJointDef c.b3RecR_DISTANCEJOINTDEF(b3RecReader *rdr) {
+b3DistanceJointDef b3RecR_DISTANCEJOINTDEF(b3RecReader *rdr) {
     b3DistanceJointDef def = b3DefaultDistanceJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.length = b3RecR_F32(rdr);
@@ -478,13 +719,13 @@ b3DistanceJointDef c.b3RecR_DISTANCEJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3FilterJointDef c.b3RecR_FILTERJOINTDEF(b3RecReader *rdr) {
+b3FilterJointDef b3RecR_FILTERJOINTDEF(b3RecReader *rdr) {
     b3FilterJointDef def = b3DefaultFilterJointDef();
     rec_r_joint_base(rdr, &def.base);
     return def;
 }
 
-b3MotorJointDef c.b3RecR_MOTORJOINTDEF(b3RecReader *rdr) {
+b3MotorJointDef b3RecR_MOTORJOINTDEF(b3RecReader *rdr) {
     b3MotorJointDef def = b3DefaultMotorJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.linearVelocity = b3RecR_VEC3(rdr);
@@ -500,7 +741,7 @@ b3MotorJointDef c.b3RecR_MOTORJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3PrismaticJointDef c.b3RecR_PRISMATICJOINTDEF(b3RecReader *rdr) {
+b3PrismaticJointDef b3RecR_PRISMATICJOINTDEF(b3RecReader *rdr) {
     b3PrismaticJointDef def = b3DefaultPrismaticJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.enableSpring = b3RecR_BOOL(rdr);
@@ -516,7 +757,7 @@ b3PrismaticJointDef c.b3RecR_PRISMATICJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3RevoluteJointDef c.b3RecR_REVOLUTEJOINTDEF(b3RecReader *rdr) {
+b3RevoluteJointDef b3RecR_REVOLUTEJOINTDEF(b3RecReader *rdr) {
     b3RevoluteJointDef def = b3DefaultRevoluteJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.targetAngle = b3RecR_F32(rdr);
@@ -533,7 +774,7 @@ b3RevoluteJointDef c.b3RecR_REVOLUTEJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3SphericalJointDef c.b3RecR_SPHERICALJOINTDEF(b3RecReader *rdr) {
+b3SphericalJointDef b3RecR_SPHERICALJOINTDEF(b3RecReader *rdr) {
     b3SphericalJointDef def = b3DefaultSphericalJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.enableSpring = b3RecR_BOOL(rdr);
@@ -551,7 +792,7 @@ b3SphericalJointDef c.b3RecR_SPHERICALJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3WeldJointDef c.b3RecR_WELDJOINTDEF(b3RecReader *rdr) {
+b3WeldJointDef b3RecR_WELDJOINTDEF(b3RecReader *rdr) {
     b3WeldJointDef def = b3DefaultWeldJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.linearHertz = b3RecR_F32(rdr);
@@ -561,7 +802,7 @@ b3WeldJointDef c.b3RecR_WELDJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3WheelJointDef c.b3RecR_WHEELJOINTDEF(b3RecReader *rdr) {
+b3WheelJointDef b3RecR_WHEELJOINTDEF(b3RecReader *rdr) {
     b3WheelJointDef def = b3DefaultWheelJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.enableSuspensionSpring = b3RecR_BOOL(rdr);
@@ -584,7 +825,7 @@ b3WheelJointDef c.b3RecR_WHEELJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3MoverJointDef c.b3RecR_MOVERJOINTDEF(b3RecReader *rdr) {
+b3MoverJointDef b3RecR_MOVERJOINTDEF(b3RecReader *rdr) {
     b3MoverJointDef def = b3DefaultMoverJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.linearVelocity = b3RecR_VEC3(rdr);
@@ -592,7 +833,7 @@ b3MoverJointDef c.b3RecR_MOVERJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3PogoJointDef c.b3RecR_POGOJOINTDEF(b3RecReader *rdr) {
+b3PogoJointDef b3RecR_POGOJOINTDEF(b3RecReader *rdr) {
     b3PogoJointDef def = b3DefaultPogoJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.normal = b3RecR_VEC3(rdr);
@@ -606,7 +847,7 @@ b3PogoJointDef c.b3RecR_POGOJOINTDEF(b3RecReader *rdr) {
     return def;
 }
 
-b3TireJointDef c.b3RecR_TIREJOINTDEF(b3RecReader *rdr) {
+b3TireJointDef b3RecR_TIREJOINTDEF(b3RecReader *rdr) {
     b3TireJointDef def = b3DefaultTireJointDef();
     rec_r_joint_base(rdr, &def.base);
     def.normal = b3RecR_VEC3(rdr);
@@ -685,7 +926,7 @@ static void rec_check_joint_id(b3RecReader *rdr, b3JointId got, b3JointId rec) {
     rec_check_id(rdr, "joint", got.index1, got.generation, rec.index1, rec.generation);
 }
 
-b3RegistrySlot *c.b3RecGetSlot(b3RecReader *rdr, uint32_t id, b3GeometryKind kind) {
+b3RegistrySlot *b3RecGetSlot(b3RecReader *rdr, uint32_t id, b3GeometryKind kind) {
     if (rdr == NULL || id >= (uint32_t)rdr.slotCount || rdr.slots[id].kind != kind) {
         return NULL;
     }
@@ -694,81 +935,81 @@ b3RegistrySlot *c.b3RecGetSlot(b3RecReader *rdr, uint32_t id, b3GeometryKind kin
 
 // Dispatch functions, one per op
 
-void c.b3RecDispatch_DestroyWorld(const b3RecArgs_DestroyWorld *a, b3RecReader *rdr) {
+void b3RecDispatch_DestroyWorld(const b3RecArgs_DestroyWorld *a, b3RecReader *rdr) {
     (void)a;
     (void)rdr;
     // End-of-session marker. The replay world is torn down in b3ValidateReplay, not here.
 }
 
-void c.b3RecDispatch_Step(const b3RecArgs_Step *a, b3RecReader *rdr) {
+void b3RecDispatch_Step(const b3RecArgs_Step *a, b3RecReader *rdr) {
     (void)a;
     b3World_Step(rdr.replayWorldId, a.dt, a.subStepCount);
 }
 
-void c.b3RecDispatch_WorldEnableSleeping(const b3RecArgs_WorldEnableSleeping *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldEnableSleeping(const b3RecArgs_WorldEnableSleeping *a, b3RecReader *rdr) {
     b3World_EnableSleeping(rdr.replayWorldId, a.flag);
 }
 
-void c.b3RecDispatch_WorldEnableContinuous(const b3RecArgs_WorldEnableContinuous *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldEnableContinuous(const b3RecArgs_WorldEnableContinuous *a, b3RecReader *rdr) {
     b3World_EnableContinuous(rdr.replayWorldId, a.flag);
 }
 
-void c.b3RecDispatch_WorldSetRestitutionThreshold(const b3RecArgs_WorldSetRestitutionThreshold *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetRestitutionThreshold(const b3RecArgs_WorldSetRestitutionThreshold *a, b3RecReader *rdr) {
     b3World_SetRestitutionThreshold(rdr.replayWorldId, a.value);
 }
 
-void c.b3RecDispatch_WorldSetHitEventThreshold(const b3RecArgs_WorldSetHitEventThreshold *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetHitEventThreshold(const b3RecArgs_WorldSetHitEventThreshold *a, b3RecReader *rdr) {
     b3World_SetHitEventThreshold(rdr.replayWorldId, a.value);
 }
 
-void c.b3RecDispatch_WorldSetGravity(const b3RecArgs_WorldSetGravity *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetGravity(const b3RecArgs_WorldSetGravity *a, b3RecReader *rdr) {
     b3World_SetGravity(rdr.replayWorldId, a.gravity);
 }
 
-void c.b3RecDispatch_WorldExplode(const b3RecArgs_WorldExplode *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldExplode(const b3RecArgs_WorldExplode *a, b3RecReader *rdr) {
     b3World_Explode(rdr.replayWorldId, &a.def);
 }
 
-void c.b3RecDispatch_WorldSetContactTuning(const b3RecArgs_WorldSetContactTuning *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetContactTuning(const b3RecArgs_WorldSetContactTuning *a, b3RecReader *rdr) {
     b3World_SetContactTuning(rdr.replayWorldId, a.hertz, a.dampingRatio, a.contactSpeed);
 }
 
-void c.b3RecDispatch_WorldSetContactRecycleDistance(const b3RecArgs_WorldSetContactRecycleDistance *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetContactRecycleDistance(const b3RecArgs_WorldSetContactRecycleDistance *a, b3RecReader *rdr) {
     b3World_SetContactRecycleDistance(rdr.replayWorldId, a.recycleDistance);
 }
 
-void c.b3RecDispatch_WorldSetMaximumLinearSpeed(const b3RecArgs_WorldSetMaximumLinearSpeed *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetMaximumLinearSpeed(const b3RecArgs_WorldSetMaximumLinearSpeed *a, b3RecReader *rdr) {
     b3World_SetMaximumLinearSpeed(rdr.replayWorldId, a.maximumLinearSpeed);
 }
 
-void c.b3RecDispatch_WorldEnableWarmStarting(const b3RecArgs_WorldEnableWarmStarting *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldEnableWarmStarting(const b3RecArgs_WorldEnableWarmStarting *a, b3RecReader *rdr) {
     b3World_EnableWarmStarting(rdr.replayWorldId, a.flag);
 }
 
-void c.b3RecDispatch_WorldRebuildStaticTree(const b3RecArgs_WorldRebuildStaticTree *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldRebuildStaticTree(const b3RecArgs_WorldRebuildStaticTree *a, b3RecReader *rdr) {
     (void)a;
     b3World_RebuildStaticTree(rdr.replayWorldId);
 }
 
-void c.b3RecDispatch_WorldEnableSpeculative(const b3RecArgs_WorldEnableSpeculative *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldEnableSpeculative(const b3RecArgs_WorldEnableSpeculative *a, b3RecReader *rdr) {
     b3World_EnableSpeculative(rdr.replayWorldId, a.flag);
 }
 
-void c.b3RecDispatch_WorldSetRestitutionIterations(const b3RecArgs_WorldSetRestitutionIterations *a, b3RecReader *rdr) {
+void b3RecDispatch_WorldSetRestitutionIterations(const b3RecArgs_WorldSetRestitutionIterations *a, b3RecReader *rdr) {
     b3World_SetRestitutionIterations(rdr.replayWorldId, a.iterations);
 }
 
-void c.b3RecDispatch_WorldEnableRestitutionPropagation(const b3RecArgs_WorldEnableRestitutionPropagation *a,
+void b3RecDispatch_WorldEnableRestitutionPropagation(const b3RecArgs_WorldEnableRestitutionPropagation *a,
                                                              b3RecReader *rdr) {
     b3World_EnableRestitutionPropagation(rdr.replayWorldId, a.flag);
 }
 
-void c.b3RecDispatch_WorldSetIsotropicInertiaTolerance(const b3RecArgs_WorldSetIsotropicInertiaTolerance *a,
+void b3RecDispatch_WorldSetIsotropicInertiaTolerance(const b3RecArgs_WorldSetIsotropicInertiaTolerance *a,
                                                              b3RecReader *rdr) {
     b3World_SetIsotropicInertiaTolerance(rdr.replayWorldId, a.tolerance);
 }
 
-void c.b3RecDispatch_CreateBody(const b3RecArgs_CreateBody *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateBody(const b3RecArgs_CreateBody *a, b3RecReader *rdr) {
     b3BodyId recId = b3RecR_BODYID(rdr);
     b3BodyId gotId = b3CreateBody(rdr.replayWorldId, &a.def);
     rec_check_body_id(rdr, gotId, recId);
@@ -777,7 +1018,7 @@ void c.b3RecDispatch_CreateBody(const b3RecArgs_CreateBody *a, b3RecReader *rdr)
     }
 }
 
-void c.b3RecDispatch_DestroyBody(const b3RecArgs_DestroyBody *a, b3RecReader *rdr) {
+void b3RecDispatch_DestroyBody(const b3RecArgs_DestroyBody *a, b3RecReader *rdr) {
     b3BodyId id = rec_make_body_id(rdr, a.body);
     if (rdr.owner != NULL) {
         rec_track_body_destroy(rdr.owner, id);
@@ -785,133 +1026,133 @@ void c.b3RecDispatch_DestroyBody(const b3RecArgs_DestroyBody *a, b3RecReader *rd
     b3DestroyBody(id);
 }
 
-void c.b3RecDispatch_BodySetTransform(const b3RecArgs_BodySetTransform *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetTransform(const b3RecArgs_BodySetTransform *a, b3RecReader *rdr) {
     b3Body_SetTransform(rec_make_body_id(rdr, a.body), a.position, a.rotation);
 }
 
-void c.b3RecDispatch_BodySetLinearVelocity(const b3RecArgs_BodySetLinearVelocity *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetLinearVelocity(const b3RecArgs_BodySetLinearVelocity *a, b3RecReader *rdr) {
     b3Body_SetLinearVelocity(rec_make_body_id(rdr, a.body), a.v);
 }
 
-void c.b3RecDispatch_BodySetType(const b3RecArgs_BodySetType *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetType(const b3RecArgs_BodySetType *a, b3RecReader *rdr) {
     b3Body_SetType(rec_make_body_id(rdr, a.body), (b3BodyType)a.type);
 }
 
-void c.b3RecDispatch_BodySetName(const b3RecArgs_BodySetName *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetName(const b3RecArgs_BodySetName *a, b3RecReader *rdr) {
     b3Body_SetName(rec_make_body_id(rdr, a.body), a.name);
 }
 
-void c.b3RecDispatch_BodySetAngularVelocity(const b3RecArgs_BodySetAngularVelocity *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetAngularVelocity(const b3RecArgs_BodySetAngularVelocity *a, b3RecReader *rdr) {
     b3Body_SetAngularVelocity(rec_make_body_id(rdr, a.body), a.w);
 }
 
-void c.b3RecDispatch_BodySetTargetTransform(const b3RecArgs_BodySetTargetTransform *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetTargetTransform(const b3RecArgs_BodySetTargetTransform *a, b3RecReader *rdr) {
     b3Body_SetTargetTransform(rec_make_body_id(rdr, a.body), a.target, a.timeStep, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyForce(const b3RecArgs_BodyApplyForce *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyForce(const b3RecArgs_BodyApplyForce *a, b3RecReader *rdr) {
     b3Body_ApplyForce(rec_make_body_id(rdr, a.body), a.force, a.point, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyForceToCenter(const b3RecArgs_BodyApplyForceToCenter *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyForceToCenter(const b3RecArgs_BodyApplyForceToCenter *a, b3RecReader *rdr) {
     b3Body_ApplyForceToCenter(rec_make_body_id(rdr, a.body), a.force, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyTorque(const b3RecArgs_BodyApplyTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyTorque(const b3RecArgs_BodyApplyTorque *a, b3RecReader *rdr) {
     b3Body_ApplyTorque(rec_make_body_id(rdr, a.body), a.torque, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyLinearImpulse(const b3RecArgs_BodyApplyLinearImpulse *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyLinearImpulse(const b3RecArgs_BodyApplyLinearImpulse *a, b3RecReader *rdr) {
     b3Body_ApplyLinearImpulse(rec_make_body_id(rdr, a.body), a.impulse, a.point, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyLinearImpulseToCenter(const b3RecArgs_BodyApplyLinearImpulseToCenter *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyLinearImpulseToCenter(const b3RecArgs_BodyApplyLinearImpulseToCenter *a, b3RecReader *rdr) {
     b3Body_ApplyLinearImpulseToCenter(rec_make_body_id(rdr, a.body), a.impulse, a.wake);
 }
 
-void c.b3RecDispatch_BodyApplyAngularImpulse(const b3RecArgs_BodyApplyAngularImpulse *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyAngularImpulse(const b3RecArgs_BodyApplyAngularImpulse *a, b3RecReader *rdr) {
     b3Body_ApplyAngularImpulse(rec_make_body_id(rdr, a.body), a.impulse, a.wake);
 }
 
-void c.b3RecDispatch_BodySetMassData(const b3RecArgs_BodySetMassData *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetMassData(const b3RecArgs_BodySetMassData *a, b3RecReader *rdr) {
     b3Body_SetMassData(rec_make_body_id(rdr, a.body), a.massData);
 }
 
-void c.b3RecDispatch_BodyApplyMassFromShapes(const b3RecArgs_BodyApplyMassFromShapes *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyApplyMassFromShapes(const b3RecArgs_BodyApplyMassFromShapes *a, b3RecReader *rdr) {
     b3Body_ApplyMassFromShapes(rec_make_body_id(rdr, a.body));
 }
 
-void c.b3RecDispatch_BodySetLinearDamping(const b3RecArgs_BodySetLinearDamping *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetLinearDamping(const b3RecArgs_BodySetLinearDamping *a, b3RecReader *rdr) {
     b3Body_SetLinearDamping(rec_make_body_id(rdr, a.body), a.damping);
 }
 
-void c.b3RecDispatch_BodySetAngularDamping(const b3RecArgs_BodySetAngularDamping *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetAngularDamping(const b3RecArgs_BodySetAngularDamping *a, b3RecReader *rdr) {
     b3Body_SetAngularDamping(rec_make_body_id(rdr, a.body), a.damping);
 }
 
-void c.b3RecDispatch_BodySetGravityScale(const b3RecArgs_BodySetGravityScale *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetGravityScale(const b3RecArgs_BodySetGravityScale *a, b3RecReader *rdr) {
     b3Body_SetGravityScale(rec_make_body_id(rdr, a.body), a.scale);
 }
 
-void c.b3RecDispatch_BodySetAwake(const b3RecArgs_BodySetAwake *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetAwake(const b3RecArgs_BodySetAwake *a, b3RecReader *rdr) {
     b3Body_SetAwake(rec_make_body_id(rdr, a.body), a.awake);
 }
 
-void c.b3RecDispatch_BodyEnableSleep(const b3RecArgs_BodyEnableSleep *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyEnableSleep(const b3RecArgs_BodyEnableSleep *a, b3RecReader *rdr) {
     b3Body_EnableSleep(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_BodySetSleepThreshold(const b3RecArgs_BodySetSleepThreshold *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetSleepThreshold(const b3RecArgs_BodySetSleepThreshold *a, b3RecReader *rdr) {
     b3Body_SetSleepThreshold(rec_make_body_id(rdr, a.body), a.threshold);
 }
 
-void c.b3RecDispatch_BodySetSafetyFactor(const b3RecArgs_BodySetSafetyFactor *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetSafetyFactor(const b3RecArgs_BodySetSafetyFactor *a, b3RecReader *rdr) {
     b3Body_SetSafetyFactor(rec_make_body_id(rdr, a.body), a.value);
 }
 
-void c.b3RecDispatch_BodyDisable(const b3RecArgs_BodyDisable *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyDisable(const b3RecArgs_BodyDisable *a, b3RecReader *rdr) {
     b3Body_Disable(rec_make_body_id(rdr, a.body));
 }
 
-void c.b3RecDispatch_BodyEnable(const b3RecArgs_BodyEnable *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyEnable(const b3RecArgs_BodyEnable *a, b3RecReader *rdr) {
     b3Body_Enable(rec_make_body_id(rdr, a.body));
 }
 
-void c.b3RecDispatch_BodySetFixedRotation(const b3RecArgs_BodySetFixedRotation *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetFixedRotation(const b3RecArgs_BodySetFixedRotation *a, b3RecReader *rdr) {
     b3Body_SetFixedRotation(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_BodySetBullet(const b3RecArgs_BodySetBullet *a, b3RecReader *rdr) {
+void b3RecDispatch_BodySetBullet(const b3RecArgs_BodySetBullet *a, b3RecReader *rdr) {
     b3Body_SetBullet(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_BodyAllowFastRotation(const b3RecArgs_BodyAllowFastRotation *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyAllowFastRotation(const b3RecArgs_BodyAllowFastRotation *a, b3RecReader *rdr) {
     b3Body_AllowFastRotation(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_BodyEnableContactRecycling(const b3RecArgs_BodyEnableContactRecycling *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyEnableContactRecycling(const b3RecArgs_BodyEnableContactRecycling *a, b3RecReader *rdr) {
     b3Body_EnableContactRecycling(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_BodyEnableHitEvents(const b3RecArgs_BodyEnableHitEvents *a, b3RecReader *rdr) {
+void b3RecDispatch_BodyEnableHitEvents(const b3RecArgs_BodyEnableHitEvents *a, b3RecReader *rdr) {
     b3Body_EnableHitEvents(rec_make_body_id(rdr, a.body), a.flag);
 }
 
-void c.b3RecDispatch_CreateSphereShape(const b3RecArgs_CreateSphereShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateSphereShape(const b3RecArgs_CreateSphereShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     b3ShapeId gotId = b3CreateSphereShape(bodyId, &a.def, &a.sphere);
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_CreateCapsuleShape(const b3RecArgs_CreateCapsuleShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateCapsuleShape(const b3RecArgs_CreateCapsuleShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     b3ShapeId gotId = b3CreateCapsuleShape(bodyId, &a.def, &a.capsule);
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_CreateHullShape(const b3RecArgs_CreateHullShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateHullShape(const b3RecArgs_CreateHullShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     if (!rdr.ok) {
         return;
@@ -929,7 +1170,7 @@ void c.b3RecDispatch_CreateHullShape(const b3RecArgs_CreateHullShape *a, b3RecRe
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_CreateMeshShape(const b3RecArgs_CreateMeshShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateMeshShape(const b3RecArgs_CreateMeshShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     if (!rdr.ok) {
         return;
@@ -947,7 +1188,7 @@ void c.b3RecDispatch_CreateMeshShape(const b3RecArgs_CreateMeshShape *a, b3RecRe
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_CreateHeightFieldShape(const b3RecArgs_CreateHeightFieldShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateHeightFieldShape(const b3RecArgs_CreateHeightFieldShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     if (!rdr.ok) {
         return;
@@ -965,7 +1206,7 @@ void c.b3RecDispatch_CreateHeightFieldShape(const b3RecArgs_CreateHeightFieldSha
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_CreateCompoundShape(const b3RecArgs_CreateCompoundShape *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateCompoundShape(const b3RecArgs_CreateCompoundShape *a, b3RecReader *rdr) {
     b3ShapeId recId = b3RecR_SHAPEID(rdr);
     if (!rdr.ok) {
         return;
@@ -985,63 +1226,63 @@ void c.b3RecDispatch_CreateCompoundShape(const b3RecArgs_CreateCompoundShape *a,
     rec_check_shape_id(rdr, gotId, recId);
 }
 
-void c.b3RecDispatch_DestroyShape(const b3RecArgs_DestroyShape *a, b3RecReader *rdr) {
+void b3RecDispatch_DestroyShape(const b3RecArgs_DestroyShape *a, b3RecReader *rdr) {
     b3DestroyShape(rec_make_shape_id(rdr, a.shape), a.updateBodyMass);
 }
 
-void c.b3RecDispatch_ShapeSetName(const b3RecArgs_ShapeSetName *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetName(const b3RecArgs_ShapeSetName *a, b3RecReader *rdr) {
     b3Shape_SetName(rec_make_shape_id(rdr, a.shape), a.name);
 }
 
-void c.b3RecDispatch_ShapeSetDensity(const b3RecArgs_ShapeSetDensity *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetDensity(const b3RecArgs_ShapeSetDensity *a, b3RecReader *rdr) {
     b3Shape_SetDensity(rec_make_shape_id(rdr, a.shape), a.density, a.updateBodyMass);
 }
 
-void c.b3RecDispatch_ShapeSetFriction(const b3RecArgs_ShapeSetFriction *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetFriction(const b3RecArgs_ShapeSetFriction *a, b3RecReader *rdr) {
     b3Shape_SetFriction(rec_make_shape_id(rdr, a.shape), a.friction);
 }
 
-void c.b3RecDispatch_ShapeSetRestitution(const b3RecArgs_ShapeSetRestitution *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetRestitution(const b3RecArgs_ShapeSetRestitution *a, b3RecReader *rdr) {
     b3Shape_SetRestitution(rec_make_shape_id(rdr, a.shape), a.restitution);
 }
 
-void c.b3RecDispatch_ShapeSetSurfaceMaterial(const b3RecArgs_ShapeSetSurfaceMaterial *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetSurfaceMaterial(const b3RecArgs_ShapeSetSurfaceMaterial *a, b3RecReader *rdr) {
     b3Shape_SetSurfaceMaterial(rec_make_shape_id(rdr, a.shape), a.material);
 }
 
-void c.b3RecDispatch_ShapeSetMeshMaterial(const b3RecArgs_ShapeSetMeshMaterial *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetMeshMaterial(const b3RecArgs_ShapeSetMeshMaterial *a, b3RecReader *rdr) {
     b3Shape_SetMeshMaterial(rec_make_shape_id(rdr, a.shape), a.material, a.index);
 }
 
-void c.b3RecDispatch_ShapeSetFilter(const b3RecArgs_ShapeSetFilter *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetFilter(const b3RecArgs_ShapeSetFilter *a, b3RecReader *rdr) {
     b3Shape_SetFilter(rec_make_shape_id(rdr, a.shape), a.filter, a.invokeContacts);
 }
 
-void c.b3RecDispatch_ShapeEnableSensorEvents(const b3RecArgs_ShapeEnableSensorEvents *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeEnableSensorEvents(const b3RecArgs_ShapeEnableSensorEvents *a, b3RecReader *rdr) {
     b3Shape_EnableSensorEvents(rec_make_shape_id(rdr, a.shape), a.flag);
 }
 
-void c.b3RecDispatch_ShapeEnableContactEvents(const b3RecArgs_ShapeEnableContactEvents *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeEnableContactEvents(const b3RecArgs_ShapeEnableContactEvents *a, b3RecReader *rdr) {
     b3Shape_EnableContactEvents(rec_make_shape_id(rdr, a.shape), a.flag);
 }
 
-void c.b3RecDispatch_ShapeEnablePreSolveEvents(const b3RecArgs_ShapeEnablePreSolveEvents *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeEnablePreSolveEvents(const b3RecArgs_ShapeEnablePreSolveEvents *a, b3RecReader *rdr) {
     b3Shape_EnablePreSolveEvents(rec_make_shape_id(rdr, a.shape), a.flag);
 }
 
-void c.b3RecDispatch_ShapeEnableHitEvents(const b3RecArgs_ShapeEnableHitEvents *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeEnableHitEvents(const b3RecArgs_ShapeEnableHitEvents *a, b3RecReader *rdr) {
     b3Shape_EnableHitEvents(rec_make_shape_id(rdr, a.shape), a.flag);
 }
 
-void c.b3RecDispatch_ShapeSetSphere(const b3RecArgs_ShapeSetSphere *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetSphere(const b3RecArgs_ShapeSetSphere *a, b3RecReader *rdr) {
     b3Shape_SetSphere(rec_make_shape_id(rdr, a.shape), &a.sphere);
 }
 
-void c.b3RecDispatch_ShapeSetCapsule(const b3RecArgs_ShapeSetCapsule *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetCapsule(const b3RecArgs_ShapeSetCapsule *a, b3RecReader *rdr) {
     b3Shape_SetCapsule(rec_make_shape_id(rdr, a.shape), &a.capsule);
 }
 
-void c.b3RecDispatch_ShapeSetHull(const b3RecArgs_ShapeSetHull *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetHull(const b3RecArgs_ShapeSetHull *a, b3RecReader *rdr) {
     uint32_t id = a.geometryId;
     b3RegistrySlot *slot = b3RecGetSlot(rdr, id, b3_geometryHull);
     if (slot == NULL) {
@@ -1053,7 +1294,7 @@ void c.b3RecDispatch_ShapeSetHull(const b3RecArgs_ShapeSetHull *a, b3RecReader *
     b3Shape_SetHull(shapeId, (const b3HullData *)slot.bytes);
 }
 
-void c.b3RecDispatch_ShapeSetMesh(const b3RecArgs_ShapeSetMesh *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeSetMesh(const b3RecArgs_ShapeSetMesh *a, b3RecReader *rdr) {
     uint32_t id = a.geometryId;
     b3RegistrySlot *slot = b3RecGetSlot(rdr, id, b3_geometryMesh);
     if (slot == NULL) {
@@ -1066,13 +1307,13 @@ void c.b3RecDispatch_ShapeSetMesh(const b3RecArgs_ShapeSetMesh *a, b3RecReader *
     b3Shape_SetMesh(shapeId, mesh, a.scale);
 }
 
-void c.b3RecDispatch_ShapeApplyWind(const b3RecArgs_ShapeApplyWind *a, b3RecReader *rdr) {
+void b3RecDispatch_ShapeApplyWind(const b3RecArgs_ShapeApplyWind *a, b3RecReader *rdr) {
     b3Shape_ApplyWind(rec_make_shape_id(rdr, a.shape), a.wind, a.drag, a.lift, a.maxSpeed, a.wake);
 }
 
 // Joint creates: remap body ids in the def before calling the API.
 
-void c.b3RecDispatch_CreateParallelJoint(const b3RecArgs_CreateParallelJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateParallelJoint(const b3RecArgs_CreateParallelJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3ParallelJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1080,7 +1321,7 @@ void c.b3RecDispatch_CreateParallelJoint(const b3RecArgs_CreateParallelJoint *a,
     rec_check_joint_id(rdr, b3CreateParallelJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateMotionLockJoint(const b3RecArgs_CreateMotionLockJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateMotionLockJoint(const b3RecArgs_CreateMotionLockJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3MotionLockJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1088,17 +1329,17 @@ void c.b3RecDispatch_CreateMotionLockJoint(const b3RecArgs_CreateMotionLockJoint
     rec_check_joint_id(rdr, b3CreateMotionLockJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_MotionLockJointEnableLinearLock(const b3RecArgs_MotionLockJointEnableLinearLock *a,
+void b3RecDispatch_MotionLockJointEnableLinearLock(const b3RecArgs_MotionLockJointEnableLinearLock *a,
                                                              b3RecReader *rdr) {
     b3MotionLockJoint_EnableLinearLock(rec_make_joint_id(rdr, a.joint), a.axis, a.flag);
 }
 
-void c.b3RecDispatch_MotionLockJointEnableAngularLock(const b3RecArgs_MotionLockJointEnableAngularLock *a,
+void b3RecDispatch_MotionLockJointEnableAngularLock(const b3RecArgs_MotionLockJointEnableAngularLock *a,
                                                                b3RecReader *rdr) {
     b3MotionLockJoint_EnableAngularLock(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_CreateDistanceJoint(const b3RecArgs_CreateDistanceJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateDistanceJoint(const b3RecArgs_CreateDistanceJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3DistanceJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1106,7 +1347,7 @@ void c.b3RecDispatch_CreateDistanceJoint(const b3RecArgs_CreateDistanceJoint *a,
     rec_check_joint_id(rdr, b3CreateDistanceJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateFilterJoint(const b3RecArgs_CreateFilterJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateFilterJoint(const b3RecArgs_CreateFilterJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3FilterJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1114,7 +1355,7 @@ void c.b3RecDispatch_CreateFilterJoint(const b3RecArgs_CreateFilterJoint *a, b3R
     rec_check_joint_id(rdr, b3CreateFilterJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateMotorJoint(const b3RecArgs_CreateMotorJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateMotorJoint(const b3RecArgs_CreateMotorJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3MotorJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1122,7 +1363,7 @@ void c.b3RecDispatch_CreateMotorJoint(const b3RecArgs_CreateMotorJoint *a, b3Rec
     rec_check_joint_id(rdr, b3CreateMotorJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreatePrismaticJoint(const b3RecArgs_CreatePrismaticJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreatePrismaticJoint(const b3RecArgs_CreatePrismaticJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3PrismaticJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1130,7 +1371,7 @@ void c.b3RecDispatch_CreatePrismaticJoint(const b3RecArgs_CreatePrismaticJoint *
     rec_check_joint_id(rdr, b3CreatePrismaticJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateRevoluteJoint(const b3RecArgs_CreateRevoluteJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateRevoluteJoint(const b3RecArgs_CreateRevoluteJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3RevoluteJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1138,7 +1379,7 @@ void c.b3RecDispatch_CreateRevoluteJoint(const b3RecArgs_CreateRevoluteJoint *a,
     rec_check_joint_id(rdr, b3CreateRevoluteJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateSphericalJoint(const b3RecArgs_CreateSphericalJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateSphericalJoint(const b3RecArgs_CreateSphericalJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3SphericalJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1146,7 +1387,7 @@ void c.b3RecDispatch_CreateSphericalJoint(const b3RecArgs_CreateSphericalJoint *
     rec_check_joint_id(rdr, b3CreateSphericalJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateWeldJoint(const b3RecArgs_CreateWeldJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateWeldJoint(const b3RecArgs_CreateWeldJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3WeldJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1154,7 +1395,7 @@ void c.b3RecDispatch_CreateWeldJoint(const b3RecArgs_CreateWeldJoint *a, b3RecRe
     rec_check_joint_id(rdr, b3CreateWeldJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateWheelJoint(const b3RecArgs_CreateWheelJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateWheelJoint(const b3RecArgs_CreateWheelJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3WheelJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1162,7 +1403,7 @@ void c.b3RecDispatch_CreateWheelJoint(const b3RecArgs_CreateWheelJoint *a, b3Rec
     rec_check_joint_id(rdr, b3CreateWheelJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateMoverJoint(const b3RecArgs_CreateMoverJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateMoverJoint(const b3RecArgs_CreateMoverJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3MoverJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1170,7 +1411,7 @@ void c.b3RecDispatch_CreateMoverJoint(const b3RecArgs_CreateMoverJoint *a, b3Rec
     rec_check_joint_id(rdr, b3CreateMoverJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreatePogoJoint(const b3RecArgs_CreatePogoJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreatePogoJoint(const b3RecArgs_CreatePogoJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3PogoJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1178,7 +1419,7 @@ void c.b3RecDispatch_CreatePogoJoint(const b3RecArgs_CreatePogoJoint *a, b3RecRe
     rec_check_joint_id(rdr, b3CreatePogoJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_CreateTireJoint(const b3RecArgs_CreateTireJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_CreateTireJoint(const b3RecArgs_CreateTireJoint *a, b3RecReader *rdr) {
     b3JointId recId = b3RecR_JOINTID(rdr);
     b3TireJointDef def = a.def;
     def.base.bodyIdA = rec_make_body_id(rdr, def.base.bodyIdA);
@@ -1186,386 +1427,386 @@ void c.b3RecDispatch_CreateTireJoint(const b3RecArgs_CreateTireJoint *a, b3RecRe
     rec_check_joint_id(rdr, b3CreateTireJoint(rdr.replayWorldId, &def), recId);
 }
 
-void c.b3RecDispatch_DestroyJoint(const b3RecArgs_DestroyJoint *a, b3RecReader *rdr) {
+void b3RecDispatch_DestroyJoint(const b3RecArgs_DestroyJoint *a, b3RecReader *rdr) {
     b3DestroyJoint(rec_make_joint_id(rdr, a.joint), a.wakeAttached);
 }
 
-void c.b3RecDispatch_JointSetLocalFrameA(const b3RecArgs_JointSetLocalFrameA *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetLocalFrameA(const b3RecArgs_JointSetLocalFrameA *a, b3RecReader *rdr) {
     b3Joint_SetLocalFrameA(rec_make_joint_id(rdr, a.joint), a.localFrame);
 }
 
-void c.b3RecDispatch_JointSetLocalFrameB(const b3RecArgs_JointSetLocalFrameB *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetLocalFrameB(const b3RecArgs_JointSetLocalFrameB *a, b3RecReader *rdr) {
     b3Joint_SetLocalFrameB(rec_make_joint_id(rdr, a.joint), a.localFrame);
 }
 
-void c.b3RecDispatch_JointSetCollideConnected(const b3RecArgs_JointSetCollideConnected *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetCollideConnected(const b3RecArgs_JointSetCollideConnected *a, b3RecReader *rdr) {
     b3Joint_SetCollideConnected(rec_make_joint_id(rdr, a.joint), a.shouldCollide);
 }
 
-void c.b3RecDispatch_JointWakeBodies(const b3RecArgs_JointWakeBodies *a, b3RecReader *rdr) {
+void b3RecDispatch_JointWakeBodies(const b3RecArgs_JointWakeBodies *a, b3RecReader *rdr) {
     b3Joint_WakeBodies(rec_make_joint_id(rdr, a.joint));
 }
 
-void c.b3RecDispatch_JointSetConstraintTuning(const b3RecArgs_JointSetConstraintTuning *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetConstraintTuning(const b3RecArgs_JointSetConstraintTuning *a, b3RecReader *rdr) {
     b3Joint_SetConstraintTuning(rec_make_joint_id(rdr, a.joint), a.hertz, a.dampingRatio);
 }
 
-void c.b3RecDispatch_JointSetForceThreshold(const b3RecArgs_JointSetForceThreshold *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetForceThreshold(const b3RecArgs_JointSetForceThreshold *a, b3RecReader *rdr) {
     b3Joint_SetForceThreshold(rec_make_joint_id(rdr, a.joint), a.threshold);
 }
 
-void c.b3RecDispatch_JointSetTorqueThreshold(const b3RecArgs_JointSetTorqueThreshold *a, b3RecReader *rdr) {
+void b3RecDispatch_JointSetTorqueThreshold(const b3RecArgs_JointSetTorqueThreshold *a, b3RecReader *rdr) {
     b3Joint_SetTorqueThreshold(rec_make_joint_id(rdr, a.joint), a.threshold);
 }
 
-void c.b3RecDispatch_ParallelJointSetSpringHertz(const b3RecArgs_ParallelJointSetSpringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_ParallelJointSetSpringHertz(const b3RecArgs_ParallelJointSetSpringHertz *a, b3RecReader *rdr) {
     b3ParallelJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_ParallelJointSetSpringDampingRatio(const b3RecArgs_ParallelJointSetSpringDampingRatio *a,
+void b3RecDispatch_ParallelJointSetSpringDampingRatio(const b3RecArgs_ParallelJointSetSpringDampingRatio *a,
                                                               b3RecReader *rdr) {
     b3ParallelJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_ParallelJointSetMaxTorque(const b3RecArgs_ParallelJointSetMaxTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_ParallelJointSetMaxTorque(const b3RecArgs_ParallelJointSetMaxTorque *a, b3RecReader *rdr) {
     b3ParallelJoint_SetMaxTorque(rec_make_joint_id(rdr, a.joint), a.maxTorque);
 }
 
-void c.b3RecDispatch_DistanceJointSetLength(const b3RecArgs_DistanceJointSetLength *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointSetLength(const b3RecArgs_DistanceJointSetLength *a, b3RecReader *rdr) {
     b3DistanceJoint_SetLength(rec_make_joint_id(rdr, a.joint), a.length);
 }
 
-void c.b3RecDispatch_DistanceJointEnableSpring(const b3RecArgs_DistanceJointEnableSpring *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointEnableSpring(const b3RecArgs_DistanceJointEnableSpring *a, b3RecReader *rdr) {
     b3DistanceJoint_EnableSpring(rec_make_joint_id(rdr, a.joint), a.enableSpring);
 }
 
-void c.b3RecDispatch_DistanceJointSetSpringForceRange(const b3RecArgs_DistanceJointSetSpringForceRange *a,
+void b3RecDispatch_DistanceJointSetSpringForceRange(const b3RecArgs_DistanceJointSetSpringForceRange *a,
                                                             b3RecReader *rdr) {
     b3DistanceJoint_SetSpringForceRange(rec_make_joint_id(rdr, a.joint), a.lowerForce, a.upperForce);
 }
 
-void c.b3RecDispatch_DistanceJointSetSpringHertz(const b3RecArgs_DistanceJointSetSpringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointSetSpringHertz(const b3RecArgs_DistanceJointSetSpringHertz *a, b3RecReader *rdr) {
     b3DistanceJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_DistanceJointSetSpringDampingRatio(const b3RecArgs_DistanceJointSetSpringDampingRatio *a,
+void b3RecDispatch_DistanceJointSetSpringDampingRatio(const b3RecArgs_DistanceJointSetSpringDampingRatio *a,
                                                               b3RecReader *rdr) {
     b3DistanceJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_DistanceJointEnableLimit(const b3RecArgs_DistanceJointEnableLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointEnableLimit(const b3RecArgs_DistanceJointEnableLimit *a, b3RecReader *rdr) {
     b3DistanceJoint_EnableLimit(rec_make_joint_id(rdr, a.joint), a.enableLimit);
 }
 
-void c.b3RecDispatch_DistanceJointSetLengthRange(const b3RecArgs_DistanceJointSetLengthRange *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointSetLengthRange(const b3RecArgs_DistanceJointSetLengthRange *a, b3RecReader *rdr) {
     b3DistanceJoint_SetLengthRange(rec_make_joint_id(rdr, a.joint), a.minLength, a.maxLength);
 }
 
-void c.b3RecDispatch_DistanceJointEnableMotor(const b3RecArgs_DistanceJointEnableMotor *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointEnableMotor(const b3RecArgs_DistanceJointEnableMotor *a, b3RecReader *rdr) {
     b3DistanceJoint_EnableMotor(rec_make_joint_id(rdr, a.joint), a.enableMotor);
 }
 
-void c.b3RecDispatch_DistanceJointSetMotorSpeed(const b3RecArgs_DistanceJointSetMotorSpeed *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointSetMotorSpeed(const b3RecArgs_DistanceJointSetMotorSpeed *a, b3RecReader *rdr) {
     b3DistanceJoint_SetMotorSpeed(rec_make_joint_id(rdr, a.joint), a.motorSpeed);
 }
 
-void c.b3RecDispatch_DistanceJointSetMaxMotorForce(const b3RecArgs_DistanceJointSetMaxMotorForce *a, b3RecReader *rdr) {
+void b3RecDispatch_DistanceJointSetMaxMotorForce(const b3RecArgs_DistanceJointSetMaxMotorForce *a, b3RecReader *rdr) {
     b3DistanceJoint_SetMaxMotorForce(rec_make_joint_id(rdr, a.joint), a.force);
 }
 
-void c.b3RecDispatch_MotorJointSetLinearVelocity(const b3RecArgs_MotorJointSetLinearVelocity *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetLinearVelocity(const b3RecArgs_MotorJointSetLinearVelocity *a, b3RecReader *rdr) {
     b3MotorJoint_SetLinearVelocity(rec_make_joint_id(rdr, a.joint), a.velocity);
 }
 
-void c.b3RecDispatch_MotorJointSetAngularVelocity(const b3RecArgs_MotorJointSetAngularVelocity *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetAngularVelocity(const b3RecArgs_MotorJointSetAngularVelocity *a, b3RecReader *rdr) {
     b3MotorJoint_SetAngularVelocity(rec_make_joint_id(rdr, a.joint), a.velocity);
 }
 
-void c.b3RecDispatch_MotorJointSetMaxVelocityForce(const b3RecArgs_MotorJointSetMaxVelocityForce *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetMaxVelocityForce(const b3RecArgs_MotorJointSetMaxVelocityForce *a, b3RecReader *rdr) {
     b3MotorJoint_SetMaxVelocityForce(rec_make_joint_id(rdr, a.joint), a.maxForce);
 }
 
-void c.b3RecDispatch_MotorJointSetMaxVelocityTorque(const b3RecArgs_MotorJointSetMaxVelocityTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetMaxVelocityTorque(const b3RecArgs_MotorJointSetMaxVelocityTorque *a, b3RecReader *rdr) {
     b3MotorJoint_SetMaxVelocityTorque(rec_make_joint_id(rdr, a.joint), a.maxTorque);
 }
 
-void c.b3RecDispatch_MotorJointSetLinearHertz(const b3RecArgs_MotorJointSetLinearHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetLinearHertz(const b3RecArgs_MotorJointSetLinearHertz *a, b3RecReader *rdr) {
     b3MotorJoint_SetLinearHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_MotorJointSetLinearDampingRatio(const b3RecArgs_MotorJointSetLinearDampingRatio *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetLinearDampingRatio(const b3RecArgs_MotorJointSetLinearDampingRatio *a, b3RecReader *rdr) {
     b3MotorJoint_SetLinearDampingRatio(rec_make_joint_id(rdr, a.joint), a.damping);
 }
 
-void c.b3RecDispatch_MotorJointSetAngularHertz(const b3RecArgs_MotorJointSetAngularHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetAngularHertz(const b3RecArgs_MotorJointSetAngularHertz *a, b3RecReader *rdr) {
     b3MotorJoint_SetAngularHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_MotorJointSetAngularDampingRatio(const b3RecArgs_MotorJointSetAngularDampingRatio *a,
+void b3RecDispatch_MotorJointSetAngularDampingRatio(const b3RecArgs_MotorJointSetAngularDampingRatio *a,
                                                             b3RecReader *rdr) {
     b3MotorJoint_SetAngularDampingRatio(rec_make_joint_id(rdr, a.joint), a.damping);
 }
 
-void c.b3RecDispatch_MotorJointSetMaxSpringForce(const b3RecArgs_MotorJointSetMaxSpringForce *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetMaxSpringForce(const b3RecArgs_MotorJointSetMaxSpringForce *a, b3RecReader *rdr) {
     b3MotorJoint_SetMaxSpringForce(rec_make_joint_id(rdr, a.joint), a.maxForce);
 }
 
-void c.b3RecDispatch_MotorJointSetMaxSpringTorque(const b3RecArgs_MotorJointSetMaxSpringTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_MotorJointSetMaxSpringTorque(const b3RecArgs_MotorJointSetMaxSpringTorque *a, b3RecReader *rdr) {
     b3MotorJoint_SetMaxSpringTorque(rec_make_joint_id(rdr, a.joint), a.maxTorque);
 }
 
-void c.b3RecDispatch_PrismaticJointEnableSpring(const b3RecArgs_PrismaticJointEnableSpring *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointEnableSpring(const b3RecArgs_PrismaticJointEnableSpring *a, b3RecReader *rdr) {
     b3PrismaticJoint_EnableSpring(rec_make_joint_id(rdr, a.joint), a.enableSpring);
 }
 
-void c.b3RecDispatch_PrismaticJointSetSpringHertz(const b3RecArgs_PrismaticJointSetSpringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointSetSpringHertz(const b3RecArgs_PrismaticJointSetSpringHertz *a, b3RecReader *rdr) {
     b3PrismaticJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_PrismaticJointSetSpringDampingRatio(const b3RecArgs_PrismaticJointSetSpringDampingRatio *a,
+void b3RecDispatch_PrismaticJointSetSpringDampingRatio(const b3RecArgs_PrismaticJointSetSpringDampingRatio *a,
                                                                b3RecReader *rdr) {
     b3PrismaticJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_PrismaticJointSetTargetTranslation(const b3RecArgs_PrismaticJointSetTargetTranslation *a,
+void b3RecDispatch_PrismaticJointSetTargetTranslation(const b3RecArgs_PrismaticJointSetTargetTranslation *a,
                                                               b3RecReader *rdr) {
     b3PrismaticJoint_SetTargetTranslation(rec_make_joint_id(rdr, a.joint), a.translation);
 }
 
-void c.b3RecDispatch_PrismaticJointEnableLimit(const b3RecArgs_PrismaticJointEnableLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointEnableLimit(const b3RecArgs_PrismaticJointEnableLimit *a, b3RecReader *rdr) {
     b3PrismaticJoint_EnableLimit(rec_make_joint_id(rdr, a.joint), a.enableLimit);
 }
 
-void c.b3RecDispatch_PrismaticJointSetLimits(const b3RecArgs_PrismaticJointSetLimits *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointSetLimits(const b3RecArgs_PrismaticJointSetLimits *a, b3RecReader *rdr) {
     b3PrismaticJoint_SetLimits(rec_make_joint_id(rdr, a.joint), a.lower, a.upper);
 }
 
-void c.b3RecDispatch_PrismaticJointEnableMotor(const b3RecArgs_PrismaticJointEnableMotor *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointEnableMotor(const b3RecArgs_PrismaticJointEnableMotor *a, b3RecReader *rdr) {
     b3PrismaticJoint_EnableMotor(rec_make_joint_id(rdr, a.joint), a.enableMotor);
 }
 
-void c.b3RecDispatch_PrismaticJointSetMotorSpeed(const b3RecArgs_PrismaticJointSetMotorSpeed *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointSetMotorSpeed(const b3RecArgs_PrismaticJointSetMotorSpeed *a, b3RecReader *rdr) {
     b3PrismaticJoint_SetMotorSpeed(rec_make_joint_id(rdr, a.joint), a.motorSpeed);
 }
 
-void c.b3RecDispatch_PrismaticJointSetMaxMotorForce(const b3RecArgs_PrismaticJointSetMaxMotorForce *a, b3RecReader *rdr) {
+void b3RecDispatch_PrismaticJointSetMaxMotorForce(const b3RecArgs_PrismaticJointSetMaxMotorForce *a, b3RecReader *rdr) {
     b3PrismaticJoint_SetMaxMotorForce(rec_make_joint_id(rdr, a.joint), a.force);
 }
 
-void c.b3RecDispatch_RevoluteJointEnableSpring(const b3RecArgs_RevoluteJointEnableSpring *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointEnableSpring(const b3RecArgs_RevoluteJointEnableSpring *a, b3RecReader *rdr) {
     b3RevoluteJoint_EnableSpring(rec_make_joint_id(rdr, a.joint), a.enableSpring);
 }
 
-void c.b3RecDispatch_RevoluteJointSetSpringHertz(const b3RecArgs_RevoluteJointSetSpringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointSetSpringHertz(const b3RecArgs_RevoluteJointSetSpringHertz *a, b3RecReader *rdr) {
     b3RevoluteJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_RevoluteJointSetSpringDampingRatio(const b3RecArgs_RevoluteJointSetSpringDampingRatio *a,
+void b3RecDispatch_RevoluteJointSetSpringDampingRatio(const b3RecArgs_RevoluteJointSetSpringDampingRatio *a,
                                                               b3RecReader *rdr) {
     b3RevoluteJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_RevoluteJointSetTargetAngle(const b3RecArgs_RevoluteJointSetTargetAngle *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointSetTargetAngle(const b3RecArgs_RevoluteJointSetTargetAngle *a, b3RecReader *rdr) {
     b3RevoluteJoint_SetTargetAngle(rec_make_joint_id(rdr, a.joint), a.angle);
 }
 
-void c.b3RecDispatch_RevoluteJointEnableLimit(const b3RecArgs_RevoluteJointEnableLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointEnableLimit(const b3RecArgs_RevoluteJointEnableLimit *a, b3RecReader *rdr) {
     b3RevoluteJoint_EnableLimit(rec_make_joint_id(rdr, a.joint), a.enableLimit);
 }
 
-void c.b3RecDispatch_RevoluteJointSetLimits(const b3RecArgs_RevoluteJointSetLimits *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointSetLimits(const b3RecArgs_RevoluteJointSetLimits *a, b3RecReader *rdr) {
     b3RevoluteJoint_SetLimits(rec_make_joint_id(rdr, a.joint), a.lower, a.upper);
 }
 
-void c.b3RecDispatch_RevoluteJointEnableMotor(const b3RecArgs_RevoluteJointEnableMotor *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointEnableMotor(const b3RecArgs_RevoluteJointEnableMotor *a, b3RecReader *rdr) {
     b3RevoluteJoint_EnableMotor(rec_make_joint_id(rdr, a.joint), a.enableMotor);
 }
 
-void c.b3RecDispatch_RevoluteJointSetMotorSpeed(const b3RecArgs_RevoluteJointSetMotorSpeed *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointSetMotorSpeed(const b3RecArgs_RevoluteJointSetMotorSpeed *a, b3RecReader *rdr) {
     b3RevoluteJoint_SetMotorSpeed(rec_make_joint_id(rdr, a.joint), a.motorSpeed);
 }
 
-void c.b3RecDispatch_RevoluteJointSetMaxMotorTorque(const b3RecArgs_RevoluteJointSetMaxMotorTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_RevoluteJointSetMaxMotorTorque(const b3RecArgs_RevoluteJointSetMaxMotorTorque *a, b3RecReader *rdr) {
     b3RevoluteJoint_SetMaxMotorTorque(rec_make_joint_id(rdr, a.joint), a.torque);
 }
 
-void c.b3RecDispatch_RevoluteJointSetMaxSpringTorque(const b3RecArgs_RevoluteJointSetMaxSpringTorque *a,
+void b3RecDispatch_RevoluteJointSetMaxSpringTorque(const b3RecArgs_RevoluteJointSetMaxSpringTorque *a,
                                                            b3RecReader *rdr) {
     b3RevoluteJoint_SetMaxSpringTorque(rec_make_joint_id(rdr, a.joint), a.torque);
 }
 
-void c.b3RecDispatch_SphericalJointEnableConeLimit(const b3RecArgs_SphericalJointEnableConeLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointEnableConeLimit(const b3RecArgs_SphericalJointEnableConeLimit *a, b3RecReader *rdr) {
     b3SphericalJoint_EnableConeLimit(rec_make_joint_id(rdr, a.joint), a.enableLimit);
 }
 
-void c.b3RecDispatch_SphericalJointSetConeLimit(const b3RecArgs_SphericalJointSetConeLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetConeLimit(const b3RecArgs_SphericalJointSetConeLimit *a, b3RecReader *rdr) {
     b3SphericalJoint_SetConeLimit(rec_make_joint_id(rdr, a.joint), a.angleRadians);
 }
 
-void c.b3RecDispatch_SphericalJointEnableTwistLimit(const b3RecArgs_SphericalJointEnableTwistLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointEnableTwistLimit(const b3RecArgs_SphericalJointEnableTwistLimit *a, b3RecReader *rdr) {
     b3SphericalJoint_EnableTwistLimit(rec_make_joint_id(rdr, a.joint), a.enableLimit);
 }
 
-void c.b3RecDispatch_SphericalJointSetTwistLimits(const b3RecArgs_SphericalJointSetTwistLimits *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetTwistLimits(const b3RecArgs_SphericalJointSetTwistLimits *a, b3RecReader *rdr) {
     b3SphericalJoint_SetTwistLimits(rec_make_joint_id(rdr, a.joint), a.lower, a.upper);
 }
 
-void c.b3RecDispatch_SphericalJointEnableSpring(const b3RecArgs_SphericalJointEnableSpring *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointEnableSpring(const b3RecArgs_SphericalJointEnableSpring *a, b3RecReader *rdr) {
     b3SphericalJoint_EnableSpring(rec_make_joint_id(rdr, a.joint), a.enableSpring);
 }
 
-void c.b3RecDispatch_SphericalJointSetSpringHertz(const b3RecArgs_SphericalJointSetSpringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetSpringHertz(const b3RecArgs_SphericalJointSetSpringHertz *a, b3RecReader *rdr) {
     b3SphericalJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_SphericalJointSetSpringDampingRatio(const b3RecArgs_SphericalJointSetSpringDampingRatio *a,
+void b3RecDispatch_SphericalJointSetSpringDampingRatio(const b3RecArgs_SphericalJointSetSpringDampingRatio *a,
                                                                b3RecReader *rdr) {
     b3SphericalJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_SphericalJointSetTargetRotation(const b3RecArgs_SphericalJointSetTargetRotation *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetTargetRotation(const b3RecArgs_SphericalJointSetTargetRotation *a, b3RecReader *rdr) {
     b3SphericalJoint_SetTargetRotation(rec_make_joint_id(rdr, a.joint), a.targetRotation);
 }
 
-void c.b3RecDispatch_SphericalJointEnableMotor(const b3RecArgs_SphericalJointEnableMotor *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointEnableMotor(const b3RecArgs_SphericalJointEnableMotor *a, b3RecReader *rdr) {
     b3SphericalJoint_EnableMotor(rec_make_joint_id(rdr, a.joint), a.enableMotor);
 }
 
-void c.b3RecDispatch_SphericalJointSetMotorVelocity(const b3RecArgs_SphericalJointSetMotorVelocity *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetMotorVelocity(const b3RecArgs_SphericalJointSetMotorVelocity *a, b3RecReader *rdr) {
     b3SphericalJoint_SetMotorVelocity(rec_make_joint_id(rdr, a.joint), a.motorVelocity);
 }
 
-void c.b3RecDispatch_SphericalJointSetMaxMotorTorque(const b3RecArgs_SphericalJointSetMaxMotorTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_SphericalJointSetMaxMotorTorque(const b3RecArgs_SphericalJointSetMaxMotorTorque *a, b3RecReader *rdr) {
     b3SphericalJoint_SetMaxMotorTorque(rec_make_joint_id(rdr, a.joint), a.torque);
 }
 
-void c.b3RecDispatch_WeldJointSetLinearHertz(const b3RecArgs_WeldJointSetLinearHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_WeldJointSetLinearHertz(const b3RecArgs_WeldJointSetLinearHertz *a, b3RecReader *rdr) {
     b3WeldJoint_SetLinearHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_WeldJointSetLinearDampingRatio(const b3RecArgs_WeldJointSetLinearDampingRatio *a, b3RecReader *rdr) {
+void b3RecDispatch_WeldJointSetLinearDampingRatio(const b3RecArgs_WeldJointSetLinearDampingRatio *a, b3RecReader *rdr) {
     b3WeldJoint_SetLinearDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_WeldJointSetAngularHertz(const b3RecArgs_WeldJointSetAngularHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_WeldJointSetAngularHertz(const b3RecArgs_WeldJointSetAngularHertz *a, b3RecReader *rdr) {
     b3WeldJoint_SetAngularHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_WeldJointSetAngularDampingRatio(const b3RecArgs_WeldJointSetAngularDampingRatio *a, b3RecReader *rdr) {
+void b3RecDispatch_WeldJointSetAngularDampingRatio(const b3RecArgs_WeldJointSetAngularDampingRatio *a, b3RecReader *rdr) {
     b3WeldJoint_SetAngularDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_WheelJointEnableSuspension(const b3RecArgs_WheelJointEnableSuspension *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointEnableSuspension(const b3RecArgs_WheelJointEnableSuspension *a, b3RecReader *rdr) {
     b3WheelJoint_EnableSuspension(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_WheelJointSetSuspensionHertz(const b3RecArgs_WheelJointSetSuspensionHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetSuspensionHertz(const b3RecArgs_WheelJointSetSuspensionHertz *a, b3RecReader *rdr) {
     b3WheelJoint_SetSuspensionHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_WheelJointSetSuspensionDampingRatio(const b3RecArgs_WheelJointSetSuspensionDampingRatio *a,
+void b3RecDispatch_WheelJointSetSuspensionDampingRatio(const b3RecArgs_WheelJointSetSuspensionDampingRatio *a,
                                                                b3RecReader *rdr) {
     b3WheelJoint_SetSuspensionDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_WheelJointEnableSuspensionLimit(const b3RecArgs_WheelJointEnableSuspensionLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointEnableSuspensionLimit(const b3RecArgs_WheelJointEnableSuspensionLimit *a, b3RecReader *rdr) {
     b3WheelJoint_EnableSuspensionLimit(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_WheelJointSetSuspensionLimits(const b3RecArgs_WheelJointSetSuspensionLimits *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetSuspensionLimits(const b3RecArgs_WheelJointSetSuspensionLimits *a, b3RecReader *rdr) {
     b3WheelJoint_SetSuspensionLimits(rec_make_joint_id(rdr, a.joint), a.lower, a.upper);
 }
 
-void c.b3RecDispatch_WheelJointEnableSpinMotor(const b3RecArgs_WheelJointEnableSpinMotor *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointEnableSpinMotor(const b3RecArgs_WheelJointEnableSpinMotor *a, b3RecReader *rdr) {
     b3WheelJoint_EnableSpinMotor(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_WheelJointSetSpinMotorSpeed(const b3RecArgs_WheelJointSetSpinMotorSpeed *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetSpinMotorSpeed(const b3RecArgs_WheelJointSetSpinMotorSpeed *a, b3RecReader *rdr) {
     b3WheelJoint_SetSpinMotorSpeed(rec_make_joint_id(rdr, a.joint), a.speed);
 }
 
-void c.b3RecDispatch_WheelJointSetMaxSpinTorque(const b3RecArgs_WheelJointSetMaxSpinTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetMaxSpinTorque(const b3RecArgs_WheelJointSetMaxSpinTorque *a, b3RecReader *rdr) {
     b3WheelJoint_SetMaxSpinTorque(rec_make_joint_id(rdr, a.joint), a.torque);
 }
 
-void c.b3RecDispatch_WheelJointEnableSteering(const b3RecArgs_WheelJointEnableSteering *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointEnableSteering(const b3RecArgs_WheelJointEnableSteering *a, b3RecReader *rdr) {
     b3WheelJoint_EnableSteering(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_WheelJointSetSteeringHertz(const b3RecArgs_WheelJointSetSteeringHertz *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetSteeringHertz(const b3RecArgs_WheelJointSetSteeringHertz *a, b3RecReader *rdr) {
     b3WheelJoint_SetSteeringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_WheelJointSetSteeringDampingRatio(const b3RecArgs_WheelJointSetSteeringDampingRatio *a,
+void b3RecDispatch_WheelJointSetSteeringDampingRatio(const b3RecArgs_WheelJointSetSteeringDampingRatio *a,
                                                              b3RecReader *rdr) {
     b3WheelJoint_SetSteeringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_WheelJointSetMaxSteeringTorque(const b3RecArgs_WheelJointSetMaxSteeringTorque *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetMaxSteeringTorque(const b3RecArgs_WheelJointSetMaxSteeringTorque *a, b3RecReader *rdr) {
     b3WheelJoint_SetMaxSteeringTorque(rec_make_joint_id(rdr, a.joint), a.torque);
 }
 
-void c.b3RecDispatch_WheelJointEnableSteeringLimit(const b3RecArgs_WheelJointEnableSteeringLimit *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointEnableSteeringLimit(const b3RecArgs_WheelJointEnableSteeringLimit *a, b3RecReader *rdr) {
     b3WheelJoint_EnableSteeringLimit(rec_make_joint_id(rdr, a.joint), a.flag);
 }
 
-void c.b3RecDispatch_WheelJointSetSteeringLimits(const b3RecArgs_WheelJointSetSteeringLimits *a, b3RecReader *rdr) {
+void b3RecDispatch_WheelJointSetSteeringLimits(const b3RecArgs_WheelJointSetSteeringLimits *a, b3RecReader *rdr) {
     b3WheelJoint_SetSteeringLimits(rec_make_joint_id(rdr, a.joint), a.lower, a.upper);
 }
 
-void c.b3RecDispatch_WheelJointSetTargetSteeringAngle(const b3RecArgs_WheelJointSetTargetSteeringAngle *a,
+void b3RecDispatch_WheelJointSetTargetSteeringAngle(const b3RecArgs_WheelJointSetTargetSteeringAngle *a,
                                                             b3RecReader *rdr) {
     b3WheelJoint_SetTargetSteeringAngle(rec_make_joint_id(rdr, a.joint), a.radians);
 }
 
-void c.b3RecDispatch_MoverJointSetLinearVelocity(
+void b3RecDispatch_MoverJointSetLinearVelocity(
     const b3RecArgs_MoverJointSetLinearVelocity *a, b3RecReader *rdr) {
     b3MoverJoint_SetLinearVelocity(rec_make_joint_id(rdr, a.joint), a.velocity);
 }
 
-void c.b3RecDispatch_MoverJointSetMaxVelocityForce(
+void b3RecDispatch_MoverJointSetMaxVelocityForce(
     const b3RecArgs_MoverJointSetMaxVelocityForce *a, b3RecReader *rdr) {
     b3MoverJoint_SetMaxVelocityForce(rec_make_joint_id(rdr, a.joint), a.maxForce);
 }
 
-void c.b3RecDispatch_PogoJointSetRestLength(const b3RecArgs_PogoJointSetRestLength *a,
+void b3RecDispatch_PogoJointSetRestLength(const b3RecArgs_PogoJointSetRestLength *a,
                                                   b3RecReader *rdr) {
     b3PogoJoint_SetRestLength(rec_make_joint_id(rdr, a.joint), a.length);
 }
 
-void c.b3RecDispatch_PogoJointSetSpringHertz(const b3RecArgs_PogoJointSetSpringHertz *a,
+void b3RecDispatch_PogoJointSetSpringHertz(const b3RecArgs_PogoJointSetSpringHertz *a,
                                                    b3RecReader *rdr) {
     b3PogoJoint_SetSpringHertz(rec_make_joint_id(rdr, a.joint), a.hertz);
 }
 
-void c.b3RecDispatch_PogoJointSetSpringDampingRatio(
+void b3RecDispatch_PogoJointSetSpringDampingRatio(
     const b3RecArgs_PogoJointSetSpringDampingRatio *a, b3RecReader *rdr) {
     b3PogoJoint_SetSpringDampingRatio(rec_make_joint_id(rdr, a.joint), a.dampingRatio);
 }
 
-void c.b3RecDispatch_PogoJointSetMaxTensionForce(
+void b3RecDispatch_PogoJointSetMaxTensionForce(
     const b3RecArgs_PogoJointSetMaxTensionForce *a, b3RecReader *rdr) {
     b3PogoJoint_SetMaxTensionForce(rec_make_joint_id(rdr, a.joint), a.force);
 }
 
-void c.b3RecDispatch_PogoJointSetMaxCompressionForce(
+void b3RecDispatch_PogoJointSetMaxCompressionForce(
     const b3RecArgs_PogoJointSetMaxCompressionForce *a, b3RecReader *rdr) {
     b3PogoJoint_SetMaxCompressionForce(rec_make_joint_id(rdr, a.joint), a.force);
 }
 
-void c.b3RecDispatch_PogoJointSetNormal(const b3RecArgs_PogoJointSetNormal *a, b3RecReader *rdr) {
+void b3RecDispatch_PogoJointSetNormal(const b3RecArgs_PogoJointSetNormal *a, b3RecReader *rdr) {
     b3PogoJoint_SetNormal(rec_make_joint_id(rdr, a.joint), a.normal);
 }
 
-void c.b3RecDispatch_TireJointSetContact(const b3RecArgs_TireJointSetContact *a, b3RecReader *rdr) {
+void b3RecDispatch_TireJointSetContact(const b3RecArgs_TireJointSetContact *a, b3RecReader *rdr) {
     b3TireJoint_SetContact(rec_make_joint_id(rdr, a.joint), a.localPoint, a.normal);
 }
 
-void c.b3RecDispatch_TireJointSetBrakeForce(const b3RecArgs_TireJointSetBrakeForce *a, b3RecReader *rdr) {
+void b3RecDispatch_TireJointSetBrakeForce(const b3RecArgs_TireJointSetBrakeForce *a, b3RecReader *rdr) {
     b3TireJoint_SetBrakeForce(rec_make_joint_id(rdr, a.joint), a.force);
 }
 
-void c.b3RecDispatch_StateHash(const b3RecArgs_StateHash *a, b3RecReader *rdr) {
+void b3RecDispatch_StateHash(const b3RecArgs_StateHash *a, b3RecReader *rdr) {
     b3World *world = b3GetWorldFromId(rdr.replayWorldId);
     uint64_t computed = b3HashWorldState(world);
     if (computed != a.hash) {
@@ -1574,7 +1815,7 @@ void c.b3RecDispatch_StateHash(const b3RecArgs_StateHash *a, b3RecReader *rdr) {
     }
 }
 
-void c.b3RecDispatch_RecordingBounds(const b3RecArgs_RecordingBounds *a, b3RecReader *rdr) {
+void b3RecDispatch_RecordingBounds(const b3RecArgs_RecordingBounds *a, b3RecReader *rdr) {
     // Primary resolve is the open-time scan, this keeps the value right if it ever moves earlier
     if (rdr.owner != NULL) {
         rdr.owner.bounds = a.bounds;
@@ -1592,7 +1833,7 @@ static b3RecDrawQuery *rec_stash_query_begin(b3RecPlayer *player, int kind, cons
 
 // Grow the reader's hit scratch to at least n entries, preserving contents. n is bounded by the file
 // size since every recorded hit consumes at least one byte, so a corrupt count fails the read.
-void c.b3RecEnsureHits(b3RecReader *rdr, int n) {
+void b3RecEnsureHits(b3RecReader *rdr, int n) {
     rec_reserve_scratch(rdr, (void **)&rdr.hits, &rdr.hitCap, n, (int)sizeof(b3RecRecordedHit));
 }
 
@@ -1747,7 +1988,7 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
     q.aabb = b3MakeAABB(world, n, radius);
 }
 
-void c.b3RecDispatch_QueryOverlapAABB(const b3RecArgs_QueryOverlapAABB *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryOverlapAABB(const b3RecArgs_QueryOverlapAABB *a, b3RecReader *rdr) {
     uint32_t n = b3RecR_U32(rdr);
     b3RecEnsureHits(rdr, (int)n);
     if (!rdr.ok)
@@ -1771,7 +2012,7 @@ void c.b3RecDispatch_QueryOverlapAABB(const b3RecArgs_QueryOverlapAABB *a, b3Rec
     }
 }
 
-void c.b3RecDispatch_QueryOverlapShape(const b3RecArgs_QueryOverlapShape *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryOverlapShape(const b3RecArgs_QueryOverlapShape *a, b3RecReader *rdr) {
     uint32_t n = b3RecR_U32(rdr);
     b3RecEnsureHits(rdr, (int)n);
     if (!rdr.ok)
@@ -1796,7 +2037,7 @@ void c.b3RecDispatch_QueryOverlapShape(const b3RecArgs_QueryOverlapShape *a, b3R
     }
 }
 
-void c.b3RecDispatch_QueryCastRay(const b3RecArgs_QueryCastRay *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryCastRay(const b3RecArgs_QueryCastRay *a, b3RecReader *rdr) {
     uint32_t n = b3RecR_U32(rdr);
     b3RecEnsureHits(rdr, (int)n);
     if (!rdr.ok)
@@ -1827,7 +2068,7 @@ void c.b3RecDispatch_QueryCastRay(const b3RecArgs_QueryCastRay *a, b3RecReader *
     }
 }
 
-void c.b3RecDispatch_QueryCastShape(const b3RecArgs_QueryCastShape *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryCastShape(const b3RecArgs_QueryCastShape *a, b3RecReader *rdr) {
     uint32_t n = b3RecR_U32(rdr);
     b3RecEnsureHits(rdr, (int)n);
     if (!rdr.ok)
@@ -1859,7 +2100,7 @@ void c.b3RecDispatch_QueryCastShape(const b3RecArgs_QueryCastShape *a, b3RecRead
     }
 }
 
-void c.b3RecDispatch_QueryCastRayClosest(const b3RecArgs_QueryCastRayClosest *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryCastRayClosest(const b3RecArgs_QueryCastRayClosest *a, b3RecReader *rdr) {
     b3RayResult rec = b3RecR_RAYRESULT(rdr);
     if (!rdr.ok)
         return;
@@ -1888,7 +2129,7 @@ void c.b3RecDispatch_QueryCastRayClosest(const b3RecArgs_QueryCastRayClosest *a,
     }
 }
 
-void c.b3RecDispatch_QueryCastMover(const b3RecArgs_QueryCastMover *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryCastMover(const b3RecArgs_QueryCastMover *a, b3RecReader *rdr) {
     uint32_t n = b3RecR_U32(rdr);
     b3RecEnsureHits(rdr, (int)n);
     if (!rdr.ok)
@@ -1916,7 +2157,7 @@ void c.b3RecDispatch_QueryCastMover(const b3RecArgs_QueryCastMover *a, b3RecRead
     }
 }
 
-void c.b3RecDispatch_QueryCollideMover(const b3RecArgs_QueryCollideMover *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryCollideMover(const b3RecArgs_QueryCollideMover *a, b3RecReader *rdr) {
     // Recorded as shapeCount groups, each: shapeId, planeCount, planeCount planes, user return. Flatten
     // into one hit per plane with the group's count and return replicated, so the replay walker can
     // re-group per shape.
@@ -1957,15 +2198,53 @@ void c.b3RecDispatch_QueryCollideMover(const b3RecArgs_QueryCollideMover *a, b3R
 }
 
 // Stash the identity key of the query that immediately follows. Consumed by the next stash.
-void c.b3RecDispatch_QueryTag(const b3RecArgs_QueryTag *a, b3RecReader *rdr) {
+void b3RecDispatch_QueryTag(const b3RecArgs_QueryTag *a, b3RecReader *rdr) {
     rdr.pendingQueryKey = a.key;
 }
 
-// (the op-list reader, b3RecDispatchOne: recording_ops.c)
+// One record read and its op's dispatcher called (each op's case made
+// from B3_REC_OPS); unknown ops skipped. The opcode, or -1 at the end of
+// the stream or when it is broken.
+#define B3_REC_ARG_READ(TAG, field) a.field = b3RecR_##TAG(rdr);
+#define B3_REC_OP_CASE(op, Name, RET, ...) \
+    case op: { \
+        b3RecArgs_##Name a; \
+        memset(&a, 0, sizeof(a)); \
+        __VA_ARGS__ \
+        if (rdr->ok) b3RecDispatch_##Name(&a, rdr); \
+        break; \
+    }
+
+static int rec_dispatch_one(b3RecReader *rdr) {
+    if (rdr.cursor >= rdr.size || !rdr.ok) {
+        return -1;
+    }
+    uint8_t opcode = b3RecR_U8(rdr);
+    uint32_t payloadSize = b3RecR_U24(rdr);
+    if (!rdr.ok) {
+        return -1;
+    }
+
+    int payloadStart = rdr.cursor;
+
+    switch (opcode) {
+    B3_REC_OPS(B3_REC_OP_CASE, B3_REC_ARG_READ)
+    default:
+        printf("b3ReplayFile: unknown opcode 0x%02X, skipping %u bytes\n", opcode, payloadSize);
+        // payloadStart is in bounds, so size - payloadStart is the bytes left to skip over
+        if (payloadSize > (uint32_t)(rdr.size - payloadStart)) {
+            rdr.ok = false;
+        } else {
+            rdr.cursor = payloadStart + (int)payloadSize;
+        }
+        break;
+    }
+    return (int)(unsigned)opcode;
+}
 
 // Public entry point
 
-bool c.b3ValidateReplay(const void *data, int size, int workerCount) {
+bool b3ValidateReplay(const void *data, int size, int workerCount) {
     b3RecPlayer *player = b3CreatePlayer(data, size, workerCount);
     if (player == NULL) {
         return false;
@@ -2415,7 +2694,7 @@ static b3WorldId rec_player_create_world(const b3RecPlayer *player) {
     return b3CreateWorld(&worldDef);
 }
 
-b3RecPlayer *c.b3CreatePlayer(const void *data, int size, int workerCount) {
+b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount) {
     if (data == NULL || size < (int)sizeof(b3RecHeader)) {
         printf("b3RecPlayer_Create: recording too small\n");
         return NULL;
@@ -2556,7 +2835,7 @@ b3RecPlayer *c.b3CreatePlayer(const void *data, int size, int workerCount) {
     return player;
 }
 
-void c.b3DestroyPlayer(b3RecPlayer *player) {
+void b3DestroyPlayer(b3RecPlayer *player) {
     if (player == NULL) {
         return;
     }
@@ -2625,7 +2904,7 @@ void c.b3DestroyPlayer(b3RecPlayer *player) {
     b3Free(player, sizeof(b3RecPlayer));
 }
 
-bool c.b3RecPlayer_StepFrame(b3RecPlayer *player) {
+bool b3RecPlayer_StepFrame(b3RecPlayer *player) {
     // This is never true when full stepping
     player.atPreStep = false;
 
@@ -2657,7 +2936,7 @@ bool c.b3RecPlayer_StepFrame(b3RecPlayer *player) {
             return true;
         }
 
-        int op = b3RecDispatchOne(&player.rdr);
+        int op = rec_dispatch_one(&player.rdr);
         if (op < 0) {
             player.atEnd = true;
             return stepped;
@@ -2679,7 +2958,7 @@ bool c.b3RecPlayer_StepFrame(b3RecPlayer *player) {
     }
 }
 
-void c.b3RecPlayer_SubStepFrame(b3RecPlayer *player) {
+void b3RecPlayer_SubStepFrame(b3RecPlayer *player) {
     if (player.atEnd) {
         return;
     }
@@ -2718,7 +2997,7 @@ void c.b3RecPlayer_SubStepFrame(b3RecPlayer *player) {
             return;
         }
 
-        int op = b3RecDispatchOne(&player.rdr);
+        int op = rec_dispatch_one(&player.rdr);
         if (op < 0) {
             player.atEnd = true;
             player.atPreStep = false;
@@ -2749,7 +3028,7 @@ void c.b3RecPlayer_SubStepFrame(b3RecPlayer *player) {
     }
 }
 
-void c.b3RecPlayer_Restart(b3RecPlayer *player) {
+void b3RecPlayer_Restart(b3RecPlayer *player) {
     // Restore the frame-0 image in place so the replay world id stays stable across a restart or
     // backward scrub. Stepping resumes at the first Step, which rebuilds the body list deterministically.
     b3World *world = b3GetWorldFromId(player.rdr.replayWorldId);
@@ -2778,7 +3057,7 @@ void c.b3RecPlayer_Restart(b3RecPlayer *player) {
     }
 }
 
-void c.b3RecPlayer_SeekFrame(b3RecPlayer *player, int targetFrame) {
+void b3RecPlayer_SeekFrame(b3RecPlayer *player, int targetFrame) {
     if (player == NULL) {
         return;
     }
@@ -2814,31 +3093,31 @@ void c.b3RecPlayer_SeekFrame(b3RecPlayer *player, int targetFrame) {
     }
 }
 
-b3WorldId c.b3RecPlayer_GetWorldId(const b3RecPlayer *player) {
+b3WorldId b3RecPlayer_GetWorldId(const b3RecPlayer *player) {
     return player != NULL ? player.rdr.replayWorldId : b3_nullWorldId;
 }
 
-int c.b3RecPlayer_GetFrame(const b3RecPlayer *player) {
+int b3RecPlayer_GetFrame(const b3RecPlayer *player) {
     return player != NULL ? player.frame : 0;
 }
 
-int c.b3RecPlayer_GetFrameCount(const b3RecPlayer *player) {
+int b3RecPlayer_GetFrameCount(const b3RecPlayer *player) {
     return player != NULL ? player.frameCount : 0;
 }
 
-bool c.b3RecPlayer_IsAtEnd(const b3RecPlayer *player) {
+bool b3RecPlayer_IsAtEnd(const b3RecPlayer *player) {
     return player != NULL ? player.atEnd : true;
 }
 
-bool c.b3RecPlayer_IsAtPreStep(const b3RecPlayer *player) {
+bool b3RecPlayer_IsAtPreStep(const b3RecPlayer *player) {
     return player != NULL ? player.atPreStep : false;
 }
 
-bool c.b3RecPlayer_HasDiverged(const b3RecPlayer *player) {
+bool b3RecPlayer_HasDiverged(const b3RecPlayer *player) {
     return player != NULL ? player.rdr.diverged : false;
 }
 
-b3RecPlayerInfo c.b3RecPlayer_GetInfo(const b3RecPlayer *player) {
+b3RecPlayerInfo b3RecPlayer_GetInfo(const b3RecPlayer *player) {
     b3RecPlayerInfo info = {0};
     if (player != NULL) {
         info.frameCount = player.frameCount;
@@ -2851,11 +3130,11 @@ b3RecPlayerInfo c.b3RecPlayer_GetInfo(const b3RecPlayer *player) {
     return info;
 }
 
-int c.b3RecPlayer_GetDivergeFrame(const b3RecPlayer *player) {
+int b3RecPlayer_GetDivergeFrame(const b3RecPlayer *player) {
     return player != NULL ? player.divergeFrame : -1;
 }
 
-void c.b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count) {
+void b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count) {
     if (player == NULL) {
         return;
     }
@@ -2870,7 +3149,7 @@ void c.b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count) {
     }
 }
 
-void c.b3RecPlayer_SetKeyframePolicy(b3RecPlayer *player, size_t budgetBytes, int minIntervalFrames) {
+void b3RecPlayer_SetKeyframePolicy(b3RecPlayer *player, size_t budgetBytes, int minIntervalFrames) {
     if (player == NULL) {
         return;
     }
@@ -2891,27 +3170,27 @@ void c.b3RecPlayer_SetKeyframePolicy(b3RecPlayer *player, size_t budgetBytes, in
     player.lastKeyframeFrame = 0;
 }
 
-size_t c.b3RecPlayer_GetKeyframeBudget(const b3RecPlayer *player) {
+size_t b3RecPlayer_GetKeyframeBudget(const b3RecPlayer *player) {
     return player != NULL ? player.keyframeBudget : 0;
 }
 
-int c.b3RecPlayer_GetKeyframeMinInterval(const b3RecPlayer *player) {
+int b3RecPlayer_GetKeyframeMinInterval(const b3RecPlayer *player) {
     return player != NULL ? player.keyframeMinInterval : 0;
 }
 
-int c.b3RecPlayer_GetKeyframeInterval(const b3RecPlayer *player) {
+int b3RecPlayer_GetKeyframeInterval(const b3RecPlayer *player) {
     return player != NULL ? player.keyframeInterval : 0;
 }
 
-size_t c.b3RecPlayer_GetKeyframeBytes(const b3RecPlayer *player) {
+size_t b3RecPlayer_GetKeyframeBytes(const b3RecPlayer *player) {
     return player != NULL ? player.keyframeBytes : 0;
 }
 
-int c.b3RecPlayer_GetBodyCount(const b3RecPlayer *player) {
+int b3RecPlayer_GetBodyCount(const b3RecPlayer *player) {
     return player != NULL ? player.bodyIdCount : 0;
 }
 
-b3BodyId c.b3RecPlayer_GetBodyId(const b3RecPlayer *player, int index) {
+b3BodyId b3RecPlayer_GetBodyId(const b3RecPlayer *player, int index) {
     if (player == NULL || index < 0 || index >= player.bodyIdCount) {
         return b3_nullBodyId;
     }
@@ -2964,7 +3243,7 @@ static void rec_draw_proxy(b3DebugDraw *draw, b3Pos basePos, const b3RecDrawQuer
     }
 }
 
-void c.b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int queryIndex, int selectedIndex) {
+void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int queryIndex, int selectedIndex) {
     if (player == NULL || draw == NULL) {
         return;
     }
@@ -3116,11 +3395,11 @@ void c.b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int 
 _Static_assert(b3_recQueryOverlapAABB == 0 && B3_RECQ_OVERLAP_AABB == 0, "query type enum drift");
 _Static_assert(b3_recQueryCollideMover == 6 && B3_RECQ_COLLIDE_MOVER == 6, "query type enum drift");
 
-int c.b3RecPlayer_GetFrameQueryCount(const b3RecPlayer *player) {
+int b3RecPlayer_GetFrameQueryCount(const b3RecPlayer *player) {
     return player != NULL ? player.frameQueryCount : 0;
 }
 
-b3RecQueryInfo c.b3RecPlayer_GetFrameQuery(const b3RecPlayer *player, int index) {
+b3RecQueryInfo b3RecPlayer_GetFrameQuery(const b3RecPlayer *player, int index) {
     b3RecQueryInfo info = {0};
     if (player == NULL || index < 0 || index >= player.frameQueryCount) {
         return info;
@@ -3148,7 +3427,7 @@ b3RecQueryInfo c.b3RecPlayer_GetFrameQuery(const b3RecPlayer *player, int index)
     return info;
 }
 
-b3RecQueryHit c.b3RecPlayer_GetFrameQueryHit(const b3RecPlayer *player, int queryIndex, int hitIndex) {
+b3RecQueryHit b3RecPlayer_GetFrameQueryHit(const b3RecPlayer *player, int queryIndex, int hitIndex) {
     b3RecQueryHit hit = {0};
     if (player == NULL || queryIndex < 0 || queryIndex >= player.frameQueryCount) {
         return hit;
@@ -3167,7 +3446,7 @@ b3RecQueryHit c.b3RecPlayer_GetFrameQueryHit(const b3RecPlayer *player, int quer
     return hit;
 }
 
-void c.b3RecPlayer_SetDebugShapeCallbacks(b3RecPlayer *player, b3CreateDebugShapeCallback *createDebugShape,
+void b3RecPlayer_SetDebugShapeCallbacks(b3RecPlayer *player, b3CreateDebugShapeCallback *createDebugShape,
                                          b3DestroyDebugShapeCallback *destroyDebugShape, void *context) {
     if (player == NULL) {
         return;

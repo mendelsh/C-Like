@@ -6,25 +6,554 @@
 #module rigid
 
 #import c
-#define _CRT_SECURE_NO_WARNINGS          // (MSVC: fopen, not fopen_s)
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "recording_c.h"               // (C: its maps; the op-list code)
+#include "recording_c.h"               // (C: its maps)
 
-#include "src/recording.h"
 
-#include "src/body.h"
-#include "src/compound.h"
-#include "src/physics_world.h"
-#include "src/world_snapshot.h"
 
-#include "box3d/box3d.h"
 #include "box3d/constants.h"
 
 #include <limits.h>
 
+// --- from src/recording.h: its types, inline functions and macros ---
+
+#include "src/core.h"
+
+#include "box3d/id.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+// FNV-1a 64-bit constants
+#define B3_SNAP_FNV_INIT 14695981039346656037ull
+#define B3_SNAP_FNV_PRIME 1099511628211ull
+
+// Mix a world position at full width so the determinism gate validates past float precision
+// when the body is far from the origin.
+inline uint64_t b3FnvMixPosition(uint64_t hash, b3Pos p) {
+    uint32_t fx, fy, fz;
+    memcpy(&fx, &p.x, 4);
+    memcpy(&fy, &p.y, 4);
+    memcpy(&fz, &p.z, 4);
+    uint64_t bx = fx, by = fy, bz = fz;
+    hash = (hash ^ bx) * B3_SNAP_FNV_PRIME;
+    hash = (hash ^ by) * B3_SNAP_FNV_PRIME;
+    hash = (hash ^ bz) * B3_SNAP_FNV_PRIME;
+    return hash;
+}
+
+
+// Magic 'B3RC' in little-endian: bytes B(0x42) 3(0x33) R(0x52) C(0x43)
+#define B3_REC_MAGIC 0x43523342u
+
+// Major recording version is bumped when writers change.
+#define B3_REC_VERSION_MAJOR 8 // maxSpringTorque
+
+// Minor tracks op-stream additions that keep the 48 byte header shape.
+#define B3_REC_VERSION_MINOR 11 // maxSpringTorque
+
+// File header, fixed 48 bytes. Contains the registry locator so the player
+// can load geometry before replaying any ops.
+typedef struct b3RecHeader {
+    uint32_t magic;            // 'B3RC' = 0x43523342
+    uint16_t versionMajor;     // B3_REC_VERSION_MAJOR
+    uint16_t versionMinor;     // B3_REC_VERSION_MINOR
+    uint8_t pointerWidth;      // sizeof(void*), gates POD-def struct layout
+    uint8_t bigEndian;         // 0 on all supported targets
+    uint8_t validationEnabled; // 1 if built with BOX3D_VALIDATE, diagnostic only
+    uint8_t reserved;
+    float lengthScale; // b3GetLengthUnitsPerMeter()
+    uint32_t reserved2;
+    uint32_t reserved3;         // explicit pad so the 64-bit fields align with no implicit gap
+    uint64_t snapshotSize;      // bytes of snapshot blob after the header (0 in Phase 1)
+    uint64_t registryOffset;    // absolute offset to trailing registry block, backpatched at stop
+    uint64_t registryByteCount; // size of the registry block
+} b3RecHeader;
+
+_Static_assert(sizeof(b3RecHeader) == 48, "recording header must be 48 bytes");
+
+// Growable append-only byte buffer. Doubles on demand. countOnly mode tallies size without
+// allocating, used to size a buffer cheaply before a second filling pass.
+typedef struct b3RecBuffer {
+    uint8_t *data;
+    int capacity;
+    int size;
+    bool countOnly;
+} b3RecBuffer;
+
+// Geometry kinds for the trailing registry section
+typedef enum b3GeometryKind {
+    b3_geometryHull,
+    b3_geometryMesh,
+    b3_geometryHeightField,
+    b3_geometryCompound,
+} b3GeometryKind;
+
+// One entry per unique geometry blob. id == index in the entries array.
+// hashNext chains entries that share a content hash so dedup stays exact under a hash collision,
+// which the keyframe registry depends on to never grow during capture. B3_NULL_INDEX ends the chain.
+typedef struct b3GeometryEntry {
+    uint64_t contentHash;
+    uint32_t id;
+    b3GeometryKind kind;
+    int byteCount;
+    uint8_t *bytes;
+    int hashNext;
+} b3GeometryEntry;
+
+b3DeclareArray(b3GeometryEntry);
+
+// Growable array of geometry entries. Ids are array indices, so the array is serialized in order.
+// dedupMap maps content hash to entry id for O(1) dedup; it is opaque here and owned by recording.c.
+typedef struct b3GeometryRegistry {
+    b3DynamicArray_b3GeometryEntry entries;
+    void *dedupMap;
+} b3GeometryRegistry;
+
+// Limit the maximum query name length to make recording simpler. Query names longer than this
+// probably indicate a bug in user code.
+#define B3_MAX_QUERY_NAME_LENGTH 64
+
+// Query tag from b3QueryFilter.
+// Stored once per key in the trailing block so a tagged query carries only the 8 byte key on the wire.
+// Shared by the recorder (accumulate) and the player (load).
+typedef struct b3RecTag {
+    // hash of (id, queryName)
+    uint64_t key;
+    uint64_t id;
+    char queryName[B3_MAX_QUERY_NAME_LENGTH + 1];
+} b3RecTag;
+
+// User-owned recording buffer. The world appends into it while active; the host saves and
+// destroys it. Opaque across the public API.
+typedef struct b3Recording {
+    b3RecBuffer buffer;
+    int recordStart; // offset of the 3-byte size field for u24 backpatch
+    b3Mutex *lock;   // serializes record writes from concurrent threads
+    b3GeometryRegistry registry;
+
+    // Interned query tags accumulated during capture, written to the tail of the registry block at stop.
+    // tagMap maps a tag key to its index for O(1) dedup.
+    b3RecTag *tags;
+    int tagCount;
+    int tagCapacity;
+    void *tagMap;
+
+    // Union of world bounds over every recorded step, written at stop.
+    b3AABB accumulatedBounds;
+    bool haveBounds;
+} b3Recording;
+
+// C type aliases per TAG, used in the X-macro codegen arg structs
+typedef bool b3RecCType_BOOL;
+typedef int32_t b3RecCType_I32;
+typedef uint8_t b3RecCType_U8;
+typedef uint16_t b3RecCType_U16;
+typedef uint32_t b3RecCType_U32;
+typedef uint64_t b3RecCType_U64;
+typedef float b3RecCType_F32;
+typedef double b3RecCType_F64;
+typedef b3Vec3 b3RecCType_VEC3;
+typedef b3Quat b3RecCType_QUAT;
+typedef b3Transform b3RecCType_TRANSFORM;
+typedef b3Pos b3RecCType_POSITION;
+typedef b3WorldTransform b3RecCType_WORLDXF;
+typedef b3Matrix3 b3RecCType_MATRIX3;
+typedef b3AABB b3RecCType_AABB;
+typedef b3Sphere b3RecCType_SPHERE;
+typedef b3Capsule b3RecCType_CAPSULE;
+typedef b3QueryFilter b3RecCType_QUERYFILTER;
+typedef b3ShapeProxy b3RecCType_SHAPEPROXY;
+// Geometry reference: a plain u32 id into the trailing registry
+typedef uint32_t b3RecCType_GEOMID;
+typedef b3Filter b3RecCType_FILTER;
+typedef b3SurfaceMaterial b3RecCType_MATERIAL;
+typedef b3MassData b3RecCType_MASSDATA;
+typedef const char *b3RecCType_STR;
+typedef b3WorldId b3RecCType_WORLDID;
+typedef b3BodyId b3RecCType_BODYID;
+typedef b3ShapeId b3RecCType_SHAPEID;
+typedef b3JointId b3RecCType_JOINTID;
+typedef b3BodyDef b3RecCType_BODYDEF;
+typedef b3ShapeDef b3RecCType_SHAPEDEF;
+typedef b3ExplosionDef b3RecCType_EXPLOSIONDEF;
+typedef b3ParallelJointDef b3RecCType_PARALLELJOINTDEF;
+typedef b3MotionLockJointDef b3RecCType_MOTIONLOCKJOINTDEF;
+typedef b3DistanceJointDef b3RecCType_DISTANCEJOINTDEF;
+typedef b3FilterJointDef b3RecCType_FILTERJOINTDEF;
+typedef b3MotorJointDef b3RecCType_MOTORJOINTDEF;
+typedef b3PrismaticJointDef b3RecCType_PRISMATICJOINTDEF;
+typedef b3RevoluteJointDef b3RecCType_REVOLUTEJOINTDEF;
+typedef b3SphericalJointDef b3RecCType_SPHERICALJOINTDEF;
+typedef b3WeldJointDef b3RecCType_WELDJOINTDEF;
+typedef b3WheelJointDef b3RecCType_WHEELJOINTDEF;
+typedef b3MoverJointDef b3RecCType_MOVERJOINTDEF;
+typedef b3PogoJointDef b3RecCType_POGOJOINTDEF;
+typedef b3TireJointDef b3RecCType_TIREJOINTDEF;
+
+// Box3D's recording ops (its src/recording_ops.inl, an X-macro list):
+// B3_REC_OPS(OP, ARG) is OP(opcode, Name, RET, ARG(TAG, field) ...) for
+// each op; RET is RET_NONE, RET_BODYID, RET_SHAPEID or RET_JOINTID; the
+// ARGs have no commas between them. Opcode ranges: 0x00-0x0F world, 0x10-0x1F
+// body create / destroy, 0x20-0x3F body setters, 0x40-0x4F shape create /
+// destroy, 0x50-0x6F shape setters, 0x80 step, 0x81-0x8F mover and pogo
+// joints, 0x90-0xE7 joints, 0xE8-0xEF queries, 0xF0-0xFF markers.
+#define B3_REC_OPS(OP, ARG) \
+    OP(0x01, DestroyWorld, RET_NONE, ARG(WORLDID, world)) \
+    OP(0x80, Step, RET_NONE, ARG(WORLDID, world) ARG(F32, dt) ARG(I32, subStepCount)) \
+    OP(0x02, WorldEnableSleeping, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
+    OP(0x03, WorldEnableContinuous, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
+    OP(0x04, WorldSetRestitutionThreshold, RET_NONE, ARG(WORLDID, world) ARG(F32, value)) \
+    OP(0x05, WorldSetHitEventThreshold, RET_NONE, ARG(WORLDID, world) ARG(F32, value)) \
+    OP(0x06, WorldSetGravity, RET_NONE, ARG(WORLDID, world) ARG(VEC3, gravity)) \
+    OP(0x07, WorldExplode, RET_NONE, ARG(WORLDID, world) ARG(EXPLOSIONDEF, def)) \
+    OP(0x08, WorldSetContactTuning, RET_NONE, ARG(WORLDID, world) ARG(F32, hertz) ARG(F32, dampingRatio) ARG(F32, contactSpeed)) \
+    OP(0x09, WorldSetContactRecycleDistance, RET_NONE, ARG(WORLDID, world) ARG(F32, recycleDistance)) \
+    OP(0x0A, WorldSetMaximumLinearSpeed, RET_NONE, ARG(WORLDID, world) ARG(F32, maximumLinearSpeed)) \
+    OP(0x0B, WorldEnableWarmStarting, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
+    OP(0x0C, WorldRebuildStaticTree, RET_NONE, ARG(WORLDID, world)) \
+    OP(0x0D, WorldEnableSpeculative, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
+    OP(0x0E, WorldSetRestitutionIterations, RET_NONE, ARG(WORLDID, world) ARG(I32, iterations)) \
+    OP(0x0F, WorldEnableRestitutionPropagation, RET_NONE, ARG(WORLDID, world) ARG(BOOL, flag)) \
+    OP(0x70, WorldSetIsotropicInertiaTolerance, RET_NONE, ARG(WORLDID, world) ARG(F32, tolerance)) \
+    OP(0x10, CreateBody, RET_BODYID, ARG(WORLDID, world) ARG(BODYDEF, def)) \
+    OP(0x11, DestroyBody, RET_NONE, ARG(BODYID, body)) \
+    OP(0x20, BodySetTransform, RET_NONE, ARG(BODYID, body) ARG(POSITION, position) ARG(QUAT, rotation)) \
+    OP(0x21, BodySetLinearVelocity, RET_NONE, ARG(BODYID, body) ARG(VEC3, v)) \
+    OP(0x22, BodySetType, RET_NONE, ARG(BODYID, body) ARG(I32, type)) \
+    OP(0x23, BodySetName, RET_NONE, ARG(BODYID, body) ARG(STR, name)) \
+    OP(0x24, BodySetAngularVelocity, RET_NONE, ARG(BODYID, body) ARG(VEC3, w)) \
+    OP(0x25, BodySetTargetTransform, RET_NONE, ARG(BODYID, body) ARG(WORLDXF, target) ARG(F32, timeStep) ARG(BOOL, wake)) \
+    OP(0x26, BodyApplyForce, RET_NONE, ARG(BODYID, body) ARG(VEC3, force) ARG(POSITION, point) ARG(BOOL, wake)) \
+    OP(0x27, BodyApplyForceToCenter, RET_NONE, ARG(BODYID, body) ARG(VEC3, force) ARG(BOOL, wake)) \
+    OP(0x28, BodyApplyTorque, RET_NONE, ARG(BODYID, body) ARG(VEC3, torque) ARG(BOOL, wake)) \
+    OP(0x29, BodyApplyLinearImpulse, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(POSITION, point) ARG(BOOL, wake)) \
+    OP(0x2A, BodyApplyLinearImpulseToCenter, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(BOOL, wake)) \
+    OP(0x2B, BodyApplyAngularImpulse, RET_NONE, ARG(BODYID, body) ARG(VEC3, impulse) ARG(BOOL, wake)) \
+    OP(0x2C, BodySetMassData, RET_NONE, ARG(BODYID, body) ARG(MASSDATA, massData)) \
+    OP(0x2D, BodyApplyMassFromShapes, RET_NONE, ARG(BODYID, body)) \
+    OP(0x2E, BodySetLinearDamping, RET_NONE, ARG(BODYID, body) ARG(F32, damping)) \
+    OP(0x2F, BodySetAngularDamping, RET_NONE, ARG(BODYID, body) ARG(F32, damping)) \
+    OP(0x30, BodySetGravityScale, RET_NONE, ARG(BODYID, body) ARG(F32, scale)) \
+    OP(0x31, BodySetAwake, RET_NONE, ARG(BODYID, body) ARG(BOOL, awake)) \
+    OP(0x32, BodyEnableSleep, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x33, BodySetSleepThreshold, RET_NONE, ARG(BODYID, body) ARG(F32, threshold)) \
+    OP(0x34, BodyDisable, RET_NONE, ARG(BODYID, body)) \
+    OP(0x35, BodyEnable, RET_NONE, ARG(BODYID, body)) \
+    OP(0x36, BodySetFixedRotation, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x37, BodySetBullet, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x38, BodyEnableContactRecycling, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x39, BodyEnableHitEvents, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x3A, BodyAllowFastRotation, RET_NONE, ARG(BODYID, body) ARG(BOOL, flag)) \
+    OP(0x3B, BodySetSafetyFactor, RET_NONE, ARG(BODYID, body) ARG(F32, value)) \
+    OP(0x40, CreateSphereShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(SPHERE, sphere)) \
+    OP(0x41, CreateCapsuleShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(CAPSULE, capsule)) \
+    OP(0x42, CreateHullShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometryId)) \
+    OP(0x43, CreateMeshShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometryId) ARG(VEC3, scale)) \
+    OP(0x44, CreateHeightFieldShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometryId)) \
+    OP(0x45, CreateCompoundShape, RET_SHAPEID, ARG(BODYID, body) ARG(SHAPEDEF, def) ARG(GEOMID, geometryId)) \
+    OP(0x46, DestroyShape, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, updateBodyMass)) \
+    OP(0x50, ShapeSetDensity, RET_NONE, ARG(SHAPEID, shape) ARG(F32, density) ARG(BOOL, updateBodyMass)) \
+    OP(0x51, ShapeSetFriction, RET_NONE, ARG(SHAPEID, shape) ARG(F32, friction)) \
+    OP(0x52, ShapeSetRestitution, RET_NONE, ARG(SHAPEID, shape) ARG(F32, restitution)) \
+    OP(0x53, ShapeSetSurfaceMaterial, RET_NONE, ARG(SHAPEID, shape) ARG(MATERIAL, material)) \
+    OP(0x54, ShapeSetFilter, RET_NONE, ARG(SHAPEID, shape) ARG(FILTER, filter) ARG(BOOL, invokeContacts)) \
+    OP(0x55, ShapeEnableSensorEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
+    OP(0x56, ShapeEnableContactEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
+    OP(0x57, ShapeEnablePreSolveEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
+    OP(0x58, ShapeEnableHitEvents, RET_NONE, ARG(SHAPEID, shape) ARG(BOOL, flag)) \
+    OP(0x59, ShapeSetSphere, RET_NONE, ARG(SHAPEID, shape) ARG(SPHERE, sphere)) \
+    OP(0x5A, ShapeSetCapsule, RET_NONE, ARG(SHAPEID, shape) ARG(CAPSULE, capsule)) \
+    OP(0x5B, ShapeApplyWind, RET_NONE, ARG(SHAPEID, shape) ARG(VEC3, wind) ARG(F32, drag) ARG(F32, lift) ARG(F32, maxSpeed) ARG(BOOL, wake)) \
+    OP(0x5C, ShapeSetName, RET_NONE, ARG(SHAPEID, shape) ARG(STR, name)) \
+    OP(0x5D, ShapeSetMeshMaterial, RET_NONE, ARG(SHAPEID, shape) ARG(MATERIAL, material) ARG(I32, index)) \
+    OP(0x5E, ShapeSetHull, RET_NONE, ARG(SHAPEID, shape) ARG(GEOMID, geometryId)) \
+    OP(0x5F, ShapeSetMesh, RET_NONE, ARG(SHAPEID, shape) ARG(GEOMID, geometryId) ARG(VEC3, scale)) \
+    OP(0x90, CreateParallelJoint, RET_JOINTID, ARG(WORLDID, world) ARG(PARALLELJOINTDEF, def)) \
+    OP(0x91, CreateDistanceJoint, RET_JOINTID, ARG(WORLDID, world) ARG(DISTANCEJOINTDEF, def)) \
+    OP(0x92, CreateFilterJoint, RET_JOINTID, ARG(WORLDID, world) ARG(FILTERJOINTDEF, def)) \
+    OP(0x93, CreateMotorJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOTORJOINTDEF, def)) \
+    OP(0x94, CreatePrismaticJoint, RET_JOINTID, ARG(WORLDID, world) ARG(PRISMATICJOINTDEF, def)) \
+    OP(0x95, CreateRevoluteJoint, RET_JOINTID, ARG(WORLDID, world) ARG(REVOLUTEJOINTDEF, def)) \
+    OP(0x96, CreateSphericalJoint, RET_JOINTID, ARG(WORLDID, world) ARG(SPHERICALJOINTDEF, def)) \
+    OP(0x97, CreateWeldJoint, RET_JOINTID, ARG(WORLDID, world) ARG(WELDJOINTDEF, def)) \
+    OP(0x98, CreateWheelJoint, RET_JOINTID, ARG(WORLDID, world) ARG(WHEELJOINTDEF, def)) \
+    OP(0x99, DestroyJoint, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, wakeAttached)) \
+    OP(0x9A, JointSetLocalFrameA, RET_NONE, ARG(JOINTID, joint) ARG(TRANSFORM, localFrame)) \
+    OP(0x9B, JointSetLocalFrameB, RET_NONE, ARG(JOINTID, joint) ARG(TRANSFORM, localFrame)) \
+    OP(0x9C, JointSetCollideConnected, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, shouldCollide)) \
+    OP(0x9D, JointWakeBodies, RET_NONE, ARG(JOINTID, joint)) \
+    OP(0x9E, JointSetConstraintTuning, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz) ARG(F32, dampingRatio)) \
+    OP(0x9F, JointSetForceThreshold, RET_NONE, ARG(JOINTID, joint) ARG(F32, threshold)) \
+    OP(0xA0, JointSetTorqueThreshold, RET_NONE, ARG(JOINTID, joint) ARG(F32, threshold)) \
+    OP(0xA1, ParallelJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xA2, ParallelJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xA3, ParallelJointSetMaxTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxTorque)) \
+    OP(0xA4, DistanceJointSetLength, RET_NONE, ARG(JOINTID, joint) ARG(F32, length)) \
+    OP(0xA5, DistanceJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableSpring)) \
+    OP(0xA6, DistanceJointSetSpringForceRange, RET_NONE, ARG(JOINTID, joint) ARG(F32, lowerForce) ARG(F32, upperForce)) \
+    OP(0xA7, DistanceJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xA8, DistanceJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xA9, DistanceJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableLimit)) \
+    OP(0xAA, DistanceJointSetLengthRange, RET_NONE, ARG(JOINTID, joint) ARG(F32, minLength) ARG(F32, maxLength)) \
+    OP(0xAB, DistanceJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableMotor)) \
+    OP(0xAC, DistanceJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motorSpeed)) \
+    OP(0xAD, DistanceJointSetMaxMotorForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
+    OP(0xAE, MotorJointSetLinearVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
+    OP(0xAF, MotorJointSetAngularVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
+    OP(0xB0, MotorJointSetMaxVelocityForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxForce)) \
+    OP(0xB1, MotorJointSetMaxVelocityTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxTorque)) \
+    OP(0xB2, MotorJointSetLinearHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xB3, MotorJointSetLinearDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping)) \
+    OP(0xB4, MotorJointSetAngularHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xB5, MotorJointSetAngularDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, damping)) \
+    OP(0xB6, MotorJointSetMaxSpringForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxForce)) \
+    OP(0xB7, MotorJointSetMaxSpringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxTorque)) \
+    OP(0xB8, PrismaticJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableSpring)) \
+    OP(0xB9, PrismaticJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xBA, PrismaticJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xBB, PrismaticJointSetTargetTranslation, RET_NONE, ARG(JOINTID, joint) ARG(F32, translation)) \
+    OP(0xBC, PrismaticJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableLimit)) \
+    OP(0xBD, PrismaticJointSetLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
+    OP(0xBE, PrismaticJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableMotor)) \
+    OP(0xBF, PrismaticJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motorSpeed)) \
+    OP(0xC0, PrismaticJointSetMaxMotorForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
+    OP(0xC1, RevoluteJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableSpring)) \
+    OP(0xC2, RevoluteJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xC3, RevoluteJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xC4, RevoluteJointSetTargetAngle, RET_NONE, ARG(JOINTID, joint) ARG(F32, angle)) \
+    OP(0xC5, RevoluteJointEnableLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableLimit)) \
+    OP(0xC6, RevoluteJointSetLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
+    OP(0xC7, RevoluteJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableMotor)) \
+    OP(0xC8, RevoluteJointSetMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, motorSpeed)) \
+    OP(0xC9, RevoluteJointSetMaxMotorTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
+    OP(0xCA, SphericalJointEnableConeLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableLimit)) \
+    OP(0xCB, SphericalJointSetConeLimit, RET_NONE, ARG(JOINTID, joint) ARG(F32, angleRadians)) \
+    OP(0xCC, SphericalJointEnableTwistLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableLimit)) \
+    OP(0xCD, SphericalJointSetTwistLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
+    OP(0xCE, SphericalJointEnableSpring, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableSpring)) \
+    OP(0xCF, SphericalJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xD0, SphericalJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xD1, SphericalJointSetTargetRotation, RET_NONE, ARG(JOINTID, joint) ARG(QUAT, targetRotation)) \
+    OP(0xD2, SphericalJointEnableMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, enableMotor)) \
+    OP(0xD3, SphericalJointSetMotorVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, motorVelocity)) \
+    OP(0xD4, SphericalJointSetMaxMotorTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
+    OP(0xD5, WeldJointSetLinearHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xD6, WeldJointSetLinearDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xD7, WeldJointSetAngularHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xD8, WeldJointSetAngularDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xD9, WheelJointEnableSuspension, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0xDA, WheelJointSetSuspensionHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xDB, WheelJointSetSuspensionDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xDC, WheelJointEnableSuspensionLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0xDD, WheelJointSetSuspensionLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
+    OP(0xDE, WheelJointEnableSpinMotor, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0xDF, WheelJointSetSpinMotorSpeed, RET_NONE, ARG(JOINTID, joint) ARG(F32, speed)) \
+    OP(0xE0, WheelJointSetMaxSpinTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
+    OP(0xE1, WheelJointEnableSteering, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0xE2, WheelJointSetSteeringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0xE3, WheelJointSetSteeringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0xE4, WheelJointSetMaxSteeringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
+    OP(0xE5, WheelJointEnableSteeringLimit, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0xE6, WheelJointSetSteeringLimits, RET_NONE, ARG(JOINTID, joint) ARG(F32, lower) ARG(F32, upper)) \
+    OP(0xE7, WheelJointSetTargetSteeringAngle, RET_NONE, ARG(JOINTID, joint) ARG(F32, radians)) \
+    OP(0x81, CreateMoverJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOVERJOINTDEF, def)) \
+    OP(0x82, MoverJointSetLinearVelocity, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, velocity)) \
+    OP(0x83, MoverJointSetMaxVelocityForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, maxForce)) \
+    OP(0x84, CreatePogoJoint, RET_JOINTID, ARG(WORLDID, world) ARG(POGOJOINTDEF, def)) \
+    OP(0x85, PogoJointSetRestLength, RET_NONE, ARG(JOINTID, joint) ARG(F32, length)) \
+    OP(0x86, PogoJointSetSpringHertz, RET_NONE, ARG(JOINTID, joint) ARG(F32, hertz)) \
+    OP(0x87, PogoJointSetSpringDampingRatio, RET_NONE, ARG(JOINTID, joint) ARG(F32, dampingRatio)) \
+    OP(0x88, PogoJointSetMaxTensionForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
+    OP(0x89, PogoJointSetMaxCompressionForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
+    OP(0x8A, PogoJointSetNormal, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, normal)) \
+    OP(0x8B, CreateMotionLockJoint, RET_JOINTID, ARG(WORLDID, world) ARG(MOTIONLOCKJOINTDEF, def)) \
+    OP(0x8C, MotionLockJointEnableLinearLock, RET_NONE, ARG(JOINTID, joint) ARG(I32, axis) ARG(BOOL, flag)) \
+    OP(0x8D, MotionLockJointEnableAngularLock, RET_NONE, ARG(JOINTID, joint) ARG(BOOL, flag)) \
+    OP(0x8E, CreateTireJoint, RET_JOINTID, ARG(WORLDID, world) ARG(TIREJOINTDEF, def)) \
+    OP(0x8F, TireJointSetContact, RET_NONE, ARG(JOINTID, joint) ARG(VEC3, localPoint) ARG(VEC3, normal)) \
+    OP(0x71, TireJointSetBrakeForce, RET_NONE, ARG(JOINTID, joint) ARG(F32, force)) \
+    OP(0x72, RevoluteJointSetMaxSpringTorque, RET_NONE, ARG(JOINTID, joint) ARG(F32, torque)) \
+    OP(0xE8, QueryOverlapAABB, RET_NONE, ARG(WORLDID, world) ARG(AABB, aabb) ARG(QUERYFILTER, filter)) \
+    OP(0xE9, QueryOverlapShape, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(SHAPEPROXY, proxy) ARG(QUERYFILTER, filter)) \
+    OP(0xEA, QueryCastRay, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
+    OP(0xEB, QueryCastShape, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(SHAPEPROXY, proxy) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
+    OP(0xEC, QueryCastRayClosest, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
+    OP(0xED, QueryCastMover, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(CAPSULE, mover) ARG(VEC3, translation) ARG(QUERYFILTER, filter)) \
+    OP(0xEE, QueryCollideMover, RET_NONE, ARG(WORLDID, world) ARG(POSITION, origin) ARG(CAPSULE, mover) ARG(QUERYFILTER, filter)) \
+    OP(0xEF, QueryTag, RET_NONE, ARG(U64, key)) \
+    OP(0xF1, StateHash, RET_NONE, ARG(WORLDID, world) ARG(U64, hash)) \
+    OP(0xF2, RecordingBounds, RET_NONE, ARG(AABB, bounds))
+
+// Each op's arguments as a struct (b3RecArgs_Name), for the B3_REC call sites.
+#define B3_REC_ARG_FIELD(TAG, field) b3RecCType_##TAG field;
+#define B3_REC_OP_ARGS(op, Name, RET, ...) typedef struct { __VA_ARGS__ } b3RecArgs_##Name;
+B3_REC_OPS(B3_REC_OP_ARGS, B3_REC_ARG_FIELD)
+
+// Opcode constants generated from the manifest, so call sites name an op instead of a raw byte and
+// can't drift from the manifest if an op is renumbered.
+#define B3_REC_ARG_NONE(TAG, field)
+#define B3_REC_OP_CODE(op, Name, RET, ...) b3_recOp##Name = (op),
+enum {
+    B3_REC_OPS(B3_REC_OP_CODE, B3_REC_ARG_NONE)
+};
+
+// Low-level buffer helpers
+void b3RecBufAppend(b3RecBuffer *buf, const void *data, int size);
+void b3RecBufFree(b3RecBuffer *buf);
+
+// Write primitives
+void b3RecW_U8(b3RecBuffer *buf, uint8_t v);
+void b3RecW_U16(b3RecBuffer *buf, uint16_t v);
+void b3RecW_U32(b3RecBuffer *buf, uint32_t v);
+void b3RecW_U64(b3RecBuffer *buf, uint64_t v);
+void b3RecW_I32(b3RecBuffer *buf, int32_t v);
+void b3RecW_F32(b3RecBuffer *buf, float v);
+void b3RecW_F64(b3RecBuffer *buf, double v);
+void b3RecW_BOOL(b3RecBuffer *buf, bool v);
+void b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v);
+void b3RecW_QUAT(b3RecBuffer *buf, b3Quat v);
+void b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v);
+// World position: doubles in large-world mode, floats otherwise (wire-identical to VEC3 in float build)
+void b3RecW_POSITION(b3RecBuffer *buf, b3Pos v);
+void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v);
+void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v);
+void b3RecW_AABB(b3RecBuffer *buf, b3AABB v);
+void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v);
+void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v);
+void b3RecW_TREESTATS(b3RecBuffer *buf, b3TreeStats v);
+void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v);
+void b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v);
+void b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v);
+void b3RecW_BODYID(b3RecBuffer *buf, b3BodyId v);
+void b3RecW_SHAPEID(b3RecBuffer *buf, b3ShapeId v);
+void b3RecW_JOINTID(b3RecBuffer *buf, b3JointId v);
+void b3RecW_SPHERE(b3RecBuffer *buf, b3Sphere v);
+void b3RecW_CAPSULE(b3RecBuffer *buf, b3Capsule v);
+void b3RecW_GEOMID(b3RecBuffer *buf, uint32_t v);
+void b3RecW_FILTER(b3RecBuffer *buf, b3Filter v);
+void b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v);
+void b3RecW_MASSDATA(b3RecBuffer *buf, b3MassData v);
+void b3RecW_EXPLOSIONDEF(b3RecBuffer *buf, b3ExplosionDef v);
+void b3RecW_BODYDEF(b3RecBuffer *buf, b3BodyDef v);
+void b3RecW_SHAPEDEF(b3RecBuffer *buf, b3ShapeDef v);
+void b3RecW_PARALLELJOINTDEF(b3RecBuffer *buf, b3ParallelJointDef v);
+void b3RecW_MOTIONLOCKJOINTDEF(b3RecBuffer *buf, b3MotionLockJointDef v);
+void b3RecW_DISTANCEJOINTDEF(b3RecBuffer *buf, b3DistanceJointDef v);
+void b3RecW_FILTERJOINTDEF(b3RecBuffer *buf, b3FilterJointDef v);
+void b3RecW_MOTORJOINTDEF(b3RecBuffer *buf, b3MotorJointDef v);
+void b3RecW_PRISMATICJOINTDEF(b3RecBuffer *buf, b3PrismaticJointDef v);
+void b3RecW_REVOLUTEJOINTDEF(b3RecBuffer *buf, b3RevoluteJointDef v);
+void b3RecW_SPHERICALJOINTDEF(b3RecBuffer *buf, b3SphericalJointDef v);
+void b3RecW_WELDJOINTDEF(b3RecBuffer *buf, b3WeldJointDef v);
+void b3RecW_WHEELJOINTDEF(b3RecBuffer *buf, b3WheelJointDef v);
+void b3RecW_MOVERJOINTDEF(b3RecBuffer *buf, b3MoverJointDef v);
+void b3RecW_POGOJOINTDEF(b3RecBuffer *buf, b3PogoJointDef v);
+void b3RecW_TIREJOINTDEF(b3RecBuffer *buf, b3TireJointDef v);
+
+// Record framing
+void b3RecBeginRecord(b3Recording *rec, uint8_t opcode);
+void b3RecEndRecord(b3Recording *rec);
+
+// (each op's writers: made from B3_REC_OPS below the record framing)
+
+// Record a void op. The branch is free when recording is off.
+#define B3_REC( world, Name, ... )                                                                                               \
+    do                                                                                                                           \
+    {                                                                                                                            \
+        if ( ( world )->recording != NULL )                                                                                      \
+        {                                                                                                                        \
+            b3RecArgs_##Name recArgs = { __VA_ARGS__ };                                                                          \
+            b3RecWrite_##Name( ( world )->recording, &recArgs );                                                                 \
+        }                                                                                                                        \
+    }                                                                                                                            \
+    while ( 0 )
+
+// Record a create op and its returned id in one framed record. Place after the real create call.
+#define B3_REC_CREATE( world, Name, id, ... )                                                                                    \
+    do                                                                                                                           \
+    {                                                                                                                            \
+        if ( ( world )->recording != NULL )                                                                                      \
+        {                                                                                                                        \
+            b3RecArgs_##Name recCreateArgs = { __VA_ARGS__ };                                                                    \
+            b3RecWriteRet_##Name( ( world )->recording, &recCreateArgs, id );                                                    \
+        }                                                                                                                        \
+    }                                                                                                                            \
+    while ( 0 )
+
+// Patch helpers for the query hit-count backfill
+int b3RecReserveU32(b3RecBuffer *buf);
+void b3RecPatchU32(b3RecBuffer *buf, int offset, uint32_t v);
+
+// Commit a finished query record under the lock. The payload buffer stays owned by the caller.
+void b3RecCommitRecord(b3Recording *rec, uint8_t opcode, const uint8_t *payload, int payloadSize);
+
+// Per-query writer context: holds the user fcn+ctx, the local payload buffer, and the hit counter
+typedef struct b3RecQueryWriter {
+    union {
+        b3OverlapResultFcn *overlapFcn;
+        b3CastResultFcn *castFcn;
+        b3PlaneResultFcn *planeFcn;
+        b3MoverFilterFcn *moverFilterFcn;
+    } userFcn;
+    void *userContext;
+    b3RecBuffer buf; // per-call local payload, heap-backed
+    int countOffset; // offset of the reserved u32 hit-count slot
+    uint32_t hitCount;
+    uint64_t tagId;      // caller query id, 0 = untagged. Emitted as a QueryTag before the record.
+    const char *tagName; // caller query name, interned by id. NULL = none.
+} b3RecQueryWriter;
+
+void b3RecQueryBegin(b3RecQueryWriter *w, void *context, uint64_t tagId, const char *tagName);
+void b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w);
+
+// Recording trampolines: replace the user fcn so hits are captured before dispatch. The overlap
+// trampoline doubles for the mover filter, which has the same bool(shapeId, ctx) shape.
+bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx);
+float b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
+                           int childIndex, void *ctx);
+bool b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx);
+
+// Geometry registry
+uint32_t b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount);
+// Append an entry unconditionally and return its id, which equals its array index. Unlike
+// b3InternGeometry it never deduplicates, so the keyframe seed can mirror slots 1:1 even when an
+// already-recorded file carries byte-identical duplicate slots (a hash collision wrote them apart).
+uint32_t b3AppendGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount);
+void b3FreeRegistry(b3GeometryRegistry *reg);
+void b3RecWriteRegistry(b3Recording *rec);
+
+// Hash a query (id, name) pair into the stable key the viewer tracks the query by. Never returns 0,
+// so the key doubles as a tagged/untagged flag.
+uint64_t b3HashQueryTag(uint64_t id, const char *name);
+
+// Record a key->(id, name) mapping once, deduped by key (a repeated key keeps its first id/name).
+void b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *name);
+
+// Intern each large geometry kind and return a stable u32 id for use in create ops.
+uint32_t b3RecInternHull(b3Recording *rec, const b3HullData *hull);
+uint32_t b3RecInternMesh(b3Recording *rec, const b3MeshData *mesh);
+uint32_t b3RecInternHeightField(b3Recording *rec, const b3HeightFieldData *hf);
+uint32_t b3RecInternCompound(b3Recording *rec, const b3CompoundData *compound);
+
+// Lifecycle engine-side hooks
+void b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording);
+void b3StopRecordingInternal(b3World *world);
+
+// Fold one step's world bounds into the running union.
+void b3RecAccumulateBounds(b3Recording *rec, b3AABB bounds);
+
+// Deterministic hash over all body transforms and velocities.
+// Called by both recorder and replayer to verify simulation reproduces exactly.
+uint64_t b3HashWorldState(b3World *world);
+
+// --- (src/recording.h ends) ---
+
 // Buffer helpers
 
-void c.b3RecBufAppend(b3RecBuffer *buf, const void *data, int size) {
+void b3RecBufAppend(b3RecBuffer *buf, const void *data, int size) {
     if (size <= 0) {
         return;
     }
@@ -51,7 +580,7 @@ void c.b3RecBufAppend(b3RecBuffer *buf, const void *data, int size) {
     buf.size += size;
 }
 
-void c.b3RecBufFree(b3RecBuffer *buf) {
+void b3RecBufFree(b3RecBuffer *buf) {
     if (buf.data != NULL) {
         b3Free(buf.data, (size_t)buf.capacity);
         buf.data = NULL;
@@ -62,102 +591,96 @@ void c.b3RecBufFree(b3RecBuffer *buf) {
 
 // Write primitives
 
-void c.b3RecW_U8(b3RecBuffer *buf, uint8_t v) {
+void b3RecW_U8(b3RecBuffer *buf, uint8_t v) {
     b3RecBufAppend(buf, &v, 1);
 }
 
-void c.b3RecW_U16(b3RecBuffer *buf, uint16_t v) {
+void b3RecW_U16(b3RecBuffer *buf, uint16_t v) {
     uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
     b3RecBufAppend(buf, b, 2);
 }
 
-void c.b3RecW_U32(b3RecBuffer *buf, uint32_t v) {
+void b3RecW_U32(b3RecBuffer *buf, uint32_t v) {
     uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
     b3RecBufAppend(buf, b, 4);
 }
 
-void c.b3RecW_U64(b3RecBuffer *buf, uint64_t v) {
+void b3RecW_U64(b3RecBuffer *buf, uint64_t v) {
     uint8_t b[8] = { (uint8_t)v,           (uint8_t)(v >> 8),  (uint8_t)(v >> 16), (uint8_t)(v >> 24),
                      (uint8_t)(v >> 32), (uint8_t)(v >> 40), (uint8_t)(v >> 48), (uint8_t)(v >> 56) };
     b3RecBufAppend(buf, b, 8);
 }
 
-void c.b3RecW_I32(b3RecBuffer *buf, int32_t v) {
+void b3RecW_I32(b3RecBuffer *buf, int32_t v) {
     b3RecW_U32(buf, (uint32_t)v);
 }
 
-void c.b3RecW_F32(b3RecBuffer *buf, float v) {
+void b3RecW_F32(b3RecBuffer *buf, float v) {
     uint32_t bits;
     memcpy(&bits, &v, 4);
     b3RecW_U32(buf, bits);
 }
 
-void c.b3RecW_F64(b3RecBuffer *buf, double v) {
+void b3RecW_F64(b3RecBuffer *buf, double v) {
     uint64_t bits;
     memcpy(&bits, &v, 8);
     b3RecW_U64(buf, bits);
 }
 
-void c.b3RecW_BOOL(b3RecBuffer *buf, bool v) {
+void b3RecW_BOOL(b3RecBuffer *buf, bool v) {
     b3RecW_U8(buf, v ? 1u : 0u);
 }
 
-void c.b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v) {
+void b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v) {
     b3RecW_F32(buf, v.x);
     b3RecW_F32(buf, v.y);
     b3RecW_F32(buf, v.z);
 }
 
-void c.b3RecW_QUAT(b3RecBuffer *buf, b3Quat v) {
+void b3RecW_QUAT(b3RecBuffer *buf, b3Quat v) {
     b3RecW_F32(buf, v.v.x);
     b3RecW_F32(buf, v.v.y);
     b3RecW_F32(buf, v.v.z);
     b3RecW_F32(buf, v.s);
 }
 
-void c.b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v) {
+void b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v) {
     b3RecW_VEC3(buf, v.p);
     b3RecW_QUAT(buf, v.q);
 }
 
 // World position at full precision so recordings reproduce the simulation far from the origin.
 // In the float build this is three floats, wire-identical to VEC3.
-void c.b3RecW_POSITION(b3RecBuffer *buf, b3Pos v) {
-#if defined( BOX3D_DOUBLE_PRECISION )
-    b3RecW_F64(buf, v.x);
-    b3RecW_F64(buf, v.y);
-    b3RecW_F64(buf, v.z);
-#else
+void b3RecW_POSITION(b3RecBuffer *buf, b3Pos v) {
     b3RecW_F32(buf, v.x);
     b3RecW_F32(buf, v.y);
     b3RecW_F32(buf, v.z);
-#endif
 }
 
-void c.b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v) {
+void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v) {
     b3RecW_POSITION(buf, v.p);
     b3RecW_QUAT(buf, v.q);
 }
 
-void c.b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v) {
+void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v) {
     b3RecW_VEC3(buf, v.cx);
     b3RecW_VEC3(buf, v.cy);
     b3RecW_VEC3(buf, v.cz);
 }
 
-void c.b3RecW_AABB(b3RecBuffer *buf, b3AABB v) {
+void b3RecW_AABB(b3RecBuffer *buf, b3AABB v) {
     b3RecW_VEC3(buf, v.lowerBound);
     b3RecW_VEC3(buf, v.upperBound);
 }
 
-void c.b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v) {
+void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v) {
     b3RecW_U64(buf, v.categoryBits);
     b3RecW_U64(buf, v.maskBits);
 }
 
 // Variable length: count, then count points, then radius. The point cloud lives behind a pointer so
 // it cannot ride along as POD.
-void c.b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v) {
+void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v) {
     int count = v.count;
     if (count < 0)
         count = 0;
@@ -170,12 +693,12 @@ void c.b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v) {
     b3RecW_F32(buf, v.radius);
 }
 
-void c.b3RecW_TREESTATS(b3RecBuffer *buf, b3TreeStats v) {
+void b3RecW_TREESTATS(b3RecBuffer *buf, b3TreeStats v) {
     b3RecW_I32(buf, v.nodeVisits);
     b3RecW_I32(buf, v.leafVisits);
 }
 
-void c.b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v) {
+void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v) {
     b3RecW_SHAPEID(buf, v.shapeId);
     b3RecW_POSITION(buf, v.point);
     b3RecW_VEC3(buf, v.normal);
@@ -186,7 +709,7 @@ void c.b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v) {
     b3RecW_BOOL(buf, v.hit);
 }
 
-void c.b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v) {
+void b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v) {
     b3RecW_VEC3(buf, v.plane.normal);
     b3RecW_F32(buf, v.plane.offset);
     b3RecW_VEC3(buf, v.point);
@@ -195,42 +718,42 @@ void c.b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v) {
     b3RecW_I32(buf, v.materialIndex);
 }
 
-void c.b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v) {
+void b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v) {
     b3RecW_U32(buf, b3StoreWorldId(v));
 }
 
-void c.b3RecW_BODYID(b3RecBuffer *buf, b3BodyId v) {
+void b3RecW_BODYID(b3RecBuffer *buf, b3BodyId v) {
     b3RecW_U64(buf, b3StoreBodyId(v));
 }
 
-void c.b3RecW_SHAPEID(b3RecBuffer *buf, b3ShapeId v) {
+void b3RecW_SHAPEID(b3RecBuffer *buf, b3ShapeId v) {
     b3RecW_U64(buf, b3StoreShapeId(v));
 }
 
-void c.b3RecW_JOINTID(b3RecBuffer *buf, b3JointId v) {
+void b3RecW_JOINTID(b3RecBuffer *buf, b3JointId v) {
     b3RecW_U64(buf, b3StoreJointId(v));
 }
 
 // Pointer-free POD; pointerWidth in the header gates the layout on replay
-void c.b3RecW_SPHERE(b3RecBuffer *buf, b3Sphere v) {
+void b3RecW_SPHERE(b3RecBuffer *buf, b3Sphere v) {
     b3RecBufAppend(buf, &v, (int)sizeof(b3Sphere));
 }
 
-void c.b3RecW_CAPSULE(b3RecBuffer *buf, b3Capsule v) {
+void b3RecW_CAPSULE(b3RecBuffer *buf, b3Capsule v) {
     b3RecBufAppend(buf, &v, (int)sizeof(b3Capsule));
 }
 
-void c.b3RecW_GEOMID(b3RecBuffer *buf, uint32_t v) {
+void b3RecW_GEOMID(b3RecBuffer *buf, uint32_t v) {
     b3RecW_U32(buf, v);
 }
 
-void c.b3RecW_FILTER(b3RecBuffer *buf, b3Filter v) {
+void b3RecW_FILTER(b3RecBuffer *buf, b3Filter v) {
     b3RecW_U64(buf, v.categoryBits);
     b3RecW_U64(buf, v.maskBits);
     b3RecW_I32(buf, v.groupIndex);
 }
 
-void c.b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v) {
+void b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v) {
     b3RecW_F32(buf, v.friction);
     b3RecW_F32(buf, v.restitution);
     b3RecW_F32(buf, v.rollingResistance);
@@ -239,13 +762,13 @@ void c.b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v) {
     b3RecW_U32(buf, v.customColor);
 }
 
-void c.b3RecW_MASSDATA(b3RecBuffer *buf, b3MassData v) {
+void b3RecW_MASSDATA(b3RecBuffer *buf, b3MassData v) {
     b3RecW_F32(buf, v.mass);
     b3RecW_VEC3(buf, v.center);
     b3RecW_MATRIX3(buf, v.inertia);
 }
 
-void c.b3RecW_STR(b3RecBuffer *buf, const char *s) {
+void b3RecW_STR(b3RecBuffer *buf, const char *s) {
     if (s == NULL) {
         b3RecW_U16(buf, 0xFFFFu);
         return;
@@ -300,7 +823,7 @@ _Static_assert(sizeof(void *) != 8 || sizeof(b3PogoJointDef) == 152,
 _Static_assert(sizeof(void *) != 8 || sizeof(b3TireJointDef) == 200,
                 "b3TireJointDef changed: update b3RecW_TIREJOINTDEF and its reader together");
 
-void c.b3RecW_EXPLOSIONDEF(b3RecBuffer *buf, b3ExplosionDef v) {
+void b3RecW_EXPLOSIONDEF(b3RecBuffer *buf, b3ExplosionDef v) {
     b3RecW_U64(buf, v.maskBits);
     b3RecW_POSITION(buf, v.position);
     b3RecW_F32(buf, v.radius);
@@ -308,7 +831,7 @@ void c.b3RecW_EXPLOSIONDEF(b3RecBuffer *buf, b3ExplosionDef v) {
     b3RecW_F32(buf, v.impulsePerArea);
 }
 
-void c.b3RecW_BODYDEF(b3RecBuffer *buf, b3BodyDef v) {
+void b3RecW_BODYDEF(b3RecBuffer *buf, b3BodyDef v) {
     b3RecW_I32(buf, (int32_t)v.type);
     b3RecW_POSITION(buf, v.position);
     b3RecW_QUAT(buf, v.rotation);
@@ -332,7 +855,7 @@ void c.b3RecW_BODYDEF(b3RecBuffer *buf, b3BodyDef v) {
     // internalValue omitted
 }
 
-void c.b3RecW_SHAPEDEF(b3RecBuffer *buf, b3ShapeDef v) {
+void b3RecW_SHAPEDEF(b3RecBuffer *buf, b3ShapeDef v) {
     b3RecW_STR(buf, v.name);
 
     // userData: not preserved
@@ -377,14 +900,14 @@ static void rec_w_joint_base(b3RecBuffer *buf, const b3JointDef *base) {
     // internalValue omitted
 }
 
-void c.b3RecW_PARALLELJOINTDEF(b3RecBuffer *buf, b3ParallelJointDef v) {
+void b3RecW_PARALLELJOINTDEF(b3RecBuffer *buf, b3ParallelJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_F32(buf, v.hertz);
     b3RecW_F32(buf, v.dampingRatio);
     b3RecW_F32(buf, v.maxTorque);
 }
 
-void c.b3RecW_MOTIONLOCKJOINTDEF(b3RecBuffer *buf, b3MotionLockJointDef v) {
+void b3RecW_MOTIONLOCKJOINTDEF(b3RecBuffer *buf, b3MotionLockJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_BOOL(buf, v.lockLinearX);
     b3RecW_BOOL(buf, v.lockLinearY);
@@ -392,7 +915,7 @@ void c.b3RecW_MOTIONLOCKJOINTDEF(b3RecBuffer *buf, b3MotionLockJointDef v) {
     b3RecW_BOOL(buf, v.lockAngularXY);
 }
 
-void c.b3RecW_DISTANCEJOINTDEF(b3RecBuffer *buf, b3DistanceJointDef v) {
+void b3RecW_DISTANCEJOINTDEF(b3RecBuffer *buf, b3DistanceJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_F32(buf, v.length);
     b3RecW_BOOL(buf, v.enableSpring);
@@ -408,11 +931,11 @@ void c.b3RecW_DISTANCEJOINTDEF(b3RecBuffer *buf, b3DistanceJointDef v) {
     b3RecW_F32(buf, v.motorSpeed);
 }
 
-void c.b3RecW_FILTERJOINTDEF(b3RecBuffer *buf, b3FilterJointDef v) {
+void b3RecW_FILTERJOINTDEF(b3RecBuffer *buf, b3FilterJointDef v) {
     rec_w_joint_base(buf, &v.base);
 }
 
-void c.b3RecW_MOTORJOINTDEF(b3RecBuffer *buf, b3MotorJointDef v) {
+void b3RecW_MOTORJOINTDEF(b3RecBuffer *buf, b3MotorJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_VEC3(buf, v.linearVelocity);
     b3RecW_F32(buf, v.maxVelocityForce);
@@ -426,7 +949,7 @@ void c.b3RecW_MOTORJOINTDEF(b3RecBuffer *buf, b3MotorJointDef v) {
     b3RecW_F32(buf, v.maxSpringTorque);
 }
 
-void c.b3RecW_PRISMATICJOINTDEF(b3RecBuffer *buf, b3PrismaticJointDef v) {
+void b3RecW_PRISMATICJOINTDEF(b3RecBuffer *buf, b3PrismaticJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_BOOL(buf, v.enableSpring);
     b3RecW_F32(buf, v.hertz);
@@ -440,7 +963,7 @@ void c.b3RecW_PRISMATICJOINTDEF(b3RecBuffer *buf, b3PrismaticJointDef v) {
     b3RecW_F32(buf, v.motorSpeed);
 }
 
-void c.b3RecW_REVOLUTEJOINTDEF(b3RecBuffer *buf, b3RevoluteJointDef v) {
+void b3RecW_REVOLUTEJOINTDEF(b3RecBuffer *buf, b3RevoluteJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_F32(buf, v.targetAngle);
     b3RecW_BOOL(buf, v.enableSpring);
@@ -455,7 +978,7 @@ void c.b3RecW_REVOLUTEJOINTDEF(b3RecBuffer *buf, b3RevoluteJointDef v) {
     b3RecW_F32(buf, v.motorSpeed);
 }
 
-void c.b3RecW_SPHERICALJOINTDEF(b3RecBuffer *buf, b3SphericalJointDef v) {
+void b3RecW_SPHERICALJOINTDEF(b3RecBuffer *buf, b3SphericalJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_BOOL(buf, v.enableSpring);
     b3RecW_F32(buf, v.hertz);
@@ -471,7 +994,7 @@ void c.b3RecW_SPHERICALJOINTDEF(b3RecBuffer *buf, b3SphericalJointDef v) {
     b3RecW_VEC3(buf, v.motorVelocity);
 }
 
-void c.b3RecW_WELDJOINTDEF(b3RecBuffer *buf, b3WeldJointDef v) {
+void b3RecW_WELDJOINTDEF(b3RecBuffer *buf, b3WeldJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_F32(buf, v.linearHertz);
     b3RecW_F32(buf, v.angularHertz);
@@ -479,7 +1002,7 @@ void c.b3RecW_WELDJOINTDEF(b3RecBuffer *buf, b3WeldJointDef v) {
     b3RecW_F32(buf, v.angularDampingRatio);
 }
 
-void c.b3RecW_WHEELJOINTDEF(b3RecBuffer *buf, b3WheelJointDef v) {
+void b3RecW_WHEELJOINTDEF(b3RecBuffer *buf, b3WheelJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_BOOL(buf, v.enableSuspensionSpring);
     b3RecW_F32(buf, v.suspensionHertz);
@@ -500,13 +1023,13 @@ void c.b3RecW_WHEELJOINTDEF(b3RecBuffer *buf, b3WheelJointDef v) {
     b3RecW_F32(buf, v.upperSteeringLimit);
 }
 
-void c.b3RecW_MOVERJOINTDEF(b3RecBuffer *buf, b3MoverJointDef v) {
+void b3RecW_MOVERJOINTDEF(b3RecBuffer *buf, b3MoverJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_VEC3(buf, v.linearVelocity);
     b3RecW_F32(buf, v.maxForce);
 }
 
-void c.b3RecW_POGOJOINTDEF(b3RecBuffer *buf, b3PogoJointDef v) {
+void b3RecW_POGOJOINTDEF(b3RecBuffer *buf, b3PogoJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_VEC3(buf, v.normal);
     b3RecW_F32(buf, v.hertz);
@@ -518,7 +1041,7 @@ void c.b3RecW_POGOJOINTDEF(b3RecBuffer *buf, b3PogoJointDef v) {
     b3RecW_F32(buf, v.velocity);
 }
 
-void c.b3RecW_TIREJOINTDEF(b3RecBuffer *buf, b3TireJointDef v) {
+void b3RecW_TIREJOINTDEF(b3RecBuffer *buf, b3TireJointDef v) {
     rec_w_joint_base(buf, &v.base);
     b3RecW_VEC3(buf, v.normal);
     b3RecW_F32(buf, v.radius);
@@ -547,14 +1070,14 @@ void c.b3RecW_TIREJOINTDEF(b3RecBuffer *buf, b3TireJointDef v) {
 // reserved hit-count slot, then committed whole under the lock so concurrent query threads never
 // interleave records in the shared buffer.
 
-int c.b3RecReserveU32(b3RecBuffer *buf) {
+int b3RecReserveU32(b3RecBuffer *buf) {
     int offset = buf.size;
     uint8_t zero[4] = { 0, 0, 0, 0 };
     b3RecBufAppend(buf, zero, 4);
     return offset;
 }
 
-void c.b3RecPatchU32(b3RecBuffer *buf, int offset, uint32_t v) {
+void b3RecPatchU32(b3RecBuffer *buf, int offset, uint32_t v) {
     B3_ASSERT(offset >= 0 && offset + 4 <= buf.size);
     uint8_t *p = buf.data + offset;
     p[0] = (uint8_t)v;
@@ -572,13 +1095,13 @@ static void rec_commit_record_locked(b3Recording *rec, uint8_t opcode, const uin
     b3RecBufAppend(&rec.buffer, payload, payloadSize);
 }
 
-void c.b3RecCommitRecord(b3Recording *rec, uint8_t opcode, const uint8_t *payload, int payloadSize) {
+void b3RecCommitRecord(b3Recording *rec, uint8_t opcode, const uint8_t *payload, int payloadSize) {
     b3LockMutex(rec.lock);
     rec_commit_record_locked(rec, opcode, payload, payloadSize);
     b3UnlockMutex(rec.lock);
 }
 
-void c.b3RecQueryBegin(b3RecQueryWriter *w, void *context, uint64_t tagId, const char *tagName) {
+void b3RecQueryBegin(b3RecQueryWriter *w, void *context, uint64_t tagId, const char *tagName) {
     w.buf = (b3RecBuffer){0};
     w.userFcn.overlapFcn = NULL;
     w.userContext = context;
@@ -588,7 +1111,7 @@ void c.b3RecQueryBegin(b3RecQueryWriter *w, void *context, uint64_t tagId, const
     w.tagName = tagName;
 }
 
-void c.b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w) {
+void b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w) {
     b3LockMutex(rec.lock);
     // A tagged query writes its identity key right before the query record, under one lock so the pair
     // stays adjacent even with concurrent queries. The key is the hash of the caller (id, name), which
@@ -607,7 +1130,7 @@ void c.b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w) {
     b3RecBufFree(&w.buf);
 }
 
-bool c.b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
+bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
     // The user fcn is NULL for an unfiltered mover cast: accept all, still record the decision so
     // replay reproduces the same per-shape accept stream.
@@ -618,7 +1141,7 @@ bool c.b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
     return ret;
 }
 
-float c.b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
+float b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
                            int childIndex, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
     float ret = w.userFcn.castFcn(id, point, normal, fraction, userMaterialId, triangleIndex, childIndex, w.userContext);
@@ -636,7 +1159,7 @@ float c.b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float frac
 
 // 3D delivers every plane for one shape in a single call. Record the shape, its plane count, each
 // plane, then the user return so replay reproduces the same per-shape batch. One hit per shape.
-bool c.b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx) {
+bool b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
     bool ret = w.userFcn.planeFcn(id, planes, planeCount, w.userContext);
     b3RecW_SHAPEID(&w.buf, id);
@@ -651,7 +1174,7 @@ bool c.b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int plane
 
 // Record framing
 
-void c.b3RecBeginRecord(b3Recording *rec, uint8_t opcode) {
+void b3RecBeginRecord(b3Recording *rec, uint8_t opcode) {
     b3RecW_U8(&rec.buffer, opcode);
     rec.recordStart = rec.buffer.size;
     // Reserve 3 bytes for the u24 payload size, backpatched in b3RecEndRecord.
@@ -659,7 +1182,7 @@ void c.b3RecBeginRecord(b3Recording *rec, uint8_t opcode) {
     b3RecBufAppend(&rec.buffer, zero, 3);
 }
 
-void c.b3RecEndRecord(b3Recording *rec) {
+void b3RecEndRecord(b3Recording *rec) {
     int payloadSize = rec.buffer.size - rec.recordStart - 3;
     B3_ASSERT(payloadSize >= 0 && payloadSize < (1 << 24));
     uint8_t *p = rec.buffer.data + rec.recordStart;
@@ -668,7 +1191,45 @@ void c.b3RecEndRecord(b3Recording *rec) {
     p[2] = (uint8_t)(payloadSize >> 16);
 }
 
-// (the op-list writers: recording_ops.c)
+// Each op's writers, made from B3_REC_OPS: its arguments (no framing), the
+// whole record, and for a create op the record with the id it made.
+// Setters may run on threads that each own a distinct object, so hold the
+// lock across the whole record: without it a concurrent writer splices its
+// bytes between our begin and end and the record desyncs replay (the same
+// lock the query commit path takes).
+#define B3_REC_ARG_WRITE(TAG, field) b3RecW_##TAG(&rec->buffer, a->field);
+#define B3_REC_OP_WRITE_ARGS(op, Name, RET, ...) \
+    void b3RecWriteArgs_##Name(b3Recording *rec, const b3RecArgs_##Name *a) { \
+        (void)rec; (void)a; \
+        __VA_ARGS__ \
+    }
+B3_REC_OPS(B3_REC_OP_WRITE_ARGS, B3_REC_ARG_WRITE)
+
+#define B3_REC_OP_WRITE(op, Name, RET, ...) \
+    void b3RecWrite_##Name(b3Recording *rec, const b3RecArgs_##Name *a) { \
+        b3LockMutex(rec->lock); \
+        b3RecBeginRecord(rec, (uint8_t)(op)); \
+        b3RecWriteArgs_##Name(rec, a); \
+        b3RecEndRecord(rec); \
+        b3UnlockMutex(rec->lock); \
+    }
+B3_REC_OPS(B3_REC_OP_WRITE, B3_REC_ARG_NONE)
+
+#define B3_REC_RETWRITE(op, Name, idType, idW) \
+    void b3RecWriteRet_##Name(b3Recording *rec, const b3RecArgs_##Name *a, idType id) { \
+        b3LockMutex(rec->lock); \
+        b3RecBeginRecord(rec, (uint8_t)(op)); \
+        b3RecWriteArgs_##Name(rec, a); \
+        idW(&rec->buffer, id); \
+        b3RecEndRecord(rec); \
+        b3UnlockMutex(rec->lock); \
+    }
+#define B3_REC_RETWRITE_RET_NONE(op, Name)
+#define B3_REC_RETWRITE_RET_BODYID(op, Name) B3_REC_RETWRITE(op, Name, b3BodyId, b3RecW_BODYID)
+#define B3_REC_RETWRITE_RET_SHAPEID(op, Name) B3_REC_RETWRITE(op, Name, b3ShapeId, b3RecW_SHAPEID)
+#define B3_REC_RETWRITE_RET_JOINTID(op, Name) B3_REC_RETWRITE(op, Name, b3JointId, b3RecW_JOINTID)
+#define B3_REC_OP_WRITE_RET(op, Name, RET, ...) B3_REC_RETWRITE_##RET(op, Name)
+B3_REC_OPS(B3_REC_OP_WRITE_RET, B3_REC_ARG_NONE)
 
 // Geometry registry
 
@@ -709,7 +1270,7 @@ static inline b3GeometryHashMap *registry_map(b3GeometryRegistry *reg) {
     return reg.dedupMap;
 }
 
-uint32_t c.b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount) {
+uint32_t b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount) {
     b3GeometryHashMap *map = registry_map(reg);
 
     b3GeometryHashMap_itr itr = b3GeometryHashMap_get(map, contentHash);
@@ -727,14 +1288,14 @@ uint32_t c.b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64
     return registry_push(reg, map, itr, hashPresent, kind, contentHash, bytes, byteCount);
 }
 
-uint32_t c.b3AppendGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount) {
+uint32_t b3AppendGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount) {
     b3GeometryHashMap *map = registry_map(reg);
     b3GeometryHashMap_itr itr = b3GeometryHashMap_get(map, contentHash);
     bool hashPresent = b3GeometryHashMap_is_end(itr) == false;
     return registry_push(reg, map, itr, hashPresent, kind, contentHash, bytes, byteCount);
 }
 
-void c.b3FreeRegistry(b3GeometryRegistry *reg) {
+void b3FreeRegistry(b3GeometryRegistry *reg) {
     for (int i = 0; i < reg.entries.count; ++i) {
         b3Free(reg.entries.data[i].bytes, (size_t)reg.entries.data[i].byteCount);
     }
@@ -748,7 +1309,7 @@ void c.b3FreeRegistry(b3GeometryRegistry *reg) {
     reg.dedupMap = NULL;
 }
 
-uint64_t c.b3HashQueryTag(uint64_t id, const char *name) {
+uint64_t b3HashQueryTag(uint64_t id, const char *name) {
     uint64_t h = B3_SNAP_FNV_INIT;
     for (int i = 0; i < 8; ++i) {
         h = (h ^ ((id >> (8 * i)) & 0xFFu)) * B3_SNAP_FNV_PRIME;
@@ -771,7 +1332,7 @@ static inline b3RecTagMap *rec_tags(b3Recording *rec) {
     return rec.tagMap;
 }
 
-void c.b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *name) {
+void b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *name) {
     b3RecTagMap *map = rec_tags(rec);
     if (b3RecTagMap_is_end(b3RecTagMap_get(map, key)) == false) {
         return; // first id/name for a key wins
@@ -799,7 +1360,7 @@ void c.b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *n
 // Write the trailing registry block: u32 entryCount then per-entry { u8 kind, u32 byteCount, bytes },
 // followed by the query-tag table { u32 tagCount, per-tag uu64 id, STR name }. A reader built before
 // the tag table stops after the geometry entries and ignores the trailing tag bytes.
-void c.b3RecWriteRegistry(b3Recording *rec) {
+void b3RecWriteRegistry(b3Recording *rec) {
     b3RecW_U32(&rec.buffer, (uint32_t)rec.registry.entries.count);
     for (int i = 0; i < rec.registry.entries.count; ++i) {
         b3GeometryEntry *e = rec.registry.entries.data + i;
@@ -818,7 +1379,7 @@ void c.b3RecWriteRegistry(b3Recording *rec) {
 
 // Lifecycle
 
-b3Recording *c.b3CreateRecording(int byteCapacity) {
+b3Recording *b3CreateRecording(int byteCapacity) {
     b3Recording *rec = b3Alloc(sizeof(b3Recording));
     *rec = (b3Recording){0};
 
@@ -830,7 +1391,7 @@ b3Recording *c.b3CreateRecording(int byteCapacity) {
     return rec;
 }
 
-void c.b3DestroyRecording(b3Recording *recording) {
+void b3DestroyRecording(b3Recording *recording) {
     if (recording == NULL) {
         return;
     }
@@ -848,20 +1409,20 @@ void c.b3DestroyRecording(b3Recording *recording) {
     b3Free(recording, sizeof(b3Recording));
 }
 
-const uint8_t *c.b3Recording_GetData(const b3Recording *recording) {
+const uint8_t *b3Recording_GetData(const b3Recording *recording) {
     return recording.buffer.data;
 }
 
-int c.b3Recording_GetSize(const b3Recording *recording) {
+int b3Recording_GetSize(const b3Recording *recording) {
     return recording.buffer.size;
 }
 
-void c.b3RecAccumulateBounds(b3Recording *rec, b3AABB bounds) {
+void b3RecAccumulateBounds(b3Recording *rec, b3AABB bounds) {
     rec.accumulatedBounds = rec.haveBounds ? b3AABB_Union(rec.accumulatedBounds, bounds) : bounds;
     rec.haveBounds = true;
 }
 
-void c.b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording) {
+void b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording) {
     // Reset so a recording handle can be reused for a fresh session
     recording.buffer.size = 0;
     recording.recordStart = 0;
@@ -910,7 +1471,7 @@ void c.b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording) {
     b3RecWrite_StateHash(recording, &stateHash);
 }
 
-void c.b3StopRecordingInternal(b3World *world) {
+void b3StopRecordingInternal(b3World *world) {
     if (world.recording == NULL) {
         return;
     }
@@ -950,7 +1511,7 @@ void c.b3StopRecordingInternal(b3World *world) {
 
 // Convenience file I/O
 
-bool c.b3SaveRecordingToFile(const b3Recording *recording, const char *path) {
+bool b3SaveRecordingToFile(const b3Recording *recording, const char *path) {
     if (recording == NULL || path == NULL) {
         return false;
     }
@@ -965,7 +1526,7 @@ bool c.b3SaveRecordingToFile(const b3Recording *recording, const char *path) {
     return (int)written == recording.buffer.size;
 }
 
-b3Recording *c.b3LoadRecordingFromFile(const char *path) {
+b3Recording *b3LoadRecordingFromFile(const char *path) {
     if (path == NULL) {
         return NULL;
     }
@@ -1015,23 +1576,23 @@ static uint32_t rec_intern_blob(b3Recording *rec, b3GeometryKind kind, const voi
     return b3InternGeometry(&rec.registry, kind, h, bytes, byteCount);
 }
 
-uint32_t c.b3RecInternHull(b3Recording *rec, const b3HullData *hull) {
+uint32_t b3RecInternHull(b3Recording *rec, const b3HullData *hull) {
     return rec_intern_blob(rec, b3_geometryHull, hull, hull.byteCount);
 }
 
-uint32_t c.b3RecInternMesh(b3Recording *rec, const b3MeshData *mesh) {
+uint32_t b3RecInternMesh(b3Recording *rec, const b3MeshData *mesh) {
     return rec_intern_blob(rec, b3_geometryMesh, mesh, mesh.byteCount);
 }
 
-uint32_t c.b3RecInternHeightField(b3Recording *rec, const b3HeightFieldData *hf) {
+uint32_t b3RecInternHeightField(b3Recording *rec, const b3HeightFieldData *hf) {
     return rec_intern_blob(rec, b3_geometryHeightField, hf, hf.byteCount);
 }
 
-uint32_t c.b3RecInternCompound(b3Recording *rec, const b3CompoundData *compound) {
+uint32_t b3RecInternCompound(b3Recording *rec, const b3CompoundData *compound) {
     return rec_intern_blob(rec, b3_geometryCompound, compound, compound.byteCount);
 }
 
-uint64_t c.b3HashWorldState(b3World *world) {
+uint64_t b3HashWorldState(b3World *world) {
     uint64_t hash = B3_SNAP_FNV_INIT;
     const uint64_t prime = B3_SNAP_FNV_PRIME;
 
@@ -1067,7 +1628,6 @@ uint64_t c.b3HashWorldState(b3World *world) {
             B3_HASH_FLOAT(state.angularVelocity.z)
         }
 
-#undef B3_HASH_FLOAT
     }
 
     return hash;

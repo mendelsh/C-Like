@@ -22,15 +22,11 @@
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 
-#include "src/wide4.c"
-#undef B3_SIMD_WIDTH                   // (wide4.c's)
-#include "src/wide8.c"
 
 // Box3D's hash maps (verstable.h, a template of C macros) for the files
 // ported to c-like: their implementations, here once
+#define B3_HULL_MAP_IMPLEMENTATION
 #include "hull_map.h"
-// and recording / replay's code made from its op list (an X-macro)
-#include "recording_ops.c"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop

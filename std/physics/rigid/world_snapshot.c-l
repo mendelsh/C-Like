@@ -8,34 +8,32 @@
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
 #if defined( _MSC_VER ) && !defined( _CRT_SECURE_NO_WARNINGS )
-#define _CRT_SECURE_NO_WARNINGS
 #endif
 
-#include "src/world_snapshot.h"
 
 #include "src/bitset.h"
-#include "src/body.h"
-#include "src/broad_phase.h"
-#include "src/compound.h"
-#include "src/constraint_graph.h"
-#include "src/contact.h"
-#include "src/container.h"
 #include "src/core.h"
-#include "src/id_pool.h"
-#include "src/island.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
-#include "src/recording.h"
-#include "src/sensor.h"
-#include "src/shape.h"
-#include "src/solver_set.h"
 #include "src/table.h"
 
-#include "box3d/box3d.h"
-#include "box3d/collision.h"
-#include "box3d/types.h"
 
 #include <string.h>
+
+// --- from src/world_snapshot.h: its types, inline functions and macros ---
+
+#include <stdbool.h>
+#include <stdint.h>
+
+
+// Serialize the live world into buf, interning shape geometry into rec->registry.
+// On success buf holds a self-contained snapshot image. Returns the byte count.
+int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec);
+
+// Overwrite a freshly-created (shell) world with the simulation state held in the
+// snapshot image [data, size). Geometry references are resolved via the shared
+// registry slots in rdr. Returns false on a corrupt or incompatible image.
+bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3RecReader *rdr);
+
+// --- (src/world_snapshot.h ends) ---
 
 // Snapshot image magic 'BNS3' and version
 #define B3_SNAP_MAGIC 0x33534E42u
@@ -98,7 +96,6 @@ static uint32_t compute_layout_hash(void) {
     MIX(B3_GRAPH_COLOR_COUNT)
     MIX(b3_bodyTypeCount)
     MIX(sizeof(void *))
-#undef MIX
     return h;
 }
 
@@ -913,7 +910,7 @@ static void free_live_sim_elements(b3World *world) {
     }
 }
 
-int c.b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
+int b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
     int startSize = buf.size;
 
     // Snapshot header
@@ -922,9 +919,6 @@ int c.b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
     hdr.version = B3_SNAP_VERSION;
     hdr.layoutHash = compute_layout_hash();
     hdr.flags = B3_ENABLE_VALIDATION ? B3_SNAP_FLAG_VALIDATION : 0u;
-#if defined( BOX3D_DOUBLE_PRECISION )
-    hdr.flags |= B3_SNAP_FLAG_DOUBLE_PRECISION;
-#endif
     snap_w_bytes(buf, &hdr, (int)sizeof(hdr));
 
     // World scalars
@@ -1022,7 +1016,7 @@ int c.b3SerializeWorld(b3World *world, b3RecBuffer *buf, b3Recording *rec) {
     return buf.size - startSize;
 }
 
-bool c.b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3RecReader *rdr) {
+bool b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3RecReader *rdr) {
     if (data == NULL || size < (int)sizeof(b3SnapHeader)) {
         return false;
     }
@@ -1035,11 +1029,7 @@ bool c.b3DeserializeIntoShell(const uint8_t *data, int size, b3World *world, b3R
         return false;
     }
     bool imageDouble = (hdr.flags & B3_SNAP_FLAG_DOUBLE_PRECISION) != 0;
-#if defined( BOX3D_DOUBLE_PRECISION )
-    bool buildDouble = true;
-#else
     bool buildDouble = false;
-#endif
     if (imageDouble != buildDouble) {
         printf("b3DeserializeIntoShell: precision mismatch\n");
         return false;

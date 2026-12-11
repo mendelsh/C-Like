@@ -7,20 +7,12 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
 #include "src/core.h"
-#include "src/joint.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
-#include "src/recording.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
 
-#include "box3d/box3d.h"
 
 #include <stdio.h>
 
-void c.b3PogoJoint_SetRestLength(b3JointId jointId, float length) {
+void b3PogoJoint_SetRestLength(b3JointId jointId, float length) {
     B3_CHECK_INPUT(b3IsValidFloat(length) && length >= 0.0f);
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -33,12 +25,12 @@ void c.b3PogoJoint_SetRestLength(b3JointId jointId, float length) {
     joint.pogoJoint.restLength = length;
 }
 
-float c.b3PogoJoint_GetRestLength(b3JointId jointId) {
+float b3PogoJoint_GetRestLength(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.restLength;
 }
 
-void c.b3PogoJoint_SetSpringHertz(b3JointId jointId, float hertz) {
+void b3PogoJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -51,12 +43,12 @@ void c.b3PogoJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     joint.pogoJoint.hertz = hertz;
 }
 
-float c.b3PogoJoint_GetSpringHertz(b3JointId jointId) {
+float b3PogoJoint_GetSpringHertz(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.hertz;
 }
 
-void c.b3PogoJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3PogoJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -69,12 +61,12 @@ void c.b3PogoJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) 
     joint.pogoJoint.dampingRatio = dampingRatio;
 }
 
-float c.b3PogoJoint_GetSpringDampingRatio(b3JointId jointId) {
+float b3PogoJoint_GetSpringDampingRatio(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.dampingRatio;
 }
 
-void c.b3PogoJoint_SetMaxTensionForce(b3JointId jointId, float force) {
+void b3PogoJoint_SetMaxTensionForce(b3JointId jointId, float force) {
     B3_CHECK_INPUT(b3IsValidFloat(force) && force >= 0.0f);
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -87,12 +79,12 @@ void c.b3PogoJoint_SetMaxTensionForce(b3JointId jointId, float force) {
     joint.pogoJoint.maxTensionForce = force;
 }
 
-float c.b3PogoJoint_GetMaxTensionForce(b3JointId jointId) {
+float b3PogoJoint_GetMaxTensionForce(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.maxTensionForce;
 }
 
-void c.b3PogoJoint_SetMaxCompressionForce(b3JointId jointId, float force) {
+void b3PogoJoint_SetMaxCompressionForce(b3JointId jointId, float force) {
     B3_CHECK_INPUT(b3IsValidFloat(force) && force >= 0.0f);
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -105,12 +97,12 @@ void c.b3PogoJoint_SetMaxCompressionForce(b3JointId jointId, float force) {
     joint.pogoJoint.maxCompressionForce = force;
 }
 
-float c.b3PogoJoint_GetMaxCompressionForce(b3JointId jointId) {
+float b3PogoJoint_GetMaxCompressionForce(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.maxCompressionForce;
 }
 
-void c.b3PogoJoint_SetNormal(b3JointId jointId, b3Vec3 normal) {
+void b3PogoJoint_SetNormal(b3JointId jointId, b3Vec3 normal) {
     B3_CHECK_INPUT(b3IsValidVec3(normal) && b3IsNormalized(normal));
 
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
@@ -124,12 +116,12 @@ void c.b3PogoJoint_SetNormal(b3JointId jointId, b3Vec3 normal) {
     joint.pogoJoint.normal = normal;
 }
 
-b3Vec3 c.b3PogoJoint_GetNormal(b3JointId jointId) {
+b3Vec3 b3PogoJoint_GetNormal(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.normal;
 }
 
-float c.b3PogoJoint_GetCurrentLength(b3JointId jointId) {
+float b3PogoJoint_GetCurrentLength(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_pogoJoint);
 
@@ -144,21 +136,21 @@ float c.b3PogoJoint_GetCurrentLength(b3JointId jointId) {
     return b3Dot(b3Sub(pB, pA), axis);
 }
 
-float c.b3PogoJoint_GetImpulse(b3JointId jointId) {
+float b3PogoJoint_GetImpulse(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.impulse;
 }
 
-float c.b3PogoJoint_GetCurrentSpeed(b3JointId jointId) {
+float b3PogoJoint_GetCurrentSpeed(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_pogoJoint);
     return joint.pogoJoint.velocity;
 }
 
-b3Vec3 c.b3GetPogoJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetPogoJointForce(b3World *world, b3JointSim *base) {
     return b3MulSV(world.inv_h * base.pogoJoint.impulse, base.pogoJoint.normal);
 }
 
-void c.b3PreparePogoJoint(b3JointSim *base, b3StepContext *context) {
+void b3PreparePogoJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_pogoJoint);
 
     b3World *world = context.world;
@@ -217,7 +209,7 @@ void c.b3PreparePogoJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartPogoJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartPogoJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_pogoJoint);
 
     float mA = base.invMassA;
@@ -258,7 +250,7 @@ void c.b3WarmStartPogoJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolvePogoJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void b3SolvePogoJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     B3_ASSERT(base.type == b3_pogoJoint);
 
     float mA = base.invMassA;
@@ -338,7 +330,7 @@ void c.b3SolvePogoJoint(b3JointSim *base, b3StepContext *context, bool useBias) 
     }
 }
 
-void c.b3DrawPogoJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
+void b3DrawPogoJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
                       b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
     B3_ASSERT(base.type == b3_pogoJoint);
 

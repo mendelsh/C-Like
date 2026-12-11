@@ -9,14 +9,11 @@
 #include "box3d_config.h"             // (first: Box3D's switches)
 // Dirk Gregorius contributed portions of this code
 
-#include "src/math_internal.h"
-#include "src/shape.h"
 
 #include "box3d/base.h"
-#include "box3d/collision.h"
 #include "box3d/constants.h"
 
-b3MassData c.b3ComputeSphereMass(const b3Sphere *shape, float density) {
+b3MassData b3ComputeSphereMass(const b3Sphere *shape, float density) {
     b3Vec3 center = shape.center;
     float radius = shape.radius;
 
@@ -33,21 +30,21 @@ b3MassData c.b3ComputeSphereMass(const b3Sphere *shape, float density) {
     return out;
 }
 
-b3AABB c.b3ComputeSphereAABB(const b3Sphere *shape, b3Transform transform) {
+b3AABB b3ComputeSphereAABB(const b3Sphere *shape, b3Transform transform) {
     b3Vec3 center = b3TransformPoint(transform, shape.center);
     float radius = shape.radius;
     b3Vec3 extent = { radius, radius, radius };
     return (b3AABB){ b3Sub(center, extent), b3Add(center, extent) };
 }
 
-b3AABB c.b3ComputeSweptSphereAABB(const b3Sphere *shape, b3Transform xf1, b3Transform xf2) {
+b3AABB b3ComputeSweptSphereAABB(const b3Sphere *shape, b3Transform xf1, b3Transform xf2) {
     b3Vec3 r = { shape.radius, shape.radius, shape.radius };
     b3Vec3 center1 = b3TransformPoint(xf1, shape.center);
     b3Vec3 center2 = b3TransformPoint(xf2, shape.center);
     return (b3AABB){ b3Sub(b3Min(center1, center2), r), b3Add(b3Max(center1, center2), r) };
 }
 
-bool c.b3OverlapSphere(const b3Sphere *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapSphere(const b3Sphere *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
     b3DistanceInput input;
     input.proxyA = (b3ShapeProxy){ &shape.center, 1, shape.radius };
     input.proxyB = *proxy;
@@ -61,7 +58,7 @@ bool c.b3OverlapSphere(const b3Sphere *shape, b3Transform shapeTransform, const 
 
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
-b3CastOutput c.b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input) {
+b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input) {
     B3_ASSERT(b3IsValidRay(input));
     b3CastOutput output = {0};
 
@@ -138,7 +135,7 @@ b3CastOutput c.b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *inpu
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
 // This will do interior hits.
-b3CastOutput c.b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInput *input) {
+b3CastOutput b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInput *input) {
     b3Vec3 p = sphere.center;
 
     b3CastOutput output = {0};
@@ -192,7 +189,7 @@ b3CastOutput c.b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInpu
     return output;
 }
 
-b3CastOutput c.b3ShapeCastSphere(const b3Sphere *sphere, const b3ShapeCastInput *input) {
+b3CastOutput b3ShapeCastSphere(const b3Sphere *sphere, const b3ShapeCastInput *input) {
     b3ShapeCastPairInput pairInput;
     pairInput.proxyA = (b3ShapeProxy){ &sphere.center, 1, sphere.radius };
     pairInput.proxyB = input.proxy;
@@ -205,7 +202,7 @@ b3CastOutput c.b3ShapeCastSphere(const b3Sphere *sphere, const b3ShapeCastInput 
     return output;
 }
 
-int c.b3CollideMoverAndSphere(b3PlaneResult *result, const b3Sphere *shape, const b3Capsule *mover) {
+int b3CollideMoverAndSphere(b3PlaneResult *result, const b3Sphere *shape, const b3Capsule *mover) {
     float totalRadius = mover.radius + shape.radius;
     b3Vec3 closest = b3PointToSegmentDistance(mover.center1, mover.center2, shape.center);
 

@@ -7,19 +7,47 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/sensor.h"
 
-#include "src/body.h"
-#include "src/contact.h"
 #include "src/ctz.h"
-#include "src/parallel_for.h"
-#include "src/physics_world.h"
 #include "src/qsort.h"
-#include "src/shape.h"
 
-#include "box3d/collision.h"
 
 #include <stdlib.h>
+
+// --- from src/sensor.h: its types, inline functions and macros ---
+
+#include "src/bitset.h"
+
+
+// Used to track shapes that hit sensors using time of impact
+typedef struct b3SensorHit {
+    int sensorId;
+    int visitorId;
+} b3SensorHit;
+
+typedef struct b3Visitor {
+    int shapeId;
+    uint16_t generation;
+} b3Visitor;
+
+b3DeclareArray(b3Visitor);
+
+typedef struct b3Sensor {
+    b3DynamicArray_b3Visitor hits;
+    b3DynamicArray_b3Visitor overlaps1;
+    b3DynamicArray_b3Visitor overlaps2;
+    int shapeId;
+} b3Sensor;
+
+typedef struct b3SensorTaskContext {
+    b3BitSet eventBits;
+} b3SensorTaskContext;
+
+void b3BeginSensors(b3World *world);
+void b3EndSensors(b3World *world);
+void b3DestroySensor(b3World *world, b3Shape *sensorShape);
+
+// --- (src/sensor.h ends) ---
 
 typedef struct b3SensorQueryContext {
     b3World *world;
@@ -213,8 +241,8 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
         // Sort the overlaps to enable finding begin and end events.
         {
             b3Visitor *visitors = sensor.overlaps2.data;
-#define LESS( i, j ) ( visitors[(int)( i )].shapeId < visitors[(int)( j )].shapeId )
-#define SWAP( i, j )                                                                                                   \
+#define VISITOR_LESS( i, j ) ( visitors[(int)( i )].shapeId < visitors[(int)( j )].shapeId )
+#define VISITOR_SWAP( i, j )                                                                                                   \
     do                                                                                                                 \
     {                                                                                                                  \
         b3Visitor tmp_ = visitors[(int)( i )];                                                                         \
@@ -223,10 +251,8 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
     }                                                                                                                  \
     while ( 0 )
 
-            QSORT(sensor.overlaps2.count, LESS, SWAP);
+            QSORT(sensor.overlaps2.count, VISITOR_LESS, VISITOR_SWAP);
 
-#undef LESS
-#undef SWAP
         }
 
         // Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
@@ -262,7 +288,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
 
 }
 
-void c.b3BeginSensors(b3World *world) {
+void b3BeginSensors(b3World *world) {
     int sensorCount = world.sensors.count;
     if (sensorCount == 0) {
         return;
@@ -279,7 +305,7 @@ void c.b3BeginSensors(b3World *world) {
     b3StageParallelFor(world, b3_taskSensors, sensor_task, sensorCount, minRange, world);
 }
 
-void c.b3EndSensors(b3World *world) {
+void b3EndSensors(b3World *world) {
     int sensorCount = world.sensors.count;
     if (sensorCount == 0) {
         return;
@@ -377,7 +403,7 @@ void c.b3EndSensors(b3World *world) {
 
 }
 
-void c.b3DestroySensor(b3World *world, b3Shape *sensorShape) {
+void b3DestroySensor(b3World *world, b3Shape *sensorShape) {
     b3Sensor *sensor = b3Array_Get(world.sensors, sensorShape.sensorIndex);
     for (int i = 0; i < sensor.overlaps2.count; ++i) {
         b3Visitor *ref = sensor.overlaps2.data + i;

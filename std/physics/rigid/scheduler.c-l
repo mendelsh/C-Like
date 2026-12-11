@@ -9,14 +9,26 @@
 #include "box3d_config.h"             // (first: Box3D's switches)
 #include "src/platform.h"
 #include "src/core.h"
-#include "src/scheduler.h"
 
 #include "box3d/base.h"
 #include "box3d/constants.h"
-#include "box3d/types.h"
 
 #include <stdio.h>
 #include <string.h>
+
+// --- from src/scheduler.h: its types, inline functions and macros ---
+
+typedef void b3TaskCallback(void *taskContext);
+
+b3Scheduler *b3CreateScheduler(int workerCount);
+void b3DestroyScheduler(b3Scheduler *scheduler);
+void b3ResetScheduler(b3Scheduler *scheduler);
+
+// See b3EnqueueTaskCallback and b3FinishTaskCallback
+void *b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType);
+void b3SchedulerFinishTask(void *userTask, void *userContext);
+
+// --- (src/scheduler.h ends) ---
 
 enum b3SchedulerTaskStatus {
     b3_schedulerFree = 0,
@@ -94,7 +106,7 @@ static void scheduler_worker_main(void *context) {
     }
 }
 
-b3Scheduler *c.b3CreateScheduler(int workerCount) {
+b3Scheduler *b3CreateScheduler(int workerCount) {
     B3_ASSERT(0 < workerCount && workerCount <= B3_MAX_WORKERS);
 
     b3Scheduler *scheduler = b3Alloc(sizeof(b3Scheduler));
@@ -121,7 +133,7 @@ b3Scheduler *c.b3CreateScheduler(int workerCount) {
     return scheduler;
 }
 
-void c.b3DestroyScheduler(b3Scheduler *scheduler) {
+void b3DestroyScheduler(b3Scheduler *scheduler) {
     b3AtomicStoreInt(&scheduler.shutdown, 1);
 
     // Wake all background threads so they see the shutdown flag
@@ -138,11 +150,11 @@ void c.b3DestroyScheduler(b3Scheduler *scheduler) {
     b3Free(scheduler, sizeof(b3Scheduler));
 }
 
-void c.b3ResetScheduler(b3Scheduler *scheduler) {
+void b3ResetScheduler(b3Scheduler *scheduler) {
     b3AtomicStoreInt(&scheduler.nextSlot, 0);
 }
 
-void *c.b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType) {
+void *b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType) {
     (void)taskType;
     b3Scheduler *scheduler = userContext;
 
@@ -162,7 +174,7 @@ void *c.b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *us
     return schedulerTask;
 }
 
-void c.b3SchedulerFinishTask(void *userTask, void *userContext) {
+void b3SchedulerFinishTask(void *userTask, void *userContext) {
     if (userTask == NULL) {
         return;
     }

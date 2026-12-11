@@ -7,18 +7,10 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
 #include "src/core.h"
-#include "src/joint.h"
-#include "src/math_internal.h"
-#include "src/physics_world.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
-#include "src/recording.h"
 
-#include "box3d/box3d.h"
 
-void c.b3SphericalJoint_EnableConeLimit(b3JointId jointId, bool enableLimit) {
+void b3SphericalJoint_EnableConeLimit(b3JointId jointId, bool enableLimit) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, SphericalJointEnableConeLimit, jointId, enableLimit);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
@@ -28,17 +20,17 @@ void c.b3SphericalJoint_EnableConeLimit(b3JointId jointId, bool enableLimit) {
     base.sphericalJoint.enableConeLimit = enableLimit;
 }
 
-bool c.b3SphericalJoint_IsConeLimitEnabled(b3JointId jointId) {
+bool b3SphericalJoint_IsConeLimitEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.enableConeLimit;
 }
 
-float c.b3SphericalJoint_GetConeLimit(b3JointId jointId) {
+float b3SphericalJoint_GetConeLimit(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.coneAngle;
 }
 
-void c.b3SphericalJoint_SetConeLimit(b3JointId jointId, float angleRadians) {
+void b3SphericalJoint_SetConeLimit(b3JointId jointId, float angleRadians) {
     B3_CHECK_INPUT(b3IsValidFloat(angleRadians) && 0 <= angleRadians && angleRadians <= 0.5f * B3_PI);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -47,7 +39,7 @@ void c.b3SphericalJoint_SetConeLimit(b3JointId jointId, float angleRadians) {
     base.sphericalJoint.coneAngle = angleRadians;
 }
 
-float c.b3SphericalJoint_GetConeAngle(b3JointId jointId) {
+float b3SphericalJoint_GetConeAngle(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
@@ -66,7 +58,7 @@ float c.b3SphericalJoint_GetConeAngle(b3JointId jointId) {
     return b3GetSwingAngle(relQ);
 }
 
-void c.b3SphericalJoint_EnableTwistLimit(b3JointId jointId, bool enableLimit) {
+void b3SphericalJoint_EnableTwistLimit(b3JointId jointId, bool enableLimit) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, SphericalJointEnableTwistLimit, jointId, enableLimit);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
@@ -77,22 +69,22 @@ void c.b3SphericalJoint_EnableTwistLimit(b3JointId jointId, bool enableLimit) {
     base.sphericalJoint.enableTwistLimit = enableLimit;
 }
 
-bool c.b3SphericalJoint_IsTwistLimitEnabled(b3JointId jointId) {
+bool b3SphericalJoint_IsTwistLimitEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.enableTwistLimit;
 }
 
-float c.b3SphericalJoint_GetLowerTwistLimit(b3JointId jointId) {
+float b3SphericalJoint_GetLowerTwistLimit(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.lowerTwistAngle;
 }
 
-float c.b3SphericalJoint_GetUpperTwistLimit(b3JointId jointId) {
+float b3SphericalJoint_GetUpperTwistLimit(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.upperTwistAngle;
 }
 
-void c.b3SphericalJoint_SetTwistLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians) {
+void b3SphericalJoint_SetTwistLimits(b3JointId jointId, float lowerLimitRadians, float upperLimitRadians) {
     B3_CHECK_INPUT(b3IsValidFloat(lowerLimitRadians));
     B3_CHECK_INPUT(b3IsValidFloat(upperLimitRadians));
 
@@ -107,7 +99,7 @@ void c.b3SphericalJoint_SetTwistLimits(b3JointId jointId, float lowerLimitRadian
     base.sphericalJoint.upperTwistAngle = b3ClampFloat(upperAngle, -0.99f * B3_PI, 0.99f * B3_PI);
 }
 
-float c.b3SphericalJoint_GetTwistAngle(b3JointId jointId) {
+float b3SphericalJoint_GetTwistAngle(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
@@ -126,7 +118,7 @@ float c.b3SphericalJoint_GetTwistAngle(b3JointId jointId) {
     return b3GetTwistAngle(relQ);
 }
 
-void c.b3SphericalJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
+void b3SphericalJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, SphericalJointEnableSpring, jointId, enableSpring);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
@@ -136,12 +128,12 @@ void c.b3SphericalJoint_EnableSpring(b3JointId jointId, bool enableSpring) {
     base.sphericalJoint.enableSpring = enableSpring;
 }
 
-bool c.b3SphericalJoint_IsSpringEnabled(b3JointId jointId) {
+bool b3SphericalJoint_IsSpringEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.enableSpring;
 }
 
-void c.b3SphericalJoint_SetTargetRotation(b3JointId jointId, b3Quat targetRotation) {
+void b3SphericalJoint_SetTargetRotation(b3JointId jointId, b3Quat targetRotation) {
     B3_CHECK_INPUT(b3IsValidQuat(targetRotation));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -150,12 +142,12 @@ void c.b3SphericalJoint_SetTargetRotation(b3JointId jointId, b3Quat targetRotati
     base.sphericalJoint.targetRotation = targetRotation;
 }
 
-b3Quat c.b3SphericalJoint_GetTargetRotation(b3JointId jointId) {
+b3Quat b3SphericalJoint_GetTargetRotation(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.targetRotation;
 }
 
-void c.b3SphericalJoint_SetSpringHertz(b3JointId jointId, float hertz) {
+void b3SphericalJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -164,12 +156,12 @@ void c.b3SphericalJoint_SetSpringHertz(b3JointId jointId, float hertz) {
     base.sphericalJoint.hertz = hertz;
 }
 
-float c.b3SphericalJoint_GetSpringHertz(b3JointId jointId) {
+float b3SphericalJoint_GetSpringHertz(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.hertz;
 }
 
-void c.b3SphericalJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
+void b3SphericalJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRatio) {
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -178,12 +170,12 @@ void c.b3SphericalJoint_SetSpringDampingRatio(b3JointId jointId, float dampingRa
     base.sphericalJoint.dampingRatio = dampingRatio;
 }
 
-float c.b3SphericalJoint_GetSpringDampingRatio(b3JointId jointId) {
+float b3SphericalJoint_GetSpringDampingRatio(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.dampingRatio;
 }
 
-void c.b3SphericalJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
+void b3SphericalJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, SphericalJointEnableMotor, jointId, enableMotor);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
@@ -193,12 +185,12 @@ void c.b3SphericalJoint_EnableMotor(b3JointId jointId, bool enableMotor) {
     base.sphericalJoint.enableMotor = enableMotor;
 }
 
-bool c.b3SphericalJoint_IsMotorEnabled(b3JointId jointId) {
+bool b3SphericalJoint_IsMotorEnabled(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.enableMotor;
 }
 
-void c.b3SphericalJoint_SetMotorVelocity(b3JointId jointId, b3Vec3 motorVelocity) {
+void b3SphericalJoint_SetMotorVelocity(b3JointId jointId, b3Vec3 motorVelocity) {
     B3_CHECK_INPUT(b3IsValidVec3(motorVelocity));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -207,12 +199,12 @@ void c.b3SphericalJoint_SetMotorVelocity(b3JointId jointId, b3Vec3 motorVelocity
     base.sphericalJoint.motorVelocity = motorVelocity;
 }
 
-b3Vec3 c.b3SphericalJoint_GetMotorVelocity(b3JointId jointId) {
+b3Vec3 b3SphericalJoint_GetMotorVelocity(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.motorVelocity;
 }
 
-void c.b3SphericalJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
+void b3SphericalJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
     B3_CHECK_INPUT(b3IsValidFloat(maxForce) && maxForce >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -221,23 +213,23 @@ void c.b3SphericalJoint_SetMaxMotorTorque(b3JointId jointId, float maxForce) {
     base.sphericalJoint.maxMotorTorque = maxForce;
 }
 
-float c.b3SphericalJoint_GetMaxMotorTorque(b3JointId jointId) {
+float b3SphericalJoint_GetMaxMotorTorque(b3JointId jointId) {
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return base.sphericalJoint.maxMotorTorque;
 }
 
-b3Vec3 c.b3SphericalJoint_GetMotorTorque(b3JointId jointId) {
+b3Vec3 b3SphericalJoint_GetMotorTorque(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
     return b3MulSV(world.inv_h, base.sphericalJoint.motorImpulse);
 }
 
-b3Vec3 c.b3GetSphericalJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetSphericalJointForce(b3World *world, b3JointSim *base) {
     b3Vec3 force = b3MulSV(world.inv_h, base.sphericalJoint.linearImpulse);
     return force;
 }
 
-b3Vec3 c.b3GetSphericalJointTorque(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetSphericalJointTorque(b3World *world, b3JointSim *base) {
     b3SphericalJoint *joint = &base.sphericalJoint;
     b3Vec3 impulse = b3Add(joint.springImpulse, joint.motorImpulse);
     impulse = b3MulSub(impulse, joint.swingImpulse, joint.swingAxis);
@@ -259,7 +251,7 @@ b3Vec3 c.b3GetSphericalJointTorque(b3World *world, b3JointSim *base) {
 // r_skew * invI * r_skew = R * skew(r_local) * RT * R * invI_local * RT * R * r_skew * RT
 //                        = R * ( skew(r_local) * invI_local * skew(r_local) ) * RT
 
-void c.b3PrepareSphericalJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareSphericalJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_sphericalJoint);
 
     b3World *world = context.world;
@@ -348,7 +340,7 @@ void c.b3PrepareSphericalJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartSphericalJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartSphericalJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_sphericalJoint);
 
     float mA = base.invMassA;
@@ -393,7 +385,7 @@ void c.b3WarmStartSphericalJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveSphericalJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
+void b3SolveSphericalJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
     b3Matrix3 iA = base.invIA;
@@ -603,7 +595,7 @@ void c.b3SolveSphericalJoint(b3JointSim *base, b3StepContext *context, bool useB
     }
 }
 
-void c.b3DrawSphericalJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
+void b3DrawSphericalJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform transformA, b3WorldTransform transformB, float scale) {
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
 
     float length1 = 0.1f * scale;

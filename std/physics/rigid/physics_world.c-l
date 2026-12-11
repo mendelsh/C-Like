@@ -8,30 +8,13 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/physics_world.h"
+#include "hull_map.h"                  // (C: the hull map)
 
-#include "src/arena_allocator.h"
 #include "src/bitset.h"
-#include "src/body.h"
-#include "src/broad_phase.h"
-#include "src/constraint_graph.h"
-#include "src/contact.h"
 #include "src/core.h"
 #include "src/ctz.h"
-#include "src/hull.h"
-#include "src/island.h"
-#include "src/joint.h"
-#include "src/parallel_for.h"
 #include "src/platform.h"
-#include "src/recording.h"
-#include "src/scheduler.h"
-#include "src/sensor.h"
-#include "src/shape.h"
-#include "src/simd.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
 
-#include "box3d/box3d.h"
 #include "box3d/constants.h"
 
 #include <float.h>
@@ -39,13 +22,358 @@
 #include <stdio.h>
 #include <string.h>
 
+// --- from src/physics_world.h: its types, inline functions and macros ---
+
+#include "src/bitset.h"
+
+#define B3_DEBUG_POINT_CAPACITY 64
+#define B3_DEBUG_LINE_CAPACITY 64
+
+
+b3DeclareArray(b3BlockAllocator);
+b3DeclareArray(b3Body);
+b3DeclareArray(b3SolverSet);
+b3DeclareArray(b3Joint);
+b3DeclareArray(b3Contact);
+b3DeclareArray(b3Island);
+b3DeclareArray(b3AABB);
+b3DeclareArray(b3Shape);
+b3DeclareArray(b3Sensor);
+b3DeclareArray(b3SensorTaskContext);
+b3DeclareArray(b3SensorHit);
+b3DeclareArray(b3BodyMoveEvent);
+b3DeclareArray(b3SensorBeginTouchEvent);
+b3DeclareArray(b3ContactBeginTouchEvent);
+b3DeclareArray(b3SensorEndTouchEvent);
+b3DeclareArray(b3ContactEndTouchEvent);
+b3DeclareArray(b3ContactHitEvent);
+b3DeclareArray(b3JointEvent);
+
+enum b3SetType {
+    b3_staticSet = 0,
+    b3_disabledSet = 1,
+    b3_awakeSet = 2,
+    b3_firstSleepingSet = 3,
+};
+
+typedef struct b3DebugPoint {
+    b3Pos p;
+    int label;
+    float value;
+    b3HexColor color;
+} b3DebugPoint;
+
+typedef struct b3DebugLine {
+    b3Pos p1, p2;
+    int label;
+    b3HexColor color;
+} b3DebugLine;
+
+// Per thread task storage
+typedef struct b3TaskContext {
+    b3Arena arena;
+
+    // Collect per thread sensor continuous hit events.
+    b3DynamicArray_b3SensorHit sensorHits;
+
+    // Broad-phase pairs.
+    b3DynamicArray_uint64_t pairKeys;
+
+    // These bits align with the b3ConstraintGraph::contactBlocks and signal a change in contact status
+    b3BitSet contactStateBitSet;
+
+    // These bits align with the joint id capacity and signal a change in contact status
+    b3BitSet jointStateBitSet;
+
+    // These bits align with the contact id capacity and signal a hit event.
+    b3BitSet hitEventBitSet;
+
+    // Fast-path flag: true when this worker set at least one bit in hitEventBitSet this step.
+    bool hasHitEvents;
+
+    // Used to put islands to sleep
+    b3BitSet awakeIslandBitSet;
+
+    // Per worker split island candidate
+    float splitSleepTime;
+    int splitIslandId;
+
+    // Profiling
+    int satCallCount;
+    int satCacheHitCount;
+    int distanceIterations;
+    int pushBackIterations;
+    int rootIterations;
+
+    // Number of contacts recycled this step (collide pass).
+    int recycledContactCount;
+
+    b3DebugPoint points[B3_DEBUG_POINT_CAPACITY];
+    int pointCount;
+
+    b3DebugLine lines[B3_DEBUG_LINE_CAPACITY];
+    int lineCount;
+
+    int manifoldCounts[B3_MAX_MANIFOLDS];
+    // Prevent false sharing
+    char cacheLine[64];
+} b3TaskContext;
+
+b3DeclareArray(b3TaskContext);
+
+// The world struct manages all physics entities, dynamic simulation,  and asynchronous queries.
+// The world also contains efficient memory management facilities.
+typedef struct b3World {
+    b3Stack stack;
+    b3BroadPhase broadPhase;
+    b3ConstraintGraph constraintGraph;
+
+    // Manifold allocators have one allocator for each manifold count.
+    b3BlockAllocator manifoldAllocators[B3_MAX_MANIFOLDS];
+    b3Mutex *manifoldAllocatorMutex;
+
+    // The body id pool is used to allocate and recycle body ids. Body ids
+    // provide a stable identifier for users, but incur caches misses when used
+    // to access body data. Aligns with b3Body.
+    b3IdPool bodyIdPool;
+
+    // This is a sparse array that maps body ids to the body data
+    // stored in solver sets. As sims move within a set or across set.
+    // Indices come from id pool.
+    b3DynamicArray_b3Body bodies;
+
+    // Provides free list for solver sets.
+    b3IdPool solverSetIdPool;
+
+    // Solvers sets allow body sims to be stored in contiguous arrays. The first holds static bodies. The second set
+    // holds disabled bodies. The third holds awake bodies. A growable array holds the sleeping islands.
+    // This is split up so that the static set can be accessed without being remapped during a static query while
+    // the physics step is concurrently putting an island to sleep (race condition).
+    b3SolverSet fixedSets[b3_firstSleepingSet];
+    b3DynamicArray_b3SolverSet sleepingSets;
+
+    // Used to create stable ids for joints
+    b3IdPool jointIdPool;
+
+    // This is a sparse array that maps joint ids to the joint data stored in the constraint graph
+    // or in the solver sets.
+    b3DynamicArray_b3Joint joints;
+
+    // Used to create stable ids for contacts
+    b3IdPool contactIdPool;
+
+    // This is a sparse array that maps contact ids to the contact data stored in the constraint graph
+    // or in the solver sets.
+    b3DynamicArray_b3Contact contacts;
+
+    // Used to create stable ids for islands
+    b3IdPool islandIdPool;
+
+    // This is a sparse array that maps island ids to the island data stored in the solver sets.
+    b3DynamicArray_b3Island islands;
+
+    b3IdPool shapeIdPool;
+
+    // These are sparse arrays that point into the pools above
+    b3DynamicArray_b3Shape shapes;
+
+    // This follows the shape array and is split out for the hot path in the narrow phase.
+    b3DynamicArray_b3AABB fatAABBs;
+
+    // Compound shapes are static only, so only the broad-phase static pass can meet one. This
+    // lets a world without compounds skip the shape type read in the pair batch.
+    int compoundShapeCount;
+
+    // Reference counted store of shared hull data keyed by content. Shapes hold a
+    // pointer to the hull stored in the db. Type erased to avoid leaking the verstable map
+    // type into this header.
+    void *hullDatabase;
+
+    // Name cache for shape and body names. This works with recording.
+    b3NameCache names;
+
+    // This is a dense array of sensor data.
+    b3DynamicArray_b3Sensor sensors;
+
+    // Per thread storage
+    b3DynamicArray_b3TaskContext taskContexts;
+    b3DynamicArray_b3SensorTaskContext sensorTaskContexts;
+
+    b3DynamicArray_b3BodyMoveEvent bodyMoveEvents;
+    b3DynamicArray_b3SensorBeginTouchEvent sensorBeginEvents;
+    b3DynamicArray_b3ContactBeginTouchEvent contactBeginEvents;
+
+    // End events are double buffered so that the user doesn't need to flush events
+    b3DynamicArray_b3SensorEndTouchEvent sensorEndEvents[2];
+    b3DynamicArray_b3ContactEndTouchEvent contactEndEvents[2];
+    int endEventArrayIndex;
+
+    b3DynamicArray_b3ContactHitEvent contactHitEvents;
+    b3DynamicArray_b3JointEvent jointEvents;
+
+    // Used to track debug draw
+    b3BitSet debugBodySet;
+    b3BitSet debugJointSet;
+    b3BitSet debugContactSet;
+    b3BitSet debugIslandSet;
+    b3CreateDebugShapeCallback *createDebugShape;
+    b3DestroyDebugShapeCallback *destroyDebugShape;
+    void *userDebugShapeContext;
+
+    // Id that is incremented every time step
+    uint64_t stepIndex;
+
+    // Identify islands for splitting as follows:
+    // - I want to split islands so smaller islands can sleep
+    // - when a body comes to rest and its sleep timer trips, I can look at the island and flag it for splitting
+    //   if it has removed constraints
+    // - islands that have removed constraints must be put split first because I don't want to wake bodies incorrectly
+    // - otherwise I can use the awake islands that have bodies wanting to sleep as the splitting candidates
+    // - if no bodies want to sleep then there is no reason to perform island splitting
+    int splitIslandId;
+
+    b3Vec3 gravity;
+    float hitEventThreshold;
+    float restitutionThreshold;
+    int restitutionIterations;
+    bool enableRestitutionPropagation;
+    float maxLinearSpeed;
+    float isotropicInertiaTolerance;
+    float contactSpeed;
+    float contactHertz;
+    float contactDampingRatio;
+    float contactRecycleDistance;
+
+    b3FrictionCallback *frictionCallback;
+    b3RestitutionCallback *restitutionCallback;
+
+    uint16_t generation;
+
+    b3Profile profile;
+    int satCallCount;
+    int satCacheHitCount;
+    int manifoldCounts[B3_MAX_MANIFOLDS];
+
+    b3Capacity maxCapacity;
+
+    b3PreSolveFcn *preSolveFcn;
+    void *preSolveContext;
+
+    b3CustomFilterFcn *customFilterFcn;
+    void *customFilterContext;
+
+    int workerCount;
+    int simdWidth;
+    b3EnqueueTaskCallback *enqueueTaskFcn;
+    b3FinishTaskCallback *finishTaskFcn;
+    void *userTaskContext;
+    struct b3StepContext *stepContext;
+
+    struct b3Scheduler *scheduler;
+    bool useScheduler;
+
+    void *userData;
+
+    // Non-NULL while a recording session is active. Set by b3World_StartRecording,
+    // cleared by b3World_StopRecording. Hooks in mutators check this before writing.
+    struct b3Recording *recording;
+
+    // latest inverse sub-step
+    float inv_h;
+
+    // latest inverse full-step
+    float inv_dt;
+
+    uint16_t worldId;
+
+    bool enableSleep;
+
+    // This indicates there is a world write operation in progress. This is for debugging and
+    // not a real mutex. This should have minimal performance impact.
+    bool locked;
+    bool enableWarmStarting;
+    bool enableContinuous;
+    bool enableSpeculative;
+    bool inUse;
+} b3World;
+
+inline b3SolverSet *b3GetSolverSet(b3World *world, int setIndex) {
+    if (setIndex < b3_firstSleepingSet) {
+        B3_ASSERT(0 <= setIndex);
+        return world.fixedSets + setIndex;
+    }
+
+    return b3Array_Get(world.sleepingSets, setIndex - b3_firstSleepingSet);
+}
+
+inline b3SolverSet *b3GetFixedSolverSet(b3World *world, int setIndex) {
+    B3_ASSERT(0 <= setIndex && setIndex < b3_firstSleepingSet);
+    return world.fixedSets + setIndex;
+}
+
+inline int b3GetSolverSetCount(const b3World *world) {
+    return b3_firstSleepingSet + world.sleepingSets.count;
+}
+
+b3World *b3GetUnlockedWorldFromId(b3WorldId id);
+b3World *b3GetWorldFromId(b3WorldId id);
+
+b3World *b3GetUnlockedWorld(int index);
+b3World *b3GetWorld(int index);
+
+void b3World_RebuildStaticTree(b3WorldId worldId);
+
+void b3ValidateConnectivity(b3World *world);
+void b3ValidateSolverSets(b3World *world);
+void b3ValidateContacts(b3World *world);
+
+// Register a hull in the world database, returning the owned shared copy. Identical hulls
+// share one copy with a reference count. The input may be freed after this call.
+const b3HullData *b3AddHullToDatabase(b3World *world, const b3HullData *src);
+
+// Like b3AddHullToDatabase but takes ownership of a heap hull: inserted directly on a miss,
+// freed on a hit. Avoids cloning data the caller already allocated.
+const b3HullData *b3AddOwnedHullToDatabase(b3World *world, b3HullData *owned);
+
+// Release a reference to a shared hull. The owned copy is freed when the count reaches zero.
+void b3RemoveHullFromDatabase(b3World *world, const b3HullData *data);
+
+inline b3Manifold *b3AllocateManifolds(b3World *world, int count) {
+    if (count == 0) {
+        return NULL;
+    }
+
+    B3_ASSERT(count <= B3_MAX_MANIFOLDS);
+
+    // Need lock because this is called from the parallel narrow phase.
+    b3LockMutex(world.manifoldAllocatorMutex);
+    b3Manifold *manifolds = b3AllocateElement(world.manifoldAllocators + count - 1);
+    b3UnlockMutex(world.manifoldAllocatorMutex);
+    memset(manifolds, 0, count * sizeof(b3Manifold));
+    return manifolds;
+}
+
+inline void b3FreeManifolds(b3World *world, b3Manifold *manifolds, int count) {
+    if (count == 0) {
+        return;
+    }
+
+    B3_ASSERT(count <= B3_MAX_MANIFOLDS);
+
+    b3LockMutex(world.manifoldAllocatorMutex);
+    b3FreeElement(world.manifoldAllocators + count - 1, manifolds);
+    b3UnlockMutex(world.manifoldAllocatorMutex);
+}
+
+// --- (src/physics_world.h ends) ---
+
 _Static_assert(B3_MAX_WORLDS > 0, "must be 1 or more");
 _Static_assert(B3_MAX_WORLDS < UINT16_MAX, "B3_MAX_WORLDS limit exceeded");
 b3World b3_worlds[B3_MAX_WORLDS];
 b3AtomicInt b3_worldCount;
 int b3_maxWorldCount;
 
-const b3HullData *c.b3AddHullToDatabase(b3World *world, const b3HullData *src) {
+const b3HullData *b3AddHullToDatabase(b3World *world, const b3HullData *src) {
     b3HullMap *database = world.hullDatabase;
 
     // Compare by content to de-duplicate. Not trusting the hash.
@@ -64,7 +392,7 @@ const b3HullData *c.b3AddHullToDatabase(b3World *world, const b3HullData *src) {
     return clone;
 }
 
-const b3HullData *c.b3AddOwnedHullToDatabase(b3World *world, b3HullData *owned) {
+const b3HullData *b3AddOwnedHullToDatabase(b3World *world, b3HullData *owned) {
     b3HullMap *database = world.hullDatabase;
 
     b3HullMap_itr itr = b3HullMap_get(database, owned);
@@ -79,7 +407,7 @@ const b3HullData *c.b3AddOwnedHullToDatabase(b3World *world, b3HullData *owned) 
     return owned;
 }
 
-void c.b3RemoveHullFromDatabase(b3World *world, const b3HullData *data) {
+void b3RemoveHullFromDatabase(b3World *world, const b3HullData *data) {
     b3HullMap *database = world.hullDatabase;
 
     b3HullMap_itr itr = b3HullMap_get(database, data);
@@ -93,7 +421,7 @@ void c.b3RemoveHullFromDatabase(b3World *world, const b3HullData *data) {
     }
 }
 
-b3World *c.b3GetUnlockedWorldFromId(b3WorldId id) {
+b3World *b3GetUnlockedWorldFromId(b3WorldId id) {
     B3_ASSERT(1 <= id.index1 && id.index1 <= B3_MAX_WORLDS);
     b3World *world = b3_worlds + (id.index1 - 1);
     B3_ASSERT(id.index1 == world.worldId + 1);
@@ -107,7 +435,7 @@ b3World *c.b3GetUnlockedWorldFromId(b3WorldId id) {
     return world;
 }
 
-b3World *c.b3GetWorldFromId(b3WorldId id) {
+b3World *b3GetWorldFromId(b3WorldId id) {
     B3_ASSERT(1 <= id.index1 && id.index1 <= B3_MAX_WORLDS);
     b3World *world = b3_worlds + (id.index1 - 1);
     B3_ASSERT(id.index1 == world.worldId + 1);
@@ -115,14 +443,14 @@ b3World *c.b3GetWorldFromId(b3WorldId id) {
     return world;
 }
 
-b3World *c.b3GetWorld(int index) {
+b3World *b3GetWorld(int index) {
     B3_ASSERT(0 <= index && index < B3_MAX_WORLDS);
     b3World *world = b3_worlds + index;
     B3_ASSERT(world.worldId == index);
     return world;
 }
 
-b3World *c.b3GetUnlockedWorld(int index) {
+b3World *b3GetUnlockedWorld(int index) {
     B3_ASSERT(0 <= index && index < B3_MAX_WORLDS);
     b3World *world = b3_worlds + index;
     B3_ASSERT(world.worldId == index);
@@ -194,7 +522,7 @@ static void destroy_worker_contexts(b3World *world) {
     b3Array_Destroy(world.sensorTaskContexts);
 }
 
-b3WorldId c.b3CreateWorld(const b3WorldDef *def) {
+b3WorldId b3CreateWorld(const b3WorldDef *def) {
     B3_CHECK_DEF(def);
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(def.gravity), (b3WorldId){0});
     B3_CHECK_INPUT_RETURN(b3IsValidFloat(def.restitutionThreshold), (b3WorldId){0});
@@ -395,7 +723,7 @@ b3WorldId c.b3CreateWorld(const b3WorldDef *def) {
     return (b3WorldId){ (uint16_t)(worldId + 1), world.generation };
 }
 
-void c.b3DestroyWorld(b3WorldId worldId) {
+void b3DestroyWorld(b3WorldId worldId) {
     b3AtomicFetchAddInt(&b3_worldCount, -1);
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -524,11 +852,11 @@ void c.b3DestroyWorld(b3WorldId worldId) {
     // b3Log( "Destroyed world %d", worldId.index1 - 1 );
 }
 
-int c.b3GetWorldCount(void) {
+int b3GetWorldCount(void) {
     return b3AtomicLoadInt(&b3_worldCount);
 }
 
-int c.b3GetMaxWorldCount(void) {
+int b3GetMaxWorldCount(void) {
     return b3_maxWorldCount;
 }
 
@@ -1334,7 +1662,7 @@ static void run_task_batch(b3StepDriver *driver, b3TaskBatch batch) {
     }
 }
 
-void c.b3World_Step(b3WorldId worldId, float timeStep, int subStepCount) {
+void b3World_Step(b3WorldId worldId, float timeStep, int subStepCount) {
     B3_CHECK_INPUT(b3IsValidFloat(timeStep));
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -1405,7 +1733,7 @@ void c.b3World_Step(b3WorldId worldId, float timeStep, int subStepCount) {
 
 }
 
-b3TaskBatch c.b3World_BeginStep(b3WorldId worldId, float timeStep, int subStepCount) {
+b3TaskBatch b3World_BeginStep(b3WorldId worldId, float timeStep, int subStepCount) {
     B3_CHECK_INPUT_RETURN(b3IsValidFloat(timeStep), (b3TaskBatch){0});
 
     b3World *world = b3GetWorldFromId(worldId);
@@ -1417,7 +1745,7 @@ b3TaskBatch c.b3World_BeginStep(b3WorldId worldId, float timeStep, int subStepCo
     return start_step(world, worldId, timeStep, subStepCount, false);
 }
 
-b3TaskBatch c.b3World_ContinueStep(b3WorldId worldId) {
+b3TaskBatch b3World_ContinueStep(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     b3StepContext *context = world.stepContext;
     B3_ASSERT(world.locked && context.phase != b3_stepIdle);
@@ -1554,7 +1882,7 @@ static bool draw_query_callback(int proxyId, uint64_t userData, void *context) {
     return true;
 }
 
-void c.b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
+void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
     B3_CHECK_INPUT(b3IsValidAABB(draw.drawingBounds));
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -1837,7 +2165,7 @@ void c.b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
     }
 }
 
-b3AABB c.b3World_GetBounds(b3WorldId worldId) {
+b3AABB b3World_GetBounds(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3AABB){0};
@@ -1865,7 +2193,7 @@ b3AABB c.b3World_GetBounds(b3WorldId worldId) {
     return worldBounds;
 }
 
-b3BodyEvents c.b3World_GetBodyEvents(b3WorldId worldId) {
+b3BodyEvents b3World_GetBodyEvents(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3BodyEvents){0};
@@ -1876,7 +2204,7 @@ b3BodyEvents c.b3World_GetBodyEvents(b3WorldId worldId) {
     return events;
 }
 
-b3SensorEvents c.b3World_GetSensorEvents(b3WorldId worldId) {
+b3SensorEvents b3World_GetSensorEvents(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3SensorEvents){0};
@@ -1897,7 +2225,7 @@ b3SensorEvents c.b3World_GetSensorEvents(b3WorldId worldId) {
     return events;
 }
 
-b3ContactEvents c.b3World_GetContactEvents(b3WorldId worldId) {
+b3ContactEvents b3World_GetContactEvents(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3ContactEvents){0};
@@ -1922,7 +2250,7 @@ b3ContactEvents c.b3World_GetContactEvents(b3WorldId worldId) {
     return events;
 }
 
-b3JointEvents c.b3World_GetJointEvents(b3WorldId worldId) {
+b3JointEvents b3World_GetJointEvents(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3JointEvents){0};
@@ -1933,7 +2261,7 @@ b3JointEvents c.b3World_GetJointEvents(b3WorldId worldId) {
     return events;
 }
 
-bool c.b3World_IsValid(b3WorldId id) {
+bool b3World_IsValid(b3WorldId id) {
     if (id.index1 < 1 || B3_MAX_WORLDS < id.index1) {
         return false;
     }
@@ -1948,7 +2276,7 @@ bool c.b3World_IsValid(b3WorldId id) {
     return id.generation == world.generation;
 }
 
-bool c.b3Body_IsValid(b3BodyId id) {
+bool b3Body_IsValid(b3BodyId id) {
     if (B3_MAX_WORLDS <= id.world0) {
         // invalid world
         return false;
@@ -1981,7 +2309,7 @@ bool c.b3Body_IsValid(b3BodyId id) {
     return true;
 }
 
-bool c.b3Shape_IsValid(b3ShapeId id) {
+bool b3Shape_IsValid(b3ShapeId id) {
     if (B3_MAX_WORLDS <= id.world0) {
         return false;
     }
@@ -2008,7 +2336,7 @@ bool c.b3Shape_IsValid(b3ShapeId id) {
     return id.generation == shape.generation;
 }
 
-bool c.b3Joint_IsValid(b3JointId id) {
+bool b3Joint_IsValid(b3JointId id) {
     if (B3_MAX_WORLDS <= id.world0) {
         return false;
     }
@@ -2035,7 +2363,7 @@ bool c.b3Joint_IsValid(b3JointId id) {
     return id.generation == joint.generation;
 }
 
-bool c.b3Contact_IsValid(b3ContactId id) {
+bool b3Contact_IsValid(b3ContactId id) {
     if (B3_MAX_WORLDS <= id.world0) {
         return false;
     }
@@ -2062,7 +2390,7 @@ bool c.b3Contact_IsValid(b3ContactId id) {
     return id.generation == contact.generation;
 }
 
-void c.b3World_EnableSleeping(b3WorldId worldId, bool flag) {
+void b3World_EnableSleeping(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2087,12 +2415,12 @@ void c.b3World_EnableSleeping(b3WorldId worldId, bool flag) {
     }
 }
 
-bool c.b3World_IsSleepingEnabled(b3WorldId worldId) {
+bool b3World_IsSleepingEnabled(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.enableSleep;
 }
 
-void c.b3World_EnableWarmStarting(b3WorldId worldId, bool flag) {
+void b3World_EnableWarmStarting(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2103,12 +2431,12 @@ void c.b3World_EnableWarmStarting(b3WorldId worldId, bool flag) {
     world.enableWarmStarting = flag;
 }
 
-bool c.b3World_IsWarmStartingEnabled(b3WorldId worldId) {
+bool b3World_IsWarmStartingEnabled(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.enableWarmStarting;
 }
 
-void c.b3World_EnableSSE2Fallback(b3WorldId worldId, bool flag) {
+void b3World_EnableSSE2Fallback(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2117,7 +2445,7 @@ void c.b3World_EnableSSE2Fallback(b3WorldId worldId, bool flag) {
     world.simdWidth = flag ? 4 : b3GetSIMDWidth();
 }
 
-int c.b3World_GetAwakeBodyCount(b3WorldId worldId) {
+int b3World_GetAwakeBodyCount(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return 0;
@@ -2126,7 +2454,7 @@ int c.b3World_GetAwakeBodyCount(b3WorldId worldId) {
     return awakeSet.bodySims.count;
 }
 
-void c.b3World_EnableContinuous(b3WorldId worldId, bool flag) {
+void b3World_EnableContinuous(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2137,12 +2465,12 @@ void c.b3World_EnableContinuous(b3WorldId worldId, bool flag) {
     world.enableContinuous = flag;
 }
 
-bool c.b3World_IsContinuousEnabled(b3WorldId worldId) {
+bool b3World_IsContinuousEnabled(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.enableContinuous;
 }
 
-void c.b3World_SetRestitutionThreshold(b3WorldId worldId, float value) {
+void b3World_SetRestitutionThreshold(b3WorldId worldId, float value) {
     B3_CHECK_INPUT(b3IsValidFloat(value));
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -2155,12 +2483,12 @@ void c.b3World_SetRestitutionThreshold(b3WorldId worldId, float value) {
     world.restitutionThreshold = b3ClampFloat(value, 0.0f, FLT_MAX);
 }
 
-float c.b3World_GetRestitutionThreshold(b3WorldId worldId) {
+float b3World_GetRestitutionThreshold(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.restitutionThreshold;
 }
 
-void c.b3World_SetRestitutionIterations(b3WorldId worldId, int iterations) {
+void b3World_SetRestitutionIterations(b3WorldId worldId, int iterations) {
     B3_CHECK_INPUT(iterations >= 0);
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -2178,12 +2506,12 @@ void c.b3World_SetRestitutionIterations(b3WorldId worldId, int iterations) {
     world.restitutionIterations = iterations;
 }
 
-int c.b3World_GetRestitutionIterations(b3WorldId worldId) {
+int b3World_GetRestitutionIterations(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.restitutionIterations;
 }
 
-void c.b3World_EnableRestitutionPropagation(b3WorldId worldId, bool flag) {
+void b3World_EnableRestitutionPropagation(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2198,12 +2526,12 @@ void c.b3World_EnableRestitutionPropagation(b3WorldId worldId, bool flag) {
     world.enableRestitutionPropagation = flag;
 }
 
-bool c.b3World_IsRestitutionPropagationEnabled(b3WorldId worldId) {
+bool b3World_IsRestitutionPropagationEnabled(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.enableRestitutionPropagation;
 }
 
-void c.b3World_SetHitEventThreshold(b3WorldId worldId, float value) {
+void b3World_SetHitEventThreshold(b3WorldId worldId, float value) {
     B3_CHECK_INPUT(b3IsValidFloat(value));
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -2216,12 +2544,12 @@ void c.b3World_SetHitEventThreshold(b3WorldId worldId, float value) {
     world.hitEventThreshold = b3ClampFloat(value, 0.0f, FLT_MAX);
 }
 
-float c.b3World_GetHitEventThreshold(b3WorldId worldId) {
+float b3World_GetHitEventThreshold(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.hitEventThreshold;
 }
 
-void c.b3World_SetContactTuning(b3WorldId worldId, float hertz, float dampingRatio, float contactSpeed) {
+void b3World_SetContactTuning(b3WorldId worldId, float hertz, float dampingRatio, float contactSpeed) {
     B3_CHECK_INPUT(b3IsValidFloat(hertz));
     B3_CHECK_INPUT(b3IsValidFloat(dampingRatio));
     B3_CHECK_INPUT(b3IsValidFloat(contactSpeed));
@@ -2238,7 +2566,7 @@ void c.b3World_SetContactTuning(b3WorldId worldId, float hertz, float dampingRat
     world.contactSpeed = b3ClampFloat(contactSpeed, 0.0f, FLT_MAX);
 }
 
-void c.b3World_SetContactRecycleDistance(b3WorldId worldId, float recycleDistance) {
+void b3World_SetContactRecycleDistance(b3WorldId worldId, float recycleDistance) {
     B3_CHECK_INPUT(b3IsValidFloat(recycleDistance));
 
     b3World *world = b3GetWorldFromId(worldId);
@@ -2252,12 +2580,12 @@ void c.b3World_SetContactRecycleDistance(b3WorldId worldId, float recycleDistanc
     world.contactRecycleDistance = b3ClampFloat(recycleDistance, 0.0f, FLT_MAX);
 }
 
-float c.b3World_GetContactRecycleDistance(b3WorldId worldId) {
+float b3World_GetContactRecycleDistance(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.contactRecycleDistance;
 }
 
-void c.b3World_SetMaximumLinearSpeed(b3WorldId worldId, float maximumLinearSpeed) {
+void b3World_SetMaximumLinearSpeed(b3WorldId worldId, float maximumLinearSpeed) {
     B3_CHECK_INPUT(b3IsValidFloat(maximumLinearSpeed) && maximumLinearSpeed > 0.0f);
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -2270,12 +2598,12 @@ void c.b3World_SetMaximumLinearSpeed(b3WorldId worldId, float maximumLinearSpeed
     world.maxLinearSpeed = maximumLinearSpeed;
 }
 
-float c.b3World_GetMaximumLinearSpeed(b3WorldId worldId) {
+float b3World_GetMaximumLinearSpeed(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.maxLinearSpeed;
 }
 
-void c.b3World_SetIsotropicInertiaTolerance(b3WorldId worldId, float tolerance) {
+void b3World_SetIsotropicInertiaTolerance(b3WorldId worldId, float tolerance) {
     B3_CHECK_INPUT(b3IsValidFloat(tolerance));
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
@@ -2288,12 +2616,12 @@ void c.b3World_SetIsotropicInertiaTolerance(b3WorldId worldId, float tolerance) 
     world.isotropicInertiaTolerance = b3ClampFloat(tolerance, 0.0f, 1.0f);
 }
 
-float c.b3World_GetIsotropicInertiaTolerance(b3WorldId worldId) {
+float b3World_GetIsotropicInertiaTolerance(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.isotropicInertiaTolerance;
 }
 
-b3Profile c.b3World_GetProfile(b3WorldId worldId) {
+b3Profile b3World_GetProfile(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3Profile){0};
@@ -2301,7 +2629,7 @@ b3Profile c.b3World_GetProfile(b3WorldId worldId) {
     return world.profile;
 }
 
-b3Capacity c.b3World_GetMaxCapacity(b3WorldId worldId) {
+b3Capacity b3World_GetMaxCapacity(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3Capacity){0};
@@ -2309,17 +2637,17 @@ b3Capacity c.b3World_GetMaxCapacity(b3WorldId worldId) {
     return world.maxCapacity;
 }
 
-void c.b3World_SetUserData(b3WorldId worldId, void *userData) {
+void b3World_SetUserData(b3WorldId worldId, void *userData) {
     b3World *world = b3GetWorldFromId(worldId);
     world.userData = userData;
 }
 
-void *c.b3World_GetUserData(b3WorldId worldId) {
+void *b3World_GetUserData(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.userData;
 }
 
-void c.b3World_SetFrictionCallback(b3WorldId worldId, b3FrictionCallback *callback) {
+void b3World_SetFrictionCallback(b3WorldId worldId, b3FrictionCallback *callback) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2328,7 +2656,7 @@ void c.b3World_SetFrictionCallback(b3WorldId worldId, b3FrictionCallback *callba
     world.frictionCallback = callback != NULL ? callback : default_friction_callback;
 }
 
-void c.b3World_SetRestitutionCallback(b3WorldId worldId, b3RestitutionCallback *callback) {
+void b3World_SetRestitutionCallback(b3WorldId worldId, b3RestitutionCallback *callback) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2337,7 +2665,7 @@ void c.b3World_SetRestitutionCallback(b3WorldId worldId, b3RestitutionCallback *
     world.restitutionCallback = callback != NULL ? callback : default_restitution_callback;
 }
 
-void c.b3World_SetWorkerCount(b3WorldId worldId, int count) {
+void b3World_SetWorkerCount(b3WorldId worldId, int count) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2367,7 +2695,7 @@ void c.b3World_SetWorkerCount(b3WorldId worldId, int count) {
     }
 }
 
-int c.b3World_GetWorkerCount(b3WorldId worldId) {
+int b3World_GetWorkerCount(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return 0;
@@ -2376,7 +2704,7 @@ int c.b3World_GetWorkerCount(b3WorldId worldId) {
     return world.workerCount;
 }
 
-void c.b3World_StartRecording(b3WorldId worldId, b3Recording *recording) {
+void b3World_StartRecording(b3WorldId worldId, b3Recording *recording) {
     // Must be a step boundary, so refuse a locked world
     b3World *world = b3GetUnlockedWorldFromId(worldId);
 
@@ -2387,7 +2715,7 @@ void c.b3World_StartRecording(b3WorldId worldId, b3Recording *recording) {
     b3StartRecordingIntoBuffer(world, recording);
 }
 
-void c.b3World_StopRecording(b3WorldId worldId) {
+void b3World_StopRecording(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2473,7 +2801,7 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     uint64_t hullMapBytes = b3HullMapByteCount(hullDatabase);
     uint64_t hullDataBytes = 0;
     for (b3HullMap_itr itr = b3HullMap_first(hullDatabase); b3HullMap_is_end(itr) == false; itr = b3HullMap_next(itr)) {
-        hullDataBytes += itr.data->key->byteCount;
+        hullDataBytes += ((const b3HullData *)itr.data->key).byteCount;
     }
     total += hullMapBytes + hullDataBytes;
 
@@ -2640,7 +2968,7 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     return total;
 }
 
-void c.b3World_DumpMemoryStats(b3WorldId worldId) {
+void b3World_DumpMemoryStats(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -2649,7 +2977,7 @@ void c.b3World_DumpMemoryStats(b3WorldId worldId) {
     get_world_byte_count(world, true);
 }
 
-b3Counters c.b3World_GetCounters(b3WorldId worldId) {
+b3Counters b3World_GetCounters(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return (b3Counters){0};
@@ -2737,7 +3065,7 @@ static bool tree_query_callback(int proxyId, uint64_t userData, void *context) {
     return result;
 }
 
-b3TreeStats c.b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
+b3TreeStats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
     b3TreeStats treeStats = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidAABB(aabb), treeStats);
@@ -2778,7 +3106,7 @@ b3TreeStats c.b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter 
     return treeStats;
 }
 
-b3TreeStats c.b3World_OverlapAABB_Static(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn,
+b3TreeStats b3World_OverlapAABB_Static(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn,
                                         void *context) {
     B3_CHECK_INPUT_RETURN(b3IsValidAABB(aabb), (b3TreeStats){0});
 
@@ -2828,7 +3156,7 @@ static bool tree_overlap_callback(int proxyId, uint64_t userData, void *context)
     return result;
 }
 
-b3TreeStats c.b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3QueryFilter filter,
+b3TreeStats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3QueryFilter filter,
                                   b3OverlapResultFcn *fcn, void *context) {
     b3TreeStats treeStats = {0};
 
@@ -2875,7 +3203,7 @@ b3TreeStats c.b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3Shap
     return treeStats;
 }
 
-b3TreeStats c.b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy,
+b3TreeStats b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy,
                                          b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
 
@@ -2933,7 +3261,7 @@ static bool tree_collide_callback(int proxyId, uint64_t userData, void *context)
 
 // It is tempting to use a shape proxy for the mover, but this makes handling deep overlap difficult and the generality may
 // not be worth it.
-void c.b3World_CollideMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover, b3QueryFilter filter, b3PlaneResultFcn *fcn,
+void b3World_CollideMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover, b3QueryFilter filter, b3PlaneResultFcn *fcn,
                            void *context) {
     B3_CHECK_INPUT(b3IsValidPosition(origin));
 
@@ -3032,7 +3360,7 @@ static float ray_cast_callback(const b3RayCastInput *input, int proxyId, uint64_
     return input.maxFraction;
 }
 
-b3TreeStats c.b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter, b3CastResultFcn *fcn,
+b3TreeStats b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter, b3CastResultFcn *fcn,
                              void *context) {
     b3TreeStats treeStats = {0};
 
@@ -3085,7 +3413,7 @@ b3TreeStats c.b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translatio
     return treeStats;
 }
 
-b3TreeStats c.b3World_CastRay_Static(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
+b3TreeStats b3World_CastRay_Static(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
                                     b3CastResultFcn *fcn, void *context) {
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (b3TreeStats){0});
@@ -3119,7 +3447,7 @@ static float ray_cast_closest_fcn(b3ShapeId shapeId, b3Pos point, b3Vec3 normal,
     return fraction;
 }
 
-b3RayResult c.b3World_CastRayClosest(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter) {
+b3RayResult b3World_CastRayClosest(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter) {
     b3RayResult result = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), result);
@@ -3228,7 +3556,7 @@ static float shape_cast_callback(const b3BoxCastInput *input, int proxyId, uint6
     return input.maxFraction;
 }
 
-b3TreeStats c.b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
+b3TreeStats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
                                b3QueryFilter filter, b3CastResultFcn *fcn, void *context) {
     b3TreeStats treeStats = {0};
 
@@ -3294,7 +3622,7 @@ b3TreeStats c.b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapePr
     return treeStats;
 }
 
-b3TreeStats c.b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
+b3TreeStats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
                                       b3QueryFilter filter, b3CastResultFcn *fcn, void *context) {
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (b3TreeStats){0});
@@ -3372,7 +3700,7 @@ static float mover_cast_callback(const b3BoxCastInput *input, int proxyId, uint6
     return output.fraction;
 }
 
-float c.b3World_CastMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover, b3Vec3 translation, b3QueryFilter filter,
+float b3World_CastMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover, b3Vec3 translation, b3QueryFilter filter,
                          b3MoverFilterFcn *fcn, void *context) {
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), 1.0f);
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), 1.0f);
@@ -3438,7 +3766,7 @@ float c.b3World_CastMover(b3WorldId worldId, b3Pos origin, const b3Capsule *move
     return worldContext.fraction;
 }
 
-void c.b3World_SetCustomFilterCallback(b3WorldId worldId, b3CustomFilterFcn *fcn, void *context) {
+void b3World_SetCustomFilterCallback(b3WorldId worldId, b3CustomFilterFcn *fcn, void *context) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -3447,7 +3775,7 @@ void c.b3World_SetCustomFilterCallback(b3WorldId worldId, b3CustomFilterFcn *fcn
     world.customFilterContext = context;
 }
 
-void c.b3World_SetPreSolveCallback(b3WorldId worldId, b3PreSolveFcn *fcn, void *context) {
+void b3World_SetPreSolveCallback(b3WorldId worldId, b3PreSolveFcn *fcn, void *context) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -3456,7 +3784,7 @@ void c.b3World_SetPreSolveCallback(b3WorldId worldId, b3PreSolveFcn *fcn, void *
     world.preSolveContext = context;
 }
 
-void c.b3World_SetGravity(b3WorldId worldId, b3Vec3 gravity) {
+void b3World_SetGravity(b3WorldId worldId, b3Vec3 gravity) {
     B3_CHECK_INPUT(b3IsValidVec3(gravity));
 
     b3World *world = b3GetWorldFromId(worldId);
@@ -3466,7 +3794,7 @@ void c.b3World_SetGravity(b3WorldId worldId, b3Vec3 gravity) {
     world.gravity = gravity;
 }
 
-b3Vec3 c.b3World_GetGravity(b3WorldId worldId) {
+b3Vec3 b3World_GetGravity(b3WorldId worldId) {
     b3World *world = b3GetWorldFromId(worldId);
     return world.gravity;
 }
@@ -3556,7 +3884,7 @@ static bool explosion_callback(int proxyId, uint64_t userData, void *context) {
     return true;
 }
 
-void c.b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef) {
+void b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef) {
     uint64_t maskBits = explosionDef.maskBits;
     b3Pos position = explosionDef.position;
     float radius = explosionDef.radius;
@@ -3590,7 +3918,7 @@ void c.b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef) {
 
 }
 
-void c.b3World_RebuildStaticTree(b3WorldId worldId) {
+void b3World_RebuildStaticTree(b3WorldId worldId) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -3602,7 +3930,7 @@ void c.b3World_RebuildStaticTree(b3WorldId worldId) {
     b3DynamicTree_Rebuild(staticTree, true);
 }
 
-void c.b3World_EnableSpeculative(b3WorldId worldId, bool flag) {
+void b3World_EnableSpeculative(b3WorldId worldId, bool flag) {
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
         return;
@@ -3615,7 +3943,7 @@ void c.b3World_EnableSpeculative(b3WorldId worldId, bool flag) {
 
 #if B3_ENABLE_VALIDATION
 // This validates island graph connectivity for each body
-void c.b3ValidateConnectivity(b3World *world) {
+void b3ValidateConnectivity(b3World *world) {
     b3Body *bodies = world.bodies.data;
     int bodyCapacity = world.bodies.count;
 
@@ -3667,7 +3995,7 @@ void c.b3ValidateConnectivity(b3World *world) {
 }
 
 // Validates solver sets, but not island connectivity
-void c.b3ValidateSolverSets(b3World *world) {
+void b3ValidateSolverSets(b3World *world) {
     B3_ASSERT(b3GetIdCapacity(&world.bodyIdPool) == world.bodies.count);
     B3_ASSERT(b3GetIdCapacity(&world.contactIdPool) == world.contacts.count);
     B3_ASSERT(b3GetIdCapacity(&world.jointIdPool) == world.joints.count);
@@ -3984,7 +4312,7 @@ void c.b3ValidateSolverSets(b3World *world) {
 }
 
 // Validate contact touching status.
-void c.b3ValidateContacts(b3World *world) {
+void b3ValidateContacts(b3World *world) {
     b3ConstraintGraph *graph = &world.constraintGraph;
     int contactCount = world.contacts.count;
     B3_ASSERT(contactCount == b3GetIdCapacity(&world.contactIdPool));
@@ -4082,15 +4410,15 @@ void c.b3ValidateContacts(b3World *world) {
 
 #else
 
-void c.b3ValidateConnectivity(b3World *world) {
+void b3ValidateConnectivity(b3World *world) {
     (void)world;
 }
 
-void c.b3ValidateSolverSets(b3World *world) {
+void b3ValidateSolverSets(b3World *world) {
     (void)world;
 }
 
-void c.b3ValidateContacts(b3World *world) {
+void b3ValidateContacts(b3World *world) {
     (void)world;
 }
 

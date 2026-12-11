@@ -23,16 +23,194 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/contact.h"
 #include "src/algorithm.h"
-#include "src/body.h"
-#include "src/island.h"
-#include "src/manifold.h"
-#include "src/physics_world.h"
-#include "src/shape.h"
-#include "src/solver_set.h"
 #include "src/table.h"
-#include "box3d/box3d.h"
+
+// --- from src/contact.h: its types, inline functions and macros ---
+
+
+typedef union b3ContactCache {
+    b3SATCache satCache;
+    b3SimplexCache simplexCache;
+} b3ContactCache;
+
+typedef struct b3TriangleCache {
+    int triangleIndex;
+    b3ContactCache cache;
+} b3TriangleCache;
+
+b3DeclareArray(b3TriangleCache);
+
+enum b3ContactFlags {
+    // Set when the solid shapes are touching.
+    b3_contactTouchingFlag = 0x00000001,
+
+    // Contact has a hit event
+    b3_contactHitEventFlag = 0x00000002,
+
+    // This contact wants contact events
+    b3_contactEnableContactEvents = 0x00000004,
+
+    // This is contact is between a dynamic and static body
+    b3_contactStaticFlag = 0x00000008,
+
+    b3_contactRecycleFlag = 0x00000010,
+
+    // Set when the shapes are touching
+    b3_simTouchingFlag = 0x00010000,
+
+    // This contact no longer has overlapping AABBs
+    b3_simDisjoint = 0x00020000,
+
+    // This contact started touching
+    b3_simStartedTouching = 0x00040000,
+
+    // This contact stopped touching
+    b3_simStoppedTouching = 0x00080000,
+
+    // This contact has a hit event
+    b3_simEnableHitEvent = 0x00100000,
+
+    // This contact wants pre-solve events
+    b3_simEnablePreSolveEvents = 0x00200000,
+
+    // This is a mesh contact
+    b3_simMeshContact = 0x00400000,
+
+    // Relative transform is cached for contact recycling
+    b3_relativeTransformValid = 0x00800000,
+
+    // Enable speculative contact points
+    b3_enableSpeculativePoints = 0x01000000,
+
+    // The narrow phase recycled this contact and deferred the manifold separation
+    // update to the contact solver prepare stage. Cleared by the prepare stage.
+    b3_simRecycled = 0x02000000,
+
+    // The narrow phase recycled this contact in the previous step. Recycling tends to persist, so
+    // this is used to skip prefetching the manifold in the narrow phase. Only used as a hint.
+    b3_simRecycleHint = 0x04000000,
+};
+
+// A contact edge is used to connect bodies and contacts together
+// in a contact graph where each body is a node and each contact
+// is an edge. A contact edge belongs to a doubly linked list
+// maintained in each attached body. Each contact has two contact
+// edges, one for each attached body.
+typedef struct b3ContactEdge {
+    int bodyId;
+    int prevKey;
+    int nextKey;
+} b3ContactEdge;
+
+typedef struct b3MeshContact {
+    b3DynamicArray_b3TriangleCache triangleCache;
+    b3AABB queryBounds;
+} b3MeshContact;
+
+typedef struct b3ConvexContact {
+    b3ContactCache cache;
+} b3ConvexContact;
+
+// Represents the persistent interaction between two shapes
+typedef struct b3Contact {
+    // index of simulation set stored in b3World
+    // B3_NULL_INDEX when slot is free
+    int setIndex;
+
+    // index into the constraint graph color array
+    // B3_NULL_INDEX for non-touching or sleeping contacts
+    // B3_NULL_INDEX when slot is free
+    int colorIndex;
+
+    // contact index within set or graph color
+    // B3_NULL_INDEX when slot is free
+    int localIndex;
+
+    b3ContactEdge edges[2];
+    int shapeIdA;
+    int shapeIdB;
+    int childIndex;
+
+    // A contact only belongs to an island if touching, otherwise B3_NULL_INDEX.
+    int islandId;
+
+    // Index into the island's contacts array for O(1) swap-removal.
+    // B3_NULL_INDEX when not in an island.
+    int islandIndex;
+
+    // Back index into b3World::contacts
+    int contactId;
+
+    // Encoded body sim indices to avoid a cache miss accessing the body in the narrow phase.
+    int encodedBodySimA;
+    int encodedBodySimB;
+
+    // b3ContactFlags
+    uint32_t flags;
+
+    // Use b3ResizeContactManifolds to change the manifold count.
+    b3Manifold *manifolds;
+    int manifoldCount;
+
+    // Cache for contact recycling.
+    b3Quat cachedRotationA;
+    b3Quat cachedRotationB;
+    b3Transform cachedRelativePose;
+
+    // Mixed friction and restitution
+    float friction;
+
+    // Usage determined by b3_simMeshContact in simFlags
+    union {
+        b3ConvexContact convexContact;
+        b3MeshContact meshContact;
+    };
+
+    float restitution;
+    float rollingResistance;
+    b3Vec3 tangentVelocity;
+
+    // This is monotonically advanced when a contact is allocated in this slot
+    // Used to check for invalid b3ContactId
+    uint32_t generation;
+} b3Contact;
+
+typedef struct b3ContactSpec {
+    int contactId;
+
+    // Start of the global manifold constraint array
+    int manifoldStart;
+    uint16_t manifoldCount;
+} b3ContactSpec;
+
+b3DeclareArray(b3ContactSpec);
+
+// Set the manifold count and zero the manifolds. A count of zero releases any heap storage.
+void b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count);
+
+// Update the separation of a recycled contact's manifold points using the current body poses.
+// The anchors are kept, same as sub-stepping. This eliminates jitter.
+void b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, const b3BodySim *bodySimB);
+
+// Called by the contact solver prepare stage. If the narrow phase deferred the recycled
+// manifold update, do it now while the manifolds are being loaded anyway.
+void b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, const b3BodySim *staticSims);
+
+void b3InitializeContactRegisters(void);
+
+void b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int childIndex);
+void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies);
+
+bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, b3Vec3 localCenterA,
+                      const b3WorldTransform *transformA, b3Shape *shapeB, b3Vec3 localCenterB,
+                      const b3WorldTransform *transformB, bool isFast, const b3Arena *arena);
+
+bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
+                             const uint16_t *materialMap, const b3WorldTransform *transformA, const b3Shape *shapeB,
+                             const b3WorldTransform *transformB, bool isFast, const b3Arena *parentArena);
+
+// --- (src/contact.h ends) ---
 
 // Which shape pairs collide, and which comes first (a pair given the other
 // way round is turned).
@@ -241,7 +419,7 @@ static {
 
 }
 
-b3ContactData c.b3Contact_GetData(b3ContactId contactId) {
+b3ContactData b3Contact_GetData(b3ContactId contactId) {
     b3World *world = b3GetWorld(contactId.world0);
     b3Contact *contact = contact_full_id(world, contactId);
     const b3Shape *shapeA = b3Array_Get(world.shapes, contact.shapeIdA);
@@ -268,7 +446,7 @@ b3ContactData c.b3Contact_GetData(b3ContactId contactId) {
     return data;
 }
 
-void c.b3InitializeContactRegisters(void) {
+void b3InitializeContactRegisters(void) {
     if (registers_made) return;
     add_type(b3_sphereShape, b3_sphereShape);
     add_type(b3_capsuleShape, b3_sphereShape);
@@ -288,7 +466,7 @@ void c.b3InitializeContactRegisters(void) {
     registers_made = true;
 }
 
-void c.b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count) {
+void b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count) {
     B3_ASSERT(0 <= count && count <= B3_MAX_MANIFOLDS);
     int oldCount = contact.manifoldCount;
     if (oldCount != count) {
@@ -302,7 +480,7 @@ void c.b3ResizeContactManifolds(b3World *world, b3Contact *contact, int count) {
 
 // A recycled contact's manifolds: anchors kept, separations updated (as
 // substepping does: no jitter).
-void c.b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, const b3BodySim *bodySimB) {
+void b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, const b3BodySim *bodySimB) {
     b3Quat dqA = b3MulQuat(bodySimA.transform.q, b3Conjugate(contact.cachedRotationA));
     b3Quat dqB = b3MulQuat(bodySimB.transform.q, b3Conjugate(contact.cachedRotationB));
     b3Matrix3 matrixA = b3MakeMatrixFromQuat(dqA);
@@ -326,7 +504,7 @@ void c.b3UpdateRecycledManifolds(b3Contact *contact, const b3BodySim *bodySimA, 
     }
 }
 
-void c.b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, const b3BodySim *staticSims) {
+void b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, const b3BodySim *staticSims) {
     if ((contact.flags & b3_simRecycled) == 0) return;
     // (in the constraint graph: awake and static bodies only)
     int encodedA = contact.encodedBodySimA;
@@ -335,7 +513,7 @@ void c.b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, 
     B3_ASSERT(encodedB >= 0 || b3IsStaticSimIndex(encodedB));
     const b3BodySim *bodySimA = encodedA >= 0 ? awakeSims + encodedA : staticSims - encodedA - 2;
     const b3BodySim *bodySimB = encodedB >= 0 ? awakeSims + encodedB : staticSims - encodedB - 2;
-    c.b3UpdateRecycledManifolds(contact, bodySimA, bodySimB);
+    b3UpdateRecycledManifolds(contact, bodySimA, bodySimB);
     contact.flags &= ~b3_simRecycled;
 }
 
@@ -343,14 +521,14 @@ void c.b3PrepareRecycledContact(b3Contact *contact, const b3BodySim *awakeSims, 
 // not touching (it links islands and goes into the constraint graph once
 // touching). Pairs that don't collide: none (mesh and mesh); a pair given
 // the other way round is turned.
-void c.b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int childIndex) {
+void b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int childIndex) {
     b3ShapeType typeA = shapeA.type;
     b3ShapeType typeB = shapeB.type;
     B3_ASSERT(0 <= typeA && typeA < b3_shapeTypeCount);
     B3_ASSERT(0 <= typeB && typeB < b3_shapeTypeCount);
     if (registers[typeA][typeB].supported == false) return;
     if (registers[typeA][typeB].primary == false) {
-        c.b3CreateContact(world, shapeB, shapeA, childIndex);
+        b3CreateContact(world, shapeB, shapeA, childIndex);
         return;
     }
     b3Body *bodyA = b3Array_Get(world.bodies, shapeA.bodyId);
@@ -424,10 +602,10 @@ void c.b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int chi
 // A contact destroyed: its proxies no longer overlap, or a body is
 // destroyed, disabled or no longer dynamic, or a shape destroyed, or its
 // filtering changed.
-void c.b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
+void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
     uint64_t pairKey = b3ShapePairKey(contact.shapeIdA, contact.shapeIdB, contact.childIndex);
     b3RemoveKey(&world.broadPhase.pairSet, pairKey);
-    c.b3ResizeContactManifolds(world, contact, 0);
+    b3ResizeContactManifolds(world, contact, 0);
     int bodyIdA = contact.edges[0].bodyId;
     int bodyIdB = contact.edges[1].bodyId;
     b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
@@ -493,7 +671,7 @@ void c.b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
 // may not overlap, or be valid). The transforms and the arena come by
 // pointer through the narrow phase: by value, the compiler copies them
 // piece by piece onto the stack (store forwarding stalls).
-bool c.b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, b3Vec3 localCenterA,
+bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, b3Vec3 localCenterA,
                        const b3WorldTransform *transformA, b3Shape *shapeB, b3Vec3 localCenterB,
                        const b3WorldTransform *transformB, bool isFast, const b3Arena *arena) {
     b3WorldTransform xfA = *transformA;

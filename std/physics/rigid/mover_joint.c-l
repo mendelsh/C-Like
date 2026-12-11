@@ -7,19 +7,12 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/body.h"
 #include "src/core.h"
-#include "src/joint.h"
-#include "src/physics_world.h"
-#include "src/recording.h"
-#include "src/solver.h"
-#include "src/solver_set.h"
 
-#include "box3d/box3d.h"
 
 #include <stdio.h>
 
-void c.b3MoverJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {
+void b3MoverJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {
     B3_CHECK_INPUT(b3IsValidVec3(velocity));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -28,12 +21,12 @@ void c.b3MoverJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {
     joint.moverJoint.linearVelocity = velocity;
 }
 
-b3Vec3 c.b3MoverJoint_GetLinearVelocity(b3JointId jointId) {
+b3Vec3 b3MoverJoint_GetLinearVelocity(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_moverJoint);
     return joint.moverJoint.linearVelocity;
 }
 
-void c.b3MoverJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce) {
+void b3MoverJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce) {
     B3_CHECK_INPUT(b3IsValidFloat(maxForce) && maxForce >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -42,18 +35,18 @@ void c.b3MoverJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce) {
     joint.moverJoint.maxForce = maxForce;
 }
 
-float c.b3MoverJoint_GetMaxVelocityForce(b3JointId jointId) {
+float b3MoverJoint_GetMaxVelocityForce(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_moverJoint);
     return joint.moverJoint.maxForce;
 }
 
-b3Vec3 c.b3GetMoverJointForce(b3World *world, b3JointSim *base) {
+b3Vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base) {
     b3MoverJoint *joint = &base.moverJoint;
     b3Vec3 P = b3Blend2(joint.impulse.x, joint.axisX, joint.impulse.y, joint.axisZ);
     return b3MulSV(world.inv_h, P);
 }
 
-void c.b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
+void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_moverJoint);
 
     int idA = base.bodyIdA;
@@ -100,7 +93,7 @@ void c.b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context) {
+void b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_moverJoint);
 
     float mA = base.invMassA;
@@ -126,7 +119,7 @@ void c.b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context) {
     }
 }
 
-void c.b3SolveMoverJoint(b3JointSim *base, b3StepContext *context) {
+void b3SolveMoverJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_moverJoint);
 
     float mA = base.invMassA;
@@ -211,7 +204,7 @@ static void draw_arrow(b3DebugDraw *draw, b3Pos a, b3Pos b, b3Vec3 planeNormal, 
     draw.DrawSegmentFcn(b, tip2, color, draw.context);
 }
 
-void c.b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
+void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
                        b3WorldTransform transformA, b3WorldTransform transformB) {
     B3_ASSERT(base.type == b3_moverJoint);
     (void)transformA;
