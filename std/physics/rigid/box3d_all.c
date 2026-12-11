@@ -39,12 +39,10 @@
 #include "src/convex_manifold.c"
 #include "src/core.c"
 #include "src/distance.c"
-#include "src/distance_joint.c"
 #include "src/dynamic_tree.c"
 #include "src/height_field.c"
 #include "src/hull.c"
 #include "src/id_pool.c"
-#include "src/joint.c"
 #include "src/manifold.c"
 #include "src/math_functions.c"
 #undef B3_LEAF_NODE                    // (dynamic_tree.c's; mesh.c has its own)
@@ -56,35 +54,24 @@
 #undef b3GetLeftChild
 #undef b3GetNodeHeight
 #include "src/mesh_contact.c"
-#include "src/motion_lock_joint.c"
-#include "src/motor_joint.c"
 #include "src/mover.c"
-#include "src/mover_joint.c"
 #include "src/name_cache.c"
 #include "src/parallel_for.c"
-#include "src/parallel_joint.c"
 #include "src/physics_world.c"
-#include "src/pogo_joint.c"
-#include "src/prismatic_joint.c"
 #include "src/recording.c"
 #include "src/replay.c"
-#include "src/revolute_joint.c"
 #include "src/scheduler.c"
 #include "src/sensor.c"
 #include "src/simd.c"
 #include "src/sphere.c"
-#include "src/spherical_joint.c"
 #include "src/table.c"
 #include "src/timer.c"
 #if defined(_WIN32)
 #undef near
 #undef far
 #endif
-#include "src/tire_joint.c"
 #include "src/triangle_manifold.c"
 #include "src/types.c"
-#include "src/weld_joint.c"
-#include "src/wheel_joint.c"
 #include "src/wide4.c"
 #undef B3_SIMD_WIDTH                   // (wide4.c's)
 #include "src/wide8.c"
