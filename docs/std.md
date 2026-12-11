@@ -29,6 +29,7 @@ All examples build and run (`docs/check.sh`).
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
+| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D: a `World` you step, spheres and boxes that rest, roll, slide and bounce (Box2D v3's solver) |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
@@ -664,6 +665,39 @@ int main(void) {
 ```
 ```output
 distance 10.0, energy kept: yes
+```
+
+## physics/rigid
+
+Rigid bodies in 3D (float): `rigid.World w = rigid.world(gravity)`, then
+`w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static) and
+`w.step(dt)` (a fixed dt). Shapes: `rigid.sphere(r)`, `rigid.box(half)`.
+A body's fields: `pos`, `rot` (a quaternion), `vel`, `spin`, `friction`
+(0.6), `restitution` (0); change them through `w.bodies[id]` between
+steps. The solver is Box2D v3's "soft step" in 3D (substeps, soft
+contacts, warm starting): stacks stand still, nothing is thrown out of an
+overlap faster than `w.pushout` (3 m/s). Contacts so far: sphere-sphere,
+sphere-box; every pair is checked (a broad phase comes later).
+
+```c
+#include <stdio.h>
+#import std/physics/rigid
+#import std/vec
+
+int main(void) {
+    rigid.World w = rigid.world({{0, -9.81f, 0}});
+    defer w.free();
+    w.add(rigid.body(rigid.box({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // the ground (static)
+    rigid.Body b = rigid.body(rigid.sphere(0.5f), {{0, 3, 0}}, 1);
+    b.vel = (vec.vec3){{2, 0, 0}};
+    uint32_t ball = w.add(b);
+    for (int f = 0; f < 300; f++) w.step(1 / 60.0f);
+    printf("on the ground: %s, rolling\n", w.bodies[ball].pos.y > 0.49f && w.bodies[ball].pos.y < 0.51f ? "yes" : "no");
+    return 0;
+}
+```
+```output
+on the ground: yes, rolling
 ```
 
 ## physics/space

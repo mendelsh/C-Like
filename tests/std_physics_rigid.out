@@ -1,0 +1,9 @@
+rest: at its radius: yes, still: yes
+bounce: up to 1.28 m: yes
+elastic: swapped: yes
+inelastic: both at 1.5: yes
+rolling: at 5 m/s: yes, without slipping: yes
+slope: 4.79 m in 2 s (5/14 g sin t^2): yes
+a whole turn: back: yes
+20 balls: momentum kept: yes, energy never more: yes, some lost: yes
+turned box: on its face: yes

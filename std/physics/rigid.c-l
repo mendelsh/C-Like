@@ -1,0 +1,472 @@
+// std/physics/rigid: rigid bodies in 3D (float): shapes that collide,
+// rest, slide, roll and bounce. A World you step: its solver keeps each
+// contact's impulses from one step to the next (warm starting: what lets
+// a stack stand still).
+//
+//     #import std/physics/rigid
+//
+//     rigid.World w = rigid.world({{0, -9.81f, 0}});      // its gravity
+//     defer w.free();
+//     w.add(rigid.body(rigid.box({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // mass 0: static (the ground)
+//     uint32_t ball = w.add(rigid.body(rigid.sphere(0.5f), {{0, 3, 0}}, 1));
+//     for (int f = 0; f < 120; f++) w.step(1 / 60.0f);
+//     vec.vec3 at = w.bodies[ball].pos;                  // .rot: its turn
+//
+// Shapes: rigid.sphere(radius), rigid.box(half sizes). A body (rigid.body:
+// its shape, place, mass; then its fields): pos (its center), rot (a unit
+// quaternion), vel, spin (angular velocity, world, radians a second),
+// mass (0: static: never moves), friction (0.6), restitution (0: no
+// bounce; 1: all of it). Change a body through w.bodies[id] between
+// steps.
+//
+// The solver is Box2D v3's ("soft step", Erin Catto), in 3D: each step in
+// substeps (w.substeps, 4); a contact is a stiff spring (w.contact_hertz,
+// 30, w.damping_ratio, 10) pushing overlap out at w.pushout (3 m/s) at
+// most, then relaxed (no push) so nothing is thrown; contacts start a
+// little before touching (w.speculative, 2 cm: no tunneling at a step's
+// speed); friction (Coulomb's, its two tangent directions as one) and
+// restitution (after the substeps, for hits faster than 1 m/s).
+// Contacts: sphere-sphere, sphere-box; box-box comes next. Every pair is
+// checked (n^2): a broad phase comes later.
+#module rigid
+
+#import std/vec
+#import std/list
+#import std/map
+#import std/math
+
+enum Kind { SPHERE = 1, BOX = 2 };
+
+struct Shape {
+    int kind;
+    vec.vec3 half;               // BOX: half its sizes
+    float radius;                // SPHERE: its radius; BOX: its corners' distance
+};
+
+struct Body {
+    Shape shape;
+    vec.vec3 pos;                // its center (of mass)
+    vec.quat rot;                // its turn ({0, 0, 0, 1}: none)
+    vec.vec3 vel, spin;          // velocity; angular velocity (world, radians a second)
+    float mass;                  // 0: static
+    float friction, restitution;
+    float inv_mass;              // (set by add)
+    vec.vec3 inv_inertia;        // (set by add: in its own frame, about its axes)
+};
+
+// A contact point: its anchors from each body's center (world, at the
+// step's start), and the solver's sums.
+struct Point {
+    vec.vec3 ra, rb;
+    float base;                  // separation - dot(rb - ra, normal)
+    float normal_mass, tangent_mass[2];
+    float normal_impulse, tangent_impulse[2], max_normal_impulse;
+    float relative_velocity;     // the normal speed at the start (restitution)
+    uint32_t id;                 // which feature: the same point next step
+};
+
+// Two bodies touching (or about to): a from-a-to-b normal, up to 4 points.
+struct Manifold {
+    uint32_t a, b;
+    vec.vec3 normal, t1, t2;
+    float friction, restitution;
+    Point points[4];
+    int count;
+};
+
+// A pair's impulses kept from the last step (warm starting).
+struct Kept {
+    int count;
+    uint32_t id[4];
+    float normal[4];
+    vec.vec3 tangent[4];         // its tangent impulse as a vector (the tangents may turn)
+};
+
+// A body's state while solving: velocities, how far it moved and turned
+// since the step began, its inverse inertia (axes, and about each).
+struct Motion {
+    vec.vec3 v, w, dp;
+    vec.quat dq;
+    vec.vec3 axis[3], inv_i;
+    float inv_mass;
+};
+
+struct World {
+    [Body]list.List bodies;
+    vec.vec3 gravity;
+    int substeps;
+    float contact_hertz, damping_ratio, pushout, speculative, restitution_speed;
+    [Manifold]list.List manifolds;   // the last step's contacts
+    [Motion]list.List motion;
+    [uint64_t, Kept]map.Map *kept;
+};
+
+// --- shapes and bodies ---
+
+Shape sphere(float radius) {
+    return {SPHERE, {{0, 0, 0}}, radius};
+}
+
+Shape box(vec.vec3 half) {
+    return {BOX, half, vec.length(half)};
+}
+
+// A body of shape s at pos (mass 0: static); friction 0.6, no bounce.
+Body body(Shape s, vec.vec3 pos, float mass) {
+    Body b = {};
+    b.shape = s;
+    b.pos = pos;
+    b.rot = (vec.quat){{0, 0, 0, 1}};
+    b.mass = mass;
+    b.friction = 0.6f;
+    return b;
+}
+
+// A world with this gravity, Box2D v3's settings.
+World world(vec.vec3 gravity) {
+    World w = {};
+    w.gravity = gravity;
+    w.substeps = 4;
+    w.contact_hertz = 30;
+    w.damping_ratio = 10;
+    w.pushout = 3;
+    w.speculative = 0.02f;
+    w.restitution_speed = 1;
+    w.kept = [uint64_t, Kept]map.create_map();
+    return w;
+}
+
+void free(World *w) {
+    w.bodies.free();
+    w.manifolds.free();
+    w.motion.free();
+    if (w.kept) w.kept.free();
+    w.kept = NULL;
+}
+
+// Adds b; its id (its index in w.bodies).
+uint32_t add(World *w, Body b) {
+    if (b.rot @ b.rot == 0) b.rot = (vec.quat){{0, 0, 0, 1}};
+    b.rot = vec.normalize(b.rot);
+    b.inv_mass = b.mass > 0 ? 1 / b.mass : 0;
+    b.inv_inertia = (vec.vec3){{0, 0, 0}};
+    if (b.mass > 0) {
+        if (b.shape.kind == SPHERE) {
+            float i = 0.4f * b.mass * b.shape.radius * b.shape.radius;   // 2/5 m r^2
+            b.inv_inertia = (vec.vec3){{1 / i, 1 / i, 1 / i}};
+        } else {
+            vec.vec3 h = b.shape.half * b.shape.half;                     // m (y^2 + z^2) / 3 (halves)
+            b.inv_inertia = (vec.vec3){{3 / (b.mass * (h.y + h.z)), 3 / (b.mass * (h.x + h.z)),
+                                        3 / (b.mass * (h.x + h.y))}};
+        }
+    }
+    w.bodies.push(b);
+    return (uint32_t)(w.bodies.len - 1);
+}
+
+static {
+
+    vec.quat conj(vec.quat q) {
+        return (vec.quat){{-q.x, -q.y, -q.z, q.w}};
+    }
+
+    // inverse inertia (world) times v
+    vec.vec3 inv_inertia(const Motion *m, vec.vec3 v) {
+        return m.axis[0] * (m.inv_i.x * (m.axis[0] @ v)) + m.axis[1] * (m.inv_i.y * (m.axis[1] @ v)) +
+               m.axis[2] * (m.inv_i.z * (m.axis[2] @ v));
+    }
+
+    // q turned by spin w for h seconds (made unit again)
+    vec.quat turn(vec.quat q, vec.vec3 w, float h) {
+        vec.quat s = {{w.x, w.y, w.z, 0}};
+        return vec.normalize(q + vec.quat_mul(s, q) * (0.5f * h));
+    }
+
+    // Some unit vector at right angles to n.
+    vec.vec3 perpendicular(vec.vec3 n) {
+        vec.vec3 t = math.abs(n.x) < 0.57f ? (vec.vec3){{1, 0, 0}} : (vec.vec3){{0, 1, 0}};
+        return vec.normalize(vec.cross(n, t));
+    }
+
+    // One contact point at world place c (between the surfaces), separation
+    // sep, its feature id.
+    void add_point(World *w, Manifold *m, vec.vec3 c, float sep, uint32_t id) {
+        if (m.count == 4) return;
+        Point *p = &m.points[m.count++];
+        *p = (Point){};
+        p.ra = c - w.bodies[m.a].pos;
+        p.rb = c - w.bodies[m.b].pos;
+        p.base = sep - ((p.rb - p.ra) @ m.normal);
+        p.id = id;
+    }
+
+    // Sphere a, sphere b.
+    bool sphere_sphere(World *w, Manifold *m) {
+        Body *a = &w.bodies[m.a], *b = &w.bodies[m.b];
+        vec.vec3 d = b.pos - a.pos;
+        float dist = vec.length(d), sep = dist - a.shape.radius - b.shape.radius;
+        if (sep > w.speculative) return false;
+        m.normal = dist > 1e-9f ? d * (1 / dist) : (vec.vec3){{0, 1, 0}};
+        vec.vec3 ca = a.pos + m.normal * a.shape.radius, cb = b.pos - m.normal * b.shape.radius;
+        add_point(w, m, (ca + cb) * 0.5f, sep, 0);
+        return true;
+    }
+
+    // Box a, sphere b: the box's point nearest the sphere's center (inside
+    // the box: out through its nearest face).
+    bool box_sphere(World *w, Manifold *m) {
+        Body *a = &w.bodies[m.a], *b = &w.bodies[m.b];
+        vec.vec3 h = a.shape.half;
+        vec.vec3 local = vec.quat_rotate(conj(a.rot), b.pos - a.pos);
+        vec.vec3 near = vec.clamp_v(local, -h, h);
+        vec.vec3 n;
+        float sep;
+        if (near != local) {                 // outside
+            vec.vec3 d = local - near;
+            float dist = vec.length(d);
+            n = d * (1 / dist);
+            sep = dist - b.shape.radius;
+        } else {                             // inside: the nearest face
+            vec.vec3 room = h - vec.abs(local);
+            int k = room.x < room.y ? (room.x < room.z ? 0 : 2) : (room.y < room.z ? 1 : 2);
+            n = (vec.vec3){{0, 0, 0}};
+            n[k] = local[k] < 0 ? -1 : 1;
+            near[k] = h[k] * n[k];
+            sep = -room[k] - b.shape.radius;
+        }
+        if (sep > w.speculative) return false;
+        m.normal = vec.quat_rotate(a.rot, n);
+        vec.vec3 ca = a.pos + vec.quat_rotate(a.rot, near), cb = b.pos - m.normal * b.shape.radius;
+        add_point(w, m, (ca + cb) * 0.5f, sep, 0);
+        return true;
+    }
+
+    // The contact of bodies i and j (i < j), if any, into m.
+    bool collide(World *w, uint32_t i, uint32_t j, Manifold *m) {
+        Body *a = &w.bodies[i], *b = &w.bodies[j];
+        if (a.inv_mass == 0 && b.inv_mass == 0) return false;
+        vec.vec3 d = b.pos - a.pos;
+        float reach = a.shape.radius + b.shape.radius + w.speculative;
+        if (d @ d > reach * reach) return false;
+        *m = (Manifold){};
+        m.a = i;
+        m.b = j;
+        m.friction = math.sqrt(a.friction * b.friction);
+        m.restitution = math.max(a.restitution, b.restitution);
+        int ka = a.shape.kind, kb = b.shape.kind;
+        bool hit = false;
+        if (ka == SPHERE && kb == SPHERE) {
+            hit = sphere_sphere(w, m);
+        } else if (ka == BOX && kb == SPHERE) {
+            hit = box_sphere(w, m);
+        } else if (ka == SPHERE && kb == BOX) {
+            m.a = j;                         // (the box first, then turned around)
+            m.b = i;
+            hit = box_sphere(w, m);
+            if (hit) {
+                m.a = i;
+                m.b = j;
+                m.normal = -m.normal;
+                for (int k = 0; k < m.count; k++) {
+                    vec.vec3 t = m.points[k].ra;
+                    m.points[k].ra = m.points[k].rb;
+                    m.points[k].rb = t;
+                }
+            }
+        }
+        if (!hit) return false;
+        m.t1 = perpendicular(m.normal);
+        m.t2 = vec.cross(m.normal, m.t1);
+        return true;
+    }
+
+    // velocity of b's point r, less a's point's
+    vec.vec3 relative(const Motion *a, const Motion *b, const Point *p) {
+        return (b.v + vec.cross(b.w, p.rb)) - (a.v + vec.cross(a.w, p.ra));
+    }
+
+    void push(Motion *a, Motion *b, const Point *p, vec.vec3 impulse) {
+        a.v -= impulse * a.inv_mass;
+        a.w -= inv_inertia(a, vec.cross(p.ra, impulse));
+        b.v += impulse * b.inv_mass;
+        b.w += inv_inertia(b, vec.cross(p.rb, impulse));
+    }
+
+    float effective_mass(const Motion *a, const Motion *b, const Point *p, vec.vec3 dir) {
+        vec.vec3 ca = vec.cross(p.ra, dir), cb = vec.cross(p.rb, dir);
+        float k = a.inv_mass + b.inv_mass + (ca @ inv_inertia(a, ca)) + (cb @ inv_inertia(b, cb));
+        return k > 0 ? 1 / k : 0;
+    }
+
+    // The contacts' impulses: bias (push the overlap out, softly) or not
+    // (relax); h the substep.
+    void solve(World *w, float h, bool bias) {
+        // soft contact: a spring of contact_hertz (at most a quarter of the
+        // substeps' rate), damping_ratio (Box2D v3's b2MakeSoft)
+        float hz = math.min(w.contact_hertz, 0.25f / h);
+        float omega = 2 * math.PI_F * hz;
+        float a1 = 2 * w.damping_ratio + h * omega, a2 = h * omega * a1, a3 = 1 / (1 + a2);
+        float bias_rate = omega / a1, mass_scale = a2 * a3, impulse_scale = a3;
+        for (size_t k = 0; k < w.manifolds.len; k++) {
+            Manifold *m = &w.manifolds[k];
+            Motion *ma = &w.motion[m.a], *mb = &w.motion[m.b];
+            float total = 0;
+            for (int c = 0; c < m.count; c++) {
+                Point *p = &m.points[c];
+                // the separation now: how far each moved and turned since the start
+                vec.vec3 d = (mb.dp + vec.quat_rotate(mb.dq, p.rb)) - (ma.dp + vec.quat_rotate(ma.dq, p.ra));
+                float s = (d @ m.normal) + p.base;
+                float b = 0, ms = 1, is = 0;
+                if (s > 0) {
+                    b = s / h;                       // not touching yet: only as fast as closes the gap
+                } else if (bias) {
+                    b = math.max(bias_rate * s, -w.pushout);
+                    ms = mass_scale;
+                    is = impulse_scale;
+                }
+                float vn = relative(ma, mb, p) @ m.normal;
+                float impulse = -p.normal_mass * ms * (vn + b) - is * p.normal_impulse;
+                float sum = math.max(p.normal_impulse + impulse, 0.0f);
+                impulse = sum - p.normal_impulse;
+                p.normal_impulse = sum;
+                p.max_normal_impulse = math.max(p.max_normal_impulse, impulse);
+                total += sum;
+                push(ma, mb, p, m.normal * impulse);
+            }
+            // friction: both tangents as one, within friction times the push
+            for (int c = 0; c < m.count; c++) {
+                Point *p = &m.points[c];
+                vec.vec3 dv = relative(ma, mb, p);
+                float i1 = -p.tangent_mass[0] * (dv @ m.t1), i2 = -p.tangent_mass[1] * (dv @ m.t2);
+                float n1 = p.tangent_impulse[0] + i1, n2 = p.tangent_impulse[1] + i2;
+                float most = m.friction * p.normal_impulse, len = math.sqrt(n1 * n1 + n2 * n2);
+                if (len > most) {
+                    n1 *= most / len;
+                    n2 *= most / len;
+                }
+                i1 = n1 - p.tangent_impulse[0];
+                i2 = n2 - p.tangent_impulse[1];
+                p.tangent_impulse[0] = n1;
+                p.tangent_impulse[1] = n2;
+                push(ma, mb, p, m.t1 * i1 + m.t2 * i2);
+            }
+            (void)total;
+        }
+    }
+
+}
+
+// One step of dt seconds (fixed: the same dt each step, for a game and
+// for the same result each run).
+void step(World *w, float dt) {
+    if (!(dt > 0) || !w.bodies.len) return;
+    int subs = w.substeps > 0 ? w.substeps : 1;
+    float h = dt / subs;
+    size_t n = w.bodies.len;
+    // contacts (every pair), last step's impulses found again (by pair, feature)
+    w.manifolds.clear();
+    [uint64_t, Kept]map.Map *now = [uint64_t, Kept]map.create_map();
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t j = i + 1; j < n; j++) {
+            Manifold m;
+            if (!collide(w, i, j, &m)) continue;
+            uint64_t key = (uint64_t)i << 32 | j;
+            Kept *old = w.kept ? w.kept.get_ptr(&key) : NULL;
+            for (int c = 0; old && c < m.count; c++) {
+                for (int k = 0; k < old.count; k++) {
+                    if (old.id[k] != m.points[c].id) continue;
+                    m.points[c].normal_impulse = old.normal[k];
+                    m.points[c].tangent_impulse[0] = old.tangent[k] @ m.t1;
+                    m.points[c].tangent_impulse[1] = old.tangent[k] @ m.t2;
+                }
+            }
+            w.manifolds.push(m);
+        }
+    }
+    // each body's motion state
+    w.motion.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        Body *b = &w.bodies[i];
+        Motion *m = &w.motion[i];
+        m.v = b.vel;
+        m.w = b.spin;
+        m.dp = (vec.vec3){{0, 0, 0}};
+        m.dq = (vec.quat){{0, 0, 0, 1}};
+        m.inv_mass = b.inv_mass;
+        m.inv_i = b.inv_inertia;
+        m.axis[0] = vec.quat_rotate(b.rot, (vec.vec3){{1, 0, 0}});
+        m.axis[1] = vec.quat_rotate(b.rot, (vec.vec3){{0, 1, 0}});
+        m.axis[2] = vec.quat_rotate(b.rot, (vec.vec3){{0, 0, 1}});
+    }
+    for (size_t k = 0; k < w.manifolds.len; k++) {
+        Manifold *m = &w.manifolds[k];
+        Motion *ma = &w.motion[m.a], *mb = &w.motion[m.b];
+        for (int c = 0; c < m.count; c++) {
+            Point *p = &m.points[c];
+            p.normal_mass = effective_mass(ma, mb, p, m.normal);
+            p.tangent_mass[0] = effective_mass(ma, mb, p, m.t1);
+            p.tangent_mass[1] = effective_mass(ma, mb, p, m.t2);
+            p.relative_velocity = relative(ma, mb, p) @ m.normal;
+            p.max_normal_impulse = 0;
+        }
+    }
+    for (int s = 0; s < subs; s++) {
+        for (size_t i = 0; i < n; i++) {     // gravity
+            if (w.motion[i].inv_mass > 0) w.motion[i].v += w.gravity * h;
+        }
+        for (size_t k = 0; k < w.manifolds.len; k++) {   // warm start: last impulses again
+            Manifold *m = &w.manifolds[k];
+            for (int c = 0; c < m.count; c++) {
+                Point *p = &m.points[c];
+                push(&w.motion[m.a], &w.motion[m.b], p, m.normal * p.normal_impulse + m.t1 * p.tangent_impulse[0] +
+                                                        m.t2 * p.tangent_impulse[1]);
+            }
+        }
+        solve(w, h, true);
+        for (size_t i = 0; i < n; i++) {     // move
+            Motion *m = &w.motion[i];
+            if (m.inv_mass == 0) continue;
+            Body *b = &w.bodies[i];
+            b.pos += m.v * h;
+            m.dp += m.v * h;
+            b.rot = turn(b.rot, m.w, h);
+            m.dq = turn(m.dq, m.w, h);
+        }
+        solve(w, h, false);                  // relax: no push (nothing thrown)
+    }
+    // restitution: a hit faster than restitution_speed bounces back
+    for (size_t k = 0; k < w.manifolds.len; k++) {
+        Manifold *m = &w.manifolds[k];
+        if (m.restitution == 0) continue;
+        Motion *ma = &w.motion[m.a], *mb = &w.motion[m.b];
+        for (int c = 0; c < m.count; c++) {
+            Point *p = &m.points[c];
+            if (p.relative_velocity > -w.restitution_speed || p.max_normal_impulse == 0) continue;
+            float vn = relative(ma, mb, p) @ m.normal;
+            float impulse = -p.normal_mass * (vn + m.restitution * p.relative_velocity);
+            float sum = math.max(p.normal_impulse + impulse, 0.0f);
+            impulse = sum - p.normal_impulse;
+            p.normal_impulse = sum;
+            push(ma, mb, p, m.normal * impulse);
+        }
+    }
+    // velocities back; the impulses kept for the next step
+    for (size_t i = 0; i < n; i++) {
+        w.bodies[i].vel = w.motion[i].v;
+        w.bodies[i].spin = w.motion[i].w;
+    }
+    for (size_t k = 0; k < w.manifolds.len; k++) {
+        Manifold *m = &w.manifolds[k];
+        Kept kept = {};
+        kept.count = m.count;
+        for (int c = 0; c < m.count; c++) {
+            kept.id[c] = m.points[c].id;
+            kept.normal[c] = m.points[c].normal_impulse;
+            kept.tangent[c] = m.t1 * m.points[c].tangent_impulse[0] + m.t2 * m.points[c].tangent_impulse[1];
+        }
+        uint64_t key = (uint64_t)m.a << 32 | m.b;
+        now.insert(&key, &kept);
+    }
+    if (w.kept) w.kept.free();
+    w.kept = now;
+}

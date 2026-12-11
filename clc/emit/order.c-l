@@ -954,7 +954,15 @@ static {
     void put_func(Emitter *e, ast.Node *n, int way) {
         if (n.flags & HAS_NESTED) put_nested(e, n, false, false);
         start_with_comment(e, n.first);
-        if (way == INLINE_STATIC) add_static_copy(e);
+        if (way == INLINE_STATIC) {
+            add_static_copy(e);
+        } else if (is_unit_build() && !e.header && e.file.module.len && item_is_static(e.toks, n) &&
+                   head_has_inline(e.toks, n)) {
+            // a module's private inline function in its own unit: only
+            // generic versions (written in other units) may call it
+            e.out.add("CL_UNUSED_ ");
+            note_unused_mark();
+        }
         int saved = e.inline_way;
         if (way == INLINE_ONE_COPY) e.inline_way = way;      // (its head without inline)
         emit_node(e, n);
