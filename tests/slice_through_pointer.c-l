@@ -1,0 +1,38 @@
+// strict
+// Calls through a function pointer convert their arguments as direct
+// calls do: an array or a string to a slice, a slice to a const one
+// (a local pointer, a typedef'd one, a struct's field, a table's item, a
+// generic's parameter).
+#include <stdio.h>
+
+int sum(const int x[..]) {
+    int s = 0;
+    for (size_t i = 0; i < x.len; i++) s += x[i];
+    return s;
+}
+
+size_t count(const char s[..]) { return s.len; }
+
+void twice(int x[..]) {
+    for (size_t i = 0; i < x.len; i++) x[i] *= 2;
+}
+
+typedef int (*Summer)(const int[..]);
+
+struct Ops { Summer sum; size_t (*count)(const char[..]); };
+
+[T, R] R apply(R (*f)(const T[..]), T x[..]) { return f(x); }
+
+int main(void) {
+    int[] a = {1, 2, 3};
+    int[..] s = a;
+    int (*f)(const int[..]) = sum;
+    Summer g = sum;
+    Ops ops = {sum, count};
+    Summer table[] = {sum, sum};
+    void (*d)(int[..]) = twice;
+    d(a);                                    // an array to a slice
+    printf("%d %d %d %d %d\n", f(s), f(a), g(s), ops.sum(s), table[1](a));
+    printf("%zu %d\n", ops.count("four"), apply(sum, s));
+    return 0;
+}

@@ -126,8 +126,7 @@ static {
             v[i] += a[i] * half;
             x[i] += v[i] * dt;
         }
-        const V xs[..] = x, vs[..] = v;
-        f(c, t + dt, xs, vs, a);
+        f(c, t + dt, x, v, a);
         w.evals++;
         for (size_t i = 0; i < x.len; i++) v[i] += a[i] * half;
     }
@@ -137,8 +136,7 @@ static {
                                  V v[..], S t) {
         V a[..] = arrays(w, x.len, 1);
         if (!w.have_a) {
-            const V xs[..] = x, vs[..] = v;
-            f(c, t, xs, vs, a);
+            f(c, t, x, v, a);
             w.evals++;
             w.have_a = true;
         }
@@ -152,8 +150,7 @@ static {
 [V, S, C] void euler([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..], V v[..], S t,
                      S dt) {
     V a[..] = arrays(w, x.len, 1);
-    const V xs[..] = x, vs[..] = v;
-    f(c, t, xs, vs, a);
+    f(c, t, x, v, a);
     w.evals++;
     w.have_a = false;                    // (a is at the old x)
     for (size_t i = 0; i < x.len; i++) {
@@ -189,15 +186,14 @@ static {
     V all[..] = arrays(w, n, 5);
     V k1[..] = all[0..n], k2[..] = all[n..2 * n], k3[..] = all[2 * n..3 * n], k4[..] = all[3 * n..4 * n];
     V tmp[..] = all[4 * n..5 * n];
-    const V ys[..] = y, ts[..] = tmp;
     S half = dt / 2;
-    f(c, t, ys, k1);
+    f(c, t, y, k1);
     for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k1[i] * half;
-    f(c, t + half, ts, k2);
+    f(c, t + half, tmp, k2);
     for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k2[i] * half;
-    f(c, t + half, ts, k3);
+    f(c, t + half, tmp, k3);
     for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k3[i] * dt;
-    f(c, t + dt, ts, k4);
+    f(c, t + dt, tmp, k4);
     w.evals += 4;
     S sixth = dt / 6;
     for (size_t i = 0; i < n; i++) y[i] += (k1[i] + (k2[i] + k3[i]) * 2 + k4[i]) * sixth;
@@ -227,10 +223,9 @@ static {
     V k1[..] = all[0..n], k2[..] = all[n..2 * n], k3[..] = all[2 * n..3 * n], k4[..] = all[3 * n..4 * n];
     V k5[..] = all[4 * n..5 * n], k6[..] = all[5 * n..6 * n], k7[..] = all[6 * n..7 * n];
     V tmp[..] = all[7 * n..8 * n];
-    const V ys[..] = y, ts[..] = tmp;
     w.t = (double)t;
     if (!(t_to > t)) return t_to == t;
-    f(c, t, ys, k1);
+    f(c, t, y, k1);
     w.evals++;
     double h = w.h;
     if (h <= 0) {                        // a first guess: y's size over its rate's
@@ -251,24 +246,24 @@ static {
         if (last) step = to - at;
         S hs = (S)step;
         for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k1[i] * (S)(step * a21);
-        f(c, (S)(at + step / 5), ts, k2);
+        f(c, (S)(at + step / 5), tmp, k2);
         for (size_t i = 0; i < n; i++) tmp[i] = y[i] + (k1[i] * (S)a31 + k2[i] * (S)a32) * hs;
-        f(c, (S)(at + step * 3 / 10), ts, k3);
+        f(c, (S)(at + step * 3 / 10), tmp, k3);
         for (size_t i = 0; i < n; i++) tmp[i] = y[i] + (k1[i] * (S)a41 + k2[i] * (S)a42 + k3[i] * (S)a43) * hs;
-        f(c, (S)(at + step * 4 / 5), ts, k4);
+        f(c, (S)(at + step * 4 / 5), tmp, k4);
         for (size_t i = 0; i < n; i++) {
             tmp[i] = y[i] + (k1[i] * (S)a51 + k2[i] * (S)a52 + k3[i] * (S)a53 + k4[i] * (S)a54) * hs;
         }
-        f(c, (S)(at + step * 8 / 9), ts, k5);
+        f(c, (S)(at + step * 8 / 9), tmp, k5);
         for (size_t i = 0; i < n; i++) {
             tmp[i] = y[i] + (k1[i] * (S)a61 + k2[i] * (S)a62 + k3[i] * (S)a63 + k4[i] * (S)a64 +
                              k5[i] * (S)a65) * hs;
         }
-        f(c, (S)(at + step), ts, k6);
+        f(c, (S)(at + step), tmp, k6);
         for (size_t i = 0; i < n; i++) {
             tmp[i] = y[i] + (k1[i] * (S)b1 + k3[i] * (S)b3 + k4[i] * (S)b4 + k5[i] * (S)b5 + k6[i] * (S)b6) * hs;
         }
-        f(c, (S)(at + step), ts, k7);    // (at the new y: the next step's k1)
+        f(c, (S)(at + step), tmp, k7);    // (at the new y: the next step's k1)
         w.evals += 6;
         size_t m = 0;
         double sum = 0;

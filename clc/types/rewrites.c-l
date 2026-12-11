@@ -916,10 +916,21 @@ static {
             }
             return;
         }
-        if (callee.kind != ast.NAME) return;
-        Var *v = find_var(w, w.toks[callee.first].text);
+        Var *v = callee.kind == ast.NAME ? find_var(w, w.toks[callee.first].text) : NULL;
+        if (callee.kind != ast.NAME || (v && !v.nested)) {
+            // through a function pointer (fp(x), o.run(x), table[0](x)):
+            // the parameters its type has
+            Type *t = real(expr_type(w, callee));
+            if (t && t.kind == TY_POINTER) t = real(t.elem);
+            if (!t || t.kind != TY_FUNC) return;
+            for (size_t j = 1; j < n.kids.len && j - 1 < t.params.len; j++) {
+                Type *p = t.params[j - 1].type;
+                array_arg_check(w, callee, n.kids[j], p);
+                slice_from(w, n.kids[j], p, false);
+            }
+            return;
+        }
         if (v) {                                     // a nested function: its own parameters
-            if (!v.nested) return;
             for (size_t j = 1; j < n.kids.len; j++) {
                 Type *p = bound_at(w.f, v.nested.name, param_at(w.f, v.nested.name, j - 1));   // (T: a version's)
                 array_arg_check(w, callee, n.kids[j], p);
