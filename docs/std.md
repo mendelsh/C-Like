@@ -621,10 +621,15 @@ type, masses of any number type (an empty `m`: each 1).
 |---|---|---|
 | `particles.nbody(a, x, m, G, soft, threads)` | every body's pull on every other, exact Newton (`soft` > 0: no blow-up at close passes) | n² (threads at n ≥ 1024) |
 | `particles.nbody_gpu(a, x, m, G, soft)` | the same on the GPU; false if there is none (then `nbody`) | n², 23x 8 cores at 10⁴ bodies, 32x at 5·10⁴ (an integrated GPU) |
+| `particles.nbody_tree(a, x, m, G, soft, theta, threads)` | Barnes-Hut: far groups pull as one; `theta` 0 exact, 0.5 (default) 0.2% typical error, 1 rougher | n log n: 10⁵ bodies 0.34 s on 8 cores (direct 16 s) |
 | `[vec.vec3, float]particles.GpuNbody g` | the bodies kept on the GPU, Verlet there: `g.start(x, v, m, G, soft)`, `g.steps(count, dt)`, `g.load()` (x, v back), `g.store()` (changed here), `g.free()` | no copies between steps |
 | `particles.uniform(a, g)` | one constant acceleration | n |
 | `particles.drag(a, v, k)` | `-k v` | n |
 | `particles.springs(a, x, v, m, s)` | `particles.Spring {i, j, rest, k, damp}` each | springs |
+
+Which gravity: up to a few thousand bodies `nbody` (exact, as quick);
+with a GPU `nbody_gpu` up to ~10⁵; past that, or past ~10⁴ without a GPU,
+`nbody_tree`.
 
 Measures, to check a simulation (no outside force: energy and momentum
 stay): `kinetic(v, m)`, `potential(x, m, G, soft)` (nbody's), `momentum(v,

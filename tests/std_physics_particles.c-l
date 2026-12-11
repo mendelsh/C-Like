@@ -4,7 +4,9 @@
 // keeping its momentum and (Verlet) its energy, threads giving the same
 // accelerations bit for bit, a spring's period (omega^2 = k (m1 + m2) /
 // (m1 m2)) and damping only taking energy, drag's terminal speed g / k,
-// the measures by hand.
+// the measures by hand; Barnes-Hut (nbody_tree): theta 0 the direct sum,
+// theta 0.5 within its usual error, less error for less theta, threads
+// bit for bit, every body at one place (no endless split), 2D, none.
 #include <stdio.h>
 #include <string.h>
 #import std/physics/particles
@@ -12,6 +14,8 @@
 #import std/vec
 #import std/math
 #import std/random
+#import std/sort
+#import std/list
 
 typedef [double]vec.vec3 dvec3;
 
@@ -43,6 +47,21 @@ void fall(Air *air, float t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec
 double dist(dvec3 a, dvec3 b) {
     dvec3 e = a - b;
     return math.sqrt(e @ e);
+}
+
+// each body's |a - b| / |b|, sorted: [0]..[len - 1]
+[P] void errors(const P a[..], const P b[..], [double]list.List *out) {
+    out.clear();
+    for (size_t i = 0; i < a.len; i++) {
+        P e = a[i] - b[i];
+        double d = 0, s = 0;
+        for (int k = 0; k < (int)(sizeof e / sizeof e[0]); k++) {
+            d += (double)e[k] * e[k];
+            s += (double)b[i][k] * b[i][k];
+        }
+        out.push(d != d ? 1e9 : math.sqrt(d / s));
+    }
+    sort.sort(*out);
 }
 
 int main(void) {
@@ -147,5 +166,58 @@ int main(void) {
     // no masses given: each 1
     double[..] none = {};
     printf("unit masses: kinetic %g\n", particles.kinetic(hv, none));
+
+    // Barnes-Hut against the direct sum: 2000 bodies in a cube
+    enum { T = 2000 };
+    static dvec3 tx[T], direct[T], tree[T], tree4[T];
+    for (size_t i = 0; i < T; i++) tx[i] = (dvec3){{rnd.f64() * 2 - 1, rnd.f64() * 2 - 1, rnd.f64() * 2 - 1}};
+    particles.clear(direct);
+    particles.nbody(direct, tx, none, 1.0, 0.01, 1);
+    [double]list.List err = {};
+    defer err.free();
+    particles.clear(tree);
+    particles.nbody_tree(tree, tx, none, 1.0, 0.01, 0.0, 1);
+    errors(tree, direct, &err);
+    printf("tree, theta 0: the direct sum: %s\n", err[T - 1] < 1e-12 ? "yes" : "no");
+    double medians[3];
+    double thetas[] = {0.25, 0.5, 1.0};
+    for (int k = 0; k < 3; k++) {
+        particles.clear(tree);
+        particles.nbody_tree(tree, tx, none, 1.0, 0.01, thetas[k], 1);
+        errors(tree, direct, &err);
+        medians[k] = err[T / 2];
+        if (k == 1) {
+            printf("tree, theta 0.5: median error under 0.5%%: %s, 99%% of bodies under 2%%: %s\n",
+                   err[T / 2] < 0.005 ? "yes" : "no", err[T * 99 / 100] < 0.02 ? "yes" : "no");
+        }
+    }
+    printf("tree: less theta, less error: %s\n", medians[0] < medians[1] && medians[1] < medians[2] ? "yes" : "no");
+    particles.clear(tree4);
+    // threads: the same, bit for bit
+    particles.clear(tree);
+    particles.nbody_tree(tree, tx, none, 1.0, 0.01, 0.5, 1);
+    particles.nbody_tree(tree4, tx, none, 1.0, 0.01, 0.5, 4);
+    printf("tree, threads: %s\n", memcmp(tree, tree4, sizeof tree) == 0 ? "the same" : "DIFFERENT");
+    // every body at one place, and one away: the split stops, nothing infinite
+    for (size_t i = 0; i < 100; i++) tx[i] = (dvec3){{0.5, 0.5, 0.5}};
+    tx[100] = (dvec3){{2, 0, 0}};
+    particles.clear(tree);
+    particles.nbody_tree(tree, tx[0..101], none, 1.0, 0.1, 0.5, 1);
+    bool finite = true;
+    for (size_t i = 0; i < 101; i++) finite = finite && tree[i].x == tree[i].x && tree[i].x < 1e10 && tree[i].x > -1e10;
+    printf("tree, 100 bodies at one place: finite: %s\n", finite ? "yes" : "no");
+    // 2D, theta 0: the direct sum
+    static [double]vec.vec2 q[500], qd[500], qt[500];
+    for (size_t i = 0; i < 500; i++) q[i] = ([double]vec.vec2){{rnd.f64() * 10, rnd.f64() * 10}};
+    particles.clear(qd);
+    particles.clear(qt);
+    particles.nbody(qd, q, none, 1.0, 0.1, 1);
+    particles.nbody_tree(qt, q, none, 1.0, 0.1, 0.0, 1);
+    errors(qt, qd, &err);
+    printf("tree, 2D: the direct sum: %s\n", err[499] < 1e-12 ? "yes" : "no");
+    // none
+    dvec3[..] nobody = {};
+    particles.nbody_tree(nobody, nobody, none);
+    printf("tree, no bodies: fine\n");
     return 0;
 }

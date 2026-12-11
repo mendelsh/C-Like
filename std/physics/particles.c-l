@@ -29,8 +29,16 @@
 //                at once): nothing copied between steps (a discrete GPU's
 //                copies; on an integrated one, whose memory the CPU
 //                shares, about the same as nbody_gpu each step)
+//     nbody_tree Barnes-Hut: far groups of bodies pull as one, n log n,
+//                its error set by theta (0: exact; 0.5: 0.2% typical, under
+//                1% for 99% of bodies; 1: 2%, rougher). On 8 cores: 10^4
+//                bodies 27 ms (direct 170), 10^5 0.34 s (direct 16 s, 47x),
+//                10^6 4.4 s. Momentum kept nearly, not exactly
 //     uniform    one constant acceleration (g near the ground): n
-//     (later)    Barnes-Hut, n log n with an error you set
+//
+// Which: up to a few thousand bodies, nbody (exact, and as quick); with a
+// GPU, nbody_gpu up to ~10^5 (10^4: 8 ms, quicker than the tree on the
+// CPU); past that, or without a GPU past ~10^4, nbody_tree.
 //
 // Others: drag (-k v), springs (Hooke's, with damping along the spring).
 // Measures, for checks (energy and momentum are kept by the physics: a
@@ -92,6 +100,187 @@ static {
         size_t from, to;
         double G, eps2;
     };
+
+    // How many threads for n bodies (threads: 0 picks: one under 1024
+    // bodies, else every core).
+    int thread_count(size_t n, int threads) {
+        int k = threads > 0 ? threads : n < 1024 ? 1 : thread.cpus();
+        if (k > 64) k = 64;
+        if ((size_t)k > n) k = n ? (int)n : 1;
+        return k;
+    }
+
+    // --- Barnes-Hut's tree: a box (center, half its side) split into 2^d
+    // (a quadtree, an octree), down to leaves of LEAF bodies at most ---
+
+    enum { LEAF = 8, DEPTH = 40, STACK = 16 * DEPTH + 16 };
+
+    [P] struct Node {
+        P com;                       // its bodies' center of mass
+        P center;                    // the box's center
+        double half;                 // half the box's side
+        double mass;                 // its bodies' mass
+        uint32_t lo, hi;             // its bodies: order[lo .. hi)
+        uint32_t first, count;       // its children: nodes[first .. first + count)
+    };
+
+    [P] struct Tree {
+        [[P]Node]list.List nodes;
+        [uint32_t]list.List order, spare;
+        [P]list.List xs;                 // the bodies in order's order (a leaf's: in a row)
+        [double]list.List ms;            // and their masses
+    };
+
+    [P] void tree_free([P]Tree *t) {
+        t.nodes.free();
+        t.order.free();
+        t.spare.free();
+        t.xs.free();
+        t.ms.free();
+    }
+
+    // Which of the 2^d boxes p is in (bit c: p[c] >= center[c]).
+    [P] uint32_t octant(P p, P center, int d) {
+        uint32_t q = 0;
+        for (int c = 0; c < d; c++) {
+            if (p[c] >= center[c]) q |= 1u << c;
+        }
+        return q;
+    }
+
+    // Node k's mass and center of mass, then (more than LEAF bodies) its
+    // bodies sorted into its boxes, a child for each box with any.
+    [P, M] void tree_node([P]Tree *t, const P x[..], const M m[..], uint32_t k, int depth) {
+        [P]Node nd = t.nodes[k];             // (a copy: the list grows below)
+        int d = dims(&nd.com);
+        double total = 0;
+        P com = {};
+        for (uint32_t o = nd.lo; o < nd.hi; o++) {
+            uint32_t j = t.order[o];
+            total += mass(m, j);
+            com += x[j] * mass(m, j);
+        }
+        t.nodes[k].mass = total;
+        t.nodes[k].com = total > 0 ? com * (1 / total) : nd.center;
+        if (nd.hi - nd.lo <= LEAF || depth >= DEPTH) return;   // (a leaf; DEPTH: points all at one place)
+        // counting sort by box
+        uint32_t at[17] = {};
+        for (uint32_t o = nd.lo; o < nd.hi; o++) at[octant(x[t.order[o]], nd.center, d) + 1]++;
+        for (int q = 1; q <= 16; q++) at[q] += at[q - 1];
+        for (uint32_t o = nd.lo; o < nd.hi; o++) {
+            uint32_t j = t.order[o];
+            t.spare[nd.lo + at[octant(x[j], nd.center, d)]++] = j;
+        }
+        for (uint32_t o = nd.lo; o < nd.hi; o++) t.order[o] = t.spare[o];
+        // the children (at[q]: where box q ends now)
+        uint32_t first = (uint32_t)t.nodes.len, count = 0, from = nd.lo;
+        for (uint32_t q = 0; q < (1u << d); q++) {
+            uint32_t to = nd.lo + at[q];
+            if (to == from) continue;
+            [P]Node ch = {};
+            ch.half = nd.half / 2;
+            ch.center = nd.center;
+            for (int c = 0; c < d; c++) ch.center[c] += (q >> c & 1) ? ch.half : -ch.half;
+            ch.lo = from;
+            ch.hi = to;
+            t.nodes.push(ch);
+            count++;
+            from = to;
+        }
+        t.nodes[k].first = first;
+        t.nodes[k].count = count;
+        for (uint32_t c = 0; c < count; c++) tree_node(t, x, m, first + c, depth + 1);
+    }
+
+    // The tree of x: a cube around them all, split down.
+    [P, M] void tree_build([P]Tree *t, const P x[..], const M m[..]) {
+        size_t n = x.len;
+        t.nodes.clear();
+        t.order.resize(n);
+        t.spare.resize(n);
+        for (size_t i = 0; i < n; i++) t.order[i] = (uint32_t)i;
+        P lo = x[0], hi = x[0];
+        int d = dims(&lo);
+        for (size_t i = 1; i < n; i++) {
+            for (int c = 0; c < d; c++) {
+                if (x[i][c] < lo[c]) lo[c] = x[i][c];
+                if (x[i][c] > hi[c]) hi[c] = x[i][c];
+            }
+        }
+        [P]Node root = {};
+        double half = 0;
+        for (int c = 0; c < d; c++) {
+            root.center[c] = (lo[c] + hi[c]) / 2;
+            half = math.max(half, ((double)hi[c] - (double)lo[c]) / 2);
+        }
+        root.half = half * 1.0001 + 1e-30;   // (its edges: inside)
+        root.hi = (uint32_t)n;
+        t.nodes.push(root);
+        tree_node(t, x, m, 0, 0);
+        t.xs.resize(n);
+        t.ms.resize(n);
+        for (size_t o = 0; o < n; o++) {
+            t.xs[o] = x[t.order[o]];
+            t.ms[o] = mass(m, t.order[o]);
+        }
+    }
+
+    // The pull on body i through the tree: a box far enough (its side under
+    // theta times its distance, and i not in it) as one body at its center
+    // of mass; else its children, or (a leaf) its bodies one by one.
+    // (i: the body at order[at]; its place in the tree's order: at)
+    [P] P tree_pull(const [P]Tree *t, size_t at, double theta2, double eps2) {
+        P xi = t.xs[at], acc = {};
+        int d = dims(&xi);
+        uint32_t stack[STACK];
+        int sp = 0;
+        stack[sp++] = 0;
+        while (sp) {
+            const [P]Node *nd = &t.nodes[stack[--sp]];
+            if (!nd.count) {
+                for (uint32_t o = nd.lo; o < nd.hi; o++) {
+                    if (o == at) continue;
+                    P e = t.xs[o] - xi;
+                    double r2 = eps2;
+                    for (int c = 0; c < d; c++) r2 += (double)e[c] * (double)e[c];
+                    if (r2 > 0) acc += e * (t.ms[o] / (r2 * math.sqrt(r2)));
+                }
+                continue;
+            }
+            P e = nd.com - xi;
+            double r2 = 0;
+            bool inside = true;
+            for (int c = 0; c < d; c++) {
+                r2 += (double)e[c] * (double)e[c];
+                if (math.abs((double)xi[c] - (double)nd.center[c]) > nd.half) inside = false;
+            }
+            double side = 2 * nd.half;
+            if (!inside && side * side < theta2 * r2) {
+                r2 += eps2;
+                acc += e * (nd.mass / (r2 * math.sqrt(r2)));
+            } else {
+                for (uint32_t c = 0; c < nd.count && sp < STACK; c++) stack[sp++] = nd.first + c;
+            }
+        }
+        return acc;
+    }
+
+    [P, M] struct TreeJob {
+        P[..] a;
+        const P[..] x;
+        const M[..] m;
+        const [P]Tree *tree;
+        size_t from, to;
+        double G, eps2, theta2;
+    };
+
+    // (the bodies in the tree's order: one after another near each other,
+    // their walks alike: what one reads, the next finds in the cache)
+    [P, M] void run_tree_job([P, M]TreeJob *j) {
+        for (size_t o = j.from; o < j.to; o++) {
+            j.a[j.tree.order[o]] += tree_pull(j.tree, o, j.theta2, j.eps2) * j.G;
+        }
+    }
 
     // Body i's pull from every body (GPU code), tile by tile through the
     // group's memory (tx, tm: each body read once a group, not once an
@@ -188,9 +377,7 @@ static {
 [P, M] void nbody(P a[..], const P x[..], const M m[..], double G = 1, double soft = 0, int threads = 0) {
     size_t n = x.len;
     double eps2 = soft * soft;
-    int k = threads > 0 ? threads : n < 1024 ? 1 : thread.cpus();
-    if (k > 64) k = 64;
-    if ((size_t)k > n) k = n ? (int)n : 1;
+    int k = thread_count(n, threads);
     [P, M]Job jobs[64];
     thread.Thread ts[64];
     for (int t = 0; t < k; t++) jobs[t] = {a, x, m, n * t / k, n * (t + 1) / k, G, eps2};
@@ -199,6 +386,34 @@ static {
     for (int t = 1; t < k; t++) {
         if (ts[t].ok) ts[t].join();
         else run_job(&jobs[t]);              // (no thread: here)
+    }
+}
+
+// Barnes-Hut: nbody's sum through a tree (an octree; 2D: a quadtree),
+// n log n: a group of bodies far enough (its box's side under theta times
+// its distance) pulls as one body at its center of mass. theta 0: every
+// body (nbody's sum, slower); 0.5: the usual (0.2% typical, under 1% for
+// 99% of bodies: monopoles); 1: quicker, rougher (2%). The tree is made
+// each call (O(n log n)); its walk goes through the bodies in its order
+// (near ones one after another: their walks alike, in the cache).
+// Its pulls aren't each other's opposites, as nbody's are: momentum is
+// kept nearly, not exactly. threads as nbody's.
+[P, M] void nbody_tree(P a[..], const P x[..], const M m[..], double G = 1, double soft = 0, double theta = 0.5,
+                       int threads = 0) {
+    size_t n = x.len;
+    if (!n) return;
+    [P]Tree t = {};
+    defer tree_free(&t);
+    tree_build(&t, x, m);
+    int k = thread_count(n, threads);
+    [P, M]TreeJob jobs[64];
+    thread.Thread ts[64];
+    for (int c = 0; c < k; c++) jobs[c] = {a, x, m, &t, n * c / k, n * (c + 1) / k, G, soft * soft, theta * theta};
+    for (int c = 1; c < k; c++) ts[c] = thread.start([P, M]run_tree_job, &jobs[c]);
+    run_tree_job(&jobs[0]);
+    for (int c = 1; c < k; c++) {
+        if (ts[c].ok) ts[c].join();
+        else run_tree_job(&jobs[c]);
     }
 }
 

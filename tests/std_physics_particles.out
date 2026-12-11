@@ -6,3 +6,10 @@ damped spring: energy only down: yes, most of it gone: yes
 drag: terminal speed -4.905 (g / k = -4.905)
 measures: center (1, 1.33333), momentum (2, 2), kinetic 3, potential -4
 unit masses: kinetic 2.5
+tree, theta 0: the direct sum: yes
+tree, theta 0.5: median error under 0.5%: yes, 99% of bodies under 2%: yes
+tree: less theta, less error: yes
+tree, threads: the same
+tree, 100 bodies at one place: finite: yes
+tree, 2D: the direct sum: yes
+tree, no bodies: fine
