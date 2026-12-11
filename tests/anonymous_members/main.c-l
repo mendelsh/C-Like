@@ -1,9 +1,10 @@
 // Members of an anonymous struct or union (C11) are the outer struct's:
 // `.` on a pointer reaches them, and through them (p.hull.r). Also when a
-// header names the struct ahead of it (typedef struct Body Body;).
+// header names the struct ahead of it (typedef struct Body Body;), and
+// when a header in a folder includes one by the program's folder.
 #include <stdio.h>
 #include "ahead.h"
-#include "body.h"
+#include "sub/view.h"
 
 typedef struct Hull {
     float r;
@@ -45,5 +46,8 @@ int main(void) {
     Core core = {2.5f};
     b.core = &core;
     printf("%g\n", body_radius(&b));
+    View v = {&b};
+    View *pv = &v;
+    printf("%g\n", pv.body.core.r);
     return 0;
 }

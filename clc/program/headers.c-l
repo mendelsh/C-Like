@@ -31,6 +31,10 @@
 
 static {
 
+    // the folder of the .c-l file whose headers are being read ("" or
+    // ending in /)
+    str.Buf root_dir;
+
     const char *const builtin_headers[] = {
         "stdbool.h", "stdint.h", "stddef.h", "stdalign.h",
     };
@@ -167,6 +171,23 @@ str.Str sys_macros(File *h) {
 // Reads the headers f includes ("..." ones and what they include, and
 // <...> system ones) and lists them in f.headers.
 void load_headers(Program *prog, File *f) {
+    // a .c-l file: its folder is where its headers' own quoted includes
+    // are looked for too (root_dir, until this call ends)
+    str.Buf outer = {};
+    defer {
+        if (!f.is_header) {
+            root_dir.clear();
+            root_dir.add(outer);
+        }
+        outer.free();
+    }
+    if (!f.is_header) {
+        outer.add(root_dir);
+        size_t cut = f.path.len;
+        while (cut > 0 && f.path[cut - 1] != '/') cut--;
+        root_dir.clear();
+        root_dir.add(f.path[0..cut]);
+    }
     // a .c-l file always has these (BUILTIN_INCLUDES)
     for (size_t k = 0; !f.is_header && k < 4; k++) {
         File *h = load_sys_header(prog, str.from_c(builtin_headers[k]));
@@ -192,8 +213,17 @@ void load_headers(Program *prog, File *f) {
         p.add(f.path[0..slash]);
         p.add(name);
         File *h = load_header(prog, p);
-        if (!h) continue;          // not next to it: the C compiler may find
-                                   // it with -I; clc just learns nothing
+        if (!h && f.is_header && root_dir.len) {
+            // a header's "box3d/types.h": the C compiler finds it with the
+            // -I clc gives it, the folder of the .c-l file (or module)
+            // that includes the header
+            p.clear();
+            p.add(root_dir);
+            p.add(name);
+            h = load_header(prog, p);
+        }
+        if (!h) continue;          // not found: the C compiler may find it
+                                   // with -I; clc just learns nothing
         add_header(f, h);
         for (size_t k = 0; k < h.headers.len; k++) add_header(f, h.headers[k]);
     }

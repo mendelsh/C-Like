@@ -1,7 +1,5 @@
 // Box3D (src/, box3d/: SOURCE.md says which, from where) as one C unit:
-// its sources one after another, unchanged. Box3D builds them as files of
-// their own; together, three static functions of mesh.c share their names
-// with dynamic_tree.c's: mesh.c's are renamed here, around it.
+// its sources not yet ported to c-like, one after another, unchanged.
 //
 // SIMD: Box3D's SSE2 path (4 wide), not its AVX2 one (8 wide): wide8.c
 // needs to be a unit of its own (core.h decides AVX2 by the width its
@@ -33,21 +31,10 @@
 #include "src/bitset.c"
 #include "src/block_allocator.c"
 #include "src/broad_phase.c"
-#include "src/compound.c"
 #include "src/core.c"
 #include "src/dynamic_tree.c"
-#include "src/height_field.c"
 #include "src/id_pool.c"
 #include "src/math_functions.c"
-#undef B3_LEAF_NODE                    // (dynamic_tree.c's; mesh.c has its own)
-#define b3IsLeaf b3MeshIsLeaf
-#define b3GetLeftChild b3MeshGetLeftChild
-#define b3GetNodeHeight b3MeshGetNodeHeight
-#include "src/mesh.c"
-#undef b3IsLeaf
-#undef b3GetLeftChild
-#undef b3GetNodeHeight
-#include "src/mesh_contact.c"
 #include "src/mover.c"
 #include "src/name_cache.c"
 #include "src/parallel_for.c"

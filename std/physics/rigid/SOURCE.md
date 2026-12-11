@@ -44,3 +44,7 @@
   - `hull.c` → `hull.c-l` (step 248)
   - `sphere.c` → `sphere.c-l` (step 248)
   - `capsule.c` → `capsule.c-l` (step 248)
+  - `mesh.c` → `mesh.c-l` (step 249)
+  - `height_field.c` → `height_field.c-l` (step 249)
+  - `compound.c` → `compound.c-l` (step 249)
+  - `mesh_contact.c` → `mesh_contact.c-l` (step 249)

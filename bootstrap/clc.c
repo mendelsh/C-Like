@@ -9078,7 +9078,7 @@ struct cl_module_program_Program {
         size_t cap;
         
     };
-#line 40 "clc/program/headers.c-l"
+#line 44 "clc/program/headers.c-l"
     static char cl_module_program_include_line(const cl_module_text_Token *t, cl_module_std_str_Str *name);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l, cl_module_program_File *x);
@@ -9094,21 +9094,21 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_modul
     static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l);
-#line 57 "clc/program/headers.c-l"
+#line 61 "clc/program/headers.c-l"
     static void cl_module_program_add_header(cl_module_program_File *f, cl_module_program_File *h);
 #line 13 "<clc slices>"
     slice__const_cl_module_text_Token slice_const__cl_module_text_Token(slice__cl_module_text_Token s);
-#line 67 "clc/program/headers.c-l"
+#line 71 "clc/program/headers.c-l"
     static cl_module_program_File *cl_module_program_load_sys_header(cl_module_program_Program *prog, cl_module_std_str_Str name);
 #line 13 "<clc slices>"
     slice__const_cl_module_std_str_Str slice_const__cl_module_std_str_Str(slice__cl_module_std_str_Str s);
-#line 102 "clc/program/headers.c-l"
+#line 106 "clc/program/headers.c-l"
     static cl_module_program_File *cl_module_program_load_header(cl_module_program_Program *prog, cl_module_std_str_Str path);
-#line 137 "clc/program/headers.c-l"
+#line 141 "clc/program/headers.c-l"
 static CL_UNUSED_ void cl_module_program_header_type_names(cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out);
-#line 158 "clc/program/headers.c-l"
+#line 162 "clc/program/headers.c-l"
 static CL_UNUSED_ cl_module_std_str_Str cl_module_program_sys_macros(cl_module_program_File *h);
-#line 169 "clc/program/headers.c-l"
+#line 173 "clc/program/headers.c-l"
 static CL_UNUSED_ void cl_module_program_load_headers(cl_module_program_Program *prog, cl_module_program_File *f);
 #line 146 "clc/program/program.c-l"
 static CL_UNUSED_ cl_module_program_File *cl_module_program_new_file(cl_module_std_str_Str path);
@@ -9221,10 +9221,14 @@ static CL_UNUSED_ void cl_module_program_error_tok(cl_module_program_File *f, co
 #line 306 "clc/program/program.c-l"
 static CL_UNUSED_ void cl_module_program_macro_note(cl_module_program_File *f, const cl_module_text_Token *t, cl_module_diag_Diags *d);
 #line 34 "clc/program/headers.c-l"
+    // the folder of the .c-l file whose headers are being read ("" or
+    // ending in /)
+    static cl_module_std_str_Buf cl_module_program_root_dir;
+#line 38 "clc/program/headers.c-l"
     static const char *const cl_module_program_builtin_headers[] = {
         "stdbool.h", "stdint.h", "stddef.h", "stdalign.h",
     };
-#line 38 "clc/program/headers.c-l"
+#line 42 "clc/program/headers.c-l"
     // Is directive t  #include "x.h"  or  #include <x.h> ? Then *name is
     // x.h and it gives '"' or '<'; else 0.
     static char cl_module_program_include_line(const cl_module_text_Token *t, cl_module_std_str_Str *name) {
@@ -9304,7 +9308,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_modul
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_program_File_p__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_File_p__0__cl_module_std_heap_Heap l) {
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
-#line 56 "clc/program/headers.c-l"
+#line 60 "clc/program/headers.c-l"
     // Adds header h to f's list, if it's not there yet.
     static void cl_module_program_add_header(cl_module_program_File *f, cl_module_program_File *h) {
         if (h == f) return;
@@ -9317,7 +9321,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_modul
     slice__const_cl_module_text_Token slice_const__cl_module_text_Token(slice__cl_module_text_Token s) {
     return (slice__const_cl_module_text_Token){ s.ptr, s.len };
 }
-#line 65 "clc/program/headers.c-l"
+#line 69 "clc/program/headers.c-l"
     // A system header <name>: its text from the C compiler, read like a
     // header. NULL if there is none.
     static cl_module_program_File *cl_module_program_load_sys_header(cl_module_program_Program *prog, cl_module_std_str_Str name) {
@@ -9328,18 +9332,18 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_modul
         key = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(key, '>');
         cl_module_program_File *had = cl_module_program_file_at(prog, slice_const__char(key));
         if (had) { cl_module_program_File * cl_24926735146765970685_ret = (had);
-#line 69 "clc/program/headers.c-l"
+#line 73 "clc/program/headers.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 74 "clc/program/headers.c-l"
+#line 78 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
         cl_module_std_str_Buf src = { 0, 0 };                    // (given to h.code below)
         bool known;
         if (!cl_module_platform_header_text(name, &src, &known)) {
             src = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(src);
             { cl_module_program_File * cl_24926735146765970685_ret = (NULL);
-#line 69 "clc/program/headers.c-l"
+#line 73 "clc/program/headers.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 79 "clc/program/headers.c-l"
+#line 83 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
         }
         cl_module_program_File *h = cl_module_program_new_file(slice_const__char(key));
@@ -9359,33 +9363,33 @@ return cl_24926735146765970685_ret; }
         prog->d->quiet--;
         h->done = true;
         { cl_module_program_File * cl_24926735146765970685_ret = (h);
-#line 69 "clc/program/headers.c-l"
+#line 73 "clc/program/headers.c-l"
               key = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(key);
-#line 97 "clc/program/headers.c-l"
+#line 101 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
     }
 #line 13 "<clc slices>"
     slice__const_cl_module_std_str_Str slice_const__cl_module_std_str_Str(slice__cl_module_std_str_Str s) {
     return (slice__const_cl_module_std_str_Str){ s.ptr, s.len };
 }
-#line 100 "clc/program/headers.c-l"
+#line 104 "clc/program/headers.c-l"
     // Reads one header to learn its types (the headers it includes
     // first). NULL if there is none.
     static cl_module_program_File *cl_module_program_load_header(cl_module_program_Program *prog, cl_module_std_str_Str path) {
         cl_module_std_str_Buf real = { 0, 0 };
 
         if (!cl_module_os_real_path(path, &real)) { cl_module_program_File * cl_24926735146765970685_ret = (NULL);
-#line 104 "clc/program/headers.c-l"
+#line 108 "clc/program/headers.c-l"
               real = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(real);
-#line 105 "clc/program/headers.c-l"
+#line 109 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
         // read already (or being read: a.h -> b.h -> a.h is fine in C
         // with include guards)?
         cl_module_program_File *had = cl_module_program_file_at(prog, slice_const__char(real));
         if (had) { cl_module_program_File * cl_24926735146765970685_ret = (had);
-#line 104 "clc/program/headers.c-l"
+#line 108 "clc/program/headers.c-l"
               real = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(real);
-#line 109 "clc/program/headers.c-l"
+#line 113 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
         cl_module_program_File *h = cl_module_program_new_file(path);
         prog->d->quiet++;
@@ -9394,9 +9398,9 @@ return cl_24926735146765970685_ret; }
         if (!ok) {
             cl_module_program_free_file(h);
             { cl_module_program_File * cl_24926735146765970685_ret = (NULL);
-#line 104 "clc/program/headers.c-l"
+#line 108 "clc/program/headers.c-l"
               real = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(real);
-#line 116 "clc/program/headers.c-l"
+#line 120 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
         }
         h->is_header = true;
@@ -9413,14 +9417,14 @@ return cl_24926735146765970685_ret; }
         prog->d->quiet--;
         h->done = true;
         { cl_module_program_File * cl_24926735146765970685_ret = (h);
-#line 125 "clc/program/headers.c-l"
+#line 129 "clc/program/headers.c-l"
               types = cl_module_std_list_free__cl_module_std_str_Str__0__cl_module_std_heap_Heap(types);
-#line 104 "clc/program/headers.c-l"
+#line 108 "clc/program/headers.c-l"
               real = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(real);
-#line 131 "clc/program/headers.c-l"
+#line 135 "clc/program/headers.c-l"
 return cl_24926735146765970685_ret; }
     }
-#line 136 "clc/program/headers.c-l"
+#line 140 "clc/program/headers.c-l"
 static CL_UNUSED_ // The typedef names in f's headers (for the parser), added to *out.
 void cl_module_program_header_type_names(cl_module_program_File *f, cl_module_std_list_List__cl_module_std_str_Str__0__cl_module_std_heap_Heap *out) {
     for (size_t k = 0; k < f->headers.len; k++) {
@@ -9440,7 +9444,7 @@ void cl_module_program_header_type_names(cl_module_program_File *f, cl_module_st
         }
     }
 }
-#line 156 "clc/program/headers.c-l"
+#line 160 "clc/program/headers.c-l"
 static CL_UNUSED_ // System header h's macros ("#define NAME value" lines, sorted by name;
 // read the first time they're asked for). Empty if they can't be had.
 cl_module_std_str_Str cl_module_program_sys_macros(cl_module_program_File *h) {
@@ -9451,10 +9455,27 @@ cl_module_std_str_Str cl_module_program_sys_macros(cl_module_program_File *h) {
     }
     return slice_const__char(h->sys_macros);
 }
-#line 167 "clc/program/headers.c-l"
+#line 171 "clc/program/headers.c-l"
 static CL_UNUSED_ // Reads the headers f includes ("..." ones and what they include, and
 // <...> system ones) and lists them in f.headers.
 void cl_module_program_load_headers(cl_module_program_Program *prog, cl_module_program_File *f) {
+    // a .c-l file: its folder is where its headers' own quoted includes
+    // are looked for too (root_dir, until this call ends)
+    cl_module_std_str_Buf outer = { 0, 0 };
+
+
+
+
+
+
+
+    if (!f->is_header) {
+        outer = cl_module_std_str_add(outer, slice_const__char(cl_module_program_root_dir));
+        size_t cut = f->path.len;
+        while (cut > 0 && f->path.ptr[cut - 1] != '/') cut--;
+        cl_module_program_root_dir = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(cl_module_program_root_dir);
+        cl_module_program_root_dir = cl_module_std_str_add(cl_module_program_root_dir, slice_const__char(slice_part__char(f->path, 0, cut)));
+    }
     // a .c-l file always has these (BUILTIN_INCLUDES)
     for (size_t k = 0; !f->is_header && k < 4; k++) {
         cl_module_program_File *h = cl_module_program_load_sys_header(prog, cl_module_std_str_from_c(cl_module_program_builtin_headers[k]));
@@ -9480,19 +9501,38 @@ void cl_module_program_load_headers(cl_module_program_Program *prog, cl_module_p
         p = cl_module_std_str_add(p, slice_const__char(slice_part__char(f->path, 0, slash)));
         p = cl_module_std_str_add(p, name);
         cl_module_program_File *h = cl_module_program_load_header(prog, slice_const__char(p));
+        if (!h && f->is_header && cl_module_program_root_dir.len) {
+            // a header's "box3d/types.h": the C compiler finds it with the
+            // -I clc gives it, the folder of the .c-l file (or module)
+            // that includes the header
+            p = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(p);
+            p = cl_module_std_str_add(p, slice_const__char(cl_module_program_root_dir));
+            p = cl_module_std_str_add(p, name);
+            h = cl_module_program_load_header(prog, slice_const__char(p));
+        }
         if (!h) {
-#line 191 "clc/program/headers.c-l"
+#line 212 "clc/program/headers.c-l"
               p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 195 "clc/program/headers.c-l"
-continue; }          // not next to it: the C compiler may find
-                                   // it with -I; clc just learns nothing
+#line 225 "clc/program/headers.c-l"
+continue; }          // not found: the C compiler may find it
+                                   // with -I; clc just learns nothing
         cl_module_program_add_header(f, h);
         for (size_t k = 0; k < h->headers.len; k++) cl_module_program_add_header(f, h->headers.ptr[k]);
-#line 191 "clc/program/headers.c-l"
+#line 212 "clc/program/headers.c-l"
               p = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(p);
-#line 198 "clc/program/headers.c-l"
+#line 228 "clc/program/headers.c-l"
 
     }
+#line 177 "clc/program/headers.c-l"
+          {
+        if (!f->is_header) {
+            cl_module_program_root_dir = cl_module_std_list_clear__char__0__cl_module_std_heap_Heap(cl_module_program_root_dir);
+            cl_module_program_root_dir = cl_module_std_str_add(cl_module_program_root_dir, slice_const__char(outer));
+        }
+        outer = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(outer);
+    }
+#line 229 "clc/program/headers.c-l"
+
 }
 #line 143 "clc/program/program.c-l"
 static CL_UNUSED_ // --- files ---
