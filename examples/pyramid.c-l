@@ -1,0 +1,67 @@
+// The pyramid test: a pyramid of boxes (1 m cubes, n at its base) on the
+// ground, std/physics/rigid (Box3D). Does it stand still? How long is a
+// step while it settles, while it stands, and once a heavy ball has hit
+// it (30 m/s, 1 m across, 50 kg) and it falls?
+//
+//     clc -release -o examples/pyramid examples/pyramid.c-l && examples/pyramid [base] [threads] [hertz substeps]
+//
+// A tall one sags (each contact a spring: the weight above it presses it
+// in, the layers add up): stiffer contacts (more hertz, with the
+// substeps for it) hold it: examples/pyramid 100 0 120 16.
+#include <stdio.h>
+#include <stdlib.h>
+#import std/physics/rigid
+#import std/vec
+#import std/math
+#import std/time
+#import std/list
+
+int main(int argc, char **argv) {
+    int base = argc > 1 ? atoi(argv[1]) : 40;
+    int threads = argc > 2 ? atoi(argv[2]) : 0;
+    rigid.World w = rigid.world({{0, -9.81f, 0}}, threads);
+    defer w.free();
+    if (argc > 4) {
+        w.contact_hertz = (float)atof(argv[3]);
+        w.substeps = atoi(argv[4]);
+    }
+    w.add(rigid.body(rigid.box({{200, 0.5f, 200}}), {{0, -0.5f, 0}}, 0));
+    size_t first = w.bodies.len;
+    for (int row = 0; row < base; row++) {
+        for (int i = 0; i < base - row; i++) {
+            float x = (float)i - (float)(base - row - 1) / 2;
+            w.add(rigid.body(rigid.box({{0.5f, 0.5f, 0.5f}}), {{x, 0.5f + row, 0}}, 1));
+        }
+    }
+    size_t boxes = w.bodies.len - first;
+    float dt = 1 / 60.0f;
+    // settling (soft contacts give a little under the weight: the top
+    // sinks), then standing: does anything still move?
+    uint64_t t0 = time.now_ns();
+    for (int f = 0; f < 60; f++) w.step(dt);
+    double settle = time.since(t0) / 60;
+    size_t top_box = w.bodies.len - 1;
+    float sag = (float)base - 0.5f - w.bodies[top_box].pos.y;
+    [vec.vec3]list.List was = {};
+    defer was.free();
+    for (size_t i = first; i < w.bodies.len; i++) was.push(w.bodies[i].pos);
+    t0 = time.now_ns();
+    for (int f = 0; f < 240; f++) w.step(dt);
+    double stand = time.since(t0) / 240;
+    float drift = 0;
+    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.bodies[i].pos - was[i - first]));
+    printf("%zu boxes (base %d): settled, the top %.2f cm lower; then 4 s standing: the most any box moved %.3f mm\n",
+           boxes, base, sag * 100, drift * 1000);
+    printf("a step: %.2f ms settling, %.2f ms standing (asleep)\n", settle * 1e3, stand * 1e3);
+    // a heavy ball, fast, at its middle
+    rigid.Body ball = rigid.body(rigid.sphere(0.5f), {{-(float)base, (float)base / 3, 0}}, 50);
+    ball.vel = (vec.vec3){{30, 0, 0}};
+    w.add(ball);
+    t0 = time.now_ns();
+    for (int f = 0; f < 180; f++) w.step(dt);
+    double fall = time.since(t0) / 180;
+    size_t fell = 0;
+    for (size_t i = first; i < first + boxes; i++) fell += vec.length(w.bodies[i].pos - was[i - first]) > 0.5f;
+    printf("hit: %.2f ms a step after; %zu of %zu boxes knocked from their place\n", fall * 1e3, fell, boxes);
+    return 0;
+}

@@ -1,0 +1,236 @@
+// std/physics/rigid: rigid bodies in 3D (float): shapes that collide,
+// rest, slide, roll and bounce. The engine is Box3D (Erin Catto's, MIT:
+// LICENSE; src/ and box3d/, unchanged: SOURCE.md says which and how it's
+// built); this module is c-like's way into it.
+//
+//     #import std/physics/rigid
+//
+//     rigid.World w = rigid.world({{0, -9.81f, 0}});      // its gravity
+//     defer w.free();
+//     w.add(rigid.body(rigid.box({{10, 0.5f, 10}}), {{0, -0.5f, 0}}, 0));   // mass 0: static (the ground)
+//     uint32_t ball = w.add(rigid.body(rigid.sphere(0.5f), {{0, 3, 0}}, 1));
+//     for (int f = 0; f < 120; f++) w.step(1 / 60.0f);
+//     vec.vec3 at = w.bodies[ball].pos;                  // .rot: its turn
+//
+// Shapes: rigid.sphere(radius), rigid.box(half sizes). A body (rigid.body:
+// its shape, place, mass; then its fields): pos (its center), rot (a unit
+// quaternion), vel, spin (angular velocity, world, radians a second),
+// mass (0: static: never moves), friction (0.6), restitution (0: no
+// bounce; 1: all of it). Change a body through w.bodies[id] between
+// steps: step sends what changed to Box3D, steps, and reads every body
+// back.
+//
+// Box3D's solver is "soft step" (Box2D v3's, in 3D): substeps (w.substeps,
+// 4), soft contacts, warm starting (stacks stand still), the overlap
+// pushed out at a capped speed, then relaxed; continuous collision for
+// fast bodies, sleeping, a broad phase (a tree), threads (rigid.world's
+// threads: 0, one a core up to 8; 1: this thread). The same results on
+// every platform (Box3D's determinism).
+#module rigid
+
+#define _GNU_SOURCE                  // (Box3D's timer.c on Linux: before any header)
+
+#import std/vec
+#import std/list
+#import std/math
+#import std/thread
+#include "box3d/box3d.h"
+#include "box3d_all.c"
+
+enum Kind { SPHERE = 1, BOX = 2 };
+
+struct Shape {
+    int kind;
+    vec.vec3 half;               // BOX: half its sizes
+    float radius;                // SPHERE: its radius; BOX: its corners' distance
+};
+
+struct Body {
+    Shape shape;
+    vec.vec3 pos;                // its center (of mass)
+    vec.quat rot;                // its turn ({0, 0, 0, 1}: none)
+    vec.vec3 vel, spin;          // velocity; angular velocity (world, radians a second)
+    float mass;                  // 0: static
+    float friction, restitution;
+    float inv_mass;              // (set by add)
+    vec.vec3 inv_inertia;        // (set by add: in its own frame, about its axes)
+    b3BodyId id;                 // (Box3D's body and shape)
+    b3ShapeId shape_id;
+    vec.vec3 was_pos, was_vel, was_spin;   // (as Box3D left them: a change here is sent)
+    vec.quat was_rot;
+    float was_friction, was_restitution;
+};
+
+struct World {
+    [Body]list.List bodies;
+    vec.vec3 gravity;
+    int substeps;                // a step's substeps (4)
+    // contacts: a spring this stiff (hertz, 30), this damped (10), the
+    // overlap pushed out at push_speed at most (3 m/s); a tall stack sags
+    // under its weight (a spring's give, adding up its layers): more
+    // hertz, with more substeps (hertz is held under a quarter of the
+    // substeps' rate), holds it firmer
+    float contact_hertz, damping_ratio, push_speed;
+    b3WorldId id;                // (Box3D's world)
+    vec.vec3 was_gravity;
+    float was_tuning[3];
+};
+
+static {
+
+    b3Vec3 to_b3(vec.vec3 v) {
+        return (b3Vec3){v.x, v.y, v.z};
+    }
+
+    vec.vec3 from_b3(b3Vec3 v) {
+        return (vec.vec3){{v.x, v.y, v.z}};
+    }
+
+    b3Quat to_b3_quat(vec.quat q) {
+        return (b3Quat){{q.x, q.y, q.z}, q.w};
+    }
+
+    vec.quat from_b3_quat(b3Quat q) {
+        return (vec.quat){{q.v.x, q.v.y, q.v.z, q.s}};
+    }
+
+    // What Box3D has now is what the program sees.
+    void remember(Body *b) {
+        b.was_pos = b.pos;
+        b.was_rot = b.rot;
+        b.was_vel = b.vel;
+        b.was_spin = b.spin;
+        b.was_friction = b.friction;
+        b.was_restitution = b.restitution;
+    }
+
+}
+
+// --- shapes and bodies ---
+
+Shape sphere(float radius) {
+    return {SPHERE, {{0, 0, 0}}, radius};
+}
+
+Shape box(vec.vec3 half) {
+    return {BOX, half, vec.length(half)};
+}
+
+// A body of shape s at pos (mass 0: static); friction 0.6, no bounce.
+Body body(Shape s, vec.vec3 pos, float mass) {
+    Body b = {};
+    b.shape = s;
+    b.pos = pos;
+    b.rot = (vec.quat){{0, 0, 0, 1}};
+    b.mass = mass;
+    b.friction = 0.6f;
+    return b;
+}
+
+// A world with this gravity. threads: Box3D's workers (0: one a core, up
+// to 8; 1: only the thread that steps).
+World world(vec.vec3 gravity, int threads = 0) {
+    World w = {};
+    w.gravity = w.was_gravity = gravity;
+    w.substeps = 4;
+    b3WorldDef def = b3DefaultWorldDef();
+    def.gravity = to_b3(gravity);
+    int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
+    def.workerCount = (uint32_t)(k > 0 ? k : 1);
+    w.id = b3CreateWorld(&def);
+    w.contact_hertz = w.was_tuning[0] = def.contactHertz;
+    w.damping_ratio = w.was_tuning[1] = def.contactDampingRatio;
+    w.push_speed = w.was_tuning[2] = def.contactSpeed;
+    return w;
+}
+
+void free(World *w) {
+    if (b3World_IsValid(w.id)) b3DestroyWorld(w.id);
+    w.id = (b3WorldId){};
+    w.bodies.free();
+}
+
+// Adds b; its id (its index in w.bodies).
+uint32_t add(World *w, Body b) {
+    if (b.rot @ b.rot == 0) b.rot = (vec.quat){{0, 0, 0, 1}};
+    b.rot = vec.normalize(b.rot);
+    b.inv_mass = b.mass > 0 ? 1 / b.mass : 0;
+    b.inv_inertia = (vec.vec3){{0, 0, 0}};
+    float volume;
+    if (b.shape.kind == SPHERE) {
+        float r = b.shape.radius;
+        volume = 4.0f / 3 * math.PI_F * r * r * r;
+        if (b.mass > 0) {
+            float i = 0.4f * b.mass * r * r;                                // 2/5 m r^2
+            b.inv_inertia = (vec.vec3){{1 / i, 1 / i, 1 / i}};
+        }
+    } else {
+        vec.vec3 h = b.shape.half;
+        volume = 8 * h.x * h.y * h.z;
+        h = h * h;                                                          // m (y^2 + z^2) / 3 (halves)
+        if (b.mass > 0) {
+            b.inv_inertia = (vec.vec3){{3 / (b.mass * (h.y + h.z)), 3 / (b.mass * (h.x + h.z)),
+                                        3 / (b.mass * (h.x + h.y))}};
+        }
+    }
+    b3BodyDef bd = b3DefaultBodyDef();
+    bd.type = b.mass > 0 ? b3_dynamicBody : b3_staticBody;
+    bd.position = to_b3(b.pos);
+    bd.rotation = to_b3_quat(b.rot);
+    bd.linearVelocity = to_b3(b.vel);
+    bd.angularVelocity = to_b3(b.spin);
+    b.id = b3CreateBody(w.id, &bd);
+    b3ShapeDef sd = b3DefaultShapeDef();
+    sd.density = b.mass > 0 ? b.mass / volume : 0;                          // (Box3D: mass from density)
+    sd.baseMaterial.friction = b.friction;
+    sd.baseMaterial.restitution = b.restitution;
+    if (b.shape.kind == SPHERE) {
+        b3Sphere s = {{0, 0, 0}, b.shape.radius};
+        b.shape_id = b3CreateSphereShape(b.id, &sd, &s);
+    } else {
+        b3BoxHull h = b3MakeBoxHull(b.shape.half.x, b.shape.half.y, b.shape.half.z);
+        b.shape_id = b3CreateHullShape(b.id, &sd, &h.base);
+    }
+    remember(&b);
+    w.bodies.push(b);
+    return (uint32_t)(w.bodies.len - 1);
+}
+
+// One step of dt seconds (fixed: the same dt each step, for a game and
+// for the same result each run).
+void step(World *w, float dt) {
+    if (!(dt > 0)) return;
+    if (w.gravity != w.was_gravity) {
+        b3World_SetGravity(w.id, to_b3(w.gravity));
+        w.was_gravity = w.gravity;
+    }
+    if (w.contact_hertz != w.was_tuning[0] || w.damping_ratio != w.was_tuning[1] ||
+        w.push_speed != w.was_tuning[2]) {
+        b3World_SetContactTuning(w.id, w.contact_hertz, w.damping_ratio, w.push_speed);
+        w.was_tuning[0] = w.contact_hertz;
+        w.was_tuning[1] = w.damping_ratio;
+        w.was_tuning[2] = w.push_speed;
+    }
+    for (size_t i = 0; i < w.bodies.len; i++) {    // the program's changes, to Box3D
+        Body *b = &w.bodies[i];
+        if (b.pos != b.was_pos || b.rot != b.was_rot) {
+            b.rot = vec.normalize(b.rot);
+            b3Body_SetTransform(b.id, to_b3(b.pos), to_b3_quat(b.rot));
+        }
+        if (b.vel != b.was_vel) b3Body_SetLinearVelocity(b.id, to_b3(b.vel));
+        if (b.spin != b.was_spin) b3Body_SetAngularVelocity(b.id, to_b3(b.spin));
+        if (b.friction != b.was_friction) b3Shape_SetFriction(b.shape_id, b.friction);
+        if (b.restitution != b.was_restitution) b3Shape_SetRestitution(b.shape_id, b.restitution);
+    }
+    b3World_Step(w.id, dt, w.substeps > 0 ? w.substeps : 4);
+    for (size_t i = 0; i < w.bodies.len; i++) {    // and back
+        Body *b = &w.bodies[i];
+        if (b.mass > 0) {
+            b.pos = from_b3(b3Body_GetPosition(b.id));
+            b.rot = from_b3_quat(b3Body_GetRotation(b.id));
+            b.vel = from_b3(b3Body_GetLinearVelocity(b.id));
+            b.spin = from_b3(b3Body_GetAngularVelocity(b.id));
+        }
+        remember(b);
+    }
+}

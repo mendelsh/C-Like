@@ -1,0 +1,15 @@
+# Box3D, vendored
+
+- From: https://github.com/erincatto/box3d (Erin Catto), MIT license (`LICENSE`, its own).
+- Commit: `c49bcc63b0a4adabab43042cdcafd6cf9d5cedf3` (main, 2026-11-30: "fix wayland display scale (#242)");
+  its only tag, v0.1.0, is June 2026's alpha.
+- Taken: `src/` (its `.c`, `.h`, `.inl`) as `src/`, and `include/box3d/` as `box3d/` (so its
+  `#include "box3d/..."` finds them, clc compiling with `-I` this folder). Nothing in them changed.
+- Left out: its samples, tests, benchmark, `extern/`, docs, data, build files (CMake), and
+  `src/box3d.natvis`, `src/box3d.pc.in`, `src/CMakeLists.txt`.
+- How std builds it: `box3d_all.c` includes the sources one after another (one C unit), renaming
+  three static functions of `mesh.c` whose names `dynamic_tree.c` also has; MSVC takes the SSE2
+  path (`BOX3D_DISABLE_AVX2`: its AVX2 file needs `/arch:AVX2` alone). Float positions (not
+  `BOX3D_DOUBLE_PRECISION`).
+- Updating: replace `src/` and `box3d/` from a newer commit, check `box3d_all.c` (new files, new
+  name clashes: a one-unit gcc build says), update this file, run the tests (std_physics_rigid).

@@ -6685,45 +6685,45 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_s
     static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l, size_t n);
 #line 75 "std/list.c-l"
     static CL_UNUSED_ inline cl_module_std_heap_Heap *cl_module_std_list_alloc_of__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap l);
-#line 87 "clc/os/os.c-l"
-    static void cl_module_os_add_if_file(cl_module_std_str_Str dir, cl_module_std_str_Str name, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out);
-#line 105 "clc/os/os.c-l"
+#line 88 "clc/os/os.c-l"
+    static void cl_module_os_add_if_file(cl_module_std_str_Str dir, cl_module_std_str_Str name, cl_module_std_str_Str ending, int kind, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out);
+#line 106 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_real_path(cl_module_std_str_Str path, cl_module_std_str_Buf *out);
-#line 143 "clc/os/os.c-l"
+#line 144 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_is_file(cl_module_std_str_Str path);
-#line 148 "clc/os/os.c-l"
+#line 149 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_is_dir(cl_module_std_str_Str path);
-#line 154 "clc/os/os.c-l"
+#line 155 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_stamp(cl_module_std_str_Str path, long long *time, long long *size);
-#line 171 "clc/os/os.c-l"
+#line 172 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_make_dir(cl_module_std_str_Str path);
-#line 185 "clc/os/os.c-l"
+#line 186 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_replace_file(cl_module_std_str_Str from, cl_module_std_str_Str to);
-#line 199 "clc/os/os.c-l"
+#line 200 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_place_file(cl_module_std_str_Str from, cl_module_std_str_Str to);
-#line 216 "clc/os/os.c-l"
+#line 217 "clc/os/os.c-l"
 static CL_UNUSED_ int cl_module_os_pid();
-#line 226 "clc/os/os.c-l"
+#line 227 "clc/os/os.c-l"
 static CL_UNUSED_ FILE *cl_module_os_run(cl_module_std_str_Str command);
-#line 239 "clc/os/os.c-l"
+#line 240 "clc/os/os.c-l"
 static CL_UNUSED_ int cl_module_os_run_end(FILE *f);
-#line 249 "clc/os/os.c-l"
+#line 250 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_exe_path(const char *argv0, cl_module_std_str_Buf *out);
-#line 273 "clc/os/os.c-l"
-static CL_UNUSED_ _Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out);
-#line 308 "clc/os/os.c-l"
+#line 275 "clc/os/os.c-l"
+static CL_UNUSED_ _Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out, int kind);
+#line 310 "clc/os/os.c-l"
 static CL_UNUSED_ int cl_module_os_system_status(cl_module_std_str_Str command);
-#line 323 "clc/os/os.c-l"
+#line 325 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_errors_on_terminal();
-#line 333 "clc/os/os.c-l"
+#line 335 "clc/os/os.c-l"
 static CL_UNUSED_ void cl_module_os_output_to(cl_module_std_str_Buf *cmd, cl_module_std_str_Str path);
-#line 341 "clc/os/os.c-l"
+#line 343 "clc/os/os.c-l"
 static CL_UNUSED_ void cl_module_os_quote(cl_module_std_str_Buf *cmd, cl_module_std_str_Str s);
-#line 370 "clc/os/os.c-l"
+#line 372 "clc/os/os.c-l"
 static CL_UNUSED_ void cl_module_os_hide_errors(cl_module_std_str_Buf *cmd);
-#line 380 "clc/os/os.c-l"
+#line 382 "clc/os/os.c-l"
 static CL_UNUSED_ bool cl_module_os_temp_dir(cl_module_std_str_Buf *out);
-#line 397 "clc/os/os.c-l"
+#line 399 "clc/os/os.c-l"
 static CL_UNUSED_ void cl_module_os_slashes(char *path);
 #line 35 "clc/os/os.c-l"
     // s with a '\0' after it, in buf (false if it doesn't fit)
@@ -6838,26 +6838,27 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_s
         return l.ptr ? ((cl_module_std_heap_Heap *)0) : NULL;
     }
 #line 85 "clc/os/os.c-l"
-    // name (in folder dir) into *out if it ends with ending, doesn't
+    // name (in folder dir) into *out if it ends with ending, is kind (1: a
+    // file, 2: a folder), doesn't
     // start with . and is a file
-    static void cl_module_os_add_if_file(cl_module_std_str_Str dir, cl_module_std_str_Str name, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out) {
+    static void cl_module_os_add_if_file(cl_module_std_str_Str dir, cl_module_std_str_Str name, cl_module_std_str_Str ending, int kind, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out) {
         if (name.len <= ending.len || name.ptr[0] == '.' || !cl_module_std_str_ends_with(name, ending)) return;
         cl_module_std_str_Buf path = { 0, 0 };
 
         path = cl_module_std_str_add(path, dir);
         path = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(path, '/');
         path = cl_module_std_str_add(path, name);
-        if (cl_module_os_what_is(slice_const__char(path)) == 1) {
+        if (cl_module_os_what_is(slice_const__char(path)) == kind) {
             cl_module_std_str_Buf b = { 0, 0 };
             b = cl_module_std_str_add(b, name);
             *(out) = cl_module_std_list_push__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(*out, b);
         }
-#line 90 "clc/os/os.c-l"
+#line 91 "clc/os/os.c-l"
               path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
-#line 98 "clc/os/os.c-l"
+#line 99 "clc/os/os.c-l"
 
     }
-#line 103 "clc/os/os.c-l"
+#line 104 "clc/os/os.c-l"
 static CL_UNUSED_ // The full path of path, with no . or .. or links in it, into *out
 // (replacing it). false if there is nothing at path.
 bool cl_module_os_real_path(cl_module_std_str_Str path, cl_module_std_str_Buf *out) {
@@ -6896,17 +6897,17 @@ bool cl_module_os_real_path(cl_module_std_str_Str path, cl_module_std_str_Buf *o
     return true;
 #endif
 }
-#line 142 "clc/os/os.c-l"
+#line 143 "clc/os/os.c-l"
 static CL_UNUSED_ // Is there a file (not a folder) at path?
 bool cl_module_os_is_file(cl_module_std_str_Str path) {
     return cl_module_os_what_is(path) == 1;
 }
-#line 147 "clc/os/os.c-l"
+#line 148 "clc/os/os.c-l"
 static CL_UNUSED_ // Is there a folder at path?
 bool cl_module_os_is_dir(cl_module_std_str_Str path) {
     return cl_module_os_what_is(path) == 2;
 }
-#line 152 "clc/os/os.c-l"
+#line 153 "clc/os/os.c-l"
 static CL_UNUSED_ // When the file at path was last changed (seconds) and its size. false
 // if it isn't there.
 bool cl_module_os_stamp(cl_module_std_str_Str path, long long *time, long long *size) {
@@ -6923,7 +6924,7 @@ bool cl_module_os_stamp(cl_module_std_str_Str path, long long *time, long long *
     *size = (long long)st.st_size;
     return true;
 }
-#line 169 "clc/os/os.c-l"
+#line 170 "clc/os/os.c-l"
 static CL_UNUSED_ // Makes the folder at path (its parent must be there). true if it is
 // there now.
 bool cl_module_os_make_dir(cl_module_std_str_Str path) {
@@ -6936,7 +6937,7 @@ bool cl_module_os_make_dir(cl_module_std_str_Str path) {
 #endif
     return cl_module_os_is_dir(path);
 }
-#line 182 "clc/os/os.c-l"
+#line 183 "clc/os/os.c-l"
 static CL_UNUSED_ // Renames file from to to, replacing to if it is there (C's rename
 // doesn't on Windows), in one step: a reader sees the old file or the
 // new one. true if it was renamed.
@@ -6949,7 +6950,7 @@ bool cl_module_os_replace_file(cl_module_std_str_Str from, cl_module_std_str_Str
     return rename(a, b) == 0;
 #endif
 }
-#line 195 "clc/os/os.c-l"
+#line 196 "clc/os/os.c-l"
 static CL_UNUSED_ // Renames file from to to, unless to is there already (then false, from
 // left): for a file whose name says its content (another process may
 // have put the same one there, and may be reading it: replacing a file
@@ -6969,7 +6970,7 @@ bool cl_module_os_place_file(cl_module_std_str_Str from, cl_module_std_str_Str t
     return rename(a, b) == 0;            // (a file system with no links)
 #endif
 }
-#line 215 "clc/os/os.c-l"
+#line 216 "clc/os/os.c-l"
 static CL_UNUSED_ // This program's process number (for names of temporary files).
 int cl_module_os_pid() {
 #if defined(_WIN32)
@@ -6978,7 +6979,7 @@ int cl_module_os_pid() {
     return (int)getpid();
 #endif
 }
-#line 224 "clc/os/os.c-l"
+#line 225 "clc/os/os.c-l"
 static CL_UNUSED_ // Runs command (with the system's shell); what it prints is read from
 // the FILE * given back (NULL if it can't run). Finish with run_end.
 FILE *cl_module_os_run(cl_module_std_str_Str command) {
@@ -6991,12 +6992,12 @@ FILE *cl_module_os_run(cl_module_std_str_Str command) {
     FILE *f = popen(c.ptr, "r");
 #endif
     { FILE * cl_24926735146765970685_ret = (f);
-#line 228 "clc/os/os.c-l"
+#line 229 "clc/os/os.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 235 "clc/os/os.c-l"
+#line 236 "clc/os/os.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 238 "clc/os/os.c-l"
+#line 239 "clc/os/os.c-l"
 static CL_UNUSED_ // After run: its exit status (0: it went well).
 int cl_module_os_run_end(FILE *f) {
 #if defined(_WIN32)
@@ -7005,7 +7006,7 @@ int cl_module_os_run_end(FILE *f) {
     return pclose(f);
 #endif
 }
-#line 247 "clc/os/os.c-l"
+#line 248 "clc/os/os.c-l"
 static CL_UNUSED_ // This program's own full path into *out. false if the system can't
 // tell (argv0: the program's name as it was started, tried last).
 bool cl_module_os_exe_path(const char *argv0, cl_module_std_str_Buf *out) {
@@ -7028,11 +7029,12 @@ bool cl_module_os_exe_path(const char *argv0, cl_module_std_str_Buf *out) {
     if (argv0 && strchr(argv0, '/')) return cl_module_os_real_path(cl_module_std_str_from_c(argv0), out);
     return false;
 }
-#line 270 "clc/os/os.c-l"
+#line 271 "clc/os/os.c-l"
 static CL_UNUSED_ // The names of the files in folder dir whose names end with ending (not
 // starting with .), sorted (by their bytes), added to *out. Each is a
-// new Buf (free them). false if the folder can't be read.
-_Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out) {
+// new Buf (free them). false if the folder can't be read. kind 2: its
+// folders instead.
+_Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str ending, cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap *out, int kind) {
     size_t first = out->len;
     char p[4096];
     if (!cl_module_os_c_path(dir, p, sizeof p - 4)) return false;
@@ -7042,14 +7044,14 @@ _Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str
     HANDLE h = FindFirstFileA(p, &e);
     if (h == INVALID_HANDLE_VALUE) return false;
     do {
-        cl_module_os_add_if_file(dir, cl_module_std_str_from_c(e.cFileName), ending, out);
+        cl_module_os_add_if_file(dir, cl_module_std_str_from_c(e.cFileName), ending, kind, out);
     } while (FindNextFileA(h, &e));
     FindClose(h);
 #else
     DIR *d = opendir(p);
     if (!d) return false;
     struct dirent *e;
-    while ((e = readdir(d)) != NULL) cl_module_os_add_if_file(dir, cl_module_std_str_from_c(e->d_name), ending, out);
+    while ((e = readdir(d)) != NULL) cl_module_os_add_if_file(dir, cl_module_std_str_from_c(e->d_name), ending, kind, out);
     closedir(d);
 #endif
     // by their bytes (like strcmp): insertion sort, a folder is small
@@ -7064,7 +7066,7 @@ _Bool cl_module_os_folder_files(cl_module_std_str_Str dir, cl_module_std_str_Str
     }
     return true;
 }
-#line 306 "clc/os/os.c-l"
+#line 308 "clc/os/os.c-l"
 static CL_UNUSED_ // Runs command with the system's shell and waits for it: its exit code
 // (1 if it didn't exit normally, e.g. it crashed).
 int cl_module_os_system_status(cl_module_std_str_Str command) {
@@ -7073,30 +7075,30 @@ int cl_module_os_system_status(cl_module_std_str_Str command) {
     cl_module_os_shell_line(command, &c);
     int status = system(c.ptr);
     if (status == -1) { int cl_24926735146765970685_ret = (1);
-#line 310 "clc/os/os.c-l"
-          c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 313 "clc/os/os.c-l"
-return cl_24926735146765970685_ret; }
-#if defined(_WIN32)
-    { int cl_24926735146765970685_ret = (status);
-#line 310 "clc/os/os.c-l"
+#line 312 "clc/os/os.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
 #line 315 "clc/os/os.c-l"
 return cl_24926735146765970685_ret; }
-#else
-    if (WIFEXITED(status)) { int cl_24926735146765970685_ret = (WEXITSTATUS(status));
-#line 310 "clc/os/os.c-l"
+#if defined(_WIN32)
+    { int cl_24926735146765970685_ret = (status);
+#line 312 "clc/os/os.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
 #line 317 "clc/os/os.c-l"
 return cl_24926735146765970685_ret; }
-    { int cl_24926735146765970685_ret = (1);
-#line 310 "clc/os/os.c-l"
+#else
+    if (WIFEXITED(status)) { int cl_24926735146765970685_ret = (WEXITSTATUS(status));
+#line 312 "clc/os/os.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 318 "clc/os/os.c-l"
+#line 319 "clc/os/os.c-l"
+return cl_24926735146765970685_ret; }
+    { int cl_24926735146765970685_ret = (1);
+#line 312 "clc/os/os.c-l"
+          c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
+#line 320 "clc/os/os.c-l"
 return cl_24926735146765970685_ret; }
 #endif
 }
-#line 322 "clc/os/os.c-l"
+#line 324 "clc/os/os.c-l"
 static CL_UNUSED_ // Is the error output (stderr) a terminal (so colors can be used)?
 bool cl_module_os_errors_on_terminal() {
 #if defined(_WIN32)
@@ -7105,7 +7107,7 @@ bool cl_module_os_errors_on_terminal() {
     return isatty(2) != 0;
 #endif
 }
-#line 331 "clc/os/os.c-l"
+#line 333 "clc/os/os.c-l"
 static CL_UNUSED_ // Adds what sends a command's output and error output into file path:
 // " >path 2>&1" (MSVC writes its errors to the output, gcc to errors).
 void cl_module_os_output_to(cl_module_std_str_Buf *cmd, cl_module_std_str_Str path) {
@@ -7113,7 +7115,7 @@ void cl_module_os_output_to(cl_module_std_str_Buf *cmd, cl_module_std_str_Str pa
     cl_module_os_quote(cmd, path);
     *(cmd) = cl_module_std_str_add(*cmd, slice_of__const_char(" 2>&1", sizeof(" 2>&1") - 1, 0, SIZE_MAX));
 }
-#line 339 "clc/os/os.c-l"
+#line 341 "clc/os/os.c-l"
 static CL_UNUSED_ // Adds s to a shell command in quotes, so spaces and special characters
 // in file names and arguments are passed as they are.
 void cl_module_os_quote(cl_module_std_str_Buf *cmd, cl_module_std_str_Str s) {
@@ -7142,7 +7144,7 @@ void cl_module_os_quote(cl_module_std_str_Buf *cmd, cl_module_std_str_Str s) {
     *(cmd) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*cmd, '\'');
 #endif
 }
-#line 368 "clc/os/os.c-l"
+#line 370 "clc/os/os.c-l"
 static CL_UNUSED_ // Adds what hides a command's error output to it: " 2>NUL" on Windows,
 // " 2>/dev/null" elsewhere.
 void cl_module_os_hide_errors(cl_module_std_str_Buf *cmd) {
@@ -7152,7 +7154,7 @@ void cl_module_os_hide_errors(cl_module_std_str_Buf *cmd) {
     *(cmd) = cl_module_std_str_add(*cmd, slice_of__const_char(" 2>/dev/null", sizeof(" 2>/dev/null") - 1, 0, SIZE_MAX));
 #endif
 }
-#line 378 "clc/os/os.c-l"
+#line 380 "clc/os/os.c-l"
 static CL_UNUSED_ // A folder for temporary files into *out (replacing it): Windows' TEMP
 // folder, else TMPDIR or /tmp. false if there is none.
 bool cl_module_os_temp_dir(cl_module_std_str_Buf *out) {
@@ -7169,7 +7171,7 @@ bool cl_module_os_temp_dir(cl_module_std_str_Buf *out) {
     while (out->len > 1 && (*out).ptr[out->len - 1] == '/') out->len--;
     return cl_module_os_is_dir(slice_const__char(*out));
 }
-#line 395 "clc/os/os.c-l"
+#line 397 "clc/os/os.c-l"
 static CL_UNUSED_ // A path as clc writes paths: on Windows \ becomes / (C:\a\b.c-l ->
 // C:/a/b.c-l); elsewhere \ is just a character of a name.
 void cl_module_os_slashes(char *path) {
@@ -39485,7 +39487,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_File_p__0__cl_modul
 
 
 
-        cl_module_os_folder_files(dir, cl_module_std_str_from_c(".c-l"), &leaves);
+        cl_module_os_folder_files(dir, cl_module_std_str_from_c(".c-l"), &leaves, 1);
         if (leaves.len == 0) {
             cl_module_std_str_Buf msg = { 0, 0 };
 
@@ -47657,7 +47659,7 @@ struct UnitPool {
         size_t cap;
         
     };
-#line 892 "clc/clc.c-l"
+#line 932 "clc/clc.c-l"
 // A version of a generic, for explain_c_messages.
 struct Copy {
     const char *name;            // max__int
@@ -47710,6 +47712,8 @@ void compile_units(UnitPool *pool);
 void without_libs(cl_module_std_str_Str s, cl_module_std_str_Buf *out);
 #line 690 "clc/clc.c-l"
 void prune_objects(cl_module_std_str_Str dir, cl_module_std_str_Str ext);
+#line 712 "clc/clc.c-l"
+void stamp_folder(cl_module_std_str_Str dir, cl_module_std_str_Buf *out, int depth);
 #line 261 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap cl_module_std_list_free__UnitJob__0__cl_module_std_heap_Heap(cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap l);
 #line 3 "<clc slices>"
@@ -47734,15 +47738,15 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__UnitJob__0__cl_module_st
 static CL_UNUSED_ cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap cl_module_std_list_reserve__UnitJob__0__cl_module_std_heap_Heap(cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static CL_UNUSED_ cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__UnitJob__0__cl_module_std_heap_Heap(cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap l, size_t n);
-#line 715 "clc/clc.c-l"
+#line 748 "clc/clc.c-l"
 int build_units(Run *r, cl_module_std_str_Str program_path);
-#line 899 "clc/clc.c-l"
+#line 939 "clc/clc.c-l"
 void place_of(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out);
-#line 907 "clc/clc.c-l"
+#line 947 "clc/clc.c-l"
 void without_colors(cl_module_std_str_Str s, cl_module_std_str_Buf *out);
-#line 918 "clc/clc.c-l"
+#line 958 "clc/clc.c-l"
 unsigned number_in(cl_module_std_str_Str s);
-#line 926 "clc/clc.c-l"
+#line 966 "clc/clc.c-l"
 bool error_place(cl_module_std_str_Str line, cl_module_std_str_Str *file, unsigned *at);
 #line 261 "std/list.c-l"
 static CL_UNUSED_ cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_free__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l);
@@ -47760,11 +47764,11 @@ static CL_UNUSED_ inline size_t cl_module_std_list_cap__Copy__0__cl_module_std_h
 static CL_UNUSED_ cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_reserve__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static CL_UNUSED_ cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__Copy__0__cl_module_std_heap_Heap(cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap l, size_t n);
-#line 952 "clc/clc.c-l"
+#line 992 "clc/clc.c-l"
 void explain_c_messages(cl_module_program_Program *prog, const char *path);
-#line 1063 "clc/clc.c-l"
+#line 1103 "clc/clc.c-l"
 int compile(Run *r, int argc, char **argv);
-#line 1260 "clc/clc.c-l"
+#line 1300 "clc/clc.c-l"
 int main(int argc, char **argv);
 #line 83 "clc/clc.c-l"
 // A flag for the C compiler (written before file.c-l): -lm, -L dir, -I
@@ -48380,7 +48384,7 @@ void prune_objects(cl_module_std_str_Str dir, cl_module_std_str_Str ext) {
 
 
 
-    if (!cl_module_os_folder_files(dir, ext, &files) || files.len <= 300) {
+    if (!cl_module_os_folder_files(dir, ext, &files, 1) || files.len <= 300) {
 #line 692 "clc/clc.c-l"
           {
         for (size_t i = 0; i < files.len; i++) files.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(files.ptr[i]);
@@ -48408,6 +48412,60 @@ return; }
         files = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(files);
     }
 #line 706 "clc/clc.c-l"
+
+}
+#line 709 "clc/clc.c-l"
+// Each file in folder dir and its folders (8 deep at most): its path,
+// time and size, a line each, added to *out (what the modules' own C is,
+// for the units' keys).
+void stamp_folder(cl_module_std_str_Str dir, cl_module_std_str_Buf *out, int depth) {
+    cl_module_std_list_List__cl_module_std_str_Buf__0__cl_module_std_heap_Heap names = { 0, 0 };
+
+
+
+
+    if (depth > 8) {
+#line 714 "clc/clc.c-l"
+          {
+        for (size_t i = 0; i < names.len; i++) names.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(names.ptr[i]);
+        names = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(names);
+    }
+#line 718 "clc/clc.c-l"
+return; }
+    cl_module_os_folder_files(dir, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), &names, 1);
+    size_t files = names.len;
+    cl_module_os_folder_files(dir, slice_of__const_char("", sizeof("") - 1, 0, SIZE_MAX), &names, 2);
+    for (size_t i = 0; i < names.len; i++) {
+        cl_module_std_str_Buf path = { 0, 0 };
+
+        path = cl_module_std_str_add(path, dir);
+        path = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(path, '/');
+        path = cl_module_std_str_add(path, slice_const__char(names.ptr[i]));
+        if (i >= files) {
+            stamp_folder(slice_const__char(path), out, depth + 1);
+            {
+#line 724 "clc/clc.c-l"
+              path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
+#line 730 "clc/clc.c-l"
+continue; }
+        }
+        long long t = 0, size = 0;
+        cl_module_os_stamp(slice_const__char(path), &t, &size);
+        char line[64];
+        snprintf(line, sizeof line, " %lld %lld\n", t, size);
+        *(out) = cl_module_std_str_add(*out, slice_const__char(path));
+        *(out) = cl_module_std_str_add(*out, cl_module_std_str_from_c(line));
+#line 724 "clc/clc.c-l"
+              path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(path);
+#line 737 "clc/clc.c-l"
+
+    }
+#line 714 "clc/clc.c-l"
+          {
+        for (size_t i = 0; i < names.len; i++) names.ptr[i] = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(names.ptr[i]);
+        names = cl_module_std_list_free__cl_module_std_str_Buf__0__cl_module_std_heap_Heap(names);
+    }
+#line 738 "clc/clc.c-l"
 
 }
 #line 261 "std/list.c-l"
@@ -48523,10 +48581,11 @@ static CL_UNUSED_ cl_module_std_list_List__UnitJob__0__cl_module_std_heap_Heap c
         l.ptr = (UnitJob *)(bigger + ((sizeof(cl_module_std_list_Head__UnitJob__0__cl_module_std_heap_Heap) + (alignof(UnitJob) > 2 * sizeof(size_t) ? alignof(UnitJob) : 2 * sizeof(size_t)) - 1) / (alignof(UnitJob) > 2 * sizeof(size_t) ? alignof(UnitJob) : 2 * sizeof(size_t)) * (alignof(UnitJob) > 2 * sizeof(size_t) ? alignof(UnitJob) : 2 * sizeof(size_t))));
         return l;
     }
-#line 709 "clc/clc.c-l"
+#line 741 "clc/clc.c-l"
 // Builds the program from units (make_unit: each module's C apart): each
 // unit's object from the cache (CLC_CACHE, ~/.cache/clc: obj/, named by
-// the SHA-256 of its C, the compiler and the flags) or compiled, the
+// the SHA-256 of its C, the compiler, the flags, and the modules' own C
+// files' paths, times and sizes) or compiled, the
 // missing ones at once on every core, then linked. A module that didn't
 // change isn't compiled again; the program runs as fast (inline and
 // generic code is in each unit; -release: one C file). 0 if built.
@@ -48579,6 +48638,12 @@ int build_units(Run *r, cl_module_std_str_Str program_path) {
 
 
 
+    // the modules' own C (std/crypto's, Box3D's), included from the units:
+    // each file's path, time and size in every unit's key (a unit's C has
+    // only its #include lines: a change in those files makes it again)
+    cl_module_std_str_Buf own = { 0, 0 };
+
+    for (size_t i = 0; i < cl_module_emit_own_include_dirs(); i++) stamp_folder(cl_module_emit_own_include_dir(i), &own, 0);
     bool main_done = false;
     for (size_t i = 0; i < r->prog.order.len; i++) {
         cl_module_program_File *f = r->prog.order.ptr[i];
@@ -48592,9 +48657,11 @@ int build_units(Run *r, cl_module_std_str_Str program_path) {
         if (!make_unit(r, f, &uc)) {
             cl_module_diag_print(&(r->d), stderr);
             { int cl_24926735146765970685_ret = (1);
-#line 773 "clc/clc.c-l"
+#line 812 "clc/clc.c-l"
               uc = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uc);
-#line 754 "clc/clc.c-l"
+#line 801 "clc/clc.c-l"
+          own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
+#line 787 "clc/clc.c-l"
           {
         for (size_t k = 0; k < jobs.len; k++) {
             jobs.ptr[k].c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(jobs.ptr[k].c_path);
@@ -48605,11 +48672,11 @@ int build_units(Run *r, cl_module_std_str_Str program_path) {
         }
         jobs = cl_module_std_list_free__UnitJob__0__cl_module_std_heap_Heap(jobs);
     }
-#line 731 "clc/clc.c-l"
+#line 764 "clc/clc.c-l"
           flags = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(flags);
-#line 720 "clc/clc.c-l"
+#line 753 "clc/clc.c-l"
           dir = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dir);
-#line 776 "clc/clc.c-l"
+#line 815 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
         }
         // its key: the compiler, the flags, the C
@@ -48618,6 +48685,7 @@ return cl_24926735146765970685_ret; }
         cl_module_std_sha256_update(&h, slice_of__const_uint8_t(((const uint8_t *)cl_module_platform_facts()->key.ptr), SIZE_MAX, 0, cl_module_platform_facts()->key.len));
         cl_module_std_sha256_update(&h, slice_of__const_uint8_t(((const uint8_t *)flags.ptr), SIZE_MAX, 0, flags.len));
         cl_module_std_sha256_update(&h, slice_of__const_uint8_t(((const uint8_t *)uc.ptr), SIZE_MAX, 0, uc.len));
+        cl_module_std_sha256_update(&h, slice_of__const_uint8_t(((const uint8_t *)own.ptr), SIZE_MAX, 0, own.len));
         uint8_t digest[32];
         cl_module_std_sha256_final(&h, digest);
         char hex[40];
@@ -48633,9 +48701,9 @@ return cl_24926735146765970685_ret; }
             j.cached = true;
             jobs = cl_module_std_list_push__UnitJob__0__cl_module_std_heap_Heap(jobs, j);
             {
-#line 773 "clc/clc.c-l"
+#line 812 "clc/clc.c-l"
               uc = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uc);
-#line 798 "clc/clc.c-l"
+#line 838 "clc/clc.c-l"
 continue; }
         }
         char tmp[64];                            // (this run's: renamed once compiled)
@@ -48647,9 +48715,11 @@ continue; }
         j.tmp_obj = cl_module_std_str_add(j.tmp_obj, cl_module_std_str_from_c(tmp));
         j.tmp_obj = cl_module_std_str_add(j.tmp_obj, cl_module_std_str_from_c(ext));
         if (!write_file(slice_const__char(j.c_path), slice_const__char(uc))) { int cl_24926735146765970685_ret = (1);
-#line 773 "clc/clc.c-l"
+#line 812 "clc/clc.c-l"
               uc = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uc);
-#line 754 "clc/clc.c-l"
+#line 801 "clc/clc.c-l"
+          own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
+#line 787 "clc/clc.c-l"
           {
         for (size_t k = 0; k < jobs.len; k++) {
             jobs.ptr[k].c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(jobs.ptr[k].c_path);
@@ -48660,11 +48730,11 @@ continue; }
         }
         jobs = cl_module_std_list_free__UnitJob__0__cl_module_std_heap_Heap(jobs);
     }
-#line 731 "clc/clc.c-l"
+#line 764 "clc/clc.c-l"
           flags = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(flags);
-#line 720 "clc/clc.c-l"
+#line 753 "clc/clc.c-l"
           dir = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dir);
-#line 808 "clc/clc.c-l"
+#line 848 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
         j.cmd = cl_module_std_str_add(j.cmd, slice_const__char(flags));
         cl_module_std_str_Buf a = { 0, 0 };
@@ -48685,11 +48755,11 @@ return cl_24926735146765970685_ret; }
         j.messages = cl_module_std_str_add(j.messages, slice_of__const_char(".messages", sizeof(".messages") - 1, 0, SIZE_MAX));
         cl_module_os_output_to(&j.cmd, slice_const__char(j.messages));
         jobs = cl_module_std_list_push__UnitJob__0__cl_module_std_heap_Heap(jobs, j);
-#line 811 "clc/clc.c-l"
+#line 851 "clc/clc.c-l"
               a = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(a);
-#line 773 "clc/clc.c-l"
+#line 812 "clc/clc.c-l"
               uc = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uc);
-#line 827 "clc/clc.c-l"
+#line 867 "clc/clc.c-l"
 
     }
     // the missing ones compiled at once (each a C compiler of its own)
@@ -48719,7 +48789,9 @@ return cl_24926735146765970685_ret; }
         }
     }
     if (!ok) { int cl_24926735146765970685_ret = (1);
-#line 754 "clc/clc.c-l"
+#line 801 "clc/clc.c-l"
+          own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
+#line 787 "clc/clc.c-l"
           {
         for (size_t k = 0; k < jobs.len; k++) {
             jobs.ptr[k].c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(jobs.ptr[k].c_path);
@@ -48730,11 +48802,11 @@ return cl_24926735146765970685_ret; }
         }
         jobs = cl_module_std_list_free__UnitJob__0__cl_module_std_heap_Heap(jobs);
     }
-#line 731 "clc/clc.c-l"
+#line 764 "clc/clc.c-l"
           flags = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(flags);
-#line 720 "clc/clc.c-l"
+#line 753 "clc/clc.c-l"
           dir = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dir);
-#line 855 "clc/clc.c-l"
+#line 895 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
     bool compiled = false;
     for (size_t k = 0; k < jobs.len; k++) compiled = compiled || !jobs.ptr[k].cached;
@@ -48751,9 +48823,9 @@ return cl_24926735146765970685_ret; }
         a = cl_module_std_str_add(a, program_path);
         link = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(link, ' ');
         cl_module_os_quote(&link, slice_const__char(a));
-#line 866 "clc/clc.c-l"
+#line 906 "clc/clc.c-l"
               a = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(a);
-#line 870 "clc/clc.c-l"
+#line 910 "clc/clc.c-l"
 
     } else {
         link = cl_module_std_str_add(link, slice_of__const_char(" -o ", sizeof(" -o ") - 1, 0, SIZE_MAX));
@@ -48774,9 +48846,11 @@ return cl_24926735146765970685_ret; }
         if (!cl_module_platform_facts()->msvc_lib && !cl_module_std_str_contains(slice_const__char(r->cflags), slice_of__const_char(" -lm", sizeof(" -lm") - 1, 0, SIZE_MAX))) link = cl_module_std_str_add(link, slice_of__const_char(" -lm", sizeof(" -lm") - 1, 0, SIZE_MAX));
     }
     { int cl_24926735146765970685_ret = (cl_module_os_system_status(slice_const__char(link)) == 0 ? 0 : 1);
-#line 861 "clc/clc.c-l"
+#line 901 "clc/clc.c-l"
           link = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(link);
-#line 754 "clc/clc.c-l"
+#line 801 "clc/clc.c-l"
+          own = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(own);
+#line 787 "clc/clc.c-l"
           {
         for (size_t k = 0; k < jobs.len; k++) {
             jobs.ptr[k].c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(jobs.ptr[k].c_path);
@@ -48787,14 +48861,14 @@ return cl_24926735146765970685_ret; }
         }
         jobs = cl_module_std_list_free__UnitJob__0__cl_module_std_heap_Heap(jobs);
     }
-#line 731 "clc/clc.c-l"
+#line 764 "clc/clc.c-l"
           flags = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(flags);
-#line 720 "clc/clc.c-l"
+#line 753 "clc/clc.c-l"
           dir = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dir);
-#line 889 "clc/clc.c-l"
+#line 929 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 898 "clc/clc.c-l"
+#line 938 "clc/clc.c-l"
 // "file:line" of token tok of f into *out.
 void place_of(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out) {
     *(out) = cl_module_std_str_add(*out, slice_const__char(f->path));
@@ -48802,7 +48876,7 @@ void place_of(cl_module_program_File *f, size_t tok, cl_module_std_str_Buf *out)
     snprintf(n, sizeof n, ":%u", f->tokens.ptr[tok].line);
     *(out) = cl_module_std_str_add(*out, cl_module_std_str_from_c(n));
 }
-#line 906 "clc/clc.c-l"
+#line 946 "clc/clc.c-l"
 // s without its color codes (ESC [ ... m).
 void without_colors(cl_module_std_str_Str s, cl_module_std_str_Buf *out) {
     for (size_t i = 0; i < s.len; i++) {
@@ -48813,14 +48887,14 @@ void without_colors(cl_module_std_str_Str s, cl_module_std_str_Buf *out) {
         *(out) = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(*out, s.ptr[i]);
     }
 }
-#line 917 "clc/clc.c-l"
+#line 957 "clc/clc.c-l"
 // The number at the start of s (digits only).
 unsigned number_in(cl_module_std_str_Str s) {
     unsigned n = 0;
     for (size_t i = 0; i < s.len && s.ptr[i] >= '0' && s.ptr[i] <= '9'; i++) n = n * 10 + (unsigned)(s.ptr[i] - '0');
     return n;
 }
-#line 924 "clc/clc.c-l"
+#line 964 "clc/clc.c-l"
 // The file and line an error line names ("a.c-l:3:5: error:", MSVC's
 // "a.c-l(3): error C2440:"): false if it names none.
 bool error_place(cl_module_std_str_Str line, cl_module_std_str_Str *file, unsigned *at) {
@@ -48916,7 +48990,7 @@ static CL_UNUSED_ cl_module_std_list_List__Copy__0__cl_module_std_heap_Heap cl_m
         l.ptr = (Copy *)(bigger + ((sizeof(cl_module_std_list_Head__Copy__0__cl_module_std_heap_Heap) + (alignof(Copy) > 2 * sizeof(size_t) ? alignof(Copy) : 2 * sizeof(size_t)) - 1) / (alignof(Copy) > 2 * sizeof(size_t) ? alignof(Copy) : 2 * sizeof(size_t)) * (alignof(Copy) > 2 * sizeof(size_t) ? alignof(Copy) : 2 * sizeof(size_t))));
         return l;
     }
-#line 948 "clc/clc.c-l"
+#line 988 "clc/clc.c-l"
 // The C compiler's messages (in file path), printed to stderr; after the
 // first error in a generic's copy, a note: the use that made the copy. gcc
 // says which function ("In function 'max__int'"); for the others, the
@@ -48984,9 +49058,9 @@ void explain_c_messages(cl_module_program_Program *prog, const char *path) {
         cl_module_std_str_Str efile;
         unsigned eline;
         if (!error_place(slice_const__char(plain), &efile, &eline)) {
-#line 990 "clc/clc.c-l"
+#line 1030 "clc/clc.c-l"
               plain = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plain);
-#line 1014 "clc/clc.c-l"
+#line 1054 "clc/clc.c-l"
 continue; }
         // the copies this error can be in
         cl_module_std_str_Buf uses = { 0, 0 };
@@ -49032,26 +49106,26 @@ continue; }
                 note = cl_module_std_list_push__char__0__cl_module_std_heap_Heap(note, '\n');
             }
         }
-#line 1017 "clc/clc.c-l"
+#line 1057 "clc/clc.c-l"
               uses = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(uses);
-#line 990 "clc/clc.c-l"
+#line 1030 "clc/clc.c-l"
               plain = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(plain);
-#line 1058 "clc/clc.c-l"
+#line 1098 "clc/clc.c-l"
 
     }
     if (note.len) fprintf(stderr, "%.*s", (int)note.len, note.ptr);
-#line 979 "clc/clc.c-l"
+#line 1019 "clc/clc.c-l"
           note = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(note);
-#line 976 "clc/clc.c-l"
+#line 1016 "clc/clc.c-l"
           noted = cl_module_std_list_free__const_char_p__0__cl_module_std_heap_Heap(noted);
-#line 962 "clc/clc.c-l"
+#line 1002 "clc/clc.c-l"
           copies = cl_module_std_list_free__Copy__0__cl_module_std_heap_Heap(copies);
-#line 956 "clc/clc.c-l"
+#line 996 "clc/clc.c-l"
           all = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(all);
-#line 1060 "clc/clc.c-l"
+#line 1100 "clc/clc.c-l"
 
 }
-#line 1063 "clc/clc.c-l"
+#line 1103 "clc/clc.c-l"
 int compile(Run *r, int argc, char **argv) {
     // -tokens / -parse: this file alone (-expand with CLC_NO_EXPAND: only
     // modules' macros expanded, list.EACH; see macro.c-l)
@@ -49073,9 +49147,9 @@ int compile(Run *r, int argc, char **argv) {
                 cl_module_std_arena_free_all(&nodes);
             }
             write_out(stdout, slice_const__char(out));
-#line 1071 "clc/clc.c-l"
+#line 1111 "clc/clc.c-l"
                   out = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(out);
-#line 1083 "clc/clc.c-l"
+#line 1123 "clc/clc.c-l"
 
         }
         cl_module_diag_print(&(r->d), stderr);
@@ -49127,15 +49201,15 @@ int compile(Run *r, int argc, char **argv) {
             }
             ok = write_file(slice_const__char(h_path), slice_const__char(h));
             if (!ok) fprintf(stderr, "clc: cannot write %.*s\n", (int)h_path.len, h_path.ptr);
-#line 1125 "clc/clc.c-l"
+#line 1165 "clc/clc.c-l"
                   h_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(h_path);
-#line 1133 "clc/clc.c-l"
+#line 1173 "clc/clc.c-l"
 
         }
         { int cl_24926735146765970685_ret = (ok ? 0 : 1);
-#line 1114 "clc/clc.c-l"
+#line 1154 "clc/clc.c-l"
               h = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(h);
-#line 1135 "clc/clc.c-l"
+#line 1175 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
     }
 
@@ -49152,16 +49226,16 @@ return cl_24926735146765970685_ret; }
     if (!make_c(r, root, &c)) {
         cl_module_diag_print(&(r->d), stderr);
         { int cl_24926735146765970685_ret = (1);
-#line 1147 "clc/clc.c-l"
+#line 1187 "clc/clc.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 1150 "clc/clc.c-l"
+#line 1190 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
     }
     cl_module_diag_print(&(r->d), stderr);
     if (r->mode == MODE_PRINT_C) { int cl_24926735146765970685_ret = (write_out(stdout, slice_const__char(c)) ? 0 : 1);
-#line 1147 "clc/clc.c-l"
+#line 1187 "clc/clc.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 1153 "clc/clc.c-l"
+#line 1193 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
 
     // foo.c-l -> foo.c and the program foo; with -o out: out.c and out
@@ -49181,13 +49255,13 @@ return cl_24926735146765970685_ret; }
     if (!write_file(slice_const__char(c_path), slice_const__char(c))) {
         fprintf(stderr, "clc: cannot write %.*s\n", (int)c_path.len, c_path.ptr);
         { int cl_24926735146765970685_ret = (1);
-#line 1162 "clc/clc.c-l"
+#line 1202 "clc/clc.c-l"
           c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c_path);
-#line 1158 "clc/clc.c-l"
+#line 1198 "clc/clc.c-l"
           program_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(program_path);
-#line 1147 "clc/clc.c-l"
+#line 1187 "clc/clc.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 1171 "clc/clc.c-l"
+#line 1211 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
     }
     if (r->mode == MODE_BUILD || r->mode == MODE_RUN) add_exe(&program_path);
@@ -49215,9 +49289,9 @@ return cl_24926735146765970685_ret; }
                 r->cflags = cl_module_std_str_add(r->cflags, slice_of__const_char(" -I", sizeof(" -I") - 1, 0, SIZE_MAX));
                 cl_module_os_quote(&r->cflags, slice_const__char(dir));
             }
-#line 1190 "clc/clc.c-l"
+#line 1230 "clc/clc.c-l"
                   dir = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(dir);
-#line 1197 "clc/clc.c-l"
+#line 1237 "clc/clc.c-l"
 
         }
         // modules apart, cached (build_units), unless -release (one C file:
@@ -49255,9 +49329,9 @@ return cl_24926735146765970685_ret; }
             status = cl_module_os_system_status(slice_const__char(cmd)) == 0 ? 0 : 1;
             explain_c_messages(&r->prog, cl_module_std_str_c(&messages));
             remove(cl_module_std_str_c(&messages));
-#line 1227 "clc/clc.c-l"
+#line 1267 "clc/clc.c-l"
                   messages = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(messages);
-#line 1233 "clc/clc.c-l"
+#line 1273 "clc/clc.c-l"
 
         }
 
@@ -49271,9 +49345,9 @@ return cl_24926735146765970685_ret; }
                 here = cl_module_std_str_add(here, slice_of__const_char("./", sizeof("./") - 1, 0, SIZE_MAX));
                 here = cl_module_std_str_add(here, slice_const__char(program_path));
                 cl_module_os_quote(&run, slice_const__char(here));
-#line 1242 "clc/clc.c-l"
+#line 1282 "clc/clc.c-l"
                       here = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(here);
-#line 1245 "clc/clc.c-l"
+#line 1285 "clc/clc.c-l"
 
             } else {
                 cl_module_os_quote(&run, slice_const__char(program_path));
@@ -49284,27 +49358,27 @@ return cl_24926735146765970685_ret; }
             }
             fflush(stdout);
             status = cl_module_os_system_status(slice_const__char(run));
-#line 1239 "clc/clc.c-l"
+#line 1279 "clc/clc.c-l"
                   run = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(run);
-#line 1254 "clc/clc.c-l"
+#line 1294 "clc/clc.c-l"
 
         }
-#line 1185 "clc/clc.c-l"
+#line 1225 "clc/clc.c-l"
               cmd = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(cmd);
-#line 1255 "clc/clc.c-l"
+#line 1295 "clc/clc.c-l"
 
     }
     { int cl_24926735146765970685_ret = (status);
-#line 1162 "clc/clc.c-l"
+#line 1202 "clc/clc.c-l"
           c_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c_path);
-#line 1158 "clc/clc.c-l"
+#line 1198 "clc/clc.c-l"
           program_path = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(program_path);
-#line 1147 "clc/clc.c-l"
+#line 1187 "clc/clc.c-l"
           c = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(c);
-#line 1257 "clc/clc.c-l"
+#line 1297 "clc/clc.c-l"
 return cl_24926735146765970685_ret; }
 }
-#line 1260 "clc/clc.c-l"
+#line 1300 "clc/clc.c-l"
 int main(int argc, char **argv) {
     Run r = {};
     r.mode = MODE_BUILD;

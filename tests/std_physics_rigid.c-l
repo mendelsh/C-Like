@@ -5,7 +5,10 @@
 // a sliding ball rolling at 5/7 of its speed (friction and inertia), a
 // ball rolling down a slope (s = 5/14 g sin(angle) t^2), a spinning ball
 // back to its turn after a whole turn, 20 balls hitting each other with
-// no gravity (momentum kept, energy never more), a ball on a turned box.
+// no gravity (momentum kept, energy never more), a ball on a turned box;
+// boxes (Box3D: box-box contacts): one at rest on the ground, one held on
+// a slope by static friction (tan(angle) < friction), one sliding down
+// at g (sin - friction cos), a pyramid of 55 settling and then still.
 #include <stdio.h>
 #import std/physics/rigid
 #import std/vec
@@ -154,6 +157,62 @@ int main(void) {
     for (int f = 0; f < 40; f++) w.step(1 / 60.0f);
     vec.vec3 local = vec.quat_rotate((vec.quat){{0, 0, -math.sin(0.15f), math.cos(0.15f)}}, w.bodies[ball].pos);
     printf("turned box: on its face: %s\n", near(local.y, 1.25f, 0.01f) ? "yes" : "no");
+    w.free();
+
+    // a box on the ground: at half its height, still
+    w = ground(0);
+    uint32_t bx = w.add(rigid.body(rigid.box({{0.5f, 0.25f, 0.5f}}), {{0, 1, 0}}, 2));
+    for (int f = 0; f < 180; f++) w.step(1 / 60.0f);
+    printf("box at rest: at its half height: %s, still: %s\n", near(w.bodies[bx].pos.y, 0.25f, 0.005f) ? "yes" : "no",
+           vec.length(w.bodies[bx].vel) < 1e-3f ? "yes" : "no");
+    w.free();
+
+    // a box on a 20 degree slope: friction 0.6 holds it (tan 20 = 0.36);
+    // friction 0.2 lets it slide at g (sin - 0.2 cos)
+    for (int k = 0; k < 2; k++) {
+        float mu = k == 0 ? 0.6f : 0.2f;
+        w = ground(-a20);
+        w.bodies[0].friction = mu;           // (the ground's: the two are mixed)
+        vec.vec3 at = normal * 0.25f;
+        rigid.Body slab = rigid.body(rigid.box({{0.5f, 0.25f, 0.5f}}), at, 1);
+        slab.rot = vec.quat_axis((vec.vec3){{0, 0, 1}}, -a20);
+        slab.friction = mu;
+        bx = w.add(slab);
+        vec.vec3 half_second = at;
+        for (int f = 0; f < 120; f++) {
+            w.step(1 / 60.0f);
+            if (f == 29) half_second = w.bodies[bx].pos;
+        }
+        float moved = vec.length(w.bodies[bx].pos - at);
+        if (k == 0) {
+            // (it slips ~3 cm first, while the contact's push and friction
+            // build from nothing; then static friction holds it)
+            float later = vec.length(w.bodies[bx].pos - half_second);
+            printf("box on a slope, friction 0.6: held from 0.5 s on: %s\n", later < 1e-3f ? "yes" : "no");
+        } else {
+            float slide = 0.5f * G * (math.sin(a20) - mu * math.cos(a20)) * 4;
+            printf("box on a slope, friction 0.2: slides %.2f m in 2 s (g (sin - mu cos) t^2 / 2): %s\n", slide,
+                   near(moved, slide, slide * 0.03f) ? "yes" : "no");
+        }
+        w.free();
+    }
+
+    // a pyramid of 55 boxes: settles (soft contacts give a little), then still
+    w = ground(0);
+    size_t first = w.bodies.len;
+    for (int row = 0; row < 10; row++) {
+        for (int i = 0; i < 10 - row; i++) {
+            w.add(rigid.body(rigid.box({{0.5f, 0.5f, 0.5f}}), {{(float)i - (float)(9 - row) / 2, 0.5f + row, 0}}, 1));
+        }
+    }
+    for (int f = 0; f < 60; f++) w.step(1 / 60.0f);
+    float sag = 9.5f - w.bodies[w.bodies.len - 1].pos.y, drift = 0;
+    vec.vec3 was[55];
+    for (size_t i = first; i < w.bodies.len; i++) was[i - first] = w.bodies[i].pos;
+    for (int f = 0; f < 240; f++) w.step(1 / 60.0f);
+    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.bodies[i].pos - was[i - first]));
+    printf("pyramid of 55: settles under 1 cm: %s, then still: %s\n", sag < 0.01f ? "yes" : "no",
+           drift < 1e-4f ? "yes" : "no");
     w.free();
     return 0;
 }

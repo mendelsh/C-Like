@@ -52,7 +52,8 @@ module's file; clc compiles with `-I` its folder, so what `x.c` includes
 is found). Its `.c` lines go in that module's unit only: when other
 modules call those C functions too, include the `.h` as well
 (`#include "lib/x.h"` before it), since the other units get only the
-module's `.h` lines (std/crypto/hacl does this).
+module's `.h` lines (std/crypto/hacl does this). Editing those files
+rebuilds what includes them (the cache keeps each file's time and size).
 
 `clc` finds `std/` next to its own binary or one folder up (the repo's
 `build/clc` finds the repo's `std/`); `CLC_HOME=dir` overrides. A

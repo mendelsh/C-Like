@@ -29,7 +29,7 @@ All examples build and run (`docs/check.sh`).
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
-| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D: a `World` you step, spheres and boxes that rest, roll, slide and bounce (Box2D v3's solver) |
+| [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, spheres and boxes that stack, rest, roll, slide and bounce |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
@@ -669,15 +669,21 @@ distance 10.0, energy kept: yes
 
 ## physics/rigid
 
-Rigid bodies in 3D (float): `rigid.World w = rigid.world(gravity)`, then
-`w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static) and
+Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
+(Erin Catto's engine, MIT, vendored unchanged: `std/physics/rigid/SOURCE.md`).
+`rigid.World w = rigid.world(gravity, threads)` (threads 0: one a core,
+up to 8), `w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static),
 `w.step(dt)` (a fixed dt). Shapes: `rigid.sphere(r)`, `rigid.box(half)`.
 A body's fields: `pos`, `rot` (a quaternion), `vel`, `spin`, `friction`
 (0.6), `restitution` (0); change them through `w.bodies[id]` between
-steps. The solver is Box2D v3's "soft step" in 3D (substeps, soft
-contacts, warm starting): stacks stand still, nothing is thrown out of an
-overlap faster than `w.pushout` (3 m/s). Contacts so far: sphere-sphere,
-sphere-box; every pair is checked (a broad phase comes later).
+steps. Box3D's solver is "soft step" (substeps, soft contacts, warm
+starting): stacks stand and sleep; continuous collision, a broad phase,
+the same results on every platform. Measured (8 cores, `-release`): a
+pyramid of 820 boxes, 0.9 ms a step settling, 0.2 ms standing; 5,050
+boxes, 12.5 ms (Box3D's own build: 12.0, with AVX2 11.0). Each contact is
+a spring: a tall stack sags under its weight (100 rows: 69 cm at the
+default `w.contact_hertz` 30); stiffer holds it (120 Hz with
+`w.substeps = 16`: 4 cm). `examples/pyramid.c-l` measures it.
 
 ```c
 #include <stdio.h>

@@ -706,9 +706,42 @@ void prune_objects(str.Str dir, str.Str ext) {
     }
 }
 
+// Each file in folder dir and its folders (8 deep at most): its path,
+// time and size, a line each, added to *out (what the modules' own C is,
+// for the units' keys).
+void stamp_folder(str.Str dir, str.Buf *out, int depth) {
+    [str.Buf]list.List names = {};
+    defer {
+        for (size_t i = 0; i < names.len; i++) names[i].free();
+        names.free();
+    }
+    if (depth > 8) return;
+    os.folder_files(dir, "", &names);
+    size_t files = names.len;
+    os.folder_files(dir, "", &names, 2);
+    for (size_t i = 0; i < names.len; i++) {
+        str.Buf path = {};
+        defer path.free();
+        path.add(dir);
+        path.push('/');
+        path.add(names[i]);
+        if (i >= files) {
+            stamp_folder(path, out, depth + 1);
+            continue;
+        }
+        long long t = 0, size = 0;
+        os.stamp(path, &t, &size);
+        char line[64];
+        snprintf(line, sizeof line, " %lld %lld\n", t, size);
+        out.add(path);
+        out.add(str.from_c(line));
+    }
+}
+
 // Builds the program from units (make_unit: each module's C apart): each
 // unit's object from the cache (CLC_CACHE, ~/.cache/clc: obj/, named by
-// the SHA-256 of its C, the compiler and the flags) or compiled, the
+// the SHA-256 of its C, the compiler, the flags, and the modules' own C
+// files' paths, times and sizes) or compiled, the
 // missing ones at once on every core, then linked. A module that didn't
 // change isn't compiled again; the program runs as fast (inline and
 // generic code is in each unit; -release: one C file). 0 if built.
@@ -761,6 +794,12 @@ int build_units(Run *r, str.Str program_path) {
         }
         jobs.free();
     }
+    // the modules' own C (std/crypto's, Box3D's), included from the units:
+    // each file's path, time and size in every unit's key (a unit's C has
+    // only its #include lines: a change in those files makes it again)
+    str.Buf own = {};
+    defer own.free();
+    for (size_t i = 0; i < emit.own_include_dirs(); i++) stamp_folder(emit.own_include_dir(i), &own, 0);
     bool main_done = false;
     for (size_t i = 0; i < r.prog.order.len; i++) {
         program.File *f = r.prog.order[i];
@@ -781,6 +820,7 @@ int build_units(Run *r, str.Str program_path) {
         sha256.update(&h, ((const uint8_t *)platform.facts().key.ptr)[0..platform.facts().key.len]);
         sha256.update(&h, ((const uint8_t *)flags.ptr)[0..flags.len]);
         sha256.update(&h, ((const uint8_t *)uc.ptr)[0..uc.len]);
+        sha256.update(&h, ((const uint8_t *)own.ptr)[0..own.len]);
         uint8_t digest[32];
         sha256.final(&h, digest);
         char hex[40];

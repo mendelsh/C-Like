@@ -82,16 +82,17 @@ static {
     #endif
     }
 
-    // name (in folder dir) into *out if it ends with ending, doesn't
+    // name (in folder dir) into *out if it ends with ending, is kind (1: a
+    // file, 2: a folder), doesn't
     // start with . and is a file
-    void add_if_file(str.Str dir, str.Str name, str.Str ending, [str.Buf]list.List *out) {
+    void add_if_file(str.Str dir, str.Str name, str.Str ending, int kind, [str.Buf]list.List *out) {
         if (name.len <= ending.len || name[0] == '.' || !str.ends_with(name, ending)) return;
         str.Buf path = {};
         defer path.free();
         path.add(dir);
         path.push('/');
         path.add(name);
-        if (what_is(path) == 1) {
+        if (what_is(path) == kind) {
             str.Buf b = {};
             b.add(name);
             out.push(b);
@@ -269,8 +270,9 @@ bool exe_path(const char *argv0, str.Buf *out) {
 
 // The names of the files in folder dir whose names end with ending (not
 // starting with .), sorted (by their bytes), added to *out. Each is a
-// new Buf (free them). false if the folder can't be read.
-bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
+// new Buf (free them). false if the folder can't be read. kind 2: its
+// folders instead.
+bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out, int kind = 1) {
     size_t first = out.len;
     char p[PATH_LEN];
     if (!c_path(dir, p, sizeof p - 4)) return false;
@@ -280,14 +282,14 @@ bool folder_files(str.Str dir, str.Str ending, [str.Buf]list.List *out) {
     HANDLE h = FindFirstFileA(p, &e);
     if (h == INVALID_HANDLE_VALUE) return false;
     do {
-        add_if_file(dir, str.from_c(e.cFileName), ending, out);
+        add_if_file(dir, str.from_c(e.cFileName), ending, kind, out);
     } while (FindNextFileA(h, &e));
     FindClose(h);
 #else
     DIR *d = opendir(p);
     if (!d) return false;
     struct dirent *e;
-    while ((e = readdir(d)) != NULL) add_if_file(dir, str.from_c(e.d_name), ending, out);
+    while ((e = readdir(d)) != NULL) add_if_file(dir, str.from_c(e.d_name), ending, kind, out);
     closedir(d);
 #endif
     // by their bytes (like strcmp): insertion sort, a folder is small
