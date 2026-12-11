@@ -2,13 +2,17 @@
 // particles.nbody_gpu against the CPU's nbody: the same accelerations to
 // float's rounding, for bodies not a whole number of groups, with masses
 // and without (each 1), soft 0 (a body's own pull left out: no NaN), a
-// holding values already (added to), 2D points, one body and none.
+// holding values already (added to), 2D points, one body and none; and
+// GpuNbody (the bodies kept on the GPU, Verlet there) against std/ode's
+// Verlet with the CPU's nbody: 37 steps (16 at once and one by one), a
+// body moved here and stored again, another dt, lengths that don't fit.
 #include <stdio.h>
 #import std/physics/particles
 #import std/vec
 #import std/math
 #import std/random
 #import std/gpu
+#import std/ode
 
 // the largest difference over the largest acceleration
 [P] double apart(const P a[..], const P b[..]) {
@@ -25,6 +29,14 @@
         big = math.max(big, math.sqrt(s));
     }
     return big > 0 ? worst / big : worst;
+}
+
+struct Sky { float[..] m; };
+
+void gravity(Sky *s, double t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec3 a[..]) {
+    (void)t, (void)v;
+    particles.clear(a);
+    particles.nbody(a, x, s.m, 0.001, 0.05, 1);
 }
 
 int main(void) {
@@ -69,5 +81,33 @@ int main(void) {
     bool ok0 = particles.nbody_gpu(empty, empty, none);
     printf("one body: %s (%g %g %g), none: %s\n", ok ? "ran" : "failed", a1[0].x, a1[0].y, a1[0].z,
            ok0 ? "fine" : "failed");
+
+    // kept on the GPU: Verlet there against Verlet here
+    enum { K = 300 };
+    static vec.vec3 gx[K], gv[K], cx[K], cv[K];
+    static float km[K];
+    for (size_t i = 0; i < K; i++) {
+        gx[i] = cx[i] = (vec.vec3){{rnd.f32() * 2 - 1, rnd.f32() * 2 - 1, rnd.f32() * 2 - 1}};
+        gv[i] = cv[i] = (vec.vec3){{0, 0, 0}};
+        km[i] = 0.5f + rnd.f32();
+    }
+    [vec.vec3, float]particles.GpuNbody g = {};
+    defer g.free();
+    Sky sky = {km};
+    [vec.vec3]ode.Work w = {};
+    defer w.free();
+    ok = g.start(gx, gv, km, 0.001, 0.05) && g.steps(37, 0.01) && g.load();
+    for (int k = 0; k < 37; k++) ode.verlet(&w, &sky, gravity, cx, cv, k * 0.01, 0.01);
+    printf("kept, 37 steps: %s\n", ok && apart(gx, cx) < 1e-5 && apart(gv, cv) < 1e-5 ? "the same" : "DIFFERENT");
+    // a body moved here, stored again; then another dt
+    gx[7] = cx[7] = (vec.vec3){{0.5f, 0.5f, 0.5f}};
+    w.forget();
+    ok = g.store() && g.steps(20, 0.005) && g.load();
+    for (int k = 0; k < 20; k++) ode.verlet(&w, &sky, gravity, cx, cv, k * 0.005, 0.005);
+    printf("moved, stored, another dt: %s\n", ok && apart(gx, cx) < 1e-5 && apart(gv, cv) < 1e-5 ? "the same" : "DIFFERENT");
+    // lengths that don't fit: refused
+    [vec.vec3, float]particles.GpuNbody bad = {};
+    defer bad.free();
+    printf("lengths that don't fit: %s\n", bad.start(gx, gv[0..5], km) ? "taken" : "refused");
     return 0;
 }

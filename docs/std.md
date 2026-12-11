@@ -620,7 +620,8 @@ type, masses of any number type (an empty `m`: each 1).
 | call | adds | cost |
 |---|---|---|
 | `particles.nbody(a, x, m, G, soft, threads)` | every body's pull on every other, exact Newton (`soft` > 0: no blow-up at close passes) | n² (threads at n ≥ 1024) |
-| `particles.nbody_gpu(a, x, m, G, soft)` | the same on the GPU; false if there is none (then `nbody`) | n², 12x 8 cores at 10⁴ bodies, 25x at 5·10⁴ (an integrated GPU) |
+| `particles.nbody_gpu(a, x, m, G, soft)` | the same on the GPU; false if there is none (then `nbody`) | n², 23x 8 cores at 10⁴ bodies, 32x at 5·10⁴ (an integrated GPU) |
+| `[vec.vec3, float]particles.GpuNbody g` | the bodies kept on the GPU, Verlet there: `g.start(x, v, m, G, soft)`, `g.steps(count, dt)`, `g.load()` (x, v back), `g.store()` (changed here), `g.free()` | no copies between steps |
 | `particles.uniform(a, g)` | one constant acceleration | n |
 | `particles.drag(a, v, k)` | `-k v` | n |
 | `particles.springs(a, x, v, m, s)` | `particles.Spring {i, j, rest, k, damp}` each | springs |

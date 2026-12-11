@@ -81,6 +81,10 @@ app: main.c-l $(wildcard *.c-l)
 | `pow(a, b)` | `a ^^ b` |
 | a prototype at the top | not needed |
 
+Names: `lower_case` functions and variables, `UPPER_CASE` constants,
+types with a capital, several words as `Light_Type` (std's are
+`gltf.LightType`: its own style, kept). See [language.md#names](language.md#names).
+
 Error handling: return `bool` (or a NULL pointer / an empty slice), keep
 the reason where a `why()` can give it (`gpu.why()`, `image.why()`,
 `json.Doc.why`), and let `defer` clean up on every path.

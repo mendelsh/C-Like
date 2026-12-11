@@ -697,6 +697,17 @@ like) before the first `#include` is moved to the very top of the C.
 | GNU C (labels as values, `asm`, `__attribute__`) | passes through to the C compiler |
 | look at the C | `clc -emit-c foo.c-l` (or `-print-c`); `#line`s point at the `.c-l` |
 
+## Names
+
+clc doesn't check how names are written; these are the conventions.
+Functions, variables, fields and modules: `lower_case`. Constants and
+enum values: `UPPER_CASE`. Types start with a capital: one word, `Grid`;
+several words, in your own code `Light_Type` (each word capitalized,
+joined by `_`), in std `LightType` (std's style, kept so nothing
+breaks). A std type always comes with its module (`gltf.LightType`), so
+the two don't meet bare. A typedef of a function pointer ends in `_f`
+(`Create_f`).
+
 ## Reserved names
 
 `defer` is a keyword. Names starting with `cl_24926735146765970685_` are

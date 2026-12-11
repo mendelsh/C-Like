@@ -234,7 +234,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `atomic` | add, sub, min, max, and, or, xor, swap, compare_swap, load, store: `atomic.add(&count, 1)` (threads; GPU code too) |
 | `vec` | vectors and matrices; `translate`, `scale`, `rotate(axis, a)`, `look_at`, `perspective`, `ortho` (mat4); `vec.quat` (`quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp`) |
 | `file`, `time`, `sha256` | files, a monotonic clock, SHA-256 |
-| `physics/particles` | forces into your acceleration array: `particles.nbody(a, x, m, G, soft, threads)` (exact, n², threads), `nbody_gpu(a, x, m, G, soft)` (false: no GPU), `uniform(a, g)`, `drag(a, v, k)`, `springs(a, x, v, m, s)` (`particles.Spring {i, j, rest, k, damp}`), `clear(a)`; `kinetic`, `potential`, `momentum`, `center` |
+| `physics/particles` | forces into your acceleration array: `particles.nbody(a, x, m, G, soft, threads)` (exact, n², threads), `nbody_gpu(a, x, m, G, soft)` (false: no GPU), `[vec.vec3, float]particles.GpuNbody g` (kept on the GPU: `g.start(x, v, m, G, soft)`, `g.steps(n, dt)`, `g.load()`, `g.store()`, `g.free()`), `uniform(a, g)`, `drag(a, v, k)`, `springs(a, x, v, m, s)` (`particles.Spring {i, j, rest, k, damp}`), `clear(a)`; `kinetic`, `potential`, `momentum`, `center` |
 | `physics/space` | which points are near which: `[vec.vec3]space.Grid g = {}`, `g.build(pts, cell)` (O(n), each step), `g.near(p, r, &found)`, `g.pairs(r, &pairs)` (`space.Pair {a, b}`) |
 | `ode` | stepping through time, state in your arrays (float, double, vec): motion `ode.verlet(&w, c, f, x, v, t, dt)` (also `euler`, `yoshida4`), `y' = f(t, y)`: `ode.rk4(&w, c, f, y, t, dt)`, `ode.rk45(&w, c, f, y, t, t_to, rtol, atol)` (error control); `[V]ode.Work w = {}` (`w.free()`, `w.forget()`, `w.evals`) |
 | `random` | `random.Rand r = random.seeded(42)` (fast; also `fresh()`), `secure()` (ChaCha20), `paranoid()` (every entropy, each call): `r.u64()`, `r.f64()`, `r.range(1, 6)`, `r.below(n)`, `r.shuffle(a)`, `r.bytes(buf)` |
@@ -349,8 +349,8 @@ std/vec are fine), changing globals, recursion, strings, goto. Slices
 go to the GPU (`const` ones aren't copied back; slices of structs, `bool`,
 `char`, `size_t` and `mat3` items are converted), values (also structs, with
 arrays) go to every item; helpers can take slices, parts `a[lo..hi]` and local
-arrays; generic functions work (`[double]f` to pick one), and `gpu.run` can be
-called inside a generic (`[P]f` with P its own: each version makes its GPU code).
+arrays; generic functions work (`[double]f` to pick one), and `gpu.run` (and
+`gpu.store`, `load`, `drop`) can be called inside a generic (each version makes its GPU code).
 Needs `glslc` to build (the Vulkan SDK on Windows) and Vulkan to run;
 `CLC_GPU=name` picks a GPU, `gpu.device()` names it, `clc -print-glsl` shows
 the GPU's code (`examples/nbody.c-l`, `examples/triangle.c-l` (the smallest draw), `examples/texture.c-l`, `examples/cube.c-l`, `examples/window.c-l` (the cube in a window, lit, its shadow) and `examples/model.c-l` (a glTF model, textured: `./model x.glb`), `examples/pbr.c-l` (the same, physically based: `./pbr x.glb`): whole programs, `make examples`). `^^`, `<<<` and `defer` work there too; `double` and `int64_t`

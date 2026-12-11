@@ -876,6 +876,10 @@ bool gpu_store_call(Typer *w, ast.Node *n) {
     if (!which) return false;
     for (size_t j = 1; j < n.kids.len; j++) type_visit(w, n.kids[j]);
     if (w.print) return true;
+    if (w.in_generic) {                          // (per version, as gpu.run's)
+        open_kind(w);
+        return true;
+    }
     char msg[300];
     if (n.kids.len != 2) {
         snprintf(msg, sizeof msg, "gpu.%s takes one slice (or an array): gpu.%s(a)", which, which);

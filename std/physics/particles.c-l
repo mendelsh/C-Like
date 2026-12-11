@@ -24,8 +24,11 @@
 //                different physics (galaxies, games).
 //     nbody_gpu  the same on the GPU (std/gpu, Vulkan): false if there's
 //                none (then nbody). Measured on an integrated AMD Vega 8:
-//                10^4 bodies 16 ms (12x 8 cores), 5 * 10^4 165 ms (25x);
-//                10^3 bodies 2.7 ms (sending them costs most there)
+//                10^4 bodies 8 ms (23x 8 cores), 5 * 10^4 128 ms (32x)
+//     GpuNbody   the bodies kept on the GPU, Verlet steps there (16 sent
+//                at once): nothing copied between steps (a discrete GPU's
+//                copies; on an integrated one, whose memory the CPU
+//                shares, about the same as nbody_gpu each step)
 //     uniform    one constant acceleration (g near the ground): n
 //     (later)    Barnes-Hut, n log n with an error you set
 //
@@ -42,6 +45,7 @@
 #import std/vec
 #import std/math
 #import std/thread
+#import std/type
 #import std/gpu
 #import std/mem
 
@@ -89,14 +93,13 @@ static {
         double G, eps2;
     };
 
-    // nbody_gpu's item i (GPU code): its pull from every body, tile by
-    // tile through the group's memory (each body read once a group, not
-    // once an item). Items past the bodies (the last group's) load, wait
-    // and write nothing; a body's pull on itself, and a padding one's (no
-    // mass), add nothing. k: G and soft^2 (as numbers of P's type); d: how
-    // many numbers a point has.
-    [P, M] void pull_tiled(size_t i, size_t li, const P x[..], const M m[..], P a[..], P k, int d, P tx[..],
-                           M tm[..]) {
+    // Body i's pull from every body (GPU code), tile by tile through the
+    // group's memory (tx, tm: each body read once a group, not once an
+    // item). Items past the bodies (the last group's) load and wait too; a
+    // body's pull on itself, and a padding one's (no mass), add nothing.
+    // k: G and soft^2 (numbers of P's type). (A helper that waits: called
+    // by every item of the group.)
+    [P, M] P tiled_pull(size_t i, size_t li, const P x[..], const M m[..], P k, P tx[..], M tm[..]) {
         size_t n = x.len;
         P me = x[i < n ? i : 0], acc = {};
         for (size_t t = 0; t < n; t += tx.len) {
@@ -106,15 +109,55 @@ static {
             gpu.wait_group();
             for (size_t c = 0; c < tx.len; c++) {
                 P e = tx[c] - me;
-                P q = e * e;
-                for (int s = 1; s < d; s++) q[0] += q[s];
+                P q = e;
+                // (a dot product: GLSL's dot; a loop over q[s] with s not
+                // known when compiling made the GPU keep q in memory)
+                if (type.kind(e, struct)) q[0] = e @ e;
                 q[0] += k[1];
                 q[0] = q[0] > 0 ? tm[c] / (q[0] * math.sqrt(q[0])) : 0;
                 acc += e * q[0];
             }
             gpu.wait_group();
         }
-        if (i < n) a[i] += acc * k[0];
+        return acc * k[0];
+    }
+
+    // nbody_gpu's item i: the pull added to a[i] (set: a[i] is the pull).
+    [P, M] void pull_tiled(size_t i, size_t li, const P x[..], const M m[..], P a[..], P k, int set, P tx[..],
+                           M tm[..]) {
+        P p = tiled_pull(i, li, x, m, k, tx, tm);
+        if (i < x.len) a[i] = set ? p : a[i] + p;
+    }
+
+    // GpuNbody's Verlet step, as GPU code: half a kick and the drift
+    // (h: dt / 2 and dt, numbers of P's type), then the pull, then the
+    // other half kick.
+    [P] void kick_drift(size_t i, P x[..], P v[..], const P a[..], P h) {
+        v[i] += a[i] * h[0];
+        x[i] += v[i] * h[1];
+    }
+
+    // the pull at the new x, then the second half kick
+    [P, M] void pull_kick(size_t i, size_t li, const P x[..], const M m[..], P a[..], P v[..], P k, P h,
+                          P tx[..], M tm[..]) {
+        P p = tiled_pull(i, li, x, m, k, tx, tm);
+        if (i < x.len) {
+            a[i] = p;
+            v[i] += p * h[0];
+        }
+    }
+
+    enum { BATCH_STEPS = 16 };              // GpuNbody: steps sent at once
+
+    [P] P gravity_k(double G, double soft) {
+        P k = {};
+        k[0] = G;
+        k[1] = soft * soft;
+        return k;
+    }
+
+    size_t groups_of(size_t n) {
+        return (n + 127) / 128 * 128;        // (whole groups of 128, the size every GPU has: each waits)
     }
 
     [P, M] void run_job([P, M]Job *j) {
@@ -167,10 +210,7 @@ static {
 [P, M] bool nbody_gpu(P a[..], const P x[..], const M m[..], double G = 1, double soft = 0) {
     size_t n = x.len;
     if (!n) return true;
-    P k = {};
-    k[0] = G;
-    k[1] = soft * soft;
-    int d = dims(&k);
+    P k = gravity_k(G, soft);
     M *ones = NULL;                          // (no masses: each 1)
     defer mem.free(ones);
     const M mass[..] = m;
@@ -180,8 +220,117 @@ static {
         for (size_t i = 0; i < n; i++) ones[i] = 1;
         mass = ones[0..n];
     }
-    size_t items = (n + 127) / 128 * 128;    // (whole groups of 128, the size every GPU has: each waits)
-    return gpu.run(items, [P, M]pull_tiled, {gpu.INDEX, gpu.LOCAL, x, mass, a, k, d, gpu.GROUP_MEM, gpu.GROUP_MEM}, 128);
+    return gpu.run(groups_of(n), [P, M]pull_tiled, {gpu.INDEX, gpu.LOCAL, x, mass, a, k, 0, gpu.GROUP_MEM,
+                                                    gpu.GROUP_MEM}, 128);
+}
+
+// N-body kept on the GPU for many steps (Verlet there: nothing copied
+// between steps; nbody_gpu sends the bodies each call):
+//
+//     [vec.vec3, float]particles.GpuNbody g = {};
+//     defer g.free();
+//     if (g.start(x, v, m, G, soft)) {        // x, v, m stored on the GPU
+//         g.steps(100, dt);                  // 100 Verlet steps there
+//         g.load();                          // x and v back here
+//     }                                      // (false: no GPU: gpu.why())
+//
+// Between start and load, x and v here are old. Changed here: g.store()
+// sends them again. x, v and m must stay where they are (the GPU's copies
+// are found by them) until g.free().
+[P, M] struct GpuNbody {
+    P[..] x, v;                  // the caller's (kept on the GPU)
+    const M[..] m;               // its masses, or ones
+    [M]list.List ones;           // (no masses: each 1)
+    [P]list.List a;              // the accelerations (on the GPU)
+    gpu.Batch one, many;         // one Verlet step, BATCH_STEPS of them (for dt)
+    double G, soft, dt;
+    bool kept;
+};
+
+// Frees the GPU's copies (x and v here as the last load left them).
+[P, M] void free([P, M]GpuNbody *g) {
+    if (g.kept) {
+        gpu.drop(g.x);
+        gpu.drop(g.v);
+        gpu.drop(g.m);
+        gpu.drop(g.a);
+        g.kept = false;
+    }
+    g.one.free();
+    g.many.free();
+    g.ones.free();
+    g.a.free();
+    g.dt = 0;
+}
+
+// Keeps bodies x, v (masses m; empty: each 1) on the GPU, their
+// accelerations made there. false if it can't (gpu.why()).
+[P, M] bool start([P, M]GpuNbody *g, P x[..], P v[..], const M m[..], double G = 1, double soft = 0) {
+    g.free();
+    size_t n = x.len;
+    if (!n || v.len != n || (m.len && m.len != n)) return false;
+    g.x = x;
+    g.v = v;
+    g.G = G;
+    g.soft = soft;
+    g.m = m;
+    if (!m.len) {
+        g.ones.resize(n);
+        for (size_t i = 0; i < n; i++) g.ones[i] = 1;
+        g.m = g.ones;
+    }
+    g.a.resize(n);
+    clear(g.a);
+    if (!gpu.store(g.x) || !gpu.store(g.v) || !gpu.store(g.m) || !gpu.store(g.a)) {
+        g.kept = true;                       // (dropped: what was stored)
+        g.free();
+        return false;
+    }
+    g.kept = true;
+    P k = gravity_k(G, soft);
+    return gpu.run(groups_of(n), [P, M]pull_tiled, {gpu.INDEX, gpu.LOCAL, g.x, g.m, g.a, k, 1,
+                                                    gpu.GROUP_MEM, gpu.GROUP_MEM}, 128);
+}
+
+// count Verlet steps of dt, on the GPU (BATCH_STEPS sent at once). false
+// if it can't (gpu.why()).
+[P, M] bool steps([P, M]GpuNbody *g, int count, double dt) {
+    if (!g.kept) return false;
+    size_t n = g.x.len;
+    if (dt != g.dt) {                        // (a batch's values are taken when made)
+        g.one.free();
+        g.many.free();
+        g.dt = dt;
+        P h = {}, k = gravity_k(g.G, g.soft);
+        h[0] = dt / 2;
+        h[1] = dt;
+        for (int s = 0; s < 1 + BATCH_STEPS; s++) {
+            gpu.Batch *b = s ? &g.many : &g.one;
+            b.add(n, [P]kick_drift, {gpu.INDEX, g.x, g.v, g.a, h});
+            b.add(groups_of(n), [P, M]pull_kick, {gpu.INDEX, gpu.LOCAL, g.x, g.m, g.a, g.v, k, h,
+                                                  gpu.GROUP_MEM, gpu.GROUP_MEM}, 128);
+        }
+    }
+    for (int s = 0; s < count;) {
+        gpu.Batch *b = count - s >= BATCH_STEPS ? &g.many : &g.one;
+        if (!b.submit() || !b.wait()) return false;
+        s += b == &g.many ? BATCH_STEPS : 1;
+    }
+    return true;
+}
+
+// x and v back from the GPU (they stay kept there too).
+[P, M] bool load([P, M]GpuNbody *g) {
+    return g.kept && gpu.load(g.x) && gpu.load(g.v);
+}
+
+// x and v changed here: sent to the GPU again (the accelerations made
+// again there).
+[P, M] bool store([P, M]GpuNbody *g) {
+    if (!g.kept || !gpu.store(g.x) || !gpu.store(g.v)) return false;
+    P k = gravity_k(g.G, g.soft);
+    return gpu.run(groups_of(g.x.len), [P, M]pull_tiled, {gpu.INDEX, gpu.LOCAL, g.x, g.m, g.a, k, 1,
+                                                          gpu.GROUP_MEM, gpu.GROUP_MEM}, 128);
 }
 
 // Adds the springs' forces (per unit mass: on body i, F / m[i]): k

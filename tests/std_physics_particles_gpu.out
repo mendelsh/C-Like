@@ -2,3 +2,6 @@
 soft 0, each mass 1, added to: the same
 2D: the same
 one body: ran (0 0 0), none: fine
+kept, 37 steps: the same
+moved, stored, another dt: the same
+lengths that don't fit: refused
