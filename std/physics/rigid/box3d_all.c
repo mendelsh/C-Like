@@ -76,7 +76,6 @@
 #include "src/sensor.c"
 #include "src/shape.c"
 #include "src/simd.c"
-#include "src/solver.c"
 #include "src/sphere.c"
 #include "src/spherical_joint.c"
 #include "src/table.c"
