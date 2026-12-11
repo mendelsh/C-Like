@@ -1,0 +1,151 @@
+// strict
+// std/physics/particles with std/ode, against physics known exactly:
+// two equal masses on a circular orbit (period 2 pi / sqrt(2)), a cluster
+// keeping its momentum and (Verlet) its energy, threads giving the same
+// accelerations bit for bit, a spring's period (omega^2 = k (m1 + m2) /
+// (m1 m2)) and damping only taking energy, drag's terminal speed g / k,
+// the measures by hand.
+#include <stdio.h>
+#include <string.h>
+#import std/physics/particles
+#import std/ode
+#import std/vec
+#import std/math
+#import std/random
+
+typedef [double]vec.vec3 dvec3;
+
+struct Sky { double[..] m; double G, soft; int threads; };
+
+void gravity(Sky *s, double t, const dvec3 x[..], const dvec3 v[..], dvec3 a[..]) {
+    (void)t, (void)v;
+    particles.clear(a);
+    particles.nbody(a, x, s.m, s.G, s.soft, s.threads);
+}
+
+struct Ends { particles.Spring[..] s; double[..] m; };
+
+void pull(Ends *e, double t, const dvec3 x[..], const dvec3 v[..], dvec3 a[..]) {
+    (void)t;
+    particles.clear(a);
+    particles.springs(a, x, v, e.m, e.s);
+}
+
+struct Air { vec.vec3 g; double k; };
+
+void fall(Air *air, float t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec3 a[..]) {
+    (void)t, (void)x;
+    particles.clear(a);
+    particles.uniform(a, air.g);
+    particles.drag(a, v, air.k);
+}
+
+double dist(dvec3 a, dvec3 b) {
+    dvec3 e = a - b;
+    return math.sqrt(e @ e);
+}
+
+int main(void) {
+    // two masses of 1, 1 apart, G = 1: a circle, omega^2 = G (m1 + m2) / r^3 = 2
+    double[] m2 = {1, 1};
+    Sky two = {m2, 1, 0, 1};
+    dvec3[2] x = {{{-0.5, 0, 0}}, {{0.5, 0, 0}}};
+    double w = math.sqrt(2.0);
+    dvec3[2] v = {{{0, -0.5 * w, 0}}, {{0, 0.5 * w, 0}}};
+    double e0 = particles.kinetic(v, m2) + particles.potential(x, m2);
+    double period = 2 * math.PI_D / w, dt = period / 500;
+    [dvec3]ode.Work wk = {};
+    defer wk.free();
+    double worst = 0;
+    for (int k = 0; k < 5000; k++) {
+        ode.yoshida4(&wk, &two, gravity, x, v, k * dt, dt);
+        double off = math.abs(dist(x[0], x[1]) - 1);
+        if (off > worst) worst = off;
+    }
+    double e1 = particles.kinetic(v, m2) + particles.potential(x, m2);
+    // (Yoshida's 4th order at 500 steps a turn: ~(2 pi / 500)^4 a turn)
+    printf("orbit: 10 turns, distance within %s, back at the start: %s, energy kept: %s\n",
+           worst < 1e-7 ? "1e-7" : "MORE", dist(x[0], (dvec3){{-0.5, 0, 0}}) < 1e-5 ? "yes" : "no",
+           math.abs(e1 - e0) < 1e-12 ? "yes" : "no");
+
+    // a cluster: 100 bodies, softened; momentum stays 0, energy close
+    random.Rand rnd = random.seeded(3);
+    dvec3[100] cx, cv;
+    double[100] cm;
+    for (size_t i = 0; i < 100; i++) {
+        cx[i] = (dvec3){{rnd.f64() * 2 - 1, rnd.f64() * 2 - 1, rnd.f64() * 2 - 1}};
+        cv[i] = (dvec3){{rnd.f64() * 0.2 - 0.1, rnd.f64() * 0.2 - 0.1, rnd.f64() * 0.2 - 0.1}};
+        cm[i] = 0.5 + rnd.f64();
+    }
+    dvec3 p0 = particles.momentum(cv, cm);
+    double total = 0;
+    for (size_t i = 0; i < 100; i++) total += cm[i];
+    for (size_t i = 0; i < 100; i++) cv[i] -= p0 * (1 / total);   // (at rest as a whole)
+    Sky sky = {cm, 0.001, 0.05, 1};
+    double c0 = particles.kinetic(cv, cm) + particles.potential(cx, cm, 0.001, 0.05);
+    [dvec3]ode.Work cw = {};
+    defer cw.free();
+    for (int k = 0; k < 500; k++) ode.verlet(&cw, &sky, gravity, cx, cv, k * 0.01, 0.01);
+    dvec3 p1 = particles.momentum(cv, cm);
+    double c1 = particles.kinetic(cv, cm) + particles.potential(cx, cm, 0.001, 0.05);
+    printf("cluster: momentum stays 0: %s, energy within 0.1%%: %s\n", p1 @ p1 < 1e-24 ? "yes" : "no",
+           math.abs((c1 - c0) / c0) < 1e-3 ? "yes" : "no");
+
+    // threads: the same accelerations, bit for bit
+    dvec3[100] a1, a4;
+    particles.clear(a1);
+    particles.clear(a4);
+    particles.nbody(a1, cx, cm, 0.001, 0.05, 1);
+    particles.nbody(a4, cx, cm, 0.001, 0.05, 4);
+    printf("threads: %s\n", memcmp(a1, a4, sizeof a1) == 0 ? "the same" : "DIFFERENT");
+
+    // a spring: masses 1 and 3, k = 12: omega = sqrt(12 * 4 / 3) = 4
+    double[] sm = {1, 3};
+    particles.Spring[] one = {{0, 1, 1, 12, 0}};
+    Ends ends = {one, sm};
+    dvec3[2] sx = {{{0, 0, 0}}, {{1.5, 0, 0}}}, sv = {};
+    double sp = 2 * math.PI_D / 4, sdt = sp / 1000;
+    [dvec3]ode.Work sw = {};
+    defer sw.free();
+    for (int k = 0; k < 1000; k++) ode.yoshida4(&sw, &ends, pull, sx, sv, k * sdt, sdt);
+    printf("spring: back at 1.5 after pi / 2: %s, center kept: %s\n",
+           math.abs(dist(sx[0], sx[1]) - 1.5) < 1e-9 ? "yes" : "no",
+           dist(particles.center(sx, sm), (dvec3){{1.5 * 3 / 4, 0, 0}}) < 1e-12 ? "yes" : "no");
+    // damped: the energy (moving, and the spring's k stretch^2 / 2) only goes down
+    one[0].damp = 0.5;
+    sx[0] = (dvec3){{0, 0, 0}};
+    sx[1] = (dvec3){{1.5, 0, 0}};
+    sv[0] = sv[1] = (dvec3){{0, 0, 0}};
+    sw.forget();
+    bool down = true;
+    double last = 1e30, first = 0;
+    for (int k = 0; k < 4000; k++) {
+        ode.verlet(&sw, &ends, pull, sx, sv, k * sdt, sdt);
+        double stretch = dist(sx[0], sx[1]) - 1;
+        double en = particles.kinetic(sv, sm) + 12 * stretch * stretch / 2;
+        if (k == 0) first = en;
+        if (en > last + 1e-12) down = false;
+        last = en;
+    }
+    printf("damped spring: energy only down: %s, most of it gone: %s\n", down ? "yes" : "no",
+           last < first / 10 ? "yes" : "no");
+
+    // drag under gravity: the terminal speed is g / k (float vectors)
+    Air air = {{{0, -9.81f, 0}}, 2};
+    vec.vec3[1] fx = {{{0, 100, 0}}}, fv = {{{0, 0, 0}}};
+    [vec.vec3]ode.Work fw = {};
+    defer fw.free();
+    for (int k = 0; k < 1000; k++) ode.verlet(&fw, &air, fall, fx, fv, k * 0.01f, 0.01f);
+    printf("drag: terminal speed %.3f (g / k = %.3f)\n", fv[0].y, -9.81 / 2);
+
+    // the measures by hand: two bodies
+    dvec3[] hx = {{{0, 0, 0}}, {{3, 4, 0}}}, hv = {{{1, 0, 0}}, {{0, 2, 0}}};
+    double[] hm = {2, 1};
+    dvec3 c = particles.center(hx, hm), p = particles.momentum(hv, hm);
+    printf("measures: center (%g, %g), momentum (%g, %g), kinetic %g, potential %g\n", c.x, c.y, p.x, p.y,
+           particles.kinetic(hv, hm), particles.potential(hx, hm, 10));
+    // no masses given: each 1
+    double[..] none = {};
+    printf("unit masses: kinetic %g\n", particles.kinetic(hv, none));
+    return 0;
+}

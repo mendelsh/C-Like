@@ -95,19 +95,19 @@ static {
     // generic's copy, see NEXT)
     #define SIGN(x) ((x) > 0 ? 1 : (x) < 0 ? -1 : 0)
     #macro VEC_MAP(name, f)
-        [n, T] [n, T]vec name([n, T]vec a) {
+        [n, T] inline [n, T]vec name([n, T]vec a) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i]);
             return r;
         }
     #endmacro
     #macro VEC_MAP2(name, f)
-        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) {
+        [n, T] inline [n, T]vec name([n, T]vec a, [n, T]vec b) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i], b.at[i]);
             return r;
         }
-        [n, T] [n, T]vec name##_n([n, T]vec a, T s) {
+        [n, T] inline [n, T]vec name##_n([n, T]vec a, T s) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = (T)f(a.at[i], s);
             return r;
@@ -128,26 +128,26 @@ static {
     // a op b, a op s, s op a, a op= b, a op= s for vectors: name, name_n,
     // n_name, name_set, name_n_set
     #macro VEC_OP(name, op)
-        [n, T] [n, T]vec name([n, T]vec a, [n, T]vec b) {
+        [n, T] inline [n, T]vec name([n, T]vec a, [n, T]vec b) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i];
             return r;
         }
-        [n, T] [n, T]vec name##_n([n, T]vec a, T s) {
+        [n, T] inline [n, T]vec name##_n([n, T]vec a, T s) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = a.at[i] op s;
             return r;
         }
-        [n, T] [n, T]vec n_##name(T s, [n, T]vec a) {
+        [n, T] inline [n, T]vec n_##name(T s, [n, T]vec a) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = s op a.at[i];
             return r;
         }
-        [n, T] [n, T]vec name##_set([n, T]vec *a, [n, T]vec b) {
+        [n, T] inline [n, T]vec name##_set([n, T]vec *a, [n, T]vec b) {
             for (int i = 0; i < n; i++) a.at[i] op##= b.at[i];
             return *a;
         }
-        [n, T] [n, T]vec name##_n_set([n, T]vec *a, T s) {
+        [n, T] inline [n, T]vec name##_n_set([n, T]vec *a, T s) {
             for (int i = 0; i < n; i++) a.at[i] op##= s;
             return *a;
         }
@@ -155,26 +155,26 @@ static {
 
     // the same for matrices, column by column: mat_name, ...
     #macro MAT_OP(name, op)
-        [c, r, T] [c, r, T]mat mat_##name([c, r, T]mat a, [c, r, T]mat b) {
+        [c, r, T] inline [c, r, T]mat mat_##name([c, r, T]mat a, [c, r, T]mat b) {
             [c, r, T]mat m;
             for (int i = 0; i < c; i++) m.col[i] = name(a.col[i], b.col[i]);
             return m;
         }
-        [c, r, T] [c, r, T]mat mat_##name##_n([c, r, T]mat a, T s) {
+        [c, r, T] inline [c, r, T]mat mat_##name##_n([c, r, T]mat a, T s) {
             [c, r, T]mat m;
             for (int i = 0; i < c; i++) m.col[i] = name##_n(a.col[i], s);
             return m;
         }
-        [c, r, T] [c, r, T]mat mat_n_##name(T s, [c, r, T]mat a) {
+        [c, r, T] inline [c, r, T]mat mat_n_##name(T s, [c, r, T]mat a) {
             [c, r, T]mat m;
             for (int i = 0; i < c; i++) m.col[i] = n_##name(s, a.col[i]);
             return m;
         }
-        [c, r, T] [c, r, T]mat mat_##name##_set([c, r, T]mat *a, [c, r, T]mat b) {
+        [c, r, T] inline [c, r, T]mat mat_##name##_set([c, r, T]mat *a, [c, r, T]mat b) {
             for (int i = 0; i < c; i++) name##_set(&a.col[i], b.col[i]);
             return *a;
         }
-        [c, r, T] [c, r, T]mat mat_##name##_n_set([c, r, T]mat *a, T s) {
+        [c, r, T] inline [c, r, T]mat mat_##name##_n_set([c, r, T]mat *a, T s) {
             for (int i = 0; i < c; i++) name##_n_set(&a.col[i], s);
             return *a;
         }
@@ -183,12 +183,12 @@ static {
     // v ^^ k for a power written out (k's own function: its ^^ sees the
     // number, so ^^'s table gives the exact form)
     #macro POWER_K(s, k)
-        [n, T] [n, T]vec power_##s([n, T]vec a) {
+        [n, T] inline [n, T]vec power_##s([n, T]vec a) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = a.at[i] ^^ k;
             return r;
         }
-        [n, T] [n, T]vec power_##s##_set([n, T]vec *a) {
+        [n, T] inline [n, T]vec power_##s##_set([n, T]vec *a) {
             for (int i = 0; i < n; i++) a.at[i] = a.at[i] ^^ k;
             return *a;
         }
@@ -197,7 +197,7 @@ static {
 
     // -a, ~a
     #macro VEC_UNARY(name, op)
-        [n, T] [n, T]vec name([n, T]vec a) {
+        [n, T] inline [n, T]vec name([n, T]vec a) {
             [n, T]vec r;
             for (int i = 0; i < n; i++) r.at[i] = op a.at[i];
             return r;
@@ -207,36 +207,36 @@ static {
     // v.xy op= q (and v.xyz, v.xyzw): items i, j (k, l) of *v changed in
     // place, by a vector or a number (s); the new items as a vector
     #macro SWIZZLE_OP(name, op)
-        [n, T] [2, T]vec name##_put2([n, T]vec *v, int i, int j, [2, T]vec q) {
+        [n, T] inline [2, T]vec name##_put2([n, T]vec *v, int i, int j, [2, T]vec q) {
             v.at[i] op##= q.at[0];
             v.at[j] op##= q.at[1];
             return pick2(*v, i, j);
         }
-        [n, T] [3, T]vec name##_put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
+        [n, T] inline [3, T]vec name##_put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
             v.at[i] op##= q.at[0];
             v.at[j] op##= q.at[1];
             v.at[k] op##= q.at[2];
             return pick3(*v, i, j, k);
         }
-        [n, T] [4, T]vec name##_put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
+        [n, T] inline [4, T]vec name##_put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
             v.at[i] op##= q.at[0];
             v.at[j] op##= q.at[1];
             v.at[k] op##= q.at[2];
             v.at[l] op##= q.at[3];
             return pick4(*v, i, j, k, l);
         }
-        [n, T] [2, T]vec name##_put2_n([n, T]vec *v, int i, int j, T s) {
+        [n, T] inline [2, T]vec name##_put2_n([n, T]vec *v, int i, int j, T s) {
             v.at[i] op##= s;
             v.at[j] op##= s;
             return pick2(*v, i, j);
         }
-        [n, T] [3, T]vec name##_put3_n([n, T]vec *v, int i, int j, int k, T s) {
+        [n, T] inline [3, T]vec name##_put3_n([n, T]vec *v, int i, int j, int k, T s) {
             v.at[i] op##= s;
             v.at[j] op##= s;
             v.at[k] op##= s;
             return pick3(*v, i, j, k);
         }
-        [n, T] [4, T]vec name##_put4_n([n, T]vec *v, int i, int j, int k, int l, T s) {
+        [n, T] inline [4, T]vec name##_put4_n([n, T]vec *v, int i, int j, int k, int l, T s) {
             v.at[i] op##= s;
             v.at[j] op##= s;
             v.at[k] op##= s;
@@ -247,7 +247,7 @@ static {
 
     // a < b ... item by item into a bvec
     #macro VEC_COMPARE(name, op)
-        [n, T] [n, bool]vec name([n, T]vec a, [n, T]vec b) {
+        [n, T] inline [n, bool]vec name([n, T]vec a, [n, T]vec b) {
             [n, bool]vec r;
             for (int i = 0; i < n; i++) r.at[i] = a.at[i] op b.at[i];
             return r;
@@ -280,7 +280,7 @@ POWERS(POWER_K)
 /// product).
 ARITH(MAT_OP)
 
-[c, r, T] [c, r, T]mat mat_neg([c, r, T]mat a) {
+[c, r, T] inline [c, r, T]mat mat_neg([c, r, T]mat a) {
     [c, r, T]mat m;
     for (int i = 0; i < c; i++) m.col[i] = neg(a.col[i]);
     return m;
@@ -292,60 +292,60 @@ ARITH(MAT_OP)
 /// greater_eq, equal, not_equal. any, all, none: of a bvec.
 COMPARE(VEC_COMPARE)
 
-[n] bool any([n, bool]vec b) {
+[n] inline bool any([n, bool]vec b) {
     for (int i = 0; i < n; i++) {
         if (b.at[i]) return true;
     }
     return false;
 }
 
-[n] bool all([n, bool]vec b) {
+[n] inline bool all([n, bool]vec b) {
     for (int i = 0; i < n; i++) {
         if (!b.at[i]) return false;
     }
     return true;
 }
 
-[n] bool none([n, bool]vec b) {
+[n] inline bool none([n, bool]vec b) {
     return !any(b);
 }
 
 /// a == b: every item the same (what == and != are written as).
-[n, T] bool same([n, T]vec a, [n, T]vec b) {
+[n, T] inline bool same([n, T]vec a, [n, T]vec b) {
     for (int i = 0; i < n; i++) {
         if (a.at[i] != b.at[i]) return false;
     }
     return true;
 }
 
-[n, T] bool differs([n, T]vec a, [n, T]vec b) {
+[n, T] inline bool differs([n, T]vec a, [n, T]vec b) {
     return !same(a, b);
 }
 
-[c, r, T] bool mat_same([c, r, T]mat a, [c, r, T]mat b) {
+[c, r, T] inline bool mat_same([c, r, T]mat a, [c, r, T]mat b) {
     for (int i = 0; i < c; i++) {
         if (!same(a.col[i], b.col[i])) return false;
     }
     return true;
 }
 
-[c, r, T] bool mat_differs([c, r, T]mat a, [c, r, T]mat b) {
+[c, r, T] inline bool mat_differs([c, r, T]mat a, [c, r, T]mat b) {
     return !mat_same(a, b);
 }
 
 /// Items i, j (k, l) of v as a new vector: what v.yx, v.zyx and v.xxyy
 /// are written as (pick2(v, 1, 0), ...).
-[n, T] [2, T]vec pick2([n, T]vec v, int i, int j) {
+[n, T] inline [2, T]vec pick2([n, T]vec v, int i, int j) {
     [2, T]vec r = {{v.at[i], v.at[j]}};
     return r;
 }
 
-[n, T] [3, T]vec pick3([n, T]vec v, int i, int j, int k) {
+[n, T] inline [3, T]vec pick3([n, T]vec v, int i, int j, int k) {
     [3, T]vec r = {{v.at[i], v.at[j], v.at[k]}};
     return r;
 }
 
-[n, T] [4, T]vec pick4([n, T]vec v, int i, int j, int k, int l) {
+[n, T] inline [4, T]vec pick4([n, T]vec v, int i, int j, int k, int l) {
     [4, T]vec r = {{v.at[i], v.at[j], v.at[k], v.at[l]}};
     return r;
 }
@@ -354,20 +354,20 @@ COMPARE(VEC_COMPARE)
 /// back (put2(&v, 1, 0, q), ...). v.zx += q is add_put2(&v, 2, 0, q),
 /// v.xy *= 2 mul_put2_n(&v, 0, 1, 2), and so on for every operator of
 /// add_set ... (the letters must all differ).
-[n, T] [2, T]vec put2([n, T]vec *v, int i, int j, [2, T]vec q) {
+[n, T] inline [2, T]vec put2([n, T]vec *v, int i, int j, [2, T]vec q) {
     v.at[i] = q.at[0];
     v.at[j] = q.at[1];
     return q;
 }
 
-[n, T] [3, T]vec put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
+[n, T] inline [3, T]vec put3([n, T]vec *v, int i, int j, int k, [3, T]vec q) {
     v.at[i] = q.at[0];
     v.at[j] = q.at[1];
     v.at[k] = q.at[2];
     return q;
 }
 
-[n, T] [4, T]vec put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
+[n, T] inline [4, T]vec put4([n, T]vec *v, int i, int j, int k, int l, [4, T]vec q) {
     v.at[i] = q.at[0];
     v.at[j] = q.at[1];
     v.at[k] = q.at[2];
@@ -379,14 +379,14 @@ ARITH(SWIZZLE_OP)
 WHOLE(SWIZZLE_OP)
 
 /// The dot product (a @ b): a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
-[n, T] T dot([n, T]vec a, [n, T]vec b) {
+[n, T] inline T dot([n, T]vec a, [n, T]vec b) {
     T r = 0;
     for (int i = 0; i < n; i++) r += a.at[i] * b.at[i];
     return r;
 }
 
 /// The cross product of two 3-item vectors: at right angles to both.
-[T] [3, T]vec cross([3, T]vec a, [3, T]vec b) {
+[T] inline [3, T]vec cross([3, T]vec a, [3, T]vec b) {
     [3, T]vec r;
     r.at[0] = a.at[1] * b.at[2] - a.at[2] * b.at[1];
     r.at[1] = a.at[2] * b.at[0] - a.at[0] * b.at[2];
@@ -395,17 +395,17 @@ WHOLE(SWIZZLE_OP)
 }
 
 /// How long a is: sqrt(dot(a, a)).
-[n, T] T length([n, T]vec a) {
+[n, T] inline T length([n, T]vec a) {
     return (T)math.sqrt(dot(a, a));
 }
 
 /// How far apart a and b are: length(b - a).
-[n, T] T distance([n, T]vec a, [n, T]vec b) {
+[n, T] inline T distance([n, T]vec a, [n, T]vec b) {
     return length(sub(b, a));
 }
 
 /// a made 1 long, the same way (a zero vector gives NaNs, as in GLSL).
-[n, T] [n, T]vec normalize([n, T]vec a) {
+[n, T] inline [n, T]vec normalize([n, T]vec a) {
     return mul_n(a, 1 / length(a));
 }
 
@@ -423,20 +423,20 @@ VEC_MAP(sign, SIGN)
 VEC_MAP2(min, math.min)
 VEC_MAP2(max, math.max)
 
-[n, T] [n, T]vec fract([n, T]vec a) {
+[n, T] inline [n, T]vec fract([n, T]vec a) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = a.at[i] - (T)math.floor(a.at[i]);
     return r;
 }
 
 /// Each item kept from lo to hi (numbers; clamp_v: vectors).
-[n, T] [n, T]vec clamp([n, T]vec a, T lo, T hi) {
+[n, T] inline [n, T]vec clamp([n, T]vec a, T lo, T hi) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = (T)math.min(math.max(a.at[i], lo), hi);
     return r;
 }
 
-[n, T] [n, T]vec clamp_v([n, T]vec a, [n, T]vec lo, [n, T]vec hi) {
+[n, T] inline [n, T]vec clamp_v([n, T]vec a, [n, T]vec lo, [n, T]vec hi) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = (T)math.min(math.max(a.at[i], lo.at[i]), hi.at[i]);
     return r;
@@ -444,20 +444,20 @@ VEC_MAP2(max, math.max)
 
 /// 0 where an item is below edge, else 1 (a number; step_v: a vector of
 /// edges). GLSL's order: the edge first.
-[n, T] [n, T]vec step(T edge, [n, T]vec a) {
+[n, T] inline [n, T]vec step(T edge, [n, T]vec a) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = a.at[i] < edge ? 0 : 1;
     return r;
 }
 
-[n, T] [n, T]vec step_v([n, T]vec edge, [n, T]vec a) {
+[n, T] inline [n, T]vec step_v([n, T]vec edge, [n, T]vec a) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = a.at[i] < edge.at[i] ? 0 : 1;
     return r;
 }
 
 /// 0 below e0, 1 above e1, a smooth curve between (t * t * (3 - 2 t)).
-[n, T] [n, T]vec smoothstep(T e0, T e1, [n, T]vec a) {
+[n, T] inline [n, T]vec smoothstep(T e0, T e1, [n, T]vec a) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) {
         T t = (a.at[i] - e0) / (e1 - e0);
@@ -469,7 +469,7 @@ VEC_MAP2(max, math.max)
 
 /// Where c's item is true a's item, else b's (c ? a : b item by item;
 /// c a bvec, from less(...) and the others).
-[n, T] [n, T]vec select([n, bool]vec c, [n, T]vec a, [n, T]vec b) {
+[n, T] inline [n, T]vec select([n, bool]vec c, [n, T]vec a, [n, T]vec b) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = c.at[i] ? a.at[i] : b.at[i];
     return r;
@@ -477,7 +477,7 @@ VEC_MAP2(max, math.max)
 
 /// The direction d bounced off a surface with normal nrm (nrm 1 long):
 /// d - 2 dot(nrm, d) nrm.
-[n, T] [n, T]vec reflect([n, T]vec d, [n, T]vec nrm) {
+[n, T] inline [n, T]vec reflect([n, T]vec d, [n, T]vec nrm) {
     T k = 2 * dot(nrm, d);
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = d.at[i] - k * nrm.at[i];
@@ -487,7 +487,7 @@ VEC_MAP2(max, math.max)
 /// The direction d bent through a surface with normal nrm (both 1 long),
 /// eta the ratio of the two indices of refraction; all 0 when it bounces
 /// back instead (total internal reflection), as in GLSL.
-[n, T] [n, T]vec refract([n, T]vec d, [n, T]vec nrm, T eta) {
+[n, T] inline [n, T]vec refract([n, T]vec d, [n, T]vec nrm, T eta) {
     T c = dot(nrm, d);
     T k = 1 - eta * eta * (1 - c * c);
     [n, T]vec r = {};
@@ -498,7 +498,7 @@ VEC_MAP2(max, math.max)
 }
 
 /// From a (t = 0) to b (t = 1): a + (b - a) * t.
-[n, T] [n, T]vec mix([n, T]vec a, [n, T]vec b, T t) {
+[n, T] inline [n, T]vec mix([n, T]vec a, [n, T]vec b, T t) {
     [n, T]vec r;
     for (int i = 0; i < n; i++) r.at[i] = a.at[i] + (b.at[i] - a.at[i]) * t;
     return r;
@@ -509,7 +509,7 @@ VEC_MAP2(max, math.max)
 
 /// a @ v: the matrix times a column vector (v's items times a's columns,
 /// added): v moved by the transform a. v has c items, the result r.
-[c, r, T] [r, T]vec mat_vec([c, r, T]mat a, [c, T]vec v) {
+[c, r, T] inline [r, T]vec mat_vec([c, r, T]mat a, [c, T]vec v) {
     [r, T]vec out;
     for (int j = 0; j < r; j++) {
         T s = 0;
@@ -521,7 +521,7 @@ VEC_MAP2(max, math.max)
 
 /// v @ a: a row vector times the matrix (v with each column: dot). v has
 /// r items, the result c.
-[c, r, T] [c, T]vec vec_mat([r, T]vec v, [c, r, T]mat a) {
+[c, r, T] inline [c, T]vec vec_mat([r, T]vec v, [c, r, T]mat a) {
     [c, T]vec out;
     for (int i = 0; i < c; i++) out.at[i] = dot(v, a.col[i]);
     return out;
@@ -529,20 +529,20 @@ VEC_MAP2(max, math.max)
 
 /// a @ b: the matrix product (as transforms: b first, then a). a has k
 /// columns, b k rows.
-[k, r, c, T] [c, r, T]mat mat_product([k, r, T]mat a, [c, k, T]mat b) {
+[k, r, c, T] inline [c, r, T]mat mat_product([k, r, T]mat a, [c, k, T]mat b) {
     [c, r, T]mat out;
     for (int i = 0; i < c; i++) out.col[i] = mat_vec(a, b.col[i]);
     return out;
 }
 
 /// a @= b (a square).
-[n, T] [n, n, T]mat mat_product_set([n, n, T]mat *a, [n, n, T]mat b) {
+[n, T] inline [n, n, T]mat mat_product_set([n, n, T]mat *a, [n, n, T]mat b) {
     *a = mat_product(*a, b);
     return *a;
 }
 
 /// Rows become columns: [c, r]mat -> [r, c]mat.
-[c, r, T] [r, c, T]mat transpose([c, r, T]mat a) {
+[c, r, T] inline [r, c, T]mat transpose([c, r, T]mat a) {
     [r, c, T]mat t;
     for (int i = 0; i < c; i++) {
         for (int j = 0; j < r; j++) t.col[j].at[i] = a.col[i].at[j];
@@ -552,7 +552,7 @@ VEC_MAP2(max, math.max)
 
 /// 1 on the diagonal, 0 elsewhere: vec.mat4 m = vec.identity(); (its
 /// size from where it goes; or [4]vec.identity()).
-[n, T = float] [n, n, T]mat identity(void) {
+[n, T = float] inline [n, n, T]mat identity(void) {
     [n, n, T]mat m;
     for (int i = 0; i < n; i++) {
         for (int j = 0; j < n; j++) m.col[i].at[j] = i == j ? 1 : 0;
@@ -729,7 +729,7 @@ VEC_MAP2(max, math.max)
 
 /// The turn of b, then of a (Hamilton's product; the order of a @ b for
 /// matrices).
-[T] [T]quat quat_mul([T]quat a, [T]quat b) {
+[T] inline [T]quat quat_mul([T]quat a, [T]quat b) {
     T ax = a.at[0], ay = a.at[1], az = a.at[2], aw = a.at[3];
     T bx = b.at[0], by = b.at[1], bz = b.at[2], bw = b.at[3];
     [T]quat q = {{aw * bx + ax * bw + ay * bz - az * by,
@@ -747,7 +747,7 @@ VEC_MAP2(max, math.max)
 }
 
 /// v turned by unit quaternion q.
-[T] [3, T]vec quat_rotate([T]quat q, [3, T]vec v) {
+[T] inline [3, T]vec quat_rotate([T]quat q, [3, T]vec v) {
     [3, T]vec u = {{q.at[0], q.at[1], q.at[2]}};
     [3, T]vec t = cross(u, v) * 2;
     return v + t * q.at[3] + cross(u, t);

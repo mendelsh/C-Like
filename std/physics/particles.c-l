@@ -1,0 +1,191 @@
+// std/physics/particles: forces on point masses, as building blocks: each
+// adds to an acceleration array, for your force function to call (then
+// std/ode steps it). The state is your arrays: positions x, velocities v,
+// masses m; points of any std/vec type (vec2, vec3, [double]vec3, ...),
+// masses of any number type.
+//
+//     #import std/physics/particles
+//
+//     void forces(World *w, double t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec3 a[..]) {
+//         particles.clear(a);
+//         particles.nbody(a, x, w.mass, w.G, w.soft);    // every body on every other
+//         particles.drag(a, v, 0.1);
+//     }
+//     ode.verlet(&wk, &world, forces, x, v, t, dt);
+//
+// Which gravity (the cost is in the name; nothing picks for you):
+//
+//     nbody      every pair, exact Newton: n^2 (split over threads at
+//                n >= 1024: threads = 0; 1: this thread). The CPU's up to
+//                ~10^4 bodies a frame, 10^5 for a slow simulation (10^4
+//                bodies: 220 ms a step on 8 cores, 780 ms on one). Exact,
+//                so for science checks; soft > 0 smooths close passes
+//                (G m / (r^2 + soft^2)^(3/2)): no blow-up, slightly
+//                different physics (galaxies, games).
+//     uniform    one constant acceleration (g near the ground): n
+//     (later)    Barnes-Hut, n log n with an error you set; on the GPU
+//
+// Others: drag (-k v), springs (Hooke's, with damping along the spring).
+// Measures, for checks (energy and momentum are kept by the physics: a
+// simulation that changes them is wrong, or its step too large):
+// kinetic, potential (nbody's, the same softening), momentum, center.
+//
+// Masses: m[i] of body i; an empty m: every mass 1. Forces are per unit
+// mass (accelerations): a spring's pull on a heavy body moves it less.
+#module particles
+
+#import std/list
+#import std/vec
+#import std/math
+#import std/thread
+
+// A spring between bodies i and j: rest length, stiffness k (force per
+// length), damping (force per speed, along the spring).
+struct Spring {
+    uint32_t i, j;
+    double rest, k, damp;
+};
+
+static {
+
+    // How many numbers a point has (3 for a vec3).
+    [P] int dims(const P *p) {
+        return (int)(sizeof *p / sizeof (*p)[0]);
+    }
+
+    [M] double mass(const M m[..], size_t i) {
+        return m.len ? (double)m[i] : 1.0;
+    }
+
+    // The pull on x[i] from bodies [from, to) (not i), as G m / (r^2 +
+    // soft^2)^(3/2) along the way to each. (The sum in the points' own
+    // number type: q[0] holds one of that type.)
+    [P, M] P pull(const P x[..], const M m[..], size_t i, size_t from, size_t to, double eps2) {
+        P xi = x[i], acc = {};
+        int d = dims(&xi);
+        for (size_t j = from; j < to; j++) {
+            if (j == i) continue;
+            P e = x[j] - xi;
+            P q = e * e;
+            for (int k = 1; k < d; k++) q[0] += q[k];
+            q[0] += eps2;
+            q[0] = (m.len ? m[j] : 1) / (q[0] * math.sqrt(q[0]));
+            acc += e * q[0];
+        }
+        return acc;
+    }
+
+    [P, M] struct Job {
+        P[..] a;
+        const P[..] x;
+        const M[..] m;
+        size_t from, to;
+        double G, eps2;
+    };
+
+    [P, M] void run_job([P, M]Job *j) {
+        for (size_t i = j.from; i < j.to; i++) j.a[i] += pull(j.x, j.m, i, 0, j.x.len, j.eps2) * j.G;
+    }
+
+}
+
+// a[i] = 0 for each.
+[P] void clear(P a[..]) {
+    P zero = {};
+    for (size_t i = 0; i < a.len; i++) a[i] = zero;
+}
+
+// Adds g to each (gravity near the ground: {0, -9.81, 0}).
+[P] void uniform(P a[..], P g) {
+    for (size_t i = 0; i < a.len; i++) a[i] += g;
+}
+
+// Adds -k v (air, water: speed lost in proportion; terminal speed g / k).
+[P] void drag(P a[..], const P v[..], double k) {
+    for (size_t i = 0; i < a.len; i++) a[i] -= v[i] * k;
+}
+
+// Adds every body's pull on every other: a[i] += G sum m[j] (x[j] - x[i])
+// / (|x[j] - x[i]|^2 + soft^2)^(3/2). n^2; threads: 0 picks (this thread
+// under 1024 bodies, else every core), 1 this thread, n that many.
+[P, M] void nbody(P a[..], const P x[..], const M m[..], double G = 1, double soft = 0, int threads = 0) {
+    size_t n = x.len;
+    double eps2 = soft * soft;
+    int k = threads > 0 ? threads : n < 1024 ? 1 : thread.cpus();
+    if (k > 64) k = 64;
+    if ((size_t)k > n) k = n ? (int)n : 1;
+    [P, M]Job jobs[64];
+    thread.Thread ts[64];
+    for (int t = 0; t < k; t++) jobs[t] = {a, x, m, n * t / k, n * (t + 1) / k, G, eps2};
+    for (int t = 1; t < k; t++) ts[t] = thread.start([P, M]run_job, &jobs[t]);
+    run_job(&jobs[0]);
+    for (int t = 1; t < k; t++) {
+        if (ts[t].ok) ts[t].join();
+        else run_job(&jobs[t]);              // (no thread: here)
+    }
+}
+
+// Adds the springs' forces (per unit mass: on body i, F / m[i]): k
+// (length - rest) along the spring, and damp times the speed at which
+// the ends part, along it too.
+[P, M] void springs(P a[..], const P x[..], const P v[..], const M m[..], const Spring s[..]) {
+    if (!x.len) return;
+    int d = dims(&x[0]);
+    for (size_t k = 0; k < s.len; k++) {
+        uint32_t i = s[k].i, j = s[k].j;
+        P e = x[j] - x[i], u = v[j] - v[i];
+        double len = 0, closing = 0;
+        for (int c = 0; c < d; c++) len += (double)e[c] * (double)e[c];
+        len = math.sqrt(len);
+        if (len == 0) continue;              // (no direction)
+        for (int c = 0; c < d; c++) closing += (double)u[c] * (double)e[c];
+        double f = (s[k].k * (len - s[k].rest) + s[k].damp * closing / len) / len;   // (e / len: the direction)
+        a[i] += e * (f / mass(m, i));
+        a[j] -= e * (f / mass(m, j));
+    }
+}
+
+// The kinetic energy: sum m |v|^2 / 2.
+[P, M] double kinetic(const P v[..], const M m[..]) {
+    double sum = 0;
+    for (size_t i = 0; i < v.len; i++) {
+        double s = 0;
+        for (int c = 0; c < dims(&v[i]); c++) s += (double)v[i][c] * (double)v[i][c];
+        sum += mass(m, i) * s / 2;
+    }
+    return sum;
+}
+
+// nbody's potential energy: -G sum over pairs m[i] m[j] / sqrt(r^2 +
+// soft^2) (with the same G and soft, kinetic + potential stays the same
+// as the bodies move).
+[P, M] double potential(const P x[..], const M m[..], double G = 1, double soft = 0) {
+    double sum = 0, eps2 = soft * soft;
+    for (size_t i = 0; i < x.len; i++) {
+        for (size_t j = i + 1; j < x.len; j++) {
+            P e = x[j] - x[i];
+            double r2 = eps2;
+            for (int c = 0; c < dims(&e); c++) r2 += (double)e[c] * (double)e[c];
+            sum -= mass(m, i) * mass(m, j) / math.sqrt(r2);
+        }
+    }
+    return G * sum;
+}
+
+// The total momentum: sum m v (no outside force: it stays).
+[P, M] P momentum(const P v[..], const M m[..]) {
+    P sum = {};
+    for (size_t i = 0; i < v.len; i++) sum += v[i] * mass(m, i);
+    return sum;
+}
+
+// The center of mass: sum m x / sum m.
+[P, M] P center(const P x[..], const M m[..]) {
+    P sum = {};
+    double total = 0;
+    for (size_t i = 0; i < x.len; i++) {
+        sum += x[i] * mass(m, i);
+        total += mass(m, i);
+    }
+    return total > 0 ? sum * (1 / total) : sum;
+}

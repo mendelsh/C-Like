@@ -28,6 +28,7 @@ All examples build and run (`docs/check.sh`).
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
+| [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
@@ -608,6 +609,54 @@ int main(void) {
 ```
 ```output
 -0.4161 -0.8323 (exact -0.4161), 1001 calls
+```
+
+## physics/particles
+
+Forces on point masses, each adding to an acceleration array: call them
+from your force function, step it with [`ode`](#ode). Points of any `vec`
+type, masses of any number type (an empty `m`: each 1).
+
+| call | adds | cost |
+|---|---|---|
+| `particles.nbody(a, x, m, G, soft, threads)` | every body's pull on every other, exact Newton (`soft` > 0: no blow-up at close passes) | n² (threads at n ≥ 1024) |
+| `particles.uniform(a, g)` | one constant acceleration | n |
+| `particles.drag(a, v, k)` | `-k v` | n |
+| `particles.springs(a, x, v, m, s)` | `particles.Spring {i, j, rest, k, damp}` each | springs |
+
+Measures, to check a simulation (no outside force: energy and momentum
+stay): `kinetic(v, m)`, `potential(x, m, G, soft)` (nbody's), `momentum(v,
+m)`, `center(x, m)`. `particles.clear(a)` zeroes `a` first.
+
+```c
+#include <stdio.h>
+#import std/physics/particles
+#import std/ode
+#import std/vec
+
+struct Sky { double[..] m; };
+
+void gravity(Sky *s, double t, const vec.vec2 x[..], const vec.vec2 v[..], vec.vec2 a[..]) {
+    particles.clear(a);
+    particles.nbody(a, x, s.m);              // G = 1
+}
+
+int main(void) {
+    double[] m = {1000, 1};                  // a sun and a planet
+    Sky sky = {m};
+    vec.vec2[] x = {{{0, 0}}, {{10, 0}}}, v = {{{0, 0}}, {{0, 10}}};   // a circle: v = sqrt(G M / r)
+    double e0 = particles.kinetic(v, m) + particles.potential(x, m);
+    [vec.vec2]ode.Work w = {};
+    defer w.free();
+    for (int k = 0; k < 1000; k++) ode.verlet(&w, &sky, gravity, x, v, k * 0.01, 0.01);
+    double e1 = particles.kinetic(v, m) + particles.potential(x, m);
+    double drift = (e1 - e0) / e0;
+    printf("distance %.1f, energy kept: %s\n", vec.distance(x[0], x[1]), drift * drift < 1e-8 ? "yes" : "no");
+    return 0;
+}
+```
+```output
+distance 10.0, energy kept: yes
 ```
 
 ## physics/space

@@ -1,0 +1,8 @@
+orbit: 10 turns, distance within 1e-7, back at the start: yes, energy kept: yes
+cluster: momentum stays 0: yes, energy within 0.1%: yes
+threads: the same
+spring: back at 1.5 after pi / 2: yes, center kept: yes
+damped spring: energy only down: yes, most of it gone: yes
+drag: terminal speed -4.905 (g / k = -4.905)
+measures: center (1, 1.33333), momentum (2, 2), kinetic 3, potential -4
+unit masses: kinetic 2.5
