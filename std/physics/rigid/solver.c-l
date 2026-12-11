@@ -312,7 +312,7 @@ static {
             radius = 0.5f * b3Distance(shape.capsule.center1, shape.capsule.center2) + shape.capsule.radius;
             break;
         case b3_hullShape: {
-            b3Vec3 farthestPoint = b3FarthestPointOnAABB(shape.hull->aabb, shape.localCentroid);
+            b3Vec3 farthestPoint = b3FarthestPointOnAABB(shape.hull.aabb, shape.localCentroid);
             radius = b3Distance(farthestPoint, shape.localCentroid);
         } break;
         default:

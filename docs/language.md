@@ -53,7 +53,9 @@ int main(void) {
 
 `p.x` is `p->x`, through any number of pointers: with `point **pp`,
 `pp.x` is `(*pp)->x` (as receiver calls `pp.f()` pass `*pp`). `->` still
-works (C's: through exactly one).
+works (C's: through exactly one). A member of an anonymous struct or union
+(C11) is the outer struct's: `shape.hull.r` with `union { ... Hull *hull; };`
+in the struct, also a C header's.
 
 ## Arrays: type before the name
 

@@ -156,8 +156,11 @@ static {
             if (t.body != NO_TOKEN) {                    // defined right here
                 t.def_file = f;
                 t.def_tok = i;
-            } else {
-                find_tag(f, toks[i].text, &t.def_file, &t.def_tok);
+            } else if (!find_tag(f, toks[i].text, &t.def_file, &t.def_tok)) {
+                // typedef struct tag name; in a header that doesn't include
+                // the struct's (C passes pointers to it): the one in another
+                // header (C's tags are the whole program's)
+                find_tag_in_headers(toks[i].text, &t.def_file, &t.def_tok);
             }
             if (t.def_file) t.base = T_NAMED;
             return;
@@ -315,6 +318,22 @@ bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
     for (size_t k = 0; k < n; k++) {
         program.File *g = seen_file(f, k);
         if (!g.tree) continue;
+        size_t *at = index_of(g).tags.get_ptr(&tag);
+        if (at) {
+            *file = g;
+            *tok = *at;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The definition of  struct / union / enum tag { ... }  in any C header
+// of the program (the first read), as find_tag. false if none has it.
+bool find_tag_in_headers(str.Str tag, program.File **file, size_t *tok) {
+    for (size_t k = 0; k < the_prog.files.len; k++) {
+        program.File *g = the_prog.files[k];
+        if (!g.is_header || !g.tree) continue;
         size_t *at = index_of(g).tags.get_ptr(&tag);
         if (at) {
             *file = g;
@@ -907,6 +926,13 @@ Type *field_type(const Type *t, str.Str field) {
         for (size_t k = 0; k < d.names.len; k++) {
             size_t name = d.names[k].name;
             if (name != NO_TOKEN && str.eq(g.tokens[name].text, field)) ft = d.names[k].type;
+        }
+        // an anonymous struct or union (C11): its members are this one's
+        // (its body is in this file)
+        if (!ft && d.names.len == 0 && d.base) {
+            Type inner = *d.base;
+            if (!inner.def_file) inner.def_file = g;
+            ft = field_type(&inner, field);
         }
     }
     t = real(t);

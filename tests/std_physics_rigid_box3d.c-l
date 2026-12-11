@@ -1,0 +1,572 @@
+// strict
+// Box3D's own API (its C names come with #import std/physics/rigid), for
+// what rigid's API doesn't reach yet: capsules, hulls, a triangle mesh, a
+// height field, a compound, the joints, ray casts, contact and sensor
+// events; and a scene edited as it runs (impulses, a body's type changed,
+// disabled and enabled, destroyed; shapes destroyed, changed, refiltered;
+// joints destroyed; an explosion). Hashed as tests/std_physics_rigid_determinism does: this .out was
+// made with Box3D unchanged (step 241's tree), and the port to c-like must
+// keep its bits. No libm in the scenes (sin, cos: not the same bits
+// everywhere): heights and placings from integer patterns and
+// std/random.
+#include <stdio.h>
+#import std/physics/rigid
+#import std/random
+
+// FNV-1a over n bytes
+uint64_t fnv(uint64_t h, const void *p, size_t n) {
+    const uint8_t *b = p;
+    for (size_t i = 0; i < n; i++) {
+        h ^= b[i];
+        h *= 0x100000001b3ull;
+    }
+    return h;
+}
+
+struct Scene {
+    b3WorldId world;
+    b3BodyId bodies[512];
+    bool dead[512];             // destroyed (not hashed)
+    int count;
+    uint64_t events;            // contact and sensor events, hashed
+};
+
+b3BodyId add_body(Scene *s, b3BodyType type, b3Vec3 at, b3Quat q) {
+    b3BodyDef bd = b3DefaultBodyDef();
+    bd.type = type;
+    bd.position = at;
+    bd.rotation = q;
+    b3BodyId id = b3CreateBody(s.world, &bd);
+    if (type != b3_staticBody) s.bodies[s.count++] = id;
+    return id;
+}
+
+uint64_t state(Scene *s) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < s.count; i++) {
+        if (s.dead[i]) continue;
+        b3Pos p = b3Body_GetPosition(s.bodies[i]);
+        b3Quat q = b3Body_GetRotation(s.bodies[i]);
+        b3Vec3 v = b3Body_GetLinearVelocity(s.bodies[i]);
+        b3Vec3 w = b3Body_GetAngularVelocity(s.bodies[i]);
+        h = fnv(h, &p, sizeof p);
+        h = fnv(h, &q, sizeof q);
+        h = fnv(h, &v, sizeof v);
+        h = fnv(h, &w, sizeof w);
+    }
+    // a fan of rays down from above: what each hits first
+    for (int k = 0; k < 16; k++) {
+        b3Pos from = {(float)(k % 4) * 9 - 13.5f, 30, (float)(k / 4) * 7 - 10.5f};
+        b3RayResult r = b3World_CastRayClosest(s.world, from, (b3Vec3){0.5f, -60, 0.25f}, b3DefaultQueryFilter());
+        h = fnv(h, &r.hit, sizeof r.hit);
+        if (r.hit) {
+            h = fnv(h, &r.point, sizeof r.point);
+            h = fnv(h, &r.normal, sizeof r.normal);
+            h = fnv(h, &r.fraction, sizeof r.fraction);
+        }
+    }
+    return fnv(h, &s.events, sizeof s.events);
+}
+
+void run(const char *name, Scene *s, int steps, void (*edit)(Scene *s, int frame) = NULL) {
+    printf("%s (%d bodies):", name, s.count);
+    for (int f = 1; f <= steps; f++) {
+        if (edit) edit(s, f);
+        b3World_Step(s.world, 1 / 60.0f, 4);
+        b3ContactEvents ce = b3World_GetContactEvents(s.world);
+        b3SensorEvents se = b3World_GetSensorEvents(s.world);
+        int counts[5] = {ce.beginCount, ce.endCount, ce.hitCount, se.beginCount, se.endCount};
+        s.events = fnv(s.events, counts, sizeof counts);
+        if (f % 50 == 0) printf(" %016llx", (unsigned long long)state(s));
+    }
+    printf("\n");
+}
+
+b3Transform at(float x, float y, float z) {
+    return (b3Transform){{x, y, z}, b3Quat_identity};
+}
+
+b3Quat turn(random.Rand *rnd) {
+    float r[4];
+    for (int k = 0; k < 4; k++) r[k] = rnd.f32();
+    return b3NormalizeQuat((b3Quat){{r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f}, r[3] + 0.5f});
+}
+
+// The grounds: a bumpy triangle mesh, a height field, a static compound;
+// a sensor box over the mesh.
+void grounds(Scene *s, b3HullData *rock) {
+    b3ShapeDef sd = b3DefaultShapeDef();
+    sd.enableContactEvents = true;
+
+    // the mesh: 13 x 13 points, 2 apart, heights from a pattern
+    enum { N = 13 };
+    b3Vec3 points[N * N];
+    int32_t indices[(N - 1) * (N - 1) * 6];
+    for (int i = 0; i < N; i++) {
+        for (int j = 0; j < N; j++) {
+            points[i * N + j] = (b3Vec3){(float)(j * 2 - 12), (float)((i * 7 + j * 13) % 5) * 0.15f, (float)(i * 2 - 12)};
+        }
+    }
+    int n = 0;
+    for (int i = 0; i + 1 < N; i++) {
+        for (int j = 0; j + 1 < N; j++) {
+            int a = i * N + j, b = a + 1, c2 = a + N, d = c2 + 1;
+            indices[n++] = a, indices[n++] = c2, indices[n++] = b;
+            indices[n++] = b, indices[n++] = c2, indices[n++] = d;
+        }
+    }
+    b3MeshDef md = {0};
+    md.vertices = points;
+    md.indices = indices;
+    md.vertexCount = N * N;
+    md.triangleCount = n / 3;
+    md.identifyEdges = true;
+    b3MeshData *mesh = b3CreateMesh(&md, NULL, 0);
+    b3BodyId ground = add_body(s, b3_staticBody, (b3Vec3){0, 0, 0}, b3Quat_identity);
+    b3CreateMeshShape(ground, &sd, mesh, (b3Vec3){1, 1, 1});
+
+    // the height field, beside it
+    enum { H = 9 };
+    float heights[H * H];
+    for (int i = 0; i < H * H; i++) heights[i] = (float)((i * 5) % 7) * 0.1f;
+    b3HeightFieldDef hd = {0};
+    hd.heights = heights;
+    hd.scale = (b3Vec3){2, 1, 2};
+    hd.countX = H;
+    hd.countZ = H;
+    hd.globalMinimumHeight = 0;
+    hd.globalMaximumHeight = 1;
+    b3HeightFieldData *field = b3CreateHeightField(&hd);
+    b3BodyId hill = add_body(s, b3_staticBody, (b3Vec3){16, -0.5f, -8}, b3Quat_identity);
+    b3CreateHeightFieldShape(hill, &sd, field);
+
+    // the compound: two capsules, a rock, a sphere
+    b3CompoundCapsuleDef caps[2] = {
+        {{{-2, 0.3f, 0}, {2, 0.3f, 0}, 0.3f}, b3DefaultShapeDef().baseMaterial},
+        {{{0, 0.3f, -2}, {0, 0.3f, 2}, 0.3f}, b3DefaultShapeDef().baseMaterial},
+    };
+    b3CompoundHullDef hulls[1] = {{rock, at(3, 0.5f, 3), b3DefaultShapeDef().baseMaterial}};
+    b3CompoundSphereDef balls[1] = {{{{-3, 0.5f, -3}, 0.6f}, b3DefaultShapeDef().baseMaterial}};
+    b3CompoundDef cd = {0};
+    cd.capsules = caps;
+    cd.capsuleCount = 2;
+    cd.hulls = hulls;
+    cd.hullCount = 1;
+    cd.spheres = balls;
+    cd.sphereCount = 1;
+    b3CompoundData *compound = b3CreateCompound(&cd);
+    b3BodyId heap = add_body(s, b3_staticBody, (b3Vec3){-20, 0, 0}, b3Quat_identity);
+    b3CreateBakedCompoundShape(heap, &sd, compound);
+
+    // a sensor over the mesh
+    b3ShapeDef sensor = b3DefaultShapeDef();
+    sensor.isSensor = true;
+    sensor.enableSensorEvents = true;
+    b3BodyId eye = add_body(s, b3_staticBody, (b3Vec3){0, 1.5f, 0}, b3Quat_identity);
+    b3BoxHull box = b3MakeBoxHull(4, 1, 4);
+    b3CreateHullShape(eye, &sensor, &box.base);
+}
+
+// Shapes falling on the grounds: spheres, capsules, rocks (hulls of random
+// points), boxes.
+void shapes(Scene *s, random.Rand *rnd, b3HullData *rock) {
+    b3ShapeDef sd = b3DefaultShapeDef();
+    sd.enableSensorEvents = true;
+    sd.enableContactEvents = true;
+    sd.enableHitEvents = true;
+    b3BoxHull box = b3MakeBoxHull(0.3f, 0.2f, 0.4f);
+    float r[6];
+    for (int i = 0; i < 180; i++) {
+        for (int k = 0; k < 6; k++) r[k] = rnd.f32();
+        float x = (i % 3 == 0) ? r[0] * 20 - 10 : (i % 3 == 1) ? 16 + r[0] * 14 : -20 + r[0] * 8 - 4;
+        b3BodyId b = add_body(s, b3_dynamicBody, (b3Vec3){x, 3 + (float)i * 0.2f, r[1] * 12 - 6}, turn(rnd));
+        sd.baseMaterial.friction = 0.3f + r[2] * 0.5f;
+        sd.baseMaterial.restitution = r[3] * 0.3f;
+        sd.baseMaterial.rollingResistance = (i % 5 == 0) ? 0.1f : 0;
+        switch (i % 4) {
+        case 0: {
+            b3Sphere ball = {{0, 0, 0}, 0.2f + r[4] * 0.3f};
+            b3CreateSphereShape(b, &sd, &ball);
+            break;
+        }
+        case 1: {
+            b3Capsule cap = {{0, -0.3f - r[4] * 0.3f, 0}, {0, 0.3f + r[4] * 0.3f, 0}, 0.15f + r[5] * 0.2f};
+            b3CreateCapsuleShape(b, &sd, &cap);
+            break;
+        }
+        case 2:
+            b3CreateHullShape(b, &sd, rock);
+            break;
+        default:
+            b3CreateHullShape(b, &sd, &box.base);
+            break;
+        }
+    }
+}
+
+// Joints: a chain of revolutes, one of sphericals, a weld pair, a slider
+// (prismatic with a limit and a motor), a cart on wheel joints, a distance
+// spring, a motor joint, a motion lock, a parallel joint, a filter joint.
+void joints(Scene *s) {
+    b3ShapeDef sd = b3DefaultShapeDef();
+    b3BodyId anchor = add_body(s, b3_staticBody, (b3Vec3){0, 20, 0}, b3Quat_identity);
+    b3Capsule link = {{-0.4f, 0, 0}, {0.4f, 0, 0}, 0.12f};
+    b3BoxHull block = b3MakeBoxHull(0.5f, 0.5f, 0.5f);
+
+    // revolute chain (about z) and spherical chain, each 12 links
+    for (int kind = 0; kind < 2; kind++) {
+        b3BodyId prev = anchor;
+        float z = kind == 0 ? -3.0f : 3.0f;
+        for (int i = 0; i < 12; i++) {
+            b3BodyId b = add_body(s, b3_dynamicBody, (b3Vec3){1 + i * 1.0f, 20, z}, b3Quat_identity);
+            b3CreateCapsuleShape(b, &sd, &link);
+            b3Transform fa = i == 0 ? at(0.5f, 0, z) : at(0.5f, 0, 0);
+            if (kind == 0) {
+                b3RevoluteJointDef jd = b3DefaultRevoluteJointDef();
+                jd.base.bodyIdA = prev;
+                jd.base.bodyIdB = b;
+                jd.base.localFrameA = fa;
+                jd.base.localFrameB = at(-0.5f, 0, 0);
+                jd.enableSpring = i % 3 == 0;
+                jd.hertz = 2;
+                jd.dampingRatio = 0.3f;
+                jd.enableLimit = i % 4 == 1;
+                jd.lowerAngle = -0.5f;
+                jd.upperAngle = 0.7f;
+                b3CreateRevoluteJoint(s.world, &jd);
+            } else {
+                b3SphericalJointDef jd = b3DefaultSphericalJointDef();
+                jd.base.bodyIdA = prev;
+                jd.base.bodyIdB = b;
+                jd.base.localFrameA = fa;
+                jd.base.localFrameB = at(-0.5f, 0, 0);
+                jd.enableConeLimit = i % 2 == 0;
+                jd.coneAngle = 0.6f;
+                jd.enableTwistLimit = i % 3 == 0;
+                jd.lowerTwistAngle = -0.4f;
+                jd.upperTwistAngle = 0.4f;
+                b3CreateSphericalJoint(s.world, &jd);
+            }
+            prev = b;
+        }
+    }
+
+    b3BodyId floor = add_body(s, b3_staticBody, (b3Vec3){0, -0.5f, 0}, b3Quat_identity);
+    b3BoxHull slab = b3MakeBoxHull(40, 0.5f, 40);
+    b3CreateHullShape(floor, &sd, &slab.base);
+
+    // a weld pair, dropped on a corner
+    b3BodyId w1 = add_body(s, b3_dynamicBody, (b3Vec3){-8, 3, 0}, b3Quat_identity);
+    b3BodyId w2 = add_body(s, b3_dynamicBody, (b3Vec3){-7, 3.6f, 0}, b3Quat_identity);
+    b3CreateHullShape(w1, &sd, &block.base);
+    b3CreateHullShape(w2, &sd, &block.base);
+    b3WeldJointDef wd = b3DefaultWeldJointDef();
+    wd.base.bodyIdA = w1;
+    wd.base.bodyIdB = w2;
+    wd.base.localFrameA = at(0.5f, 0.3f, 0);
+    wd.base.localFrameB = at(-0.5f, -0.3f, 0);
+    wd.linearHertz = 5;
+    wd.angularHertz = 3;
+    b3CreateWeldJoint(s.world, &wd);
+
+    // a slider on the floor: limit and motor
+    b3BodyId slider = add_body(s, b3_dynamicBody, (b3Vec3){-12, 0.5f, 4}, b3Quat_identity);
+    b3CreateHullShape(slider, &sd, &block.base);
+    b3PrismaticJointDef pd = b3DefaultPrismaticJointDef();
+    pd.base.bodyIdA = floor;
+    pd.base.bodyIdB = slider;
+    pd.base.localFrameA = at(-12, 1, 4);
+    pd.base.localFrameB = at(0, 0, 0);
+    pd.enableLimit = true;
+    pd.lowerTranslation = -2;
+    pd.upperTranslation = 3;
+    pd.enableMotor = true;
+    pd.maxMotorForce = 50;
+    pd.motorSpeed = 1.5f;
+    b3CreatePrismaticJoint(s.world, &pd);
+
+    // a cart: a chassis and four wheels on wheel joints, driven
+    b3BodyId chassis = add_body(s, b3_dynamicBody, (b3Vec3){8, 1.5f, 8}, b3Quat_identity);
+    b3BoxHull body = b3MakeBoxHull(1.2f, 0.25f, 0.6f);
+    b3CreateHullShape(chassis, &sd, &body.base);
+    for (int k = 0; k < 4; k++) {
+        float x = k < 2 ? -0.9f : 0.9f, z = k % 2 ? -0.8f : 0.8f;
+        b3BodyId wheel = add_body(s, b3_dynamicBody, (b3Vec3){8 + x, 1.0f, 8 + z}, b3Quat_identity);
+        b3Sphere ball = {{0, 0, 0}, 0.35f};
+        b3CreateSphereShape(wheel, &sd, &ball);
+        b3WheelJointDef jd = b3DefaultWheelJointDef();
+        jd.base.bodyIdA = chassis;
+        jd.base.bodyIdB = wheel;
+        jd.base.localFrameA = at(x, -0.5f, z);
+        jd.base.localFrameB = at(0, 0, 0);
+        jd.enableSuspensionSpring = true;
+        jd.suspensionHertz = 4;
+        jd.suspensionDampingRatio = 0.7f;
+        jd.enableSpinMotor = true;
+        jd.maxSpinTorque = 20;
+        jd.spinSpeed = 3;
+        b3CreateWheelJoint(s.world, &jd);
+    }
+
+    // a distance spring holding a box under the anchor
+    b3BodyId bob = add_body(s, b3_dynamicBody, (b3Vec3){-3, 15, 0}, b3Quat_identity);
+    b3CreateHullShape(bob, &sd, &block.base);
+    b3DistanceJointDef dd = b3DefaultDistanceJointDef();
+    dd.base.bodyIdA = anchor;
+    dd.base.bodyIdB = bob;
+    dd.base.localFrameA = at(-3, 0, 0);
+    dd.base.localFrameB = at(0, 0.5f, 0);
+    dd.length = 4;
+    dd.enableSpring = true;
+    dd.hertz = 1.5f;
+    dd.dampingRatio = 0.1f;
+    dd.enableLimit = true;
+    dd.minLength = 2;
+    dd.maxLength = 6;
+    b3CreateDistanceJoint(s.world, &dd);
+
+    // a motor joint pulling a box toward a place above the floor
+    b3BodyId pulled = add_body(s, b3_dynamicBody, (b3Vec3){4, 1, -6}, b3Quat_identity);
+    b3CreateHullShape(pulled, &sd, &block.base);
+    b3MotorJointDef md = b3DefaultMotorJointDef();
+    md.base.bodyIdA = floor;
+    md.base.bodyIdB = pulled;
+    md.base.localFrameA = at(6, 3, -6);
+    md.base.localFrameB = at(0, 0, 0);
+    md.linearHertz = 2;
+    md.linearDampingRatio = 0.5f;
+    md.maxSpringForce = 100;
+    md.angularHertz = 2;
+    md.angularDampingRatio = 0.5f;
+    md.maxSpringTorque = 50;
+    b3CreateMotorJoint(s.world, &md);
+
+    // a box held to a plane (motion lock), one kept upright (parallel),
+    // two that don't collide (filter)
+    b3BodyId locked = add_body(s, b3_dynamicBody, (b3Vec3){-4, 6, -6}, b3NormalizeQuat((b3Quat){{0.2f, 0.1f, 0}, 1}));
+    b3CreateHullShape(locked, &sd, &block.base);
+    b3MotionLockJointDef ld = b3DefaultMotionLockJointDef();
+    ld.base.bodyIdA = floor;
+    ld.base.bodyIdB = locked;
+    ld.base.localFrameA = at(-4, 6.5f, -6);
+    ld.base.localFrameB = at(0, 0, 0);
+    ld.lockLinearZ = true;
+    ld.lockAngularXY = true;
+    b3CreateMotionLockJoint(s.world, &ld);
+
+    b3BodyId upright = add_body(s, b3_dynamicBody, (b3Vec3){-6, 4, -8}, b3Quat_identity);
+    b3Capsule pole = {{0, -0.8f, 0}, {0, 0.8f, 0}, 0.2f};
+    b3CreateCapsuleShape(upright, &sd, &pole);
+    b3ParallelJointDef qd = b3DefaultParallelJointDef();
+    qd.base.bodyIdA = floor;
+    qd.base.bodyIdB = upright;
+    qd.base.localFrameA = at(-6, 4.5f, -8);
+    qd.base.localFrameB = at(0, 0, 0);
+    qd.hertz = 3;
+    qd.dampingRatio = 0.5f;
+    qd.maxTorque = 30;
+    b3CreateParallelJoint(s.world, &qd);
+
+    b3BodyId f1 = add_body(s, b3_dynamicBody, (b3Vec3){10, 4, -2}, b3Quat_identity);
+    b3BodyId f2 = add_body(s, b3_dynamicBody, (b3Vec3){10.3f, 5.2f, -2}, b3Quat_identity);
+    b3CreateHullShape(f1, &sd, &block.base);
+    b3CreateHullShape(f2, &sd, &block.base);
+    b3FilterJointDef fd = b3DefaultFilterJointDef();
+    fd.base.bodyIdA = f1;
+    fd.base.bodyIdB = f2;
+    b3CreateFilterJoint(s.world, &fd);
+}
+
+
+// The edited scene: a row of jointed blocks, loose shapes, a tire, a pogo
+// stick, a mover; then changes at set frames.
+struct Edits {
+    b3BodyId body[24];
+    b3ShapeId shape[24];
+    b3JointId joint[8];
+};
+Edits ed;
+
+void edits(Scene *s) {
+    b3ShapeDef sd = b3DefaultShapeDef();
+    sd.enableContactEvents = true;
+    b3BodyId floor = add_body(s, b3_staticBody, (b3Vec3){0, -0.5f, 0}, b3Quat_identity);
+    b3BoxHull slab = b3MakeBoxHull(30, 0.5f, 30);
+    b3CreateHullShape(floor, &sd, &slab.base);
+    b3BoxHull block = b3MakeBoxHull(0.4f, 0.4f, 0.4f);
+    for (int i = 0; i < 24; i++) {
+        float x = (float)(i % 8) * 1.2f - 4, y = 0.4f + (float)(i / 8) * 0.85f;
+        ed.body[i] = add_body(s, b3_dynamicBody, (b3Vec3){x, y, (float)(i % 3) * 0.1f}, b3Quat_identity);
+        if (i % 6 == 5) {
+            b3Sphere ball = {{0, 0, 0}, 0.4f};
+            ed.shape[i] = b3CreateSphereShape(ed.body[i], &sd, &ball);
+        } else if (i % 6 == 4) {
+            b3Capsule cap = {{-0.3f, 0, 0}, {0.3f, 0, 0}, 0.35f};
+            ed.shape[i] = b3CreateCapsuleShape(ed.body[i], &sd, &cap);
+        } else {
+            ed.shape[i] = b3CreateHullShape(ed.body[i], &sd, &block.base);
+        }
+    }
+    // revolute joints along the bottom row, a weld on the next
+    for (int k = 0; k < 6; k++) {
+        b3RevoluteJointDef jd = b3DefaultRevoluteJointDef();
+        jd.base.bodyIdA = ed.body[k];
+        jd.base.bodyIdB = ed.body[k + 1];
+        jd.base.localFrameA = at(0.6f, 0.4f, 0);
+        jd.base.localFrameB = at(-0.6f, 0.4f, 0);
+        ed.joint[k] = b3CreateRevoluteJoint(s.world, &jd);
+    }
+    b3WeldJointDef wd = b3DefaultWeldJointDef();
+    wd.base.bodyIdA = ed.body[9];
+    wd.base.bodyIdB = ed.body[10];
+    wd.base.localFrameA = at(0.6f, 0, 0);
+    wd.base.localFrameB = at(-0.6f, 0, 0);
+    ed.joint[6] = b3CreateWeldJoint(s.world, &wd);
+
+    // a tire under a chassis, a pogo stick, a mover
+    b3BodyId chassis = add_body(s, b3_dynamicBody, (b3Vec3){8, 1.5f, -4}, b3Quat_identity);
+    b3BoxHull body = b3MakeBoxHull(1, 0.2f, 0.5f);
+    b3CreateHullShape(chassis, &sd, &body.base);
+    for (int k = 0; k < 2; k++) {
+        b3TireJointDef td = b3DefaultTireJointDef();
+        td.base.bodyIdA = chassis;
+        td.base.bodyIdB = floor;
+        td.base.localFrameA = at(k ? 0.8f : -0.8f, -0.2f, 0);
+        td.base.localFrameB = at(0, 0, 0);
+        td.normal = (b3Vec3){0, 1, 0};
+        td.radius = 0.4f;
+        td.halfWidth = 0.15f;
+        td.maxSuspensionLength = 0.6f;
+        td.restLength = 0.4f;
+        td.suspensionHertz = 4;
+        td.suspensionDampingRatio = 0.7f;
+        b3CreateTireJoint(s.world, &td);
+    }
+    b3BodyId stick = add_body(s, b3_dynamicBody, (b3Vec3){-8, 2, -4}, b3Quat_identity);
+    b3Capsule pole = {{0, -0.5f, 0}, {0, 0.5f, 0}, 0.15f};
+    b3CreateCapsuleShape(stick, &sd, &pole);
+    b3PogoJointDef pd = b3DefaultPogoJointDef();
+    pd.base.bodyIdA = stick;
+    pd.base.bodyIdB = floor;
+    pd.base.localFrameA = at(0, -0.6f, 0);
+    pd.base.localFrameB = at(-8, 0, -4);
+    pd.normal = (b3Vec3){0, 1, 0};
+    pd.restLength = 0.8f;
+    pd.hertz = 3;
+    pd.dampingRatio = 0.4f;
+    pd.maxTensionForce = 500;
+    pd.maxCompressionForce = 500;
+    b3CreatePogoJoint(s.world, &pd);
+    b3BodyId slid = add_body(s, b3_dynamicBody, (b3Vec3){0, 0.4f, 6}, b3Quat_identity);
+    b3CreateHullShape(slid, &sd, &block.base);
+    b3MoverJointDef md = b3DefaultMoverJointDef();
+    md.base.bodyIdA = floor;
+    md.base.bodyIdB = slid;
+    md.linearVelocity = (b3Vec3){1.5f, 0, 0};
+    md.maxForce = 80;
+    b3CreateMoverJoint(s.world, &md);
+}
+
+void edit(Scene *s, int f) {
+    b3BoxHull fat = b3MakeBoxHull(0.5f, 0.3f, 0.5f);
+    switch (f) {
+    case 30:
+        b3Body_ApplyLinearImpulse(ed.body[3], (b3Vec3){0, 6, 2}, (b3Vec3){-2, 0.6f, 0}, true);
+        b3Body_ApplyTorque(ed.body[12], (b3Vec3){0, 40, 0}, true);
+        break;
+    case 60:
+        b3Body_SetType(ed.body[13], b3_kinematicBody);
+        b3Body_SetLinearVelocity(ed.body[13], (b3Vec3){0, 0.8f, 0});
+        break;
+    case 90:
+        b3Body_Disable(ed.body[14]);
+        b3DestroyJoint(ed.joint[2], true);
+        break;
+    case 120:
+        b3Body_Enable(ed.body[14]);
+        b3Body_SetType(ed.body[13], b3_dynamicBody);
+        break;
+    case 150:
+        b3DestroyBody(ed.body[15]);
+        s.dead[15] = true;          // (bodies[i] is ed.body[i]: the floor is static)
+        break;
+    case 180: {
+        b3DestroyShape(ed.shape[16], true);
+        b3Sphere ball = {{0, 0, 0}, 0.3f};
+        b3ShapeDef sd = b3DefaultShapeDef();
+        ed.shape[16] = b3CreateSphereShape(ed.body[16], &sd, &ball);
+        break;
+    }
+    case 210: {
+        b3Shape_SetFriction(ed.shape[17], 0.05f);
+        b3Filter filter = b3DefaultShapeDef().filter;
+        filter.categoryBits = 2;
+        b3Shape_SetFilter(ed.shape[18], filter, true);
+        b3Joint_SetCollideConnected(ed.joint[4], true);
+        break;
+    }
+    case 240: {
+        b3ExplosionDef ex = b3DefaultExplosionDef();
+        ex.position = (b3Vec3){0, 0, 0};
+        ex.radius = 5;
+        ex.falloff = 2;
+        ex.impulsePerArea = 3;
+        b3World_Explode(s.world, &ex);
+        break;
+    }
+    case 270:
+        b3Body_SetTransform(ed.body[19], (b3Vec3){2, 4, 2}, b3NormalizeQuat((b3Quat){{0.3f, 0, 0.1f}, 1}));
+        b3Body_SetAwake(ed.body[20], false);
+        b3Body_EnableSleep(ed.body[21], false);
+        break;
+    case 300: {
+        b3Capsule cap = {{0, -0.2f, 0}, {0, 0.2f, 0}, 0.3f};
+        b3Shape_SetCapsule(ed.shape[22], &cap);
+        b3Shape_SetHull(ed.shape[11], &fat.base);
+        b3Shape_SetDensity(ed.shape[8], 3, true);
+        break;
+    }
+    case 330:
+        b3Body_SetType(ed.body[1], b3_staticBody);     // (jointed both sides)
+        b3Body_SetBullet(ed.body[23], true);
+        break;
+    case 360:
+        b3Body_SetType(ed.body[1], b3_dynamicBody);
+        b3RevoluteJoint_EnableMotor(ed.joint[0], true);
+        b3RevoluteJoint_SetMotorSpeed(ed.joint[0], 2);
+        break;
+    }
+}
+
+int main(void) {
+    random.Rand rnd = random.seeded(5);
+    b3Vec3 cloud[24];
+    for (int i = 0; i < 24; i++) {
+        float r[3];
+        for (int k = 0; k < 3; k++) r[k] = rnd.f32();
+        cloud[i] = (b3Vec3){r[0] * 0.8f - 0.4f, r[1] * 0.6f - 0.3f, r[2] * 0.7f - 0.35f};
+    }
+    b3HullData *rock = b3CreateHull(cloud, 24, 16);
+    defer b3DestroyHull(rock);
+
+    b3WorldDef wd = b3DefaultWorldDef();
+    Scene s = {0};
+    s.world = b3CreateWorld(&wd);
+    grounds(&s, rock);
+    shapes(&s, &rnd, rock);
+    run("shapes", &s, 400);
+    b3DestroyWorld(s.world);
+
+    s = (Scene){0};
+    s.world = b3CreateWorld(&wd);
+    joints(&s);
+    run("joints", &s, 400);
+    b3DestroyWorld(s.world);
+
+    s = (Scene){0};
+    s.world = b3CreateWorld(&wd);
+    edits(&s);
+    run("edits", &s, 400, edit);
+    b3DestroyWorld(s.world);
+    return 0;
+}

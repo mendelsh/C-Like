@@ -69,40 +69,8 @@ static {
     float rolling_radius(const b3Shape *shape, bool hull) {
         if (shape.type == b3_sphereShape) return shape.sphere.radius;
         if (shape.type == b3_capsuleShape) return shape.capsule.radius;
-        if (hull && shape.type == b3_hullShape) return 0.25f * shape.hull->innerRadius;
+        if (hull && shape.type == b3_hullShape) return 0.25f * shape.hull.innerRadius;
         return 0.0f;
-    }
-
-    // The contact's edge k (0: body A, 1: body B) put first in the body's list.
-    void link_edge(b3World *world, b3Contact *contact, int k, b3Body *body, int bodyId) {
-        int contactId = contact.contactId;
-        contact.edges[k].bodyId = bodyId;
-        contact.edges[k].prevKey = B3_NULL_INDEX;
-        contact.edges[k].nextKey = body.headContactKey;
-        int key = (contactId << 1) | k;
-        int headContactKey = body.headContactKey;
-        if (headContactKey != B3_NULL_INDEX) {
-            b3Contact *headContact = b3Array_Get(world.contacts, headContactKey >> 1);
-            headContact.edges[headContactKey & 1].prevKey = key;
-        }
-        body.headContactKey = key;
-        body.contactCount += 1;
-    }
-
-    // The contact's edge k out of its body's list.
-    void unlink_edge(b3World *world, b3Contact *contact, int k, b3Body *body) {
-        b3ContactEdge *edge = &contact.edges[k];
-        if (edge.prevKey != B3_NULL_INDEX) {
-            b3Contact *prevContact = b3Array_Get(world.contacts, edge.prevKey >> 1);
-            prevContact.edges[edge.prevKey & 1].nextKey = edge.nextKey;
-        }
-        if (edge.nextKey != B3_NULL_INDEX) {
-            b3Contact *nextContact = b3Array_Get(world.contacts, edge.nextKey >> 1);
-            nextContact.edges[edge.nextKey & 1].prevKey = edge.prevKey;
-        }
-        int edgeKey = (contact.contactId << 1) | k;
-        if (body.headContactKey == edgeKey) body.headContactKey = edge.nextKey;
-        body.contactCount -= 1;
     }
 
     // A convex pair's manifold (frame A), the old points' impulses kept by
@@ -438,8 +406,8 @@ void c.b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int chi
         (contact.flags & b3_enableSpeculativePoints) != 0) {
         contact.flags |= b3_contactRecycleFlag;
     }
-    link_edge(world, contact, 0, bodyA, shapeA.bodyId);
-    link_edge(world, contact, 1, bodyB, shapeB.bodyId);
+    [b3Contact]link_edge(world.contacts.data, contactId, 0, shapeA.bodyId, &bodyA.headContactKey, &bodyA.contactCount);
+    [b3Contact]link_edge(world.contacts.data, contactId, 1, shapeB.bodyId, &bodyB.headContactKey, &bodyB.contactCount);
     uint64_t pairKey = b3ShapePairKey(shapeIdA, shapeIdB, childIndex);   // (the pair set: quick lookups)
     b3AddKey(&world.broadPhase.pairSet, pairKey);
     b3Array_Push(set.contactIndices, contactId);
@@ -486,9 +454,9 @@ void c.b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
         };
         b3Array_Push(world.contactEndEvents[world.endEventArrayIndex], event);
     }
-    unlink_edge(world, contact, 0, bodyA);
-    unlink_edge(world, contact, 1, bodyB);
     int contactId = contact.contactId;
+    [b3Contact]unlink_edge(world.contacts.data, contactId, 0, &bodyA.headContactKey, &bodyA.contactCount);
+    [b3Contact]unlink_edge(world.contacts.data, contactId, 1, &bodyB.headContactKey, &bodyB.contactCount);
     if (contact.flags & b3_simMeshContact) b3Array_Destroy(contact.meshContact.triangleCache);
     // out of the array that holds it
     if (contact.islandId != B3_NULL_INDEX) b3UnlinkContact(world, contact);
