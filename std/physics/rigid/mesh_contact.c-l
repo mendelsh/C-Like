@@ -1046,15 +1046,15 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         unitScale = meshScale.x == 1.0f && meshScale.y == 1.0f && meshScale.z == 1.0f;
     }
 
-    b3FloatW4 cxx = b3SplatW4(relativeMatrix.cx.x);
-    b3FloatW4 cxy = b3SplatW4(relativeMatrix.cx.y);
-    b3FloatW4 cxz = b3SplatW4(relativeMatrix.cx.z);
-    b3FloatW4 cyx = b3SplatW4(relativeMatrix.cy.x);
-    b3FloatW4 cyy = b3SplatW4(relativeMatrix.cy.y);
-    b3FloatW4 cyz = b3SplatW4(relativeMatrix.cy.z);
-    b3FloatW4 czx = b3SplatW4(relativeMatrix.cz.x);
-    b3FloatW4 czy = b3SplatW4(relativeMatrix.cz.y);
-    b3FloatW4 czz = b3SplatW4(relativeMatrix.cz.z);
+    b3FloatW4 cxx = b3SplatW4(relativeMatrix[0].x);
+    b3FloatW4 cxy = b3SplatW4(relativeMatrix[0].y);
+    b3FloatW4 cxz = b3SplatW4(relativeMatrix[0].z);
+    b3FloatW4 cyx = b3SplatW4(relativeMatrix[1].x);
+    b3FloatW4 cyy = b3SplatW4(relativeMatrix[1].y);
+    b3FloatW4 cyz = b3SplatW4(relativeMatrix[1].z);
+    b3FloatW4 czx = b3SplatW4(relativeMatrix[2].x);
+    b3FloatW4 czy = b3SplatW4(relativeMatrix[2].y);
+    b3FloatW4 czz = b3SplatW4(relativeMatrix[2].z);
     b3FloatW4 px = b3SplatW4(transformAtoB.p.x);
     b3FloatW4 py = b3SplatW4(transformAtoB.p.y);
     b3FloatW4 pz = b3SplatW4(transformAtoB.p.z);

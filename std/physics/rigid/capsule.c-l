@@ -29,8 +29,8 @@ b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
     b3Matrix3 inertia = b3AddMM(b3CylinderInertia(cylinderMass, r, cylinderHeight), b3SphereInertia(sphereMass, r));
 
     float steiner = 0.125f * sphereMass * (3.0f * r + 2.0f * cylinderHeight) * cylinderHeight;
-    inertia.cx.x += steiner;
-    inertia.cz.z += steiner;
+    inertia[0].x += steiner;
+    inertia[2].z += steiner;
 
     // Align capsule axis with chosen up-axis
     b3Matrix3 rotation = b3Mat3_identity;

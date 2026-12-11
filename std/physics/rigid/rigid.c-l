@@ -77,25 +77,6 @@ struct World {
     b3WorldId id;                // (Box3D's world)
 };
 
-static {
-
-    b3Vec3 to_b3(vec.vec3 v) {
-        return (b3Vec3){v.x, v.y, v.z};
-    }
-
-    vec.vec3 from_b3(b3Vec3 v) {
-        return (vec.vec3){{v.x, v.y, v.z}};
-    }
-
-    b3Quat to_b3_quat(vec.quat q) {
-        return (b3Quat){{q.x, q.y, q.z}, q.w};
-    }
-
-    vec.quat from_b3_quat(b3Quat q) {
-        return (vec.quat){{q.v.x, q.v.y, q.v.z, q.s}};
-    }
-
-}
 
 // --- shapes and bodies ---
 
@@ -124,7 +105,7 @@ World world(vec.vec3 gravity, int threads = 0) {
     World w = {};
     w.substeps = 4;
     b3WorldDef def = b3DefaultWorldDef();
-    def.gravity = to_b3(gravity);
+    def.gravity = gravity;
     int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
     def.workerCount = (uint32_t)(k > 0 ? k : 1);
     w.id = b3CreateWorld(&def);
@@ -162,10 +143,10 @@ uint32_t add(World *w, Body b) {
     }
     b3BodyDef bd = b3DefaultBodyDef();
     bd.type = b.mass > 0 ? b3_dynamicBody : b3_staticBody;
-    bd.position = to_b3(b.pos);
-    bd.rotation = to_b3_quat(b.rot);
-    bd.linearVelocity = to_b3(b.vel);
-    bd.angularVelocity = to_b3(b.spin);
+    bd.position = b.pos;
+    bd.rotation = b.rot;
+    bd.linearVelocity = b.vel;
+    bd.angularVelocity = b.spin;
     b.id = b3CreateBody(w.id, &bd);
     b3ShapeDef sd = b3DefaultShapeDef();
     sd.density = b.mass > 0 ? b.mass / volume : 0;                          // (Box3D: mass from density)
@@ -191,36 +172,36 @@ void step(World *w, float dt) {
 // --- a body's state now (Box3D's, read when asked) ---
 
 vec.vec3 pos(const World *w, uint32_t id) {
-    return from_b3(b3Body_GetPosition(w.bodies[id].id));
+    return b3Body_GetPosition(w.bodies[id].id);
 }
 
 vec.quat rot(const World *w, uint32_t id) {
-    return from_b3_quat(b3Body_GetRotation(w.bodies[id].id));
+    return b3Body_GetRotation(w.bodies[id].id);
 }
 
 vec.vec3 vel(const World *w, uint32_t id) {
-    return from_b3(b3Body_GetLinearVelocity(w.bodies[id].id));
+    return b3Body_GetLinearVelocity(w.bodies[id].id);
 }
 
 vec.vec3 spin(const World *w, uint32_t id) {
-    return from_b3(b3Body_GetAngularVelocity(w.bodies[id].id));
+    return b3Body_GetAngularVelocity(w.bodies[id].id);
 }
 
 // Moves body id there (and turns it), at once (it wakes).
 void set_pos(World *w, uint32_t id, vec.vec3 p) {
-    b3Body_SetTransform(w.bodies[id].id, to_b3(p), b3Body_GetRotation(w.bodies[id].id));
+    b3Body_SetTransform(w.bodies[id].id, p, b3Body_GetRotation(w.bodies[id].id));
 }
 
 void set_rot(World *w, uint32_t id, vec.quat q) {
-    b3Body_SetTransform(w.bodies[id].id, b3Body_GetPosition(w.bodies[id].id), to_b3_quat(vec.normalize(q)));
+    b3Body_SetTransform(w.bodies[id].id, b3Body_GetPosition(w.bodies[id].id), vec.normalize(q));
 }
 
 void set_vel(World *w, uint32_t id, vec.vec3 v) {
-    b3Body_SetLinearVelocity(w.bodies[id].id, to_b3(v));
+    b3Body_SetLinearVelocity(w.bodies[id].id, v);
 }
 
 void set_spin(World *w, uint32_t id, vec.vec3 s) {
-    b3Body_SetAngularVelocity(w.bodies[id].id, to_b3(s));
+    b3Body_SetAngularVelocity(w.bodies[id].id, s);
 }
 
 void set_friction(World *w, uint32_t id, float f) {
@@ -234,7 +215,7 @@ void set_restitution(World *w, uint32_t id, float r) {
 }
 
 void set_gravity(World *w, vec.vec3 g) {
-    b3World_SetGravity(w.id, to_b3(g));
+    b3World_SetGravity(w.id, g);
 }
 
 // Contacts as springs: hertz (30), damping ratio (10), the overlap pushed

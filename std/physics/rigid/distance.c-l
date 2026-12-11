@@ -1054,8 +1054,8 @@ b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input) {
 
                     {
                         b3Transform xf = input.transform;
-                        b3Log("transform = {{%.9f, %.9f, %.9f}, {{%.9f, %.9f, %.9f}, %.9f}", xf.p.x, xf.p.y, xf.p.z, xf.q.v.x,
-                               xf.q.v.y, xf.q.v.z, xf.q.s);
+                        b3Log("transform = {{%.9f, %.9f, %.9f}, {{%.9f, %.9f, %.9f}, %.9f}", xf.p.x, xf.p.y, xf.p.z, xf.q.x,
+                               xf.q.y, xf.q.z, xf.q.w);
                     }
 
                     {

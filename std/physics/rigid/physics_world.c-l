@@ -1021,7 +1021,7 @@ static void collide_task(int startIndex, int endIndex, int workerIndex, void *co
                 // qB = qB0 * qr
                 // Therefore qr is associated with the local angular velocity of body B when A is static.
                 b3Quat qr = b3InvMulQuat(xfc.q, xf.q);
-                b3Vec3 arc = b3ModifiedCross(b3Abs(qr.v), maxExtent);
+                b3Vec3 arc = b3ModifiedCross(b3Abs(qr.xyz), maxExtent);
 
                 float arcSq = 4.0f * b3LengthSquared(arc);
                 if (arcSq < slack * slack) {

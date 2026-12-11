@@ -90,7 +90,7 @@ rigid.b3Transform at(float x, float y, float z) {
 rigid.b3Quat turn(random.Rand *rnd) {
     float r[4];
     for (int k = 0; k < 4; k++) r[k] = rnd.f32();
-    return rigid.b3NormalizeQuat((rigid.b3Quat){{r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f}, r[3] + 0.5f});
+    return rigid.b3NormalizeQuat((rigid.b3Quat){r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f, r[3] + 0.5f});
 }
 
 // The grounds: a bumpy triangle mesh, a height field, a static compound;
@@ -344,7 +344,7 @@ void joints(Scene *s) {
 
     // a box held to a plane (motion lock), one kept upright (parallel),
     // two that don't collide (filter)
-    b3BodyId locked = add_body(s, rigid.b3_dynamicBody, (rigid.b3Vec3){-4, 6, -6}, rigid.b3NormalizeQuat((rigid.b3Quat){{0.2f, 0.1f, 0}, 1}));
+    b3BodyId locked = add_body(s, rigid.b3_dynamicBody, (rigid.b3Vec3){-4, 6, -6}, rigid.b3NormalizeQuat((rigid.b3Quat){0.2f, 0.1f, 0, 1}));
     rigid.b3CreateHullShape(locked, &sd, &block.base);
     rigid.b3MotionLockJointDef ld = rigid.b3DefaultMotionLockJointDef();
     ld.base.bodyIdA = floor;
@@ -516,7 +516,7 @@ void edit(Scene *s, int f) {
         break;
     }
     case 270:
-        rigid.b3Body_SetTransform(ed.body[19], (rigid.b3Vec3){2, 4, 2}, rigid.b3NormalizeQuat((rigid.b3Quat){{0.3f, 0, 0.1f}, 1}));
+        rigid.b3Body_SetTransform(ed.body[19], (rigid.b3Vec3){2, 4, 2}, rigid.b3NormalizeQuat((rigid.b3Quat){0.3f, 0, 0.1f, 1}));
         rigid.b3Body_SetAwake(ed.body[20], false);
         rigid.b3Body_EnableSleep(ed.body[21], false);
         break;

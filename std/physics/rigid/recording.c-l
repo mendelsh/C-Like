@@ -638,10 +638,10 @@ void b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v) {
 }
 
 void b3RecW_QUAT(b3RecBuffer *buf, b3Quat v) {
-    b3RecW_F32(buf, v.v.x);
-    b3RecW_F32(buf, v.v.y);
-    b3RecW_F32(buf, v.v.z);
-    b3RecW_F32(buf, v.s);
+    b3RecW_F32(buf, v.x);
+    b3RecW_F32(buf, v.y);
+    b3RecW_F32(buf, v.z);
+    b3RecW_F32(buf, v.w);
 }
 
 void b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v) {
@@ -663,9 +663,9 @@ void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v) {
 }
 
 void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v) {
-    b3RecW_VEC3(buf, v.cx);
-    b3RecW_VEC3(buf, v.cy);
-    b3RecW_VEC3(buf, v.cz);
+    b3RecW_VEC3(buf, v[0]);
+    b3RecW_VEC3(buf, v[1]);
+    b3RecW_VEC3(buf, v[2]);
 }
 
 void b3RecW_AABB(b3RecBuffer *buf, b3AABB v) {
@@ -1613,10 +1613,10 @@ uint64_t b3HashWorldState(b3World *world) {
     hash = ( hash ^ (uint64_t)bits ) * prime;
 
         hash = b3FnvMixPosition(hash, sim.transform.p);
-        B3_HASH_FLOAT(sim.transform.q.v.x)
-        B3_HASH_FLOAT(sim.transform.q.v.y)
-        B3_HASH_FLOAT(sim.transform.q.v.z)
-        B3_HASH_FLOAT(sim.transform.q.s)
+        B3_HASH_FLOAT(sim.transform.q.x)
+        B3_HASH_FLOAT(sim.transform.q.y)
+        B3_HASH_FLOAT(sim.transform.q.z)
+        B3_HASH_FLOAT(sim.transform.q.w)
 
         b3BodyState *state = b3GetBodyState(world, body);
         if (state != NULL) {

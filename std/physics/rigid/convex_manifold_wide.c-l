@@ -20,9 +20,9 @@ static inline int round_up_to_simd_width(int count) {
 static inline void negative_transform_from_so_a(b3Matrix3 R, b3Vec3 p, const float *inX, const float *inY, const float *inZ, int n,
                                                float *outX, float *outY, float *outZ, bool isPoint) {
     // row-column
-    b3Vec3W r0 = { b3SplatW4(R.cx.x), b3SplatW4(R.cy.x), b3SplatW4(R.cz.x) };
-    b3Vec3W r1 = { b3SplatW4(R.cx.y), b3SplatW4(R.cy.y), b3SplatW4(R.cz.y) };
-    b3Vec3W r2 = { b3SplatW4(R.cx.z), b3SplatW4(R.cy.z), b3SplatW4(R.cz.z) };
+    b3Vec3W r0 = { b3SplatW4(R[0].x), b3SplatW4(R[1].x), b3SplatW4(R[2].x) };
+    b3Vec3W r1 = { b3SplatW4(R[0].y), b3SplatW4(R[1].y), b3SplatW4(R[2].y) };
+    b3Vec3W r2 = { b3SplatW4(R[0].z), b3SplatW4(R[1].z), b3SplatW4(R[2].z) };
 
     b3Vec3W t = { b3ZeroW4(), b3ZeroW4(), b3ZeroW4() };
     if (isPoint) {

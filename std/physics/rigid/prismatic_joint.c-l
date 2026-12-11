@@ -310,9 +310,9 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
 
     // Initial joint axes in world space
     b3Matrix3 matrixA = b3MakeMatrixFromQuat(joint.frameA.q);
-    joint.jointAxis = matrixA.cx;
-    joint.perpAxisY = matrixA.cy;
-    joint.perpAxisZ = matrixA.cz;
+    joint.jointAxis = matrixA[0];
+    joint.perpAxisY = matrixA[1];
+    joint.perpAxisZ = matrixA[2];
 
     joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
 
@@ -643,9 +643,9 @@ void b3DrawPrismaticJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform 
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
 
     b3Matrix3 R = b3MakeMatrixFromQuat(frameA.q);
-    b3Vec3 axis = R.cx;
-    b3Vec3 perpY = R.cy;
-    b3Vec3 perpZ = R.cz;
+    b3Vec3 axis = R[0];
+    b3Vec3 perpY = R[1];
+    b3Vec3 perpZ = R[2];
 
     float s = 0.2f * scale;
     draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, b3MulSV(s, perpY)), b3_colorGreen, draw.context);

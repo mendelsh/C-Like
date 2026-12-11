@@ -402,8 +402,8 @@ _Static_assert(offsetof(b3Manifold, twistImpulse) == offsetof(b3Manifold, normal
 _Static_assert(offsetof(b3Manifold, frictionImpulse) == offsetof(b3Manifold, normal) + 16, "manifold layout");
 _Static_assert(offsetof(b3Manifold, rollingImpulse) == offsetof(b3Manifold, normal) + 28, "manifold layout");
 _Static_assert(offsetof(b3Manifold, pointCount) == offsetof(b3Manifold, normal) + 40, "manifold layout");
-_Static_assert(offsetof(b3Matrix3, cy) == 12 && offsetof(b3Matrix3, cz) == 24 && sizeof(b3Matrix3) == 36,
-                "matrix layout");
+// (b3Matrix3 is std/vec's mat3: three columns of three floats, one after another)
+_Static_assert(sizeof(b3Vec3) == 12 && sizeof(b3Matrix3) == 36, "matrix layout");
 
 static const b3Contact zero_contact = {0};
 static const b3Manifold zero_manifold = {0};
@@ -412,10 +412,10 @@ static const b3BodySim zero_body_sim = {0};
 #define B3_GATHER_LANES( wide, lanes, field ) wide = b3SetW4( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field )
 
 static inline b3SymMatrix3W gather_inv_inertia_w(const b3BodySim *simLanes[B3_SIMD_WIDTH]) {
-    const float *i0 = &simLanes[0].invInertiaWorld.cx.x;
-    const float *i1 = &simLanes[1].invInertiaWorld.cx.x;
-    const float *i2 = &simLanes[2].invInertiaWorld.cx.x;
-    const float *i3 = &simLanes[3].invInertiaWorld.cx.x;
+    const float *i0 = &simLanes[0].invInertiaWorld[0].x;
+    const float *i1 = &simLanes[1].invInertiaWorld[0].x;
+    const float *i2 = &simLanes[2].invInertiaWorld[0].x;
+    const float *i3 = &simLanes[3].invInertiaWorld[0].x;
 #if B3_SIMD_WIDTH == 8
     const float *i4 = &simLanes[4].invInertiaWorld.cx.x;
     const float *i5 = &simLanes[5].invInertiaWorld.cx.x;
@@ -640,18 +640,18 @@ static inline bool prepare_constraint_w(b3ContactConstraintWide *cv, b3Contact *
     b3FloatW recycledMask;
     if (anyRecycled) {
         const b3RecycleLane *r = recycleLanes;
-        recycleMatrixA.cx = (b3Vec3W){ gather_recycle_w(r, &r.matrixA.cx.x), gather_recycle_w(r, &r.matrixA.cx.y),
-                                         gather_recycle_w(r, &r.matrixA.cx.z) };
-        recycleMatrixA.cy = (b3Vec3W){ gather_recycle_w(r, &r.matrixA.cy.x), gather_recycle_w(r, &r.matrixA.cy.y),
-                                         gather_recycle_w(r, &r.matrixA.cy.z) };
-        recycleMatrixA.cz = (b3Vec3W){ gather_recycle_w(r, &r.matrixA.cz.x), gather_recycle_w(r, &r.matrixA.cz.y),
-                                         gather_recycle_w(r, &r.matrixA.cz.z) };
-        recycleMatrixB.cx = (b3Vec3W){ gather_recycle_w(r, &r.matrixB.cx.x), gather_recycle_w(r, &r.matrixB.cx.y),
-                                         gather_recycle_w(r, &r.matrixB.cx.z) };
-        recycleMatrixB.cy = (b3Vec3W){ gather_recycle_w(r, &r.matrixB.cy.x), gather_recycle_w(r, &r.matrixB.cy.y),
-                                         gather_recycle_w(r, &r.matrixB.cy.z) };
-        recycleMatrixB.cz = (b3Vec3W){ gather_recycle_w(r, &r.matrixB.cz.x), gather_recycle_w(r, &r.matrixB.cz.y),
-                                         gather_recycle_w(r, &r.matrixB.cz.z) };
+        recycleMatrixA.cx = (b3Vec3W){ gather_recycle_w(r, &r.matrixA[0].x), gather_recycle_w(r, &r.matrixA[0].y),
+                                         gather_recycle_w(r, &r.matrixA[0].z) };
+        recycleMatrixA.cy = (b3Vec3W){ gather_recycle_w(r, &r.matrixA[1].x), gather_recycle_w(r, &r.matrixA[1].y),
+                                         gather_recycle_w(r, &r.matrixA[1].z) };
+        recycleMatrixA.cz = (b3Vec3W){ gather_recycle_w(r, &r.matrixA[2].x), gather_recycle_w(r, &r.matrixA[2].y),
+                                         gather_recycle_w(r, &r.matrixA[2].z) };
+        recycleMatrixB.cx = (b3Vec3W){ gather_recycle_w(r, &r.matrixB[0].x), gather_recycle_w(r, &r.matrixB[0].y),
+                                         gather_recycle_w(r, &r.matrixB[0].z) };
+        recycleMatrixB.cy = (b3Vec3W){ gather_recycle_w(r, &r.matrixB[1].x), gather_recycle_w(r, &r.matrixB[1].y),
+                                         gather_recycle_w(r, &r.matrixB[1].z) };
+        recycleMatrixB.cz = (b3Vec3W){ gather_recycle_w(r, &r.matrixB[2].x), gather_recycle_w(r, &r.matrixB[2].y),
+                                         gather_recycle_w(r, &r.matrixB[2].z) };
         recycleDC = (b3Vec3W){ gather_recycle_w(r, &r.dc.x), gather_recycle_w(r, &r.dc.y), gather_recycle_w(r, &r.dc.z) };
         recycledMask = b3GreaterThanW4(ints_to_float_w(recycledLanes), b3ZeroW4());
     } else {

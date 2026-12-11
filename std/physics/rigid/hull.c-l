@@ -1928,15 +1928,15 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
     B3_VALIDATE(0.0f < radius && radius < FLT_MAX);
 
     b3Matrix3 inertia;
-    inertia.cx.x = yy + zz;
-    inertia.cy.x = -xy;
-    inertia.cz.x = -xz;
-    inertia.cx.y = -xy;
-    inertia.cy.y = xx + zz;
-    inertia.cz.y = -yz;
-    inertia.cx.z = -xz;
-    inertia.cy.z = -yz;
-    inertia.cz.z = xx + yy;
+    inertia[0].x = yy + zz;
+    inertia[1].x = -xy;
+    inertia[2].x = -xz;
+    inertia[0].y = -xy;
+    inertia[1].y = xx + zz;
+    inertia[2].y = -yz;
+    inertia[0].z = -xz;
+    inertia[1].z = -yz;
+    inertia[2].z = xx + yy;
 
     float mass = volume / 6.0f;
 
@@ -2743,21 +2743,21 @@ void b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, fl
         // todo this might be unnecessary if rotation is identity
         // todo compare with polar decomposition (much more expensive)
         b3Matrix3 m = b3MakeMatrixFromQuat(q);
-        m.cx.x *= postScale.x;
-        m.cy.x *= postScale.x;
-        m.cz.x *= postScale.x;
-        m.cx.y *= postScale.y;
-        m.cy.y *= postScale.y;
-        m.cz.y *= postScale.y;
-        m.cx.z *= postScale.z;
-        m.cy.z *= postScale.z;
-        m.cz.z *= postScale.z;
-        m.cx = b3Normalize(m.cx);
-        m.cy = b3Normalize(m.cy);
-        m.cz = b3Normalize(m.cz);
-        m.cx = postScale.x < 0.0f ? b3Neg(m.cx) : m.cx;
-        m.cy = postScale.y < 0.0f ? b3Neg(m.cy) : m.cy;
-        m.cz = postScale.z < 0.0f ? b3Neg(m.cz) : m.cz;
+        m[0].x *= postScale.x;
+        m[1].x *= postScale.x;
+        m[2].x *= postScale.x;
+        m[0].y *= postScale.y;
+        m[1].y *= postScale.y;
+        m[2].y *= postScale.y;
+        m[0].z *= postScale.z;
+        m[1].z *= postScale.z;
+        m[2].z *= postScale.z;
+        m[0] = b3Normalize(m[0]);
+        m[1] = b3Normalize(m[1]);
+        m[2] = b3Normalize(m[2]);
+        m[0] = postScale.x < 0.0f ? b3Neg(m[0]) : m[0];
+        m[1] = postScale.y < 0.0f ? b3Neg(m[1]) : m[1];
+        m[2] = postScale.z < 0.0f ? b3Neg(m[2]) : m[2];
         q = b3MakeQuatFromMatrix(&m);
     }
 

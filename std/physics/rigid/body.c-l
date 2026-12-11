@@ -163,7 +163,7 @@ typedef struct b3BodyState {
 
 // Identity body state, notice the deltaRotation is identity
 const b3BodyState b3_identityBodyState = {
-    { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0, { { 0.0f, 0.0f, 0.0f }, 1.0f },
+    { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 0, { 0.0f, 0.0f, 0.0f, 1.0f },
 };
 
 // Body simulation data used for integration of position and velocity
@@ -1041,11 +1041,11 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3
 // https://en.wikipedia.org/wiki/Cauchy_stress_tensor#Stress_deviator_tensor
 static void update_isotropic_inertia(b3World *world, b3Body *body, b3BodySim *bodySim) {
     b3Matrix3 inertia = bodySim.inertia;
-    float mean = (inertia.cx.x + inertia.cy.y + inertia.cz.z) / 3.0f;
-    float dx = inertia.cx.x - mean;
-    float dy = inertia.cy.y - mean;
-    float dz = inertia.cz.z - mean;
-    float offDiagonal = inertia.cy.x * inertia.cy.x + inertia.cz.x * inertia.cz.x + inertia.cz.y * inertia.cz.y;
+    float mean = (inertia[0].x + inertia[1].y + inertia[2].z) / 3.0f;
+    float dx = inertia[0].x - mean;
+    float dy = inertia[1].y - mean;
+    float dz = inertia[2].z - mean;
+    float offDiagonal = inertia[1].x * inertia[1].x + inertia[2].x * inertia[2].x + inertia[2].y * inertia[2].y;
 
     // This is the square of the Frobenius matrix norm.
     // https://en.wikipedia.org/wiki/Matrix_norm
@@ -1396,9 +1396,9 @@ void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float t
         q2 = b3NegateQuat(q2);
     }
 
-    b3Quat dq = { b3Sub(q2.v, q1.v), q2.s - q1.s };
+    b3Quat dq = b3QuatOf(b3Sub(q2.xyz, q1.xyz), q2.w - q1.w);
     b3Quat omega = b3MulQuat(dq, b3Conjugate(q1));
-    b3Vec3 angularVelocity = b3MulSV(2.0f * invTimeStep, omega.v);
+    b3Vec3 angularVelocity = b3MulSV(2.0f * invTimeStep, omega.xyz);
 
     if (body.flags & b3_fixedRotation) {
         angularVelocity = b3Vec3_zero;

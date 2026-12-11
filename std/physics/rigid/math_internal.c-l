@@ -162,8 +162,8 @@ inline b3Quat b3QuatFromExponentialMap(b3Vec3 v) {
     if (angle < threshold) {
         // Taylor expansion
         b3Quat out;
-        out.v = b3MulSV(0.5f + angle * angle / 48.0f, v);
-        out.s = b3Cos(0.5f * angle);
+        out.xyz = b3MulSV(0.5f + angle * angle / 48.0f, v);
+        out.w = b3Cos(0.5f * angle);
 
         return out;
     }
@@ -178,9 +178,9 @@ inline b3Quat b3QuatFromExponentialMap(b3Vec3 v) {
 inline b3Quat b3IntegrateRotation(b3Quat q1, b3Vec3 deltaRotation) {
 #if 1
     // https://fgiesen.wordpress.com/2012/08/24/quaternion-differentiation/
-    b3Quat qd = { b3MulSV(0.5f, deltaRotation), 0.0f };
+    b3Quat qd = b3QuatOf(b3MulSV(0.5f, deltaRotation), 0.0f);
     qd = b3MulQuat(qd, q1);
-    b3Quat q2 = { b3Add(q1.v, qd.v), qd.s + q1.s };
+    b3Quat q2 = b3QuatOf(b3Add(q1.xyz, qd.xyz), qd.w + q1.w);
     q2 = b3NormalizeQuat(q2);
     return q2;
 #else
@@ -197,9 +197,9 @@ inline b3Vec3 b3DeltaQuatToRotation(b3Quat q, b3Quat target) {
         s = b3NegateQuat(q);
     }
 
-    b3Quat diff = { b3Sub(target.v, s.v), target.s - s.s };
+    b3Quat diff = b3QuatOf(b3Sub(target.xyz, s.xyz), target.w - s.w);
     b3Quat product = b3MulQuat(diff, b3Conjugate(s));
-    return b3MulSV(2.0f, product.v);
+    return b3MulSV(2.0f, product.xyz);
 }
 
 inline float b3ScalarTripleProduct(b3Vec3 a, b3Vec3 b, b3Vec3 cv) {

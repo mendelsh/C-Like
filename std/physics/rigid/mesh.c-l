@@ -28,7 +28,7 @@ typedef struct b3Primitive {
 b3DeclareArray(b3VertexNode);
 b3DeclareArray(b3MeshNode);
 b3DeclareArray(b3MeshTriangle);
-b3DeclareArray(b3Vec3);
+b3DeclareArrayNative(b3Vec3);       // (Native: b3Vec3 is a typedef, std/vec's vec3)
 b3DeclareArray(b3Primitive);
 b3DeclareArrayNative(uint8_t);
 

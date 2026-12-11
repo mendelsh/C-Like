@@ -63,12 +63,12 @@ b3Vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base) {
 }
 
 static inline bool is_zero_inverse_inertia(b3Matrix3 m) {
-    return m.cx.x == 0.0f && m.cy.y == 0.0f && m.cz.z == 0.0f;
+    return m[0].x == 0.0f && m[1].y == 0.0f && m[2].z == 0.0f;
 }
 
 static inline void compute_perp_axes(b3Quat quatA, b3Quat relQ, b3Vec3 *perpAxisX, b3Vec3 *perpAxisY) {
-    b3Vec3 rX = b3Add(b3MulSV(relQ.s, b3Vec3_axisX), b3Cross(relQ.v, b3Vec3_axisX));
-    b3Vec3 rY = b3Add(b3MulSV(relQ.s, b3Vec3_axisY), b3Cross(relQ.v, b3Vec3_axisY));
+    b3Vec3 rX = b3Add(b3MulSV(relQ.w, b3Vec3_axisX), b3Cross(relQ.xyz, b3Vec3_axisX));
+    b3Vec3 rY = b3Add(b3MulSV(relQ.w, b3Vec3_axisY), b3Cross(relQ.xyz, b3Vec3_axisY));
     *perpAxisX = b3MulSV(0.5f, b3RotateVector(quatA, rX));
     *perpAxisY = b3MulSV(0.5f, b3RotateVector(quatA, rY));
 }
@@ -162,7 +162,7 @@ void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context) {
 
     b3Matrix3 axes = b3MakeMatrixFromQuat(b3MulQuat(stateA.deltaRotation, joint.frameA.q));
     b3Vec3 lambda = joint.linearImpulse;
-    b3Vec3 P = b3Blend3(lambda.x, axes.cx, lambda.y, axes.cy, lambda.z, axes.cz);
+    b3Vec3 P = b3Blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
 
     b3Vec3 angularImpulse =
         b3Blend2(joint.angularImpulse.x, joint.perpAxisX, joint.angularImpulse.y, joint.perpAxisY);
@@ -224,7 +224,7 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         b3Vec2 bias = { 0.0f, 0.0f };
         if (useBias) {
             float rate = base.constraintSoftness.biasRate;
-            bias = (b3Vec2){ .x = rate * relQ.v.x, .y = rate * relQ.v.y };
+            bias = (b3Vec2){ .x = rate * relQ.x, .y = rate * relQ.y };
         }
 
         // Block solver to constrain rotation.
@@ -268,7 +268,7 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         b3Vec3 rAd = b3Add(rA, d);
 
         b3Matrix3 frameAxes = b3MakeMatrixFromQuat(quatA);
-        b3Vec3 allAxes[3] = { frameAxes.cx, frameAxes.cy, frameAxes.cz };
+        b3Vec3 allAxes[3] = { frameAxes[0], frameAxes[1], frameAxes[2] };
 
         b3Vec3 vRel = b3Sub(b3Add(vB, b3Cross(wB, rB)), b3Add(vA, b3Cross(wA, rAd)));
         float biasRate = useBias ? base.constraintSoftness.biasRate : 0.0f;
@@ -391,7 +391,7 @@ void b3DrawMotionLockJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
 
     b3Matrix3 axesA = b3MakeMatrixFromQuat(frameA.q);
-    b3Vec3 axes[3] = { axesA.cx, axesA.cy, axesA.cz };
+    b3Vec3 axes[3] = { axesA[0], axesA[1], axesA[2] };
     b3Vec3 delta = b3SubPos(frameB.p, frameA.p);
 
     float margin = 0.25f * scale;

@@ -305,7 +305,7 @@ void b3PrepareSphericalJoint(b3JointSim *base, b3StepContext *context) {
 
     if (joint.enableTwistLimit) {
         b3Quat relQ = b3InvMulQuat(joint.frameA.q, joint.frameB.q);
-        float tanThetaOver2 = sqrtf((relQ.v.x * relQ.v.x + relQ.v.y * relQ.v.y) / (relQ.v.z * relQ.v.z + relQ.s * relQ.s));
+        float tanThetaOver2 = sqrtf((relQ.x * relQ.x + relQ.y * relQ.y) / (relQ.z * relQ.z + relQ.w * relQ.w));
 
         // todo verify this Jacobian using a finite difference, unit test?
         b3Vec3 swingAxis = b3Normalize(b3Cross(coneAxis, twistAxis));

@@ -455,8 +455,8 @@ static {
                 b3Vec3 omega1 = b3InvRotateVector(q, w);
                 b3Vec3 omega2 = omega1;
                 // the symmetric inertia tensor: 6 entries (column-major)
-                float i00 = sim.inertia.cx.x, i01 = sim.inertia.cy.x, i02 = sim.inertia.cz.x;
-                float i11 = sim.inertia.cy.y, i12 = sim.inertia.cz.y, i22 = sim.inertia.cz.z;
+                float i00 = sim.inertia[0].x, i01 = sim.inertia[1].x, i02 = sim.inertia[2].x;
+                float i11 = sim.inertia[1].y, i12 = sim.inertia[2].y, i22 = sim.inertia[2].z;
                 for (int gyroIteration = 0; gyroIteration < B3_GYROSCOPIC_ITERATIONS; ++gyroIteration) {
                     float w1 = omega2.x, w2 = omega2.y, w3 = omega2.z;
                     // I omega2 (the residual's and the Jacobian's)
@@ -690,7 +690,7 @@ static {
         context.fraction = 1.0f;
         bool isBullet = (fastBodySim.flags & b3_isBullet) != 0;
         float safetyFactor = fastBody.safetyFactor;
-        float rotationChord = 2.0f * b3Length(b3InvMulQuat(sweep.q1, sweep.q2).v);
+        float rotationChord = 2.0f * b3Length(b3InvMulQuat(sweep.q1, sweep.q2).xyz);
         int shapeId = fastBody.headShapeId;
         while (shapeId != B3_NULL_INDEX) {
             b3Shape *fastShape = b3Array_Get(world.shapes, shapeId);
@@ -811,7 +811,7 @@ static {
             b3Vec3 v = state.linearVelocity;
             b3Vec3 w = state.angularVelocity;
             b3Vec3 localOmega = b3InvRotateVector(sim.transform.q, w);
-            b3Vec3 localDeltaRotation = b3InvRotateVector(sim.transform.q, state.deltaRotation.v);
+            b3Vec3 localDeltaRotation = b3InvRotateVector(sim.transform.q, state.deltaRotation.xyz);
             if (b3IsValidVec3(v) == false || b3IsValidVec3(w) == false) {
                 const char *name = b3FindNameWithDefault(&world.names, bodies[sim.bodyId].nameId, "NULL");
                 b3Log("unstable: %s", name);

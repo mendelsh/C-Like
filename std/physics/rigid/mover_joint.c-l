@@ -82,8 +82,8 @@ void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
 
     b3Quat quatB = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
     b3Matrix3 matrixB = b3MakeMatrixFromQuat(quatB);
-    joint.axisX = matrixB.cx;
-    joint.axisZ = matrixB.cz;
+    joint.axisX = matrixB[0];
+    joint.axisZ = matrixB[2];
 
     float k = mA + mB;
     joint.linearMass = k > 0.0f ? 1.0f / k : 0.0f;
@@ -213,8 +213,8 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
 
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
     b3Matrix3 matrixB = b3MakeMatrixFromQuat(frameB.q);
-    b3Vec3 axisX = matrixB.cx;
-    b3Vec3 axisZ = matrixB.cz;
+    b3Vec3 axisX = matrixB[0];
+    b3Vec3 axisZ = matrixB[2];
 
     b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
     b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
@@ -259,6 +259,6 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
         b3Pos origin = b3OffsetPos(frameB.p, b3MulSV(-radius, dir));
         float scale = world.inv_h / joint.maxForce;
         b3Pos tip = b3OffsetPos(origin, b3MulSV(scale, force));
-        draw_arrow(draw, origin, tip, matrixB.cy, 0.1f * draw.jointScale, b3_colorWhite);
+        draw_arrow(draw, origin, tip, matrixB[1], 0.1f * draw.jointScale, b3_colorWhite);
     }
 }
