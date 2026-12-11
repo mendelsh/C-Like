@@ -29,21 +29,15 @@
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 
-#include "src/aabb.c"
 #include "src/arena_allocator.c"
 #include "src/bitset.c"
 #include "src/block_allocator.c"
 #include "src/broad_phase.c"
-#include "src/capsule.c"
 #include "src/compound.c"
-#include "src/convex_manifold.c"
 #include "src/core.c"
-#include "src/distance.c"
 #include "src/dynamic_tree.c"
 #include "src/height_field.c"
-#include "src/hull.c"
 #include "src/id_pool.c"
-#include "src/manifold.c"
 #include "src/math_functions.c"
 #undef B3_LEAF_NODE                    // (dynamic_tree.c's; mesh.c has its own)
 #define b3IsLeaf b3MeshIsLeaf
@@ -63,19 +57,21 @@
 #include "src/scheduler.c"
 #include "src/sensor.c"
 #include "src/simd.c"
-#include "src/sphere.c"
 #include "src/table.c"
 #include "src/timer.c"
 #if defined(_WIN32)
 #undef near
 #undef far
 #endif
-#include "src/triangle_manifold.c"
 #include "src/types.c"
 #include "src/wide4.c"
 #undef B3_SIMD_WIDTH                   // (wide4.c's)
 #include "src/wide8.c"
 #include "src/world_snapshot.c"
+
+// Box3D's hash maps (verstable.h, a template of C macros) for the files
+// ported to c-like: their implementations, here once
+#include "hull_map.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
