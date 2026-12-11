@@ -67,3 +67,5 @@
   - `parallel_for.c` → `parallel_for.c-l` (step 251)
   - `simd.c` → `simd.c-l` (step 251)
   - `timer.c` → `timer.c-l` (step 252: on std/thread, std/time)
+  - `recording.c` → `recording.c-l` (step 253)
+  - `replay.c` → `replay.c-l` (step 253)

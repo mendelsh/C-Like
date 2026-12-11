@@ -10,6 +10,7 @@
 // everywhere): heights and placings from integer patterns and
 // std/random.
 #include <stdio.h>
+#include <string.h>
 #import std/physics/rigid
 #import std/random
 
@@ -563,10 +564,42 @@ int main(void) {
     run("joints", &s, 400);
     b3DestroyWorld(s.world);
 
+    // the edited scene, recorded; then the recording replayed (Box3D's
+    // player checks the state hashes it recorded: diverged or not), and
+    // replayed again from a keyframe
     s = (Scene){0};
     s.world = b3CreateWorld(&wd);
+    b3Recording *rec = b3CreateRecording(1 << 16);
+    defer b3DestroyRecording(rec);
+    b3World_StartRecording(s.world, rec);
     edits(&s);
     run("edits", &s, 400, edit);
+    b3World_StopRecording(s.world);
     b3DestroyWorld(s.world);
+    int size = b3Recording_GetSize(rec);
+    printf("recording: %d bytes %016llx\n", size,
+           (unsigned long long)fnv(0xcbf29ce484222325ull, b3Recording_GetData(rec), (size_t)size));
+
+    // through a file and back: the same bytes
+    const char *path = "std_physics_rigid_box3d.rec";
+    b3Recording *loaded = b3SaveRecordingToFile(rec, path) ? b3LoadRecordingFromFile(path) : NULL;
+    remove(path);
+    printf("file: %s\n", loaded && b3Recording_GetSize(loaded) == size &&
+                             memcmp(b3Recording_GetData(loaded), b3Recording_GetData(rec), (size_t)size) == 0
+                         ? "the same bytes" : "different");
+    b3DestroyRecording(loaded);
+
+    b3RecPlayer *player = b3CreatePlayer(b3Recording_GetData(rec), size, 1);
+    defer b3DestroyPlayer(player);
+    while (b3RecPlayer_StepFrame(player)) {}
+    Scene r = {0};
+    r.world = b3RecPlayer_GetWorldId(player);
+    printf("replay: %d frames, diverged %d, rays %016llx\n", b3RecPlayer_GetFrame(player),
+           b3RecPlayer_HasDiverged(player), (unsigned long long)state(&r));
+    b3RecPlayer_SeekFrame(player, 120);
+    while (b3RecPlayer_StepFrame(player)) {}
+    r.world = b3RecPlayer_GetWorldId(player);
+    printf("replay from 120: %d frames, diverged %d, rays %016llx\n", b3RecPlayer_GetFrame(player),
+           b3RecPlayer_HasDiverged(player), (unsigned long long)state(&r));
     return 0;
 }
