@@ -45,6 +45,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #import std/str
 #import std/list
@@ -241,7 +242,11 @@ void usage() {
         "  -facts        show what clc knows about the platform\n"
         "  -run          build with -O1 and run; arguments after file.c-l\n"
         "                go to the program\n"
-        "  -M dir        #import also looks in dir (after the file's folder\n"
+        "  -release      build the program as one C unit: the fastest code\n"
+        "                (calls inline across modules), slower to build; a\n"
+        "                plain build compiles each module apart and keeps it\n"
+        "                (~/.cache/clc/obj): a rebuild compiles what changed\n"
+        "  -M dir       #import also looks in dir (after the file's folder\n"
         "                and the project root; also CLC_PATH=a:b)\n"
         "  -o path       the program (its C code: path.c), or with -emit-c /\n"
         "                -emit-h the file to write\n"
@@ -571,7 +576,13 @@ void mark_imports(program.File *f, [program.File *]list.List *need) {
 bool make_unit(Run *r, program.File *unit, str.Buf *c) {
     emit.forget_written();
     emit.set_unit_build(true);
-    defer emit.set_unit_build(false);
+    str.Buf late = {};                           // (the declarations parts' copied bodies)
+    defer late.free();
+    emit.set_unit_late(&late);
+    defer {
+        emit.set_unit_build(false);
+        emit.set_unit_late(NULL);
+    }
     str.Buf prelude = {};
     defer prelude.free();
     emit.emit_prelude(r.prog.order, &prelude);
@@ -623,6 +634,7 @@ bool make_unit(Run *r, program.File *unit, str.Buf *c) {
         if (uses_rotate) emit.helpers(c);
         if (emit.wrote_pow() || r.prog.uses_pow) emit.power_helpers(c, r.prog.checks);
         c.add(body);
+        c.add(late);
     }
     return ok;
 }
@@ -670,6 +682,27 @@ void without_libs(str.Str s, str.Buf *out) {
             out.add(w);
         }
         while (i < s.len && s[i] == ' ') i++;
+    }
+}
+
+// The object cache kept small: past 300 objects, the ones made over 30
+// days ago are deleted (one still used is compiled again, once).
+void prune_objects(str.Str dir, str.Str ext) {
+    [str.Buf]list.List files = {};
+    defer {
+        for (size_t i = 0; i < files.len; i++) files[i].free();
+        files.free();
+    }
+    if (!os.folder_files(dir, ext, &files) || files.len <= 300) return;
+    long long now = (long long)time(NULL);
+    for (size_t i = 0; i < files.len; i++) {
+        str.Buf path = {};
+        defer path.free();
+        path.add(dir);
+        path.push('/');
+        path.add(files[i]);
+        long long t, size;
+        if (os.stamp(path, &t, &size) && now - t > 30LL * 24 * 3600) remove(str.c(&path));
     }
 }
 
@@ -810,15 +843,19 @@ int build_units(Run *r, str.Str program_path) {
         if (j.cached) continue;
         explain_c_messages(&r.prog, str.c(&j.messages));
         remove(str.c(&j.messages));
-        remove(str.c(&j.c_path));
+        const char *keep = getenv("CLC_KEEP_C");         // (CLC_KEEP_C=1: each unit's C stays, to look at)
+        if (!(keep && *keep == '1')) remove(str.c(&j.c_path));
         if (j.status != 0) {
             remove(str.c(&j.tmp_obj));
             ok = false;
-        } else if (!os.replace_file(j.tmp_obj, j.obj)) {   // (another build may have put it there)
+        } else if (!os.place_file(j.tmp_obj, j.obj)) {     // (another build put it there first)
             remove(str.c(&j.tmp_obj));
         }
     }
     if (!ok) return 1;
+    bool compiled = false;
+    for (size_t k = 0; k < jobs.len; k++) compiled = compiled || !jobs[k].cached;
+    if (compiled) prune_objects(dir, str.from_c(ext));
     // linked
     str.Buf link = {};
     defer link.free();

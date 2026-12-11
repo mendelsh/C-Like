@@ -192,6 +192,26 @@ bool replace_file(str.Str from, str.Str to) {
 #endif
 }
 
+// Renames file from to to, unless to is there already (then false, from
+// left): for a file whose name says its content (another process may
+// have put the same one there, and may be reading it: replacing a file
+// being read fails on Windows, and its reader too). One step either way.
+bool place_file(str.Str from, str.Str to) {
+    char a[PATH_LEN], b[PATH_LEN];
+    if (!c_path(from, a, sizeof a) || !c_path(to, b, sizeof b)) return false;
+#if defined(_WIN32)
+    return MoveFileExA(a, b, 0) != 0;
+#else
+    if (link(a, b) == 0) {               // (fails if b is there)
+        remove(a);
+        return true;
+    }
+    struct stat st;
+    if (stat(b, &st) == 0) return false;
+    return rename(a, b) == 0;            // (a file system with no links)
+#endif
+}
+
 // This program's process number (for names of temporary files).
 int pid() {
 #if defined(_WIN32)

@@ -45,6 +45,7 @@
 
 #import std/str
 #import std/list
+#import std/map
 #import text
 #import diag
 #import ast
@@ -478,26 +479,142 @@ static {
         o.elems[fi] = el;
     }
 
-    // Is item index of f an inline function outside any #if (its copy is
-    // written in another unit's declarations part: what it calls too)?
-    bool used_inline(program.File *f, size_t index) {
-        if (!f.tree || index >= f.tree.kids.len) return false;
-        ast.Node *n = f.tree.kids[index];
-        return n.kind == ast.FUNC && head_has_inline(f.tokens, n) && !item_in_if(f, index);
+    // Version v's body as written (kept on v: each written once a build).
+    const char *body_written(Order *o, types.Instance *v) {
+        if (v.body_written) return v.body_written;
+        Emitter sub;
+        str.Buf b = {};
+        init(&sub, v.owner, &b, o.d);
+        sub.no_line_marks = true;
+        emit_version(&sub, v, false);
+        b.push('\0');
+        v.body_written = b.ptr;
+        return b.ptr;
     }
 
-    // Is item index of f inside an #if (its own C writes it in that # group)?
-    bool item_in_if(program.File *f, size_t index) {
-        if (!f.tree || index >= f.tree.kids.len) return false;
-        size_t to = f.tree.kids[index].first;
-        int depth = 0;
-        for (size_t i = 0; i < to; i++) {
-            const text.Token *t = &f.tokens[i];
-            if (t.kind != text.DIRECTIVE) continue;
-            if (opens_if(t)) depth++;
-            else if (directive_is(t, "endif") && depth > 0) depth--;
+    // The program's function versions by C name (made at first use).
+    [str.Str, types.Instance *]map.Map *versions_by_name;
+
+    types.Instance *version_named(Order *o, str.Str name) {
+        if (!versions_by_name) {
+            versions_by_name = map.create_map();
+            for (size_t fi = 0; fi < o.prog.order.len; fi++) {
+                types.Gen *g = o.prog.order[fi].gen;
+                for (size_t k = 0; g && k < g.instances.len; k++) {
+                    types.Instance *w = &g.instances[k];
+                    if (w.def.kids[0].kind != ast.FUNC) continue;
+                    str.Str key = str.from_c(w.name);
+                    versions_by_name.insert(&key, &w);
+                }
+            }
         }
-        return depth > 0;
+        types.Instance **w = versions_by_name.get_ptr(&name);
+        return w ? *w : NULL;
+    }
+
+    enum { NESTED_MET = 1, NESTED_NO, NESTED_YES };   // types.Instance's nested
+
+    // Does version v's body call a nested function (cl_<digits>_name_n:
+    // static in its own module's unit), or another version that does
+    // (sort's sort calls intro, which calls counter's nested more)?
+    bool calls_nested(Order *o, types.Instance *v) {
+        if (!v.nested) nested_closure(o, v);
+        return v.nested == NESTED_YES;
+    }
+
+    // nested for v and each version it calls (all the way down) not yet
+    // known: each one's calls, read from its body once, then each caller of
+    // a yes is a yes too (a loop of calls included), the rest no.
+    void nested_closure(Order *o, types.Instance *v) {
+        [types.Instance *]list.List met = {}, from = {}, to = {};
+        defer { met.free(); from.free(); to.free(); }
+        v.nested = NESTED_MET;
+        met.push(v);
+        for (size_t i = 0; i < met.len; i++) {
+            types.Instance *u = met[i];
+            const char *t = body_written(o, u);
+            for (const char *c = t; *c;) {
+                if (!is_name_char(*c)) {
+                    c++;
+                    continue;
+                }
+                const char *s = c;
+                while (is_name_char(*c)) c++;
+                if (*s >= '0' && *s <= '9') continue;
+                if (c - s > 3 && memcmp(s, "cl_", 3) == 0 && s[3] >= '0' && s[3] <= '9') {
+                    u.nested = NESTED_YES;
+                    continue;
+                }
+                str.Str name = s[0..(size_t)(c - s)];
+                types.Instance *w = version_named(o, name);
+                if (!w || w == u) continue;
+                if (!w.nested) {
+                    w.nested = NESTED_MET;
+                    met.push(w);
+                }
+                from.push(u);
+                to.push(w);
+            }
+        }
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t i = 0; i < from.len; i++) {
+                if (from[i].nested != NESTED_YES && to[i].nested == NESTED_YES) {
+                    from[i].nested = NESTED_YES;
+                    more = true;
+                }
+            }
+        }
+        for (size_t i = 0; i < met.len; i++) {
+            if (met[i].nested != NESTED_YES) met[i].nested = NESTED_NO;
+        }
+    }
+
+    // Is version v held back from a split build's declarations part (its
+    // module's own C writes it)? It calls a nested function (calls_nested),
+    // or its C name names a type a module declares only inside an #if
+    // (mem.load of thread's Create_f, a _WIN32 typedef).
+    bool names_if_type(Order *o, types.Instance *v) {
+        if (calls_nested(o, v)) return true;
+        if (!if_types_made) {
+            if_types_made = true;
+            for (size_t fi = 0; fi < o.prog.files.len; fi++) add_if_types(o.prog.files[fi]);
+        }
+        for (size_t i = 0; i < if_types.len; i++) {
+            if (strstr(v.name, if_types[i])) return true;
+        }
+        return false;
+    }
+
+    // The C names of the types modules declare only inside an #if
+    // (cl_module_std_thread_Create_f), made at first use.
+    [char *]list.List if_types;
+    bool if_types_made;
+
+    void add_if_types(program.File *f) {
+        if (!f.tree || !f.c_module.len) return;
+        size_t tok = 0;
+        int depth = 0;                       // #if depth at token tok
+        for (size_t k = 0; k < f.tree.kids.len; k++) {
+            ast.Node *d = f.tree.kids[k];
+            for (; tok < d.first && tok < f.tokens.len; tok++) {
+                const text.Token *t = &f.tokens[tok];
+                if (t.kind != text.DIRECTIVE) continue;
+                if (opens_if(t)) depth++;
+                else if (directive_is(t, "endif") && depth > 0) depth--;
+            }
+            if (d.kind != ast.DECL || depth == 0) continue;
+            for (size_t m = 0; m < d.names.len; m++) {
+                char cname[256];
+                str.Str nm = f.tokens[d.names[m]].text;
+                snprintf(cname, sizeof cname, "cl_module_%.*s_%.*s", (int)f.c_module.len, f.c_module.ptr,
+                         (int)nm.len, nm.ptr);
+                str.Buf b = {};
+                b.add(cname);
+                b.push('\0');
+                if_types.push(b.ptr);
+            }
+        }
     }
 
     // Version pieces for the versions file fi first uses in item index.
@@ -510,9 +627,10 @@ static {
             // declarations (a .h): not the versions of another module's
             // generics (their C code makes them static)
             if (o.header && v.def.kids[0].kind == ast.FUNC && !program.same_module(v.owner, o.files[0]) &&
-                (!is_unit_build() || !used_inline(f, index))) {
-                // (a split build writes one here if an inline function, which
-                // this declarations part copies, uses it first)
+                (!is_unit_build() || names_if_type(o, v))) {
+                // (a split build writes them here, static: an inline function
+                // this declarations part copies may call one; not one first
+                // used by #if code)
                 continue;
             }
             note_written(v.name);
@@ -735,7 +853,8 @@ static {
         const text.Token *t = &e.toks[tok];
         if (!directive_is(t, "include")) return false;
         // a .h for others: as written; a split build's declarations part
-        // (another unit's): not at all (the module's own C is its own unit's)
+        // (another unit's): a .h, not a .c (the module's own C is its own
+        // unit's; what other modules call of it, its .h declares)
         if (e.header && !is_unit_build()) return false;
         str.Str s = t.text;
         size_t q = 0;
@@ -754,8 +873,8 @@ static {
         next.add(path[0..slash]);
         next.add(name);
         if (!os.real_path(next, &full)) return false;
-        if (e.header) {                                  // (a split build's declarations part)
-            copy_to(e, s.ptr);
+        if (e.header && !(name.len > 2 && name[name.len - 2] == '.' && name[name.len - 1] == 'h')) {
+            copy_to(e, s.ptr);                           // (a split build's declarations part)
             e.pos = s.ptr + s.len;
             return true;
         }
@@ -796,7 +915,7 @@ static {
     // An inline function's static copy as a .c has it (static CL_UNUSED_),
     // or as a .h has it; a .c's makes wrote_unused_mark true.
     void add_static_copy(Emitter *e) {
-        if (e.header) {
+        if (e.header && !is_unit_build()) {     // (a split build's declarations part is in a .c)
             e.out.add("static ");
         } else {
             e.out.add(STATIC_COPY);
@@ -843,14 +962,19 @@ static {
     }
 
     // int f(int a) { ... }  ->  int f(int a);
-    void put_prototype(Emitter *e, ast.Node *n, int way) {
+    void put_prototype(Emitter *e, ast.Node *n, int way, bool unused = false) {
         ast.Node *body = n.kids[0];
         if (body.first == 0 || text.is_punct(&e.toks[body.first - 1], ";")) {
             return;                    // old-style: int f(a) int a; { ... }
         }
         if ((n.flags & HAS_NESTED) && !e.header) put_nested(e, n, true, false);   // (static ones)
         start_at(e, n.first);
-        if (way == INLINE_STATIC) add_static_copy(e);
+        if (way == INLINE_STATIC) {
+            add_static_copy(e);
+        } else if (unused) {
+            e.out.add("CL_UNUSED_ ");
+            note_unused_mark();
+        }
         emit_head(e, n, way == INLINE_ONE_COPY ? DECL_NO_INLINE : 0);
         e.out.push(';');
     }
@@ -1328,7 +1452,29 @@ static {
                 if (p.item.names.len == 0) put_item(e, p.item);
                 else put_extern(e, p.item, with_type && has_pname(p, N_TAG));
             }
+            // (a split build: the private inline functions' prototypes, here;
+            // their bodies come at the unit's end with the rest)
+            for (size_t k = 0; is_unit_build() && unit_late && k < o.pieces.len; k++) {
+                Piece *p = &o.pieces[k];
+                if (p.part != PART_FUNC || p.section != section || p.kind != P_ITEM) continue;
+                Emitter *e = &o.em[p.file];
+                ast.Node *n = p.item;
+                if (n.kind != ast.FUNC || !item_is_static(e.toks, n) || !head_has_inline(e.toks, n)) continue;
+                // static already in its head (a lead or the word)? else added
+                bool has = n.first < e.file.lead.len && e.file.lead[n.first];
+                for (size_t i = n.first; !has && n.name != NO_TOKEN && i < n.name; i++) {
+                    has = text.is_name(&e.toks[i], "static");
+                }
+                // (CL_UNUSED_: this unit may not call it; clang would say so)
+                put_prototype(e, n, has ? INLINE_AS_WRITTEN : INLINE_STATIC, true);
+            }
             // 5. only the public inline functions, as static inline copies
+            // (a split build: at the unit's end, unit_late)
+            str.Buf *late = is_unit_build() && unit_late ? unit_late : NULL;
+            for (size_t i = 0; late && i < o.em.len; i++) o.em[i].out = late;
+            defer {
+                for (size_t i = 0; late && i < o.em.len; i++) o.em[i].out = o.out;
+            }
             for (size_t k = 0; k < o.pieces.len; k++) {
                 Piece *p = &o.pieces[k];
                 if (p.part != PART_FUNC || p.section != section) continue;

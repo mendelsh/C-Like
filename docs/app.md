@@ -32,6 +32,7 @@ myapp/
 | `clc -o app main.c-l` | `./app` (and `app.c`) |
 | `clc -run main.c-l args...` | build with `-O1` (quicker to build) and run |
 | `clc main.c-l` | optimized: `-O2` by default (`-O0` builds fastest, for a quick try) |
+| `clc -release -o app main.c-l` | for what you ship: the program as one C unit, so the C compiler inlines across modules (clc itself runs ~20% faster than its plain build); slower to build, nothing cached |
 | `clc -g main.c-l` | debug info: gdb / lldb break and step on `.c-l` lines |
 | `clc -checks main.c-l` | slice bounds checks, `file:line` on failure |
 | `clc -Wall main.c-l` | C warnings (on the `.c-l` lines) |
@@ -39,6 +40,19 @@ myapp/
 | `clc -emit-c main.c-l` | only `main.c`: one self-contained C11 file (`cc -std=c11 main.c`, plus `-lm` / `-pthread` if used); its `#if`s keep it portable |
 | `clc -emit-h counter.c-l` | `counter.h`, to call a module from C (with `clc -emit-c counter.c-l` for its `.c`) |
 | `clc -M dir` / `CLC_PATH=a:b` | more folders for `#import` |
+
+Plain and `-run` builds compile each module's C apart, in parallel, and
+keep the objects (`~/.cache/clc/obj`, or `$CLC_CACHE/obj`): a rebuild
+compiles only the modules that changed (pbr: 17 s the first time, 3 s
+after). `CLC_SPLIT=0` builds as one unit (as `-release` does, at your
+`-O`); `CLC_KEEP_C=1` keeps each unit's C (in the cache's `obj/`).
+
+A module can carry C code of its own: `#include "lib/x.c"` (next to the
+module's file; clc compiles with `-I` its folder, so what `x.c` includes
+is found). Its `.c` lines go in that module's unit only: when other
+modules call those C functions too, include the `.h` as well
+(`#include "lib/x.h"` before it), since the other units get only the
+module's `.h` lines (std/crypto/hacl does this).
 
 `clc` finds `std/` next to its own binary or one folder up (the repo's
 `build/clc` finds the repo's `std/`); `CLC_HOME=dir` overrides. A

@@ -1970,6 +1970,11 @@ void emit_decl(Emitter *e, ast.Node *host, size_t first, size_t end, int opts) {
     str.Buf words = {};
     defer words.free();
     types.storage_words(d.base, opts & DECL_NO_INLINE, &words);
+    if (split_private(e.file, first) && str.starts_with(words, "static")) {   // (a split build's private)
+        size_t cut = words.len > 6 && words[6] == ' ' ? 7 : 6;
+        memmove(words.ptr, words.ptr + cut, words.len - cut);
+        words.len -= cut;
+    }
     if (words.len) {
         if (storage.len) storage.push(' ');
         storage.add(words);
@@ -2217,6 +2222,15 @@ bool unit_build;
 
 void set_unit_build(bool on) {
     unit_build = on;
+}
+
+// A split build's unit: where its declarations parts put their copied
+// bodies (inline functions, versions): after the unit's own C, so all
+// it declares comes before any of them (NULL: in place).
+str.Buf *unit_late;
+
+void set_unit_late(str.Buf *late) {
+    unit_late = late;
 }
 
 bool is_unit_build() {

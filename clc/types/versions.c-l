@@ -72,6 +72,11 @@ struct Instance {
     [NodeFlags]list.List node_flags;   // (the emitter puts them on while it
                                        // writes the copy)
     [IterUse]list.List iters;          // its field.ITERs' copies
+    // the emitter's, for a split build: a function's body as written, and
+    // whether it calls a nested function, itself or down its calls (0: not
+    // known yet; emit's calls_nested)
+    const char *body_written;
+    int8_t nested;
 };
 
 // One copy of a field.ITER block (for one field): its token texts from the

@@ -7,7 +7,23 @@
 // HACL*'s C (native/: msvc-compatible, the portable C every compiler
 // takes): X25519, Ed25519 (and its SHA-512), ChaCha20-Poly1305. clc
 // compiles with -I native (their own C's folder: how their headers
-// include karamel's, "krml/internal/types.h").
+// include karamel's, "krml/internal/types.h"). Their .h first: a split
+// build (each module's C apart) gives the modules that import hacl its .h
+// lines only (its .c lines: hacl's own unit).
+#include "native/Hacl_Hash_SHA2.h"
+#include "native/Hacl_Curve25519_51.h"
+#include "native/Hacl_Ed25519.h"
+#include "native/Hacl_Chacha20.h"
+#include "native/Hacl_MAC_Poly1305.h"
+#include "native/Hacl_AEAD_Chacha20Poly1305.h"
+// (their Ed25519 uses alloca, which they leave to the platform to declare)
+#if defined(_WIN32)
+#include <malloc.h>
+#elif defined(__linux__) || defined(__APPLE__)
+#include <alloca.h>
+#else
+#include <stdlib.h>
+#endif
 #include "native/Hacl_Hash_SHA2.c"
 #include "native/Hacl_Curve25519_51.c"
 #include "native/Hacl_Ed25519.c"
