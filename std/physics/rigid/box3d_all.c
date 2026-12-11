@@ -7,11 +7,6 @@
 // MSVC also needs /arch:AVX2 on that file alone). BOX3D_DISABLE_AVX2 is
 // Box3D's own switch.
 #include "box3d_config.h"
-// Windows: timer.c includes windows.h; its min / max and near / far
-// macros would reach the code after it (in a -release build's one C file).
-#if defined(_WIN32) && !defined(NOMINMAX)
-#define NOMINMAX
-#endif
 // Box3D builds with -Wno-unused-value (its asserts' commas), and without
 // -Werror (gcc's -Wmaybe-uninitialized, a guess at -O1 and up, finds one
 // in distance.c): the same here, for its code only (a program's -Wall
@@ -29,11 +24,6 @@
 
 #include "src/recording.c"
 #include "src/replay.c"
-#include "src/timer.c"
-#if defined(_WIN32)
-#undef near
-#undef far
-#endif
 #include "src/wide4.c"
 #undef B3_SIMD_WIDTH                   // (wide4.c's)
 #include "src/wide8.c"

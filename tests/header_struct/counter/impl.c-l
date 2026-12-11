@@ -6,9 +6,16 @@
 #include <stdlib.h>
 #include "counter.h"
 
+// a module type with a receiver, inside the header's struct
+struct Tally {
+    int n;
+};
+
+void add(Tally *t, int x) { t.n += x; }
+
 struct Counter {
     int value;
-    int bumps;
+    Tally bumps;            // k.bumps.add(1): Counter's fields known through the header's name
 };
 
 Counter *c.counter_new(int start) {
@@ -18,7 +25,7 @@ Counter *c.counter_new(int start) {
 }
 
 int c.counter_bump(Counter *k) {
-    k.bumps += 1;
+    k.bumps.add(1);
     return k.value += 2;
 }
 

@@ -329,16 +329,20 @@ bool find_tag(program.File *f, str.Str tag, program.File **file, size_t *tok) {
 }
 
 // The definition of  struct / union / enum tag { ... }  in any C header
-// of the program (the first read), as find_tag. false if none has it.
+// of the program (the first read), as find_tag; else in a .c-l file (a
+// module's struct a header names keeps its C name: names/module.c-l's
+// header_names_tag). false if none has it.
 bool find_tag_in_headers(str.Str tag, program.File **file, size_t *tok) {
-    for (size_t k = 0; k < the_prog.files.len; k++) {
-        program.File *g = the_prog.files[k];
-        if (!g.is_header || !g.tree) continue;
-        size_t *at = index_of(g).tags.get_ptr(&tag);
-        if (at) {
-            *file = g;
-            *tok = *at;
-            return true;
+    for (int pass = 0; pass < 2; pass++) {
+        for (size_t k = 0; k < the_prog.files.len; k++) {
+            program.File *g = the_prog.files[k];
+            if (g.is_header != (pass == 0) || !g.tree) continue;
+            size_t *at = index_of(g).tags.get_ptr(&tag);
+            if (at) {
+                *file = g;
+                *tok = *at;
+                return true;
+            }
         }
     }
     return false;
