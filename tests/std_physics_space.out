@@ -1,0 +1,7 @@
+2D float, r = cell: same (1320 near, 8636 pairs)
+2D float, r = 2.5 cells: same (4574 near, 33487 pairs)
+3D float, r = cell: same (359 near, 1141 pairs)
+3D double, r = 2 cells: same (800 near, 4068 pairs)
+3D double, r = 0 (repeats): same (300 pairs)
+cell borders: same (180 pairs: 2 x 9 x 10)
+empty: 0

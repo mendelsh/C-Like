@@ -1,0 +1,213 @@
+// std/physics/space: which points are near which, fast: a grid of cells
+// over the points (a spatial hash: any extent, no bounds to give), built
+// again each step in O(n), asked for the points within a radius.
+//
+//     #import std/physics/space
+//
+//     [vec.vec3]space.Grid g = {};             // your points' type
+//     defer g.free();
+//     g.build(pts, r);                         // cells of side r (a copy of pts kept)
+//     g.near(p, r, &found);                    // indices within r of p
+//     g.pairs(r, &pairs);                      // each pair within r, once
+//
+// For neighbours within one radius: particles that touch, a fluid's
+// (SPH) neighbours, collisions of bodies of about one size. The cell is
+// best about the radius you ask with (a radius several cells wide works,
+// scanning more cells). Bodies of very different sizes, or N-body
+// gravity (every body on every other), want a tree instead (later).
+//
+// Cost: build O(n); near: the points in the (2 ceil(r / cell) + 1)^d
+// cells around p; pairs: about n times that. Against every pair (n^2 /
+// 2 checks): 100,000 points, ~30 neighbours each (1.6 million pairs):
+// build 6 ms, pairs 78 ms, every pair 8.8 s (one thread; -release).
+//
+// The grid is plain arrays: each occupied cell an id (g.cells: its
+// coordinates; g.table: cell to id, open addressing), the points cell by
+// cell (g.order: their indices, g.sorted: a copy of them in that order,
+// read in a row; cell c's: [g.start[c], g.start[c + 1])): the layout a
+// GPU builds too (a prefix sum), and reads.
+// Points: a std/vec vector (vec2, vec3, [double]vec3, ...); cell and r
+// are doubles. Cells are int32 coordinates: |p| / cell under 2^31. A
+// distance counts if <= r.
+#module space
+
+#import std/list
+#import std/vec
+#import std/math
+#import std/bits
+
+// Two points' indices (a < b).
+struct Pair { uint32_t a, b; };
+
+// A cell's coordinates (the first as many as the points have).
+struct Cell { int32_t at[4]; };
+
+#define NONE UINT32_MAX
+
+[P] struct Grid {
+    double cell;                             // a cell's side
+    [uint32_t]list.List table;               // cell id + 1 (0: empty), by hash
+    [Cell]list.List cells;                   // each occupied cell's coordinates
+    [uint32_t]list.List start;               // cell c's points: [start[c], start[c + 1])
+    [uint32_t]list.List order;               // the points' indices, cell by cell
+    [P]list.List sorted;                     // the points, cell by cell
+    [uint32_t]list.List id_of;               // (build's: each point's cell)
+};
+
+[P] void free([P]Grid *g) {
+    g.table.free();
+    g.cells.free();
+    g.start.free();
+    g.order.free();
+    g.sorted.free();
+    g.id_of.free();
+}
+
+static {
+
+    // How many numbers a point has (2 for a vec2).
+    [P] int dims(const P *p) {
+        return (int)(sizeof *p / sizeof (*p)[0]);
+    }
+
+    uint32_t hash(const Cell *c) {
+        static const uint32_t prime[4] = {73856093u, 19349663u, 83492791u, 2654435761u};
+        uint32_t h = 0;
+        for (int i = 0; i < 4; i++) h ^= (uint32_t)c.at[i] * prime[i];
+        h ^= h >> 16;                        // (mixed: low bits from all)
+        h *= 0x7feb352du;
+        h ^= h >> 15;
+        return h;
+    }
+
+    bool same_cell(const Cell *a, const Cell *b) {
+        return a.at[0] == b.at[0] && a.at[1] == b.at[1] && a.at[2] == b.at[2] && a.at[3] == b.at[3];
+    }
+
+    [P] Cell cell_of(P p, double cell) {
+        Cell c = {};
+        for (int i = 0; i < dims(&p); i++) c.at[i] = (int32_t)math.floor((double)p[i] / cell);
+        return c;
+    }
+
+    // Cell c's id, or NONE (no point in it).
+    [P] uint32_t find(const [P]Grid *g, const Cell *c) {
+        uint32_t mask = (uint32_t)g.table.len - 1;
+        for (uint32_t h = hash(c) & mask;; h = (h + 1) & mask) {
+            uint32_t id = g.table[h];
+            if (!id) return NONE;
+            if (same_cell(&g.cells[id - 1], c)) return id - 1;
+        }
+    }
+
+    // The cell m of the (2k + 1)^d around c.
+    Cell around(Cell c, int d, int32_t k, int64_t m) {
+        int64_t span = 2 * (int64_t)k + 1;
+        for (int i = 0; i < d; i++) {
+            c.at[i] = (int32_t)(c.at[i] - k + m % span);
+            m /= span;
+        }
+        return c;
+    }
+
+    int64_t cells_around(int d, int32_t k) {
+        int64_t total = 1;
+        for (int i = 0; i < d; i++) total *= 2 * (int64_t)k + 1;
+        return total;
+    }
+
+    [P] double dist2(P a, P b, int d) {
+        P e = a - b;
+        double s = 0;
+        for (int i = 0; i < d; i++) s += (double)e[i] * (double)e[i];
+        return s;
+    }
+
+}
+
+// The grid of points pts, in cells of side cell (> 0: about the radius
+// you'll ask with). Build it again after the points move.
+[P] void build([P]Grid *g, const P pts[..], double cell) {
+    size_t n = pts.len;
+    uint32_t size = bits.next_pow2((uint32_t)(n * 2 > 64 ? n * 2 : 64));
+    g.cell = cell;
+    g.table.resize(size);
+    for (size_t h = 0; h < size; h++) g.table[h] = 0;
+    g.cells.clear();
+    g.start.clear();
+    g.id_of.resize(n);
+    g.order.resize(n);
+    g.sorted.resize(n);
+    // each point's cell, a new cell an id
+    for (size_t i = 0; i < n; i++) {
+        Cell c = cell_of(pts[i], cell);
+        uint32_t h = hash(&c) & (size - 1);
+        while (g.table[h] && !same_cell(&g.cells[g.table[h] - 1], &c)) h = (h + 1) & (size - 1);
+        if (!g.table[h]) {
+            g.cells.push(c);
+            g.start.push(0);
+            g.table[h] = (uint32_t)g.cells.len;
+        }
+        uint32_t id = g.table[h] - 1;
+        g.id_of[i] = id;
+        g.start[id]++;
+    }
+    // counting sort: where each cell's points begin, then each put there
+    g.start.push(0);
+    uint32_t sum = 0;
+    for (size_t c = 0; c < g.start.len; c++) {
+        uint32_t count = g.start[c];
+        g.start[c] = sum;
+        sum += count;
+    }
+    for (size_t i = 0; i < n; i++) {
+        uint32_t at = g.start[g.id_of[i]]++;
+        g.order[at] = (uint32_t)i;
+        g.sorted[at] = pts[i];
+    }
+    for (size_t c = g.start.len - 1; c > 0; c--) g.start[c] = g.start[c - 1];   // (each moved to its end)
+    g.start[0] = 0;
+}
+
+// Adds to out the indices of the points (the ones built with) within r
+// of p, in no particular order.
+[P] void near(const [P]Grid *g, P p, double r, [uint32_t]list.List *out) {
+    if (!g.order.len || !(r >= 0)) return;
+    int d = dims(&p);
+    int32_t k = (int32_t)math.ceil(r / g.cell);
+    Cell c = cell_of(p, g.cell);
+    double r2 = r * r;
+    for (int64_t m = 0; m < cells_around(d, k); m++) {
+        Cell at = around(c, d, k, m);
+        uint32_t id = find(g, &at);
+        if (id == NONE) continue;
+        for (uint32_t o = g.start[id]; o < g.start[id + 1]; o++) {
+            if (dist2(g.sorted[o], p, d) <= r2) out.push(g.order[o]);
+        }
+    }
+}
+
+// Adds to out each pair of points within r of each other, once (a < b),
+// in no particular order.
+[P] void pairs(const [P]Grid *g, double r, [Pair]list.List *out) {
+    if (!g.order.len || !(r >= 0)) return;
+    int d = dims(&g.sorted[0]);
+    int32_t k = (int32_t)math.ceil(r / g.cell);
+    double r2 = r * r;
+    int64_t total = cells_around(d, k);
+    for (uint32_t a = 0; a < g.cells.len; a++) {
+        for (int64_t m = 0; m < total; m++) {
+            Cell at = around(g.cells[a], d, k, m);
+            uint32_t b = find(g, &at);
+            if (b == NONE || b < a) continue;    // (each two cells once: from the lower id)
+            for (uint32_t i = g.start[a]; i < g.start[a + 1]; i++) {
+                P p = g.sorted[i];
+                for (uint32_t j = b == a ? i + 1 : g.start[b]; j < g.start[b + 1]; j++) {
+                    if (dist2(g.sorted[j], p, d) > r2) continue;
+                    uint32_t x = g.order[i], y = g.order[j];
+                    out.push(x < y ? (Pair){x, y} : (Pair){y, x});
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,104 @@
+// strict
+// std/physics/space against brute force: near (from 200 places) and
+// pairs, the same sets as checking every point, in 2D and 3D, float and
+// double, a radius of one cell and of several, radius 0 with points
+// repeated, points on cell borders, nothing at all. The points are on a
+// 1/16 lattice: their squared distances exact (no rounding to differ).
+#include <stdio.h>
+#import std/physics/space
+#import std/vec
+#import std/list
+#import std/sort
+#import std/random
+
+[d, T] void lattice(random.Rand *rnd, [d, T]vec.vec pts[..]) {
+    for (size_t i = 0; i < pts.len; i++) {
+        for (int k = 0; k < d; k++) pts[i][k] = (T)(rnd.range(-800, 800) / 16.0);
+    }
+}
+
+// near and pairs of the grid against every pair: true if the same
+[d, T] bool check(const [d, T]vec.vec pts[..], T cell, T r, size_t *near_count, size_t *pair_count) {
+    [[d, T]vec.vec]space.Grid g = {};
+    defer g.free();
+    g.build(pts, cell);
+    [uint32_t]list.List got = {}, want = {};
+    defer got.free();
+    defer want.free();
+    *near_count = 0;
+    for (size_t q = 0; q < 200 && q < pts.len; q++) {
+        [d, T]vec.vec p = pts[q * 7 % pts.len] + (T)0.25;
+        got.clear();
+        want.clear();
+        g.near(p, r, &got);
+        for (size_t j = 0; j < pts.len; j++) {
+            [d, T]vec.vec e = pts[j] - p;
+            if (e @ e <= r * r) want.push((uint32_t)j);
+        }
+        sort.sort(got);
+        if (got.len != want.len) return false;
+        for (size_t j = 0; j < got.len; j++) {
+            if (got[j] != want[j]) return false;
+        }
+        *near_count += got.len;
+    }
+    [space.Pair]list.List gp = {}, wp = {};
+    defer gp.free();
+    defer wp.free();
+    g.pairs(r, &gp);
+    for (size_t i = 0; i < pts.len; i++) {
+        for (size_t j = i + 1; j < pts.len; j++) {
+            [d, T]vec.vec e = pts[j] - pts[i];
+            if (e @ e <= r * r) wp.push({(uint32_t)i, (uint32_t)j});
+        }
+    }
+    sort.sort(gp);
+    *pair_count = gp.len;
+    if (gp.len != wp.len) return false;
+    for (size_t j = 0; j < gp.len; j++) {
+        if (gp[j].a != wp[j].a || gp[j].b != wp[j].b) return false;
+    }
+    return true;
+}
+
+int main(void) {
+    random.Rand rnd = random.seeded(7);
+    size_t nc, pc;
+
+    [2, float]vec.vec[3000] p2;
+    lattice(&rnd, p2);
+    bool ok = check(p2, 2.5f, 2.5f, &nc, &pc);
+    printf("2D float, r = cell: %s (%zu near, %zu pairs)\n", ok ? "same" : "DIFFERENT", nc, pc);
+    ok = check(p2, 2.0f, 5.0f, &nc, &pc);
+    printf("2D float, r = 2.5 cells: %s (%zu near, %zu pairs)\n", ok ? "same" : "DIFFERENT", nc, pc);
+
+    vec.vec3[3000] p3;
+    lattice(&rnd, p3);
+    ok = check(p3, 4.0f, 4.0f, &nc, &pc);
+    printf("3D float, r = cell: %s (%zu near, %zu pairs)\n", ok ? "same" : "DIFFERENT", nc, pc);
+
+    [double]vec.vec3[3000] q3;
+    lattice(&rnd, q3);
+    for (size_t i = 0; i < 300; i++) q3[1000 + i] = q3[i];   // repeated points
+    ok = check(q3, 3.0, 6.0, &nc, &pc);
+    printf("3D double, r = 2 cells: %s (%zu near, %zu pairs)\n", ok ? "same" : "DIFFERENT", nc, pc);
+    ok = check(q3, 1.0, 0.0, &nc, &pc);
+    printf("3D double, r = 0 (repeats): %s (%zu pairs)\n", ok ? "same" : "DIFFERENT", pc);
+
+    // on cell borders: a 1 x 1 lattice, cells of 1, r = 1
+    [2, double]vec.vec[100] b2;
+    for (size_t i = 0; i < 100; i++) b2[i] = ([2, double]vec.vec){{(double)(i % 10), (double)(i / 10)}};
+    ok = check(b2, 1.0, 1.0, &nc, &pc);
+    printf("cell borders: %s (%zu pairs: 2 x 9 x 10)\n", ok ? "same" : "DIFFERENT", pc);
+
+    // nothing
+    [vec.vec3]space.Grid g = {};
+    defer g.free();
+    vec.vec3[..] none = {};
+    g.build(none, 1.0f);
+    [uint32_t]list.List found = {};
+    defer found.free();
+    g.near((vec.vec3){{0, 0, 0}}, 1.0f, &found);
+    printf("empty: %zu\n", found.len);
+    return 0;
+}

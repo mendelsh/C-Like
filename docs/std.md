@@ -28,6 +28,7 @@ All examples build and run (`docs/check.sh`).
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
+| [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
 ## list
@@ -607,6 +608,42 @@ int main(void) {
 ```
 ```output
 -0.4161 -0.8323 (exact -0.4161), 1001 calls
+```
+
+## physics/space
+
+Which points are near which: `[P]space.Grid` (P your points' type: `vec2`,
+`vec3`, `[double]vec3`, ...) puts them in cells of one side, any extent.
+Build it again each step (O(n)); then `g.near(p, r, &found)` (indices
+within r of p) and `g.pairs(r, &pairs)` (each pair within r once,
+`space.Pair {a, b}`). Make the cell about the radius you ask with. For
+neighbours of one size (touching particles, a fluid's, similar bodies):
+100,000 points with ~30 neighbours each, all pairs in 78 ms, every pair
+checked 8.8 s.
+
+```c
+#include <stdio.h>
+#import std/physics/space
+#import std/vec
+#import std/list
+
+int main(void) {
+    vec.vec2[] pts = {{{0, 0}}, {{0.5f, 0}}, {{3, 3}}, {{3.2f, 3}}, {{9, 9}}};
+    [vec.vec2]space.Grid g = {};
+    defer g.free();
+    g.build(pts, 1.0);                       // cells of side 1
+    [space.Pair]list.List pairs = {};
+    defer pairs.free();
+    g.pairs(1.0, &pairs);                    // within 1 of each other
+    [uint32_t]list.List near = {};
+    defer near.free();
+    g.near((vec.vec2){{3, 2.5f}}, 1.0, &near);
+    printf("%zu pairs, %zu near (3, 2.5)\n", pairs.len, near.len);
+    return 0;
+}
+```
+```output
+2 pairs, 2 near (3, 2.5)
 ```
 
 ## crypto
