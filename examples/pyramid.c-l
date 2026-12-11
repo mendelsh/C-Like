@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
     rigid.World w = rigid.world({{0, -9.81f, 0}}, threads);
     defer w.free();
     if (argc > 4) {
-        w.contact_hertz = (float)atof(argv[3]);
+        w.set_contact((float)atof(argv[3]), 10, 3);
         w.substeps = atoi(argv[4]);
     }
     w.add(rigid.body(rigid.box({{200, 0.5f, 200}}), {{0, -0.5f, 0}}, 0));
@@ -41,15 +41,15 @@ int main(int argc, char **argv) {
     for (int f = 0; f < 60; f++) w.step(dt);
     double settle = time.since(t0) / 60;
     size_t top_box = w.bodies.len - 1;
-    float sag = (float)base - 0.5f - w.bodies[top_box].pos.y;
+    float sag = (float)base - 0.5f - w.pos((uint32_t)top_box).y;
     [vec.vec3]list.List was = {};
     defer was.free();
-    for (size_t i = first; i < w.bodies.len; i++) was.push(w.bodies[i].pos);
+    for (size_t i = first; i < w.bodies.len; i++) was.push(w.pos((uint32_t)i));
     t0 = time.now_ns();
     for (int f = 0; f < 240; f++) w.step(dt);
     double stand = time.since(t0) / 240;
     float drift = 0;
-    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.bodies[i].pos - was[i - first]));
+    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.pos((uint32_t)i) - was[i - first]));
     printf("%zu boxes (base %d): settled, the top %.2f cm lower; then 4 s standing: the most any box moved %.3f mm\n",
            boxes, base, sag * 100, drift * 1000);
     printf("a step: %.2f ms settling, %.2f ms standing (asleep)\n", settle * 1e3, stand * 1e3);
@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
     for (int f = 0; f < 180; f++) w.step(dt);
     double fall = time.since(t0) / 180;
     size_t fell = 0;
-    for (size_t i = first; i < first + boxes; i++) fell += vec.length(w.bodies[i].pos - was[i - first]) > 0.5f;
+    for (size_t i = first; i < first + boxes; i++) fell += vec.length(w.pos((uint32_t)i) - was[i - first]) > 0.5f;
     printf("hit: %.2f ms a step after; %zu of %zu boxes knocked from their place\n", fall * 1e3, fell, boxes);
     return 0;
 }

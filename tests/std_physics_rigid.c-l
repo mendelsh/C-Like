@@ -37,11 +37,11 @@ int main(void) {
     for (int f = 0; f < 300; f++) {
         w.step(1 / 60.0f);
         if (f >= 240) {
-            lo = math.min(lo, w.bodies[ball].pos.y);
-            hi = math.max(hi, w.bodies[ball].pos.y);
+            lo = math.min(lo, w.pos(ball).y);
+            hi = math.max(hi, w.pos(ball).y);
         }
     }
-    printf("rest: at its radius: %s, still: %s\n", near(w.bodies[ball].pos.y, 0.5f, 0.005f) ? "yes" : "no",
+    printf("rest: at its radius: %s, still: %s\n", near(w.pos(ball).y, 0.5f, 0.005f) ? "yes" : "no",
            hi - lo < 1e-4f ? "yes" : "no");
     w.free();
 
@@ -54,9 +54,9 @@ int main(void) {
     bool up = false;
     for (int f = 0; f < 600; f++) {
         w.step(1 / 240.0f);
-        if (w.bodies[ball].vel.y > 0) up = true;
-        if (up) top = math.max(top, w.bodies[ball].pos.y - 0.5f);
-        if (up && w.bodies[ball].vel.y < 0) break;
+        if (w.vel(ball).y > 0) up = true;
+        if (up) top = math.max(top, w.pos(ball).y - 0.5f);
+        if (up && w.vel(ball).y < 0) break;
     }
     printf("bounce: up to 1.28 m: %s\n", near(top, 1.28f, 0.03f) ? "yes" : "no");
     w.free();
@@ -70,7 +70,7 @@ int main(void) {
         p.restitution = q.restitution = k == 0 ? 1 : 0;
         uint32_t ip = w.add(p), iq = w.add(q);
         for (int f = 0; f < 120; f++) w.step(1 / 60.0f);
-        float a = w.bodies[ip].vel.x, b = w.bodies[iq].vel.x;
+        float a = w.vel(ip).x, b = w.vel(iq).x;
         if (k == 0) printf("elastic: swapped: %s\n", near(a, 0, 1e-3f) && near(b, 3, 1e-3f) ? "yes" : "no");
         else printf("inelastic: both at 1.5: %s\n", near(a, 1.5f, 1e-3f) && near(b, 1.5f, 1e-3f) ? "yes" : "no");
         w.free();
@@ -83,9 +83,9 @@ int main(void) {
     s.friction = 0.3f;
     ball = w.add(s);
     for (int f = 0; f < 300; f++) w.step(1 / 60.0f);
-    rigid.Body *e = &w.bodies[ball];
-    printf("rolling: at 5 m/s: %s, without slipping: %s\n", near(e.vel.x, 5, 0.05f) ? "yes" : "no",
-           near(-e.spin.z * 0.5f, e.vel.x, 0.05f) ? "yes" : "no");
+    vec.vec3 ev = w.vel(ball), es = w.spin(ball);
+    printf("rolling: at 5 m/s: %s, without slipping: %s\n", near(ev.x, 5, 0.05f) ? "yes" : "no",
+           near(-es.z * 0.5f, ev.x, 0.05f) ? "yes" : "no");
     w.free();
 
     // down a 20 degree slope from rest, rolling: s = 5/14 g sin(a) t^2
@@ -95,7 +95,7 @@ int main(void) {
     vec.vec3 start = normal * 0.5f;
     ball = w.add(rigid.body(rigid.sphere(0.5f), start, 1));
     for (int f = 0; f < 120; f++) w.step(1 / 60.0f);
-    float went = vec.length(w.bodies[ball].pos - start), want = 5.0f / 14 * G * math.sin(a20) * 4;
+    float went = vec.length(w.pos(ball) - start), want = 5.0f / 14 * G * math.sin(a20) * 4;
     printf("slope: %.2f m in 2 s (5/14 g sin t^2): %s\n", want, near(went, want, want * 0.02f) ? "yes" : "no");
     w.free();
 
@@ -105,7 +105,7 @@ int main(void) {
     sp.spin = (vec.vec3){{0, 2 * math.PI_F, 0}};
     ball = w.add(sp);
     for (int f = 0; f < 240; f++) w.step(1 / 240.0f);
-    vec.quat r = w.bodies[ball].rot;
+    vec.quat r = w.rot(ball);
     printf("a whole turn: back: %s\n", math.abs(r.w) > 0.9999f ? "yes" : "no");
     w.free();
 
@@ -122,8 +122,8 @@ int main(void) {
     vec.vec3 p0 = {{0, 0, 0}};
     float e0 = 0;
     for (size_t i = 0; i < w.bodies.len; i++) {
-        p0 += w.bodies[i].vel * w.bodies[i].mass;
-        e0 += 0.5f * w.bodies[i].mass * (w.bodies[i].vel @ w.bodies[i].vel);
+        p0 += w.vel((uint32_t)i) * w.bodies[i].mass;          // (as added: the start)
+        e0 += 0.5f * w.bodies[i].mass * (w.vel((uint32_t)i) @ w.vel((uint32_t)i));
     }
     bool kept = true, less = true;
     float last = e0;
@@ -132,11 +132,13 @@ int main(void) {
         vec.vec3 p = {{0, 0, 0}};
         float en = 0;
         for (size_t i = 0; i < w.bodies.len; i++) {
-            rigid.Body *b = &w.bodies[i];
-            p += b.vel * b.mass;
-            vec.vec3 iw = b.spin;                // (spin energy: its own axes)
-            vec.vec3 local = vec.quat_rotate((vec.quat){{-b.rot.x, -b.rot.y, -b.rot.z, b.rot.w}}, iw);
-            en += 0.5f * b.mass * (b.vel @ b.vel) + 0.5f * (local.x * local.x / b.inv_inertia.x +
+            rigid.Body *b = &w.bodies[i];        // (as added: mass, inertia)
+            vec.vec3 v = w.vel((uint32_t)i);
+            vec.quat q = w.rot((uint32_t)i);
+            p += v * b.mass;
+            vec.vec3 iw = w.spin((uint32_t)i);   // (spin energy: its own axes)
+            vec.vec3 local = vec.quat_rotate((vec.quat){{-q.x, -q.y, -q.z, q.w}}, iw);
+            en += 0.5f * b.mass * (v @ v) + 0.5f * (local.x * local.x / b.inv_inertia.x +
                                                           local.y * local.y / b.inv_inertia.y +
                                                           local.z * local.z / b.inv_inertia.z);
         }
@@ -155,7 +157,7 @@ int main(void) {
     w.add(tb);
     ball = w.add(rigid.body(rigid.sphere(0.25f), {{0, 3, 0}}, 1));
     for (int f = 0; f < 40; f++) w.step(1 / 60.0f);
-    vec.vec3 local = vec.quat_rotate((vec.quat){{0, 0, -math.sin(0.15f), math.cos(0.15f)}}, w.bodies[ball].pos);
+    vec.vec3 local = vec.quat_rotate((vec.quat){{0, 0, -math.sin(0.15f), math.cos(0.15f)}}, w.pos(ball));
     printf("turned box: on its face: %s\n", near(local.y, 1.25f, 0.01f) ? "yes" : "no");
     w.free();
 
@@ -163,8 +165,8 @@ int main(void) {
     w = ground(0);
     uint32_t bx = w.add(rigid.body(rigid.box({{0.5f, 0.25f, 0.5f}}), {{0, 1, 0}}, 2));
     for (int f = 0; f < 180; f++) w.step(1 / 60.0f);
-    printf("box at rest: at its half height: %s, still: %s\n", near(w.bodies[bx].pos.y, 0.25f, 0.005f) ? "yes" : "no",
-           vec.length(w.bodies[bx].vel) < 1e-3f ? "yes" : "no");
+    printf("box at rest: at its half height: %s, still: %s\n", near(w.pos(bx).y, 0.25f, 0.005f) ? "yes" : "no",
+           vec.length(w.vel(bx)) < 1e-3f ? "yes" : "no");
     w.free();
 
     // a box on a 20 degree slope: friction 0.6 holds it (tan 20 = 0.36);
@@ -172,7 +174,7 @@ int main(void) {
     for (int k = 0; k < 2; k++) {
         float mu = k == 0 ? 0.6f : 0.2f;
         w = ground(-a20);
-        w.bodies[0].friction = mu;           // (the ground's: the two are mixed)
+        w.set_friction(0, mu);               // (the ground's: the two are mixed)
         vec.vec3 at = normal * 0.25f;
         rigid.Body slab = rigid.body(rigid.box({{0.5f, 0.25f, 0.5f}}), at, 1);
         slab.rot = vec.quat_axis((vec.vec3){{0, 0, 1}}, -a20);
@@ -181,13 +183,13 @@ int main(void) {
         vec.vec3 half_second = at;
         for (int f = 0; f < 120; f++) {
             w.step(1 / 60.0f);
-            if (f == 29) half_second = w.bodies[bx].pos;
+            if (f == 29) half_second = w.pos(bx);
         }
-        float moved = vec.length(w.bodies[bx].pos - at);
+        float moved = vec.length(w.pos(bx) - at);
         if (k == 0) {
             // (it slips ~3 cm first, while the contact's push and friction
             // build from nothing; then static friction holds it)
-            float later = vec.length(w.bodies[bx].pos - half_second);
+            float later = vec.length(w.pos(bx) - half_second);
             printf("box on a slope, friction 0.6: held from 0.5 s on: %s\n", later < 1e-3f ? "yes" : "no");
         } else {
             float slide = 0.5f * G * (math.sin(a20) - mu * math.cos(a20)) * 4;
@@ -206,11 +208,11 @@ int main(void) {
         }
     }
     for (int f = 0; f < 60; f++) w.step(1 / 60.0f);
-    float sag = 9.5f - w.bodies[w.bodies.len - 1].pos.y, drift = 0;
+    float sag = 9.5f - w.pos((uint32_t)(w.bodies.len - 1)).y, drift = 0;
     vec.vec3 was[55];
-    for (size_t i = first; i < w.bodies.len; i++) was[i - first] = w.bodies[i].pos;
+    for (size_t i = first; i < w.bodies.len; i++) was[i - first] = w.pos((uint32_t)i);
     for (int f = 0; f < 240; f++) w.step(1 / 60.0f);
-    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.bodies[i].pos - was[i - first]));
+    for (size_t i = first; i < w.bodies.len; i++) drift = math.max(drift, vec.length(w.pos((uint32_t)i) - was[i - first]));
     printf("pyramid of 55: settles under 1 cm: %s, then still: %s\n", sag < 0.01f ? "yes" : "no",
            drift < 1e-4f ? "yes" : "no");
     w.free();

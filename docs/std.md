@@ -674,15 +674,17 @@ Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
 `rigid.World w = rigid.world(gravity, threads)` (threads 0: one a core,
 up to 8), `w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static),
 `w.step(dt)` (a fixed dt). Shapes: `rigid.sphere(r)`, `rigid.box(half)`.
-A body's fields: `pos`, `rot` (a quaternion), `vel`, `spin`, `friction`
-(0.6), `restitution` (0); change them through `w.bodies[id]` between
-steps. Box3D's solver is "soft step" (substeps, soft contacts, warm
+A body's fields before `add`: `pos`, `rot` (a quaternion), `vel`, `spin`,
+`friction` (0.6), `restitution` (0). Its state, read from Box3D when
+asked (nothing copied: no cost): `w.pos(id)`, `w.rot(id)`, `w.vel(id)`,
+`w.spin(id)`; `w.set_pos`, `set_rot`, `set_vel`, `set_spin`,
+`set_friction`, `set_restitution`, `w.set_gravity(g)`. Box3D's solver is "soft step" (substeps, soft contacts, warm
 starting): stacks stand and sleep; continuous collision, a broad phase,
 the same results on every platform. Measured (8 cores, `-release`): a
 pyramid of 820 boxes, 0.9 ms a step settling, 0.2 ms standing; 5,050
-boxes, 12.5 ms (Box3D's own build: 12.0, with AVX2 11.0). Each contact is
-a spring: a tall stack sags under its weight (100 rows: 69 cm at the
-default `w.contact_hertz` 30); stiffer holds it (120 Hz with
+boxes, 12.0 ms (Box3D's own build the same; with AVX2 11.0). Each contact
+is a spring: a tall stack sags under its weight (100 rows: 69 cm at the
+default 30 Hz); stiffer holds it (`w.set_contact(120, 10, 3)` with
 `w.substeps = 16`: 4 cm). `examples/pyramid.c-l` measures it.
 
 ```c
@@ -698,7 +700,8 @@ int main(void) {
     b.vel = (vec.vec3){{2, 0, 0}};
     uint32_t ball = w.add(b);
     for (int f = 0; f < 300; f++) w.step(1 / 60.0f);
-    printf("on the ground: %s, rolling\n", w.bodies[ball].pos.y > 0.49f && w.bodies[ball].pos.y < 0.51f ? "yes" : "no");
+    float y = w.pos(ball).y;
+    printf("on the ground: %s, rolling\n", y > 0.49f && y < 0.51f ? "yes" : "no");
     return 0;
 }
 ```
