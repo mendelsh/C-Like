@@ -782,15 +782,15 @@ int c.b3DynamicTree_GetByteCount(const b3DynamicTree *tree) {
     return (int)size;
 }
 
-static inline B3_ALWAYS_INLINE bool test_category(uint64_t categoryBits, uint64_t maskBits, bool requireAllBits) {
+static inline bool test_category(uint64_t categoryBits, uint64_t maskBits, bool requireAllBits) {
     return requireAllBits ? (categoryBits & maskBits) == maskBits : (categoryBits & maskBits) != 0;
 }
 
-static inline B3_ALWAYS_INLINE uint32_t load_node_flags(const b3TreeNode *node, bool relaxedFlags) {
+static inline uint32_t load_node_flags(const b3TreeNode *node, bool relaxedFlags) {
     return relaxedFlags ? b3AtomicLoadU32Raw(&node.flagIndex) : node.flagIndex;
 }
 
-static inline B3_ALWAYS_INLINE b3TreeStats query_tree_view(const b3TreeView *view, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
+static inline b3TreeStats query_tree_view(const b3TreeView *view, b3AABB aabb, uint64_t maskBits, bool requireAllBits,
                                              b3TreeQueryCallbackFcn *callback, void *context, bool hasProxies,
                                              bool relaxedFlags) {
     b3TreeStats result = {0};
@@ -849,7 +849,7 @@ static inline B3_ALWAYS_INLINE b3TreeStats query_tree_view(const b3TreeView *vie
     return result;
 }
 
-static inline B3_ALWAYS_INLINE float distance_to_node_sqr(b3Vec3 point, const b3TreeNode *node) {
+static inline float distance_to_node_sqr(b3Vec3 point, const b3TreeNode *node) {
     b3Vec3 r = b3Sub(point, b3Clamp(point, node.aabb.lowerBound, node.aabb.upperBound));
     return b3Dot(r, r);
 }
@@ -859,7 +859,7 @@ struct b3QueryClosestItem {
     float distanceToNodeSqr;
 };
 
-static inline B3_ALWAYS_INLINE b3TreeStats query_closest_tree_view(const b3TreeView *view, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
+static inline b3TreeStats query_closest_tree_view(const b3TreeView *view, b3Vec3 point, uint64_t maskBits, bool requireAllBits,
                                                     b3TreeQueryClosestCallbackFcn *callback, void *context, float *minDistanceSqr,
                                                     bool hasProxies) {
     b3TreeStats result = {0};
@@ -964,7 +964,7 @@ static inline B3_ALWAYS_INLINE b3TreeStats query_closest_tree_view(const b3TreeV
 
 // A lot of optimization work went into this. The children of a popped pair are both tested
 // before either is followed, then the survivors are ordered so the closer one narrows first.
-static inline B3_ALWAYS_INLINE b3TreeStats ray_cast_tree_view(const b3TreeView *view, const b3RayCastInput *input, uint64_t maskBits,
+static inline b3TreeStats ray_cast_tree_view(const b3TreeView *view, const b3RayCastInput *input, uint64_t maskBits,
                                                bool requireAllBits, b3TreeRayCastCallbackFcn *callback, void *context,
                                                bool hasProxies, bool relaxedFlags) {
     b3TreeStats result = {0};
@@ -1084,7 +1084,7 @@ static inline B3_ALWAYS_INLINE b3TreeStats ray_cast_tree_view(const b3TreeView *
 }
 
 // Follows structure of ray cast with small tweaks to handle a swept box.
-static inline B3_ALWAYS_INLINE b3TreeStats box_cast_tree_view(const b3TreeView *view, const b3BoxCastInput *input, uint64_t maskBits,
+static inline b3TreeStats box_cast_tree_view(const b3TreeView *view, const b3BoxCastInput *input, uint64_t maskBits,
                                                bool requireAllBits, b3TreeBoxCastCallbackFcn *callback, void *context,
                                                bool hasProxies, bool relaxedFlags) {
     b3TreeStats result = {0};
@@ -1209,7 +1209,7 @@ static inline B3_ALWAYS_INLINE b3TreeStats box_cast_tree_view(const b3TreeView *
     return result;
 }
 
-static inline B3_ALWAYS_INLINE b3TreeStats query_dynamic_tree(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits,
+static inline b3TreeStats query_dynamic_tree(const b3DynamicTree *tree, b3AABB aabb, uint64_t maskBits,
                                                 bool requireAllBits, b3TreeQueryCallbackFcn *callback, void *context,
                                                 bool relaxedFlags) {
     if (tree.proxyCount == 0) {
@@ -1240,7 +1240,7 @@ b3TreeStats c.b3DynamicTree_QueryClosest(const b3DynamicTree *tree, b3Vec3 point
     return query_closest_tree_view(&view, point, maskBits, requireAllBits, callback, context, minDistanceSqr, true);
 }
 
-static inline B3_ALWAYS_INLINE b3TreeStats ray_cast_dynamic_tree(const b3DynamicTree *tree, const b3RayCastInput *input,
+static inline b3TreeStats ray_cast_dynamic_tree(const b3DynamicTree *tree, const b3RayCastInput *input,
                                                   uint64_t maskBits, bool requireAllBits,
                                                   b3TreeRayCastCallbackFcn *callback, void *context, bool relaxedFlags) {
     if (tree.proxyCount == 0) {
@@ -1261,7 +1261,7 @@ b3TreeStats c.b3DynamicTree_RayCastRelaxed(const b3DynamicTree *tree, const b3Ra
     return ray_cast_dynamic_tree(tree, input, maskBits, requireAllBits, callback, context, true);
 }
 
-static inline B3_ALWAYS_INLINE b3TreeStats box_cast_dynamic_tree(const b3DynamicTree *tree, const b3BoxCastInput *input,
+static inline b3TreeStats box_cast_dynamic_tree(const b3DynamicTree *tree, const b3BoxCastInput *input,
                                                   uint64_t maskBits, bool requireAllBits,
                                                   b3TreeBoxCastCallbackFcn *callback, void *context, bool relaxedFlags) {
     if (tree.proxyCount == 0) {

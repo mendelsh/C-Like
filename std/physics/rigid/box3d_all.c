@@ -27,25 +27,13 @@
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 
-#include "src/arena_allocator.c"
-#include "src/bitset.c"
-#include "src/block_allocator.c"
-#include "src/core.c"
-#include "src/id_pool.c"
-#include "src/math_functions.c"
-#include "src/name_cache.c"
-#include "src/parallel_for.c"
 #include "src/recording.c"
 #include "src/replay.c"
-#include "src/scheduler.c"
-#include "src/simd.c"
-#include "src/table.c"
 #include "src/timer.c"
 #if defined(_WIN32)
 #undef near
 #undef far
 #endif
-#include "src/types.c"
 #include "src/wide4.c"
 #undef B3_SIMD_WIDTH                   // (wide4.c's)
 #include "src/wide8.c"

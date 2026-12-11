@@ -10252,7 +10252,7 @@ typedef slice__cl_module_names_Shadow cl_module_std_list_List__cl_module_names_S
         size_t cap;
         
     };
-#line 263 "clc/names/module.c-l"
+#line 299 "clc/names/module.c-l"
 // Where check_twice met a name's definition.
 struct cl_module_names_Def {
     cl_module_program_File *file;
@@ -10429,6 +10429,10 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Top__0__cl_module_s
 #line 42 "clc/names/module.c-l"
     static bool cl_module_names_decl_is_typedef(cl_module_program_File *f, cl_module_ast_Node *decl);
 #line 52 "clc/names/module.c-l"
+    static bool cl_module_names_header_names_tag(cl_module_program_File *f, cl_module_std_str_Str tag);
+#line 69 "clc/names/module.c-l"
+    static cl_module_std_str_Str cl_module_names_c_tag_of(cl_module_program_File *f, cl_module_ast_Node *d);
+#line 83 "clc/names/module.c-l"
     static void cl_module_names_add_tags(cl_module_program_File *f, cl_module_ast_Node *d, bool is_private);
 #line 165 "std/list.c-l"
 static CL_UNUSED_ inline cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_module_std_list_push__cl_module_program_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap l, cl_module_program_Macro x);
@@ -10438,13 +10442,13 @@ static CL_UNUSED_ inline cl_module_std_list_List__cl_module_program_Macro__0__cl
 static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_module_std_list_reserve__cl_module_program_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap l, size_t n);
 #line 82 "std/list.c-l"
     static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap cl_module_std_list_set_cap__cl_module_program_Macro__0__cl_module_std_heap_Heap(cl_module_std_list_List__cl_module_program_Macro__0__cl_module_std_heap_Heap l, size_t n);
-#line 94 "clc/names/module.c-l"
+#line 125 "clc/names/module.c-l"
     static void cl_module_names_read_macros(cl_module_program_File *f);
-#line 137 "clc/names/module.c-l"
+#line 168 "clc/names/module.c-l"
 static CL_UNUSED_ bool cl_module_names_directive_word(const cl_module_text_Token *t, const char *word, cl_module_std_str_Str *rest);
-#line 155 "clc/names/module.c-l"
+#line 186 "clc/names/module.c-l"
 static CL_UNUSED_ bool cl_module_names_read_module_line(cl_module_program_File *f, cl_module_diag_Diags *d);
-#line 224 "clc/names/module.c-l"
+#line 260 "clc/names/module.c-l"
 static CL_UNUSED_ bool cl_module_names_check_open_imports(cl_module_program_File *f, cl_module_diag_Diags *d);
 #line 216 "std/map.c-l"
 static CL_UNUSED_ cl_module_names_Def *cl_module_std_map_get_ptr__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(const cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, const cl_module_std_str_Str *key);
@@ -10470,18 +10474,18 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_name
     static CL_UNUSED_ inline void cl_module_std_map_passed_set__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
 #line 58 "std/map.c-l"
     static CL_UNUSED_ inline void cl_module_std_map_used_set__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i);
-#line 273 "clc/names/module.c-l"
+#line 309 "clc/names/module.c-l"
     static _Bool cl_module_names_def_once(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **seen, cl_module_program_File *g, size_t tok, cl_module_program_File *m, cl_module_diag_Diags *d);
-#line 292 "clc/names/module.c-l"
+#line 328 "clc/names/module.c-l"
     static bool cl_module_names_directive_is(const cl_module_text_Token *t, const char *word);
-#line 303 "clc/names/module.c-l"
+#line 339 "clc/names/module.c-l"
     static _Bool cl_module_names_tag_defs(cl_module_program_File *g, cl_module_ast_Node *n, cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **tags, cl_module_program_File *m, cl_module_diag_Diags *d);
 #line 195 "std/map.c-l"
 static CL_UNUSED_ void cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m);
 #line 154 "std/map.c-l"
 static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(size_t cap, size_t *bits_off, size_t *keys_off, size_t *values_off,
                      size_t *fp_off, size_t *counts_off);
-#line 327 "clc/names/module.c-l"
+#line 363 "clc/names/module.c-l"
 static CL_UNUSED_ bool cl_module_names_check_twice(cl_module_program_File *f, cl_module_diag_Diags *d);
 #line 57 "clc/names/nested.c-l"
     static void cl_module_names_nest_error(cl_module_names_Nester *r, size_t i, const char *msg);
@@ -11535,6 +11539,37 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Top__0__cl_module_s
         return false;
     }
 #line 49 "clc/names/module.c-l"
+    // Does one of f's C headers name struct / union tag (typedef struct
+    // tag tag;  struct tag *p;)? Then f's  struct tag { ... }  is that C
+    // type: it keeps its C name (as int c.f() keeps a header's function's).
+    static bool cl_module_names_header_names_tag(cl_module_program_File *f, cl_module_std_str_Str tag) {
+        for (size_t k = 0; k < f->headers.len; k++) {
+            cl_module_program_File *h = f->headers.ptr[k];
+            if (!h->is_header) continue;
+            slice__cl_module_text_Token ht = h->tokens;
+            for (size_t j = 0; j + 1 < ht.len; j++) {
+                if ((cl_module_text_is_name(&ht.ptr[j], slice_of__const_char("struct", sizeof("struct") - 1, 0, SIZE_MAX)) || cl_module_text_is_name(&ht.ptr[j], slice_of__const_char("union", sizeof("union") - 1, 0, SIZE_MAX))) &&
+                    ht.ptr[j + 1].kind == cl_module_text_NAME && cl_module_std_str_eq(ht.ptr[j + 1].text, tag)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+#line 67 "clc/names/module.c-l"
+    // The tag of the struct / union top-level declaration d defines (struct
+    // tag { ... }), if a C header names it (header_names_tag); else "".
+    static cl_module_std_str_Str cl_module_names_c_tag_of(cl_module_program_File *f, cl_module_ast_Node *d) {
+        slice__cl_module_text_Token toks = f->tokens;
+        for (size_t i = d->first; i + 2 <= d->last; i++) {
+            if ((cl_module_text_is_name(&toks.ptr[i], slice_of__const_char("struct", sizeof("struct") - 1, 0, SIZE_MAX)) || cl_module_text_is_name(&toks.ptr[i], slice_of__const_char("union", sizeof("union") - 1, 0, SIZE_MAX))) &&
+                toks.ptr[i + 1].kind == cl_module_text_NAME && cl_module_text_is_punct(&toks.ptr[i + 2], slice_of__const_char("{", sizeof("{") - 1, 0, SIZE_MAX))) {
+                return cl_module_names_header_names_tag(f, toks.ptr[i + 1].text) ? toks.ptr[i + 1].text : (cl_module_std_str_Str){};
+            }
+        }
+        return (cl_module_std_str_Str){};
+    }
+#line 80 "clc/names/module.c-l"
     // struct / union / enum names declared by top-level declaration d
     // (they are types: struct pair { ... } is usable as pair), and the
     // constants of its enums (enum color { RED, GREEN }: RED, GREEN).
@@ -11627,7 +11662,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Macro__0__cl_module
         l.ptr = (cl_module_program_Macro *)(bigger + ((sizeof(cl_module_std_list_Head__cl_module_program_Macro__0__cl_module_std_heap_Heap) + (alignof(cl_module_program_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_program_Macro) : 2 * sizeof(size_t)) - 1) / (alignof(cl_module_program_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_program_Macro) : 2 * sizeof(size_t)) * (alignof(cl_module_program_Macro) > 2 * sizeof(size_t) ? alignof(cl_module_program_Macro) : 2 * sizeof(size_t))));
         return l;
     }
-#line 92 "clc/names/module.c-l"
+#line 123 "clc/names/module.c-l"
     // A module's #define names: f.macros, private inside static { } or
     // after the word static (static #macro ...).
     static void cl_module_names_read_macros(cl_module_program_File *f) {
@@ -11668,7 +11703,7 @@ static CL_UNUSED_ cl_module_std_list_List__cl_module_program_Macro__0__cl_module
             f->macros = cl_module_std_list_push__cl_module_program_Macro__0__cl_module_std_heap_Heap(f->macros, m);
         }
     }
-#line 135 "clc/names/module.c-l"
+#line 166 "clc/names/module.c-l"
 static CL_UNUSED_ // # line t's directive word and what follows: "#  define MAX 8": the
 // word "define"; *rest: after it (spaces skipped).
 bool cl_module_names_directive_word(const cl_module_text_Token *t, const char *word, cl_module_std_str_Str *rest) {
@@ -11685,7 +11720,7 @@ bool cl_module_names_directive_word(const cl_module_text_Token *t, const char *w
     *rest = slice_part__const_char(s, c, SIZE_MAX);
     return true;
 }
-#line 152 "clc/names/module.c-l"
+#line 183 "clc/names/module.c-l"
 static CL_UNUSED_ // After parsing: if f starts with "#module x", remembers x and the
 // top-level names (f.module, f.top). Checks that x matches the file
 // name. false on an error (in d).
@@ -11749,13 +11784,18 @@ bool cl_module_names_read_module_line(cl_module_program_File *f, cl_module_diag_
             }
         } else if (n->kind == cl_module_ast_DECL) {
             bool is_type = cl_module_names_decl_is_typedef(f, n);
-            for (size_t k = 0; k < n->names.len; k++) cl_module_names_add_top(f, n->names.ptr[k], is_type, priv);
-            cl_module_names_add_tags(f, n, priv);
+            // a C header's struct (header_names_tag): its names stay C's
+            cl_module_std_str_Str ctag = cl_module_names_c_tag_of(f, n);
+            for (size_t k = 0; k < n->names.len; k++) {
+                if (ctag.len && is_type && cl_module_std_str_eq(f->tokens.ptr[n->names.ptr[k]].text, ctag)) continue;
+                cl_module_names_add_top(f, n->names.ptr[k], is_type, priv);
+            }
+            if (!ctag.len) cl_module_names_add_tags(f, n, priv);
         }
     }
     return true;
 }
-#line 222 "clc/names/module.c-l"
+#line 258 "clc/names/module.c-l"
 static CL_UNUSED_ // After parsing: a top-level name of f can't also come from an "import
 // ... as _" module. false on an error (in d).
 bool cl_module_names_check_open_imports(cl_module_program_File *f, cl_module_diag_Diags *d) {
@@ -11792,9 +11832,9 @@ bool cl_module_names_check_open_imports(cl_module_program_File *f, cl_module_dia
             b = cl_module_std_str_add(b, slice_of__const_char(" (imported as _); rename one, or import it with a name", sizeof(" (imported as _); rename one, or import it with a name") - 1, 0, SIZE_MAX));
             cl_module_diag_error(d, slice_const__char(f->path), t->line, t->col, slice_const__char(b));
             { bool cl_24926735146765970685_ret = (false);
-#line 250 "clc/names/module.c-l"
+#line 286 "clc/names/module.c-l"
                   b = cl_module_std_list_free__char__0__cl_module_std_heap_Heap(b);
-#line 257 "clc/names/module.c-l"
+#line 293 "clc/names/module.c-l"
 return cl_24926735146765970685_ret; }
         }
     }
@@ -11972,7 +12012,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_name
     static CL_UNUSED_ inline void cl_module_std_map_used_set__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap *m, size_t i) {
         m->bits[i >> 6].used |= 1ull << (i & 63);
     }
-#line 271 "clc/names/module.c-l"
+#line 307 "clc/names/module.c-l"
     // A definition of the name at token tok of g (tags: a struct / union /
     // enum's), unless one was met: then an error (false).
     static _Bool cl_module_names_def_once(cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **seen, cl_module_program_File *g, size_t tok, cl_module_program_File *m, cl_module_diag_Diags *d) {
@@ -11991,7 +12031,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_name
         cl_module_std_map_insert__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(&(*seen), &name, &def);
         return true;
     }
-#line 291 "clc/names/module.c-l"
+#line 327 "clc/names/module.c-l"
     // Is t a directive line #word (#if, #ifdef, ...)?
     static bool cl_module_names_directive_is(const cl_module_text_Token *t, const char *word) {
         if (t->kind != cl_module_text_DIRECTIVE) return false;
@@ -12001,7 +12041,7 @@ static size_t cl_module_std_map_find_free__cl_module_std_str_Str__cl_module_name
         return s.len - i >= n && memcmp(s.ptr + i, word, n) == 0 &&
                (s.len - i == n || !cl_module_names_is_word_char(s.ptr[i + n]));
     }
-#line 301 "clc/names/module.c-l"
+#line 337 "clc/names/module.c-l"
     // The struct / union / enum tags item n of g defines (with { }), into
     // tags.
     static _Bool cl_module_names_tag_defs(cl_module_program_File *g, cl_module_ast_Node *n, cl_module_std_map_Map__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap **tags, cl_module_program_File *m, cl_module_diag_Diags *d) {
@@ -12036,7 +12076,7 @@ static size_t cl_module_std_map_layout__cl_module_std_str_Str__cl_module_names_D
     *counts_off = *fp_off + cap;
     return *counts_off + cap;
 }
-#line 323 "clc/names/module.c-l"
+#line 359 "clc/names/module.c-l"
 static CL_UNUSED_ // Each name defined once in folder module f's files (f: any of them): a
 // function with a body, a variable with a start value, a struct / union /
 // enum with fields. (C says so too, but with clc's C names.) Items inside
@@ -12068,23 +12108,23 @@ bool cl_module_names_check_twice(cl_module_program_File *f, cl_module_diag_Diags
             cl_module_ast_Node *item = n->kind == cl_module_ast_GENERIC_DEF && n->kids.len ? n->kids.ptr[0] : n;
             if (item->kind == cl_module_ast_FUNC && item->name != SIZE_MAX) {
                 if (!cl_module_names_def_once(&names, g, item->name, f, d)) { bool cl_24926735146765970685_ret = (false);
-#line 330 "clc/names/module.c-l"
+#line 366 "clc/names/module.c-l"
           {
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(names);
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(tags);
     }
-#line 353 "clc/names/module.c-l"
+#line 389 "clc/names/module.c-l"
 return cl_24926735146765970685_ret; }
                 continue;
             }
             if (item->kind != cl_module_ast_DECL) continue;
             if (!cl_module_names_tag_defs(g, item, &tags, f, d)) { bool cl_24926735146765970685_ret = (false);
-#line 330 "clc/names/module.c-l"
+#line 366 "clc/names/module.c-l"
           {
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(names);
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(tags);
     }
-#line 357 "clc/names/module.c-l"
+#line 393 "clc/names/module.c-l"
 return cl_24926735146765970685_ret; }
             if (cl_module_names_decl_is_typedef(g, item)) continue;
             bool is_extern = false;
@@ -12097,24 +12137,24 @@ return cl_24926735146765970685_ret; }
                 if (at <= item->last && cl_module_text_is_punct(&toks.ptr[at], slice_of__const_char("=", sizeof("=") - 1, 0, SIZE_MAX)) &&
                     !cl_module_names_def_once(&names, g, item->names.ptr[j], f, d)) {
                     { bool cl_24926735146765970685_ret = (false);
-#line 330 "clc/names/module.c-l"
+#line 366 "clc/names/module.c-l"
           {
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(names);
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(tags);
     }
-#line 368 "clc/names/module.c-l"
+#line 404 "clc/names/module.c-l"
 return cl_24926735146765970685_ret; }
                 }
             }
         }
     }
     { bool cl_24926735146765970685_ret = (true);
-#line 330 "clc/names/module.c-l"
+#line 366 "clc/names/module.c-l"
           {
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(names);
         cl_module_std_map_free__cl_module_std_str_Str__cl_module_names_Def__hash_eq_cl_module_std_str_Str__hash_of_cl_module_std_str_Str__cl_module_std_heap_Heap(tags);
     }
-#line 373 "clc/names/module.c-l"
+#line 409 "clc/names/module.c-l"
 return cl_24926735146765970685_ret; }
 }
 #line 57 "clc/names/nested.c-l"

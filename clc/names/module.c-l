@@ -46,6 +46,37 @@ static {
         return false;
     }
 
+    // Does one of f's C headers name struct / union tag (typedef struct
+    // tag tag;  struct tag *p;)? Then f's  struct tag { ... }  is that C
+    // type: it keeps its C name (as int c.f() keeps a header's function's).
+    bool header_names_tag(program.File *f, str.Str tag) {
+        for (size_t k = 0; k < f.headers.len; k++) {
+            program.File *h = f.headers[k];
+            if (!h.is_header) continue;
+            text.Token ht[..] = h.tokens;
+            for (size_t j = 0; j + 1 < ht.len; j++) {
+                if ((text.is_name(&ht[j], "struct") || text.is_name(&ht[j], "union")) &&
+                    ht[j + 1].kind == text.NAME && str.eq(ht[j + 1].text, tag)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // The tag of the struct / union top-level declaration d defines (struct
+    // tag { ... }), if a C header names it (header_names_tag); else "".
+    str.Str c_tag_of(program.File *f, ast.Node *d) {
+        text.Token toks[..] = f.tokens;
+        for (size_t i = d.first; i + 2 <= d.last; i++) {
+            if ((text.is_name(&toks[i], "struct") || text.is_name(&toks[i], "union")) &&
+                toks[i + 1].kind == text.NAME && text.is_punct(&toks[i + 2], "{")) {
+                return header_names_tag(f, toks[i + 1].text) ? toks[i + 1].text : (str.Str){};
+            }
+        }
+        return (str.Str){};
+    }
+
     // struct / union / enum names declared by top-level declaration d
     // (they are types: struct pair { ... } is usable as pair), and the
     // constants of its enums (enum color { RED, GREEN }: RED, GREEN).
@@ -212,8 +243,13 @@ bool read_module_line(program.File *f, diag.Diags *d) {
             }
         } else if (n.kind == ast.DECL) {
             bool is_type = decl_is_typedef(f, n);
-            for (size_t k = 0; k < n.names.len; k++) add_top(f, n.names[k], is_type, priv);
-            add_tags(f, n, priv);
+            // a C header's struct (header_names_tag): its names stay C's
+            str.Str ctag = c_tag_of(f, n);
+            for (size_t k = 0; k < n.names.len; k++) {
+                if (ctag.len && is_type && str.eq(f.tokens[n.names[k]].text, ctag)) continue;
+                add_top(f, n.names[k], is_type, priv);
+            }
+            if (!ctag.len) add_tags(f, n, priv);
         }
     }
     return true;

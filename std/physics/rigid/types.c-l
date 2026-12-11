@@ -1,0 +1,180 @@
+// std/physics/rigid: Box3D's types code (from its src/types.c, Erin Catto, MIT:
+// LICENSE), in c-like: the same steps in the same order
+// (tests/std_physics_rigid_determinism: the same bits). One module: the
+// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
+// keeps its C name (c.b3...).
+#module rigid
+
+#import c
+#include "box3d_config.h"             // (first: Box3D's switches)
+#include "box3d/types.h"
+
+#include "src/core.h"
+
+#include "box3d/constants.h"
+
+const char *c.b3GetTaskTypeName(b3TaskType type) {
+    switch (type) {
+        case b3_taskPairs:
+            return "pairs";
+
+        case b3_taskCollide:
+            return "collide";
+
+        case b3_taskTreeRebuild:
+            return "tree";
+
+        case b3_taskIslandSplit:
+            return "split";
+
+        case b3_taskSolver:
+            return "solve";
+
+        case b3_taskFinalize:
+            return "finalize";
+
+        case b3_taskContinuous:
+            return "continuous";
+
+        case b3_taskSensors:
+            return "sensors";
+
+        default:
+            return "";
+    }
+}
+
+b3WorldDef c.b3DefaultWorldDef(void) {
+    float lengthUnits = b3GetLengthUnitsPerMeter();
+
+    b3WorldDef def = {0};
+    def.gravity.x = 0.0f;
+    def.gravity.y = -10.0f;
+    def.hitEventThreshold = 1.0f * lengthUnits;
+    def.restitutionThreshold = 1.0f * lengthUnits;
+    def.restitutionIterations = 2;
+    def.enableRestitutionPropagation = false;
+    def.contactSpeed = 3.0f * lengthUnits;
+    def.contactHertz = 30.0f;
+    def.contactDampingRatio = 10.0f;
+
+    // 400 meters per second, faster than the speed of sound
+    def.maximumLinearSpeed = 400.0f * lengthUnits;
+
+    def.isotropicInertiaTolerance = 0.2f;
+
+    def.enableSleep = true;
+    def.enableContinuous = true;
+    def.internalValue = B3_SECRET_COOKIE;
+    return def;
+}
+
+b3BodyDef c.b3DefaultBodyDef(void) {
+    b3BodyDef def = {0};
+    def.type = b3_staticBody;
+    def.rotation = b3Quat_identity;
+    def.sleepThreshold = 0.05f * b3GetLengthUnitsPerMeter();
+    def.safetyFactor = 0.5f;
+    def.gravityScale = 1.0f;
+    def.enableSleep = true;
+    def.isAwake = true;
+    def.isEnabled = true;
+    def.enableContactRecycling = true;
+    def.internalValue = B3_SECRET_COOKIE;
+    return def;
+}
+
+b3Filter c.b3DefaultFilter(void) {
+    b3Filter filter = { B3_DEFAULT_CATEGORY_BITS, B3_DEFAULT_MASK_BITS, 0 };
+    return filter;
+}
+
+b3QueryFilter c.b3DefaultQueryFilter(void) {
+    b3QueryFilter filter = { B3_DEFAULT_CATEGORY_BITS, B3_DEFAULT_MASK_BITS, 0, NULL };
+    return filter;
+}
+
+b3SurfaceMaterial c.b3DefaultSurfaceMaterial(void) {
+    b3SurfaceMaterial surfaceMaterial = {0};
+    surfaceMaterial.friction = 0.6f;
+    return surfaceMaterial;
+}
+
+b3ShapeDef c.b3DefaultShapeDef(void) {
+    float lengthUnits = b3GetLengthUnitsPerMeter();
+
+    b3ShapeDef def = {0};
+    def.baseMaterial = b3DefaultSurfaceMaterial();
+    // density of water
+    def.density = 1000.0f / (lengthUnits * lengthUnits * lengthUnits);
+    def.explosionScale = 1.0f;
+    def.filter = b3DefaultFilter();
+    def.updateBodyMass = true;
+    def.invokeContactCreation = true;
+    def.enableSpeculativeContact = true;
+    def.internalValue = B3_SECRET_COOKIE;
+    return def;
+}
+
+static void empty_draw_shape(void *userShape, b3WorldTransform transform, b3HexColor color, void *context) {
+    (void)userShape; (void)transform; (void)color; (void)context;
+}
+
+static void empty_draw_segment(b3Pos p1, b3Pos p2, b3HexColor color, void *context) {
+    (void)p1; (void)p2; (void)color; (void)context;
+}
+
+static void empty_draw_transform(b3WorldTransform transform, void *context) {
+    (void)transform; (void)context;
+}
+
+static void empty_draw_point(b3Pos p, float size, b3HexColor color, void *context) {
+    (void)p; (void)size; (void)color; (void)context;
+}
+
+static void empty_draw_sphere(b3Pos p, float radius, b3HexColor color, float alpha, void *context) {
+    (void)p; (void)radius; (void)color; (void)alpha; (void)context;
+}
+
+static void empty_draw_capsule(b3Pos p1, b3Pos p2, float radius, b3HexColor color, float alpha, void *context) {
+    (void)p1; (void)p2; (void)radius; (void)color; (void)alpha; (void)context;
+}
+
+static void empty_draw_bounds(b3AABB aabb, b3HexColor color, void *context) {
+    (void)aabb; (void)color; (void)context;
+}
+
+static void empty_draw_box(b3Vec3 extents, b3WorldTransform transform, b3HexColor color, void *context) {
+    (void)extents; (void)transform; (void)color; (void)context;
+}
+
+static void empty_draw_string(b3Pos p, const char *s, b3HexColor color, void *context) {
+    (void)p; (void)s; (void)color; (void)context;
+}
+
+b3DebugDraw c.b3DefaultDebugDraw(void) {
+    b3DebugDraw draw = {0};
+
+    // These allow the user to skip some implementations and not hit null exceptions.
+    draw.DrawShapeFcn = empty_draw_shape;
+    draw.DrawSegmentFcn = empty_draw_segment;
+    draw.DrawTransformFcn = empty_draw_transform;
+    draw.DrawPointFcn = empty_draw_point;
+    draw.DrawSphereFcn = empty_draw_sphere;
+    draw.DrawCapsuleFcn = empty_draw_capsule;
+    draw.DrawBoundsFcn = empty_draw_bounds;
+    draw.DrawBoxFcn = empty_draw_box;
+    draw.DrawStringFcn = empty_draw_string;
+
+    // Not too small, not too big.
+    float h = 100.0f * b3GetLengthUnitsPerMeter();
+    draw.drawingBounds = (b3AABB){
+        .lowerBound = { -h, -h, -h },
+        .upperBound = { h, h, h },
+    };
+
+    draw.jointScale = 1.0f;
+    draw.forceScale = 0.001f;
+
+    return draw;
+}

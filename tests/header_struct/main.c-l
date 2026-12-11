@@ -1,0 +1,13 @@
+// A module that implements a C header's struct and functions; this file
+// uses them through the header only (C's names).
+#include <stdio.h>
+#import counter
+#include "counter/counter.h"
+
+int main(void) {
+    Counter *k = counter_new(5);
+    counter_bump(k);
+    printf("%d\n", counter_bump(k));
+    counter_free(k);
+    return 0;
+}

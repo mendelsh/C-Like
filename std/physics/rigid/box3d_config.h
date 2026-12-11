@@ -4,13 +4,3 @@
 #ifndef BOX3D_DISABLE_AVX2
 #define BOX3D_DISABLE_AVX2
 #endif
-
-// Always inlined (gcc, clang), after "static inline" on the module's
-// private functions: Box3D's B3_FORCE_INLINE has static inline in it,
-// which clc can't see in a macro (a split build makes a module's
-// private function extern unless it is inline)
-#if defined(__GNUC__) || defined(__clang__)
-#define B3_ALWAYS_INLINE __attribute__((always_inline))
-#else
-#define B3_ALWAYS_INLINE
-#endif

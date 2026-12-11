@@ -1,0 +1,25 @@
+// The struct a C header names (typedef struct Counter Counter;) keeps its C
+// name in the module: it is that type, as int c.f() is that function.
+#module counter
+
+#import c
+#include <stdlib.h>
+#include "counter.h"
+
+struct Counter {
+    int value;
+    int bumps;
+};
+
+Counter *c.counter_new(int start) {
+    Counter *k = calloc(1, sizeof(Counter));
+    k.value = start;
+    return k;
+}
+
+int c.counter_bump(Counter *k) {
+    k.bumps += 1;
+    return k.value += 2;
+}
+
+void c.counter_free(Counter *k) { c.free(k); }

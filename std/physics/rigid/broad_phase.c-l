@@ -301,7 +301,7 @@ static void flush_candidate_pairs(b3PairContext *context) {
     }
 }
 
-static inline B3_ALWAYS_INLINE void add_candidate_pair(int shapeIdA, int shapeIdB, b3PairContext *context) {
+static inline void add_candidate_pair(int shapeIdA, int shapeIdB, b3PairContext *context) {
     // Follow shape index order.
     b3CandidatePair *candidate = context.batch + context.batchCount;
     candidate.shapeIdA = b3MinInt(shapeIdA, shapeIdB);
@@ -313,7 +313,7 @@ static inline B3_ALWAYS_INLINE void add_candidate_pair(int shapeIdA, int shapeId
 }
 
 // Did either move and if so do they overlap?
-static inline B3_ALWAYS_INLINE bool test_pair(const b3TreeNode *a, const b3TreeNode *b) {
+static inline bool test_pair(const b3TreeNode *a, const b3TreeNode *b) {
     if (((a.flagIndex | b.flagIndex) & B3_MOVED_NODE) == 0) {
         return false;
     }
@@ -357,7 +357,7 @@ static void collide_proxy_and_subtree(const b3TreeNode *proxy, const b3TreeNode 
 }
 
 // Helper for b3CollideCrossPairs to avoid code duplication.
-static inline B3_ALWAYS_INLINE void visit_pair(const b3TreeNode *arrayA, const b3TreeNode *arrayB, const b3TreeNode *nodeA,
+static inline void visit_pair(const b3TreeNode *arrayA, const b3TreeNode *arrayB, const b3TreeNode *nodeA,
                                   const b3TreeNode *nodeB, b3IndexPair *stack, int *stackCount, b3PairContext *context) {
     if (test_pair(nodeA, nodeB) == false) {
         return;

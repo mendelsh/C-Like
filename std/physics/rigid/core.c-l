@@ -1,0 +1,242 @@
+// std/physics/rigid: Box3D's core code (from its src/core.c, Erin Catto, MIT:
+// LICENSE), in c-like: the same steps in the same order
+// (tests/std_physics_rigid_determinism: the same bits). One module: the
+// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
+// keeps its C name (c.b3...).
+#module rigid
+
+#import c
+#include "box3d_config.h"             // (first: Box3D's switches)
+#if defined( B3_COMPILER_MSVC )
+// CRTDBG requires these to be included first
+#define _CRTDBG_MAP_ALLOC
+#include <crtdbg.h>
+#include <stdlib.h>
+#else
+#include <stdlib.h>
+#endif
+
+#include "src/core.h"
+#include "src/rapidhash.h"
+
+#include "box3d/constants.h"
+#include "box3d/math_functions.h"
+
+#include <stdarg.h>
+#include <string.h>
+
+#ifdef BOX3D_PROFILE
+
+#include <tracy/TracyC.h>
+#define b3TracyCAlloc( ptr, size ) TracyCAlloc( ptr, size )
+#define b3TracyCFree( ptr ) TracyCFree( ptr )
+
+#else
+
+#define b3TracyCAlloc( ptr, size )
+#define b3TracyCFree( ptr )
+
+#endif
+
+#include "src/platform.h"
+
+#include <stdio.h>
+
+_Static_assert(B3_MAX_MANIFOLD_POINTS >= 4, "B3_MAX_MANIFOLD_POINTS must be at least 4");
+
+// This allows the user to change the length units at runtime
+static float length_units_per_meter = 1.0f;
+
+void c.b3SetLengthUnitsPerMeter(float lengthUnits) {
+    B3_CHECK_INPUT(b3IsValidFloat(lengthUnits) && lengthUnits > 0.0f);
+    length_units_per_meter = lengthUnits;
+}
+
+float c.b3GetLengthUnitsPerMeter(void) {
+    return length_units_per_meter;
+}
+
+static int default_assert_fcn(const char *condition, const char *fileName, int lineNumber) {
+    printf("BOX3D ASSERTION: %s, %s, line %d\n", condition, fileName, lineNumber);
+
+    // return non-zero to break to debugger
+    return 1;
+}
+
+b3AssertFcn *b3AssertHandler = default_assert_fcn;
+
+void c.b3SetAssertFcn(b3AssertFcn *assertFcn) {
+    B3_ASSERT(assertFcn != NULL);
+    b3AssertHandler = assertFcn;
+}
+
+#if !defined( NDEBUG ) || defined( B3_ENABLE_ASSERT )
+int c.b3InternalAssert(const char *condition, const char *fileName, int lineNumber) {
+    int result = b3AssertHandler(condition, fileName, lineNumber);
+    if (result) {
+        B3_BREAKPOINT;
+    }
+    return result;
+}
+#endif
+
+static void default_log_fcn(const char *message) {
+    printf("Box3D: %s\n", message);
+}
+
+b3LogFcn *b3LogHandler = default_log_fcn;
+
+void c.b3SetLogFcn(b3LogFcn *logFcn) {
+    B3_ASSERT(logFcn != NULL);
+    b3LogHandler = logFcn;
+}
+
+void c.b3Log(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    char buffer[512];
+    vsnprintf(buffer, sizeof(buffer), format, args);
+    b3LogHandler(buffer);
+    va_end(args);
+}
+
+b3Version c.b3GetVersion(void) {
+    return (b3Version){ 0, 2, 0 };
+}
+
+bool c.b3IsDoublePrecision(void) {
+#if defined( BOX3D_DOUBLE_PRECISION )
+    return true;
+#else
+    return false;
+#endif
+}
+
+int c.b3GetMaxManifoldPoints(void) {
+    return B3_MAX_MANIFOLD_POINTS;
+}
+
+static b3AllocFcn *alloc_fcn = NULL;
+static b3FreeFcn *free_fcn = NULL;
+
+static b3AtomicI64 byte_count;
+
+void c.b3SetAllocator(b3AllocFcn *allocFcn, b3FreeFcn *freeFcn) {
+    alloc_fcn = allocFcn;
+    free_fcn = freeFcn;
+}
+
+void *c.b3Alloc(size_t size) {
+    if (size == 0) {
+        return NULL;
+    }
+
+    b3AtomicFetchAddI64(&byte_count, (int)size);
+
+    // Allocation must be a multiple of B3_ALIGNMENT (required by spec).
+    // https://en.cppreference.com/w/c/memory/aligned_alloc
+    size_t alignedSize = ((size - 1) | (B3_ALIGNMENT - 1)) + 1;
+
+    if (alloc_fcn != NULL) {
+        void *ptr = alloc_fcn(alignedSize, B3_ALIGNMENT);
+        b3TracyCAlloc(ptr, size);
+
+        B3_ASSERT(ptr != NULL);
+        B3_ASSERT(((uintptr_t)ptr & (B3_ALIGNMENT - 1)) == 0);
+
+        return ptr;
+    }
+
+#ifdef B3_PLATFORM_WINDOWS
+    void *ptr = _aligned_malloc(alignedSize, B3_ALIGNMENT);
+#elif defined( B3_PLATFORM_ANDROID )
+    void *ptr = NULL;
+    if (posix_memalign(&ptr, B3_ALIGNMENT, alignedSize) != 0) {
+        // allocation failed, exit the application
+        exit(EXIT_FAILURE);
+    }
+#else
+    void *ptr = aligned_alloc(B3_ALIGNMENT, alignedSize);
+#endif
+
+    b3TracyCAlloc(ptr, size);
+
+    B3_ASSERT(ptr != NULL);
+    B3_ASSERT(((uintptr_t)ptr & (B3_ALIGNMENT - 1)) == 0);
+
+    return ptr;
+}
+
+void c.b3Free(void *mem, size_t size) {
+    if (mem == NULL) {
+        return;
+    }
+
+    b3TracyCFree(mem);
+
+    if (free_fcn != NULL) {
+        size_t alignedSize = size > 0 ? ((size - 1) | (B3_ALIGNMENT - 1)) + 1 : 0;
+        free_fcn(mem, alignedSize);
+    } else {
+#ifdef B3_PLATFORM_WINDOWS
+        _aligned_free(mem);
+#else
+        c.free(mem);                   // (C's: free alone is rigid's, w.free())
+#endif
+    }
+
+    b3AtomicFetchAddI64(&byte_count, -(int64_t)size);
+}
+
+void *c.b3GrowAlloc(void *oldMem, int oldSize, int newSize) {
+    B3_ASSERT(newSize > oldSize);
+    void *newMem = b3Alloc(newSize);
+    if (oldSize > 0) {
+        memcpy(newMem, oldMem, oldSize);
+        b3Free(oldMem, oldSize);
+    }
+    return newMem;
+}
+
+void *c.b3GrowAllocZeroed(void *oldMem, int oldSize, int newSize) {
+    void *newMem = b3GrowAlloc(oldMem, oldSize, newSize);
+    memset((char *)newMem + oldSize, 0, (size_t)(newSize - oldSize));
+    return newMem;
+}
+
+int64_t c.b3GetByteCount(void) {
+    return b3AtomicLoadI64(&byte_count);
+}
+
+void *c.b3AllocZero(size_t size) {
+    void *mem = b3Alloc(size);
+    if (mem != NULL) {
+        memset(mem, 0, size);
+    }
+    return mem;
+}
+
+// Not used. Keeping around in case I need this.
+void c.b3StrCpy(char *dst, int size, const char *src) {
+    B3_ASSERT(size > 0);
+
+    if (src != NULL) {
+#if defined( _MSC_VER )
+        strncpy_s(dst, size, src, size - 1);
+#else
+        strncpy(dst, src, size - 1);
+        dst[size - 1] = 0;
+#endif
+    } else {
+        memset(dst, 0, size);
+    }
+}
+
+uint64_t c.b3Hash64NonZero(const uint8_t *bytes, int n) {
+    if (n <= 0) {
+        return 1;
+    }
+
+    uint64_t h = rapidhash(bytes, n);
+    return h == 0 ? 1 : h;
+}
