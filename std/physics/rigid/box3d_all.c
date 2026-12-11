@@ -30,19 +30,14 @@
 #include "src/arena_allocator.c"
 #include "src/bitset.c"
 #include "src/block_allocator.c"
-#include "src/broad_phase.c"
 #include "src/core.c"
-#include "src/dynamic_tree.c"
 #include "src/id_pool.c"
 #include "src/math_functions.c"
-#include "src/mover.c"
 #include "src/name_cache.c"
 #include "src/parallel_for.c"
-#include "src/physics_world.c"
 #include "src/recording.c"
 #include "src/replay.c"
 #include "src/scheduler.c"
-#include "src/sensor.c"
 #include "src/simd.c"
 #include "src/table.c"
 #include "src/timer.c"
@@ -54,7 +49,6 @@
 #include "src/wide4.c"
 #undef B3_SIMD_WIDTH                   // (wide4.c's)
 #include "src/wide8.c"
-#include "src/world_snapshot.c"
 
 // Box3D's hash maps (verstable.h, a template of C macros) for the files
 // ported to c-like: their implementations, here once

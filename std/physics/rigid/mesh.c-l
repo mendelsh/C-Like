@@ -22,12 +22,12 @@
 
 #define B3_BIN_COUNT 8
 #define B3_DESIRED_TRIANGLES_PER_LEAF 4
-#define B3_LEAF_NODE 3
+#define MESH_LEAF_NODE 3
 #define B3_MAXIMUM_TRIANGLES_PER_LEAF 8
 #define B3_MESH_STACK_SIZE 256
 
 static bool mesh_is_leaf(const b3MeshNode *node) {
-    return node.data.asLeaf.type == B3_LEAF_NODE;
+    return node.data.asLeaf.type == MESH_LEAF_NODE;
 }
 
 static b3MeshNode *get_mesh_nodes_write(b3MeshData *mesh) {
@@ -469,7 +469,7 @@ static int weld_vertices(b3WeldData *data, float tolerance) {
 }
 
 static inline void store_leaf(b3MeshNode *node, const b3AABB *aabb, int triangleCount, int triangleOffset) {
-    node.data.asLeaf.type = B3_LEAF_NODE;
+    node.data.asLeaf.type = MESH_LEAF_NODE;
     node.data.asLeaf.triangleCount = triangleCount;
     node.triangleOffset = triangleOffset;
     node.lowerBound = aabb.lowerBound;
