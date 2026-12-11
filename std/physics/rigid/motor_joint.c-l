@@ -6,8 +6,6 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/core.h"
 
 
 void b3MotorJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {

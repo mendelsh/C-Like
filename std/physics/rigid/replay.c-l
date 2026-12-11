@@ -6,8 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "recording_c.h"               // (C: its maps)
+#import std/map
+#import std/physics/rigid/b3heap
 
 
 
@@ -19,8 +19,6 @@
 
 // --- from src/replay.h: its types, inline functions and macros ---
 
-#include <stdbool.h>
-#include <stdint.h>
 
 
 // A single recorded callback hit, used both as reader scratch during a query replay and as the
@@ -114,7 +112,7 @@ typedef struct b3RecReader {
     b3RecTag *tags;
     int tagCount;    // tags that loaded; a truncated tail loads fewer
     int tagCapacity; // tags allocated, used to free the array
-    void *tagMap;
+    b3RecTagMap *tagMap;
 
     // Key from the QueryTag op preceding the next query, consumed by the next stash. 0 = untagged.
     uint64_t pendingQueryKey;
@@ -2370,7 +2368,6 @@ static void rec_seed_frame0_body_ids(b3RecPlayer *player) {
 
 // Tag key to tag index, so the viewer resolves a query's caller id and label in O(1) instead of a
 // linear scan over the tag table.
-// (its map: recording_c.h)
 
 // Read the optional query-tag table trailing the geometry entries: u32 tagCount then per tag
 // { u64 key, u64 id, u16 len, name bytes }. A recording written before the tag table leaves rp at
@@ -2396,8 +2393,7 @@ static void rec_load_tags(b3RecReader *rdr, const uint8_t *rp, const uint8_t *da
     b3RecTag *tags = (b3RecTag *)b3Alloc((size_t)count * sizeof(b3RecTag));
     memset(tags, 0, (size_t)count * sizeof(b3RecTag));
 
-    b3RecTagLookup *map = (b3RecTagLookup *)b3Alloc(sizeof(b3RecTagLookup));
-    b3RecTagLookup_init(map);
+    b3RecTagMap *lookup = map.create_map();
 
     uint32_t loaded = 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -2421,14 +2417,14 @@ static void rec_load_tags(b3RecReader *rdr, const uint8_t *rp, const uint8_t *da
         }
         tags[loaded].queryName[n] = '\0';
         sub.cursor += len;
-        b3RecTagLookup_insert(map, key, loaded);
+        lookup.insert(&key, &loaded);
         loaded += 1;
     }
 
     rdr.tags = tags;
     rdr.tagCount = (int)loaded;
     rdr.tagCapacity = (int)count;
-    rdr.tagMap = map;
+    rdr.tagMap = lookup;
 }
 
 // Free slots loaded by b3RecLoadSlots.
@@ -2810,10 +2806,7 @@ b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount) {
             if (player.rdr.tags != NULL) {
                 b3Free(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
             }
-            if (player.rdr.tagMap != NULL) {
-                b3RecTagLookup_cleanup((b3RecTagLookup *)player.rdr.tagMap);
-                b3Free(player.rdr.tagMap, sizeof(b3RecTagLookup));
-            }
+            player.rdr.tagMap.free();
             b3Free(copy, (size_t)size);
             b3Free(player, sizeof(b3RecPlayer));
             return NULL;
@@ -2860,10 +2853,7 @@ void b3DestroyPlayer(b3RecPlayer *player) {
     if (player.rdr.tags != NULL) {
         b3Free(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
     }
-    if (player.rdr.tagMap != NULL) {
-        b3RecTagLookup_cleanup((b3RecTagLookup *)player.rdr.tagMap);
-        b3Free(player.rdr.tagMap, sizeof(b3RecTagLookup));
-    }
+    player.rdr.tagMap.free();         // (nothing if NULL)
 
     // Free the per-frame query store.
     if (player.frameQueries != NULL) {
@@ -3360,9 +3350,9 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
             const char *name = NULL;
             uint64_t id = 0;
             if (player.rdr.tagMap != NULL) {
-                b3RecTagLookup_itr it = b3RecTagLookup_get((b3RecTagLookup *)player.rdr.tagMap, q.key);
-                if (b3RecTagLookup_is_end(it) == false) {
-                    const b3RecTag *tag = &player.rdr.tags[it.data->val];
+                uint32_t *found = player.rdr.tagMap.get_ptr(&q.key);
+                if (found) {
+                    const b3RecTag *tag = &player.rdr.tags[*found];
                     name = tag.queryName;
                     id = tag.id;
                 }
@@ -3416,9 +3406,9 @@ b3RecQueryInfo b3RecPlayer_GetFrameQuery(const b3RecPlayer *player, int index) {
     info.id = 0;
     info.name = NULL;
     if (q.key != 0 && player.rdr.tagMap != NULL) {
-        b3RecTagLookup_itr it = b3RecTagLookup_get((b3RecTagLookup *)player.rdr.tagMap, q.key);
-        if (b3RecTagLookup_is_end(it) == false) {
-            const b3RecTag *tag = &player.rdr.tags[it.data->val];
+        uint32_t *found = player.rdr.tagMap.get_ptr(&q.key);
+        if (found) {
+            const b3RecTag *tag = &player.rdr.tags[*found];
             info.id = tag.id;
             // An id-only tag interns an empty name; report it as none so the viewer shows the id alone.
             info.name = tag.queryName[0] != '\0' ? tag.queryName : NULL;

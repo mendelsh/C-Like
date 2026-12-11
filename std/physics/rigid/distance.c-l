@@ -6,11 +6,9 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 // Dirk Gregorius contributed portions of this code
 
 
-#include "box3d/constants.h"
 
 #define B3_MAX_SIMPLEX_VERTICES 4
 #define B3_MAX_GJK_ITERATIONS 32

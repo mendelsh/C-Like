@@ -46,8 +46,6 @@
 // header (in a header of the module's it came too late; in each file, a
 // second #define of it started a new section of clc's C).
 #define _CRT_SECURE_NO_WARNINGS
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "box3d_all.c"
 
 enum Kind { SPHERE = 1, BOX = 2 };
 

@@ -6,17 +6,15 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/sort
+#import std/bits
 
-#include "src/ctz.h"
-#include "src/qsort.h"
 
 
 #include <stdlib.h>
 
 // --- from src/sensor.h: its types, inline functions and macros ---
 
-#include "src/bitset.h"
 
 
 // Used to track shapes that hit sensors using time of impact
@@ -183,6 +181,13 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
     return true;
 }
 
+// By shape, then generation: a whole order, so equal ones are the same
+// (any sort keeps them as Box3D's QSORT did)
+static bool visitor_less(const b3Visitor *a, const b3Visitor *b) {
+    if (a.shapeId != b.shapeId) return a.shapeId < b.shapeId;
+    return a.generation < b.generation;
+}
+
 static void sensor_task(int startIndex, int endIndex, int workerIndex, void *context) {
 
     b3World *world = (b3World *)context;
@@ -239,21 +244,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
                              &queryContext);
 
         // Sort the overlaps to enable finding begin and end events.
-        {
-            b3Visitor *visitors = sensor.overlaps2.data;
-#define VISITOR_LESS( i, j ) ( visitors[(int)( i )].shapeId < visitors[(int)( j )].shapeId )
-#define VISITOR_SWAP( i, j )                                                                                                   \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        b3Visitor tmp_ = visitors[(int)( i )];                                                                         \
-        visitors[(int)( i )] = visitors[(int)( j )];                                                                   \
-        visitors[(int)( j )] = tmp_;                                                                                   \
-    }                                                                                                                  \
-    while ( 0 )
-
-            QSORT(sensor.overlaps2.count, VISITOR_LESS, VISITOR_SWAP);
-
-        }
+        [b3Visitor, visitor_less]sort.sort(sensor.overlaps2.data[0..sensor.overlaps2.count]);
 
         // Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
         int uniqueCount = 0;
@@ -318,13 +309,13 @@ void b3EndSensors(b3World *world) {
 
     // Iterate sensors bits and publish events
     // Process sensor state changes. Iterate over set bits
-    uint64_t *bits = bitSet.bits;
+    uint64_t *words = bitSet.bits;
     uint32_t blockCount = bitSet.blockCount;
 
     for (uint32_t k = 0; k < blockCount; ++k) {
-        uint64_t word = bits[k];
+        uint64_t word = words[k];
         while (word != 0) {
-            uint32_t ctz = b3CTZ64(word);
+            uint32_t ctz = (uint32_t)bits.lsb(word);
             int sensorIndex = (int)(64 * k + ctz);
 
             b3Sensor *sensor = b3Array_Get(world.sensors, sensorIndex);

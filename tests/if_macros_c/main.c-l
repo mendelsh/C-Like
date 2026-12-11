@@ -1,0 +1,13 @@
+// A module's plain-C macro defined in #if branches, used mid-expression
+// in its other files (checks/): the C compiler's to expand.
+#import checks
+#include <stdio.h>
+
+int main(void) {
+    printf("%d %d\n", checks.twice(4), checks.half(6));
+    int t = checks.twice(-1);             // (one at a time: C picks the
+    int h = checks.half(7);               // order of printf's arguments)
+    printf("%d %d\n", t, h);
+    printf("%d failed\n", checks.fails);
+    return 0;
+}

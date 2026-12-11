@@ -6,13 +6,12 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/map
+#import std/physics/rigid/b3heap
 
 
 #include <string.h>
 
-// the map of name ids (C: name_cache_c.h says why)
-#include "name_cache_c.h"
 
 // --- from src/name_cache.h: its types, inline functions and macros ---
 
@@ -28,9 +27,12 @@ typedef struct b3NameEntry {
 
 b3DeclareArray(b3NameEntry);
 
+// Name id -> its entry's index (std/map, in Box3D's memory)
+typedef [uint32_t, int, ALLOC = b3heap.Heap]map.Map b3NameMap;
+
 typedef struct b3NameCache {
     b3DynamicArray_b3NameEntry entries;
-    void *map;
+    b3NameMap *map;
 } b3NameCache;
 
 b3NameCache b3CreateNameCache(void);
@@ -81,9 +83,7 @@ b3NameCache b3CreateNameCache(void) {
     b3NameCache cache = {0};
     b3Array_Create(cache.entries);
 
-    b3NameMap *map = b3Alloc(sizeof(b3NameMap));
-    b3NameMap_init(map);
-    cache.map = map;
+    cache.map = map.create_map();
     return cache;
 }
 
@@ -95,8 +95,7 @@ void b3DestroyNameCache(b3NameCache *cache) {
     }
 
     b3Array_Destroy(cache.entries);
-    b3NameMap_cleanup((b3NameMap *)cache.map);
-    b3Free(cache.map, sizeof(b3NameMap));
+    cache.map.free();
 }
 
 uint32_t b3AddName(b3NameCache *cache, const char *name) {
@@ -109,10 +108,9 @@ uint32_t b3AddName(b3NameCache *cache, const char *name) {
 
     id = id == 0 ? 1 : id;
 
-    b3NameMap *map = cache.map;
-    b3NameMap_itr itr = b3NameMap_get(map, id);
-    if (b3NameMap_is_end(itr) == false) {
-        if (strcmp(cache.entries.data[itr.data->val].name, name) != 0) {
+    int *found = cache.map.get_ptr(&id);
+    if (found) {
+        if (strcmp(cache.entries.data[*found].name, name) != 0) {
             // Different name, same hash
             b3Log("Hash collision on %s", name);
         }
@@ -130,15 +128,14 @@ uint32_t b3AddName(b3NameCache *cache, const char *name) {
 
     b3Array_Push(cache.entries, entry);
 
-    b3NameMap_insert(map, id, index);
+    cache.map.insert(&id, &index);
     return id;
 }
 
 const char *b3FindName(const b3NameCache *cache, uint32_t id) {
-    b3NameMap *map = cache.map;
-    b3NameMap_itr itr = b3NameMap_get(map, id);
-    if (b3NameMap_is_end(itr) == false) {
-        int index = itr.data->val;
+    int *found = cache.map.get_ptr(&id);
+    if (found) {
+        int index = *found;
         const b3NameEntry *entry = b3Array_Get(cache.entries, index);
         return entry.name;
     }
@@ -156,9 +153,7 @@ void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
         return;
     }
 
-    b3NameMap *map = cache.map;
-    b3NameMap_itr itr = b3NameMap_get(map, id);
-    if (b3NameMap_is_end(itr) == false) {
+    if (cache.map.get_ptr(&id)) {
         b3Free(name, length + 1);
         return;
     }
@@ -171,5 +166,5 @@ void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
     };
 
     b3Array_Push(cache.entries, entry);
-    b3NameMap_insert(map, id, index);
+    cache.map.insert(&id, &index);
 }

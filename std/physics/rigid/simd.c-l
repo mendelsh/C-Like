@@ -6,11 +6,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/atomic
 // Dirk Gregorius contributed portions of this code
 
 
-#include "src/platform.h"
 
 static b3AtomicInt simd_width;
 
@@ -23,9 +22,7 @@ static b3AtomicInt simd_width;
 #define b3_oneV b3SplatV(1.0f)
 
 
-#include "src/core.h"
 
-#include <stdbool.h>
 
 #if defined( B3_SIMD_ENABLED )
 
@@ -71,7 +68,6 @@ static inline b3FloatW4 b3Atan2W4(b3FloatW4 y, b3FloatW4 x) {
 // In particular the cross product is very complex in Neon.
 
 #include <math.h>
-#include <stdbool.h>
 
 typedef struct b3V32 {
     float x, y, z;
@@ -453,16 +449,16 @@ static int detect_simd_width(void) {
 }
 
 int b3GetSIMDWidth(void) {
-    int width = b3AtomicLoadInt(&simd_width);
+    int width = atomic.load(&simd_width.value);
     if (width == 0) {
         width = detect_simd_width();
-        b3AtomicStoreInt(&simd_width, width);
+        atomic.store(&simd_width.value, width);
     }
 
     return width;
 }
 
-bool c.b3IsAVX2Available(void) {
+bool b3IsAVX2Available(void) {
     return detect_simd_width() == 8;
 }
 
@@ -472,7 +468,7 @@ void b3SetSIMDWidth(int width) {
         width = 4;
     }
 
-    b3AtomicStoreInt(&simd_width, width);
+    atomic.store(&simd_width.value, width);
 }
 
 #if defined( B3_SIMD_SSE2 )

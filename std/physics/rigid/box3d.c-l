@@ -3,12 +3,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "box3d/base.h"
-#include "box3d/id.h"
 
-#include <stdbool.h>
 
 /**
  * @defgroup world World

@@ -6,12 +6,63 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/bitset.h"
 
 #include <string.h>
 
-b3BitSet c.b3CreateBitSet(uint32_t bitCapacity) {
+// --- from src/bitset.h: its types, inline functions and macros ---
+
+
+// Bit set provides fast operations on large arrays of bits.
+typedef struct b3BitSet {
+    uint64_t *bits;
+    uint32_t blockCapacity;
+    uint32_t blockCount;
+} b3BitSet;
+
+b3BitSet b3CreateBitSet(uint32_t bitCapacity);
+void b3DestroyBitSet(b3BitSet *bitSet);
+void b3SetBitCountAndClear(b3BitSet *bitSet, uint32_t bitCount);
+void b3InPlaceUnion(b3BitSet *setA, const b3BitSet *setB);
+void b3GrowBitSet(b3BitSet *bitSet, uint32_t blockCount);
+int b3CountSetBits(b3BitSet *bitSet);
+
+inline void b3SetBit(b3BitSet *bitSet, uint32_t bitIndex) {
+    uint32_t blockIndex = bitIndex / 64;
+    B3_ASSERT(blockIndex < bitSet.blockCount);
+    bitSet.bits[blockIndex] |= ((uint64_t)1 << bitIndex % 64);
+}
+
+inline void b3SetBitGrow(b3BitSet *bitSet, uint32_t bitIndex) {
+    uint32_t blockIndex = bitIndex / 64;
+    if (blockIndex >= bitSet.blockCount) {
+        b3GrowBitSet(bitSet, blockIndex + 1);
+    }
+    bitSet.bits[blockIndex] |= ((uint64_t)1 << bitIndex % 64);
+}
+
+inline void b3ClearBit(b3BitSet *bitSet, uint32_t bitIndex) {
+    uint32_t blockIndex = bitIndex / 64;
+    if (blockIndex >= bitSet.blockCount) {
+        return;
+    }
+    bitSet.bits[blockIndex] &= ~((uint64_t)1 << bitIndex % 64);
+}
+
+inline bool b3GetBit(const b3BitSet *bitSet, uint32_t bitIndex) {
+    uint32_t blockIndex = bitIndex / 64;
+    if (blockIndex >= bitSet.blockCount) {
+        return false;
+    }
+    return (bitSet.bits[blockIndex] & ((uint64_t)1 << bitIndex % 64)) != 0;
+}
+
+inline int b3GetBitSetBytes(b3BitSet *bitSet) {
+    return bitSet.blockCapacity * sizeof(uint64_t);
+}
+
+// --- (src/bitset.h ends) ---
+
+b3BitSet b3CreateBitSet(uint32_t bitCapacity) {
     b3BitSet bitSet = {0};
     bitSet.blockCapacity = (bitCapacity + sizeof(uint64_t) * 8 - 1) / (sizeof(uint64_t) * 8);
     bitSet.blockCount = 0;
@@ -20,14 +71,14 @@ b3BitSet c.b3CreateBitSet(uint32_t bitCapacity) {
     return bitSet;
 }
 
-void c.b3DestroyBitSet(b3BitSet *bitSet) {
+void b3DestroyBitSet(b3BitSet *bitSet) {
     b3Free(bitSet.bits, bitSet.blockCapacity * sizeof(uint64_t));
     bitSet.blockCapacity = 0;
     bitSet.blockCount = 0;
     bitSet.bits = NULL;
 }
 
-void c.b3SetBitCountAndClear(b3BitSet *bitSet, uint32_t bitCount) {
+void b3SetBitCountAndClear(b3BitSet *bitSet, uint32_t bitCount) {
     uint32_t blockCount = (bitCount + sizeof(uint64_t) * 8 - 1) / (sizeof(uint64_t) * 8);
     if (bitSet.blockCapacity < blockCount) {
         b3DestroyBitSet(bitSet);
@@ -39,7 +90,7 @@ void c.b3SetBitCountAndClear(b3BitSet *bitSet, uint32_t bitCount) {
     memset(bitSet.bits, 0, bitSet.blockCount * sizeof(uint64_t));
 }
 
-void c.b3GrowBitSet(b3BitSet *bitSet, uint32_t blockCount) {
+void b3GrowBitSet(b3BitSet *bitSet, uint32_t blockCount) {
     B3_ASSERT(blockCount > bitSet.blockCount);
     if (blockCount > bitSet.blockCapacity) {
         uint32_t oldCapacity = bitSet.blockCapacity;
@@ -55,7 +106,7 @@ void c.b3GrowBitSet(b3BitSet *bitSet, uint32_t blockCount) {
     bitSet.blockCount = blockCount;
 }
 
-void c.b3InPlaceUnion(b3BitSet *__restrict setA, const b3BitSet *__restrict setB) {
+void b3InPlaceUnion(b3BitSet *__restrict setA, const b3BitSet *__restrict setB) {
     B3_ASSERT(setA.blockCount == setB.blockCount);
     uint32_t blockCount = setA.blockCount;
     for (uint32_t i = 0; i < blockCount; ++i) {

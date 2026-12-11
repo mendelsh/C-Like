@@ -6,13 +6,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/core.h"
 
 // --- from src/block_allocator.h: its types, inline functions and macros ---
 
-#include "box3d/base.h"
 
 #define B3_BLOCK_EXPONENT 8
 #define B3_BLOCK_SIZE ( 1 << B3_BLOCK_EXPONENT )

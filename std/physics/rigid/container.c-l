@@ -3,12 +3,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/algorithm.h"
-#include "src/core.h"
 
-#include <stddef.h>
 #include <string.h>
 
 #define b3DeclareArray( T )                                                                                                      \

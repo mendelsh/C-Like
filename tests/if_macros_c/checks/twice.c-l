@@ -1,0 +1,10 @@
+#module checks
+
+// CHECK in the middle of expressions (a comma, a ?:), from another file
+int twice(int a) {
+    return (CHECK(a >= 0), a * 2);
+}
+
+int half(int a) {
+    return a > 0 ? (CHECK(a % 2 == 0), a / 2) : 0;
+}

@@ -17,8 +17,9 @@
 //     load(p), store(p, v)               a read / write other threads see
 //
 // For integers of 1, 2, 4 or 8 bytes. On the CPU: the platform's atomics
-// (gcc / clang __atomic builtins, MSVC's _Interlocked ones), sequentially
-// consistent: each one is ordered with every other one. In GPU code
+// (gcc / clang __atomic builtins, MSVC's _Interlocked ones; MSVC's load a
+// plain load and a barrier, as its <atomic>), sequentially consistent:
+// each one is ordered with every other one. In GPU code
 // (gpu.run): GLSL's atomics on a slice's item, atomic.add(&hist[k], 1)
 // (no other & there); relaxed: gpu.wait_group() orders the rest.
 #module atomic
@@ -114,7 +115,19 @@ static {
 // *p, read as other threads left it.
 [T] T load(T *p) {
 #if defined(_MSC_VER) && !defined(__clang__)
-    return MS_OP(T, p, 0, _InterlockedOr);         // (| 0: the value, atomically)
+    // A plain load and a barrier, as MSVC's own <atomic> loads (no locked
+    // instruction); wider than a pointer (8 bytes on 32-bit x86): | 0.
+    if (sizeof(T) > sizeof(void *)) return MS_OP(T, p, 0, _InterlockedOr);
+    T v = sizeof(T) == 1 ? (T)__iso_volatile_load8((volatile __int8 *)p) :
+          sizeof(T) == 2 ? (T)__iso_volatile_load16((volatile __int16 *)p) :
+          sizeof(T) == 4 ? (T)__iso_volatile_load32((volatile __int32 *)p) :
+                           (T)__iso_volatile_load64((volatile __int64 *)p);
+#if defined(_M_ARM) || defined(_M_ARM64) || defined(_M_ARM64EC)
+    __dmb(0xB);                                    // (ish: a full barrier)
+#else
+    _ReadWriteBarrier();                           // (x86 loads are ordered)
+#endif
+    return v;
 #else
     return __atomic_load_n(p, __ATOMIC_SEQ_CST);
 #endif

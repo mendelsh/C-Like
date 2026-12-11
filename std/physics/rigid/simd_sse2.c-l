@@ -3,8 +3,6 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/core.h"                  // (B3_SIMD_*: which of the four is this platform's)
 
 #if defined(B3_SIMD_ENABLED) && defined(B3_SIMD_SSE2)
 #include <emmintrin.h>

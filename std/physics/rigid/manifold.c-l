@@ -6,11 +6,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/mem
 // Dirk Gregorius contributed portions of this code
 
 
-#include "src/algorithm.h"
 
 // --- from src/manifold.h: its types, inline functions and macros ---
 
@@ -172,10 +171,10 @@ b3FeaturePair b3MakeFeaturePair(b3FeatureOwner owner1, int index1, b3FeatureOwne
 b3FeaturePair b3FlipPair(b3FeaturePair pair) {
     B3_ASSERT(pair.owner1 == 0 || pair.owner1 == 1);
     B3_ASSERT(pair.owner2 == 0 || pair.owner2 == 1);
-    B3_SWAP(pair.owner1, pair.owner2);
+    mem.swap(&pair.owner1, &pair.owner2);
     pair.owner1 = 1 - pair.owner1;
     pair.owner2 = 1 - pair.owner2;
-    B3_SWAP(pair.index1, pair.index2);
+    mem.swap(&pair.index1, &pair.index2);
     return pair;
 }
 

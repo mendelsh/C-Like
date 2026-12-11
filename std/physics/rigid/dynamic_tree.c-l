@@ -6,13 +6,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/atomic
+#import std/mem
 
-#include "src/algorithm.h"
-#include "src/core.h"
-#include "src/platform.h"
 
-#include "box3d/constants.h"
 
 #include <float.h>
 #include <stdio.h>
@@ -460,7 +457,7 @@ static int find_best_sibling(const b3DynamicTree *tree, b3AABB boxD) {
 // (A (B (D E) C (F G)) -> (A (G) C (F B (D E))
 static void swap_nodes(b3DynamicTree *tree, int iDown, int iUp) {
     b3TreeNode *nodes = tree.nodes;
-    B3_SWAP(nodes[iDown], nodes[iUp]);
+    mem.swap(&nodes[iDown], &nodes[iUp]);
     link_children(tree, iDown);
     link_children(tree, iUp);
 
@@ -1132,8 +1129,8 @@ static inline b3TreeStats ray_cast_tree_view(const b3TreeView *view, const b3Ray
 
             // Want to push the closest one last. Both have the same isLeaf, so they don't swap.
             if (d1 < d2) {
-                B3_SWAP(hit[0], hit[1]);
-                B3_SWAP(index[0], index[1]);
+                mem.swap(&hit[0], &hit[1]);
+                mem.swap(&index[0], &index[1]);
             }
         }
 
@@ -1261,8 +1258,8 @@ static inline b3TreeStats box_cast_tree_view(const b3TreeView *view, const b3Box
 
             // Want to push the closest one last. Both have the same isLeaf, so they don't swap.
             if (d1 < d2) {
-                B3_SWAP(hit[0], hit[1]);
-                B3_SWAP(index[0], index[1]);
+                mem.swap(&hit[0], &hit[1]);
+                mem.swap(&index[0], &index[1]);
             }
         }
 
@@ -1993,7 +1990,7 @@ int b3DynamicTree_Rebuild(b3DynamicTree *tree, bool fullBuild) {
 
     // The spare is now the tree and the old array is the spare. The build is dense, so the
     // stale tail of the old array sits above the end and is never read.
-    B3_SWAP(tree.nodes, tree.swapNodes);
+    mem.swap(&tree.nodes, &tree.swapNodes);
     tree.pairFreeList = B3_NULL_INDEX;
     tree.dfsOrdered = true;
 
@@ -2049,7 +2046,7 @@ void b3DynamicTree_MarkProxyMoved(b3DynamicTree *tree, int proxyId, b3AABB aabb)
             break;
         }
 
-        uint32_t previousFlags = b3AtomicFetchOrU32(&node.flagIndex, B3_MOVED_NODE);
+        uint32_t previousFlags = atomic.or(&node.flagIndex, B3_MOVED_NODE);
         if (previousFlags & B3_MOVED_NODE) {
             // Ancestor already visited.
             break;

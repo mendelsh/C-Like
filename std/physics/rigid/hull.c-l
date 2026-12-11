@@ -6,14 +6,14 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/sort
+#import std/mem
+#import std/map
+#import std/physics/rigid/b3heap
 // Dirk Gregorius contributed portions of this code
 
 
-#include "src/algorithm.h"
-#include "src/qsort.h"
 
-#include "box3d/constants.h"
 
 #include <float.h>
 #include <stdlib.h>
@@ -21,7 +21,6 @@
 
 // --- from src/hull.h: its types, inline functions and macros ---
 
-#include <stddef.h>
 
 // Big enough to handle AVX2.
 #define B3_HULL_SOA_PADDING 8
@@ -33,12 +32,24 @@ inline int b3GetHullSoaStride(int count) {
 uint64_t b3HashHullData(const b3HullData *hull);
 bool b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2);
 
-// Map keyed by hull content. The world hull database uses the value as a reference count,
-// while compound baking stores uses the value as a byte offset. Implementation is in hull.c.
-#include "hull_map.h"                  // (C: it says why)
+// Hulls kept once by their bytes (std/map, in Box3D's memory: b3heap). The
+// world's hull database holds each hull it keeps (b3HullRef: the hull and
+// how many shapes use it); compound baking numbers the hulls it shares.
+bool b3SameHull(const b3HullData *const *a, const b3HullData *const *b) {
+    return b3CompareHullData(*a, *b);
+}
 
-// Total map allocation in bytes, excluding the stored hull data
-size_t b3HullMapByteCount(b3HullMap *map);
+uint64_t b3HullKeyHash(const b3HullData *const *hull) {
+    return b3HashHullData(*hull);
+}
+
+struct b3HullRef {
+    const b3HullData *hull;    // the one kept (the world's own copy)
+    int count;                 // the shapes that use it
+};
+
+typedef [const b3HullData *, b3HullRef, b3SameHull, b3HullKeyHash, ALLOC = b3heap.Heap]map.Map b3HullMap;
+typedef [const b3HullData *, int, b3SameHull, b3HullKeyHash, ALLOC = b3heap.Heap]map.Map b3HullIndexMap;
 
 // --- (src/hull.h ends) ---
 
@@ -2189,10 +2200,6 @@ uint64_t b3HashHullData(const b3HullData *hull) {
     return hull.hash;
 }
 
-// The hull map's (hull_map.h: its keys are const void *)
-uint64_t c.b3HashHullKey(const void *hull) { return b3HashHullData(hull); }
-bool c.b3CompareHullKeys(const void *hull1, const void *hull2) { return b3CompareHullData(hull1, hull2); }
-
 bool b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2) {
     if (hull1 == hull2) {
         return true;
@@ -2210,15 +2217,10 @@ bool b3CompareHullData(const b3HullData *hull1, const b3HullData *hull2) {
 _Static_assert(sizeof(b3HullData) == 152, "unexpected hull data size");
 _Static_assert(sizeof(b3BoxHull) == 696, "unexpected box hull size");
 
-// b3HullMap's implementation: box3d_all.c includes hull_map.h (C: it says why).
-
-size_t b3HullMapByteCount(b3HullMap *map) {
-    // The map owns a combined bucket and metadata allocation, valid only when buckets exist
-    size_t byteCount = sizeof(b3HullMap);
-    if (b3HullMap_bucket_count(map) > 0) {
-        byteCount += b3HullMap_total_alloc_size(map);
-    }
-    return byteCount;
+// The hull map's memory in bytes, about (its slots: key, value and a byte
+// of hash each), the kept hulls not counted.
+size_t b3HullMapByteCount(const b3HullMap *map) {
+    return map ? map.capacity * (sizeof(const b3HullData *) + sizeof(b3HullRef) + 1) : 0;
 }
 
 b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform transform, b3Vec3 scale) {
@@ -2267,7 +2269,7 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
 
                 if (currentEdgeIndex < edge.twin) {
                     b3HullHalfEdge *twin = edges + edge.twin;
-                    B3_SWAP(edge.origin, twin.origin);
+                    mem.swap(&edge.origin, &twin.origin);
                 }
 
                 prevEdgeIndex = currentEdgeIndex;
@@ -2899,6 +2901,10 @@ static int merge_exact2_d(b3Point2D *pts, int count1) {
     return count2;
 }
 
+static bool hull_index_less(const b3Point2D *a, const b3Point2D *b) {
+    return a.originalIndex < b.originalIndex;     // (each point's own)
+}
+
 // Andrew's monotone chain convex hull algorithm
 // hull must have space for 2 * count1 points
 int b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
@@ -2906,18 +2912,7 @@ int b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
         return 0;
     }
 
-#define POINT2_LESS( i, j ) is_point2_d_less( pts + (int)( i ), pts + (int)( j ) )
-#define POINT2_SWAP( i, j )                                                                                                   \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        b3Point2D swapPoint = pts[(int)( i )];                                                                         \
-        pts[(int)( i )] = pts[(int)( j )];                                                                             \
-        pts[(int)( j )] = swapPoint;                                                                                   \
-    }                                                                                                                  \
-    while ( 0 )
-
-    QSORT(count, POINT2_LESS, POINT2_SWAP);
-
+    [b3Point2D, is_point2_d_less]sort.sort(pts[0..count]);    // (x, y, index: a whole order)
 
     int count1;
     if (flags & b3_hull2DExactMerge) {
@@ -2983,18 +2978,7 @@ int b3Hull2D(b3Point2D *pts, int count, b3Point2D *hull, int flags) {
     B3_VALIDATE(count2 <= count1);
 
     if (flags & b3_hull2DIndexOrder) {
-#define HULL_INDEX_LESS( i, j ) ( hull[(int)( i )].originalIndex < hull[(int)( j )].originalIndex )
-#define HULL_INDEX_SWAP( i, j )                                                                                                   \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        b3Point2D swapPoint = hull[(int)( i )];                                                                        \
-        hull[(int)( i )] = hull[(int)( j )];                                                                           \
-        hull[(int)( j )] = swapPoint;                                                                                  \
-    }                                                                                                                  \
-    while ( 0 )
-
-        QSORT(count2, HULL_INDEX_LESS, HULL_INDEX_SWAP);
-
+        [b3Point2D, hull_index_less]sort.sort(hull[0..count2]);
     }
 
     return count2;

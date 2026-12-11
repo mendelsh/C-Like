@@ -6,7 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/hash
+#import std/atomic
 #if defined( B3_COMPILER_MSVC )
 // CRTDBG requires these to be included first
 #define _CRTDBG_MAP_ALLOC
@@ -16,10 +17,6 @@
 #include <stdlib.h>
 #endif
 
-#include "src/core.h"
-#include "src/rapidhash.h"
-
-#include "box3d/constants.h"
 
 #include <stdarg.h>
 #include <string.h>
@@ -28,21 +25,507 @@
 #define b3TracyCAlloc( ptr, size )
 #define b3TracyCFree( ptr )
 
-#include "src/platform.h"
-
 #include <stdio.h>
+
+// --- from box3d/base.h, src/core.h, src/ctz.h, src/platform.h, src/algorithm.h, box3d/config.h: its types, inline functions and macros ---
+
+// (box3d/base.h)
+
+// Compile-time options. Edit box3d/config.h, or define BOX3D_USER_CONFIG to
+// point at your own copy.
+#ifdef BOX3D_USER_CONFIG
+#include BOX3D_USER_CONFIG
+#endif
+
+// clang-format off
+//
+// Shared library macros
+// Predefine BOX3D_EXPORT to reuse an existing export/import scheme, for example
+// when compiling Box3D into another shared library.
+#ifndef BOX3D_EXPORT
+#if defined(_WIN32) && defined(box3d_EXPORTS)
+    // build the Windows DLL
+    #define BOX3D_EXPORT __declspec(dllexport)
+#elif defined(_WIN32) && defined(BOX3D_DLL)
+    // using the Windows DLL
+    #define BOX3D_EXPORT __declspec(dllimport)
+#elif defined(box3d_EXPORTS)
+    // building or using the shared library
+    #define BOX3D_EXPORT __attribute__((visibility("default")))
+#else
+    // static library
+    #define BOX3D_EXPORT
+#endif
+#endif
+
+// C++ macros
+#ifdef __cplusplus
+    #define B3_API extern "C" BOX3D_EXPORT
+    #define B3_INLINE inline
+    #define B3_ALIGN_AS(N) alignas(N)
+#if defined( _MSC_VER )
+    #define B3_FORCE_INLINE __forceinline
+#elif defined( __GNUC__ ) || defined( __clang__ )
+    #define B3_FORCE_INLINE inline __attribute__((always_inline))
+#else
+    #define B3_FORCE_INLINE inline
+#endif
+
+    #define B3_LITERAL(T) T
+    #define B3_ZERO_INIT {}
+#else
+    #define B3_API BOX3D_EXPORT
+    #define B3_INLINE static inline
+    #define B3_ALIGN_AS(N) _Alignas(N)
+
+#if defined( _MSC_VER )
+    #define B3_FORCE_INLINE static __forceinline
+#elif defined( __GNUC__ ) || defined( __clang__ )
+    #define B3_FORCE_INLINE static inline __attribute__((always_inline))
+#else
+    #define B3_FORCE_INLINE static inline
+#endif
+
+/// Used for C literals like (b3Vec3){1.0f, 2.0f, 3.0f} where C++ requires b3Vec3{1.0f, 2.0f, 3.0f}
+    #define B3_LITERAL(T) (T)
+    #define B3_ZERO_INIT {0}
+#endif
+// clang-format on
+
+
+#if defined( BOX3D_VALIDATE ) && !defined( NDEBUG )
+#define B3_ENABLE_VALIDATION 1
+#else
+#define B3_ENABLE_VALIDATION 0
+#endif
+
+/**
+ * @defgroup base Base
+ * Base functionality
+ * @{
+ */
+
+/// This is used to indicate null for interfaces that work with indices instead of pointers
+#define B3_NULL_INDEX -1
+
+/// Prototype for user allocation function.
+/// @param size the allocation size in bytes
+/// @param alignment the required alignment, guaranteed to be a power of 2
+typedef void *b3AllocFcn(size_t size, int32_t alignment);
+
+/// Prototype for user free function.
+/// @param mem the memory previously allocated through `b3AllocFcn`
+/// @param size the size of the allocation in bytes.
+typedef void b3FreeFcn(void *mem, size_t size);
+
+/// Prototype for the user assert callback. Return 0 to skip the debugger break.
+typedef int b3AssertFcn(const char *condition, const char *fileName, int lineNumber);
+
+/// Prototype for user log callback. Used to log warnings.
+typedef void b3LogFcn(const char *message);
+
+/// This allows the user to override the allocation functions. These should be
+/// set during application startup.
+void b3SetAllocator(b3AllocFcn *allocFcn, b3FreeFcn *freeFcn);
+
+/// Total bytes allocated by Box3D
+int64_t b3GetByteCount(void);
+
+/// Override the default assert callback.
+/// @param assertFcn a non-null assert callback
+void b3SetAssertFcn(b3AssertFcn *assertFcn);
+
+/// see https://github.com/scottt/debugbreak
+#if defined( _MSC_VER )
+/// Break to the debugger
+#define B3_BREAKPOINT __debugbreak()
+#elif defined( __GNUC__ ) || defined( __clang__ )
+#define B3_BREAKPOINT __builtin_trap()
+#else
+/// Unknown compiler
+#include <assert.h>
+#define B3_BREAKPOINT assert( 0 )
+#endif
+
+#if !defined( NDEBUG ) || defined( B3_ENABLE_ASSERT )
+/// Internal assertion handler. Allows for host intervention.
+int c.b3InternalAssert(const char *condition, const char *fileName, int lineNumber);
+/// Assert that a condition is true.
+#define B3_ASSERT( condition )                                                                                         \
+    ( (void)( ( !!( condition ) ) || ( b3InternalAssert( #condition, __FILE__, (int)( __LINE__ ) ), 0 ) ) )
+#else
+#define B3_ASSERT( ... ) ( (void)0 )
+#endif
+
+#if B3_ENABLE_VALIDATION
+/// Validation is typically only enabled in debug builds.
+/// Floating point tolerance checks should use this instead of the regular assertion
+#define B3_VALIDATE( condition ) B3_ASSERT( condition )
+#else
+/// Validation is typically only enabled in debug builds.
+/// Floating point tolerance checks should use this instead of the regular assertion
+#define B3_VALIDATE( ... ) ( (void)0 )
+#endif
+
+/// Override the default logging callback.
+void b3SetLogFcn(b3LogFcn *logFcn);
+
+/// Version numbering scheme.
+/// See https://semver.org/
+typedef struct b3Version {
+    /// Significant changes
+    int major;
+
+    /// Incremental changes
+    int minor;
+
+    /// Bug fixes
+    int revision;
+} b3Version;
+
+/// Get the current version of Box3D
+b3Version b3GetVersion(void);
+
+/// @return true if the library was built with BOX3D_DOUBLE_PRECISION (large world mode)
+bool b3IsDoublePrecision(void);
+
+/// @return the value of B3_MAX_MANIFOLD_POINTS the library was compiled with. Useful for
+/// an ABI test.
+int b3GetMaxManifoldPoints(void);
+
+/// @return true if the current CPU has the AVX2 instruction set.
+bool b3IsAVX2Available(void);
+
+/**@}*/
+
+//! @cond
+
+/// Get the absolute number of system ticks. The value is platform specific.
+uint64_t b3GetTicks(void);
+
+/// Get the milliseconds passed from an initial tick value.
+float b3GetMilliseconds(uint64_t ticks);
+
+/// Get the milliseconds passed from an initial tick value.
+float b3GetMillisecondsAndReset(uint64_t *ticks);
+
+/// Yield to be used in a busy loop.
+void b3Yield(void);
+
+/// Sleep the current thread for a number of milliseconds.
+void b3Sleep(int milliseconds);
+
+// Simple djb2 hash function for determinism testing
+#define B3_HASH_INIT 5381
+uint32_t b3Hash(uint32_t hash, const uint8_t *data, int count);
+
+//! @endcond
+
+// (src/core.h)
+
+// clang-format off
+
+#ifdef NDEBUG
+    #define B3_DEBUG 0
+#else
+    #define B3_DEBUG 1
+#endif
+
+// Define platform
+#if defined(_WIN32) || defined(_WIN64)
+    #define B3_PLATFORM_WINDOWS
+#elif defined( __ANDROID__ )
+    #define B3_PLATFORM_ANDROID
+#elif defined( __linux__ )
+    #define B3_PLATFORM_LINUX
+#elif defined( __APPLE__ )
+    #include <TargetConditionals.h>
+    #if defined( TARGET_OS_IPHONE ) && !TARGET_OS_IPHONE
+        #define B3_PLATFORM_MACOS
+    #else
+        #define B3_PLATFORM_IOS
+    #endif
+#elif defined( __EMSCRIPTEN__ )
+    #define B3_PLATFORM_WASM
+#else
+    #define B3_PLATFORM_UNKNOWN
+#endif
+
+// Define CPU
+#if defined( __x86_64__ ) || defined( _M_X64 ) || defined( __i386__ ) || defined( _M_IX86 )
+    #define B3_CPU_X86_X64
+#elif defined( __aarch64__ ) || defined( _M_ARM64 ) || defined( __arm__ ) || defined( _M_ARM )
+    #define B3_CPU_ARM
+#elif defined( __EMSCRIPTEN__ )
+    #define B3_CPU_WASM
+#else
+    #define B3_CPU_UNKNOWN
+#endif
+
+// Define SIMD
+#if defined( BOX3D_DISABLE_SIMD )
+    #define B3_SIMD_NONE
+    //#pragma message("B3_SIMD_NONE")
+#else
+    #if defined( B3_CPU_X86_X64 )
+        #define B3_SIMD_SSE2
+        // (Box3D's 8-wide AVX2 build, B3_SIMD_HAS_WIDTH_8 / B3_SIMD_AVX2,
+        // isn't std's: the 4-wide solver only; SOURCE.md)
+    #elif defined( B3_CPU_ARM )
+        // ARMv7 Neon doesn't have divide or sqrt so cannot be used.
+        #if defined( __aarch64__ ) || defined( _M_ARM64 )
+            #define B3_SIMD_NEON
+        #else
+            #define B3_SIMD_NONE
+        #endif
+        //#pragma message("B3_SIMD_NEON")
+    #elif defined( B3_CPU_WASM )
+        #define B3_SIMD_SSE2
+        //#pragma message("B3_SIMD_SSE2")
+    #else
+        #define B3_SIMD_NONE
+        //#pragma message("B3_SIMD_NONE")
+    #endif
+#endif
+
+#if !defined( B3_SIMD_NONE )
+    #define B3_SIMD_ENABLED
+#endif
+
+#if defined( B3_SIMD_AVX2 ) && defined( __clang__ )
+    #define B3_AVX2_BEGIN _Pragma( "clang attribute push( __attribute__( ( target( \"avx2\" ) ) ), apply_to = function )" )
+    #define B3_AVX2_END _Pragma( "clang attribute pop" )
+#elif defined( B3_SIMD_AVX2 ) && defined( __GNUC__ )
+    #define B3_AVX2_BEGIN _Pragma( "GCC push_options" ) _Pragma( "GCC target( \"avx2\" )" )
+    #define B3_AVX2_END _Pragma( "GCC pop_options" )
+#else
+    #define B3_AVX2_BEGIN
+    #define B3_AVX2_END
+#endif
+
+// Define compiler
+#if defined( __clang__ )
+    #define B3_COMPILER_CLANG
+#elif defined( __GNUC__ )
+    #define B3_COMPILER_GCC
+#elif defined( _MSC_VER )
+    #define B3_COMPILER_MSVC
+#endif
+
+/// Tracy profiler instrumentation
+/// https://github.com/wolfpld/tracy
+#ifdef BOX3D_PROFILE
+    #include <tracy/TracyC.h>
+    #define b3TracyCZoneC( ctx, color, active ) TracyCZoneC( ctx, color, active )
+    #define b3TracyCZoneNC( ctx, name, color, active ) TracyCZoneNC( ctx, name, color, active )
+    #define b3TracyCZoneEnd( ctx ) TracyCZoneEnd( ctx )
+    #define b3TracyCFrame TracyCFrameMark
+#else
+    #define b3TracyCZoneC( ctx, color, active )
+    #define b3TracyCZoneNC( ctx, name, color, active )
+    #define b3TracyCZoneEnd( ctx )
+    #define b3TracyCFrame
+#endif
+
+// clang-format on
+
+typedef struct b3AtomicInt {
+    int value;
+} b3AtomicInt;
+
+typedef struct b3AtomicU32 {
+    uint32_t value;
+} b3AtomicU32;
+
+typedef struct b3AtomicI64 {
+    // 64-bit atomic wants 8-byte alignment
+    _Alignas(8) int64_t value;
+} b3AtomicI64;
+
+// Minimum memory alignment used for all allocations
+#define B3_ALIGNMENT 32
+
+#define B3_RESTRICT restrict
+
+// Returns the number of elements of an array
+#define B3_ARRAY_COUNT( A ) (int)( sizeof( A ) / sizeof( A[0] ) )
+
+// Used to prevent the compiler from warning about unused variables
+#define B3_UNUSED( ... ) (void)sizeof( ( __VA_ARGS__, 0 ) )
+
+// Use to validate definitions. Do not take my cookie.
+#define B3_SECRET_COOKIE 1152023
+
+#define B3_CHECK_DEF( DEF ) B3_ASSERT( DEF->internalValue == B3_SECRET_COOKIE )
+#define B3_CHECK_JOINT_DEF( DEF ) B3_ASSERT( DEF->base.internalValue == B3_SECRET_COOKIE )
+
+// Skip bad input even in release builds.
+#define B3_CHECK_INPUT( CONDITION )                                                                                              \
+    do                                                                                                                           \
+    {                                                                                                                            \
+        if ( ( CONDITION ) == false )                                                                                            \
+        {                                                                                                                        \
+            b3Log( "invalid input: %s in %s\n", #CONDITION, __func__ );                                                          \
+            B3_ASSERT( CONDITION );                                                                                              \
+            return;                                                                                                              \
+        }                                                                                                                        \
+    }                                                                                                                            \
+    while ( 0 )
+
+#define B3_CHECK_INPUT_RETURN( CONDITION, RESULT )                                                                               \
+    do                                                                                                                           \
+    {                                                                                                                            \
+        if ( ( CONDITION ) == false )                                                                                            \
+        {                                                                                                                        \
+            b3Log( "invalid input: %s in %s\n", #CONDITION, __func__ );                                                          \
+            B3_ASSERT( CONDITION );                                                                                              \
+            return RESULT;                                                                                                       \
+        }                                                                                                                        \
+    }                                                                                                                            \
+    while ( 0 )
+
+// These macros help avoid sizeof bugs
+#define B3_ALLOC( T, N ) (T*)b3Alloc( N * sizeof( T ) );
+#define B3_FREE( M, T, N ) b3Free( M, N * sizeof( T ) );
+
+void *b3AllocZero(size_t size);
+void *b3GrowAllocZeroed(void *oldMem, int oldSize, int newSize);
+
+#define B3_GROW( A, N, M ) b3GrowAlloc( ( A ), (int)( ( N ) * sizeof( *( A ) ) ), (int)( ( M ) * sizeof( *( A ) ) ) )
+#define B3_GROW_ZERO( A, N, M ) b3GrowAllocZeroed( ( A ), (int)( ( N ) * sizeof( *( A ) ) ), (int)( ( M ) * sizeof( *( A ) ) ) )
+
+// (Box3D: printf's format checks on b3Log; a macro among declaration words
+// clc can't read back: Fixes)
+void b3Log(const char *format, ...);
+
+typedef struct b3Mutex b3Mutex;
+b3Mutex *b3CreateMutex(void);
+void b3DestroyMutex(b3Mutex *m);
+void b3LockMutex(b3Mutex *m);
+void b3UnlockMutex(b3Mutex *m);
+
+typedef struct b3Semaphore b3Semaphore;
+b3Semaphore *b3CreateSemaphore(int initCount);
+void b3DestroySemaphore(b3Semaphore *s);
+void b3WaitSemaphore(b3Semaphore *s);
+void b3SignalSemaphore(b3Semaphore *s);
+
+typedef void b3ThreadFunction(void *context);
+typedef struct b3Thread b3Thread;
+// Name may be NULL, otherwise it is copied.
+b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *name);
+void b3JoinThread(b3Thread *t);
+
+void b3StrCpy(char *dst, int size, const char *src);
+
+uint64_t b3Hash64NonZero(const uint8_t *bytes, int n);
+
+// (src/ctz.h: std/bits, the same instructions: b3CTZ32/64 bits.lsb, b3PopCount64
+// bits.count, b3RoundUpPowerOf2 bits.next_pow2)
+
+// (src/platform.h: its seq_cst atomics are std/atomic's: atomic.load(&a.value),
+// store, add, or, compare_swap; the relaxed ones and prefetch stay here)
+
+#if defined( _MSC_VER ) && ( defined( _M_ARM ) || defined( _M_ARM64 ) || defined( _M_ARM64EC ) )
+#include <intrin.h>
+#elif defined( _MSC_VER )
+#include <intrin0.h>
+// _MM_HINT_T0 lives here. Prefetch is a platform intrinsic, not part of the SIMD kernel
+// selection, so it has to survive a BOX3D_DISABLE_SIMD build.
+#if defined( _M_X64 ) || defined( _M_IX86 )
+#include <xmmintrin.h>
+#endif
+#endif
+
+#if defined( _MSC_VER )
+#if defined( _M_X64 ) || defined( __x86_64__ ) || defined( _M_IX86 ) || defined( __i386__ )
+#define b3Prefetch( addr ) _mm_prefetch( (const char*)( addr ), _MM_HINT_T0 )
+#else
+#define b3Prefetch( addr ) __prefetch( (const void*)( addr ) )
+#endif
+#elif defined( __GNUC__ ) || defined( __clang__ )
+#define b3Prefetch( addr ) __builtin_prefetch( (const void*)( addr ), 0, 3 )
+#else
+#define b3Prefetch( addr ) ( (void)( addr ) )
+#endif
+
+// Prefetch a byte range. The range may not be cache line aligned.
+inline void b3PrefetchRange(const void *address, int byteCount) {
+    const char *p = (const char *)address;
+    for (int offset = 0; offset < byteCount; offset += 64) {
+        b3Prefetch(p + offset);
+    }
+    b3Prefetch(p + byteCount - 1);
+}
+
+// Relaxed load on a plain word. Lets a racing reader peek before paying for a read modify write.
+inline uint32_t b3AtomicLoadU32Raw(const uint32_t *a) {
+#if defined( _MSC_VER ) && !defined( __clang__ )
+    return (uint32_t)__iso_volatile_load32((const volatile __int32 *)a);
+#elif defined( __GNUC__ ) || defined( __clang__ )
+    return __atomic_load_n(a, __ATOMIC_RELAXED);
+#else
+#error "Unsupported platform"
+#endif
+}
+
+inline void b3AtomicStoreU32Raw(uint32_t *a, uint32_t value) {
+#if defined( _MSC_VER ) && !defined( __clang__ )
+    __iso_volatile_store32((volatile __int32 *)a, (__int32)value);
+#elif defined( __GNUC__ ) || defined( __clang__ )
+    __atomic_store_n(a, value, __ATOMIC_RELAXED);
+#else
+#error "Unsupported platform"
+#endif
+}
+
+// (src/algorithm.h)
+#include <string.h>
+
+// Swap two same-size lvalues through a byte buffer. Avoids __typeof__ so it builds on any C compiler.
+// (box3d/config.h)
+// Box3D compile-time options.
+//
+// Normally set by the CMake BOX3D_* options. If you build Box3D without its
+// CMake (dropping the sources into another project), set them here so the
+// library and your code agree. Edit this file, or keep your settings elsewhere
+// and point Box3D at them from your build:
+//
+//   #define BOX3D_USER_CONFIG "my_box3d_config.h"
+//
+// A define passed on the compiler command line still wins over this file.
+
+// Large world mode. Stores world positions in double precision. Affects ABI.
+// #define BOX3D_DOUBLE_PRECISION
+
+// Build the scalar fallback instead of SSE2/NEON.
+// #define BOX3D_DISABLE_SIMD
+
+// Enable internal validation in debug builds.
+// #define BOX3D_VALIDATE
+
+// Decorate the public API with your own export macro instead of Box3D's
+// box3d_EXPORTS/BOX3D_DLL scheme, for example when compiling Box3D into another
+// shared library. A single value cannot switch between dllexport and dllimport,
+// so this suits embedding more than shipping Box3D as its own DLL.
+// #define BOX3D_EXPORT MYENGINE_API
+
+// Enable assertions when NDEBUG is defined
+// #define B3_ENABLE_ASSERT
+
+// --- (box3d/base.h, src/core.h, src/ctz.h, src/platform.h, src/algorithm.h, box3d/config.h ends) ---
 
 _Static_assert(B3_MAX_MANIFOLD_POINTS >= 4, "B3_MAX_MANIFOLD_POINTS must be at least 4");
 
 // This allows the user to change the length units at runtime
 static float length_units_per_meter = 1.0f;
 
-void c.b3SetLengthUnitsPerMeter(float lengthUnits) {
+void b3SetLengthUnitsPerMeter(float lengthUnits) {
     B3_CHECK_INPUT(b3IsValidFloat(lengthUnits) && lengthUnits > 0.0f);
     length_units_per_meter = lengthUnits;
 }
 
-float c.b3GetLengthUnitsPerMeter(void) {
+float b3GetLengthUnitsPerMeter(void) {
     return length_units_per_meter;
 }
 
@@ -55,7 +538,7 @@ static int default_assert_fcn(const char *condition, const char *fileName, int l
 
 b3AssertFcn *b3AssertHandler = default_assert_fcn;
 
-void c.b3SetAssertFcn(b3AssertFcn *assertFcn) {
+void b3SetAssertFcn(b3AssertFcn *assertFcn) {
     B3_ASSERT(assertFcn != NULL);
     b3AssertHandler = assertFcn;
 }
@@ -76,12 +559,12 @@ static void default_log_fcn(const char *message) {
 
 b3LogFcn *b3LogHandler = default_log_fcn;
 
-void c.b3SetLogFcn(b3LogFcn *logFcn) {
+void b3SetLogFcn(b3LogFcn *logFcn) {
     B3_ASSERT(logFcn != NULL);
     b3LogHandler = logFcn;
 }
 
-void c.b3Log(const char *format, ...) {
+void b3Log(const char *format, ...) {
     va_list args;
     va_start(args, format);
     char buffer[512];
@@ -90,15 +573,15 @@ void c.b3Log(const char *format, ...) {
     va_end(args);
 }
 
-b3Version c.b3GetVersion(void) {
+b3Version b3GetVersion(void) {
     return (b3Version){ 0, 2, 0 };
 }
 
-bool c.b3IsDoublePrecision(void) {
+bool b3IsDoublePrecision(void) {
     return false;
 }
 
-int c.b3GetMaxManifoldPoints(void) {
+int b3GetMaxManifoldPoints(void) {
     return B3_MAX_MANIFOLD_POINTS;
 }
 
@@ -107,7 +590,7 @@ static b3FreeFcn *free_fcn = NULL;
 
 static b3AtomicI64 byte_count;
 
-void c.b3SetAllocator(b3AllocFcn *allocFcn, b3FreeFcn *freeFcn) {
+void b3SetAllocator(b3AllocFcn *allocFcn, b3FreeFcn *freeFcn) {
     alloc_fcn = allocFcn;
     free_fcn = freeFcn;
 }
@@ -117,7 +600,7 @@ void *c.b3Alloc(size_t size) {
         return NULL;
     }
 
-    b3AtomicFetchAddI64(&byte_count, (int)size);
+    atomic.add(&byte_count.value, (int64_t)size);    // (Box3D: (int), which free didn't match)
 
     // Allocation must be a multiple of B3_ALIGNMENT (required by spec).
     // https://en.cppreference.com/w/c/memory/aligned_alloc
@@ -171,7 +654,7 @@ void c.b3Free(void *mem, size_t size) {
 #endif
     }
 
-    b3AtomicFetchAddI64(&byte_count, -(int64_t)size);
+    atomic.add(&byte_count.value, -(int64_t)size);
 }
 
 void *c.b3GrowAlloc(void *oldMem, int oldSize, int newSize) {
@@ -184,17 +667,17 @@ void *c.b3GrowAlloc(void *oldMem, int oldSize, int newSize) {
     return newMem;
 }
 
-void *c.b3GrowAllocZeroed(void *oldMem, int oldSize, int newSize) {
+void *b3GrowAllocZeroed(void *oldMem, int oldSize, int newSize) {
     void *newMem = b3GrowAlloc(oldMem, oldSize, newSize);
     memset((char *)newMem + oldSize, 0, (size_t)(newSize - oldSize));
     return newMem;
 }
 
-int64_t c.b3GetByteCount(void) {
-    return b3AtomicLoadI64(&byte_count);
+int64_t b3GetByteCount(void) {
+    return atomic.load(&byte_count.value);
 }
 
-void *c.b3AllocZero(size_t size) {
+void *b3AllocZero(size_t size) {
     void *mem = b3Alloc(size);
     if (mem != NULL) {
         memset(mem, 0, size);
@@ -203,7 +686,7 @@ void *c.b3AllocZero(size_t size) {
 }
 
 // Not used. Keeping around in case I need this.
-void c.b3StrCpy(char *dst, int size, const char *src) {
+void b3StrCpy(char *dst, int size, const char *src) {
     B3_ASSERT(size > 0);
 
     if (src != NULL) {
@@ -218,11 +701,11 @@ void c.b3StrCpy(char *dst, int size, const char *src) {
     }
 }
 
-uint64_t c.b3Hash64NonZero(const uint8_t *bytes, int n) {
+uint64_t b3Hash64NonZero(const uint8_t *bytes, int n) {
     if (n <= 0) {
         return 1;
     }
 
-    uint64_t h = rapidhash(bytes, n);
+    uint64_t h = hash.bytes(bytes, (size_t)n, 0);   // (rapidhash, seed 0: Box3D's)
     return h == 0 ? 1 : h;
 }

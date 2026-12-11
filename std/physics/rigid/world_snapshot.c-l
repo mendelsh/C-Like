@@ -6,20 +6,14 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
 
-#include "src/bitset.h"
-#include "src/core.h"
-#include "src/table.h"
 
 
 #include <string.h>
 
 // --- from src/world_snapshot.h: its types, inline functions and macros ---
 
-#include <stdbool.h>
-#include <stdint.h>
 
 
 // Serialize the live world into buf, interning shape geometry into rec->registry.

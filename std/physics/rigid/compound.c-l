@@ -6,12 +6,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "hull_map.h"                  // (C: the hull map)
+#import std/map
+#import std/physics/rigid/b3heap
 
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 #include <string.h>
 
@@ -198,14 +196,57 @@ b3ChildShape b3GetCompoundChild(const b3CompoundData *compound, int childIndex) 
     }
 }
 
-// the mesh and material maps (C: compound_maps.h says why)
-#include "compound_maps.h"
-
-int c.b3MeshByteCount(const void *mesh) {
-    return ((const b3MeshData *)mesh).byteCount;
+// Meshes and materials kept once by their bytes while baking (std/map, in
+// Box3D's memory): each the index of its first one. (A map's order doesn't
+// reach the result: indexes come in the order they're met.)
+bool b3SameMesh(const b3MeshData *const *a, const b3MeshData *const *b) {
+    if (*a == *b) return true;
+    if ((*a).byteCount != (*b).byteCount) return false;
+    return memcmp(*a, *b, (size_t)(*a).byteCount) == 0;
 }
 
-_Static_assert(sizeof(b3SurfaceMaterial) == B3_MATERIAL_BYTES, "review padding");
+uint64_t b3MeshKeyHash(const b3MeshData *const *mesh) {
+    return b3Hash64NonZero((const uint8_t *)*mesh, (*mesh).byteCount);
+}
+
+_Static_assert(sizeof(b3SurfaceMaterial) == 40, "review padding");
+
+bool b3SameMaterial(const b3SurfaceMaterial *const *a, const b3SurfaceMaterial *const *b) {
+    B3_ASSERT((*a).padding == 0 && (*b).padding == 0);
+    if (*a == *b) return true;
+    return memcmp(*a, *b, sizeof(b3SurfaceMaterial)) == 0;
+}
+
+uint64_t b3MaterialKeyHash(const b3SurfaceMaterial *const *material) {
+    B3_ASSERT((*material).padding == 0);
+    return b3Hash64NonZero((const uint8_t *)*material, (int)sizeof(b3SurfaceMaterial));
+}
+
+typedef [const b3MeshData *, int, b3SameMesh, b3MeshKeyHash, ALLOC = b3heap.Heap]map.Map b3MeshMap;
+typedef [const b3SurfaceMaterial *, int, b3SameMaterial, b3MaterialKeyHash, ALLOC = b3heap.Heap]map.Map b3MaterialMap;
+
+// The index a material, hull or mesh has in its map, or next if it has
+// none (then added with next).
+int material_index(b3MaterialMap **m, const b3SurfaceMaterial *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
+
+int hull_index(b3HullIndexMap **m, const b3HullData *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
+
+int mesh_index(b3MeshMap **m, const b3MeshData *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
 
 b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     int convexCount = def.capsuleCount + def.hullCount + def.sphereCount;
@@ -238,9 +279,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     }
 
     // Material map for convex material sharing. Mesh materials are not shared for simplicity.
-    b3MaterialMap materialMap;
-    b3MaterialMap_init(&materialMap);
-    b3MaterialMap_reserve(&materialMap, materialCapacity);
+    b3MaterialMap *materialMap = map.create_map((size_t)materialCapacity * 2);
     b3SurfaceMaterial *materials = b3AllocZero(materialCapacity * sizeof(b3SurfaceMaterial));
     int materialCount = 0;
 
@@ -253,10 +292,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         capsuleInstances[i].capsule = capsuleDef.capsule;
 
         // Look for an existing material.
-        b3MaterialMap_itr materialItr = b3MaterialMap_get_or_insert(&materialMap, &capsuleDef.material, materialCount);
-
-        // Get the shared material index.
-        int materialIndex = materialItr.data->val;
+        int materialIndex = material_index(&materialMap, &capsuleDef.material, materialCount);
         capsuleInstances[i].materialIndex = (uint16_t)materialIndex;
 
         // Is this a new material?
@@ -275,9 +311,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     int sharedHullCount = 0;
 
     if (hullCount > 0) {
-        b3HullMap hullMap;
-        b3HullMap_init(&hullMap);
-        b3HullMap_reserve(&hullMap, hullCount);
+        b3HullIndexMap *hullMap = map.create_map((size_t)hullCount * 2);
 
         for (int i = 0; i < hullCount; ++i) {
             const b3CompoundHullDef *hullDef = def.hulls + i;
@@ -287,10 +321,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             childIndex += 1;
 
             // Look for an existing material.
-            b3MaterialMap_itr materialItr = b3MaterialMap_get_or_insert(&materialMap, &hullDef.material, materialCount);
-
-            // Get the shared material index.
-            int materialIndex = materialItr.data->val;
+            int materialIndex = material_index(&materialMap, &hullDef.material, materialCount);
             hullInstances[i].materialIndex = (uint16_t)materialIndex;
 
             // Is this a new material?
@@ -302,10 +333,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             hullInstances[i].transform = hullDef.transform;
 
             // Look for an existing matching hull
-            b3HullMap_itr itr = b3HullMap_get_or_insert(&hullMap, hull, sharedHullCount);
-
-            // Get the unique index for this hull
-            int sharedHullIndex = itr.data->val;
+            int sharedHullIndex = hull_index(&hullMap, hull, sharedHullCount);
 
             // The offset isn't known yet, so store the index of the shared hull
             hullInstances[i].hullOffset = sharedHullIndex;
@@ -319,7 +347,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             }
         }
 
-        b3HullMap_cleanup(&hullMap);
+        hullMap.free();
     }
 
     // Meshes
@@ -327,9 +355,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     int sharedMeshCount = 0;
 
     if (meshCount > 0) {
-        b3MeshMap meshMap;
-        b3MeshMap_init(&meshMap);
-        b3MeshMap_reserve(&meshMap, meshCount);
+        b3MeshMap *meshMap = map.create_map((size_t)meshCount * 2);
 
         for (int i = 0; i < meshCount; ++i) {
             const b3CompoundMeshDef *meshDef = def.meshes + i;
@@ -346,11 +372,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
 
             for (int j = 0; j < meshDef.materialCount; ++j) {
                 // Look for an existing material.
-                b3MaterialMap_itr materialItr =
-                    b3MaterialMap_get_or_insert(&materialMap, &meshDef.materials[j], materialCount);
-
-                // Get the shared material index.
-                int materialIndex = materialItr.data->val;
+                int materialIndex = material_index(&materialMap, &meshDef.materials[j], materialCount);
                 meshMaterialStaging[meshMaterialCursor] = (uint16_t)materialIndex;
                 meshMaterialCursor += 1;
 
@@ -362,10 +384,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             }
 
             // Look for an existing matching mesh.
-            b3MeshMap_itr itr = b3MeshMap_get_or_insert(&meshMap, meshData, sharedMeshCount);
-
-            // Get the shared mesh index.
-            int sharedMeshIndex = itr.data->val;
+            int sharedMeshIndex = mesh_index(&meshMap, meshData, sharedMeshCount);
 
             // Create mesh instance.
             meshInstances[i].transform = def.meshes[i].transform;
@@ -386,7 +405,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             }
         }
 
-        b3MeshMap_cleanup(&meshMap);
+        meshMap.free();
     }
 
     // Spheres
@@ -395,10 +414,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         sphereInstances[i].sphere = sphereDef.sphere;
 
         // Look for an existing material.
-        b3MaterialMap_itr materialItr = b3MaterialMap_get_or_insert(&materialMap, &sphereDef.material, materialCount);
-
-        // Get the shared material index.
-        int materialIndex = materialItr.data->val;
+        int materialIndex = material_index(&materialMap, &sphereDef.material, materialCount);
         sphereInstances[i].materialIndex = (uint16_t)materialIndex;
 
         // Is this a new material?
@@ -558,7 +574,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         memcpy(spheres, sphereInstances, sphereCount * sizeof(b3CompoundSphere));
     }
 
-    b3MaterialMap_cleanup(&materialMap);
+    materialMap.free();
     b3Free(sharedHulls, hullCount * sizeof(b3SharedHull));
     b3Free(sharedMeshes, meshCount * sizeof(b3SharedMesh));
     b3Free(capsuleInstances, capsuleCount * sizeof(b3CompoundCapsule));

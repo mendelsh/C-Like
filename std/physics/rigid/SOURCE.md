@@ -3,23 +3,18 @@
 - From: https://github.com/erincatto/box3d (Erin Catto), MIT license (`LICENSE`, its own).
 - Commit: `c49bcc63b0a4adabab43042cdcafd6cf9d5cedf3` (main, 2026-11-30: "fix wayland display scale (#242)");
   its only tag, v0.1.0, is June 2026's alpha.
-- Taken: `src/` (its `.c`, `.h`, `.inl`) as `src/`, and `include/box3d/` as `box3d/` (so its
-  `#include "box3d/..."` finds them, clc compiling with `-I` this folder). Nothing in them changed.
+- Taken: `src/` (its `.c`, `.h`, `.inl`) and `include/box3d/`, then ported, file by file, to
+  the c-like files here (below); `src/` and `box3d/` are gone.
 - Left out: its samples, tests, benchmark, `extern/`, docs, data, build files (CMake), and
   `src/box3d.natvis`, `src/box3d.pc.in`, `src/CMakeLists.txt`.
-- How std builds it: all of it is c-like now (below) except a few C headers: `box3d/base.h`,
-  `config.h`, `constants.h`, `id.h`, and `src/algorithm.h`, `bitset.h`, `core.h`, `ctz.h`,
-  `platform.h`, `qsort.h`, `rapidhash.h`, `table.h`, `verstable.h` (no math types in them; their
-  macros are C's), and what C macros make: the hash maps (`hull_map.h`, `compound_maps.h`,
-  `mesh_map.h`, `name_cache_c.h`, `recording_c.h`: verstable.h instantiated, keys `const void *`
-  where the type is the module's); `box3d_all.c` has the hull map's functions. SSE2 path
-  (`BOX3D_DISABLE_AVX2`: the 4-wide solver only; Box3D's 8-wide AVX2 build of it is left for
-  later). Float positions (Box3D's `BOX3D_DOUBLE_PRECISION` branches taken out).
+- How std builds it: all of it is c-like (below), no C files. The SSE2 path (the 4-wide solver
+  only; Box3D's 8-wide AVX2 build of it, `BOX3D_DISABLE_AVX2` off, is left for later). Float
+  positions (Box3D's `BOX3D_DOUBLE_PRECISION` branches taken out).
 - Updating: the port no longer follows Box3D's files one to one; a newer commit's changes are
   merged by hand (git diff between Box3D commits, applied to the .c-l files), then the tests
   (std_physics_rigid: the golden bits change only where Box3D's results do).
 - Ported to c-like (the same steps in the same order: tests/std_physics_rigid_determinism gives the
-  same bits), its `.c` gone from `src/` and from `box3d_all.c`:
+  same bits), its `.c` gone from `src/`:
   - `constraint_graph.c` → `constraint_graph.c-l` (step 242)
   - `solver_set.c` → `solver_set.c-l` (step 243)
   - `contact_solver.c` → `contact_solver.c-l` (step 243)
@@ -77,6 +72,20 @@
 - The headers as c-like (step 254): each `src/X.h` and `box3d/X.h` with math types (or including
   one) is in `X.c-l` (after its includes; a new `X.c-l` for a header with no `.c`: `box3d.c-l`,
   `collision.c-l`, `math_internal.c-l`, `simd_sse2.c-l`, `simd_neon.c-l`, `simd_scalar.c-l`,
-  `simd_avx2.c-l`, `simd_wide.c-l`, `container.c-l`), and the `c.` names are gone except where a
-  C header above declares the function. `recording_ops.inl` is the macro `B3_REC_OPS(OP, ARG)`
+  `simd_avx2.c-l`, `simd_wide.c-l`, `container.c-l`), and the `c.` names are gone but
+  four (step 256): `b3Alloc`, `b3Free`, `b3GrowAlloc` (b3heap's, which rigid imports, calls
+  them by their C names) and `b3InternalAssert` (`B3_ASSERT` is a C macro). `recording_ops.inl` is the macro `B3_REC_OPS(OP, ARG)`
   (recording.c-l); `contact_solver_wide.inl`, `convex_manifold_wide.inl` are `.c-l` files (4 wide).
+- The rest (step 256): `box3d/base.h`, `config.h`, `constants.h`, `id.h` and `src/core.h`,
+  `ctz.h`, `platform.h`, `algorithm.h`, `bitset.h`, `table.h` as c-like (base, core, ctz,
+  platform, algorithm in `core.c-l`; `constants.c-l`, `id.c-l` new). On std where it does the
+  same:
+  - its hash maps (verstable.h, C macros) are std/map's (`b3heap/`: an allocator module on
+    Box3D's b3Alloc, so its byte count still counts them);
+  - `qsort.h` is std/sort: each of its four sorts a whole order (equal items are the same, so
+    any sort gives Box3D's order);
+  - `rapidhash.h` is std/hash (`hash.bytes(p, n, 0)`: the same rapidhash V3, the same values);
+  - `ctz.h` is std/bits (`bits.lsb`, `bits.count`, `bits.next_pow2`); `B3_SWAP` is `mem.swap`;
+  - the seq_cst atomics are std/atomic's (its MSVC load made a plain load and a barrier, as
+    Box3D's was); the relaxed ones and prefetch stay in `core.c-l`.
+  `box3d_config.h` is gone (its switch: core.c-l's AVX2 branch taken out).

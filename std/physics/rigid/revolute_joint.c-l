@@ -6,7 +6,6 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
 
 // Point-to-point linear constraint

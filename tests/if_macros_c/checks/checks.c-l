@@ -1,0 +1,18 @@
+// A macro of plain C defined only inside #if branches (Box3D's B3_ASSERT):
+// left to the C compiler with its #if lines, like a C header's, so a use
+// may be anywhere in an expression, in any file of the module.
+#module checks
+#include <stdio.h>
+
+#if defined(CHECKS_OFF)
+#define CHECK(x) ((void)0)
+#else
+#define CHECK(x) ((void)((x) || (failed(#x), 0)))
+#endif
+
+int fails = 0;
+
+void failed(const char *what) {
+    printf("failed: %s\n", what);
+    fails++;
+}

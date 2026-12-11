@@ -6,12 +6,9 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/mem
 
-#include "src/algorithm.h"
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 #include <float.h>
 
@@ -1003,7 +1000,7 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
         pointCount = b3ClipPolygon(output, input, pointCount, clipPlane, edgeIndex, refPlane);
         B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
 
-        B3_SWAP(output, input);
+        mem.swap(&output, &input);
 
         if (pointCount < 3) {
             *cache = (b3SATCache){0};

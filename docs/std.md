@@ -252,7 +252,7 @@ Typed memory: counts, not bytes; the type comes from where the result goes
 |---|---|
 | `T *p = mem.alloc(n)`, `mem.zero(n)` | n items (zeroed) |
 | `p = mem.grow(p, n)` | realloc (NULL: p unchanged) |
-| `mem.copy(to, from, n)`, `mem.move(...)`, `mem.set_zero(p, n)`, `mem.same(a, b, n)` | |
+| `mem.copy(to, from, n)`, `mem.move(...)`, `mem.set_zero(p, n)`, `mem.same(a, b, n)`, `mem.swap(&a, &b)` | |
 | `mem.free(p)` | |
 | `mem.wipe(p, n)` | zero that the compiler can't drop (secrets) |
 | `T v = mem.load(addr)`, `mem.store(addr, v)` | any address, unaligned too |

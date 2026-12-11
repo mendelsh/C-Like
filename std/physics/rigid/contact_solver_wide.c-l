@@ -6,8 +6,7 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/platform.h"
+#import std/atomic
 
 // Wide vec2
 typedef struct b3Vec2W4 {
@@ -1000,7 +999,7 @@ void b3PrepareContacts_ConvexW4(b3SolverBlock block, b3StepContext *context) {
     }
 
     if (anyRestitution) {
-        b3AtomicStoreInt(&context.anyRestitution, 1);
+        atomic.store(&context.anyRestitution.value, 1);
     }
 
 }
@@ -1058,7 +1057,7 @@ void b3PrepareContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context) {
     }
 
     if (anyRestitution) {
-        b3AtomicStoreInt(&context.anyRestitution, 1);
+        atomic.store(&context.anyRestitution.value, 1);
     }
 
 }

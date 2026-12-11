@@ -22,9 +22,6 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/algorithm.h"
-#include "src/table.h"
 
 // --- from src/contact.h: its types, inline functions and macros ---
 

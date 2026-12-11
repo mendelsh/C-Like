@@ -7,23 +7,19 @@
 
 #import c
 #import std/vec
-#include "box3d_config.h"             // (first: Box3D's switches)
 
 
-#include "box3d/constants.h"
 
 #include <math.h>
 #include <string.h>
 
 // --- from box3d/math_functions.h: its types, inline functions and macros ---
 
-#include "box3d/base.h"
 
 #include <float.h>
 
 // for sqrtf and remainderf
 #include <math.h>
-#include <stdbool.h>
 
 /**
  * @defgroup math Math
@@ -32,7 +28,7 @@
  */
 
 /// https://en.wikipedia.org/wiki/Pi
-// (B3_PI: box3d_config.h, C: src/../box3d/constants.h, which stays C, uses it)
+// (B3_PI: constants.c-l)
 
 /// Convenience macro to convert from degrees to radians.
 #define B3_DEG_TO_RAD 0.01745329251f

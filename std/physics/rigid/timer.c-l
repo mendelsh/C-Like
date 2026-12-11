@@ -11,30 +11,28 @@
 #import c
 #import std/thread
 #import std/time
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/core.h"
 
 // Ticks are nanoseconds (std/time's clock: only goes forward).
-uint64_t c.b3GetTicks(void) {
+uint64_t b3GetTicks(void) {
     return time.now_ns();
 }
 
-float c.b3GetMilliseconds(uint64_t ticks) {
+float b3GetMilliseconds(uint64_t ticks) {
     return (float)(1e-6 * (double)(time.now_ns() - ticks));
 }
 
-float c.b3GetMillisecondsAndReset(uint64_t *ticks) {
+float b3GetMillisecondsAndReset(uint64_t *ticks) {
     uint64_t now = time.now_ns();
     float ms = (float)(1e-6 * (double)(now - *ticks));
     *ticks = now;
     return ms;
 }
 
-void c.b3Yield(void) {
+void b3Yield(void) {
     thread.yield();
 }
 
-void c.b3Sleep(int milliseconds) {
+void b3Sleep(int milliseconds) {
     thread.sleep(milliseconds / 1000.0);
 }
 
@@ -43,21 +41,21 @@ struct b3Mutex {
     thread.Mutex m;
 };
 
-b3Mutex *c.b3CreateMutex(void) {
+b3Mutex *b3CreateMutex(void) {
     b3Mutex *m = b3Alloc(sizeof(b3Mutex));
     *m = (b3Mutex){};
     return m;
 }
 
-void c.b3DestroyMutex(b3Mutex *m) {
+void b3DestroyMutex(b3Mutex *m) {
     b3Free(m, sizeof(b3Mutex));
 }
 
-void c.b3LockMutex(b3Mutex *m) {
+void b3LockMutex(b3Mutex *m) {
     m.m.lock();
 }
 
-void c.b3UnlockMutex(b3Mutex *m) {
+void b3UnlockMutex(b3Mutex *m) {
     m.m.unlock();
 }
 
@@ -68,25 +66,25 @@ struct b3Semaphore {
     int count;
 };
 
-b3Semaphore *c.b3CreateSemaphore(int initCount) {
+b3Semaphore *b3CreateSemaphore(int initCount) {
     b3Semaphore *s = b3Alloc(sizeof(b3Semaphore));
     *s = (b3Semaphore){};
     s.count = initCount;
     return s;
 }
 
-void c.b3DestroySemaphore(b3Semaphore *s) {
+void b3DestroySemaphore(b3Semaphore *s) {
     b3Free(s, sizeof(b3Semaphore));
 }
 
-void c.b3WaitSemaphore(b3Semaphore *s) {
+void b3WaitSemaphore(b3Semaphore *s) {
     s.m.lock();
     defer s.m.unlock();
     while (s.count == 0) s.cond.wait(&s.m);
     s.count -= 1;
 }
 
-void c.b3SignalSemaphore(b3Semaphore *s) {
+void b3SignalSemaphore(b3Semaphore *s) {
     s.m.lock();
     defer s.m.unlock();
     s.count += 1;
@@ -97,7 +95,7 @@ struct b3Thread {
     thread.Thread t;
 };
 
-b3Thread *c.b3CreateThread(b3ThreadFunction *function, void *context, const char *name) {
+b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *name) {
     (void)name;
     b3Thread *t = b3Alloc(sizeof(b3Thread));
     t.t = [void]thread.start(function, context);
@@ -105,7 +103,7 @@ b3Thread *c.b3CreateThread(b3ThreadFunction *function, void *context, const char
     return t;
 }
 
-void c.b3JoinThread(b3Thread *t) {
+void b3JoinThread(b3Thread *t) {
     t.t.join();
     b3Free(t, sizeof(b3Thread));
 }

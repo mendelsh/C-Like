@@ -3,9 +3,7 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/core.h"
 
 
 #define B3_TWO_PI 6.283185307f

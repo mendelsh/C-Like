@@ -6,8 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/ctz.h"
+#import std/bits
+#import std/mem
 
 
 #include <stdio.h>
@@ -308,7 +308,7 @@ static int cull_points(b3Point2D *points, int count, bool sweep) {
 
     // Ensure CCW ordering
     if (bestSignedArea < 0.0f) {
-        B3_SWAP(b, cv);
+        mem.swap(&b, &cv);
         ba = b3Sub2(b, a);
     }
 
@@ -1132,7 +1132,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
             keepMask &= ~cullMask;
 
             while (cullMask != 0) {
-                uint32_t lane = b3CTZ32(cullMask);
+                uint32_t lane = (uint32_t)bits.lsb(cullMask);
                 cullMask &= cullMask - 1u;
                 triangleCaches[baseIndex + (int)lane].cache.satCache = (b3SATCache){0};
             }
@@ -1150,7 +1150,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         }
 
         while (keepMask != 0) {
-            uint32_t lane = b3CTZ32(keepMask);
+            uint32_t lane = (uint32_t)bits.lsb(keepMask);
             keepMask &= keepMask - 1u;
 
             b3Vec3 *survivor = survivorVertices + 3 * survivorCount;

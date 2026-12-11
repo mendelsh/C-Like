@@ -6,20 +6,12 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/core.h"
 
-#include "box3d/constants.h"
 
 // --- from box3d/types.h: its types, inline functions and macros ---
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
-#include "box3d/id.h"
 
-#include <stddef.h>
-#include <stdint.h>
 
 #define B3_DEFAULT_CATEGORY_BITS UINT64_MAX
 #define B3_DEFAULT_MASK_BITS UINT64_MAX

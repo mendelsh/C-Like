@@ -1,0 +1,5 @@
+8 3
+failed: a >= 0
+failed: a % 2 == 0
+-2 3
+2 failed

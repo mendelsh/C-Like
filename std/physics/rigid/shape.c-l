@@ -7,11 +7,9 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
 // --- from src/shape.h: its types, inline functions and macros ---
 
-#include <stdbool.h>
 
 
 typedef enum b3ShapeFlags {

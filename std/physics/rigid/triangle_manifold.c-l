@@ -6,12 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/algorithm.h"
-#include "src/core.h"
+#import std/mem
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 // cosine of hull normal versus edge axis tolerance.
 #define B3_CROSSING_TOLERANCE 0.1f
@@ -665,7 +661,7 @@ static float collide_hull_face(b3LocalManifold *manifold, int pointCapacity, con
         }
 
         // Swap buffers, output becomes input for the next clipping plane
-        B3_SWAP(output, input);
+        mem.swap(&output, &input);
         edgeIndex = nextEdgeIndex;
     } while (edgeIndex != face.edge);
 
@@ -767,7 +763,7 @@ static float collide_triangle_face(b3LocalManifold *manifold, int pointCapacity,
         pointCount = b3ClipPolygon(output, input, pointCount, clipPlane, i, refPlane);
         B3_ASSERT(pointCount <= 2 * B3_MAX_CLIP_POINTS);
 
-        B3_SWAP(output, input);
+        mem.swap(&output, &input);
     }
 
     if (pointCount == 0) {

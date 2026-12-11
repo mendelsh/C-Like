@@ -6,12 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/platform.h"
-#include "src/core.h"
+#import std/atomic
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -68,20 +64,20 @@ typedef struct b3Scheduler {
 // Try to claim and execute one pending task.
 // Returns true if work was performed, false otherwise.
 static bool scheduler_execute_one(b3Scheduler *scheduler) {
-    int taskCount = b3AtomicLoadInt(&scheduler.nextSlot);
+    int taskCount = atomic.load(&scheduler.nextSlot.value);
     for (int t = 0; t < taskCount; ++t) {
         b3SchedulerTask *task = scheduler.tasks + t;
-        if (b3AtomicLoadInt(&task.status) != b3_schedulerPending) {
+        if (atomic.load(&task.status.value) != b3_schedulerPending) {
             continue;
         }
 
-        if (b3AtomicCompareExchangeInt(&task.status, b3_schedulerPending, b3_schedulerClaimed) == false) {
+        if ((atomic.compare_swap(&task.status.value, b3_schedulerPending, b3_schedulerClaimed) == b3_schedulerPending) == false) {
             continue;
         }
 
         task.callback(task.taskContext);
 
-        b3AtomicStoreInt(&task.status, b3_schedulerComplete);
+        atomic.store(&task.status.value, b3_schedulerComplete);
         return true;
     }
 
@@ -96,7 +92,7 @@ static void scheduler_worker_main(void *context) {
     while (true) {
         b3WaitSemaphore(scheduler.taskSemaphore);
 
-        if (b3AtomicLoadInt(&scheduler.shutdown) != 0) {
+        if (atomic.load(&scheduler.shutdown.value) != 0) {
             break;
         }
 
@@ -116,8 +112,8 @@ b3Scheduler *b3CreateScheduler(int workerCount) {
     int threadCount = workerCount - 1;
     scheduler.threadCount = threadCount;
     scheduler.taskSemaphore = b3CreateSemaphore(0);
-    b3AtomicStoreInt(&scheduler.shutdown, 0);
-    b3AtomicStoreInt(&scheduler.nextSlot, 0);
+    atomic.store(&scheduler.shutdown.value, 0);
+    atomic.store(&scheduler.nextSlot.value, 0);
 
     // Background threads use indices 1..workerCount-1.
     // Main thread uses index 0.
@@ -134,7 +130,7 @@ b3Scheduler *b3CreateScheduler(int workerCount) {
 }
 
 void b3DestroyScheduler(b3Scheduler *scheduler) {
-    b3AtomicStoreInt(&scheduler.shutdown, 1);
+    atomic.store(&scheduler.shutdown.value, 1);
 
     // Wake all background threads so they see the shutdown flag
     for (int i = 0; i < scheduler.threadCount; ++i) {
@@ -151,14 +147,14 @@ void b3DestroyScheduler(b3Scheduler *scheduler) {
 }
 
 void b3ResetScheduler(b3Scheduler *scheduler) {
-    b3AtomicStoreInt(&scheduler.nextSlot, 0);
+    atomic.store(&scheduler.nextSlot.value, 0);
 }
 
 void *b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType) {
     (void)taskType;
     b3Scheduler *scheduler = userContext;
 
-    int slot = b3AtomicFetchAddInt(&scheduler.nextSlot, 1);
+    int slot = atomic.add(&scheduler.nextSlot.value, 1);
     B3_ASSERT(slot < B3_MAX_TASKS);
 
     b3SchedulerTask *schedulerTask = scheduler.tasks + slot;
@@ -166,7 +162,7 @@ void *b3SchedulerEnqueueTask(b3TaskCallback *task, void *taskContext, void *user
     schedulerTask.taskContext = taskContext;
 
     // Memory fence: status must be published after callback and context are written
-    b3AtomicStoreInt(&schedulerTask.status, b3_schedulerPending);
+    atomic.store(&schedulerTask.status.value, b3_schedulerPending);
 
     // One wake per enqueue is enough: at most one worker picks up each task.
     b3SignalSemaphore(scheduler.taskSemaphore);
@@ -185,7 +181,7 @@ void b3SchedulerFinishTask(void *userTask, void *userContext) {
     // Main thread helps execute any available work while waiting for the
     // target task to complete. This keeps the main thread from idling when
     // background threads are busy on other tasks from the same phase.
-    while (b3AtomicLoadInt(&waitTask.status) != b3_schedulerComplete) {
+    while (atomic.load(&waitTask.status.value) != b3_schedulerComplete) {
         if (scheduler_execute_one(scheduler) == false) {
             b3Yield();
         }

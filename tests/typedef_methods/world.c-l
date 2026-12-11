@@ -1,0 +1,33 @@
+// A module with its own free(World *) and a typedef of std/map's Map:
+// names.free() is the map's free, w.free() the module's.
+#module world
+#import std/map
+
+typedef [int, int]map.Map Names;
+
+typedef struct World {
+    Names *names;
+    int count;
+} World;
+
+World make(void) {
+    World w = {0};
+    w.names = map.create_map();
+    return w;
+}
+
+void add(World *w, int key, int value) {
+    w.names.add(&key, &value);
+    w.count++;
+}
+
+int find(World *w, int key) {
+    int *v = w.names.get_ptr(&key);
+    return v ? *v : -1;
+}
+
+void free(World *w) {
+    w.names.free();             // (the map's free: not this one)
+    w.names = NULL;
+    w.count = 0;
+}

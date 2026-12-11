@@ -15,11 +15,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/bitset.h"
-#include "src/core.h"
-#include "src/ctz.h"
-#include "src/platform.h"
+#import std/atomic
+#import std/bits
 #include <limits.h>
 #include <stdio.h>
 
@@ -70,12 +67,8 @@
 //
 // The solver threading model is inspired by https://github.com/bepu/bepuphysics2
 
-#include "src/core.h"
 
-#include "box3d/constants.h"
 
-#include <stdbool.h>
-#include <stdint.h>
 
 
 typedef enum b3StepPhase {
@@ -858,7 +851,7 @@ static {
                     // fast: continuous collision now; bullets later (the order
                     // of the sweeps doesn't matter: deterministic)
                     if (sim.flags & b3_isBullet) {
-                        int bulletIndex = b3AtomicFetchAddInt(&stepContext.bulletBodyCount, 1);
+                        int bulletIndex = atomic.add(&stepContext.bulletBodyCount.value, 1);
                         stepContext.bulletBodies[bulletIndex] = simIndex;
                     } else {
                         solve_continuous(world, simIndex, taskContext, timeStep);
@@ -943,7 +936,7 @@ static {
             blocks[i].block.count = (uint16_t)blockSize;
             blocks[i].block.blockType = blockType;
             blocks[i].block.colorIndex = colorIndex;
-            b3AtomicStoreInt(&blocks[i].syncIndex, 0);
+            atomic.store(&blocks[i].syncIndex.value, 0);
         }
         blocks[dim.count - 1].block.count = (uint16_t)(itemCount - (dim.count - 1) * blockSize);   // (the last may not be full)
         B3_VALIDATE(blocks[dim.count - 1].block.count <= blockSize);
@@ -956,7 +949,7 @@ static {
         stage.blocks = blocks;
         stage.blockCount = blockCount;
         stage.colorIndex = colorIndex;
-        b3AtomicStoreInt(&stage.completionCount, 0);
+        atomic.store(&stage.completionCount.value, 0);
         return stage + 1;
     }
 
@@ -1043,7 +1036,7 @@ static {
         B3_ASSERT(0 <= startIndex && startIndex < blockCount);
         int blockIndex = startIndex;
         for (int i = 0; i < blockCount; ++i) {
-            if (b3AtomicCompareExchangeInt(&blocks[blockIndex].syncIndex, previousSyncIndex, syncIndex)) {
+            if ((atomic.compare_swap(&blocks[blockIndex].syncIndex.value, previousSyncIndex, syncIndex) == previousSyncIndex)) {
                 B3_ASSERT(completedCount < blockCount);
                 // (the block's descriptor by value: the copy never aliases the CAS target)
                 execute_block(stage, context, blocks[blockIndex].block, workerIndex);
@@ -1052,7 +1045,7 @@ static {
             blockIndex += 1;
             if (blockIndex >= blockCount) blockIndex = 0;
         }
-        (void)b3AtomicFetchAddInt(&stage.completionCount, completedCount);
+        (void)atomic.add(&stage.completionCount.value, completedCount);
     }
 
     // A stage on the orchestrator (whichever solver task took that role).
@@ -1063,13 +1056,13 @@ static {
         if (blockCount == 1) {
             execute_block(stage, context, stage.blocks[0].block, workerIndex);
         } else {
-            b3AtomicStoreU32(&context.atomicSyncBits, syncBits);
+            atomic.store(&context.atomicSyncBits.value, syncBits);
             int syncIndex = (syncBits >> 16) & 0xFFFF;
             B3_ASSERT(syncIndex > 0);
             int previousSyncIndex = syncIndex - 1;
             execute_stage(stage, context, previousSyncIndex, syncIndex, workerIndex);
-            while (b3AtomicLoadInt(&stage.completionCount) != blockCount) cpu_pause();   // (the thieves finishing)
-            b3AtomicStoreInt(&stage.completionCount, 0);
+            while (atomic.load(&stage.completionCount.value) != blockCount) cpu_pause();   // (the thieves finishing)
+            atomic.store(&stage.completionCount.value, 0);
         }
     }
 
@@ -1090,7 +1083,7 @@ static {
         int activeColorCount = context.activeColorCount;
         b3SolverStage *stages = context.stages;
         b3Profile *profile = &context.world.profile;
-        if (b3AtomicCompareExchangeInt(&context.orchestratorClaimed, 0, 1)) {
+        if ((atomic.compare_swap(&context.orchestratorClaimed.value, 0, 1) == 0)) {
             context.orchestratorIndex = workerIndex;
             // stages: prepare joints, prepare contacts, integrate velocities,
             // warm start, solve, integrate positions, relax, store impulses
@@ -1184,7 +1177,7 @@ static {
             // past the substeps' stages: integrate velocities, warm start, solve, integrate positions, relax
             stageIndex += 1 + activeColorCount + ITERATIONS * activeColorCount + 1 + RELAX_ITERATIONS * activeColorCount;
             int restitutionIterations = context.world.restitutionIterations;
-            if (restitutionIterations > 0 && b3AtomicLoadInt(&context.anyRestitution) != 0) {
+            if (restitutionIterations > 0 && atomic.load(&context.anyRestitution.value) != 0) {
                 for (int j = 0; j < restitutionIterations; ++j) {
                     b3ApplyRestitution_Overflow(context);
                     int iterationStageIndex = stageIndex;
@@ -1210,7 +1203,7 @@ static {
             execute_main_stage(stages + stageIndex, context, syncBits);
             stageIndex += 1;
             profile.storeImpulses += b3GetMillisecondsAndReset(&ticks);
-            b3AtomicStoreU32(&context.atomicSyncBits, UINT_MAX);   // (the workers: done)
+            atomic.store(&context.atomicSyncBits.value, UINT_MAX);   // (the workers: done)
             B3_ASSERT(stageIndex == context.stageCount);
             return;
         }
@@ -1220,7 +1213,7 @@ static {
         while (true) {
             uint32_t syncBits;
             int spinCount = 0;
-            while ((syncBits = b3AtomicLoadU32(&context.atomicSyncBits)) == lastSyncBits) {
+            while ((syncBits = atomic.load(&context.atomicSyncBits.value)) == lastSyncBits) {
                 if (spinCount > 5) {
                     b3Yield();
                     spinCount = 0;
@@ -1266,7 +1259,7 @@ bool b3BeginSolve(b3World *world, b3StepContext *stepContext) {
     stepContext.awakeBodyCount = awakeBodyCount;
     uint64_t setupTicks = b3GetTicks();
     // fast bodies' buffer (continuous collision)
-    b3AtomicStoreInt(&stepContext.bulletBodyCount, 0);
+    atomic.store(&stepContext.bulletBodyCount.value, 0);
     stepContext.bulletBodies = b3StackAlloc(&world.stack, awakeBodyCount * sizeof(int), "bullet bodies");
     b3ConstraintGraph *graph = &world.constraintGraph;
     b3GraphColor *colors = graph.colors;
@@ -1533,8 +1526,8 @@ bool b3BeginSolve(b3World *world, b3StepContext *stepContext) {
     stepContext.wideMeshManifoldStarts = meshManifoldStarts;
     stepContext.meshLaneOrder = meshLaneOrder;
     stepContext.orchestratorIndex = B3_NULL_INDEX;
-    b3AtomicStoreU32(&stepContext.atomicSyncBits, 0);
-    b3AtomicStoreInt(&stepContext.orchestratorClaimed, 0);
+    atomic.store(&stepContext.atomicSyncBits.value, 0);
+    atomic.store(&stepContext.orchestratorClaimed.value, 0);
     world.profile.solverSetup = b3GetMillisecondsAndReset(&setupTicks);
     stepContext.constraintTicks = b3GetTicks();
     int jointIdCapacity = b3GetIdCapacity(&world.jointIdPool);
@@ -1615,13 +1608,13 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
         b3BitSet *jointStateBitSet = &world.taskContexts.data[0].jointStateBitSet;
         for (int i = 1; i < world.workerCount; ++i) b3InPlaceUnion(jointStateBitSet, &world.taskContexts.data[i].jointStateBitSet);
         uint32_t wordCount = jointStateBitSet.blockCount;
-        uint64_t *bits = jointStateBitSet.bits;
+        uint64_t *words = jointStateBitSet.bits;
         b3Joint *jointArray = world.joints.data;
         uint16_t worldIndex0 = world.worldId;
         for (uint32_t k = 0; k < wordCount; ++k) {
-            uint64_t word = bits[k];
+            uint64_t word = words[k];
             while (word != 0) {
-                uint32_t ctz = b3CTZ64(word);
+                uint32_t ctz = (uint32_t)bits.lsb(word);
                 int jointId = (int)(64 * k + ctz);
                 B3_ASSERT(jointId < world.joints.capacity);
                 b3Joint *joint = &jointArray[jointId];
@@ -1665,11 +1658,11 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
             b3Contact *contactArray = world.contacts.data;
             uint16_t worldId = world.worldId;
             uint32_t wordCount = hitEventBitSet.blockCount;
-            uint64_t *bits = hitEventBitSet.bits;
+            uint64_t *words = hitEventBitSet.bits;
             for (uint32_t k = 0; k < wordCount; ++k) {
-                uint64_t word = bits[k];
+                uint64_t word = words[k];
                 while (word != 0) {
-                    uint32_t ctz = b3CTZ64(word);
+                    uint32_t ctz = (uint32_t)bits.lsb(word);
                     int contactId = (int)(64 * k + ctz);
                     b3Contact *contact = &contactArray[contactId];
                     B3_ASSERT(contact.setIndex == b3_awakeSet && contact.colorIndex != B3_NULL_INDEX);
@@ -1734,7 +1727,7 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
     }
 
     // bullets (a bullet body may be moving slowly)
-    int bulletBodyCount = b3AtomicLoadInt(&stepContext.bulletBodyCount);
+    int bulletBodyCount = atomic.load(&stepContext.bulletBodyCount.value);
     if (bulletBodyCount > 0) {
         stepContext.bulletTicks = b3GetTicks();
         int minRange = 8;
@@ -1746,7 +1739,7 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
 // islands put to sleep.
 void b3EndBullets(b3World *world, b3StepContext *stepContext) {
     b3SolverSet *awakeSet = b3GetSolverSet(world, b3_awakeSet);
-    int bulletBodyCount = b3AtomicLoadInt(&stepContext.bulletBodyCount);
+    int bulletBodyCount = atomic.load(&stepContext.bulletBodyCount.value);
     if (bulletBodyCount > 0) {
         // the bullet shapes' proxies enlarged, one after another (in an order
         // not deterministic, but without effect on the result)
@@ -1781,7 +1774,7 @@ void b3EndBullets(b3World *world, b3StepContext *stepContext) {
     }
     b3StackFree(&world.stack, stepContext.bulletBodies);
     stepContext.bulletBodies = NULL;
-    b3AtomicStoreInt(&stepContext.bulletBodyCount, 0);
+    atomic.store(&stepContext.bulletBodyCount.value, 0);
 
     // sensor hits (bullets' too)
     {

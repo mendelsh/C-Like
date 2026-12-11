@@ -7,15 +7,12 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "hull_map.h"                  // (C: the hull map)
+#import std/atomic
+#import std/bits
+#import std/map
+#import std/physics/rigid/b3heap
 
-#include "src/bitset.h"
-#include "src/core.h"
-#include "src/ctz.h"
-#include "src/platform.h"
 
-#include "box3d/constants.h"
 
 #include <float.h>
 #include <inttypes.h>
@@ -24,7 +21,6 @@
 
 // --- from src/physics_world.h: its types, inline functions and macros ---
 
-#include "src/bitset.h"
 
 #define B3_DEBUG_POINT_CAPACITY 64
 #define B3_DEBUG_LINE_CAPACITY 64
@@ -185,9 +181,9 @@ typedef struct b3World {
     int compoundShapeCount;
 
     // Reference counted store of shared hull data keyed by content. Shapes hold a
-    // pointer to the hull stored in the db. Type erased to avoid leaking the verstable map
-    // type into this header.
-    void *hullDatabase;
+    // pointer to the hull stored in the db.
+    b3HullMap *hullDatabase;
+    uint64_t hullDataBytes;      // the kept hulls' bytes (for b3World_DumpMemoryStats)
 
     // Name cache for shape and body names. This works with recording.
     b3NameCache names;
@@ -374,49 +370,48 @@ b3AtomicInt b3_worldCount;
 int b3_maxWorldCount;
 
 const b3HullData *b3AddHullToDatabase(b3World *world, const b3HullData *src) {
-    b3HullMap *database = world.hullDatabase;
-
-    // Compare by content to de-duplicate. Not trusting the hash.
-    b3HullMap_itr itr = b3HullMap_get(database, src);
-    if (b3HullMap_is_end(itr) == false) {
+    b3HullRef *ref = world.hullDatabase.get_ptr(&src);
+    if (ref) {
         // Bump reference count.
-        itr.data->val += 1;
-        return itr.data->key;
+        ref.count += 1;
+        return ref.hull;
     }
 
     b3HullData *clone = b3CloneHull(src);
     B3_ASSERT(clone != NULL);
 
     // Start with reference count of 1.
-    b3HullMap_insert(database, clone, 1);
+    const b3HullData *key = clone;
+    b3HullRef kept = {clone, 1};
+    world.hullDatabase.add(&key, &kept);
+    world.hullDataBytes += (uint64_t)clone.byteCount;
     return clone;
 }
 
 const b3HullData *b3AddOwnedHullToDatabase(b3World *world, b3HullData *owned) {
-    b3HullMap *database = world.hullDatabase;
-
-    b3HullMap_itr itr = b3HullMap_get(database, owned);
-    if (b3HullMap_is_end(itr) == false) {
-        itr.data->val += 1;
+    const b3HullData *key = owned;
+    b3HullRef *ref = world.hullDatabase.get_ptr(&key);
+    if (ref) {
+        ref.count += 1;
         b3DestroyHull(owned);
-        return itr.data->key;
+        return ref.hull;
     }
 
     // Take ownership of input hull.
-    b3HullMap_insert(database, owned, 1);
+    b3HullRef kept = {owned, 1};
+    world.hullDatabase.add(&key, &kept);
+    world.hullDataBytes += (uint64_t)owned.byteCount;
     return owned;
 }
 
 void b3RemoveHullFromDatabase(b3World *world, const b3HullData *data) {
-    b3HullMap *database = world.hullDatabase;
+    b3HullRef *ref = world.hullDatabase.get_ptr(&data);
+    B3_ASSERT(ref != NULL);
 
-    b3HullMap_itr itr = b3HullMap_get(database, data);
-    B3_ASSERT(b3HullMap_is_end(itr) == false);
-
-    if (--itr.data->val == 0) {
-        // Erase through the iterator we already have so the lookup runs once.
-        b3HullData *owned = (b3HullData *)itr.data->key;
-        b3HullMap_erase_itr(database, itr);
+    if (--ref.count == 0) {
+        b3HullData *owned = (b3HullData *)ref.hull;
+        world.hullDatabase.remove(&data);
+        world.hullDataBytes -= (uint64_t)owned.byteCount;
         b3DestroyHull(owned);
     }
 }
@@ -553,7 +548,7 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
 
     // b3Log( "b3_lengthUnitsPerMeter = %g", b3_lengthUnitsPerMeter );
 
-    int oldCount = b3AtomicFetchAddInt(&b3_worldCount, 1);
+    int oldCount = atomic.add(&b3_worldCount.value, 1);
     b3_maxWorldCount = b3MaxInt(b3_maxWorldCount, oldCount + 1);
 
     // b3Log( "Created world %d", worldId );
@@ -617,8 +612,8 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
     b3Array_Reserve(world.shapes, shapeCapacity);
     b3Array_Reserve(world.fatAABBs, shapeCapacity);
 
-    world.hullDatabase = b3Alloc(sizeof(b3HullMap));
-    b3HullMap_init(world.hullDatabase);
+    world.hullDatabase = map.create_map();
+    world.hullDataBytes = 0;
 
     world.names = b3CreateNameCache();
 
@@ -724,7 +719,7 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
 }
 
 void b3DestroyWorld(b3WorldId worldId) {
-    b3AtomicFetchAddInt(&b3_worldCount, -1);
+    atomic.add(&b3_worldCount.value, -1);
 
     b3World *world = b3GetUnlockedWorldFromId(worldId);
     if (world == NULL) {
@@ -797,9 +792,8 @@ void b3DestroyWorld(b3WorldId worldId) {
     }
 
     // Destroying every shape above released all hull references, so the database is empty.
-    B3_ASSERT(b3HullMap_size((b3HullMap *)world.hullDatabase) == 0);
-    b3HullMap_cleanup(world.hullDatabase);
-    b3Free(world.hullDatabase, sizeof(b3HullMap));
+    B3_ASSERT(world.hullDatabase.count == 0);
+    world.hullDatabase.free();
     world.hullDatabase = NULL;
 
     b3DestroyNameCache(&world.names);
@@ -853,7 +847,7 @@ void b3DestroyWorld(b3WorldId worldId) {
 }
 
 int b3GetWorldCount(void) {
-    return b3AtomicLoadInt(&b3_worldCount);
+    return atomic.load(&b3_worldCount.value);
 }
 
 int b3GetMaxWorldCount(void) {
@@ -1236,9 +1230,9 @@ static void end_collide(b3StepContext *context) {
 
     // Process contact state changes. Iterate over set bits
     for (uint32_t k = 0; k < bitSet.blockCount; ++k) {
-        uint64_t bits = bitSet.bits[k];
-        while (bits != 0) {
-            uint32_t ctz = b3CTZ64(bits);
+        uint64_t word_bits = bitSet.bits[k];
+        while (word_bits != 0) {
+            uint32_t ctz = (uint32_t)bits.lsb(word_bits);
             int contactId = (int)(64 * k + ctz);
 
             b3Contact *contact = b3Array_Get(world.contacts, contactId);
@@ -1314,7 +1308,7 @@ static void end_collide(b3StepContext *context) {
             }
 
             // Clear the smallest set bit
-            bits = bits & (bits - 1);
+            word_bits = word_bits & (word_bits - 1);
         }
     }
 
@@ -1351,7 +1345,7 @@ static void prepare_step_context(b3World *world, b3StepContext *context) {
 
 static b3TaskBatch make_task_batch(b3StepContext *context) {
     int deferredCount = context.batchTaskBase == 0 && context.tasks[0].deferred ? 1 : 0;
-    b3AtomicStoreInt(&context.pendingCount, context.batchTaskCount - deferredCount);
+    atomic.store(&context.pendingCount.value, context.batchTaskCount - deferredCount);
 
     return (b3TaskBatch){
         .tasks = context.tasks + context.batchTaskBase,
@@ -1369,13 +1363,13 @@ static void launch_tree_task(b3StepContext *context, bool deferred) {
 
     if (deferred == false) {
         context.tasks[0].deferred = false;
-        b3AtomicStoreInt(&context.treePending, 0);
+        atomic.store(&context.treePending.value, 0);
     }
 }
 
 static void join_tree_task(b3StepContext *context) {
     if (context.treeStaged) {
-        B3_ASSERT(b3AtomicLoadInt(&context.treePending) == 0);
+        B3_ASSERT(atomic.load(&context.treePending.value) == 0);
         context.treeStaged = false;
         b3ValidateNoMoved(&context.world.broadPhase);
     }
@@ -1594,8 +1588,8 @@ static b3TaskBatch start_step(b3World *world, b3WorldId worldId, float timeStep,
 static b3TaskBatch continue_step_internal(b3World *world) {
     b3StepContext *context = world.stepContext;
     (void)context;
-    B3_ASSERT(b3AtomicLoadInt(&context.pendingCount) == 0);
-    B3_ASSERT(context.joinTree == false || b3AtomicLoadInt(&context.treePending) == 0);
+    B3_ASSERT(atomic.load(&context.pendingCount.value) == 0);
+    B3_ASSERT(context.joinTree == false || atomic.load(&context.treePending.value) == 0);
     return advance_step(world);
 }
 
@@ -1926,11 +1920,11 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
     }
 
     uint32_t wordCount = world.debugBodySet.blockCount;
-    uint64_t *bits = world.debugBodySet.bits;
+    uint64_t *words = world.debugBodySet.bits;
     for (uint32_t wordIndex = 0; wordIndex < wordCount; ++wordIndex) {
-        uint64_t word = bits[wordIndex];
+        uint64_t word = words[wordIndex];
         while (word != 0) {
-            uint32_t ctz = b3CTZ64(word);
+            uint32_t ctz = (uint32_t)bits.lsb(word);
             int bodyId = (int)(64 * wordIndex + ctz);
 
             b3Body *body = b3Array_Get(world.bodies, bodyId);
@@ -2795,14 +2789,11 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
 
     // Shared hull database. The map owns a combined bucket and metadata allocation
     // plus the small map struct. Each stored key is an owned clone sized by byteCount.
-    b3HullMap *hullDatabase = world.hullDatabase;
-    int hullCount = (int)b3HullMap_size(hullDatabase);
-    int hullBucketCount = (int)b3HullMap_bucket_count(hullDatabase);
+    const b3HullMap *hullDatabase = world.hullDatabase;
+    int hullCount = (int)hullDatabase.count;
+    int hullBucketCount = (int)hullDatabase.capacity;
     uint64_t hullMapBytes = b3HullMapByteCount(hullDatabase);
-    uint64_t hullDataBytes = 0;
-    for (b3HullMap_itr itr = b3HullMap_first(hullDatabase); b3HullMap_is_end(itr) == false; itr = b3HullMap_next(itr)) {
-        hullDataBytes += ((const b3HullData *)itr.data->key).byteCount;
-    }
+    uint64_t hullDataBytes = world.hullDataBytes;
     total += hullMapBytes + hullDataBytes;
 
     if (log) {

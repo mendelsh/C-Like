@@ -19,14 +19,10 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/bitset.h"
 #include <string.h>
 
 // --- from src/constraint_graph.h: its types, inline functions and macros ---
 
-#include "src/bitset.h"
-#include "box3d/constants.h"
 
 
 // This holds constraints that cannot fit the graph color limit. This happens when a single dynamic body

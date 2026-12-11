@@ -6,10 +6,7 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
     b3Vec3 c1 = shape.center1;

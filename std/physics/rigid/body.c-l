@@ -7,15 +7,11 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/core.h"
 
-#include "box3d/id.h"
 
 // --- from src/body.h: its types, inline functions and macros ---
 
-#include "box3d/constants.h"
 
 
 enum b3BodyFlags {

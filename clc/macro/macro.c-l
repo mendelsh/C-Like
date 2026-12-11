@@ -1364,8 +1364,33 @@ static {
     // Only values (expr_like), for #defines all inside #if branches with
     // no #undef of the name (else the C compiler's, as before). true if it
     // did (its tokens are next).
+    // Has macro m's body something only clc can write as C: a member
+    // (x.y: maybe x->y), a module's name (m.f), c-like's operators (.. @ $
+    // ^^ <<< >>>)? A body of plain C is the C compiler's to expand.
+    bool needs_clc(const Macro *m) {
+        for (size_t i = 0; i < m.body.len; i++) {
+            const XTok *t = &m.body[i];
+            if (t.kind == text.OPNAME) return true;
+            if (t.kind != text.PUNCT) continue;
+            if (is_p(t, "..") || is_p(t, "@") || is_p(t, "^^") || is_p(t, "<<<") || is_p(t, ">>>")) {
+                return true;
+            }
+            if (is_p(t, ".") && i > 0 && i + 1 < m.body.len && m.body[i + 1].kind == text.NAME &&
+                (m.body[i - 1].kind == text.NAME || is_p(&m.body[i - 1], ")") ||
+                 is_p(&m.body[i - 1], "]"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool if_choices(Stream *s, Entry *e, XTok *t, size_t pos) {
         if (e.undefs) return false;
+        // (all plain C: the C compiler's, with its #if lines, like a C
+        // header's; a use may be anywhere in an expression then)
+        bool any = false;
+        for (size_t d = 0; d < e.defs.len && !any; d++) any = needs_clc(&e.defs[d]);
+        if (!any) return false;
         const Macro *c[16];
         size_t n = 0;
         program.File *f = s.tab.at_file;

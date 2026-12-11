@@ -1,18 +1,17 @@
-// SPDX-FileCopyrightText: 2025 Erin Catto
-// SPDX-License-Identifier: MIT
+// std/physics/rigid: Box3D's constants (from its box3d/constants.h, Erin Catto, MIT: LICENSE), in
+// c-like. One module: the folder std/physics/rigid; see rigid.c-l.
+#module rigid
 
-#pragma once
-
-#include "base.h"
+#import c
 
 /// Box3D bases all length units on meters, but you may need different units for your game.
 /// You can set this value to use different units. This should be done at application startup
 /// and only modified once. Default value is 1.
 /// @warning This must be modified before any calls to Box3D
-B3_API void b3SetLengthUnitsPerMeter( float lengthUnits );
+void b3SetLengthUnitsPerMeter(float lengthUnits);
 
 /// Get the current length units per meter.
-B3_API float b3GetLengthUnitsPerMeter( void );
+float b3GetLengthUnitsPerMeter(void);
 
 /// Used to detect bad values. In float mode positions greater than about 16km have precision
 /// problems, so 100km is a safe limit. Large world mode keeps coordinates accurate much farther
@@ -59,6 +58,9 @@ B3_API float b3GetLengthUnitsPerMeter( void );
 #ifndef B3_MAX_WORLDS
 #define B3_MAX_WORLDS 128
 #endif
+
+// pi (Box3D's math_functions.h had it)
+#define B3_PI 3.14159265359f
 
 /// The maximum rotation of a body per time step. This limit is very large and is used
 /// to prevent numerical problems. You shouldn't need to adjust this.

@@ -6,15 +6,75 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/table.h"
+#import std/atomic
+#import std/bits
 
-#include "src/bitset.h"
-#include "src/core.h"
-#include "src/ctz.h"
-#include "src/platform.h"
 
 #include <string.h>
+
+// --- from src/table.h: its types, inline functions and macros ---
+
+
+// I need a good hash because the keys are built from pairs of increasing integers.
+// A simple hash like hash = (integer1 XOR integer2) has many collisions.
+// https://lemire.me/blog/2018/08/15/fast-strongly-universal-64-bit-hashing-everywhere/
+// https://preshing.com/20130107/this-hash-set-is-faster-than-a-judy-array/
+// todo try: https://www.jandrewrogers.com/2019/02/12/fast-perfect-hashing/
+// todo try:
+// https://probablydance.com/2018/06/16/fibonacci-hashing-the-optimization-that-the-world-forgot-or-a-better-alternative-to-integer-modulo/
+inline uint32_t b3KeyHash(uint64_t key) {
+    uint64_t h = key;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53L;
+    h ^= h >> 33;
+
+    return (uint32_t)h;
+}
+
+typedef struct b3SetItem {
+    uint64_t key;
+    uint32_t hash;
+} b3SetItem;
+
+typedef struct b3HashSet {
+    b3SetItem *items;
+    uint32_t capacity;
+    uint32_t count;
+} b3HashSet;
+
+#define B3_SHAPE_MASK ( B3_MAX_SHAPES - 1 )
+#define B3_CHILD_MASK ( B3_MAX_CHILD_SHAPES - 1 )
+
+inline uint64_t b3ShapePairKey(int s1, int s2, int c) {
+    if (s1 < s2) {
+        return ((uint64_t)(B3_SHAPE_MASK & s1) << (64 - B3_SHAPE_POWER)) |
+               ((uint64_t)(B3_SHAPE_MASK & s2) << (64 - 2 * B3_SHAPE_POWER)) | ((uint64_t)(B3_CHILD_MASK & c));
+    }
+
+    return ((uint64_t)(B3_SHAPE_MASK & s2) << (64 - B3_SHAPE_POWER)) |
+           ((uint64_t)(B3_SHAPE_MASK & s1) << (64 - 2 * B3_SHAPE_POWER)) |
+           ((uint64_t)(B3_CHILD_MASK & c));
+}
+
+b3HashSet b3CreateSet(int32_t capacity);
+void b3DestroySet(b3HashSet *set);
+
+void b3ClearSet(b3HashSet *set);
+
+// Returns true if key was already in set
+bool b3AddKey(b3HashSet *set, uint64_t key);
+
+// Returns true if the key was found
+bool b3RemoveKey(b3HashSet *set, uint64_t key);
+
+bool b3ContainsKey(const b3HashSet *set, uint64_t key);
+bool b3ContainsHashedKey(const b3HashSet *set, uint64_t key, uint32_t hash);
+
+int b3GetHashSetBytes(b3HashSet *set);
+
+// --- (src/table.h ends) ---
 
 #if B3_DEBUG
 b3AtomicInt b3_probeCount;
@@ -23,12 +83,12 @@ b3AtomicInt b3_probeCount;
 _Static_assert(2 * B3_SHAPE_POWER + B3_CHILD_POWER == 64, "compound power");
 _Static_assert(B3_CHILD_POWER > 8, "compound child power");
 
-b3HashSet c.b3CreateSet(int32_t capacity) {
+b3HashSet b3CreateSet(int32_t capacity) {
     b3HashSet set = {0};
 
     // Capacity must be a power of 2
     if (capacity > 16) {
-        set.capacity = b3RoundUpPowerOf2(capacity);
+        set.capacity = (uint32_t)bits.next_pow2(capacity);
     } else {
         set.capacity = 16;
     }
@@ -40,14 +100,14 @@ b3HashSet c.b3CreateSet(int32_t capacity) {
     return set;
 }
 
-void c.b3DestroySet(b3HashSet *set) {
+void b3DestroySet(b3HashSet *set) {
     b3Free(set.items, set.capacity * sizeof(b3SetItem));
     set.items = NULL;
     set.count = 0;
     set.capacity = 0;
 }
 
-void c.b3ClearSet(b3HashSet *set) {
+void b3ClearSet(b3HashSet *set) {
     set.count = 0;
     memset(set.items, 0, set.capacity * sizeof(b3SetItem));
 }
@@ -58,7 +118,7 @@ static int32_t find_slot(const b3HashSet *set, uint64_t key, uint32_t hash) {
     const b3SetItem *items = set.items;
     while (items[index].hash != 0 && items[index].key != key) {
 #if B3_DEBUG
-        b3AtomicFetchAddInt(&b3_probeCount, 1);
+        atomic.add(&b3_probeCount.value, 1);
 #endif
         index = (index + 1) & (capacity - 1);
     }
@@ -105,7 +165,7 @@ static void grow_table(b3HashSet *set) {
     b3Free(oldItems, oldCapacity * sizeof(b3SetItem));
 }
 
-bool c.b3ContainsKey(const b3HashSet *set, uint64_t key) {
+bool b3ContainsKey(const b3HashSet *set, uint64_t key) {
     // key of zero is a sentinel
     B3_ASSERT(key != 0);
     uint32_t hash = b3KeyHash(key);
@@ -114,18 +174,18 @@ bool c.b3ContainsKey(const b3HashSet *set, uint64_t key) {
 }
 
 // The caller already has the hash, which lets a batch prefetch the slots before probing them.
-bool c.b3ContainsHashedKey(const b3HashSet *set, uint64_t key, uint32_t hash) {
+bool b3ContainsHashedKey(const b3HashSet *set, uint64_t key, uint32_t hash) {
     B3_ASSERT(key != 0);
     B3_ASSERT(hash == b3KeyHash(key));
     int32_t index = find_slot(set, key, hash);
     return set.items[index].key == key;
 }
 
-int c.b3GetHashSetBytes(b3HashSet *set) {
+int b3GetHashSetBytes(b3HashSet *set) {
     return set.capacity * (int)sizeof(b3SetItem);
 }
 
-bool c.b3AddKey(b3HashSet *set, uint64_t key) {
+bool b3AddKey(b3HashSet *set, uint64_t key) {
     // key of zero is a sentinel
     B3_ASSERT(key != 0);
 
@@ -148,7 +208,7 @@ bool c.b3AddKey(b3HashSet *set, uint64_t key) {
 }
 
 // See https://en.wikipedia.org/wiki/Open_addressing
-bool c.b3RemoveKey(b3HashSet *set, uint64_t key) {
+bool b3RemoveKey(b3HashSet *set, uint64_t key) {
     uint32_t hash = b3KeyHash(key);
     int32_t i = find_slot(set, key, hash);
     b3SetItem *items = set.items;
@@ -204,11 +264,11 @@ bool c.b3RemoveKey(b3HashSet *set, uint64_t key) {
 
 // This function is here because ctz.h is included by
 // this file but not in bitset.c
-int c.b3CountSetBits(b3BitSet *bitSet) {
+int b3CountSetBits(b3BitSet *bitSet) {
     int popCount = 0;
     uint32_t blockCount = bitSet.blockCount;
     for (uint32_t i = 0; i < blockCount; ++i) {
-        popCount += b3PopCount64(bitSet.bits[i]);
+        popCount += bits.count(bitSet.bits[i]);
     }
 
     return popCount;

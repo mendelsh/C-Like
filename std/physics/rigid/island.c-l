@@ -11,12 +11,9 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/core.h"
 
 // --- from src/island.h: its types, inline functions and macros ---
 
-#include <stdint.h>
 
 
 // Cached contact data stored in the island for fast contiguous iteration.

@@ -6,16 +6,11 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "src/core.h"
 
 // --- from src/arena_allocator.h: its types, inline functions and macros ---
 
-#include "box3d/base.h"
 
-#include <stdbool.h>
-#include <stddef.h>
 
 #define B3_MAX_STACK_ENTRIES 32
 

@@ -372,14 +372,21 @@ static {
             program.File *m = under(*xt).def_file;
             ast.Node *item;
             size_t tok;
-            if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) return item;
-            ast.Node *def = generic_in(m, name, false, owner);
-            if (def) {
-                *gdef = def;
-                return def.kids[0];
-            }
             Type *u = typedef_step(*xt);             // the typedef's type
             while (u && !is_module_type(u)) u = typedef_step(u);
+            if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) {
+                // (a typedef of another module's type: a function of the
+                // typedef's module that takes something else is not its
+                // method: rigid's free(World *) for a map's m.free())
+                Type *p0 = u && item.name != NO_TOKEN ? param_at(*owner, item.name, 0) : NULL;
+                if (!p0 || same_named(p0, *xt)) return item;
+            } else {
+                ast.Node *def = generic_in(m, name, false, owner);
+                if (def) {
+                    *gdef = def;
+                    return def.kids[0];
+                }
+            }
             if (!u) break;
             *xt = u;
         }

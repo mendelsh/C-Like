@@ -6,11 +6,12 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/mem
+#import std/map
+#import std/physics/rigid/b3heap
 // Dirk Gregorius contributed portions of this code
 
 
-#include "box3d/constants.h"
 
 // Node for a vertex linked list
 typedef struct b3VertexNode {
@@ -32,8 +33,8 @@ b3DeclareArrayNative(b3Vec3);       // (Native: b3Vec3 is a typedef, std/vec's v
 b3DeclareArray(b3Primitive);
 b3DeclareArrayNative(uint8_t);
 
-// the vertex map (C: mesh_map.h says why)
-#include "mesh_map.h"
+// Cell key -> the cell's first vertex node (std/map, in Box3D's memory)
+typedef [uint64_t, int, ALLOC = b3heap.Heap]map.Map b3VertexMap;
 
 #define B3_BIN_COUNT 8
 #define B3_DESIRED_TRIANGLES_PER_LEAF 4
@@ -320,7 +321,7 @@ typedef struct b3SpatialHash {
     const b3Vec3 *vertices;
     int vertexCount;
     size_t stride;
-    b3VertexMap vertexMap;
+    b3VertexMap *vertexMap;
     float cellSize;
     float tolerance;
 } b3SpatialHash;
@@ -334,14 +335,13 @@ static void create_spatial_hash(b3SpatialHash *h, const b3Vec3 *vertices, int ve
     h.cellSize = 2.0f * tolerance;
     b3Array_CreateN(h.nodes, vertexCount);
 
-    b3VertexMap_init(&h.vertexMap);
-    b3VertexMap_reserve(&h.vertexMap, vertexCount);
+    h.vertexMap = map.create_map((size_t)vertexCount * 2);
 
     B3_ASSERT(h.cellSize > 0.0f);
 }
 
 static void destroy_spatial_hash(b3SpatialHash *h) {
-    b3VertexMap_cleanup(&h.vertexMap);
+    h.vertexMap.free();
     b3Array_Destroy(h.nodes);
 }
 
@@ -373,10 +373,10 @@ static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentInde
                 key ^= (uint64_t)(y) + 0x9e3779b9 + (key << 6) + (key >> 2);
                 key ^= (uint64_t)(z) + 0x9e3779b9 + (key << 6) + (key >> 2);
 
-                b3VertexMap_itr it = b3VertexMap_get(&h.vertexMap, key);
-                if (b3VertexMap_is_end(it) == false) {
+                int *head = h.vertexMap.get_ptr(&key);
+                if (head) {
                     // Check all vertices in this key
-                    int nodeIndex = it.data->val;
+                    int nodeIndex = *head;
 
                     while (nodeIndex != B3_NULL_INDEX) {
                         b3VertexNode node = h.nodes.data[nodeIndex];
@@ -407,16 +407,16 @@ static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentInde
     currentKey ^= (uint64_t)(baseY) + 0x9e3779b9 + (currentKey << 6) + (currentKey >> 2);
     currentKey ^= (uint64_t)(baseZ) + 0x9e3779b9 + (currentKey << 6) + (currentKey >> 2);
 
-    b3VertexMap_itr it = b3VertexMap_get(&h.vertexMap, currentKey);
-    if (b3VertexMap_is_end(it) == false) {
-        int nodeIndex = it.data->val;
+    int *head = h.vertexMap.get_ptr(&currentKey);
+    if (head) {
+        int nodeIndex = *head;
 
         b3VertexNode node = {
             .vertexIndex = currentIndex,
             .nextNodeIndex = nodeIndex,
         };
 
-        it.data->val = h.nodes.count;
+        *head = h.nodes.count;
         b3Array_Push(h.nodes, node);
     } else {
         b3VertexNode node = {
@@ -424,7 +424,8 @@ static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentInde
             .nextNodeIndex = B3_NULL_INDEX,
         };
 
-        b3VertexMap_insert(&h.vertexMap, currentKey, h.nodes.count);
+        int first = h.nodes.count;
+        h.vertexMap.add(&currentKey, &first);
         b3Array_Push(h.nodes, node);
     }
 
@@ -2476,7 +2477,7 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
         int i2 = 3 * primitive.triangleIndex + 1;
         int i3 = 3 * primitive.triangleIndex + 2;
         if (clockWise) {
-            B3_SWAP(i2, i3);
+            mem.swap(&i2, &i3);
         }
 
         triangles[index].index1 = indices.data[i1];
@@ -2947,7 +2948,7 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
                     b3Vec3 vertex3 = vertices[triangle.index3];
 
                     if (ccw == false) {
-                        B3_SWAP(vertex2, vertex3);
+                        mem.swap(&vertex2, &vertex3);
                     }
 
                     b3V32 v1 = b3LoadV(&vertex1.x);

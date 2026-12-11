@@ -6,11 +6,8 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/algorithm.h"
-#include "src/core.h"
+#import std/mem
 
-#include "box3d/constants.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -627,8 +624,8 @@ b3Triangle b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int tr
     }
 
     if (heightField.clockwise) {
-        B3_SWAP(triangle.vertices[1], triangle.vertices[2]);
-        B3_SWAP(triangle.i2, triangle.i3);
+        mem.swap(&triangle.vertices[1], &triangle.vertices[2]);
+        mem.swap(&triangle.i2, &triangle.i3);
     }
 
     return triangle;
@@ -960,7 +957,7 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                 b3Vec3 point22 = corners[3];
 
                 if (clockwise) {
-                    B3_SWAP(point12, point21);
+                    mem.swap(&point12, &point21);
                 }
 
                 // I know the min/max x and z values, but not the min/max heights.
@@ -1344,7 +1341,7 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
             b3Vec3 point22 = corners[3];
 
             if (clockWise) {
-                B3_SWAP(point12, point21);
+                mem.swap(&point12, &point21);
             }
 
             b3V32 v11 = b3LoadV(&point11.x);

@@ -6,9 +6,7 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
 
-#include "box3d/constants.h"
 
 b3PlaneSolverResult b3SolvePlanes(b3Vec3 targetDelta, b3CollisionPlane *planes, int count) {
     for (int i = 0; i < count; ++i) {

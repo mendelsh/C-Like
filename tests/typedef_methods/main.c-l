@@ -1,0 +1,17 @@
+// x.f() on a typedef of another module's type: the typedef's module is
+// looked in first, but a function there that takes something else is
+// not x's method (world.free(World *) is not names.free()).
+#import world
+#include <stdio.h>
+
+int main(void) {
+    world.World w = world.make();
+    w.add(3, 30);
+    w.add(7, 70);
+    printf("%d %d %d %zu\n", w.find(3), w.find(7), w.find(5), w.names.count);
+    world.Names *n = w.names;
+    printf("%zu\n", n.count);
+    w.free();
+    printf("%d %s\n", w.count, w.names ? "kept" : "freed");
+    return 0;
+}

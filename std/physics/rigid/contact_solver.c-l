@@ -18,9 +18,7 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
-#include "src/core.h"
-#include "src/platform.h"
+#import std/atomic
 
 // --- from src/contact_solver.h: its types, inline functions and macros ---
 
@@ -299,7 +297,7 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
             constraint.rollingImpulse = b3MulSV(warmStartScale, manifold.rollingImpulse);
         }
     }
-    if (anyRestitution) b3AtomicStoreInt(&context.anyRestitution, 1);
+    if (anyRestitution) atomic.store(&context.anyRestitution.value, 1);
 }
 
 // The last step's impulses applied again (warm starting).

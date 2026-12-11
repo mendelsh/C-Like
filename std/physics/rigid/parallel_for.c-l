@@ -6,17 +6,12 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/atomic
 
-#include "src/core.h"
-#include "src/platform.h"
 
-#include "box3d/base.h"
-#include "box3d/constants.h"
 
 // --- from src/parallel_for.h: its types, inline functions and macros ---
 
-#include "src/core.h"
 
 // todo rename files to task.c and task.h
 
@@ -64,11 +59,11 @@ static void run_step_task(void *taskContext) {
 
     int index = (int)(task - stepContext.stepTasks);
     if (stepContext.tasks[index].deferred) {
-        if (b3AtomicFetchAddInt(&stepContext.treePending, -1) == 1 && stepContext.signalSemaphores) {
+        if (atomic.add(&stepContext.treePending.value, -1) == 1 && stepContext.signalSemaphores) {
             b3SignalSemaphore(stepContext.treeSemaphore);
         }
     } else {
-        if (b3AtomicFetchAddInt(&stepContext.pendingCount, -1) == 1 && stepContext.signalSemaphores) {
+        if (atomic.add(&stepContext.pendingCount.value, -1) == 1 && stepContext.signalSemaphores) {
             b3SignalSemaphore(stepContext.batchSemaphore);
         }
     }
@@ -117,7 +112,7 @@ void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCall
 
     stepContext.treeStaged = true;
     stepContext.taskCount += 1;
-    b3AtomicStoreInt(&stepContext.treePending, 1);
+    atomic.store(&stepContext.treePending.value, 1);
 }
 
 static void parallel_for_trampoline(void *taskContext) {
@@ -132,7 +127,7 @@ static void parallel_for_trampoline(void *taskContext) {
     int itemCount = shared.itemCount;
 
     for (;;) {
-        int blockIndex = b3AtomicFetchAddInt(&shared.nextBlock, 1);
+        int blockIndex = atomic.add(&shared.nextBlock.value, 1);
         if (blockIndex >= blockCount) {
             break;
         }
@@ -187,7 +182,7 @@ void b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *
     shared.itemCount = itemCount;
     shared.callback = callback;
     shared.context = context;
-    b3AtomicStoreInt(&shared.nextBlock, 0);
+    atomic.store(&shared.nextBlock.value, 0);
 
     for (int i = 0; i < taskCount; ++i) {
         b3ParallelForTask *task = stepContext.parallelForTasks + i;

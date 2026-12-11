@@ -6,17 +6,13 @@
 #module rigid
 
 #import c
-#include "box3d_config.h"             // (first: Box3D's switches)
+#import std/sort
 
-#include "src/core.h"
-#include "src/platform.h"
-#include "src/qsort.h"
 
 #include <string.h>
 
 // --- from src/broad_phase.h: its types, inline functions and macros ---
 
-#include "src/table.h"
 
 
 // Store the proxy type in the lower 2 bits of the proxy key. This leaves 30 bits for the id.
@@ -684,20 +680,8 @@ void b3EndPairs(b3World *world) {
 
     B3_ASSERT(keyCount == pairCount);
 
-    {
-#define PAIR_KEY_LESS( i, j ) ( pairKeys[(int)( i )] < pairKeys[(int)( j )] )
-#define PAIR_KEY_SWAP( i, j )                                                                                                   \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        uint64_t tmp_ = pairKeys[(int)( i )];                                                                          \
-        pairKeys[(int)( i )] = pairKeys[(int)( j )];                                                                   \
-        pairKeys[(int)( j )] = tmp_;                                                                                   \
-    }                                                                                                                  \
-    while ( 0 )
-
-        QSORT(pairCount, PAIR_KEY_LESS, PAIR_KEY_SWAP);
-
-    }
+    // (Box3D's QSORT: keys, so equal ones are the same in any sort)
+    sort.sort(pairKeys[0..pairCount]);
 
     for (int i = 0; i < keyCount; ++i) {
         uint64_t key = pairKeys[i];
