@@ -1521,7 +1521,7 @@ void b3DestroyHeightField(b3HeightFieldData *heightField) {
 }
 
 void b3DumpHeightData(const b3HeightFieldDef *data, const char *fileName) {
-    FILE *file = fopen(fileName, "w");      // (MSVC: _CRT_SECURE_NO_WARNINGS above)
+    FILE *file = fopen(fileName, "w");      // (MSVC: rigid.c-l's _CRT_SECURE_NO_WARNINGS)
     if (file == NULL) {
         return;
     }

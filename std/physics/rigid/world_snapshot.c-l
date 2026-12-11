@@ -7,8 +7,6 @@
 
 #import c
 #include "box3d_config.h"             // (first: Box3D's switches)
-#if defined( _MSC_VER ) && !defined( _CRT_SECURE_NO_WARNINGS )
-#endif
 
 
 #include "src/bitset.h"
