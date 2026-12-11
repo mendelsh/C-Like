@@ -694,6 +694,7 @@ like) before the first `#include` is moved to the very top of the C.
 | a module's C name | `cl_module_<module>_<name>` (`cl_module_geo_make`) |
 | use a module from C | `clc -emit-h geo.c-l` → `geo.h`; `clc -emit-c geo.c-l` → `geo.c` |
 | C's name where a module has its own | `#import c` then `c.free(p)` |
+| a module function C calls by its own name | `#import c` then `int c.b3_twice(int x) { ... }`: its C name is `b3_twice` (never made `static`) |
 | GNU C (labels as values, `asm`, `__attribute__`) | passes through to the C compiler |
 | look at the C | `clc -emit-c foo.c-l` (or `-print-c`); `#line`s point at the `.c-l` |
 

@@ -267,6 +267,14 @@ static {
         return false;
     }
 
+    // Is func defined with C's own name (int c.b3Foo(...) { }: C calls
+    // it by that name, a header may declare it)? Never made static then.
+    // (c.name is one token by now, marked in c_global.)
+    bool c_named(const program.File *g, ast.Node *func) {
+        size_t n = func.name;
+        return n != NO_TOKEN && n < g.c_global.len && g.c_global[n];
+    }
+
     int inline_way_of(Order *o, program.File *g, ast.Node *func, bool is_static) {
         if (is_static) return INLINE_AS_WRITTEN;
         if (!head_has_inline(g.tokens, func)) {
@@ -276,7 +284,9 @@ static {
             // build of examples/pbr). The main file's stay as written (C
             // code may call them by name); a C project's module code too.
             bool is_main = func.name != NO_TOKEN && text.is_name(&g.tokens[func.name], "main");
-            if (!o.library && !o.header && g.module.len && !is_main) return INLINE_STATIC;
+            if (!o.library && !o.header && g.module.len && !is_main && !c_named(g, func)) {
+                return INLINE_STATIC;
+            }
             return INLINE_AS_WRITTEN;
         }
         if (!o.library && !o.header) return INLINE_STATIC;

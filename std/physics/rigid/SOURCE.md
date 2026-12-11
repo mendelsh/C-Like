@@ -13,3 +13,6 @@
   `BOX3D_DOUBLE_PRECISION`).
 - Updating: replace `src/` and `box3d/` from a newer commit, check `box3d_all.c` (new files, new
   name clashes: a one-unit gcc build says), update this file, run the tests (std_physics_rigid).
+- Ported to c-like (the same steps in the same order: tests/std_physics_rigid_determinism gives the
+  same bits), its `.c` gone from `src/` and from `box3d_all.c`:
+  - `constraint_graph.c` → `constraint_graph.c-l` (step 242)

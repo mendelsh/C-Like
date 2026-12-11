@@ -8,9 +8,7 @@
 // first includer set, and simd_wide.h is #pragma once: one width a unit;
 // MSVC also needs /arch:AVX2 on that file alone). BOX3D_DISABLE_AVX2 is
 // Box3D's own switch.
-#if !defined(BOX3D_DISABLE_AVX2)
-#define BOX3D_DISABLE_AVX2
-#endif
+#include "box3d_config.h"
 // Windows: timer.c includes windows.h; its min / max and near / far
 // macros would reach the code after it (in a -release build's one C file).
 #if defined(_WIN32) && !defined(NOMINMAX)
@@ -39,7 +37,6 @@
 #include "src/broad_phase.c"
 #include "src/capsule.c"
 #include "src/compound.c"
-#include "src/constraint_graph.c"
 #include "src/contact.c"
 #include "src/contact_solver.c"
 #include "src/convex_manifold.c"

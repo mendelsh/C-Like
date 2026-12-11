@@ -40,6 +40,7 @@
 #import std/list
 #import std/math
 #import std/thread
+#include "box3d_config.h"             // (first: Box3D's switches)
 #include "box3d/box3d.h"
 #include "box3d_all.c"
 
