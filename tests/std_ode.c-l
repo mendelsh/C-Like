@@ -1,0 +1,221 @@
+// strict
+// std/ode against answers known exactly: each method's order (a spring,
+// x'' = -x: the error at two step sizes), Verlet's energy staying bounded
+// on a long eccentric orbit where RK4's drifts, Yoshida's orbit closing,
+// rk45 holding its tolerance (exponential decay, a rotation, a
+// pendulum's exact period from the arithmetic-geometric mean) and
+// stopping at a blow-up, a thrown ball (Verlet exact under constant
+// gravity), float vectors, forget().
+#include <stdio.h>
+#import std/ode
+#import std/vec
+#import std/math
+
+typedef [double]vec.vec2 dvec2;
+typedef [double]vec.vec3 dvec3;
+
+struct Spring { double k; };
+
+void spring(Spring *s, double t, const double x[..], const double v[..], double a[..]) {
+    (void)t, (void)v;
+    for (size_t i = 0; i < a.len; i++) a[i] = -s.k * x[i];
+}
+
+// the same as y' = f(t, y): y = (x, v)
+void spring_y(Spring *s, double t, const dvec2 y[..], dvec2 dy[..]) {
+    (void)t;
+    for (size_t i = 0; i < y.len; i++) dy[i] = (dvec2){{y[i].y, -s.k * y[i].x}};
+}
+
+enum { EULER, VERLET, YOSHIDA, RK4 };
+
+// x(T) - cos(T) for the spring from x = 1, v = 0, in steps of dt
+double spring_error(int method, double dt, double T) {
+    Spring s = {1};
+    double[1] x = {1}, v = {0};
+    dvec2[1] y = {{{1, 0}}};
+    [double]ode.Work w = {};
+    defer w.free();
+    [dvec2]ode.Work wy = {};
+    defer wy.free();
+    size_t n = (size_t)(T / dt + 0.5);
+    for (size_t k = 0; k < n; k++) {
+        double t = k * dt;
+        if (method == EULER) ode.euler(&w, &s, spring, x, v, t, dt);
+        else if (method == VERLET) ode.verlet(&w, &s, spring, x, v, t, dt);
+        else if (method == YOSHIDA) ode.yoshida4(&w, &s, spring, x, v, t, dt);
+        else ode.rk4(&wy, &s, spring_y, y, t, dt);
+    }
+    double got = method == RK4 ? y[0].x : x[0];
+    return math.abs(got - math.cos(n * dt));
+}
+
+struct Sun { double gm; };
+
+void gravity(Sun *s, double t, const dvec2 x[..], const dvec2 v[..], dvec2 a[..]) {
+    (void)t, (void)v;
+    for (size_t i = 0; i < x.len; i++) {
+        double r = math.sqrt(x[i] @ x[i]);
+        a[i] = x[i] * (-s.gm / (r * r * r));
+    }
+}
+
+void gravity_y(Sun *s, double t, const dvec2 y[..], dvec2 dy[..]) {
+    (void)t;
+    // y: position, velocity, position, ...
+    for (size_t i = 0; i + 1 < y.len; i += 2) {
+        double r = math.sqrt(y[i] @ y[i]);
+        dy[i] = y[i + 1];
+        dy[i + 1] = y[i] * (-s.gm / (r * r * r));
+    }
+}
+
+double energy(dvec2 x, dvec2 v) {
+    return 0.5 * (v @ v) - 1 / math.sqrt(x @ x);
+}
+
+// the largest energy error in turns [from, to) of an orbit with e = 0.5
+// (a = 1, GM = 1: one turn is 2 pi), each turn in `steps` steps
+void orbit_energy(bool rk, size_t steps, size_t turns, double *early, double *late) {
+    Sun sun = {1};
+    dvec2[1] x = {{{0.5, 0}}}, v = {{{0, math.sqrt(3.0)}}};
+    dvec2[2] y = {x[0], v[0]};
+    double e0 = energy(x[0], v[0]), dt = 2 * math.PI_D / steps;
+    [dvec2]ode.Work w = {};
+    defer w.free();
+    *early = *late = 0;
+    for (size_t k = 0; k < steps * turns; k++) {
+        if (rk) ode.rk4(&w, &sun, gravity_y, y, k * dt, dt);
+        else ode.verlet(&w, &sun, gravity, x, v, k * dt, dt);
+        double de = math.abs((rk ? energy(y[0], y[1]) : energy(x[0], v[0])) - e0);
+        size_t turn = k / steps;
+        if (turn < 10 && de > *early) *early = de;
+        if (turn >= turns - 10 && de > *late) *late = de;
+    }
+}
+
+// x after one turn of the same orbit, Yoshida's way
+double yoshida_turn(size_t steps) {
+    Sun sun = {1};
+    dvec2[1] x = {{{0.5, 0}}}, v = {{{0, math.sqrt(3.0)}}};
+    double dt = 2 * math.PI_D / steps;
+    [dvec2]ode.Work w = {};
+    defer w.free();
+    for (size_t k = 0; k < steps; k++) ode.yoshida4(&w, &sun, gravity, x, v, k * dt, dt);
+    dvec2 d = x[0] - (dvec2){{0.5, 0}};
+    return math.sqrt(d @ d);
+}
+
+struct Rate { double r; };
+
+void decay(Rate *c, double t, const double y[..], double dy[..]) {
+    (void)t;
+    for (size_t i = 0; i < y.len; i++) dy[i] = -c.r * y[i];
+}
+
+void spin(Rate *c, double t, const dvec3 y[..], dvec3 dy[..]) {
+    (void)t;
+    dvec3 w = {{0, 0, c.r}};
+    for (size_t i = 0; i < y.len; i++) dy[i] = vec.cross(w, y[i]);
+}
+
+void pendulum(Rate *c, double t, const dvec2 y[..], dvec2 dy[..]) {
+    (void)t;
+    for (size_t i = 0; i < y.len; i++) dy[i] = (dvec2){{y[i].y, -c.r * math.sin(y[i].x)}};
+}
+
+void blow_up(Rate *c, double t, const double y[..], double dy[..]) {
+    (void)t;
+    for (size_t i = 0; i < y.len; i++) dy[i] = c.r * y[i] * y[i];
+}
+
+struct Field { float g; };
+
+void fall(Field *f, float t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec3 a[..]) {
+    (void)t, (void)x, (void)v;
+    for (size_t i = 0; i < a.len; i++) a[i] = (vec.vec3){{0, -f.g, 0}};
+}
+
+int round_log2(double r) {
+    return (int)math.round(math.log2(r));
+}
+
+int main(void) {
+    // orders: the error at dt and dt / 2
+    const char *names[] = {"euler", "verlet", "yoshida4", "rk4"};
+    for (int m = EULER; m <= RK4; m++) {
+        double e1 = spring_error(m, 0.02, 10), e2 = spring_error(m, 0.01, 10);
+        printf("%s: order %d\n", names[m], round_log2(e1 / e2));
+    }
+
+    // energy over 1000 turns of an orbit, 200 steps a turn
+    double early, late;
+    orbit_energy(false, 200, 1000, &early, &late);
+    printf("verlet energy bounded: %s (%s)\n", late < 2 * early ? "yes" : "no", early < 1e-2 ? "small" : "large");
+    orbit_energy(true, 200, 1000, &early, &late);
+    printf("rk4 energy drifts: %s\n", late > 20 * early ? "yes" : "no");
+    // (e = 0.5 is hard near the sun: 3e-4 off at 200 steps a turn, 16
+    // times less at 400)
+    printf("yoshida4 orbit: order %d\n", round_log2(yoshida_turn(200) / yoshida_turn(400)));
+
+    // rk45: e^-t, in two calls (the step size kept between them)
+    Rate one = {1};
+    double[1] y = {1};
+    [double]ode.Work w = {};
+    defer w.free();
+    bool ok = ode.rk45(&w, &one, decay, y, 0.0, 2.5, 1e-8, 1e-12) && ode.rk45(&w, &one, decay, y, 2.5, 5.0, 1e-8, 1e-12);
+    double rel = math.abs(y[0] - math.exp(-5.0)) / math.exp(-5.0);
+    printf("rk45 decay: %s %s, %s steps\n", ok ? "ok" : "failed", rel < 1e-6 ? "within" : "outside",
+           w.steps < 200 ? "few" : "many");
+
+    // a turn of a rotation (vectors): back where it began
+    dvec3[2] r = {{{1, 0, 0}}, {{0, 2, 1}}};
+    [dvec3]ode.Work wr = {};
+    defer wr.free();
+    ok = ode.rk45(&wr, &one, spin, r, 0.0, 2 * math.PI_D, 1e-10, 1e-12);
+    dvec3 d0 = r[0] - (dvec3){{1, 0, 0}}, d1 = r[1] - (dvec3){{0, 2, 1}};
+    printf("rk45 rotation: %s %s\n", ok ? "ok" : "failed", d0 @ d0 + d1 @ d1 < 1e-14 ? "closes" : "off");
+
+    // a pendulum let go at 2 rad: its period is 2 pi / agm(1, cos(1))
+    double a = 1, b = math.cos(1.0);
+    for (int i = 0; i < 10; i++) {
+        double m = (a + b) / 2;
+        b = math.sqrt(a * b);
+        a = m;
+    }
+    double period = 2 * math.PI_D / a;
+    dvec2[1] p = {{{2, 0}}};
+    [dvec2]ode.Work wp = {};
+    defer wp.free();
+    ok = ode.rk45(&wp, &one, pendulum, p, 0.0, period, 1e-10, 1e-12);
+    printf("pendulum period %.6f: %s %s\n", period, ok ? "ok" : "failed",
+           math.abs(p[0].x - 2) < 1e-7 && math.abs(p[0].y) < 1e-7 ? "back at 2 rad" : "off");
+
+    // y' = y^2 from y = 1 is 1 / (1 - t): no way past t = 1
+    double[1] q = {1};
+    [double]ode.Work wq = {};
+    defer wq.free();
+    ok = ode.rk45(&wq, &one, blow_up, q, 0.0, 2.0);
+    printf("blow-up: %s, stopped near t = 1: %s\n", ok ? "went past" : "stopped",
+           math.abs(wq.t - 1) < 1e-3 ? "yes" : "no");
+
+    // a thrown ball, float vectors: Verlet is exact under constant
+    // gravity; Euler is not (1 s in 100 steps)
+    Field earth = {9.81f};
+    vec.vec3[1] x = {{{0, 0, 0}}}, v = {{{3, 10, 0}}}, xe = {{{0, 0, 0}}}, ve = {{{3, 10, 0}}};
+    [vec.vec3]ode.Work wb = {}, we = {};
+    defer wb.free();
+    defer we.free();
+    for (int k = 0; k < 100; k++) {
+        ode.verlet(&wb, &earth, fall, x, v, k * 0.01f, 0.01f);
+        ode.euler(&we, &earth, fall, xe, ve, k * 0.01f, 0.01f);
+    }
+    printf("ball: verlet %.3f %.3f (exact 3.000 5.095), euler %.3f, calls %zu %zu\n", x[0].x, x[0].y, xe[0].y,
+           wb.evals, we.evals);
+    // moved by hand: forget, and Verlet asks for a again
+    x[0] = (vec.vec3){{0, 0, 0}};
+    wb.forget();
+    ode.verlet(&wb, &earth, fall, x, v, 1.0f, 0.01f);
+    printf("after forget: %zu calls\n", wb.evals);
+    return 0;
+}

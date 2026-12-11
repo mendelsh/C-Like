@@ -27,6 +27,7 @@ All examples build and run (`docs/check.sh`).
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
+| [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
 ## list
@@ -558,6 +559,54 @@ int main(void) {
 ```
 ```output
 42 9 3 0 1 0
+```
+
+## ode
+
+Stepping a system through time, for any number of bodies: the state is
+arrays you own (positions, velocities), their items `float`, `double` or a
+`vec` vector. Your function fills the accelerations (or the rates of
+change) for the whole array at once; `c` is anything it needs. One
+`ode.Work` per system keeps scratch arrays between steps (`w.forget()`
+after you move a body yourself).
+
+| function | for | your function's calls a step | error | use |
+|---|---|---|---|---|
+| `ode.euler(&w, c, f, x, v, t, dt)` | motion | 1 | ~dt | the cheapest; games |
+| `ode.verlet(...)` | motion | 1 | ~dt² | energy kept over long runs: orbits, molecules, games |
+| `ode.yoshida4(...)` | motion | 3 | ~dt⁴ | accurate orbits |
+| `ode.rk4(&w, c, f, y, t, dt)` | `y' = f(t, y)` | 4 | ~dt⁴ | accurate, fixed step |
+| `ode.rk45(&w, c, f, y, t, t_to, rtol, atol)` | `y' = f(t, y)` | ~6 | held under rtol, atol | science: steps picked, error stated; false if it can't (a blow-up) |
+
+Motion: `void f(C *c, S t, const V x[..], const V v[..], V a[..])`;
+`y' = f`: `void f(C *c, S t, const V y[..], V dy[..])` (S: the type of t
+and dt).
+
+```c
+#include <stdio.h>
+#import std/ode
+#import std/math
+
+struct Spring { double k; };
+
+// the accelerations at x: each body pulled back to 0
+void pull(Spring *s, double t, const double x[..], const double v[..], double a[..]) {
+    for (size_t i = 0; i < a.len; i++) a[i] = -s.k * x[i];
+}
+
+int main(void) {
+    Spring s = {4};                          // x'' = -4 x: x = x0 cos(2 t)
+    double[] x = {1, 2}, v = {0, 0};
+    [double]ode.Work w = {};
+    defer w.free();
+    double dt = 0.001;
+    for (int k = 0; k < 1000; k++) ode.verlet(&w, &s, pull, x, v, k * dt, dt);
+    printf("%.4f %.4f (exact %.4f), %zu calls\n", x[0], x[1], math.cos(2.0), w.evals);
+    return 0;
+}
+```
+```output
+-0.4161 -0.8323 (exact -0.4161), 1001 calls
 ```
 
 ## crypto

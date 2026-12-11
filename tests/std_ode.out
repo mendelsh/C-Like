@@ -1,0 +1,13 @@
+euler: order 1
+verlet: order 2
+yoshida4: order 4
+rk4: order 4
+verlet energy bounded: yes (small)
+rk4 energy drifts: yes
+yoshida4 orbit: order 4
+rk45 decay: ok within, few steps
+rk45 rotation: ok closes
+pendulum period 8.349753: ok back at 2 rad
+blow-up: stopped, stopped near t = 1: yes
+ball: verlet 3.000 5.095 (exact 3.000 5.095), euler 5.046, calls 101 100
+after forget: 103 calls

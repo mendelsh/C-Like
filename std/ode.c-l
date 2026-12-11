@@ -1,0 +1,305 @@
+// std/ode: stepping a system through time (ordinary differential
+// equations): motion (x' = v, v' = a) and any y' = f(t, y). Each
+// function is generic over the number type and the state's item type:
+// float, double, or a std/vec vector of them (vec.vec3, [double]vec.vec3),
+// and the state is arrays you own (positions in one, velocities in
+// another: any number of bodies, a CPU loop the C compiler vectorizes).
+//
+//     #import std/ode
+//
+//     // your function: the accelerations a of the bodies at x (and v)
+//     void fall(World *w, double t, const vec.vec3 x[..], const vec.vec3 v[..], vec.vec3 a[..]) {
+//         for (size_t i = 0; i < a.len; i++) a[i] = (vec.vec3){{0, -w.g, 0}};
+//     }
+//
+//     [vec.vec3]ode.Work wk = {};              // one per system (scratch, kept)
+//     defer wk.free();
+//     ode.verlet(&wk, &world, fall, x, v, t, dt);   // one step: t to t + dt
+//
+// Which one (n: the function's calls a step; the error after a time T,
+// with steps of dt):
+//
+//     motion, x' = v, v' = a(t, x, v): the function fills a
+//     euler      n 1  error ~ dt     semi-implicit (symplectic) Euler:
+//                                    the cheapest; games (with a fixed dt)
+//     verlet     n 1  error ~ dt^2   velocity Verlet: energy stays close
+//                                    over long runs (orbits, molecules,
+//                                    games); the usual choice
+//     yoshida4   n 3  error ~ dt^4   Yoshida's 4th order (three Verlet
+//                                    steps): accurate orbits
+//
+//     any y' = f(t, y): the function fills dy (y's rate of change)
+//     rk4        n 4  error ~ dt^4   classic Runge-Kutta: accurate, fixed dt
+//     rk45       n ~6 its error      Dormand-Prince 5(4): goes from t to
+//                     held to a      t_to in steps it picks, each one's
+//                     tolerance      error estimated and kept under
+//                                    rtol (relative) and atol (absolute)
+//
+// Verlet and Yoshida keep energy (they are symplectic) when a depends on
+// x only: an orbit keeps its shape for millions of steps, where RK4's
+// slowly drifts (good per step, not over a long run). With forces that
+// read v (drag) they still work, at v half a step old. A step size is
+// yours to choose: an orbit needs ~100+ steps a turn; dt is fixed for
+// games (the same result each run, at any frame rate). rk45 is for
+// accuracy you can state; it isn't the fastest for a game.
+//
+// Your function: void f(C *c, S t, const V x[..], const V v[..], V a[..])
+// for motion, void f(C *c, S t, const V y[..], V dy[..]) for y' = f; c:
+// anything it needs (your world; a pointer), S: t's type (as t and dt
+// are given), V: the items' type. It is called once for the whole array,
+// so it may use what it likes (threads, gpu.run, a tree for N-body).
+//
+// Work: a system's scratch arrays, kept between steps: verlet keeps the
+// last accelerations (its one call a step), rk45 its next step size. One
+// Work per system and function; wk.forget() after you change the state
+// yourself (move a body, add one): the next step starts afresh. Counts:
+// wk.evals (your function's calls), wk.steps and wk.rejected (rk45's
+// steps, and the ones it redid smaller).
+#module ode
+
+#import std/list
+#import std/type
+#import std/vec
+#import std/math
+
+[V] struct Work {
+    [V]list.List buf;            // the scratch arrays, one after another
+    size_t n;                    // the state's length they are for
+    bool have_a;                 // verlet: the first array is a at x
+    double h;                    // rk45: the step it tries next (0: it picks)
+    double t;                    // rk45: where it got (t_to, or where it stopped)
+    size_t evals, steps, rejected;
+};
+
+[V] void free([V]Work *w) {
+    w.buf.free();
+    w.n = 0;
+    w.have_a = false;
+    w.h = w.t = 0;
+    w.evals = w.steps = w.rejected = 0;
+}
+
+// The next step starts afresh (the state changed outside the steps).
+[V] void forget([V]Work *w) {
+    w.have_a = false;
+    w.h = 0;
+}
+
+static {
+
+    // w's buffer as k arrays of n items (one after another); new ones (or
+    // another n): what verlet kept is gone.
+    [V] V[..] arrays([V]Work *w, size_t n, size_t k) {
+        if (n != w.n) {
+            w.n = n;
+            w.have_a = false;
+            w.h = 0;
+        }
+        if (w.buf.len < n * k) w.buf.resize(n * k);
+        return w.buf[0..n * k];
+    }
+
+    // The sum of (e / (atol + rtol * max(|y|, |y1|)))^2 over e's numbers
+    // (one, or a vector's), and how many numbers that was.
+    [V, S] double scaled_sq(V e, V y, V y1, S atol, S rtol, size_t *count) {
+        if (type.kind(e, double)) {
+            double s = atol + rtol * math.max(math.abs(y), math.abs(y1));
+            *count += 1;
+            return (e / s) * (e / s);
+        } else if (type.kind(e, float)) {
+            double s = atol + rtol * math.max(math.abs((double)y), math.abs((double)y1));
+            *count += 1;
+            return ((double)e / s) * ((double)e / s);
+        } else {
+            V s = vec.max(vec.abs(y), vec.abs(y1)) * rtol + atol;
+            V q = e / s;
+            *count += sizeof(V) / sizeof(q[0]);
+            return (double)(q @ q);
+        }
+    }
+
+    // Verlet's step (kick, drift, kick), a at x on entry and on leaving.
+    [V, S, C] void kdk([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..], V v[..],
+                       V a[..], S t, S dt) {
+        S half = dt / 2;
+        for (size_t i = 0; i < x.len; i++) {
+            v[i] += a[i] * half;
+            x[i] += v[i] * dt;
+        }
+        const V xs[..] = x, vs[..] = v;
+        f(c, t + dt, xs, vs, a);
+        w.evals++;
+        for (size_t i = 0; i < x.len; i++) v[i] += a[i] * half;
+    }
+
+    // Verlet's a at x, if it has none.
+    [V, S, C] V[..] verlet_start([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..],
+                                 V v[..], S t) {
+        V a[..] = arrays(w, x.len, 1);
+        if (!w.have_a) {
+            const V xs[..] = x, vs[..] = v;
+            f(c, t, xs, vs, a);
+            w.evals++;
+            w.have_a = true;
+        }
+        return a;
+    }
+
+}
+
+// Motion, one step from t to t + dt: semi-implicit Euler (a at x and v,
+// then v, then x with the new v). x and v: the same length.
+[V, S, C] void euler([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..], V v[..], S t,
+                     S dt) {
+    V a[..] = arrays(w, x.len, 1);
+    const V xs[..] = x, vs[..] = v;
+    f(c, t, xs, vs, a);
+    w.evals++;
+    w.have_a = false;                    // (a is at the old x)
+    for (size_t i = 0; i < x.len; i++) {
+        v[i] += a[i] * dt;
+        x[i] += v[i] * dt;
+    }
+}
+
+// Motion, one step from t to t + dt: velocity Verlet (one call of f a
+// step: the accelerations at the new x are kept for the next).
+[V, S, C] void verlet([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..], V v[..], S t,
+                      S dt) {
+    V a[..] = verlet_start(w, c, f, x, v, t);
+    kdk(w, c, f, x, v, a, t, dt);
+}
+
+// Motion, one step from t to t + dt: Yoshida's 4th order, three Verlet
+// steps of dt * 1.35, dt * -1.70, dt * 1.35 (three calls of f).
+[V, S, C] void yoshida4([V]Work *w, C *c, void (*f)(C *, S, const V[..], const V[..], V[..]), V x[..], V v[..],
+                        S t, S dt) {
+    // w1 = 1 / (2 - 2^(1/3)), w0 = 1 - 2 w1
+    const double w1 = 1.3512071919596576340476878089715, w0 = -1.7024143839193152680953756179429;
+    V a[..] = verlet_start(w, c, f, x, v, t);
+    kdk(w, c, f, x, v, a, t, (S)(dt * w1));
+    kdk(w, c, f, x, v, a, (S)(t + dt * w1), (S)(dt * w0));
+    kdk(w, c, f, x, v, a, (S)(t + dt * (w1 + w0)), (S)(dt * w1));
+}
+
+// y' = f(t, y), one step from t to t + dt: classic Runge-Kutta (four
+// calls of f).
+[V, S, C] void rk4([V]Work *w, C *c, void (*f)(C *, S, const V[..], V[..]), V y[..], S t, S dt) {
+    size_t n = y.len;
+    V all[..] = arrays(w, n, 5);
+    V k1[..] = all[0..n], k2[..] = all[n..2 * n], k3[..] = all[2 * n..3 * n], k4[..] = all[3 * n..4 * n];
+    V tmp[..] = all[4 * n..5 * n];
+    const V ys[..] = y, ts[..] = tmp;
+    S half = dt / 2;
+    f(c, t, ys, k1);
+    for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k1[i] * half;
+    f(c, t + half, ts, k2);
+    for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k2[i] * half;
+    f(c, t + half, ts, k3);
+    for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k3[i] * dt;
+    f(c, t + dt, ts, k4);
+    w.evals += 4;
+    S sixth = dt / 6;
+    for (size_t i = 0; i < n; i++) y[i] += (k1[i] + (k2[i] + k3[i]) * 2 + k4[i]) * sixth;
+}
+
+// y' = f(t, y) from t to t_to (> t), in steps rk45 picks: Dormand-Prince
+// 5(4), each step's error estimated and kept under rtol and atol (for
+// each number: atol + rtol * |y|; the steps' errors add up over many).
+// true when y is at t_to; false if the steps got too small (the error
+// can't be held: a singularity, or a stiff system: wk.t is where it
+// stopped, y its state there). wk keeps the step size for the next call.
+[V, S, C] bool rk45([V]Work *w, C *c, void (*f)(C *, S, const V[..], V[..]), V y[..], S t, S t_to, S rtol = 1e-6,
+                    S atol = 1e-9) {
+    // Dormand and Prince's table (Hairer, Norsett, Wanner: Solving ODEs I)
+    const double a21 = 1.0 / 5;
+    const double a31 = 3.0 / 40, a32 = 9.0 / 40;
+    const double a41 = 44.0 / 45, a42 = -56.0 / 15, a43 = 32.0 / 9;
+    const double a51 = 19372.0 / 6561, a52 = -25360.0 / 2187, a53 = 64448.0 / 6561, a54 = -212.0 / 729;
+    const double a61 = 9017.0 / 3168, a62 = -355.0 / 33, a63 = 46732.0 / 5247, a64 = 49.0 / 176,
+                 a65 = -5103.0 / 18656;
+    const double b1 = 35.0 / 384, b3 = 500.0 / 1113, b4 = 125.0 / 192, b5 = -2187.0 / 6784, b6 = 11.0 / 84;
+    // the 5th order step less the 4th order one
+    const double e1 = 71.0 / 57600, e3 = -71.0 / 16695, e4 = 71.0 / 1920, e5 = -17253.0 / 339200,
+                 e6 = 22.0 / 525, e7 = -1.0 / 40;
+    size_t n = y.len;
+    V all[..] = arrays(w, n, 8);
+    V k1[..] = all[0..n], k2[..] = all[n..2 * n], k3[..] = all[2 * n..3 * n], k4[..] = all[3 * n..4 * n];
+    V k5[..] = all[4 * n..5 * n], k6[..] = all[5 * n..6 * n], k7[..] = all[6 * n..7 * n];
+    V tmp[..] = all[7 * n..8 * n];
+    const V ys[..] = y, ts[..] = tmp;
+    w.t = (double)t;
+    if (!(t_to > t)) return t_to == t;
+    f(c, t, ys, k1);
+    w.evals++;
+    double h = w.h;
+    if (h <= 0) {                        // a first guess: y's size over its rate's
+        size_t m = 0, m1 = 0;
+        double d0 = 0, d1 = 0;
+        for (size_t i = 0; i < n; i++) {
+            d0 += scaled_sq(y[i], y[i], y[i], atol, rtol, &m);
+            d1 += scaled_sq(k1[i], y[i], y[i], atol, rtol, &m1);
+        }
+        d0 = math.sqrt(d0 / (m ? m : 1));
+        d1 = math.sqrt(d1 / (m1 ? m1 : 1));
+        h = d0 < 1e-5 || d1 < 1e-5 ? 1e-6 : 0.01 * d0 / d1;
+    }
+    double at = (double)t, to = (double)t_to;
+    while (at < to) {
+        double step = h;
+        bool last = at + step >= to;
+        if (last) step = to - at;
+        S hs = (S)step;
+        for (size_t i = 0; i < n; i++) tmp[i] = y[i] + k1[i] * (S)(step * a21);
+        f(c, (S)(at + step / 5), ts, k2);
+        for (size_t i = 0; i < n; i++) tmp[i] = y[i] + (k1[i] * (S)a31 + k2[i] * (S)a32) * hs;
+        f(c, (S)(at + step * 3 / 10), ts, k3);
+        for (size_t i = 0; i < n; i++) tmp[i] = y[i] + (k1[i] * (S)a41 + k2[i] * (S)a42 + k3[i] * (S)a43) * hs;
+        f(c, (S)(at + step * 4 / 5), ts, k4);
+        for (size_t i = 0; i < n; i++) {
+            tmp[i] = y[i] + (k1[i] * (S)a51 + k2[i] * (S)a52 + k3[i] * (S)a53 + k4[i] * (S)a54) * hs;
+        }
+        f(c, (S)(at + step * 8 / 9), ts, k5);
+        for (size_t i = 0; i < n; i++) {
+            tmp[i] = y[i] + (k1[i] * (S)a61 + k2[i] * (S)a62 + k3[i] * (S)a63 + k4[i] * (S)a64 +
+                             k5[i] * (S)a65) * hs;
+        }
+        f(c, (S)(at + step), ts, k6);
+        for (size_t i = 0; i < n; i++) {
+            tmp[i] = y[i] + (k1[i] * (S)b1 + k3[i] * (S)b3 + k4[i] * (S)b4 + k5[i] * (S)b5 + k6[i] * (S)b6) * hs;
+        }
+        f(c, (S)(at + step), ts, k7);    // (at the new y: the next step's k1)
+        w.evals += 6;
+        size_t m = 0;
+        double sum = 0;
+        for (size_t i = 0; i < n; i++) {
+            V e = (k1[i] * (S)e1 + k3[i] * (S)e3 + k4[i] * (S)e4 + k5[i] * (S)e5 + k6[i] * (S)e6 +
+                   k7[i] * (S)e7) * hs;
+            sum += scaled_sq(e, y[i], tmp[i], atol, rtol, &m);
+        }
+        double err = math.sqrt(sum / (m ? m : 1));
+        // the next step: 0.9 (1 / err)^(1/5), between 0.2 and 5 times this one
+        double grow = err > 0 ? 0.9 * math.exp(-0.2 * math.log(err)) : 5;
+        if (grow > 5) grow = 5;
+        if (grow < 0.2) grow = 0.2;
+        if (err <= 1) {
+            for (size_t i = 0; i < n; i++) {
+                y[i] = tmp[i];
+                k1[i] = k7[i];
+            }
+            at = last ? to : at + step;
+            w.steps++;
+            if (!last || step >= h) h = step * grow;   // (a short last step: h kept)
+        } else {
+            w.rejected++;
+            h = step * (grow < 1 ? grow : 1);
+        }
+        w.t = at;
+        if (h < 1e-14 * (at < 0 ? -at : at > 1 ? at : 1)) {
+            w.h = 0;
+            return false;
+        }
+    }
+    w.h = h;
+    return true;
+}
