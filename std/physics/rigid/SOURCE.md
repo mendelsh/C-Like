@@ -107,3 +107,9 @@
   (`b3AABBV`, `b3OverlapV`, `b3UnionV`, `b3TestBoundsRayOverlap`) is space's (`space.BoxV`,
   `space.overlap_v`, `space.merge_simd`, `space.ray_overlaps`). `B3_ENABLE_VALIDATION`'s
   tree checks are `-DSTD_BVH_VALIDATE`. The tree's memory is std/mem's aligned memory.
+- The math (step 259) is std/vec's: `b3Vec3`, `b3Quat`, `b3Matrix3`, `b3Transform` are `vec.vec3`,
+  `vec.quat`, `vec.mat3`, `vec.transform`; `b3Add(a, b)` is `a + b`, `b3MulSV(s, v)` `s * v`,
+  `b3MulAdd(a, s, b)` `a + s * b`, `b3Dot` `a @ b`, `b3MulMV(m, v)` `m @ v`, `b3Cross` `vec.cross`,
+  `b3RotateVector` `vec.quat_rotate`, `b3TransformPoint` `vec.transform_point`, ... (std/vec took
+  Box3D's order of the arithmetic). Planes, segment distance, `b3Atan2`, `b3ComputeCosSin`,
+  inertia and the AABB helpers keep their b3 names in `math_functions.c-l` for now.

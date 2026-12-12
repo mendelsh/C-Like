@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/vec
 #import std/physics/space
 #import std/physics/space/bvh
 
@@ -149,7 +150,7 @@ typedef bool b3CustomFilterFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, void *con
 /// full contact manifold.
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool b3PreSolveFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, b3Pos point, b3Vec3 normal, void *context);
+typedef bool b3PreSolveFcn(b3ShapeId shapeIdA, b3ShapeId shapeIdB, b3Pos point, vec.vec3 normal, void *context);
 
 /// Prototype callback for overlap queries.
 /// Called for each shape found in the query.
@@ -177,7 +178,7 @@ typedef bool b3OverlapResultFcn(b3ShapeId shapeId, void *context);
 /// @return -1 to filter, 0 to terminate, fraction to clip the ray for closest hit, 1 to continue
 /// @see b3World_CastRay
 /// @ingroup world
-typedef float b3CastResultFcn(b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId,
+typedef float b3CastResultFcn(b3ShapeId shapeId, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId,
                                int triangleIndex, int childIndex, void *context);
 
 /// Optional world capacities that can be use to avoid run-time allocations. The biggest benefit of these it to avoid
@@ -204,7 +205,7 @@ typedef struct b3Capacity {
 /// @ingroup world
 typedef struct b3WorldDef {
     /// Gravity vector. Box3D has no up-vector defined.
-    b3Vec3 gravity;
+    vec.vec3 gravity;
 
     /// Restitution speed threshold, usually in m/s. Collisions above this
     /// speed have restitution applied (will bounce).
@@ -328,13 +329,13 @@ typedef struct b3BodyDef {
     b3Pos position;
 
     /// The initial world rotation of the body.
-    b3Quat rotation;
+    vec.quat rotation;
 
     /// The initial linear velocity of the body's origin. Usually in meters per second.
-    b3Vec3 linearVelocity;
+    vec.vec3 linearVelocity;
 
     /// The initial angular velocity of the body. Radians per second.
-    b3Vec3 angularVelocity;
+    vec.vec3 angularVelocity;
 
     /// Linear damping is used to reduce the linear velocity. The damping parameter
     /// can be larger than 1 but the damping effect becomes sensitive to the
@@ -471,7 +472,7 @@ typedef struct b3SurfaceMaterial {
 
     /// The tangent velocity for conveyor belts. This is local to the shape and will be projected
     /// onto the contact surface.
-    b3Vec3 tangentVelocity;
+    vec.vec3 tangentVelocity;
 
     /// User material identifier. This is passed with query results and to friction and restitution
     /// combining functions. It is not used internally.
@@ -697,10 +698,10 @@ typedef struct b3JointDef {
     b3BodyId bodyIdB;
 
     /// The first local joint frame
-    b3Transform localFrameA;
+    vec.transform localFrameA;
 
     /// The second local joint frame
-    b3Transform localFrameB;
+    vec.transform localFrameB;
 
     /// Force threshold for joint events
     float forceThreshold;
@@ -781,13 +782,13 @@ typedef struct b3MotorJointDef {
     b3JointDef base;
 
     /// The desired linear velocity
-    b3Vec3 linearVelocity;
+    vec.vec3 linearVelocity;
 
     /// The maximum motor force in newtons
     float maxVelocityForce;
 
     /// The desired angular velocity
-    b3Vec3 angularVelocity;
+    vec.vec3 angularVelocity;
 
     /// The maximum motor torque in newton-meters
     float maxVelocityTorque;
@@ -823,7 +824,7 @@ typedef struct b3MoverJointDef {
     b3JointDef base;
 
     /// The desired linear velocity
-    b3Vec3 linearVelocity;
+    vec.vec3 linearVelocity;
 
     /// The maximum motor force in newtons.
     float maxForce;
@@ -841,7 +842,7 @@ typedef struct b3PogoJointDef {
     b3JointDef base;
 
     /// Normal vector at the contact
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The spring stiffness Hertz, cycles per second
     float hertz;
@@ -1038,7 +1039,7 @@ typedef struct b3SphericalJointDef {
     float dampingRatio;
 
     /// Target spring rotation, joint frame B relative to joint frame A.
-    b3Quat targetRotation;
+    vec.quat targetRotation;
 
     /// A flag to enable the cone limit. The cone is centered on the frameA z-axis.
     bool enableConeLimit;
@@ -1062,7 +1063,7 @@ typedef struct b3SphericalJointDef {
     float maxMotorTorque;
 
     /// The desired motor angular velocity in joint frame A in radians per second.
-    b3Vec3 motorVelocity;
+    vec.vec3 motorVelocity;
 } b3SphericalJointDef;
 
 /// Use this to initialize your joint definition.
@@ -1076,7 +1077,7 @@ typedef struct b3TireJointDef {
     b3JointDef base;
 
     /// The contact normal.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The wheel radius.
     float radius;
@@ -1372,7 +1373,7 @@ typedef struct b3ContactHitEvent {
     b3Pos point;
 
     /// Normal vector pointing from shape A to shape B
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The speed the shapes are approaching. Always positive. Typically in meters per second.
     float approachSpeed;
@@ -1536,7 +1537,7 @@ typedef struct b3RayResult {
     b3Pos point;
 
     /// The world normal of the shape surface at the hit point.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The user material id at the hit point. This can be per triangle
     /// if the shape is a mesh, height-field, or compound with child mesh.
@@ -1565,7 +1566,7 @@ typedef struct b3RayResult {
 /// A shape proxy is used by the GJK algorithm. It can represent a convex shape.
 typedef struct b3ShapeProxy {
     /// The point cloud.
-    const b3Vec3 *points;
+    const vec.vec3 *points;
 
     /// The number of points. Do not exceed B3_MAX_SHAPE_CAST_POINTS.
     int count;
@@ -1582,7 +1583,7 @@ typedef struct b3ShapeCastInput {
     b3ShapeProxy proxy;
 
     /// The translation of the shape cast.
-    b3Vec3 translation;
+    vec.vec3 translation;
 
     /// The maximum fraction of the translation to consider, typically 1.
     float max_fraction;
@@ -1601,10 +1602,10 @@ typedef space.BoxCast b3BoxCastInput;
 /// Low level ray cast or shape-cast output data.
 typedef struct b3CastOutput {
     /// The surface normal at the hit point.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The surface hit point.
-    b3Vec3 point;
+    vec.vec3 point;
 
     /// The fraction of the input translation at collision.
     float fraction;
@@ -1639,7 +1640,7 @@ typedef struct b3BodyCastResult {
     b3Pos point;
 
     /// The world normal vector on the shape surface.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The fraction along the ray hit.
     /// hit point = origin + fraction * translation
@@ -1684,8 +1685,8 @@ const b3SimplexCache b3_emptyDistanceCache = B3_ZERO_INIT;
 typedef struct b3ShapeCastPairInput {
     b3ShapeProxy proxyA;   ///< The proxy for shape A
     b3ShapeProxy proxyB;   ///< The proxy for shape B
-    b3Transform transform; ///< Transform of shape B in shape A's frame, the relative pose B in A
-    b3Vec3 translationB;   ///< The translation of shape B, in A's frame
+    vec.transform transform; ///< Transform of shape B in shape A's frame, the relative pose B in A
+    vec.vec3 translationB;   ///< The translation of shape B, in A's frame
     float max_fraction;     ///< The fraction of the translation to consider, typically 1
     bool canEncroach;      ///< Allows shapes with a radius to move slightly closer if already touching
 } b3ShapeCastPairInput;
@@ -1701,7 +1702,7 @@ typedef struct b3DistanceInput {
     /// Transform of shape B in shape A's frame, the relative pose B in A
     /// (b3InvMulWorldTransforms( worldA, worldB )). The query is origin independent and runs in
     /// frame A.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Should the proxy radius be considered?
     bool useRadii;
@@ -1709,9 +1710,9 @@ typedef struct b3DistanceInput {
 
 /// Output for b3ShapeDistance
 typedef struct b3DistanceOutput {
-    b3Vec3 pointA;    ///< Closest point on shapeA, in shape A's frame
-    b3Vec3 pointB;    ///< Closest point on shapeB, in shape A's frame
-    b3Vec3 normal;    ///< A to B normal in shape A's frame. Invalid if distance is zero.
+    vec.vec3 pointA;    ///< Closest point on shapeA, in shape A's frame
+    vec.vec3 pointB;    ///< Closest point on shapeB, in shape A's frame
+    vec.vec3 normal;    ///< A to B normal in shape A's frame. Invalid if distance is zero.
     float distance;   ///< The final distance, zero if overlapped
     int iterations;   ///< Number of GJK iterations used
     int simplexCount; ///< The number of simplexes stored in the simplex array
@@ -1719,9 +1720,9 @@ typedef struct b3DistanceOutput {
 
 /// Simplex vertex for debugging the GJK algorithm
 typedef struct b3SimplexVertex {
-    b3Vec3 wA;  ///< support point in proxyA
-    b3Vec3 wB;  ///< support point in proxyB
-    b3Vec3 w;   ///< wB - wA
+    vec.vec3 wA;  ///< support point in proxyA
+    vec.vec3 wB;  ///< support point in proxyB
+    vec.vec3 w;   ///< wB - wA
     float a;    ///< barycentric coordinates
     int indexA; ///< wA index
     int indexB; ///< wB index
@@ -1737,11 +1738,11 @@ typedef struct b3Simplex {
 /// to the body origin, which may not coincide with the center of mass. However, to support dynamics
 /// we must interpolate the center of mass position.
 typedef struct b3Sweep {
-    b3Vec3 localCenter; ///< Local center of mass position
-    b3Vec3 c1;          ///< Starting center of mass world position
-    b3Vec3 c2;          ///< Ending center of mass world position
-    b3Quat q1;          ///< Starting world rotation
-    b3Quat q2;          ///< Ending world rotation
+    vec.vec3 localCenter; ///< Local center of mass position
+    vec.vec3 c1;          ///< Starting center of mass world position
+    vec.vec3 c2;          ///< Ending center of mass world position
+    vec.quat q1;          ///< Starting world rotation
+    vec.quat q2;          ///< Ending world rotation
 } b3Sweep;
 
 /// Time of impact input
@@ -1768,10 +1769,10 @@ typedef struct b3TOIOutput {
     b3TOIState state;
 
     /// The hit point. A shared point if overlapped.
-    b3Vec3 point;
+    vec.vec3 point;
 
     /// The hit normal. Zero if overlapped.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The sweep time of the collision. 0 if overlapped.
     float fraction;
@@ -1810,7 +1811,7 @@ typedef struct b3PlaneResult {
     b3Plane plane;
 
     /// Closest point on the shape. May not be unique.
-    b3Vec3 point;
+    vec.vec3 point;
 
     /// The index of the mesh or height field triangle hit.
     int triangleIndex;
@@ -1844,7 +1845,7 @@ typedef struct b3CollisionPlane {
 /// Result returned by b3SolvePlanes.
 typedef struct b3PlaneSolverResult {
     /// The final relative translation.
-    b3Vec3 delta;
+    vec.vec3 delta;
 
     /// The number of iterations used by the plane solver. For diagnostics.
     int iterationCount;
@@ -1865,7 +1866,7 @@ typedef struct b3BodyTOIResult {
     b3Pos point;
 
     /// The hit normal. Points from the body to the mover.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The sweep time of the collision. Returns 1 for a miss.
     float fraction;
@@ -1898,10 +1899,10 @@ typedef struct b3MassData {
     float mass;
 
     /// The local center of mass position.
-    b3Vec3 center;
+    vec.vec3 center;
 
     /// The inertia tensor about the shape center of mass.
-    b3Matrix3 inertia;
+    vec.mat3 inertia;
 } b3MassData;
 
 /**
@@ -1913,7 +1914,7 @@ typedef struct b3MassData {
 /// A solid sphere
 typedef struct b3Sphere {
     /// The local center
-    b3Vec3 center;
+    vec.vec3 center;
 
     /// The radius
     float radius;
@@ -1930,10 +1931,10 @@ typedef struct b3Sphere {
 /// A solid capsule can be viewed as two hemispheres connected by a cylinder.
 typedef struct b3Capsule {
     /// Local center of the first hemisphere
-    b3Vec3 center1;
+    vec.vec3 center1;
 
     /// Local center of the second hemisphere
-    b3Vec3 center2;
+    vec.vec3 center2;
 
     /// The radius of the hemispheres
     float radius;
@@ -2002,10 +2003,10 @@ typedef struct b3HullData {
     float innerRadius;
 
     /// The local centroid.
-    b3Vec3 center;
+    vec.vec3 center;
 
     /// The inertia tensor about the centroid.
-    b3Matrix3 centralInertia;
+    vec.mat3 centralInertia;
 
     /// The vertex count.
     int32_t vertexCount;
@@ -2054,7 +2055,7 @@ typedef struct b3BoxHull {
     /// The embedded hull. So the offsets index into the arrays that follow.
     b3HullData base;
     b3HullVertex boxVertices[8]; ///< Box vertices.
-    b3Vec3 boxPoints[8];         ///< Box points.
+    vec.vec3 boxPoints[8];         ///< Box points.
     b3HullHalfEdge boxEdges[24]; ///< Box half-edges.
     b3Plane boxPlanes[6];        ///< Box face planes.
     b3HullFace boxFaces[6];      ///< Box faces.
@@ -2080,7 +2081,7 @@ typedef struct b3BoxHull {
 /// are held to this data in b3MeshData. So all this data can be temporary.
 typedef struct b3MeshDef {
     /// Triangle vertices.
-    b3Vec3 *vertices;
+    vec.vec3 *vertices;
 
     /// Stride between vertices. Use 0 for contiguous vertices.
     size_t stride;
@@ -2158,7 +2159,7 @@ typedef enum b3MeshVertexFlags {
 /// A mesh BVH node.
 typedef struct b3MeshNode {
     /// The lower bound of the node AABB. Strategic placement for SIMD.
-    b3Vec3 lo;
+    vec.vec3 lo;
 
     /// Anonymous union.
     union {
@@ -2181,7 +2182,7 @@ typedef struct b3MeshNode {
     } data;
 
     /// The upper bound of the node AABB.  Strategic placement for SIMD.
-    b3Vec3 hi;
+    vec.vec3 hi;
 
     /// The index of the leaf triangles.
     uint32_t triangleOffset;
@@ -2256,7 +2257,7 @@ typedef struct b3Mesh {
 
     /// This scale may be non-uniform and have negative components. However,
     /// no component may be very small in magnitude.
-    b3Vec3 scale;
+    vec.vec3 scale;
 } b3Mesh;
 
 /**@}*/ // mesh
@@ -2279,7 +2280,7 @@ typedef struct b3HeightFieldDef {
     uint8_t *materialIndices;
 
     /// The height field scale. All components must be positive values.
-    b3Vec3 scale;
+    vec.vec3 scale;
 
     /// The number of grid lines along the x-axis.
     int countX;
@@ -2332,7 +2333,7 @@ typedef struct b3HeightFieldData {
     float heightScale;
 
     /// The overall scale.
-    b3Vec3 scale;
+    vec.vec3 scale;
 
     /// The number of grid columns along the local x-axis.
     int32_t columnCount;
@@ -2386,7 +2387,7 @@ typedef struct b3CompoundHullDef {
     const b3HullData *hull;
 
     /// Transform of the shared hull into compound local space.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Material properties.
     b3SurfaceMaterial material;
@@ -2398,10 +2399,10 @@ typedef struct b3CompoundMeshDef {
     const b3MeshData *meshData;
 
     /// Transform of the shared mesh into compound local space.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Local space non-uniform mesh scale. May have negative components.
-    b3Vec3 scale;
+    vec.vec3 scale;
 
     /// Material properties.
     /// This array must line up with the material indices on the triangles.
@@ -2532,7 +2533,7 @@ typedef struct b3CompoundHull {
     const b3HullData *hull;
 
     /// The transform of this hull instance.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Index to a shared material.
     uint16_t materialIndex;
@@ -2547,10 +2548,10 @@ typedef struct b3CompoundMesh {
     const b3MeshData *meshData;
 
     /// The transform of this mesh instance.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Non-uniform scale of this mesh instance.
-    b3Vec3 scale;
+    vec.vec3 scale;
 
     /// This is used to access the surface material from b3GetCompoundMaterials.
     /// Requires an extra level of indirection.
@@ -2584,7 +2585,7 @@ typedef struct b3ChildShape {
     };
 
     /// Transform of the shape into compound local space.
-    b3Transform transform;
+    vec.transform transform;
 
     /// Material indices. Index 0 is used for convex shapes.
     const uint16_t *materialIndices;
@@ -2617,10 +2618,10 @@ typedef bool b3CompoundQueryFcn(const b3CompoundData *compound, int childIndex, 
 /// the time step.
 typedef struct b3ManifoldPoint {
     /// Location of the contact point relative to the bodyA center of mass in world space.
-    b3Vec3 anchorA;
+    vec.vec3 anchorA;
 
     /// Location of the contact point relative to the bodyB center of mass in world space.
-    b3Vec3 anchorB;
+    vec.vec3 anchorB;
 
     /// The separation of the contact point, negative if penetrating
     float separation;
@@ -2666,16 +2667,16 @@ typedef struct b3Manifold {
     b3ManifoldPoint points[B3_MAX_MANIFOLD_POINTS];
 
     /// The unit normal vector in world space, points from shape A to shape B
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// Central friction angular impulse (applied about the normal). This is the result for the final internal sub-step.
     float twistImpulse;
 
     /// Central friction linear impulse. This is the result for the final internal sub-step.
-    b3Vec3 frictionImpulse;
+    vec.vec3 frictionImpulse;
 
     /// Rolling resistance angular impulse. This is the result for the final internal sub-step.
-    b3Vec3 rollingImpulse;
+    vec.vec3 rollingImpulse;
 
     /// The number of contact points, will be 0 to 4
     int pointCount;
@@ -2758,7 +2759,7 @@ typedef struct b3FeaturePair {
 /// A local manifold point and normal in frame A.
 typedef struct b3LocalManifoldPoint {
     /// Local point in frame A.
-    b3Vec3 point;
+    vec.vec3 point;
 
     /// The contact point separation. Negative for overlap.
     float separation;
@@ -2779,10 +2780,10 @@ typedef struct b3LocalManifoldPoint {
 /// A local manifold with no dynamic information. Used by b3Collide functions.
 typedef struct b3LocalManifold {
     /// Local normal in frame A.
-    b3Vec3 normal;
+    vec.vec3 normal;
 
     /// The triangle normal.
-    b3Vec3 triangleNormal;
+    vec.vec3 triangleNormal;
 
     /// The manifold points. From a point buffer.
     b3LocalManifoldPoint *points;
@@ -3028,7 +3029,7 @@ typedef struct b3DebugDraw {
     void (*DrawBoundsFcn)(b3AABB aabb, b3HexColor color, void *context);
 
     /// Draw an oriented box.
-    void (*DrawBoxFcn)(b3Vec3 extents, b3WorldTransform transform, b3HexColor color, void *context);
+    void (*DrawBoxFcn)(vec.vec3 extents, b3WorldTransform transform, b3HexColor color, void *context);
 
     /// Draw a string in world space
     void (*DrawStringFcn)(b3Pos p, const char *s, b3HexColor color, void *context);
@@ -3154,7 +3155,7 @@ b3WorldDef b3DefaultWorldDef(void) {
 b3BodyDef b3DefaultBodyDef(void) {
     b3BodyDef def = {0};
     def.type = b3_staticBody;
-    def.rotation = b3Quat_identity;
+    def.rotation = vec.quat_identity();
     def.sleepThreshold = 0.05f * b3GetLengthUnitsPerMeter();
     def.safetyFactor = 0.5f;
     def.gravityScale = 1.0f;
@@ -3226,7 +3227,7 @@ static void empty_draw_bounds(b3AABB aabb, b3HexColor color, void *context) {
     (void)aabb; (void)color; (void)context;
 }
 
-static void empty_draw_box(b3Vec3 extents, b3WorldTransform transform, b3HexColor color, void *context) {
+static void empty_draw_box(vec.vec3 extents, b3WorldTransform transform, b3HexColor color, void *context) {
     (void)extents; (void)transform; (void)color; (void)context;
 }
 

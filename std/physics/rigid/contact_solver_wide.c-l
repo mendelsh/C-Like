@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/simd
 #import std/atomic
 
@@ -402,8 +404,8 @@ _Static_assert(offsetof(b3Manifold, twistImpulse) == offsetof(b3Manifold, normal
 _Static_assert(offsetof(b3Manifold, frictionImpulse) == offsetof(b3Manifold, normal) + 16, "manifold layout");
 _Static_assert(offsetof(b3Manifold, rollingImpulse) == offsetof(b3Manifold, normal) + 28, "manifold layout");
 _Static_assert(offsetof(b3Manifold, pointCount) == offsetof(b3Manifold, normal) + 40, "manifold layout");
-// (b3Matrix3 is std/vec's mat3: three columns of three floats, one after another)
-_Static_assert(sizeof(b3Vec3) == 12 && sizeof(b3Matrix3) == 36, "matrix layout");
+// (vec.mat3 is std/vec's mat3: three columns of three floats, one after another)
+_Static_assert(sizeof(vec.vec3) == 12 && sizeof(vec.mat3) == 36, "matrix layout");
 
 static const b3Contact zero_contact = {0};
 static const b3Manifold zero_manifold = {0};
@@ -511,9 +513,9 @@ static inline b3ContactConstraintWide *next_constraint_w(b3ContactConstraintWide
 // Per lane data for recycled contacts. The narrow phase deferred the separation update to here.
 // See b3UpdateRecycledManifolds. The math must match exactly for determinism.
 typedef struct b3RecycleLane {
-    b3Matrix3 matrixA;
-    b3Matrix3 matrixB;
-    b3Vec3 dc;
+    vec.mat3 matrixA;
+    vec.mat3 matrixB;
+    vec.vec3 dc;
 } b3RecycleLane;
 
 static inline simd.f32x4 gather_recycle_w(const b3RecycleLane *lanes, const float *first) {
@@ -596,10 +598,10 @@ static inline bool prepare_constraint_w(b3ContactConstraintWide *cv, b3Contact *
                 const b3BodySim *bodySimA = encodedA >= 0 ? sims + encodedA : staticSims - encodedA - 2;
                 const b3BodySim *bodySimB = encodedB >= 0 ? sims + encodedB : staticSims - encodedB - 2;
 
-                b3Quat dqA = b3MulQuat(bodySimA.transform.q, b3Conjugate(contact.cachedRotationA));
-                b3Quat dqB = b3MulQuat(bodySimB.transform.q, b3Conjugate(contact.cachedRotationB));
-                recycleLanes[lane].matrixA = b3MakeMatrixFromQuat(dqA);
-                recycleLanes[lane].matrixB = b3MakeMatrixFromQuat(dqB);
+                vec.quat dqA = vec.quat_mul(bodySimA.transform.q, vec.quat_conj(contact.cachedRotationA));
+                vec.quat dqB = vec.quat_mul(bodySimB.transform.q, vec.quat_conj(contact.cachedRotationB));
+                recycleLanes[lane].matrixA = vec.quat_mat3(dqA);
+                recycleLanes[lane].matrixB = vec.quat_mat3(dqB);
 
                 // Minimize round-off
                 recycleLanes[lane].dc = b3SubPos(bodySimB.center, bodySimA.center);
@@ -620,7 +622,7 @@ static inline bool prepare_constraint_w(b3ContactConstraintWide *cv, b3Contact *
             // When a body has a TOI event, we make the contact rigid by putting it slightly into the speculative band.
             uint32_t simFlags = simLanesA[lane].flags | simLanesB[lane].flags;
             separationFloors[lane] = (simFlags & b3_hadTimeOfImpact) != 0 ? B3_TOI_RIGID_SEPARATION : -FLT_MAX;
-            maxManifoldCount = b3MaxInt(maxManifoldCount, contact.manifoldCount);
+            maxManifoldCount = math.max(maxManifoldCount, contact.manifoldCount);
         } else {
             cv.indexA[lane] = 0;
             cv.indexB[lane] = 0;
@@ -719,7 +721,7 @@ static inline bool prepare_constraint_w(b3ContactConstraintWide *cv, b3Contact *
                 pointCounts[lane] = 0;
             }
 
-            pointCount = b3MaxInt(pointCount, pointCounts[lane]);
+            pointCount = math.max(pointCount, pointCounts[lane]);
         }
 
         B3_VALIDATE(0 <= pointCount && pointCount <= B3_MAX_MANIFOLD_POINTS);
@@ -971,7 +973,7 @@ void b3PrepareContacts_ConvexW4(b3SolverBlock block, b3StepContext *context) {
     // Loop over block
     while (wideIndex < endWideIndex) {
         int colorWideStart = spans[colorIndex].start;
-        int colorWideEndIndex = b3MinInt(spans[colorIndex + 1].start, endWideIndex);
+        int colorWideEndIndex = math.min(spans[colorIndex + 1].start, endWideIndex);
         int colorContactCount = spans[colorIndex].count;
         int *contactIds = spans[colorIndex].contacts;
 
@@ -1024,7 +1026,7 @@ void b3PrepareContacts_MeshWideW4(b3SolverBlock block, b3StepContext *context) {
 
     while (wideIndex < endWideIndex) {
         int colorWideStart = spans[colorIndex].start;
-        int colorWideEndIndex = b3MinInt(spans[colorIndex + 1].start, endWideIndex);
+        int colorWideEndIndex = math.min(spans[colorIndex + 1].start, endWideIndex);
         int colorContactCount = spans[colorIndex].count;
         b3ContactSpec *specs = spans[colorIndex].contacts;
 
@@ -1568,13 +1570,13 @@ static inline void store_impulses_w(b3SolverBlock block, b3StepContext *context,
 
                 float f1 = frictionImpulse1[lane];
                 float f2 = frictionImpulse2[lane];
-                m.frictionImpulse = (b3Vec3){
+                m.frictionImpulse = (vec.vec3){
                     f1 * tangent1X[lane] + f2 * tangent2X[lane],
                     f1 * tangent1Y[lane] + f2 * tangent2Y[lane],
                     f1 * tangent1Z[lane] + f2 * tangent2Z[lane],
                 };
                 m.twistImpulse = twistImpulse[lane];
-                m.rollingImpulse = (b3Vec3){
+                m.rollingImpulse = (vec.vec3){
                     rollingImpulseX[lane],
                     rollingImpulseY[lane],
                     rollingImpulseZ[lane],

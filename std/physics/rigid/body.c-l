@@ -7,6 +7,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space
 
 
@@ -140,14 +142,14 @@ typedef struct b3Body {
 //
 // 64 bytes
 typedef struct b3BodyState {
-    b3Vec3 linearVelocity; // 12
+    vec.vec3 linearVelocity; // 12
     float padding1;
 
-    b3Vec3 angularVelocity; // 12
+    vec.vec3 angularVelocity; // 12
     float padding2;
 
     // Using delta position reduces round-off error far from the origin
-    b3Vec3 deltaPosition; // 12
+    vec.vec3 deltaPosition; // 12
 
     // b3BodyFlags
     // Important flags: locking, dynamic
@@ -155,7 +157,7 @@ typedef struct b3BodyState {
 
     // Using delta rotation because I cannot access the full rotation on static bodies in
     // the solver and must use zero delta rotation for static bodies (c,s) = (1,0)
-    b3Quat deltaRotation; // 16
+    vec.quat deltaRotation; // 16
 } b3BodyState;
 
 // Identity body state, notice the deltaRotation is identity
@@ -176,27 +178,27 @@ typedef struct b3BodySim {
     uint32_t flags;
 
     float minExtent;
-    b3Vec3 maxExtent;
+    vec.vec3 maxExtent;
 
     // previous rotation and COM for TOI
-    b3Quat rotation0;
+    vec.quat rotation0;
     b3Pos center0;
 
     // location of center of mass relative to the body origin
-    b3Vec3 localCenter;
+    vec.vec3 localCenter;
 
-    b3Vec3 force;
-    b3Vec3 torque;
+    vec.vec3 force;
+    vec.vec3 torque;
 
     float invMass;
 
     // Local space inertia
-    b3Matrix3 inertia;
+    vec.mat3 inertia;
 
     // Rotational inertia about the center of mass. The world space inverse inertia tensor
     // must be updated whenever the body rotation is modified.
-    b3Matrix3 invInertiaLocal;
-    b3Matrix3 invInertiaWorld;
+    vec.mat3 invInertiaLocal;
+    vec.mat3 invInertiaWorld;
 
     float linearDamping;
     float angularDamping;
@@ -500,14 +502,14 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
     bodySim.center = def.position;
     bodySim.rotation0 = bodySim.transform.q;
     bodySim.center0 = bodySim.center;
-    bodySim.localCenter = b3Vec3_zero;
-    bodySim.force = b3Vec3_zero;
-    bodySim.torque = b3Vec3_zero;
+    bodySim.localCenter = (vec.vec3){0, 0, 0};
+    bodySim.force = (vec.vec3){0, 0, 0};
+    bodySim.torque = (vec.vec3){0, 0, 0};
     bodySim.invMass = 0.0f;
-    bodySim.inertia = b3Mat3_zero;
-    bodySim.invInertiaLocal = b3Mat3_zero;
+    bodySim.inertia = (vec.mat3){0};
+    bodySim.invInertiaLocal = (vec.mat3){0};
     bodySim.minExtent = B3_HUGE;
-    bodySim.maxExtent = b3Vec3_zero;
+    bodySim.maxExtent = (vec.vec3){0, 0, 0};
     bodySim.linearDamping = def.linearDamping;
     bodySim.angularDamping = def.angularDamping;
     bodySim.gravityScale = def.gravityScale;
@@ -524,8 +526,8 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
 
         *bodyState = (b3BodyState){0};
         bodyState.linearVelocity = def.linearVelocity;
-        bodyState.angularVelocity = def.fixedRotation ? b3Vec3_zero : def.angularVelocity;
-        bodyState.deltaRotation = b3Quat_identity;
+        bodyState.angularVelocity = def.fixedRotation ? (vec.vec3){0, 0, 0} : def.angularVelocity;
+        bodyState.deltaRotation = vec.quat_identity();
         bodyState.flags = bodySim.flags;
     }
 
@@ -730,7 +732,7 @@ b3AABB b3Body_ComputeAABB(b3BodyId bodyId) {
     b3Body *body = b3GetBodyFullId(world, bodyId);
     if (body.headShapeId == B3_NULL_INDEX) {
         b3WorldTransform transform = b3GetBodyTransform(world, body.id);
-        b3Vec3 p = b3ToVec3(transform.p);
+        vec.vec3 p = b3ToVec3(transform.p);
         return (b3AABB){ p, p };
     }
 
@@ -744,19 +746,19 @@ b3AABB b3Body_ComputeAABB(b3BodyId bodyId) {
     return aabb;
 }
 
-float b3Body_GetClosestPoint(b3BodyId bodyId, b3Vec3 *result, b3Vec3 target) {
+float b3Body_GetClosestPoint(b3BodyId bodyId, vec.vec3 *result, vec.vec3 target) {
     b3World *world = b3GetUnlockedWorld(bodyId.world0);
     if (world == NULL) {
-        *result = (b3Vec3){0};
+        *result = (vec.vec3){0};
         return 0.0f;
     }
 
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform worldTransform = b3GetBodyTransform(world, body.id);
-    b3Transform transform = b3ToRelativeTransform(worldTransform, b3Pos_zero);
+    vec.transform transform = b3ToRelativeTransform(worldTransform, b3Pos_zero);
 
     float closestDistance = FLT_MAX;
-    b3Vec3 closestPoint = transform.p;
+    vec.vec3 closestPoint = transform.p;
 
     b3DistanceInput input = {0};
     input.proxyA = (b3ShapeProxy){ &target, 1, 0.0f };
@@ -785,7 +787,7 @@ float b3Body_GetClosestPoint(b3BodyId bodyId, b3Vec3 *result, b3Vec3 target) {
     return closestDistance;
 }
 
-b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
+b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, vec.vec3 translation, b3QueryFilter filter,
                                  float max_fraction, b3WorldTransform bodyTransform) {
     b3World *world = b3GetUnlockedWorld(bodyId.world0);
     if (world == NULL) {
@@ -797,11 +799,11 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translatio
 
     // The consistent framing is to center on the ray origin.
     b3RayCastInput shapeInput = {0};
-    shapeInput.origin = b3Vec3_zero;
+    shapeInput.origin = (vec.vec3){0, 0, 0};
     shapeInput.translation = translation;
     shapeInput.max_fraction = max_fraction;
 
-    b3Transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
         if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
@@ -839,7 +841,7 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translatio
     return result;
 }
 
-b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
+b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapeProxy *proxy, vec.vec3 translation,
                                    b3QueryFilter filter, float max_fraction, bool canEncroach,
                                    b3WorldTransform bodyTransform) {
     b3World *world = b3GetUnlockedWorld(bodyId.world0);
@@ -850,7 +852,7 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapePr
     b3BodyCastResult result = {0};
     b3Body *body = b3GetBodyFullId(world, bodyId);
 
-    b3Transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
 
     b3ShapeCastInput shapeInput = {0};
     shapeInput.proxy = *proxy;
@@ -902,7 +904,7 @@ bool b3Body_OverlapShape(b3BodyId bodyId, b3Pos origin, const b3ShapeProxy *prox
     }
 
     b3Body *body = b3GetBodyFullId(world, bodyId);
-    b3Transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
         if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
@@ -932,7 +934,7 @@ int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int plan
     int resultCount = 0;
     b3Body *body = b3GetBodyFullId(world, bodyId);
 
-    b3Transform transform = b3ToRelativeTransform(bodyTransform, origin);
+    vec.transform transform = b3ToRelativeTransform(bodyTransform, origin);
 
     EACH_SHAPE(world, body, shape, {
         if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
@@ -961,7 +963,7 @@ int b3Body_CollideMover(b3BodyId bodyId, b3BodyPlaneResult *bodyPlanes, int plan
 }
 
 b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3Capsule *mover,
-                                          b3Vec3 moverTranslation, b3QueryFilter filter,
+                                          vec.vec3 moverTranslation, b3QueryFilter filter,
                                           b3WorldTransform bodyTransform1, b3WorldTransform bodyTransform2) {
     b3BodyTOIResult result = {0};
     result.fraction = 1.0f;
@@ -971,31 +973,31 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3
         return result;
     }
 
-    b3Transform xf1 = b3ToRelativeTransform(bodyTransform1, origin);
-    b3Transform xf2 = b3ToRelativeTransform(bodyTransform2, origin);
+    vec.transform xf1 = b3ToRelativeTransform(bodyTransform1, origin);
+    vec.transform xf2 = b3ToRelativeTransform(bodyTransform2, origin);
 
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *bodySim = b3GetBodySim(world, body);
-    b3Vec3 localCenter = bodySim.localCenter;
+    vec.vec3 localCenter = bodySim.localCenter;
 
-    b3Vec3 capsulePoints[2] = { mover.center1, mover.center2 };
+    vec.vec3 capsulePoints[2] = { mover.center1, mover.center2 };
     b3TOIInput input = {0};
     input.proxyB = (b3ShapeProxy){
         .points = capsulePoints,
         .count = 2,
         .radius = mover.radius,
     };
-    input.sweepA.c1 = b3TransformPoint(xf1, localCenter);
-    input.sweepA.c2 = b3TransformPoint(xf2, localCenter);
+    input.sweepA.c1 = vec.transform_point(xf1, localCenter);
+    input.sweepA.c2 = vec.transform_point(xf2, localCenter);
     input.sweepA.q1 = bodyTransform1.q;
     input.sweepA.q2 = bodyTransform2.q;
     input.sweepA.localCenter = localCenter;
 
-    input.sweepB.c1 = b3Vec3_zero;
+    input.sweepB.c1 = (vec.vec3){0, 0, 0};
     input.sweepB.c2 = moverTranslation;
-    input.sweepB.q1 = b3Quat_identity;
-    input.sweepB.q2 = b3Quat_identity;
-    input.sweepB.localCenter = b3Vec3_zero;
+    input.sweepB.q1 = vec.quat_identity();
+    input.sweepB.q2 = vec.quat_identity();
+    input.sweepB.localCenter = (vec.vec3){0, 0, 0};
 
     input.max_fraction = 1.0f;
 
@@ -1037,7 +1039,7 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3
 // ((I1 - I2)^2 + (I1 - I3)^2 + (I2 - I3)^2) / (I1^2 + I2^2 + I3^2)
 // https://en.wikipedia.org/wiki/Cauchy_stress_tensor#Stress_deviator_tensor
 static void update_isotropic_inertia(b3World *world, b3Body *body, b3BodySim *bodySim) {
-    b3Matrix3 inertia = bodySim.inertia;
+    vec.mat3 inertia = bodySim.inertia;
     float mean = (inertia[0].x + inertia[1].y + inertia[2].z) / 3.0f;
     float dx = inertia[0].x - mean;
     float dy = inertia[1].y - mean;
@@ -1068,12 +1070,12 @@ static void update_inverse_inertia(b3BodySim *bodySim) {
         // This call is faster than b3Invert
         bodySim.invInertiaLocal = b3InvertT(bodySim.inertia);
 
-        b3Matrix3 rotationMatrix = b3MakeMatrixFromQuat(bodySim.transform.q);
+        vec.mat3 rotationMatrix = vec.quat_mat3(bodySim.transform.q);
         bodySim.invInertiaWorld =
-            b3MulMM(b3MulMM(rotationMatrix, bodySim.invInertiaLocal), b3Transpose(rotationMatrix));
+            rotationMatrix @ bodySim.invInertiaLocal @ vec.transpose(rotationMatrix);
     } else {
-        bodySim.invInertiaLocal = b3Mat3_zero;
-        bodySim.invInertiaWorld = b3Mat3_zero;
+        bodySim.invInertiaLocal = (vec.mat3){0};
+        bodySim.invInertiaWorld = (vec.mat3){0};
     }
 }
 
@@ -1087,13 +1089,13 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
 
     // Compute mass data from shapes. Each shape has its own density.
     body.mass = 0.0f;
-    bodySim.inertia = b3Mat3_zero;
+    bodySim.inertia = (vec.mat3){0};
     bodySim.invMass = 0.0f;
-    bodySim.invInertiaLocal = b3Mat3_zero;
-    bodySim.invInertiaWorld = b3Mat3_zero;
-    bodySim.localCenter = b3Vec3_zero;
+    bodySim.invInertiaLocal = (vec.mat3){0};
+    bodySim.invInertiaWorld = (vec.mat3){0};
+    bodySim.localCenter = (vec.vec3){0, 0, 0};
     bodySim.minExtent = B3_HUGE;
-    bodySim.maxExtent = b3Vec3_zero;
+    bodySim.maxExtent = (vec.vec3){0, 0, 0};
 
     if (body.headShapeId == B3_NULL_INDEX) {
         return;
@@ -1107,9 +1109,9 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
         // Need extents for kinematic bodies for sleeping to work correctly.
         if (body.type == b3_kinematicBody) {
             EACH_SHAPE(world, body, s, {
-                b3ShapeExtent extent = b3ComputeShapeExtent(s, b3Vec3_zero);
-                bodySim.minExtent = b3MinFloat(bodySim.minExtent, extent.minExtent);
-                bodySim.maxExtent = b3Max(bodySim.maxExtent, extent.maxExtent);
+                b3ShapeExtent extent = b3ComputeShapeExtent(s, (vec.vec3){0, 0, 0});
+                bodySim.minExtent = math.min(bodySim.minExtent, extent.minExtent);
+                bodySim.maxExtent = vec.max(bodySim.maxExtent, extent.maxExtent);
             })
         }
 
@@ -1122,7 +1124,7 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
     defer b3StackFree(&world.stack, masses.ptr);
 
     // Accumulate mass over all shapes.
-    b3Vec3 localCenter = b3Vec3_zero;
+    vec.vec3 localCenter = (vec.vec3){0, 0, 0};
     int shapeIndex = 0;
     EACH_SHAPE(world, body, s, {
         if (s.density == 0.0f) {
@@ -1133,7 +1135,7 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
 
         b3MassData massData = b3ComputeShapeMass(s);
         body.mass += massData.mass;
-        localCenter = b3MulAdd(localCenter, massData.mass, massData.center);
+        localCenter = localCenter + massData.mass * massData.center;
 
         masses[shapeIndex] = massData;
         shapeIndex += 1;
@@ -1142,7 +1144,7 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
     // Compute center of mass.
     if (body.mass > 0.0f) {
         bodySim.invMass = 1.0f / body.mass;
-        localCenter = b3MulSV(bodySim.invMass, localCenter);
+        localCenter = bodySim.invMass * localCenter;
     }
 
     // Second loop to accumulate the rotational inertia about the center of mass
@@ -1153,9 +1155,9 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
         }
 
         // Shift to center of mass. This is safe because it can only increase.
-        b3Vec3 offset = b3Sub(localCenter, massData.center);
-        b3Matrix3 inertia = b3AddMM(massData.inertia, b3Steiner(massData.mass, offset));
-        bodySim.inertia = b3AddMM(bodySim.inertia, inertia);
+        vec.vec3 offset = localCenter - massData.center;
+        vec.mat3 inertia = massData.inertia + b3Steiner(massData.mass, offset);
+        bodySim.inertia = bodySim.inertia + inertia;
     }
 
     update_inverse_inertia(bodySim);
@@ -1169,15 +1171,15 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
     // Update center of mass velocity
     b3BodyState *state = b3GetBodyState(world, body);
     if (state != NULL) {
-        b3Vec3 deltaLinear = b3Cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
-        state.linearVelocity = b3Add(state.linearVelocity, deltaLinear);
+        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
+        state.linearVelocity = state.linearVelocity + deltaLinear;
     }
 
     // Compute body extents relative to center of mass
     EACH_SHAPE(world, body, s, {
         b3ShapeExtent extent = b3ComputeShapeExtent(s, localCenter);
-        bodySim.minExtent = b3MinFloat(bodySim.minExtent, extent.minExtent);
-        bodySim.maxExtent = b3Max(bodySim.maxExtent, extent.maxExtent);
+        bodySim.minExtent = math.min(bodySim.minExtent, extent.minExtent);
+        bodySim.maxExtent = vec.max(bodySim.maxExtent, extent.maxExtent);
     })
 
     // When the center of mass changes, any cached contact manifold becomes invalid.
@@ -1193,7 +1195,7 @@ b3Pos b3Body_GetPosition(b3BodyId bodyId) {
     return transform.p;
 }
 
-b3Quat b3Body_GetRotation(b3BodyId bodyId) {
+vec.quat b3Body_GetRotation(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
@@ -1206,35 +1208,35 @@ b3WorldTransform b3Body_GetTransform(b3BodyId bodyId) {
     return b3GetBodyTransformQuick(world, body);
 }
 
-b3Vec3 b3Body_GetLocalPoint(b3BodyId bodyId, b3Pos worldPoint) {
+vec.vec3 b3Body_GetLocalPoint(b3BodyId bodyId, b3Pos worldPoint) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
     return b3InvTransformWorldPoint(transform, worldPoint);
 }
 
-b3Pos b3Body_GetWorldPoint(b3BodyId bodyId, b3Vec3 localPoint) {
+b3Pos b3Body_GetWorldPoint(b3BodyId bodyId, vec.vec3 localPoint) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
     return b3TransformWorldPoint(transform, localPoint);
 }
 
-b3Vec3 b3Body_GetLocalVector(b3BodyId bodyId, b3Vec3 worldVector) {
+vec.vec3 b3Body_GetLocalVector(b3BodyId bodyId, vec.vec3 worldVector) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
-    return b3InvRotateVector(transform.q, worldVector);
+    return vec.quat_inv_rotate(transform.q, worldVector);
 }
 
-b3Vec3 b3Body_GetWorldVector(b3BodyId bodyId, b3Vec3 localVector) {
+vec.vec3 b3Body_GetWorldVector(b3BodyId bodyId, vec.vec3 localVector) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3WorldTransform transform = b3GetBodyTransformQuick(world, body);
-    return b3RotateVector(transform.q, localVector);
+    return vec.quat_rotate(transform.q, localVector);
 }
 
-void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, b3Quat rotation) {
+void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, vec.quat rotation) {
     B3_CHECK_INPUT(b3IsValidPosition(position));
     B3_CHECK_INPUT(b3IsValidQuat(rotation));
     B3_ASSERT(b3Body_IsValid(bodyId));
@@ -1250,9 +1252,9 @@ void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, b3Quat rotation) {
     bodySim.transform.q = rotation;
     bodySim.center = b3TransformWorldPoint(bodySim.transform, bodySim.localCenter);
 
-    b3Matrix3 rotationMatrix = b3MakeMatrixFromQuat(bodySim.transform.q);
+    vec.mat3 rotationMatrix = vec.quat_mat3(bodySim.transform.q);
     bodySim.invInertiaWorld =
-        b3MulMM(b3MulMM(rotationMatrix, bodySim.invInertiaLocal), b3Transpose(rotationMatrix));
+        rotationMatrix @ bodySim.invInertiaLocal @ vec.transpose(rotationMatrix);
 
     bodySim.rotation0 = bodySim.transform.q;
     bodySim.center0 = bodySim.center;
@@ -1279,27 +1281,27 @@ void b3Body_SetTransform(b3BodyId bodyId, b3Pos position, b3Quat rotation) {
     })
 }
 
-b3Vec3 b3Body_GetLinearVelocity(b3BodyId bodyId) {
+vec.vec3 b3Body_GetLinearVelocity(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodyState *state = b3GetBodyState(world, body);
     if (state != NULL) {
         return state.linearVelocity;
     }
-    return b3Vec3_zero;
+    return (vec.vec3){0, 0, 0};
 }
 
-b3Vec3 b3Body_GetAngularVelocity(b3BodyId bodyId) {
+vec.vec3 b3Body_GetAngularVelocity(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodyState *state = b3GetBodyState(world, body);
     if (state != NULL) {
         return state.angularVelocity;
     }
-    return b3Vec3_zero;
+    return (vec.vec3){0, 0, 0};
 }
 
-void b3Body_SetLinearVelocity(b3BodyId bodyId, b3Vec3 linearVelocity) {
+void b3Body_SetLinearVelocity(b3BodyId bodyId, vec.vec3 linearVelocity) {
     B3_CHECK_INPUT(b3IsValidVec3(linearVelocity));
 
     b3World *world = b3GetWorld(bodyId.world0);
@@ -1312,7 +1314,7 @@ void b3Body_SetLinearVelocity(b3BodyId bodyId, b3Vec3 linearVelocity) {
         return;
     }
 
-    if (b3LengthSquared(linearVelocity) > 0.0f) {
+    if (vec.length_sq(linearVelocity) > 0.0f) {
         b3WakeBodyWithLock(world, body);
     }
 
@@ -1324,7 +1326,7 @@ void b3Body_SetLinearVelocity(b3BodyId bodyId, b3Vec3 linearVelocity) {
     state.linearVelocity = linearVelocity;
 }
 
-void b3Body_SetAngularVelocity(b3BodyId bodyId, b3Vec3 angularVelocity) {
+void b3Body_SetAngularVelocity(b3BodyId bodyId, vec.vec3 angularVelocity) {
     B3_CHECK_INPUT(b3IsValidVec3(angularVelocity));
 
     b3World *world = b3GetWorld(bodyId.world0);
@@ -1337,9 +1339,9 @@ void b3Body_SetAngularVelocity(b3BodyId bodyId, b3Vec3 angularVelocity) {
         return;
     }
 
-    b3Vec3 w = (body.flags & b3_fixedRotation) ? b3Vec3_zero : angularVelocity;
+    vec.vec3 w = (body.flags & b3_fixedRotation) ? (vec.vec3){0, 0, 0} : angularVelocity;
 
-    if (b3LengthSquared(w) != 0.0f) {
+    if (vec.length_sq(w) != 0.0f) {
         b3WakeBodyWithLock(world, body);
     }
 
@@ -1379,31 +1381,31 @@ void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float t
     b3Pos center1 = sim.center;
     b3Pos center2 = b3TransformWorldPoint(target, sim.localCenter);
     float invTimeStep = 1.0f / timeStep;
-    b3Vec3 linearVelocity = b3MulSV(invTimeStep, b3SubPos(center2, center1));
+    vec.vec3 linearVelocity = invTimeStep * b3SubPos(center2, center1);
 
     // Compute angular velocity:
     // q' = 0.5 * w * q
     // <~> ( q2 - q1 ) / dt =  0.5 * w * q1
     // <=> w = 2 * ( q2 - q1 ) * Conjugate( q1 ) / dt
-    b3Quat q1 = sim.transform.q;
-    b3Quat q2 = target.q;
+    vec.quat q1 = sim.transform.q;
+    vec.quat q2 = target.q;
 
     // Use the shortest arc quaternion
-    if (b3DotQuat(q1, q2) < 0.0f) {
-        q2 = b3NegateQuat(q2);
+    if (q1 @ q2 < 0.0f) {
+        q2 = -q2;
     }
 
-    b3Quat dq = b3QuatOf(b3Sub(q2.xyz, q1.xyz), q2.w - q1.w);
-    b3Quat omega = b3MulQuat(dq, b3Conjugate(q1));
-    b3Vec3 angularVelocity = b3MulSV(2.0f * invTimeStep, omega.xyz);
+    vec.quat dq = b3QuatOf(q2.xyz - q1.xyz, q2.w - q1.w);
+    vec.quat omega = vec.quat_mul(dq, vec.quat_conj(q1));
+    vec.vec3 angularVelocity = 2.0f * invTimeStep * omega.xyz;
 
     if (body.flags & b3_fixedRotation) {
-        angularVelocity = b3Vec3_zero;
+        angularVelocity = (vec.vec3){0, 0, 0};
     }
 
     // Early out if the body is asleep already and the desired movement is small
     if (body.setIndex != b3_awakeSet) {
-        float maxVelocity = b3Length(linearVelocity) + b3Length(b3Mul(angularVelocity, sim.maxExtent));
+        float maxVelocity = vec.length(linearVelocity) + vec.length(angularVelocity * sim.maxExtent);
 
         // Return if velocity would be sleepy
         if (maxVelocity < body.sleepThreshold) {
@@ -1421,39 +1423,39 @@ void b3Body_SetTargetTransform(b3BodyId bodyId, b3WorldTransform target, float t
     state.angularVelocity = angularVelocity;
 }
 
-b3Vec3 b3Body_GetLocalPointVelocity(b3BodyId bodyId, b3Vec3 localPoint) {
+vec.vec3 b3Body_GetLocalPointVelocity(b3BodyId bodyId, vec.vec3 localPoint) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodyState *state = b3GetBodyState(world, body);
     if (state == NULL) {
-        return b3Vec3_zero;
+        return (vec.vec3){0, 0, 0};
     }
 
     b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
     b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
 
-    b3Vec3 r = b3RotateVector(bodySim.transform.q, b3Sub(localPoint, bodySim.localCenter));
-    b3Vec3 v = b3Add(state.linearVelocity, b3Cross(state.angularVelocity, r));
+    vec.vec3 r = vec.quat_rotate(bodySim.transform.q, localPoint - bodySim.localCenter);
+    vec.vec3 v = state.linearVelocity + vec.cross(state.angularVelocity, r);
     return v;
 }
 
-b3Vec3 b3Body_GetWorldPointVelocity(b3BodyId bodyId, b3Pos worldPoint) {
+vec.vec3 b3Body_GetWorldPointVelocity(b3BodyId bodyId, b3Pos worldPoint) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodyState *state = b3GetBodyState(world, body);
     if (state == NULL) {
-        return b3Vec3_zero;
+        return (vec.vec3){0, 0, 0};
     }
 
     b3SolverSet *set = b3GetSolverSet(world, body.setIndex);
     b3BodySim *bodySim = b3Array_Get(set.bodySims, body.localIndex);
 
-    b3Vec3 r = b3SubPos(worldPoint, bodySim.center);
-    b3Vec3 v = b3Add(state.linearVelocity, b3Cross(state.angularVelocity, r));
+    vec.vec3 r = b3SubPos(worldPoint, bodySim.center);
+    vec.vec3 v = state.linearVelocity + vec.cross(state.angularVelocity, r);
     return v;
 }
 
-void b3Body_ApplyForce(b3BodyId bodyId, b3Vec3 force, b3Pos point, bool wake) {
+void b3Body_ApplyForce(b3BodyId bodyId, vec.vec3 force, b3Pos point, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(force));
     B3_CHECK_INPUT(b3IsValidPosition(point));
 
@@ -1469,12 +1471,12 @@ void b3Body_ApplyForce(b3BodyId bodyId, b3Vec3 force, b3Pos point, bool wake) {
 
     if (body.setIndex == b3_awakeSet) {
         b3BodySim *bodySim = b3GetBodySim(world, body);
-        bodySim.force = b3Add(bodySim.force, force);
-        bodySim.torque = b3Add(bodySim.torque, b3Cross(b3SubPos(point, bodySim.center), force));
+        bodySim.force = bodySim.force + force;
+        bodySim.torque = bodySim.torque + vec.cross(b3SubPos(point, bodySim.center), force);
     }
 }
 
-void b3Body_ApplyForceToCenter(b3BodyId bodyId, b3Vec3 force, bool wake) {
+void b3Body_ApplyForceToCenter(b3BodyId bodyId, vec.vec3 force, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(force));
 
     b3World *world = b3GetWorld(bodyId.world0);
@@ -1489,11 +1491,11 @@ void b3Body_ApplyForceToCenter(b3BodyId bodyId, b3Vec3 force, bool wake) {
 
     if (body.setIndex == b3_awakeSet) {
         b3BodySim *bodySim = b3GetBodySim(world, body);
-        bodySim.force = b3Add(bodySim.force, force);
+        bodySim.force = bodySim.force + force;
     }
 }
 
-void b3Body_ApplyTorque(b3BodyId bodyId, b3Vec3 torque, bool wake) {
+void b3Body_ApplyTorque(b3BodyId bodyId, vec.vec3 torque, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(torque));
 
     b3World *world = b3GetWorld(bodyId.world0);
@@ -1508,11 +1510,11 @@ void b3Body_ApplyTorque(b3BodyId bodyId, b3Vec3 torque, bool wake) {
 
     if (body.setIndex == b3_awakeSet) {
         b3BodySim *bodySim = b3GetBodySim(world, body);
-        bodySim.torque = b3Add(bodySim.torque, torque);
+        bodySim.torque = bodySim.torque + torque;
     }
 }
 
-void b3Body_ApplyLinearImpulse(b3BodyId bodyId, b3Vec3 impulse, b3Pos point, bool wake) {
+void b3Body_ApplyLinearImpulse(b3BodyId bodyId, vec.vec3 impulse, b3Pos point, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(impulse));
     B3_CHECK_INPUT(b3IsValidPosition(point));
 
@@ -1532,19 +1534,19 @@ void b3Body_ApplyLinearImpulse(b3BodyId bodyId, b3Vec3 impulse, b3Pos point, boo
         b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
         b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
 
-        state.linearVelocity = b3MulAdd(state.linearVelocity, bodySim.invMass, impulse);
+        state.linearVelocity = state.linearVelocity + bodySim.invMass * impulse;
 
         float maxLinearSpeed = world.maxLinearSpeed;
-        if (b3LengthSquared(state.linearVelocity) > maxLinearSpeed * maxLinearSpeed) {
-            state.linearVelocity = b3MulSV(maxLinearSpeed, b3Normalize(state.linearVelocity));
+        if (vec.length_sq(state.linearVelocity) > maxLinearSpeed * maxLinearSpeed) {
+            state.linearVelocity = maxLinearSpeed * vec.normalize(state.linearVelocity);
         }
 
-        b3Vec3 delta = b3MulMV(bodySim.invInertiaWorld, b3Cross(b3SubPos(point, bodySim.center), impulse));
-        state.angularVelocity = b3Add(state.angularVelocity, delta);
+        vec.vec3 delta = bodySim.invInertiaWorld @ vec.cross(b3SubPos(point, bodySim.center), impulse);
+        state.angularVelocity = state.angularVelocity + delta;
     }
 }
 
-void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, b3Vec3 impulse, bool wake) {
+void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, vec.vec3 impulse, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(impulse));
 
     b3World *world = b3GetWorld(bodyId.world0);
@@ -1562,16 +1564,16 @@ void b3Body_ApplyLinearImpulseToCenter(b3BodyId bodyId, b3Vec3 impulse, bool wak
         b3SolverSet *set = b3GetSolverSet(world, b3_awakeSet);
         b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
         b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
-        state.linearVelocity = b3MulAdd(state.linearVelocity, bodySim.invMass, impulse);
+        state.linearVelocity = state.linearVelocity + bodySim.invMass * impulse;
 
         float maxLinearSpeed = world.maxLinearSpeed;
-        if (b3LengthSquared(state.linearVelocity) > maxLinearSpeed * maxLinearSpeed) {
-            state.linearVelocity = b3MulSV(maxLinearSpeed, b3Normalize(state.linearVelocity));
+        if (vec.length_sq(state.linearVelocity) > maxLinearSpeed * maxLinearSpeed) {
+            state.linearVelocity = maxLinearSpeed * vec.normalize(state.linearVelocity);
         }
     }
 }
 
-void b3Body_ApplyAngularImpulse(b3BodyId bodyId, b3Vec3 impulse, bool wake) {
+void b3Body_ApplyAngularImpulse(b3BodyId bodyId, vec.vec3 impulse, bool wake) {
     B3_CHECK_INPUT(b3IsValidVec3(impulse));
     B3_ASSERT(b3Body_IsValid(bodyId));
 
@@ -1594,10 +1596,10 @@ void b3Body_ApplyAngularImpulse(b3BodyId bodyId, b3Vec3 impulse, bool wake) {
         b3BodyState *state = b3Array_Get(set.bodyStates, localIndex);
         b3BodySim *bodySim = b3Array_Get(set.bodySims, localIndex);
 
-        b3Vec3 localImpulse = b3InvRotateVector(bodySim.transform.q, impulse);
-        b3Vec3 localAngularVelocityDelta = b3MulMV(bodySim.invInertiaLocal, localImpulse);
+        vec.vec3 localImpulse = vec.quat_inv_rotate(bodySim.transform.q, impulse);
+        vec.vec3 localAngularVelocityDelta = bodySim.invInertiaLocal @ localImpulse;
         state.angularVelocity =
-            b3Add(state.angularVelocity, b3RotateVector(bodySim.transform.q, localAngularVelocityDelta));
+            state.angularVelocity + vec.quat_rotate(bodySim.transform.q, localAngularVelocityDelta);
     }
 }
 
@@ -1828,7 +1830,7 @@ float b3Body_GetMass(b3BodyId bodyId) {
     return body.mass;
 }
 
-b3Matrix3 b3Body_GetLocalRotationalInertia(b3BodyId bodyId) {
+vec.mat3 b3Body_GetLocalRotationalInertia(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *bodySim = b3GetBodySim(world, body);
@@ -1842,14 +1844,14 @@ float b3Body_GetInverseMass(b3BodyId bodyId) {
     return sim.invMass;
 }
 
-b3Matrix3 b3Body_GetWorldInverseRotationalInertia(b3BodyId bodyId) {
+vec.mat3 b3Body_GetWorldInverseRotationalInertia(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *sim = b3GetBodySim(world, body);
     return sim.invInertiaWorld;
 }
 
-b3Vec3 b3Body_GetLocalCenter(b3BodyId bodyId) {
+vec.vec3 b3Body_GetLocalCenter(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *bodySim = b3GetBodySim(world, body);
@@ -1895,8 +1897,8 @@ void b3Body_SetMassData(b3BodyId bodyId, b3MassData massData) {
     // Update center of mass velocity
     b3BodyState *state = b3GetBodyState(world, body);
     if (state != NULL) {
-        b3Vec3 deltaLinear = b3Cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
-        state.linearVelocity = b3Add(state.linearVelocity, deltaLinear);
+        vec.vec3 deltaLinear = vec.cross(state.angularVelocity, b3SubPos(bodySim.center, oldCenter));
+        state.linearVelocity = state.linearVelocity + deltaLinear;
     }
 
     update_inverse_inertia(bodySim);
@@ -1904,11 +1906,11 @@ void b3Body_SetMassData(b3BodyId bodyId, b3MassData massData) {
 
     // Update extents using supplied mass center.
     bodySim.minExtent = B3_HUGE;
-    bodySim.maxExtent = b3Vec3_zero;
+    bodySim.maxExtent = (vec.vec3){0, 0, 0};
     EACH_SHAPE(world, body, s, {
         b3ShapeExtent extent = b3ComputeShapeExtent(s, massData.center);
-        bodySim.minExtent = b3MinFloat(bodySim.minExtent, extent.minExtent);
-        bodySim.maxExtent = b3Max(bodySim.maxExtent, extent.maxExtent);
+        bodySim.minExtent = math.min(bodySim.minExtent, extent.minExtent);
+        bodySim.maxExtent = vec.max(bodySim.maxExtent, extent.maxExtent);
     })
 
     // When the center of mass changes, any cached contact manifold becomes invalid.
@@ -2263,7 +2265,7 @@ void b3Body_SetFixedRotation(b3BodyId bodyId, bool flag) {
 
     b3BodyState *state = b3GetBodyState(world, body);
     if (state != NULL && flag) {
-        state.angularVelocity = b3Vec3_zero;
+        state.angularVelocity = (vec.vec3){0, 0, 0};
     }
 
     b3BodySim *bodySim = b3GetBodySim(world, body);
@@ -2438,16 +2440,16 @@ float b3Body_GetMinExtent(b3BodyId bodyId) {
     return bodySim.minExtent;
 }
 
-b3Vec3 b3Body_GetMaxExtent(b3BodyId bodyId) {
+vec.vec3 b3Body_GetMaxExtent(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *bodySim = b3GetBodySim(world, body);
     return bodySim.maxExtent;
 }
 
-b3Vec3 b3Body_GetMaxExtentOrigin(b3BodyId bodyId) {
+vec.vec3 b3Body_GetMaxExtentOrigin(b3BodyId bodyId) {
     b3World *world = b3GetWorld(bodyId.world0);
     b3Body *body = b3GetBodyFullId(world, bodyId);
     b3BodySim *bodySim = b3GetBodySim(world, body);
-    return b3Add(bodySim.maxExtent, b3Abs(bodySim.localCenter));
+    return bodySim.maxExtent + vec.abs(bodySim.localCenter);
 }

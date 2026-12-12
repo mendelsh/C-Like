@@ -50,5 +50,38 @@ int main(void) {
     // doubles too
     [double]vec.quat qd = vec.quat_axis(([double]vec.vec3){0, 0, 1}, math.PI_D / 2);
     printf("double %.12f\n", qd.w);                                          // cos(pi / 4)
+
+    // turned back, the turn back, a to b
+    vec.vec3 turned = vec.quat_rotate(qz, p);                                // 90 degrees around z: -2 1 3
+    vec.vec3 back = vec.quat_inv_rotate(qz, turned);
+    printf("rotate %.4f %.4f %.4f back %.4f %.4f %.4f\n", turned.x, turned.y, turned.z, back.x, back.y, back.z);
+    show("conj", vec.quat_conj(qz));                                         // 0 0 -.7071 .7071
+    show("inv_mul", vec.quat_inv_mul(qz, qz));                               // no turn: 0 0 0 1
+    show("normalize 0", vec.quat_normalize((vec.quat){0, 0, 0, 0}));         // no turn
+    vec.mat3 m3 = vec.quat_mat3(qz);
+    vec.vec3 m3p = m3 @ p;
+    printf("quat_mat3 %.4f %.4f %.4f\n", m3p.x, m3p.y, m3p.z);              // as quat_rotate
+    // a place and a turn
+    vec.transform t = {{10, 20, 30}, qz};
+    vec.vec3 w = vec.transform_point(t, p);                                  // turned, then moved: 8 21 33
+    vec.vec3 own = vec.transform_inv_point(t, w);                            // p again
+    printf("transform %.4f %.4f %.4f own %.4f %.4f %.4f\n", w.x, w.y, w.z, own.x, own.y, own.z);
+    vec.transform tt = vec.transform_mul(t, t);                              // twice: the same as one, then again
+    vec.vec3 w2 = vec.transform_point(tt, p), w1 = vec.transform_point(t, vec.transform_point(t, p));
+    printf("mul %.4f %.4f %.4f = %.4f %.4f %.4f\n", w2.x, w2.y, w2.z, w1.x, w1.y, w1.z);
+    vec.transform none = vec.transform_inv_mul(t, t), un = vec.transform_mul(vec.transform_inverse(t), t);
+    printf("inverse %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f\n", none.p.x + 0.0f, none.p.y + 0.0f,
+           none.p.z + 0.0f, none.q.w, un.p.x + 0.0f, un.p.y + 0.0f, un.p.z + 0.0f, un.q.w);
+    vec.transform id_t = vec.transform_identity();
+    printf("identity %g %g\n", id_t.p.x, id_t.q.w);
+    // normalize: 0 for 0 (not NaN), and the length
+    vec.vec3 z = vec.normalize((vec.vec3){0, 0, 0});
+    float len;
+    vec.vec3 u = vec.normalize_len((vec.vec3){3, 0, 4}, &len);
+    printf("normalize 0: %g %g %g; normalize_len %.4f %.4f %.4f, %g; length_sq %g distance_sq %g\n", z.x, z.y,
+           z.z, u.x, u.y, u.z, len, vec.length_sq(p), vec.distance_sq(p, (vec.vec3){1, 2, 5}));
+    // mix: GLSL's (1 - t) a + t b, exactly b at 1
+    vec.vec3 big = {1e8f, 0, 0}, small = {0.1f, 0, 0};
+    printf("mix at 1: %g (b %g)\n", vec.mix(big, small, 1.0f).x, small.x);
     return 0;
 }

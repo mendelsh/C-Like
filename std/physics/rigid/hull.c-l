@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/simd
 #import std/sort
 #import std/mem
@@ -75,7 +77,7 @@ typedef struct b3QHVertex {
     b3QHListNode link;
 
     b3QHFace *conflictFace;
-    b3Vec3 position;
+    vec.vec3 position;
 
     // Index in the finalized hull, stamped during emit. B3_NULL_INDEX until then.
     int finalIndex;
@@ -104,7 +106,7 @@ struct b3QHFace {
     int mark;
     float area;
     b3Plane plane;
-    b3Vec3 centroid;
+    vec.vec3 centroid;
     float maxConflictDistance;
 
     // Sentinel head for this face's conflict list of b3QHVertex.
@@ -133,7 +135,7 @@ typedef struct b3HullBuilder {
     float minRadius;
     float minOutside;
 
-    b3Vec3 interiorPoint;
+    vec.vec3 interiorPoint;
 
     // List sentinels. Only the link is meaningful; other fields are unused.
     b3QHVertex orphanedList;
@@ -220,7 +222,7 @@ static inline void qh_list_push_back(b3QHListNode *head, b3QHListNode *node) {
     qh_list_insert(node, head.prev);
 }
 
-static b3QHVertex *hull_builder_new_vertex(b3HullBuilder *b, b3Vec3 position) {
+static b3QHVertex *hull_builder_new_vertex(b3HullBuilder *b, vec.vec3 position) {
     B3_ASSERT(b.vertexCount < b.vertexCapacity);
     b3QHVertex *vertex = b.vertexBase + b.vertexCount++;
 
@@ -277,22 +279,22 @@ static b3QHFace *hull_builder_new_face(b3HullBuilder *b, b3QHVertex *v1, b3QHVer
     b3QHHalfEdge *edge2 = hull_builder_new_edge(b);
     b3QHHalfEdge *edge3 = hull_builder_new_edge(b);
 
-    b3Vec3 p1 = v1.position;
-    b3Vec3 p2 = v2.position;
-    b3Vec3 p3 = v3.position;
+    vec.vec3 p1 = v1.position;
+    vec.vec3 p2 = v2.position;
+    vec.vec3 p3 = v3.position;
 
     b3Plane plane;
-    plane.normal = b3Cross(b3Sub(p2, p1), b3Sub(p3, p1));
+    plane.normal = vec.cross(p2 - p1, p3 - p1);
     float length;
-    plane.normal = b3GetLengthAndNormalize(&length, plane.normal);
-    plane.offset = b3Dot(plane.normal, p1);
+    plane.normal = vec.normalize_len(plane.normal, &length);
+    plane.offset = plane.normal @ p1;
 
     float area = 0.5f * length;
 
     face.edge = edge1;
     face.mark = B3_MARK_VISIBLE;
     face.area = area;
-    face.centroid = b3MulSV(1.0f / 3.0f, b3Add(v1.position, b3Add(v2.position, v3.position)));
+    face.centroid = 1.0f / 3.0f * (v1.position + (v2.position + v3.position));
     face.plane = plane;
     face.flipped = b3PlaneSeparation(plane, b.interiorPoint) > 0.0f;
     qh_list_init(&face.conflictListHead.link);
@@ -332,29 +334,29 @@ static void hull_builder_retire_face(b3HullBuilder *b, b3QHFace *face) {
     b.faceFreeHead = face;
 }
 
-static b3AABB build_bounds(int vertexCount, const b3Vec3 *vertices) {
+static b3AABB build_bounds(int vertexCount, const vec.vec3 *vertices) {
     b3AABB bounds = B3_BOUNDS3_EMPTY;
     for (int i = 0; i < vertexCount; ++i) {
-        bounds.lo = b3Min(bounds.lo, vertices[i]);
-        bounds.hi = b3Max(bounds.hi, vertices[i]);
+        bounds.lo = vec.min(bounds.lo, vertices[i]);
+        bounds.hi = vec.max(bounds.hi, vertices[i]);
     }
     return bounds;
 }
 
 static void find_farthest_points_along_cardinal_axes(int *index1Out, int *index2Out, float tolerance, int vertexCount,
-                                                   const b3Vec3 *vertexBase) {
+                                                   const vec.vec3 *vertexBase) {
     *index1Out = B3_NULL_INDEX;
     *index2Out = B3_NULL_INDEX;
 
-    b3Vec3 v0 = vertexBase[0];
-    b3Vec3 minPt[3] = { v0, v0, v0 };
-    b3Vec3 maxPt[3] = { v0, v0, v0 };
+    vec.vec3 v0 = vertexBase[0];
+    vec.vec3 minPt[3] = { v0, v0, v0 };
+    vec.vec3 maxPt[3] = { v0, v0, v0 };
 
     int minIndex[3] = { 0, 0, 0 };
     int maxIndex[3] = { 0, 0, 0 };
 
     for (int i = 1; i < vertexCount; ++i) {
-        b3Vec3 v = vertexBase[i];
+        vec.vec3 v = vertexBase[i];
 
         if (v.x < minPt[B3_AXIS_X].x) {
             minPt[B3_AXIS_X] = v;
@@ -381,7 +383,7 @@ static void find_farthest_points_along_cardinal_axes(int *index1Out, int *index2
         }
     }
 
-    b3Vec3 distance;
+    vec.vec3 distance;
     distance.x = maxPt[B3_AXIS_X].x - minPt[B3_AXIS_X].x;
     distance.y = maxPt[B3_AXIS_Y].y - minPt[B3_AXIS_Y].y;
     distance.z = maxPt[B3_AXIS_Z].z - minPt[B3_AXIS_Z].z;
@@ -396,14 +398,14 @@ static void find_farthest_points_along_cardinal_axes(int *index1Out, int *index2
 }
 
 static int find_farthest_point_from_line(int index1, int index2, float tolerance, int vertexCount,
-                                        const b3Vec3 *vertexBase) {
-    b3Vec3 a = vertexBase[index1];
-    b3Vec3 b = vertexBase[index2];
+                                        const vec.vec3 *vertexBase) {
+    vec.vec3 a = vertexBase[index1];
+    vec.vec3 b = vertexBase[index2];
 
     // |ap x ab|^2 / |ab|^2 is the squared perpendicular distance from p to the line.
     // Compares against (2 * tolerance)^2
-    b3Vec3 ab = b3Sub(b, a);
-    float abLengthSqr = b3Dot(ab, ab);
+    vec.vec3 ab = b - a;
+    float abLengthSqr = ab @ ab;
     B3_ASSERT(abLengthSqr > 0.0f);
 
     float invAbLengthSqr = 1.0f / abLengthSqr;
@@ -415,9 +417,9 @@ static int find_farthest_point_from_line(int index1, int index2, float tolerance
             continue;
         }
 
-        b3Vec3 ap = b3Sub(vertexBase[i], a);
-        b3Vec3 cross = b3Cross(ap, ab);
-        float distanceSqr = b3Dot(cross, cross) * invAbLengthSqr;
+        vec.vec3 ap = vertexBase[i] - a;
+        vec.vec3 cross = vec.cross(ap, ab);
+        float distanceSqr = cross @ cross * invAbLengthSqr;
         if (distanceSqr > maxDistanceSqr) {
             maxDistanceSqr = distanceSqr;
             maxIndex = i;
@@ -428,10 +430,10 @@ static int find_farthest_point_from_line(int index1, int index2, float tolerance
 }
 
 static int find_farthest_point_from_plane(int index1, int index2, int index3, float tolerance, int vertexCount,
-                                         const b3Vec3 *vertexBase) {
-    b3Vec3 a = vertexBase[index1];
-    b3Vec3 b = vertexBase[index2];
-    b3Vec3 cv = vertexBase[index3];
+                                         const vec.vec3 *vertexBase) {
+    vec.vec3 a = vertexBase[index1];
+    vec.vec3 b = vertexBase[index2];
+    vec.vec3 cv = vertexBase[index3];
 
     b3Plane plane = b3MakePlaneFromPoints(a, b, cv);
 
@@ -443,7 +445,7 @@ static int find_farthest_point_from_plane(int index1, int index2, int index3, fl
             continue;
         }
 
-        float distance = b3AbsFloat(b3PlaneSeparation(plane, vertexBase[i]));
+        float distance = math.abs(b3PlaneSeparation(plane, vertexBase[i]));
         if (distance > maxDistance) {
             maxDistance = distance;
             maxIndex = i;
@@ -508,24 +510,24 @@ static void link_faces(b3QHFace *face1, int index1, b3QHFace *face2, int index2)
 
 static bool newell_plane(b3QHFace *face) {
     int count = 0;
-    b3Vec3 centroid = b3Vec3_zero;
-    b3Vec3 normal = b3Vec3_zero;
+    vec.vec3 centroid = (vec.vec3){0, 0, 0};
+    vec.vec3 normal = (vec.vec3){0, 0, 0};
 
     b3QHHalfEdge *edge = face.edge;
     B3_ASSERT(edge.face == face);
 
     // Use the first vertex as the origin to reduce round-off
-    b3Vec3 origin = edge.origin.position;
+    vec.vec3 origin = edge.origin.position;
 
     do {
         b3QHHalfEdge *twin = edge.twin;
         B3_ASSERT(twin.twin == edge);
 
-        b3Vec3 v1 = b3Sub(edge.origin.position, origin);
-        b3Vec3 v2 = b3Sub(twin.origin.position, origin);
+        vec.vec3 v1 = edge.origin.position - origin;
+        vec.vec3 v2 = twin.origin.position - origin;
 
         count++;
-        centroid = b3Add(centroid, v1);
+        centroid = centroid + v1;
         normal.x += (v1.y - v2.y) * (v1.z + v2.z);
         normal.y += (v1.z - v2.z) * (v1.x + v2.x);
         normal.z += (v1.x - v2.x) * (v1.y + v2.y);
@@ -533,14 +535,14 @@ static bool newell_plane(b3QHFace *face) {
         edge = edge.next;
     } while (edge != face.edge);
 
-    float length = b3Length(normal);
+    float length = vec.length(normal);
     if (count < 3 || (length > 0.0f) == false) {
         return false;
     }
 
-    centroid = b3MulSV(1.0f / (float)count, centroid);
-    centroid = b3Add(centroid, origin);
-    normal = b3MulSV(1.0f / length, normal);
+    centroid = 1.0f / (float)count * centroid;
+    centroid = centroid + origin;
+    normal = 1.0f / length * normal;
 
     face.centroid = centroid;
     face.plane = b3MakePlaneFromNormalAndPoint(normal, centroid);
@@ -593,13 +595,13 @@ static bool check_consistency(const b3QHFace *face) {
     return true;
 }
 
-static void hull_builder_compute_tolerance(b3HullBuilder *b, int pointCount, const b3Vec3 *points) {
+static void hull_builder_compute_tolerance(b3HullBuilder *b, int pointCount, const vec.vec3 *points) {
     b3AABB bounds = build_bounds(pointCount, points);
-    b3Vec3 maxAbs = b3Max(b3Abs(bounds.lo), b3Abs(bounds.hi));
+    vec.vec3 maxAbs = vec.max(vec.abs(bounds.lo), vec.abs(bounds.hi));
 
     float maxSum = maxAbs.x + maxAbs.y + maxAbs.z;
-    float maxCoord = b3MaxFloat(maxAbs.x, b3MaxFloat(maxAbs.y, maxAbs.z));
-    float maxDistance = b3MinFloat(B3_SQRT3 * maxCoord, maxSum);
+    float maxCoord = math.max(maxAbs.x, math.max(maxAbs.y, maxAbs.z));
+    float maxDistance = math.min(B3_SQRT3 * maxCoord, maxSum);
 
     float tolerance = (3.0f * maxDistance * 1.01f + maxCoord) * FLT_EPSILON;
 
@@ -609,7 +611,7 @@ static void hull_builder_compute_tolerance(b3HullBuilder *b, int pointCount, con
     B3_ASSERT(b.minRadius < b.minOutside + 3.0f * FLT_EPSILON);
 }
 
-static bool hull_builder_build_initial_hull(b3HullBuilder *b, int pointCount, const b3Vec3 *points) {
+static bool hull_builder_build_initial_hull(b3HullBuilder *b, int pointCount, const vec.vec3 *points) {
     int index1, index2;
     find_farthest_points_along_cardinal_axes(&index1, &index2, b.tolerance, pointCount, points);
     if (index1 < 0 || index2 < 0) {
@@ -626,9 +628,9 @@ static bool hull_builder_build_initial_hull(b3HullBuilder *b, int pointCount, co
         return false;
     }
 
-    b3Vec3 v1 = b3Sub(points[index1], points[index4]);
-    b3Vec3 v2 = b3Sub(points[index2], points[index4]);
-    b3Vec3 v3 = b3Sub(points[index3], points[index4]);
+    vec.vec3 v1 = points[index1] - points[index4];
+    vec.vec3 v2 = points[index2] - points[index4];
+    vec.vec3 v3 = points[index3] - points[index4];
 
     if (b3ScalarTripleProduct(v1, v2, v3) < 0.0f) {
         int temp = index2;
@@ -636,12 +638,12 @@ static bool hull_builder_build_initial_hull(b3HullBuilder *b, int pointCount, co
         index3 = temp;
     }
 
-    b.interiorPoint = b3Vec3_zero;
-    b.interiorPoint = b3Add(b.interiorPoint, points[index1]);
-    b.interiorPoint = b3Add(b.interiorPoint, points[index2]);
-    b.interiorPoint = b3Add(b.interiorPoint, points[index3]);
-    b.interiorPoint = b3Add(b.interiorPoint, points[index4]);
-    b.interiorPoint = b3MulSV(0.25f, b.interiorPoint);
+    b.interiorPoint = (vec.vec3){0, 0, 0};
+    b.interiorPoint = b.interiorPoint + points[index1];
+    b.interiorPoint = b.interiorPoint + points[index2];
+    b.interiorPoint = b.interiorPoint + points[index3];
+    b.interiorPoint = b.interiorPoint + points[index4];
+    b.interiorPoint = 0.25f * b.interiorPoint;
 
     b3QHVertex *vertex1 = hull_builder_new_vertex(b, points[index1]);
     qh_list_push_back(&b.vertexList.link, &vertex1.link);
@@ -681,7 +683,7 @@ static bool hull_builder_build_initial_hull(b3HullBuilder *b, int pointCount, co
             continue;
         }
 
-        b3Vec3 point = points[index];
+        vec.vec3 point = points[index];
 
         float maxDistance = b.minOutside;
         b3QHFace *maxFace = NULL;
@@ -1219,7 +1221,7 @@ static void hull_builder_add_vertex_to_hull(b3HullBuilder *b, b3QHVertex *vertex
     hull_builder_resolve_faces(b);
 }
 
-static void hull_builder_clean_hull(b3HullBuilder *b, b3Vec3 origin) {
+static void hull_builder_clean_hull(b3HullBuilder *b, vec.vec3 origin) {
     int faceCount = 0;
     int halfEdgeCount = 0;
 
@@ -1233,8 +1235,8 @@ static void hull_builder_clean_hull(b3HullBuilder *b, b3Vec3 origin) {
             halfEdgeCount++;
         } while (edge != face.edge);
 
-        face.plane.offset += b3Dot(face.plane.normal, origin);
-        face.centroid = b3Add(face.centroid, origin);
+        face.plane.offset += face.plane.normal @ origin;
+        face.centroid = face.centroid + origin;
         faceCount++;
     }
 
@@ -1247,12 +1249,12 @@ static void hull_builder_clean_hull(b3HullBuilder *b, b3Vec3 origin) {
         if (!vertex.reachable) {
             qh_list_remove(&vertex.link);
         } else {
-            vertex.position = b3Add(vertex.position, origin);
+            vertex.position = vertex.position + origin;
             vertexCount++;
         }
     }
 
-    b.interiorPoint = b3Add(b.interiorPoint, origin);
+    b.interiorPoint = b.interiorPoint + origin;
 
     b.finalVertexCount = vertexCount;
     b.finalHalfEdgeCount = halfEdgeCount;
@@ -1305,7 +1307,7 @@ static bool hull_builder_is_consistent(const b3HullBuilder *b) {
             if (edge.face != face) {
                 return false;
             }
-            if (b3DistanceSquared(edge.origin.position, edge.twin.origin.position) < 1000.0f * FLT_MIN) {
+            if (vec.distance_sq(edge.origin.position, edge.twin.origin.position) < 1000.0f * FLT_MIN) {
                 return false;
             }
 
@@ -1319,24 +1321,24 @@ static bool hull_builder_is_consistent(const b3HullBuilder *b) {
 // Determine if this hull is too thin to be usable as a collision shape.
 static bool hull_builder_is_thin(const b3HullBuilder *b) {
     b3QHVertex *first = (b3QHVertex *)b.vertexList.link.next;
-    b3Vec3 lower = first.position;
-    b3Vec3 upper = first.position;
+    vec.vec3 lower = first.position;
+    vec.vec3 upper = first.position;
     for (b3QHListNode *node = b.vertexList.link.next; node != &b.vertexList.link; node = node.next) {
         b3QHVertex *vertex = (b3QHVertex *)node;
-        lower = b3Min(lower, vertex.position);
-        upper = b3Max(upper, vertex.position);
+        lower = vec.min(lower, vertex.position);
+        upper = vec.max(upper, vertex.position);
     }
 
-    b3Vec3 extent = b3Sub(upper, lower);
-    float maxExtent = b3MaxFloat(extent.x, b3MaxFloat(extent.y, extent.z));
-    float minWidth = b3MaxFloat(0.001f * maxExtent, B3_LINEAR_SLOP);
+    vec.vec3 extent = upper - lower;
+    float maxExtent = math.max(extent.x, math.max(extent.y, extent.z));
+    float minWidth = math.max(0.001f * maxExtent, B3_LINEAR_SLOP);
 
     for (b3QHListNode *faceNode = b.faceList.link.next; faceNode != &b.faceList.link; faceNode = faceNode.next) {
         b3QHFace *face = (b3QHFace *)faceNode;
         float width = 0.0f;
         for (b3QHListNode *node = b.vertexList.link.next; node != &b.vertexList.link; node = node.next) {
             b3QHVertex *vertex = (b3QHVertex *)node;
-            width = b3MaxFloat(width, -b3PlaneSeparation(face.plane, vertex.position));
+            width = math.max(width, -b3PlaneSeparation(face.plane, vertex.position));
             if (width >= minWidth) {
                 break;
             }
@@ -1351,14 +1353,14 @@ static bool hull_builder_is_thin(const b3HullBuilder *b) {
 }
 
 // Returns false if hull creation failed.
-static bool hull_builder_construct(b3HullBuilder *b, const b3Vec3 *points, int pointCount, int maxVertexCount,
-                                     b3Vec3 origin, b3Vec3 *shiftedPoints) {
+static bool hull_builder_construct(b3HullBuilder *b, const vec.vec3 *points, int pointCount, int maxVertexCount,
+                                     vec.vec3 origin, vec.vec3 *shiftedPoints) {
     if (pointCount < 4) {
         return false;
     }
 
     for (int i = 0; i < pointCount; ++i) {
-        shiftedPoints[i] = b3Sub(points[i], origin);
+        shiftedPoints[i] = points[i] - origin;
     }
 
     hull_builder_compute_tolerance(b, pointCount, shiftedPoints);
@@ -1422,18 +1424,18 @@ static b3HullWorkSizes compute_hull_work_sizes(int pointCount, int clampedMaxCou
 
     // Edges and faces use free-list recycling; capacity is proportional to live hull size.
     // edgeCapacity: peak is ~twice live edges plus cone edges. Minimum 48.
-    s.edgeCapacity = b3MaxInt(48, 24 * s.M - 48);
+    s.edgeCapacity = math.max(48, 24 * s.M - 48);
 
     // faceCapacity: peak intermediate state live faces (<=2*M-4) plus full cone (<=3*M-6). Minimum 16.
-    s.faceCapacity = b3MaxInt(16, 5 * s.M - 10);
+    s.faceCapacity = math.max(16, 5 * s.M - 10);
 
     // Horizon/cone bounded by current half-edge count. Merged faces by face count.
-    s.horizonCapacity = b3MaxInt(6, 3 * s.M - 6);
+    s.horizonCapacity = math.max(6, 3 * s.M - 6);
     s.coneCapacity = s.horizonCapacity;
-    s.mergedFacesCapacity = b3MaxInt(4, 2 * s.M - 4);
+    s.mergedFacesCapacity = math.max(4, 2 * s.M - 4);
 
     // Horizon DFS depth is bounded by the number of live faces (Euler: <=2*M-4).
-    s.horizonStackCapacity = b3MaxInt(4, 2 * s.M - 4);
+    s.horizonStackCapacity = math.max(4, 2 * s.M - 4);
 
     size_t offset = 0;
 
@@ -1459,7 +1461,7 @@ static b3HullWorkSizes compute_hull_work_sizes(int pointCount, int clampedMaxCou
     offset = b3AlignUp8(offset + (size_t)s.horizonStackCapacity * sizeof(b3HorizonFrame));
 
     s.offsetShiftedPoints = offset;
-    offset += (size_t)pointCount * sizeof(b3Vec3);
+    offset += (size_t)pointCount * sizeof(vec.vec3);
 
     s.totalBytes = offset;
     return s;
@@ -1493,11 +1495,11 @@ static void hull_builder_init(b3HullBuilder *b, char *mem, const b3HullWorkSizes
     b.horizonStackCapacity = s.horizonStackCapacity;
 }
 
-static b3Vec3 *get_hull_points_write(b3HullData *hull) {
+static vec.vec3 *get_hull_points_write(b3HullData *hull) {
     if (hull.pointOffset == 0) {
         return NULL;
     }
-    return (b3Vec3 *)((intptr_t)hull + hull.pointOffset);
+    return (vec.vec3 *)((intptr_t)hull + hull.pointOffset);
 }
 
 static b3Plane *get_hull_planes_write(b3HullData *hull) {
@@ -1542,11 +1544,11 @@ static void update_hull_edge_cosines(b3HullData *hull) {
     int count = hull.edgeCount / 2;
 
     for (int i = 0; i < count; ++i) {
-        cosines[i] = b3Dot(planes[edges[2 * i].face].normal, planes[edges[2 * i + 1].face].normal);
+        cosines[i] = planes[edges[2 * i].face].normal @ planes[edges[2 * i + 1].face].normal;
     }
 }
 
-int b3FindHullSupportVertex(const b3HullData *hull, b3Vec3 direction) {
+int b3FindHullSupportVertex(const b3HullData *hull, vec.vec3 direction) {
     int bestIndex = B3_NULL_INDEX;
     float bestDot = -FLT_MAX;
 
@@ -1593,7 +1595,7 @@ int b3FindHullSupportVertex(const b3HullData *hull, b3Vec3 direction) {
     return bestIndex;
 }
 
-int b3FindHullSupportFace(const b3HullData *hull, b3Vec3 direction) {
+int b3FindHullSupportFace(const b3HullData *hull, vec.vec3 direction) {
     int bestIndex = B3_NULL_INDEX;
     float bestDot = -FLT_MAX;
 
@@ -1601,7 +1603,7 @@ int b3FindHullSupportFace(const b3HullData *hull, b3Vec3 direction) {
     const b3Plane *planes = b3GetHullPlanes(hull);
 
     for (int index = 0; index < faceCount; ++index) {
-        float dot = b3Dot(planes[index].normal, direction);
+        float dot = planes[index].normal @ direction;
         if (dot > bestDot) {
             bestDot = dot;
             bestIndex = index;
@@ -1716,9 +1718,9 @@ b3HullData *b3CreateCylinder(float height, float radius, float yOffset, int side
     B3_ASSERT(3 <= sides && sides <= 32);
 
     int pointCount = 2 * sides;
-    b3Vec3 *points = (b3Vec3 *)b3Alloc(pointCount * sizeof(b3Vec3));
+    vec.vec3 *points = (vec.vec3 *)b3Alloc(pointCount * sizeof(vec.vec3));
     B3_ASSERT(points != NULL);
-    defer b3Free(points, pointCount * sizeof(b3Vec3));
+    defer b3Free(points, pointCount * sizeof(vec.vec3));
 
     float alpha = 0.0f;
     float deltaAlpha = 2.0f * B3_PI / sides;
@@ -1727,8 +1729,8 @@ b3HullData *b3CreateCylinder(float height, float radius, float yOffset, int side
         float sinAlpha = b3Sin(alpha);
         float cosAlpha = b3Cos(alpha);
 
-        points[2 * index + 0] = (b3Vec3){ radius * cosAlpha, yOffset, radius * sinAlpha };
-        points[2 * index + 1] = (b3Vec3){ radius * cosAlpha, yOffset + height, radius * sinAlpha };
+        points[2 * index + 0] = (vec.vec3){ radius * cosAlpha, yOffset, radius * sinAlpha };
+        points[2 * index + 1] = (vec.vec3){ radius * cosAlpha, yOffset + height, radius * sinAlpha };
 
         alpha += deltaAlpha;
     }
@@ -1748,9 +1750,9 @@ b3HullData *b3CreateCone(float height, float radius1, float radius2, int slices)
     B3_ASSERT(4 <= slices && slices <= 32);
 
     int pointCount = 2 * slices;
-    b3Vec3 *points = (b3Vec3 *)b3Alloc(pointCount * sizeof(b3Vec3));
+    vec.vec3 *points = (vec.vec3 *)b3Alloc(pointCount * sizeof(vec.vec3));
     B3_ASSERT(points != NULL);
-    defer b3Free(points, pointCount * sizeof(b3Vec3));
+    defer b3Free(points, pointCount * sizeof(vec.vec3));
 
     float alpha = 0.0f;
     float deltaAlpha = 2.0f * B3_PI / slices;
@@ -1759,8 +1761,8 @@ b3HullData *b3CreateCone(float height, float radius1, float radius2, int slices)
         float sinAlpha = b3Sin(alpha);
         float cosAlpha = b3Cos(alpha);
 
-        points[2 * index + 0] = (b3Vec3){ radius1 * cosAlpha, 0.0f, radius1 * sinAlpha };
-        points[2 * index + 1] = (b3Vec3){ radius2 * cosAlpha, height, radius2 * sinAlpha };
+        points[2 * index + 0] = (vec.vec3){ radius1 * cosAlpha, 0.0f, radius1 * sinAlpha };
+        points[2 * index + 1] = (vec.vec3){ radius2 * cosAlpha, height, radius2 * sinAlpha };
 
         alpha += deltaAlpha;
     }
@@ -1780,7 +1782,7 @@ b3HullData *b3CreateRock(float radius) {
     const float phi = (1.0f + sqrtf(5.0f)) / 2.0f;
 
     // Fibonacci lattice
-    b3Vec3 points[10];
+    vec.vec3 points[10];
 
     // Azimuthal angle
     float theta = 2.0f * B3_PI / phi;
@@ -1816,17 +1818,17 @@ static float complex_hull_random_float(uint32_t *state) {
     return (float)(next_complex_hull_random(state) & 0xffff) / 65535.0f - 0.5f;
 }
 
-static b3Vec3 complex_hull_random_direction(uint32_t *state) {
-    b3Vec3 point;
+static vec.vec3 complex_hull_random_direction(uint32_t *state) {
+    vec.vec3 point;
     float lengthSquared;
     do {
         point.x = complex_hull_random_float(state);
         point.y = complex_hull_random_float(state);
         point.z = complex_hull_random_float(state);
-        lengthSquared = b3Dot(point, point);
+        lengthSquared = point @ point;
     } while (lengthSquared > 0.25f);
 
-    return b3Normalize(point);
+    return vec.normalize(point);
 }
 
 b3HullData *b3CreateComplexHull(float radius) {
@@ -1834,17 +1836,17 @@ b3HullData *b3CreateComplexHull(float radius) {
         pointCount = 32
     };
 
-    b3Vec3 points[pointCount];
+    vec.vec3 points[pointCount];
     uint32_t state = 42;
     for (int i = 0; i < pointCount; ++i) {
-        points[i] = b3MulSV(radius, complex_hull_random_direction(&state));
+        points[i] = radius * complex_hull_random_direction(&state);
     }
 
     return b3CreateHull(points, pointCount, pointCount);
 }
 
 static void update_hull_bounds(b3HullData *hull) {
-    const b3Vec3 *points = b3GetHullPoints(hull);
+    const vec.vec3 *points = b3GetHullPoints(hull);
     int vertexCount = hull.vertexCount;
 
     B3_ASSERT(vertexCount > 0);
@@ -1853,9 +1855,9 @@ static void update_hull_bounds(b3HullData *hull) {
     bounds.hi = points[0];
 
     for (int i = 1; i < vertexCount; ++i) {
-        b3Vec3 p = points[i];
-        bounds.lo = b3Min(bounds.lo, p);
-        bounds.hi = b3Max(bounds.hi, p);
+        vec.vec3 p = points[i];
+        bounds.lo = vec.min(bounds.lo, p);
+        bounds.hi = vec.max(bounds.hi, p);
     }
 
     hull.aabb = bounds;
@@ -1863,17 +1865,17 @@ static void update_hull_bounds(b3HullData *hull) {
 
 // M. Kallay - "Computing the Moment of Inertia of a Solid Defined by a Triangle Mesh"
 static bool update_hull_bulk_properties(b3HullData *hull) {
-    const b3Vec3 *points = b3GetHullPoints(hull);
+    const vec.vec3 *points = b3GetHullPoints(hull);
     const b3HullFace *faces = b3GetHullFaces(hull);
     const b3HullHalfEdge *edges = b3GetHullEdges(hull);
     const b3Plane *planes = b3GetHullPlanes(hull);
 
     float area = 0.0f;
     float volume = 0.0f;
-    b3Vec3 center = b3Vec3_zero;
+    vec.vec3 center = (vec.vec3){0, 0, 0};
 
     // Use the first vertex to reduce round-off errors.
-    b3Vec3 origin = points[0];
+    vec.vec3 origin = points[0];
 
     float xx = 0.0f;
     float xy = 0.0f;
@@ -1893,23 +1895,23 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
         B3_ASSERT(edge1 != edge3);
         B3_ASSERT(edge1.origin < hull.vertexCount);
 
-        b3Vec3 v1 = b3Sub(points[edge1.origin], origin);
+        vec.vec3 v1 = points[edge1.origin] - origin;
 
         do {
             B3_ASSERT(edge2.origin < hull.vertexCount);
             B3_ASSERT(edge3.origin < hull.vertexCount);
 
-            b3Vec3 v2 = b3Sub(points[edge2.origin], origin);
-            b3Vec3 v3 = b3Sub(points[edge3.origin], origin);
+            vec.vec3 v2 = points[edge2.origin] - origin;
+            vec.vec3 v3 = points[edge3.origin] - origin;
 
-            area += b3Length(b3Cross(b3Sub(v2, v1), b3Sub(v3, v1)));
+            area += vec.length(vec.cross(v2 - v1, v3 - v1));
 
             float det = b3ScalarTripleProduct(v1, v2, v3);
 
             volume += det;
 
-            b3Vec3 v4 = b3Add(v1, b3Add(v2, v3));
-            center = b3Add(center, b3MulSV(det, v4));
+            vec.vec3 v4 = v1 + (v2 + v3);
+            center = center + det * v4;
 
             xx += det * (v1.x * v1.x + v2.x * v2.x + v3.x * v3.x + v4.x * v4.x);
             yy += det * (v1.y * v1.y + v2.y * v2.y + v3.y * v3.y + v4.y * v4.y);
@@ -1925,8 +1927,8 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
 
     B3_VALIDATE(volume > 0.0f);
 
-    b3Vec3 localCenter = volume > 0.0f ? b3MulSV(0.25f / volume, center) : b3Vec3_zero;
-    center = b3Add(localCenter, origin);
+    vec.vec3 localCenter = volume > 0.0f ? 0.25f / volume * center : (vec.vec3){0, 0, 0};
+    center = localCenter + origin;
 
     float radius = FLT_MAX;
     for (int faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
@@ -1934,12 +1936,12 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
         float distance = b3PlaneSeparation(plane, center);
         B3_VALIDATE(distance < 0.0f);
 
-        radius = b3MinFloat(radius, -distance);
+        radius = math.min(radius, -distance);
     }
 
     B3_VALIDATE(0.0f < radius && radius < FLT_MAX);
 
-    b3Matrix3 inertia;
+    vec.mat3 inertia;
     inertia[0].x = yy + zz;
     inertia[1].x = -xy;
     inertia[2].x = -xz;
@@ -1952,8 +1954,8 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
 
     float mass = volume / 6.0f;
 
-    b3Matrix3 centralInertia = b3MulSM(1.0f / 120.0f, inertia);
-    centralInertia = b3SubMM(centralInertia, b3Steiner(mass, localCenter));
+    vec.mat3 centralInertia = 1.0f / 120.0f * inertia;
+    centralInertia = centralInertia - b3Steiner(mass, localCenter);
 
     hull.center = center;
     hull.centralInertia = centralInertia;
@@ -1980,12 +1982,12 @@ static bool update_hull_bulk_properties(b3HullData *hull) {
     return true;
 }
 
-b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCount) {
+b3HullData *b3CreateHull(const vec.vec3 *points, int pointCount, int maxVertexCount) {
     if (pointCount < 4) {
         return NULL;
     }
 
-    b3Vec3 origin = points[0];
+    vec.vec3 origin = points[0];
     int clampedMaxCount = b3ClampInt(maxVertexCount, 4, B3_MAX_HULL_VERTICES);
 
     // Single allocation for all working memory.
@@ -1996,7 +1998,7 @@ b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCoun
     b3HullBuilder builder;
     hull_builder_init(&builder, work, &sizes);
 
-    b3Vec3 *shiftedPoints = (b3Vec3 *)(work + sizes.offsetShiftedPoints);
+    vec.vec3 *shiftedPoints = (vec.vec3 *)(work + sizes.offsetShiftedPoints);
 
     bool ok = hull_builder_construct(&builder, points, pointCount, clampedMaxCount, origin, shiftedPoints);
     if (ok == false) {
@@ -2067,7 +2069,7 @@ b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCoun
     int vertexOffset = (int)byteCount;
     byteCount += b3AlignUp8(vertexCount * (int)sizeof(b3HullVertex));
     int pointOffset = (int)byteCount;
-    byteCount += b3AlignUp8(vertexCount * (int)sizeof(b3Vec3));
+    byteCount += b3AlignUp8(vertexCount * (int)sizeof(vec.vec3));
     int edgeOffset = (int)byteCount;
     byteCount += b3AlignUp8(edgeCount * (int)sizeof(b3HullHalfEdge));
     int planeOffset = (int)byteCount;
@@ -2103,7 +2105,7 @@ b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCoun
     b3HullVertex *vertices = get_hull_vertices_write(hull);
     b3HullHalfEdge *edges = get_hull_edges_write(hull);
     b3HullFace *faces = (b3HullFace *)((intptr_t)hull + hull.faceOffset);
-    b3Vec3 *finalPoints = get_hull_points_write(hull);
+    vec.vec3 *finalPoints = get_hull_points_write(hull);
     b3Plane *planes = get_hull_planes_write(hull);
     float *soaVertices = get_hull_soa_vertices_write(hull);
     float *soaNormals = get_hull_soa_normals_write(hull);
@@ -2114,7 +2116,7 @@ b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCoun
 
     for (int index = 0; index < vertexCount; ++index) {
         vertices[index].edge = 0;
-        b3Vec3 p = tempVertices[index].position;
+        vec.vec3 p = tempVertices[index].position;
         finalPoints[index] = p;
 
         vx[index] = p.x;
@@ -2154,7 +2156,7 @@ b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCoun
         faces[index].edge = (uint8_t)face.edge.finalIndex;
         planes[index] = face.plane;
 
-        b3Vec3 n = face.plane.normal;
+        vec.vec3 n = face.plane.normal;
         nx[index] = n.x;
         ny[index] = n.y;
         nz[index] = n.z;
@@ -2224,7 +2226,7 @@ size_t b3HullMapByteCount(const b3HullMap *map) {
     return map ? map.capacity * (sizeof(const b3HullData *) + sizeof(b3HullRef) + 1) : 0;
 }
 
-b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform transform, b3Vec3 scale) {
+b3HullData *b3CloneAndTransformHull(const b3HullData *original, vec.transform transform, vec.vec3 scale) {
     if (original == NULL || b3IsValidHull(original) == false) {
         return NULL;
     }
@@ -2232,7 +2234,7 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
     b3HullData *hull = b3Alloc(original.byteCount);
     memcpy(hull, original, original.byteCount);
 
-    b3Vec3 safeScale = b3SafeScale(scale);
+    vec.vec3 safeScale = b3SafeScale(scale);
 
     b3HullHalfEdge *edges = get_hull_edges_write(hull);
     const b3HullFace *faces = b3GetHullFaces(hull);
@@ -2287,8 +2289,8 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
         }
     }
 
-    b3Matrix3 matrix = b3MakeMatrixFromQuat(transform.q);
-    b3Vec3 *points = get_hull_points_write(hull);
+    vec.mat3 matrix = vec.quat_mat3(transform.q);
+    vec.vec3 *points = get_hull_points_write(hull);
 
     int soaVertexCount = b3GetHullSoaStride(vertexCount);
     float *vx = get_hull_soa_vertices_write(hull);
@@ -2296,7 +2298,7 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
     float *vz = vy + soaVertexCount;
 
     for (int i = 0; i < vertexCount; ++i) {
-        b3Vec3 p = b3Add(b3MulMV(matrix, b3Mul(safeScale, points[i])), transform.p);
+        vec.vec3 p = matrix @ (safeScale * points[i]) + transform.p;
         points[i] = p;
         vx[i] = p.x;
         vy[i] = p.y;
@@ -2317,8 +2319,8 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
 
     for (int i = 0; i < faceCount; ++i) {
         int count = 0;
-        b3Vec3 centroid = b3Vec3_zero;
-        b3Vec3 normal = b3Vec3_zero;
+        vec.vec3 centroid = (vec.vec3){0, 0, 0};
+        vec.vec3 normal = (vec.vec3){0, 0, 0};
 
         const b3HullFace *face = faces + i;
         uint8_t startEdgeIndex = face.edge;
@@ -2328,18 +2330,18 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
         B3_ASSERT(startEdge.face == i);
         B3_ASSERT(startEdge.origin < vertexCount);
 
-        b3Vec3 origin = points[startEdge.origin];
+        vec.vec3 origin = points[startEdge.origin];
 
         do {
             b3HullHalfEdge *edge = edges + currentEdgeIndex;
             b3HullHalfEdge *twin = edges + edge.twin;
             B3_ASSERT(twin.twin == currentEdgeIndex);
 
-            b3Vec3 v1 = b3Sub(points[edge.origin], origin);
-            b3Vec3 v2 = b3Sub(points[twin.origin], origin);
+            vec.vec3 v1 = points[edge.origin] - origin;
+            vec.vec3 v2 = points[twin.origin] - origin;
 
             count++;
-            centroid = b3Add(centroid, v1);
+            centroid = centroid + v1;
             normal.x += (v1.y - v2.y) * (v1.z + v2.z);
             normal.y += (v1.z - v2.z) * (v1.x + v2.x);
             normal.z += (v1.x - v2.x) * (v1.y + v2.y);
@@ -2348,12 +2350,12 @@ b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform tran
         } while (currentEdgeIndex != startEdgeIndex);
 
         B3_ASSERT(count > 0);
-        centroid = b3MulSV(1.0f / (float)count, centroid);
-        centroid = b3Add(centroid, origin);
+        centroid = 1.0f / (float)count * centroid;
+        centroid = centroid + origin;
 
-        float area = b3Length(normal);
+        float area = vec.length(normal);
         B3_ASSERT(area > 0.0f);
-        normal = b3MulSV(1.0f / area, normal);
+        normal = 1.0f / area * normal;
 
         planes[i] = b3MakePlaneFromNormalAndPoint(normal, centroid);
 
@@ -2400,27 +2402,27 @@ b3MassData b3ComputeHullMass(const b3HullData *shape, float density) {
     out.center = shape.center;
 
     // Inertia about the center of mass
-    out.inertia = b3MulSM(density, shape.centralInertia);
+    out.inertia = density * shape.centralInertia;
     return out;
 }
 
-b3AABB b3ComputeHullAABB(const b3HullData *shape, b3Transform transform) {
+b3AABB b3ComputeHullAABB(const b3HullData *shape, vec.transform transform) {
     return b3AABB_Transform(transform, shape.aabb);
 }
 
-b3AABB b3ComputeSweptHullAABB(const b3HullData *shape, b3Transform xf1, b3Transform xf2) {
+b3AABB b3ComputeSweptHullAABB(const b3HullData *shape, vec.transform xf1, vec.transform xf2) {
     b3AABB aabb1 = b3AABB_Transform(xf1, shape.aabb);
     b3AABB aabb2 = b3AABB_Transform(xf2, shape.aabb);
     return b3AABB_Union(aabb1, aabb2);
 }
 
-bool b3OverlapHull(const b3HullData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
-    const b3Vec3 *points = b3GetHullPoints(shape);
+bool b3OverlapHull(const b3HullData *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
+    const vec.vec3 *points = b3GetHullPoints(shape);
 
     b3DistanceInput input;
     input.proxyA = (b3ShapeProxy){ points, shape.vertexCount, 0.0f };
     input.proxyB = *proxy;
-    input.transform = b3InvMulTransforms(shapeTransform, b3Transform_identity);
+    input.transform = vec.transform_inv_mul(shapeTransform, vec.transform_identity());
     input.useRadii = true;
 
     b3SimplexCache cache = {0};
@@ -2441,8 +2443,8 @@ b3CastOutput b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input)
     for (int faceIndex = 0; faceIndex < shape.faceCount; ++faceIndex) {
         b3Plane plane = planes[faceIndex];
 
-        float distance = plane.offset - b3Dot(plane.normal, input.origin);
-        float denominator = b3Dot(plane.normal, input.translation);
+        float distance = plane.offset - plane.normal @ input.origin;
+        float denominator = plane.normal @ input.translation;
 
         if (denominator == 0.0f) {
             if (distance < 0.0f) {
@@ -2469,7 +2471,7 @@ b3CastOutput b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input)
     }
 
     if (bestFace >= 0) {
-        output.point = b3Add(input.origin, b3MulSV(lower, input.translation));
+        output.point = input.origin + lower * input.translation;
         output.normal = planes[bestFace].normal;
         output.fraction = lower;
         output.hit = true;
@@ -2482,12 +2484,12 @@ b3CastOutput b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input)
 }
 
 b3CastOutput b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *input) {
-    const b3Vec3 *points = b3GetHullPoints(shape);
+    const vec.vec3 *points = b3GetHullPoints(shape);
 
     b3ShapeCastPairInput pairInput;
     pairInput.proxyA = (b3ShapeProxy){ points, shape.vertexCount, 0.0f };
     pairInput.proxyB = input.proxy;
-    pairInput.transform = b3Transform_identity;
+    pairInput.transform = vec.transform_identity();
     pairInput.translationB = input.translation;
     pairInput.max_fraction = input.max_fraction;
     pairInput.canEncroach = input.canEncroach;
@@ -2497,11 +2499,11 @@ b3CastOutput b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *in
 }
 
 int b3CollideMoverAndHull(b3PlaneResult *result, const b3HullData *shape, const b3Capsule *mover) {
-    const b3Vec3 *points = b3GetHullPoints(shape);
+    const vec.vec3 *points = b3GetHullPoints(shape);
     b3DistanceInput distanceInput;
     distanceInput.proxyA = (b3ShapeProxy){ points, shape.vertexCount, 0.0f };
     distanceInput.proxyB = (b3ShapeProxy){ &mover.center1, 2, mover.radius };
-    distanceInput.transform = b3Transform_identity;
+    distanceInput.transform = vec.transform_identity();
     distanceInput.useRadii = false;
 
     float totalRadius = mover.radius;
@@ -2526,50 +2528,50 @@ int b3CollideMoverAndHull(b3PlaneResult *result, const b3HullData *shape, const 
     return 0;
 }
 
-b3ShapeExtent b3ComputeHullExtent(const b3HullData *hull, b3Vec3 origin) {
-    const b3Vec3 *points = b3GetHullPoints(hull);
+b3ShapeExtent b3ComputeHullExtent(const b3HullData *hull, vec.vec3 origin) {
+    const vec.vec3 *points = b3GetHullPoints(hull);
 
     b3ShapeExtent extent;
     extent.minExtent = hull.innerRadius;
-    extent.maxExtent = b3Vec3_zero;
+    extent.maxExtent = (vec.vec3){0, 0, 0};
     for (int index = 0; index < hull.vertexCount; ++index) {
-        b3Vec3 point = points[index];
-        extent.maxExtent = b3Max(extent.maxExtent, b3Abs(b3Sub(point, origin)));
+        vec.vec3 point = points[index];
+        extent.maxExtent = vec.max(extent.maxExtent, vec.abs(point - origin));
     }
 
     return extent;
 }
 
-float b3ComputeHullProjectedArea(const b3HullData *hull, b3Vec3 direction) {
+float b3ComputeHullProjectedArea(const b3HullData *hull, vec.vec3 direction) {
     float area = 0.0f;
 
     int faceCount = hull.faceCount;
     const b3HullFace *hullFaces = b3GetHullFaces(hull);
     const b3HullHalfEdge *hullEdges = b3GetHullEdges(hull);
-    const b3Vec3 *hullPoints = b3GetHullPoints(hull);
+    const vec.vec3 *hullPoints = b3GetHullPoints(hull);
 
     for (int i = 0; i < faceCount; ++i) {
         const b3HullFace *face = hullFaces + i;
 
         int baseEdge = face.edge;
         const b3HullHalfEdge *edge = hullEdges + baseEdge;
-        b3Vec3 p1 = hullPoints[edge.origin];
+        vec.vec3 p1 = hullPoints[edge.origin];
 
         int edgeIndex = edge.next;
         edge = hullEdges + edgeIndex;
-        b3Vec3 p2 = hullPoints[edge.origin];
+        vec.vec3 p2 = hullPoints[edge.origin];
 
         edgeIndex = edge.next;
 
         do {
             edge = hullEdges + edgeIndex;
-            b3Vec3 p3 = hullPoints[edge.origin];
+            vec.vec3 p3 = hullPoints[edge.origin];
 
-            b3Vec3 e1 = b3Sub(p2, p1);
-            b3Vec3 e2 = b3Sub(p3, p1);
-            b3Vec3 n = b3Cross(e1, e2);
-            float a = b3Dot(n, direction);
-            area += b3MaxFloat(a, 0.0f);
+            vec.vec3 e1 = p2 - p1;
+            vec.vec3 e2 = p3 - p1;
+            vec.vec3 n = vec.cross(e1, e2);
+            float a = n @ direction;
+            area += math.max(a, 0.0f);
 
             p2 = p3;
             edgeIndex = edge.next;
@@ -2626,41 +2628,41 @@ static const b3BoxHull s_box_hull = {
         },
 };
 
-b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform transform) {
+b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, vec.transform transform) {
     B3_ASSERT(b3IsValidTransform(transform));
 
     b3BoxHull boxHull = s_box_hull;
 
     float minH = 0.2f * B3_LINEAR_SLOP;
-    b3Vec3 h = b3Max((b3Vec3){ minH, minH, minH }, (b3Vec3){ hx, hy, hz });
+    vec.vec3 h = vec.max((vec.vec3){ minH, minH, minH }, (vec.vec3){ hx, hy, hz });
 
-    boxHull.base.aabb = b3AABB_Transform(transform, (b3AABB){ b3Neg(h), h });
+    boxHull.base.aabb = b3AABB_Transform(transform, (b3AABB){ -h, h });
     boxHull.base.surfaceArea = 8.0f * (h.x * h.y + h.x * h.z + h.y * h.z);
     boxHull.base.volume = 8.0f * h.x * h.y * h.z;
-    boxHull.base.innerRadius = b3MinFloat(h.x, b3MinFloat(h.y, h.z));
+    boxHull.base.innerRadius = math.min(h.x, math.min(h.y, h.z));
     boxHull.base.center = transform.p;
 
-    b3Matrix3 boxInertia = b3BoxInertia(boxHull.base.volume, b3Neg(h), h);
+    vec.mat3 boxInertia = b3BoxInertia(boxHull.base.volume, -h, h);
     boxHull.base.centralInertia = b3RotateInertia(transform.q, boxInertia);
 
-    b3Vec3 lower = b3Neg(h);
-    b3Vec3 upper = h;
+    vec.vec3 lower = -h;
+    vec.vec3 upper = h;
 
-    boxHull.boxPlanes[0] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Neg(b3Vec3_axisX), lower));
-    boxHull.boxPlanes[1] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Vec3_axisX, upper));
-    boxHull.boxPlanes[2] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Neg(b3Vec3_axisY), lower));
-    boxHull.boxPlanes[3] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Vec3_axisY, upper));
-    boxHull.boxPlanes[4] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Neg(b3Vec3_axisZ), lower));
-    boxHull.boxPlanes[5] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(b3Vec3_axisZ, upper));
+    boxHull.boxPlanes[0] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(-(vec.vec3){1, 0, 0}, lower));
+    boxHull.boxPlanes[1] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint((vec.vec3){1, 0, 0}, upper));
+    boxHull.boxPlanes[2] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(-(vec.vec3){0, 1, 0}, lower));
+    boxHull.boxPlanes[3] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint((vec.vec3){0, 1, 0}, upper));
+    boxHull.boxPlanes[4] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint(-(vec.vec3){0, 0, 1}, lower));
+    boxHull.boxPlanes[5] = b3TransformPlane(transform, b3MakePlaneFromNormalAndPoint((vec.vec3){0, 0, 1}, upper));
 
-    boxHull.boxPoints[0] = b3TransformPoint(transform, (b3Vec3){ h.x, h.y, h.z });
-    boxHull.boxPoints[1] = b3TransformPoint(transform, (b3Vec3){ -h.x, h.y, h.z });
-    boxHull.boxPoints[2] = b3TransformPoint(transform, (b3Vec3){ -h.x, -h.y, h.z });
-    boxHull.boxPoints[3] = b3TransformPoint(transform, (b3Vec3){ h.x, -h.y, h.z });
-    boxHull.boxPoints[4] = b3TransformPoint(transform, (b3Vec3){ h.x, h.y, -h.z });
-    boxHull.boxPoints[5] = b3TransformPoint(transform, (b3Vec3){ -h.x, h.y, -h.z });
-    boxHull.boxPoints[6] = b3TransformPoint(transform, (b3Vec3){ -h.x, -h.y, -h.z });
-    boxHull.boxPoints[7] = b3TransformPoint(transform, (b3Vec3){ h.x, -h.y, -h.z });
+    boxHull.boxPoints[0] = vec.transform_point(transform, (vec.vec3){ h.x, h.y, h.z });
+    boxHull.boxPoints[1] = vec.transform_point(transform, (vec.vec3){ -h.x, h.y, h.z });
+    boxHull.boxPoints[2] = vec.transform_point(transform, (vec.vec3){ -h.x, -h.y, h.z });
+    boxHull.boxPoints[3] = vec.transform_point(transform, (vec.vec3){ h.x, -h.y, h.z });
+    boxHull.boxPoints[4] = vec.transform_point(transform, (vec.vec3){ h.x, h.y, -h.z });
+    boxHull.boxPoints[5] = vec.transform_point(transform, (vec.vec3){ -h.x, h.y, -h.z });
+    boxHull.boxPoints[6] = vec.transform_point(transform, (vec.vec3){ -h.x, -h.y, -h.z });
+    boxHull.boxPoints[7] = vec.transform_point(transform, (vec.vec3){ h.x, -h.y, -h.z });
 
     // SOA
     boxHull.vx[0] = boxHull.boxPoints[0].x;
@@ -2728,24 +2730,24 @@ b3BoxHull b3MakeCubeHull(float halfWidth) {
     return b3MakeBoxHull(halfWidth, halfWidth, halfWidth);
 }
 
-b3BoxHull b3MakeOffsetBoxHull(float hx, float hy, float hz, b3Vec3 offset) {
-    b3Transform transform = { .p = offset, .q = b3Quat_identity };
+b3BoxHull b3MakeOffsetBoxHull(float hx, float hy, float hz, vec.vec3 offset) {
+    vec.transform transform = { .p = offset, .q = vec.quat_identity() };
     return b3MakeTransformedBoxHull(hx, hy, hz, transform);
 }
 
 b3BoxHull b3MakeBoxHull(float hx, float hy, float hz) {
-    return b3MakeTransformedBoxHull(hx, hy, hz, b3Transform_identity);
+    return b3MakeTransformedBoxHull(hx, hy, hz, vec.transform_identity());
 }
 
-void b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, float minHalfWidth) {
+void b3ScaleBox(vec.vec3 *halfWidths, vec.transform *transform, vec.vec3 postScale, float minHalfWidth) {
     B3_ASSERT(b3IsValidFloat(minHalfWidth) && minHalfWidth > 0.0f);
 
-    b3Quat q = transform.q;
+    vec.quat q = transform.q;
 
     if (postScale.x < 0.0f || postScale.y < 0.0f || postScale.z < 0.0f) {
         // todo this might be unnecessary if rotation is identity
         // todo compare with polar decomposition (much more expensive)
-        b3Matrix3 m = b3MakeMatrixFromQuat(q);
+        vec.mat3 m = vec.quat_mat3(q);
         m[0].x *= postScale.x;
         m[1].x *= postScale.x;
         m[2].x *= postScale.x;
@@ -2755,41 +2757,41 @@ void b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, fl
         m[0].z *= postScale.z;
         m[1].z *= postScale.z;
         m[2].z *= postScale.z;
-        m[0] = b3Normalize(m[0]);
-        m[1] = b3Normalize(m[1]);
-        m[2] = b3Normalize(m[2]);
-        m[0] = postScale.x < 0.0f ? b3Neg(m[0]) : m[0];
-        m[1] = postScale.y < 0.0f ? b3Neg(m[1]) : m[1];
-        m[2] = postScale.z < 0.0f ? b3Neg(m[2]) : m[2];
+        m[0] = vec.normalize(m[0]);
+        m[1] = vec.normalize(m[1]);
+        m[2] = vec.normalize(m[2]);
+        m[0] = postScale.x < 0.0f ? -m[0] : m[0];
+        m[1] = postScale.y < 0.0f ? -m[1] : m[1];
+        m[2] = postScale.z < 0.0f ? -m[2] : m[2];
         q = b3MakeQuatFromMatrix(&m);
     }
 
-    b3Vec3 absScale = b3Abs(postScale);
+    vec.vec3 absScale = vec.abs(postScale);
 
-    b3Vec3 h = *halfWidths;
-    b3Vec3 p1 = b3Mul(absScale, b3RotateVector(q, b3Neg(h)));
-    b3Vec3 p2 = b3Mul(absScale, b3RotateVector(q, h));
+    vec.vec3 h = *halfWidths;
+    vec.vec3 p1 = absScale * vec.quat_rotate(q, -h);
+    vec.vec3 p2 = absScale * vec.quat_rotate(q, h);
 
-    b3Vec3 localP1 = b3InvRotateVector(q, p1);
-    b3Vec3 localP2 = b3InvRotateVector(q, p2);
+    vec.vec3 localP1 = vec.quat_inv_rotate(q, p1);
+    vec.vec3 localP2 = vec.quat_inv_rotate(q, p2);
 
-    b3Vec3 lower = b3Min(localP1, localP2);
-    b3Vec3 upper = b3Max(localP1, localP2);
+    vec.vec3 lower = vec.min(localP1, localP2);
+    vec.vec3 upper = vec.max(localP1, localP2);
 
-    b3Vec3 scaledHalfWidth = b3MulSV(0.5f, b3Sub(upper, lower));
+    vec.vec3 scaledHalfWidth = 0.5f * (upper - lower);
 
-    b3Vec3 mLimit = { minHalfWidth, minHalfWidth, minHalfWidth };
-    *halfWidths = b3Max(scaledHalfWidth, mLimit);
-    transform.p = b3Mul(postScale, transform.p);
+    vec.vec3 mLimit = { minHalfWidth, minHalfWidth, minHalfWidth };
+    *halfWidths = vec.max(scaledHalfWidth, mLimit);
+    transform.p = postScale * transform.p;
     transform.q = q;
 }
 
 // todo use new hull scaling technique
-b3BoxHull b3MakeScaledBoxHull(b3Vec3 halfWidths, b3Transform transform, b3Vec3 postScale) {
+b3BoxHull b3MakeScaledBoxHull(vec.vec3 halfWidths, vec.transform transform, vec.vec3 postScale) {
     B3_ASSERT(b3IsValidTransform(transform));
 
-    b3Vec3 h = halfWidths;
-    b3Transform xf = transform;
+    vec.vec3 h = halfWidths;
+    vec.transform xf = transform;
     b3ScaleBox(&h, &xf, postScale, 4.0f * B3_LINEAR_SLOP);
     return b3MakeTransformedBoxHull(h.x, h.y, h.z, xf);
 }

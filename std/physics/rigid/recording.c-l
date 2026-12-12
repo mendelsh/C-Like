@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/vec
 #import std/physics/space/bvh
 #import std/map
 #import std/physics/rigid/b3heap
@@ -156,12 +157,12 @@ typedef uint32_t b3RecCType_U32;
 typedef uint64_t b3RecCType_U64;
 typedef float b3RecCType_F32;
 typedef double b3RecCType_F64;
-typedef b3Vec3 b3RecCType_VEC3;
-typedef b3Quat b3RecCType_QUAT;
-typedef b3Transform b3RecCType_TRANSFORM;
+typedef vec.vec3 b3RecCType_VEC3;
+typedef vec.quat b3RecCType_QUAT;
+typedef vec.transform b3RecCType_TRANSFORM;
 typedef b3Pos b3RecCType_POSITION;
 typedef b3WorldTransform b3RecCType_WORLDXF;
-typedef b3Matrix3 b3RecCType_MATRIX3;
+typedef vec.mat3 b3RecCType_MATRIX3;
 typedef b3AABB b3RecCType_AABB;
 typedef b3Sphere b3RecCType_SPHERE;
 typedef b3Capsule b3RecCType_CAPSULE;
@@ -414,13 +415,13 @@ void b3RecW_I32(b3RecBuffer *buf, int32_t v);
 void b3RecW_F32(b3RecBuffer *buf, float v);
 void b3RecW_F64(b3RecBuffer *buf, double v);
 void b3RecW_BOOL(b3RecBuffer *buf, bool v);
-void b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v);
-void b3RecW_QUAT(b3RecBuffer *buf, b3Quat v);
-void b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v);
+void b3RecW_VEC3(b3RecBuffer *buf, vec.vec3 v);
+void b3RecW_QUAT(b3RecBuffer *buf, vec.quat v);
+void b3RecW_TRANSFORM(b3RecBuffer *buf, vec.transform v);
 // World position: doubles in large-world mode, floats otherwise (wire-identical to VEC3 in float build)
 void b3RecW_POSITION(b3RecBuffer *buf, b3Pos v);
 void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v);
-void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v);
+void b3RecW_MATRIX3(b3RecBuffer *buf, vec.mat3 v);
 void b3RecW_AABB(b3RecBuffer *buf, b3AABB v);
 void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v);
 void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v);
@@ -513,7 +514,7 @@ void b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w);
 // Recording trampolines: replace the user fcn so hits are captured before dispatch. The overlap
 // trampoline doubles for the mover filter, which has the same bool(shapeId, ctx) shape.
 bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx);
-float b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
+float b3RecCastTrampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
                            int childIndex, void *ctx);
 bool b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx);
 
@@ -632,20 +633,20 @@ void b3RecW_BOOL(b3RecBuffer *buf, bool v) {
     b3RecW_U8(buf, v ? 1u : 0u);
 }
 
-void b3RecW_VEC3(b3RecBuffer *buf, b3Vec3 v) {
+void b3RecW_VEC3(b3RecBuffer *buf, vec.vec3 v) {
     b3RecW_F32(buf, v.x);
     b3RecW_F32(buf, v.y);
     b3RecW_F32(buf, v.z);
 }
 
-void b3RecW_QUAT(b3RecBuffer *buf, b3Quat v) {
+void b3RecW_QUAT(b3RecBuffer *buf, vec.quat v) {
     b3RecW_F32(buf, v.x);
     b3RecW_F32(buf, v.y);
     b3RecW_F32(buf, v.z);
     b3RecW_F32(buf, v.w);
 }
 
-void b3RecW_TRANSFORM(b3RecBuffer *buf, b3Transform v) {
+void b3RecW_TRANSFORM(b3RecBuffer *buf, vec.transform v) {
     b3RecW_VEC3(buf, v.p);
     b3RecW_QUAT(buf, v.q);
 }
@@ -663,7 +664,7 @@ void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v) {
     b3RecW_QUAT(buf, v.q);
 }
 
-void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v) {
+void b3RecW_MATRIX3(b3RecBuffer *buf, vec.mat3 v) {
     b3RecW_VEC3(buf, v[0]);
     b3RecW_VEC3(buf, v[1]);
     b3RecW_VEC3(buf, v[2]);
@@ -1142,7 +1143,7 @@ bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
     return ret;
 }
 
-float b3RecCastTrampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
+float b3RecCastTrampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
                            int childIndex, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
     float ret = w.userFcn.castFcn(id, point, normal, fraction, userMaterialId, triangleIndex, childIndex, w.userContext);

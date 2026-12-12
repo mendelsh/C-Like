@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/vec
 
 
 void b3ParallelJoint_SetSpringHertz(b3JointId jointId, float hertz) {
@@ -50,10 +51,10 @@ float b3ParallelJoint_GetMaxTorque(b3JointId jointId) {
     return base.parallelJoint.maxTorque;
 }
 
-b3Vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base) {
     b3ParallelJoint *joint = &base.parallelJoint;
-    b3Vec3 angularImpulse = b3Blend2(joint.perpImpulse.x, joint.perpAxisX, joint.perpImpulse.y, joint.perpAxisY);
-    b3Vec3 torque = b3MulSV(world.inv_h, angularImpulse);
+    vec.vec3 angularImpulse = joint.perpImpulse.x * joint.perpAxisX + joint.perpImpulse.y * joint.perpAxisY;
+    vec.vec3 torque = world.inv_h * angularImpulse;
     return torque;
 }
 
@@ -80,7 +81,7 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     base.invIA = bodySimA.invInertiaWorld;
     base.invIB = bodySimB.invInertiaWorld;
 
-    b3Matrix3 invInertiaSum = b3AddMM(base.invIA, base.invIB);
+    vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3ParallelJoint *joint = &base.parallelJoint;
@@ -88,20 +89,20 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
-    joint.quatA = b3MulQuat(bodySimA.transform.q, base.localFrameA.q);
-    joint.quatB = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
+    joint.quatA = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
+    joint.quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
 
-    b3Quat quatB = joint.quatB;
-    if (b3DotQuat(joint.quatA, quatB) < 0.0f) {
-        quatB = b3NegateQuat(quatB);
+    vec.quat quatB = joint.quatB;
+    if (joint.quatA @ quatB < 0.0f) {
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(joint.quatA, quatB);
+    vec.quat relQ = vec.quat_inv_mul(joint.quatA, quatB);
 
     {
         // These are needed for warm starting
-        joint.perpAxisX = b3MulSV(0.5f, b3RotateVector(joint.quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisX), b3Cross(relQ.xyz, b3Vec3_axisX))));
-        joint.perpAxisY = b3MulSV(0.5f, b3RotateVector(joint.quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisY), b3Cross(relQ.xyz, b3Vec3_axisY))));
+        joint.perpAxisX = 0.5f * vec.quat_rotate(joint.quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
+        joint.perpAxisY = 0.5f * vec.quat_rotate(joint.quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
     }
 
     joint.softness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
@@ -116,8 +117,8 @@ void b3PrepareParallelJoint(b3JointSim *base, b3StepContext *context) {
 void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
     B3_ASSERT(base.type == b3_parallelJoint);
 
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -127,13 +128,13 @@ void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
-    b3Vec3 angularImpulse = b3Blend2(joint.perpImpulse.x, joint.perpAxisX, joint.perpImpulse.y, joint.perpAxisY);
+    vec.vec3 angularImpulse = joint.perpImpulse.x * joint.perpAxisX + joint.perpImpulse.y * joint.perpAxisY;
 
-    wA = b3Sub(wA, b3MulMV(iA, angularImpulse));
-    wB = b3Add(wB, b3MulMV(iB, angularImpulse));
+    wA = wA - iA @ angularImpulse;
+    wB = wB + iB @ angularImpulse;
 
     if (stateA.flags & b3_dynamicFlag) {
         stateA.angularVelocity = wA;
@@ -145,8 +146,8 @@ void b3WarmStartParallelJoint(b3JointSim *base, b3StepContext *context) {
 }
 
 void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -155,19 +156,19 @@ void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
     bool fixedRotation = base.fixedRotation;
-    b3Quat quatA = b3MulQuat(stateA.deltaRotation, joint.quatA);
-    b3Quat quatB = b3MulQuat(stateB.deltaRotation, joint.quatB);
+    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.quatA);
+    vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.quatB);
 
-    if (b3DotQuat(quatA, quatB) < 0.0f) {
+    if (quatA @ quatB < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
-        quatB = b3NegateQuat(quatB);
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(quatA, quatB);
+    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
     if (fixedRotation == false && joint.maxTorque > 0.0f) {
         b3Vec2 cv = { relQ.x, relQ.y };
@@ -176,20 +177,20 @@ void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
         float impulseScale = joint.softness.impulseScale;
 
         // Collinearity constraint as 2-by-2
-        b3Vec3 perpAxisX = b3MulSV(0.5f, b3RotateVector(quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisX), b3Cross(relQ.xyz, b3Vec3_axisX))));
-        b3Vec3 perpAxisY = b3MulSV(0.5f, b3RotateVector(quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisY), b3Cross(relQ.xyz, b3Vec3_axisY))));
+        vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
+        vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
         joint.perpAxisX = perpAxisX;
         joint.perpAxisY = perpAxisY;
 
-        b3Matrix3 invInertiaSum = b3AddMM(iA, iB);
-        float kxx = b3Dot(perpAxisX, b3MulMV(invInertiaSum, perpAxisX));
-        float kyy = b3Dot(perpAxisY, b3MulMV(invInertiaSum, perpAxisY));
-        float kxy = b3Dot(perpAxisX, b3MulMV(invInertiaSum, perpAxisY));
+        vec.mat3 invInertiaSum = iA + iB;
+        float kxx = perpAxisX @ (invInertiaSum @ perpAxisX);
+        float kyy = perpAxisY @ (invInertiaSum @ perpAxisY);
+        float kxy = perpAxisX @ (invInertiaSum @ perpAxisY);
 
         b3Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
-        b3Vec3 wRel = b3Sub(wB, wA);
-        b3Vec2 cdot = { b3Dot(wRel, perpAxisX), b3Dot(wRel, perpAxisY) };
+        vec.vec3 wRel = wB - wA;
+        b3Vec2 cdot = { wRel @ perpAxisX, wRel @ perpAxisY };
 
         float maxImpulse = context.h * joint.maxTorque;
         b3Vec2 oldImpulse = joint.perpImpulse;
@@ -207,9 +208,9 @@ void b3SolveParallelJoint(b3JointSim *base, b3StepContext *context) {
 
         deltaImpulse = b3Sub2(joint.perpImpulse, oldImpulse);
 
-        b3Vec3 angularImpulse = b3Blend2(deltaImpulse.x, perpAxisX, deltaImpulse.y, perpAxisY);
-        wA = b3Sub(wA, b3MulMV(iA, angularImpulse));
-        wB = b3Add(wB, b3MulMV(iB, angularImpulse));
+        vec.vec3 angularImpulse = deltaImpulse.x * perpAxisX + deltaImpulse.y * perpAxisY;
+        wA = wA - iA @ angularImpulse;
+        wB = wB + iB @ angularImpulse;
     }
 
     if (stateA.flags & b3_dynamicFlag) {
@@ -225,8 +226,8 @@ void b3DrawParallelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
     float length = 0.1f * scale;
 
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, b3MulSV(length, b3RotateVector(frameA.q, b3Vec3_axisZ))), b3_colorGreen, draw.context);
+    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, length * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})), b3_colorGreen, draw.context);
 
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
-    draw.DrawSegmentFcn(frameB.p, b3OffsetPos(frameB.p, b3MulSV(length, b3RotateVector(frameB.q, b3Vec3_axisZ))), b3_colorBlue, draw.context);
+    draw.DrawSegmentFcn(frameB.p, b3OffsetPos(frameB.p, length * vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1})), b3_colorBlue, draw.context);
 }

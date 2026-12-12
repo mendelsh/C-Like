@@ -658,6 +658,29 @@ static {
         size_t i = start;
         Node *decl = new_node(p, DECL, start, start);
 
+        // _Static_assert(condition, "why"): the condition an expression (its
+        // kid), so what it names is seen (sizeof(vec.vec3): the vec3 made)
+        if ((word(p, start, "_Static_assert") || word(p, start, "static_assert")) &&
+            punct(p, start + 1, "(")) {
+            size_t close = match_group(p, start + 1);
+            if (close == NO_TOKEN) return NULL;
+            size_t end = close;                      // the condition ends at a , or the )
+            int depth = 0;
+            for (size_t k = start + 2; k < close; k++) {
+                if (is_open(&p.toks[k])) depth++;
+                else if (is_close(&p.toks[k])) depth--;
+                else if (depth == 0 && punct(p, k, ",")) {
+                    end = k;
+                    break;
+                }
+            }
+            if (end > start + 2) {
+                Node *cond = parse_init_range(p, start + 2, end - 1);
+                if (!cond) return NULL;
+                add_kid(p, decl, cond);
+            }
+        }
+
         size_t func_name = NO_TOKEN;   // the last "name(" seen
         bool saw_assign = false;
         bool is_typedef = false;

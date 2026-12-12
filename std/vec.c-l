@@ -54,11 +54,18 @@
 // must fit (m @ v: v has as many items as m has columns), checked by
 // clc where they are written out.
 //
+// Quaternions ([T]quat, {x, y, z, w}) turn vectors (quat_rotate);
+// [T]transform {p, q} is a place and a turn (transform_point: turned by
+// q, moved by p). Their arithmetic is Box3D's, in its order
+// (std/physics/rigid runs on them, bit for bit).
+//
 // (expand: more than C. VEC_MAP(abs, math.abs) expands math.abs, std/math's
 // macro, which a C compiler's -E doesn't know.)
 #module vec
 
 #import std/math
+
+#include <float.h>
 
 /// n items of T, one after another.
 [n, T = float] struct vec {
@@ -88,6 +95,10 @@
 [T = float] typedef [4, T]vec quat;
 
 static {
+
+    // the smallest squared length normalize gives a direction for (Box3D's
+    // 1000 * FLT_MIN: below it, 1 / length overflows or loses its bits)
+    #define TINY(T) (sizeof(T) == sizeof(float) ? (T)(1000.0f * FLT_MIN) : (T)(1000.0 * DBL_MIN))
 
     // the item functions: vec.floor(v) is math.floor of each item (in
     // T's own precision), ... (the uses are written out, not a list: a
@@ -379,10 +390,22 @@ ARITH(SWIZZLE_OP)
 WHOLE(SWIZZLE_OP)
 
 /// The dot product (a @ b): a.at[0] * b.at[0] + a.at[1] * b.at[1] + ...
+/// in that order (from the first product, not 0 + it: -0 stays -0).
 [n, T] inline T dot([n, T]vec a, [n, T]vec b) {
-    T r = 0;
-    for (int i = 0; i < n; i++) r += a.at[i] * b.at[i];
+    T r = a.at[0] * b.at[0];
+    for (int i = 1; i < n; i++) r += a.at[i] * b.at[i];
     return r;
+}
+
+/// dot(a, a): the length squared (no square root).
+[n, T] inline T length_sq([n, T]vec a) {
+    return dot(a, a);
+}
+
+/// length_sq(b - a).
+[n, T] inline T distance_sq([n, T]vec a, [n, T]vec b) {
+    [n, T]vec d = sub(b, a);
+    return dot(d, d);
 }
 
 /// The cross product of two 3-item vectors: at right angles to both.
@@ -404,9 +427,26 @@ WHOLE(SWIZZLE_OP)
     return length(sub(b, a));
 }
 
-/// a made 1 long, the same way (a zero vector gives NaNs, as in GLSL).
+/// a made 1 long, the same way; a zero vector (or one too short to have a
+/// direction: length squared under 1000 times the smallest normal number)
+/// gives 0 (GLSL leaves it open: NaNs).
 [n, T] inline [n, T]vec normalize([n, T]vec a) {
-    return mul_n(a, 1 / length(a));
+    T l2 = dot(a, a);
+    if (l2 > TINY(T)) return mul_n(a, 1 / (T)math.sqrt(l2));
+    [n, T]vec z = {{0}};
+    return z;
+}
+
+/// normalize(a), and its length in *len (0 with a 0 result).
+[n, T] inline [n, T]vec normalize_len([n, T]vec a, T *len) {
+    T l2 = dot(a, a);
+    if (l2 > TINY(T)) {
+        *len = (T)math.sqrt(l2);
+        return mul_n(a, 1 / *len);
+    }
+    *len = 0;
+    [n, T]vec z = {{0}};
+    return z;
 }
 
 /// Each item through one function (GLSL's): abs, floor, ceil, round
@@ -497,10 +537,11 @@ VEC_MAP2(max, math.max)
     return r;
 }
 
-/// From a (t = 0) to b (t = 1): a + (b - a) * t.
+/// From a (t = 0) to b (t = 1): (1 - t) * a + t * b (GLSL's; exactly a
+/// at 0 and b at 1).
 [n, T] inline [n, T]vec mix([n, T]vec a, [n, T]vec b, T t) {
     [n, T]vec r;
-    for (int i = 0; i < n; i++) r.at[i] = a.at[i] + (b.at[i] - a.at[i]) * t;
+    for (int i = 0; i < n; i++) r.at[i] = (1 - t) * a.at[i] + t * b.at[i];
     return r;
 }
 
@@ -512,8 +553,8 @@ VEC_MAP2(max, math.max)
 [c, r, T] inline [r, T]vec mat_vec([c, r, T]mat a, [c, T]vec v) {
     [r, T]vec out;
     for (int j = 0; j < r; j++) {
-        T s = 0;
-        for (int i = 0; i < c; i++) s += a.col[i].at[j] * v.at[i];
+        T s = a.col[0].at[j] * v.at[0];
+        for (int i = 1; i < c; i++) s += a.col[i].at[j] * v.at[i];
         out.at[j] = s;
     }
     return out;
@@ -727,16 +768,42 @@ VEC_MAP2(max, math.max)
     return q;
 }
 
-/// The turn of b, then of a (Hamilton's product; the order of a @ b for
-/// matrices).
-[T] inline [T]quat quat_mul([T]quat a, [T]quat b) {
-    T ax = a.at[0], ay = a.at[1], az = a.at[2], aw = a.at[3];
-    T bx = b.at[0], by = b.at[1], bz = b.at[2], bw = b.at[3];
-    [T]quat q = {{aw * bx + ax * bw + ay * bz - az * by,
-                  aw * by - ax * bz + ay * bw + az * bx,
-                  aw * bz + ax * by - ay * bx + az * bw,
-                  aw * bw - ax * bx - ay * by - az * bz}};
+/// No turn: {0, 0, 0, 1}.
+[T = float] inline [T]quat quat_identity(void) {
+    [T]quat q = {{0, 0, 0, 1}};
     return q;
+}
+
+/// The turn of b, then of a (Hamilton's product; the order of a @ b for
+/// matrices): {a.w b.xyz + b.w a.xyz + a.xyz x b.xyz, a.w b.w - a.xyz .
+/// b.xyz} (Box3D's order of the arithmetic).
+[T] inline [T]quat quat_mul([T]quat a, [T]quat b) {
+    [3, T]vec av = {{a.at[0], a.at[1], a.at[2]}}, bv = {{b.at[0], b.at[1], b.at[2]}};
+    [3, T]vec v = cross(av, bv) + bv * a.at[3] + av * b.at[3];
+    [T]quat q = {{v.at[0], v.at[1], v.at[2], a.at[3] * b.at[3] - dot(av, bv)}};
+    return q;
+}
+
+/// quat_mul(quat_conj(a), b): the turn from a to b (a undone, then b).
+[T] inline [T]quat quat_inv_mul([T]quat a, [T]quat b) {
+    [3, T]vec av = {{a.at[0], a.at[1], a.at[2]}}, bv = {{b.at[0], b.at[1], b.at[2]}};
+    [3, T]vec v = cross(bv, av) + bv * a.at[3] - av * b.at[3];
+    [T]quat q = {{v.at[0], v.at[1], v.at[2], a.at[3] * b.at[3] + dot(av, bv)}};
+    return q;
+}
+
+/// The turn back: {-x, -y, -z, w} (a unit quaternion's inverse).
+[T] inline [T]quat quat_conj([T]quat q) {
+    [T]quat r = {{-q.at[0], -q.at[1], -q.at[2], q.at[3]}};
+    return r;
+}
+
+/// q made 1 long; one too short to have a direction gives no turn
+/// (quat_identity; vec.normalize gives 0).
+[T] inline [T]quat quat_normalize([T]quat q) {
+    T l2 = dot(q, q);
+    if (l2 > TINY(T)) return mul_n(q, 1 / (T)math.sqrt(l2));
+    return [T]quat_identity();
 }
 
 /// Turned around x by x, then around y by y, then around z by z
@@ -746,11 +813,34 @@ VEC_MAP2(max, math.max)
     return quat_mul(quat_axis(az, z), quat_mul(quat_axis(ay, y), quat_axis(ax, x)));
 }
 
-/// v turned by unit quaternion q.
+/// v turned by unit quaternion q: v + 2 u x (u x v + w v) (u = q.xyz).
 [T] inline [3, T]vec quat_rotate([T]quat q, [3, T]vec v) {
     [3, T]vec u = {{q.at[0], q.at[1], q.at[2]}};
-    [3, T]vec t = cross(u, v) * 2;
-    return v + t * q.at[3] + cross(u, t);
+    [3, T]vec t = cross(u, v) + v * q.at[3];
+    return v + cross(u, t) * 2;
+}
+
+/// v turned back by unit quaternion q (by quat_conj(q)).
+[T] inline [3, T]vec quat_inv_rotate([T]quat q, [3, T]vec v) {
+    [3, T]vec u = {{q.at[0], q.at[1], q.at[2]}};
+    [3, T]vec t = cross(u, v) - v * q.at[3];
+    return v + cross(u, t) * 2;
+}
+
+/// Unit quaternion q's turn as a 3 x 3 matrix.
+[T] [3, 3, T]mat quat_mat3([T]quat q) {
+    T x = q.at[0], y = q.at[1], z = q.at[2], w = q.at[3];
+    [3, 3, T]mat m;
+    m.col[0].at[0] = 1 - 2 * (y * y + z * z);
+    m.col[0].at[1] = 2 * (x * y + z * w);
+    m.col[0].at[2] = 2 * (x * z - y * w);
+    m.col[1].at[0] = 2 * (x * y - z * w);
+    m.col[1].at[1] = 1 - 2 * (x * x + z * z);
+    m.col[1].at[2] = 2 * (y * z + x * w);
+    m.col[2].at[0] = 2 * (x * z + y * w);
+    m.col[2].at[1] = 2 * (y * z - x * w);
+    m.col[2].at[2] = 1 - 2 * (x * x + y * y);
+    return m;
 }
 
 /// Unit quaternion q's turn as a matrix.
@@ -773,8 +863,8 @@ VEC_MAP2(max, math.max)
 /// quaternion: fast (a line, then made unit length: not at an even speed,
 /// close to it for small turns).
 [T] [T]quat nlerp([T]quat a, [T]quat b, T t) {
-    if (dot(a, b) < 0) b = -b;
-    return normalize(a + (b - a) * t);
+    if (dot(a, b) < 0) a = -a;
+    return quat_normalize(mix(a, b, t));
 }
 
 /// From a to b by t, the short way round, at an even speed (for
@@ -789,4 +879,50 @@ VEC_MAP2(max, math.max)
     T th = (T)math.acos(d);
     T s = (T)math.sin(th);
     return a * ((T)math.sin((1 - t) * th) / s) + b * ((T)math.sin(t * th) / s);
+}
+
+
+// --- transforms (vec.transform: a place and a turn) ---
+
+/// Where a thing is and how it is turned: p its place, q its turn (a unit
+/// quaternion). A point v of the thing's own is at transform_point(t, v)
+/// in the world: turned by q, then moved by p. [double]transform too.
+[T = float] struct transform {
+    [3, T]vec p;
+    [T]quat q;
+};
+
+/// Not moved, not turned.
+[T = float] inline [T]transform transform_identity(void) {
+    [T]transform t = {{{0, 0, 0}}, {{0, 0, 0, 1}}};
+    return t;
+}
+
+/// v (in t's own frame) in the world's: quat_rotate(t.q, v) + t.p.
+[T] inline [3, T]vec transform_point([T]transform t, [3, T]vec v) {
+    return quat_rotate(t.q, v) + t.p;
+}
+
+/// v (in the world's frame) in t's own: transform_point undone.
+[T] inline [3, T]vec transform_inv_point([T]transform t, [3, T]vec v) {
+    return quat_inv_rotate(t.q, v - t.p);
+}
+
+/// b, then a: transform_point(transform_mul(a, b), v) is
+/// transform_point(a, transform_point(b, v)).
+[T] inline [T]transform transform_mul([T]transform a, [T]transform b) {
+    [T]transform t = {quat_rotate(a.q, b.p) + a.p, quat_mul(a.q, b.q)};
+    return t;
+}
+
+/// b in a's frame: transform_mul(transform_inverse(a), b).
+[T] inline [T]transform transform_inv_mul([T]transform a, [T]transform b) {
+    [T]transform t = {quat_inv_rotate(a.q, b.p - a.p), quat_inv_mul(a.q, b.q)};
+    return t;
+}
+
+/// t undone: transform_mul(transform_inverse(t), t) is the identity.
+[T] inline [T]transform transform_inverse([T]transform t) {
+    [T]transform r = {quat_inv_rotate(t.q, -t.p), quat_conj(t.q)};
+    return r;
 }

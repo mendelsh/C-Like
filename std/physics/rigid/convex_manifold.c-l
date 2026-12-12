@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/mem
 
 
@@ -32,7 +34,7 @@ static int clip_segment(b3ClipVertex segment[2], b3Plane plane) {
     if (distance1 * distance2 < 0.0f) {
         // Find intersection point of edge and plane
         float t = distance1 / (distance1 - distance2);
-        segment[vertexCount].position = b3Add(b3MulSV(1.0f - t, vertex1.position), b3MulSV(t, vertex2.position));
+        segment[vertexCount].position = (1.0f - t) * vertex1.position + t * vertex2.position;
         segment[vertexCount].pair = distance1 > 0.0f ? vertex1.pair : vertex2.pair;
         vertexCount++;
     }
@@ -44,7 +46,7 @@ static int clip_segment_to_hull_face(b3ClipVertex segment[2], const b3HullData *
     const b3HullFace *faces = b3GetHullFaces(hull);
     const b3Plane *planes = b3GetHullPlanes(hull);
     const b3HullHalfEdge *edges = b3GetHullEdges(hull);
-    const b3Vec3 *points = b3GetHullPoints(hull);
+    const vec.vec3 *points = b3GetHullPoints(hull);
 
     b3Plane refPlane = planes[refFace];
 
@@ -57,10 +59,10 @@ static int clip_segment_to_hull_face(b3ClipVertex segment[2], const b3HullData *
         int nextEdgeIndex = edge.next;
         const b3HullHalfEdge *next = edges + nextEdgeIndex;
 
-        b3Vec3 vertex1 = points[edge.origin];
-        b3Vec3 vertex2 = points[next.origin];
-        b3Vec3 tangent = b3Normalize(b3Sub(vertex2, vertex1));
-        b3Vec3 binormal = b3Cross(tangent, refPlane.normal);
+        vec.vec3 vertex1 = points[edge.origin];
+        vec.vec3 vertex2 = points[next.origin];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, refPlane.normal);
 
         int pointCount = clip_segment(segment, b3MakePlaneFromNormalAndPoint(binormal, vertex1));
         if (pointCount < 2) {
@@ -74,22 +76,22 @@ static int clip_segment_to_hull_face(b3ClipVertex segment[2], const b3HullData *
 }
 
 static b3SeparatingAxis query_face_direction_hull_and_capsule(const b3HullData *hull, const b3Capsule *capsule,
-                                                            b3Transform capsuleTransform) {
+                                                            vec.transform capsuleTransform) {
     int maxFaceIndex = -1;
     int maxVertexIndex = -1;
     float maxFaceSeparation = -FLT_MAX;
     const b3Plane *planes = b3GetHullPlanes(hull);
 
-    b3Vec3 capsulePoints[2] = {
-        b3TransformPoint(capsuleTransform, capsule.center1),
-        b3TransformPoint(capsuleTransform, capsule.center2),
+    vec.vec3 capsulePoints[2] = {
+        vec.transform_point(capsuleTransform, capsule.center1),
+        vec.transform_point(capsuleTransform, capsule.center2),
     };
 
     for (int faceIndex = 0; faceIndex < hull.faceCount; ++faceIndex) {
         b3Plane plane = planes[faceIndex];
 
-        int vertexIndex = b3GetPointSupport(capsulePoints, 2, b3Neg(plane.normal));
-        b3Vec3 support = capsulePoints[vertexIndex];
+        int vertexIndex = b3GetPointSupport(capsulePoints, 2, -plane.normal);
+        vec.vec3 support = capsulePoints[vertexIndex];
         float separation = b3PlaneSeparation(plane, support);
         if (separation > maxFaceSeparation) {
             maxVertexIndex = vertexIndex;
@@ -107,20 +109,20 @@ static b3SeparatingAxis query_face_direction_hull_and_capsule(const b3HullData *
 }
 
 static b3SeparatingAxis query_edge_direction_hull_and_capsule(const b3HullData *hull, const b3Capsule *capsule,
-                                                            b3Transform capsuleTransform) {
+                                                            vec.transform capsuleTransform) {
     // Find axis of minimum penetration
-    b3Vec3 maxNormal = b3Vec3_zero;
+    vec.vec3 maxNormal = (vec.vec3){0, 0, 0};
     float maxSeparation = -FLT_MAX;
     int maxIndexA = B3_NULL_INDEX;
     int maxIndexB = B3_NULL_INDEX;
 
     // We perform all computations in local space of the hull
-    b3Vec3 pA = b3TransformPoint(capsuleTransform, capsule.center1);
-    b3Vec3 qA = b3TransformPoint(capsuleTransform, capsule.center2);
-    b3Vec3 eA = b3Sub(qA, pA);
+    vec.vec3 pA = vec.transform_point(capsuleTransform, capsule.center1);
+    vec.vec3 qA = vec.transform_point(capsuleTransform, capsule.center2);
+    vec.vec3 eA = qA - pA;
 
     const b3HullHalfEdge *edges = b3GetHullEdges(hull);
-    const b3Vec3 *points = b3GetHullPoints(hull);
+    const vec.vec3 *points = b3GetHullPoints(hull);
     const b3Plane *planes = b3GetHullPlanes(hull);
     float squaredTolerance = B3_PARALLEL_EDGE_TOL * B3_PARALLEL_EDGE_TOL;
 
@@ -129,19 +131,19 @@ static b3SeparatingAxis query_edge_direction_hull_and_capsule(const b3HullData *
         const b3HullHalfEdge *twin = edges + index + 1;
         B3_ASSERT(edge.twin == index + 1 && twin.twin == index);
 
-        b3Vec3 qB = points[twin.origin];
-        b3Vec3 uB = planes[edge.face].normal;
-        b3Vec3 vB = planes[twin.face].normal;
+        vec.vec3 qB = points[twin.origin];
+        vec.vec3 uB = planes[edge.face].normal;
+        vec.vec3 vB = planes[twin.face].normal;
 
         // An isolated edge (e.g. like in a capsule) defines a circle through the
         // origin on the Gauss map. So testing for overlap between this circle and
         // the arc AB simplifies to a plane test.
-        float cba = b3Dot(uB, eA);
-        float dba = b3Dot(vB, eA);
+        float cba = uB @ eA;
+        float dba = vB @ eA;
 
         if (cba * dba < 0.0f) {
             // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
-            if (b3MaxFloat(cba * cba, dba * dba) < squaredTolerance * b3LengthSquared(eA)) {
+            if (math.max(cba * cba, dba * dba) < squaredTolerance * vec.length_sq(eA)) {
                 continue;
             }
 
@@ -161,10 +163,10 @@ static b3SeparatingAxis query_edge_direction_hull_and_capsule(const b3HullData *
             // points on edgeA and edgeB to measure the separation.
 
             float t = cba / (cba - dba);
-            b3Vec3 axis = b3Lerp(uB, vB, t);
-            B3_VALIDATE(b3LengthSquared(axis) > 1000.0f * FLT_MIN);
-            axis = b3Normalize(axis);
-            float separation = b3Dot(axis, b3Sub(qA, qB));
+            vec.vec3 axis = vec.mix(uB, vB, t);
+            B3_VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+            axis = vec.normalize(axis);
+            float separation = axis @ (qA - qB);
 
             if (separation > maxSeparation) {
                 // Note: We don't exit early if we find a separating axis here since we want to
@@ -187,35 +189,35 @@ static b3SeparatingAxis query_edge_direction_hull_and_capsule(const b3HullData *
 }
 
 void b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere *sphereA, const b3Sphere *sphereB,
-                       b3Transform transformBtoA) {
+                       vec.transform transformBtoA) {
     if (capacity == 0) {
         return;
     }
 
     // Work in shapeB coordinates
-    b3Vec3 center1 = sphereA.center;
-    b3Vec3 center2 = b3TransformPoint(transformBtoA, sphereB.center);
+    vec.vec3 center1 = sphereA.center;
+    vec.vec3 center2 = vec.transform_point(transformBtoA, sphereB.center);
 
     float totalRadius = sphereA.radius + sphereB.radius;
     float maxDistance = totalRadius + B3_SPECULATIVE_DISTANCE;
-    b3Vec3 offset = b3Sub(center2, center1);
-    float distanceSq = b3LengthSquared(offset);
+    vec.vec3 offset = center2 - center1;
+    float distanceSq = vec.length_sq(offset);
 
     if (distanceSq > maxDistance * maxDistance) {
         // We found a separating axis
         return;
     }
 
-    b3Vec3 normal = { 0.0f, 1.0f, 0.0f };
+    vec.vec3 normal = { 0.0f, 1.0f, 0.0f };
     float distance = sqrtf(distanceSq);
     if (distance * distance > 1000.0f * FLT_MIN) {
-        normal = b3MulSV(1.0f / distance, offset);
+        normal = 1.0f / distance * offset;
     }
 
     // Contact at the midpoint
     // 0.5 * ( ((c1 + rA*n) + c2) - rB*n )
-    b3Vec3 point =
-        b3MulSV(0.5f, b3MulSub(b3Add(b3MulAdd(center1, sphereA.radius, normal), center2), sphereB.radius, normal));
+    vec.vec3 point =
+        0.5f * (center1 + sphereA.radius * normal + center2 - sphereB.radius * normal);
 
     // Manifold in frame B
     manifold.normal = normal;
@@ -228,7 +230,7 @@ void b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere *s
 }
 
 void b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Sphere *sphereB,
-                                b3Transform transformBtoA) {
+                                vec.transform transformBtoA) {
     manifold.pointCount = 0;
 
     if (capacity < 1) {
@@ -236,32 +238,32 @@ void b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3
     }
 
     // Work in shape B coordinates
-    b3Vec3 center = b3TransformPoint(transformBtoA, sphereB.center);
-    b3Vec3 center1 = capsuleA.center1;
-    b3Vec3 center2 = capsuleA.center2;
+    vec.vec3 center = vec.transform_point(transformBtoA, sphereB.center);
+    vec.vec3 center1 = capsuleA.center1;
+    vec.vec3 center2 = capsuleA.center2;
 
     float totalRadius = sphereB.radius + capsuleA.radius;
     float maxDistance = totalRadius + B3_SPECULATIVE_DISTANCE;
 
-    b3Vec3 closestPoint = b3PointToSegmentDistance(center1, center2, center);
-    b3Vec3 offset = b3Sub(center, closestPoint);
-    float distanceSq = b3LengthSquared(offset);
+    vec.vec3 closestPoint = b3PointToSegmentDistance(center1, center2, center);
+    vec.vec3 offset = center - closestPoint;
+    float distanceSq = vec.length_sq(offset);
 
     if (distanceSq > maxDistance * maxDistance) {
         // We found a separating axis
         return;
     }
 
-    b3Vec3 normal = { 0.0f, 1.0f, 0.0f };
+    vec.vec3 normal = { 0.0f, 1.0f, 0.0f };
     float distance = sqrtf(distanceSq);
     if (distance * distance > 1000.0f * FLT_MIN) {
-        normal = b3MulSV(1.0f / distance, offset);
+        normal = 1.0f / distance * offset;
     }
 
     // Contact at the midpoint
     // 0.5 * (((center - sB*n) + closestPoint) + cA*n)
-    b3Vec3 point =
-        b3MulSV(0.5f, b3MulAdd(b3Add(b3MulSub(center, sphereB.radius, normal), closestPoint), capsuleA.radius, normal));
+    vec.vec3 point =
+        0.5f * (center - sphereB.radius * normal + closestPoint + capsuleA.radius * normal);
 
     // Manifold in frame B
     manifold.normal = normal;
@@ -274,14 +276,14 @@ void b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3
 }
 
 void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Sphere *sphereB,
-                             b3Transform transformBtoA, b3SimplexCache *cache) {
+                             vec.transform transformBtoA, b3SimplexCache *cache) {
     manifold.pointCount = 0;
 
     if (capacity == 0) {
         return;
     }
 
-    b3Vec3 center = b3TransformPoint(transformBtoA, sphereB.center);
+    vec.vec3 center = vec.transform_point(transformBtoA, sphereB.center);
 
     const float speculativeDistance = B3_SPECULATIVE_DISTANCE;
 
@@ -290,7 +292,7 @@ void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3Hul
     b3DistanceInput distanceInput;
     distanceInput.proxyA = (b3ShapeProxy){ b3GetHullPoints(hullA), hullA.vertexCount, 0.0f };
     distanceInput.proxyB = (b3ShapeProxy){ &center, 1, 0.0f };
-    distanceInput.transform = b3Transform_identity;
+    distanceInput.transform = vec.transform_identity();
     distanceInput.useRadii = false;
 
     float radiusA = 0.0f;
@@ -307,15 +309,15 @@ void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3Hul
 
     if (distanceOutput.distance > 100.0f * FLT_EPSILON) {
         // Shallow penetration
-        b3Vec3 normal = b3Normalize(b3Sub(distanceOutput.pointB, distanceOutput.pointA));
+        vec.vec3 normal = vec.normalize(distanceOutput.pointB - distanceOutput.pointA);
 
         // cA is the projection of the sphere center onto to the hull (pointA if radiusA == 0).
-        b3Vec3 cA = b3MulAdd(center, radiusA - b3Dot(b3Sub(center, distanceOutput.pointA), normal), normal);
+        vec.vec3 cA = center + (radiusA - (center - distanceOutput.pointA) @ normal) * normal;
 
         // cB is the deepest point on the sphere with respect to the reference f
-        b3Vec3 cB = b3MulSub(center, radiusB, normal);
+        vec.vec3 cB = center - radiusB * normal;
 
-        b3Vec3 point = b3Lerp(cA, cB, 0.5f);
+        vec.vec3 point = vec.mix(cA, cB, 0.5f);
 
         // Manifold in frame A
         manifold.normal = normal;
@@ -342,15 +344,15 @@ void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3Hul
         }
         B3_ASSERT(bestIndex >= 0);
 
-        b3Vec3 normal = planes[bestIndex].normal;
+        vec.vec3 normal = planes[bestIndex].normal;
 
         // cA is the projection of the sphere center onto to the hull
-        b3Vec3 cA = b3MulAdd(center, radiusA - b3Dot(b3Sub(center, distanceOutput.pointA), normal), normal);
+        vec.vec3 cA = center + (radiusA - (center - distanceOutput.pointA) @ normal) * normal;
 
         // cB is the deepest point on the sphere with respect to the reference f
-        b3Vec3 cB = b3MulSub(center, radiusB, normal);
+        vec.vec3 cB = center - radiusB * normal;
 
-        b3Vec3 point = b3Lerp(cA, cB, 0.5f);
+        vec.vec3 point = vec.mix(cA, cB, 0.5f);
 
         // Manifold in frame A
         manifold.normal = normal;
@@ -364,7 +366,7 @@ void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3Hul
 }
 
 void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA, const b3Capsule *capsuleB,
-                        b3Transform transformBtoA) {
+                        vec.transform transformBtoA) {
     manifold.pointCount = 0;
 
     if (capacity < 2) {
@@ -372,17 +374,17 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
     }
 
     // Work in shapeA coordinates
-    b3Vec3 centerA1 = capsuleA.center1;
-    b3Vec3 centerA2 = capsuleA.center2;
-    b3Vec3 centerB1 = b3TransformPoint(transformBtoA, capsuleB.center1);
-    b3Vec3 centerB2 = b3TransformPoint(transformBtoA, capsuleB.center2);
+    vec.vec3 centerA1 = capsuleA.center1;
+    vec.vec3 centerA2 = capsuleA.center2;
+    vec.vec3 centerB1 = vec.transform_point(transformBtoA, capsuleB.center1);
+    vec.vec3 centerB2 = vec.transform_point(transformBtoA, capsuleB.center2);
 
     float radius = capsuleA.radius + capsuleB.radius;
     float maxDistance = radius + B3_SPECULATIVE_DISTANCE;
 
     b3SegmentDistanceResult result = b3SegmentDistance(centerA1, centerA2, centerB1, centerB2);
-    b3Vec3 offset = b3Sub(result.point2, result.point1);
-    float distanceSquared = b3LengthSquared(offset);
+    vec.vec3 offset = result.point2 - result.point1;
+    float distanceSquared = vec.length_sq(offset);
     float linearSlop = B3_LINEAR_SLOP;
     float minDistance = 0.01f * linearSlop;
 
@@ -392,15 +394,15 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
     }
 
     float lengthA;
-    b3Vec3 segmentA = b3Sub(centerA2, centerA1);
-    b3Vec3 edgeA = b3GetLengthAndNormalize(&lengthA, segmentA);
+    vec.vec3 segmentA = centerA2 - centerA1;
+    vec.vec3 edgeA = vec.normalize_len(segmentA, &lengthA);
     if (lengthA < B3_MIN_CAPSULE_LENGTH) {
         return;
     }
 
     float lengthB;
-    b3Vec3 segmentB = b3Sub(centerB2, centerB1);
-    b3Vec3 edgeB = b3GetLengthAndNormalize(&lengthB, segmentB);
+    vec.vec3 segmentB = centerB2 - centerB1;
+    vec.vec3 edgeB = vec.normalize_len(segmentB, &lengthB);
     if (lengthB < B3_MIN_CAPSULE_LENGTH) {
         return;
     }
@@ -408,18 +410,18 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
     // Parallel edges: |eA x eB| = sin(alpha)
     const float alphaTol = 0.05f;
     const float alphaTolSqr = alphaTol * alphaTol;
-    b3Vec3 axis = b3Cross(edgeA, edgeB);
+    vec.vec3 axis = vec.cross(edgeA, edgeB);
 
     // Try to create two contact points if the capsules are nearly parallel
-    if (b3LengthSquared(axis) < alphaTolSqr) {
+    if (vec.length_sq(axis) < alphaTolSqr) {
         // Clip segment B against side planes of segment A
 
         // Sides planes of A
         b3Plane planesA[2];
-        planesA[0].normal = b3Neg(edgeA);
-        planesA[0].offset = -b3Dot(edgeA, capsuleA.center1);
+        planesA[0].normal = -edgeA;
+        planesA[0].offset = -(edgeA @ capsuleA.center1);
         planesA[1].normal = edgeA;
-        planesA[1].offset = b3Dot(edgeA, capsuleA.center2);
+        planesA[1].offset = edgeA @ capsuleA.center2;
 
         // Clip points for B
         b3ClipVertex verticesB[2];
@@ -437,30 +439,28 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
 
         if (pointCount == 2) {
             // Closest points on A to the clipped points on B.
-            b3Vec3 closestPoint1 = b3PointToSegmentDistance(centerA1, centerA2, verticesB[0].position);
-            b3Vec3 closestPoint2 = b3PointToSegmentDistance(centerA1, centerA2, verticesB[1].position);
+            vec.vec3 closestPoint1 = b3PointToSegmentDistance(centerA1, centerA2, verticesB[0].position);
+            vec.vec3 closestPoint2 = b3PointToSegmentDistance(centerA1, centerA2, verticesB[1].position);
 
-            float distance1 = b3Distance(closestPoint1, verticesB[0].position);
-            float distance2 = b3Distance(closestPoint2, verticesB[1].position);
+            float distance1 = vec.distance(closestPoint1, verticesB[0].position);
+            float distance2 = vec.distance(closestPoint2, verticesB[1].position);
             if (distance1 <= radius && distance2 <= radius) {
                 if (distance1 < minDistance || distance2 < minDistance) {
                     // Avoid divide by zero
                     return;
                 }
 
-                b3Vec3 normal1 = b3MulSV(1.0f / distance1, b3Sub(verticesB[0].position, closestPoint1));
-                b3Vec3 normal2 = b3MulSV(1.0f / distance2, b3Sub(verticesB[1].position, closestPoint2));
-                b3Vec3 normal = b3Normalize(b3Add(normal1, normal2));
+                vec.vec3 normal1 = 1.0f / distance1 * (verticesB[0].position - closestPoint1);
+                vec.vec3 normal2 = 1.0f / distance2 * (verticesB[1].position - closestPoint2);
+                vec.vec3 normal = vec.normalize(normal1 + normal2);
                 float radiusA = capsuleA.radius;
                 float radiusB = capsuleB.radius;
 
                 // Contact is at the midpoint: 0.5 * (((vB.pos + rA*nK) + cP) - rB*n)
-                b3Vec3 point1 =
-                    b3MulSV(0.5f, b3MulSub(b3Add(b3MulAdd(verticesB[0].position, radiusA, normal1), closestPoint1), radiusB,
-                                             normal));
-                b3Vec3 point2 =
-                    b3MulSV(0.5f, b3MulSub(b3Add(b3MulAdd(verticesB[1].position, radiusA, normal2), closestPoint2), radiusB,
-                                             normal));
+                vec.vec3 point1 =
+                    0.5f * (verticesB[0].position + radiusA * normal1 + closestPoint1 - radiusB * normal);
+                vec.vec3 point2 =
+                    0.5f * (verticesB[1].position + radiusA * normal2 + closestPoint2 - radiusB * normal);
 
                 // Manifold in frame A
                 manifold.normal = normal;
@@ -482,10 +482,9 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
     }
 
     float distance;
-    b3Vec3 normal = b3GetLengthAndNormalize(&distance, offset);
+    vec.vec3 normal = vec.normalize_len(offset, &distance);
     // Contact at the midpoint 0.5 * (((p1 + rA*n) + p2) - rB*n)
-    b3Vec3 point = b3MulSV(
-        0.5f, b3MulSub(b3Add(b3MulAdd(result.point1, capsuleA.radius, normal), result.point2), capsuleB.radius, normal));
+    vec.vec3 point = 0.5f * (result.point1 + capsuleA.radius * normal + result.point2 - capsuleB.radius * normal);
 
     // Manifold in frame A
     manifold.normal = normal;
@@ -498,7 +497,7 @@ void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule 
 }
 
 static bool build_hull_face_and_capsule_contact(b3LocalManifold *manifold, const b3HullData *hullA, const b3Capsule *capsuleB,
-                                              b3Transform transformBtoA, b3SeparatingAxis query) {
+                                              vec.transform transformBtoA, b3SeparatingAxis query) {
     // Work in shapeA coordinates
     const b3Plane *planes = b3GetHullPlanes(hullA);
 
@@ -507,10 +506,10 @@ static bool build_hull_face_and_capsule_contact(b3LocalManifold *manifold, const
     b3Plane refPlane = planes[refFace];
 
     b3ClipVertex segmentB[2];
-    segmentB[0].position = b3TransformPoint(transformBtoA, capsuleB.center1);
+    segmentB[0].position = vec.transform_point(transformBtoA, capsuleB.center1);
     segmentB[0].separation = 0.0f;
     segmentB[0].pair = b3MakeFeaturePair(b3_featureShapeA, 0, b3_featureShapeA, 0);
-    segmentB[1].position = b3TransformPoint(transformBtoA, capsuleB.center2);
+    segmentB[1].position = vec.transform_point(transformBtoA, capsuleB.center2);
     segmentB[1].separation = 0.0f;
     segmentB[1].pair = b3MakeFeaturePair(b3_featureShapeA, 1, b3_featureShapeA, 1);
 
@@ -524,9 +523,9 @@ static bool build_hull_face_and_capsule_contact(b3LocalManifold *manifold, const
     const float speculativeDistance = B3_SPECULATIVE_DISTANCE;
 
     if (distance1 <= speculativeDistance || distance2 <= speculativeDistance) {
-        b3Vec3 normal = refPlane.normal;
-        b3Vec3 point1 = b3MulSub(segmentB[0].position, 0.5f * (distance1 + capsuleB.radius), normal);
-        b3Vec3 point2 = b3MulSub(segmentB[1].position, 0.5f * (distance2 + capsuleB.radius), normal);
+        vec.vec3 normal = refPlane.normal;
+        vec.vec3 point1 = segmentB[0].position - 0.5f * (distance1 + capsuleB.radius) * normal;
+        vec.vec3 point2 = segmentB[1].position - 0.5f * (distance2 + capsuleB.radius) * normal;
 
         // Manifold in frame A
         manifold.normal = normal;
@@ -549,27 +548,27 @@ static bool build_hull_face_and_capsule_contact(b3LocalManifold *manifold, const
 }
 
 static bool build_hull_and_capsule_edge_contact(b3LocalManifold *manifold, int capacity, const b3HullData *hullA,
-                                              const b3Capsule *capsuleB, b3Transform transformBtoA, b3SeparatingAxis query) {
+                                              const b3Capsule *capsuleB, vec.transform transformBtoA, b3SeparatingAxis query) {
     if (capacity < 1) {
         return false;
     }
 
     // Work in shapeA coordinates
 
-    b3Vec3 pc = b3TransformPoint(transformBtoA, capsuleB.center1);
-    b3Vec3 qc = b3TransformPoint(transformBtoA, capsuleB.center2);
-    b3Vec3 ec = b3Sub(qc, pc);
+    vec.vec3 pc = vec.transform_point(transformBtoA, capsuleB.center1);
+    vec.vec3 qc = vec.transform_point(transformBtoA, capsuleB.center2);
+    vec.vec3 ec = qc - pc;
 
     const b3HullHalfEdge *edges = b3GetHullEdges(hullA);
-    const b3Vec3 *points = b3GetHullPoints(hullA);
+    const vec.vec3 *points = b3GetHullPoints(hullA);
 
     const b3HullHalfEdge *edge2 = edges + query.indexB;
     const b3HullHalfEdge *twin2 = edges + edge2.twin;
-    b3Vec3 ph = points[edge2.origin];
-    b3Vec3 qh = points[twin2.origin];
-    b3Vec3 eh = b3Sub(qh, ph);
+    vec.vec3 ph = points[edge2.origin];
+    vec.vec3 qh = points[twin2.origin];
+    vec.vec3 eh = qh - ph;
 
-    b3Vec3 normal = query.normal;
+    vec.vec3 normal = query.normal;
 
     b3SegmentDistanceResult result = b3LineDistance(ph, eh, pc, ec);
 
@@ -578,9 +577,9 @@ static bool build_hull_and_capsule_edge_contact(b3LocalManifold *manifold, int c
         return false;
     }
 
-    b3Vec3 point = b3MulSV(0.5f, b3Add(b3MulSub(result.point1, capsuleB.radius, normal), result.point2));
-    float separation = b3Dot(normal, b3Sub(result.point2, result.point1));
-    B3_VALIDATE(b3AbsFloat(separation - query.separation) < B3_LINEAR_SLOP);
+    vec.vec3 point = 0.5f * (result.point1 - capsuleB.radius * normal + result.point2);
+    float separation = normal @ (result.point2 - result.point1);
+    B3_VALIDATE(math.abs(separation - query.separation) < B3_LINEAR_SLOP);
 
     // Manifold in frame A
     manifold.normal = normal;
@@ -594,7 +593,7 @@ static bool build_hull_and_capsule_edge_contact(b3LocalManifold *manifold, int c
 }
 
 void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3Capsule *capsuleB,
-                              b3Transform transformBtoA, b3SimplexCache *cache) {
+                              vec.transform transformBtoA, b3SimplexCache *cache) {
     manifold.pointCount = 0;
 
     if (capacity < 2) {
@@ -621,20 +620,20 @@ void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3Hu
         const b3Plane *planes = b3GetHullPlanes(hullA);
 
         // Shallow penetration
-        b3Vec3 delta = distanceOutput.normal;
+        vec.vec3 delta = distanceOutput.normal;
         int refFace = b3FindHullSupportFace(hullA, delta);
         b3Plane refPlane = planes[refFace];
 
         // Try to create two contact points if closest
         // points difference is nearly parallel to face normal
         const float kTolerance = 0.998f;
-        if (b3AbsFloat(b3Dot(refPlane.normal, delta)) > kTolerance) {
+        if (math.abs(refPlane.normal @ delta) > kTolerance) {
             // Clip capsule segment against side planes of reference face
             b3ClipVertex verticesB[2];
-            verticesB[0].position = b3TransformPoint(transformBtoA, capsuleB.center1);
+            verticesB[0].position = vec.transform_point(transformBtoA, capsuleB.center1);
             verticesB[0].separation = 0.0f;
             verticesB[0].pair = b3MakeFeaturePair(b3_featureShapeA, 0, b3_featureShapeA, 0);
-            verticesB[1].position = b3TransformPoint(transformBtoA, capsuleB.center2);
+            verticesB[1].position = vec.transform_point(transformBtoA, capsuleB.center2);
             verticesB[1].separation = 0.0f;
             verticesB[1].pair = b3MakeFeaturePair(b3_featureShapeA, 1, b3_featureShapeA, 1);
 
@@ -644,9 +643,9 @@ void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3Hu
                 float distance1 = b3PlaneSeparation(refPlane, verticesB[0].position);
                 float distance2 = b3PlaneSeparation(refPlane, verticesB[1].position);
                 if (distance1 <= capsuleB.radius + speculativeDistance || distance2 <= capsuleB.radius + speculativeDistance) {
-                    b3Vec3 normal = refPlane.normal;
-                    b3Vec3 point1 = b3MulSub(verticesB[0].position, 0.5f * (capsuleB.radius + distance1), normal);
-                    b3Vec3 point2 = b3MulSub(verticesB[1].position, 0.5f * (capsuleB.radius + distance2), normal);
+                    vec.vec3 normal = refPlane.normal;
+                    vec.vec3 point1 = verticesB[0].position - 0.5f * (capsuleB.radius + distance1) * normal;
+                    vec.vec3 point2 = verticesB[1].position - 0.5f * (capsuleB.radius + distance2) * normal;
 
                     // Manifold in frame A
                     manifold.normal = normal;
@@ -668,8 +667,8 @@ void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3Hu
         }
 
         // Create contact from closest points
-        b3Vec3 point =
-            b3MulSV(0.5f, b3Add(b3MulSub(distanceOutput.pointA, capsuleB.radius, delta), distanceOutput.pointB));
+        vec.vec3 point =
+            0.5f * (distanceOutput.pointA - capsuleB.radius * delta + distanceOutput.pointB);
 
         // Manifold in frame A
         manifold.normal = delta;
@@ -702,7 +701,7 @@ void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3Hu
     B3_VALIDATE(manifold.pointCount == 0 || manifold.pointCount == 2);
     if (manifold.pointCount == 2) {
         // This becomes the clipped separation.
-        faceSeparation = b3MinFloat(manifold.points[0].separation, manifold.points[1].separation);
+        faceSeparation = math.min(manifold.points[0].separation, manifold.points[1].separation);
     }
 
     // Is there a valid edge-edge axis?
@@ -740,7 +739,7 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
         return;
     }
 
-    b3Vec3 normal = manifold.normal;
+    vec.vec3 normal = manifold.normal;
     // float linearSlop = B3_LINEAR_SLOP;
     float speculativeDistance = B3_SPECULATIVE_DISTANCE;
     float tolSqr = speculativeDistance * speculativeDistance;
@@ -754,10 +753,10 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
     float bestScore = -FLT_MAX;
 
     // Arbitrary tangent direction
-    // b3Vec3 perp1 = b3Perp( normal );
-    // b3Vec3 perp2 = b3Cross( perp1, normal );
-    // b3Vec3 searchDirection = -0.4535961214255773f * perp1 + 0.8912073600614354f * perp2;
-    b3Vec3 searchDirection = b3ArbitraryPerp(normal);
+    // vec.vec3 perp1 = b3Perp( normal );
+    // vec.vec3 perp2 = vec.cross(perp1, normal);
+    // vec.vec3 searchDirection = -0.4535961214255773f * perp1 + 0.8912073600614354f * perp2;
+    vec.vec3 searchDirection = b3ArbitraryPerp(normal);
     for (int index = 0; index < count; ++index) {
         b3LocalManifoldPoint *pt = points + index;
 
@@ -766,7 +765,7 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
         }
 
         // The deeper the better
-        float score = -pt.separation + b3Dot(searchDirection, pt.point);
+        float score = -pt.separation + searchDirection @ pt.point;
         if (bias * score > bestScore) {
             bestIndex = index;
             bestScore = score;
@@ -786,18 +785,18 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
     points[bestIndex] = points[count - 1];
     count -= 1;
 
-    b3Vec3 a = manifold.points[0].point;
+    vec.vec3 a = manifold.points[0].point;
 
     // Step 2: Find farthest point in 2D
     bestScore = 0.0f;
     bestIndex = B3_NULL_INDEX;
 
     for (int index = 0; index < count; ++index) {
-        b3Vec3 p = points[index].point;
-        b3Vec3 d = b3Sub(p, a);
-        b3Vec3 v = b3MulSub(d, b3Dot(d, normal), normal);
-        float distanceSquared = b3LengthSquared(v);
-        float separation = b3MaxFloat(0.0f, -points[index].separation);
+        vec.vec3 p = points[index].point;
+        vec.vec3 d = p - a;
+        vec.vec3 v = d - d @ normal * normal;
+        float distanceSquared = vec.length_sq(v);
+        float separation = math.max(0.0f, -points[index].separation);
         float score = distanceSquared + 4.0f * separation * separation;
         if (bias * score > bestScore) {
             bestScore = score;
@@ -817,17 +816,17 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
     points[bestIndex] = points[count - 1];
     count -= 1;
 
-    b3Vec3 b = manifold.points[1].point;
+    vec.vec3 b = manifold.points[1].point;
 
     // Step 3: Find the point with the maximum triangular area
     bestScore = tolSqr;
     bestIndex = B3_NULL_INDEX;
     float bestSignedArea = 0.0f;
-    b3Vec3 ba = b3Sub(b, a);
+    vec.vec3 ba = b - a;
     for (int index = 0; index < count; ++index) {
-        b3Vec3 p = points[index].point;
-        float signedArea = b3Dot(normal, b3Cross(ba, b3Sub(p, a)));
-        float score = b3AbsFloat(signedArea);
+        vec.vec3 p = points[index].point;
+        float signedArea = normal @ vec.cross(ba, p - a);
+        float score = math.abs(signedArea);
         if (bias * score >= bestScore) {
             bestScore = score;
             bestIndex = index;
@@ -846,18 +845,18 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
     points[bestIndex] = points[count - 1];
     count -= 1;
 
-    b3Vec3 cv = manifold.points[2].point;
+    vec.vec3 cv = manifold.points[2].point;
 
     // Step 4: get the point that adds the most area outside the current triangle
     bestScore = tolSqr;
     bestIndex = B3_NULL_INDEX;
     float sign = bestSignedArea < 0.0f ? -1.0f : 1.0f;
     for (int index = 0; index < count; ++index) {
-        b3Vec3 p = points[index].point;
-        float u1 = sign * b3Dot(normal, b3Cross(b3Sub(p, a), ba));
-        float u2 = sign * b3Dot(normal, b3Cross(b3Sub(p, b), b3Sub(cv, b)));
-        float u3 = sign * b3Dot(normal, b3Cross(b3Sub(p, cv), b3Sub(a, cv)));
-        float score = b3MaxFloat(u1, b3MaxFloat(u2, u3));
+        vec.vec3 p = points[index].point;
+        float u1 = sign * (normal @ vec.cross(p - a, ba));
+        float u2 = sign * (normal @ vec.cross(p - b, cv - b));
+        float u3 = sign * (normal @ vec.cross(p - cv, a - cv));
+        float score = math.max(u1, math.max(u2, u3));
 
         if (bias * score > bestScore) {
             bestScore = score;
@@ -880,7 +879,7 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
 
     B3_ASSERT(count <= B3_MAX_CLIP_POINTS);
 
-    int target = b3MinInt(capacity, B3_MAX_MANIFOLD_POINTS);
+    int target = math.min(capacity, B3_MAX_MANIFOLD_POINTS);
 
     if (count <= target) {
         for (int i = 0; i < count; ++i) {
@@ -891,15 +890,15 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
         return;
     }
 
-    b3Vec3 normal = manifold.normal;
-    b3Vec3 u = b3Perp(normal);
-    b3Vec3 v = b3Cross(normal, u);
-    b3Vec3 origin = points[0].point;
+    vec.vec3 normal = manifold.normal;
+    vec.vec3 u = b3Perp(normal);
+    vec.vec3 v = vec.cross(normal, u);
+    vec.vec3 origin = points[0].point;
 
     b3Point2D pts[B3_MAX_CLIP_POINTS];
     for (int i = 0; i < count; ++i) {
-        b3Vec3 d = b3Sub(points[i].point, origin);
-        pts[i].p = (b3Vec2){ b3Dot(d, u), b3Dot(d, v) };
+        vec.vec3 d = points[i].point - origin;
+        pts[i].p = (b3Vec2){ d @ u, d @ v };
         pts[i].separation = points[i].separation;
         pts[i].originalIndex = i;
     }
@@ -920,10 +919,10 @@ static void reduce_manifold_points(b3LocalManifold *manifold, int capacity, b3Lo
 
 #endif
 
-static int build_polygon(b3ClipVertex *out, b3Transform transform, const b3HullData *hull, int incFace, b3Plane refPlane) {
+static int build_polygon(b3ClipVertex *out, vec.transform transform, const b3HullData *hull, int incFace, b3Plane refPlane) {
     const b3HullFace *faces = b3GetHullFaces(hull);
     const b3HullHalfEdge *edges = b3GetHullEdges(hull);
-    const b3Vec3 *points = b3GetHullPoints(hull);
+    const vec.vec3 *points = b3GetHullPoints(hull);
 
     const b3HullFace *face = faces + incFace;
     int edgeIndex = face.edge;
@@ -931,7 +930,7 @@ static int build_polygon(b3ClipVertex *out, b3Transform transform, const b3HullD
 
     int outCount = 0;
 
-    b3Matrix3 matrix = b3MakeMatrixFromQuat(transform.q);
+    vec.mat3 matrix = vec.quat_mat3(transform.q);
 
     do {
         const b3HullHalfEdge *edge = edges + edgeIndex;
@@ -940,7 +939,7 @@ static int build_polygon(b3ClipVertex *out, b3Transform transform, const b3HullD
         const b3HullHalfEdge *next = edges + nextEdgeIndex;
 
         b3ClipVertex vertex;
-        vertex.position = b3Add(b3MulMV(matrix, points[next.origin]), transform.p);
+        vertex.position = matrix @ points[next.origin] + transform.p;
         vertex.separation = b3PlaneSeparation(refPlane, vertex.position);
         vertex.pair = b3MakeFeaturePair(b3_featureShapeB, edgeIndex, b3_featureShapeB, nextEdgeIndex);
 
@@ -956,7 +955,7 @@ static int build_polygon(b3ClipVertex *out, b3Transform transform, const b3HullD
 }
 
 static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
-                                 b3Transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
+                                 vec.transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
     B3_ASSERT(capacity > 0);
     B3_VALIDATE(query.type == b3_faceAxisA);
     B3_VALIDATE(0 <= query.indexA && query.indexA < hullA.faceCount);
@@ -965,14 +964,14 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
     const b3HullFace *facesA = b3GetHullFaces(hullA);
     const b3HullHalfEdge *edgesA = b3GetHullEdges(hullA);
     const b3Plane *planesA = b3GetHullPlanes(hullA);
-    const b3Vec3 *pointsA = b3GetHullPoints(hullA);
+    const vec.vec3 *pointsA = b3GetHullPoints(hullA);
 
     // Reference face
     int refFace = query.indexA;
     b3Plane refPlane = planesA[refFace];
 
     // Find incident face
-    b3Vec3 refNormalInB = b3InvRotateVector(transformBtoA.q, refPlane.normal);
+    vec.vec3 refNormalInB = vec.quat_inv_rotate(transformBtoA.q, refPlane.normal);
     int incFace = b3FindIncidentFace(hullB, refNormalInB, query.indexB);
 
     // Build clip polygon from incident face in frame A
@@ -990,10 +989,10 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
         const b3HullHalfEdge *edge = edgesA + edgeIndex;
         int nextEdgeIndex = edge.next;
         const b3HullHalfEdge *next = edgesA + nextEdgeIndex;
-        b3Vec3 vertex1 = pointsA[edge.origin];
-        b3Vec3 vertex2 = pointsA[next.origin];
-        b3Vec3 tangent = b3Normalize(b3Sub(vertex2, vertex1));
-        b3Vec3 binormal = b3Cross(tangent, refPlane.normal);
+        vec.vec3 vertex1 = pointsA[edge.origin];
+        vec.vec3 vertex2 = pointsA[next.origin];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, refPlane.normal);
 
         b3Plane clipPlane = b3MakePlaneFromNormalAndPoint(binormal, vertex1);
 
@@ -1010,7 +1009,7 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
         edgeIndex = nextEdgeIndex;
     } while (edgeIndex != face.edge);
 
-    pointCount = b3MinInt(pointCount, B3_MAX_CLIP_POINTS);
+    pointCount = math.min(pointCount, B3_MAX_CLIP_POINTS);
 
     b3LocalManifoldPoint points[B3_MAX_CLIP_POINTS];
     float minSeparation = FLT_MAX;
@@ -1023,16 +1022,16 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
         *pt = (b3LocalManifoldPoint){0};
 
         // Using the half-way point keeps the points in the same position when swapping reference face from A to B.
-        b3Vec3 point = b3MulSub(clipPoint.position, 0.5f * clipPoint.separation, refPlane.normal);
+        vec.vec3 point = clipPoint.position - 0.5f * clipPoint.separation * refPlane.normal;
 
         // Old way of pushing onto the reference face.
-        // b3Vec3 point = clipPoint->position - clipPoint->separation * refPlane.normal;
+        // vec.vec3 point = clipPoint->position - clipPoint->separation * refPlane.normal;
 
         pt.point = point;
         pt.separation = clipPoint.separation;
         pt.pair = clipPoint.pair;
 
-        minSeparation = b3MinFloat(minSeparation, clipPoint.separation);
+        minSeparation = math.min(minSeparation, clipPoint.separation);
     }
 
     if (minSeparation >= B3_SPECULATIVE_DISTANCE) {
@@ -1052,12 +1051,12 @@ static bool build_face_a_contact(b3LocalManifold *manifold, int capacity, const 
 }
 
 static bool build_face_b_contact(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
-                                 b3Transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
+                                 vec.transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
     B3_VALIDATE(query.type == b3_faceAxisB);
 
-    b3Transform transformAtoB = b3InvertTransform(transformBtoA);
+    vec.transform transformAtoB = vec.transform_inverse(transformBtoA);
     b3SeparatingAxis flippedQuery = {
-        .normal = b3Neg(query.normal),
+        .normal = -query.normal,
         .separation = query.separation,
         .indexA = query.indexB,
         .indexB = query.indexA,
@@ -1071,16 +1070,16 @@ static bool build_face_b_contact(b3LocalManifold *manifold, int capacity, const 
     }
 
     // Results are in frame B, need to transform them into frame A
-    b3Matrix3 matrix = b3MakeMatrixFromQuat(transformBtoA.q);
+    vec.mat3 matrix = vec.quat_mat3(transformBtoA.q);
 
     // Transform and flip normal so it points from A to B, even though the B has the reference face.
-    manifold.normal = b3Neg(b3MulMV(matrix, manifold.normal));
+    manifold.normal = -(matrix @ manifold.normal);
 
     // Transform points from frame B to frame A.
     // Also flip the pairs to ensure correct matches.
     for (int i = 0; i < manifold.pointCount; ++i) {
         b3LocalManifoldPoint *pt = manifold.points + i;
-        pt.point = b3Add(b3MulMV(matrix, pt.point), transformBtoA.p);
+        pt.point = matrix @ pt.point + transformBtoA.p;
         pt.pair = b3FlipPair(pt.pair);
     }
 
@@ -1092,33 +1091,33 @@ static bool build_face_b_contact(b3LocalManifold *manifold, int capacity, const 
 }
 
 static bool build_edge_contact(b3LocalManifold *manifold, const b3HullData *hullA, const b3HullData *hullB,
-                                b3Transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
+                                vec.transform transformBtoA, b3SeparatingAxis query, b3SATCache *cache) {
     B3_VALIDATE(query.type == b3_edgePairAxis);
     B3_VALIDATE(0 <= query.indexA && query.indexA < hullA.edgeCount);
     B3_VALIDATE(0 <= query.indexB && query.indexB < hullB.edgeCount);
 
     // Work in shapeA coordinates
     const b3HullHalfEdge *edgesA = b3GetHullEdges(hullA);
-    const b3Vec3 *pointsA = b3GetHullPoints(hullA);
+    const vec.vec3 *pointsA = b3GetHullPoints(hullA);
 
     const b3HullHalfEdge *edgesB = b3GetHullEdges(hullB);
-    const b3Vec3 *pointsB = b3GetHullPoints(hullB);
+    const vec.vec3 *pointsB = b3GetHullPoints(hullB);
 
     // B3_VALIDATE( query.separation <= 2.0f * B3_SPECULATIVE_DISTANCE );
 
     const b3HullHalfEdge *edgeA = edgesA + query.indexA;
     const b3HullHalfEdge *twinA = edgesA + edgeA.twin;
-    b3Vec3 pA = pointsA[edgeA.origin];
-    b3Vec3 qA = pointsA[twinA.origin];
-    b3Vec3 eA = b3Sub(qA, pA);
+    vec.vec3 pA = pointsA[edgeA.origin];
+    vec.vec3 qA = pointsA[twinA.origin];
+    vec.vec3 eA = qA - pA;
 
     const b3HullHalfEdge *edgeB = edgesB + query.indexB;
     const b3HullHalfEdge *twinB = edgesB + edgeB.twin;
-    b3Vec3 pB = b3TransformPoint(transformBtoA, pointsB[edgeB.origin]);
-    b3Vec3 qB = b3TransformPoint(transformBtoA, pointsB[twinB.origin]);
-    b3Vec3 eB = b3Sub(qB, pB);
+    vec.vec3 pB = vec.transform_point(transformBtoA, pointsB[edgeB.origin]);
+    vec.vec3 qB = vec.transform_point(transformBtoA, pointsB[twinB.origin]);
+    vec.vec3 eB = qB - pB;
 
-    b3Vec3 normal = query.normal;
+    vec.vec3 normal = query.normal;
     b3SegmentDistanceResult result = b3LineDistance(pA, eA, pB, eB);
 
     if (b3IsWithinSegments(&result) == false) {
@@ -1127,8 +1126,8 @@ static bool build_edge_contact(b3LocalManifold *manifold, const b3HullData *hull
     }
 
     // This can slide off the end from caching
-    float separation = b3Dot(normal, b3Sub(result.point2, result.point1));
-    b3Vec3 point = b3MulSV(0.5f, b3Add(result.point1, result.point2));
+    float separation = normal @ (result.point2 - result.point1);
+    vec.vec3 point = 0.5f * (result.point1 + result.point2);
 
     // Result in frame A
     manifold.normal = normal;
@@ -1148,7 +1147,7 @@ static bool build_edge_contact(b3LocalManifold *manifold, const b3HullData *hull
     return true;
 }
 
-b3AxisQuery b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn,
+b3AxisQuery b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3HullData *hullB, vec.transform xfB, bool earlyReturn,
                                             int simdWidth) {
 #if defined( B3_SIMD_HAS_WIDTH_8 )
     if (simdWidth == 8) {
@@ -1161,12 +1160,12 @@ b3AxisQuery b3ComputeSeparatingAxisAtWidth(const b3HullData *hullA, const b3Hull
     return b3ComputeSeparatingAxisW4(hullA, hullB, xfB, earlyReturn);
 }
 
-b3AxisQuery b3ComputeSeparatingAxis(const b3HullData *hullA, const b3HullData *hullB, b3Transform xfB, bool earlyReturn) {
+b3AxisQuery b3ComputeSeparatingAxis(const b3HullData *hullA, const b3HullData *hullB, vec.transform xfB, bool earlyReturn) {
     return b3ComputeSeparatingAxisAtWidth(hullA, hullB, xfB, earlyReturn, b3GetSIMDWidth());
 }
 
 void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
-                            b3Transform transformBtoA, b3SATCache *cache, int simdWidth) {
+                            vec.transform transformBtoA, b3SATCache *cache, int simdWidth) {
     manifold.pointCount = 0;
 
     if (capacity < 4) {
@@ -1179,11 +1178,11 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
     float linearSlop = B3_LINEAR_SLOP;
     const b3HullHalfEdge *edgesA = b3GetHullEdges(hullA);
     const b3Plane *planesA = b3GetHullPlanes(hullA);
-    const b3Vec3 *pointsA = b3GetHullPoints(hullA);
+    const vec.vec3 *pointsA = b3GetHullPoints(hullA);
 
     const b3HullHalfEdge *edgesB = b3GetHullEdges(hullB);
     const b3Plane *planesB = b3GetHullPlanes(hullB);
-    const b3Vec3 *pointsB = b3GetHullPoints(hullB);
+    const vec.vec3 *pointsB = b3GetHullPoints(hullB);
 
     cache.hit = 0;
 
@@ -1197,10 +1196,10 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
             // Check for separation using cached face
             b3Plane plane = planesA[cache.indexA];
-            b3Vec3 searchDirectionInB = b3Neg(b3InvRotateVector(transformBtoA.q, plane.normal));
+            vec.vec3 searchDirectionInB = -vec.quat_inv_rotate(transformBtoA.q, plane.normal);
 
             int vertexIndex = b3FindHullSupportVertex(hullB, searchDirectionInB);
-            b3Vec3 support = b3TransformPoint(transformBtoA, pointsB[vertexIndex]);
+            vec.vec3 support = vec.transform_point(transformBtoA, pointsB[vertexIndex]);
             float separation = b3PlaneSeparation(plane, support);
 
             if (separation >= speculativeDistance) {
@@ -1219,7 +1218,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
             b3SATCache localCache = {0};
             bool touching = build_face_a_contact(manifold, capacity, hullA, hullB, transformBtoA, faceQuery, &localCache);
-            if (touching == true && b3AbsFloat(cache.separation - localCache.separation) < linearSlop) {
+            if (touching == true && math.abs(cache.separation - localCache.separation) < linearSlop) {
                 // Cache hit, contact points generated
                 cache.hit = 1;
                 return;
@@ -1232,11 +1231,11 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
             // Check for separation using cached face
             b3Plane plane = planesB[cache.indexB];
-            b3Vec3 searchDirectionInA = b3Neg(b3RotateVector(transformBtoA.q, plane.normal));
+            vec.vec3 searchDirectionInA = -vec.quat_rotate(transformBtoA.q, plane.normal);
 
             // todo use b3GetSupportWide
             int vertexIndex = b3FindHullSupportVertex(hullA, searchDirectionInA);
-            b3Vec3 support = b3InvTransformPoint(transformBtoA, pointsA[vertexIndex]);
+            vec.vec3 support = vec.transform_inv_point(transformBtoA, pointsA[vertexIndex]);
             float separation = b3PlaneSeparation(plane, support);
 
             if (separation >= speculativeDistance) {
@@ -1247,7 +1246,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
             // Attempt face contact using cached feature
             b3SeparatingAxis faceQuery;
-            faceQuery.normal = b3Neg(plane.normal);
+            faceQuery.normal = -plane.normal;
             faceQuery.separation = 0.0f;
             faceQuery.indexA = vertexIndex;
             faceQuery.indexB = cache.indexB;
@@ -1255,7 +1254,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
             b3SATCache localCache = {0};
             bool touching = build_face_b_contact(manifold, capacity, hullA, hullB, transformBtoA, faceQuery, &localCache);
-            if (touching == true && b3AbsFloat(cache.separation - localCache.separation) < linearSlop) {
+            if (touching == true && math.abs(cache.separation - localCache.separation) < linearSlop) {
                 // Cache hit, contact points generated
                 cache.hit = 1;
                 return;
@@ -1269,44 +1268,44 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
             const b3HullHalfEdge *twin1 = edgesA + indexA + 1;
             B3_ASSERT(edge1.twin == indexA + 1 && twin1.twin == indexA);
 
-            b3Vec3 pA = pointsA[edge1.origin];
-            b3Vec3 qA = pointsA[twin1.origin];
-            b3Vec3 eA = b3Sub(qA, pA);
+            vec.vec3 pA = pointsA[edge1.origin];
+            vec.vec3 qA = pointsA[twin1.origin];
+            vec.vec3 eA = qA - pA;
 
-            b3Vec3 uA = planesA[edge1.face].normal;
-            b3Vec3 vA = planesA[twin1.face].normal;
+            vec.vec3 uA = planesA[edge1.face].normal;
+            vec.vec3 vA = planesA[twin1.face].normal;
 
             int indexB = cache.indexB;
             const b3HullHalfEdge *edge2 = edgesB + indexB;
             const b3HullHalfEdge *twin2 = edgesB + indexB + 1;
             B3_ASSERT(edge2.twin == indexB + 1 && twin2.twin == indexB);
 
-            b3Vec3 pB = b3TransformPoint(transformBtoA, pointsB[edge2.origin]);
-            b3Vec3 qB = b3TransformPoint(transformBtoA, pointsB[twin2.origin]);
-            b3Vec3 eB = b3Sub(qB, pB);
+            vec.vec3 pB = vec.transform_point(transformBtoA, pointsB[edge2.origin]);
+            vec.vec3 qB = vec.transform_point(transformBtoA, pointsB[twin2.origin]);
+            vec.vec3 eB = qB - pB;
 
-            b3Vec3 uB = b3RotateVector(transformBtoA.q, planesB[edge2.face].normal);
-            b3Vec3 vB = b3RotateVector(transformBtoA.q, planesB[twin2.face].normal);
+            vec.vec3 uB = vec.quat_rotate(transformBtoA.q, planesB[edge2.face].normal);
+            vec.vec3 vB = vec.quat_rotate(transformBtoA.q, planesB[twin2.face].normal);
 
             // flipping the signs of u2 and v2
             // cross(v2, u2) == cross(-v2, -u2)
             // so we still use -e2
             // but we can also use e1 = cross(u1, v1) and e2 = cross(u2, v2)
-            float cba = b3Dot(uB, eA);
-            float dba = b3Dot(vB, eA);
-            float adc = -b3Dot(uA, eB);
-            float bdc = -b3Dot(vA, eB);
+            float cba = uB @ eA;
+            float dba = vB @ eA;
+            float adc = -(uA @ eB);
+            float bdc = -(vA @ eB);
 
             if (cba * dba < 0.0f && adc * bdc < 0.0f && cba * bdc > 0.0f) {
                 // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
                 float squaredTolerance = B3_PARALLEL_EDGE_TOL * B3_PARALLEL_EDGE_TOL;
-                if (b3MaxFloat(cba * cba, dba * dba) >= squaredTolerance * b3LengthSquared(eA)) {
+                if (math.max(cba * cba, dba * dba) >= squaredTolerance * vec.length_sq(eA)) {
                     // Transform reference center of the first hull into local space of the second hull
                     float t = cba / (cba - dba);
-                    b3Vec3 axis = b3Lerp(uB, vB, t);
-                    B3_VALIDATE(b3LengthSquared(axis) > 1000.0f * FLT_MIN);
-                    axis = b3Normalize(axis);
-                    float separation = b3Dot(axis, b3Sub(qA, qB));
+                    vec.vec3 axis = vec.mix(uB, vB, t);
+                    B3_VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+                    axis = vec.normalize(axis);
+                    float separation = axis @ (qA - qB);
 
                     if (separation > speculativeDistance) {
                         // Cache hit, shapes are separated
@@ -1316,7 +1315,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 
                     // Try to rebuild contact from last features
                     b3SeparatingAxis edgeQuery = {0};
-                    edgeQuery.normal = b3Neg(axis);
+                    edgeQuery.normal = -axis;
                     edgeQuery.separation = 0.0f;
                     edgeQuery.indexA = cache.indexA;
                     edgeQuery.indexB = cache.indexB;
@@ -1326,7 +1325,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
                     bool touching = build_edge_contact(manifold, hullA, hullB, transformBtoA, edgeQuery, &localCache);
 
                     // This separation tolerance may have a big impact on performance in some benchmarks.
-                    if (touching && b3AbsFloat(cache.separation - localCache.separation) < linearSlop) {
+                    if (touching && math.abs(cache.separation - localCache.separation) < linearSlop) {
                         // Cache hit, contact point generated
                         cache.hit = 1;
                         return;
@@ -1428,7 +1427,7 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
         return;
     }
 
-    float faceSeparation = b3MaxFloat(axisQuery.faceA.separation, axisQuery.faceB.separation);
+    float faceSeparation = math.max(axisQuery.faceA.separation, axisQuery.faceB.separation);
     float clipSeparation = cache.separation;
     float edgeTol = linearSlop;
 
@@ -1463,6 +1462,6 @@ void b3CollideHullsAtWidth(b3LocalManifold *manifold, int capacity, const b3Hull
 }
 
 void b3CollideHulls(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
-                     b3Transform transformBtoA, b3SATCache *cache) {
+                     vec.transform transformBtoA, b3SATCache *cache) {
     b3CollideHullsAtWidth(manifold, capacity, hullA, hullB, transformBtoA, cache, b3GetSIMDWidth());
 }

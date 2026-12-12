@@ -6,14 +6,16 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
-b3PlaneSolverResult b3SolvePlanes(b3Vec3 targetDelta, b3CollisionPlane *planes, int count) {
+b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes, int count) {
     for (int i = 0; i < count; ++i) {
         planes[i].push = 0.0f;
     }
 
-    b3Vec3 delta = targetDelta;
+    vec.vec3 delta = targetDelta;
     float tolerance = B3_LINEAR_SLOP;
 
     int iteration;
@@ -31,10 +33,10 @@ b3PlaneSolverResult b3SolvePlanes(b3Vec3 targetDelta, b3CollisionPlane *planes, 
             float accumulatedPush = plane.push;
             plane.push = b3ClampFloat(plane.push + push, 0.0f, plane.pushLimit);
             push = plane.push - accumulatedPush;
-            delta = b3MulAdd(delta, push, plane.plane.normal);
+            delta = delta + push * plane.plane.normal;
 
             // Track maximum push for convergence
-            totalPush += b3AbsFloat(push);
+            totalPush += math.abs(push);
         }
 
         if (totalPush < tolerance) {
@@ -48,8 +50,8 @@ b3PlaneSolverResult b3SolvePlanes(b3Vec3 targetDelta, b3CollisionPlane *planes, 
     };
 }
 
-b3Vec3 b3ClipVector(b3Vec3 vector, const b3CollisionPlane *planes, int count) {
-    b3Vec3 v = vector;
+vec.vec3 b3ClipVector(vec.vec3 vector, const b3CollisionPlane *planes, int count) {
+    vec.vec3 v = vector;
 
     for (int planeIndex = 0; planeIndex < count; ++planeIndex) {
         const b3CollisionPlane *plane = planes + planeIndex;
@@ -57,7 +59,7 @@ b3Vec3 b3ClipVector(b3Vec3 vector, const b3CollisionPlane *planes, int count) {
             continue;
         }
 
-        v = b3MulSub(v, b3MinFloat(0.0f, b3Dot(v, plane.plane.normal)), plane.plane.normal);
+        v = v - math.min(0.0f, v @ plane.plane.normal) * plane.plane.normal;
     }
 
     return v;

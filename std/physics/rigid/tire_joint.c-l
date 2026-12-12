@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 #include <stdio.h>
@@ -14,7 +16,7 @@
 // on the suspension compression.
 #define B3_TIRE_MIN_COSINE 0.25f
 
-void b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 normal) {
+void b3TireJoint_SetContact(b3JointId jointId, vec.vec3 localPointA, vec.vec3 normal) {
     B3_CHECK_INPUT(b3IsValidVec3(localPointA));
     B3_CHECK_INPUT(b3IsValidVec3(normal) && b3IsNormalized(normal));
 
@@ -22,11 +24,11 @@ void b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 normal
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
     b3TireJoint *joint = &base.tireJoint;
 
-    b3Quat rotationA = b3GetBodyTransform(world, base.bodyIdA).q;
-    b3Vec3 localNormal = b3InvRotateVector(rotationA, normal);
+    vec.quat rotationA = b3GetBodyTransform(world, base.bodyIdA).q;
+    vec.vec3 localNormal = vec.quat_inv_rotate(rotationA, normal);
 
-    b3Vec3 p = base.localFrameA.p;
-    b3Vec3 n = joint.localNormal;
+    vec.vec3 p = base.localFrameA.p;
+    vec.vec3 n = joint.localNormal;
     if (p.x == localPointA.x && p.y == localPointA.y && p.z == localPointA.z && n.x == localNormal.x &&
          n.y == localNormal.y && n.z == localNormal.z) {
         return;
@@ -37,11 +39,11 @@ void b3TireJoint_SetContact(b3JointId jointId, b3Vec3 localPointA, b3Vec3 normal
     joint.localNormal = localNormal;
 }
 
-b3Vec3 b3TireJoint_GetNormal(b3JointId jointId) {
+vec.vec3 b3TireJoint_GetNormal(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_tireJoint);
-    b3Quat rotationA = b3GetBodyTransform(world, base.bodyIdA).q;
-    return b3RotateVector(rotationA, base.tireJoint.localNormal);
+    vec.quat rotationA = b3GetBodyTransform(world, base.bodyIdA).q;
+    return vec.quat_rotate(rotationA, base.tireJoint.localNormal);
 }
 
 void b3TireJoint_SetBrakeForce(b3JointId jointId, float force) {
@@ -64,9 +66,9 @@ float b3TireJoint_GetBrakeForce(b3JointId jointId) {
 
 // Distance of contact point to the axle accounting for lean. Equal to the wheel radius
 // when lean is zero.
-static float get_tire_contact_radius(const b3TireJoint *joint, b3Vec3 normal, b3Vec3 axle) {
-    float lean = b3Dot(normal, axle);
-    float upright = sqrtf(b3MaxFloat(0.0f, 1.0f - lean * lean));
+static float get_tire_contact_radius(const b3TireJoint *joint, vec.vec3 normal, vec.vec3 axle) {
+    float lean = normal @ axle;
+    float upright = sqrtf(math.max(0.0f, 1.0f - lean * lean));
     return (joint.radius - joint.halfWidth) * upright + joint.halfWidth;
 }
 
@@ -75,12 +77,12 @@ static float compute_suspension_length(const b3JointSim *base, b3WorldTransform 
     const b3TireJoint *joint = &base.tireJoint;
     b3Pos pA = b3TransformWorldPoint(transformA, base.localFrameA.p);
     b3Pos mount = b3TransformWorldPoint(transformB, base.localFrameB.p);
-    b3Vec3 normal = b3RotateVector(transformA.q, joint.localNormal);
-    b3Quat frameQB = b3MulQuat(transformB.q, base.localFrameB.q);
-    b3Vec3 axis = b3RotateVector(frameQB, b3Vec3_axisX);
-    b3Vec3 axle = b3RotateVector(frameQB, b3Vec3_axisZ);
-    float cosine = b3MaxFloat(b3Dot(axis, normal), B3_TIRE_MIN_COSINE);
-    float clearance = b3Dot(b3SubPos(mount, pA), normal) - get_tire_contact_radius(joint, normal, axle);
+    vec.vec3 normal = vec.quat_rotate(transformA.q, joint.localNormal);
+    vec.quat frameQB = vec.quat_mul(transformB.q, base.localFrameB.q);
+    vec.vec3 axis = vec.quat_rotate(frameQB, (vec.vec3){1, 0, 0});
+    vec.vec3 axle = vec.quat_rotate(frameQB, (vec.vec3){0, 0, 1});
+    float cosine = math.max(axis @ normal, B3_TIRE_MIN_COSINE);
+    float clearance = b3SubPos(mount, pA) @ normal - get_tire_contact_radius(joint, normal, axle);
     return clearance / cosine;
 }
 
@@ -135,18 +137,18 @@ float b3TireJoint_GetRollingImpulse(b3JointId jointId) {
     return base.tireJoint.rollingImpulse;
 }
 
-b3Vec3 b3GetTireJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetTireJointForce(b3World *world, b3JointSim *base) {
     b3TireJoint *joint = &base.tireJoint;
-    b3Vec3 impulse = b3MulSV(joint.suspensionImpulse + joint.stopImpulse, joint.normal);
-    impulse = b3MulAdd(impulse, joint.lateralImpulse, joint.lateralAxis);
-    impulse = b3MulAdd(impulse, joint.rollingImpulse, joint.rollingAxis);
-    return b3MulSV(world.inv_h, impulse);
+    vec.vec3 impulse = (joint.suspensionImpulse + joint.stopImpulse) * joint.normal;
+    impulse = impulse + joint.lateralImpulse * joint.lateralAxis;
+    impulse = impulse + joint.rollingImpulse * joint.rollingAxis;
+    return world.inv_h * impulse;
 }
 
-static float compute_axial_mass(float mA, float mB, b3Matrix3 iA, b3Matrix3 iB, b3Vec3 rA, b3Vec3 rB, b3Vec3 axis) {
-    b3Vec3 rnA = b3Cross(rA, axis);
-    b3Vec3 rnB = b3Cross(rB, axis);
-    float k = mA + mB + b3Dot(rnA, b3MulMV(iA, rnA)) + b3Dot(rnB, b3MulMV(iB, rnB));
+static float compute_axial_mass(float mA, float mB, vec.mat3 iA, vec.mat3 iB, vec.vec3 rA, vec.vec3 rB, vec.vec3 axis) {
+    vec.vec3 rnA = vec.cross(rA, axis);
+    vec.vec3 rnB = vec.cross(rB, axis);
+    float k = mA + mB + rnA @ (iA @ rnA) + rnB @ (iB @ rnB);
     return k > 0.0f ? 1.0f / k : 0.0f;
 }
 
@@ -171,8 +173,8 @@ void b3PrepareTireJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = bodySimA.invMass;
     float mB = bodySimB.invMass;
-    b3Matrix3 iA = bodySimA.invInertiaWorld;
-    b3Matrix3 iB = bodySimB.invInertiaWorld;
+    vec.mat3 iA = bodySimA.invInertiaWorld;
+    vec.mat3 iB = bodySimB.invInertiaWorld;
 
     base.invMassA = mA;
     base.invMassB = mB;
@@ -183,43 +185,43 @@ void b3PrepareTireJoint(b3JointSim *base, b3StepContext *context) {
     joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
-    b3Quat qA = bodySimA.transform.q;
-    b3Quat qB = bodySimB.transform.q;
-    b3Quat frameQB = b3MulQuat(qB, base.localFrameB.q);
+    vec.quat qA = bodySimA.transform.q;
+    vec.quat qB = bodySimB.transform.q;
+    vec.quat frameQB = vec.quat_mul(qB, base.localFrameB.q);
 
-    joint.originA = b3RotateVector(qA, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    joint.mountB = b3RotateVector(qB, b3Sub(base.localFrameB.p, bodySimB.localCenter));
-    joint.axis = b3RotateVector(frameQB, b3Vec3_axisX);
+    joint.originA = vec.quat_rotate(qA, base.localFrameA.p - bodySimA.localCenter);
+    joint.mountB = vec.quat_rotate(qB, base.localFrameB.p - bodySimB.localCenter);
+    joint.axis = vec.quat_rotate(frameQB, (vec.vec3){1, 0, 0});
     joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
 
-    b3Vec3 normal = b3RotateVector(qA, joint.localNormal);
+    vec.vec3 normal = vec.quat_rotate(qA, joint.localNormal);
     joint.normal = normal;
-    joint.cosine = b3MaxFloat(b3Dot(joint.axis, normal), B3_TIRE_MIN_COSINE);
+    joint.cosine = math.max(joint.axis @ normal, B3_TIRE_MIN_COSINE);
 
-    b3Vec3 axle = b3RotateVector(frameQB, b3Vec3_axisZ);
+    vec.vec3 axle = vec.quat_rotate(frameQB, (vec.vec3){0, 0, 1});
     joint.contactRadius = get_tire_contact_radius(joint, normal, axle);
 
-    b3Vec3 separation = b3Sub(b3Add(joint.deltaCenter, joint.mountB), joint.originA);
-    float clearance = b3Dot(separation, normal) - joint.contactRadius;
+    vec.vec3 separation = joint.deltaCenter + joint.mountB - joint.originA;
+    float clearance = separation @ normal - joint.contactRadius;
     float length = b3ClampFloat(clearance / joint.cosine, 0.0f, joint.maxLength);
 
-    b3Vec3 wheelContact =
-        b3Sub(b3MulSub(joint.mountB, length, joint.axis), b3MulSV(joint.contactRadius, normal));
+    vec.vec3 wheelContact =
+        joint.mountB - length * joint.axis - joint.contactRadius * normal;
     joint.anchorB = wheelContact;
 
-    b3Vec3 contactFromA = b3Add(joint.deltaCenter, wheelContact);
-    float height = b3Dot(b3Sub(contactFromA, joint.originA), normal);
-    joint.anchorA = b3MulSub(contactFromA, height, normal);
-    joint.frictionAnchorB = b3MulAdd(wheelContact, joint.forceHeight, normal);
+    vec.vec3 contactFromA = joint.deltaCenter + wheelContact;
+    float height = (contactFromA - joint.originA) @ normal;
+    joint.anchorA = contactFromA - height * normal;
+    joint.frictionAnchorB = wheelContact + joint.forceHeight * normal;
 
-    b3Vec3 lateral = b3MulSub(axle, b3Dot(axle, normal), normal);
+    vec.vec3 lateral = axle - axle @ normal * normal;
     float lateralLength;
-    lateral = b3GetLengthAndNormalize(&lateralLength, lateral);
+    lateral = vec.normalize_len(lateral, &lateralLength);
     if (lateralLength < 0.1f) {
         lateral = b3Perp(normal);
     }
     joint.lateralAxis = lateral;
-    joint.rollingAxis = b3Cross(normal, lateral);
+    joint.rollingAxis = vec.cross(normal, lateral);
 
     joint.normalMass = compute_axial_mass(mA, mB, iA, iB, joint.anchorA, joint.anchorB, normal);
     joint.lateralMass = compute_axial_mass(mA, mB, iA, iB, joint.anchorA, joint.frictionAnchorB, lateral);
@@ -244,8 +246,8 @@ void b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     b3TireJoint *joint = &base.tireJoint;
 
@@ -253,23 +255,23 @@ void b3WarmStartTireJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 normalImpulse = b3MulSV(joint.suspensionImpulse + joint.stopImpulse, joint.normal);
-    b3Vec3 frictionImpulse = b3MulSV(joint.lateralImpulse, joint.lateralAxis);
-    frictionImpulse = b3MulAdd(frictionImpulse, joint.rollingImpulse, joint.rollingAxis);
-    b3Vec3 linearImpulse = b3Add(normalImpulse, frictionImpulse);
+    vec.vec3 normalImpulse = (joint.suspensionImpulse + joint.stopImpulse) * joint.normal;
+    vec.vec3 frictionImpulse = joint.lateralImpulse * joint.lateralAxis;
+    frictionImpulse = frictionImpulse + joint.rollingImpulse * joint.rollingAxis;
+    vec.vec3 linearImpulse = normalImpulse + frictionImpulse;
 
-    b3Vec3 angularImpulseA = b3Cross(joint.anchorA, linearImpulse);
-    b3Vec3 angularImpulseB =
-        b3Add(b3Cross(joint.anchorB, normalImpulse), b3Cross(joint.frictionAnchorB, frictionImpulse));
+    vec.vec3 angularImpulseA = vec.cross(joint.anchorA, linearImpulse);
+    vec.vec3 angularImpulseB =
+        vec.cross(joint.anchorB, normalImpulse) + vec.cross(joint.frictionAnchorB, frictionImpulse);
 
     if (stateA.flags & b3_dynamicFlag) {
-        stateA.linearVelocity = b3MulSub(stateA.linearVelocity, mA, linearImpulse);
-        stateA.angularVelocity = b3Sub(stateA.angularVelocity, b3MulMV(iA, angularImpulseA));
+        stateA.linearVelocity = stateA.linearVelocity - mA * linearImpulse;
+        stateA.angularVelocity = stateA.angularVelocity - iA @ angularImpulseA;
     }
 
     if (stateB.flags & b3_dynamicFlag) {
-        stateB.linearVelocity = b3MulAdd(stateB.linearVelocity, mB, linearImpulse);
-        stateB.angularVelocity = b3Add(stateB.angularVelocity, b3MulMV(iB, angularImpulseB));
+        stateB.linearVelocity = stateB.linearVelocity + mB * linearImpulse;
+        stateB.angularVelocity = stateB.angularVelocity + iB @ angularImpulseB;
     }
 }
 
@@ -278,8 +280,8 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     b3TireJoint *joint = &base.tireJoint;
 
@@ -287,20 +289,20 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
-    b3Vec3 normal = joint.normal;
-    b3Vec3 anchorA = joint.anchorA;
-    b3Vec3 anchorB = joint.anchorB;
+    vec.vec3 normal = joint.normal;
+    vec.vec3 anchorA = joint.anchorA;
+    vec.vec3 anchorB = joint.anchorB;
 
-    b3Vec3 originA = b3RotateVector(stateA.deltaRotation, joint.originA);
-    b3Vec3 mountB = b3RotateVector(stateB.deltaRotation, joint.mountB);
-    b3Vec3 dp = b3Sub(stateB.deltaPosition, stateA.deltaPosition);
-    b3Vec3 separation = b3Add(b3Add(dp, joint.deltaCenter), b3Sub(mountB, originA));
-    float clearance = b3Dot(separation, normal) - joint.contactRadius;
+    vec.vec3 originA = vec.quat_rotate(stateA.deltaRotation, joint.originA);
+    vec.vec3 mountB = vec.quat_rotate(stateB.deltaRotation, joint.mountB);
+    vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
+    vec.vec3 separation = dp + joint.deltaCenter + (mountB - originA);
+    float clearance = separation @ normal - joint.contactRadius;
 
     // Suspension
     {
@@ -315,7 +317,7 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         if (joint.hertz > 0.0f && extension <= -band) {
             float cv = clearance - joint.restLength * joint.cosine;
             float vn =
-                b3Dot(b3Sub(b3Add(vB, b3Cross(wB, anchorB)), b3Add(vA, b3Cross(wA, anchorA))), normal);
+                (vB + vec.cross(wB, anchorB) - (vA + vec.cross(wA, anchorA))) @ normal;
 
             // Used different softness for compression and extension. Lower damping on compression to smooth the ride.
             b3Softness softness = vn < 0.0f ? joint.bumpSoftness : joint.springSoftness;
@@ -328,7 +330,7 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             float omega = 2.0f * B3_PI * joint.hertz;
             float preload =
                 joint.normalMass * omega * omega * ((joint.restLength - joint.maxLength) * joint.cosine + band);
-            float maxImpulse = context.h * b3MinFloat(preload, joint.maxSuspensionForce);
+            float maxImpulse = context.h * math.min(preload, joint.maxSuspensionForce);
 
             if (maxImpulse > 0.0f) {
                 float bias = 0.0f;
@@ -340,13 +342,13 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
                 } else if (useBias) {
                     b3Softness softness =
                         joint.indexA == B3_NULL_INDEX ? context.staticSoftness : context.contactSoftness;
-                    bias = b3MaxFloat(softness.massScale * softness.biasRate * extension, -context.world.contactSpeed);
+                    bias = math.max(softness.massScale * softness.biasRate * extension, -context.world.contactSpeed);
                     massScale = softness.massScale;
                     impulseScale = softness.impulseScale;
                 }
 
                 float vn =
-                    b3Dot(b3Sub(b3Add(vB, b3Cross(wB, anchorB)), b3Add(vA, b3Cross(wA, anchorA))), normal);
+                    (vB + vec.cross(wB, anchorB) - (vA + vec.cross(wA, anchorA))) @ normal;
                 float impulse = -joint.normalMass * (massScale * vn + bias) - impulseScale * oldImpulse;
                 newImpulse = b3ClampFloat(oldImpulse + impulse, 0.0f, maxImpulse);
             }
@@ -355,11 +357,11 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         joint.suspensionImpulse = newImpulse;
         float impulse = newImpulse - oldImpulse;
 
-        b3Vec3 P = b3MulSV(impulse, normal);
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, b3Cross(anchorA, P)));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, b3Cross(anchorB, P)));
+        vec.vec3 P = impulse * normal;
+        vA = vA - mA * P;
+        wA = wA - iA @ vec.cross(anchorA, P);
+        vB = vB + mB * P;
+        wB = wB + iB @ vec.cross(anchorB, P);
     }
 
     // Bottom out
@@ -380,36 +382,36 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             bias = clearance * context.inv_h;
         } else if (useBias) {
             b3Softness softness = joint.indexA == B3_NULL_INDEX ? context.staticSoftness : context.contactSoftness;
-            bias = b3MaxFloat(softness.massScale * softness.biasRate * clearance, -context.world.contactSpeed);
+            bias = math.max(softness.massScale * softness.biasRate * clearance, -context.world.contactSpeed);
             massScale = softness.massScale;
             impulseScale = softness.impulseScale;
         }
 
-        float vn = b3Dot(b3Sub(b3Add(vB, b3Cross(wB, anchorB)), b3Add(vA, b3Cross(wA, anchorA))), normal);
+        float vn = (vB + vec.cross(wB, anchorB) - (vA + vec.cross(wA, anchorA))) @ normal;
         float impulse = -joint.normalMass * (massScale * vn + bias) - impulseScale * joint.stopImpulse;
-        float newImpulse = active ? b3MaxFloat(joint.stopImpulse + impulse, 0.0f) : 0.0f;
+        float newImpulse = active ? math.max(joint.stopImpulse + impulse, 0.0f) : 0.0f;
         impulse = newImpulse - joint.stopImpulse;
         joint.stopImpulse = newImpulse;
 
-        b3Vec3 P = b3MulSV(impulse, normal);
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, b3Cross(anchorA, P)));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, b3Cross(anchorB, P)));
+        vec.vec3 P = impulse * normal;
+        vA = vA - mA * P;
+        wA = wA - iA @ vec.cross(anchorA, P);
+        vB = vB + mB * P;
+        wB = wB + iB @ vec.cross(anchorB, P);
     }
 
     // Friction. Technically shouldn't eval during bias, but testing shows it works better with it and performance
     // doesn't matter much for this joint.
     {
-        b3Vec3 frictionAnchorB = joint.frictionAnchorB;
-        b3Vec3 lateral = joint.lateralAxis;
-        b3Vec3 rolling = joint.rollingAxis;
+        vec.vec3 frictionAnchorB = joint.frictionAnchorB;
+        vec.vec3 lateral = joint.lateralAxis;
+        vec.vec3 rolling = joint.rollingAxis;
 
         float normalImpulse = joint.suspensionImpulse + joint.stopImpulse;
 
-        b3Vec3 dv = b3Sub(b3Add(vB, b3Cross(wB, frictionAnchorB)), b3Add(vA, b3Cross(wA, anchorA)));
-        float lateralImpulse = joint.lateralImpulse - joint.lateralMass * b3Dot(dv, lateral);
-        float rollingImpulse = joint.rollingImpulse - joint.rollingMass * b3Dot(dv, rolling);
+        vec.vec3 dv = vB + vec.cross(wB, frictionAnchorB) - (vA + vec.cross(wA, anchorA));
+        float lateralImpulse = joint.lateralImpulse - joint.lateralMass * (dv @ lateral);
+        float rollingImpulse = joint.rollingImpulse - joint.rollingMass * (dv @ rolling);
 
         // Braking.
         float maxBrakeImpulse = context.h * joint.brakeForce + joint.rollingResistance * normalImpulse;
@@ -441,11 +443,11 @@ void b3SolveTireJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         joint.lateralImpulse = lateralImpulse;
         joint.rollingImpulse = rollingImpulse;
 
-        b3Vec3 P = b3MulAdd(b3MulSV(deltaLateral, lateral), deltaRolling, rolling);
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, b3Cross(anchorA, P)));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, b3Cross(frictionAnchorB, P)));
+        vec.vec3 P = deltaLateral * lateral + deltaRolling * rolling;
+        vA = vA - mA * P;
+        wA = wA - iA @ vec.cross(anchorA, P);
+        vB = vB + mB * P;
+        wB = wB + iB @ vec.cross(frictionAnchorB, P);
     }
 
     if (stateA.flags & b3_dynamicFlag) {
@@ -466,16 +468,16 @@ void b3DrawTireJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3Worl
 
     b3TireJoint *joint = &base.tireJoint;
 
-    b3Quat frameQB = b3MulQuat(transformB.q, base.localFrameB.q);
-    b3Vec3 axis = b3RotateVector(frameQB, b3Vec3_axisX);
-    b3Vec3 axle = b3RotateVector(frameQB, b3Vec3_axisZ);
-    b3Vec3 normal = b3RotateVector(transformA.q, joint.localNormal);
+    vec.quat frameQB = vec.quat_mul(transformB.q, base.localFrameB.q);
+    vec.vec3 axis = vec.quat_rotate(frameQB, (vec.vec3){1, 0, 0});
+    vec.vec3 axle = vec.quat_rotate(frameQB, (vec.vec3){0, 0, 1});
+    vec.vec3 normal = vec.quat_rotate(transformA.q, joint.localNormal);
     b3Pos pA = b3TransformWorldPoint(transformA, base.localFrameA.p);
     b3Pos mount = b3TransformWorldPoint(transformB, base.localFrameB.p);
 
     float length = compute_suspension_length(base, transformA, transformB);
     float drawLength = b3ClampFloat(length, 0.0f, joint.maxLength);
-    b3Pos hub = b3OffsetPos(mount, b3MulSV(-drawLength, axis));
+    b3Pos hub = b3OffsetPos(mount, -drawLength * axis);
 
     float normalForce = world.inv_h * (joint.suspensionImpulse + joint.stopImpulse);
 
@@ -493,25 +495,25 @@ void b3DrawTireJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base, b3Worl
     draw.DrawSegmentFcn(mount, hub, b3_colorWhite, draw.context);
     draw.DrawPointFcn(mount, 5.0f, b3_colorWhite, draw.context);
 
-    b3Vec3 u = b3Cross(axle, axis);
+    vec.vec3 u = vec.cross(axle, axis);
     float ul;
-    u = b3GetLengthAndNormalize(&ul, u);
-    b3Vec3 v = b3Cross(axle, u);
+    u = vec.normalize_len(u, &ul);
+    vec.vec3 v = vec.cross(axle, u);
 
     int segmentCount = 16;
     float radius = joint.radius;
-    b3Pos p1 = b3OffsetPos(hub, b3MulSV(radius, u));
+    b3Pos p1 = b3OffsetPos(hub, radius * u);
     for (int i = 1; i <= segmentCount; ++i) {
         float angle = 2.0f * B3_PI * (float)i / (float)segmentCount;
         b3CosSin cs = b3ComputeCosSin(angle);
-        b3Vec3 offset = b3MulAdd(b3MulSV(radius * cs.cosine, u), radius * cs.sine, v);
+        vec.vec3 offset = radius * cs.cosine * u + radius * cs.sine * v;
         b3Pos p2 = b3OffsetPos(hub, offset);
         draw.DrawSegmentFcn(p1, p2, color, draw.context);
         p1 = p2;
     }
 
     draw.DrawPointFcn(pA, 6.0f, color, draw.context);
-    draw.DrawSegmentFcn(pA, b3OffsetPos(pA, b3MulSV(0.25f * radius, normal)), b3_colorOrange, draw.context);
+    draw.DrawSegmentFcn(pA, b3OffsetPos(pA, 0.25f * radius * normal), b3_colorOrange, draw.context);
 
     if (draw.drawJointExtras) {
         char buffer[128];

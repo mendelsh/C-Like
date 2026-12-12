@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space
 #import std/simd
 #import std/mem
@@ -97,27 +99,27 @@
        21  3  22
  */
 
-static b3Vec3 get_grid_point(const float *heights, int columnCount, b3Vec3 scale, int row, int column) {
-    return b3Mul(scale, (b3Vec3){ (float)column, heights[row * columnCount + column], (float)row });
+static vec.vec3 get_grid_point(const float *heights, int columnCount, vec.vec3 scale, int row, int column) {
+    return scale * (vec.vec3){ (float)column, heights[row * columnCount + column], (float)row };
 }
 
-static b3Vec3 get_grid_triangle_normal(const float *heights, int columnCount, b3Vec3 scale, int row, int column, bool odd) {
-    b3Vec3 point11 = get_grid_point(heights, columnCount, scale, row, column);
-    b3Vec3 point12 = get_grid_point(heights, columnCount, scale, row, column + 1);
-    b3Vec3 point21 = get_grid_point(heights, columnCount, scale, row + 1, column);
-    b3Vec3 point22 = get_grid_point(heights, columnCount, scale, row + 1, column + 1);
+static vec.vec3 get_grid_triangle_normal(const float *heights, int columnCount, vec.vec3 scale, int row, int column, bool odd) {
+    vec.vec3 point11 = get_grid_point(heights, columnCount, scale, row, column);
+    vec.vec3 point12 = get_grid_point(heights, columnCount, scale, row, column + 1);
+    vec.vec3 point21 = get_grid_point(heights, columnCount, scale, row + 1, column);
+    vec.vec3 point22 = get_grid_point(heights, columnCount, scale, row + 1, column + 1);
 
-    b3Vec3 v1 = odd ? point22 : point11;
-    b3Vec3 v2 = odd ? point12 : point21;
-    b3Vec3 v3 = odd ? point21 : point12;
-    return b3Normalize(b3Cross(b3Sub(v2, v1), b3Sub(v3, v1)));
+    vec.vec3 v1 = odd ? point22 : point11;
+    vec.vec3 v2 = odd ? point12 : point21;
+    vec.vec3 v3 = odd ? point21 : point12;
+    return vec.normalize(vec.cross(v2 - v1, v3 - v1));
 }
 
 // Mark vertices as flat or concave.
-static void mark_grid_edge(uint8_t *vertexFlags, int index1, int index2, b3Vec3 point1, b3Vec3 point2, b3Vec3 normal1,
-                            b3Vec3 normal2, bool clockwise) {
-    b3Vec3 outward = b3Cross(b3Normalize(b3Sub(point2, point1)), normal1);
-    float angle = b3Atan2(b3Dot(normal2, outward), b3Dot(normal2, normal1));
+static void mark_grid_edge(uint8_t *vertexFlags, int index1, int index2, vec.vec3 point1, vec.vec3 point2, vec.vec3 normal1,
+                            vec.vec3 normal2, bool clockwise) {
+    vec.vec3 outward = vec.cross(vec.normalize(point2 - point1), normal1);
+    float angle = b3Atan2(normal2 @ outward, normal2 @ normal1);
 
     // Quantize to match the mesh rule.
     int8_t quantized = b3QuantizeEdgeAngle(clockwise ? -angle : angle);
@@ -186,7 +188,7 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
     hf.minHeight = data.globalMinimumHeight;
     hf.maxHeight = data.globalMaximumHeight;
 
-    float height = b3MaxFloat(hf.maxHeight - hf.minHeight, B3_LINEAR_SLOP);
+    float height = math.max(hf.maxHeight - hf.minHeight, B3_LINEAR_SLOP);
     hf.heightScale = height / UINT16_MAX;
 
     float lowerHeightBound = hf.maxHeight;
@@ -196,10 +198,10 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
     for (int i = 0; i < heightCount; ++i) {
         float clampedHeight = b3ClampFloat(heights[i], hf.minHeight, hf.maxHeight);
         float scaledHeight = (clampedHeight - hf.minHeight) * invHeightScale;
-        compressedHeights[i] = (uint16_t)(b3MinFloat(scaledHeight, (float)UINT16_MAX));
+        compressedHeights[i] = (uint16_t)(math.min(scaledHeight, (float)UINT16_MAX));
 
-        lowerHeightBound = b3MinFloat(lowerHeightBound, clampedHeight);
-        upperHeightBound = b3MaxFloat(upperHeightBound, clampedHeight);
+        lowerHeightBound = math.min(lowerHeightBound, clampedHeight);
+        upperHeightBound = math.max(upperHeightBound, clampedHeight);
     }
 
     // Use decompressed heights for accurate convexity metrics.
@@ -219,12 +221,12 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
         }
     }
 
-    hf.aabb.lo = (b3Vec3){ 0.0f, hf.scale.y * lowerHeightBound, 0.0f };
+    hf.aabb.lo = (vec.vec3){ 0.0f, hf.scale.y * lowerHeightBound, 0.0f };
     hf.aabb.hi =
-        (b3Vec3){ hf.scale.x * (hf.columnCount - 1), hf.scale.y * upperHeightBound, hf.scale.z * (hf.rowCount - 1) };
+        (vec.vec3){ hf.scale.x * (hf.columnCount - 1), hf.scale.y * upperHeightBound, hf.scale.z * (hf.rowCount - 1) };
 
     float cos5Deg = 0.9962f;
-    b3Vec3 scale = hf.scale;
+    vec.vec3 scale = hf.scale;
 
     int triangleIndex = 0;
     for (int row = 0; row < rowCount - 1; ++row) {
@@ -249,7 +251,7 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
             int flags2 = 0;
 
             b3Plane plane1, plane2;
-            b3Vec3 center1, center2;
+            vec.vec3 center1, center2;
 
             int index11 = row * columnCount + column;
             int index12 = index11 + 1;
@@ -268,25 +270,25 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                 float z2 = (float)(row + 1);
 
                 // triangle 0 : 11, 21, 12
-                b3Vec3 vs0[3];
-                vs0[0] = b3Mul(scale, (b3Vec3){ x1, height11, z1 });
-                vs0[1] = b3Mul(scale, (b3Vec3){ x1, height21, z2 });
-                vs0[2] = b3Mul(scale, (b3Vec3){ x2, height12, z1 });
+                vec.vec3 vs0[3];
+                vs0[0] = scale * (vec.vec3){ x1, height11, z1 };
+                vs0[1] = scale * (vec.vec3){ x1, height21, z2 };
+                vs0[2] = scale * (vec.vec3){ x2, height12, z1 };
                 plane1 = b3MakePlaneFromPoints(vs0[0], vs0[1], vs0[2]);
 
-                center1 = b3MulSV(1.0f / 3.0f, b3Add(b3Add(vs0[0], vs0[1]), vs0[2]));
+                center1 = 1.0f / 3.0f * (vs0[0] + vs0[1] + vs0[2]);
 
                 // triangle 1 : 22, 12, 21
-                b3Vec3 vs1[3];
-                vs1[0] = b3Mul(scale, (b3Vec3){ x2, height22, z2 });
-                vs1[1] = b3Mul(scale, (b3Vec3){ x2, height12, z1 });
-                vs1[2] = b3Mul(scale, (b3Vec3){ x1, height21, z2 });
+                vec.vec3 vs1[3];
+                vs1[0] = scale * (vec.vec3){ x2, height22, z2 };
+                vs1[1] = scale * (vec.vec3){ x2, height12, z1 };
+                vs1[2] = scale * (vec.vec3){ x1, height21, z2 };
                 plane2 = b3MakePlaneFromPoints(vs1[0], vs1[1], vs1[2]);
 
-                center2 = b3MulSV(1.0f / 3.0f, b3Add(b3Add(vs1[0], vs1[1]), vs1[2]));
+                center2 = 1.0f / 3.0f * (vs1[0] + vs1[1] + vs1[2]);
 
                 float separation = b3PlaneSeparation(plane1, vs1[0]);
-                float cosAngle = b3Dot(plane1.normal, plane2.normal);
+                float cosAngle = plane1.normal @ plane2.normal;
                 if (separation > 0.0f || cosAngle > cos5Deg) {
                     flags1 |= b3_concaveEdge2;
                     flags2 |= b3_concaveEdge2;
@@ -327,15 +329,15 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                 float z2 = (float)(r + 1);
 
                 // triangle 1
-                b3Vec3 vs[3];
-                vs[0] = b3Mul(scale, (b3Vec3){ x2, h22, z2 });
-                vs[1] = b3Mul(scale, (b3Vec3){ x2, h12, z1 });
-                vs[2] = b3Mul(scale, (b3Vec3){ x1, h21, z2 });
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x2, h22, z2 };
+                vs[1] = scale * (vec.vec3){ x2, h12, z1 };
+                vs[2] = scale * (vec.vec3){ x1, h21, z2 };
 
-                b3Vec3 n = b3Normalize(b3Cross(b3Sub(vs[1], vs[0]), b3Sub(vs[2], vs[0])));
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
 
                 float separation = b3PlaneSeparation(plane1, vs[1]);
-                float cosAngle = b3Dot(plane1.normal, n);
+                float cosAngle = plane1.normal @ n;
                 if (separation > 0.0f || cosAngle > cos5Deg) {
                     flags1 |= b3_concaveEdge3;
                 }
@@ -370,15 +372,15 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                 float z2 = (float)(r + 1);
 
                 // triangle 0
-                b3Vec3 vs[3];
-                vs[0] = b3Mul(scale, (b3Vec3){ x1, h11, z1 });
-                vs[1] = b3Mul(scale, (b3Vec3){ x1, h21, z2 });
-                vs[2] = b3Mul(scale, (b3Vec3){ x2, h12, z1 });
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x1, h11, z1 };
+                vs[1] = scale * (vec.vec3){ x1, h21, z2 };
+                vs[2] = scale * (vec.vec3){ x2, h12, z1 };
 
-                b3Vec3 n = b3Normalize(b3Cross(b3Sub(vs[1], vs[0]), b3Sub(vs[2], vs[0])));
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
 
                 float separation = b3PlaneSeparation(plane2, vs[1]);
-                float cosAngle = b3Dot(plane2.normal, n);
+                float cosAngle = plane2.normal @ n;
                 if (separation > 0.0f || cosAngle > cos5Deg) {
                     flags2 |= b3_concaveEdge3;
                 }
@@ -413,15 +415,15 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                 float z2 = (float)(r + 1);
 
                 // triangle 1
-                b3Vec3 vs[3];
-                vs[0] = b3Mul(scale, (b3Vec3){ x2, h22, z2 });
-                vs[1] = b3Mul(scale, (b3Vec3){ x2, h12, z1 });
-                vs[2] = b3Mul(scale, (b3Vec3){ x1, h21, z2 });
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x2, h22, z2 };
+                vs[1] = scale * (vec.vec3){ x2, h12, z1 };
+                vs[2] = scale * (vec.vec3){ x1, h21, z2 };
 
-                b3Vec3 n = b3Normalize(b3Cross(b3Sub(vs[1], vs[0]), b3Sub(vs[2], vs[0])));
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
 
                 float separation = b3PlaneSeparation(plane1, vs[2]);
-                float cosAngle = b3Dot(plane1.normal, n);
+                float cosAngle = plane1.normal @ n;
                 if (separation > 0.0f || cosAngle > cos5Deg) {
                     flags1 |= b3_concaveEdge1;
                 }
@@ -456,15 +458,15 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                 float z2 = (float)(r + 1);
 
                 // triangle 0
-                b3Vec3 vs[3];
-                vs[0] = b3Mul(scale, (b3Vec3){ x1, h11, z1 });
-                vs[1] = b3Mul(scale, (b3Vec3){ x1, h21, z2 });
-                vs[2] = b3Mul(scale, (b3Vec3){ x2, h12, z1 });
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x1, h11, z1 };
+                vs[1] = scale * (vec.vec3){ x1, h21, z2 };
+                vs[2] = scale * (vec.vec3){ x2, h12, z1 };
 
-                b3Vec3 n = b3Normalize(b3Cross(b3Sub(vs[1], vs[0]), b3Sub(vs[2], vs[0])));
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
 
                 float separation = b3PlaneSeparation(plane2, vs[2]);
-                float cosAngle = b3Dot(plane2.normal, n);
+                float cosAngle = plane2.normal @ n;
                 if (separation > 0.0f || cosAngle > cos5Deg) {
                     flags2 |= b3_concaveEdge1;
                 }
@@ -494,16 +496,16 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
     for (int row = 0; row < rowCount; ++row) {
         for (int column = 0; column < columnCount; ++column) {
             int index = row * columnCount + column;
-            b3Vec3 point = get_grid_point(heights, columnCount, scale, row, column);
+            vec.vec3 point = get_grid_point(heights, columnCount, scale, row, column);
 
             if (column < cellColumnCount) {
                 bool below = row < cellRowCount && materialIndices[row * cellColumnCount + column] != B3_HEIGHT_FIELD_HOLE;
                 bool above =
                     row > 0 && materialIndices[(row - 1) * cellColumnCount + column] != B3_HEIGHT_FIELD_HOLE;
                 if (below && above) {
-                    b3Vec3 next = get_grid_point(heights, columnCount, scale, row, column + 1);
-                    b3Vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
-                    b3Vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row - 1, column, true);
+                    vec.vec3 next = get_grid_point(heights, columnCount, scale, row, column + 1);
+                    vec.vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
+                    vec.vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row - 1, column, true);
                     mark_grid_edge(vertexFlags, index + 1, index, next, point, normal1, normal2, clockwise);
                 } else if (below || above) {
                     mark_grid_boundary(vertexFlags, index, index + 1);
@@ -515,9 +517,9 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
                     column < cellColumnCount && materialIndices[row * cellColumnCount + column] != B3_HEIGHT_FIELD_HOLE;
                 bool left = column > 0 && materialIndices[row * cellColumnCount + column - 1] != B3_HEIGHT_FIELD_HOLE;
                 if (right && left) {
-                    b3Vec3 next = get_grid_point(heights, columnCount, scale, row + 1, column);
-                    b3Vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
-                    b3Vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row, column - 1, true);
+                    vec.vec3 next = get_grid_point(heights, columnCount, scale, row + 1, column);
+                    vec.vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
+                    vec.vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row, column - 1, true);
                     mark_grid_edge(vertexFlags, index, index + columnCount, point, next, normal1, normal2, clockwise);
                 } else if (right || left) {
                     mark_grid_boundary(vertexFlags, index, index + columnCount);
@@ -526,10 +528,10 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
 
             if (row < cellRowCount && column < cellColumnCount &&
                  materialIndices[row * cellColumnCount + column] != B3_HEIGHT_FIELD_HOLE) {
-                b3Vec3 point21 = get_grid_point(heights, columnCount, scale, row + 1, column);
-                b3Vec3 point12 = get_grid_point(heights, columnCount, scale, row, column + 1);
-                b3Vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
-                b3Vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row, column, true);
+                vec.vec3 point21 = get_grid_point(heights, columnCount, scale, row + 1, column);
+                vec.vec3 point12 = get_grid_point(heights, columnCount, scale, row, column + 1);
+                vec.vec3 normal1 = get_grid_triangle_normal(heights, columnCount, scale, row, column, false);
+                vec.vec3 normal2 = get_grid_triangle_normal(heights, columnCount, scale, row, column, true);
                 mark_grid_edge(vertexFlags, index + columnCount, index + 1, point21, point12, normal1, normal2, clockwise);
             }
         }
@@ -555,7 +557,7 @@ b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data) {
 // Output order matches the index naming used throughout this file:
 // corners[0] = (column, row), corners[1] = (column + 1, row),
 // corners[2] = (column, row + 1), corners[3] = (column + 1, row + 1).
-static inline void get_height_field_cell_corners(const b3HeightFieldData *hf, int row, int column, b3Vec3 corners[4]) {
+static inline void get_height_field_cell_corners(const b3HeightFieldData *hf, int row, int column, vec.vec3 corners[4]) {
     B3_ASSERT(0 <= row && row < hf.rowCount - 1 && 0 <= column && column < hf.columnCount - 1);
 
     int columnCount = hf.columnCount;
@@ -578,11 +580,11 @@ static inline void get_height_field_cell_corners(const b3HeightFieldData *hf, in
     float z1 = (float)(row);
     float z2 = (float)(row + 1);
 
-    b3Vec3 scale = hf.scale;
-    corners[0] = b3Mul(scale, (b3Vec3){ x1, height11, z1 });
-    corners[1] = b3Mul(scale, (b3Vec3){ x2, height12, z1 });
-    corners[2] = b3Mul(scale, (b3Vec3){ x1, height21, z2 });
-    corners[3] = b3Mul(scale, (b3Vec3){ x2, height22, z2 });
+    vec.vec3 scale = hf.scale;
+    corners[0] = scale * (vec.vec3){ x1, height11, z1 };
+    corners[1] = scale * (vec.vec3){ x2, height12, z1 };
+    corners[2] = scale * (vec.vec3){ x1, height21, z2 };
+    corners[3] = scale * (vec.vec3){ x2, height22, z2 };
 }
 
 b3Triangle b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int triangleIndex) {
@@ -606,7 +608,7 @@ b3Triangle b3GetHeightFieldTriangle(const b3HeightFieldData *heightField, int tr
     B3_ASSERT(b3GetHeightFieldMaterialIndices(heightField)[cellIndex] != B3_HEIGHT_FIELD_HOLE);
     (void)cellIndex;
 
-    b3Vec3 corners[4];
+    vec.vec3 corners[4];
     get_height_field_cell_corners(heightField, row, column, corners);
 
     if ((triangleIndex & 1) == 0) {
@@ -641,7 +643,7 @@ int b3GetHeightFieldMaterial(const b3HeightFieldData *heightField, int triangleI
     return b3GetHeightFieldMaterialIndices(heightField)[cellIndex];
 }
 
-bool b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
+bool b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int triangleIndex, int edgeIndex, vec.vec3 *normal) {
     B3_ASSERT(0 <= triangleIndex && triangleIndex < b3GetHeightFieldTriangleCount(heightField));
     B3_ASSERT(0 <= edgeIndex && edgeIndex < 3);
 
@@ -676,9 +678,9 @@ bool b3GetHeightFieldNeighborNormal(const b3HeightFieldData *heightField, int tr
     }
 
     b3Triangle neighbor = b3GetHeightFieldTriangle(heightField, 2 * neighborCell + (odd ? 0 : 1));
-    b3Vec3 e1 = b3Sub(neighbor.vertices[1], neighbor.vertices[0]);
-    b3Vec3 e2 = b3Sub(neighbor.vertices[2], neighbor.vertices[0]);
-    *normal = b3Normalize(b3Cross(e1, e2));
+    vec.vec3 e1 = neighbor.vertices[1] - neighbor.vertices[0];
+    vec.vec3 e2 = neighbor.vertices[2] - neighbor.vertices[0];
+    *normal = vec.normalize(vec.cross(e1, e2));
     return true;
 }
 
@@ -744,7 +746,7 @@ int b3GetHeightFieldVertexTriangles(const b3HeightFieldData *heightField, int ve
     return count;
 }
 
-b3AABB b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, b3Transform transform) {
+b3AABB b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, vec.transform transform) {
     return b3AABB_Transform(transform, shape.aabb);
 }
 
@@ -761,20 +763,20 @@ b3CastOutput b3RayCastHeightField(const b3HeightFieldData *heightField, const b3
 // todo terminate the cast immediately if it leaves the row/column range
 b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const b3ShapeCastInput *input) {
     b3AABB shapeBounds = b3MakeAABB(input.proxy.points, input.proxy.count, input.proxy.radius);
-    b3Vec3 shapeTranslation = input.translation;
-    b3Vec3 scale = heightField.scale;
+    vec.vec3 shapeTranslation = input.translation;
+    vec.vec3 scale = heightField.scale;
 
     // The shape start is the center of the proxy.
-    b3Vec3 shapeStart = b3AABB_Center(shapeBounds);
-    b3Vec3 shapeDelta = b3MulSV(input.max_fraction, shapeTranslation);
-    b3Vec3 shapeEnd = b3Add(shapeStart, shapeDelta);
+    vec.vec3 shapeStart = b3AABB_Center(shapeBounds);
+    vec.vec3 shapeDelta = input.max_fraction * shapeTranslation;
+    vec.vec3 shapeEnd = shapeStart + shapeDelta;
 
     b3CastOutput result = {0};
 
-    b3Vec3 shapeExtents = b3AABB_Extents(shapeBounds);
-    b3Vec3 margin = { B3_MAX_AABB_MARGIN, B3_MAX_AABB_MARGIN, B3_MAX_AABB_MARGIN };
-    b3AABB combinedBounds = { b3Sub(b3Sub(heightField.aabb.lo, shapeExtents), margin),
-                              b3Add(b3Add(heightField.aabb.hi, shapeExtents), margin) };
+    vec.vec3 shapeExtents = b3AABB_Extents(shapeBounds);
+    vec.vec3 margin = { B3_MAX_AABB_MARGIN, B3_MAX_AABB_MARGIN, B3_MAX_AABB_MARGIN };
+    b3AABB combinedBounds = { heightField.aabb.lo - shapeExtents - margin,
+                              heightField.aabb.hi + shapeExtents + margin };
 
     float minFraction, max_fraction;
     bool intersects = b3RayCastAABB(combinedBounds, shapeStart, shapeEnd, &minFraction, &max_fraction);
@@ -784,15 +786,15 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
 
     // These are for walking the grid, not the triangle cast.
     // The triangle cast uses the unclamped ray and fraction.
-    b3Vec3 clampedStart = b3MulAdd(shapeStart, minFraction, shapeDelta);
-    b3Vec3 clampedDelta = b3MulSV(max_fraction - minFraction, shapeDelta);
-    b3Vec3 clampedEnd = b3Add(clampedStart, clampedDelta);
+    vec.vec3 clampedStart = shapeStart + minFraction * shapeDelta;
+    vec.vec3 clampedDelta = (max_fraction - minFraction) * shapeDelta;
+    vec.vec3 clampedEnd = clampedStart + clampedDelta;
 
     // Preserve the un-shifted center sweep. clampedStart/clampedEnd get pushed out to the
     // leading box corner below to drive the grid DDA, but the swept-volume AABB used to
     // cull cells must stay centered on the actual shape path.
-    b3Vec3 centerStart = clampedStart;
-    b3Vec3 centerEnd = clampedEnd;
+    vec.vec3 centerStart = clampedStart;
+    vec.vec3 centerEnd = clampedEnd;
 
     // The grid traversal starts from the leading shape bounds corner
     float signX, signZ;
@@ -813,7 +815,7 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
     }
 
     // Shift the end as well
-    clampedEnd = b3Add(clampedStart, clampedDelta);
+    clampedEnd = clampedStart + clampedDelta;
 
     // Row and column range for the shape cast
     int columnStart = (int)floorf(clampedStart.x / scale.x);
@@ -821,7 +823,7 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
     int rowStart = (int)floorf(clampedStart.z / scale.z);
     int rowEnd = (int)floorf(clampedEnd.z / scale.z);
 
-    b3Vec3 absClampedDelta = b3Abs(clampedDelta);
+    vec.vec3 absClampedDelta = vec.abs(clampedDelta);
 
     // Precompute increments for row and column traversal.
     // The ray can be slightly tilted yet remain within a single row or column
@@ -900,13 +902,13 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
 
     b3ShapeCastPairInput pairInput = {0};
     pairInput.proxyB = input.proxy;
-    pairInput.transform = b3Transform_identity;
+    pairInput.transform = vec.transform_identity();
     pairInput.translationB = input.translation;
     pairInput.canEncroach = input.canEncroach;
 
     b3AABB castBounds;
-    castBounds.lo = b3Sub(b3Min(centerStart, centerEnd), shapeExtents);
-    castBounds.hi = b3Add(b3Max(centerStart, centerEnd), shapeExtents);
+    castBounds.lo = vec.min(centerStart, centerEnd) - shapeExtents;
+    castBounds.hi = vec.max(centerStart, centerEnd) + shapeExtents;
 
     // The ray origin is the center of the shape.
     simd.f32x3 rayOrigin = simd.load3(&shapeStart.x);
@@ -951,12 +953,12 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                     continue;
                 }
 
-                b3Vec3 corners[4];
+                vec.vec3 corners[4];
                 get_height_field_cell_corners(heightField, row, column, corners);
-                b3Vec3 point11 = corners[0];
-                b3Vec3 point12 = corners[1];
-                b3Vec3 point21 = corners[2];
-                b3Vec3 point22 = corners[3];
+                vec.vec3 point11 = corners[0];
+                vec.vec3 point12 = corners[1];
+                vec.vec3 point21 = corners[2];
+                vec.vec3 point22 = corners[3];
 
                 if (clockwise) {
                     mem.swap(&point12, &point21);
@@ -964,8 +966,8 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
 
                 // I know the min/max x and z values, but not the min/max heights.
                 b3AABB bounds;
-                bounds.lo = b3Min(b3Min(point11, point12), b3Min(point21, point22));
-                bounds.hi = b3Max(b3Max(point11, point12), b3Max(point21, point22));
+                bounds.lo = vec.min(vec.min(point11, point12), vec.min(point21, point22));
+                bounds.hi = vec.max(vec.max(point11, point12), vec.max(point21, point22));
 
                 if (b3AABB_Overlaps(castBounds, bounds) == false) {
                     continue;
@@ -986,12 +988,12 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                         B3_ASSERT(0 <= alpha && alpha <= 1.0f);
 
                         if (alpha < bestFraction) {
-                            b3Vec3 edge1 = b3Sub(point21, point11);
-                            b3Vec3 edge2 = b3Sub(point12, point11);
-                            b3Vec3 normal = b3Cross(edge1, edge2);
+                            vec.vec3 edge1 = point21 - point11;
+                            vec.vec3 edge2 = point12 - point11;
+                            vec.vec3 normal = vec.cross(edge1, edge2);
 
-                            result.point = b3MulAdd(shapeStart, alpha, shapeTranslation);
-                            result.normal = b3Normalize(normal);
+                            result.point = shapeStart + alpha * shapeTranslation;
+                            result.normal = vec.normalize(normal);
                             result.fraction = alpha;
                             result.triangleIndex = triangleIndex1;
                             result.materialIndex = materialIndex;
@@ -1009,12 +1011,12 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                         B3_ASSERT(0 <= alpha && alpha <= 1.0f);
 
                         if (alpha < bestFraction) {
-                            b3Vec3 edge1 = b3Sub(point22, point21);
-                            b3Vec3 edge2 = b3Sub(point12, point21);
-                            b3Vec3 normal = b3Cross(edge1, edge2);
+                            vec.vec3 edge1 = point22 - point21;
+                            vec.vec3 edge2 = point12 - point21;
+                            vec.vec3 normal = vec.cross(edge1, edge2);
 
-                            result.point = b3MulAdd(shapeStart, alpha, shapeTranslation);
-                            result.normal = b3Normalize(normal);
+                            result.point = shapeStart + alpha * shapeTranslation;
+                            result.normal = vec.normalize(normal);
                             result.fraction = alpha;
                             result.triangleIndex = triangleIndex2;
                             result.materialIndex = materialIndex;
@@ -1030,18 +1032,18 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
 
                         if (signedVolume >= 0.0f) {
                             // Shift origin to first vertex
-                            b3Vec3 origin = point11;
-                            b3Vec3 triangleVertices[] = { b3Vec3_zero, b3Sub(point21, origin), b3Sub(point12, origin) };
+                            vec.vec3 origin = point11;
+                            vec.vec3 triangleVertices[] = { (vec.vec3){0, 0, 0}, point21 - origin, point12 - origin };
                             pairInput.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
                             pairInput.max_fraction = bestFraction;
-                            pairInput.transform.p = b3Neg(origin);
+                            pairInput.transform.p = -origin;
 
                             b3CastOutput pairOutput = b3ShapeCast(&pairInput);
 
                             if (pairOutput.hit) {
                                 bestFraction = pairOutput.fraction;
                                 result = pairOutput;
-                                result.point = b3Add(result.point, origin);
+                                result.point = result.point + origin;
                                 result.triangleIndex = triangleIndex1;
                                 result.materialIndex = materialIndex;
                             }
@@ -1054,18 +1056,18 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
 
                         if (signedVolume >= 0.0f) {
                             // Shift origin to first vertex
-                            b3Vec3 origin = point21;
-                            b3Vec3 triangleVertices[] = { b3Vec3_zero, b3Sub(point22, origin), b3Sub(point12, origin) };
+                            vec.vec3 origin = point21;
+                            vec.vec3 triangleVertices[] = { (vec.vec3){0, 0, 0}, point22 - origin, point12 - origin };
                             pairInput.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
                             pairInput.max_fraction = bestFraction;
-                            pairInput.transform.p = b3Neg(origin);
+                            pairInput.transform.p = -origin;
 
                             b3CastOutput pairOutput = b3ShapeCast(&pairInput);
 
                             if (pairOutput.hit) {
                                 bestFraction = pairOutput.fraction;
                                 result = pairOutput;
-                                result.point = b3Add(result.point, origin);
+                                result.point = result.point + origin;
                                 result.triangleIndex = triangleIndex2;
                                 result.materialIndex = materialIndex;
                             }
@@ -1135,12 +1137,12 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
     return result;
 }
 
-bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
-    b3Vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
+bool b3OverlapHeightField(const b3HeightFieldData *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
+    vec.vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
     b3ShapeProxy localProxy = b3MakeLocalProxy(proxy, shapeTransform, buffer);
     b3AABB aabb = b3ComputeProxyAABB(&localProxy);
 
-    b3Vec3 scale = shape.scale;
+    vec.vec3 scale = shape.scale;
     int minRow = (int)floorf(aabb.lo.z / scale.z);
     int maxRow = (int)floorf(aabb.hi.z / scale.z);
     int minCol = (int)floorf(aabb.lo.x / scale.x);
@@ -1153,7 +1155,7 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
 
     b3DistanceInput input;
     input.proxyB = localProxy;
-    input.transform = b3Transform_identity;
+    input.transform = vec.transform_identity();
     input.useRadii = true;
 
     b3SimplexCache cache = {0};
@@ -1176,12 +1178,12 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
                 continue;
             }
 
-            b3Vec3 corners[4];
+            vec.vec3 corners[4];
             get_height_field_cell_corners(shape, row, column, corners);
-            b3Vec3 point11 = corners[0];
-            b3Vec3 point12 = corners[1];
-            b3Vec3 point21 = corners[2];
-            b3Vec3 point22 = corners[3];
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
 
             simd.f32x3 v11 = simd.load3(&point11.x);
             simd.f32x3 v12 = simd.load3(&point12.x);
@@ -1189,7 +1191,7 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
             simd.f32x3 v22 = simd.load3(&point22.x);
 
             if (b3TestBoundsTriangleOverlap(boundsCenter, boundsExtent, v11, v21, v12)) {
-                b3Vec3 triangleVertices[] = { point11, point21, point12 };
+                vec.vec3 triangleVertices[] = { point11, point21, point12 };
                 input.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
 
                 // reset the cache
@@ -1206,7 +1208,7 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
             }
 
             if (b3TestBoundsTriangleOverlap(boundsCenter, boundsExtent, v21, v22, v12)) {
-                b3Vec3 triangleVertices[] = { point22, point12, point21 };
+                vec.vec3 triangleVertices[] = { point22, point12, point21 };
                 input.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
 
                 // reset the cache
@@ -1228,7 +1230,7 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
 }
 
 void b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
-    b3Vec3 scale = heightField.scale;
+    vec.vec3 scale = heightField.scale;
 
     int minRow = (int)floorf(bounds.lo.z / scale.z);
     int maxRow = (int)floorf(bounds.hi.z / scale.z);
@@ -1254,18 +1256,18 @@ void b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b3M
                 continue;
             }
 
-            b3Vec3 corners[4];
+            vec.vec3 corners[4];
             get_height_field_cell_corners(heightField, row, column, corners);
-            b3Vec3 point11 = corners[0];
-            b3Vec3 point12 = corners[1];
-            b3Vec3 point21 = corners[2];
-            b3Vec3 point22 = corners[3];
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
 
             // I know the min/max x and z values, but not the min/max heights.
             // This could be done with no branching in SIMD.
             b3AABB cellBound;
-            cellBound.lo = b3Min(b3Min(point11, point12), b3Min(point21, point22));
-            cellBound.hi = b3Max(b3Max(point11, point12), b3Max(point21, point22));
+            cellBound.lo = vec.min(vec.min(point11, point12), vec.min(point21, point22));
+            cellBound.hi = vec.max(vec.max(point11, point12), vec.max(point21, point22));
 
             if (b3AABB_Overlaps(bounds, cellBound)) {
                 int quadIndex = row * (heightField.columnCount - 1) + column;
@@ -1286,13 +1288,13 @@ void b3QueryHeightField(const b3HeightFieldData *heightField, b3AABB bounds, b3M
 int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3HeightFieldData *shape, const b3Capsule *mover) {
     b3DistanceInput distanceInput = {0};
     distanceInput.proxyB = (b3ShapeProxy){ &mover.center1, 2, 0.0f };
-    distanceInput.transform = b3Transform_identity;
+    distanceInput.transform = vec.transform_identity();
     distanceInput.useRadii = false;
 
     b3SimplexCache cache = {0};
 
     float radius = mover.radius;
-    b3Vec3 center = b3Lerp(mover.center1, mover.center2, 0.5f);
+    vec.vec3 center = vec.mix(mover.center1, mover.center2, 0.5f);
     simd.f32x3 center1 = simd.load3(&mover.center1.x);
     simd.f32x3 center2 = simd.load3(&mover.center2.x);
     simd.f32x3 r = simd.splat3(radius);
@@ -1306,7 +1308,7 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
     float localMaxX = simd.x3(boundsMax);
     float localMaxZ = simd.z3(boundsMax);
 
-    b3Vec3 scale = shape.scale;
+    vec.vec3 scale = shape.scale;
     int minRow = (int)floorf(localMinZ / scale.z);
     int maxRow = (int)floorf(localMaxZ / scale.z);
     int minCol = (int)floorf(localMinX / scale.x);
@@ -1335,12 +1337,12 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
                 continue;
             }
 
-            b3Vec3 corners[4];
+            vec.vec3 corners[4];
             get_height_field_cell_corners(shape, row, column, corners);
-            b3Vec3 point11 = corners[0];
-            b3Vec3 point12 = corners[1];
-            b3Vec3 point21 = corners[2];
-            b3Vec3 point22 = corners[3];
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
 
             if (clockWise) {
                 mem.swap(&point12, &point21);
@@ -1357,7 +1359,7 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
 
                 // Front side?
                 if (signedVolume >= 0.0f) {
-                    b3Vec3 triangleVertices[] = { point11, point21, point12 };
+                    vec.vec3 triangleVertices[] = { point11, point21, point12 };
                     distanceInput.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
 
                     // reset the cache
@@ -1387,7 +1389,7 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
 
                 // Front side?
                 if (signedVolume >= 0.0f) {
-                    b3Vec3 triangleVertices[] = { point22, point12, point21 };
+                    vec.vec3 triangleVertices[] = { point22, point12, point21 };
                     distanceInput.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
 
                     // reset the cache
@@ -1416,7 +1418,7 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
     return planeCount;
 }
 
-b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, bool makeHoles) {
+b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, vec.vec3 scale, bool makeHoles) {
     int heightCount = rowCount * columnCount;
     float *heights = (float *)b3Alloc(heightCount * sizeof(float));
 
@@ -1460,7 +1462,7 @@ b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, boo
     return heightField;
 }
 
-b3HeightFieldData *b3CreateWave(int rowCount, int columnCount, b3Vec3 scale, float rowFrequency, float columnFrequency,
+b3HeightFieldData *b3CreateWave(int rowCount, int columnCount, vec.vec3 scale, float rowFrequency, float columnFrequency,
                                  bool makeHoles) {
     int heightCount = rowCount * columnCount;
     float *heights = (float *)b3Alloc(heightCount * sizeof(float));

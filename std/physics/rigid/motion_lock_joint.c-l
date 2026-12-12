@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 void b3MotionLockJoint_EnableLinearLock(b3JointId jointId, int axis, bool flag) {
@@ -48,35 +50,35 @@ bool b3MotionLockJoint_IsAngularLockEnabled(b3JointId jointId) {
     return base.motionLockJoint.lockRotationXY;
 }
 
-b3Vec3 b3GetMotionLockJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetMotionLockJointForce(b3World *world, b3JointSim *base) {
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
-    b3Vec3 force = b3MulSV(world.inv_h, base.motionLockJoint.linearImpulse);
-    force = b3RotateVector(base.localFrameA.q, force);
-    return b3RotateVector(transformA.q, force);
+    vec.vec3 force = world.inv_h * base.motionLockJoint.linearImpulse;
+    force = vec.quat_rotate(base.localFrameA.q, force);
+    return vec.quat_rotate(transformA.q, force);
 }
 
-b3Vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base) {
     b3MotionLockJoint *joint = &base.motionLockJoint;
-    b3Vec3 impulse = b3Blend2(joint.angularImpulse.x, joint.perpAxisX, joint.angularImpulse.y, joint.perpAxisY);
-    return b3MulSV(world.inv_h, impulse);
+    vec.vec3 impulse = joint.angularImpulse.x * joint.perpAxisX + joint.angularImpulse.y * joint.perpAxisY;
+    return world.inv_h * impulse;
 }
 
-static inline bool is_zero_inverse_inertia(b3Matrix3 m) {
+static inline bool is_zero_inverse_inertia(vec.mat3 m) {
     return m[0].x == 0.0f && m[1].y == 0.0f && m[2].z == 0.0f;
 }
 
-static inline void compute_perp_axes(b3Quat quatA, b3Quat relQ, b3Vec3 *perpAxisX, b3Vec3 *perpAxisY) {
-    b3Vec3 rX = b3Add(b3MulSV(relQ.w, b3Vec3_axisX), b3Cross(relQ.xyz, b3Vec3_axisX));
-    b3Vec3 rY = b3Add(b3MulSV(relQ.w, b3Vec3_axisY), b3Cross(relQ.xyz, b3Vec3_axisY));
-    *perpAxisX = b3MulSV(0.5f, b3RotateVector(quatA, rX));
-    *perpAxisY = b3MulSV(0.5f, b3RotateVector(quatA, rY));
+static inline void compute_perp_axes(vec.quat quatA, vec.quat relQ, vec.vec3 *perpAxisX, vec.vec3 *perpAxisY) {
+    vec.vec3 rX = relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0});
+    vec.vec3 rY = relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0});
+    *perpAxisX = 0.5f * vec.quat_rotate(quatA, rX);
+    *perpAxisY = 0.5f * vec.quat_rotate(quatA, rY);
 }
 
-static inline b3Vec3 get_motion_lock_separation(const b3MotionLockJoint *joint, const b3BodyState *stateA,
-                                         const b3BodyState *stateB, b3Vec3 rA, b3Vec3 rB) {
-    b3Vec3 dpA = b3Add(stateA.deltaPosition, b3Sub(rA, joint.frameA.p));
-    b3Vec3 dpB = b3Add(stateB.deltaPosition, b3Sub(rB, joint.frameB.p));
-    return b3Add(joint.separation, b3Sub(dpB, dpA));
+static inline vec.vec3 get_motion_lock_separation(const b3MotionLockJoint *joint, const b3BodyState *stateA,
+                                         const b3BodyState *stateB, vec.vec3 rA, vec.vec3 rB) {
+    vec.vec3 dpA = stateA.deltaPosition + (rA - joint.frameA.p);
+    vec.vec3 dpB = stateB.deltaPosition + (rB - joint.frameB.p);
+    return joint.separation + (dpB - dpA);
 }
 
 void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context) {
@@ -102,17 +104,17 @@ void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context) {
     base.invIA = bodySimA.invInertiaWorld;
     base.invIB = bodySimB.invInertiaWorld;
 
-    b3Matrix3 invInertiaSum = b3AddMM(base.invIA, base.invIB);
+    vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3MotionLockJoint *joint = &base.motionLockJoint;
     joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
-    joint.frameA.q = b3MulQuat(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = b3RotateVector(bodySimA.transform.q, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    joint.frameB.q = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = b3RotateVector(bodySimB.transform.q, b3Sub(base.localFrameB.p, bodySimB.localCenter));
+    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
+    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
+    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
 
     // In double precision the frameA position can be very large when body A is at the origin. This helps mitigate it.
     // But it is probably better to use a motion lock body that is closer.
@@ -125,16 +127,16 @@ void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context) {
     bool anchorAtCenterB = joint.frameB.p.x == 0.0f && joint.frameB.p.y == 0.0f && joint.frameB.p.z == 0.0f;
     joint.diagonal = zeroIA && (zeroIB || anchorAtCenterB);
 
-    b3Quat quatB = joint.frameB.q;
-    if (b3DotQuat(joint.frameA.q, quatB) < 0.0f) {
-        quatB = b3NegateQuat(quatB);
+    vec.quat quatB = joint.frameB.q;
+    if (joint.frameA.q @ quatB < 0.0f) {
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(joint.frameA.q, quatB);
+    vec.quat relQ = vec.quat_inv_mul(joint.frameA.q, quatB);
     compute_perp_axes(joint.frameA.q, relQ, &joint.perpAxisX, &joint.perpAxisY);
 
     if (context.enableWarmStarting == false) {
-        joint.linearImpulse = b3Vec3_zero;
+        joint.linearImpulse = (vec.vec3){0, 0, 0};
         joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
     } else if (base.fixedRotation) {
         joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
@@ -146,8 +148,8 @@ void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     b3BodyState dummyState = b3_identityBodyState;
 
@@ -155,27 +157,27 @@ void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
-    b3Vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
 
-    b3Matrix3 axes = b3MakeMatrixFromQuat(b3MulQuat(stateA.deltaRotation, joint.frameA.q));
-    b3Vec3 lambda = joint.linearImpulse;
-    b3Vec3 P = b3Blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
+    vec.mat3 axes = vec.quat_mat3(vec.quat_mul(stateA.deltaRotation, joint.frameA.q));
+    vec.vec3 lambda = joint.linearImpulse;
+    vec.vec3 P = b3Blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
 
-    b3Vec3 angularImpulse =
-        b3Blend2(joint.angularImpulse.x, joint.perpAxisX, joint.angularImpulse.y, joint.perpAxisY);
-    b3Vec3 LA = b3Add(b3Cross(b3Add(rA, d), P), angularImpulse);
-    b3Vec3 LB = b3Add(b3Cross(rB, P), angularImpulse);
+    vec.vec3 angularImpulse =
+        joint.angularImpulse.x * joint.perpAxisX + joint.angularImpulse.y * joint.perpAxisY;
+    vec.vec3 LA = vec.cross(rA + d, P) + angularImpulse;
+    vec.vec3 LB = vec.cross(rB, P) + angularImpulse;
 
     if (stateA.flags & b3_dynamicFlag) {
-        stateA.linearVelocity = b3MulSub(stateA.linearVelocity, mA, P);
-        stateA.angularVelocity = b3Sub(stateA.angularVelocity, b3MulMV(iA, LA));
+        stateA.linearVelocity = stateA.linearVelocity - mA * P;
+        stateA.angularVelocity = stateA.angularVelocity - iA @ LA;
     }
 
     if (stateB.flags & b3_dynamicFlag) {
-        stateB.linearVelocity = b3MulAdd(stateB.linearVelocity, mB, P);
-        stateB.angularVelocity = b3Add(stateB.angularVelocity, b3MulMV(iB, LB));
+        stateB.linearVelocity = stateB.linearVelocity + mB * P;
+        stateB.angularVelocity = stateB.angularVelocity + iB @ LB;
     }
 }
 
@@ -184,8 +186,8 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     b3BodyState dummyState = b3_identityBodyState;
 
@@ -193,12 +195,12 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
-    b3Quat quatA = b3MulQuat(stateA.deltaRotation, joint.frameA.q);
+    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
 
     float massScale = 1.0f;
     float impulseScale = 0.0f;
@@ -208,14 +210,14 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
     }
 
     if (joint.lockRotationXY && base.fixedRotation == false) {
-        b3Quat quatB = b3MulQuat(stateB.deltaRotation, joint.frameB.q);
-        if (b3DotQuat(quatA, quatB) < 0.0f) {
-            quatB = b3NegateQuat(quatB);
+        vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
+        if (quatA @ quatB < 0.0f) {
+            quatB = -quatB;
         }
 
-        b3Quat relQ = b3InvMulQuat(quatA, quatB);
+        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
-        b3Vec3 perpAxisX, perpAxisY;
+        vec.vec3 perpAxisX, perpAxisY;
         compute_perp_axes(quatA, relQ, &perpAxisX, &perpAxisY);
         joint.perpAxisX = perpAxisX;
         joint.perpAxisY = perpAxisY;
@@ -227,16 +229,16 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         }
 
         // Block solver to constrain rotation.
-        b3Matrix3 invInertiaSum = b3AddMM(iA, iB);
-        b3Vec3 kx = b3MulMV(invInertiaSum, perpAxisX);
-        b3Vec3 ky = b3MulMV(invInertiaSum, perpAxisY);
-        float kxx = b3Dot(perpAxisX, kx);
-        float kxy = b3Dot(perpAxisY, kx);
-        float kyy = b3Dot(perpAxisY, ky);
+        vec.mat3 invInertiaSum = iA + iB;
+        vec.vec3 kx = invInertiaSum @ perpAxisX;
+        vec.vec3 ky = invInertiaSum @ perpAxisY;
+        float kxx = perpAxisX @ kx;
+        float kxy = perpAxisY @ kx;
+        float kyy = perpAxisY @ ky;
         b3Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
-        b3Vec3 wRel = b3Sub(wB, wA);
-        b3Vec2 cdot = { b3Dot(wRel, perpAxisX) + bias.x, b3Dot(wRel, perpAxisY) + bias.y };
+        vec.vec3 wRel = wB - wA;
+        b3Vec2 cdot = { wRel @ perpAxisX + bias.x, wRel @ perpAxisY + bias.y };
         b3Vec2 solution = b3Solve2(k, cdot);
 
         b3Vec2 oldImpulse = joint.angularImpulse;
@@ -246,9 +248,9 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         };
         joint.angularImpulse = b3Add2(oldImpulse, impulse);
 
-        b3Vec3 angularImpulse = b3Blend2(impulse.x, perpAxisX, impulse.y, perpAxisY);
-        wA = b3Sub(wA, b3MulMV(iA, angularImpulse));
-        wB = b3Add(wB, b3MulMV(iB, angularImpulse));
+        vec.vec3 angularImpulse = impulse.x * perpAxisX + impulse.y * perpAxisY;
+        wA = wA - iA @ angularImpulse;
+        wB = wB + iB @ angularImpulse;
     }
 
     int axisIndices[3];
@@ -261,30 +263,30 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
     }
 
     if (count > 0) {
-        b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-        b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
-        b3Vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
-        b3Vec3 rAd = b3Add(rA, d);
+        vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+        vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+        vec.vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
+        vec.vec3 rAd = rA + d;
 
-        b3Matrix3 frameAxes = b3MakeMatrixFromQuat(quatA);
-        b3Vec3 allAxes[3] = { frameAxes[0], frameAxes[1], frameAxes[2] };
+        vec.mat3 frameAxes = vec.quat_mat3(quatA);
+        vec.vec3 allAxes[3] = { frameAxes[0], frameAxes[1], frameAxes[2] };
 
-        b3Vec3 vRel = b3Sub(b3Add(vB, b3Cross(wB, rB)), b3Add(vA, b3Cross(wA, rAd)));
+        vec.vec3 vRel = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rAd));
         float biasRate = useBias ? base.constraintSoftness.biasRate : 0.0f;
 
-        b3Vec3 axes[3];
-        b3Vec3 sA[3];
-        b3Vec3 sB[3];
+        vec.vec3 axes[3];
+        vec.vec3 sA[3];
+        vec.vec3 sB[3];
         float rhs[3];
         float oldImpulses[3] = { joint.linearImpulse.x, joint.linearImpulse.y, joint.linearImpulse.z };
         float impulses[3] = { 0.0f, 0.0f, 0.0f };
 
         for (int i = 0; i < count; ++i) {
-            b3Vec3 axis = allAxes[axisIndices[i]];
+            vec.vec3 axis = allAxes[axisIndices[i]];
             axes[i] = axis;
-            sA[i] = b3Cross(rAd, axis);
-            sB[i] = b3Cross(rB, axis);
-            rhs[i] = b3Dot(vRel, axis) + biasRate * b3Dot(d, axis);
+            sA[i] = vec.cross(rAd, axis);
+            sB[i] = vec.cross(rB, axis);
+            rhs[i] = vRel @ axis + biasRate * (d @ axis);
         }
 
         float m = mA + mB;
@@ -298,10 +300,10 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         } else {
             float kd[3][3];
             for (int i = 0; i < count; ++i) {
-                b3Vec3 iAsA = b3MulMV(iA, sA[i]);
-                b3Vec3 iBsB = b3MulMV(iB, sB[i]);
+                vec.vec3 iAsA = iA @ sA[i];
+                vec.vec3 iBsB = iB @ sB[i];
                 for (int j = i; j < count; ++j) {
-                    float k = b3Dot(sA[j], iAsA) + b3Dot(sB[j], iBsB);
+                    float k = sA[j] @ iAsA + sB[j] @ iBsB;
                     if (i == j) {
                         k += m;
                     }
@@ -319,12 +321,12 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
                 solution[0] = s.x;
                 solution[1] = s.y;
             } else {
-                b3Matrix3 k = {
+                vec.mat3 k = {
                     { kd[0][0], kd[1][0], kd[2][0] },
                     { kd[0][1], kd[1][1], kd[2][1] },
                     { kd[0][2], kd[1][2], kd[2][2] },
                 };
-                b3Vec3 s = b3Solve3(k, (b3Vec3){ rhs[0], rhs[1], rhs[2] });
+                vec.vec3 s = b3Solve3(k, (vec.vec3){ rhs[0], rhs[1], rhs[2] });
                 solution[0] = s.x;
                 solution[1] = s.y;
                 solution[2] = s.z;
@@ -335,24 +337,24 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
             }
         }
 
-        b3Vec3 P = b3Vec3_zero;
-        b3Vec3 LA = b3Vec3_zero;
-        b3Vec3 LB = b3Vec3_zero;
+        vec.vec3 P = (vec.vec3){0, 0, 0};
+        vec.vec3 LA = (vec.vec3){0, 0, 0};
+        vec.vec3 LB = (vec.vec3){0, 0, 0};
         for (int i = 0; i < count; ++i) {
             oldImpulses[axisIndices[i]] += impulses[i];
-            P = b3MulAdd(P, impulses[i], axes[i]);
-            LA = b3MulAdd(LA, impulses[i], sA[i]);
-            LB = b3MulAdd(LB, impulses[i], sB[i]);
+            P = P + impulses[i] * axes[i];
+            LA = LA + impulses[i] * sA[i];
+            LB = LB + impulses[i] * sB[i];
         }
 
-        joint.linearImpulse = (b3Vec3){ oldImpulses[0], oldImpulses[1], oldImpulses[2] };
+        joint.linearImpulse = (vec.vec3){ oldImpulses[0], oldImpulses[1], oldImpulses[2] };
 
-        vA = b3MulSub(vA, mA, P);
-        vB = b3MulAdd(vB, mB, P);
+        vA = vA - mA * P;
+        vB = vB + mB * P;
 
         if (joint.diagonal == false) {
-            wA = b3Sub(wA, b3MulMV(iA, LA));
-            wB = b3Add(wB, b3MulMV(iB, LB));
+            wA = wA - iA @ LA;
+            wB = wB + iB @ LB;
         }
     }
 
@@ -372,10 +374,10 @@ static void draw_ring(b3DebugDraw *draw, b3WorldTransform frame, float radius, b
         kSliceCount = 16
     };
 
-    b3Vec3 v1 = { radius, 0.0f, 0.0f };
+    vec.vec3 v1 = { radius, 0.0f, 0.0f };
     for (int index = 1; index <= kSliceCount; ++index) {
         float alpha = 2.0f * B3_PI * (float)index / kSliceCount;
-        b3Vec3 v2 = { radius * b3Cos(alpha), radius * b3Sin(alpha), 0.0f };
+        vec.vec3 v2 = { radius * b3Cos(alpha), radius * b3Sin(alpha), 0.0f };
         draw.DrawSegmentFcn(b3TransformWorldPoint(frame, v1), b3TransformWorldPoint(frame, v2), color,
                               draw.context);
         v1 = v2;
@@ -389,42 +391,42 @@ void b3DrawMotionLockJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
 
-    b3Matrix3 axesA = b3MakeMatrixFromQuat(frameA.q);
-    b3Vec3 axes[3] = { axesA[0], axesA[1], axesA[2] };
-    b3Vec3 delta = b3SubPos(frameB.p, frameA.p);
+    vec.mat3 axesA = vec.quat_mat3(frameA.q);
+    vec.vec3 axes[3] = { axesA[0], axesA[1], axesA[2] };
+    vec.vec3 delta = b3SubPos(frameB.p, frameA.p);
 
     float margin = 0.25f * scale;
-    b3Vec3 freeAxes[3];
+    vec.vec3 freeAxes[3];
     float lower[3];
     float upper[3];
     int freeCount = 0;
-    b3Vec3 freeDelta = b3Vec3_zero;
+    vec.vec3 freeDelta = (vec.vec3){0, 0, 0};
 
     for (int i = 0; i < 3; ++i) {
         if (joint.lockLinear[i]) {
             continue;
         }
 
-        float d = b3Dot(delta, axes[i]);
+        float d = delta @ axes[i];
         freeAxes[freeCount] = axes[i];
-        lower[freeCount] = b3MinFloat(d, 0.0f) - margin;
-        upper[freeCount] = b3MaxFloat(d, 0.0f) + margin;
-        freeDelta = b3MulAdd(freeDelta, d, axes[i]);
+        lower[freeCount] = math.min(d, 0.0f) - margin;
+        upper[freeCount] = math.max(d, 0.0f) + margin;
+        freeDelta = freeDelta + d * axes[i];
         freeCount += 1;
     }
 
     b3HexColor lockColor = b3_colorOrange;
 
     if (freeCount == 1) {
-        b3Pos p1 = b3OffsetPos(frameA.p, b3MulSV(lower[0], freeAxes[0]));
-        b3Pos p2 = b3OffsetPos(frameA.p, b3MulSV(upper[0], freeAxes[0]));
+        b3Pos p1 = b3OffsetPos(frameA.p, lower[0] * freeAxes[0]);
+        b3Pos p2 = b3OffsetPos(frameA.p, upper[0] * freeAxes[0]);
         draw.DrawSegmentFcn(p1, p2, lockColor, draw.context);
     } else if (freeCount == 2) {
         b3Pos corners[4] = {
-            b3OffsetPos(frameA.p, b3Blend2(lower[0], freeAxes[0], lower[1], freeAxes[1])),
-            b3OffsetPos(frameA.p, b3Blend2(upper[0], freeAxes[0], lower[1], freeAxes[1])),
-            b3OffsetPos(frameA.p, b3Blend2(upper[0], freeAxes[0], upper[1], freeAxes[1])),
-            b3OffsetPos(frameA.p, b3Blend2(lower[0], freeAxes[0], upper[1], freeAxes[1])),
+            b3OffsetPos(frameA.p, lower[0] * freeAxes[0] + lower[1] * freeAxes[1]),
+            b3OffsetPos(frameA.p, upper[0] * freeAxes[0] + lower[1] * freeAxes[1]),
+            b3OffsetPos(frameA.p, upper[0] * freeAxes[0] + upper[1] * freeAxes[1]),
+            b3OffsetPos(frameA.p, lower[0] * freeAxes[0] + upper[1] * freeAxes[1]),
         };
 
         for (int i = 0; i < 4; ++i) {
@@ -439,11 +441,11 @@ void b3DrawMotionLockJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform
 
     if (joint.lockRotationXY) {
         float length = 0.2f * scale;
-        b3Vec3 axisB = b3RotateVector(frameB.q, b3Vec3_axisZ);
-        draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, b3MulSV(length, axes[2])), b3_colorYellow,
+        vec.vec3 axisB = vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1});
+        draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, length * axes[2]), b3_colorYellow,
                               draw.context);
         draw_ring(draw, frameA, 0.5f * length, b3_colorYellow);
-        draw.DrawSegmentFcn(frameB.p, b3OffsetPos(frameB.p, b3MulSV(length, axisB)), b3_colorViolet,
+        draw.DrawSegmentFcn(frameB.p, b3OffsetPos(frameB.p, length * axisB), b3_colorViolet,
                               draw.context);
     }
 

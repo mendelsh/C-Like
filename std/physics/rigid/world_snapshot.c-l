@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/vec
 #import std/mem
 #import std/physics/space/bvh
 
@@ -411,7 +412,7 @@ static void des_graph_color(b3SnapReader *r, b3GraphColor *color, bool isOverflo
 
 // World simulation scalars (never host/callback/worker state)
 static void ser_world_config(b3RecBuffer *buf, const b3World *world) {
-    snap_w_bytes(buf, &world.gravity, sizeof(b3Vec3));
+    snap_w_bytes(buf, &world.gravity, sizeof(vec.vec3));
     snap_w_bytes(buf, &world.hitEventThreshold, sizeof(float));
     snap_w_bytes(buf, &world.restitutionThreshold, sizeof(float));
     snap_w_i32(buf, world.restitutionIterations);
@@ -438,7 +439,7 @@ static void ser_world_config(b3RecBuffer *buf, const b3World *world) {
 }
 
 static void des_world_config(b3SnapReader *r, b3World *world) {
-    snap_r_bytes(r, &world.gravity, sizeof(b3Vec3));
+    snap_r_bytes(r, &world.gravity, sizeof(vec.vec3));
     snap_r_bytes(r, &world.hitEventThreshold, sizeof(float));
     snap_r_bytes(r, &world.restitutionThreshold, sizeof(float));
     world.restitutionIterations = snap_r_i32(r);
@@ -523,7 +524,7 @@ static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
                 snap_w_i32(buf, (int)b3_meshShape);
                 uint32_t gid = b3RecInternMesh(rec, src.mesh.data);
                 snap_w_u32(buf, gid);
-                snap_w_bytes(buf, &src.mesh.scale, sizeof(b3Vec3));
+                snap_w_bytes(buf, &src.mesh.scale, sizeof(vec.vec3));
                 break;
             }
             case b3_heightShape: {
@@ -655,8 +656,8 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
             }
             case b3_meshShape: {
                 uint32_t gid = snap_r_u32(r);
-                b3Vec3 scale;
-                snap_r_bytes(r, &scale, sizeof(b3Vec3));
+                vec.vec3 scale;
+                snap_r_bytes(r, &scale, sizeof(vec.vec3));
                 if (!r.ok) {
                     break;
                 }

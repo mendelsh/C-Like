@@ -543,9 +543,15 @@ column); `quat`. Plain C layout (vec3 is 12 bytes).
 | arithmetic | `+ - * /` item by item, with a number too; `== !=` whole value |
 | products | `v @ w` dot, `m @ v`, `a @ b` matrix product |
 | swizzles | `v.xy`, `v.zyx`, assignable: `v.xy = w.yx` |
-| functions | `length`, `normalize`, `cross`, `mix`, `clamp`, `less(a, b)` |
+| functions | `length`, `length_sq`, `distance_sq`, `normalize` (0 for 0), `normalize_len(v, &len)`, `cross`, `mix` (`(1 - t) a + t b`), `clamp`, `less(a, b)` |
 | matrices | `identity()`, `translate`, `scale`, `rotate(axis, angle)`, `look_at`, `perspective`, `ortho` |
-| quaternions | `quat_axis`, `quat_angles`, `quat_mul`, `quat_rotate`, `quat_mat4`, `nlerp`, `slerp` |
+| quaternions | `quat_identity()`, `quat_axis`, `quat_angles`, `quat_mul`, `quat_inv_mul`, `quat_rotate`, `quat_inv_rotate`, `quat_conj`, `quat_normalize`, `quat_mat3`, `quat_mat4`, `nlerp`, `slerp` |
+| transforms | `vec.transform {p, q}` (a place and a turn): `transform_point(t, v)`, `transform_inv_point`, `transform_mul(a, b)` (b, then a), `transform_inv_mul`, `transform_inverse`, `transform_identity()` |
+
+The arithmetic is Box3D's, in its order (std/physics/rigid runs on it:
+the same bits): a dot product adds from the first product, `quat_rotate`
+is `v + 2 u x (u x v + w v)`. A C function's result beside a vector
+(`v * sqrtf(x)`) is taken for a number.
 
 ```c
 #include <stdio.h>

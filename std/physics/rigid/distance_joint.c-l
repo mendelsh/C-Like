@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 void b3DistanceJoint_SetLength(b3JointId jointId, float length) {
@@ -52,8 +54,8 @@ void b3DistanceJoint_SetLengthRange(b3JointId jointId, float minLength, float ma
 
     minLength = b3ClampFloat(minLength, B3_LINEAR_SLOP, B3_HUGE);
     maxLength = b3ClampFloat(maxLength, B3_LINEAR_SLOP, B3_HUGE);
-    joint.minLength = b3MinFloat(minLength, maxLength);
-    joint.maxLength = b3MaxFloat(minLength, maxLength);
+    joint.minLength = math.min(minLength, maxLength);
+    joint.maxLength = math.max(minLength, maxLength);
     joint.impulse = 0.0f;
     joint.lowerImpulse = 0.0f;
     joint.upperImpulse = 0.0f;
@@ -84,8 +86,8 @@ float b3DistanceJoint_GetCurrentLength(b3JointId jointId) {
 
     b3Pos pA = b3TransformWorldPoint(transformA, base.localFrameA.p);
     b3Pos pB = b3TransformWorldPoint(transformB, base.localFrameB.p);
-    b3Vec3 d = b3SubPos(pB, pA);
-    float length = b3Length(d);
+    vec.vec3 d = b3SubPos(pB, pA);
+    float length = vec.length(d);
     return length;
 }
 
@@ -198,7 +200,7 @@ float b3DistanceJoint_GetMaxMotorForce(b3JointId jointId) {
     return joint.distanceJoint.maxMotorForce;
 }
 
-b3Vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base) {
     b3DistanceJoint *joint = &base.distanceJoint;
 
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
@@ -206,10 +208,10 @@ b3Vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base) {
 
     b3Pos pA = b3TransformWorldPoint(transformA, base.localFrameA.p);
     b3Pos pB = b3TransformWorldPoint(transformB, base.localFrameB.p);
-    b3Vec3 d = b3SubPos(pB, pA);
-    b3Vec3 axis = b3Normalize(d);
+    vec.vec3 d = b3SubPos(pB, pA);
+    vec.vec3 axis = vec.normalize(d);
     float force = (joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse) * world.inv_h;
-    return b3MulSV(force, axis);
+    return force * axis;
 }
 
 // 1-D constrained system
@@ -250,9 +252,9 @@ void b3PrepareDistanceJoint(b3JointSim *base, b3StepContext *context) {
     b3BodySim *bodySimB = b3Array_Get(setB.bodySims, localIndexB);
 
     float mA = bodySimA.invMass;
-    b3Matrix3 iA = bodySimA.invInertiaWorld;
+    vec.mat3 iA = bodySimA.invInertiaWorld;
     float mB = bodySimB.invMass;
-    b3Matrix3 iB = bodySimB.invInertiaWorld;
+    vec.mat3 iB = bodySimB.invInertiaWorld;
 
     base.invMassA = mA;
     base.invMassB = mB;
@@ -265,19 +267,19 @@ void b3PrepareDistanceJoint(b3JointSim *base, b3StepContext *context) {
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     // initial anchors in world space
-    joint.anchorA = b3RotateVector(bodySimA.transform.q, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    joint.anchorB = b3RotateVector(bodySimB.transform.q, b3Sub(base.localFrameB.p, bodySimB.localCenter));
+    joint.anchorA = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.anchorB = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
     joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
 
-    b3Vec3 rA = joint.anchorA;
-    b3Vec3 rB = joint.anchorB;
-    b3Vec3 separation = b3Add(b3Sub(rB, rA), joint.deltaCenter);
-    b3Vec3 axis = b3Normalize(separation);
+    vec.vec3 rA = joint.anchorA;
+    vec.vec3 rB = joint.anchorB;
+    vec.vec3 separation = rB - rA + joint.deltaCenter;
+    vec.vec3 axis = vec.normalize(separation);
 
     // compute effective mass
-    b3Vec3 crA = b3Cross(rA, axis);
-    b3Vec3 crB = b3Cross(rB, axis);
-    float k = mA + mB + b3Dot(crA, b3MulMV(iA, crA)) + b3Dot(crB, b3MulMV(iB, crB));
+    vec.vec3 crA = vec.cross(rA, axis);
+    vec.vec3 crB = vec.cross(rB, axis);
+    float k = mA + mB + crA @ (iA @ crA) + crB @ (iB @ crB);
     joint.axialMass = k > 0.0f ? 1.0f / k : 0.0f;
 
     joint.distanceSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
@@ -311,8 +313,8 @@ void b3WarmStartDistanceJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -321,24 +323,24 @@ void b3WarmStartDistanceJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.anchorA);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.anchorB);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.anchorA);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.anchorB);
 
-    b3Vec3 ds = b3Add(b3Sub(stateB.deltaPosition, stateA.deltaPosition), b3Sub(rB, rA));
-    b3Vec3 separation = b3Add(joint.deltaCenter, ds);
-    b3Vec3 axis = b3Normalize(separation);
+    vec.vec3 ds = stateB.deltaPosition - stateA.deltaPosition + (rB - rA);
+    vec.vec3 separation = joint.deltaCenter + ds;
+    vec.vec3 axis = vec.normalize(separation);
 
     float axialImpulse = joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse;
-    b3Vec3 P = b3MulSV(axialImpulse, axis);
+    vec.vec3 P = axialImpulse * axis;
 
     if (stateA.flags & b3_dynamicFlag) {
-        stateA.linearVelocity = b3MulSub(stateA.linearVelocity, mA, P);
-        stateA.angularVelocity = b3Sub(stateA.angularVelocity, b3MulMV(iA, b3Cross(rA, P)));
+        stateA.linearVelocity = stateA.linearVelocity - mA * P;
+        stateA.angularVelocity = stateA.angularVelocity - iA @ vec.cross(rA, P);
     }
 
     if (stateB.flags & b3_dynamicFlag) {
-        stateB.linearVelocity = b3MulAdd(stateB.linearVelocity, mB, P);
-        stateB.angularVelocity = b3Add(stateB.angularVelocity, b3MulMV(iB, b3Cross(rB, P)));
+        stateB.linearVelocity = stateB.linearVelocity + mB * P;
+        stateB.angularVelocity = stateB.angularVelocity + iB @ vec.cross(rB, P);
     }
 }
 
@@ -347,8 +349,8 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -357,21 +359,21 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
     // current anchors
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.anchorA);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.anchorB);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.anchorA);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.anchorB);
 
     // current separation
-    b3Vec3 ds = b3Add(b3Sub(stateB.deltaPosition, stateA.deltaPosition), b3Sub(rB, rA));
-    b3Vec3 separation = b3Add(joint.deltaCenter, ds);
+    vec.vec3 ds = stateB.deltaPosition - stateA.deltaPosition + (rB - rA);
+    vec.vec3 separation = joint.deltaCenter + ds;
 
-    float length = b3Length(separation);
-    b3Vec3 axis = b3Normalize(separation);
+    float length = vec.length(separation);
+    vec.vec3 axis = vec.normalize(separation);
 
     // joint is soft if
     // - spring is enabled
@@ -380,8 +382,8 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
         // spring
         if (joint.hertz > 0.0f) {
             // Cdot = dot(u, v + cross(w, r))
-            b3Vec3 vr = b3Add(b3Sub(vB, vA), b3Sub(b3Cross(wB, rB), b3Cross(wA, rA)));
-            float Cdot = b3Dot(axis, vr);
+            vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+            float Cdot = axis @ vr;
             float C = length - joint.length;
             float bias = joint.distanceSoftness.biasRate * C;
 
@@ -392,18 +394,18 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
             joint.impulse = b3ClampFloat(joint.impulse + impulse, joint.lowerSpringForce * h, joint.upperSpringForce * h);
             impulse = joint.impulse - oldImpulse;
 
-            b3Vec3 P = b3MulSV(impulse, axis);
-            vA = b3MulSub(vA, mA, P);
-            wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, P)));
-            vB = b3MulAdd(vB, mB, P);
-            wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, P)));
+            vec.vec3 P = impulse * axis;
+            vA = vA - mA * P;
+            wA = wA - iA @ vec.cross(rA, P);
+            vB = vB + mB * P;
+            wB = wB + iB @ vec.cross(rB, P);
         }
 
         if (joint.enableLimit) {
             // lower limit
             {
-                b3Vec3 vr = b3Add(b3Sub(vB, vA), b3Sub(b3Cross(wB, rB), b3Cross(wA, rA)));
-                float Cdot = b3Dot(axis, vr);
+                vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+                float Cdot = axis @ vr;
 
                 float C = length - joint.minLength;
 
@@ -420,21 +422,21 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
                 }
 
                 float impulse = -massCoeff * joint.axialMass * (Cdot + bias) - impulseCoeff * joint.lowerImpulse;
-                float newImpulse = b3MaxFloat(0.0f, joint.lowerImpulse + impulse);
+                float newImpulse = math.max(0.0f, joint.lowerImpulse + impulse);
                 impulse = newImpulse - joint.lowerImpulse;
                 joint.lowerImpulse = newImpulse;
 
-                b3Vec3 P = b3MulSV(impulse, axis);
-                vA = b3MulSub(vA, mA, P);
-                wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, P)));
-                vB = b3MulAdd(vB, mB, P);
-                wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, P)));
+                vec.vec3 P = impulse * axis;
+                vA = vA - mA * P;
+                wA = wA - iA @ vec.cross(rA, P);
+                vB = vB + mB * P;
+                wB = wB + iB @ vec.cross(rB, P);
             }
 
             // upper
             {
-                b3Vec3 vr = b3Add(b3Sub(vA, vB), b3Sub(b3Cross(wA, rA), b3Cross(wB, rB)));
-                float Cdot = b3Dot(axis, vr);
+                vec.vec3 vr = vA - vB + (vec.cross(wA, rA) - vec.cross(wB, rB));
+                float Cdot = axis @ vr;
 
                 float C = joint.maxLength - length;
 
@@ -451,37 +453,37 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
                 }
 
                 float impulse = -massScale * joint.axialMass * (Cdot + bias) - impulseScale * joint.upperImpulse;
-                float newImpulse = b3MaxFloat(0.0f, joint.upperImpulse + impulse);
+                float newImpulse = math.max(0.0f, joint.upperImpulse + impulse);
                 impulse = newImpulse - joint.upperImpulse;
                 joint.upperImpulse = newImpulse;
 
-                b3Vec3 P = b3MulSV(-impulse, axis);
-                vA = b3MulSub(vA, mA, P);
-                wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, P)));
-                vB = b3MulAdd(vB, mB, P);
-                wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, P)));
+                vec.vec3 P = -impulse * axis;
+                vA = vA - mA * P;
+                wA = wA - iA @ vec.cross(rA, P);
+                vB = vB + mB * P;
+                wB = wB + iB @ vec.cross(rB, P);
             }
         }
 
         if (joint.enableMotor) {
-            b3Vec3 vr = b3Add(b3Sub(vB, vA), b3Sub(b3Cross(wB, rB), b3Cross(wA, rA)));
-            float Cdot = b3Dot(axis, vr);
+            vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+            float Cdot = axis @ vr;
             float impulse = joint.axialMass * (joint.motorSpeed - Cdot);
             float oldImpulse = joint.motorImpulse;
             float maxImpulse = context.h * joint.maxMotorForce;
             joint.motorImpulse = b3ClampFloat(joint.motorImpulse + impulse, -maxImpulse, maxImpulse);
             impulse = joint.motorImpulse - oldImpulse;
 
-            b3Vec3 P = b3MulSV(impulse, axis);
-            vA = b3MulSub(vA, mA, P);
-            wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, P)));
-            vB = b3MulAdd(vB, mB, P);
-            wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, P)));
+            vec.vec3 P = impulse * axis;
+            vA = vA - mA * P;
+            wA = wA - iA @ vec.cross(rA, P);
+            vB = vB + mB * P;
+            wB = wB + iB @ vec.cross(rB, P);
         }
     } else {
         // rigid constraint
-        b3Vec3 vr = b3Add(b3Sub(vB, vA), b3Sub(b3Cross(wB, rB), b3Cross(wA, rA)));
-        float Cdot = b3Dot(axis, vr);
+        vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+        float Cdot = axis @ vr;
 
         float C = length - joint.length;
 
@@ -497,11 +499,11 @@ void b3SolveDistanceJoint(b3JointSim *base, b3StepContext *context, bool useBias
         float impulse = -massScale * joint.axialMass * (Cdot + bias) - impulseScale * joint.impulse;
         joint.impulse += impulse;
 
-        b3Vec3 P = b3MulSV(impulse, axis);
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, P)));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, P)));
+        vec.vec3 P = impulse * axis;
+        vA = vA - mA * P;
+        wA = wA - iA @ vec.cross(rA, P);
+        vB = vB + mB * P;
+        wB = wB + iB @ vec.cross(rB, P);
     }
 
     if (stateA.flags & b3_dynamicFlag) {
@@ -523,11 +525,11 @@ void b3DrawDistanceJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
     b3Pos pA = b3TransformWorldPoint(transformA, base.localFrameA.p);
     b3Pos pB = b3TransformWorldPoint(transformB, base.localFrameB.p);
 
-    b3Vec3 axis = b3Normalize(b3SubPos(pB, pA));
+    vec.vec3 axis = vec.normalize(b3SubPos(pB, pA));
 
     if (joint.minLength < joint.maxLength && joint.enableLimit) {
-        b3Pos pMin = b3OffsetPos(pA, b3MulSV(joint.minLength, axis));
-        b3Pos pMax = b3OffsetPos(pA, b3MulSV(joint.maxLength, axis));
+        b3Pos pMin = b3OffsetPos(pA, joint.minLength * axis);
+        b3Pos pMax = b3OffsetPos(pA, joint.maxLength * axis);
 
         if (joint.minLength > B3_LINEAR_SLOP) {
             draw.DrawPointFcn(pMin, 6.0f, b3_colorLightGreen, draw.context);
@@ -547,7 +549,7 @@ void b3DrawDistanceJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
     draw.DrawPointFcn(pB, 4.0f, b3_colorWhite, draw.context);
 
     if (joint.hertz > 0.0f && joint.enableSpring) {
-        b3Pos pRest = b3OffsetPos(pA, b3MulSV(joint.length, axis));
+        b3Pos pRest = b3OffsetPos(pA, joint.length * axis);
         draw.DrawPointFcn(pRest, 4.0f, b3_colorBlue, draw.context);
     }
 }

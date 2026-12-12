@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space
 #import std/simd
 #import std/bits
@@ -39,7 +41,7 @@ typedef struct b3TriangleQueryContext {
     int count;
 } b3TriangleQueryContext;
 
-static bool collect_triangle_indices_callback(b3Vec3 a, b3Vec3 b, b3Vec3 cv, int triangleIndex, void *context) {
+static bool collect_triangle_indices_callback(vec.vec3 a, vec.vec3 b, vec.vec3 cv, int triangleIndex, void *context) {
     (void)a; (void)b; (void)cv;
     b3TriangleQueryContext *triangleContext = context;
     if (triangleContext.count == triangleContext.capacity) {
@@ -76,9 +78,9 @@ static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTran
 
     // Enlarge to the query bounds to absorb small movement
     float radius = B3_MAX_AABB_MARGIN + B3_SPECULATIVE_DISTANCE;
-    b3Vec3 extension = { radius, radius, radius };
-    meshContact.queryBounds.lo = b3Sub(bounds.lo, extension);
-    meshContact.queryBounds.hi = b3Add(bounds.hi, extension);
+    vec.vec3 extension = { radius, radius, radius };
+    meshContact.queryBounds.lo = bounds.lo - extension;
+    meshContact.queryBounds.hi = bounds.hi + extension;
 
     // Query triangles
     b3TriangleQueryContext queryContext = {
@@ -90,8 +92,8 @@ static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTran
 
     // Bounds are in world space. Convert to the local mesh frame. The broadphase bounds are float,
     // so the demoted mesh transform is the matching float world frame (exact in float mode).
-    b3Transform meshTransform = b3ToRelativeTransform(xfA, b3Pos_zero);
-    b3AABB localBounds = b3AABB_Transform(b3InvertTransform(meshTransform), meshContact.queryBounds);
+    vec.transform meshTransform = b3ToRelativeTransform(xfA, b3Pos_zero);
+    b3AABB localBounds = b3AABB_Transform(vec.transform_inverse(meshTransform), meshContact.queryBounds);
     if (shapeA.type == b3_meshShape) {
         b3QueryMesh(&shapeA.mesh, localBounds, collect_triangle_indices_callback, &queryContext);
     } else {
@@ -276,7 +278,7 @@ static int cull_points(b3Point2D *points, int count, bool sweep) {
 
         b3Vec2 p = points[i].p;
         float signedArea = b3Cross2(ba, b3Sub2(p, a));
-        float score = b3AbsFloat(signedArea);
+        float score = math.abs(signedArea);
 
         if (is_better_cull_candidate(score, points[i].separation, bestScore, bestSeparation, tolSqr, separationTol)) {
             bestSignedArea = signedArea;
@@ -329,7 +331,7 @@ static int cull_points(b3Point2D *points, int count, bool sweep) {
         float u1 = b3Cross2(b3Sub2(p, a), ba);
         float u2 = b3Cross2(b3Sub2(p, b), cb);
         float u3 = b3Cross2(b3Sub2(p, cv), ac);
-        float score = b3MaxFloat(u1, b3MaxFloat(u2, u3));
+        float score = math.max(u1, math.max(u2, u3));
 
         // Use the area tolerance for collinear points and hysteresis
         if (is_better_cull_candidate(score, points[i].separation, bestScore, bestSeparation, tolSqr, separationTol)) {
@@ -431,7 +433,7 @@ static int drop_interior_points(b3Point2D *points, int count, float margin) {
 
 // Fallback if culling leads to all points separated. Rare.
 static void keep_deepest_point(b3Point2D *kept, int keptCount, const b3LocalManifoldPoint *points, int count,
-                                b3Vec3 origin, b3Vec3 u, b3Vec3 v) {
+                                vec.vec3 origin, vec.vec3 u, vec.vec3 v) {
     int deepest = 0;
     for (int i = 1; i < count; ++i) {
         if (points[i].separation < points[deepest].separation) {
@@ -445,7 +447,7 @@ static void keep_deepest_point(b3Point2D *kept, int keptCount, const b3LocalMani
             return;
         }
 
-        keptSeparation = b3MinFloat(keptSeparation, points[kept[i].originalIndex].separation);
+        keptSeparation = math.min(keptSeparation, points[kept[i].originalIndex].separation);
     }
 
     float separation = points[deepest].separation;
@@ -460,8 +462,8 @@ static void keep_deepest_point(b3Point2D *kept, int keptCount, const b3LocalMani
         int ringCount = 0;
         for (int i = 0; i < keptCount; ++i) {
             int index = i == candidate ? deepest : kept[i].originalIndex;
-            b3Vec3 d = b3Sub(points[index].point, origin);
-            ring[ringCount] = (b3Vec2){ b3Dot(d, u), b3Dot(d, v) };
+            vec.vec3 d = points[index].point - origin;
+            ring[ringCount] = (b3Vec2){ d @ u, d @ v };
             ringCount += 1;
         }
 
@@ -470,7 +472,7 @@ static void keep_deepest_point(b3Point2D *kept, int keptCount, const b3LocalMani
             for (int j = i + 1; j < ringCount; ++j) {
                 for (int k = j + 1; k < ringCount; ++k) {
                     float signedArea = b3Cross2(b3Sub2(ring[j], ring[i]), b3Sub2(ring[k], ring[i]));
-                    area = b3MaxFloat(area, b3AbsFloat(signedArea));
+                    area = math.max(area, math.abs(signedArea));
                 }
             }
         }
@@ -484,20 +486,20 @@ static void keep_deepest_point(b3Point2D *kept, int keptCount, const b3LocalMani
     kept[replaceIndex].originalIndex = deepest;
 }
 
-static int reduce_cluster(b3LocalManifoldPoint *points, int count1, b3Vec3 normal, b3Arena arena) {
+static int reduce_cluster(b3LocalManifoldPoint *points, int count1, vec.vec3 normal, b3Arena arena) {
     int targetCount = 1;
     if (count1 <= targetCount) {
         return count1;
     }
 
     b3Point2D *pts = b3Bump(&arena, count1 * sizeof(b3Point2D));
-    b3Vec3 u = b3Perp(normal);
-    b3Vec3 v = b3Cross(normal, u);
-    b3Vec3 origin = points[0].point;
+    vec.vec3 u = b3Perp(normal);
+    vec.vec3 v = vec.cross(normal, u);
+    vec.vec3 origin = points[0].point;
 
     for (int i = 0; i < count1; ++i) {
-        b3Vec3 d = b3Sub(points[i].point, origin);
-        pts[i].p = (b3Vec2){ b3Dot(d, u), b3Dot(d, v) };
+        vec.vec3 d = points[i].point - origin;
+        pts[i].p = (b3Vec2){ d @ u, d @ v };
         pts[i].separation = points[i].separation;
         pts[i].originalIndex = i;
     }
@@ -533,8 +535,8 @@ static int reduce_cluster(b3LocalManifoldPoint *points, int count1, b3Vec3 norma
 }
 
 typedef struct b3Cluster {
-    b3Vec3 manifoldNormal;
-    b3Vec3 triangleNormal;
+    vec.vec3 manifoldNormal;
+    vec.vec3 triangleNormal;
     b3LocalManifoldPoint *points;
     int pointCapacity;
     int pointCount;
@@ -557,39 +559,39 @@ typedef enum b3NeighborResult {
 // Cross product of triangle edge with neighbor triangle normal. A vector pointing away from the edge
 // in the neighbor triangle plane towards its center.
 // tangent = cross(e, n)
-static bool get_neighbor_tangent(const b3Shape *shape, int triangleIndex, const b3Vec3 *vertices,
-                                  b3Matrix3 meshToLocal, int edgeIndex, b3Vec3 *tangent) {
-    b3Vec3 neighborNormal;
+static bool get_neighbor_tangent(const b3Shape *shape, int triangleIndex, const vec.vec3 *vertices,
+                                  vec.mat3 meshToLocal, int edgeIndex, vec.vec3 *tangent) {
+    vec.vec3 neighborNormal;
 
     bool haveNeighbor = b3GetNeighborNormal(shape, triangleIndex, edgeIndex, &neighborNormal);
     if (haveNeighbor == false) {
         // Cliff edge axis along negative triangle normal.
-        *tangent = b3Neg(b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]));
+        *tangent = -b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]);
         return false;
     }
 
-    neighborNormal = b3MulMV(meshToLocal, neighborNormal);
-    b3Vec3 edge = b3Normalize(b3Sub(vertices[(edgeIndex + 1) % 3], vertices[edgeIndex]));
-    *tangent = b3Cross(edge, neighborNormal);
+    neighborNormal = meshToLocal @ neighborNormal;
+    vec.vec3 edge = vec.normalize(vertices[(edgeIndex + 1) % 3] - vertices[edgeIndex]);
+    *tangent = vec.cross(edge, neighborNormal);
     return true;
 }
 
 // Is the normal in the vertex Voronoi region?
-static bool is_in_vertex_region(const b3Vec3 *vertices, int vertexIndex, b3Vec3 normal) {
-    b3Vec3 vertex = vertices[vertexIndex];
-    b3Vec3 next = vertices[vertexIndex < 2 ? vertexIndex + 1 : 0];
-    b3Vec3 previous = vertices[vertexIndex > 0 ? vertexIndex - 1 : 2];
-    b3Vec3 e1 = b3Sub(next, vertex);
-    b3Vec3 e2 = b3Sub(previous, vertex);
-    return b3Dot(normal, e1) <= 0.0f && b3Dot(normal, e2) <= 0.0f;
+static bool is_in_vertex_region(const vec.vec3 *vertices, int vertexIndex, vec.vec3 normal) {
+    vec.vec3 vertex = vertices[vertexIndex];
+    vec.vec3 next = vertices[vertexIndex < 2 ? vertexIndex + 1 : 0];
+    vec.vec3 previous = vertices[vertexIndex > 0 ? vertexIndex - 1 : 2];
+    vec.vec3 e1 = next - vertex;
+    vec.vec3 e2 = previous - vertex;
+    return normal @ e1 <= 0.0f && normal @ e2 <= 0.0f;
 }
 
 // This is used to avoid ghost collisions at vertices. It is called rarely.
 // trees25 : 2.6%
 // mesh_drop : 0.04%
-static bool is_in_vertex_cone(const b3Shape *shape, int triangleIndex, int vertexIndex, b3Matrix3 meshToLocal,
-                              b3Vec3 normal) {
-    b3Vec3 meshNormal = b3MulMV(b3Transpose(meshToLocal), normal);
+static bool is_in_vertex_cone(const b3Shape *shape, int triangleIndex, int vertexIndex, vec.mat3 meshToLocal,
+                              vec.vec3 normal) {
+    vec.vec3 meshNormal = vec.transpose(meshToLocal) @ normal;
     float tolerance = B3_NEIGHBOR_TOLERANCE;
 
     if (shape.type == b3_meshShape) {
@@ -615,21 +617,21 @@ static bool is_in_vertex_cone(const b3Shape *shape, int triangleIndex, int verte
 
         int next = k < 2 ? k + 1 : 0;
         int previous = k > 0 ? k - 1 : 2;
-        b3Vec3 edges[2] = { b3Sub(fan.vertices[next], fan.vertices[k]),
-                            b3Sub(fan.vertices[previous], fan.vertices[k]) };
+        vec.vec3 edges[2] = { fan.vertices[next] - fan.vertices[k],
+                            fan.vertices[previous] - fan.vertices[k] };
         int edgeIndices[2] = { k, previous };
 
         for (int j = 0; j < 2; ++j) {
-            float lean = b3Dot(meshNormal, edges[j]);
-            if (lean > 0.0f && lean * lean > toleranceSquared * b3LengthSquared(edges[j])) {
+            float lean = meshNormal @ edges[j];
+            if (lean > 0.0f && lean * lean > toleranceSquared * vec.length_sq(edges[j])) {
                 return false;
             }
 
-            b3Vec3 neighborNormal;
+            vec.vec3 neighborNormal;
             if (b3GetNeighborNormal(shape, fanIndex, edgeIndices[j], &neighborNormal) == false) {
                 // Cliff at boundary or hole.
-                b3Vec3 fanNormal = b3MakeNormalFromPoints(fan.vertices[0], fan.vertices[1], fan.vertices[2]);
-                if (b3Dot(meshNormal, fanNormal) < -tolerance) {
+                vec.vec3 fanNormal = b3MakeNormalFromPoints(fan.vertices[0], fan.vertices[1], fan.vertices[2]);
+                if (meshNormal @ fanNormal < -tolerance) {
                     return false;
                 }
             }
@@ -640,8 +642,8 @@ static bool is_in_vertex_cone(const b3Shape *shape, int triangleIndex, int verte
 }
 
 // Check the vertex flags to determined if this normal is admissible.
-static bool admits_vertex_normal(const b3Shape *shape, int triangleIndex, const b3Vec3 *vertices, int vertexIndex,
-                                  b3Matrix3 meshToLocal, b3Vec3 normal) {
+static bool admits_vertex_normal(const b3Shape *shape, int triangleIndex, const vec.vec3 *vertices, int vertexIndex,
+                                  vec.mat3 meshToLocal, vec.vec3 normal) {
     if (is_in_vertex_region(vertices, vertexIndex, normal) == false) {
         // Not in the vertex region so this vertex cannot admit the normal.
         return false;
@@ -655,8 +657,8 @@ static bool admits_vertex_normal(const b3Shape *shape, int triangleIndex, const 
 }
 
 // Voronoi test of an edge or vertex normal against the neighbor normals.
-static b3NeighborResult test_neighbors(const b3Shape *shape, int triangleIndex, const b3Vec3 *vertices,
-                                         b3Matrix3 meshToLocal, b3TriangleFeature feature, b3Vec3 candidateNormal,
+static b3NeighborResult test_neighbors(const b3Shape *shape, int triangleIndex, const vec.vec3 *vertices,
+                                         vec.mat3 meshToLocal, b3TriangleFeature feature, vec.vec3 candidateNormal,
                                          int *ownerEdge) {
     *ownerEdge = B3_NULL_INDEX;
 
@@ -702,19 +704,19 @@ static b3NeighborResult test_neighbors(const b3Shape *shape, int triangleIndex, 
             return b3_neighborAdmit;
     }
 
-    b3Vec3 triangleNormal = b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]);
+    vec.vec3 triangleNormal = b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]);
     float tolerance = B3_NEIGHBOR_TOLERANCE;
     bool admit = true;
     bool convex = false;
 
     for (int i = 0; i < edgeCount; ++i) {
         // neighborTangent = cross(edgeAxis, neighborTriangleNormal)
-        b3Vec3 neighborTangent;
+        vec.vec3 neighborTangent;
         bool haveNeighbor =
             get_neighbor_tangent(shape, triangleIndex, vertices, meshToLocal, edges[i], &neighborTangent);
 
         // Does the candidate normal lean into the neighbor's face region?
-        bool admitted = b3Dot(candidateNormal, neighborTangent) <= tolerance;
+        bool admitted = candidateNormal @ neighborTangent <= tolerance;
         if (admitted == false && haveNeighbor && *ownerEdge == B3_NULL_INDEX) {
             *ownerEdge = edges[i];
         }
@@ -722,7 +724,7 @@ static b3NeighborResult test_neighbors(const b3Shape *shape, int triangleIndex, 
         admit = admit && admitted;
 
         // Convex if at least one edge is convex.
-        convex = convex || b3Dot(triangleNormal, neighborTangent) < -tolerance;
+        convex = convex || triangleNormal @ neighborTangent < -tolerance;
     }
 
     if (admit) {
@@ -751,7 +753,7 @@ static b3NeighborResult test_neighbors(const b3Shape *shape, int triangleIndex, 
 
 // Classify a clipped hull point relative to the triangle features. ORs into the vertex and edge masks.
 // Returns false if the point isn't close to an edge or vertex.
-static bool classify_hull_face_point(const b3Vec3 *vertices, b3Vec3 triangleNormal, b3Vec3 point, b3FeaturePair pair,
+static bool classify_hull_face_point(const vec.vec3 *vertices, vec.vec3 triangleNormal, vec.vec3 point, b3FeaturePair pair,
                                      int *vertexMask, int *edgeMask) {
     B3_ASSERT(pair.owner1 != pair.owner2 || pair.index1 != pair.index2);
 
@@ -772,10 +774,10 @@ static bool classify_hull_face_point(const b3Vec3 *vertices, b3Vec3 triangleNorm
     if (edgeCount == 0) {
         // Close to an edge?
         for (int i = 0; i < 3; ++i) {
-            b3Vec3 vertex = vertices[i];
-            b3Vec3 edge = b3Normalize(b3Sub(vertices[i < 2 ? i + 1 : 0], vertex));
-            b3Vec3 inwardTangent = b3Cross(triangleNormal, edge);
-            if (b3Dot(inwardTangent, b3Sub(point, vertex)) <= linearSlop) {
+            vec.vec3 vertex = vertices[i];
+            vec.vec3 edge = vec.normalize(vertices[i < 2 ? i + 1 : 0] - vertex);
+            vec.vec3 inwardTangent = vec.cross(triangleNormal, edge);
+            if (inwardTangent @ (point - vertex) <= linearSlop) {
                 edges[edgeCount] = i;
                 edgeCount += 1;
             }
@@ -801,9 +803,9 @@ static bool classify_hull_face_point(const b3Vec3 *vertices, b3Vec3 triangleNorm
     // Close to only one edge. Determine if it should be classified as a vertex or edge point.
     int edge = edges[0];
     int next = edge < 2 ? edge + 1 : 0;
-    if (b3DistanceSquared(point, vertices[edge]) <= linearSlop * linearSlop) {
+    if (vec.distance_sq(point, vertices[edge]) <= linearSlop * linearSlop) {
         *vertexMask |= 1 << edge;
-    } else if (b3DistanceSquared(point, vertices[next]) <= linearSlop * linearSlop) {
+    } else if (vec.distance_sq(point, vertices[next]) <= linearSlop * linearSlop) {
         *vertexMask |= 1 << next;
     } else {
         *edgeMask |= 1 << edge;
@@ -821,14 +823,14 @@ static inline bool is_subset(int mask, int allowed) {
 // A non-ghosting normal must be within the Voronoi regions the triangles face, edges, and vertices. However, even
 // normals within the Voronoi regions can ghost. So we use the deepest point as a proxy for what GJK would yield with
 // slight separation.
-static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int triangleIndex, const b3Vec3 *vertices,
-                                                 b3Matrix3 meshToLocal, const b3LocalManifold *manifold,
+static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int triangleIndex, const vec.vec3 *vertices,
+                                                 vec.mat3 meshToLocal, const b3LocalManifold *manifold,
                                                  b3TriangleFeature *nearFeature) {
     *nearFeature = b3_featureNone;
-    b3Vec3 normal = manifold.normal;
-    b3Vec3 triangleNormal = b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]);
+    vec.vec3 normal = manifold.normal;
+    vec.vec3 triangleNormal = b3MakeNormalFromPoints(vertices[0], vertices[1], vertices[2]);
     float tolerance = B3_NEIGHBOR_TOLERANCE;
-    float cosAngle = b3Dot(normal, triangleNormal);
+    float cosAngle = normal @ triangleNormal;
     if (cosAngle > 0.0f && cosAngle * cosAngle >= 1.0f - tolerance * tolerance) {
         // Face normal (flipped to point from A to B) is parallel to triangle normal.
         return b3_neighborAdmit;
@@ -836,7 +838,7 @@ static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int trian
 
     float minSeparation = manifold.points[0].separation;
     for (int i = 1; i < manifold.pointCount; ++i) {
-        minSeparation = b3MinFloat(minSeparation, manifold.points[i].separation);
+        minSeparation = math.min(minSeparation, manifold.points[i].separation);
     }
 
     // Determine if the overlapped points are on the triangle face or boundary. Classify
@@ -852,7 +854,7 @@ static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int trian
         }
 
         // Clip points were moved onto the hull face, step back along the normal to the triangle.
-        b3Vec3 point = b3MulSub(manifoldPoint.point, manifoldPoint.separation, normal);
+        vec.vec3 point = manifoldPoint.point - manifoldPoint.separation * normal;
         bool onBoundary =
             classify_hull_face_point(vertices, triangleNormal, point, manifoldPoint.pair, &vertexMask, &edgeMask);
 
@@ -919,17 +921,17 @@ static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int trian
 
     for (int i = 0; i < edgeCount; ++i) {
         int edgeIndex = edges[i];
-        b3Vec3 vertex = vertices[edgeIndex];
-        b3Vec3 edge = b3Normalize(b3Sub(vertices[edgeIndex < 2 ? edgeIndex + 1 : 0], vertex));
-        b3Vec3 inwardTangent = b3Cross(triangleNormal, edge);
+        vec.vec3 vertex = vertices[edgeIndex];
+        vec.vec3 edge = vec.normalize(vertices[edgeIndex < 2 ? edgeIndex + 1 : 0] - vertex);
+        vec.vec3 inwardTangent = vec.cross(triangleNormal, edge);
 
         // An edge or vertex normal cone tilts outward from the triangle and an edge cone is perpendicular to the
         // edge, a hull face normal need be neither.
-        if (b3Dot(normal, inwardTangent) > tolerance) {
+        if (normal @ inwardTangent > tolerance) {
             return b3_neighborSnap;
         }
 
-        if (edgeCount == 1 && b3AbsFloat(b3Dot(normal, edge)) > tolerance) {
+        if (edgeCount == 1 && math.abs(normal @ edge) > tolerance) {
             return b3_neighborSnap;
         }
     }
@@ -946,14 +948,14 @@ static b3NeighborResult test_hull_face_neighbors(const b3Shape *shape, int trian
 
 // Special handling if a boundary collision drops all points. Rare.
 static void collide_boundary_edge(b3LocalManifold *manifold, const b3Shape *shapeA, int triangleIndex,
-                                   const b3Vec3 *vertices, b3Matrix3 meshToLocal, const b3HullData *hull,
+                                   const vec.vec3 *vertices, vec.mat3 meshToLocal, const b3HullData *hull,
                                    float speculativeDistance) {
     float linearSlop = B3_LINEAR_SLOP;
 
     b3DistanceInput input = {0};
     input.proxyA = (b3ShapeProxy){ vertices, 3, 0.0f };
     input.proxyB = (b3ShapeProxy){ b3GetHullPoints(hull), hull.vertexCount, 0.0f };
-    input.transform = b3Transform_identity;
+    input.transform = vec.transform_identity();
     input.useRadii = false;
     b3SimplexCache simplexCache = {0};
     b3DistanceOutput output = b3ShapeDistance(&input, &simplexCache, NULL, 0);
@@ -968,20 +970,20 @@ static void collide_boundary_edge(b3LocalManifold *manifold, const b3Shape *shap
     b3TriangleFeature vertexFeatures[] = { b3_featureVertex1, b3_featureVertex2, b3_featureVertex3 };
     b3TriangleFeature edgeFeatures[] = { b3_featureEdge1, b3_featureEdge2, b3_featureEdge3 };
     for (int i = 0; i < 3; ++i) {
-        b3Vec3 a = vertices[i];
-        b3Vec3 e = b3Sub(vertices[i < 2 ? i + 1 : 0], a);
-        float t = b3ClampFloat(b3Dot(b3Sub(output.pointA, a), e) / b3LengthSquared(e), 0.0f, 1.0f);
-        b3Vec3 closest = b3MulAdd(a, t, e);
-        if (b3DistanceSquared(closest, output.pointA) >= tolerance * tolerance) {
+        vec.vec3 a = vertices[i];
+        vec.vec3 e = vertices[i < 2 ? i + 1 : 0] - a;
+        float t = b3ClampFloat((output.pointA - a) @ e / vec.length_sq(e), 0.0f, 1.0f);
+        vec.vec3 closest = a + t * e;
+        if (vec.distance_sq(closest, output.pointA) >= tolerance * tolerance) {
             continue;
         }
 
-        b3Vec3 neighborNormal;
+        vec.vec3 neighborNormal;
         onBoundary = onBoundary || b3GetNeighborNormal(shapeA, triangleIndex, i, &neighborNormal) == false;
 
-        if (b3DistanceSquared(a, output.pointA) < tolerance * tolerance) {
+        if (vec.distance_sq(a, output.pointA) < tolerance * tolerance) {
             feature = vertexFeatures[i];
-        } else if (b3DistanceSquared(b3Add(a, e), output.pointA) < tolerance * tolerance) {
+        } else if (vec.distance_sq(a + e, output.pointA) < tolerance * tolerance) {
             feature = vertexFeatures[i < 2 ? i + 1 : 0];
         } else if (feature == b3_featureNone) {
             feature = edgeFeatures[i];
@@ -999,7 +1001,7 @@ static void collide_boundary_edge(b3LocalManifold *manifold, const b3Shape *shap
     }
 
     b3LocalManifoldPoint *point = manifold.points + 0;
-    point.point = b3Lerp(output.pointA, output.pointB, 0.5f);
+    point.point = vec.mix(output.pointA, output.pointB, 0.5f);
     point.separation = output.distance;
     point.pair = b3MakeFeaturePair(b3_featureShapeA, (int)feature, b3_featureShapeA, (int)feature);
     manifold.normal = output.normal;
@@ -1008,7 +1010,7 @@ static void collide_boundary_edge(b3LocalManifold *manifold, const b3Shape *shap
 }
 
 static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA, const b3Shape *shapeB,
-                                   b3Transform transformAtoB, b3TriangleCache *triangleCaches, int triangleCount,
+                                   vec.transform transformAtoB, b3TriangleCache *triangleCaches, int triangleCount,
                                    bool enableSpeculative, bool handleGhosts, bool isFast, int manifoldCapacity,
                                    b3TaskContext *context, b3Arena *arena) {
     *clustersOut = NULL;
@@ -1017,7 +1019,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     b3LocalManifold **acceptedManifolds = b3Bump(arena, triangleCount * sizeof(b3LocalManifold *));
     int acceptedManifoldCount = 0;
 
-    b3Matrix3 relativeMatrix = b3MakeMatrixFromQuat(transformAtoB.q);
+    vec.mat3 relativeMatrix = vec.quat_mat3(transformAtoB.q);
     float linearSlop = B3_LINEAR_SLOP;
 
     // This should push apart shapes after a time of impact event.
@@ -1029,15 +1031,15 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
 
     const b3HullData *hullB = shapeB.type == b3_hullShape ? shapeB.hull : NULL;
     float hullSpeculativeDistance = enableSpeculative ? B3_SPECULATIVE_DISTANCE : restOffset;
-    b3Vec3 hullMargin = { hullSpeculativeDistance, hullSpeculativeDistance, hullSpeculativeDistance };
+    vec.vec3 hullMargin = { hullSpeculativeDistance, hullSpeculativeDistance, hullSpeculativeDistance };
 
     int *survivorIndices = b3Bump(arena, triangleCount * sizeof(int));
-    b3Vec3 *survivorVertices = b3Bump(arena, 3 * triangleCount * sizeof(b3Vec3));
+    vec.vec3 *survivorVertices = b3Bump(arena, 3 * triangleCount * sizeof(vec.vec3));
     int survivorCount = 0;
 
     const b3MeshTriangle *meshTriangles = NULL;
-    const b3Vec3 *meshVertices = NULL;
-    b3Vec3 meshScale = b3Vec3_one;
+    const vec.vec3 *meshVertices = NULL;
+    vec.vec3 meshScale = (vec.vec3){1, 1, 1};
     bool meshFlipped = false;
     bool unitScale = true;
     if (shapeA.type == b3_meshShape) {
@@ -1071,24 +1073,24 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     simd.f32x4 hullUpperZ = simd.splat(hullBounds.hi.z);
 
     for (int baseIndex = 0; baseIndex < triangleCount; baseIndex += 4) {
-        int laneCount = b3MinInt(4, triangleCount - baseIndex);
+        int laneCount = math.min(4, triangleCount - baseIndex);
 
-        b3Vec3 lanes[3][4];
+        vec.vec3 lanes[3][4];
         for (int lane = 0; lane < 4; ++lane) {
-            int index = baseIndex + b3MinInt(lane, laneCount - 1);
+            int index = baseIndex + math.min(lane, laneCount - 1);
             int triangleIndex = triangleCaches[index].triangleIndex;
 
             if (meshVertices != NULL) {
                 b3MeshTriangle meshTriangle = meshTriangles[triangleIndex];
-                b3Vec3 v1 = meshVertices[meshTriangle.index1];
-                b3Vec3 v2 = meshVertices[meshFlipped ? meshTriangle.index3 : meshTriangle.index2];
-                b3Vec3 v3 = meshVertices[meshFlipped ? meshTriangle.index2 : meshTriangle.index3];
+                vec.vec3 v1 = meshVertices[meshTriangle.index1];
+                vec.vec3 v2 = meshVertices[meshFlipped ? meshTriangle.index3 : meshTriangle.index2];
+                vec.vec3 v3 = meshVertices[meshFlipped ? meshTriangle.index2 : meshTriangle.index3];
 
                 // This bool gets predicted, so worth it.
                 if (unitScale == false) {
-                    v1 = b3Mul(meshScale, v1);
-                    v2 = b3Mul(meshScale, v2);
-                    v3 = b3Mul(meshScale, v3);
+                    v1 = meshScale * v1;
+                    v2 = meshScale * v2;
+                    v3 = meshScale * v3;
                 }
 
                 lanes[0][lane] = v1;
@@ -1155,10 +1157,10 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
             uint32_t lane = (uint32_t)bits.lsb(keepMask);
             keepMask &= keepMask - 1u;
 
-            b3Vec3 *survivor = survivorVertices + 3 * survivorCount;
-            survivor[0] = (b3Vec3){ x[0][lane], y[0][lane], z[0][lane] };
-            survivor[1] = (b3Vec3){ x[1][lane], y[1][lane], z[1][lane] };
-            survivor[2] = (b3Vec3){ x[2][lane], y[2][lane], z[2][lane] };
+            vec.vec3 *survivor = survivorVertices + 3 * survivorCount;
+            survivor[0] = (vec.vec3){ x[0][lane], y[0][lane], z[0][lane] };
+            survivor[1] = (vec.vec3){ x[1][lane], y[1][lane], z[1][lane] };
+            survivor[2] = (vec.vec3){ x[2][lane], y[2][lane], z[2][lane] };
             survivorIndices[survivorCount] = baseIndex + (int)lane;
             survivorCount += 1;
         }
@@ -1184,7 +1186,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
           ++survivorIndex) {
         int index = survivorIndices[survivorIndex];
         int triangleIndex = triangleCaches[index].triangleIndex;
-        const b3Vec3 *vertices = survivorVertices + 3 * survivorIndex;
+        const vec.vec3 *vertices = survivorVertices + 3 * survivorIndex;
 
         b3ContactCache *cache = &triangleCaches[index].cache;
         int pointCapacity = pointBufferCapacity - totalPointCount;
@@ -1252,12 +1254,12 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
                     // Handle deep overlap.
                     if (shapeB.type == b3_sphereShape) {
                         // No way to snap a deep sphere normal.
-                        b3Vec3 neighborNormal;
+                        vec.vec3 neighborNormal;
                         if (ownerEdge != B3_NULL_INDEX &&
                              b3GetNeighborNormal(shapeA, triangleIndex, ownerEdge, &neighborNormal)) {
-                            neighborNormal = b3MulMV(relativeMatrix, neighborNormal);
+                            neighborNormal = relativeMatrix @ neighborNormal;
                             float neighborSeparation =
-                                b3Dot(neighborNormal, b3Sub(shapeB.sphere.center, vertices[ownerEdge]));
+                                neighborNormal @ (shapeB.sphere.center - vertices[ownerEdge]);
                             if (neighborSeparation < 0.0f) {
                                 // Neighbor would cull, so better keep this one.
                                 result = b3_neighborAdmit;
@@ -1277,7 +1279,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
 
             float rawSeparation = FLT_MAX;
             for (int i = 0; i < manifold.pointCount; ++i) {
-                rawSeparation = b3MinFloat(rawSeparation, manifold.points[i].separation);
+                rawSeparation = math.min(rawSeparation, manifold.points[i].separation);
             }
 
             if (result == b3_neighborSkip || result == b3_neighborSnap || result == b3_neighborDrop) {
@@ -1335,7 +1337,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         const b3LocalManifold *resting = NULL;
         for (int i = 0; i < manifoldCount && resting == NULL; ++i) {
             const b3LocalManifold *manifold = manifoldBuffer + i;
-            float cosAngle = b3Dot(manifold.normal, manifold.triangleNormal);
+            float cosAngle = manifold.normal @ manifold.triangleNormal;
             if (manifold.pointCount > 0 && manifold.feature == b3_featureHullFace && cosAngle > 0.0f &&
                  cosAngle * cosAngle >= cosSquaredTolerance) {
                 resting = manifold;
@@ -1343,20 +1345,20 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         }
 
         if (resting != NULL) {
-            b3Vec3 normal = resting.triangleNormal;
-            const b3Vec3 *hullPoints = b3GetHullPoints(hullB);
+            vec.vec3 normal = resting.triangleNormal;
+            const vec.vec3 *hullPoints = b3GetHullPoints(hullB);
             float hullBottom = FLT_MAX;
             for (int i = 0; i < hullB.vertexCount; ++i) {
-                hullBottom = b3MinFloat(hullBottom, b3Dot(normal, hullPoints[i]));
+                hullBottom = math.min(hullBottom, normal @ hullPoints[i]);
             }
 
             float restingSeparation = FLT_MAX;
             for (int i = 0; i < resting.pointCount; ++i) {
-                restingSeparation = b3MinFloat(restingSeparation, resting.points[i].separation);
+                restingSeparation = math.min(restingSeparation, resting.points[i].separation);
             }
 
             // Padding
-            hullBottom = b3MinFloat(hullBottom, hullBottom - restingSeparation + 0.25f * linearSlop);
+            hullBottom = math.min(hullBottom, hullBottom - restingSeparation + 0.25f * linearSlop);
 
             for (int i = 0; i < survivorCount; ++i) {
                 if (survivorManifolds[i] == B3_NULL_INDEX) {
@@ -1364,10 +1366,9 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
                 }
 
                 b3LocalManifold *manifold = manifoldBuffer + survivorManifolds[i];
-                const b3Vec3 *vertices = survivorVertices + 3 * i;
-                float cosAngle = b3Dot(manifold.normal, normal);
-                float height = b3MaxFloat(b3Dot(normal, vertices[0]),
-                                           b3MaxFloat(b3Dot(normal, vertices[1]), b3Dot(normal, vertices[2])));
+                const vec.vec3 *vertices = survivorVertices + 3 * i;
+                float cosAngle = manifold.normal @ normal;
+                float height = math.max(normal @ vertices[0], math.max(normal @ vertices[1], normal @ vertices[2]));
                 if ((cosAngle <= 0.0f || cosAngle * cosAngle < cosSquaredTolerance) && height < hullBottom) {
                     manifold.pointCount = 0;
                 }
@@ -1408,12 +1409,12 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         // todo consider looking for the best cluster instead of the first one within tolerance
         // This bool is here to allow quick testing with and without clustering.
         bool allowClustering = true;
-        b3Vec3 manifoldNormal = manifold.normal;
-        b3Vec3 triangleNormal = manifold.triangleNormal;
+        vec.vec3 manifoldNormal = manifold.normal;
+        vec.vec3 triangleNormal = manifold.triangleNormal;
         int clusterIndex = B3_NULL_INDEX;
         for (int j = 0; j < clusterCount && allowClustering; ++j) {
-            float cosManifoldAngle = b3Dot(clusters[j].manifoldNormal, manifoldNormal);
-            float cosTriangleAngle = b3Dot(clusters[j].triangleNormal, triangleNormal);
+            float cosManifoldAngle = clusters[j].manifoldNormal @ manifoldNormal;
+            float cosTriangleAngle = clusters[j].triangleNormal @ triangleNormal;
             if (cosManifoldAngle <= clusterThreshold || cosTriangleAngle <= clusterThreshold) {
                 continue;
             }
@@ -1452,7 +1453,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
             const b3LocalManifold *manifold = acceptedManifolds[i];
             int clusterIndex = clusterMemberships[i];
             for (int j = 0; j < manifold.pointCount; ++j) {
-                clusterSeparations[clusterIndex] = b3MinFloat(clusterSeparations[clusterIndex], manifold.points[j].separation);
+                clusterSeparations[clusterIndex] = math.min(clusterSeparations[clusterIndex], manifold.points[j].separation);
             }
         }
 
@@ -1463,7 +1464,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
             int octantClusters[8] = { B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX,
                                       B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX };
             for (int i = 0; i < clusterCount; ++i) {
-                b3Vec3 normal = b3InvRotateVector(transformAtoB.q, clusters[i].manifoldNormal);
+                vec.vec3 normal = vec.quat_inv_rotate(transformAtoB.q, clusters[i].manifoldNormal);
                 int octant = (normal.x > 0.0f ? 1 : 0) | (normal.y > 0.0f ? 2 : 0) | (normal.z > 0.0f ? 4 : 0);
                 int best = octantClusters[octant];
                 if (best == B3_NULL_INDEX || clusterSeparations[i] < clusterSeparations[best]) {
@@ -1581,7 +1582,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
     refresh_cache(contact, shapeA, xfA, &shapeB.aabb, arena);
 
     b3MeshContact *meshContact = &contact.meshContact;
-    b3Transform transformAtoB = b3InvMulWorldTransforms(xfB, xfA);
+    vec.transform transformAtoB = b3InvMulWorldTransforms(xfB, xfA);
     bool enableSpeculative = contact.flags & b3_enableSpeculativePoints;
     bool handleGhosts = B3_FORCE_GHOST_COLLISIONS == 0;
 
@@ -1615,8 +1616,8 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
 
     bool consumed[B3_MAX_MANIFOLDS] = {0};
 
-    b3Matrix3 matrixB = b3MakeMatrixFromQuat(xfB.q);
-    b3Vec3 offsetA = b3SubPos(xfB.p, xfA.p);
+    vec.mat3 matrixB = vec.quat_mat3(xfB.q);
+    vec.vec3 offsetA = b3SubPos(xfB.p, xfA.p);
 
     const float normalMatchTolerance = 0.995f;
     for (int i = 0; i < clusterCount; ++i) {
@@ -1626,9 +1627,9 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
 
         b3Manifold *manifold = manifolds + i;
         manifold.pointCount = pointCount;
-        manifold.normal = b3MulMV(matrixB, cm.manifoldNormal);
+        manifold.normal = matrixB @ cm.manifoldNormal;
 
-        b3Vec3 clusterNormal = b3MulMV(matrixB, cm.manifoldNormal);
+        vec.vec3 clusterNormal = matrixB @ cm.manifoldNormal;
         float bestDot = normalMatchTolerance;
         int bestIndex = B3_NULL_INDEX;
 
@@ -1637,7 +1638,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
                 continue;
             }
 
-            float dot = b3Dot(oldManifolds[j].normal, clusterNormal);
+            float dot = oldManifolds[j].normal @ clusterNormal;
             if (dot > bestDot) {
                 bestIndex = j;
                 bestDot = dot;
@@ -1658,8 +1659,8 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
             b3ManifoldPoint *target = manifold.points + j;
 
             // Contact points are computed in frame B
-            target.anchorB = b3MulMV(matrixB, source.point);
-            target.anchorA = b3Add(target.anchorB, offsetA);
+            target.anchorB = matrixB @ source.point;
+            target.anchorA = target.anchorB + offsetA;
             target.separation = source.separation - restOffset;
             target.featureId = b3MakeFeatureId(source.pair);
             target.triangleIndex = source.triangleIndex;
@@ -1687,7 +1688,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
 
     const b3SurfaceMaterial *materialsA = b3GetShapeMaterials(shapeA);
     const b3SurfaceMaterial *materialB = b3GetShapeMaterials(shapeB);
-    b3Vec3 tangentVelocityA = b3Vec3_zero;
+    vec.vec3 tangentVelocityA = (vec.vec3){0, 0, 0};
 
     // Update friction and restitution if the mesh has per triangle material
     if (shapeA.materialCount > 0) {
@@ -1725,7 +1726,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
                 restitution += world.restitutionCallback(material.restitution, material.userMaterialId,
                                                            materialB.restitution, materialB.userMaterialId);
 
-                tangentVelocityA = b3Add(tangentVelocityA, material.tangentVelocity);
+                tangentVelocityA = tangentVelocityA + material.tangentVelocity;
 
                 sampleCount += 1.0f;
             }
@@ -1735,7 +1736,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
             float invCount = 1.0f / sampleCount;
             contact.friction = invCount * friction;
             contact.restitution = invCount * restitution;
-            tangentVelocityA = b3MulSV(invCount, tangentVelocityA);
+            tangentVelocityA = invCount * tangentVelocityA;
         }
 
         B3_ASSERT(b3IsValidFloat(contact.friction) && contact.friction >= 0.0f);
@@ -1749,7 +1750,7 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
         tangentVelocityA = materialsA[0].tangentVelocity;
     }
 
-    tangentVelocityA = b3RotateVector(xfA.q, tangentVelocityA);
+    tangentVelocityA = vec.quat_rotate(xfA.q, tangentVelocityA);
 
     float radiusB = 0.0f;
     if (shapeB.type == b3_sphereShape) {
@@ -1762,14 +1763,14 @@ bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact,
 
     contact.rollingResistance = materialB.rollingResistance * radiusB;
 
-    b3Vec3 tangentVelocityB = b3RotateVector(xfB.q, materialB.tangentVelocity);
-    contact.tangentVelocity = b3Sub(tangentVelocityA, tangentVelocityB);
+    vec.vec3 tangentVelocityB = vec.quat_rotate(xfB.q, materialB.tangentVelocity);
+    contact.tangentVelocity = tangentVelocityA - tangentVelocityB;
     return true;
 }
 
 // Mesh collision testing interface.
 static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3Shape *shapeB,
-                                  b3AABB localBounds, b3Transform transformBtoA, bool enableSpeculative,
+                                  b3AABB localBounds, vec.transform transformBtoA, bool enableSpeculative,
                                   bool handleGhosts) {
     if (capacity <= 0) {
         return 0;
@@ -1783,11 +1784,11 @@ static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3M
     b3Arena arena = b3CreateArena(64 * 1024);
 
     float margin = B3_SPECULATIVE_DISTANCE;
-    b3Vec3 extension = { margin, margin, margin };
+    vec.vec3 extension = { margin, margin, margin };
     b3AABB shapeBounds = b3AABB_Transform(transformBtoA, localBounds);
     b3AABB queryBounds = {
-        .lo = b3Sub(shapeBounds.lo, extension),
-        .hi = b3Add(shapeBounds.hi, extension),
+        .lo = shapeBounds.lo - extension,
+        .hi = shapeBounds.hi + extension,
     };
 
     b3TriangleQueryContext queryContext = {
@@ -1805,30 +1806,30 @@ static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3M
         triangleCaches[i] = (b3TriangleCache){ .triangleIndex = queryContext.indices[i] };
     }
 
-    b3Transform transformAtoB = b3InvertTransform(transformBtoA);
+    vec.transform transformAtoB = vec.transform_inverse(transformBtoA);
 
     b3Cluster *clusters;
-    int manifoldCapacity = b3MinInt(capacity, B3_MAX_MANIFOLDS);
+    int manifoldCapacity = math.min(capacity, B3_MAX_MANIFOLDS);
     int clusterCount = collide_mesh_triangles(&clusters, &meshShape, shapeB, transformAtoB, triangleCaches,
                                                triangleCount, enableSpeculative, handleGhosts, false, manifoldCapacity,
                                                NULL, &arena);
 
-    int count = b3MinInt(clusterCount, capacity);
-    b3Matrix3 matrixB = b3MakeMatrixFromQuat(transformBtoA.q);
+    int count = math.min(clusterCount, capacity);
+    vec.mat3 matrixB = vec.quat_mat3(transformBtoA.q);
     float restOffset = B3_MESH_REST_OFFSET;
 
     for (int i = 0; i < count; ++i) {
         const b3Cluster *cluster = clusters + i;
         b3Manifold *manifold = manifolds + i;
         *manifold = (b3Manifold){0};
-        manifold.normal = b3MulMV(matrixB, cluster.manifoldNormal);
+        manifold.normal = matrixB @ cluster.manifoldNormal;
         manifold.pointCount = cluster.pointCount;
 
         for (int j = 0; j < cluster.pointCount; ++j) {
             const b3LocalManifoldPoint *source = cluster.points + j;
             b3ManifoldPoint *target = manifold.points + j;
-            target.anchorB = b3MulMV(matrixB, source.point);
-            target.anchorA = b3Add(target.anchorB, transformBtoA.p);
+            target.anchorB = matrixB @ source.point;
+            target.anchorA = target.anchorB + transformBtoA.p;
             target.separation = source.separation - restOffset;
             target.featureId = b3MakeFeatureId(source.pair);
             target.triangleIndex = source.triangleIndex;
@@ -1842,7 +1843,7 @@ static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3M
 }
 
 int b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3HullData *hull,
-                          b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
+                          vec.transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
     b3Shape hullShape = {
         .type = b3_hullShape,
         .hull = hull,
@@ -1853,14 +1854,14 @@ int b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *mesh
 }
 
 int b3CollideMeshAndSphere(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3Sphere *sphere,
-                            b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
+                            vec.transform transformBtoA, bool enableSpeculative, bool handleGhosts) {
     b3Shape sphereShape = {
         .type = b3_sphereShape,
         .sphere = *sphere,
     };
 
-    b3Vec3 extent = { sphere.radius, sphere.radius, sphere.radius };
-    b3AABB bounds = { b3Sub(sphere.center, extent), b3Add(sphere.center, extent) };
+    vec.vec3 extent = { sphere.radius, sphere.radius, sphere.radius };
+    b3AABB bounds = { sphere.center - extent, sphere.center + extent };
     return collide_mesh_and_shape(manifolds, capacity, mesh, &sphereShape, bounds, transformBtoA, enableSpeculative,
                                   handleGhosts);
 }

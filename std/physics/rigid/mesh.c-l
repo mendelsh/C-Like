@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space
 #import std/simd
 #import std/mem
@@ -23,7 +25,7 @@ typedef struct b3VertexNode {
 
 typedef struct b3Primitive {
     b3AABB aabb;
-    b3Vec3 center;
+    vec.vec3 center;
     int triangleIndex;
     int8_t binIndex[3];
 } b3Primitive;
@@ -31,7 +33,13 @@ typedef struct b3Primitive {
 b3DeclareArray(b3VertexNode);
 b3DeclareArray(b3MeshNode);
 b3DeclareArray(b3MeshTriangle);
-b3DeclareArrayNative(b3Vec3);       // (Native: b3Vec3 is a typedef, std/vec's vec3)
+// An array of vec3s (b3DeclareArrayNative's, written out: the macro
+// pastes the type's name into its own)
+struct b3DynamicArray_b3Vec3 {
+    vec.vec3 *data;
+    int count;
+    int capacity;
+};
 b3DeclareArray(b3Primitive);
 b3DeclareArrayNative(uint8_t);
 
@@ -98,18 +106,18 @@ static b3MeshTriangle *get_mesh_triangles_write(b3MeshData *mesh) {
     return (b3MeshTriangle *)((intptr_t)mesh + mesh.triangleOffset);
 }
 
-static b3Vec3 *get_mesh_vertices_write(b3MeshData *mesh) {
+static vec.vec3 *get_mesh_vertices_write(b3MeshData *mesh) {
     if (mesh.vertexOffset == 0) {
         return NULL;
     }
 
-    return (b3Vec3 *)((intptr_t)mesh + mesh.vertexOffset);
+    return (vec.vec3 *)((intptr_t)mesh + mesh.vertexOffset);
 }
 
-// static b3Vec3 b3GetVertex( b3MeshData& mesh, int vertexIndex )
+// static vec.vec3 b3GetVertex( b3MeshData& mesh, int vertexIndex )
 //{
 //  B3_ASSERT( 0 <= vertexIndex && vertexIndex < mesh.vertexCount );
-//  b3Vec3* vertices = b3GetMeshVertices( &mesh );
+//  vec.vec3* vertices = b3GetMeshVertices( &mesh );
 //  return vertices[vertexIndex];
 // }
 
@@ -155,7 +163,7 @@ static int mesh_node_height(const b3MeshNode *node) {
     const b3MeshNode *rightChild = get_right_child(node);
     int rightHeight = mesh_node_height(rightChild);
 
-    return 1 + b3MaxInt(leftHeight, rightHeight);
+    return 1 + math.max(leftHeight, rightHeight);
 }
 
 int b3GetHeight(const b3MeshData *mesh) {
@@ -168,15 +176,15 @@ int b3GetHeight(const b3MeshData *mesh) {
 }
 
 #if B3_ENABLE_VALIDATION == 1
-static bool is_degenerate(b3Vec3 v1, b3Vec3 v2, b3Vec3 v3, float minArea) {
-    b3Vec3 normal = b3Cross(b3Sub(v2, v1), b3Sub(v3, v1));
-    float lengthSq = b3LengthSquared(normal);
+static bool is_degenerate(vec.vec3 v1, vec.vec3 v2, vec.vec3 v3, float minArea) {
+    vec.vec3 normal = vec.cross(v2 - v1, v3 - v1);
+    float lengthSq = vec.length_sq(normal);
     return lengthSq < minArea * minArea;
 }
 
 static bool is_non_degenerate(const b3MeshData *mesh, float minArea) {
     const b3MeshTriangle *triangles = b3GetMeshTriangles(mesh);
-    const b3Vec3 *vertices = b3GetMeshVertices(mesh);
+    const vec.vec3 *vertices = b3GetMeshVertices(mesh);
 
     // Check triangles
     for (int index = 0; index < mesh.triangleCount; ++index) {
@@ -206,9 +214,9 @@ static bool is_non_degenerate(const b3MeshData *mesh, float minArea) {
         }
 
         // Degenerate geometry
-        b3Vec3 vertex1 = vertices[triangle.index1];
-        b3Vec3 vertex2 = vertices[triangle.index2];
-        b3Vec3 vertex3 = vertices[triangle.index3];
+        vec.vec3 vertex1 = vertices[triangle.index1];
+        vec.vec3 vertex2 = vertices[triangle.index2];
+        vec.vec3 vertex3 = vertices[triangle.index3];
         if (is_degenerate(vertex1, vertex2, vertex3, minArea)) {
             return false;
         }
@@ -226,7 +234,7 @@ static inline b3AABB get_node_aabb(const b3MeshNode *node) {
 
 static bool is_consistent(const b3MeshData *mesh) {
     const b3MeshTriangle *triangles = b3GetMeshTriangles(mesh);
-    const b3Vec3 *vertices = b3GetMeshVertices(mesh);
+    const vec.vec3 *vertices = b3GetMeshVertices(mesh);
 
     // Check nodes
     int count = 0;
@@ -314,13 +322,13 @@ bool b3IsValidMesh(const b3MeshData *meshData) {
 
 #endif
 
-static inline b3Vec3 get_strided_vertex(const b3Vec3 *vertices, int index, size_t stride) {
-    return *(const b3Vec3 *)((const uint8_t *)vertices + index * stride);
+static inline vec.vec3 get_strided_vertex(const vec.vec3 *vertices, int index, size_t stride) {
+    return *(const vec.vec3 *)((const uint8_t *)vertices + index * stride);
 }
 
 typedef struct b3SpatialHash {
     b3DynamicArray_b3VertexNode nodes;
-    const b3Vec3 *vertices;
+    const vec.vec3 *vertices;
     int vertexCount;
     size_t stride;
     b3VertexMap *vertexMap;
@@ -328,7 +336,7 @@ typedef struct b3SpatialHash {
     float tolerance;
 } b3SpatialHash;
 
-static void create_spatial_hash(b3SpatialHash *h, const b3Vec3 *vertices, int vertexCount, size_t stride,
+static void create_spatial_hash(b3SpatialHash *h, const vec.vec3 *vertices, int vertexCount, size_t stride,
                                  float tolerance) {
     h.vertices = vertices;
     h.vertexCount = vertexCount;
@@ -352,7 +360,7 @@ static void destroy_spatial_hash(b3SpatialHash *h) {
 static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentIndex) {
     B3_ASSERT(currentIndex < h.vertexCount);
     size_t stride = h.stride;
-    b3Vec3 vertex = get_strided_vertex(h.vertices, currentIndex, stride);
+    vec.vec3 vertex = get_strided_vertex(h.vertices, currentIndex, stride);
     float cellSize = h.cellSize;
     float tolerance = h.tolerance;
 
@@ -387,7 +395,7 @@ static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentInde
                         B3_ASSERT(existingIndex < currentIndex);
                         B3_ASSERT(existingIndex < h.vertexCount);
 
-                        b3Vec3 other = get_strided_vertex(h.vertices, existingIndex, stride);
+                        vec.vec3 other = get_strided_vertex(h.vertices, existingIndex, stride);
 
                         // IsEqual inlined: check if vertices are within tolerance
                         if (fabsf(vertex.x - other.x) <= tolerance && fabsf(vertex.y - other.y) <= tolerance &&
@@ -436,10 +444,10 @@ static int32_t spatial_hash_find_duplicate(b3SpatialHash *h, int32_t currentInde
 }
 
 typedef struct b3WeldData {
-    const b3Vec3 *srcVertices;
+    const vec.vec3 *srcVertices;
     const int32_t *srcIndices;
 
-    b3Vec3 *dstVertices;
+    vec.vec3 *dstVertices;
     int32_t *dstIndices;
 
     int vertexCount;
@@ -515,10 +523,10 @@ static inline simd.f32x4 primitive_max_w4(simd.f32x4 a, simd.f32x4 b) {
 #endif
 }
 
-static inline b3Vec3 primitive_lanes(simd.f32x4 v, int first) {
+static inline vec.vec3 primitive_lanes(simd.f32x4 v, int first) {
     float lanes[4];
     simd.store(lanes, v);
-    return (b3Vec3){ lanes[first], lanes[first + 1], lanes[first + 2] };
+    return (vec.vec3){ lanes[first], lanes[first + 1], lanes[first + 2] };
 }
 
 static b3AABB primitive_bounds(const b3Primitive *primitives, int count) {
@@ -576,7 +584,7 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
     int bestBucket = -1;
     float bestCost = FLT_MAX;
 
-    b3Vec3 extent = b3AABB_Extents(bounds);
+    vec.vec3 extent = b3AABB_Extents(bounds);
     bool binAxis[3];
     float factors[3];
     b3Bucket axisBuckets[3][B3_BIN_COUNT];
@@ -594,7 +602,7 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
     }
 
     for (int i = 0; i < count; ++i) {
-        b3Vec3 center = primitives[i].center;
+        vec.vec3 center = primitives[i].center;
         int indexX = (int)(factors[0] * (center.x - bounds.lo.x));
         int indexY = (int)(factors[1] * (center.y - bounds.lo.y));
         int indexZ = (int)(factors[2] * (center.z - bounds.lo.z));
@@ -717,11 +725,11 @@ static b3Split split_median(int count, b3Primitive *primitives) {
     B3_ASSERT(count > 2);
 
     b3AABB centerBounds = primitive_center_bounds(primitives, count);
-    b3Vec3 lowerBound = centerBounds.lo;
-    b3Vec3 upperBound = centerBounds.hi;
+    vec.vec3 lowerBound = centerBounds.lo;
+    vec.vec3 upperBound = centerBounds.hi;
 
-    b3Vec3 d = b3Sub(upperBound, lowerBound);
-    b3Vec3 cv = b3MulSV(0.5f, b3Add(lowerBound, upperBound));
+    vec.vec3 d = upperBound - lowerBound;
+    vec.vec3 cv = 0.5f * (lowerBound + upperBound);
 
     b3Split split = {0};
     split.index = -1;
@@ -875,7 +883,7 @@ static int build_recursive(b3DynamicArray_b3MeshNode * nodes, int count, b3Primi
         int rightIndex = build_recursive(nodes, count - split.index, primitives + split.index, base, useMedianSplit,
                                            &heightRight);
 
-        *height = b3MaxInt(heightLeft, heightRight) + 1;
+        *height = math.max(heightLeft, heightRight) + 1;
 
         (void)leftIndex;
         B3_ASSERT(leftIndex - index == 1 && rightIndex - index > 1);
@@ -1233,7 +1241,7 @@ static const b3CosSin s_quantized_cos_sin[255] = {
 
 static b3CosSin get_quantized_cos_sin(int code) {
     B3_ASSERT(-254 <= code && code <= 254);
-    int index = b3MinInt(code < 0 ? -code : code, 254);
+    int index = math.min(code < 0 ? -code : code, 254);
     b3CosSin cs = s_quantized_cos_sin[index];
     if (code < 0) {
         cs.sine = -cs.sine;
@@ -1259,25 +1267,25 @@ typedef struct b3VertexRingEntry {
     uint16_t code;
 } b3VertexRingEntry;
 
-static b3Vec3 fold_octahedral(float x, float y) {
-    return (b3Vec3){
-        (1.0f - b3AbsFloat(y)) * (x >= 0.0f ? 1.0f : -1.0f),
-        (1.0f - b3AbsFloat(x)) * (y >= 0.0f ? 1.0f : -1.0f),
+static vec.vec3 fold_octahedral(float x, float y) {
+    return (vec.vec3){
+        (1.0f - math.abs(y)) * (x >= 0.0f ? 1.0f : -1.0f),
+        (1.0f - math.abs(x)) * (y >= 0.0f ? 1.0f : -1.0f),
         0.0f,
     };
 }
 
-static b3Vec3 decode_ring_direction(uint16_t code) {
+static vec.vec3 decode_ring_direction(uint16_t code) {
     float x = (float)(code & 0xFF) * (2.0f / 255.0f) - 1.0f;
     float y = (float)(code >> 8) * (2.0f / 255.0f) - 1.0f;
-    float z = 1.0f - b3AbsFloat(x) - b3AbsFloat(y);
+    float z = 1.0f - math.abs(x) - math.abs(y);
     if (z < 0.0f) {
-        b3Vec3 folded = fold_octahedral(x, y);
+        vec.vec3 folded = fold_octahedral(x, y);
         x = folded.x;
         y = folded.y;
     }
 
-    return b3Normalize((b3Vec3){ x, y, z });
+    return vec.normalize((vec.vec3){ x, y, z });
 }
 
 typedef struct b3RingEncoder {
@@ -1289,7 +1297,7 @@ typedef struct b3RingEncoder {
     int capacity;
 } b3RingEncoder;
 
-static void push_ring_entry(b3RingEncoder *encoder, b3Vec3 direction) {
+static void push_ring_entry(b3RingEncoder *encoder, vec.vec3 direction) {
     int index = encoder.count;
     B3_ASSERT(index < encoder.capacity);
     encoder.x[index] = direction.x;
@@ -1340,7 +1348,7 @@ static void encode_ring_entries(b3RingEncoder *encoder) {
     }
 }
 
-bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeIndex, b3Vec3 *normal) {
+bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeIndex, vec.vec3 *normal) {
     const b3MeshData *data = mesh.data;
     B3_ASSERT(0 <= triangleIndex && triangleIndex < data.triangleCount);
     B3_ASSERT(0 <= edgeIndex && edgeIndex < 3);
@@ -1350,7 +1358,7 @@ bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeInde
         return false;
     }
 
-    b3Vec3 scale = mesh.scale;
+    vec.vec3 scale = mesh.scale;
     if (scale.x * scale.y * scale.z < 0.0f) {
         // Reflected mesh.
         edgeIndex = 2 - edgeIndex;
@@ -1362,23 +1370,23 @@ bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeInde
     }
 
     const b3MeshTriangle *triangles = b3GetMeshTriangles(data);
-    const b3Vec3 *vertices = b3GetMeshVertices(data);
+    const vec.vec3 *vertices = b3GetMeshVertices(data);
     b3MeshTriangle triangle = triangles[triangleIndex];
     int indices[3] = { triangle.index1, triangle.index2, triangle.index3 };
 
-    b3Vec3 a = vertices[indices[edgeIndex]];
-    b3Vec3 b = vertices[indices[(edgeIndex + 1) % 3]];
-    b3Vec3 cv = vertices[indices[(edgeIndex + 2) % 3]];
-    b3Vec3 n = b3Normalize(b3Cross(b3Sub(b, a), b3Sub(cv, a)));
-    b3Vec3 outward = b3Cross(b3Normalize(b3Sub(b, a)), n);
+    vec.vec3 a = vertices[indices[edgeIndex]];
+    vec.vec3 b = vertices[indices[(edgeIndex + 1) % 3]];
+    vec.vec3 cv = vertices[indices[(edgeIndex + 2) % 3]];
+    vec.vec3 n = vec.normalize(vec.cross(b - a, cv - a));
+    vec.vec3 outward = vec.cross(vec.normalize(b - a), n);
 
     b3CosSin cs = get_quantized_cos_sin(2 * quantized);
-    b3Vec3 unscaled = b3Add(b3MulSV(cs.cosine, n), b3MulSV(cs.sine, outward));
+    vec.vec3 unscaled = cs.cosine * n + cs.sine * outward;
 
-    b3Vec3 absScale = b3Abs(scale);
+    vec.vec3 absScale = vec.abs(scale);
     if (absScale.y == absScale.x && absScale.z == absScale.x) {
         // Shortcut for uniform scale. Common case.
-        *normal = (b3Vec3){
+        *normal = (vec.vec3){
             scale.x < 0.0f ? -unscaled.x : unscaled.x,
             scale.y < 0.0f ? -unscaled.y : unscaled.y,
             scale.z < 0.0f ? -unscaled.z : unscaled.z,
@@ -1387,13 +1395,13 @@ bool b3GetMeshNeighborNormal(const b3Mesh *mesh, int triangleIndex, int edgeInde
     }
 
     // Handle non-uniform scale.
-    b3Vec3 invScale = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
-    *normal = b3Normalize(b3Mul(invScale, unscaled));
+    vec.vec3 invScale = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+    *normal = vec.normalize(invScale * unscaled);
     return true;
 }
 
 static int get_mesh_vertex_index(const b3Mesh *mesh, b3MeshTriangle triangle, int vertexIndex) {
-    b3Vec3 scale = mesh.scale;
+    vec.vec3 scale = mesh.scale;
     if (scale.x * scale.y * scale.z < 0.0f) {
         // Handle reflection.
         vertexIndex = (3 - vertexIndex) % 3;
@@ -1419,7 +1427,7 @@ int b3GetMeshVertexFlag(const b3Mesh *mesh, int triangleIndex, int vertexIndex) 
 }
 
 // Is the candidate manifold normal in vertex Voronoi region?
-bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex, b3Vec3 normal, float tolerance) {
+bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex, vec.vec3 normal, float tolerance) {
     const b3MeshData *data = mesh.data;
     B3_ASSERT(0 <= triangleIndex && triangleIndex < data.triangleCount);
     B3_ASSERT(0 <= vertexIndex && vertexIndex < 3);
@@ -1434,28 +1442,28 @@ bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex
 
     // Account for the mesh scale, including reflection. The cliff scale is separate
     // to maintain the 90 degree angle that all cliffs use.
-    b3Vec3 scale = mesh.scale;
-    b3Vec3 edgeScale, cliffScale;
-    b3Vec3 absScale = b3Abs(scale);
+    vec.vec3 scale = mesh.scale;
+    vec.vec3 edgeScale, cliffScale;
+    vec.vec3 absScale = vec.abs(scale);
     bool uniform = absScale.y == absScale.x && absScale.z == absScale.x;
     if (uniform) {
         edgeScale =
-            (b3Vec3){ scale.x < 0.0f ? -1.0f : 1.0f, scale.y < 0.0f ? -1.0f : 1.0f, scale.z < 0.0f ? -1.0f : 1.0f };
+            (vec.vec3){ scale.x < 0.0f ? -1.0f : 1.0f, scale.y < 0.0f ? -1.0f : 1.0f, scale.z < 0.0f ? -1.0f : 1.0f };
         cliffScale = edgeScale;
     } else {
         edgeScale = scale;
-        cliffScale = (b3Vec3){ 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+        cliffScale = (vec.vec3){ 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
     }
 
     const int *starts = (const int *)((intptr_t)data + data.vertexRingOffset);
     int byteCount = starts[vertex + 1] - starts[vertex];
     if (byteCount == 0) {
         // Flat vertex
-        const b3Vec3 *vertices = b3GetMeshVertices(data);
-        b3Vec3 faceNormal =
+        const vec.vec3 *vertices = b3GetMeshVertices(data);
+        vec.vec3 faceNormal =
             b3MakeNormalFromPoints(vertices[triangle.index1], vertices[triangle.index2], vertices[triangle.index3]);
-        faceNormal = b3Normalize(b3Mul(cliffScale, faceNormal));
-        float cosAngle = b3Dot(normal, faceNormal);
+        faceNormal = vec.normalize(cliffScale * faceNormal);
+        float cosAngle = normal @ faceNormal;
         return cosAngle > 0.0f && cosAngle * cosAngle >= 1.0f - tolerance * tolerance;
     }
 
@@ -1464,17 +1472,17 @@ bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex
     int entryCount = (byteCount - (int)sizeof(b3VertexRing)) / (int)sizeof(b3VertexRingEntry);
     int edgeCount = entryCount - ring.cliffCount;
 
-    b3Vec3 edgeNormal = b3Mul(edgeScale, normal);
-    b3Vec3 cliffNormal = b3Mul(cliffScale, normal);
+    vec.vec3 edgeNormal = edgeScale * normal;
+    vec.vec3 cliffNormal = cliffScale * normal;
 
     for (int i = 0; i < entryCount; ++i) {
         bool isCliff = i >= edgeCount;
-        b3Vec3 direction = decode_ring_direction(entries[i].code);
-        float lean = b3Dot(isCliff ? cliffNormal : edgeNormal, direction);
+        vec.vec3 direction = decode_ring_direction(entries[i].code);
+        float lean = (isCliff ? cliffNormal : edgeNormal) @ direction;
 
         float limit = tolerance;
         if (uniform == false) {
-            limit *= b3Length(b3Mul(isCliff ? cliffScale : edgeScale, direction));
+            limit *= vec.length((isCliff ? cliffScale : edgeScale) * direction);
         }
 
         if (lean > limit) {
@@ -1485,9 +1493,9 @@ bool b3IsInMeshVertexRing(const b3Mesh *mesh, int triangleIndex, int vertexIndex
     return true;
 }
 
-static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
+static void identify_edges(b3MeshData *mesh, vec.vec3 *normals) {
     b3MeshTriangle *triangles = get_mesh_triangles_write(mesh);
-    const b3Vec3 *vertices = b3GetMeshVertices(mesh);
+    const vec.vec3 *vertices = b3GetMeshVertices(mesh);
     uint8_t *flags = get_mesh_flags_write(mesh);
     int8_t *edgeAngles = get_mesh_edge_angles_write(mesh);
     B3_ASSERT(edgeAngles != NULL);
@@ -1507,39 +1515,39 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
         int i2 = triangle.index2;
         int i3 = triangle.index3;
 
-        edges[3 * i + 0].vertex1 = b3MinInt(i1, i2);
-        edges[3 * i + 0].vertex2 = b3MaxInt(i1, i2);
+        edges[3 * i + 0].vertex1 = math.min(i1, i2);
+        edges[3 * i + 0].vertex2 = math.max(i1, i2);
         edges[3 * i + 0].triangle1 = i;
         edges[3 * i + 0].triangle2 = B3_NULL_INDEX;
         edges[3 * i + 0].triangleEdgeIndex1 = 0;
         edges[3 * i + 0].triangleEdgeIndex2 = 0xFF;
         edges[3 * i + 0].triangleCount = 1;
 
-        edges[3 * i + 1].vertex1 = b3MinInt(i2, i3);
-        edges[3 * i + 1].vertex2 = b3MaxInt(i2, i3);
+        edges[3 * i + 1].vertex1 = math.min(i2, i3);
+        edges[3 * i + 1].vertex2 = math.max(i2, i3);
         edges[3 * i + 1].triangle1 = i;
         edges[3 * i + 1].triangle2 = B3_NULL_INDEX;
         edges[3 * i + 1].triangleEdgeIndex1 = 1;
         edges[3 * i + 1].triangleEdgeIndex2 = 0xFF;
         edges[3 * i + 1].triangleCount = 1;
 
-        edges[3 * i + 2].vertex1 = b3MinInt(i3, i1);
-        edges[3 * i + 2].vertex2 = b3MaxInt(i3, i1);
+        edges[3 * i + 2].vertex1 = math.min(i3, i1);
+        edges[3 * i + 2].vertex2 = math.max(i3, i1);
         edges[3 * i + 2].triangle1 = i;
         edges[3 * i + 2].triangle2 = B3_NULL_INDEX;
         edges[3 * i + 2].triangleEdgeIndex1 = 2;
         edges[3 * i + 2].triangleEdgeIndex2 = 0xFF;
         edges[3 * i + 2].triangleCount = 1;
 
-        b3Vec3 v1 = vertices[i1];
-        b3Vec3 v2 = vertices[i2];
-        b3Vec3 v3 = vertices[i3];
+        vec.vec3 v1 = vertices[i1];
+        vec.vec3 v2 = vertices[i2];
+        vec.vec3 v3 = vertices[i3];
 
-        b3Vec3 e1 = b3Sub(v2, v1);
-        b3Vec3 e2 = b3Sub(v3, v1);
-        b3Vec3 n = b3Cross(e1, e2);
+        vec.vec3 e1 = v2 - v1;
+        vec.vec3 e2 = v3 - v1;
+        vec.vec3 n = vec.cross(e1, e2);
 
-        normals[i] = b3Normalize(n);
+        normals[i] = vec.normalize(n);
     }
 
     // Counting sort for edges. Faster than a hashtable.
@@ -1656,12 +1664,12 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
         int i2 = triangle1.index2;
         int i3 = triangle1.index3;
 
-        b3Vec3 v1 = vertices[i1];
-        b3Vec3 v2 = vertices[i2];
-        b3Vec3 v3 = vertices[i3];
-        b3Vec3 p = vertices[opposite];
-        b3Vec3 n1 = normals[edge.triangle1];
-        b3Vec3 n2 = normals[edge.triangle2];
+        vec.vec3 v1 = vertices[i1];
+        vec.vec3 v2 = vertices[i2];
+        vec.vec3 v3 = vertices[i3];
+        vec.vec3 p = vertices[opposite];
+        vec.vec3 n1 = normals[edge.triangle1];
+        vec.vec3 n2 = normals[edge.triangle2];
 
         // Quantize the angles between neighboring normals.
         int indices1[3] = { i1, i2, i3 };
@@ -1669,14 +1677,14 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
         int k1 = edge.triangleEdgeIndex1;
         int k2 = edge.triangleEdgeIndex2;
         if (indices1[k1] == indices2[(k2 + 1) % 3]) {
-            b3Vec3 a = vertices[indices1[k1]];
-            b3Vec3 b = vertices[indices1[(k1 + 1) % 3]];
-            b3Vec3 edgeVector = b3Sub(b, a);
-            b3Vec3 outward = b3Cross(edgeVector, n1);
+            vec.vec3 a = vertices[indices1[k1]];
+            vec.vec3 b = vertices[indices1[(k1 + 1) % 3]];
+            vec.vec3 edgeVector = b - a;
+            vec.vec3 outward = vec.cross(edgeVector, n1);
             B3_ASSERT(angleCount < angleCapacity);
-            angleYs[angleCount] = b3Dot(n2, outward);
-            angleXs[angleCount] = b3Dot(n2, n1);
-            angleLengthSqs[angleCount] = b3Dot(edgeVector, edgeVector);
+            angleYs[angleCount] = n2 @ outward;
+            angleXs[angleCount] = n2 @ n1;
+            angleLengthSqs[angleCount] = edgeVector @ edgeVector;
             angleSlots[2 * angleCount + 0] = 3 * edge.triangle1 + k1;
             angleSlots[2 * angleCount + 1] = 3 * edge.triangle2 + k2;
             angleCount += 1;
@@ -1684,7 +1692,7 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
 
         float cos5Deg = 0.9962f;
         float signedVolume = b3SignedVolume(v1, v2, v3, p);
-        float cosAngle = b3Dot(n1, n2);
+        float cosAngle = n1 @ n2;
         if (signedVolume > 0.0f || cosAngle > cos5Deg) {
             int edgeFlags[3] = { b3_concaveEdge1, b3_concaveEdge2, b3_concaveEdge3 };
             *flag1 |= edgeFlags[edge.triangleEdgeIndex1];
@@ -1756,10 +1764,10 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
 }
 
 // Push the ring entry directions of a vertex to the encoder. Returns the cliff count.
-static int build_vertex_ring(const b3MeshData *mesh, const b3Vec3 *normals, const int *fan, int fanCount, int vertex,
+static int build_vertex_ring(const b3MeshData *mesh, const vec.vec3 *normals, const int *fan, int fanCount, int vertex,
                               int *stamps, b3RingEncoder *encoder) {
     const b3MeshTriangle *triangles = b3GetMeshTriangles(mesh);
-    const b3Vec3 *vertices = b3GetMeshVertices(mesh);
+    const vec.vec3 *vertices = b3GetMeshVertices(mesh);
     const int8_t *edgeAngles = b3GetMeshEdgeAngles(mesh);
 
     for (int i = 0; i < fanCount; ++i) {
@@ -1781,7 +1789,7 @@ static int build_vertex_ring(const b3MeshData *mesh, const b3Vec3 *normals, cons
             // This encodes every edge. The intersection of all planes perpendicular to the edge axis builds
             // the Voronoi region. That process can identify edges that don't contribute to the Voronoi region.
             // That culling could save storage but is skipped for simplicity.
-            push_ring_entry(encoder, b3Sub(vertices[other], vertices[vertex]));
+            push_ring_entry(encoder, vertices[other] - vertices[vertex]);
         }
     }
 
@@ -1799,7 +1807,7 @@ static int build_vertex_ring(const b3MeshData *mesh, const b3Vec3 *normals, cons
             }
 
             // The cliff is a 90 degree drop.
-            push_ring_entry(encoder, b3Neg(normals[triangleIndex]));
+            push_ring_entry(encoder, -normals[triangleIndex]);
             cliffCount += 1;
         }
     }
@@ -1809,7 +1817,7 @@ static int build_vertex_ring(const b3MeshData *mesh, const b3Vec3 *normals, cons
 
 // Build a neighbor angle ring for each vertex. Used to mitigate ghost collisions with minimal tolerances
 // and fudge factors.
-static b3MeshData *append_vertex_rings(b3MeshData *mesh, const b3Vec3 *normals) {
+static b3MeshData *append_vertex_rings(b3MeshData *mesh, const vec.vec3 *normals) {
     const b3MeshTriangle *triangles = b3GetMeshTriangles(mesh);
     const uint8_t *vertexFlags = b3GetMeshVertexFlags(mesh);
     B3_ASSERT(vertexFlags != NULL);
@@ -1969,7 +1977,7 @@ b3MeshData *b3CreateGridMesh(int xCount, int zCount, float cellWidth, int materi
     for (int ix = 0; ix <= xCount; ++ix) {
         float z = -0.5f * zWidth;
         for (int iz = 0; iz <= zCount; ++iz) {
-            vertices.data[index] = (b3Vec3){ x, 0.0f, z };
+            vertices.data[index] = (vec.vec3){ x, 0.0f, z };
             z += cellWidth;
             index += 1;
         }
@@ -2064,7 +2072,7 @@ b3MeshData *b3CreateWaveMesh(int xCount, int zCount, float cellWidth, float ampl
             float columnHeight = cs.sine;
 
             float y = amplitude * rowHeight * columnHeight;
-            vertices.data[index] = (b3Vec3){ x, y, z };
+            vertices.data[index] = (vec.vec3){ x, y, z };
             z += cellWidth;
             index += 1;
         }
@@ -2133,7 +2141,7 @@ b3MeshData *b3CreateTorusMesh(int radialResolution, int tubularResolution, float
             float y = (radius + thickness * b3Cos(v)) * b3Sin(u);
             float z = thickness * b3Sin(v);
 
-            b3Vec3 vertex = { x, y, z };
+            vec.vec3 vertex = { x, y, z };
             b3Array_Push(vertices, vertex);
         }
     }
@@ -2174,17 +2182,17 @@ b3MeshData *b3CreateTorusMesh(int radialResolution, int tubularResolution, float
     return meshData;
 }
 
-b3MeshData *b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges) {
+b3MeshData *b3CreateBoxMesh(vec.vec3 center, vec.vec3 extent, bool identifyEdges) {
     float x = extent.x;
     float y = extent.y;
     float z = extent.z;
-    b3Vec3 vertices[] = {
+    vec.vec3 vertices[] = {
         { x, y, z },  { -x, y, z },  { -x, -y, z },  { x, -y, z },
         { x, y, -z }, { -x, y, -z }, { -x, -y, -z }, { x, -y, -z },
     };
 
     for (int i = 0; i < 8; ++i) {
-        vertices[i] = b3Add(vertices[i], center);
+        vertices[i] = vertices[i] + center;
     }
 
     int indices[] = {
@@ -2207,17 +2215,17 @@ b3MeshData *b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges) {
     return b3CreateMesh(&def, NULL, 0);
 }
 
-b3MeshData *b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent) {
+b3MeshData *b3CreateHollowBoxMesh(vec.vec3 center, vec.vec3 extent) {
     float x = extent.x;
     float y = extent.y;
     float z = extent.z;
-    b3Vec3 vertices[] = {
+    vec.vec3 vertices[] = {
         { x, y, z },  { -x, y, z },  { -x, -y, z },  { x, -y, z },
         { x, y, -z }, { -x, y, -z }, { -x, -y, -z }, { x, -y, -z },
     };
 
     for (int i = 0; i < 8; ++i) {
-        vertices[i] = b3Add(vertices[i], center);
+        vertices[i] = vertices[i] + center;
     }
 
     int indices[] = {
@@ -2240,17 +2248,17 @@ b3MeshData *b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent) {
     return b3CreateMesh(&def, NULL, 0);
 }
 
-b3MeshData *b3CreatePlatformMesh(b3Vec3 center, float height, float topWidth, float bottomWidth) {
+b3MeshData *b3CreatePlatformMesh(vec.vec3 center, float height, float topWidth, float bottomWidth) {
     float hb = 0.5f * bottomWidth;
     float ht = 0.5f * topWidth;
     float hy = 0.5f * height;
-    b3Vec3 vertices[] = {
+    vec.vec3 vertices[] = {
         { ht, hy, ht },  { -ht, hy, ht },  { -hb, -hy, hb },  { hb, -hy, hb },
         { ht, hy, -ht }, { -ht, hy, -ht }, { -hb, -hy, -hb }, { hb, -hy, -hb },
     };
 
     for (int i = 0; i < 8; ++i) {
-        vertices[i] = b3Add(vertices[i], center);
+        vertices[i] = vertices[i] + center;
     }
 
     int indices[] = {
@@ -2273,14 +2281,14 @@ b3MeshData *b3CreatePlatformMesh(b3Vec3 center, float height, float topWidth, fl
     return b3CreateMesh(&def, NULL, 0);
 }
 
-static void copy_vertices_with_stride(b3Vec3 *dst, const b3Vec3 *src, int count, size_t stride) {
-    if (stride == sizeof(b3Vec3)) {
-        memcpy(dst, src, count * sizeof(b3Vec3));
+static void copy_vertices_with_stride(vec.vec3 *dst, const vec.vec3 *src, int count, size_t stride) {
+    if (stride == sizeof(vec.vec3)) {
+        memcpy(dst, src, count * sizeof(vec.vec3));
         return;
     }
 
     for (int i = 0; i < count; ++i) {
-        dst[i] = *(const b3Vec3 *)((const uint8_t *)src + i * stride);
+        dst[i] = *(const vec.vec3 *)((const uint8_t *)src + i * stride);
     }
 }
 
@@ -2289,7 +2297,7 @@ static void copy_vertices_with_stride(b3Vec3 *dst, const b3Vec3 *src, int count,
 
 // todo this should fail if the mesh has a height greater than B3_MESH_STACK_SIZE
 b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, int degenerateCapacity) {
-    if (def.stride != 0 && (def.stride < sizeof(b3Vec3) || B3_MAX_STRIDE < def.stride)) {
+    if (def.stride != 0 && (def.stride < sizeof(vec.vec3) || B3_MAX_STRIDE < def.stride)) {
         return NULL;
     }
 
@@ -2307,7 +2315,7 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
     }
 
     int vertexCount = def.vertexCount;
-    size_t stride = def.stride == 0 ? sizeof(b3Vec3) : def.stride;
+    size_t stride = def.stride == 0 ? sizeof(vec.vec3) : def.stride;
 
     b3AABB meshBounds = B3_BOUNDS3_EMPTY;
 
@@ -2358,12 +2366,12 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
         B3_ASSERT(0 <= index2 && index2 < vertexCount);
         B3_ASSERT(0 <= index3 && index3 < vertexCount);
 
-        b3Vec3 vertex1 = vertices.data[index1];
-        b3Vec3 vertex2 = vertices.data[index2];
-        b3Vec3 vertex3 = vertices.data[index3];
+        vec.vec3 vertex1 = vertices.data[index1];
+        vec.vec3 vertex2 = vertices.data[index2];
+        vec.vec3 vertex3 = vertices.data[index3];
 
-        b3Vec3 normal = b3Cross(b3Sub(vertex2, vertex1), b3Sub(vertex3, vertex1));
-        float area = 0.5f * b3Length(normal);
+        vec.vec3 normal = vec.cross(vertex2 - vertex1, vertex3 - vertex1);
+        float area = 0.5f * vec.length(normal);
 
         if (area < minArea) {
             // b3Log( "degenerate: %d %d %d\n", index1, index2, index3 );
@@ -2382,11 +2390,11 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
         surfaceArea += area;
 
         b3AABB box = {
-            .lo = b3Min(vertex1, b3Min(vertex2, vertex3)),
-            .hi = b3Max(vertex1, b3Max(vertex2, vertex3)),
+            .lo = vec.min(vertex1, vec.min(vertex2, vertex3)),
+            .hi = vec.max(vertex1, vec.max(vertex2, vertex3)),
         };
 
-        b3Vec3 center = b3AABB_Center(box);
+        vec.vec3 center = b3AABB_Center(box);
 
         b3Primitive primitive = {
             .aabb = box,
@@ -2396,7 +2404,7 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
         b3Array_Push(primitives, primitive);
 
         if (def.materialIndices != NULL) {
-            materialCount = b3MaxInt(materialCount, def.materialIndices[index] + 1);
+            materialCount = math.max(materialCount, def.materialIndices[index] + 1);
         }
 
         meshBounds = b3AABB_Union(meshBounds, box);
@@ -2424,7 +2432,7 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
     int nodeOffset = (int)byteCount;
     byteCount += b3AlignUp8(tempNodes.count * sizeof(b3MeshNode));
     int vertexOffset = (int)byteCount;
-    byteCount += b3AlignUp8(vertexCount * sizeof(b3Vec3));
+    byteCount += b3AlignUp8(vertexCount * sizeof(vec.vec3));
     int triangleOffset = (int)byteCount;
     byteCount += b3AlignUp8(triangleCount * sizeof(b3MeshTriangle));
     int materialIndicesOffset = (int)byteCount;
@@ -2465,12 +2473,12 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
 
     b3MeshNode *nodes = get_mesh_nodes_write(mesh);
     b3MeshTriangle *triangles = get_mesh_triangles_write(mesh);
-    b3Vec3 *meshVertices = get_mesh_vertices_write(mesh);
+    vec.vec3 *meshVertices = get_mesh_vertices_write(mesh);
     uint8_t *materialIndices = get_mesh_material_indices_write(mesh);
     uint8_t *flags = get_mesh_flags_write(mesh);
 
     memcpy(nodes, tempNodes.data, tempNodes.count * sizeof(b3MeshNode));
-    memcpy(meshVertices, vertices.data, vertexCount * sizeof(b3Vec3));
+    memcpy(meshVertices, vertices.data, vertexCount * sizeof(vec.vec3));
 
     for (int index = 0; index < triangleCount; ++index) {
         b3Primitive primitive = primitives.data[index];
@@ -2509,13 +2517,13 @@ b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, i
 
     if (def.identifyEdges) {
         int meshTriangleCount = mesh.triangleCount;
-        b3Vec3 *normals = B3_ALLOC(b3Vec3, meshTriangleCount);
+        vec.vec3 *normals = B3_ALLOC(vec.vec3, meshTriangleCount);
 
         identify_edges(mesh, normals);
 
         mesh = append_vertex_rings(mesh, normals);
 
-        B3_FREE(normals, b3Vec3, meshTriangleCount);
+        B3_FREE(normals, vec.vec3, meshTriangleCount);
     }
 
     B3_VALIDATE(is_non_degenerate(mesh, minArea));
@@ -2536,15 +2544,15 @@ void b3DestroyMesh(b3MeshData *mesh) {
     b3Free(mesh, mesh.byteCount);
 }
 
-bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapMesh(const b3Mesh *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
     B3_ASSERT(proxy.count > 0);
     b3SimplexCache cache = {0};
 
-    b3Vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
     b3ShapeProxy localProxy = b3MakeLocalProxy(proxy, shapeTransform, buffer);
     b3AABB aabb = b3ComputeProxyAABB(&localProxy);
 
-    b3Vec3 meshScale = shape.scale;
+    vec.vec3 meshScale = shape.scale;
 
     // Scale may have reflection so min/max may become invalid when unscaled
     simd.f32x3 scale = simd.load3(&meshScale.x);
@@ -2558,14 +2566,14 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
 
     b3DistanceInput input;
     input.proxyB = localProxy;
-    input.transform = b3Transform_identity;
+    input.transform = vec.transform_identity();
     input.useRadii = true;
 
     int count = 0;
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
     const b3MeshNode *node = get_root(shape.data);
     const b3MeshTriangle *triangles = b3GetMeshTriangles(shape.data);
-    const b3Vec3 *vertices = b3GetMeshVertices(shape.data);
+    const vec.vec3 *vertices = b3GetMeshVertices(shape.data);
 
     while (true) {
         // Test node overlap in unscaled space
@@ -2580,9 +2588,9 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
                     int triangleIndex = triangleOffset + index;
                     b3MeshTriangle triangle = triangles[triangleIndex];
 
-                    b3Vec3 vertex1 = vertices[triangle.index1];
-                    b3Vec3 vertex2 = vertices[triangle.index2];
-                    b3Vec3 vertex3 = vertices[triangle.index3];
+                    vec.vec3 vertex1 = vertices[triangle.index1];
+                    vec.vec3 vertex2 = vertices[triangle.index2];
+                    vec.vec3 vertex3 = vertices[triangle.index3];
                     simd.f32x3 v1 = simd.load3(&vertex1.x);
                     simd.f32x3 v2 = simd.load3(&vertex2.x);
                     simd.f32x3 v3 = simd.load3(&vertex3.x);
@@ -2590,8 +2598,8 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
                     // Bounding box overlap test in unscaled space
                     if (b3TestBoundsTriangleOverlap(invScaledBoundsCenter, invScaledBoundsExtent, v1, v2, v3)) {
                         // Shape-triangle overlap test in scaled space. Winding order doesn't matter.
-                        b3Vec3 triangleVertices[] = { b3Mul(meshScale, vertex1), b3Mul(meshScale, vertex2),
-                                                      b3Mul(meshScale, vertex3) };
+                        vec.vec3 triangleVertices[] = { meshScale * vertex1, meshScale * vertex2,
+                                                      meshScale * vertex3 };
                         input.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
 
                         // reset the cache
@@ -2626,16 +2634,16 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
     return false;
 }
 
-b3AABB b3ComputeMeshAABB(const b3MeshData *shape, b3Transform transform, b3Vec3 scale) {
-    b3Vec3 scaledLower = b3Mul(scale, shape.bounds.lo);
-    b3Vec3 scaledUpper = b3Mul(scale, shape.bounds.hi);
-    b3AABB bounds = { b3Min(scaledLower, scaledUpper), b3Max(scaledLower, scaledUpper) };
+b3AABB b3ComputeMeshAABB(const b3MeshData *shape, vec.transform transform, vec.vec3 scale) {
+    vec.vec3 scaledLower = scale * shape.bounds.lo;
+    vec.vec3 scaledUpper = scale * shape.bounds.hi;
+    b3AABB bounds = { vec.min(scaledLower, scaledUpper), vec.max(scaledLower, scaledUpper) };
     return b3AABB_Transform(transform, bounds);
 }
 
 b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
     const b3MeshData *data = mesh.data;
-    b3Vec3 meshScale = mesh.scale;
+    vec.vec3 meshScale = mesh.scale;
 
     b3CastOutput bestOutput = {0};
     bestOutput.fraction = input.max_fraction;
@@ -2661,7 +2669,7 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
     const b3MeshNode *node = get_root(data);
     const b3MeshTriangle *triangles = b3GetMeshTriangles(data);
-    const b3Vec3 *vertices = b3GetMeshVertices(data);
+    const vec.vec3 *vertices = b3GetMeshVertices(data);
     const uint8_t *materialIndices = b3GetMeshMaterialIndices(data);
 
     while (true) {
@@ -2680,16 +2688,16 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
                     b3MeshTriangle triangle = triangles[triangleIndex];
 
                     // Collide ray with triangle in scaled space
-                    b3Vec3 vertex1 = b3Mul(meshScale, vertices[triangle.index1]);
-                    b3Vec3 vertex2, vertex3;
+                    vec.vec3 vertex1 = meshScale * vertices[triangle.index1];
+                    vec.vec3 vertex2, vertex3;
 
                     // The CPU should predict this branch
                     if (ccw) {
-                        vertex2 = b3Mul(meshScale, vertices[triangle.index2]);
-                        vertex3 = b3Mul(meshScale, vertices[triangle.index3]);
+                        vertex2 = meshScale * vertices[triangle.index2];
+                        vertex3 = meshScale * vertices[triangle.index3];
                     } else {
-                        vertex2 = b3Mul(meshScale, vertices[triangle.index3]);
-                        vertex3 = b3Mul(meshScale, vertices[triangle.index2]);
+                        vertex2 = meshScale * vertices[triangle.index3];
+                        vertex3 = meshScale * vertices[triangle.index2];
                     }
 
                     // Collide ray with triangle in scaled space
@@ -2701,10 +2709,10 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
                     B3_ASSERT(0 <= alpha && alpha <= 1.0f);
 
                     if (alpha < bestOutput.fraction) {
-                        b3Vec3 edge1 = b3Sub(vertex2, vertex1);
-                        b3Vec3 edge2 = b3Sub(vertex3, vertex1);
-                        bestOutput.normal = b3Normalize(b3Cross(edge1, edge2));
-                        bestOutput.point = b3Add(input.origin, b3MulSV(alpha, input.translation));
+                        vec.vec3 edge1 = vertex2 - vertex1;
+                        vec.vec3 edge2 = vertex3 - vertex1;
+                        bestOutput.normal = vec.normalize(vec.cross(edge1, edge2));
+                        bestOutput.point = input.origin + alpha * input.translation;
                         bestOutput.fraction = alpha;
                         bestOutput.triangleIndex = triangleIndex;
                         bestOutput.materialIndex = materialIndices[triangleIndex];
@@ -2745,7 +2753,7 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
 
 b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) {
     const b3MeshData *data = mesh.data;
-    b3Vec3 meshScale = mesh.scale;
+    vec.vec3 meshScale = mesh.scale;
 
     b3CastOutput bestOutput = {0};
     bestOutput.fraction = input.max_fraction;
@@ -2754,8 +2762,8 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
     simd.f32x3 lambda = simd.splat3(input.max_fraction);
 
     b3AABB shapeBounds = b3MakeAABB(input.proxy.points, input.proxy.count, input.proxy.radius);
-    b3Vec3 center = b3AABB_Center(shapeBounds);
-    b3Vec3 extents = b3AABB_Extents(shapeBounds);
+    vec.vec3 center = b3AABB_Center(shapeBounds);
+    vec.vec3 extents = b3AABB_Extents(shapeBounds);
     simd.f32x3 shapeExtent = simd.load3(&extents.x);
 
     simd.f32x3 rayStart = simd.load3(&center.x);
@@ -2781,7 +2789,7 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
     const b3MeshNode *node = get_root(data);
     const b3MeshTriangle *triangles = b3GetMeshTriangles(data);
-    const b3Vec3 *vertices = b3GetMeshVertices(data);
+    const vec.vec3 *vertices = b3GetMeshVertices(data);
     const uint8_t *materialIndices = b3GetMeshMaterialIndices(data);
 
     while (true) {
@@ -2801,16 +2809,16 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
                     b3MeshTriangle triangle = triangles[triangleIndex];
 
                     // Collide shape with triangle in scaled space
-                    b3Vec3 vertex1 = b3Mul(meshScale, vertices[triangle.index1]);
-                    b3Vec3 vertex2, vertex3;
+                    vec.vec3 vertex1 = meshScale * vertices[triangle.index1];
+                    vec.vec3 vertex2, vertex3;
 
                     // The CPU should predict this branch
                     if (ccw) {
-                        vertex2 = b3Mul(meshScale, vertices[triangle.index2]);
-                        vertex3 = b3Mul(meshScale, vertices[triangle.index3]);
+                        vertex2 = meshScale * vertices[triangle.index2];
+                        vertex3 = meshScale * vertices[triangle.index3];
                     } else {
-                        vertex2 = b3Mul(meshScale, vertices[triangle.index3]);
-                        vertex3 = b3Mul(meshScale, vertices[triangle.index2]);
+                        vertex2 = meshScale * vertices[triangle.index3];
+                        vertex3 = meshScale * vertices[triangle.index2];
                     }
 
                     simd.f32x3 v1 = simd.load3(&vertex1.x);
@@ -2834,9 +2842,9 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
                     }
 
                     // Collide shape with triangle in scaled space.
-                    b3Vec3 origin = vertex1;
-                    b3Vec3 triangleVertices[] = { b3Vec3_zero, b3Sub(vertex2, origin), b3Sub(vertex3, origin) };
-                    b3Transform shiftedOrigin = { b3Neg(origin), b3Quat_identity };
+                    vec.vec3 origin = vertex1;
+                    vec.vec3 triangleVertices[] = { (vec.vec3){0, 0, 0}, vertex2 - origin, vertex3 - origin };
+                    vec.transform shiftedOrigin = { -origin, vec.quat_identity() };
 
                     b3ShapeCastPairInput pairInput;
                     pairInput.proxyA = (b3ShapeProxy){ triangleVertices, 3, 0.0f };
@@ -2849,7 +2857,7 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
                     b3CastOutput pairOutput = b3ShapeCast(&pairInput);
 
                     if (pairOutput.hit) {
-                        pairOutput.point = b3Add(pairOutput.point, origin);
+                        pairOutput.point = pairOutput.point + origin;
 
                         bestOutput = pairOutput;
                         bestOutput.triangleIndex = triangleIndex;
@@ -2900,12 +2908,12 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
 
     b3DistanceInput distanceInput = {0};
     distanceInput.proxyB = (b3ShapeProxy){ &mover.center1, 2, 0.0f };
-    distanceInput.transform = b3Transform_identity;
+    distanceInput.transform = vec.transform_identity();
     distanceInput.useRadii = false;
 
     b3SimplexCache cache = {0};
     float radius = mover.radius;
-    b3Vec3 center = b3Lerp(mover.center1, mover.center2, 0.5f);
+    vec.vec3 center = vec.mix(mover.center1, mover.center2, 0.5f);
     simd.f32x3 center1 = simd.load3(&mover.center1.x);
     simd.f32x3 center2 = simd.load3(&mover.center2.x);
     simd.f32x3 r = simd.splat3(radius);
@@ -2913,7 +2921,7 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
     simd.f32x3 boundsMax = simd.add3(simd.max3(center1, center2), r);
 
     // Scale may have reflection so min/max may become invalid when unscaled
-    b3Vec3 meshScale = shape.scale;
+    vec.vec3 meshScale = shape.scale;
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
     simd.f32x3 scale = simd.load3(&meshScale.x);
     simd.f32x3 invScale = simd.div3(b3_oneV, scale);
@@ -2928,7 +2936,7 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
     const b3MeshNode *node = get_root(shape.data);
     const b3MeshTriangle *triangles = b3GetMeshTriangles(shape.data);
-    const b3Vec3 *vertices = b3GetMeshVertices(shape.data);
+    const vec.vec3 *vertices = b3GetMeshVertices(shape.data);
     const uint8_t *materialIndices = b3GetMeshMaterialIndices(shape.data);
 
     int planeCount = 0;
@@ -2945,9 +2953,9 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
                     int triangleIndex = triangleOffset + index;
                     b3MeshTriangle triangle = triangles[triangleIndex];
 
-                    b3Vec3 vertex1 = vertices[triangle.index1];
-                    b3Vec3 vertex2 = vertices[triangle.index2];
-                    b3Vec3 vertex3 = vertices[triangle.index3];
+                    vec.vec3 vertex1 = vertices[triangle.index1];
+                    vec.vec3 vertex2 = vertices[triangle.index2];
+                    vec.vec3 vertex3 = vertices[triangle.index3];
 
                     if (ccw == false) {
                         mem.swap(&vertex2, &vertex3);
@@ -2960,8 +2968,8 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
                     // Test triangle bounds overlap in unscaled space
                     if (b3TestBoundsTriangleOverlap(invScaledBoundsCenter, invScaledBoundsExtent, v1, v2, v3)) {
                         // Compute shape distance in scaled space.
-                        b3Vec3 triangleVertices[] = { b3Mul(meshScale, vertex1), b3Mul(meshScale, vertex2),
-                                                      b3Mul(meshScale, vertex3) };
+                        vec.vec3 triangleVertices[] = { meshScale * vertex1, meshScale * vertex2,
+                                                      meshScale * vertex3 };
 
                         // Vertices and center are in scaled space.
                         float signedVolume =
@@ -3013,7 +3021,7 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
 }
 
 void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *context) {
-    b3Vec3 meshScale = mesh.scale;
+    vec.vec3 meshScale = mesh.scale;
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
 
     // Scale may have reflection so min/max may become invalid when unscaled
@@ -3032,7 +3040,7 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
     const b3MeshNode *node = get_root(data);
     const b3MeshTriangle *triangles = b3GetMeshTriangles(data);
-    const b3Vec3 *vertices = b3GetMeshVertices(data);
+    const vec.vec3 *vertices = b3GetMeshVertices(data);
 
     // Test node overlap in unscaled space
     if (b3TestBoundsOverlap(simd.load3(&node.lo.x), simd.load3(&node.hi.x), invScaledBoundsMin,
@@ -3049,9 +3057,9 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
                 int triangleIndex = triangleOffset + index;
                 b3MeshTriangle triangle = triangles[triangleIndex];
 
-                b3Vec3 vertex1 = vertices[triangle.index1];
-                b3Vec3 vertex2 = vertices[triangle.index2];
-                b3Vec3 vertex3 = vertices[triangle.index3];
+                vec.vec3 vertex1 = vertices[triangle.index1];
+                vec.vec3 vertex2 = vertices[triangle.index2];
+                vec.vec3 vertex3 = vertices[triangle.index3];
                 simd.f32x3 v1 = simd.load3(&vertex1.x);
                 simd.f32x3 v2 = simd.load3(&vertex2.x);
                 simd.f32x3 v3 = simd.load3(&vertex3.x);
@@ -3059,14 +3067,14 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
                 // Perform triangle overlap test in unscaled space.
                 // todo it is possible that some margins are getting scaled
                 if (b3TestBoundsTriangleOverlap(invScaledBoundsCenter, invScaledBoundsExtent, v1, v2, v3)) {
-                    b3Vec3 a = b3Mul(meshScale, vertex1);
-                    b3Vec3 b, cv;
+                    vec.vec3 a = meshScale * vertex1;
+                    vec.vec3 b, cv;
                     if (ccw) {
-                        b = b3Mul(meshScale, vertex2);
-                        cv = b3Mul(meshScale, vertex3);
+                        b = meshScale * vertex2;
+                        cv = meshScale * vertex3;
                     } else {
-                        b = b3Mul(meshScale, vertex3);
-                        cv = b3Mul(meshScale, vertex2);
+                        b = meshScale * vertex3;
+                        cv = meshScale * vertex2;
                     }
 
                     bool result = fcn(a, b, cv, triangleIndex, context);

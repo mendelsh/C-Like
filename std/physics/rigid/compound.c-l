@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/vec
 #import std/physics/space
 #import std/physics/space/bvh
 #import std/map
@@ -25,11 +26,11 @@ inline bvh.View b3GetCompoundTreeView(const b3CompoundData *compound) {
     return view;
 }
 
-b3TOIOutput b3CompoundTimeOfImpact(const b3CompoundData *compound, b3Transform transform, const b3ShapeProxy *proxy,
+b3TOIOutput b3CompoundTimeOfImpact(const b3CompoundData *compound, vec.transform transform, const b3ShapeProxy *proxy,
                                     const b3Sweep *sweep, float max_fraction);
 
 // Transforms a sweep for a compound child shape
-b3Sweep b3MakeCompoundChildSweep(b3Transform compoundTransform, b3Transform childTransform);
+b3Sweep b3MakeCompoundChildSweep(vec.transform compoundTransform, vec.transform childTransform);
 
 int b3CollideMoverAndCompound(b3PlaneResult *planes, int capacity, const b3CompoundData *shape, const b3Capsule *mover);
 
@@ -46,18 +47,18 @@ typedef struct b3SharedMesh {
 } b3SharedMesh;
 
 typedef struct b3HullInstance {
-    b3Transform transform;
+    vec.transform transform;
     uint32_t hullOffset;
     uint16_t materialIndex;
     uint16_t padding;
 } b3HullInstance;
 
-_Static_assert(sizeof(b3HullInstance) == sizeof(b3Transform) + sizeof(uint32_t) + 2 * sizeof(uint16_t),
+_Static_assert(sizeof(b3HullInstance) == sizeof(vec.transform) + sizeof(uint32_t) + 2 * sizeof(uint16_t),
                 "review padding");
 
 typedef struct b3MeshInstance {
-    b3Transform transform;
-    b3Vec3 scale;
+    vec.transform transform;
+    vec.vec3 scale;
     uint32_t meshOffset;
     uint32_t materialOffset;
     uint32_t materialCount;
@@ -142,7 +143,7 @@ b3ChildShape b3GetCompoundChild(const b3CompoundData *compound, int childIndex) 
         const b3CompoundCapsule *capsules = (const b3CompoundCapsule *)((intptr_t)compound + compound.capsuleOffset);
         return (b3ChildShape){
             .capsule = capsules[childIndex].capsule,
-            .transform = b3Transform_identity,
+            .transform = vec.transform_identity(),
             .materialIndices = &capsules[childIndex].materialIndex,
             .materialCount = 1,
             .type = b3_capsuleShape,
@@ -190,7 +191,7 @@ b3ChildShape b3GetCompoundChild(const b3CompoundData *compound, int childIndex) 
         const b3CompoundSphere *spheres = (const b3CompoundSphere *)((intptr_t)compound + compound.sphereOffset);
         return (b3ChildShape){
             .sphere = spheres[childIndex].sphere,
-            .transform = b3Transform_identity,
+            .transform = vec.transform_identity(),
             .materialIndices = &spheres[childIndex].materialIndex,
             .materialCount = 1,
             .type = b3_sphereShape,
@@ -303,7 +304,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             materialCount += 1;
         }
 
-        b3AABB aabb = b3ComputeCapsuleAABB(&capsuleDef.capsule, b3Transform_identity);
+        b3AABB aabb = b3ComputeCapsuleAABB(&capsuleDef.capsule, vec.transform_identity());
         tree.add(aabb, ~0ull, childIndex);
         childIndex += 1;
     }
@@ -425,7 +426,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             materialCount += 1;
         }
 
-        b3AABB aabb = b3ComputeSphereAABB(&sphereDef.sphere, b3Transform_identity);
+        b3AABB aabb = b3ComputeSphereAABB(&sphereDef.sphere, vec.transform_identity());
         tree.add(aabb, ~0ull, childIndex);
         childIndex += 1;
     }
@@ -624,7 +625,7 @@ const b3CompoundData *b3ValidateCompound(const uint8_t *bytes, int byteCount) {
     return compound;
 }
 
-b3AABB b3ComputeCompoundAABB(const b3CompoundData *shape, b3Transform transform) {
+b3AABB b3ComputeCompoundAABB(const b3CompoundData *shape, vec.transform transform) {
     return b3AABB_Transform(transform, shape.bounds);
 }
 
@@ -678,11 +679,11 @@ static bool compound_overlap_callback(int proxyId, uint64_t userData, void *cont
 // This is dealing with multiple transforms:
 // - the compound shape transform
 // - the compound child shape transforms
-bool b3OverlapCompound(const b3CompoundData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy) {
+bool b3OverlapCompound(const b3CompoundData *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
     B3_ASSERT(0 < proxy.count && proxy.count <= B3_MAX_SHAPE_CAST_POINTS);
 
     // Use local proxy.
-    b3Vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
     struct b3CompoundOverlapContext context = {
         .compound = shape,
         .proxy = b3MakeLocalProxy(proxy, shapeTransform, buffer),
@@ -717,8 +718,8 @@ static float compound_ray_cast_callback(const b3RayCastInput *input, int proxyId
 
     // Get the input in child local space.
     b3RayCastInput localInput = *input;
-    localInput.origin = b3InvTransformPoint(child.transform, input.origin);
-    localInput.translation = b3InvRotateVector(child.transform.q, input.translation);
+    localInput.origin = vec.transform_inv_point(child.transform, input.origin);
+    localInput.translation = vec.quat_inv_rotate(child.transform.q, input.translation);
 
     b3CastOutput output = {0};
 
@@ -751,8 +752,8 @@ static float compound_ray_cast_callback(const b3RayCastInput *input, int proxyId
     }
 
     if (output.hit) {
-        output.point = b3TransformPoint(child.transform, output.point);
-        output.normal = b3RotateVector(child.transform.q, output.normal);
+        output.point = vec.transform_point(child.transform, output.point);
+        output.normal = vec.quat_rotate(child.transform.q, output.normal);
         output.childIndex = childIndex;
         *castContext.output = output;
         return output.fraction;
@@ -786,9 +787,9 @@ static float compound_shape_cast_callback(const b3BoxCastInput *input, int proxy
 
     // Get the input in the child local space.
     b3ShapeCastInput localInput = {0};
-    b3Vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
     localInput.proxy = b3MakeLocalProxy(&shapeInput.proxy, child.transform, localPoints);
-    localInput.translation = b3InvRotateVector(child.transform.q, shapeInput.translation);
+    localInput.translation = vec.quat_inv_rotate(child.transform.q, shapeInput.translation);
     localInput.max_fraction = input.max_fraction;
     localInput.canEncroach = shapeInput.canEncroach;
 
@@ -823,8 +824,8 @@ static float compound_shape_cast_callback(const b3BoxCastInput *input, int proxy
     }
 
     if (output.hit) {
-        output.point = b3TransformPoint(child.transform, output.point);
-        output.normal = b3RotateVector(child.transform.q, output.normal);
+        output.point = vec.transform_point(child.transform, output.point);
+        output.normal = vec.quat_rotate(child.transform.q, output.normal);
         output.childIndex = childIndex;
         *castContext.output = output;
         return output.fraction;
@@ -880,10 +881,10 @@ void b3QueryCompound(const b3CompoundData *compound, b3AABB aabb, b3CompoundQuer
 // (Box3D's #if 0 b3CompoundTimeOfImpact draft is left out: shape.c-l has the live one.)
 
 // xf = xfP * xfC
-b3Sweep b3MakeCompoundChildSweep(b3Transform compoundTransform, b3Transform childTransform) {
-    b3Transform xf = b3MulTransforms(compoundTransform, childTransform);
+b3Sweep b3MakeCompoundChildSweep(vec.transform compoundTransform, vec.transform childTransform) {
+    vec.transform xf = vec.transform_mul(compoundTransform, childTransform);
     return (b3Sweep){
-        .localCenter = b3Vec3_zero,
+        .localCenter = (vec.vec3){0, 0, 0},
         .c1 = xf.p,
         .c2 = xf.p,
         .q1 = xf.q,
@@ -908,8 +909,8 @@ static bool compound_mover_callback(int proxyId, uint64_t userData, void *contex
 
     // Transform mover to child space
     b3Capsule localMover;
-    localMover.center1 = b3InvTransformPoint(child.transform, moverContext.mover.center1);
-    localMover.center2 = b3InvTransformPoint(child.transform, moverContext.mover.center2);
+    localMover.center1 = vec.transform_inv_point(child.transform, moverContext.mover.center1);
+    localMover.center2 = vec.transform_inv_point(child.transform, moverContext.mover.center2);
     localMover.radius = moverContext.mover.radius;
 
     int capacity = moverContext.planeCapacity - moverContext.planeCount;
@@ -942,8 +943,8 @@ static bool compound_mover_callback(int proxyId, uint64_t userData, void *contex
 
     // Transform results back to shape space
     for (int i = 0; i < planeCount; ++i) {
-        planes[i].plane.normal = b3RotateVector(child.transform.q, planes[i].plane.normal);
-        planes[i].point = b3TransformPoint(child.transform, planes[i].point);
+        planes[i].plane.normal = vec.quat_rotate(child.transform.q, planes[i].plane.normal);
+        planes[i].point = vec.transform_point(child.transform, planes[i].point);
 
         planes[i].childIndex = childIndex;
         B3_ASSERT(0 <= planes[i].materialIndex && planes[i].materialIndex < child.materialCount);
@@ -966,11 +967,11 @@ int b3CollideMoverAndCompound(b3PlaneResult *planes, int capacity, const b3Compo
     };
 
     b3AABB aabb;
-    aabb.lo = b3Min(mover.center1, mover.center2);
-    aabb.hi = b3Max(mover.center1, mover.center2);
-    b3Vec3 r = { mover.radius, mover.radius, mover.radius };
-    aabb.lo = b3Sub(aabb.lo, r);
-    aabb.hi = b3Add(aabb.hi, r);
+    aabb.lo = vec.min(mover.center1, mover.center2);
+    aabb.hi = vec.max(mover.center1, mover.center2);
+    vec.vec3 r = { mover.radius, mover.radius, mover.radius };
+    aabb.lo = aabb.lo - r;
+    aabb.hi = aabb.hi + r;
 
     bvh.View view = b3GetCompoundTreeView(shape);
     (void)view.view_query(aabb, ~0ull, false, compound_mover_callback, &context);

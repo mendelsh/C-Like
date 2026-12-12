@@ -3,6 +3,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 
@@ -19,37 +21,37 @@ typedef struct b3Matrix2 {
 } b3Matrix2;
 
 typedef struct b3Triangle {
-    b3Vec3 vertices[3];
+    vec.vec3 vertices[3];
     int i1, i2, i3;
 } b3Triangle;
 
 typedef struct b3TrianglePoint {
-    b3Vec3 point;
+    vec.vec3 point;
     b3TriangleFeature feature;
 } b3TrianglePoint;
 
 typedef struct b3ShapeExtent {
     float minExtent;
-    b3Vec3 maxExtent;
+    vec.vec3 maxExtent;
 } b3ShapeExtent;
 
-b3TrianglePoint b3ClosestPointOnTriangle(b3Vec3 a, b3Vec3 b, b3Vec3 cv, b3Vec3 p);
+b3TrianglePoint b3ClosestPointOnTriangle(vec.vec3 a, vec.vec3 b, vec.vec3 cv, vec.vec3 p);
 
-float b3IntersectSegmentTriangle(b3Vec3 p, b3Vec3 q, b3Vec3 a, b3Vec3 b, b3Vec3 cv);
-float b3IntersectSegmentSphere(b3Vec3 p, b3Vec3 q, b3Vec3 cv, float r);
+float b3IntersectSegmentTriangle(vec.vec3 p, vec.vec3 q, vec.vec3 a, vec.vec3 b, vec.vec3 cv);
+float b3IntersectSegmentSphere(vec.vec3 p, vec.vec3 q, vec.vec3 cv, float r);
 
-b3MassData b3ComputeMassProperties(int triangleCount, const int *triangles, int vertexCount, const b3Vec3 *vertices,
+b3MassData b3ComputeMassProperties(int triangleCount, const int *triangles, int vertexCount, const vec.vec3 *vertices,
                                     float density);
 
 bool b3IsValidMassData(const b3MassData *massData);
 
-b3Matrix3 b3SphereInertia(float mass, float radius);
-b3Matrix3 b3CylinderInertia(float mass, float radius, float height);
-b3Matrix3 b3BoxInertia(float mass, b3Vec3 min, b3Vec3 max);
+vec.mat3 b3SphereInertia(float mass, float radius);
+vec.mat3 b3CylinderInertia(float mass, float radius, float height);
+vec.mat3 b3BoxInertia(float mass, vec.vec3 min, vec.vec3 max);
 
 // Inertia helper (Io = Ic + Is and Ic = Io - Is)
-int b3GetProxySupport(const b3ShapeProxy *proxy, b3Vec3 axis);
-int b3GetPointSupport(const b3Vec3 *points, int count, b3Vec3 axis);
+int b3GetProxySupport(const b3ShapeProxy *proxy, vec.vec3 axis);
+int b3GetPointSupport(const vec.vec3 *points, int count, vec.vec3 axis);
 
 // Align up to 8 byte alignment.
 inline size_t b3AlignUp8(size_t x) {
@@ -84,47 +86,47 @@ inline float b3LengthSquared2(b3Vec2 v) {
 
 inline b3Vec2 b3MinVec2(b3Vec2 v1, b3Vec2 v2) {
     b3Vec2 v;
-    v.x = b3MinFloat(v1.x, v2.x);
-    v.y = b3MinFloat(v1.y, v2.y);
+    v.x = math.min(v1.x, v2.x);
+    v.y = math.min(v1.y, v2.y);
     return v;
 }
 
 inline b3Vec2 b3MaxVec2(b3Vec2 v1, b3Vec2 v2) {
     b3Vec2 v;
-    v.x = b3MaxFloat(v1.x, v2.x);
-    v.y = b3MaxFloat(v1.y, v2.y);
+    v.x = math.max(v1.x, v2.x);
+    v.y = math.max(v1.y, v2.y);
     return v;
 }
 
-inline void b3Store(float *dst, b3Vec3 src) {
+inline void b3Store(float *dst, vec.vec3 src) {
     dst[0] = src.x;
     dst[1] = src.y;
     dst[2] = src.z;
 }
 
-inline b3Vec3 b3ClampLength(b3Vec3 v, float maxLength) {
-    float lengthSq = b3LengthSquared(v);
+inline vec.vec3 b3ClampLength(vec.vec3 v, float maxLength) {
+    float lengthSq = vec.length_sq(v);
     if (lengthSq <= maxLength * maxLength) {
         return v;
     }
 
     float length = sqrtf(lengthSq);
-    return b3MulSV(maxLength / length, v);
+    return maxLength / length * v;
 }
 
 // Assume v is a unit vector
-inline b3Vec3 b3ArbitraryPerp(b3Vec3 v) {
+inline vec.vec3 b3ArbitraryPerp(vec.vec3 v) {
     // Suppose vector a has all equal components and is a unit vector: a = (s, s, s)
     // Then 3*s*s = 1, s = sqrt(1/3) = 0.57735. This means that at least one component
     // of a unit vector must be greater or equal to 0.57735.
-    b3Vec3 p;
+    vec.vec3 p;
     if (v.x < -0.5f || 0.5f < v.x) {
         // x is non-zero and it should not go into the x component
         // dot([ay + bz, cx, dx], [x, y, z]) = ayx + bzx + cxy + dzx
         // for the dot product to be zero need: c = -a, d = -b
         float a = 0.67f;
         float b = -0.42f;
-        p = (b3Vec3){ a * v.y + b * v.z, -a * v.x, -b * v.x };
+        p = (vec.vec3){ a * v.y + b * v.z, -a * v.x, -b * v.x };
     } else if (v.y < -0.5f || 0.5f < v.y) {
         // y is non-zero and it should not go into the y component
         // p = [ay, bx + cz, dy]
@@ -132,7 +134,7 @@ inline b3Vec3 b3ArbitraryPerp(b3Vec3 v) {
         // b = -a, d = -c
         float a = 0.67f;
         float cv = -0.42f;
-        p = (b3Vec3){ a * v.y, -a * v.x + cv * v.z, -cv * v.y };
+        p = (vec.vec3){ a * v.y, -a * v.x + cv * v.z, -cv * v.y };
     } else {
         // This would trip if the input is not a unit vector
         B3_VALIDATE(v.z < -0.5f || 0.5f < v.z);
@@ -143,65 +145,65 @@ inline b3Vec3 b3ArbitraryPerp(b3Vec3 v) {
         // c = -a, d = -b
         float a = 0.67f;
         float b = -0.42f;
-        p = (b3Vec3){ a * v.z, b * v.z, -a * v.x - b * v.y };
+        p = (vec.vec3){ a * v.z, b * v.z, -a * v.x - b * v.y };
     }
 
-    B3_VALIDATE(b3LengthSquared(p) > 0.1f);
-    B3_VALIDATE(b3AbsFloat(b3Dot(p, v)) < 100.0f * FLT_EPSILON);
+    B3_VALIDATE(vec.length_sq(p) > 0.1f);
+    B3_VALIDATE(math.abs(p @ v) < 100.0f * FLT_EPSILON);
 
-    return b3Normalize(p);
+    return vec.normalize(p);
 }
 
-inline b3Quat b3QuatFromExponentialMap(b3Vec3 v) {
+inline vec.quat b3QuatFromExponentialMap(vec.vec3 v) {
     // Exponential map (Grassia)
     float threshold = 0.018581361f;
 
-    float angle = b3Length(v);
+    float angle = vec.length(v);
     if (angle < threshold) {
         // Taylor expansion
-        b3Quat out;
-        out.xyz = b3MulSV(0.5f + angle * angle / 48.0f, v);
+        vec.quat out;
+        out.xyz = (0.5f + angle * angle / 48.0f) * v;
         out.w = b3Cos(0.5f * angle);
 
         return out;
     }
 
-    return b3MakeQuatFromAxisAngle(b3MulSV(1.0f / angle, v), angle);
+    return b3MakeQuatFromAxisAngle(1.0f / angle * v, angle);
 }
 
 /// Integrate rotation from angular velocity
 /// @param q1 initial rotation
 /// @param deltaRotation the angular displacement vector in radians (angular velocity multiplied by the time step)
 /// q2 = q1 + 0.5 * omega * q1
-inline b3Quat b3IntegrateRotation(b3Quat q1, b3Vec3 deltaRotation) {
+inline vec.quat b3IntegrateRotation(vec.quat q1, vec.vec3 deltaRotation) {
 #if 1
     // https://fgiesen.wordpress.com/2012/08/24/quaternion-differentiation/
-    b3Quat qd = b3QuatOf(b3MulSV(0.5f, deltaRotation), 0.0f);
-    qd = b3MulQuat(qd, q1);
-    b3Quat q2 = b3QuatOf(b3Add(q1.xyz, qd.xyz), qd.w + q1.w);
-    q2 = b3NormalizeQuat(q2);
+    vec.quat qd = b3QuatOf(0.5f * deltaRotation, 0.0f);
+    qd = vec.quat_mul(qd, q1);
+    vec.quat q2 = b3QuatOf(q1.xyz + qd.xyz, qd.w + q1.w);
+    q2 = vec.quat_normalize(q2);
     return q2;
 #else
-    return b3NormalizeQuat(b3MulQuat(b3QuatFromExponentialMap(deltaRotation), q1));
+    return vec.quat_normalize(vec.quat_mul(b3QuatFromExponentialMap(deltaRotation), q1));
 #endif
 }
 
 // Pseudo angular velocity from a quaternion target
 // w = 2 * (target - q) * conj(q)
-inline b3Vec3 b3DeltaQuatToRotation(b3Quat q, b3Quat target) {
-    b3Quat s = q;
-    if (b3DotQuat(q, target) < 0.0f) {
+inline vec.vec3 b3DeltaQuatToRotation(vec.quat q, vec.quat target) {
+    vec.quat s = q;
+    if (q @ target < 0.0f) {
         // Correct polarity
-        s = b3NegateQuat(q);
+        s = -q;
     }
 
-    b3Quat diff = b3QuatOf(b3Sub(target.xyz, s.xyz), target.w - s.w);
-    b3Quat product = b3MulQuat(diff, b3Conjugate(s));
-    return b3MulSV(2.0f, product.xyz);
+    vec.quat diff = b3QuatOf(target.xyz - s.xyz, target.w - s.w);
+    vec.quat product = vec.quat_mul(diff, vec.quat_conj(s));
+    return 2.0f * product.xyz;
 }
 
-inline float b3ScalarTripleProduct(b3Vec3 a, b3Vec3 b, b3Vec3 cv) {
-    b3Vec3 d;
+inline float b3ScalarTripleProduct(vec.vec3 a, vec.vec3 b, vec.vec3 cv) {
+    vec.vec3 d;
     d.x = b.y * cv.z - b.z * cv.y;
     d.y = b.z * cv.x - b.x * cv.z;
     d.z = b.x * cv.y - b.y * cv.x;
@@ -209,25 +211,25 @@ inline float b3ScalarTripleProduct(b3Vec3 a, b3Vec3 b, b3Vec3 cv) {
 }
 
 // Get a value by index. Avoid undefined behavior of code like (&v.x)[2].
-inline float b3GetByIndex(b3Vec3 v, int index) {
+inline float b3GetByIndex(vec.vec3 v, int index) {
     B3_VALIDATE(0 <= index && index < 3);
     float temp[3] = { v.x, v.y, v.z };
     return temp[index];
 }
 
-inline int b3MajorAxis(b3Vec3 v) {
+inline int b3MajorAxis(vec.vec3 v) {
     return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0);
 }
 
-inline float b3MinElement(b3Vec3 v) {
-    return b3MinFloat(v.x, b3MinFloat(v.y, v.z));
+inline float b3MinElement(vec.vec3 v) {
+    return math.min(v.x, math.min(v.y, v.z));
 }
 
-inline float b3MaxElement(b3Vec3 v) {
-    return b3MaxFloat(v.x, b3MaxFloat(v.y, v.z));
+inline float b3MaxElement(vec.vec3 v) {
+    return math.max(v.x, math.max(v.y, v.z));
 }
 
-inline int b3MaxElementIndex(b3Vec3 v) {
+inline int b3MaxElementIndex(vec.vec3 v) {
     return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0);
 }
 
@@ -291,7 +293,7 @@ inline float b3Det2(b3Matrix2 m) {
 
 inline b3Matrix2 b3Invert2(b3Matrix2 m) {
     float det = b3Det2(m);
-    if (b3AbsFloat(det) > 1000.0f * FLT_MIN) {
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
         float invDet = 1.0f / det;
         return (b3Matrix2){
             { invDet * m.cy.y, -invDet * m.cx.y },
@@ -317,8 +319,8 @@ inline b3Vec2 b3Solve2(b3Matrix2 m, b3Vec2 b) {
 }
 
 // Convenience function: s * a + t * b + u * c
-inline b3Vec3 b3Blend3(float s, b3Vec3 a, float t, b3Vec3 b, float u, b3Vec3 cv) {
-    b3Vec3 d = {
+inline vec.vec3 b3Blend3(float s, vec.vec3 a, float t, vec.vec3 b, float u, vec.vec3 cv) {
+    vec.vec3 d = {
         s * a.x + t * b.x + u * cv.x,
         s * a.y + t * b.y + u * cv.y,
         s * a.z + t * b.z + u * cv.z,
@@ -326,58 +328,58 @@ inline b3Vec3 b3Blend3(float s, b3Vec3 a, float t, b3Vec3 b, float u, b3Vec3 cv)
     return d;
 }
 
-inline b3Vec3 b3ModifiedCross(b3Vec3 a, b3Vec3 b) {
-    b3Vec3 cv;
+inline vec.vec3 b3ModifiedCross(vec.vec3 a, vec.vec3 b) {
+    vec.vec3 cv;
     cv.x = a.y * b.z + a.z * b.y;
     cv.y = a.z * b.x + a.x * b.z;
     cv.z = a.x * b.y + a.y * b.x;
     return cv;
 }
 
-inline b3Matrix3 b3MakeDiagonalMatrix(float a, float b, float cv) {
-    return (b3Matrix3){ { a, 0.0f, 0.0f }, { 0.0f, b, 0.0f }, { 0.0f, 0.0f, cv } };
+inline vec.mat3 b3MakeDiagonalMatrix(float a, float b, float cv) {
+    return (vec.mat3){ { a, 0.0f, 0.0f }, { 0.0f, b, 0.0f }, { 0.0f, 0.0f, cv } };
 }
 
 inline b3Plane b3NormalizePlane(b3Plane plane) {
-    float invLength = 1.0f / b3Length(plane.normal);
-    return (b3Plane){ b3MulSV(invLength, plane.normal), invLength * plane.offset };
+    float invLength = 1.0f / vec.length(plane.normal);
+    return (b3Plane){ invLength * plane.normal, invLength * plane.offset };
 }
 
-inline b3Plane b3MakePlaneFromNormalAndPoint(b3Vec3 normal, b3Vec3 point) {
-    return (b3Plane){ normal, b3Dot(normal, point) };
+inline b3Plane b3MakePlaneFromNormalAndPoint(vec.vec3 normal, vec.vec3 point) {
+    return (b3Plane){ normal, normal @ point };
 }
 
-inline b3Plane b3MakePlaneFromPoints(b3Vec3 point1, b3Vec3 point2, b3Vec3 point3) {
+inline b3Plane b3MakePlaneFromPoints(vec.vec3 point1, vec.vec3 point2, vec.vec3 point3) {
     b3Plane plane;
-    plane.normal = b3Cross(b3Sub(point2, point1), b3Sub(point3, point1));
-    plane.normal = b3Normalize(plane.normal);
-    plane.offset = b3Dot(plane.normal, point1);
+    plane.normal = vec.cross(point2 - point1, point3 - point1);
+    plane.normal = vec.normalize(plane.normal);
+    plane.offset = plane.normal @ point1;
     return plane;
 }
 
-inline b3Vec3 b3MakeNormalFromPoints(b3Vec3 point1, b3Vec3 point2, b3Vec3 point3) {
-    b3Vec3 normal = b3Cross(b3Sub(point2, point1), b3Sub(point3, point1));
-    return b3Normalize(normal);
+inline vec.vec3 b3MakeNormalFromPoints(vec.vec3 point1, vec.vec3 point2, vec.vec3 point3) {
+    vec.vec3 normal = vec.cross(point2 - point1, point3 - point1);
+    return vec.normalize(normal);
 }
 
 // normal2 = q * normal1
 // offset2 = dot(normal2, p) + offset1
-inline b3Plane b3TransformPlane(b3Transform transform, b3Plane plane) {
-    b3Vec3 normal = b3RotateVector(transform.q, plane.normal);
-    return (b3Plane){ normal, plane.offset + b3Dot(normal, transform.p) };
+inline b3Plane b3TransformPlane(vec.transform transform, b3Plane plane) {
+    vec.vec3 normal = vec.quat_rotate(transform.q, plane.normal);
+    return (b3Plane){ normal, plane.offset + normal @ transform.p };
 }
 
 /// Signed separation of a point from a plane
-inline float b3PlaneSeparation(b3Plane plane, b3Vec3 point) {
-    return b3Dot(plane.normal, point) - plane.offset;
+inline float b3PlaneSeparation(b3Plane plane, vec.vec3 point) {
+    return plane.normal @ point - plane.offset;
 }
 
 // Negative if p is below the triangle v1-v2-v3
-inline float b3SignedVolume(b3Vec3 v1, b3Vec3 v2, b3Vec3 v3, b3Vec3 p) {
-    b3Vec3 e1 = b3Sub(v2, v1);
-    b3Vec3 e2 = b3Sub(v3, v1);
-    b3Vec3 n = b3Cross(e1, e2);
-    return b3Dot(n, b3Sub(p, v1));
+inline float b3SignedVolume(vec.vec3 v1, vec.vec3 v2, vec.vec3 v3, vec.vec3 p) {
+    vec.vec3 e1 = v2 - v1;
+    vec.vec3 e2 = v3 - v1;
+    vec.vec3 n = vec.cross(e1, e2);
+    return n @ (p - v1);
 }
 
 // todo eliminate this
@@ -386,19 +388,19 @@ inline bool b3IsWithinSegments(const b3SegmentDistanceResult *result) {
            (0.0f <= result.fraction2 && result.fraction2 <= 1.0f);
 }
 
-inline b3Matrix3 b3RotateInertia(b3Quat q, b3Matrix3 centralInertia) {
-    b3Matrix3 rotationMatrix = b3MakeMatrixFromQuat(q);
-    b3Matrix3 inertia = b3MulMM(rotationMatrix, b3MulMM(centralInertia, b3Transpose(rotationMatrix)));
+inline vec.mat3 b3RotateInertia(vec.quat q, vec.mat3 centralInertia) {
+    vec.mat3 rotationMatrix = vec.quat_mat3(q);
+    vec.mat3 inertia = rotationMatrix @ (centralInertia @ vec.transpose(rotationMatrix));
     return inertia;
 }
 
-inline b3Matrix3 b3TransformInertia(b3Transform transform, b3Matrix3 centralInertia, float mass) {
-    b3Matrix3 inertia = b3RotateInertia(transform.q, centralInertia);
-    inertia = b3AddMM(inertia, b3Steiner(mass, transform.p));
+inline vec.mat3 b3TransformInertia(vec.transform transform, vec.mat3 centralInertia, float mass) {
+    vec.mat3 inertia = b3RotateInertia(transform.q, centralInertia);
+    inertia = inertia + b3Steiner(mass, transform.p);
     return inertia;
 }
 
 // Add a point to an AABB.
-inline b3AABB b3AABB_AddPoint(b3AABB a, b3Vec3 point) {
-    return (b3AABB){ b3Min(a.lo, point), b3Max(a.hi, point) };
+inline b3AABB b3AABB_AddPoint(b3AABB a, vec.vec3 point) {
+    return (b3AABB){ vec.min(a.lo, point), vec.max(a.hi, point) };
 }

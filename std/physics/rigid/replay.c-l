@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space/bvh
 #import std/map
 #import std/physics/rigid/b3heap
@@ -28,7 +30,7 @@
 typedef struct b3RecRecordedHit {
     b3ShapeId id;
     b3Pos point;
-    b3Vec3 normal;
+    vec.vec3 normal;
     float fraction;
     uint64_t userMaterialId;
     int triangleIndex;
@@ -58,12 +60,12 @@ typedef struct b3RecDrawQuery {
     uint64_t key; // identity key (hash of caller id+name), 0 = untagged
     b3QueryFilter filter;
     b3AABB aabb;                                  // world-space bounds of the query, swept for casts
-    b3Vec3 proxyPoints[B3_MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
+    vec.vec3 proxyPoints[B3_MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
     int proxy_count;
     float proxyRadius;
     b3Capsule mover; // cast/collide mover, origin relative
     b3Pos origin;
-    b3Vec3 translation;
+    vec.vec3 translation;
     float castFraction;    // cast-mover result fraction
     b3RayResult rayResult; // cast-ray-closest result
     b3ShapeId shape;
@@ -124,7 +126,7 @@ typedef struct b3RecReader {
 
     // Scratch for a shape-proxy point cloud read from the stream. b3ShapeProxy holds the points
     // behind a pointer, so a decoded proxy borrows this until the next proxy read or teardown.
-    b3Vec3 *proxyScratch;
+    vec.vec3 *proxyScratch;
     int proxyScratchCap;
 } b3RecReader;
 
@@ -220,12 +222,12 @@ int32_t b3RecR_I32(b3RecReader *rdr);
 float b3RecR_F32(b3RecReader *rdr);
 double b3RecR_F64(b3RecReader *rdr);
 bool b3RecR_BOOL(b3RecReader *rdr);
-b3Vec3 b3RecR_VEC3(b3RecReader *rdr);
-b3Quat b3RecR_QUAT(b3RecReader *rdr);
-b3Transform b3RecR_TRANSFORM(b3RecReader *rdr);
+vec.vec3 b3RecR_VEC3(b3RecReader *rdr);
+vec.quat b3RecR_QUAT(b3RecReader *rdr);
+vec.transform b3RecR_TRANSFORM(b3RecReader *rdr);
 b3Pos b3RecR_POSITION(b3RecReader *rdr);
 b3WorldTransform b3RecR_WORLDXF(b3RecReader *rdr);
-b3Matrix3 b3RecR_MATRIX3(b3RecReader *rdr);
+vec.mat3 b3RecR_MATRIX3(b3RecReader *rdr);
 b3AABB b3RecR_AABB(b3RecReader *rdr);
 b3WorldId b3RecR_WORLDID(b3RecReader *rdr);
 b3BodyId b3RecR_BODYID(b3RecReader *rdr);
@@ -362,16 +364,16 @@ bool b3RecR_BOOL(b3RecReader *rdr) {
     return b3RecR_U8(rdr) != 0u;
 }
 
-b3Vec3 b3RecR_VEC3(b3RecReader *rdr) {
-    b3Vec3 v;
+vec.vec3 b3RecR_VEC3(b3RecReader *rdr) {
+    vec.vec3 v;
     v.x = b3RecR_F32(rdr);
     v.y = b3RecR_F32(rdr);
     v.z = b3RecR_F32(rdr);
     return v;
 }
 
-b3Quat b3RecR_QUAT(b3RecReader *rdr) {
-    b3Quat q;
+vec.quat b3RecR_QUAT(b3RecReader *rdr) {
+    vec.quat q;
     q.x = b3RecR_F32(rdr);
     q.y = b3RecR_F32(rdr);
     q.z = b3RecR_F32(rdr);
@@ -379,8 +381,8 @@ b3Quat b3RecR_QUAT(b3RecReader *rdr) {
     return q;
 }
 
-b3Transform b3RecR_TRANSFORM(b3RecReader *rdr) {
-    b3Transform t;
+vec.transform b3RecR_TRANSFORM(b3RecReader *rdr) {
+    vec.transform t;
     t.p = b3RecR_VEC3(rdr);
     t.q = b3RecR_QUAT(rdr);
     return t;
@@ -401,8 +403,8 @@ b3WorldTransform b3RecR_WORLDXF(b3RecReader *rdr) {
     return t;
 }
 
-b3Matrix3 b3RecR_MATRIX3(b3RecReader *rdr) {
-    b3Matrix3 m;
+vec.mat3 b3RecR_MATRIX3(b3RecReader *rdr) {
+    vec.mat3 m;
     m[0] = b3RecR_VEC3(rdr);
     m[1] = b3RecR_VEC3(rdr);
     m[2] = b3RecR_VEC3(rdr);
@@ -460,7 +462,7 @@ b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr) {
     if (count > B3_MAX_SHAPE_CAST_POINTS)
         count = B3_MAX_SHAPE_CAST_POINTS;
     if (count > 0 &&
-         rec_reserve_scratch(rdr, (void **)&rdr.proxyScratch, &rdr.proxyScratchCap, count, (int)sizeof(b3Vec3))) {
+         rec_reserve_scratch(rdr, (void **)&rdr.proxyScratch, &rdr.proxyScratchCap, count, (int)sizeof(vec.vec3))) {
         for (int i = 0; i < count; ++i) {
             rdr.proxyScratch[i] = b3RecR_VEC3(rdr);
         }
@@ -1844,7 +1846,7 @@ static bool rec_f32_differs(float a, float b) {
     return ua != ub;
 }
 
-static bool rec_vec3_differs(b3Vec3 a, b3Vec3 b) {
+static bool rec_vec3_differs(vec.vec3 a, vec.vec3 b) {
     return rec_f32_differs(a.x, b.x) || rec_f32_differs(a.y, b.y) || rec_f32_differs(a.z, b.z);
 }
 
@@ -1876,7 +1878,7 @@ static bool rec_replay_mover_filter_trampoline(b3ShapeId id, void *ctx) {
     return rec_replay_overlap_trampoline(id, ctx);
 }
 
-static float rec_replay_cast_trampoline(b3ShapeId id, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId,
+static float rec_replay_cast_trampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId,
                                         int triangleIndex, int childIndex, void *ctx) {
     b3RecReplayQueryCtx *rc = ctx;
     if (rc.cursor >= rc.count) {
@@ -1887,7 +1889,7 @@ static float rec_replay_cast_trampoline(b3ShapeId id, b3Pos point, b3Vec3 normal
     // Positions compared through a full-width delta, truncating both sides would pass vacuously far
     // from the origin.
     if (id.index1 != h.id.index1 || id.generation != h.id.generation ||
-         rec_vec3_differs(b3SubPos(point, h.point), b3Vec3_zero) || rec_vec3_differs(normal, h.normal) ||
+         rec_vec3_differs(b3SubPos(point, h.point), (vec.vec3){0, 0, 0}) || rec_vec3_differs(normal, h.normal) ||
          rec_f32_differs(fraction, h.fraction) || userMaterialId != h.userMaterialId || triangleIndex != h.triangleIndex ||
          childIndex != h.childIndex) {
         rc.rdr.diverged = true;
@@ -1946,7 +1948,7 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
 
     // Shape points relative to the origin, plus the fattening radius. A ray has no shape, so it falls
     // through to a single point at the origin.
-    b3Vec3 local[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 local[B3_MAX_SHAPE_CAST_POINTS];
     int count = 0;
     float radius = 0.0f;
     switch (q.kind) {
@@ -1971,14 +1973,14 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
             break;
     }
     if (count == 0) {
-        local[0] = b3Vec3_zero;
+        local[0] = (vec.vec3){0, 0, 0};
         count = 1;
     }
 
     // Sweep each point across the translation. A non-cast query has zero translation, so both ends
     // coincide and the duplicates fold away.
     b3Pos end = b3OffsetPos(q.origin, q.translation);
-    b3Vec3 world[2 * B3_MAX_SHAPE_CAST_POINTS] = {0};
+    vec.vec3 world[2 * B3_MAX_SHAPE_CAST_POINTS] = {0};
     int n = 0;
     for (int i = 0; i < count; ++i) {
         world[n++] = b3ToVec3(b3OffsetPos(q.origin, local[i]));
@@ -2108,7 +2110,7 @@ void b3RecDispatch_QueryCastRayClosest(const b3RecArgs_QueryCastRayClosest *a, b
     if (got.hit != rec.hit ||
          (got.hit &&
            (got.shapeId.index1 != recId.index1 || got.shapeId.generation != recId.generation ||
-             rec_vec3_differs(b3SubPos(got.point, rec.point), b3Vec3_zero) || rec_vec3_differs(got.normal, rec.normal) ||
+             rec_vec3_differs(b3SubPos(got.point, rec.point), (vec.vec3){0, 0, 0}) || rec_vec3_differs(got.normal, rec.normal) ||
              rec_f32_differs(got.fraction, rec.fraction) || got.userMaterialId != rec.userMaterialId))) {
         rdr.diverged = true;
     }
@@ -2687,7 +2689,7 @@ static b3WorldId rec_player_create_world(const b3RecPlayer *player) {
     worldDef.userDebugShapeContext = player.debugShapeContext;
     // Carry the requested worker count so a rebuild on Restart or backward seek keeps the same
     // graph partitioning. Replaying at a different count than recorded is a determinism check.
-    worldDef.workerCount = b3MaxInt(1, player.recordedWorkerCount);
+    worldDef.workerCount = math.max(1, player.recordedWorkerCount);
     return b3CreateWorld(&worldDef);
 }
 
@@ -2846,7 +2848,7 @@ void b3DestroyPlayer(b3RecPlayer *player) {
         b3Free(player.rdr.matScratch, (size_t)player.rdr.matScratchCap * sizeof(b3SurfaceMaterial));
     }
     if (player.rdr.proxyScratch != NULL) {
-        b3Free(player.rdr.proxyScratch, (size_t)player.rdr.proxyScratchCap * sizeof(b3Vec3));
+        b3Free(player.rdr.proxyScratch, (size_t)player.rdr.proxyScratchCap * sizeof(vec.vec3));
     }
     if (player.rdr.hits != NULL) {
         b3Free(player.rdr.hits, (size_t)player.rdr.hitCap * sizeof(b3RecRecordedHit));
@@ -3263,7 +3265,7 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
                         draw.DrawPointFcn(h.point, 4.0f, rec_query_sel_color(selected, b3_colorYellow), draw.context);
                     }
                     if (draw.DrawSegmentFcn) {
-                        draw.DrawSegmentFcn(h.point, b3OffsetPos(h.point, b3MulSV(0.2f, h.normal)),
+                        draw.DrawSegmentFcn(h.point, b3OffsetPos(h.point, 0.2f * h.normal),
                                               rec_query_sel_color(selected, b3_colorYellowGreen), draw.context);
                     }
                 }
@@ -3282,11 +3284,11 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
                         draw.DrawPointFcn(h.point, 4.0f, rec_query_sel_color(selected, b3_colorSkyBlue), draw.context);
                     }
                     if (draw.DrawSegmentFcn) {
-                        draw.DrawSegmentFcn(h.point, b3OffsetPos(h.point, b3MulSV(0.2f, h.normal)),
+                        draw.DrawSegmentFcn(h.point, b3OffsetPos(h.point, 0.2f * h.normal),
                                               rec_query_sel_color(selected, b3_colorLightSkyBlue), draw.context);
                     }
                     if (draw.DrawSphereFcn) {
-                        b3Pos p = b3OffsetPos(q.origin, b3MulSV(h.fraction, q.translation));
+                        b3Pos p = b3OffsetPos(q.origin, h.fraction * q.translation);
                         rec_draw_proxy(draw, p, q, rec_query_sel_color(selected, b3_colorSkyBlue));
                     }
                 }
@@ -3300,7 +3302,7 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
                     draw.DrawCapsuleFcn(c1, c2, q.mover.radius, rec_query_sel_color(selected, cv), 0.6f, draw.context);
 
                     if (q.castFraction > 0.01f) {
-                        b3Vec3 d = b3MulSV(q.castFraction, q.translation);
+                        vec.vec3 d = q.castFraction * q.translation;
                         c1 = b3OffsetPos(c1, d);
                         c2 = b3OffsetPos(c2, d);
                         draw.DrawCapsuleFcn(c1, c2, q.mover.radius, cv, 0.3f, draw.context);
@@ -3321,7 +3323,7 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
                     const b3RecRecordedHit *h = &player.frameHits[hi];
                     b3Pos point = b3OffsetPos(q.origin, h.plane.point);
                     if (draw.DrawSegmentFcn) {
-                        draw.DrawSegmentFcn(point, b3OffsetPos(point, b3MulSV(0.2f, h.plane.plane.normal)),
+                        draw.DrawSegmentFcn(point, b3OffsetPos(point, 0.2f * h.plane.plane.normal),
                                               rec_query_sel_color(selected, b3_colorOrange), draw.context);
                     }
                 }
@@ -3373,8 +3375,8 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
                 // Sit the label just past the center2 end cap, which for an upright mover is above it.
                 b3Pos c1 = b3OffsetPos(q.origin, q.mover.center1);
                 b3Pos c2 = b3OffsetPos(q.origin, q.mover.center2);
-                b3Vec3 dir = b3Normalize(b3SubPos(c2, c1));
-                labelPos = b3OffsetPos(c2, b3MulSV(1.25f * q.mover.radius, dir));
+                vec.vec3 dir = vec.normalize(b3SubPos(c2, c1));
+                labelPos = b3OffsetPos(c2, 1.25f * q.mover.radius * dir);
             }
             draw.DrawStringFcn(labelPos, label, b3_colorWhite, draw.context);
         }

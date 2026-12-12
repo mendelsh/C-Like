@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 
@@ -14,7 +16,7 @@
 // --- from src/aabb.h: its types, inline functions and macros ---
 
 // Ray cast an AABB. This is a custom function used by height fields.
-bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *max_fraction);
+bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float *max_fraction);
 
 // Get the surface area (perimeter)
 inline float b3Perimeter(b3AABB a) {
@@ -69,8 +71,8 @@ inline bool b3OverlapAABBs(b3AABB a, b3AABB b) {
 }
 #endif
 
-inline b3Vec3 b3FarthestPointOnAABB(b3AABB b, b3Vec3 p) {
-    return (b3Vec3){
+inline vec.vec3 b3FarthestPointOnAABB(b3AABB b, vec.vec3 p) {
+    return (vec.vec3){
         (p.x - b.lo.x) > (b.hi.x - p.x) ? b.lo.x : b.hi.x,
         (p.y - b.lo.y) > (b.hi.y - p.y) ? b.lo.y : b.hi.y,
         (p.z - b.lo.z) > (b.hi.z - p.z) ? b.lo.z : b.hi.z,
@@ -82,10 +84,10 @@ inline b3Vec3 b3FarthestPointOnAABB(b3AABB b, b3Vec3 p) {
 // Similar to Real-time Collision Detection, p179.
 // todo try
 // https://www.scratchapixel.com/lessons/3d-basic-rendering/minimal-ray-tracer-rendering-simple-shapes/ray-box-intersection.html
-bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *max_fraction) {
+bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float *max_fraction) {
     // Ray direction and length
-    b3Vec3 d = b3Sub(p2, p1);
-    float rayLength = b3Length(d);
+    vec.vec3 d = p2 - p1;
+    float rayLength = vec.length(d);
 
     // Handle degenerate ray
     if (rayLength < FLT_EPSILON) {
@@ -100,7 +102,7 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
         return false;
     }
 
-    b3Vec3 rayDir = b3MulSV(1.0f / rayLength, d);
+    vec.vec3 rayDir = 1.0f / rayLength * d;
 
     // Slab method for ray-AABB intersection
     float tMin = 0.0f;
@@ -113,7 +115,7 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
         float boxMin = a.lo.x;
         float boxMax = a.hi.x;
 
-        if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
+        if (math.abs(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
             if (rayStart < boxMin || rayStart > boxMax) {
                 return false;
@@ -131,8 +133,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
             }
 
             // Update intersection interval
-            tMin = b3MaxFloat(tMin, t1);
-            tMax = b3MinFloat(tMax, t2);
+            tMin = math.max(tMin, t1);
+            tMax = math.min(tMax, t2);
 
             // Check for no intersection
             if (tMin > tMax) {
@@ -148,7 +150,7 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
         float boxMin = a.lo.y;
         float boxMax = a.hi.y;
 
-        if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
+        if (math.abs(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
             if (rayStart < boxMin || rayStart > boxMax) {
                 return false;
@@ -166,8 +168,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
             }
 
             // Update intersection interval
-            tMin = b3MaxFloat(tMin, t1);
-            tMax = b3MinFloat(tMax, t2);
+            tMin = math.max(tMin, t1);
+            tMax = math.min(tMax, t2);
 
             // Check for no intersection
             if (tMin > tMax) {
@@ -183,7 +185,7 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
         float boxMin = a.lo.z;
         float boxMax = a.hi.z;
 
-        if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
+        if (math.abs(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
             if (rayStart < boxMin || rayStart > boxMax) {
                 return false;
@@ -201,8 +203,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
             }
 
             // Update intersection interval
-            tMin = b3MaxFloat(tMin, t1);
-            tMax = b3MinFloat(tMax, t2);
+            tMin = math.max(tMin, t1);
+            tMax = math.min(tMax, t2);
 
             // Check for no intersection
             if (tMin > tMax) {

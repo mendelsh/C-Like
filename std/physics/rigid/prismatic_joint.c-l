@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 // Linear constraint (point-to-line)
@@ -78,8 +80,8 @@ void b3PrismaticJoint_SetLimits(b3JointId jointId, float lower, float upper) {
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, PrismaticJointSetLimits, jointId, lower, upper);
-    float lowerAngle = b3MinFloat(lower, upper);
-    float upperAngle = b3MaxFloat(lower, upper);
+    float lowerAngle = math.min(lower, upper);
+    float upperAngle = math.max(lower, upper);
 
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
     base.prismaticJoint.lowerTranslation = lowerAngle;
@@ -92,13 +94,13 @@ float b3PrismaticJoint_GetTranslation(b3JointId jointId) {
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
     b3WorldTransform transformB = b3GetBodyTransform(world, base.bodyIdB);
 
-    b3Vec3 jointAxis = b3RotateVector(base.localFrameA.q, b3Vec3_axisX);
-    jointAxis = b3RotateVector(transformA.q, jointAxis);
+    vec.vec3 jointAxis = vec.quat_rotate(base.localFrameA.q, (vec.vec3){1, 0, 0});
+    jointAxis = vec.quat_rotate(transformA.q, jointAxis);
 
-    b3Vec3 anchorA = b3RotateVector(transformA.q, base.localFrameA.p);
-    b3Vec3 anchorB = b3RotateVector(transformB.q, base.localFrameB.p);
-    b3Vec3 d = b3Add(b3SubPos(transformB.p, transformA.p), b3Sub(anchorB, anchorA));
-    float translation = b3Dot(d, jointAxis);
+    vec.vec3 anchorA = vec.quat_rotate(transformA.q, base.localFrameA.p);
+    vec.vec3 anchorB = vec.quat_rotate(transformB.q, base.localFrameB.p);
+    vec.vec3 d = b3SubPos(transformB.p, transformA.p) + (anchorB - anchorA);
+    float translation = d @ jointAxis;
     return translation;
 }
 
@@ -219,52 +221,52 @@ float b3PrismaticJoint_GetSpeed(b3JointId jointId) {
     b3BodyState *stateA = b3GetBodyState(world, bodyA);
     b3BodyState *stateB = b3GetBodyState(world, bodyB);
 
-    b3Quat qA = bodySimA.transform.q;
-    b3Quat qB = bodySimB.transform.q;
+    vec.quat qA = bodySimA.transform.q;
+    vec.quat qB = bodySimB.transform.q;
 
-    b3Vec3 axisA = b3RotateVector(qA, b3RotateVector(base.localFrameA.q, b3Vec3_axisX));
-    b3Vec3 rA = b3RotateVector(qA, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    b3Vec3 rB = b3RotateVector(qB, b3Sub(base.localFrameB.p, bodySimB.localCenter));
+    vec.vec3 axisA = vec.quat_rotate(qA, vec.quat_rotate(base.localFrameA.q, (vec.vec3){1, 0, 0}));
+    vec.vec3 rA = vec.quat_rotate(qA, base.localFrameA.p - bodySimA.localCenter);
+    vec.vec3 rB = vec.quat_rotate(qB, base.localFrameB.p - bodySimB.localCenter);
 
     // Difference the centers in double so the speed stays exact far from the origin.
-    b3Vec3 d = b3Add(b3SubPos(bodySimB.center, bodySimA.center), b3Sub(rB, rA));
+    vec.vec3 d = b3SubPos(bodySimB.center, bodySimA.center) + (rB - rA);
 
-    b3Vec3 vA = stateA ? stateA.linearVelocity : b3Vec3_zero;
-    b3Vec3 vB = stateB ? stateB.linearVelocity : b3Vec3_zero;
-    b3Vec3 wA = stateA ? stateA.angularVelocity : b3Vec3_zero;
-    b3Vec3 wB = stateB ? stateB.angularVelocity : b3Vec3_zero;
+    vec.vec3 vA = stateA ? stateA.linearVelocity : (vec.vec3){0, 0, 0};
+    vec.vec3 vB = stateB ? stateB.linearVelocity : (vec.vec3){0, 0, 0};
+    vec.vec3 wA = stateA ? stateA.angularVelocity : (vec.vec3){0, 0, 0};
+    vec.vec3 wB = stateB ? stateB.angularVelocity : (vec.vec3){0, 0, 0};
 
-    b3Vec3 vRel = b3Sub(b3Add(vB, b3Cross(wB, rB)), b3Add(vA, b3Cross(wA, rA)));
+    vec.vec3 vRel = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rA));
 
     // The axis moves with body A, so account for its rotation.
-    float speed = b3Dot(d, b3Cross(wA, axisA)) + b3Dot(axisA, vRel);
+    float speed = d @ vec.cross(wA, axisA) + axisA @ vRel;
     return speed;
 }
 
-b3Vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base) {
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
     b3PrismaticJoint *joint = &base.prismaticJoint;
 
     // impulse in joint space
-    b3Vec3 impulse = {
+    vec.vec3 impulse = {
         joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse + joint.springImpulse,
         joint.perpImpulse.x,
         joint.perpImpulse.y,
     };
 
     // convert impulse to force
-    b3Vec3 force = b3MulSV(world.inv_h, impulse);
+    vec.vec3 force = world.inv_h * impulse;
 
     // convert to body space
-    force = b3RotateVector(base.localFrameA.q, force);
+    force = vec.quat_rotate(base.localFrameA.q, force);
 
     // convert to world space
-    force = b3RotateVector(transformA.q, force);
+    force = vec.quat_rotate(transformA.q, force);
     return force;
 }
 
-b3Vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base) {
-    return b3MulSV(world.inv_h, base.prismaticJoint.angularImpulse);
+vec.vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base) {
+    return world.inv_h * base.prismaticJoint.angularImpulse;
 }
 
 void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
@@ -290,7 +292,7 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     base.invIA = bodySimA.invInertiaWorld;
     base.invIB = bodySimB.invInertiaWorld;
 
-    b3Matrix3 invInertiaSum = b3AddMM(base.invIA, base.invIB);
+    vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3PrismaticJoint *joint = &base.prismaticJoint;
@@ -298,16 +300,16 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
-    joint.frameA.q = b3MulQuat(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = b3RotateVector(bodySimA.transform.q, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    joint.frameB.q = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = b3RotateVector(bodySimB.transform.q, b3Sub(base.localFrameB.p, bodySimB.localCenter));
+    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
+    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
+    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
 
     joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
     joint.rotationMass = b3InvertMatrix(invInertiaSum);
 
     // Initial joint axes in world space
-    b3Matrix3 matrixA = b3MakeMatrixFromQuat(joint.frameA.q);
+    vec.mat3 matrixA = vec.quat_mat3(joint.frameA.q);
     joint.jointAxis = matrixA[0];
     joint.perpAxisY = matrixA[1];
     joint.perpAxisZ = matrixA[2];
@@ -316,13 +318,13 @@ void b3PreparePrismaticJoint(b3JointSim *base, b3StepContext *context) {
 
     if (context.enableWarmStarting == false) {
         joint.perpImpulse = (b3Vec2){ 0.0f, 0.0f };
-        joint.angularImpulse = (b3Vec3){ 0.0f, 0.0f, 0.0f };
+        joint.angularImpulse = (vec.vec3){ 0.0f, 0.0f, 0.0f };
         joint.motorImpulse = 0.0f;
         joint.springImpulse = 0.0f;
         joint.lowerImpulse = 0.0f;
         joint.upperImpulse = 0.0f;
     } else if (base.fixedRotation) {
-        joint.angularImpulse = b3Vec3_zero;
+        joint.angularImpulse = (vec.vec3){0, 0, 0};
     }
 }
 
@@ -331,8 +333,8 @@ void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -344,35 +346,35 @@ void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
 
     // todo make this code and the wheel joint more similar
 
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
-    b3Vec3 d = b3Add(b3Add(b3Sub(stateB.deltaPosition, stateA.deltaPosition), joint.deltaCenter), b3Sub(rB, rA));
-    b3Vec3 jointAxis = b3RotateVector(stateA.deltaRotation, joint.jointAxis);
-    b3Vec3 sAx = b3Cross(b3Add(rA, d), jointAxis);
-    b3Vec3 sBx = b3Cross(rB, jointAxis);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 d = stateB.deltaPosition - stateA.deltaPosition + joint.deltaCenter + (rB - rA);
+    vec.vec3 jointAxis = vec.quat_rotate(stateA.deltaRotation, joint.jointAxis);
+    vec.vec3 sAx = vec.cross(rA + d, jointAxis);
+    vec.vec3 sBx = vec.cross(rB, jointAxis);
 
-    b3Vec3 perpY = b3RotateVector(stateA.deltaRotation, joint.perpAxisY);
-    b3Vec3 perpZ = b3RotateVector(stateA.deltaRotation, joint.perpAxisZ);
-    b3Vec3 sAy = b3Cross(b3Add(rA, d), perpY);
-    b3Vec3 sBy = b3Cross(rB, perpY);
-    b3Vec3 sAz = b3Cross(b3Add(rA, d), perpZ);
-    b3Vec3 sBz = b3Cross(rB, perpZ);
+    vec.vec3 perpY = vec.quat_rotate(stateA.deltaRotation, joint.perpAxisY);
+    vec.vec3 perpZ = vec.quat_rotate(stateA.deltaRotation, joint.perpAxisZ);
+    vec.vec3 sAy = vec.cross(rA + d, perpY);
+    vec.vec3 sBy = vec.cross(rB, perpY);
+    vec.vec3 sAz = vec.cross(rA + d, perpZ);
+    vec.vec3 sBz = vec.cross(rB, perpZ);
 
     float axialImpulse = joint.springImpulse + joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse;
     b3Vec2 perpImpulse = joint.perpImpulse;
 
-    b3Vec3 P = b3Blend3(axialImpulse, jointAxis, perpImpulse.x, perpY, perpImpulse.y, perpZ);
-    b3Vec3 LA = b3Add(b3Blend3(axialImpulse, sAx, perpImpulse.x, sAy, perpImpulse.y, sAz), joint.angularImpulse);
-    b3Vec3 LB = b3Add(b3Blend3(axialImpulse, sBx, perpImpulse.x, sBy, perpImpulse.y, sBz), joint.angularImpulse);
+    vec.vec3 P = b3Blend3(axialImpulse, jointAxis, perpImpulse.x, perpY, perpImpulse.y, perpZ);
+    vec.vec3 LA = b3Blend3(axialImpulse, sAx, perpImpulse.x, sAy, perpImpulse.y, sAz) + joint.angularImpulse;
+    vec.vec3 LB = b3Blend3(axialImpulse, sBx, perpImpulse.x, sBy, perpImpulse.y, sBz) + joint.angularImpulse;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
-    vA = b3MulSub(vA, mA, P);
-    wA = b3Sub(wA, b3MulMV(iA, LA));
-    vB = b3MulAdd(vB, mB, P);
-    wB = b3Add(wB, b3MulMV(iB, LB));
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
+    vA = vA - mA * P;
+    wA = wA - iA @ LA;
+    vB = vB + mB * P;
+    wB = wB + iB @ LB;
 
     if (stateA.flags & b3_dynamicFlag) {
         stateA.linearVelocity = vA;
@@ -388,8 +390,8 @@ void b3WarmStartPrismaticJoint(b3JointSim *base, b3StepContext *context) {
 void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -398,27 +400,27 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
     bool fixedRotation = base.fixedRotation;
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
 
-    b3Vec3 dcA = stateA.deltaPosition;
-    b3Vec3 dcB = stateB.deltaPosition;
-    b3Vec3 d = b3Add(b3Add(b3Sub(dcB, dcA), joint.deltaCenter), b3Sub(rB, rA));
+    vec.vec3 dcA = stateA.deltaPosition;
+    vec.vec3 dcB = stateB.deltaPosition;
+    vec.vec3 d = dcB - dcA + joint.deltaCenter + (rB - rA);
 
-    b3Vec3 jointAxis = b3RotateVector(stateA.deltaRotation, joint.jointAxis);
-    b3Vec3 sAx = b3Cross(b3Add(rA, d), jointAxis);
-    b3Vec3 sBx = b3Cross(rB, jointAxis);
-    float jointTranslation = b3Dot(d, jointAxis);
+    vec.vec3 jointAxis = vec.quat_rotate(stateA.deltaRotation, joint.jointAxis);
+    vec.vec3 sAx = vec.cross(rA + d, jointAxis);
+    vec.vec3 sBx = vec.cross(rB, jointAxis);
+    float jointTranslation = d @ jointAxis;
     float targetTranslation = joint.targetTranslation;
 
     // The axial effective mass must be fresh to avoid divergence when the joint is stressed
-    float ka = mA + mB + b3Dot(sAx, b3MulMV(iA, sAx)) + b3Dot(sBx, b3MulMV(iB, sBx));
+    float ka = mA + mB + sAx @ (iA @ sAx) + sBx @ (iB @ sBx);
     float axialMass = ka > 0.0f ? 1.0f / ka : 0.0f;
 
     // Solve spring
@@ -430,24 +432,24 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
         float massScale = joint.springSoftness.massScale;
         float impulseScale = joint.springSoftness.impulseScale;
 
-        b3Vec3 vRel = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, b3Add(rA, d)));
-        float cdot = b3Dot(vRel, jointAxis);
+        vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
+        float cdot = vRel @ jointAxis;
         float deltaImpulse = -massScale * axialMass * (cdot + bias) - impulseScale * joint.springImpulse;
         joint.springImpulse += deltaImpulse;
 
-        b3Vec3 P = b3MulSV(deltaImpulse, jointAxis);
-        b3Vec3 LA = b3MulSV(deltaImpulse, sAx);
-        b3Vec3 LB = b3MulSV(deltaImpulse, sBx);
+        vec.vec3 P = deltaImpulse * jointAxis;
+        vec.vec3 LA = deltaImpulse * sAx;
+        vec.vec3 LB = deltaImpulse * sBx;
 
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, LA));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, LB));
+        vA = vA - mA * P;
+        wA = wA - iA @ LA;
+        vB = vB + mB * P;
+        wB = wB + iB @ LB;
     }
 
     if (joint.enableMotor) {
-        b3Vec3 vRel = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, b3Add(rA, d)));
-        float cdot = b3Dot(vRel, jointAxis) - joint.motorSpeed;
+        vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
+        float cdot = vRel @ jointAxis - joint.motorSpeed;
 
         float deltaImpulse = -axialMass * cdot;
         float newImpulse = joint.motorImpulse + deltaImpulse;
@@ -456,14 +458,14 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
         deltaImpulse = newImpulse - joint.motorImpulse;
         joint.motorImpulse = newImpulse;
 
-        b3Vec3 P = b3MulSV(deltaImpulse, jointAxis);
-        b3Vec3 LA = b3MulSV(deltaImpulse, sAx);
-        b3Vec3 LB = b3MulSV(deltaImpulse, sBx);
+        vec.vec3 P = deltaImpulse * jointAxis;
+        vec.vec3 LA = deltaImpulse * sAx;
+        vec.vec3 LB = deltaImpulse * sBx;
 
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, LA));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, LB));
+        vA = vA - mA * P;
+        wA = wA - iA @ LA;
+        vB = vB + mB * P;
+        wB = wB + iB @ LB;
     }
 
     if (joint.enableLimit) {
@@ -486,21 +488,21 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
                     impulseScale = base.constraintSoftness.impulseScale;
                 }
 
-                b3Vec3 vRel = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, b3Add(rA, d)));
-                float cdot = b3Dot(vRel, jointAxis);
+                vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
+                float cdot = vRel @ jointAxis;
                 float oldImpulse = joint.lowerImpulse;
                 float deltaImpulse = -massScale * axialMass * (cdot + bias) - impulseScale * oldImpulse;
-                joint.lowerImpulse = b3MaxFloat(oldImpulse + deltaImpulse, 0.0f);
+                joint.lowerImpulse = math.max(oldImpulse + deltaImpulse, 0.0f);
                 deltaImpulse = joint.lowerImpulse - oldImpulse;
 
-                b3Vec3 P = b3MulSV(deltaImpulse, jointAxis);
-                b3Vec3 LA = b3MulSV(deltaImpulse, sAx);
-                b3Vec3 LB = b3MulSV(deltaImpulse, sBx);
+                vec.vec3 P = deltaImpulse * jointAxis;
+                vec.vec3 LA = deltaImpulse * sAx;
+                vec.vec3 LB = deltaImpulse * sBx;
 
-                vA = b3MulSub(vA, mA, P);
-                wA = b3Sub(wA, b3MulMV(iA, LA));
-                vB = b3MulAdd(vB, mB, P);
-                wB = b3Add(wB, b3MulMV(iB, LB));
+                vA = vA - mA * P;
+                wA = wA - iA @ LA;
+                vB = vB + mB * P;
+                wB = wB + iB @ LB;
             } else {
                 joint.lowerImpulse = 0.0f;
             }
@@ -524,22 +526,22 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
                 }
 
                 // sign flipped on Cdot
-                b3Vec3 vRel = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, b3Add(rA, d)));
-                float cdot = -b3Dot(vRel, jointAxis);
+                vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
+                float cdot = -(vRel @ jointAxis);
                 float oldImpulse = joint.upperImpulse;
                 float deltaImpulse = -massScale * axialMass * (cdot + bias) - impulseScale * oldImpulse;
-                joint.upperImpulse = b3MaxFloat(oldImpulse + deltaImpulse, 0.0f);
+                joint.upperImpulse = math.max(oldImpulse + deltaImpulse, 0.0f);
 
                 // sign flipped on applied impulse
                 float negDeltaImpulse = oldImpulse - joint.upperImpulse;
-                b3Vec3 P = b3MulSV(negDeltaImpulse, jointAxis);
-                b3Vec3 LA = b3MulSV(negDeltaImpulse, sAx);
-                b3Vec3 LB = b3MulSV(negDeltaImpulse, sBx);
+                vec.vec3 P = negDeltaImpulse * jointAxis;
+                vec.vec3 LA = negDeltaImpulse * sAx;
+                vec.vec3 LB = negDeltaImpulse * sBx;
 
-                vA = b3MulSub(vA, mA, P);
-                wA = b3Sub(wA, b3MulMV(iA, LA));
-                vB = b3MulAdd(vB, mB, P);
-                wB = b3Add(wB, b3MulMV(iB, LB));
+                vA = vA - mA * P;
+                wA = wA - iA @ LA;
+                vB = vB + mB * P;
+                wB = wB + iB @ LB;
             } else {
                 joint.upperImpulse = 0.0f;
             }
@@ -548,62 +550,60 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
 
     // Rotation constraint
     if (fixedRotation == false) {
-        b3Vec3 bias = { 0.0f, 0.0f, 0.0f };
+        vec.vec3 bias = { 0.0f, 0.0f, 0.0f };
         float massScale = 1.0f;
         float impulseScale = 0.0f;
 
         if (useBias) {
-            b3Quat quatA = b3MulQuat(stateA.deltaRotation, joint.frameA.q);
-            b3Quat quatB = b3MulQuat(stateB.deltaRotation, joint.frameB.q);
+            vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
+            vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
 
-            b3Quat relQ = b3InvMulQuat(quatA, quatB);
-            b3Quat targetQuat = b3Quat_identity;
-            b3Vec3 deltaRotation = b3DeltaQuatToRotation(relQ, targetQuat);
-            b3Vec3 cv = b3Neg(b3RotateVector(quatA, deltaRotation));
+            vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+            vec.quat targetQuat = vec.quat_identity();
+            vec.vec3 deltaRotation = b3DeltaQuatToRotation(relQ, targetQuat);
+            vec.vec3 cv = -vec.quat_rotate(quatA, deltaRotation);
 
-            bias = b3MulSV(base.constraintSoftness.biasRate, cv);
+            bias = base.constraintSoftness.biasRate * cv;
             massScale = base.constraintSoftness.massScale;
             impulseScale = base.constraintSoftness.impulseScale;
         }
 
-        b3Vec3 cdot = b3Sub(wB, wA);
-        b3Vec3 impulse = b3Sub(
-            b3MulSV(-massScale, b3MulMV(joint.rotationMass, b3Add(cdot, bias))),
-            b3MulSV(impulseScale, joint.angularImpulse));
-        joint.angularImpulse = b3Add(joint.angularImpulse, impulse);
+        vec.vec3 cdot = wB - wA;
+        vec.vec3 impulse = -massScale * (joint.rotationMass @ (cdot + bias)) - impulseScale * joint.angularImpulse;
+        joint.angularImpulse = joint.angularImpulse + impulse;
 
-        wA = b3Sub(wA, b3MulMV(iA, impulse));
-        wB = b3Add(wB, b3MulMV(iB, impulse));
+        wA = wA - iA @ impulse;
+        wB = wB + iB @ impulse;
     }
 
     // Solve point-to-line constraint
     {
-        b3Vec3 perpY = b3RotateVector(stateA.deltaRotation, joint.perpAxisY);
-        b3Vec3 perpZ = b3RotateVector(stateA.deltaRotation, joint.perpAxisZ);
+        vec.vec3 perpY = vec.quat_rotate(stateA.deltaRotation, joint.perpAxisY);
+        vec.vec3 perpZ = vec.quat_rotate(stateA.deltaRotation, joint.perpAxisZ);
 
         b3Vec2 bias = { 0.0f, 0.0f };
         float massScale = 1.0f;
         float impulseScale = 0.0f;
         if (useBias) {
-            b3Vec2 cv = { b3Dot(perpY, d), b3Dot(perpZ, d) };
+            b3Vec2 cv = { perpY @ d, perpZ @ d };
             bias = b3MulSV2(base.constraintSoftness.biasRate, cv);
             massScale = base.constraintSoftness.massScale;
             impulseScale = base.constraintSoftness.impulseScale;
         }
 
-        b3Vec3 vRel = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, b3Add(rA, d)));
-        b3Vec2 cdot = { b3Dot(perpY, vRel), b3Dot(perpZ, vRel) };
+        vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
+        b3Vec2 cdot = { perpY @ vRel, perpZ @ vRel };
 
         // K = [(1/mA + 1/mB) * eye(2) - skew(rA) * invIA * skew(rA) - skew(rB) * invIB * skew(rB)]
         // Jx = [-perpX, -cross(d + rA, perpX), perpX, cross(rB, perpX)]
-        b3Vec3 sAy = b3Cross(b3Add(rA, d), perpY);
-        b3Vec3 sBy = b3Cross(rB, perpY);
-        b3Vec3 sAz = b3Cross(b3Add(rA, d), perpZ);
-        b3Vec3 sBz = b3Cross(rB, perpZ);
+        vec.vec3 sAy = vec.cross(rA + d, perpY);
+        vec.vec3 sBy = vec.cross(rB, perpY);
+        vec.vec3 sAz = vec.cross(rA + d, perpZ);
+        vec.vec3 sBz = vec.cross(rB, perpZ);
 
-        float kyy = mA + mB + b3Dot(sAy, b3MulMV(iA, sAy)) + b3Dot(sBy, b3MulMV(iB, sBy));
-        float kyz = b3Dot(sAy, b3MulMV(iA, sAz)) + b3Dot(sBy, b3MulMV(iB, sBz));
-        float kzz = mA + mB + b3Dot(sAz, b3MulMV(iA, sAz)) + b3Dot(sBz, b3MulMV(iB, sBz));
+        float kyy = mA + mB + sAy @ (iA @ sAy) + sBy @ (iB @ sBy);
+        float kyz = sAy @ (iA @ sAz) + sBy @ (iB @ sBz);
+        float kzz = mA + mB + sAz @ (iA @ sAz) + sBz @ (iB @ sBz);
 
         b3Matrix2 K = { { kyy, kyz }, { kyz, kzz } };
 
@@ -612,12 +612,12 @@ void b3SolvePrismaticJoint(b3JointSim *base, b3StepContext *context, bool useBia
         b3Vec2 deltaImpulse = b3Sub2(b3MulSV2(-massScale, sol), b3MulSV2(impulseScale, oldImpulse));
         joint.perpImpulse = b3Add2(oldImpulse, deltaImpulse);
 
-        b3Vec3 P = b3Blend2(deltaImpulse.x, perpY, deltaImpulse.y, perpZ);
+        vec.vec3 P = deltaImpulse.x * perpY + deltaImpulse.y * perpZ;
 
-        vA = b3MulSub(vA, mA, P);
-        wA = b3Sub(wA, b3MulMV(iA, b3Blend2(deltaImpulse.x, sAy, deltaImpulse.y, sAz)));
-        vB = b3MulAdd(vB, mB, P);
-        wB = b3Add(wB, b3MulMV(iB, b3Blend2(deltaImpulse.x, sBy, deltaImpulse.y, sBz)));
+        vA = vA - mA * P;
+        wA = wA - iA @ (deltaImpulse.x * sAy + deltaImpulse.y * sAz);
+        vB = vB + mB * P;
+        wB = wB + iB @ (deltaImpulse.x * sBy + deltaImpulse.y * sBz);
     }
 
     B3_ASSERT(b3IsValidVec3(vA));
@@ -640,25 +640,25 @@ void b3DrawPrismaticJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform 
     b3WorldTransform frameA = b3MulWorldTransforms(transformA, base.localFrameA);
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
 
-    b3Matrix3 R = b3MakeMatrixFromQuat(frameA.q);
-    b3Vec3 axis = R[0];
-    b3Vec3 perpY = R[1];
-    b3Vec3 perpZ = R[2];
+    vec.mat3 R = vec.quat_mat3(frameA.q);
+    vec.vec3 axis = R[0];
+    vec.vec3 perpY = R[1];
+    vec.vec3 perpZ = R[2];
 
     float s = 0.2f * scale;
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, b3MulSV(s, perpY)), b3_colorGreen, draw.context);
-    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, b3MulSV(s, perpZ)), b3_colorBlue, draw.context);
+    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, s * perpY), b3_colorGreen, draw.context);
+    draw.DrawSegmentFcn(frameA.p, b3OffsetPos(frameA.p, s * perpZ), b3_colorBlue, draw.context);
 
     b3PrismaticJoint *joint = &base.prismaticJoint;
     if (joint.enableLimit) {
-        b3Pos p1 = b3OffsetPos(frameA.p, b3MulSV(joint.lowerTranslation, axis));
-        b3Pos p2 = b3OffsetPos(frameA.p, b3MulSV(joint.upperTranslation, axis));
+        b3Pos p1 = b3OffsetPos(frameA.p, joint.lowerTranslation * axis);
+        b3Pos p2 = b3OffsetPos(frameA.p, joint.upperTranslation * axis);
         draw.DrawSegmentFcn(p1, p2, b3_colorOrange, draw.context);
         draw.DrawPointFcn(p1, 10.0f, b3_colorGreen, draw.context);
         draw.DrawPointFcn(p2, 10.0f, b3_colorRed, draw.context);
     } else {
-        b3Pos p1 = b3OffsetPos(frameA.p, b3MulSV(-0.5f * scale, axis));
-        b3Pos p2 = b3OffsetPos(frameA.p, b3MulSV(0.5f * scale, axis));
+        b3Pos p1 = b3OffsetPos(frameA.p, -0.5f * scale * axis);
+        b3Pos p2 = b3OffsetPos(frameA.p, 0.5f * scale * axis);
         draw.DrawSegmentFcn(p1, p2, b3_colorOrange, draw.context);
     }
 

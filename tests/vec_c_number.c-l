@@ -1,0 +1,19 @@
+// A C library's call beside a vector (v * sqrtf(x)): clc doesn't know
+// sqrtf's type, so it takes it for a number (the C compiler checks it).
+// And _Static_assert sees the types it names: sizeof(vec.vec3), the
+// float one made (at the top and in a function).
+#import std/vec
+#include <math.h>
+#include <stdio.h>
+
+_Static_assert(sizeof(vec.vec3) == 12 && sizeof(vec.mat3) == 36, "vec3: 3 floats");
+
+int main(void) {
+    _Static_assert(sizeof(vec.transform) == 28, "a place and a turn");
+    vec.vec3 v = {3, 0, 4};
+    vec.vec3 a = v * sqrtf(4.0f);                 // 6 0 8
+    vec.vec3 b = 1.0f / sqrtf(25.0f) * v;         // 0.6 0 0.8
+    vec.vec3 c = v / fabsf(-2.0f) + v;            // 4.5 0 6
+    printf("%g %g %g / %g %g %g / %g %g %g\n", a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    return 0;
+}

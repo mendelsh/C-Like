@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space/bvh
 #import std/sort
 #import std/bits
@@ -53,24 +55,24 @@ typedef struct b3SensorQueryContext {
     b3SensorTaskContext *taskContext;
     b3Sensor *sensor;
     b3Shape *sensorShape;
-    b3Transform transform;
+    vec.transform transform;
 } b3SensorQueryContext;
 
-static bool overlap_sensor(b3Shape *sensorShape, b3Transform sensorTransform, b3Shape *visitorShape,
-                             b3Transform visitorTransform) {
+static bool overlap_sensor(b3Shape *sensorShape, vec.transform sensorTransform, b3Shape *visitorShape,
+                             vec.transform visitorTransform) {
     b3ShapeType type = sensorShape.type;
 
     b3ShapeProxy proxy = b3MakeShapeProxy(visitorShape);
 
     // Get the visitor shape in the frame of the sensor
-    b3Transform relativeTransform = b3InvMulTransforms(sensorTransform, visitorTransform);
+    vec.transform relativeTransform = vec.transform_inv_mul(sensorTransform, visitorTransform);
 
-    b3Vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
     b3ShapeProxy localProxy;
 
-    localProxy.count = b3MinInt(proxy.count, B3_MAX_SHAPE_CAST_POINTS);
+    localProxy.count = math.min(proxy.count, B3_MAX_SHAPE_CAST_POINTS);
     for (int i = 0; i < localProxy.count; ++i) {
-        localPoints[i] = b3TransformPoint(relativeTransform, proxy.points[i]);
+        localPoints[i] = vec.transform_point(relativeTransform, proxy.points[i]);
     }
 
     localProxy.points = localPoints;
@@ -78,22 +80,22 @@ static bool overlap_sensor(b3Shape *sensorShape, b3Transform sensorTransform, b3
 
     switch (type) {
         case b3_capsuleShape:
-            return b3OverlapCapsule(&sensorShape.capsule, b3Transform_identity, &localProxy);
+            return b3OverlapCapsule(&sensorShape.capsule, vec.transform_identity(), &localProxy);
 
         case b3_compoundShape:
-            return b3OverlapCompound(sensorShape.compound, b3Transform_identity, &localProxy);
+            return b3OverlapCompound(sensorShape.compound, vec.transform_identity(), &localProxy);
 
         case b3_heightShape:
-            return b3OverlapHeightField(sensorShape.heightField, b3Transform_identity, &localProxy);
+            return b3OverlapHeightField(sensorShape.heightField, vec.transform_identity(), &localProxy);
 
         case b3_hullShape:
-            return b3OverlapHull(sensorShape.hull, b3Transform_identity, &localProxy);
+            return b3OverlapHull(sensorShape.hull, vec.transform_identity(), &localProxy);
 
         case b3_meshShape:
-            return b3OverlapMesh(&sensorShape.mesh, b3Transform_identity, &localProxy);
+            return b3OverlapMesh(&sensorShape.mesh, vec.transform_identity(), &localProxy);
 
         case b3_sphereShape:
-            return b3OverlapSphere(&sensorShape.sphere, b3Transform_identity, &localProxy);
+            return b3OverlapSphere(&sensorShape.sphere, vec.transform_identity(), &localProxy);
 
         default:
             B3_ASSERT(false);
@@ -166,7 +168,7 @@ static bool sensor_query_callback(int proxyId, uint64_t userData, void *context)
         }
     }
 
-    b3Transform otherTransform = b3ToRelativeTransform(b3GetBodyTransform(world, otherShape.bodyId), b3Pos_zero);
+    vec.transform otherTransform = b3ToRelativeTransform(b3GetBodyTransform(world, otherShape.bodyId), b3Pos_zero);
 
     bool overlap = overlap_sensor(sensorShape, queryContext.transform, otherShape, otherTransform);
     if (overlap == false) {
@@ -223,7 +225,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
             continue;
         }
 
-        b3Transform transform = b3ToRelativeTransform(b3GetBodyTransformQuick(world, body), b3Pos_zero);
+        vec.transform transform = b3ToRelativeTransform(b3GetBodyTransformQuick(world, body), b3Pos_zero);
 
         b3SensorQueryContext queryContext = {
             .world = world,

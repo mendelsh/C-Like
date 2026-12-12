@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/math
 #import std/physics/space
 #import std/vec
 
@@ -46,9 +47,6 @@ typedef struct b3Vec2 {
     float y;
 } b3Vec2;
 
-/// A 3D vector.
-// A 3D vector: std/vec's vec3 (x, y, z: three floats, nothing more).
-typedef vec.vec3 b3Vec3;
 
 /// Cosine and sine pair.
 /// This uses a custom implementation designed for cross-platform determinism.
@@ -58,34 +56,21 @@ typedef struct b3CosSin {
     float sine;
 } b3CosSin;
 
-/// A quaternion.
-// A rotation: std/vec's quat (x, y, z, w: Box3D's v and s, in the same
-// order).
-typedef vec.quat b3Quat;
 
 // The quaternion of vector part v and number part s (Box3D's { v, s }).
-inline b3Quat b3QuatOf(b3Vec3 v, float s) {
-    return (b3Quat){ v.x, v.y, v.z, s };
+inline vec.quat b3QuatOf(vec.vec3 v, float s) {
+    return (vec.quat){ v.x, v.y, v.z, s };
 }
 
-/// A rigid transform.
-typedef struct b3Transform {
-    b3Vec3 p;
-    b3Quat q;
-} b3Transform;
 
 
 /// In single precision mode these types are the same.
-typedef b3Vec3 b3Pos;
+typedef vec.vec3 b3Pos;
 
 /// In single precision mode these types are the same.
-typedef b3Transform b3WorldTransform;
+typedef vec.transform b3WorldTransform;
 
 
-/// A 3x3 matrix.
-// A 3x3 matrix: std/vec's mat3, three columns (Box3D's cx, cy, cz: m[0],
-// m[1], m[2], in the same order).
-typedef vec.mat3 b3Matrix3;
 
 /// Axis aligned bounding box.
 // (std/physics/space: lo, hi)
@@ -94,60 +79,18 @@ typedef space.Box b3AABB;
 /// A plane.
 /// separation = dot(normal, point) - offset
 typedef struct b3Plane {
-    b3Vec3 normal;
+    vec.vec3 normal;
     float offset;
 } b3Plane;
 
-const b3Vec3 b3Vec3_zero = { 0.0f, 0.0f, 0.0f };
-const b3Vec3 b3Vec3_one = { 1.0f, 1.0f, 1.0f };
-const b3Vec3 b3Vec3_axisX = { 1.0f, 0.0f, 0.0f };
-const b3Vec3 b3Vec3_axisY = { 0.0f, 1.0f, 0.0f };
-const b3Vec3 b3Vec3_axisZ = { 0.0f, 0.0f, 1.0f };
-const b3Quat b3Quat_identity = { 0.0f, 0.0f, 0.0f, 1.0f };
-const b3Transform b3Transform_identity = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
-const b3Matrix3 b3Mat3_zero = {
-    { 0.0f, 0.0f, 0.0f },
-    { 0.0f, 0.0f, 0.0f },
-    { 0.0f, 0.0f, 0.0f },
-};
-const b3Matrix3 b3Mat3_identity = {
-    { 1.0f, 0.0f, 0.0f },
-    { 0.0f, 1.0f, 0.0f },
-    { 0.0f, 0.0f, 1.0f },
-};
 
 // Valid in both modes: 0.0f promotes to double, the identity rotation stays float
 const b3Pos b3Pos_zero = { 0.0f, 0.0f, 0.0f };
 const b3WorldTransform b3WorldTransform_identity = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
 
-/// @return the minimum of two integers.
-inline int b3MinInt(int a, int b) {
-    return a < b ? a : b;
-}
-
-/// @return the maximum of two integers.
-inline int b3MaxInt(int a, int b) {
-    return a > b ? a : b;
-}
-
 /// @return an integer clamped between a lower and upper bound.
 inline int b3ClampInt(int a, int lower, int upper) {
     return a < lower ? lower : (upper < a ? upper : a);
-}
-
-/// @return the absolute value of a float.
-inline float b3AbsFloat(float a) {
-    return a < 0 ? -a : a;
-}
-
-/// @return the minimum of two floats.
-inline float b3MinFloat(float a, float b) {
-    return a < b ? a : b;
-}
-
-/// @return the maximum of two floats.
-inline float b3MaxFloat(float a, float b) {
-    return a > b ? a : b;
 }
 
 /// @return a float clamped between a lower and upper bound.
@@ -171,10 +114,10 @@ inline float b3Atan2(float y, float x) {
         return 0.0f;
     }
 
-    float ax = b3AbsFloat(x);
-    float ay = b3AbsFloat(y);
-    float mx = b3MaxFloat(ay, ax);
-    float mn = b3MinFloat(ay, ax);
+    float ax = math.abs(x);
+    float ay = math.abs(y);
+    float mx = math.max(ay, ax);
+    float mn = math.min(ay, ax);
     float a = mn / mx;
 
     // Minimax polynomial approximation to atan(a) on [0,1]
@@ -224,307 +167,86 @@ inline float b3UnwindAngle(float radians) {
     return remainderf(radians, 2.0f * B3_PI);
 }
 
-/// Vector addition.
-inline b3Vec3 b3Add(b3Vec3 a, b3Vec3 b) {
-    return (b3Vec3){ a.x + b.x, a.y + b.y, a.z + b.z };
-}
-
-/// Vector subtraction.
-inline b3Vec3 b3Sub(b3Vec3 a, b3Vec3 b) {
-    return (b3Vec3){ a.x - b.x, a.y - b.y, a.z - b.z };
-}
-
-/// Vector component-wise multiplication.
-inline b3Vec3 b3Mul(b3Vec3 a, b3Vec3 b) {
-    return (b3Vec3){ a.x * b.x, a.y * b.y, a.z * b.z };
-}
-
-/// Vector negation.
-inline b3Vec3 b3Neg(b3Vec3 a) {
-    return (b3Vec3){ -a.x, -a.y, -a.z };
-}
-
-/// Vector dot product.
-inline float b3Dot(b3Vec3 a, b3Vec3 b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-/// Vector length.
-inline float b3Length(b3Vec3 v) {
-    return sqrtf(b3Dot(v, v));
-}
-
-/// Vector length squared.
-inline float b3LengthSquared(b3Vec3 a) {
-    return a.x * a.x + a.y * a.y + a.z * a.z;
-}
-
-/// Distance between two points.
-inline float b3Distance(b3Vec3 a, b3Vec3 b) {
-    b3Vec3 dv = { b.x - a.x, b.y - a.y, b.z - a.z };
-    return b3Length(dv);
-}
-
-/// Squared distance between two points.
-inline float b3DistanceSquared(b3Vec3 a, b3Vec3 b) {
-    b3Vec3 dv = { b.x - a.x, b.y - a.y, b.z - a.z };
-    return dv.x * dv.x + dv.y * dv.y + dv.z * dv.z;
-}
-
-/// Normalize a vector. Returns a zero vector if the input vector is very small.
-inline b3Vec3 b3Normalize(b3Vec3 a) {
-    float lengthSquared = a.x * a.x + a.y * a.y + a.z * a.z;
-    if (lengthSquared > 1000.0f * FLT_MIN) {
-        float s = 1.0f / sqrtf(lengthSquared);
-        b3Vec3 u = { s * a.x, s * a.y, s * a.z };
-        return u;
-    }
-    return (b3Vec3){ 0.0f, 0.0f, 0.0f };
-}
-
-/// Normalize a vector and return the length. Returns a zero vector
-/// if the input is very small.
-inline b3Vec3 b3GetLengthAndNormalize(float *length, b3Vec3 a) {
-    float lengthSquared = a.x * a.x + a.y * a.y + a.z * a.z;
-    if (lengthSquared > 1000.0f * FLT_MIN) {
-        *length = sqrtf(lengthSquared);
-        float s = 1.0f / *length;
-        b3Vec3 u = { s * a.x, s * a.y, s * a.z };
-        return u;
-    }
-
-    *length = 0.0f;
-    return (b3Vec3){ 0.0f, 0.0f, 0.0f };
-}
-
 /// Get a unit vector that is perpendicular to the supplied vector.
-inline b3Vec3 b3Perp(b3Vec3 a) {
+inline vec.vec3 b3Perp(vec.vec3 a) {
     // Suppose vector a has all equal components and is a unit vector: a = (s, s, s)
     // Then 3*s*s = 1, s = sqrt(1/3) = 0.57735. This means that at least one component
     // of a unit vector must be greater or equal to 0.57735.
-    b3Vec3 p;
+    vec.vec3 p;
     if (a.x < -0.5f || 0.5f < a.x) {
-        p = (b3Vec3){ a.y, -a.x, 0.0f };
+        p = (vec.vec3){ a.y, -a.x, 0.0f };
     } else {
-        p = (b3Vec3){ 0.0f, a.z, -a.y };
+        p = (vec.vec3){ 0.0f, a.z, -a.y };
     }
 
-    return b3Normalize(p);
+    return vec.normalize(p);
 }
 
 /// Is a vector normalized? In other words, does it have unit length?
-inline bool b3IsNormalized(b3Vec3 a) {
-    float aa = b3Dot(a, a);
-    return b3AbsFloat(1.0f - aa) < 100.0f * FLT_EPSILON;
-}
-
-/// a + s * b
-inline b3Vec3 b3MulAdd(b3Vec3 a, float s, b3Vec3 b) {
-    return (b3Vec3){ a.x + s * b.x, a.y + s * b.y, a.z + s * b.z };
-}
-
-/// a - s * b
-inline b3Vec3 b3MulSub(b3Vec3 a, float s, b3Vec3 b) {
-    return (b3Vec3){ a.x - s * b.x, a.y - s * b.y, a.z - s * b.z };
-}
-
-/// s * a
-inline b3Vec3 b3MulSV(float s, b3Vec3 a) {
-    return (b3Vec3){ s * a.x, s * a.y, s * a.z };
-}
-
-/// https://en.wikipedia.org/wiki/Cross_product
-inline b3Vec3 b3Cross(b3Vec3 a, b3Vec3 b) {
-    b3Vec3 cv;
-    cv.x = a.y * b.z - a.z * b.y;
-    cv.y = a.z * b.x - a.x * b.z;
-    cv.z = a.x * b.y - a.y * b.x;
-    return cv;
-}
-
-/// Linearly interpolate between two vectors.
-inline b3Vec3 b3Lerp(b3Vec3 a, b3Vec3 b, float alpha) {
-    B3_ASSERT(0.0f <= alpha && alpha <= 1.0f);
-
-    b3Vec3 cv = {
-        (1.0f - alpha) * a.x + alpha * b.x,
-        (1.0f - alpha) * a.y + alpha * b.y,
-        (1.0f - alpha) * a.z + alpha * b.z,
-    };
-    return cv;
-}
-
-/// Blend two vectors: s * a + t * b
-inline b3Vec3 b3Blend2(float s, b3Vec3 a, float t, b3Vec3 b) {
-    b3Vec3 d = {
-        s * a.x + t * b.x,
-        s * a.y + t * b.y,
-        s * a.z + t * b.z,
-    };
-    return d;
-}
-
-/// Component-wise absolute value.
-inline b3Vec3 b3Abs(b3Vec3 a) {
-    return (b3Vec3){
-        b3AbsFloat(a.x),
-        b3AbsFloat(a.y),
-        b3AbsFloat(a.z),
-    };
+inline bool b3IsNormalized(vec.vec3 a) {
+    float aa = a @ a;
+    return math.abs(1.0f - aa) < 100.0f * FLT_EPSILON;
 }
 
 /// Component-wise -1 or 1 (1 if zero).
-inline b3Vec3 b3Sign(b3Vec3 a) {
-    return (b3Vec3){
+inline vec.vec3 b3Sign(vec.vec3 a) {
+    return (vec.vec3){
         a.x >= 0.0f ? 1.0f : -1.0f,
         a.y >= 0.0f ? 1.0f : -1.0f,
         a.z >= 0.0f ? 1.0f : -1.0f,
     };
 }
 
-/// Component-wise minimum value.
-inline b3Vec3 b3Min(b3Vec3 a, b3Vec3 b) {
-    return (b3Vec3){
-        b3MinFloat(a.x, b.x),
-        b3MinFloat(a.y, b.y),
-        b3MinFloat(a.z, b.z),
-    };
-}
-
-/// Component-wise maximum value.
-inline b3Vec3 b3Max(b3Vec3 a, b3Vec3 b) {
-    return (b3Vec3){
-        b3MaxFloat(a.x, b.x),
-        b3MaxFloat(a.y, b.y),
-        b3MaxFloat(a.z, b.z),
-    };
-}
-
-/// Component-wise clamped value.
-inline b3Vec3 b3Clamp(b3Vec3 a, b3Vec3 lower, b3Vec3 upper) {
-    b3Vec3 b;
-    b.x = b3ClampFloat(a.x, lower.x, upper.x);
-    b.y = b3ClampFloat(a.y, lower.y, upper.y);
-    b.z = b3ClampFloat(a.z, lower.z, upper.z);
-    return b;
-}
-
 /// Create a safe scaling value for scaling collision. This allows
 /// negative scale, but keeps scale sufficiently far from zero.
-inline b3Vec3 b3SafeScale(b3Vec3 a) {
-    b3Vec3 absScale = b3Abs(a);
-    b3Vec3 minScale = { B3_MIN_SCALE, B3_MIN_SCALE, B3_MIN_SCALE };
-    b3Vec3 safeScale = b3Mul(b3Sign(a), b3Max(absScale, minScale));
+inline vec.vec3 b3SafeScale(vec.vec3 a) {
+    vec.vec3 absScale = vec.abs(a);
+    vec.vec3 minScale = { B3_MIN_SCALE, B3_MIN_SCALE, B3_MIN_SCALE };
+    vec.vec3 safeScale = b3Sign(a) * vec.max(absScale, minScale);
     return safeScale;
 }
 
 /// Does the supplied quaternion have unit length?
-inline bool b3IsNormalizedQuat(b3Quat q) {
+inline bool b3IsNormalizedQuat(vec.quat q) {
     float qq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
     return 1.0f - 20.0f * FLT_EPSILON < qq && qq < 1.0f + 20.0f * FLT_EPSILON;
 }
 
-/// Rotate a vector.
-inline b3Vec3 b3RotateVector(b3Quat q, b3Vec3 v) {
-    // v + 2 * cross(q.v, cross(q.v, v) + q.s * v)
-    // B3_ASSERT( b3IsNormalizedQuat( q ) );
-    b3Vec3 t1 = b3Cross(q.xyz, v);
-    b3Vec3 t2 = b3MulAdd(t1, q.w, v);
-    b3Vec3 t3 = b3Cross(q.xyz, t2);
-    return b3MulAdd(v, 2.0f, t3);
-}
-
-/// Inverse rotate a vector.
-inline b3Vec3 b3InvRotateVector(b3Quat q, b3Vec3 v) {
-    // v + 2 * cross(q.v, cross(q.v, v) - q.s * v)
-    // B3_ASSERT( b3IsNormalizedQuat( q ) );
-    b3Vec3 t1 = b3Cross(q.xyz, v);
-    b3Vec3 t2 = b3MulSub(t1, q.w, v);
-    b3Vec3 t3 = b3Cross(q.xyz, t2);
-    return b3MulAdd(v, 2.0f, t3);
-}
-
-/// Compute dot product of two quaternions. Useful for polarity tests.
-inline float b3DotQuat(b3Quat a, b3Quat b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-}
-
-/// Multiply two quaternions.
-inline b3Quat b3MulQuat(b3Quat q1, b3Quat q2) {
-    b3Vec3 t1 = b3Cross(q1.xyz, q2.xyz);
-    b3Vec3 t2 = b3MulAdd(t1, q1.w, q2.xyz);
-    b3Vec3 t3 = b3MulAdd(t2, q2.w, q1.xyz);
-    b3Quat q = b3QuatOf(t3, q1.w * q2.w - b3Dot(q1.xyz, q2.xyz));
-    return q;
-}
-
-/// Compute a relative quaternion.
-/// inv(q1) * q2
-inline b3Quat b3InvMulQuat(b3Quat q1, b3Quat q2) {
-    b3Vec3 t1 = b3Cross(q2.xyz, q1.xyz);
-    b3Vec3 t2 = b3MulAdd(t1, q1.w, q2.xyz);
-    b3Vec3 t3 = b3MulSub(t2, q2.w, q1.xyz);
-    b3Quat q = b3QuatOf(t3, q1.w * q2.w + b3Dot(q1.xyz, q2.xyz));
-    return q;
-}
-
-/// Quaternion conjugate (cheap inverse).
-inline b3Quat b3Conjugate(b3Quat q) {
-    return (b3Quat){ -q.x, -q.y, -q.z, q.w };
-}
-
-/// Component-wise quaternion negation.
-inline b3Quat b3NegateQuat(b3Quat q) {
-    return (b3Quat){ -q.x, -q.y, -q.z, -q.w };
-}
-
-/// Normalize a quaternion.
-inline b3Quat b3NormalizeQuat(b3Quat q) {
-    float lengthSq = b3DotQuat(q, q);
-    if (lengthSq > 1000.0f * FLT_MIN) {
-        float s = 1.0f / sqrtf(lengthSq);
-        b3Quat qn = { s * q.x, s * q.y, s * q.z, s * q.w };
-        return qn;
-    }
-
-    return b3Quat_identity;
-}
-
 /// Make a quaternion that is equivalent to rotating around an axis by a specified angle.
-inline b3Quat b3MakeQuatFromAxisAngle(b3Vec3 axis, float radians) {
+inline vec.quat b3MakeQuatFromAxisAngle(vec.vec3 axis, float radians) {
     B3_ASSERT(b3IsNormalized(axis));
     b3CosSin cs = b3ComputeCosSin(0.5f * radians);
-    b3Quat q = { cs.sine * axis.x, cs.sine * axis.y, cs.sine * axis.z, cs.cosine };
+    vec.quat q = { cs.sine * axis.x, cs.sine * axis.y, cs.sine * axis.z, cs.cosine };
     return q;
 }
 
 /// Get the axis and angle from a quaternion. Assumes the quaternion is normalized.
-inline b3Vec3 b3GetAxisAngle(float *radians, b3Quat q) {
+inline vec.vec3 b3GetAxisAngle(float *radians, vec.quat q) {
     float length = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
     *radians = 2.0f * b3Atan2(length, q.w);
     if (length > 0.0f) {
         float invLength = 1.0f / length;
-        b3Vec3 axis = { invLength * q.x, invLength * q.y, invLength * q.z };
+        vec.vec3 axis = { invLength * q.x, invLength * q.y, invLength * q.z };
         return axis;
     }
 
-    return b3Vec3_zero;
+    return (vec.vec3){0, 0, 0};
 }
 
 /// Get the angle for a quaternion in radians
-inline float b3GetQuatAngle(b3Quat q) {
+inline float b3GetQuatAngle(vec.quat q) {
     float length = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
     return 2.0f * b3Atan2(length, q.w);
 }
 
 /// Extract a quaternion from a rotation matrix.
-b3Quat b3MakeQuatFromMatrix(const b3Matrix3 *m);
+vec.quat b3MakeQuatFromMatrix(const vec.mat3 *m);
 
 /// Find a quaternion that rotates one vector to another.
-b3Quat b3ComputeQuatBetweenUnitVectors(b3Vec3 v1, b3Vec3 v2);
+vec.quat b3ComputeQuatBetweenUnitVectors(vec.vec3 v1, vec.vec3 v2);
 
 /// Twist angle around the z-axis, used for twist limit and revolute angle limit
-inline float b3GetTwistAngle(b3Quat q) {
+inline float b3GetTwistAngle(vec.quat q) {
     // Account for polarity to keep the twist angle in range.
     // This is simpler than asking the user to check polarity or unwinding.
     float twist = q.w < 0.0f ? b3Atan2(-q.z, -q.w) : b3Atan2(q.z, q.w);
@@ -534,7 +256,7 @@ inline float b3GetTwistAngle(b3Quat q) {
 }
 
 /// Swing angle used for cone limit
-inline float b3GetSwingAngle(b3Quat q) {
+inline float b3GetSwingAngle(vec.quat q) {
     // Polarity should not matter because all terms are squared.
     float x = sqrtf(q.z * q.z + q.w * q.w);
     float y = sqrtf(q.x * q.x + q.y * q.y);
@@ -543,71 +265,18 @@ inline float b3GetSwingAngle(b3Quat q) {
     return swing;
 }
 
-/// Linearly interpolate and normalize between two quaternions
-inline b3Quat b3NLerp(b3Quat q1, b3Quat q2, float alpha) {
-    B3_VALIDATE(0.0f <= alpha && alpha <= 1.0f);
-    if (b3DotQuat(q1, q2) < 0.0f) {
-        q1 = (b3Quat){ -q1.x, -q1.y, -q1.z, -q1.w };
-    }
-
-    b3Quat q;
-    q.xyz = b3Lerp(q1.xyz, q2.xyz, alpha);
-    q.w = (1.0f - alpha) * q1.w + alpha * q2.w;
-
-    return b3NormalizeQuat(q);
-}
-
-/// Multiply two transforms. If the result is applied to a point p local to frame B,
-/// the transform would first convert p to a point local to frame A, then into a point
-/// in the world frame. This is useful if frame B is a child of frame A.
-inline b3Transform b3MulTransforms(b3Transform a, b3Transform b) {
-    b3Transform out;
-    out.p = b3Add(b3RotateVector(a.q, b.p), a.p);
-    out.q = b3MulQuat(a.q, b.q);
-    return out;
-}
-
-/// Creates a transform that converts a local point in frame B to a local point in frame A.
-/// This is useful for transforming points between the local spaces of two frames that are
-/// in world space.
-inline b3Transform b3InvMulTransforms(b3Transform a, b3Transform b) {
-    b3Transform out;
-    out.p = b3InvRotateVector(a.q, b3Sub(b.p, a.p));
-    out.q = b3InvMulQuat(a.q, b.q);
-    return out;
-}
-
-/// Get the inverse of a transform.
-inline b3Transform b3InvertTransform(b3Transform t) {
-    b3Transform out;
-    out.p = b3InvRotateVector(t.q, b3Neg(t.p));
-    out.q = b3Conjugate(t.q);
-    return out;
-}
-
-/// Transform a point.
-inline b3Vec3 b3TransformPoint(b3Transform t, b3Vec3 v) {
-    b3Vec3 rv = b3RotateVector(t.q, v);
-    return b3Add(rv, t.p);
-}
-
-/// Inverse transform a point.
-inline b3Vec3 b3InvTransformPoint(b3Transform t, b3Vec3 v) {
-    return b3InvRotateVector(t.q, b3Sub(v, t.p));
-}
-
 // World position boundary. These cross between the double precision world space at the public
 // boundary and the float interior. One set of bodies serves both modes: the typedefs collapse
 // the types in float mode and the explicit float casts become no-ops.
 
 /// Convert a vector to a world position.
-inline b3Pos b3ToPos(b3Vec3 v) {
+inline b3Pos b3ToPos(vec.vec3 v) {
     return (b3Pos){ v.x, v.y, v.z };
 }
 
 /// Lossy conversion of a world position to a float vector.
-inline b3Vec3 b3ToVec3(b3Pos p) {
-    return (b3Vec3){ (float)p.x, (float)p.y, (float)p.z };
+inline vec.vec3 b3ToVec3(b3Pos p) {
+    return (vec.vec3){ (float)p.x, (float)p.y, (float)p.z };
 }
 
 /// Narrow a world coordinate to float, rounding toward negative infinity. Use with
@@ -624,12 +293,12 @@ inline float b3RoundUpFloat(double x) {
 }
 
 /// a - b, demoted to float. The primary precision boundary operation.
-inline b3Vec3 b3SubPos(b3Pos a, b3Pos b) {
-    return (b3Vec3){ (float)(a.x - b.x), (float)(a.y - b.y), (float)(a.z - b.z) };
+inline vec.vec3 b3SubPos(b3Pos a, b3Pos b) {
+    return (vec.vec3){ (float)(a.x - b.x), (float)(a.y - b.y), (float)(a.z - b.z) };
 }
 
 /// p + d
-inline b3Pos b3OffsetPos(b3Pos p, b3Vec3 d) {
+inline b3Pos b3OffsetPos(b3Pos p, vec.vec3 d) {
     return (b3Pos){ p.x + d.x, p.y + d.y, p.z + d.z };
 }
 
@@ -643,45 +312,45 @@ inline b3Pos b3LerpPosition(b3Pos a, b3Pos b, float t) {
 }
 
 /// Transform a local point to a world position. Rotation in float, translation in double.
-inline b3Pos b3TransformWorldPoint(b3WorldTransform t, b3Vec3 p) {
-    b3Vec3 r = b3RotateVector(t.q, p);
+inline b3Pos b3TransformWorldPoint(b3WorldTransform t, vec.vec3 p) {
+    vec.vec3 r = vec.quat_rotate(t.q, p);
     return (b3Pos){ t.p.x + r.x, t.p.y + r.y, t.p.z + r.z };
 }
 
 /// Transform a world position to a local point. One double subtraction, then float.
-inline b3Vec3 b3InvTransformWorldPoint(b3WorldTransform t, b3Pos p) {
-    b3Vec3 d = { (float)(p.x - t.p.x), (float)(p.y - t.p.y), (float)(p.z - t.p.z) };
-    return b3InvRotateVector(t.q, d);
+inline vec.vec3 b3InvTransformWorldPoint(b3WorldTransform t, b3Pos p) {
+    vec.vec3 d = { (float)(p.x - t.p.x), (float)(p.y - t.p.y), (float)(p.z - t.p.z) };
+    return vec.quat_inv_rotate(t.q, d);
 }
 
 /// Compose a world transform with a local transform.
-inline b3WorldTransform b3MulWorldTransforms(b3WorldTransform A, b3Transform B) {
+inline b3WorldTransform b3MulWorldTransforms(b3WorldTransform A, vec.transform B) {
     b3WorldTransform C;
-    C.q = b3MulQuat(A.q, B.q);
-    b3Vec3 r = b3RotateVector(A.q, B.p);
+    C.q = vec.quat_mul(A.q, B.q);
+    vec.vec3 r = vec.quat_rotate(A.q, B.p);
     C.p = (b3Pos){ A.p.x + r.x, A.p.y + r.y, A.p.z + r.z };
     return C;
 }
 
 /// Relative transform of frame B in frame A. The narrow phase boundary.
-inline b3Transform b3InvMulWorldTransforms(b3WorldTransform A, b3WorldTransform B) {
-    b3Transform C;
-    C.q = b3InvMulQuat(A.q, B.q);
-    b3Vec3 d = { (float)(B.p.x - A.p.x), (float)(B.p.y - A.p.y), (float)(B.p.z - A.p.z) };
-    C.p = b3InvRotateVector(A.q, d);
+inline vec.transform b3InvMulWorldTransforms(b3WorldTransform A, b3WorldTransform B) {
+    vec.transform C;
+    C.q = vec.quat_inv_mul(A.q, B.q);
+    vec.vec3 d = { (float)(B.p.x - A.p.x), (float)(B.p.y - A.p.y), (float)(B.p.z - A.p.z) };
+    C.p = vec.quat_inv_rotate(A.q, d);
     return C;
 }
 
 /// Shift a world transform into the frame of a base position.
-inline b3Transform b3ToRelativeTransform(b3WorldTransform t, b3Pos base) {
-    b3Transform r;
+inline vec.transform b3ToRelativeTransform(b3WorldTransform t, b3Pos base) {
+    vec.transform r;
     r.q = t.q;
-    r.p = (b3Vec3){ (float)(t.p.x - base.x), (float)(t.p.y - base.y), (float)(t.p.z - base.z) };
+    r.p = (vec.vec3){ (float)(t.p.x - base.x), (float)(t.p.y - base.y), (float)(t.p.z - base.z) };
     return r;
 }
 
 /// Promote a float transform to a world transform. Lossless.
-inline b3WorldTransform b3MakeWorldTransform(b3Transform t) {
+inline b3WorldTransform b3MakeWorldTransform(vec.transform t) {
     b3WorldTransform w;
     w.p = b3ToPos(t.p);
     w.q = t.q;
@@ -704,179 +373,90 @@ inline b3AABB b3OffsetAABB(b3AABB localBox, b3Pos origin) {
 }
 
 /// Compute the determinant of a 3-by-3 matrix.
-inline float b3Det(b3Matrix3 m) {
-    return b3Dot(m[0], b3Cross(m[1], m[2]));
-}
-
-/// Multiply a matrix times a column vector.
-inline b3Vec3 b3MulMV(b3Matrix3 m, b3Vec3 a) {
-    b3Vec3 b = {
-        m[0].x * a.x + m[1].x * a.y + m[2].x * a.z,
-        m[0].y * a.x + m[1].y * a.y + m[2].y * a.z,
-        m[0].z * a.x + m[1].z * a.y + m[2].z * a.z,
-    };
-    return b;
-}
-
-/// Negate a matrix.
-inline b3Matrix3 b3NegateMat3(b3Matrix3 a) {
-    return (b3Matrix3){
-        { -a[0].x, -a[0].y, -a[0].z },
-        { -a[1].x, -a[1].y, -a[1].z },
-        { -a[2].x, -a[2].y, -a[2].z },
-    };
-}
-
-/// Matrix addition.
-/// @return a + b
-inline b3Matrix3 b3AddMM(b3Matrix3 a, b3Matrix3 b) {
-    return (b3Matrix3){
-        { a[0].x + b[0].x, a[0].y + b[0].y, a[0].z + b[0].z },
-        { a[1].x + b[1].x, a[1].y + b[1].y, a[1].z + b[1].z },
-        { a[2].x + b[2].x, a[2].y + b[2].y, a[2].z + b[2].z },
-    };
-}
-
-/// Matrix subtraction.
-/// @return a - b
-inline b3Matrix3 b3SubMM(b3Matrix3 a, b3Matrix3 b) {
-    return (b3Matrix3){
-        { a[0].x - b[0].x, a[0].y - b[0].y, a[0].z - b[0].z },
-        { a[1].x - b[1].x, a[1].y - b[1].y, a[1].z - b[1].z },
-        { a[2].x - b[2].x, a[2].y - b[2].y, a[2].z - b[2].z },
-    };
-}
-
-/// Multiply a matrix by a scalar, component-wise.
-inline b3Matrix3 b3MulSM(float s, b3Matrix3 a) {
-    return (b3Matrix3){
-        { s * a[0].x, s * a[0].y, s * a[0].z },
-        { s * a[1].x, s * a[1].y, s * a[1].z },
-        { s * a[2].x, s * a[2].y, s * a[2].z },
-    };
-}
-
-/// Matrix multiplication.
-/// @return a * b
-inline b3Matrix3 b3MulMM(b3Matrix3 a, b3Matrix3 b) {
-    b3Matrix3 out;
-    out[0] = b3MulMV(a, b[0]);
-    out[1] = b3MulMV(a, b[1]);
-    out[2] = b3MulMV(a, b[2]);
-    return out;
-}
-
-/// Matrix transpose.
-inline b3Matrix3 b3Transpose(b3Matrix3 m) {
-    b3Matrix3 out;
-    out[0] = (b3Vec3){ m[0].x, m[1].x, m[2].x };
-    out[1] = (b3Vec3){ m[0].y, m[1].y, m[2].y };
-    out[2] = (b3Vec3){ m[0].z, m[1].z, m[2].z };
-
-    return out;
+inline float b3Det(vec.mat3 m) {
+    return m[0] @ vec.cross(m[1], m[2]);
 }
 
 /// General matrix inverse.
-inline b3Matrix3 b3InvertMatrix(b3Matrix3 m) {
+inline vec.mat3 b3InvertMatrix(vec.mat3 m) {
     float det = b3Det(m);
-    if (b3AbsFloat(det) > 1000.0f * FLT_MIN) {
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
         float invDet = 1.0f / det;
-        b3Matrix3 out;
-        out[0] = b3MulSV(invDet, b3Cross(m[1], m[2]));
-        out[1] = b3MulSV(invDet, b3Cross(m[2], m[0]));
-        out[2] = b3MulSV(invDet, b3Cross(m[0], m[1]));
+        vec.mat3 out;
+        out[0] = invDet * vec.cross(m[1], m[2]);
+        out[1] = invDet * vec.cross(m[2], m[0]);
+        out[2] = invDet * vec.cross(m[0], m[1]);
 
-        return b3Transpose(out);
+        return vec.transpose(out);
     }
 
-    return b3Mat3_zero;
+    return (vec.mat3){0};
 }
 
 /// Solve a matrix equation.
 /// @return inv(m) * a
-inline b3Vec3 b3Solve3(b3Matrix3 m, b3Vec3 a) {
+inline vec.vec3 b3Solve3(vec.mat3 m, vec.vec3 a) {
     float det = b3Det(m);
-    if (b3AbsFloat(det) > 1000.0f * FLT_MIN) {
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
         float invDet = 1.0f / det;
-        b3Matrix3 s;
-        s[0] = b3Cross(m[1], m[2]);
-        s[1] = b3Cross(m[2], m[0]);
-        s[2] = b3Cross(m[0], m[1]);
+        vec.mat3 s;
+        s[0] = vec.cross(m[1], m[2]);
+        s[1] = vec.cross(m[2], m[0]);
+        s[2] = vec.cross(m[0], m[1]);
 
-        b3Vec3 b = {
-            invDet * b3Dot(s[0], a),
-            invDet * b3Dot(s[1], a),
-            invDet * b3Dot(s[2], a),
+        vec.vec3 b = {
+            invDet * (s[0] @ a),
+            invDet * (s[1] @ a),
+            invDet * (s[2] @ a),
         };
 
         return b;
     }
 
-    return b3Vec3_zero;
+    return (vec.vec3){0, 0, 0};
 }
 
 /// Invert a matrix.
-inline b3Matrix3 b3InvertT(b3Matrix3 m) {
+inline vec.mat3 b3InvertT(vec.mat3 m) {
     float det = b3Det(m);
-    if (b3AbsFloat(det) > 1000.0f * FLT_MIN) {
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
         float invDet = 1.0f / det;
-        b3Matrix3 out;
-        out[0] = b3MulSV(invDet, b3Cross(m[1], m[2]));
-        out[1] = b3MulSV(invDet, b3Cross(m[2], m[0]));
-        out[2] = b3MulSV(invDet, b3Cross(m[0], m[1]));
+        vec.mat3 out;
+        out[0] = invDet * vec.cross(m[1], m[2]);
+        out[1] = invDet * vec.cross(m[2], m[0]);
+        out[2] = invDet * vec.cross(m[0], m[1]);
         return out;
     }
 
-    return b3Mat3_zero;
+    return (vec.mat3){0};
 }
 
 /// Get the component-wise absolute value of a matrix.
-inline b3Matrix3 b3AbsMatrix3(b3Matrix3 m) {
-    b3Matrix3 out;
-    out[0] = b3Abs(m[0]);
-    out[1] = b3Abs(m[1]);
-    out[2] = b3Abs(m[2]);
+inline vec.mat3 b3AbsMatrix3(vec.mat3 m) {
+    vec.mat3 out;
+    out[0] = vec.abs(m[0]);
+    out[1] = vec.abs(m[1]);
+    out[2] = vec.abs(m[2]);
 
     return out;
 }
 
-/// Make a matrix from a quaternion. This is useful if you need to
-/// rotate many vectors.
-/// The force inline improves the performance of b3ShapeDistance.
-inline b3Matrix3 b3MakeMatrixFromQuat(b3Quat q) {
-    float xx = q.x * q.x;
-    float yy = q.y * q.y;
-    float zz = q.z * q.z;
-    float xy = q.x * q.y;
-    float xz = q.x * q.z;
-    float xw = q.x * q.w;
-    float yz = q.y * q.z;
-    float yw = q.y * q.w;
-    float zw = q.z * q.w;
-
-    return (b3Matrix3){
-        { 1.0f - 2.0f * (yy + zz), 2.0f * (xy + zw), 2.0f * (xz - yw) },
-        { 2.0f * (xy - zw), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + xw) },
-        { 2.0f * (xz + yw), 2.0f * (yz - xw), 1.0f - 2.0f * (xx + yy) },
-    };
-}
-
 /// Get the inertia tensor of an offset point.
 /// https://en.wikipedia.org/wiki/Parallel_axis_theorem
-b3Matrix3 b3Steiner(float mass, b3Vec3 origin);
+vec.mat3 b3Steiner(float mass, vec.vec3 origin);
 
 /// Get the AABB of a point cloud.
-inline b3AABB b3MakeAABB(const b3Vec3 *points, int count, float radius) {
+inline b3AABB b3MakeAABB(const vec.vec3 *points, int count, float radius) {
     B3_ASSERT(count > 0);
     b3AABB a = { points[0], points[0] };
     for (int i = 1; i < count; ++i) {
-        a.lo = b3Min(a.lo, points[i]);
-        a.hi = b3Max(a.hi, points[i]);
+        a.lo = vec.min(a.lo, points[i]);
+        a.hi = vec.max(a.hi, points[i]);
     }
 
-    b3Vec3 r = { radius, radius, radius };
-    a.lo = b3Sub(a.lo, r);
-    a.hi = b3Add(a.hi, r);
+    vec.vec3 r = { radius, radius, radius };
+    a.lo = a.lo - r;
+    a.hi = a.hi + r;
 
     return a;
 }
@@ -895,35 +475,35 @@ inline bool b3AABB_Contains(b3AABB a, b3AABB b) {
 
 /// Get the surface area of an axis-aligned bounding box.
 inline float b3AABB_Area(b3AABB a) {
-    b3Vec3 delta = b3Sub(a.hi, a.lo);
+    vec.vec3 delta = a.hi - a.lo;
     return 2.0f * (delta.x * delta.y + delta.y * delta.z + delta.z * delta.x);
 }
 
 /// Get the center of an axis-aligned bounding box.
-inline b3Vec3 b3AABB_Center(b3AABB a) {
-    return b3MulSV(0.5f, b3Add(a.hi, a.lo));
+inline vec.vec3 b3AABB_Center(b3AABB a) {
+    return 0.5f * (a.hi + a.lo);
 }
 
 /// Get the extents (half-widths) of an axis-aligned bounding box.
-inline b3Vec3 b3AABB_Extents(b3AABB a) {
-    return b3MulSV(0.5f, b3Sub(a.hi, a.lo));
+inline vec.vec3 b3AABB_Extents(b3AABB a) {
+    return 0.5f * (a.hi - a.lo);
 }
 
 /// Get the union of two axis-aligned bounding boxes.
 inline b3AABB b3AABB_Union(b3AABB a, b3AABB b) {
     b3AABB out;
-    out.lo = b3Min(a.lo, b.lo);
-    out.hi = b3Max(a.hi, b.hi);
+    out.lo = vec.min(a.lo, b.lo);
+    out.hi = vec.max(a.hi, b.hi);
     return out;
 }
 
 /// Add uniform padding to an axis-aligned bounding box.
 inline b3AABB b3AABB_Inflate(b3AABB a, float extension) {
-    b3Vec3 radius = { extension, extension, extension };
+    vec.vec3 radius = { extension, extension, extension };
 
     b3AABB out;
-    out.lo = b3Sub(a.lo, radius);
-    out.hi = b3Add(a.hi, radius);
+    out.lo = a.lo - radius;
+    out.hi = a.hi + radius;
     return out;
 }
 
@@ -944,17 +524,17 @@ inline bool b3AABB_Overlaps(b3AABB a, b3AABB b) {
 /// Transform an axis-aligned bounding box. This can create a larger box
 /// than if you recomputed the AABB of the original shape with the transform
 /// applied.
-inline b3AABB b3AABB_Transform(b3Transform transform, b3AABB a) {
-    b3Vec3 center = b3TransformPoint(transform, b3AABB_Center(a));
-    b3Matrix3 m = b3MakeMatrixFromQuat(transform.q);
-    b3Vec3 extent = b3MulMV(b3AbsMatrix3(m), b3AABB_Extents(a));
-    b3AABB out = { b3Sub(center, extent), b3Add(center, extent) };
+inline b3AABB b3AABB_Transform(vec.transform transform, b3AABB a) {
+    vec.vec3 center = vec.transform_point(transform, b3AABB_Center(a));
+    vec.mat3 m = vec.quat_mat3(transform.q);
+    vec.vec3 extent = b3AbsMatrix3(m) @ b3AABB_Extents(a);
+    b3AABB out = { center - extent, center + extent };
     return out;
 }
 
 /// Get the closest point on an axis-aligned bounding box.
-inline b3Vec3 b3ClosestPointToAABB(b3Vec3 point, b3AABB a) {
-    return b3Clamp(point, a.lo, a.hi);
+inline vec.vec3 b3ClosestPointToAABB(vec.vec3 point, b3AABB a) {
+    return vec.clamp_v(point, a.lo, a.hi);
 }
 
 /// One-dimensional mass-spring-damper simulation. Returns the new velocity given the position and
@@ -970,35 +550,35 @@ inline float b3SpringDamper(float hertz, float dampingRatio, float position, flo
 
 /// The closest points between to segments or infinite lines.
 typedef struct b3SegmentDistanceResult {
-    b3Vec3 point1;
+    vec.vec3 point1;
     float fraction1;
-    b3Vec3 point2;
+    vec.vec3 point2;
     float fraction2;
 } b3SegmentDistanceResult;
 
 /// Compute the closest point on the segment a-b to the target q.
-b3Vec3 b3PointToSegmentDistance(b3Vec3 a, b3Vec3 b, b3Vec3 q);
+vec.vec3 b3PointToSegmentDistance(vec.vec3 a, vec.vec3 b, vec.vec3 q);
 
 /// Compute the closest points on two infinite lines.
-b3SegmentDistanceResult b3LineDistance(b3Vec3 p1, b3Vec3 d1, b3Vec3 p2, b3Vec3 d2);
+b3SegmentDistanceResult b3LineDistance(vec.vec3 p1, vec.vec3 d1, vec.vec3 p2, vec.vec3 d2);
 
 /// Compute the closest points on two line segments.
-b3SegmentDistanceResult b3SegmentDistance(b3Vec3 p1, b3Vec3 q1, b3Vec3 p2, b3Vec3 q2);
+b3SegmentDistanceResult b3SegmentDistance(vec.vec3 p1, vec.vec3 q1, vec.vec3 p2, vec.vec3 q2);
 
 /// Is this a valid number? Not NaN or infinity.
 bool b3IsValidFloat(float a);
 
 /// Is this a valid vector? Not NaN or infinity.
-bool b3IsValidVec3(b3Vec3 a);
+bool b3IsValidVec3(vec.vec3 a);
 
 /// Is this a valid quaternion? Not NaN or infinity. Is normalized.
-bool b3IsValidQuat(b3Quat q);
+bool b3IsValidQuat(vec.quat q);
 
 /// Is this a valid transform? Not NaN or infinity. Is normalized.
-bool b3IsValidTransform(b3Transform a);
+bool b3IsValidTransform(vec.transform a);
 
 /// Is this a valid matrix? Not NaN or infinity.
-bool b3IsValidMatrix3(b3Matrix3 a);
+bool b3IsValidMatrix3(vec.mat3 a);
 
 /// Is this a valid bounding box? Not Nan or infinity. Upper bound greater than or equal to lower bound.
 bool b3IsValidAABB(b3AABB a);
@@ -1045,7 +625,7 @@ bool b3IsValidFloat(float a) {
     return true;
 }
 
-bool b3IsValidVec3(b3Vec3 a) {
+bool b3IsValidVec3(vec.vec3 a) {
     if (isnan(a.x) || isnan(a.y) || isnan(a.z)) {
         return false;
     }
@@ -1057,7 +637,7 @@ bool b3IsValidVec3(b3Vec3 a) {
     return true;
 }
 
-bool b3IsValidQuat(b3Quat a) {
+bool b3IsValidQuat(vec.quat a) {
     if (isnan(a.x) || isnan(a.y) || isnan(a.z) || isnan(a.w)) {
         return false;
     }
@@ -1069,11 +649,11 @@ bool b3IsValidQuat(b3Quat a) {
     return b3IsNormalizedQuat(a);
 }
 
-bool b3IsValidTransform(b3Transform a) {
+bool b3IsValidTransform(vec.transform a) {
     return b3IsValidVec3(a.p) && b3IsValidQuat(a.q);
 }
 
-bool b3IsValidMatrix3(b3Matrix3 a) {
+bool b3IsValidMatrix3(vec.mat3 a) {
     return b3IsValidVec3(a[0]) && b3IsValidVec3(a[1]) && b3IsValidVec3(a[2]);
 }
 
@@ -1202,12 +782,12 @@ b3CosSin b3ComputeCosSin(float radians) {
 #endif
 }
 
-b3Quat b3MakeQuatFromMatrix(const b3Matrix3 *m) {
-    b3Vec3 c1 = (*m)[0];
-    b3Vec3 c2 = (*m)[1];
-    b3Vec3 c3 = (*m)[2];
+vec.quat b3MakeQuatFromMatrix(const vec.mat3 *m) {
+    vec.vec3 c1 = (*m)[0];
+    vec.vec3 c2 = (*m)[1];
+    vec.vec3 c3 = (*m)[2];
 
-    b3Quat q;
+    vec.quat q;
 
     float trace = (*m)[0].x + (*m)[1].y + (*m)[2].z;
     if (trace >= 0.0f) {
@@ -1235,23 +815,23 @@ b3Quat b3MakeQuatFromMatrix(const b3Matrix3 *m) {
     }
 
     // The algorithm is simplified and made more accurate by normalizing at the end
-    return b3NormalizeQuat(q);
+    return vec.quat_normalize(q);
 }
 
-b3Quat b3ComputeQuatBetweenUnitVectors(b3Vec3 v1, b3Vec3 v2) {
+vec.quat b3ComputeQuatBetweenUnitVectors(vec.vec3 v1, vec.vec3 v2) {
     B3_ASSERT(b3IsNormalized(v1));
     B3_ASSERT(b3IsNormalized(v2));
 
-    b3Quat out;
+    vec.quat out;
 
-    b3Vec3 m = b3Lerp(v1, v2, 0.5f);
+    vec.vec3 m = vec.mix(v1, v2, 0.5f);
     float tolerance = 100.0f * FLT_EPSILON;
-    if (b3LengthSquared(m) > tolerance * tolerance) {
-        out.xyz = b3Cross(v1, m);
-        out.w = b3Dot(v1, m);
+    if (vec.length_sq(m) > tolerance * tolerance) {
+        out.xyz = vec.cross(v1, m);
+        out.w = v1 @ m;
     } else {
         // Anti-parallel: Use a perpendicular vector
-        if (b3AbsFloat(v1.x) > 0.5f) {
+        if (math.abs(v1.x) > 0.5f) {
             out.x = v1.y;
             out.y = -v1.x;
             out.z = 0.0f;
@@ -1265,31 +845,31 @@ b3Quat b3ComputeQuatBetweenUnitVectors(b3Vec3 v1, b3Vec3 v2) {
     }
 
     // The algorithm is simplified and made more accurate by normalizing at the end
-    return b3NormalizeQuat(out);
+    return vec.quat_normalize(out);
 }
 
-b3SegmentDistanceResult b3LineDistance(b3Vec3 p1, b3Vec3 d1, b3Vec3 p2, b3Vec3 d2) {
+b3SegmentDistanceResult b3LineDistance(vec.vec3 p1, vec.vec3 d1, vec.vec3 p2, vec.vec3 d2) {
     b3SegmentDistanceResult result;
 
     // Solve A*x = b
-    float a11 = b3Dot(d1, d1);
-    float a12 = -b3Dot(d1, d2);
-    float a21 = b3Dot(d2, d1);
-    float a22 = -b3Dot(d2, d2);
+    float a11 = d1 @ d1;
+    float a12 = -(d1 @ d2);
+    float a21 = d2 @ d1;
+    float a22 = -(d2 @ d2);
 
-    b3Vec3 w = b3Sub(p1, p2);
-    float b1 = -b3Dot(d1, w);
-    float b2 = -b3Dot(d2, w);
+    vec.vec3 w = p1 - p2;
+    float b1 = -(d1 @ w);
+    float b2 = -(d2 @ w);
 
     float det = a11 * a22 - a12 * a21;
     if (det * det < 1000.0f * FLT_MIN) {
         // Lines are parallel - project p2 onto line L1: x1 = p1 + s1 * d1
-        float s1 = b3Dot(b3Sub(p2, p1), d1) / b3Dot(d1, d1);
+        float s1 = (p2 - p1) @ d1 / (d1 @ d1);
         float s2 = 0.0f;
 
-        result.point1 = b3MulAdd(p1, s1, d1);
+        result.point1 = p1 + s1 * d1;
         result.fraction1 = s1;
-        result.point2 = b3MulAdd(p2, s2, d2);
+        result.point2 = p2 + s2 * d2;
         result.fraction2 = s2;
 
         return result;
@@ -1298,25 +878,25 @@ b3SegmentDistanceResult b3LineDistance(b3Vec3 p1, b3Vec3 d1, b3Vec3 p2, b3Vec3 d
     float s1 = (a22 * b1 - a12 * b2) / det;
     float s2 = (a11 * b2 - a21 * b1) / det;
 
-    result.point1 = b3MulAdd(p1, s1, d1);
+    result.point1 = p1 + s1 * d1;
     result.fraction1 = s1;
-    result.point2 = b3MulAdd(p2, s2, d2);
+    result.point2 = p2 + s2 * d2;
     result.fraction2 = s2;
     return result;
 }
 
-b3SegmentDistanceResult b3SegmentDistance(b3Vec3 p1, b3Vec3 q1, b3Vec3 p2, b3Vec3 q2) {
+b3SegmentDistanceResult b3SegmentDistance(vec.vec3 p1, vec.vec3 q1, vec.vec3 p2, vec.vec3 q2) {
     b3SegmentDistanceResult result;
 
-    b3Vec3 d1 = b3Sub(q1, p1);
-    b3Vec3 d2 = b3Sub(q2, p2);
-    b3Vec3 r = b3Sub(p1, p2);
+    vec.vec3 d1 = q1 - p1;
+    vec.vec3 d2 = q2 - p2;
+    vec.vec3 r = p1 - p2;
 
-    float a = b3Dot(d1, d1);
-    float b = b3Dot(d1, d2);
-    float cv = b3Dot(d1, r);
-    float e = b3Dot(d2, d2);
-    float f = b3Dot(d2, r);
+    float a = d1 @ d1;
+    float b = d1 @ d2;
+    float cv = d1 @ r;
+    float e = d2 @ d2;
+    float f = d2 @ r;
 
     // Check if one of the segments degenerates into a point
     if (a < 100.0f * FLT_EPSILON && e < 100.0f * FLT_EPSILON) {
@@ -1335,7 +915,7 @@ b3SegmentDistanceResult b3SegmentDistance(b3Vec3 p1, b3Vec3 q1, b3Vec3 p2, b3Vec
 
         result.point1 = p1;
         result.fraction1 = 0.0f;
-        result.point2 = b3MulAdd(p2, s2, d2);
+        result.point2 = p2 + s2 * d2;
         result.fraction2 = s2;
 
         return result;
@@ -1345,7 +925,7 @@ b3SegmentDistanceResult b3SegmentDistance(b3Vec3 p1, b3Vec3 q1, b3Vec3 p2, b3Vec
         // Second segment degenerates into a point
         float s1 = b3ClampFloat(-cv / a, 0.0f, 1.0f);
 
-        result.point1 = b3MulAdd(p1, s1, d1);
+        result.point1 = p1 + s1 * d1;
         result.fraction1 = s1;
         result.point2 = p2;
         result.fraction2 = 0.0f;
@@ -1367,54 +947,54 @@ b3SegmentDistanceResult b3SegmentDistance(b3Vec3 p1, b3Vec3 q1, b3Vec3 p2, b3Vec
         s2 = 1.0f;
     }
 
-    result.point1 = b3MulAdd(p1, s1, d1);
+    result.point1 = p1 + s1 * d1;
     result.fraction1 = s1;
-    result.point2 = b3MulAdd(p2, s2, d2);
+    result.point2 = p2 + s2 * d2;
     result.fraction2 = s2;
 
     return result;
 }
 
-b3Vec3 b3PointToSegmentDistance(b3Vec3 a, b3Vec3 b, b3Vec3 q) {
-    b3Vec3 ab = b3Sub(b, a);
-    b3Vec3 aq = b3Sub(q, a);
+vec.vec3 b3PointToSegmentDistance(vec.vec3 a, vec.vec3 b, vec.vec3 q) {
+    vec.vec3 ab = b - a;
+    vec.vec3 aq = q - a;
 
-    float alpha = b3Dot(ab, aq);
+    float alpha = ab @ aq;
 
     if (alpha <= 0.0f) {
         // q projects outside interval [a, b] on the side of a
         return a;
     } else {
-        float denominator = b3Dot(ab, ab);
+        float denominator = ab @ ab;
         if (alpha > denominator) {
             // q projects outside interval [a, b] on the side of b
             return b;
         } else {
             // q projects inside interval [a, b]
             alpha /= denominator;
-            return b3MulAdd(a, alpha, ab);
+            return a + alpha * ab;
         }
     }
 }
 
 // Real-Time Collision Detection p141.
-b3TrianglePoint b3ClosestPointOnTriangle(b3Vec3 a, b3Vec3 b, b3Vec3 cv, b3Vec3 p) {
+b3TrianglePoint b3ClosestPointOnTriangle(vec.vec3 a, vec.vec3 b, vec.vec3 cv, vec.vec3 p) {
     // Check if P lies in vertex region of A
-    b3Vec3 ab = b3Sub(b, a);
-    b3Vec3 ac = b3Sub(cv, a);
-    b3Vec3 ap = b3Sub(p, a);
+    vec.vec3 ab = b - a;
+    vec.vec3 ac = cv - a;
+    vec.vec3 ap = p - a;
 
-    float d1 = b3Dot(ab, ap);
-    float d2 = b3Dot(ac, ap);
+    float d1 = ab @ ap;
+    float d2 = ac @ ap;
     if (d1 <= 0.0f && d2 <= 0.0f) {
         return (b3TrianglePoint){ a, b3_featureVertex1 };
     }
 
     // Check if P lies in vertex region of B
-    b3Vec3 bp = b3Sub(p, b);
+    vec.vec3 bp = p - b;
 
-    float d3 = b3Dot(ab, bp);
-    float d4 = b3Dot(ac, bp);
+    float d3 = ab @ bp;
+    float d4 = ac @ bp;
     if (d3 >= 0.0f && d4 <= d3) {
         return (b3TrianglePoint){ b, b3_featureVertex2 };
     }
@@ -1423,14 +1003,14 @@ b3TrianglePoint b3ClosestPointOnTriangle(b3Vec3 a, b3Vec3 b, b3Vec3 cv, b3Vec3 p
     float vc = d1 * d4 - d3 * d2;
     if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
         float t = d1 / (d1 - d3);
-        return (b3TrianglePoint){ b3MulAdd(a, t, ab), b3_featureEdge1 };
+        return (b3TrianglePoint){ a + t * ab, b3_featureEdge1 };
     }
 
     // Check if P lies in vertex region of C
-    b3Vec3 cp = b3Sub(p, cv);
+    vec.vec3 cp = p - cv;
 
-    float d5 = b3Dot(ab, cp);
-    float d6 = b3Dot(ac, cp);
+    float d5 = ab @ cp;
+    float d6 = ac @ cp;
     if (d6 >= 0.0f && d5 <= d6) {
         return (b3TrianglePoint){ cv, b3_featureVertex3 };
     }
@@ -1439,40 +1019,40 @@ b3TrianglePoint b3ClosestPointOnTriangle(b3Vec3 a, b3Vec3 b, b3Vec3 cv, b3Vec3 p
     float vb = d5 * d2 - d1 * d6;
     if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
         float t = d2 / (d2 - d6);
-        return (b3TrianglePoint){ b3MulAdd(a, t, ac), b3_featureEdge3 };
+        return (b3TrianglePoint){ a + t * ac, b3_featureEdge3 };
     }
 
     // Check if P lies in edge region of BC
     float va = d3 * d6 - d5 * d4;
     if (va <= 0.0f && d4 >= d3 && d5 >= d6) {
-        b3Vec3 bc = b3Sub(cv, b);
+        vec.vec3 bc = cv - b;
 
         float t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return (b3TrianglePoint){ b3MulAdd(b, t, bc), b3_featureEdge2 };
+        return (b3TrianglePoint){ b + t * bc, b3_featureEdge2 };
     }
 
     // P inside face region ABC
     float t1 = vb / (va + vb + vc);
     float t2 = vc / (va + vb + vc);
 
-    b3Vec3 q = b3MulAdd(a, t1, ab);
-    q = b3MulAdd(q, t2, ac);
+    vec.vec3 q = a + t1 * ab;
+    q = q + t2 * ac;
     return (b3TrianglePoint){ q, b3_featureTriangleFace };
 }
 
-b3Matrix3 b3SphereInertia(float mass, float radius) {
+vec.mat3 b3SphereInertia(float mass, float radius) {
     float i = 0.4f * mass * radius * radius;
     return b3MakeDiagonalMatrix(i, i, i);
 }
 
-b3Matrix3 b3CylinderInertia(float mass, float radius, float height) {
+vec.mat3 b3CylinderInertia(float mass, float radius, float height) {
     float ixx = mass * (3 * radius * radius + height * height) / 12.0f;
     float iyy = 0.5f * mass * radius * radius;
     return b3MakeDiagonalMatrix(ixx, iyy, ixx);
 }
 
-b3Matrix3 b3BoxInertia(float mass, b3Vec3 min, b3Vec3 max) {
-    b3Vec3 delta = b3Sub(max, min);
+vec.mat3 b3BoxInertia(float mass, vec.vec3 min, vec.vec3 max) {
+    vec.vec3 delta = max - min;
     float ixx = mass * (delta.y * delta.y + delta.z * delta.z) / 12.0f;
     float iyy = mass * (delta.x * delta.x + delta.z * delta.z) / 12.0f;
     float izz = mass * (delta.x * delta.x + delta.y * delta.y) / 12.0f;
@@ -1481,7 +1061,7 @@ b3Matrix3 b3BoxInertia(float mass, b3Vec3 min, b3Vec3 max) {
 }
 
 // https://en.wikipedia.org/wiki/Parallel_axis_theorem
-b3Matrix3 b3Steiner(float mass, b3Vec3 origin) {
+vec.mat3 b3Steiner(float mass, vec.vec3 origin) {
     // Usage: Io = Ic + Is and Ic = Io - Is
     float ixx = mass * (origin.y * origin.y + origin.z * origin.z);
     float iyy = mass * (origin.x * origin.x + origin.z * origin.z);
@@ -1491,7 +1071,7 @@ b3Matrix3 b3Steiner(float mass, b3Vec3 origin) {
     float iyz = -mass * origin.y * origin.z;
 
     // Write
-    b3Matrix3 out;
+    vec.mat3 out;
     out[0].x = ixx;
     out[1].x = ixy;
     out[2].x = ixz;

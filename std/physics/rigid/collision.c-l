@@ -3,6 +3,7 @@
 #module rigid
 
 #import c
+#import std/vec
 
 
 
@@ -23,12 +24,12 @@ inline const b3HullVertex *b3GetHullVertices(const b3HullData *hull) {
 }
 
 /// Get read only hull points.
-inline const b3Vec3 *b3GetHullPoints(const b3HullData *hull) {
+inline const vec.vec3 *b3GetHullPoints(const b3HullData *hull) {
     if (hull.pointOffset == 0) {
         return NULL;
     }
 
-    return (const b3Vec3 *)((intptr_t)hull + hull.pointOffset);
+    return (const vec.vec3 *)((intptr_t)hull + hull.pointOffset);
 }
 
 /// Get read only hull half edges.
@@ -108,13 +109,13 @@ b3HullData *b3CreateComplexHull(float radius);
 /// @param pointCount the number of points
 /// @param maxVertexCount the vertex limit of the result, clamped to [4, B3_MAX_HULL_VERTICES]
 /// @return the hull or NULL on failure. Free it with b3DestroyHull.
-b3HullData *b3CreateHull(const b3Vec3 *points, int pointCount, int maxVertexCount);
+b3HullData *b3CreateHull(const vec.vec3 *points, int pointCount, int maxVertexCount);
 
 /// Deep clone a hull.
 b3HullData *b3CloneHull(const b3HullData *hull);
 
 /// Clone and transform a hull. Supports non-uniform and mirroring scale.
-b3HullData *b3CloneAndTransformHull(const b3HullData *original, b3Transform transform, b3Vec3 scale);
+b3HullData *b3CloneAndTransformHull(const b3HullData *original, vec.transform transform, vec.vec3 scale);
 
 /// Destroy a hull. NULL is ignored.
 void b3DestroyHull(b3HullData *hull);
@@ -126,12 +127,12 @@ b3BoxHull b3MakeCubeHull(float halfWidth);
 b3BoxHull b3MakeBoxHull(float hx, float hy, float hz);
 
 /// Make an offset box as a hull. Do not call b3DestroyHull on this.
-b3BoxHull b3MakeOffsetBoxHull(float hx, float hy, float hz, b3Vec3 offset);
+b3BoxHull b3MakeOffsetBoxHull(float hx, float hy, float hz, vec.vec3 offset);
 
 /// Make a transformed box as a hull. Do not call b3DestroyHull on this.
 /// @param hx, hy, hz positive half widths
 /// @param transform local transform of box
-b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform transform);
+b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, vec.transform transform);
 
 /// This makes a transformed box hull with post scaling. This is useful for boxes that are scaled in
 /// a level editor. Such scaling can have reflection and shear. In the case of shear the result
@@ -140,7 +141,7 @@ b3BoxHull b3MakeTransformedBoxHull(float hx, float hy, float hz, b3Transform tra
 /// @param halfWidths positive half widths
 /// @param transform local transform of box
 /// @param postScale scale applied after the transform, may be negative
-b3BoxHull b3MakeScaledBoxHull(b3Vec3 halfWidths, b3Transform transform, b3Vec3 postScale);
+b3BoxHull b3MakeScaledBoxHull(vec.vec3 halfWidths, vec.transform transform, vec.vec3 postScale);
 
 /// This takes a box with a transform and post scale and converts it into a box with the post scale
 /// resolved with new half-widths and transform. This accepts non-uniform and negative scale.
@@ -149,7 +150,7 @@ b3BoxHull b3MakeScaledBoxHull(b3Vec3 halfWidths, b3Transform transform, b3Vec3 p
 /// @param transform [in/out] the box transform with rotation and translation
 /// @param postScale the post scale being applied to the box after the transform
 /// @param minHalfWidth the minimum half width after scale is applied
-void b3ScaleBox(b3Vec3 *halfWidths, b3Transform *transform, b3Vec3 postScale, float minHalfWidth);
+void b3ScaleBox(vec.vec3 *halfWidths, vec.transform *transform, vec.vec3 postScale, float minHalfWidth);
 
 /**@}*/ // hull
 
@@ -168,12 +169,12 @@ inline const b3MeshNode *b3GetMeshNodes(const b3MeshData *mesh) {
 }
 
 /// Get read only mesh vertices.
-inline const b3Vec3 *b3GetMeshVertices(const b3MeshData *mesh) {
+inline const vec.vec3 *b3GetMeshVertices(const b3MeshData *mesh) {
     if (mesh.vertexOffset == 0) {
         return NULL;
     }
 
-    return (const b3Vec3 *)((intptr_t)mesh + mesh.vertexOffset);
+    return (const vec.vec3 *)((intptr_t)mesh + mesh.vertexOffset);
 }
 
 /// Get read only mesh triangles.
@@ -237,13 +238,13 @@ b3MeshData *b3CreateWaveMesh(int xCount, int zCount, float cellWidth, float ampl
 b3MeshData *b3CreateTorusMesh(int radialResolution, int tubularResolution, float radius, float thickness);
 
 /// Create a box mesh.
-b3MeshData *b3CreateBoxMesh(b3Vec3 center, b3Vec3 extent, bool identifyEdges);
+b3MeshData *b3CreateBoxMesh(vec.vec3 center, vec.vec3 extent, bool identifyEdges);
 
 /// Create a hollow box mesh.
-b3MeshData *b3CreateHollowBoxMesh(b3Vec3 center, b3Vec3 extent);
+b3MeshData *b3CreateHollowBoxMesh(vec.vec3 center, vec.vec3 extent);
 
 /// Create a platform mesh. A truncated pyramid.
-b3MeshData *b3CreatePlatformMesh(b3Vec3 center, float height, float topWidth, float bottomWidth);
+b3MeshData *b3CreatePlatformMesh(vec.vec3 center, float height, float topWidth, float bottomWidth);
 
 /// Create a generic mesh.
 b3MeshData *b3CreateMesh(const b3MeshDef *def, int *degenerateTriangleIndices, int degenerateCapacity);
@@ -292,10 +293,10 @@ inline const uint8_t *b3GetHeightFieldFlags(const b3HeightFieldData *hf) {
 b3HeightFieldData *b3CreateHeightField(const b3HeightFieldDef *data);
 
 /// Create a grid as a height field.
-b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, b3Vec3 scale, bool makeHoles);
+b3HeightFieldData *b3CreateGrid(int rowCount, int columnCount, vec.vec3 scale, bool makeHoles);
 
 /// Create a wave grid as a height field.
-b3HeightFieldData *b3CreateWave(int rowCount, int columnCount, b3Vec3 scale, float rowFrequency,
+b3HeightFieldData *b3CreateWave(int rowCount, int columnCount, vec.vec3 scale, float rowFrequency,
                                         float columnFrequency, bool makeHoles);
 
 /// Destroy a height field.
@@ -361,22 +362,22 @@ b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density);
 b3MassData b3ComputeHullMass(const b3HullData *shape, float density);
 
 /// Compute the bounding box of a transformed sphere
-b3AABB b3ComputeSphereAABB(const b3Sphere *shape, b3Transform transform);
+b3AABB b3ComputeSphereAABB(const b3Sphere *shape, vec.transform transform);
 
 /// Compute the bounding box of a transformed capsule
-b3AABB b3ComputeCapsuleAABB(const b3Capsule *shape, b3Transform transform);
+b3AABB b3ComputeCapsuleAABB(const b3Capsule *shape, vec.transform transform);
 
 /// Compute the bounding box of a transformed hull
-b3AABB b3ComputeHullAABB(const b3HullData *shape, b3Transform transform);
+b3AABB b3ComputeHullAABB(const b3HullData *shape, vec.transform transform);
 
 /// Compute the bounding box of a transformed mesh. Scale may be non-uniform and have negative components.
-b3AABB b3ComputeMeshAABB(const b3MeshData *shape, b3Transform transform, b3Vec3 scale);
+b3AABB b3ComputeMeshAABB(const b3MeshData *shape, vec.transform transform, vec.vec3 scale);
 
 /// Compute the bounding box of a transformed height-field
-b3AABB b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, b3Transform transform);
+b3AABB b3ComputeHeightFieldAABB(const b3HeightFieldData *shape, vec.transform transform);
 
 /// Compute the bounding box of a compound
-b3AABB b3ComputeCompoundAABB(const b3CompoundData *shape, b3Transform transform);
+b3AABB b3ComputeCompoundAABB(const b3CompoundData *shape, vec.transform transform);
 
 /**@}*/ // geometry
 
@@ -389,23 +390,23 @@ b3AABB b3ComputeCompoundAABB(const b3CompoundData *shape, b3Transform transform)
 bool b3IsValidRay(const b3RayCastInput *input);
 
 /// Overlap shape versus capsule
-bool b3OverlapCapsule(const b3Capsule *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy);
+bool b3OverlapCapsule(const b3Capsule *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy);
 
 /// Overlap shape versus compound
-bool b3OverlapCompound(const b3CompoundData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy);
+bool b3OverlapCompound(const b3CompoundData *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy);
 
 /// Overlap shape versus height field
-bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTransform,
+bool b3OverlapHeightField(const b3HeightFieldData *shape, vec.transform shapeTransform,
                                   const b3ShapeProxy *proxy);
 
 /// Overlap shape versus hull
-bool b3OverlapHull(const b3HullData *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy);
+bool b3OverlapHull(const b3HullData *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy);
 
 /// Overlap shape versus mesh
-bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy);
+bool b3OverlapMesh(const b3Mesh *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy);
 
 /// Overlap shape versus sphere
-bool b3OverlapSphere(const b3Sphere *shape, b3Transform shapeTransform, const b3ShapeProxy *proxy);
+bool b3OverlapSphere(const b3Sphere *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy);
 
 /// Ray cast versus sphere in local space. A zero length ray is a point query. Initial overlap
 /// reports a hit at the ray origin with zero fraction and zero normal.
@@ -452,7 +453,7 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *shape, const b3ShapeCastInput *input)
 b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *shape, const b3ShapeCastInput *input);
 
 /// Query callback.
-typedef bool b3MeshQueryFcn(b3Vec3 a, b3Vec3 b, b3Vec3 cv, int triangleIndex, void *context);
+typedef bool b3MeshQueryFcn(vec.vec3 a, vec.vec3 b, vec.vec3 cv, int triangleIndex, void *context);
 
 /// Query a mesh for triangles overlapping a bounding box in local space. May have false positives. Useful for debug
 /// draw.
@@ -485,7 +486,7 @@ b3DistanceOutput b3ShapeDistance(const b3DistanceInput *input, b3SimplexCache *c
 b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input);
 
 /// Evaluate the transform sweep at a specific time.
-b3Transform b3GetSweepTransform(const b3Sweep *sweep, float time);
+vec.transform b3GetSweepTransform(const b3Sweep *sweep, float time);
 
 /// Compute the upper bound on time before two shapes penetrate. Time is represented as
 /// a fraction between [0,tMax]. This uses a swept separating axis and may miss some intermediate,
@@ -502,47 +503,47 @@ b3TOIOutput b3TimeOfImpact(const b3TOIInput *input);
 
 /// Collide two spheres.
 void b3CollideSpheres(b3LocalManifold *manifold, int capacity, const b3Sphere *sphereA, const b3Sphere *sphereB,
-                              b3Transform transformBtoA);
+                              vec.transform transformBtoA);
 
 /// Collide a capsule and a sphere.
 void b3CollideCapsuleAndSphere(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA,
-                                       const b3Sphere *sphereB, b3Transform transformBtoA);
+                                       const b3Sphere *sphereB, vec.transform transformBtoA);
 
 /// Collide a hull and a sphere.
 void b3CollideHullAndSphere(b3LocalManifold *manifold, int capacity, const b3HullData *hullA,
-                                    const b3Sphere *sphereB, b3Transform transformBtoA, b3SimplexCache *cache);
+                                    const b3Sphere *sphereB, vec.transform transformBtoA, b3SimplexCache *cache);
 
 /// Collide two capsules.
 void b3CollideCapsules(b3LocalManifold *manifold, int capacity, const b3Capsule *capsuleA,
-                               const b3Capsule *capsuleB, b3Transform transformBtoA);
+                               const b3Capsule *capsuleB, vec.transform transformBtoA);
 
 /// Collide a hull and a capsule.
 void b3CollideHullAndCapsule(b3LocalManifold *manifold, int capacity, const b3HullData *hullA,
-                                     const b3Capsule *capsuleB, b3Transform transformBtoA, b3SimplexCache *cache);
+                                     const b3Capsule *capsuleB, vec.transform transformBtoA, b3SimplexCache *cache);
 
 /// Collide two hulls.
 void b3CollideHulls(b3LocalManifold *manifold, int capacity, const b3HullData *hullA, const b3HullData *hullB,
-                            b3Transform transformBtoA, b3SATCache *cache);
+                            vec.transform transformBtoA, b3SATCache *cache);
 
 /// Collide a triangle and capsule. Normal points from triangle to capsule.
-void b3CollideTriangleAndCapsule(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA,
+void b3CollideTriangleAndCapsule(b3LocalManifold *manifold, int capacity, const vec.vec3 *triangleA,
                                          const b3Capsule *capsuleB, b3SimplexCache *cache);
 
 /// Collide a triangle and hull. Normal points from triangle to hull.
-void b3CollideTriangleAndHull(b3LocalManifold *manifold, int capacity, b3Vec3 v1, b3Vec3 v2, b3Vec3 v3,
+void b3CollideTriangleAndHull(b3LocalManifold *manifold, int capacity, vec.vec3 v1, vec.vec3 v2, vec.vec3 v3,
                                       const b3HullData *hullB, b3SATCache *cache, bool enableSpeculative);
 
 /// Collide a triangle and sphere. Normal points from triangle to sphere.
-void b3CollideTriangleAndSphere(b3LocalManifold *manifold, int capacity, const b3Vec3 *triangleA,
+void b3CollideTriangleAndSphere(b3LocalManifold *manifold, int capacity, const vec.vec3 *triangleA,
                                         const b3Sphere *sphereB);
 
 /// Collide a mesh and hull for testing.
 int b3CollideMeshAndHull(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3HullData *hull,
-                                 b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts);
+                                 vec.transform transformBtoA, bool enableSpeculative, bool handleGhosts);
 
 /// Collide a mesh and sphere for testing.
 int b3CollideMeshAndSphere(b3Manifold *manifolds, int capacity, const b3Mesh *mesh, const b3Sphere *sphere,
-                                   b3Transform transformBtoA, bool enableSpeculative, bool handleGhosts);
+                                   vec.transform transformBtoA, bool enableSpeculative, bool handleGhosts);
 
 /// This is used for computing 2D hulls in service of contact manifold simplification.
 /// Placed here for testing. Internal.
@@ -581,10 +582,10 @@ int b3SimplifyHull2D(b3Point2D *hull, int count, int target);
 /// @param targetDelta the desired translation from the position used to generate the collision planes
 /// @param planes the collision planes
 /// @param count the number of collision planes
-b3PlaneSolverResult b3SolvePlanes(b3Vec3 targetDelta, b3CollisionPlane *planes, int count);
+b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes, int count);
 
 /// Clips the velocity against the given collision planes. Planes with zero push or clipVelocity
 /// set to false are skipped.
-b3Vec3 b3ClipVector(b3Vec3 vector, const b3CollisionPlane *planes, int count);
+vec.vec3 b3ClipVector(vec.vec3 vector, const b3CollisionPlane *planes, int count);
 
 /**@}*/ // character

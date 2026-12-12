@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 #import std/physics/space
 #import std/physics/space/bvh
 #import std/sort
@@ -92,15 +94,15 @@ typedef struct b3CrossContext {
 void b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
     _Static_assert(b3_bodyTypeCount == 3, "must be three body types");
 
-    bp.pairSet = b3CreateSet(b3MaxInt(32, 2 * capacity.contactCount));
+    bp.pairSet = b3CreateSet(math.max(32, 2 * capacity.contactCount));
 
-    int staticCapacity = b3MaxInt(16, capacity.staticShapeCount);
+    int staticCapacity = math.max(16, capacity.staticShapeCount);
     bp.trees[b3_staticBody] = bvh.create(staticCapacity);
 
     int kinematicCapacity = 16;
     bp.trees[b3_kinematicBody] = bvh.create(kinematicCapacity);
 
-    int dynamicCapacity = b3MaxInt(16, capacity.dynamicShapeCount);
+    int dynamicCapacity = math.max(16, capacity.dynamicShapeCount);
     bp.trees[b3_dynamicBody] = bvh.create(dynamicCapacity);
 
     bp.movedSiblings = NULL;
@@ -272,9 +274,9 @@ static void emit_compound_pairs(b3PairContext *context, int compoundShapeId, int
         bvh.box_of(world.broadPhase.trees + B3_PROXY_TYPE(otherProxyKey), B3_PROXY_ID(otherProxyKey));
 
     // Query bounds are float world space, so the demoted transform is the matching float frame
-    b3Transform compoundTransform =
+    vec.transform compoundTransform =
         b3ToRelativeTransform(b3GetBodyTransform(world, compoundShape.bodyId), b3Pos_zero);
-    b3AABB localAABB = b3AABB_Transform(b3InvertTransform(compoundTransform), otherAABB);
+    b3AABB localAABB = b3AABB_Transform(vec.transform_inverse(compoundTransform), otherAABB);
 
     b3CompoundPairContext compoundContext = {
         .pairContext = context,
@@ -367,8 +369,8 @@ static void flush_candidate_pairs(b3PairContext *context) {
 static inline void add_candidate_pair(int shapeIdA, int shapeIdB, b3PairContext *context) {
     // Follow shape index order.
     b3CandidatePair *candidate = context.batch + context.batchCount;
-    candidate.shapeIdA = b3MinInt(shapeIdA, shapeIdB);
-    candidate.shapeIdB = b3MaxInt(shapeIdA, shapeIdB);
+    candidate.shapeIdA = math.min(shapeIdA, shapeIdB);
+    candidate.shapeIdB = math.max(shapeIdA, shapeIdB);
     context.batchCount += 1;
     if (context.batchCount == B3_CANDIDATE_BATCH) {
         flush_candidate_pairs(context);
@@ -569,7 +571,7 @@ static void cross_pairs_task(int startIndex, int endIndex, int workerIndex, void
 
     // Static seeds come first, so the two passes are contiguous sub-ranges. The batch is drained
     // between them because only the static pass can meet a compound.
-    int staticEnd = b3MinInt(endIndex, crossContext.staticSeedCount);
+    int staticEnd = math.min(endIndex, crossContext.staticSeedCount);
 
     pairContext.checkCompounds = crossContext.checkCompounds;
     for (int i = startIndex; i < staticEnd; ++i) {
@@ -579,7 +581,7 @@ static void cross_pairs_task(int startIndex, int endIndex, int workerIndex, void
     flush_candidate_pairs(&pairContext);
 
     pairContext.checkCompounds = false;
-    for (int i = b3MaxInt(startIndex, crossContext.staticSeedCount); i < endIndex; ++i) {
+    for (int i = math.max(startIndex, crossContext.staticSeedCount); i < endIndex; ++i) {
         b3NodePair seed = crossContext.seeds[i];
         collide_cross_pairs(dynamicNodes, kinematicNodes, &seed.a, &seed.b, &pairContext);
     }
@@ -617,7 +619,7 @@ bool b3BeginPairs(b3World *world) {
     {
         // Get the sibling pairs of the dynamic body tree that have moved.
         const bvh.Tree *dynamicTree = bp.trees + b3_dynamicBody;
-        int pairCapacity = b3MaxInt(dynamicTree.node_end / 2, 1);
+        int pairCapacity = math.max(dynamicTree.node_end / 2, 1);
         bp.movedSiblings = b3StackAlloc(alloc, pairCapacity * sizeof(int), "moved pairs");
         int dynamicMoveCount = gather_moved_siblings(dynamicTree, bp.movedSiblings);
 
@@ -670,7 +672,7 @@ void b3EndPairs(b3World *world) {
         pairCount += world.taskContexts.data[i].pairKeys.count;
     }
 
-    uint64_t *pairKeys = b3StackAlloc(alloc, b3MaxInt(pairCount, 1) * sizeof(uint64_t), "pair keys");
+    uint64_t *pairKeys = b3StackAlloc(alloc, math.max(pairCount, 1) * sizeof(uint64_t), "pair keys");
     int keyCount = 0;
     for (int i = 0; i < world.workerCount; ++i) {
         const b3DynamicArray_uint64_t* workerKeys = &world.taskContexts.data[i].pairKeys;

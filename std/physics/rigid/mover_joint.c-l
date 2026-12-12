@@ -6,11 +6,12 @@
 #module rigid
 
 #import c
+#import std/vec
 
 
 #include <stdio.h>
 
-void b3MoverJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {
+void b3MoverJoint_SetLinearVelocity(b3JointId jointId, vec.vec3 velocity) {
     B3_CHECK_INPUT(b3IsValidVec3(velocity));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -19,7 +20,7 @@ void b3MoverJoint_SetLinearVelocity(b3JointId jointId, b3Vec3 velocity) {
     joint.moverJoint.linearVelocity = velocity;
 }
 
-b3Vec3 b3MoverJoint_GetLinearVelocity(b3JointId jointId) {
+vec.vec3 b3MoverJoint_GetLinearVelocity(b3JointId jointId) {
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_moverJoint);
     return joint.moverJoint.linearVelocity;
 }
@@ -38,10 +39,10 @@ float b3MoverJoint_GetMaxVelocityForce(b3JointId jointId) {
     return joint.moverJoint.maxForce;
 }
 
-b3Vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base) {
     b3MoverJoint *joint = &base.moverJoint;
-    b3Vec3 P = b3Blend2(joint.impulse.x, joint.axisX, joint.impulse.y, joint.axisZ);
-    return b3MulSV(world.inv_h, P);
+    vec.vec3 P = joint.impulse.x * joint.axisX + joint.impulse.y * joint.axisZ;
+    return world.inv_h * P;
 }
 
 void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
@@ -71,15 +72,15 @@ void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
 
     base.invMassA = mA;
     base.invMassB = mB;
-    base.invIA = b3Mat3_zero;
-    base.invIB = b3Mat3_zero;
+    base.invIA = (vec.mat3){0};
+    base.invIB = (vec.mat3){0};
 
     b3MoverJoint *joint = &base.moverJoint;
     joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
     joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
-    b3Quat quatB = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
-    b3Matrix3 matrixB = b3MakeMatrixFromQuat(quatB);
+    vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
+    vec.mat3 matrixB = vec.quat_mat3(quatB);
     joint.axisX = matrixB[0];
     joint.axisZ = matrixB[2];
 
@@ -107,13 +108,13 @@ void b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateB =
         joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 P = b3Blend2(joint.impulse.x, joint.axisX, joint.impulse.y, joint.axisZ);
+    vec.vec3 P = joint.impulse.x * joint.axisX + joint.impulse.y * joint.axisZ;
     if (stateA.flags & b3_dynamicFlag) {
-        stateA.linearVelocity = b3MulSub(stateA.linearVelocity, mA, P);
+        stateA.linearVelocity = stateA.linearVelocity - mA * P;
     }
 
     if (stateB.flags & b3_dynamicFlag) {
-        stateB.linearVelocity = b3MulAdd(stateB.linearVelocity, mB, P);
+        stateB.linearVelocity = stateB.linearVelocity + mB * P;
     }
 }
 
@@ -132,12 +133,12 @@ void b3SolveMoverJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateB =
         joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
 
     float maxForce = joint.maxForce;
-    b3Vec3 vr = b3Sub(b3Sub(vB, vA), joint.linearVelocity);
-    b3Vec2 cdot = { b3Dot(vr, joint.axisX), b3Dot(vr, joint.axisZ) };
+    vec.vec3 vr = vB - vA - joint.linearVelocity;
+    b3Vec2 cdot = { vr @ joint.axisX, vr @ joint.axisZ };
     b3Vec2 deltaImpulse = b3MulSV2(-joint.linearMass, cdot);
     b3Vec2 newImpulse = {
         joint.impulse.x + deltaImpulse.x,
@@ -156,9 +157,9 @@ void b3SolveMoverJoint(b3JointSim *base, b3StepContext *context) {
     deltaImpulse = b3Sub2(newImpulse, joint.impulse);
     joint.impulse = newImpulse;
 
-    b3Vec3 P = b3Blend2(deltaImpulse.x, joint.axisX, deltaImpulse.y, joint.axisZ);
-    vA = b3MulSub(vA, mA, P);
-    vB = b3MulAdd(vB, mB, P);
+    vec.vec3 P = deltaImpulse.x * joint.axisX + deltaImpulse.y * joint.axisZ;
+    vA = vA - mA * P;
+    vB = vB + mB * P;
 
     if (stateA.flags & b3_dynamicFlag) {
         stateA.linearVelocity = vA;
@@ -180,24 +181,24 @@ static b3HexColor lerp_color(b3HexColor a, b3HexColor b, float t) {
     return (b3HexColor)result;
 }
 
-static void draw_arrow(b3DebugDraw *draw, b3Pos a, b3Pos b, b3Vec3 planeNormal, float size,
+static void draw_arrow(b3DebugDraw *draw, b3Pos a, b3Pos b, vec.vec3 planeNormal, float size,
                          b3HexColor color) {
     draw.DrawSegmentFcn(a, b, color, draw.context);
 
-    b3Vec3 shaft = b3SubPos(b, a);
-    float shaftLen = b3Length(shaft);
+    vec.vec3 shaft = b3SubPos(b, a);
+    float shaftLen = vec.length(shaft);
     if (shaftLen < 1e-6f) {
         return;
     }
 
-    b3Vec3 dir = { shaft.x / shaftLen, shaft.y / shaftLen, shaft.z / shaftLen };
+    vec.vec3 dir = { shaft.x / shaftLen, shaft.y / shaftLen, shaft.z / shaftLen };
     float headLen = size;
 
-    b3Vec3 perp = b3Normalize(b3Cross(planeNormal, dir));
-    b3Vec3 backFromTip = b3MulSV(-headLen, dir);
-    b3Vec3 sideStep = b3MulSV(headLen * 0.5f, perp);
-    b3Pos tip1 = b3OffsetPos(b, b3Add(backFromTip, sideStep));
-    b3Pos tip2 = b3OffsetPos(b, b3Sub(backFromTip, sideStep));
+    vec.vec3 perp = vec.normalize(vec.cross(planeNormal, dir));
+    vec.vec3 backFromTip = -headLen * dir;
+    vec.vec3 sideStep = headLen * 0.5f * perp;
+    b3Pos tip1 = b3OffsetPos(b, backFromTip + sideStep);
+    b3Pos tip2 = b3OffsetPos(b, backFromTip - sideStep);
     draw.DrawSegmentFcn(b, tip1, color, draw.context);
     draw.DrawSegmentFcn(b, tip2, color, draw.context);
 }
@@ -210,21 +211,21 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     b3MoverJoint *joint = &base.moverJoint;
 
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
-    b3Matrix3 matrixB = b3MakeMatrixFromQuat(frameB.q);
-    b3Vec3 axisX = matrixB[0];
-    b3Vec3 axisZ = matrixB[2];
+    vec.mat3 matrixB = vec.quat_mat3(frameB.q);
+    vec.vec3 axisX = matrixB[0];
+    vec.vec3 axisZ = matrixB[2];
 
     b3Body *bodyA = b3Array_Get(world.bodies, base.bodyIdA);
     b3Body *bodyB = b3Array_Get(world.bodies, base.bodyIdB);
     b3BodyState *stateA = b3GetBodyState(world, bodyA);
     b3BodyState *stateB = b3GetBodyState(world, bodyB);
-    b3Vec3 vA = stateA != NULL ? stateA.linearVelocity : b3Vec3_zero;
-    b3Vec3 vB = stateB != NULL ? stateB.linearVelocity : b3Vec3_zero;
+    vec.vec3 vA = stateA != NULL ? stateA.linearVelocity : (vec.vec3){0, 0, 0};
+    vec.vec3 vB = stateB != NULL ? stateB.linearVelocity : (vec.vec3){0, 0, 0};
 
-    b3Vec3 velocityError = b3Sub(b3Sub(vB, vA), joint.linearVelocity);
-    b3Vec2 planarVelocityError = { b3Dot(velocityError, axisX), b3Dot(velocityError, axisZ) };
-    b3Vec2 targetVelocity = { b3Dot(joint.linearVelocity, axisX),
-                              b3Dot(joint.linearVelocity, axisZ) };
+    vec.vec3 velocityError = vB - vA - joint.linearVelocity;
+    b3Vec2 planarVelocityError = { velocityError @ axisX, velocityError @ axisZ };
+    b3Vec2 targetVelocity = { joint.linearVelocity @ axisX,
+                              joint.linearVelocity @ axisZ };
 
     // Colorize ring by ratio of velocity error magnitude to target speed.
     b3HexColor color = b3_colorWhite;
@@ -235,8 +236,8 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     }
 
     float radius = draw.jointScale;
-    b3Vec3 rx = b3MulSV(radius, axisX);
-    b3Vec3 rz = b3MulSV(radius, axisZ);
+    vec.vec3 rx = radius * axisX;
+    vec.vec3 rz = radius * axisZ;
     const int segmentCount = 32;
     b3CosSin cs = b3ComputeCosSin(2.0f * B3_PI / segmentCount);
     float x1 = 1.0f, y1 = 0.0f;
@@ -244,7 +245,7 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     for (int i = 0; i < segmentCount; ++i) {
         float x2 = cs.cosine * x1 - cs.sine * y1;
         float y2 = cs.sine * x1 + cs.cosine * y1;
-        b3Pos p2 = b3OffsetPos(frameB.p, b3Blend2(x2, rx, y2, rz));
+        b3Pos p2 = b3OffsetPos(frameB.p, x2 * rx + y2 * rz);
         draw.DrawSegmentFcn(p1, p2, color, draw.context);
         x1 = x2;
         y1 = y2;
@@ -252,11 +253,11 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     }
 
     if (joint.maxForce > 0.0f) {
-        b3Vec3 force = b3Blend2(joint.impulse.x, rx, joint.impulse.y, rz);
-        b3Vec3 dir = b3Normalize(force);
-        b3Pos origin = b3OffsetPos(frameB.p, b3MulSV(-radius, dir));
+        vec.vec3 force = joint.impulse.x * rx + joint.impulse.y * rz;
+        vec.vec3 dir = vec.normalize(force);
+        b3Pos origin = b3OffsetPos(frameB.p, -radius * dir);
         float scale = world.inv_h / joint.maxForce;
-        b3Pos tip = b3OffsetPos(origin, b3MulSV(scale, force));
+        b3Pos tip = b3OffsetPos(origin, scale * force);
         draw_arrow(draw, origin, tip, matrixB[1], 0.1f * draw.jointScale, b3_colorWhite);
     }
 }

@@ -2482,14 +2482,17 @@ static {
             expr_text(w, num, ns, sizeof ns);
             Type *nt = va ? bt : at;
             bool param = nt && under(nt) && under(nt).kind == TY_PARAM;   // T k in a generic
-            if (!is_arith(nb) && !param) {
+            // a type clc doesn't know (a C library's call: v * sqrtf(x)) is taken
+            // for a number; the C compiler checks it (a struct there is its error)
+            bool unknown = !real(nt);
+            if (!is_arith(nb) && !param && !unknown) {
                 snprintf(msg, sizeof msg, "%s %.*s %s: the other side of a vector must be a "
                          "vector of the same type or a number, and %s is neither", as,
                          (int)op.len, op.ptr, bs, ns);
                 error_w(w, n.op, msg);
                 return;
             }
-            if (is_arith(eb) && is_integer(eb) && !is_integer(nb)) {
+            if (!unknown && is_arith(eb) && is_integer(eb) && !is_integer(nb)) {
                 snprintf(msg, sizeof msg, "%s %.*s %s: a vector of whole numbers with a "
                          "floating number (it would be cut to a whole one): convert one of "
                          "them first", as, (int)op.len, op.ptr, bs);

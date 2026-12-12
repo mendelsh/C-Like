@@ -7,6 +7,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 
@@ -82,9 +84,9 @@ typedef struct b3DistanceJoint {
 
     int indexA;
     int indexB;
-    b3Vec3 anchorA;
-    b3Vec3 anchorB;
-    b3Vec3 deltaCenter;
+    vec.vec3 anchorA;
+    vec.vec3 anchorB;
+    vec.vec3 deltaCenter;
     b3Softness distanceSoftness;
     float axialMass;
 
@@ -94,8 +96,8 @@ typedef struct b3DistanceJoint {
 } b3DistanceJoint;
 
 typedef struct b3MotorJoint {
-    b3Vec3 linearVelocity;
-    b3Vec3 angularVelocity;
+    vec.vec3 linearVelocity;
+    vec.vec3 angularVelocity;
     float maxVelocityForce;
     float maxVelocityTorque;
     float linearHertz;
@@ -105,28 +107,28 @@ typedef struct b3MotorJoint {
     float angularDampingRatio;
     float maxSpringTorque;
 
-    b3Vec3 linearVelocityImpulse;
-    b3Vec3 angularVelocityImpulse;
-    b3Vec3 linearSpringImpulse;
-    b3Vec3 angularSpringImpulse;
+    vec.vec3 linearVelocityImpulse;
+    vec.vec3 angularVelocityImpulse;
+    vec.vec3 linearSpringImpulse;
+    vec.vec3 angularSpringImpulse;
 
     b3Softness linearSpring;
     b3Softness angularSpring;
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 deltaCenter;
-    b3Matrix3 angularMass;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 deltaCenter;
+    vec.mat3 angularMass;
 } b3MotorJoint;
 
 typedef struct b3MoverJoint {
-    b3Vec3 linearVelocity;
+    vec.vec3 linearVelocity;
     float maxForce;
 
-    b3Vec3 axisX;
-    b3Vec3 axisZ;
+    vec.vec3 axisX;
+    vec.vec3 axisZ;
     b3Vec2 impulse;
 
     int indexA;
@@ -135,7 +137,7 @@ typedef struct b3MoverJoint {
 } b3MoverJoint;
 
 typedef struct b3PogoJoint {
-    b3Vec3 normal;
+    vec.vec3 normal;
     float restLength;
     float hertz;
     float dampingRatio;
@@ -145,15 +147,15 @@ typedef struct b3PogoJoint {
     float impulse;
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 deltaCenter;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 deltaCenter;
     float linearMass;
     float velocity;
 } b3PogoJoint;
 
 typedef struct b3TireJoint {
-    b3Vec3 localNormal;
+    vec.vec3 localNormal;
     float radius;
     float halfWidth;
     float maxLength;
@@ -177,16 +179,16 @@ typedef struct b3TireJoint {
 
     int indexA;
     int indexB;
-    b3Vec3 originA;
-    b3Vec3 mountB;
-    b3Vec3 axis;
-    b3Vec3 deltaCenter;
-    b3Vec3 normal;
-    b3Vec3 lateralAxis;
-    b3Vec3 rollingAxis;
-    b3Vec3 anchorA;
-    b3Vec3 anchorB;
-    b3Vec3 frictionAnchorB;
+    vec.vec3 originA;
+    vec.vec3 mountB;
+    vec.vec3 axis;
+    vec.vec3 deltaCenter;
+    vec.vec3 normal;
+    vec.vec3 lateralAxis;
+    vec.vec3 rollingAxis;
+    vec.vec3 anchorA;
+    vec.vec3 anchorB;
+    vec.vec3 frictionAnchorB;
     float normalMass;
     float lateralMass;
     float rollingMass;
@@ -199,14 +201,14 @@ typedef struct b3TireJoint {
 } b3TireJoint;
 
 typedef struct b3MotionLockJoint {
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 separation;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 separation;
 
-    b3Vec3 linearImpulse;
+    vec.vec3 linearImpulse;
     b3Vec2 angularImpulse;
-    b3Vec3 perpAxisX;
-    b3Vec3 perpAxisY;
+    vec.vec3 perpAxisX;
+    vec.vec3 perpAxisY;
 
     int indexA;
     int indexB;
@@ -224,11 +226,11 @@ typedef struct b3ParallelJoint {
     float maxTorque;
 
     b3Vec2 perpImpulse;
-    b3Vec3 perpAxisX;
-    b3Vec3 perpAxisY;
+    vec.vec3 perpAxisX;
+    vec.vec3 perpAxisY;
 
-    b3Quat quatA;
-    b3Quat quatB;
+    vec.quat quatA;
+    vec.quat quatB;
     int indexA;
     int indexB;
     b3Softness softness;
@@ -236,7 +238,7 @@ typedef struct b3ParallelJoint {
 
 typedef struct b3PrismaticJoint {
     b3Vec2 perpImpulse;
-    b3Vec3 angularImpulse;
+    vec.vec3 angularImpulse;
     float springImpulse;
     float motorImpulse;
     float lowerImpulse;
@@ -251,14 +253,14 @@ typedef struct b3PrismaticJoint {
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 jointAxis;
-    b3Vec3 perpAxisY;
-    b3Vec3 perpAxisZ;
-    b3Vec3 deltaCenter;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 jointAxis;
+    vec.vec3 perpAxisY;
+    vec.vec3 perpAxisZ;
+    vec.vec3 deltaCenter;
     float deltaAngle;
-    b3Matrix3 rotationMass;
+    vec.mat3 rotationMass;
     b3Softness springSoftness;
 
     bool enableSpring;
@@ -267,7 +269,7 @@ typedef struct b3PrismaticJoint {
 } b3PrismaticJoint;
 
 typedef struct b3RevoluteJoint {
-    b3Vec3 linearImpulse;
+    vec.vec3 linearImpulse;
     b3Vec2 perpImpulse;
     float springImpulse;
     float motorImpulse;
@@ -284,12 +286,12 @@ typedef struct b3RevoluteJoint {
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 rotationAxisZ;
-    b3Vec3 perpAxisX;
-    b3Vec3 perpAxisY;
-    b3Vec3 deltaCenter;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 rotationAxisZ;
+    vec.vec3 perpAxisX;
+    vec.vec3 perpAxisY;
+    vec.vec3 deltaCenter;
     float deltaAngle;
     float axialMass;
     b3Softness springSoftness;
@@ -300,30 +302,30 @@ typedef struct b3RevoluteJoint {
 } b3RevoluteJoint;
 
 typedef struct b3SphericalJoint {
-    b3Vec3 linearImpulse;
-    b3Vec3 springImpulse;
-    b3Vec3 motorImpulse;
+    vec.vec3 linearImpulse;
+    vec.vec3 springImpulse;
+    vec.vec3 motorImpulse;
     float lowerTwistImpulse;
     float upperTwistImpulse;
     float swingImpulse;
     float hertz;
     float dampingRatio;
     float maxMotorTorque;
-    b3Vec3 motorVelocity;
+    vec.vec3 motorVelocity;
     float lowerTwistAngle;
     float upperTwistAngle;
     float coneAngle;
-    b3Quat targetRotation;
+    vec.quat targetRotation;
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 deltaCenter;
-    b3Vec3 swingAxis;
-    b3Vec3 twistJacobian;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 deltaCenter;
+    vec.vec3 swingAxis;
+    vec.vec3 twistJacobian;
 
-    b3Matrix3 rotationMass;
+    vec.mat3 rotationMass;
     float swingMass;
     float twistMass;
     b3Softness springSoftness;
@@ -342,16 +344,16 @@ typedef struct b3WeldJoint {
 
     b3Softness linearSpring;
     b3Softness angularSpring;
-    b3Vec3 linearImpulse;
-    b3Vec3 angularImpulse;
+    vec.vec3 linearImpulse;
+    vec.vec3 angularImpulse;
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 deltaCenter;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 deltaCenter;
 
-    b3Matrix3 angularMass;
+    vec.mat3 angularMass;
 } b3WeldJoint;
 
 typedef struct b3WheelJoint {
@@ -379,9 +381,9 @@ typedef struct b3WheelJoint {
 
     int indexA;
     int indexB;
-    b3Transform frameA;
-    b3Transform frameB;
-    b3Vec3 deltaCenter;
+    vec.transform frameA;
+    vec.transform frameB;
+    vec.vec3 deltaCenter;
     float spinMass;
     float suspensionMass;
     float steeringMass;
@@ -407,11 +409,11 @@ typedef struct b3JointSim {
     b3JointType type;
 
     // Joint frames local to body origin
-    b3Transform localFrameA;
-    b3Transform localFrameB;
+    vec.transform localFrameA;
+    vec.transform localFrameB;
 
     float invMassA, invMassB;
-    b3Matrix3 invIA, invIB;
+    vec.mat3 invIA, invIB;
 
     float constraintHertz;
     float constraintDampingRatio;
@@ -457,26 +459,26 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
 
 void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint);
 
-b3Vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetMotorJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetMotionLockJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetPogoJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetTireJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetSphericalJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetWeldJointForce(b3World *world, b3JointSim *base);
-b3Vec3 b3GetWheelJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetDistanceJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetMotorJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetMoverJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetMotionLockJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetPogoJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetTireJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetPrismaticJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetSphericalJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetWeldJointForce(b3World *world, b3JointSim *base);
+vec.vec3 b3GetWheelJointForce(b3World *world, b3JointSim *base);
 
-b3Vec3 b3GetMotorJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetSphericalJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetWeldJointTorque(b3World *world, b3JointSim *base);
-b3Vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetMotorJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetMotionLockJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetParallelJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetPrismaticJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetSphericalJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetWeldJointTorque(b3World *world, b3JointSim *base);
+vec.vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base);
 
 void b3PrepareDistanceJoint(b3JointSim *base, b3StepContext *context);
 void b3PrepareMotorJoint(b3JointSim *base, b3StepContext *context);
@@ -541,17 +543,17 @@ void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform tran
                        float scale);
 
 // K = [(1/m1 + 1/m2) * eye(2) - skew(r1) * invI1 * skew(r1) - skew(r2) * invI2 * skew(r2)]
-inline b3Vec3 b3SolvePointConstraint(float mA, float mB, b3Matrix3 iA, b3Matrix3 iB, b3Vec3 rA, b3Vec3 rB,
-                                             b3Vec3 rhs) {
+inline vec.vec3 b3SolvePointConstraint(float mA, float mB, vec.mat3 iA, vec.mat3 iB, vec.vec3 rA, vec.vec3 rB,
+                                             vec.vec3 rhs) {
     float axy = rA.z * iA[1].y - rA.y * iA[2].y;
     float axz = rA.z * iA[1].z - rA.y * iA[2].z;
-    b3Vec3 ay = b3Sub(b3MulSV(rA.x, iA[2]), b3MulSV(rA.z, iA[0]));
-    b3Vec3 az = b3Sub(b3MulSV(rA.y, iA[0]), b3MulSV(rA.x, iA[1]));
+    vec.vec3 ay = rA.x * iA[2] - rA.z * iA[0];
+    vec.vec3 az = rA.y * iA[0] - rA.x * iA[1];
 
     float bxy = rB.z * iB[1].y - rB.y * iB[2].y;
     float bxz = rB.z * iB[1].z - rB.y * iB[2].z;
-    b3Vec3 by = b3Sub(b3MulSV(rB.x, iB[2]), b3MulSV(rB.z, iB[0]));
-    b3Vec3 bz = b3Sub(b3MulSV(rB.y, iB[0]), b3MulSV(rB.x, iB[1]));
+    vec.vec3 by = rB.x * iB[2] - rB.z * iB[0];
+    vec.vec3 bz = rB.y * iB[0] - rB.x * iB[1];
 
     float m = mA + mB;
     float kxx = (axy * rA.z - axz * rA.y) + (bxy * rB.z - bxz * rB.y) + m;
@@ -569,9 +571,9 @@ inline b3Vec3 b3SolvePointConstraint(float mA, float mB, b3Matrix3 iA, b3Matrix3
     float cyz = kxy * kxz - kxx * kyz;
 
     float det = kxx * cxx + kxy * cxy + kxz * cxz;
-    if (b3AbsFloat(det) > 1000.0f * FLT_MIN) {
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
         float invDet = 1.0f / det;
-        b3Vec3 b = {
+        vec.vec3 b = {
             invDet * (cxx * rhs.x + cxy * rhs.y + cxz * rhs.z),
             invDet * (cxy * rhs.x + cyy * rhs.y + cyz * rhs.z),
             invDet * (cxz * rhs.x + cyz * rhs.y + czz * rhs.z),
@@ -579,15 +581,15 @@ inline b3Vec3 b3SolvePointConstraint(float mA, float mB, b3Matrix3 iA, b3Matrix3
         return b;
     }
 
-    return b3Vec3_zero;
+    return (vec.vec3){0, 0, 0};
 }
 
 // --- (src/joint.h ends) ---
 
 static b3JointDef default_joint_def(void) {
     b3JointDef def = {0};
-    def.localFrameA.q = b3Quat_identity;
-    def.localFrameB.q = b3Quat_identity;
+    def.localFrameA.q = vec.quat_identity();
+    def.localFrameB.q = vec.quat_identity();
     def.forceThreshold = FLT_MAX;
     def.torqueThreshold = FLT_MAX;
     def.constraintHertz = 60.0f;
@@ -637,14 +639,14 @@ b3MoverJointDef b3DefaultMoverJointDef(void) {
 b3PogoJointDef b3DefaultPogoJointDef(void) {
     b3PogoJointDef def = {0};
     def.base = default_joint_def();
-    def.normal = b3Vec3_axisY;
+    def.normal = (vec.vec3){0, 1, 0};
     return def;
 }
 
 b3TireJointDef b3DefaultTireJointDef(void) {
     b3TireJointDef def = {0};
     def.base = default_joint_def();
-    def.normal = b3Vec3_axisY;
+    def.normal = (vec.vec3){0, 1, 0};
     def.radius = 0.5f * b3GetLengthUnitsPerMeter();
     def.maxSuspensionLength = 0.1f * b3GetLengthUnitsPerMeter();
     def.restLength = def.maxSuspensionLength;
@@ -681,7 +683,7 @@ b3RevoluteJointDef b3DefaultRevoluteJointDef(void) {
 b3SphericalJointDef b3DefaultSphericalJointDef(void) {
     b3SphericalJointDef def = {0};
     def.base = default_joint_def();
-    def.targetRotation = b3Quat_identity;
+    def.targetRotation = vec.quat_identity();
     return def;
 }
 
@@ -786,7 +788,7 @@ static b3JointPair create_joint(b3World *world, const b3JointDef *def, b3JointTy
 
     int bodyIdA = bodyA.id;
     int bodyIdB = bodyB.id;
-    int maxSetIndex = b3MaxInt(bodyA.setIndex, bodyB.setIndex);
+    int maxSetIndex = math.max(bodyA.setIndex, bodyB.setIndex);
 
     // Create joint id and joint
     int jointId = b3AllocId(&world.jointIdPool);
@@ -995,13 +997,13 @@ b3JointId b3CreateDistanceJoint(b3WorldId worldId, const b3DistanceJointDef *def
     b3JointSim *joint = pair.jointSim;
 
     joint.distanceJoint = (b3DistanceJoint){0};
-    joint.distanceJoint.length = b3MaxFloat(def.length, B3_LINEAR_SLOP);
+    joint.distanceJoint.length = math.max(def.length, B3_LINEAR_SLOP);
     joint.distanceJoint.hertz = def.hertz;
     joint.distanceJoint.dampingRatio = def.dampingRatio;
     joint.distanceJoint.lowerSpringForce = def.lowerSpringForce;
     joint.distanceJoint.upperSpringForce = def.upperSpringForce;
-    joint.distanceJoint.minLength = b3MaxFloat(def.minLength, B3_LINEAR_SLOP);
-    joint.distanceJoint.maxLength = b3MaxFloat(def.minLength, def.maxLength);
+    joint.distanceJoint.minLength = math.max(def.minLength, B3_LINEAR_SLOP);
+    joint.distanceJoint.maxLength = math.max(def.minLength, def.maxLength);
     joint.distanceJoint.maxMotorForce = def.maxMotorForce;
     joint.distanceJoint.motorSpeed = def.motorSpeed;
     joint.distanceJoint.enableSpring = def.enableSpring;
@@ -1153,10 +1155,10 @@ b3JointId b3CreateTireJoint(b3WorldId worldId, const b3TireJointDef *def) {
     b3JointPair pair = create_joint(world, &def.base, b3_tireJoint);
     b3JointSim *joint = pair.jointSim;
 
-    b3Quat rotationA = b3GetBodyTransform(world, joint.bodyIdA).q;
+    vec.quat rotationA = b3GetBodyTransform(world, joint.bodyIdA).q;
 
     joint.tireJoint = (b3TireJoint){0};
-    joint.tireJoint.localNormal = b3InvRotateVector(rotationA, def.normal);
+    joint.tireJoint.localNormal = vec.quat_inv_rotate(rotationA, def.normal);
     joint.tireJoint.radius = def.radius;
     joint.tireJoint.halfWidth = def.halfWidth;
     joint.tireJoint.maxLength = def.maxSuspensionLength;
@@ -1172,8 +1174,8 @@ b3JointId b3CreateTireJoint(b3WorldId worldId, const b3TireJointDef *def) {
     joint.tireJoint.rollingResistance = def.rollingResistance;
     joint.tireJoint.brakeForce = def.brakeForce;
     joint.tireJoint.forceHeight = def.tireForceHeight;
-    joint.tireJoint.suspensionImpulse = b3MaxFloat(def.suspensionImpulse, 0.0f);
-    joint.tireJoint.stopImpulse = b3MaxFloat(def.stopImpulse, 0.0f);
+    joint.tireJoint.suspensionImpulse = math.max(def.suspensionImpulse, 0.0f);
+    joint.tireJoint.stopImpulse = math.max(def.stopImpulse, 0.0f);
     joint.tireJoint.lateralImpulse = def.lateralImpulse;
     joint.tireJoint.rollingImpulse = def.rollingImpulse;
     joint.tireJoint.indexA = B3_NULL_INDEX;
@@ -1314,11 +1316,11 @@ b3JointId b3CreateRevoluteJoint(b3WorldId worldId, const b3RevoluteJointDef *def
     joint.revoluteJoint = (b3RevoluteJoint){0};
     joint.revoluteJoint.hertz = def.hertz;
     joint.revoluteJoint.dampingRatio = def.dampingRatio;
-    joint.revoluteJoint.maxSpringTorque = b3MaxFloat(0.0f, def.maxSpringTorque);
+    joint.revoluteJoint.maxSpringTorque = math.max(0.0f, def.maxSpringTorque);
     joint.revoluteJoint.targetAngle = b3ClampFloat(def.targetAngle, -B3_PI, B3_PI);
 
-    float lowerAngle = b3MinFloat(def.lowerAngle, def.upperAngle);
-    float upperAngle = b3MaxFloat(def.lowerAngle, def.upperAngle);
+    float lowerAngle = math.min(def.lowerAngle, def.upperAngle);
+    float upperAngle = math.max(def.lowerAngle, def.upperAngle);
     joint.revoluteJoint.lowerAngle = b3ClampFloat(lowerAngle, -0.99f * B3_PI, 0.99f * B3_PI);
     joint.revoluteJoint.upperAngle = b3ClampFloat(upperAngle, -0.99f * B3_PI, 0.99f * B3_PI);
 
@@ -1362,8 +1364,8 @@ b3JointId b3CreateSphericalJoint(b3WorldId worldId, const b3SphericalJointDef *d
     joint.sphericalJoint.targetRotation = def.targetRotation;
     joint.sphericalJoint.coneAngle = b3ClampFloat(def.coneAngle, 0.0f, 0.5f * B3_PI);
 
-    float lowerAngle = b3MinFloat(def.lowerTwistAngle, def.upperTwistAngle);
-    float upperAngle = b3MaxFloat(def.lowerTwistAngle, def.upperTwistAngle);
+    float lowerAngle = math.min(def.lowerTwistAngle, def.upperTwistAngle);
+    float upperAngle = math.max(def.lowerTwistAngle, def.upperTwistAngle);
     joint.sphericalJoint.lowerTwistAngle = b3ClampFloat(lowerAngle, -0.99f * B3_PI, 0.99f * B3_PI);
     joint.sphericalJoint.upperTwistAngle = b3ClampFloat(upperAngle, -0.99f * B3_PI, 0.99f * B3_PI);
 
@@ -1549,7 +1551,7 @@ b3WorldId b3Joint_GetWorld(b3JointId jointId) {
     return (b3WorldId){ (uint16_t)(jointId.world0 + 1), world.generation };
 }
 
-void b3Joint_SetLocalFrameA(b3JointId jointId, b3Transform localFrame) {
+void b3Joint_SetLocalFrameA(b3JointId jointId, vec.transform localFrame) {
     B3_CHECK_INPUT(b3IsValidTransform(localFrame));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -1559,14 +1561,14 @@ void b3Joint_SetLocalFrameA(b3JointId jointId, b3Transform localFrame) {
     jointSim.localFrameA = localFrame;
 }
 
-b3Transform b3Joint_GetLocalFrameA(b3JointId jointId) {
+vec.transform b3Joint_GetLocalFrameA(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3Joint *joint = b3GetJointFullId(world, jointId);
     b3JointSim *jointSim = b3GetJointSim(world, joint);
     return jointSim.localFrameA;
 }
 
-void b3Joint_SetLocalFrameB(b3JointId jointId, b3Transform localFrame) {
+void b3Joint_SetLocalFrameB(b3JointId jointId, vec.transform localFrame) {
     B3_CHECK_INPUT(b3IsValidTransform(localFrame));
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -1576,7 +1578,7 @@ void b3Joint_SetLocalFrameB(b3JointId jointId, b3Transform localFrame) {
     jointSim.localFrameB = localFrame;
 }
 
-b3Transform b3Joint_GetLocalFrameB(b3JointId jointId) {
+vec.transform b3Joint_GetLocalFrameB(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3Joint *joint = b3GetJointFullId(world, jointId);
     b3JointSim *jointSim = b3GetJointSim(world, joint);
@@ -1664,16 +1666,16 @@ bool b3Joint_IsAwake(b3JointId jointId) {
     return joint.setIndex == b3_awakeSet;
 }
 
-static b3Vec3 get_joint_sim_torque(b3World *world, b3JointSim *base) {
+static vec.vec3 get_joint_sim_torque(b3World *world, b3JointSim *base) {
     switch (base.type) {
         case b3_parallelJoint:
             return b3GetParallelJointTorque(world, base);
 
         case b3_distanceJoint:
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
 
         case b3_filterJoint:
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
 
         case b3_motorJoint:
             return b3GetMotorJointTorque(world, base);
@@ -1696,14 +1698,14 @@ static b3Vec3 get_joint_sim_torque(b3World *world, b3JointSim *base) {
         case b3_moverJoint:
         case b3_pogoJoint:
         case b3_tireJoint:
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
 
         case b3_motionLockJoint:
             return b3GetMotionLockJointTorque(world, base);
 
         default:
             B3_ASSERT(false);
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
     }
 }
 
@@ -1714,37 +1716,37 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
         case b3_distanceJoint: {
             b3DistanceJoint *joint = &sim.distanceJoint;
             linearImpulse =
-                b3AbsFloat(joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse);
+                math.abs(joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse);
         }
         break;
 
         case b3_motorJoint: {
             b3MotorJoint *joint = &sim.motorJoint;
-            linearImpulse = b3Length(b3Add(joint.linearVelocityImpulse, joint.linearSpringImpulse));
+            linearImpulse = vec.length(joint.linearVelocityImpulse + joint.linearSpringImpulse);
         }
         break;
 
         case b3_prismaticJoint: {
             b3PrismaticJoint *joint = &sim.prismaticJoint;
-            b3Vec3 impulse = {
+            vec.vec3 impulse = {
                 joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse,
                 joint.perpImpulse.x,
                 joint.perpImpulse.y,
             };
-            linearImpulse = b3Length(impulse);
+            linearImpulse = vec.length(impulse);
         }
         break;
 
         case b3_revoluteJoint:
-            linearImpulse = b3Length(sim.revoluteJoint.linearImpulse);
+            linearImpulse = vec.length(sim.revoluteJoint.linearImpulse);
             break;
 
         case b3_sphericalJoint:
-            linearImpulse = b3Length(sim.sphericalJoint.linearImpulse);
+            linearImpulse = vec.length(sim.sphericalJoint.linearImpulse);
             break;
 
         case b3_weldJoint:
-            linearImpulse = b3Length(sim.weldJoint.linearImpulse);
+            linearImpulse = vec.length(sim.weldJoint.linearImpulse);
             break;
 
         case b3_wheelJoint: {
@@ -1762,22 +1764,22 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
             break;
 
         case b3_pogoJoint:
-            linearImpulse = b3AbsFloat(sim.pogoJoint.impulse);
+            linearImpulse = math.abs(sim.pogoJoint.impulse);
             break;
 
         case b3_tireJoint: {
             b3TireJoint *joint = &sim.tireJoint;
-            b3Vec3 impulse = {
+            vec.vec3 impulse = {
                 joint.suspensionImpulse + joint.stopImpulse,
                 joint.lateralImpulse,
                 joint.rollingImpulse,
             };
-            linearImpulse = b3Length(impulse);
+            linearImpulse = vec.length(impulse);
         }
         break;
 
         case b3_motionLockJoint:
-            linearImpulse = b3Length(sim.motionLockJoint.linearImpulse);
+            linearImpulse = vec.length(sim.motionLockJoint.linearImpulse);
             break;
 
         default:
@@ -1786,22 +1788,22 @@ void b3GetJointReaction(b3World *world, b3JointSim *sim, float invTimeStep, floa
 
     *force = linearImpulse * invTimeStep;
 
-    b3Vec3 torqueVector = get_joint_sim_torque(world, sim);
-    *torque = b3Length(torqueVector);
+    vec.vec3 torqueVector = get_joint_sim_torque(world, sim);
+    *torque = vec.length(torqueVector);
 }
 
-static b3Vec3 get_joint_constraint_force(b3World *world, b3Joint *joint) {
+static vec.vec3 get_joint_constraint_force(b3World *world, b3Joint *joint) {
     b3JointSim *base = b3GetJointSim(world, joint);
 
     switch (joint.type) {
         case b3_parallelJoint:
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
 
         case b3_distanceJoint:
             return b3GetDistanceJointForce(world, base);
 
         case b3_filterJoint:
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
 
         case b3_motorJoint:
             return b3GetMotorJointForce(world, base);
@@ -1835,21 +1837,21 @@ static b3Vec3 get_joint_constraint_force(b3World *world, b3Joint *joint) {
 
         default:
             B3_ASSERT(false);
-            return b3Vec3_zero;
+            return (vec.vec3){0, 0, 0};
     }
 }
 
-static b3Vec3 get_joint_constraint_torque(b3World *world, b3Joint *joint) {
+static vec.vec3 get_joint_constraint_torque(b3World *world, b3Joint *joint) {
     return get_joint_sim_torque(world, b3GetJointSim(world, joint));
 }
 
-b3Vec3 b3Joint_GetConstraintForce(b3JointId jointId) {
+vec.vec3 b3Joint_GetConstraintForce(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3Joint *joint = b3GetJointFullId(world, jointId);
     return get_joint_constraint_force(world, joint);
 }
 
-b3Vec3 b3Joint_GetConstraintTorque(b3JointId jointId) {
+vec.vec3 b3Joint_GetConstraintTorque(b3JointId jointId) {
     b3World *world = b3GetWorld(jointId.world0);
     b3Joint *joint = b3GetJointFullId(world, jointId);
     return get_joint_constraint_torque(world, joint);
@@ -1865,7 +1867,7 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
 
     b3Pos pA = b3TransformWorldPoint(xfA, base.localFrameA.p);
     b3Pos pB = b3TransformWorldPoint(xfB, base.localFrameB.p);
-    b3Vec3 dp = b3SubPos(pB, pA);
+    vec.vec3 dp = b3SubPos(pB, pA);
 
     switch (joint.type) {
         case b3_parallelJoint:
@@ -1873,7 +1875,7 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
 
         case b3_distanceJoint: {
             b3DistanceJoint *distanceJoint = &base.distanceJoint;
-            float length = b3Length(dp);
+            float length = vec.length(dp);
             if (distanceJoint.enableSpring) {
                 if (distanceJoint.enableLimit) {
                     if (length < distanceJoint.minLength) {
@@ -1890,7 +1892,7 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
                 return 0.0f;
             }
 
-            return b3AbsFloat(length - distanceJoint.length);
+            return math.abs(length - distanceJoint.length);
         }
 
         case b3_motorJoint:
@@ -1910,22 +1912,22 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
 
         case b3_motionLockJoint: {
             b3MotionLockJoint *motionLockJoint = &base.motionLockJoint;
-            b3Vec3 localDelta = b3InvRotateVector(b3MulQuat(xfA.q, base.localFrameA.q), dp);
+            vec.vec3 localDelta = vec.quat_inv_rotate(vec.quat_mul(xfA.q, base.localFrameA.q), dp);
             localDelta.x = motionLockJoint.lockLinear[0] ? localDelta.x : 0.0f;
             localDelta.y = motionLockJoint.lockLinear[1] ? localDelta.y : 0.0f;
             localDelta.z = motionLockJoint.lockLinear[2] ? localDelta.z : 0.0f;
-            return b3Length(localDelta);
+            return vec.length(localDelta);
         }
 
         case b3_prismaticJoint: {
             b3PrismaticJoint *prismaticJoint = &base.prismaticJoint;
-            b3Vec3 axisA = b3RotateVector(xfA.q, b3Vec3_axisX);
-            b3Vec3 perpA = b3Perp(axisA);
-            float perpendicularSeparation = b3AbsFloat(b3Dot(perpA, dp));
+            vec.vec3 axisA = vec.quat_rotate(xfA.q, (vec.vec3){1, 0, 0});
+            vec.vec3 perpA = b3Perp(axisA);
+            float perpendicularSeparation = math.abs(perpA @ dp);
             float limitSeparation = 0.0f;
 
             if (prismaticJoint.enableLimit) {
-                float translation = b3Dot(axisA, dp);
+                float translation = axisA @ dp;
                 if (translation < prismaticJoint.lowerTranslation) {
                     limitSeparation = prismaticJoint.lowerTranslation - translation;
                 }
@@ -1939,15 +1941,15 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
         }
 
         case b3_revoluteJoint:
-            return b3Length(dp);
+            return vec.length(dp);
 
         case b3_sphericalJoint:
-            return b3Length(dp);
+            return vec.length(dp);
 
         case b3_weldJoint: {
             b3WeldJoint *weldJoint = &base.weldJoint;
             if (weldJoint.linearHertz == 0.0f) {
-                return b3Length(dp);
+                return vec.length(dp);
             }
 
             return 0.0f;
@@ -1955,13 +1957,13 @@ float b3Joint_GetLinearSeparation(b3JointId jointId) {
 
         case b3_wheelJoint: {
             b3WheelJoint *wheelJoint = &base.wheelJoint;
-            b3Vec3 axisA = b3RotateVector(xfA.q, b3Vec3_axisX);
-            b3Vec3 perpA = b3Perp(axisA);
-            float perpendicularSeparation = b3AbsFloat(b3Dot(perpA, dp));
+            vec.vec3 axisA = vec.quat_rotate(xfA.q, (vec.vec3){1, 0, 0});
+            vec.vec3 perpA = b3Perp(axisA);
+            float perpendicularSeparation = math.abs(perpA @ dp);
             float limitSeparation = 0.0f;
 
             if (wheelJoint.enableSuspensionLimit) {
-                float translation = b3Dot(axisA, dp);
+                float translation = axisA @ dp;
                 if (translation < wheelJoint.lowerSuspensionLimit) {
                     limitSeparation = wheelJoint.lowerSuspensionLimit - translation;
                 }
@@ -1988,7 +1990,7 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
     b3WorldTransform xfA = b3GetBodyTransform(world, joint.edges[0].bodyId);
     b3WorldTransform xfB = b3GetBodyTransform(world, joint.edges[1].bodyId);
 
-    b3Quat relQ = b3InvMulQuat(xfA.q, xfB.q);
+    vec.quat relQ = vec.quat_inv_mul(xfA.q, xfB.q);
 
     switch (joint.type) {
         case b3_parallelJoint: {
@@ -2020,9 +2022,9 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
                 return 0.0f;
             }
 
-            b3Vec3 axisA = b3RotateVector(b3MulQuat(xfA.q, base.localFrameA.q), b3Vec3_axisZ);
-            b3Vec3 axisB = b3RotateVector(b3MulQuat(xfB.q, base.localFrameB.q), b3Vec3_axisZ);
-            return b3Atan2(b3Length(b3Cross(axisA, axisB)), b3Dot(axisA, axisB));
+            vec.vec3 axisA = vec.quat_rotate(vec.quat_mul(xfA.q, base.localFrameA.q), (vec.vec3){0, 0, 1});
+            vec.vec3 axisB = vec.quat_rotate(vec.quat_mul(xfB.q, base.localFrameB.q), (vec.vec3){0, 0, 1});
+            return b3Atan2(vec.length(vec.cross(axisA, axisB)), axisA @ axisB);
         }
 
         case b3_prismaticJoint:
@@ -2051,13 +2053,13 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
             float sum = 0.0f;
             if (sphericalJoint.enableConeLimit) {
                 float swingAngle = b3GetSwingAngle(relQ);
-                sum += b3MaxFloat(0.0f, swingAngle - sphericalJoint.coneAngle);
+                sum += math.max(0.0f, swingAngle - sphericalJoint.coneAngle);
             }
 
             if (sphericalJoint.enableTwistLimit) {
                 float twistAngle = b3GetTwistAngle(relQ);
-                sum += b3MaxFloat(0.0f, sphericalJoint.lowerTwistAngle - twistAngle);
-                sum += b3MaxFloat(0.0f, twistAngle - sphericalJoint.upperTwistAngle);
+                sum += math.max(0.0f, sphericalJoint.lowerTwistAngle - twistAngle);
+                sum += math.max(0.0f, twistAngle - sphericalJoint.upperTwistAngle);
             }
 
             return sum;
@@ -2084,7 +2086,7 @@ float b3Joint_GetAngularSeparation(b3JointId jointId) {
 }
 
 #if 0
-void b3Joint_SetSpringRotationTarget(b3JointId jointId, b3Quat relativeBodyRotation, float hertz) {
+void b3Joint_SetSpringRotationTarget(b3JointId jointId, vec.quat relativeBodyRotation, float hertz) {
     B3_CHECK_INPUT(b3IsValidQuat(relativeBodyRotation));
     B3_CHECK_INPUT(b3IsValidFloat(hertz) && hertz > 0.0f);
 
@@ -2092,15 +2094,15 @@ void b3Joint_SetSpringRotationTarget(b3JointId jointId, b3Quat relativeBodyRotat
     b3Joint *joint = b3GetJointFullId(world, jointId);
     b3JointSim *base = b3GetJointSim(world, joint);
 
-    b3Quat qA = base.localFrameA.q;
-    b3Quat qB = b3MulQuat(relativeBodyRotation, base.localFrameB.q);
+    vec.quat qA = base.localFrameA.q;
+    vec.quat qB = vec.quat_mul(relativeBodyRotation, base.localFrameB.q);
 
     // This keeps the twist angle in the range [-pi, pi]
-    if (b3DotQuat(qA, qB) < 0.0f) {
+    if (qA @ qB < 0.0f) {
         qA = -qA;
     }
 
-    b3Quat relQ = b3InvMulQuat(qA, qB);
+    vec.quat relQ = vec.quat_inv_mul(qA, qB);
 
     switch (joint.type) {
         case b3_revoluteJoint:
@@ -2121,7 +2123,7 @@ void b3Joint_SetSpringRotationTarget(b3JointId jointId, b3Quat relativeBodyRotat
 
 void b3PrepareJoint(b3JointSim *joint, b3StepContext *context) {
     // Clamp joint hertz based on the time step to reduce jitter.
-    float hertz = b3MinFloat(joint.constraintHertz, 0.25f * context.inv_h);
+    float hertz = math.min(joint.constraintHertz, 0.25f * context.inv_h);
     joint.constraintSoftness = b3MakeSoft(hertz, joint.constraintDampingRatio, context.h);
 
     switch (joint.type) {
@@ -2354,7 +2356,7 @@ void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint) {
 
     b3HexColor color = b3_colorDarkSeaGreen;
 
-    float scale = b3MaxFloat(0.0001f, draw.jointScale * joint.drawScale);
+    float scale = math.max(0.0001f, draw.jointScale * joint.drawScale);
 
     switch (joint.type) {
         case b3_parallelJoint:
@@ -2435,14 +2437,14 @@ void b3DrawJoint(b3DebugDraw *draw, b3World *world, b3Joint *joint) {
 
     if (draw.drawJointExtras && joint.type != b3_moverJoint && joint.type != b3_pogoJoint &&
          joint.type != b3_tireJoint) {
-        b3Vec3 force = get_joint_constraint_force(world, joint);
-        b3Vec3 torque = get_joint_constraint_torque(world, joint);
+        vec.vec3 force = get_joint_constraint_force(world, joint);
+        vec.vec3 torque = get_joint_constraint_torque(world, joint);
         b3Pos p = b3LerpPosition(pA, pB, 0.5f);
 
-        draw.DrawSegmentFcn(p, b3OffsetPos(p, b3MulSV(draw.forceScale, force)), b3_colorAzure, draw.context);
+        draw.DrawSegmentFcn(p, b3OffsetPos(p, draw.forceScale * force), b3_colorAzure, draw.context);
 
         char buffer[64];
-        snprintf(buffer, 64, "f = %g, t = %g", b3Length(force), b3Length(torque));
+        snprintf(buffer, 64, "f = %g, t = %g", vec.length(force), vec.length(torque));
         draw.DrawStringFcn(p, buffer, b3_colorAzure, draw.context);
     }
 }

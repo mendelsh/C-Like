@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/vec
+#import std/math
 
 
 // Point-to-point linear constraint
@@ -69,8 +71,8 @@ void b3RevoluteJoint_SetLimits(b3JointId jointId, float lowerLimitRadians, float
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, RevoluteJointSetLimits, jointId, lowerLimitRadians, upperLimitRadians);
 
-    float lowerAngle = b3MinFloat(lowerLimitRadians, upperLimitRadians);
-    float upperAngle = b3MaxFloat(lowerLimitRadians, upperLimitRadians);
+    float lowerAngle = math.min(lowerLimitRadians, upperLimitRadians);
+    float upperAngle = math.max(lowerLimitRadians, upperLimitRadians);
 
     b3JointSim *base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
     base.revoluteJoint.lowerAngle = b3ClampFloat(lowerAngle, -0.99f * B3_PI, 0.99f * B3_PI);
@@ -83,15 +85,15 @@ float b3RevoluteJoint_GetAngle(b3JointId jointId) {
     b3WorldTransform transformA = b3GetBodyTransform(world, base.bodyIdA);
     b3WorldTransform transformB = b3GetBodyTransform(world, base.bodyIdB);
 
-    b3Quat quatA = b3MulQuat(transformA.q, base.localFrameA.q);
-    b3Quat quatB = b3MulQuat(transformB.q, base.localFrameB.q);
+    vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
+    vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
 
-    if (b3DotQuat(quatA, quatB) < 0.0f) {
+    if (quatA @ quatB < 0.0f) {
         // this keeps the twist angle in the range [-pi, pi]
-        quatB = b3NegateQuat(quatB);
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(quatA, quatB);
+    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
     return b3GetTwistAngle(relQ);
 }
@@ -216,20 +218,20 @@ float b3RevoluteJoint_GetMotorTorque(b3JointId jointId) {
     return world.inv_h * base.revoluteJoint.motorImpulse;
 }
 
-b3Vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base) {
-    b3Vec3 force = b3MulSV(world.inv_h, base.revoluteJoint.linearImpulse);
+vec.vec3 b3GetRevoluteJointForce(b3World *world, b3JointSim *base) {
+    vec.vec3 force = world.inv_h * base.revoluteJoint.linearImpulse;
     return force;
 }
 
-b3Vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
+vec.vec3 b3GetRevoluteJointTorque(b3World *world, b3JointSim *base) {
     b3RevoluteJoint *joint = &base.revoluteJoint;
 
     float axialImpulse = joint.springImpulse + joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse;
-    b3Vec3 angularImpulse =
-        b3Add(b3MulSV(joint.perpImpulse.x, joint.perpAxisX), b3MulSV(joint.perpImpulse.y, joint.perpAxisY));
-    angularImpulse = b3MulAdd(angularImpulse, axialImpulse, joint.rotationAxisZ);
+    vec.vec3 angularImpulse =
+        joint.perpImpulse.x * joint.perpAxisX + joint.perpImpulse.y * joint.perpAxisY;
+    angularImpulse = angularImpulse + axialImpulse * joint.rotationAxisZ;
 
-    return b3MulSV(world.inv_h, angularImpulse);
+    return world.inv_h * angularImpulse;
 }
 
 void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
@@ -255,7 +257,7 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     base.invIA = bodySimA.invInertiaWorld;
     base.invIB = bodySimB.invInertiaWorld;
 
-    b3Matrix3 invInertiaSum = b3AddMM(base.invIA, base.invIB);
+    vec.mat3 invInertiaSum = base.invIA + base.invIB;
     base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3RevoluteJoint *joint = &base.revoluteJoint;
@@ -264,43 +266,41 @@ void b3PrepareRevoluteJoint(b3JointSim *base, b3StepContext *context) {
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     // Avoid round-off here as much as possible.
-    // b3Vec3 pf = (xf.p - c) + rot(xf.q, f.p)
+    // vec.vec3 pf = (xf.p - c) + rot(xf.q, f.p)
     // pf = xf.p - (xf.p + rot(xf.q, lc)) + rot(xf.q, f.p)
     // pf = rot(xf.q, f.p - lc)
-    joint.frameA.q = b3MulQuat(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = b3RotateVector(bodySimA.transform.q, b3Sub(base.localFrameA.p, bodySimA.localCenter));
-    joint.frameB.q = b3MulQuat(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = b3RotateVector(bodySimB.transform.q, b3Sub(base.localFrameB.p, bodySimB.localCenter));
+    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
+    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
+    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
 
     joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
 
     {
         // Rotation axis is the z-axis of body A.
-        b3Vec3 rotationAxisZ = b3RotateVector(joint.frameA.q, b3Vec3_axisZ);
-        float k = b3Dot(rotationAxisZ, b3MulMV(invInertiaSum, rotationAxisZ));
+        vec.vec3 rotationAxisZ = vec.quat_rotate(joint.frameA.q, (vec.vec3){0, 0, 1});
+        float k = rotationAxisZ @ (invInertiaSum @ rotationAxisZ);
         joint.axialMass = k > 0.0f ? 1.0f / k : 0.0f;
         joint.rotationAxisZ = rotationAxisZ;
     }
 
-    b3Quat quatB = joint.frameB.q;
-    if (b3DotQuat(joint.frameA.q, quatB) < 0.0f) {
-        quatB = b3NegateQuat(quatB);
+    vec.quat quatB = joint.frameB.q;
+    if (joint.frameA.q @ quatB < 0.0f) {
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(joint.frameA.q, quatB);
+    vec.quat relQ = vec.quat_inv_mul(joint.frameA.q, quatB);
 
     {
         // These are needed for warm starting
-        joint.perpAxisX = b3MulSV(0.5f, b3RotateVector(joint.frameA.q, b3Add(b3MulSV(relQ.w, b3Vec3_axisX),
-                                                                                  b3Cross(relQ.xyz, b3Vec3_axisX))));
-        joint.perpAxisY = b3MulSV(0.5f, b3RotateVector(joint.frameA.q, b3Add(b3MulSV(relQ.w, b3Vec3_axisY),
-                                                                                  b3Cross(relQ.xyz, b3Vec3_axisY))));
+        joint.perpAxisX = 0.5f * vec.quat_rotate(joint.frameA.q, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
+        joint.perpAxisY = 0.5f * vec.quat_rotate(joint.frameA.q, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
     }
 
     joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
 
     if (context.enableWarmStarting == false) {
-        joint.linearImpulse = b3Vec3_zero;
+        joint.linearImpulse = (vec.vec3){0, 0, 0};
         joint.perpImpulse = (b3Vec2){ 0.0f, 0.0f };
         joint.motorImpulse = 0.0f;
         joint.springImpulse = 0.0f;
@@ -320,8 +320,8 @@ void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
 
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -331,24 +331,24 @@ void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
-    b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-    b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
 
     float axialImpulse = joint.springImpulse + joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse;
-    b3Vec3 angularImpulse =
-        b3Add(b3MulSV(joint.perpImpulse.x, joint.perpAxisX), b3MulSV(joint.perpImpulse.y, joint.perpAxisY));
-    angularImpulse = b3MulAdd(angularImpulse, axialImpulse, joint.rotationAxisZ);
+    vec.vec3 angularImpulse =
+        joint.perpImpulse.x * joint.perpAxisX + joint.perpImpulse.y * joint.perpAxisY;
+    angularImpulse = angularImpulse + axialImpulse * joint.rotationAxisZ;
 
-    vA = b3MulSub(vA, mA, joint.linearImpulse);
-    wA = b3Sub(wA, b3MulMV(iA, b3Add(b3Cross(rA, joint.linearImpulse), angularImpulse)));
+    vA = vA - mA * joint.linearImpulse;
+    wA = wA - iA @ (vec.cross(rA, joint.linearImpulse) + angularImpulse);
 
-    vB = b3MulAdd(vB, mB, joint.linearImpulse);
-    wB = b3Add(wB, b3MulMV(iB, b3Add(b3Cross(rB, joint.linearImpulse), angularImpulse)));
+    vB = vB + mB * joint.linearImpulse;
+    wB = wB + iB @ (vec.cross(rB, joint.linearImpulse) + angularImpulse);
 
     if (stateA.flags & b3_dynamicFlag) {
         stateA.linearVelocity = vA;
@@ -364,8 +364,8 @@ void b3WarmStartRevoluteJoint(b3JointSim *base, b3StepContext *context) {
 void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
     float mA = base.invMassA;
     float mB = base.invMassB;
-    b3Matrix3 iA = base.invIA;
-    b3Matrix3 iB = base.invIB;
+    vec.mat3 iA = base.invIA;
+    vec.mat3 iB = base.invIB;
 
     // dummy state for static bodies
     b3BodyState dummyState = b3_identityBodyState;
@@ -374,28 +374,28 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
     b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
     b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
 
-    b3Vec3 vA = stateA.linearVelocity;
-    b3Vec3 wA = stateA.angularVelocity;
-    b3Vec3 vB = stateB.linearVelocity;
-    b3Vec3 wB = stateB.angularVelocity;
+    vec.vec3 vA = stateA.linearVelocity;
+    vec.vec3 wA = stateA.angularVelocity;
+    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 wB = stateB.angularVelocity;
 
     bool fixedRotation = base.fixedRotation;
-    b3Quat quatA = b3MulQuat(stateA.deltaRotation, joint.frameA.q);
-    b3Quat quatB = b3MulQuat(stateB.deltaRotation, joint.frameB.q);
+    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
+    vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
 
-    if (b3DotQuat(quatA, quatB) < 0.0f) {
+    if (quatA @ quatB < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
-        quatB = b3NegateQuat(quatB);
+        quatB = -quatB;
     }
 
-    b3Quat relQ = b3InvMulQuat(quatA, quatB);
+    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
     if (fixedRotation == false && (joint.enableSpring || joint.enableMotor || joint.enableLimit)) {
-        b3Vec3 axis = joint.rotationAxisZ;
-        b3Vec3 gA = b3MulMV(iA, axis);
-        b3Vec3 gB = b3MulMV(iB, axis);
-        float k = b3Dot(axis, b3Add(gA, gB));
-        float axialCdot = b3Dot(b3Sub(wB, wA), axis);
+        vec.vec3 axis = joint.rotationAxisZ;
+        vec.vec3 gA = iA @ axis;
+        vec.vec3 gB = iB @ axis;
+        float k = axis @ (gA + gB);
+        float axialCdot = (wB - wA) @ axis;
         float axialImpulse = 0.0f;
 
         // Solve spring
@@ -456,8 +456,7 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
                 }
 
                 float oldImpulse = joint.lowerImpulse;
-                float deltaImpulse = b3MaxFloat(
-                    -massScale * joint.axialMass * (axialCdot + bias) - impulseScale * oldImpulse, -oldImpulse);
+                float deltaImpulse = math.max(-massScale * joint.axialMass * (axialCdot + bias) - impulseScale * oldImpulse, -oldImpulse);
                 joint.lowerImpulse = oldImpulse + deltaImpulse;
 
                 axialCdot += k * deltaImpulse;
@@ -482,8 +481,7 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
                 // sign flipped on Cdot
                 float cdot = -axialCdot;
                 float oldImpulse = joint.upperImpulse;
-                float deltaImpulse = b3MaxFloat(
-                    -massScale * joint.axialMass * (cdot + bias) - impulseScale * oldImpulse, -oldImpulse);
+                float deltaImpulse = math.max(-massScale * joint.axialMass * (cdot + bias) - impulseScale * oldImpulse, -oldImpulse);
                 joint.upperImpulse = oldImpulse + deltaImpulse;
 
                 // sign flipped on applied impulse
@@ -491,8 +489,8 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
             }
         }
 
-        wA = b3MulSub(wA, axialImpulse, gA);
-        wB = b3MulAdd(wB, axialImpulse, gB);
+        wA = wA - axialImpulse * gA;
+        wB = wB + axialImpulse * gB;
     }
 
     // Collinearity constraint
@@ -509,62 +507,60 @@ void b3SolveRevoluteJoint(b3JointSim *base, b3StepContext *context, bool useBias
         }
 
         // Collinearity constraint as 2-by-2
-        b3Vec3 perpAxisX = b3MulSV(
-            0.5f, b3RotateVector(quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisX), b3Cross(relQ.xyz, b3Vec3_axisX))));
-        b3Vec3 perpAxisY = b3MulSV(
-            0.5f, b3RotateVector(quatA, b3Add(b3MulSV(relQ.w, b3Vec3_axisY), b3Cross(relQ.xyz, b3Vec3_axisY))));
+        vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
+        vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
         joint.perpAxisX = perpAxisX;
         joint.perpAxisY = perpAxisY;
 
-        b3Matrix3 invInertiaSum = b3AddMM(iA, iB);
-        float kxx = b3Dot(perpAxisX, b3MulMV(invInertiaSum, perpAxisX));
-        float kyy = b3Dot(perpAxisY, b3MulMV(invInertiaSum, perpAxisY));
-        float kxy = b3Dot(perpAxisX, b3MulMV(invInertiaSum, perpAxisY));
+        vec.mat3 invInertiaSum = iA + iB;
+        float kxx = perpAxisX @ (invInertiaSum @ perpAxisX);
+        float kyy = perpAxisY @ (invInertiaSum @ perpAxisY);
+        float kxy = perpAxisX @ (invInertiaSum @ perpAxisY);
 
         b3Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
-        b3Vec3 wRel = b3Sub(wB, wA);
-        b3Vec2 cdot = { b3Dot(wRel, perpAxisX), b3Dot(wRel, perpAxisY) };
+        vec.vec3 wRel = wB - wA;
+        b3Vec2 cdot = { wRel @ perpAxisX, wRel @ perpAxisY };
         b3Vec2 oldImpulse = joint.perpImpulse;
         b3Vec2 solution = b3Solve2(k, b3Add2(cdot, bias));
         b3Vec2 deltaImpulse = b3Sub2(b3MulSV2(-massScale, solution), b3MulSV2(impulseScale, oldImpulse));
         joint.perpImpulse = b3Add2(joint.perpImpulse, deltaImpulse);
 
-        b3Vec3 angularImpulse = b3Add(b3MulSV(deltaImpulse.x, perpAxisX), b3MulSV(deltaImpulse.y, perpAxisY));
-        wA = b3Sub(wA, b3MulMV(iA, angularImpulse));
-        wB = b3Add(wB, b3MulMV(iB, angularImpulse));
+        vec.vec3 angularImpulse = deltaImpulse.x * perpAxisX + deltaImpulse.y * perpAxisY;
+        wA = wA - iA @ angularImpulse;
+        wB = wB + iB @ angularImpulse;
     }
 
     // Solve point-to-point constraint
     {
-        b3Vec3 rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
-        b3Vec3 rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
+        vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
+        vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
 
-        b3Vec3 cdot = b3Sub(b3Sub(b3Add(vB, b3Cross(wB, rB)), vA), b3Cross(wA, rA));
+        vec.vec3 cdot = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA);
 
-        b3Vec3 bias = b3Vec3_zero;
+        vec.vec3 bias = (vec.vec3){0, 0, 0};
         float massScale = 1.0f;
         float impulseScale = 0.0f;
         if (useBias) {
-            b3Vec3 dcA = stateA.deltaPosition;
-            b3Vec3 dcB = stateB.deltaPosition;
+            vec.vec3 dcA = stateA.deltaPosition;
+            vec.vec3 dcB = stateB.deltaPosition;
 
-            b3Vec3 separation = b3Add(b3Add(b3Sub(dcB, dcA), b3Sub(rB, rA)), joint.deltaCenter);
+            vec.vec3 separation = dcB - dcA + (rB - rA) + joint.deltaCenter;
 
-            bias = b3MulSV(base.constraintSoftness.biasRate, separation);
+            bias = base.constraintSoftness.biasRate * separation;
             massScale = base.constraintSoftness.massScale;
             impulseScale = base.constraintSoftness.impulseScale;
         }
 
-        b3Vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, b3Add(cdot, bias));
+        vec.vec3 b = b3SolvePointConstraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
 
-        b3Vec3 impulse = b3Sub(b3MulSV(-massScale, b), b3MulSV(impulseScale, joint.linearImpulse));
-        joint.linearImpulse = b3Add(joint.linearImpulse, impulse);
+        vec.vec3 impulse = -massScale * b - impulseScale * joint.linearImpulse;
+        joint.linearImpulse = joint.linearImpulse + impulse;
 
-        vA = b3MulSub(vA, mA, impulse);
-        wA = b3Sub(wA, b3MulMV(iA, b3Cross(rA, impulse)));
-        vB = b3MulAdd(vB, mB, impulse);
-        wB = b3Add(wB, b3MulMV(iB, b3Cross(rB, impulse)));
+        vA = vA - mA * impulse;
+        wA = wA - iA @ vec.cross(rA, impulse);
+        vB = vB + mB * impulse;
+        wB = wB + iB @ vec.cross(rB, impulse);
     }
 
     if (stateA.flags & b3_dynamicFlag) {
@@ -584,13 +580,13 @@ void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
 
     float length1 = 0.1f * scale;
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, b3MulSV(length1, b3RotateVector(frameA.q, b3Vec3_axisX))),
+                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){1, 0, 0})),
                           b3_colorRed, draw.context);
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, b3MulSV(length1, b3RotateVector(frameA.q, b3Vec3_axisY))),
+                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 1, 0})),
                           b3_colorGreen, draw.context);
     draw.DrawSegmentFcn(frameA.p,
-                          b3OffsetPos(frameA.p, b3MulSV(length1, b3RotateVector(frameA.q, b3Vec3_axisZ))),
+                          b3OffsetPos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})),
                           b3_colorBlue, draw.context);
 
     b3WorldTransform frameB = b3MulWorldTransforms(transformB, base.localFrameB);
@@ -602,15 +598,15 @@ void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
 
     // Twist limit
     if (joint.enableLimit) {
-        b3Quat quatA = frameA.q;
-        b3Quat quatB = frameB.q;
+        vec.quat quatA = frameA.q;
+        vec.quat quatB = frameB.q;
 
-        if (b3DotQuat(quatA, quatB) < 0.0f) {
+        if (quatA @ quatB < 0.0f) {
             // this keeps the twist angle in the range [-pi, pi]
-            quatB = b3NegateQuat(quatB);
+            quatB = -quatB;
         }
 
-        b3Quat relQ = b3InvMulQuat(quatA, quatB);
+        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
 
         const float wedgeRadius = 0.2f * scale;
         for (int index = 0; index < kSliceCount; ++index) {
@@ -619,8 +615,8 @@ void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
             float t2 = (float)(index + 1) / kSliceCount;
             float alpha2 = (1.0f - t2) * joint.lowerAngle + t2 * joint.upperAngle;
 
-            b3Vec3 vertex1 = { wedgeRadius * b3Cos(alpha1), wedgeRadius * b3Sin(alpha1), 0.0f };
-            b3Vec3 vertex2 = { wedgeRadius * b3Cos(alpha2), wedgeRadius * b3Sin(alpha2), 0.0f };
+            vec.vec3 vertex1 = { wedgeRadius * b3Cos(alpha1), wedgeRadius * b3Sin(alpha1), 0.0f };
+            vec.vec3 vertex2 = { wedgeRadius * b3Cos(alpha2), wedgeRadius * b3Sin(alpha2), 0.0f };
 
             if (index == 0) {
                 draw.DrawSegmentFcn(frameA.p, b3TransformWorldPoint(frameA, vertex1), b3_colorCyan, draw.context);
@@ -634,7 +630,7 @@ void b3DrawRevoluteJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform t
         }
 
         float twistAngle = b3GetTwistAngle(relQ);
-        b3Vec3 p2 = { wedgeRadius * b3Cos(twistAngle), wedgeRadius * b3Sin(twistAngle), 0.0f };
+        vec.vec3 p2 = { wedgeRadius * b3Cos(twistAngle), wedgeRadius * b3Sin(twistAngle), 0.0f };
         draw.DrawSegmentFcn(frameA.p, b3TransformWorldPoint(frameA, p2), b3_colorYellow, draw.context);
     }
 }
