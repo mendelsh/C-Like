@@ -1,0 +1,1034 @@
+// std/simd: four floats at once (SSE2 on x86 and x64, NEON on 64-bit ARM,
+// plain C elsewhere), and the 3D vectors built on them. From Box3D's SIMD
+// layer (Erin Catto, Dirk Gregorius; MIT: std/physics/rigid/LICENSE): each
+// operation the same arithmetic as Box3D's, on each platform.
+//
+//     #import std/simd
+//
+//     simd.f32x4 a = simd.load(p);            // p[0..4]
+//     simd.f32x4 b = simd.splat(2.0f);        // 2 in every lane
+//     simd.f32x4 c = simd.mul_add(a, b, a);   // a + b * a, lane by lane
+//     simd.f32x4 m = simd.lt(a, b);           // a mask: all 1s where a < b
+//     c = simd.blend(a, c, m);                // c where m, else a
+//     simd.store(q, c);
+//
+// Types:
+//     f32x4    four floats (one register: __m128, float32x4_t)
+//     f32x3    one 3D vector (SSE2: in one register, lane 3 unused;
+//              elsewhere three floats, plain C: what's quickest there)
+//     vec3x4   four 3D vectors, as lanes: x, y, z each an f32x4 (data
+//              as arrays of x, of y, of z: each operation on four at once)
+//
+// f32x4: zero, splat, set(a, b, c, d), load / store (any alignment); add,
+// sub, mul, div, sqrt, mul_add(a, b, c) (a + b * c: not a fused one, so
+// it is the same as plain C's), min, max, neg, abs, atan2(y, x)
+// (polynomial: ~1e-5); masks: lt, gt, eq, and, or, and_not(a, b) (a & ~b),
+// blend(a, b, mask) (b where mask), any_true, all_zero, move_mask (a bit
+// per lane); transpose (4 x 4); embed_index / min_index (the lane of the
+// least value: its index in its low mantissa bits); either_zero(a, b)
+// (lanes where int a[i] or b[i] is 0).
+// f32x3: zero3, splat3, load3 (p[0..3]), x3 / y3 / z3 / get3; add3, sub3,
+// mul3, div3, neg3, abs3, min3, max3, dot3 (in every lane), cross3,
+// cross3_sum (the cross product's terms added: for |a| x |b| bounds);
+// any_lt3, any_le3, any_gt3, any_ge3, all_le3 (x, y, z only);
+// splat_x3 / _y3 / _z3, transpose3.
+// vec3x4: load_vec / store_vec (from x, y, z arrays), splat_vec (a
+// vec.vec3 in every lane), add_vec, sub_vec, neg_vec, scale(s, a),
+// add_scaled(a, s, b) (a + s * b), sub_scaled, dot, cross.
+//
+// The same bits on every compiler and platform for numbers (no fused
+// multiply-add, no fast-math: std/physics/rigid's results are the same
+// with SSE2 and plain C). They differ only at the edges: abs(-0) is 0 with
+// SSE2 and NEON, -0 in plain C; min / max with a NaN give the second
+// operand with SSE2 and plain C, NaN with NEON.
+//
+// -DSTD_SIMD_SCALAR builds the plain C path on any CPU (to test it).
+#module simd
+
+#import c
+#import std/vec
+
+#include <math.h>
+#include <string.h>
+
+// the platform (as Box3D chose: x86 and x64 SSE2, which they all have; 64-bit
+// ARM NEON; 32-bit ARM's NEON has no divide or square root: plain C)
+#if !defined(STD_SIMD_SCALAR) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || defined(__EMSCRIPTEN__))
+#define SSE2
+#include <emmintrin.h>
+#elif !defined(STD_SIMD_SCALAR) && (defined(__aarch64__) || defined(_M_ARM64))
+#define NEON
+#include <arm_neon.h>
+#else
+#define SCALAR
+#endif
+
+// --- f32x4 ---
+
+#if defined(SSE2)
+
+typedef __m128 f32x4;
+
+inline f32x4 zero(void) {
+    return _mm_setzero_ps();
+}
+
+inline f32x4 splat(float scalar) {
+    return _mm_set1_ps(scalar);
+}
+
+inline f32x4 set(float a, float b, float cv, float d) {
+    return _mm_setr_ps(a, b, cv, d);
+}
+
+inline f32x4 load(const float *data) {
+    return _mm_loadu_ps(data);
+}
+
+inline void store(float *data, f32x4 a) {
+    _mm_storeu_ps(data, a);
+}
+
+inline f32x4 neg(f32x4 a) {
+    // Create a mask with the sign bit set for each element
+    __m128 mask = _mm_set1_ps(-0.0f);
+
+    // XOR the input with the mask to negate each element
+    return _mm_xor_ps(a, mask);
+}
+
+inline f32x4 abs(f32x4 a) {
+    return _mm_andnot_ps(_mm_set1_ps(-0.0f), a);
+}
+
+inline f32x4 add(f32x4 a, f32x4 b) {
+    return _mm_add_ps(a, b);
+}
+
+inline f32x4 sub(f32x4 a, f32x4 b) {
+    return _mm_sub_ps(a, b);
+}
+
+inline f32x4 mul(f32x4 a, f32x4 b) {
+    return _mm_mul_ps(a, b);
+}
+
+inline f32x4 div(f32x4 a, f32x4 b) {
+    return _mm_div_ps(a, b);
+}
+
+inline f32x4 sqrt(f32x4 a) {
+    return _mm_sqrt_ps(a);
+}
+
+// a + b * c
+inline f32x4 mul_add(f32x4 a, f32x4 b, f32x4 cv) {
+    return _mm_add_ps(a, _mm_mul_ps(b, cv));
+}
+
+inline f32x4 min(f32x4 a, f32x4 b) {
+    return _mm_min_ps(a, b);
+}
+
+inline f32x4 max(f32x4 a, f32x4 b) {
+    return _mm_max_ps(a, b);
+}
+
+inline f32x4 and(f32x4 a, f32x4 b) {
+    return _mm_and_ps(a, b);
+}
+
+inline f32x4 or(f32x4 a, f32x4 b) {
+    return _mm_or_ps(a, b);
+}
+
+// a & ~b
+inline f32x4 and_not(f32x4 a, f32x4 b) {
+    // Arguments are reversed
+    return _mm_andnot_ps(b, a);
+}
+
+// This is used to optimize selection of contact softness.
+inline f32x4 either_zero(const int *indexA, const int *indexB) {
+    __m128i zero = _mm_setzero_si128();
+    __m128i a = _mm_cmpeq_epi32(_mm_loadu_si128((const __m128i *)indexA), zero);
+    __m128i b = _mm_cmpeq_epi32(_mm_loadu_si128((const __m128i *)indexB), zero);
+    return _mm_castsi128_ps(_mm_or_si128(a, b));
+}
+
+inline f32x4 gt(f32x4 a, f32x4 b) {
+    return _mm_cmpgt_ps(a, b);
+}
+
+inline f32x4 lt(f32x4 a, f32x4 b) {
+    return _mm_cmplt_ps(a, b);
+}
+
+inline f32x4 eq(f32x4 a, f32x4 b) {
+    return _mm_cmpeq_ps(a, b);
+}
+
+inline bool all_zero(f32x4 a) {
+    // Compare each element with zero
+    f32x4 zeros = _mm_setzero_ps();
+    f32x4 cmp = _mm_cmpeq_ps(a, zeros);
+
+    // Create a mask from the comparison results
+    int mask = _mm_movemask_ps(cmp);
+
+    // If all elements are zero, the mask will be 0xF (1111 in binary)
+    return mask == 0xF;
+}
+
+inline bool any_true(f32x4 mask) {
+    return _mm_movemask_ps(mask) != 0;
+}
+
+inline int move_mask(f32x4 mask) {
+    return _mm_movemask_ps(mask);
+}
+
+// component-wise returns mask ? b : a
+inline f32x4 blend(f32x4 a, f32x4 b, f32x4 mask) {
+    return _mm_or_ps(_mm_and_ps(mask, b), _mm_andnot_ps(mask, a));
+}
+
+// Replace the low bitCount mantissa bits of each lane with baseIndex + lane. The value must be
+// positive so the embedded index sorts with the value, and ties fall to the lower index.
+inline f32x4 embed_index(f32x4 value, int baseIndex, int bitCount) {
+    int mask = (1 << bitCount) - 1;
+    __m128i index = _mm_add_epi32(_mm_set1_epi32(baseIndex), _mm_setr_epi32(0, 1, 2, 3));
+    __m128 clearLow = _mm_castsi128_ps(_mm_set1_epi32(~mask));
+    return _mm_or_ps(_mm_and_ps(value, clearLow), _mm_castsi128_ps(index));
+}
+
+// Recovers the index embedded by embed_index from the lane holding the minimum.
+inline int min_index(f32x4 a, int bitCount) {
+    a = _mm_min_ps(a, _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 3, 0, 1)));
+    a = _mm_min_ps(a, _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 0, 3, 2)));
+    return _mm_cvtsi128_si32(_mm_castps_si128(a)) & ((1 << bitCount) - 1);
+}
+
+inline void transpose(f32x4 r0, f32x4 r1, f32x4 r2, f32x4 r3, f32x4 *c0, f32x4 *c1,
+                                    f32x4 *c2, f32x4 *c3) {
+    f32x4 t0 = _mm_unpacklo_ps(r0, r2);
+    f32x4 t1 = _mm_unpacklo_ps(r1, r3);
+    f32x4 t2 = _mm_unpackhi_ps(r0, r2);
+    f32x4 t3 = _mm_unpackhi_ps(r1, r3);
+    *c0 = _mm_unpacklo_ps(t0, t1);
+    *c1 = _mm_unpackhi_ps(t0, t1);
+    *c2 = _mm_unpacklo_ps(t2, t3);
+    *c3 = _mm_unpackhi_ps(t2, t3);
+}
+
+#elif defined(NEON)
+
+typedef float32x4_t f32x4;
+
+inline f32x4 zero(void) {
+    return vdupq_n_f32(0.0f);
+}
+
+inline f32x4 splat(float scalar) {
+    return vdupq_n_f32(scalar);
+}
+
+inline f32x4 set(float a, float b, float cv, float d) {
+    float32_t array[4] = { a, b, cv, d };
+    return vld1q_f32(array);
+}
+
+inline f32x4 load(const float *data) {
+    return vld1q_f32(data);
+}
+
+inline void store(float *data, f32x4 a) {
+    vst1q_f32(data, a);
+}
+
+inline f32x4 neg(f32x4 a) {
+    return vnegq_f32(a);
+}
+
+inline f32x4 abs(f32x4 a) {
+    return vabsq_f32(a);
+}
+
+inline f32x4 add(f32x4 a, f32x4 b) {
+    return vaddq_f32(a, b);
+}
+
+inline f32x4 sub(f32x4 a, f32x4 b) {
+    return vsubq_f32(a, b);
+}
+
+inline f32x4 mul(f32x4 a, f32x4 b) {
+    return vmulq_f32(a, b);
+}
+
+inline f32x4 div(f32x4 a, f32x4 b) {
+    return vdivq_f32(a, b);
+}
+
+inline f32x4 sqrt(f32x4 a) {
+    return vsqrtq_f32(a);
+}
+
+// Cannot use real FMA because it doesn't match the non-SIMD path
+inline f32x4 mul_add(f32x4 a, f32x4 b, f32x4 cv) {
+    return vaddq_f32(a, vmulq_f32(b, cv));
+}
+
+inline f32x4 min(f32x4 a, f32x4 b) {
+    return vminq_f32(a, b);
+}
+
+inline f32x4 max(f32x4 a, f32x4 b) {
+    return vmaxq_f32(a, b);
+}
+
+inline f32x4 and(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+
+inline f32x4 or(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+
+// a & ~b
+inline f32x4 and_not(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+
+inline f32x4 either_zero(const int *indexA, const int *indexB) {
+    int32x4_t zero = vdupq_n_s32(0);
+    uint32x4_t a = vceqq_s32(vld1q_s32((const int32_t *)indexA), zero);
+    uint32x4_t b = vceqq_s32(vld1q_s32((const int32_t *)indexB), zero);
+    return vreinterpretq_f32_u32(vorrq_u32(a, b));
+}
+
+inline f32x4 gt(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vcgtq_f32(a, b));
+}
+
+inline f32x4 lt(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vcltq_f32(a, b));
+}
+
+inline f32x4 eq(f32x4 a, f32x4 b) {
+    return vreinterpretq_f32_u32(vceqq_f32(a, b));
+}
+
+inline bool all_zero(f32x4 a) {
+    // Create a zero vector for comparison
+    f32x4 zeros = vdupq_n_f32(0.0f);
+
+    // Compare the input vector with zero
+    uint32x4_t cmp_result = vceqq_f32(a, zeros);
+
+// Check if all comparison results are non-zero using vminvq
+#ifdef __ARM_FEATURE_SVE
+    // ARM v8.2+ has horizontal minimum instruction
+    return vminvq_u32(cmp_result) != 0;
+#else
+    // For older ARM architectures, we need to manually check all lanes
+    return vgetq_lane_u32(cmp_result, 0) != 0 && vgetq_lane_u32(cmp_result, 1) != 0 && vgetq_lane_u32(cmp_result, 2) != 0 &&
+           vgetq_lane_u32(cmp_result, 3) != 0;
+#endif
+}
+
+// _mm_movemask_ps equivalent, compatible with ARM v7.
+inline bool any_true(f32x4 mask) {
+    uint32x4_t m = vreinterpretq_u32_f32(mask);
+    uint32x2_t p = vorr_u32(vget_low_u32(m), vget_high_u32(m));
+    return (vget_lane_u32(p, 0) | vget_lane_u32(p, 1)) != 0;
+}
+
+inline int move_mask(f32x4 mask) {
+    const int32_t shifts[4] = { 0, 1, 2, 3 };
+    uint32x4_t bits = vshlq_u32(vshrq_n_u32(vreinterpretq_u32_f32(mask), 31), vld1q_s32(shifts));
+    uint32x2_t p = vorr_u32(vget_low_u32(bits), vget_high_u32(bits));
+    return (int)(vget_lane_u32(p, 0) | vget_lane_u32(p, 1));
+}
+
+// component-wise returns mask ? b : a
+inline f32x4 blend(f32x4 a, f32x4 b, f32x4 mask) {
+    uint32x4_t mask32 = vreinterpretq_u32_f32(mask);
+    return vbslq_f32(mask32, b, a);
+}
+
+inline f32x4 embed_index(f32x4 value, int baseIndex, int bitCount) {
+    uint32_t mask = (1u << bitCount) - 1;
+    const int32_t lanes[4] = { 0, 1, 2, 3 };
+    int32x4_t index = vaddq_s32(vdupq_n_s32(baseIndex), vld1q_s32(lanes));
+    uint32x4_t clearLow = vdupq_n_u32(~mask);
+    uint32x4_t bits = vorrq_u32(vandq_u32(vreinterpretq_u32_f32(value), clearLow), vreinterpretq_u32_s32(index));
+    return vreinterpretq_f32_u32(bits);
+}
+
+inline int min_index(f32x4 a, int bitCount) {
+    float32x2_t m = vmin_f32(vget_low_f32(a), vget_high_f32(a));
+    m = vpmin_f32(m, m);
+    uint32_t bits = vget_lane_u32(vreinterpret_u32_f32(m), 0);
+    return (int)(bits & ((1u << bitCount) - 1));
+}
+
+inline void transpose(f32x4 r0, f32x4 r1, f32x4 r2, f32x4 r3, f32x4 *c0, f32x4 *c1,
+                                    f32x4 *c2, f32x4 *c3) {
+    f32x4 t0 = vzip1q_f32(r0, r2);
+    f32x4 t1 = vzip1q_f32(r1, r3);
+    f32x4 t2 = vzip2q_f32(r0, r2);
+    f32x4 t3 = vzip2q_f32(r1, r3);
+    *c0 = vzip1q_f32(t0, t1);
+    *c1 = vzip2q_f32(t0, t1);
+    *c2 = vzip1q_f32(t2, t3);
+    *c3 = vzip2q_f32(t2, t3);
+}
+
+#else
+
+typedef struct f32x4 {
+    float x, y, z, w;
+} f32x4;
+
+// A mask lane is all 1 bits (true) or 0 bits (false), as with SSE2 and NEON:
+// and, or, and_not and blend work on the bits, the same on every platform.
+static inline uint32_t bits_of(float f) {
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+static inline float of_bits(uint32_t u) {
+    float f;
+    memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+static inline float lane_mask(bool t) {
+    return of_bits(t ? 0xFFFFFFFFu : 0u);
+}
+
+inline f32x4 zero(void) {
+    return (f32x4){ 0.0f, 0.0f, 0.0f, 0.0f };
+}
+
+inline f32x4 splat(float scalar) {
+    return (f32x4){ scalar, scalar, scalar, scalar };
+}
+
+inline f32x4 set(float a, float b, float cv, float d) {
+    return (f32x4){ a, b, cv, d };
+}
+
+inline f32x4 load(const float *data) {
+    return (f32x4){ data[0], data[1], data[2], data[3] };
+}
+
+inline void store(float *data, f32x4 a) {
+    data[0] = a.x;
+    data[1] = a.y;
+    data[2] = a.z;
+    data[3] = a.w;
+}
+
+inline f32x4 neg(f32x4 a) {
+    return (f32x4){ -a.x, -a.y, -a.z, -a.w };
+}
+
+inline f32x4 abs(f32x4 a) {
+    return (f32x4){ a.x < 0.0f ? -a.x : a.x, a.y < 0.0f ? -a.y : a.y, a.z < 0.0f ? -a.z : a.z, a.w < 0.0f ? -a.w : a.w };
+}
+
+inline f32x4 add(f32x4 a, f32x4 b) {
+    return (f32x4){ a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w };
+}
+
+inline f32x4 sub(f32x4 a, f32x4 b) {
+    return (f32x4){ a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w };
+}
+
+inline f32x4 mul(f32x4 a, f32x4 b) {
+    return (f32x4){ a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w };
+}
+
+inline f32x4 div(f32x4 a, f32x4 b) {
+    return (f32x4){ a.x / b.x, a.y / b.y, a.z / b.z, a.w / b.w };
+}
+
+inline f32x4 sqrt(f32x4 a) {
+    return (f32x4){ sqrtf(a.x), sqrtf(a.y), sqrtf(a.z), sqrtf(a.w) };
+}
+
+inline f32x4 mul_add(f32x4 a, f32x4 b, f32x4 cv) {
+    return (f32x4){ a.x + b.x * cv.x, a.y + b.y * cv.y, a.z + b.z * cv.z, a.w + b.w * cv.w };
+}
+
+inline f32x4 min(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = a.x <= b.x ? a.x : b.x;
+    r.y = a.y <= b.y ? a.y : b.y;
+    r.z = a.z <= b.z ? a.z : b.z;
+    r.w = a.w <= b.w ? a.w : b.w;
+    return r;
+}
+
+inline f32x4 max(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = a.x >= b.x ? a.x : b.x;
+    r.y = a.y >= b.y ? a.y : b.y;
+    r.z = a.z >= b.z ? a.z : b.z;
+    r.w = a.w >= b.w ? a.w : b.w;
+    return r;
+}
+
+inline f32x4 and(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = of_bits(bits_of(a.x) & bits_of(b.x));
+    r.y = of_bits(bits_of(a.y) & bits_of(b.y));
+    r.z = of_bits(bits_of(a.z) & bits_of(b.z));
+    r.w = of_bits(bits_of(a.w) & bits_of(b.w));
+    return r;
+}
+
+inline f32x4 or(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = of_bits(bits_of(a.x) | bits_of(b.x));
+    r.y = of_bits(bits_of(a.y) | bits_of(b.y));
+    r.z = of_bits(bits_of(a.z) | bits_of(b.z));
+    r.w = of_bits(bits_of(a.w) | bits_of(b.w));
+    return r;
+}
+
+// a & ~b
+inline f32x4 and_not(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = of_bits(bits_of(a.x) & ~bits_of(b.x));
+    r.y = of_bits(bits_of(a.y) & ~bits_of(b.y));
+    r.z = of_bits(bits_of(a.z) & ~bits_of(b.z));
+    r.w = of_bits(bits_of(a.w) & ~bits_of(b.w));
+    return r;
+}
+
+inline f32x4 either_zero(const int *indexA, const int *indexB) {
+    f32x4 r;
+    r.x = lane_mask(indexA[0] == 0 || indexB[0] == 0);
+    r.y = lane_mask(indexA[1] == 0 || indexB[1] == 0);
+    r.z = lane_mask(indexA[2] == 0 || indexB[2] == 0);
+    r.w = lane_mask(indexA[3] == 0 || indexB[3] == 0);
+    return r;
+}
+
+inline f32x4 gt(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = lane_mask(a.x > b.x);
+    r.y = lane_mask(a.y > b.y);
+    r.z = lane_mask(a.z > b.z);
+    r.w = lane_mask(a.w > b.w);
+    return r;
+}
+
+inline f32x4 lt(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = lane_mask(a.x < b.x);
+    r.y = lane_mask(a.y < b.y);
+    r.z = lane_mask(a.z < b.z);
+    r.w = lane_mask(a.w < b.w);
+    return r;
+}
+
+inline f32x4 eq(f32x4 a, f32x4 b) {
+    f32x4 r;
+    r.x = lane_mask(a.x == b.x);
+    r.y = lane_mask(a.y == b.y);
+    r.z = lane_mask(a.z == b.z);
+    r.w = lane_mask(a.w == b.w);
+    return r;
+}
+
+inline bool all_zero(f32x4 a) {
+    return a.x == 0.0f && a.y == 0.0f && a.z == 0.0f && a.w == 0.0f;
+}
+
+inline int move_mask(f32x4 mask) {
+    // each lane's sign bit, as SSE2's
+    return (int)(bits_of(mask.x) >> 31 | bits_of(mask.y) >> 31 << 1 | bits_of(mask.z) >> 31 << 2 | bits_of(mask.w) >> 31 << 3);
+}
+
+inline bool any_true(f32x4 mask) {
+    return move_mask(mask) != 0;
+}
+
+// component-wise returns mask ? b : a
+inline f32x4 blend(f32x4 a, f32x4 b, f32x4 mask) {
+    f32x4 r;
+    r.x = of_bits((bits_of(b.x) & bits_of(mask.x)) | (bits_of(a.x) & ~bits_of(mask.x)));
+    r.y = of_bits((bits_of(b.y) & bits_of(mask.y)) | (bits_of(a.y) & ~bits_of(mask.y)));
+    r.z = of_bits((bits_of(b.z) & bits_of(mask.z)) | (bits_of(a.z) & ~bits_of(mask.z)));
+    r.w = of_bits((bits_of(b.w) & bits_of(mask.w)) | (bits_of(a.w) & ~bits_of(mask.w)));
+    return r;
+}
+
+inline f32x4 embed_index(f32x4 value, int baseIndex, int bitCount) {
+    uint32_t mask = (1u << bitCount) - 1;
+    float lanes[4] = { value.x, value.y, value.z, value.w };
+
+    for (int i = 0; i < 4; ++i) {
+        uint32_t bits;
+        memcpy(&bits, lanes + i, sizeof(bits));
+        bits = (bits & ~mask) | (uint32_t)(baseIndex + i);
+        memcpy(lanes + i, &bits, sizeof(bits));
+    }
+
+    return (f32x4){ lanes[0], lanes[1], lanes[2], lanes[3] };
+}
+
+inline int min_index(f32x4 a, int bitCount) {
+    float m = a.x;
+    m = a.y < m ? a.y : m;
+    m = a.z < m ? a.z : m;
+    m = a.w < m ? a.w : m;
+
+    uint32_t bits;
+    memcpy(&bits, &m, sizeof(bits));
+    return (int)(bits & ((1u << bitCount) - 1));
+}
+
+inline void transpose(f32x4 r0, f32x4 r1, f32x4 r2, f32x4 r3, f32x4 *c0, f32x4 *c1,
+                                    f32x4 *c2, f32x4 *c3) {
+    f32x4 t0 = (f32x4){ r0.x, r2.x, r0.y, r2.y };
+    f32x4 t1 = (f32x4){ r1.x, r3.x, r1.y, r3.y };
+    f32x4 t2 = (f32x4){ r0.z, r2.z, r0.w, r2.w };
+    f32x4 t3 = (f32x4){ r1.z, r3.z, r1.w, r3.w };
+    *c0 = (f32x4){ t0.x, t1.x, t0.y, t1.y };
+    *c1 = (f32x4){ t0.z, t1.z, t0.w, t1.w };
+    *c2 = (f32x4){ t2.x, t3.x, t2.y, t3.y };
+    *c3 = (f32x4){ t2.z, t3.z, t2.w, t3.w };
+}
+
+#endif
+
+inline f32x4 atan2(f32x4 y, f32x4 x) {
+    f32x4 zeros = zero();
+    f32x4 ax = abs(x);
+    f32x4 ay = abs(y);
+    f32x4 mx = max(ay, ax);
+    f32x4 mn = min(ay, ax);
+    f32x4 a = div(mn, mx);
+
+    f32x4 s = mul(a, a);
+    f32x4 cv = mul(s, a);
+    f32x4 q = mul(s, s);
+    f32x4 r = mul_add(splat(0.18681418f), splat(0.024840285f), q);
+    f32x4 t = sub(mul(splat(-0.094097948f), q), splat(0.33213072f));
+    r = mul_add(t, r, s);
+    r = mul_add(a, r, cv);
+
+    r = blend(r, sub(splat(1.57079637f), r), gt(ay, ax));
+    r = blend(r, sub(splat(3.14159274f), r), lt(x, zeros));
+    r = blend(r, neg(r), lt(y, zeros));
+
+    return blend(r, zeros, eq(add(ax, ay), zeros));
+}
+
+// --- f32x3 ---
+
+#if defined(SSE2)
+
+// (one register; lane 3 unused. Box3D's choice: SSE2 even where AVX2 is,
+// only 3 lanes are used)
+typedef __m128 f32x3;
+
+typedef union lanes3 {
+    f32x3 v;
+    float f[4];
+} lanes3;
+
+inline f32x3 add3(f32x3 a, f32x3 b) {
+    return _mm_add_ps(a, b);
+}
+
+inline f32x3 sub3(f32x3 a, f32x3 b) {
+    return _mm_sub_ps(a, b);
+}
+
+inline f32x3 mul3(f32x3 a, f32x3 b) {
+    return _mm_mul_ps(a, b);
+}
+
+inline f32x3 div3(f32x3 a, f32x3 b) {
+    return _mm_div_ps(a, b);
+}
+
+inline f32x3 neg3(f32x3 a) {
+    return _mm_sub_ps(_mm_setzero_ps(), a);
+}
+
+inline f32x3 load3(const float *src) {
+    // xy = {src[0], src[1], 0.0f, 0.0f}
+    __m128 xy = _mm_castsi128_ps(_mm_loadl_epi64((const __m128i *)src));
+    // z = {src[2], src[2], src[2], src[2]}
+    __m128 z = _mm_load_ss(src + 2);
+    return _mm_movelh_ps(xy, z); // { src[0], src[1], src[2], 0.0f }
+}
+
+inline f32x3 zero3(void) {
+    return _mm_setzero_ps();
+}
+
+inline float x3(f32x3 a) {
+    return _mm_cvtss_f32(a);
+}
+
+inline float y3(f32x3 a) {
+    return _mm_cvtss_f32(_mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1)));
+}
+
+inline float z3(f32x3 a) {
+    return _mm_cvtss_f32(_mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2)));
+}
+
+inline float get3(f32x3 a, int index) {
+    lanes3 b;
+    b.v = a;
+    return b.f[index];
+}
+
+inline f32x3 splat3(float x) {
+    return _mm_set_ps1(x);
+}
+
+inline f32x3 abs3(f32x3 a) {
+    // Abs( V ) = Max( -V, V )
+    f32x3 zeros = _mm_setzero_ps();
+    return _mm_max_ps(_mm_sub_ps(zeros, a), a);
+}
+
+inline f32x3 min3(f32x3 a, f32x3 b) {
+    return _mm_min_ps(a, b);
+}
+
+inline f32x3 max3(f32x3 a, f32x3 b) {
+    return _mm_max_ps(a, b);
+}
+
+inline f32x3 cross3(f32x3 a, f32x3 b) {
+    f32x3 yzX1 = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 0, 2, 1));
+    f32x3 zxY1 = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 1, 0, 2));
+    f32x3 yzX2 = _mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 0, 2, 1));
+    f32x3 zxY2 = _mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 1, 0, 2));
+
+    return _mm_sub_ps(_mm_mul_ps(yzX1, zxY2), _mm_mul_ps(zxY1, yzX2));
+}
+
+inline f32x3 cross3_sum(f32x3 a, f32x3 b) {
+    f32x3 yzX1 = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 0, 2, 1));
+    f32x3 zxY1 = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 1, 0, 2));
+    f32x3 yzX2 = _mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 0, 2, 1));
+    f32x3 zxY2 = _mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 1, 0, 2));
+
+    return _mm_add_ps(_mm_mul_ps(yzX1, zxY2), _mm_mul_ps(zxY1, yzX2));
+}
+
+inline bool any_lt3(f32x3 a, f32x3 b) {
+    f32x3 v = _mm_cmplt_ps(a, b);
+    return (_mm_movemask_ps(v) & 0x07) != 0;
+}
+
+inline bool any_le3(f32x3 a, f32x3 b) {
+    f32x3 v = _mm_cmple_ps(a, b);
+    return (_mm_movemask_ps(v) & 0x07) != 0;
+}
+
+inline bool any_gt3(f32x3 a, f32x3 b) {
+    f32x3 v = _mm_cmpgt_ps(a, b);
+    return (_mm_movemask_ps(v) & 0x07) != 0;
+}
+
+inline bool all_le3(f32x3 a, f32x3 b) {
+    f32x3 v = _mm_cmple_ps(a, b);
+    return (_mm_movemask_ps(v) & 0x07) == 0x07;
+}
+
+// Three vectors' x, y, z swapped across (a 3x3 transpose)
+inline void transpose3(f32x3 *c1, f32x3 *c2, f32x3 *c3) {
+    f32x3 t1 = _mm_unpacklo_ps(*c1, *c2);
+    f32x3 t2 = _mm_unpackhi_ps(*c1, *c2);
+    *c1 = _mm_shuffle_ps(t1, *c3, _MM_SHUFFLE(0, 0, 1, 0));
+    *c2 = _mm_shuffle_ps(t1, *c3, _MM_SHUFFLE(1, 1, 3, 2));
+    *c3 = _mm_shuffle_ps(t2, *c3, _MM_SHUFFLE(2, 2, 1, 0));
+}
+
+inline f32x3 splat_x3(f32x3 v) {
+    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 0));
+}
+
+inline f32x3 splat_y3(f32x3 v) {
+    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 1, 1));
+}
+
+inline f32x3 splat_z3(f32x3 v) {
+    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 2, 2));
+}
+
+inline bool any_ge3(f32x3 a, f32x3 b) {
+    f32x3 v = _mm_cmpge_ps(a, b);
+    return (_mm_movemask_ps(v) & 0x07) != 0;
+}
+
+inline f32x3 dot3(f32x3 a, f32x3 b) {
+    f32x3 m = _mm_mul_ps(a, b);
+    f32x3 x = _mm_shuffle_ps(m, m, _MM_SHUFFLE(0, 0, 0, 0));
+    f32x3 y = _mm_shuffle_ps(m, m, _MM_SHUFFLE(1, 1, 1, 1));
+    f32x3 z = _mm_shuffle_ps(m, m, _MM_SHUFFLE(2, 2, 2, 2));
+
+    return _mm_add_ps(_mm_add_ps(x, y), z);
+}
+
+#else
+
+// (three floats: "I don't expect the use case of b3V32 to benefit from Neon
+// code. In particular the cross product is very complex in Neon." Box3D)
+typedef struct f32x3 {
+    float x, y, z;
+} f32x3;
+
+typedef union lanes3 {
+    f32x3 v;
+    float f[3];
+} lanes3;
+
+inline f32x3 add3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x + b.x,
+        a.y + b.y,
+        a.z + b.z,
+    };
+}
+
+inline f32x3 sub3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x - b.x,
+        a.y - b.y,
+        a.z - b.z,
+    };
+}
+
+inline f32x3 mul3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x * b.x,
+        a.y * b.y,
+        a.z * b.z,
+    };
+}
+
+inline f32x3 div3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x / b.x,
+        a.y / b.y,
+        a.z / b.z,
+    };
+}
+
+inline f32x3 neg3(f32x3 a) {
+    return (f32x3){
+        -a.x,
+        -a.y,
+        -a.z,
+    };
+}
+
+// Unaligned loads are much faster on recent hardware with little to no penalty
+inline f32x3 load3(const float *src) {
+    return (f32x3){ src[0], src[1], src[2] };
+}
+
+inline f32x3 zero3(void) {
+    return (f32x3){ 0.0f, 0.0f, 0.0f };
+}
+
+inline float x3(f32x3 a) {
+    return a.x;
+}
+
+inline float y3(f32x3 a) {
+    return a.y;
+}
+
+inline float z3(f32x3 a) {
+    return a.z;
+}
+
+inline float get3(f32x3 a, int index) {
+    lanes3 b;
+    b.v = a;
+    return b.f[index];
+}
+
+inline f32x3 splat3(float x) {
+    return (f32x3){ x, x, x };
+}
+
+inline f32x3 abs3(f32x3 a) {
+    return (f32x3){
+        a.x < 0.0f ? -a.x : a.x,
+        a.y < 0.0f ? -a.y : a.y,
+        a.z < 0.0f ? -a.z : a.z,
+    };
+}
+
+inline f32x3 min3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x < b.x ? a.x : b.x,
+        a.y < b.y ? a.y : b.y,
+        a.z < b.z ? a.z : b.z,
+    };
+}
+
+inline f32x3 max3(f32x3 a, f32x3 b) {
+    return (f32x3){
+        a.x > b.x ? a.x : b.x,
+        a.y > b.y ? a.y : b.y,
+        a.z > b.z ? a.z : b.z,
+    };
+}
+
+inline f32x3 cross3(f32x3 a, f32x3 b) {
+    f32x3 cv;
+    cv.x = a.y * b.z - a.z * b.y;
+    cv.y = a.z * b.x - a.x * b.z;
+    cv.z = a.x * b.y - a.y * b.x;
+    return cv;
+}
+
+inline f32x3 cross3_sum(f32x3 a, f32x3 b) {
+    f32x3 cv;
+    cv.x = a.y * b.z + a.z * b.y;
+    cv.y = a.z * b.x + a.x * b.z;
+    cv.z = a.x * b.y + a.y * b.x;
+    return cv;
+}
+
+inline bool any_lt3(f32x3 a, f32x3 b) {
+    return a.x < b.x || a.y < b.y || a.z < b.z;
+}
+
+inline bool any_le3(f32x3 a, f32x3 b) {
+    return a.x <= b.x || a.y <= b.y || a.z <= b.z;
+}
+
+inline bool any_gt3(f32x3 a, f32x3 b) {
+    return a.x > b.x || a.y > b.y || a.z > b.z;
+}
+
+inline bool all_le3(f32x3 a, f32x3 b) {
+    return a.x <= b.x && a.y <= b.y && a.z <= b.z;
+}
+
+// Three vectors' x, y, z swapped across (a 3x3 transpose)
+inline void transpose3(f32x3 *c1, f32x3 *c2, f32x3 *c3) {
+    float temp1 = c1.y;
+    float temp2 = c1.z;
+    float temp3 = c2.z;
+
+    c1.y = c2.x;
+    c1.z = c3.x;
+    c2.z = c3.y;
+
+    c2.x = temp1;
+    c3.x = temp2;
+    c3.y = temp3;
+}
+
+inline f32x3 splat_x3(f32x3 a) {
+    return (f32x3){ a.x, a.x, a.x };
+}
+
+inline f32x3 splat_y3(f32x3 a) {
+    return (f32x3){ a.y, a.y, a.y };
+}
+
+inline f32x3 splat_z3(f32x3 a) {
+    return (f32x3){ a.z, a.z, a.z };
+}
+
+inline bool any_ge3(f32x3 a, f32x3 b) {
+    return a.x >= b.x || a.y >= b.y || a.z >= b.z;
+}
+
+inline f32x3 dot3(f32x3 a, f32x3 b) {
+    float d = a.x * b.x + a.y * b.y + a.z * b.z;
+    return (f32x3){ d, d, d };
+}
+
+#endif
+
+// --- vec3x4 ---
+
+// Four 3D vectors: lane i of x, y, z is vector i.
+struct vec3x4 {
+    f32x4 x, y, z;
+};
+
+inline vec3x4 load_vec(const float *x, const float *y, const float *z) {
+    return (vec3x4){ load(x), load(y), load(z) };
+}
+
+inline void store_vec(float *x, float *y, float *z, vec3x4 v) {
+    store(x, v.x);
+    store(y, v.y);
+    store(z, v.z);
+}
+
+inline vec3x4 splat_vec(vec.vec3 v) {
+    return (vec3x4){ splat(v.x), splat(v.y), splat(v.z) };
+}
+
+inline vec3x4 neg_vec(vec3x4 a) {
+    return (vec3x4){ neg(a.x), neg(a.y), neg(a.z) };
+}
+
+// s * a
+inline vec3x4 scale(f32x4 s, vec3x4 a) {
+    return (vec3x4){ mul(s, a.x), mul(s, a.y), mul(s, a.z) };
+}
+
+// a - s * b
+inline vec3x4 sub_scaled(vec3x4 a, f32x4 s, vec3x4 b) {
+    return (vec3x4){ sub(a.x, mul(s, b.x)), sub(a.y, mul(s, b.y)), sub(a.z, mul(s, b.z)) };
+}
+
+// a + s * b
+inline vec3x4 add_scaled(vec3x4 a, f32x4 s, vec3x4 b) {
+    return (vec3x4){ add(a.x, mul(s, b.x)), add(a.y, mul(s, b.y)), add(a.z, mul(s, b.z)) };
+}
+
+// a - b
+inline vec3x4 sub_vec(vec3x4 a, vec3x4 b) {
+    return (vec3x4){
+        sub(a.x, b.x),
+        sub(a.y, b.y),
+        sub(a.z, b.z),
+    };
+}
+
+// a + b
+inline vec3x4 add_vec(vec3x4 a, vec3x4 b) {
+    return (vec3x4){
+        add(a.x, b.x),
+        add(a.y, b.y),
+        add(a.z, b.z),
+    };
+}
+
+inline f32x4 dot(vec3x4 a, vec3x4 b) {
+    return add(add(mul(a.x, b.x), mul(a.y, b.y)), mul(a.z, b.z));
+}
+
+inline vec3x4 cross(vec3x4 a, vec3x4 b) {
+    vec3x4 cv;
+    cv.x = sub(mul(a.y, b.z), mul(a.z, b.y));
+    cv.y = sub(mul(a.z, b.x), mul(a.x, b.z));
+    cv.z = sub(mul(a.x, b.y), mul(a.y, b.x));
+    return cv;
+}

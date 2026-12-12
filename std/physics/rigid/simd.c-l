@@ -1,385 +1,207 @@
-// std/physics/rigid: Box3D's simd code (from its src/simd.c, Erin Catto, MIT:
-// LICENSE), in c-like: the same steps in the same order
-// (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
+// std/physics/rigid: Box3D's SIMD code for bounding boxes and triangles
+// (from its src/simd.c and simd_*.h, Erin Catto, Dirk Gregorius, MIT:
+// LICENSE), in c-like on std/simd (its 4-float and 3D-vector operations;
+// the same bits): boxes loaded into SIMD registers, overlap and union
+// tests, a ray or a triangle against a box. One module: the folder
+// std/physics/rigid; see rigid.c-l. (These move with the tree to
+// physics/space: plan.c-l.)
 #module rigid
 
 #import c
 #import std/atomic
-// Dirk Gregorius contributed portions of this code
-
-
+#import std/simd
 
 static b3AtomicInt simd_width;
 
-// --- from src/simd.h: its types, inline functions and macros ---
+// The wide solver's width: 4 (SSE2, NEON, plain C). 8 (AVX2) is Box3D's
+// other build of the wide files (plan.c-l: AVX2).
+#define B3_SIMD_WIDTH 4
+#define B3_WIDE_ALIGNMENT ( 4 * B3_SIMD_WIDTH )
 
-// 0, 0.5 and 1 in every lane (Box3D's constants were three per platform,
-// in #if branches: one definition here, the same numbers)
-#define b3_zeroV b3SplatV(0.0f)
-#define b3_halfV b3SplatV(0.5f)
-#define b3_oneV b3SplatV(1.0f)
+// 0, 0.5 and 1 in every lane
+#define b3_zeroV simd.splat3(0.0f)
+#define b3_halfV simd.splat3(0.5f)
+#define b3_oneV simd.splat3(1.0f)
 
+// A box in registers: SSE2 and NEON two, its lower and upper corners (lane
+// 3 unused); plain C the box itself.
+#if defined(simd.SSE2)
 
+typedef struct {
+    __m128 lower;
+    __m128 upper;
+} b3AABBV;
 
+static inline b3AABBV b3LoadAABBV(const b3AABB *aabb) {
+    const float *base = &aabb.lowerBound.x;
+    // Same offset as Neon to avoid UB.
+    __m128 v1 = _mm_loadu_ps(base + 2);
+    b3AABBV result;
+    result.lower = _mm_loadu_ps(base);
+    result.upper = _mm_shuffle_ps(v1, v1, _MM_SHUFFLE(3, 3, 2, 1));
+    return result;
+}
 
-#if defined( B3_SIMD_ENABLED )
+static inline bool b3OverlapAABBV(b3AABBV a, b3AABBV b) {
+    __m128 test = _mm_and_ps(_mm_cmple_ps(a.lower, b.upper), _mm_cmple_ps(b.lower, a.upper));
+    return (_mm_movemask_ps(test) & 0x7) == 0x7;
+}
 
-#if defined( B3_SIMD_NEON )
-#endif
+static inline bool b3OverlapNode(b3AABBV av, const b3TreeNode *node) {
+    return b3OverlapAABBV(av, b3LoadAABBV(&node.aabb));
+}
 
-#if defined( B3_SIMD_SSE2 )
-#endif
+static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
+    return b3OverlapAABBV(b3LoadAABBV(a), b3LoadAABBV(b));
+}
 
-#if defined( B3_SIMD_AVX2 )
-#endif
+static inline b3AABBV b3UnionAABBV(b3AABBV a, b3AABBV b) {
+    b3AABBV result;
+    result.lower = _mm_min_ps(a.lower, b.lower);
+    result.upper = _mm_max_ps(a.upper, b.upper);
+    return result;
+}
+
+static inline b3AABBV b3UnionPairV(const b3TreeNode *pair) {
+    return b3UnionAABBV(b3LoadAABBV(&pair[0].aabb), b3LoadAABBV(&pair[1].aabb));
+}
+
+// Conditionally store an AABB. Avoids a branch.
+static inline void b3StoreAABBV(b3AABB *aabb, b3AABBV value, bool condition) {
+    __m128 lane3 = _mm_castsi128_ps(_mm_set_epi32(-1, 0, 0, 0));
+    __m128 uxSplat = _mm_shuffle_ps(value.upper, value.upper, _MM_SHUFFLE(0, 0, 0, 0));
+    __m128 raw0 = _mm_or_ps(_mm_andnot_ps(lane3, value.lower), _mm_and_ps(lane3, uxSplat));
+    __m128 raw1 = _mm_shuffle_ps(raw0, value.upper, _MM_SHUFFLE(2, 1, 3, 2));
+
+    float *base = &aabb.lowerBound.x;
+    __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(condition ? -1 : 0));
+    __m128 old0 = _mm_loadu_ps(base);
+    __m128 old1 = _mm_loadu_ps(base + 2);
+    _mm_storeu_ps(base, _mm_or_ps(_mm_and_ps(mask, raw0), _mm_andnot_ps(mask, old0)));
+    _mm_storeu_ps(base + 2, _mm_or_ps(_mm_and_ps(mask, raw1), _mm_andnot_ps(mask, old1)));
+}
+
+#elif defined(simd.NEON)
+
+typedef struct {
+    float32x4_t lower;
+    float32x4_t upper;
+} b3AABBV;
+
+static inline b3AABBV b3LoadAABBV(const b3AABB *aabb) {
+    const float *base = &aabb.lowerBound.x;
+
+    // Offset to avoid reading off the end (avoid UB).
+    // [lz ux uy uz]
+    float32x4_t v1 = vld1q_f32(base + 2);
+    b3AABBV result;
+    // [lx ly lz -]
+    result.lower = vld1q_f32(base);
+    // [ux uy uz -]
+    result.upper = vextq_f32(v1, v1, 1);
+    return result;
+}
+
+static inline bool b3OverlapAABBV(b3AABBV a, b3AABBV b) {
+    static const uint32_t laneMask[4] = { 0, 0, 0, 0xFFFFFFFFu };
+    uint32x4_t test = vandq_u32(vcleq_f32(a.lower, b.upper), vcleq_f32(b.lower, a.upper));
+    return vminvq_u32(vorrq_u32(test, vld1q_u32(laneMask))) != 0;
+}
+
+static inline bool b3OverlapNode(b3AABBV av, const b3TreeNode *node) {
+    return b3OverlapAABBV(av, b3LoadAABBV(&node.aabb));
+}
+
+static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
+    return b3OverlapAABBV(b3LoadAABBV(a), b3LoadAABBV(b));
+}
+
+static inline b3AABBV b3UnionAABBV(b3AABBV a, b3AABBV b) {
+    b3AABBV result;
+    result.lower = vminq_f32(a.lower, b.lower);
+    result.upper = vmaxq_f32(a.upper, b.upper);
+    return result;
+}
+
+static inline b3AABBV b3UnionPairV(const b3TreeNode *pair) {
+    return b3UnionAABBV(b3LoadAABBV(&pair[0].aabb), b3LoadAABBV(&pair[1].aabb));
+}
+
+static inline void b3StoreAABBV(b3AABB *aabb, b3AABBV value, bool condition) {
+    float32x4_t raw0 = vsetq_lane_f32(vgetq_lane_f32(value.upper, 0), value.lower, 3);
+    float32x4_t rotated = vextq_f32(value.upper, value.upper, 1);
+    float32x4_t raw1 = vcombine_f32(vget_high_f32(raw0), vget_low_f32(rotated));
+
+    float *base = &aabb.lowerBound.x;
+    uint32x4_t mask = vdupq_n_u32(condition ? 0xFFFFFFFFu : 0u);
+    vst1q_f32(base, vbslq_f32(mask, raw0, vld1q_f32(base)));
+    vst1q_f32(base + 2, vbslq_f32(mask, raw1, vld1q_f32(base + 2)));
+}
 
 #else
 
-#endif
+typedef b3AABB b3AABBV;
 
-static inline b3FloatW4 b3Atan2W4(b3FloatW4 y, b3FloatW4 x) {
-    b3FloatW4 zero = b3ZeroW4();
-    b3FloatW4 ax = b3AbsW4(x);
-    b3FloatW4 ay = b3AbsW4(y);
-    b3FloatW4 mx = b3MaxW4(ay, ax);
-    b3FloatW4 mn = b3MinW4(ay, ax);
-    b3FloatW4 a = b3DivW4(mn, mx);
+// (b3AABB written out below: clc types each name with its first #if
+// branch's definition, the SSE2 one, so b3AABBV's fields aren't known here)
 
-    b3FloatW4 s = b3MulW4(a, a);
-    b3FloatW4 cv = b3MulW4(s, a);
-    b3FloatW4 q = b3MulW4(s, s);
-    b3FloatW4 r = b3MulAddW4(b3SplatW4(0.18681418f), b3SplatW4(0.024840285f), q);
-    b3FloatW4 t = b3SubW4(b3MulW4(b3SplatW4(-0.094097948f), q), b3SplatW4(0.33213072f));
-    r = b3MulAddW4(t, r, s);
-    r = b3MulAddW4(a, r, cv);
-
-    r = b3BlendW4(r, b3SubW4(b3SplatW4(1.57079637f), r), b3GreaterThanW4(ay, ax));
-    r = b3BlendW4(r, b3SubW4(b3SplatW4(3.14159274f), r), b3LessThanW4(x, zero));
-    r = b3BlendW4(r, b3NegW4(r), b3LessThanW4(y, zero));
-
-    return b3BlendW4(r, zero, b3EqualsW4(b3AddW4(ax, ay), zero));
+static inline b3AABB b3LoadAABBV(const b3AABB *aabb) {
+    return *aabb;
 }
 
-#if !defined( B3_SIMD_SSE2 )
-
-// I don't expect the use case of b3V32 to benefit from Neon code.
-// In particular the cross product is very complex in Neon.
-
-#include <math.h>
-
-typedef struct b3V32 {
-    float x, y, z;
-} b3V32;
-
-typedef union b3128 {
-    b3V32 v;
-    float f[3];
-} b3128;
-
-
-static inline b3V32 b3AddV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x + b.x,
-        a.y + b.y,
-        a.z + b.z,
-    };
+static inline bool b3OverlapAABBV(b3AABB a, b3AABB b) {
+    return a.lowerBound.x <= b.upperBound.x && a.lowerBound.y <= b.upperBound.y && a.lowerBound.z <= b.upperBound.z &&
+           b.lowerBound.x <= a.upperBound.x && b.lowerBound.y <= a.upperBound.y && b.lowerBound.z <= a.upperBound.z;
 }
 
-static inline b3V32 b3SubV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x - b.x,
-        a.y - b.y,
-        a.z - b.z,
-    };
+static inline bool b3OverlapNode(b3AABB av, const b3TreeNode *node) {
+    return b3OverlapAABBV(av, node.aabb);
 }
 
-static inline b3V32 b3MulV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x * b.x,
-        a.y * b.y,
-        a.z * b.z,
-    };
+static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
+    return b3OverlapAABBV(*a, *b);
 }
 
-static inline b3V32 b3DivV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x / b.x,
-        a.y / b.y,
-        a.z / b.z,
-    };
+static inline b3AABB b3UnionAABBV(b3AABB a, b3AABB b) {
+    return b3AABB_Union(a, b);
 }
 
-static inline b3V32 b3NegV(b3V32 a) {
-    return (b3V32){
-        -a.x,
-        -a.y,
-        -a.z,
-    };
+static inline b3AABB b3UnionPairV(const b3TreeNode *pair) {
+    return b3AABB_Union(pair[0].aabb, pair[1].aabb);
 }
 
-// Unaligned loads are much faster on recent hardware with little to no penalty
-static inline b3V32 b3LoadV(const float *src) {
-    return (b3V32){ src[0], src[1], src[2] };
-}
-
-static inline b3V32 b3ZeroV(void) {
-    return (b3V32){ 0.0f, 0.0f, 0.0f };
-}
-
-static inline float b3GetXV(b3V32 a) {
-    return a.x;
-}
-
-static inline float b3GetYV(b3V32 a) {
-    return a.y;
-}
-
-static inline float b3GetZV(b3V32 a) {
-    return a.z;
-}
-
-static inline float b3GetV(b3V32 a, int index) {
-    b3128 b;
-    b.v = a;
-    return b.f[index];
-}
-
-static inline b3V32 b3SplatV(float x) {
-    return (b3V32){ x, x, x };
-}
-
-static inline b3V32 b3AbsV(b3V32 a) {
-    return (b3V32){
-        a.x < 0.0f ? -a.x : a.x,
-        a.y < 0.0f ? -a.y : a.y,
-        a.z < 0.0f ? -a.z : a.z,
-    };
-}
-
-static inline b3V32 b3MinV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x < b.x ? a.x : b.x,
-        a.y < b.y ? a.y : b.y,
-        a.z < b.z ? a.z : b.z,
-    };
-}
-
-static inline b3V32 b3MaxV(b3V32 a, b3V32 b) {
-    return (b3V32){
-        a.x > b.x ? a.x : b.x,
-        a.y > b.y ? a.y : b.y,
-        a.z > b.z ? a.z : b.z,
-    };
-}
-
-static inline b3V32 b3CrossV(b3V32 a, b3V32 b) {
-    b3V32 cv;
-    cv.x = a.y * b.z - a.z * b.y;
-    cv.y = a.z * b.x - a.x * b.z;
-    cv.z = a.x * b.y - a.y * b.x;
-    return cv;
-}
-
-static inline b3V32 b3ModifiedCrossV(b3V32 a, b3V32 b) {
-    b3V32 cv;
-    cv.x = a.y * b.z + a.z * b.y;
-    cv.y = a.z * b.x + a.x * b.z;
-    cv.z = a.x * b.y + a.y * b.x;
-    return cv;
-}
-
-static inline bool b3AnyLess3V(b3V32 a, b3V32 b) {
-    return a.x < b.x || a.y < b.y || a.z < b.z;
-}
-
-static inline bool b3AnyLessEq3V(b3V32 a, b3V32 b) {
-    return a.x <= b.x || a.y <= b.y || a.z <= b.z;
-}
-
-static inline bool b3AnyGreater3V(b3V32 a, b3V32 b) {
-    return a.x > b.x || a.y > b.y || a.z > b.z;
-}
-
-static inline bool b3AllLessEq3V(b3V32 a, b3V32 b) {
-    return a.x <= b.x && a.y <= b.y && a.z <= b.z;
+static inline void b3StoreAABBV(b3AABB *aabb, b3AABB value, bool condition) {
+    if (condition) {
+        *aabb = value;
+    }
 }
 
 #endif
 
-int b3GetSIMDWidth(void);
-void b3SetSIMDWidth(int width);
-
-// Wide vec3
-typedef struct b3Vec3W4 {
-    b3FloatW4 X, Y, Z;
-} b3Vec3W4;
-
-static inline b3Vec3W4 b3LoadVW4(const float *x, const float *y, const float *z) {
-    return (b3Vec3W4){ b3LoadW4(x), b3LoadW4(y), b3LoadW4(z) };
-}
-
-static inline void b3StoreVW4(float *x, float *y, float *z, b3Vec3W4 v) {
-    b3StoreW4(x, v.X);
-    b3StoreW4(y, v.Y);
-    b3StoreW4(z, v.Z);
-}
-
-static inline b3Vec3W4 b3SplatVW4(b3Vec3 v) {
-    return (b3Vec3W4){ b3SplatW4(v.x), b3SplatW4(v.y), b3SplatW4(v.z) };
-}
-
-static inline b3Vec3W4 b3NegVW4(b3Vec3W4 a) {
-    return (b3Vec3W4){ b3NegW4(a.X), b3NegW4(a.Y), b3NegW4(a.Z) };
-}
-
-// s * a
-static inline b3Vec3W4 b3MulSVW4(b3FloatW4 s, b3Vec3W4 a) {
-    return (b3Vec3W4){ b3MulW4(s, a.X), b3MulW4(s, a.Y), b3MulW4(s, a.Z) };
-}
-
-// a - s * b
-static inline b3Vec3W4 b3MulSubSVW4(b3Vec3W4 a, b3FloatW4 s, b3Vec3W4 b) {
-    return (b3Vec3W4){ b3SubW4(a.X, b3MulW4(s, b.X)), b3SubW4(a.Y, b3MulW4(s, b.Y)), b3SubW4(a.Z, b3MulW4(s, b.Z)) };
-}
-
-// a + s * b
-static inline b3Vec3W4 b3MulAddSVW4(b3Vec3W4 a, b3FloatW4 s, b3Vec3W4 b) {
-    return (b3Vec3W4){ b3AddW4(a.X, b3MulW4(s, b.X)), b3AddW4(a.Y, b3MulW4(s, b.Y)), b3AddW4(a.Z, b3MulW4(s, b.Z)) };
-}
-
-// a - b
-static inline b3Vec3W4 b3SubVW4(b3Vec3W4 a, b3Vec3W4 b) {
-    return (b3Vec3W4){
-        b3SubW4(a.X, b.X),
-        b3SubW4(a.Y, b.Y),
-        b3SubW4(a.Z, b.Z),
-    };
-}
-
-// a + b
-static inline b3Vec3W4 b3AddVW4(b3Vec3W4 a, b3Vec3W4 b) {
-    return (b3Vec3W4){
-        b3AddW4(a.X, b.X),
-        b3AddW4(a.Y, b.Y),
-        b3AddW4(a.Z, b.Z),
-    };
-}
-
-static inline b3FloatW4 b3DotW4(b3Vec3W4 a, b3Vec3W4 b) {
-    return b3AddW4(b3AddW4(b3MulW4(a.X, b.X), b3MulW4(a.Y, b.Y)), b3MulW4(a.Z, b.Z));
-}
-
-static inline b3Vec3W4 b3CrossW4(b3Vec3W4 a, b3Vec3W4 b) {
-    b3Vec3W4 cv;
-    cv.X = b3SubW4(b3MulW4(a.Y, b.Z), b3MulW4(a.Z, b.Y));
-    cv.Y = b3SubW4(b3MulW4(a.Z, b.X), b3MulW4(a.X, b.Z));
-    cv.Z = b3SubW4(b3MulW4(a.X, b.Y), b3MulW4(a.Y, b.X));
-    return cv;
-}
-
-#if defined( B3_SIMD_AVX2 )
-
-// Wide vec3
-typedef struct b3Vec3W8 {
-    b3FloatW8 X, Y, Z;
-} b3Vec3W8;
-
-static inline b3Vec3W8 b3LoadVW8(const float *x, const float *y, const float *z) {
-    return (b3Vec3W8){ b3LoadW8(x), b3LoadW8(y), b3LoadW8(z) };
-}
-
-static inline void b3StoreVW8(float *x, float *y, float *z, b3Vec3W8 v) {
-    b3StoreW8(x, v.X);
-    b3StoreW8(y, v.Y);
-    b3StoreW8(z, v.Z);
-}
-
-static inline b3Vec3W8 b3SplatVW8(b3Vec3 v) {
-    return (b3Vec3W8){ b3SplatW8(v.x), b3SplatW8(v.y), b3SplatW8(v.z) };
-}
-
-static inline b3Vec3W8 b3NegVW8(b3Vec3W8 a) {
-    return (b3Vec3W8){ b3NegW8(a.X), b3NegW8(a.Y), b3NegW8(a.Z) };
-}
-
-// s * a
-static inline b3Vec3W8 b3MulSVW8(b3FloatW8 s, b3Vec3W8 a) {
-    return (b3Vec3W8){ b3MulW8(s, a.X), b3MulW8(s, a.Y), b3MulW8(s, a.Z) };
-}
-
-// a - s * b
-static inline b3Vec3W8 b3MulSubSVW8(b3Vec3W8 a, b3FloatW8 s, b3Vec3W8 b) {
-    return (b3Vec3W8){ b3SubW8(a.X, b3MulW8(s, b.X)), b3SubW8(a.Y, b3MulW8(s, b.Y)), b3SubW8(a.Z, b3MulW8(s, b.Z)) };
-}
-
-// a + s * b
-static inline b3Vec3W8 b3MulAddSVW8(b3Vec3W8 a, b3FloatW8 s, b3Vec3W8 b) {
-    return (b3Vec3W8){ b3AddW8(a.X, b3MulW8(s, b.X)), b3AddW8(a.Y, b3MulW8(s, b.Y)), b3AddW8(a.Z, b3MulW8(s, b.Z)) };
-}
-
-// a - b
-static inline b3Vec3W8 b3SubVW8(b3Vec3W8 a, b3Vec3W8 b) {
-    return (b3Vec3W8){
-        b3SubW8(a.X, b.X),
-        b3SubW8(a.Y, b.Y),
-        b3SubW8(a.Z, b.Z),
-    };
-}
-
-// a + b
-static inline b3Vec3W8 b3AddVW8(b3Vec3W8 a, b3Vec3W8 b) {
-    return (b3Vec3W8){
-        b3AddW8(a.X, b.X),
-        b3AddW8(a.Y, b.Y),
-        b3AddW8(a.Z, b.Z),
-    };
-}
-
-static inline b3FloatW8 b3DotW8(b3Vec3W8 a, b3Vec3W8 b) {
-    return b3AddW8(b3AddW8(b3MulW8(a.X, b.X), b3MulW8(a.Y, b.Y)), b3MulW8(a.Z, b.Z));
-}
-
-static inline b3Vec3W8 b3CrossW8(b3Vec3W8 a, b3Vec3W8 b) {
-    b3Vec3W8 cv;
-    cv.X = b3SubW8(b3MulW8(a.Y, b.Z), b3MulW8(a.Z, b.Y));
-    cv.Y = b3SubW8(b3MulW8(a.Z, b.X), b3MulW8(a.X, b.Z));
-    cv.Z = b3SubW8(b3MulW8(a.X, b.Y), b3MulW8(a.Y, b.X));
-    return cv;
-}
-
-#endif
-
-static inline bool b3TestBoundsOverlap(b3V32 nodeMin1, b3V32 nodeMax1, b3V32 nodeMin2, b3V32 nodeMax2) {
-    b3V32 separation = b3MaxV(b3SubV(nodeMin2, nodeMax1), b3SubV(nodeMin1, nodeMax2));
-    return b3AllLessEq3V(separation, b3_zeroV);
+static inline bool b3TestBoundsOverlap(simd.f32x3 nodeMin1, simd.f32x3 nodeMax1, simd.f32x3 nodeMin2, simd.f32x3 nodeMax2) {
+    simd.f32x3 separation = simd.max3(simd.sub3(nodeMin2, nodeMax1), simd.sub3(nodeMin1, nodeMax2));
+    return simd.all_le3(separation, b3_zeroV);
 }
 
 // Test a ray for edge separation with an AABB (Gino, p80).
-static inline bool b3TestBoundsRayOverlap(b3V32 nodeMin, b3V32 nodeMax, b3V32 rayStart, b3V32 rayDelta) {
+static inline bool b3TestBoundsRayOverlap(simd.f32x3 nodeMin, simd.f32x3 nodeMax, simd.f32x3 rayStart, simd.f32x3 rayDelta) {
     // Setup node
-    b3V32 nodeCenter = b3MulV(b3_halfV, b3AddV(nodeMin, nodeMax));
-    b3V32 nodeExtent = b3SubV(nodeMax, nodeCenter);
+    simd.f32x3 nodeCenter = simd.mul3(b3_halfV, simd.add3(nodeMin, nodeMax));
+    simd.f32x3 nodeExtent = simd.sub3(nodeMax, nodeCenter);
 
     // Setup ray
-    rayStart = b3SubV(rayStart, nodeCenter);
+    rayStart = simd.sub3(rayStart, nodeCenter);
 
     // SAT: Edge separation
-    b3V32 edgeSeparation = b3SubV(b3AbsV(b3CrossV(rayDelta, rayStart)), b3ModifiedCrossV(b3AbsV(rayDelta), nodeExtent));
-    return b3AllLessEq3V(edgeSeparation, b3_zeroV);
+    simd.f32x3 edgeSeparation = simd.sub3(simd.abs3(simd.cross3(rayDelta, rayStart)), simd.cross3_sum(simd.abs3(rayDelta), nodeExtent));
+    return simd.all_le3(edgeSeparation, b3_zeroV);
 }
-
-bool b3TestBoundsTriangleOverlap(b3V32 nodeCenter, b3V32 nodeExtent, b3V32 vertex1, b3V32 vertex2, b3V32 vertex3);
-float b3IntersectRayTriangle(b3V32 rayStart, b3V32 rayDelta, b3V32 vertex1, b3V32 vertex2, b3V32 vertex3);
 
 static inline b3AABB b3UnionV(b3AABB a, b3AABB b) {
     b3AABB result = {0};
     b3StoreAABBV(&result, b3UnionAABBV(b3LoadAABBV(&a), b3LoadAABBV(&b)), true);
     return result;
 }
-
-// --- (src/simd.h ends) ---
 
 #if defined( B3_SIMD_HAS_WIDTH_8 )
 
@@ -471,178 +293,101 @@ void b3SetSIMDWidth(int width) {
     atomic.store(&simd_width.value, width);
 }
 
-#if defined( B3_SIMD_SSE2 )
-
-// Three vectors' x, y, z swapped across (a 3x3 transpose)
-static inline void transpose3(b3V32 *c1, b3V32 *c2, b3V32 *c3) {
-    b3V32 t1 = _mm_unpacklo_ps(*c1, *c2);
-    b3V32 t2 = _mm_unpackhi_ps(*c1, *c2);
-    *c1 = _mm_shuffle_ps(t1, *c3, _MM_SHUFFLE(0, 0, 1, 0));
-    *c2 = _mm_shuffle_ps(t1, *c3, _MM_SHUFFLE(1, 1, 3, 2));
-    *c3 = _mm_shuffle_ps(t2, *c3, _MM_SHUFFLE(2, 2, 1, 0));
-}
-
-static inline b3V32 splat_xv(b3V32 v) {
-    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 0));
-}
-
-static inline b3V32 splat_yv(b3V32 v) {
-    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 1, 1));
-}
-
-static inline b3V32 splat_zv(b3V32 v) {
-    return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 2, 2));
-}
-
-static inline bool any_greater_eq3_v(b3V32 a, b3V32 b) {
-    b3V32 v = _mm_cmpge_ps(a, b);
-    return (_mm_movemask_ps(v) & 0x07) != 0;
-}
-
-static inline b3V32 dot3_v(b3V32 a, b3V32 b) {
-    b3V32 m = _mm_mul_ps(a, b);
-    b3V32 x = _mm_shuffle_ps(m, m, _MM_SHUFFLE(0, 0, 0, 0));
-    b3V32 y = _mm_shuffle_ps(m, m, _MM_SHUFFLE(1, 1, 1, 1));
-    b3V32 z = _mm_shuffle_ps(m, m, _MM_SHUFFLE(2, 2, 2, 2));
-
-    return _mm_add_ps(_mm_add_ps(x, y), z);
-}
-
-#else
-
-// Three vectors' x, y, z swapped across (a 3x3 transpose)
-static inline void transpose3(b3V32 *c1, b3V32 *c2, b3V32 *c3) {
-    float temp1 = c1.y;
-    float temp2 = c1.z;
-    float temp3 = c2.z;
-
-    c1.y = c2.x;
-    c1.z = c3.x;
-    c2.z = c3.y;
-
-    c2.x = temp1;
-    c3.x = temp2;
-    c3.y = temp3;
-}
-
-static inline b3V32 splat_xv(b3V32 a) {
-    return (b3V32){ a.x, a.x, a.x };
-}
-
-static inline b3V32 splat_yv(b3V32 a) {
-    return (b3V32){ a.y, a.y, a.y };
-}
-
-static inline b3V32 splat_zv(b3V32 a) {
-    return (b3V32){ a.z, a.z, a.z };
-}
-
-static inline bool any_greater_eq3_v(b3V32 a, b3V32 b) {
-    return a.x >= b.x || a.y >= b.y || a.z >= b.z;
-}
-
-static inline b3V32 dot3_v(b3V32 a, b3V32 b) {
-    float d = a.x * b.x + a.y * b.y + a.z * b.z;
-    return (b3V32){ d, d, d };
-}
-
-#endif
-
-bool b3TestBoundsTriangleOverlap(b3V32 nodeCenter, b3V32 nodeExtent, b3V32 vertex1, b3V32 vertex2, b3V32 vertex3) {
-    b3V32 two = b3SplatV(2.0f);
+bool b3TestBoundsTriangleOverlap(simd.f32x3 nodeCenter, simd.f32x3 nodeExtent, simd.f32x3 vertex1, simd.f32x3 vertex2, simd.f32x3 vertex3) {
+    simd.f32x3 two = simd.splat3(2.0f);
 
     // Setup triangle
-    vertex1 = b3SubV(vertex1, nodeCenter);
-    vertex2 = b3SubV(vertex2, nodeCenter);
-    vertex3 = b3SubV(vertex3, nodeCenter);
+    vertex1 = simd.sub3(vertex1, nodeCenter);
+    vertex2 = simd.sub3(vertex2, nodeCenter);
+    vertex3 = simd.sub3(vertex3, nodeCenter);
 
     // Face separation
-    b3V32 triangleMin = b3MinV(vertex1, b3MinV(vertex2, vertex3));
-    b3V32 triangleMax = b3MaxV(vertex1, b3MaxV(vertex2, vertex3));
+    simd.f32x3 triangleMin = simd.min3(vertex1, simd.min3(vertex2, vertex3));
+    simd.f32x3 triangleMax = simd.max3(vertex1, simd.max3(vertex2, vertex3));
 
-    b3V32 separation1 = b3SubV(triangleMin, nodeExtent);
-    b3V32 separation2 = b3AddV(triangleMax, nodeExtent);
+    simd.f32x3 separation1 = simd.sub3(triangleMin, nodeExtent);
+    simd.f32x3 separation2 = simd.add3(triangleMax, nodeExtent);
 
-    b3V32 faceSeparation = b3MaxV(separation1, b3NegV(separation2));
-    if (b3AnyGreater3V(faceSeparation, b3_zeroV)) {
+    simd.f32x3 faceSeparation = simd.max3(separation1, simd.neg3(separation2));
+    if (simd.any_gt3(faceSeparation, b3_zeroV)) {
         return false;
     }
 
     // SAT: Face separation
-    b3V32 edge1 = b3SubV(vertex2, vertex1);
-    b3V32 edge2 = b3SubV(vertex3, vertex2);
-    b3V32 edge3 = b3SubV(vertex1, vertex3);
+    simd.f32x3 edge1 = simd.sub3(vertex2, vertex1);
+    simd.f32x3 edge2 = simd.sub3(vertex3, vertex2);
+    simd.f32x3 edge3 = simd.sub3(vertex1, vertex3);
 
-    b3V32 normal = b3CrossV(edge1, edge2);
+    simd.f32x3 normal = simd.cross3(edge1, edge2);
 
-    b3V32 triangleSeparation = b3SubV(b3AbsV(dot3_v(normal, vertex1)), dot3_v(b3AbsV(normal), nodeExtent));
-    if (b3AnyGreater3V(triangleSeparation, b3_zeroV)) {
+    simd.f32x3 triangleSeparation = simd.sub3(simd.abs3(simd.dot3(normal, vertex1)), simd.dot3(simd.abs3(normal), nodeExtent));
+    if (simd.any_gt3(triangleSeparation, b3_zeroV)) {
         return false;
     }
 
     // SAT: Edge separation
-    b3V32 edgeSeparation1 = b3SubV(b3SubV(b3AbsV(b3CrossV(edge1, b3AddV(vertex1, vertex3))), b3AbsV(b3CrossV(edge1, edge3))),
-                                    b3MulV(two, b3ModifiedCrossV(b3AbsV(edge1), nodeExtent)));
-    if (b3AnyGreater3V(edgeSeparation1, b3_zeroV)) {
+    simd.f32x3 edgeSeparation1 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge1, simd.add3(vertex1, vertex3))), simd.abs3(simd.cross3(edge1, edge3))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge1), nodeExtent)));
+    if (simd.any_gt3(edgeSeparation1, b3_zeroV)) {
         return false;
     }
 
-    b3V32 edgeSeparation2 = b3SubV(b3SubV(b3AbsV(b3CrossV(edge2, b3AddV(vertex1, vertex2))), b3AbsV(b3CrossV(edge2, edge1))),
-                                    b3MulV(two, b3ModifiedCrossV(b3AbsV(edge2), nodeExtent)));
-    if (b3AnyGreater3V(edgeSeparation2, b3_zeroV)) {
+    simd.f32x3 edgeSeparation2 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge2, simd.add3(vertex1, vertex2))), simd.abs3(simd.cross3(edge2, edge1))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge2), nodeExtent)));
+    if (simd.any_gt3(edgeSeparation2, b3_zeroV)) {
         return false;
     }
 
-    b3V32 edgeSeparation3 = b3SubV(b3SubV(b3AbsV(b3CrossV(edge3, b3AddV(vertex2, vertex3))), b3AbsV(b3CrossV(edge3, edge2))),
-                                    b3MulV(two, b3ModifiedCrossV(b3AbsV(edge3), nodeExtent)));
-    if (b3AnyGreater3V(edgeSeparation3, b3_zeroV)) {
+    simd.f32x3 edgeSeparation3 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge3, simd.add3(vertex2, vertex3))), simd.abs3(simd.cross3(edge3, edge2))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge3), nodeExtent)));
+    if (simd.any_gt3(edgeSeparation3, b3_zeroV)) {
         return false;
     }
 
     return true;
 }
 
-float b3IntersectRayTriangle(b3V32 rayStart, b3V32 rayDelta, b3V32 vertex1, b3V32 vertex2, b3V32 vertex3) {
+float b3IntersectRayTriangle(simd.f32x3 rayStart, simd.f32x3 rayDelta, simd.f32x3 vertex1, simd.f32x3 vertex2, simd.f32x3 vertex3) {
     // Test if ray intersects this triangle sharing same calculations for each triangle
     {
-        b3V32 edge1 = b3SubV(vertex3, vertex2);
-        b3V32 edge2 = b3SubV(vertex1, vertex3);
-        b3V32 edge3 = b3SubV(vertex2, vertex1);
+        simd.f32x3 edge1 = simd.sub3(vertex3, vertex2);
+        simd.f32x3 edge2 = simd.sub3(vertex1, vertex3);
+        simd.f32x3 edge3 = simd.sub3(vertex2, vertex1);
 
-        b3V32 midPoint1 = b3MulV(b3_halfV, b3AddV(vertex2, vertex3));
-        b3V32 midPoint2 = b3MulV(b3_halfV, b3AddV(vertex3, vertex1));
-        b3V32 midPoint3 = b3MulV(b3_halfV, b3AddV(vertex1, vertex2));
+        simd.f32x3 midPoint1 = simd.mul3(b3_halfV, simd.add3(vertex2, vertex3));
+        simd.f32x3 midPoint2 = simd.mul3(b3_halfV, simd.add3(vertex3, vertex1));
+        simd.f32x3 midPoint3 = simd.mul3(b3_halfV, simd.add3(vertex1, vertex2));
 
-        b3V32 normal1 = b3CrossV(edge1, b3SubV(midPoint1, rayStart));
-        b3V32 normal2 = b3CrossV(edge2, b3SubV(midPoint2, rayStart));
-        b3V32 normal3 = b3CrossV(edge3, b3SubV(midPoint3, rayStart));
-        transpose3(&normal1, &normal2, &normal3);
+        simd.f32x3 normal1 = simd.cross3(edge1, simd.sub3(midPoint1, rayStart));
+        simd.f32x3 normal2 = simd.cross3(edge2, simd.sub3(midPoint2, rayStart));
+        simd.f32x3 normal3 = simd.cross3(edge3, simd.sub3(midPoint3, rayStart));
+        simd.transpose3(&normal1, &normal2, &normal3);
 
-        b3V32 rayDeltaX = splat_xv(rayDelta);
-        b3V32 rayDeltaY = splat_yv(rayDelta);
-        b3V32 rayDeltaZ = splat_zv(rayDelta);
+        simd.f32x3 rayDeltaX = simd.splat_x3(rayDelta);
+        simd.f32x3 rayDeltaY = simd.splat_y3(rayDelta);
+        simd.f32x3 rayDeltaZ = simd.splat_z3(rayDelta);
 
-        b3V32 volumes = b3AddV(b3AddV(b3MulV(normal1, rayDeltaX), b3MulV(normal2, rayDeltaY)), b3MulV(normal3, rayDeltaZ));
-        if (b3AnyLess3V(volumes, b3_zeroV)) {
+        simd.f32x3 volumes = simd.add3(simd.add3(simd.mul3(normal1, rayDeltaX), simd.mul3(normal2, rayDeltaY)), simd.mul3(normal3, rayDeltaZ));
+        if (simd.any_lt3(volumes, b3_zeroV)) {
             return 1.0f;
         }
     }
 
     // Compute intersection with triangle plane
-    b3V32 edge1 = b3SubV(vertex2, vertex1);
-    b3V32 edge2 = b3SubV(vertex3, vertex1);
-    b3V32 normal = b3CrossV(edge1, edge2);
+    simd.f32x3 edge1 = simd.sub3(vertex2, vertex1);
+    simd.f32x3 edge2 = simd.sub3(vertex3, vertex1);
+    simd.f32x3 normal = simd.cross3(edge1, edge2);
 
-    b3V32 denominator = dot3_v(normal, rayDelta);
-    if (any_greater_eq3_v(denominator, b3_zeroV)) {
+    simd.f32x3 denominator = simd.dot3(normal, rayDelta);
+    if (simd.any_ge3(denominator, b3_zeroV)) {
         return 1.0f;
     }
 
-    b3V32 lambda = b3DivV(dot3_v(normal, b3SubV(vertex1, rayStart)), denominator);
-    if (b3AnyLessEq3V(lambda, b3_zeroV)) {
+    simd.f32x3 lambda = simd.div3(simd.dot3(normal, simd.sub3(vertex1, rayStart)), denominator);
+    if (simd.any_le3(lambda, b3_zeroV)) {
         return 1.0f;
     }
 
-    lambda = b3MinV(lambda, b3_oneV);
-    return b3GetXV(lambda);
+    lambda = simd.min3(lambda, b3_oneV);
+    return simd.x3(lambda);
 }

@@ -1,0 +1,97 @@
+// std/simd: four floats at once, one 3D vector, four 3D vectors (the
+// values print the same with SSE2, NEON and plain C)
+#include <stdio.h>
+#import std/simd as _
+#import std/vec
+
+void show(const char *name, f32x4 a) {
+    float o[4];
+    store(o, a);
+    printf("%-10s %g %g %g %g\n", name, o[0], o[1], o[2], o[3]);
+}
+
+void show3(const char *name, f32x3 a) {
+    printf("%-10s %g %g %g\n", name, x3(a), y3(a), z3(a));
+}
+
+int main(void) {
+    float pa[4] = {1, -2, 3, 0.5f}, pb[4] = {4, 5, -6, 0.5f};
+    f32x4 a = load(pa), b = load(pb);
+    show("zero", zero());
+    show("splat", splat(2.5f));
+    show("set", set(1, 2, 3, 4));
+    show("add", add(a, b));
+    show("sub", sub(a, b));
+    show("mul", mul(a, b));
+    show("div", div(a, b));
+    show("sqrt", sqrt(set(4, 9, 0.25f, 2)));
+    show("mul_add", mul_add(a, b, a));          // a + b * a
+    show("min", min(a, b));
+    show("max", max(a, b));
+    show("neg", neg(a));
+    show("abs", abs(a));
+    show("atan2", atan2(set(1, 1, -1, 0), set(1, -1, 0, 1)));
+
+    // masks: all 1s where true
+    f32x4 lt_m = lt(a, b);
+    printf("move_mask  lt %d gt %d eq %d\n", move_mask(lt_m), move_mask(gt(a, b)), move_mask(eq(a, b)));
+    show("blend", blend(a, b, lt_m));           // b where a < b
+    show("and", and(a, lt_m));                  // a where a < b, else 0
+    show("or", blend(zero(), splat(1), or(lt_m, eq(a, b))));
+    show("and_not", and_not(a, lt_m));          // a where not a < b
+    printf("any_true   %d %d\n", any_true(lt_m), any_true(gt(a, splat(10))));
+    printf("all_zero   %d %d\n", all_zero(zero()), all_zero(a));
+    int ia[4] = {0, 1, 2, 0}, ib[4] = {3, 0, 4, 5};
+    printf("either_zero %d\n", move_mask(either_zero(ia, ib)));
+
+    // the lane of the least value (its index in the low mantissa bits)
+    f32x4 v = embed_index(set(3, 1.5f, 2, 1.75f), 8, 4);
+    printf("min_index  %d\n", min_index(v, 4));
+
+    f32x4 c0, c1, c2, c3;
+    transpose(set(1, 2, 3, 4), set(5, 6, 7, 8), set(9, 10, 11, 12), set(13, 14, 15, 16), &c0, &c1, &c2, &c3);
+    show("transpose", c1);
+
+    // one 3D vector
+    float pp[3] = {1, 2, 3}, pq[3] = {4, -5, 6};
+    f32x3 p = load3(pp), q = load3(pq);
+    show3("add3", add3(p, q));
+    show3("sub3", sub3(p, q));
+    show3("mul3", mul3(p, q));
+    show3("div3", div3(p, q));
+    show3("neg3", neg3(p));
+    show3("abs3", abs3(q));
+    show3("min3", min3(p, q));
+    show3("max3", max3(p, q));
+    show3("cross3", cross3(p, q));
+    show3("cross3_sum", cross3_sum(p, q));
+    show3("dot3", dot3(p, q));
+    show3("splat_y3", splat_y3(q));
+    printf("get3       %g\n", get3(q, 2));
+    printf("compare3   lt %d le %d gt %d ge %d all_le %d\n", any_lt3(p, q), any_le3(p, p), any_gt3(p, q),
+           any_ge3(zero3(), splat3(1)), all_le3(p, splat3(3)));
+    f32x3 r1 = p, r2 = q, r3 = splat3(7);
+    transpose3(&r1, &r2, &r3);
+    show3("transpose3", r1);
+
+    // four 3D vectors: lane i of x, y, z is vector i
+    float xs[4] = {1, 0, 0, 1}, ys[4] = {0, 1, 0, 1}, zs[4] = {0, 0, 1, 1};
+    vec3x4 u = load_vec(xs, ys, zs);
+    vec3x4 w = splat_vec((vec.vec3){0, 0, 2});
+    show("dot", dot(u, w));
+    vec3x4 cr = cross(u, w);
+    show("cross.x", cr.x);
+    show("cross.y", cr.y);
+    vec3x4 m = add_scaled(u, splat(2), w);      // u + 2 w
+    show("add_scaled", m.z);
+    m = sub_scaled(u, splat(2), w);
+    show("sub_scaled", m.z);
+    show("scale", scale(splat(3), u).x);
+    show("add_vec", add_vec(u, w).z);
+    show("sub_vec", sub_vec(u, w).z);
+    show("neg_vec", neg_vec(u).y);
+    float ox[4], oy[4], oz[4];
+    store_vec(ox, oy, oz, u);
+    printf("store_vec  %g %g %g\n", ox[3], oy[3], oz[3]);
+    return 0;
+}

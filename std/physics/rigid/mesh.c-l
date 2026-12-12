@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/simd
 #import std/mem
 #import std/map
 #import std/physics/rigid/b3heap
@@ -497,47 +498,47 @@ _Static_assert(offsetof(b3Primitive, aabb.upperBound) == 3 * sizeof(float) &&
                     offsetof(b3Primitive, center) == 6 * sizeof(float),
                 "primitive floats must be contiguous");
 
-static inline b3FloatW4 primitive_min_w4(b3FloatW4 a, b3FloatW4 b) {
-#if defined( B3_SIMD_SSE2 )
-    return b3MinW4(a, b);
+static inline simd.f32x4 primitive_min_w4(simd.f32x4 a, simd.f32x4 b) {
+#if defined(simd.SSE2)
+    return simd.min(a, b);
 #else
-    return b3BlendW4(b, a, b3LessThanW4(a, b));
+    return simd.blend(b, a, simd.lt(a, b));
 #endif
 }
 
-static inline b3FloatW4 primitive_max_w4(b3FloatW4 a, b3FloatW4 b) {
-#if defined( B3_SIMD_SSE2 )
-    return b3MaxW4(a, b);
+static inline simd.f32x4 primitive_max_w4(simd.f32x4 a, simd.f32x4 b) {
+#if defined(simd.SSE2)
+    return simd.max(a, b);
 #else
-    return b3BlendW4(b, a, b3GreaterThanW4(a, b));
+    return simd.blend(b, a, simd.gt(a, b));
 #endif
 }
 
-static inline b3Vec3 primitive_lanes(b3FloatW4 v, int first) {
+static inline b3Vec3 primitive_lanes(simd.f32x4 v, int first) {
     float lanes[4];
-    b3StoreW4(lanes, v);
+    simd.store(lanes, v);
     return (b3Vec3){ lanes[first], lanes[first + 1], lanes[first + 2] };
 }
 
 static b3AABB primitive_bounds(const b3Primitive *primitives, int count) {
-    b3FloatW4 lower = b3SplatW4(FLT_MAX);
-    b3FloatW4 upper = b3SplatW4(-FLT_MAX);
+    simd.f32x4 lower = simd.splat(FLT_MAX);
+    simd.f32x4 upper = simd.splat(-FLT_MAX);
 
     for (int i = 0; i < count; ++i) {
         const float *p = &primitives[i].aabb.lowerBound.x;
-        lower = primitive_min_w4(lower, b3LoadW4(p));
-        upper = primitive_max_w4(upper, b3LoadW4(p + 2));
+        lower = primitive_min_w4(lower, simd.load(p));
+        upper = primitive_max_w4(upper, simd.load(p + 2));
     }
 
     return (b3AABB){ primitive_lanes(lower, 0), primitive_lanes(upper, 1) };
 }
 
 static b3AABB primitive_center_bounds(const b3Primitive *primitives, int count) {
-    b3FloatW4 lower = b3LoadW4(&primitives[0].aabb.lowerBound.x + 5);
-    b3FloatW4 upper = lower;
+    simd.f32x4 lower = simd.load(&primitives[0].aabb.lowerBound.x + 5);
+    simd.f32x4 upper = lower;
 
     for (int i = 1; i < count; ++i) {
-        b3FloatW4 center = b3LoadW4(&primitives[i].aabb.lowerBound.x + 5);
+        simd.f32x4 center = simd.load(&primitives[i].aabb.lowerBound.x + 5);
         lower = primitive_min_w4(lower, center);
         upper = primitive_max_w4(upper, center);
     }
@@ -546,8 +547,8 @@ static b3AABB primitive_center_bounds(const b3Primitive *primitives, int count) 
 }
 
 typedef struct b3Bucket {
-    b3FloatW4 lower;
-    b3FloatW4 upper;
+    simd.f32x4 lower;
+    simd.f32x4 upper;
     int count;
 } b3Bucket;
 
@@ -565,8 +566,8 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
 
     // Compute bounds of primitive centroids and choose split axis
     b3AABB bounds = primitive_center_bounds(primitives, count);
-    b3FloatW4 emptyLower = b3SplatW4(FLT_MAX);
-    b3FloatW4 emptyUpper = b3SplatW4(-FLT_MAX);
+    simd.f32x4 emptyLower = simd.splat(FLT_MAX);
+    simd.f32x4 emptyUpper = simd.splat(-FLT_MAX);
 
     // Compute costs for splitting after each bucket and keep track of best split
     // This is a small O(n^2) loop. This can be further optimized, but it is already
@@ -605,8 +606,8 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
         primitives[i].binIndex[2] = (int8_t)indexZ;
 
         const float *p = &primitives[i].aabb.lowerBound.x;
-        b3FloatW4 lower = b3LoadW4(p);
-        b3FloatW4 upper = b3LoadW4(p + 2);
+        simd.f32x4 lower = simd.load(p);
+        simd.f32x4 upper = simd.load(p + 2);
 
         b3Bucket *bucketX = axisBuckets[0] + indexX;
         bucketX.count += 1;
@@ -634,8 +635,8 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
         // Evaluate splits
         for (int i = 0; i < B3_BIN_COUNT - 1; ++i) {
             int leftCount = 0;
-            b3FloatW4 leftLower = emptyLower;
-            b3FloatW4 leftUpper = emptyUpper;
+            simd.f32x4 leftLower = emptyLower;
+            simd.f32x4 leftUpper = emptyUpper;
             for (int k = 0; k <= i; ++k) {
                 leftCount += buckets[k].count;
                 leftLower = primitive_min_w4(leftLower, buckets[k].lower);
@@ -643,8 +644,8 @@ static b3Split split_binned_sah(int count, b3Primitive *primitives) {
             }
 
             int rightCount = 0;
-            b3FloatW4 rightLower = emptyLower;
-            b3FloatW4 rightUpper = emptyUpper;
+            simd.f32x4 rightLower = emptyLower;
+            simd.f32x4 rightUpper = emptyUpper;
             for (int k = i + 1; k < B3_BIN_COUNT; ++k) {
                 rightCount += buckets[k].count;
                 rightLower = primitive_min_w4(rightLower, buckets[k].lower);
@@ -1311,24 +1312,24 @@ static void encode_ring_entries(b3RingEncoder *encoder) {
     }
 
     for (int i = 0; i < count; i += 4) {
-        b3FloatW4 x = b3LoadW4(xs + i);
-        b3FloatW4 y = b3LoadW4(ys + i);
-        b3FloatW4 z = b3LoadW4(zs + i);
-        b3FloatW4 zero = b3ZeroW4();
-        b3FloatW4 one = b3SplatW4(1.0f);
-        b3FloatW4 minusOne = b3SplatW4(-1.0f);
-        b3FloatW4 sum = b3AddW4(b3AddW4(b3AbsW4(x), b3AbsW4(y)), b3AbsW4(z));
-        b3FloatW4 ox = b3DivW4(x, sum);
-        b3FloatW4 oy = b3DivW4(y, sum);
-        b3FloatW4 fx = b3MulW4(b3SubW4(one, b3AbsW4(oy)), b3BlendW4(one, minusOne, b3LessThanW4(ox, zero)));
-        b3FloatW4 fy = b3MulW4(b3SubW4(one, b3AbsW4(ox)), b3BlendW4(one, minusOne, b3LessThanW4(oy, zero)));
-        b3FloatW4 below = b3LessThanW4(z, zero);
-        ox = b3BlendW4(ox, fx, below);
-        oy = b3BlendW4(oy, fy, below);
-        b3FloatW4 scale = b3SplatW4(127.5f);
-        b3FloatW4 half = b3SplatW4(0.5f);
-        b3StoreW4(xs + i, b3AddW4(b3MulW4(scale, b3AddW4(ox, one)), half));
-        b3StoreW4(ys + i, b3AddW4(b3MulW4(scale, b3AddW4(oy, one)), half));
+        simd.f32x4 x = simd.load(xs + i);
+        simd.f32x4 y = simd.load(ys + i);
+        simd.f32x4 z = simd.load(zs + i);
+        simd.f32x4 zero = simd.zero();
+        simd.f32x4 one = simd.splat(1.0f);
+        simd.f32x4 minusOne = simd.splat(-1.0f);
+        simd.f32x4 sum = simd.add(simd.add(simd.abs(x), simd.abs(y)), simd.abs(z));
+        simd.f32x4 ox = simd.div(x, sum);
+        simd.f32x4 oy = simd.div(y, sum);
+        simd.f32x4 fx = simd.mul(simd.sub(one, simd.abs(oy)), simd.blend(one, minusOne, simd.lt(ox, zero)));
+        simd.f32x4 fy = simd.mul(simd.sub(one, simd.abs(ox)), simd.blend(one, minusOne, simd.lt(oy, zero)));
+        simd.f32x4 below = simd.lt(z, zero);
+        ox = simd.blend(ox, fx, below);
+        oy = simd.blend(oy, fy, below);
+        simd.f32x4 scale = simd.splat(127.5f);
+        simd.f32x4 half = simd.splat(0.5f);
+        simd.store(xs + i, simd.add(simd.mul(scale, simd.add(ox, one)), half));
+        simd.store(ys + i, simd.add(simd.mul(scale, simd.add(oy, one)), half));
     }
 
     for (int i = 0; i < count; ++i) {
@@ -1705,9 +1706,9 @@ static void identify_edges(b3MeshData *mesh, b3Vec3 *normals) {
     }
 
     for (int i = 0; i < angleCount; i += 4) {
-        b3FloatW4 x = b3MulW4(b3LoadW4(angleXs + i), b3SqrtW4(b3LoadW4(angleLengthSqs + i)));
-        b3FloatW4 angle = b3Atan2W4(b3LoadW4(angleYs + i), x);
-        b3StoreW4(angleYs + i, angle);
+        simd.f32x4 x = simd.mul(simd.load(angleXs + i), simd.sqrt(simd.load(angleLengthSqs + i)));
+        simd.f32x4 angle = simd.atan2(simd.load(angleYs + i), x);
+        simd.store(angleYs + i, angle);
     }
 
     for (int i = 0; i < angleCount; ++i) {
@@ -2545,14 +2546,14 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
     b3Vec3 meshScale = shape.scale;
 
     // Scale may have reflection so min/max may become invalid when unscaled
-    b3V32 scale = b3LoadV(&meshScale.x);
-    b3V32 invScale = b3DivV(b3_oneV, scale);
-    b3V32 temp1 = b3MulV(invScale, b3LoadV(&aabb.lowerBound.x));
-    b3V32 temp2 = b3MulV(invScale, b3LoadV(&aabb.upperBound.x));
-    b3V32 invScaledBoundsMin = b3MinV(temp1, temp2);
-    b3V32 invScaledBoundsMax = b3MaxV(temp1, temp2);
-    b3V32 invScaledBoundsCenter = b3MulV(b3_halfV, b3AddV(invScaledBoundsMin, invScaledBoundsMax));
-    b3V32 invScaledBoundsExtent = b3SubV(invScaledBoundsMax, invScaledBoundsCenter);
+    simd.f32x3 scale = simd.load3(&meshScale.x);
+    simd.f32x3 invScale = simd.div3(b3_oneV, scale);
+    simd.f32x3 temp1 = simd.mul3(invScale, simd.load3(&aabb.lowerBound.x));
+    simd.f32x3 temp2 = simd.mul3(invScale, simd.load3(&aabb.upperBound.x));
+    simd.f32x3 invScaledBoundsMin = simd.min3(temp1, temp2);
+    simd.f32x3 invScaledBoundsMax = simd.max3(temp1, temp2);
+    simd.f32x3 invScaledBoundsCenter = simd.mul3(b3_halfV, simd.add3(invScaledBoundsMin, invScaledBoundsMax));
+    simd.f32x3 invScaledBoundsExtent = simd.sub3(invScaledBoundsMax, invScaledBoundsCenter);
 
     b3DistanceInput input;
     input.proxyB = localProxy;
@@ -2567,8 +2568,8 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
 
     while (true) {
         // Test node overlap in unscaled space
-        b3V32 nodeMin = b3LoadV(&node.lowerBound.x);
-        b3V32 nodeMax = b3LoadV(&node.upperBound.x);
+        simd.f32x3 nodeMin = simd.load3(&node.lowerBound.x);
+        simd.f32x3 nodeMax = simd.load3(&node.upperBound.x);
         if (b3TestBoundsOverlap(nodeMin, nodeMax, invScaledBoundsMin, invScaledBoundsMax)) {
             if (mesh_is_leaf(node)) {
                 int triangleCount = node.data.asLeaf.triangleCount;
@@ -2581,9 +2582,9 @@ bool b3OverlapMesh(const b3Mesh *shape, b3Transform shapeTransform, const b3Shap
                     b3Vec3 vertex1 = vertices[triangle.index1];
                     b3Vec3 vertex2 = vertices[triangle.index2];
                     b3Vec3 vertex3 = vertices[triangle.index3];
-                    b3V32 v1 = b3LoadV(&vertex1.x);
-                    b3V32 v2 = b3LoadV(&vertex2.x);
-                    b3V32 v3 = b3LoadV(&vertex3.x);
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
 
                     // Bounding box overlap test in unscaled space
                     if (b3TestBoundsTriangleOverlap(invScaledBoundsCenter, invScaledBoundsExtent, v1, v2, v3)) {
@@ -2639,21 +2640,21 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
     bestOutput.fraction = input.maxFraction;
     bestOutput.triangleIndex = B3_NULL_INDEX;
 
-    b3V32 lambda = b3SplatV(input.maxFraction);
+    simd.f32x3 lambda = simd.splat3(input.maxFraction);
 
-    b3V32 rayStart = b3LoadV(&input.origin.x);
-    b3V32 rayDelta = b3LoadV(&input.translation.x);
+    simd.f32x3 rayStart = simd.load3(&input.origin.x);
+    simd.f32x3 rayDelta = simd.load3(&input.translation.x);
 
-    b3V32 scale = b3LoadV(&meshScale.x);
-    b3V32 invScale = b3DivV(b3_oneV, scale);
+    simd.f32x3 scale = simd.load3(&meshScale.x);
+    simd.f32x3 invScale = simd.div3(b3_oneV, scale);
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
 
     // Use the inverse scaled ray for traversal of the BVH
-    b3V32 invScaledRayStart = b3MulV(invScale, rayStart);
-    b3V32 invScaledRayDelta = b3MulV(invScale, rayDelta);
-    b3V32 invScaledRayEnd = b3AddV(invScaledRayStart, b3MulV(lambda, invScaledRayDelta));
-    b3V32 invScaledRayMin = b3MinV(invScaledRayStart, invScaledRayEnd);
-    b3V32 invScaledRayMax = b3MaxV(invScaledRayStart, invScaledRayEnd);
+    simd.f32x3 invScaledRayStart = simd.mul3(invScale, rayStart);
+    simd.f32x3 invScaledRayDelta = simd.mul3(invScale, rayDelta);
+    simd.f32x3 invScaledRayEnd = simd.add3(invScaledRayStart, simd.mul3(lambda, invScaledRayDelta));
+    simd.f32x3 invScaledRayMin = simd.min3(invScaledRayStart, invScaledRayEnd);
+    simd.f32x3 invScaledRayMax = simd.max3(invScaledRayStart, invScaledRayEnd);
 
     int count = 0;
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
@@ -2664,8 +2665,8 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
 
     while (true) {
         // Test node/ray overlap using SAT
-        b3V32 nodeMin = b3LoadV(&node.lowerBound.x);
-        b3V32 nodeMax = b3LoadV(&node.upperBound.x);
+        simd.f32x3 nodeMin = simd.load3(&node.lowerBound.x);
+        simd.f32x3 nodeMax = simd.load3(&node.upperBound.x);
         if (b3TestBoundsOverlap(nodeMin, nodeMax, invScaledRayMin, invScaledRayMax) &&
              b3TestBoundsRayOverlap(nodeMin, nodeMax, invScaledRayStart, invScaledRayDelta)) {
             // SAT: The node and ray overlap - process leaf node or recurse
@@ -2691,9 +2692,9 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
                     }
 
                     // Collide ray with triangle in scaled space
-                    b3V32 v1 = b3LoadV(&vertex1.x);
-                    b3V32 v2 = b3LoadV(&vertex2.x);
-                    b3V32 v3 = b3LoadV(&vertex3.x);
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
 
                     float alpha = b3IntersectRayTriangle(rayStart, rayDelta, v1, v2, v3);
                     B3_ASSERT(0 <= alpha && alpha <= 1.0f);
@@ -2709,16 +2710,16 @@ b3CastOutput b3RayCastMesh(const b3Mesh *mesh, const b3RayCastInput *input) {
                         bestOutput.hit = true;
 
                         // Update ray bounds in unscaled space
-                        lambda = b3SplatV(alpha);
-                        invScaledRayEnd = b3AddV(invScaledRayStart, b3MulV(lambda, invScaledRayDelta));
-                        invScaledRayMin = b3MinV(invScaledRayStart, invScaledRayEnd);
-                        invScaledRayMax = b3MaxV(invScaledRayStart, invScaledRayEnd);
+                        lambda = simd.splat3(alpha);
+                        invScaledRayEnd = simd.add3(invScaledRayStart, simd.mul3(lambda, invScaledRayDelta));
+                        invScaledRayMin = simd.min3(invScaledRayStart, invScaledRayEnd);
+                        invScaledRayMax = simd.max3(invScaledRayStart, invScaledRayEnd);
                     }
                 }
             } else {
                 // Determine traversal order (front -> back) and recurse
                 int axis = node.data.asNode.axis;
-                if (b3GetV(invScaledRayDelta, axis) > 0.0f) {
+                if (simd.get3(invScaledRayDelta, axis) > 0.0f) {
                     B3_ASSERT(count <= B3_MESH_STACK_SIZE - 1);
                     stack[count++] = get_right_child(node);
                     node = mesh_left_child(node);
@@ -2749,31 +2750,31 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
     bestOutput.fraction = input.maxFraction;
     bestOutput.triangleIndex = B3_NULL_INDEX;
 
-    b3V32 lambda = b3SplatV(input.maxFraction);
+    simd.f32x3 lambda = simd.splat3(input.maxFraction);
 
     b3AABB shapeBounds = b3MakeAABB(input.proxy.points, input.proxy.count, input.proxy.radius);
     b3Vec3 center = b3AABB_Center(shapeBounds);
     b3Vec3 extents = b3AABB_Extents(shapeBounds);
-    b3V32 shapeExtent = b3LoadV(&extents.x);
+    simd.f32x3 shapeExtent = simd.load3(&extents.x);
 
-    b3V32 rayStart = b3LoadV(&center.x);
-    b3V32 rayDelta = b3LoadV(&input.translation.x);
-    b3V32 rayEnd = b3AddV(rayStart, b3MulV(lambda, rayDelta));
-    b3V32 rayMin = b3MinV(rayStart, rayEnd);
-    b3V32 rayMax = b3MaxV(rayStart, rayEnd);
+    simd.f32x3 rayStart = simd.load3(&center.x);
+    simd.f32x3 rayDelta = simd.load3(&input.translation.x);
+    simd.f32x3 rayEnd = simd.add3(rayStart, simd.mul3(lambda, rayDelta));
+    simd.f32x3 rayMin = simd.min3(rayStart, rayEnd);
+    simd.f32x3 rayMax = simd.max3(rayStart, rayEnd);
 
-    b3V32 scale = b3LoadV(&meshScale.x);
-    b3V32 invScale = b3DivV(b3_oneV, scale);
-    b3V32 absInvScale = b3AbsV(invScale);
+    simd.f32x3 scale = simd.load3(&meshScale.x);
+    simd.f32x3 invScale = simd.div3(b3_oneV, scale);
+    simd.f32x3 absInvScale = simd.abs3(invScale);
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
 
     // Use the inverse scaled shape cast for traversal of the BVH
-    b3V32 invScaledRayStart = b3MulV(invScale, rayStart);
-    b3V32 invScaledRayDelta = b3MulV(invScale, rayDelta);
-    b3V32 invScaledRayEnd = b3AddV(invScaledRayStart, b3MulV(lambda, invScaledRayDelta));
-    b3V32 invScaledRayMin = b3MinV(invScaledRayStart, invScaledRayEnd);
-    b3V32 invScaledRayMax = b3MaxV(invScaledRayStart, invScaledRayEnd);
-    b3V32 invScaledShapeExtent = b3MulV(absInvScale, shapeExtent);
+    simd.f32x3 invScaledRayStart = simd.mul3(invScale, rayStart);
+    simd.f32x3 invScaledRayDelta = simd.mul3(invScale, rayDelta);
+    simd.f32x3 invScaledRayEnd = simd.add3(invScaledRayStart, simd.mul3(lambda, invScaledRayDelta));
+    simd.f32x3 invScaledRayMin = simd.min3(invScaledRayStart, invScaledRayEnd);
+    simd.f32x3 invScaledRayMax = simd.max3(invScaledRayStart, invScaledRayEnd);
+    simd.f32x3 invScaledShapeExtent = simd.mul3(absInvScale, shapeExtent);
 
     int count = 0;
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
@@ -2784,8 +2785,8 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
 
     while (true) {
         // Test node/ray overlap using SAT in unscaled space
-        b3V32 nodeMin = b3SubV(b3LoadV(&node.lowerBound.x), invScaledShapeExtent);
-        b3V32 nodeMax = b3AddV(b3LoadV(&node.upperBound.x), invScaledShapeExtent);
+        simd.f32x3 nodeMin = simd.sub3(simd.load3(&node.lowerBound.x), invScaledShapeExtent);
+        simd.f32x3 nodeMax = simd.add3(simd.load3(&node.upperBound.x), invScaledShapeExtent);
 
         if (b3TestBoundsOverlap(nodeMin, nodeMax, invScaledRayMin, invScaledRayMax) &&
              b3TestBoundsRayOverlap(nodeMin, nodeMax, invScaledRayStart, invScaledRayDelta)) {
@@ -2811,12 +2812,12 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
                         vertex3 = b3Mul(meshScale, vertices[triangle.index2]);
                     }
 
-                    b3V32 v1 = b3LoadV(&vertex1.x);
-                    b3V32 v2 = b3LoadV(&vertex2.x);
-                    b3V32 v3 = b3LoadV(&vertex3.x);
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
 
-                    b3V32 triangleMin = b3SubV(b3MinV(v1, b3MinV(v2, v3)), shapeExtent);
-                    b3V32 triangleMax = b3AddV(b3MaxV(v1, b3MaxV(v2, v3)), shapeExtent);
+                    simd.f32x3 triangleMin = simd.sub3(simd.min3(v1, simd.min3(v2, v3)), shapeExtent);
+                    simd.f32x3 triangleMax = simd.add3(simd.max3(v1, simd.max3(v2, v3)), shapeExtent);
 
                     // Test extended triangle vs ray bounds overlap in scaled space. Skip edge tests.
                     bool overlap = b3TestBoundsOverlap(triangleMin, triangleMax, rayMin, rayMax);
@@ -2854,21 +2855,21 @@ b3CastOutput b3ShapeCastMesh(const b3Mesh *mesh, const b3ShapeCastInput *input) 
                         bestOutput.materialIndex = materialIndices[triangleIndex];
 
                         // Update ray bounds in scaled space
-                        lambda = b3SplatV(pairOutput.fraction);
-                        rayEnd = b3AddV(rayStart, b3MulV(lambda, rayDelta));
-                        rayMin = b3MinV(rayStart, rayEnd);
-                        rayMax = b3MaxV(rayStart, rayEnd);
+                        lambda = simd.splat3(pairOutput.fraction);
+                        rayEnd = simd.add3(rayStart, simd.mul3(lambda, rayDelta));
+                        rayMin = simd.min3(rayStart, rayEnd);
+                        rayMax = simd.max3(rayStart, rayEnd);
 
                         // Ray bounds in unscaled space
-                        invScaledRayEnd = b3AddV(invScaledRayStart, b3MulV(lambda, invScaledRayDelta));
-                        invScaledRayMin = b3MinV(invScaledRayStart, invScaledRayEnd);
-                        invScaledRayMax = b3MaxV(invScaledRayStart, invScaledRayEnd);
+                        invScaledRayEnd = simd.add3(invScaledRayStart, simd.mul3(lambda, invScaledRayDelta));
+                        invScaledRayMin = simd.min3(invScaledRayStart, invScaledRayEnd);
+                        invScaledRayMax = simd.max3(invScaledRayStart, invScaledRayEnd);
                     }
                 }
             } else {
                 // Determine traversal order (front -> back) and recurse
                 int axis = node.data.asNode.axis;
-                if (b3GetV(invScaledRayDelta, axis) > 0.0f) {
+                if (simd.get3(invScaledRayDelta, axis) > 0.0f) {
                     B3_ASSERT(count <= B3_MESH_STACK_SIZE - 1);
                     stack[count++] = get_right_child(node);
                     node = mesh_left_child(node);
@@ -2904,23 +2905,23 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
     b3SimplexCache cache = {0};
     float radius = mover.radius;
     b3Vec3 center = b3Lerp(mover.center1, mover.center2, 0.5f);
-    b3V32 center1 = b3LoadV(&mover.center1.x);
-    b3V32 center2 = b3LoadV(&mover.center2.x);
-    b3V32 r = b3SplatV(radius);
-    b3V32 boundsMin = b3SubV(b3MinV(center1, center2), r);
-    b3V32 boundsMax = b3AddV(b3MaxV(center1, center2), r);
+    simd.f32x3 center1 = simd.load3(&mover.center1.x);
+    simd.f32x3 center2 = simd.load3(&mover.center2.x);
+    simd.f32x3 r = simd.splat3(radius);
+    simd.f32x3 boundsMin = simd.sub3(simd.min3(center1, center2), r);
+    simd.f32x3 boundsMax = simd.add3(simd.max3(center1, center2), r);
 
     // Scale may have reflection so min/max may become invalid when unscaled
     b3Vec3 meshScale = shape.scale;
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
-    b3V32 scale = b3LoadV(&meshScale.x);
-    b3V32 invScale = b3DivV(b3_oneV, scale);
-    b3V32 temp1 = b3MulV(invScale, boundsMin);
-    b3V32 temp2 = b3MulV(invScale, boundsMax);
-    b3V32 invScaledBoundsMin = b3MinV(temp1, temp2);
-    b3V32 invScaledBoundsMax = b3MaxV(temp1, temp2);
-    b3V32 invScaledBoundsCenter = b3MulV(b3_halfV, b3AddV(invScaledBoundsMin, invScaledBoundsMax));
-    b3V32 invScaledBoundsExtent = b3SubV(invScaledBoundsMax, invScaledBoundsCenter);
+    simd.f32x3 scale = simd.load3(&meshScale.x);
+    simd.f32x3 invScale = simd.div3(b3_oneV, scale);
+    simd.f32x3 temp1 = simd.mul3(invScale, boundsMin);
+    simd.f32x3 temp2 = simd.mul3(invScale, boundsMax);
+    simd.f32x3 invScaledBoundsMin = simd.min3(temp1, temp2);
+    simd.f32x3 invScaledBoundsMax = simd.max3(temp1, temp2);
+    simd.f32x3 invScaledBoundsCenter = simd.mul3(b3_halfV, simd.add3(invScaledBoundsMin, invScaledBoundsMax));
+    simd.f32x3 invScaledBoundsExtent = simd.sub3(invScaledBoundsMax, invScaledBoundsCenter);
 
     int count = 0;
     const b3MeshNode *stack[B3_MESH_STACK_SIZE];
@@ -2932,8 +2933,8 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
     int planeCount = 0;
     while (planeCount < capacity) {
         // Test node overlap in unscaled space
-        b3V32 nodeMin = b3LoadV(&node.lowerBound.x);
-        b3V32 nodeMax = b3LoadV(&node.upperBound.x);
+        simd.f32x3 nodeMin = simd.load3(&node.lowerBound.x);
+        simd.f32x3 nodeMax = simd.load3(&node.upperBound.x);
         if (b3TestBoundsOverlap(nodeMin, nodeMax, invScaledBoundsMin, invScaledBoundsMax)) {
             if (mesh_is_leaf(node)) {
                 int triangleCount = node.data.asLeaf.triangleCount;
@@ -2951,9 +2952,9 @@ int b3CollideMoverAndMesh(b3PlaneResult *planes, int capacity, const b3Mesh *sha
                         mem.swap(&vertex2, &vertex3);
                     }
 
-                    b3V32 v1 = b3LoadV(&vertex1.x);
-                    b3V32 v2 = b3LoadV(&vertex2.x);
-                    b3V32 v3 = b3LoadV(&vertex3.x);
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
 
                     // Test triangle bounds overlap in unscaled space
                     if (b3TestBoundsTriangleOverlap(invScaledBoundsCenter, invScaledBoundsExtent, v1, v2, v3)) {
@@ -3015,14 +3016,14 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
     bool ccw = meshScale.x * meshScale.y * meshScale.z > 0.0f;
 
     // Scale may have reflection so min/max may become invalid when unscaled
-    b3V32 scale = b3LoadV(&meshScale.x);
-    b3V32 invScale = b3DivV(b3_oneV, scale);
-    b3V32 temp1 = b3MulV(invScale, b3LoadV(&bounds.lowerBound.x));
-    b3V32 temp2 = b3MulV(invScale, b3LoadV(&bounds.upperBound.x));
-    b3V32 invScaledBoundsMin = b3MinV(temp1, temp2);
-    b3V32 invScaledBoundsMax = b3MaxV(temp1, temp2);
-    b3V32 invScaledBoundsCenter = b3MulV(b3_halfV, b3AddV(invScaledBoundsMin, invScaledBoundsMax));
-    b3V32 invScaledBoundsExtent = b3SubV(invScaledBoundsMax, invScaledBoundsCenter);
+    simd.f32x3 scale = simd.load3(&meshScale.x);
+    simd.f32x3 invScale = simd.div3(b3_oneV, scale);
+    simd.f32x3 temp1 = simd.mul3(invScale, simd.load3(&bounds.lowerBound.x));
+    simd.f32x3 temp2 = simd.mul3(invScale, simd.load3(&bounds.upperBound.x));
+    simd.f32x3 invScaledBoundsMin = simd.min3(temp1, temp2);
+    simd.f32x3 invScaledBoundsMax = simd.max3(temp1, temp2);
+    simd.f32x3 invScaledBoundsCenter = simd.mul3(b3_halfV, simd.add3(invScaledBoundsMin, invScaledBoundsMax));
+    simd.f32x3 invScaledBoundsExtent = simd.sub3(invScaledBoundsMax, invScaledBoundsCenter);
 
     const b3MeshData *data = mesh.data;
 
@@ -3033,7 +3034,7 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
     const b3Vec3 *vertices = b3GetMeshVertices(data);
 
     // Test node overlap in unscaled space
-    if (b3TestBoundsOverlap(b3LoadV(&node.lowerBound.x), b3LoadV(&node.upperBound.x), invScaledBoundsMin,
+    if (b3TestBoundsOverlap(simd.load3(&node.lowerBound.x), simd.load3(&node.upperBound.x), invScaledBoundsMin,
                               invScaledBoundsMax) == false) {
         return;
     }
@@ -3050,9 +3051,9 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
                 b3Vec3 vertex1 = vertices[triangle.index1];
                 b3Vec3 vertex2 = vertices[triangle.index2];
                 b3Vec3 vertex3 = vertices[triangle.index3];
-                b3V32 v1 = b3LoadV(&vertex1.x);
-                b3V32 v2 = b3LoadV(&vertex2.x);
-                b3V32 v3 = b3LoadV(&vertex3.x);
+                simd.f32x3 v1 = simd.load3(&vertex1.x);
+                simd.f32x3 v2 = simd.load3(&vertex2.x);
+                simd.f32x3 v3 = simd.load3(&vertex3.x);
 
                 // Perform triangle overlap test in unscaled space.
                 // todo it is possible that some margins are getting scaled
@@ -3078,10 +3079,10 @@ void b3QueryMesh(const b3Mesh *mesh, b3AABB bounds, b3MeshQueryFcn *fcn, void *c
             const b3MeshNode *rightChild = get_right_child(node);
 
             bool overlapLeft =
-                b3TestBoundsOverlap(b3LoadV(&leftChild.lowerBound.x), b3LoadV(&leftChild.upperBound.x),
+                b3TestBoundsOverlap(simd.load3(&leftChild.lowerBound.x), simd.load3(&leftChild.upperBound.x),
                                      invScaledBoundsMin, invScaledBoundsMax);
             bool overlapRight =
-                b3TestBoundsOverlap(b3LoadV(&rightChild.lowerBound.x), b3LoadV(&rightChild.upperBound.x),
+                b3TestBoundsOverlap(simd.load3(&rightChild.lowerBound.x), simd.load3(&rightChild.upperBound.x),
                                      invScaledBoundsMin, invScaledBoundsMax);
 
             if (overlapLeft) {

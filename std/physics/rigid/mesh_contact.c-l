@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/simd
 #import std/bits
 #import std/mem
 
@@ -1046,27 +1047,27 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         unitScale = meshScale.x == 1.0f && meshScale.y == 1.0f && meshScale.z == 1.0f;
     }
 
-    b3FloatW4 cxx = b3SplatW4(relativeMatrix[0].x);
-    b3FloatW4 cxy = b3SplatW4(relativeMatrix[0].y);
-    b3FloatW4 cxz = b3SplatW4(relativeMatrix[0].z);
-    b3FloatW4 cyx = b3SplatW4(relativeMatrix[1].x);
-    b3FloatW4 cyy = b3SplatW4(relativeMatrix[1].y);
-    b3FloatW4 cyz = b3SplatW4(relativeMatrix[1].z);
-    b3FloatW4 czx = b3SplatW4(relativeMatrix[2].x);
-    b3FloatW4 czy = b3SplatW4(relativeMatrix[2].y);
-    b3FloatW4 czz = b3SplatW4(relativeMatrix[2].z);
-    b3FloatW4 px = b3SplatW4(transformAtoB.p.x);
-    b3FloatW4 py = b3SplatW4(transformAtoB.p.y);
-    b3FloatW4 pz = b3SplatW4(transformAtoB.p.z);
+    simd.f32x4 cxx = simd.splat(relativeMatrix[0].x);
+    simd.f32x4 cxy = simd.splat(relativeMatrix[0].y);
+    simd.f32x4 cxz = simd.splat(relativeMatrix[0].z);
+    simd.f32x4 cyx = simd.splat(relativeMatrix[1].x);
+    simd.f32x4 cyy = simd.splat(relativeMatrix[1].y);
+    simd.f32x4 cyz = simd.splat(relativeMatrix[1].z);
+    simd.f32x4 czx = simd.splat(relativeMatrix[2].x);
+    simd.f32x4 czy = simd.splat(relativeMatrix[2].y);
+    simd.f32x4 czz = simd.splat(relativeMatrix[2].z);
+    simd.f32x4 px = simd.splat(transformAtoB.p.x);
+    simd.f32x4 py = simd.splat(transformAtoB.p.y);
+    simd.f32x4 pz = simd.splat(transformAtoB.p.z);
 
-    b3FloatW4 marginW = b3SplatW4(hullMargin.x);
+    simd.f32x4 marginW = simd.splat(hullMargin.x);
     b3AABB hullBounds = hullB != NULL ? hullB.aabb : (b3AABB){0};
-    b3FloatW4 hullLowerX = b3SplatW4(hullBounds.lowerBound.x);
-    b3FloatW4 hullLowerY = b3SplatW4(hullBounds.lowerBound.y);
-    b3FloatW4 hullLowerZ = b3SplatW4(hullBounds.lowerBound.z);
-    b3FloatW4 hullUpperX = b3SplatW4(hullBounds.upperBound.x);
-    b3FloatW4 hullUpperY = b3SplatW4(hullBounds.upperBound.y);
-    b3FloatW4 hullUpperZ = b3SplatW4(hullBounds.upperBound.z);
+    simd.f32x4 hullLowerX = simd.splat(hullBounds.lowerBound.x);
+    simd.f32x4 hullLowerY = simd.splat(hullBounds.lowerBound.y);
+    simd.f32x4 hullLowerZ = simd.splat(hullBounds.lowerBound.z);
+    simd.f32x4 hullUpperX = simd.splat(hullBounds.upperBound.x);
+    simd.f32x4 hullUpperY = simd.splat(hullBounds.upperBound.y);
+    simd.f32x4 hullUpperZ = simd.splat(hullBounds.upperBound.z);
 
     for (int baseIndex = 0; baseIndex < triangleCount; baseIndex += 4) {
         int laneCount = b3MinInt(4, triangleCount - baseIndex);
@@ -1102,33 +1103,33 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         }
 
         // Transform triangle into the shape frame
-        b3FloatW4 vx[3], vy[3], vz[3];
+        simd.f32x4 vx[3], vy[3], vz[3];
         for (int k = 0; k < 3; ++k) {
-            b3FloatW4 ax = b3SetW4(lanes[k][0].x, lanes[k][1].x, lanes[k][2].x, lanes[k][3].x);
-            b3FloatW4 ay = b3SetW4(lanes[k][0].y, lanes[k][1].y, lanes[k][2].y, lanes[k][3].y);
-            b3FloatW4 az = b3SetW4(lanes[k][0].z, lanes[k][1].z, lanes[k][2].z, lanes[k][3].z);
+            simd.f32x4 ax = simd.set(lanes[k][0].x, lanes[k][1].x, lanes[k][2].x, lanes[k][3].x);
+            simd.f32x4 ay = simd.set(lanes[k][0].y, lanes[k][1].y, lanes[k][2].y, lanes[k][3].y);
+            simd.f32x4 az = simd.set(lanes[k][0].z, lanes[k][1].z, lanes[k][2].z, lanes[k][3].z);
 
-            vx[k] = b3AddW4(b3AddW4(b3AddW4(b3MulW4(cxx, ax), b3MulW4(cyx, ay)), b3MulW4(czx, az)), px);
-            vy[k] = b3AddW4(b3AddW4(b3AddW4(b3MulW4(cxy, ax), b3MulW4(cyy, ay)), b3MulW4(czy, az)), py);
-            vz[k] = b3AddW4(b3AddW4(b3AddW4(b3MulW4(cxz, ax), b3MulW4(cyz, ay)), b3MulW4(czz, az)), pz);
+            vx[k] = simd.add(simd.add(simd.add(simd.mul(cxx, ax), simd.mul(cyx, ay)), simd.mul(czx, az)), px);
+            vy[k] = simd.add(simd.add(simd.add(simd.mul(cxy, ax), simd.mul(cyy, ay)), simd.mul(czy, az)), py);
+            vz[k] = simd.add(simd.add(simd.add(simd.mul(cxz, ax), simd.mul(cyz, ay)), simd.mul(czz, az)), pz);
         }
 
         uint32_t keepMask = (1u << laneCount) - 1u;
         if (hullB != NULL) {
-            b3FloatW4 lowerX = b3SubW4(b3MinW4(vx[0], b3MinW4(vx[1], vx[2])), marginW);
-            b3FloatW4 lowerY = b3SubW4(b3MinW4(vy[0], b3MinW4(vy[1], vy[2])), marginW);
-            b3FloatW4 lowerZ = b3SubW4(b3MinW4(vz[0], b3MinW4(vz[1], vz[2])), marginW);
-            b3FloatW4 upperX = b3AddW4(b3MaxW4(vx[0], b3MaxW4(vx[1], vx[2])), marginW);
-            b3FloatW4 upperY = b3AddW4(b3MaxW4(vy[0], b3MaxW4(vy[1], vy[2])), marginW);
-            b3FloatW4 upperZ = b3AddW4(b3MaxW4(vz[0], b3MaxW4(vz[1], vz[2])), marginW);
+            simd.f32x4 lowerX = simd.sub(simd.min(vx[0], simd.min(vx[1], vx[2])), marginW);
+            simd.f32x4 lowerY = simd.sub(simd.min(vy[0], simd.min(vy[1], vy[2])), marginW);
+            simd.f32x4 lowerZ = simd.sub(simd.min(vz[0], simd.min(vz[1], vz[2])), marginW);
+            simd.f32x4 upperX = simd.add(simd.max(vx[0], simd.max(vx[1], vx[2])), marginW);
+            simd.f32x4 upperY = simd.add(simd.max(vy[0], simd.max(vy[1], vy[2])), marginW);
+            simd.f32x4 upperZ = simd.add(simd.max(vz[0], simd.max(vz[1], vz[2])), marginW);
 
-            b3FloatW4 separated = b3OrW4(b3LessThanW4(upperX, hullLowerX), b3GreaterThanW4(lowerX, hullUpperX));
-            separated = b3OrW4(separated,
-                                b3OrW4(b3LessThanW4(upperY, hullLowerY), b3GreaterThanW4(lowerY, hullUpperY)));
-            separated = b3OrW4(separated,
-                                b3OrW4(b3LessThanW4(upperZ, hullLowerZ), b3GreaterThanW4(lowerZ, hullUpperZ)));
+            simd.f32x4 separated = simd.or(simd.lt(upperX, hullLowerX), simd.gt(lowerX, hullUpperX));
+            separated = simd.or(separated,
+                                simd.or(simd.lt(upperY, hullLowerY), simd.gt(lowerY, hullUpperY)));
+            separated = simd.or(separated,
+                                simd.or(simd.lt(upperZ, hullLowerZ), simd.gt(lowerZ, hullUpperZ)));
 
-            uint32_t cullMask = keepMask & (uint32_t)b3MoveMaskW4(separated);
+            uint32_t cullMask = keepMask & (uint32_t)simd.move_mask(separated);
             keepMask &= ~cullMask;
 
             while (cullMask != 0) {
@@ -1144,9 +1145,9 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
 
         float x[3][4], y[3][4], z[3][4];
         for (int k = 0; k < 3; ++k) {
-            b3StoreW4(x[k], vx[k]);
-            b3StoreW4(y[k], vy[k]);
-            b3StoreW4(z[k], vz[k]);
+            simd.store(x[k], vx[k]);
+            simd.store(y[k], vy[k]);
+            simd.store(z[k], vz[k]);
         }
 
         while (keepMask != 0) {

@@ -251,57 +251,10 @@ uint32_t b3Hash(uint32_t hash, const uint8_t *data, int count);
     #define B3_PLATFORM_UNKNOWN
 #endif
 
-// Define CPU
-#if defined( __x86_64__ ) || defined( _M_X64 ) || defined( __i386__ ) || defined( _M_IX86 )
-    #define B3_CPU_X86_X64
-#elif defined( __aarch64__ ) || defined( _M_ARM64 ) || defined( __arm__ ) || defined( _M_ARM )
-    #define B3_CPU_ARM
-#elif defined( __EMSCRIPTEN__ )
-    #define B3_CPU_WASM
-#else
-    #define B3_CPU_UNKNOWN
-#endif
-
-// Define SIMD
-#if defined( BOX3D_DISABLE_SIMD )
-    #define B3_SIMD_NONE
-    //#pragma message("B3_SIMD_NONE")
-#else
-    #if defined( B3_CPU_X86_X64 )
-        #define B3_SIMD_SSE2
-        // (Box3D's 8-wide AVX2 build, B3_SIMD_HAS_WIDTH_8 / B3_SIMD_AVX2,
-        // isn't std's: the 4-wide solver only; SOURCE.md)
-    #elif defined( B3_CPU_ARM )
-        // ARMv7 Neon doesn't have divide or sqrt so cannot be used.
-        #if defined( __aarch64__ ) || defined( _M_ARM64 )
-            #define B3_SIMD_NEON
-        #else
-            #define B3_SIMD_NONE
-        #endif
-        //#pragma message("B3_SIMD_NEON")
-    #elif defined( B3_CPU_WASM )
-        #define B3_SIMD_SSE2
-        //#pragma message("B3_SIMD_SSE2")
-    #else
-        #define B3_SIMD_NONE
-        //#pragma message("B3_SIMD_NONE")
-    #endif
-#endif
-
-#if !defined( B3_SIMD_NONE )
-    #define B3_SIMD_ENABLED
-#endif
-
-#if defined( B3_SIMD_AVX2 ) && defined( __clang__ )
-    #define B3_AVX2_BEGIN _Pragma( "clang attribute push( __attribute__( ( target( \"avx2\" ) ) ), apply_to = function )" )
-    #define B3_AVX2_END _Pragma( "clang attribute pop" )
-#elif defined( B3_SIMD_AVX2 ) && defined( __GNUC__ )
-    #define B3_AVX2_BEGIN _Pragma( "GCC push_options" ) _Pragma( "GCC target( \"avx2\" )" )
-    #define B3_AVX2_END _Pragma( "GCC pop_options" )
-#else
-    #define B3_AVX2_BEGIN
-    #define B3_AVX2_END
-#endif
+// The CPU's SIMD (SSE2, NEON or plain C): std/simd chooses it, and rigid
+// reads its choice (#if defined(simd.SSE2), simd.NEON, simd.SCALAR).
+// Box3D's 8-wide AVX2 build isn't std's yet: the 4-wide solver only
+// (SOURCE.md; plan.c-l: AVX2).
 
 // Define compiler
 #if defined( __clang__ )
@@ -431,7 +384,7 @@ uint64_t b3Hash64NonZero(const uint8_t *bytes, int n);
 #elif defined( _MSC_VER )
 #include <intrin0.h>
 // _MM_HINT_T0 lives here. Prefetch is a platform intrinsic, not part of the SIMD kernel
-// selection, so it has to survive a BOX3D_DISABLE_SIMD build.
+// selection, so it has to survive a STD_SIMD_SCALAR build.
 #if defined( _M_X64 ) || defined( _M_IX86 )
 #include <xmmintrin.h>
 #endif
@@ -498,8 +451,7 @@ inline void b3AtomicStoreU32Raw(uint32_t *a, uint32_t value) {
 // Large world mode. Stores world positions in double precision. Affects ABI.
 // #define BOX3D_DOUBLE_PRECISION
 
-// Build the scalar fallback instead of SSE2/NEON.
-// #define BOX3D_DISABLE_SIMD
+// The plain C path instead of SSE2/NEON: -DSTD_SIMD_SCALAR (std/simd).
 
 // Enable internal validation in debug builds.
 // #define BOX3D_VALIDATE

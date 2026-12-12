@@ -7,8 +7,9 @@
   the c-like files here (below); `src/` and `box3d/` are gone.
 - Left out: its samples, tests, benchmark, `extern/`, docs, data, build files (CMake), and
   `src/box3d.natvis`, `src/box3d.pc.in`, `src/CMakeLists.txt`.
-- How std builds it: all of it is c-like (below), no C files. The SSE2 path (the 4-wide solver
-  only; Box3D's 8-wide AVX2 build of it, `BOX3D_DISABLE_AVX2` off, is left for later). Float
+- How std builds it: all of it is c-like (below), no C files. The 4-wide solver on std/simd
+  (SSE2, NEON or plain C: the same bits; `-DSTD_SIMD_SCALAR` for plain C on any CPU; Box3D's
+  8-wide AVX2 build of it, `BOX3D_DISABLE_AVX2` off, is left for later). Float
   positions (Box3D's `BOX3D_DOUBLE_PRECISION` branches taken out).
 - Updating: the port no longer follows Box3D's files one to one; a newer commit's changes are
   merged by hand (git diff between Box3D commits, applied to the .c-l files), then the tests
@@ -89,3 +90,12 @@
   - the seq_cst atomics are std/atomic's (its MSVC load made a plain load and a barrier, as
     Box3D's was); the relaxed ones and prefetch stay in `core.c-l`.
   `box3d_config.h` is gone (its switch: core.c-l's AVX2 branch taken out).
+- The SIMD layer (step 257) is std/simd: `simd.h`, `simd_sse2.h`, `simd_neon.h`,
+  `simd_scalar.h`, `simd_wide.h` (Box3D's `b3FloatW4` is `simd.f32x4`, `b3V32` `simd.f32x3`,
+  `b3Vec3W4` `simd.vec3x4`; `b3AddW4` `simd.add`, `b3MulAddW4` `simd.mul_add`, `b3CrossV`
+  `simd.cross3`, ...: std/simd.c-l's top lists them all). Its platform choice is std/simd's
+  (`#if defined(simd.SSE2)`; Box3D's `B3_CPU_*`, `B3_SIMD_*`, `BOX3D_DISABLE_SIMD` gone). The
+  plain-C masks are bit masks as SSE2's (Box3D's were 1.0 / 0.0: only combined, the same
+  results). The box code (`b3AABBV`, the ray and triangle tests, `b3GetSIMDWidth`) stays in
+  `simd.c-l`, on std/simd; `simd_sse2.c-l`, `simd_neon.c-l`, `simd_scalar.c-l`,
+  `simd_avx2.c-l`, `simd_wide.c-l` are gone.

@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/simd
 #import std/atomic
 #import std/mem
 
@@ -1075,8 +1076,8 @@ static inline b3TreeStats ray_cast_tree_view(const b3TreeView *view, const b3Ray
     b3Vec3 p1 = input.origin;
     b3Vec3 d = input.translation;
 
-    b3V32 pv1 = b3LoadV(&p1.x);
-    b3V32 dv = b3LoadV(&d.x);
+    simd.f32x3 pv1 = simd.load3(&p1.x);
+    simd.f32x3 dv = simd.load3(&d.x);
 
     float maxFraction = input.maxFraction;
 
@@ -1108,8 +1109,8 @@ static inline b3TreeStats ray_cast_tree_view(const b3TreeView *view, const b3Ray
             }
 
             b3AABB nodeAABB = node.aabb;
-            b3V32 lower = b3LoadV(&nodeAABB.lowerBound.x);
-            b3V32 upper = b3LoadV(&nodeAABB.upperBound.x);
+            simd.f32x3 lower = simd.load3(&nodeAABB.lowerBound.x);
+            simd.f32x3 upper = simd.load3(&nodeAABB.upperBound.x);
             if (b3TestBoundsRayOverlap(lower, upper, pv1, dv) == false) {
                 continue;
             }
@@ -1200,9 +1201,9 @@ static inline b3TreeStats box_cast_tree_view(const b3TreeView *view, const b3Box
 
     b3Vec3 d = input.translation;
 
-    b3V32 pv1 = b3LoadV(&p1.x);
-    b3V32 dv = b3LoadV(&d.x);
-    b3V32 ev = b3LoadV(&extension.x);
+    simd.f32x3 pv1 = simd.load3(&p1.x);
+    simd.f32x3 dv = simd.load3(&d.x);
+    simd.f32x3 ev = simd.load3(&extension.x);
 
     float maxFraction = input.maxFraction;
 
@@ -1237,8 +1238,8 @@ static inline b3TreeStats box_cast_tree_view(const b3TreeView *view, const b3Box
 
             // radius extension is added to the node in this case
             b3AABB nodeAABB = node.aabb;
-            b3V32 lower = b3SubV(b3LoadV(&nodeAABB.lowerBound.x), ev);
-            b3V32 upper = b3AddV(b3LoadV(&nodeAABB.upperBound.x), ev);
+            simd.f32x3 lower = simd.sub3(simd.load3(&nodeAABB.lowerBound.x), ev);
+            simd.f32x3 upper = simd.add3(simd.load3(&nodeAABB.upperBound.x), ev);
             if (b3TestBoundsRayOverlap(lower, upper, pv1, dv) == false) {
                 continue;
             }

@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/simd
 #import std/mem
 
 
@@ -907,8 +908,8 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
     castBounds.upperBound = b3Add(b3Max(centerStart, centerEnd), shapeExtents);
 
     // The ray origin is the center of the shape.
-    b3V32 rayOrigin = b3LoadV(&shapeStart.x);
-    b3V32 rayTranslation = b3LoadV(&shapeTranslation.x);
+    simd.f32x3 rayOrigin = simd.load3(&shapeStart.x);
+    simd.f32x3 rayTranslation = simd.load3(&shapeTranslation.x);
 
     bool clockwise = heightField.clockwise;
 
@@ -976,9 +977,9 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                 if (input.proxy.count == 1 && input.proxy.radius == 0.0f) {
                     // Ray cast
                     {
-                        b3V32 vertex1 = b3LoadV(&point11.x);
-                        b3V32 vertex2 = b3LoadV(&point21.x);
-                        b3V32 vertex3 = b3LoadV(&point12.x);
+                        simd.f32x3 vertex1 = simd.load3(&point11.x);
+                        simd.f32x3 vertex2 = simd.load3(&point21.x);
+                        simd.f32x3 vertex3 = simd.load3(&point12.x);
 
                         float alpha = b3IntersectRayTriangle(rayOrigin, rayTranslation, vertex1, vertex2, vertex3);
                         B3_ASSERT(0 <= alpha && alpha <= 1.0f);
@@ -999,9 +1000,9 @@ b3CastOutput b3ShapeCastHeightField(const b3HeightFieldData *heightField, const 
                     }
 
                     {
-                        b3V32 vertex1 = b3LoadV(&point22.x);
-                        b3V32 vertex2 = b3LoadV(&point12.x);
-                        b3V32 vertex3 = b3LoadV(&point21.x);
+                        simd.f32x3 vertex1 = simd.load3(&point22.x);
+                        simd.f32x3 vertex2 = simd.load3(&point12.x);
+                        simd.f32x3 vertex3 = simd.load3(&point21.x);
 
                         float alpha = b3IntersectRayTriangle(rayOrigin, rayTranslation, vertex1, vertex2, vertex3);
                         B3_ASSERT(0 <= alpha && alpha <= 1.0f);
@@ -1144,10 +1145,10 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
     int minCol = (int)floorf(aabb.lowerBound.x / scale.x);
     int maxCol = (int)floorf(aabb.upperBound.x / scale.x);
 
-    b3V32 boundsMin = b3LoadV(&aabb.lowerBound.x);
-    b3V32 boundsMax = b3LoadV(&aabb.upperBound.x);
-    b3V32 boundsCenter = b3MulV(b3_halfV, b3AddV(boundsMin, boundsMax));
-    b3V32 boundsExtent = b3SubV(boundsMax, boundsCenter);
+    simd.f32x3 boundsMin = simd.load3(&aabb.lowerBound.x);
+    simd.f32x3 boundsMax = simd.load3(&aabb.upperBound.x);
+    simd.f32x3 boundsCenter = simd.mul3(b3_halfV, simd.add3(boundsMin, boundsMax));
+    simd.f32x3 boundsExtent = simd.sub3(boundsMax, boundsCenter);
 
     b3DistanceInput input;
     input.proxyB = localProxy;
@@ -1181,10 +1182,10 @@ bool b3OverlapHeightField(const b3HeightFieldData *shape, b3Transform shapeTrans
             b3Vec3 point21 = corners[2];
             b3Vec3 point22 = corners[3];
 
-            b3V32 v11 = b3LoadV(&point11.x);
-            b3V32 v12 = b3LoadV(&point12.x);
-            b3V32 v21 = b3LoadV(&point21.x);
-            b3V32 v22 = b3LoadV(&point22.x);
+            simd.f32x3 v11 = simd.load3(&point11.x);
+            simd.f32x3 v12 = simd.load3(&point12.x);
+            simd.f32x3 v21 = simd.load3(&point21.x);
+            simd.f32x3 v22 = simd.load3(&point22.x);
 
             if (b3TestBoundsTriangleOverlap(boundsCenter, boundsExtent, v11, v21, v12)) {
                 b3Vec3 triangleVertices[] = { point11, point21, point12 };
@@ -1291,18 +1292,18 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
 
     float radius = mover.radius;
     b3Vec3 center = b3Lerp(mover.center1, mover.center2, 0.5f);
-    b3V32 center1 = b3LoadV(&mover.center1.x);
-    b3V32 center2 = b3LoadV(&mover.center2.x);
-    b3V32 r = b3SplatV(radius);
-    b3V32 boundsMin = b3SubV(b3MinV(center1, center2), r);
-    b3V32 boundsMax = b3AddV(b3MaxV(center1, center2), r);
-    b3V32 boundsCenter = b3MulV(b3_halfV, b3AddV(boundsMin, boundsMax));
-    b3V32 boundsExtent = b3SubV(boundsMax, boundsCenter);
+    simd.f32x3 center1 = simd.load3(&mover.center1.x);
+    simd.f32x3 center2 = simd.load3(&mover.center2.x);
+    simd.f32x3 r = simd.splat3(radius);
+    simd.f32x3 boundsMin = simd.sub3(simd.min3(center1, center2), r);
+    simd.f32x3 boundsMax = simd.add3(simd.max3(center1, center2), r);
+    simd.f32x3 boundsCenter = simd.mul3(b3_halfV, simd.add3(boundsMin, boundsMax));
+    simd.f32x3 boundsExtent = simd.sub3(boundsMax, boundsCenter);
 
-    float localMinX = b3GetXV(boundsMin);
-    float localMinZ = b3GetZV(boundsMin);
-    float localMaxX = b3GetXV(boundsMax);
-    float localMaxZ = b3GetZV(boundsMax);
+    float localMinX = simd.x3(boundsMin);
+    float localMinZ = simd.z3(boundsMin);
+    float localMaxX = simd.x3(boundsMax);
+    float localMaxZ = simd.z3(boundsMax);
 
     b3Vec3 scale = shape.scale;
     int minRow = (int)floorf(localMinZ / scale.z);
@@ -1344,10 +1345,10 @@ int b3CollideMoverAndHeightField(b3PlaneResult *planes, int capacity, const b3He
                 mem.swap(&point12, &point21);
             }
 
-            b3V32 v11 = b3LoadV(&point11.x);
-            b3V32 v12 = b3LoadV(&point12.x);
-            b3V32 v21 = b3LoadV(&point21.x);
-            b3V32 v22 = b3LoadV(&point22.x);
+            simd.f32x3 v11 = simd.load3(&point11.x);
+            simd.f32x3 v12 = simd.load3(&point12.x);
+            simd.f32x3 v21 = simd.load3(&point21.x);
+            simd.f32x3 v22 = simd.load3(&point22.x);
 
             bool overlap1 = b3TestBoundsTriangleOverlap(boundsCenter, boundsExtent, v11, v21, v12);
             if (overlap1) {

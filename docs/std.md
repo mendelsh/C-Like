@@ -27,6 +27,7 @@ All examples build and run (`docs/check.sh`).
 | `bc` | GPU texture compression on the CPU: `bc.encode(px, w, h, bc.BC7, out)` (BC1, BC4, BC5, BC7; threads), `bc.decode`, `bc.bytes`, `bc.half` (a mipmap level), `bc.mipmapped` (all levels) |
 | `ktx` | KTX2 texture files: `ktx.load(path)` (`t.level[k]`: level k's bytes), `ktx.save(path, ktx.BC7_SRGB, w, h, levels)` |
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
+| [`simd`](#simd) | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, spheres and boxes that stack, rest, roll, slide and bounce |
@@ -562,6 +563,37 @@ int main(void) {
 ```
 ```output
 42 9 3 0 1 0
+```
+
+## simd
+
+Four floats in one register: SSE2 on x86 / x64, NEON on 64-bit ARM, plain C
+elsewhere (`-DSTD_SIMD_SCALAR`: plain C anywhere, to test it). The same
+numbers on every platform: no fused multiply-add. `#import std/simd as _`
+for short names.
+
+| | |
+|---|---|
+| `f32x4` | `zero`, `splat(x)`, `set(a, b, c, d)`, `load(p)` / `store(p, v)`; `add sub mul div sqrt min max neg abs`, `mul_add(a, b, c)` (a + b c), `atan2` |
+| masks | `lt gt eq` (a lane all 1 bits where true), `and or and_not`, `blend(a, b, m)` (b where m), `any_true`, `all_zero`, `move_mask` (a bit per lane) |
+| `f32x3` | one 3D vector: `load3(p)`, `splat3`, `x3 y3 z3`, `add3 sub3 mul3 div3 min3 max3 abs3`, `dot3`, `cross3`, `any_lt3`, `all_le3`, ... |
+| `vec3x4` | four 3D vectors, `.x .y .z` each an `f32x4`: `load_vec(xs, ys, zs)`, `splat_vec(v)`, `add_vec`, `sub_vec`, `scale(s, a)`, `add_scaled(a, s, b)`, `dot`, `cross` |
+
+```c
+#include <stdio.h>
+#import std/simd as _
+
+int main(void) {
+    float a[4] = {1, -2, 3, 4}, b[4] = {4, 5, -6, 8}, o[4];
+    f32x4 x = load(a), y = load(b);
+    f32x4 m = lt(x, y);                          // lanes 0, 1, 3
+    store(o, blend(x, mul_add(x, y, x), m));     // x + y x where x < y
+    printf("%g %g %g %g, mask %d\n", o[0], o[1], o[2], o[3], move_mask(m));
+    return 0;
+}
+```
+```output
+5 -12 3 36, mask 11
 ```
 
 ## ode

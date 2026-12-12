@@ -1,0 +1,49 @@
+zero       0 0 0 0
+splat      2.5 2.5 2.5 2.5
+set        1 2 3 4
+add        5 3 -3 1
+sub        -3 -7 9 0
+mul        4 -10 -18 0.25
+div        0.25 -0.4 -0.5 1
+sqrt       2 3 0.5 1.41421
+mul_add    5 -12 -15 0.75
+min        1 -2 -6 0.5
+max        4 5 3 0.5
+neg        -1 2 -3 -0.5
+abs        1 2 3 0.5
+atan2      0.785426 2.35617 -1.5708 0
+move_mask  lt 3 gt 4 eq 8
+blend      4 5 3 0.5
+and        1 -2 0 0
+or         1 1 0 1
+and_not    0 0 3 0.5
+any_true   1 0
+all_zero   1 0
+either_zero 11
+min_index  9
+transpose  2 6 10 14
+add3       5 -3 9
+sub3       -3 7 -3
+mul3       4 -10 18
+div3       0.25 -0.4 0.5
+neg3       -1 -2 -3
+abs3       4 5 6
+min3       1 -5 3
+max3       4 2 6
+cross3     27 6 -13
+cross3_sum -3 18 3
+dot3       12 12 12
+splat_y3   -5 -5 -5
+get3       6
+compare3   lt 1 le 1 gt 1 ge 0 all_le 1
+transpose3 1 4 7
+dot        0 0 2 2
+cross.x    0 2 0 2
+cross.y    -2 0 0 -2
+add_scaled 4 4 5 5
+sub_scaled -4 -4 -3 -3
+scale      3 0 0 3
+add_vec    2 2 3 3
+sub_vec    -2 -2 -1 -1
+neg_vec    -0 -1 -0 -1
+store_vec  1 1 1

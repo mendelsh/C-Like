@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/simd
 
 _Static_assert(B3_SIMD_WIDTH <= B3_HULL_SOA_PADDING, "hull SoA padding must cover the SIMD width");
 
@@ -18,26 +19,26 @@ static inline int round_up_to_simd_width(int count) {
 static inline void negative_transform_from_so_a(b3Matrix3 R, b3Vec3 p, const float *inX, const float *inY, const float *inZ, int n,
                                                float *outX, float *outY, float *outZ, bool isPoint) {
     // row-column
-    b3Vec3W r0 = { b3SplatW4(R[0].x), b3SplatW4(R[1].x), b3SplatW4(R[2].x) };
-    b3Vec3W r1 = { b3SplatW4(R[0].y), b3SplatW4(R[1].y), b3SplatW4(R[2].y) };
-    b3Vec3W r2 = { b3SplatW4(R[0].z), b3SplatW4(R[1].z), b3SplatW4(R[2].z) };
+    simd.vec3x4 r0 = { simd.splat(R[0].x), simd.splat(R[1].x), simd.splat(R[2].x) };
+    simd.vec3x4 r1 = { simd.splat(R[0].y), simd.splat(R[1].y), simd.splat(R[2].y) };
+    simd.vec3x4 r2 = { simd.splat(R[0].z), simd.splat(R[1].z), simd.splat(R[2].z) };
 
-    b3Vec3W t = { b3ZeroW4(), b3ZeroW4(), b3ZeroW4() };
+    simd.vec3x4 t = { simd.zero(), simd.zero(), simd.zero() };
     if (isPoint) {
-        t = b3SplatVW4(p);
+        t = simd.splat_vec(p);
     }
 
     for (int i = 0; i < n; i += B3_SIMD_WIDTH) {
-        b3Vec3W v = b3LoadVW4(inX + i, inY + i, inZ + i);
+        simd.vec3x4 v = simd.load_vec(inX + i, inY + i, inZ + i);
 
         // Rotate one vector per lane
-        b3Vec3W out = { b3DotW4(r0, v), b3DotW4(r1, v), b3DotW4(r2, v) };
+        simd.vec3x4 out = { simd.dot(r0, v), simd.dot(r1, v), simd.dot(r2, v) };
 
         if (isPoint) {
-            out = b3AddVW4(out, t);
+            out = simd.add_vec(out, t);
         }
 
-        b3StoreVW4(outX + i, outY + i, outZ + i, b3NegVW4(out));
+        simd.store_vec(outX + i, outY + i, outZ + i, simd.neg_vec(out));
     }
 }
 
@@ -60,25 +61,25 @@ _Static_assert(B3_MAX_HULL_VERTICES == 128, "must be 128");
 // todo consider using this for GJK
 static inline void get_support_wide(b3Vec3 normal, const float *vx, const float *vy, const float *vz, int n, float bias,
                                      float *support, int *vertexIndex) {
-    const b3Vec3W normalW = b3SplatVW4(normal);
-    const b3FloatW biasV = b3SplatW4(bias);
+    const simd.vec3x4 normalW = simd.splat_vec(normal);
+    const simd.f32x4 biasV = simd.splat(bias);
 
     // Start the minimum at a large value.
-    b3FloatW minValue = b3SplatW4(INFINITY);
+    simd.f32x4 minValue = simd.splat(INFINITY);
 
     // Tail lanes hold vertex 0 with index bits >= vertexCount, so they never become the min value.
     for (int i = 0; i < n; i += B3_SIMD_WIDTH) {
-        b3Vec3W v = b3LoadVW4(vx + i, vy + i, vz + i);
-        b3FloatW d = b3DotW4(normalW, v);
+        simd.vec3x4 v = simd.load_vec(vx + i, vy + i, vz + i);
+        simd.f32x4 d = simd.dot(normalW, v);
 
         // This is always positive.
-        b3FloatW value = b3SubW4(biasV, d);
-        b3FloatW augmentedValue = b3EmbedIndexW4(value, i, B3_HULL_BIT_COUNT);
-        minValue = b3MinW4(minValue, augmentedValue);
+        simd.f32x4 value = simd.sub(biasV, d);
+        simd.f32x4 augmentedValue = simd.embed_index(value, i, B3_HULL_BIT_COUNT);
+        minValue = simd.min(minValue, augmentedValue);
     }
 
     // One horizontal min, the winning lane's value and index bits ride through.
-    int vi = b3MinIndexW4(minValue, B3_HULL_BIT_COUNT);
+    int vi = simd.min_index(minValue, B3_HULL_BIT_COUNT);
 
     // Exact support for the chosen vertex.
     *vertexIndex = vi;
@@ -102,13 +103,13 @@ static inline void get_face_dots(const b3HullData *hull, b3Vec3 d, float *dots) 
     const float *ny = nx + faceStride;
     const float *nz = ny + faceStride;
 
-    b3Vec3W dW = b3SplatVW4(d);
+    simd.vec3x4 dW = simd.splat_vec(d);
 
     int wideFaceCount = round_up_to_simd_width(hull.faceCount);
     for (int i = 0; i < wideFaceCount; i += B3_SIMD_WIDTH) {
         // dot product per lane
-        b3FloatW m = b3DotW4(b3LoadVW4(nx + i, ny + i, nz + i), dW);
-        b3StoreW4(dots + i, m);
+        simd.f32x4 m = simd.dot(simd.load_vec(nx + i, ny + i, nz + i), dW);
+        simd.store(dots + i, m);
     }
 }
 
@@ -561,18 +562,18 @@ b3AxisQuery b3ComputeSeparatingAxisW4(const b3HullData *hullA, const b3HullData 
     }
 
     // Zero the tail lanes.
-    b3FloatW zero = b3ZeroW4();
-    b3Vec3W zeroV = { zero, zero, zero };
-    b3StoreVW4(aN0x + na, aN0y + na, aN0z + na, zeroV);
-    b3StoreVW4(aN1x + na, aN1y + na, aN1z + na, zeroV);
-    b3StoreVW4(aDx + na, aDy + na, aDz + na, zeroV);
-    b3StoreVW4(aV0x + na, aV0y + na, aV0z + na, zeroV);
+    simd.f32x4 zero = simd.zero();
+    simd.vec3x4 zeroV = { zero, zero, zero };
+    simd.store_vec(aN0x + na, aN0y + na, aN0z + na, zeroV);
+    simd.store_vec(aN1x + na, aN1y + na, aN1z + na, zeroV);
+    simd.store_vec(aDx + na, aDy + na, aDz + na, zeroV);
+    simd.store_vec(aV0x + na, aV0y + na, aV0z + na, zeroV);
 
-    b3StoreW4(aTol + na, zero);
+    simd.store(aTol + na, zero);
 
     float linearSlop = B3_LINEAR_SLOP;
 
-#if defined( B3_SIMD_NONE )
+#if defined(simd.SCALAR)
 
     // The SIMD emulated version of this code is very slow. This is a purely scalar version
     // for platforms that don't have SIMD capability. It is much faster than SIMD emulation.
@@ -653,8 +654,8 @@ b3AxisQuery b3ComputeSeparatingAxisW4(const b3HullData *hullA, const b3HullData 
 #else
 
     // This tolerance can skip edges shorter than 1cm.
-    const b3FloatW EPS = b3SplatW4(-linearSlop * linearSlop);
-    const b3FloatW INF = b3SplatW4(INFINITY);
+    const simd.f32x4 EPS = simd.splat(-linearSlop * linearSlop);
+    const simd.f32x4 INF = simd.splat(INFINITY);
 
     for (int j = 0; j < nb; ++j) {
         const b3HullHalfEdge *edge = halfEdgesB + edgeIndicesB[j];
@@ -669,65 +670,65 @@ b3AxisQuery b3ComputeSeparatingAxisW4(const b3HullData *hullA, const b3HullData 
         b3Vec3 pB = { bWx[v0], bWy[v0], bWz[v0] };
         b3Vec3 qB = { bWx[v1], bWy[v1], bWz[v1] };
 
-        const b3Vec3W C = b3SplatVW4(nC);
-        const b3Vec3W D = b3SplatVW4(nD);
-        const b3Vec3W DC = b3SplatVW4(b3Sub(qB, pB));
-        const b3Vec3W bv0 = b3SplatVW4(pB);
+        const simd.vec3x4 C = simd.splat_vec(nC);
+        const simd.vec3x4 D = simd.splat_vec(nD);
+        const simd.vec3x4 DC = simd.splat_vec(b3Sub(qB, pB));
+        const simd.vec3x4 bv0 = simd.splat_vec(pB);
 
         for (int i = 0; i < na; i += B3_SIMD_WIDTH) {
-            b3Vec3W n0 = b3LoadVW4(aN0x + i, aN0y + i, aN0z + i);
-            b3Vec3W n1 = b3LoadVW4(aN1x + i, aN1y + i, aN1z + i);
-            b3Vec3W d = b3LoadVW4(aDx + i, aDy + i, aDz + i);
-            b3Vec3W av0 = b3LoadVW4(aV0x + i, aV0y + i, aV0z + i);
+            simd.vec3x4 n0 = simd.load_vec(aN0x + i, aN0y + i, aN0z + i);
+            simd.vec3x4 n1 = simd.load_vec(aN1x + i, aN1y + i, aN1z + i);
+            simd.vec3x4 d = simd.load_vec(aDx + i, aDy + i, aDz + i);
+            simd.vec3x4 av0 = simd.load_vec(aV0x + i, aV0y + i, aV0z + i);
 
-            b3FloatW tol = b3LoadW4(aTol + i);
+            simd.f32x4 tol = simd.load(aTol + i);
 
             // CBA = C.dir, DBA = D.dir, where dir = B_x_A
-            b3FloatW CBA = b3DotW4(C, d);
-            b3FloatW DBA = b3DotW4(D, d);
+            simd.f32x4 CBA = simd.dot(C, d);
+            simd.f32x4 DBA = simd.dot(D, d);
             // ADC = n0.DC, BDC = n1.DC, where DC = D_x_C
-            b3FloatW ADC = b3DotW4(n0, DC);
-            b3FloatW BDC = b3DotW4(n1, DC);
+            simd.f32x4 ADC = simd.dot(n0, DC);
+            simd.f32x4 BDC = simd.dot(n1, DC);
 
             // Gauss map arc crossing test, CBA*DBA<eps and ADC*BDC<eps and CBA*BDC<eps
-            b3FloatW m1 = b3LessThanW4(b3MulW4(CBA, DBA), EPS);
-            b3FloatW m2 = b3LessThanW4(b3MulW4(ADC, BDC), EPS);
-            b3FloatW m3 = b3LessThanW4(b3MulW4(CBA, BDC), EPS);
+            simd.f32x4 m1 = simd.lt(simd.mul(CBA, DBA), EPS);
+            simd.f32x4 m2 = simd.lt(simd.mul(ADC, BDC), EPS);
+            simd.f32x4 m3 = simd.lt(simd.mul(CBA, BDC), EPS);
 
             // Reject near parallel edges. The arc lerp is ill conditioned when both of B's normals are nearly
             // perpendicular to edge A, a scale invariant sine threshold relative to the edge length.
-            b3FloatW maxCD = b3MaxW4(b3MulW4(CBA, CBA), b3MulW4(DBA, DBA));
-            b3FloatW notParallel = b3GreaterThanW4(maxCD, tol);
-            b3FloatW mask = b3AndW4(b3AndW4(m1, m2), b3AndW4(m3, notParallel));
+            simd.f32x4 maxCD = simd.max(simd.mul(CBA, CBA), simd.mul(DBA, DBA));
+            simd.f32x4 notParallel = simd.gt(maxCD, tol);
+            simd.f32x4 mask = simd.and(simd.and(m1, m2), simd.and(m3, notParallel));
 
             // Most A-edges fail the Gauss test, so skip the divide, sqrt and support work when no
             // lane passed.
-            if (b3AnyTrueW4(mask) == false) {
+            if (simd.any_true(mask) == false) {
                 continue;
             }
 
             // t = -CBA / (DBA - CBA)
-            b3FloatW t = b3DivW4(b3NegW4(CBA), b3SubW4(DBA, CBA));
+            simd.f32x4 t = simd.div(simd.neg(CBA), simd.sub(DBA, CBA));
 
             // normal = lerp(t, C, D) = C + (D-C)*t
-            b3Vec3W n = b3MulAddSVW4(C, t, b3SubVW4(D, C));
+            simd.vec3x4 n = simd.add_scaled(C, t, simd.sub_vec(D, C));
 
             // normalize
-            b3FloatW len2 = b3DotW4(n, n);
-            b3FloatW inv = b3DivW4(b3SplatW4(1.0f), b3SqrtW4(len2));
-            n = b3MulSVW4(inv, n);
+            simd.f32x4 len2 = simd.dot(n, n);
+            simd.f32x4 inv = simd.div(simd.splat(1.0f), simd.sqrt(len2));
+            n = simd.scale(inv, n);
 
             // support = dot(normal, av0 + bv0)
-            b3FloatW support = b3DotW4(b3AddVW4(av0, bv0), n);
+            simd.f32x4 support = simd.dot(simd.add_vec(av0, bv0), n);
 
             // Lanes that fail the Gauss test can never win.
-            support = b3BlendW4(INF, support, mask);
-            b3FloatW separation = b3NegW4(support);
+            support = simd.blend(INF, support, mask);
+            simd.f32x4 separation = simd.neg(support);
 
             // Test all supports against the running best at once. If none beats it, skip the
             // store and scalar reduction.
-            b3FloatW improves = b3GreaterThanW4(separation, b3SplatW4(res.edge.separation));
-            if (b3AnyTrueW4(improves) == false) {
+            simd.f32x4 improves = simd.gt(separation, simd.splat(res.edge.separation));
+            if (simd.any_true(improves) == false) {
                 continue;
             }
 
@@ -735,8 +736,8 @@ b3AxisQuery b3ComputeSeparatingAxisW4(const b3HullData *hullA, const b3HullData 
             _Alignas(B3_WIDE_ALIGNMENT) float nxA[B3_SIMD_WIDTH];
             _Alignas(B3_WIDE_ALIGNMENT) float nyA[B3_SIMD_WIDTH];
             _Alignas(B3_WIDE_ALIGNMENT) float nzA[B3_SIMD_WIDTH];
-            b3StoreW4(sA, separation);
-            b3StoreVW4(nxA, nyA, nzA, n);
+            simd.store(sA, separation);
+            simd.store_vec(nxA, nyA, nzA, n);
 
             // Reduce in lane order so ties keep the first edge and the early out takes the first
             // improving support below zero. Padded tail lanes carry +INF support, so they never
