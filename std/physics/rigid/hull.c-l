@@ -335,8 +335,8 @@ static void hull_builder_retire_face(b3HullBuilder *b, b3QHFace *face) {
 static b3AABB build_bounds(int vertexCount, const b3Vec3 *vertices) {
     b3AABB bounds = B3_BOUNDS3_EMPTY;
     for (int i = 0; i < vertexCount; ++i) {
-        bounds.lowerBound = b3Min(bounds.lowerBound, vertices[i]);
-        bounds.upperBound = b3Max(bounds.upperBound, vertices[i]);
+        bounds.lo = b3Min(bounds.lo, vertices[i]);
+        bounds.hi = b3Max(bounds.hi, vertices[i]);
     }
     return bounds;
 }
@@ -595,7 +595,7 @@ static bool check_consistency(const b3QHFace *face) {
 
 static void hull_builder_compute_tolerance(b3HullBuilder *b, int pointCount, const b3Vec3 *points) {
     b3AABB bounds = build_bounds(pointCount, points);
-    b3Vec3 maxAbs = b3Max(b3Abs(bounds.lowerBound), b3Abs(bounds.upperBound));
+    b3Vec3 maxAbs = b3Max(b3Abs(bounds.lo), b3Abs(bounds.hi));
 
     float maxSum = maxAbs.x + maxAbs.y + maxAbs.z;
     float maxCoord = b3MaxFloat(maxAbs.x, b3MaxFloat(maxAbs.y, maxAbs.z));
@@ -1849,13 +1849,13 @@ static void update_hull_bounds(b3HullData *hull) {
 
     B3_ASSERT(vertexCount > 0);
     b3AABB bounds;
-    bounds.lowerBound = points[0];
-    bounds.upperBound = points[0];
+    bounds.lo = points[0];
+    bounds.hi = points[0];
 
     for (int i = 1; i < vertexCount; ++i) {
         b3Vec3 p = points[i];
-        bounds.lowerBound = b3Min(bounds.lowerBound, p);
-        bounds.upperBound = b3Max(bounds.upperBound, p);
+        bounds.lo = b3Min(bounds.lo, p);
+        bounds.hi = b3Max(bounds.hi, p);
     }
 
     hull.aabb = bounds;
@@ -2433,7 +2433,7 @@ b3CastOutput b3RayCastHull(const b3HullData *shape, const b3RayCastInput *input)
     b3CastOutput output = {0};
 
     float lower = 0.0f;
-    float upper = input.maxFraction;
+    float upper = input.max_fraction;
     int bestFace = B3_NULL_INDEX;
 
     const b3Plane *planes = b3GetHullPlanes(shape);
@@ -2489,7 +2489,7 @@ b3CastOutput b3ShapeCastHull(const b3HullData *shape, const b3ShapeCastInput *in
     pairInput.proxyB = input.proxy;
     pairInput.transform = b3Transform_identity;
     pairInput.translationB = input.translation;
-    pairInput.maxFraction = input.maxFraction;
+    pairInput.max_fraction = input.max_fraction;
     pairInput.canEncroach = input.canEncroach;
 
     b3CastOutput output = b3ShapeCast(&pairInput);

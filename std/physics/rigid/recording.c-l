@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/physics/space/bvh
 #import std/map
 #import std/physics/rigid/b3heap
 
@@ -423,7 +424,7 @@ void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v);
 void b3RecW_AABB(b3RecBuffer *buf, b3AABB v);
 void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v);
 void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v);
-void b3RecW_TREESTATS(b3RecBuffer *buf, b3TreeStats v);
+void b3RecW_TREESTATS(b3RecBuffer *buf, bvh.Stats v);
 void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v);
 void b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v);
 void b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v);
@@ -669,8 +670,8 @@ void b3RecW_MATRIX3(b3RecBuffer *buf, b3Matrix3 v) {
 }
 
 void b3RecW_AABB(b3RecBuffer *buf, b3AABB v) {
-    b3RecW_VEC3(buf, v.lowerBound);
-    b3RecW_VEC3(buf, v.upperBound);
+    b3RecW_VEC3(buf, v.lo);
+    b3RecW_VEC3(buf, v.hi);
 }
 
 void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v) {
@@ -693,9 +694,9 @@ void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v) {
     b3RecW_F32(buf, v.radius);
 }
 
-void b3RecW_TREESTATS(b3RecBuffer *buf, b3TreeStats v) {
-    b3RecW_I32(buf, v.nodeVisits);
-    b3RecW_I32(buf, v.leafVisits);
+void b3RecW_TREESTATS(b3RecBuffer *buf, bvh.Stats v) {
+    b3RecW_I32(buf, v.node_visits);
+    b3RecW_I32(buf, v.leaf_visits);
 }
 
 void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v) {

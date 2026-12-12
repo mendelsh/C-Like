@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/physics/space
+#import std/physics/space/bvh
 #import std/sort
 
 
@@ -25,7 +27,7 @@
 /// It is up to the client to consume the new pairs and to track subsequent overlap.
 typedef struct b3BroadPhase {
     // One tree for each body type.
-    b3DynamicTree trees[b3_bodyTypeCount];
+    bvh.Tree trees[b3_bodyTypeCount];
 
     // The moved siblings gathered from the dynamic body tree.
     int *movedSiblings;
@@ -59,20 +61,20 @@ void b3ValidateNoMoved(const b3BroadPhase *bp);
 inline void b3BroadPhase_MarkProxyMovedSerial(b3BroadPhase *bp, int proxyKey) {
     b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
-    b3DynamicTree_MarkProxyMovedSerial(bp.trees + proxyType, proxyId);
+    bvh.mark_moved_serial(bp.trees + proxyType, proxyId);
 }
 
 inline void b3BroadPhase_MarkProxyMoved(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
     b3BodyType proxyType = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
-    b3DynamicTree_MarkProxyMoved(bp.trees + proxyType, proxyId, aabb);
+    bvh.mark_moved(bp.trees + proxyType, proxyId, aabb);
 }
 
 // --- (src/broad_phase.h ends) ---
 
 typedef struct b3NodePair {
-    b3TreeNode a;
-    b3TreeNode b;
+    bvh.Node a;
+    bvh.Node b;
 } b3NodePair;
 
 #define B3_CROSS_SEED_COUNT 64
@@ -93,13 +95,13 @@ void b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
     bp.pairSet = b3CreateSet(b3MaxInt(32, 2 * capacity.contactCount));
 
     int staticCapacity = b3MaxInt(16, capacity.staticShapeCount);
-    bp.trees[b3_staticBody] = b3DynamicTree_Create(staticCapacity);
+    bp.trees[b3_staticBody] = bvh.create(staticCapacity);
 
     int kinematicCapacity = 16;
-    bp.trees[b3_kinematicBody] = b3DynamicTree_Create(kinematicCapacity);
+    bp.trees[b3_kinematicBody] = bvh.create(kinematicCapacity);
 
     int dynamicCapacity = b3MaxInt(16, capacity.dynamicShapeCount);
-    bp.trees[b3_dynamicBody] = b3DynamicTree_Create(dynamicCapacity);
+    bp.trees[b3_dynamicBody] = bvh.create(dynamicCapacity);
 
     bp.movedSiblings = NULL;
     bp.crossContext = NULL;
@@ -107,7 +109,7 @@ void b3CreateBroadPhase(b3BroadPhase *bp, const b3Capacity *capacity) {
 
 void b3DestroyBroadPhase(b3BroadPhase *bp) {
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3DynamicTree_Destroy(bp.trees + i);
+        bvh.free(bp.trees + i);
     }
 
     b3DestroySet(&bp.pairSet);
@@ -121,7 +123,7 @@ int b3BroadPhase_CreateProxy(b3BroadPhase *bp, b3BodyType proxyType, b3AABB aabb
 
     bool mark = (proxyType != b3_staticBody || forcePairCreation);
 
-    int proxyId = b3CreateTreeProxyInternal(bp.trees + proxyType, aabb, categoryBits, shapeIndex, mark);
+    int proxyId = bvh.add_proxy(bp.trees + proxyType, aabb, categoryBits, shapeIndex, mark);
     int proxyKey = B3_PROXY_KEY(proxyId, proxyType);
     return proxyKey;
 }
@@ -131,7 +133,7 @@ void b3BroadPhase_DestroyProxy(b3BroadPhase *bp, int proxyKey) {
     int proxyId = B3_PROXY_ID(proxyKey);
 
     B3_ASSERT(0 <= proxyType && proxyType < b3_bodyTypeCount);
-    b3DynamicTree_DestroyProxy(bp.trees + proxyType, proxyId);
+    bvh.remove(bp.trees + proxyType, proxyId);
 }
 
 void b3BroadPhase_MoveProxy(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
@@ -139,20 +141,20 @@ void b3BroadPhase_MoveProxy(b3BroadPhase *bp, int proxyKey, b3AABB aabb) {
     int proxyId = B3_PROXY_ID(proxyKey);
 
     bool mark = true;
-    b3DynamicTree_MoveProxyInternal(bp.trees + proxyType, proxyId, aabb, mark);
+    bvh.move_proxy(bp.trees + proxyType, proxyId, aabb, mark);
 }
 
 // Gather the sibling pairs with a moved node. This is done serially, it is cache friendly.
-static int gather_moved_siblings(const b3DynamicTree *tree, int *pairIndices) {
-    const b3TreeNode *nodes = tree.nodes;
-    int nodeEnd = tree.nodeEnd;
+static int gather_moved_siblings(const bvh.Tree *tree, int *pairIndices) {
+    const bvh.Node *nodes = tree.nodes;
+    int nodeEnd = tree.node_end;
 
     int count = 0;
 
     // Skip the root.
     for (int pair = 2; pair < nodeEnd; pair += 2) {
         // Push when either sibling moved.
-        if ((nodes[pair].flagIndex | nodes[pair + 1].flagIndex) & B3_MOVED_NODE) {
+        if ((nodes[pair].flag_index | nodes[pair + 1].flag_index) & bvh.MOVED_NODE) {
             pairIndices[count++] = pair;
         }
     }
@@ -267,7 +269,7 @@ static void emit_compound_pairs(b3PairContext *context, int compoundShapeId, int
     int otherProxyKey = otherShape.proxyKey;
     B3_ASSERT(otherProxyKey != B3_NULL_INDEX);
     b3AABB otherAABB =
-        b3DynamicTree_GetAABB(world.broadPhase.trees + B3_PROXY_TYPE(otherProxyKey), B3_PROXY_ID(otherProxyKey));
+        bvh.box_of(world.broadPhase.trees + B3_PROXY_TYPE(otherProxyKey), B3_PROXY_ID(otherProxyKey));
 
     // Query bounds are float world space, so the demoted transform is the matching float frame
     b3Transform compoundTransform =
@@ -283,8 +285,8 @@ static void emit_compound_pairs(b3PairContext *context, int compoundShapeId, int
 
     int startCount = context.pairKeys.count;
 
-    b3TreeView view = b3GetCompoundTreeView(compoundShape.compound);
-    b3TreeView_Query(&view, localAABB, B3_DEFAULT_MASK_BITS, false, compound_child_callback, &compoundContext);
+    bvh.View view = b3GetCompoundTreeView(compoundShape.compound);
+    view.view_query(localAABB, B3_DEFAULT_MASK_BITS, false, compound_child_callback, &compoundContext);
 
     if (context.pairKeys.count > startCount && should_create_pair(world, compoundShapeId, otherShapeId) == false) {
         b3Array_Resize(*context.pairKeys, startCount);
@@ -374,43 +376,43 @@ static inline void add_candidate_pair(int shapeIdA, int shapeIdB, b3PairContext 
 }
 
 // Did either move and if so do they overlap?
-static inline bool test_pair(const b3TreeNode *a, const b3TreeNode *b) {
-    if (((a.flagIndex | b.flagIndex) & B3_MOVED_NODE) == 0) {
+static inline bool test_pair(const bvh.Node *a, const bvh.Node *b) {
+    if (((a.flag_index | b.flag_index) & bvh.MOVED_NODE) == 0) {
         return false;
     }
 
-    return b3OverlapV(&a.aabb, &b.aabb);
+    return space.overlap(&a.box, &b.box);
 }
 
-static void collide_proxy_and_subtree(const b3TreeNode *proxy, const b3TreeNode *nodes, int pair,
+static void collide_proxy_and_subtree(const bvh.Node *proxy, const bvh.Node *nodes, int pair,
                                       b3PairContext *context) {
-    uint32_t proxyMark = proxy.flagIndex & B3_MOVED_NODE;
-    b3AABBV boxv = b3LoadAABBV(&proxy.aabb);
-    int shapeId = proxy.shapeIndex;
+    uint32_t proxyMark = proxy.flag_index & bvh.MOVED_NODE;
+    space.BoxV boxv = space.load_v(&proxy.box);
+    int shapeId = proxy.shape_index;
 
-    int stack[B3_TREE_STACK_SIZE];
+    int stack[bvh.STACK_SIZE];
     int stackCount = 0;
     stack[stackCount++] = pair;
 
     while (stackCount > 0) {
         pair = stack[--stackCount];
         for (int i = 0; i < 2; ++i) {
-            const b3TreeNode *node = nodes + pair + i;
-            if (((node.flagIndex | proxyMark) & B3_MOVED_NODE) == 0) {
+            const bvh.Node *node = nodes + pair + i;
+            if (((node.flag_index | proxyMark) & bvh.MOVED_NODE) == 0) {
                 continue;
             }
 
-            if (b3OverlapNode(boxv, node) == false) {
+            if (bvh.overlap_node(boxv, node) == false) {
                 continue;
             }
 
-            if (b3IsLeaf(node)) {
-                add_candidate_pair(shapeId, node.shapeIndex, context);
+            if (bvh.is_leaf(node)) {
+                add_candidate_pair(shapeId, node.shape_index, context);
             } else {
-                if (stackCount < B3_TREE_STACK_SIZE) {
-                    stack[stackCount++] = b3GetLeftChild(node);
+                if (stackCount < bvh.STACK_SIZE) {
+                    stack[stackCount++] = bvh.children(node);
                 } else {
-                    B3_ASSERT(stackCount < B3_TREE_STACK_SIZE);
+                    B3_ASSERT(stackCount < bvh.STACK_SIZE);
                 }
             }
         }
@@ -418,27 +420,27 @@ static void collide_proxy_and_subtree(const b3TreeNode *proxy, const b3TreeNode 
 }
 
 // Helper for b3CollideCrossPairs to avoid code duplication.
-static inline void visit_pair(const b3TreeNode *arrayA, const b3TreeNode *arrayB, const b3TreeNode *nodeA,
-                                  const b3TreeNode *nodeB, b3IndexPair *stack, int *stackCount, b3PairContext *context) {
+static inline void visit_pair(const bvh.Node *arrayA, const bvh.Node *arrayB, const bvh.Node *nodeA,
+                                  const bvh.Node *nodeB, b3IndexPair *stack, int *stackCount, b3PairContext *context) {
     if (test_pair(nodeA, nodeB) == false) {
         return;
     }
 
-    bool leafA = b3IsLeaf(nodeA);
-    bool leafB = b3IsLeaf(nodeB);
+    bool leafA = bvh.is_leaf(nodeA);
+    bool leafB = bvh.is_leaf(nodeB);
     if (leafA && leafB) {
-        add_candidate_pair(nodeA.shapeIndex, nodeB.shapeIndex, context);
+        add_candidate_pair(nodeA.shape_index, nodeB.shape_index, context);
     } else if (leafA) {
-        collide_proxy_and_subtree(nodeA, arrayB, b3GetLeftChild(nodeB), context);
+        collide_proxy_and_subtree(nodeA, arrayB, bvh.children(nodeB), context);
     } else if (leafB) {
-        collide_proxy_and_subtree(nodeB, arrayA, b3GetLeftChild(nodeA), context);
+        collide_proxy_and_subtree(nodeB, arrayA, bvh.children(nodeA), context);
     } else {
-        if (*stackCount < B3_TREE_STACK_SIZE) {
+        if (*stackCount < bvh.STACK_SIZE) {
             stack[*stackCount] =
-                (b3IndexPair){ .a = b3GetLeftChild(nodeA), .b = b3GetLeftChild(nodeB) };
+                (b3IndexPair){ .a = bvh.children(nodeA), .b = bvh.children(nodeB) };
             *stackCount += 1;
         } else {
-            B3_ASSERT(*stackCount < B3_TREE_STACK_SIZE);
+            B3_ASSERT(*stackCount < bvh.STACK_SIZE);
         }
     }
 }
@@ -455,9 +457,9 @@ static inline void visit_pair(const b3TreeNode *arrayA, const b3TreeNode *arrayB
 // See Real-time collision detection section 6.3.2. This is faster than querying every moved
 // proxy against the whole tree. Scaling is linear instead of linear * log.
 // Many other physics engines do this (Bepu, Rapier, etc). So nothing new here.
-static void collide_cross_pairs(const b3TreeNode *arrayA, const b3TreeNode *arrayB, const b3TreeNode *subtreeA,
-                                 const b3TreeNode *subtreeB, b3PairContext *context) {
-    b3IndexPair stack[B3_TREE_STACK_SIZE];
+static void collide_cross_pairs(const bvh.Node *arrayA, const bvh.Node *arrayB, const bvh.Node *subtreeA,
+                                 const bvh.Node *subtreeB, b3PairContext *context) {
+    b3IndexPair stack[bvh.STACK_SIZE];
     int stackCount = 0;
 
     // Seed the stack.
@@ -478,8 +480,8 @@ static void self_pairs_task(int startIndex, int endIndex, int workerIndex, void 
 
     b3World *world = context;
     b3BroadPhase *bp = &world.broadPhase;
-    const b3DynamicTree *tree = bp.trees + b3_dynamicBody;
-    const b3TreeNode *nodes = tree.nodes;
+    const bvh.Tree *tree = bp.trees + b3_dynamicBody;
+    const bvh.Node *nodes = tree.nodes;
     const int *siblingIndices = bp.movedSiblings;
 
     b3PairContext pairContext = {
@@ -499,9 +501,9 @@ static void self_pairs_task(int startIndex, int endIndex, int workerIndex, void 
 
 // This does a serial cross-tree breadth first search until the queue is full. Then it returns
 // the queue pairs as seeds for a parallel search.
-static int gather_cross_seeds(const b3DynamicTree *treeA, const b3DynamicTree *treeB, b3NodePair *seeds) {
-    const b3TreeNode *nodesA = treeA.nodes;
-    const b3TreeNode *nodesB = treeB.nodes;
+static int gather_cross_seeds(const bvh.Tree *treeA, const bvh.Tree *treeB, b3NodePair *seeds) {
+    const bvh.Node *nodesA = treeA.nodes;
+    const bvh.Node *nodesB = treeB.nodes;
 
     // Breadth-first search from the two roots as one pair. An empty tree has a sentinel root that
     // survives nothing.
@@ -510,8 +512,8 @@ static int gather_cross_seeds(const b3DynamicTree *treeA, const b3DynamicTree *t
     int head = 0;
     int tail = 0;
 
-    const b3TreeNode *rootA = nodesA + B3_ROOT_NODE;
-    const b3TreeNode *rootB = nodesB + B3_ROOT_NODE;
+    const bvh.Node *rootA = nodesA + bvh.ROOT_NODE;
+    const bvh.Node *rootB = nodesB + bvh.ROOT_NODE;
     if (test_pair(rootA, rootB)) {
         queue[tail & mask] = (b3NodePair){ .a = *rootA, .b = *rootB };
         tail += 1;
@@ -522,13 +524,13 @@ static int gather_cross_seeds(const b3DynamicTree *treeA, const b3DynamicTree *t
         b3NodePair pair = queue[head & mask];
         head += 1;
 
-        if (b3IsLeaf(&pair.a) || b3IsLeaf(&pair.b)) {
+        if (bvh.is_leaf(&pair.a) || bvh.is_leaf(&pair.b)) {
             seeds[seedCount++] = pair;
             continue;
         }
 
-        const b3TreeNode *a = nodesA + b3GetLeftChild(&pair.a);
-        const b3TreeNode *b = nodesB + b3GetLeftChild(&pair.b);
+        const bvh.Node *a = nodesA + bvh.children(&pair.a);
+        const bvh.Node *b = nodesB + bvh.children(&pair.b);
 
         // Nodes have two children each, so four combinations.
         for (int i = 0; i < 2; ++i) {
@@ -556,9 +558,9 @@ static void cross_pairs_task(int startIndex, int endIndex, int workerIndex, void
     b3CrossContext *crossContext = context;
     b3World *world = crossContext.world;
     b3BroadPhase *bp = &world.broadPhase;
-    const b3TreeNode *staticNodes = bp.trees[b3_staticBody].nodes;
-    const b3TreeNode *kinematicNodes = bp.trees[b3_kinematicBody].nodes;
-    const b3TreeNode *dynamicNodes = bp.trees[b3_dynamicBody].nodes;
+    const bvh.Node *staticNodes = bp.trees[b3_staticBody].nodes;
+    const bvh.Node *kinematicNodes = bp.trees[b3_kinematicBody].nodes;
+    const bvh.Node *dynamicNodes = bp.trees[b3_dynamicBody].nodes;
 
     b3PairContext pairContext = {
         .world = world,
@@ -588,17 +590,17 @@ static void cross_pairs_task(int startIndex, int endIndex, int workerIndex, void
 static void update_trees_task(void *context) {
 
     b3World *world = (b3World *)context;
-    b3DynamicTree_Rebuild(world.broadPhase.trees + b3_dynamicBody, false);
-    b3DynamicTree_Rebuild(world.broadPhase.trees + b3_kinematicBody, false);
+    bvh.rebuild(world.broadPhase.trees + b3_dynamicBody, false);
+    bvh.rebuild(world.broadPhase.trees + b3_kinematicBody, false);
 
 }
 
 bool b3BeginPairs(b3World *world) {
     b3BroadPhase *bp = &world.broadPhase;
 
-    bool needUpdate = b3HasTreeMoved(bp.trees + b3_staticBody);
-    needUpdate = needUpdate || b3NeedsRebuild(bp.trees + b3_kinematicBody);
-    needUpdate = needUpdate || b3NeedsRebuild(bp.trees + b3_dynamicBody);
+    bool needUpdate = bvh.has_moved(bp.trees + b3_staticBody);
+    needUpdate = needUpdate || bvh.needs_rebuild(bp.trees + b3_kinematicBody);
+    needUpdate = needUpdate || bvh.needs_rebuild(bp.trees + b3_dynamicBody);
 
     if (needUpdate == false) {
         return false;
@@ -614,8 +616,8 @@ bool b3BeginPairs(b3World *world) {
     // the kinematic and static trees.
     {
         // Get the sibling pairs of the dynamic body tree that have moved.
-        const b3DynamicTree *dynamicTree = bp.trees + b3_dynamicBody;
-        int pairCapacity = b3MaxInt(dynamicTree.nodeEnd / 2, 1);
+        const bvh.Tree *dynamicTree = bp.trees + b3_dynamicBody;
+        int pairCapacity = b3MaxInt(dynamicTree.node_end / 2, 1);
         bp.movedSiblings = b3StackAlloc(alloc, pairCapacity * sizeof(int), "moved pairs");
         int dynamicMoveCount = gather_moved_siblings(dynamicTree, bp.movedSiblings);
 
@@ -655,7 +657,7 @@ void b3EndPairs(b3World *world) {
     b3StackFree(alloc, bp.crossContext);
     bp.crossContext = NULL;
 
-    b3DynamicTree_ClearMoved(bp.trees + b3_staticBody);
+    bvh.clear_moved(bp.trees + b3_staticBody);
 
     // Update stale trees.
     b3StageDeferredTask(world.stepContext, b3_taskTreeRebuild, &update_trees_task, world);
@@ -720,8 +722,8 @@ bool b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxyKe
     int typeIndexB = B3_PROXY_TYPE(proxyKeyB);
     int proxyIdB = B3_PROXY_ID(proxyKeyB);
 
-    b3AABB aabbA = b3DynamicTree_GetAABB(bp.trees + typeIndexA, proxyIdA);
-    b3AABB aabbB = b3DynamicTree_GetAABB(bp.trees + typeIndexB, proxyIdB);
+    b3AABB aabbA = bvh.box_of(bp.trees + typeIndexA, proxyIdA);
+    b3AABB aabbB = bvh.box_of(bp.trees + typeIndexB, proxyIdB);
     return b3AABB_Overlaps(aabbA, aabbB);
 }
 
@@ -729,12 +731,12 @@ int b3BroadPhase_GetShapeIndex(b3BroadPhase *bp, int proxyKey) {
     int typeIndex = B3_PROXY_TYPE(proxyKey);
     int proxyId = B3_PROXY_ID(proxyKey);
 
-    return (int)b3DynamicTree_GetUserData(bp.trees + typeIndex, proxyId);
+    return (int)bvh.user_data(bp.trees + typeIndex, proxyId);
 }
 
 void b3ValidateBroadPhase(const b3BroadPhase *bp) {
-    b3DynamicTree_Validate(bp.trees + b3_dynamicBody);
-    b3DynamicTree_Validate(bp.trees + b3_kinematicBody);
+    bvh.validate(bp.trees + b3_dynamicBody);
+    bvh.validate(bp.trees + b3_kinematicBody);
 
     // todo validate every shape AABB is contained in tree AABB
 }
@@ -742,8 +744,8 @@ void b3ValidateBroadPhase(const b3BroadPhase *bp) {
 void b3ValidateNoMoved(const b3BroadPhase *bp) {
 #if B3_ENABLE_VALIDATION == 1
     for (int j = 0; j < b3_bodyTypeCount; ++j) {
-        const b3DynamicTree *tree = bp.trees + j;
-        b3DynamicTree_ValidateNoMoved(tree);
+        const bvh.Tree *tree = bp.trees + j;
+        tree.validate_no_moved();
     }
 #else
     (void)bp;

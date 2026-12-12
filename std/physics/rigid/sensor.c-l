@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/physics/space/bvh
 #import std/sort
 #import std/bits
 
@@ -196,7 +197,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
 
     B3_ASSERT(startIndex < endIndex);
 
-    b3DynamicTree *trees = world.broadPhase.trees;
+    bvh.Tree *trees = world.broadPhase.trees;
     for (int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex) {
         b3Sensor *sensor = b3Array_Get(world.sensors, sensorIndex);
         b3Shape *sensorShape = b3Array_Get(world.shapes, sensor.shapeId);
@@ -236,11 +237,11 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
         b3AABB queryBounds = sensorShape.aabb;
 
         // Query all trees
-        b3DynamicTree_Query(trees + 0, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
+        bvh.query(trees + 0, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
                              &queryContext);
-        b3DynamicTree_Query(trees + 1, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
+        bvh.query(trees + 1, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
                              &queryContext);
-        b3DynamicTree_Query(trees + 2, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
+        bvh.query(trees + 2, queryBounds, sensorShape.filter.maskBits, false, sensor_query_callback,
                              &queryContext);
 
         // Sort the overlaps to enable finding begin and end events.

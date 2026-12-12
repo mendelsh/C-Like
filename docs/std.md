@@ -31,7 +31,7 @@ All examples build and run (`docs/check.sh`).
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, spheres and boxes that stack, rest, roll, slide and bounce |
-| [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius |
+| [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
 | [`gpu`, `window`, `gfx`, `gltf`](#gpu-window-graphics) | Vulkan compute and drawing, windows, 3D, glTF |
 
 ## list
@@ -255,6 +255,7 @@ Typed memory: counts, not bytes; the type comes from where the result goes
 | `p = mem.grow(p, n)` | realloc (NULL: p unchanged) |
 | `mem.copy(to, from, n)`, `mem.move(...)`, `mem.set_zero(p, n)`, `mem.same(a, b, n)`, `mem.swap(&a, &b)` | |
 | `mem.free(p)` | |
+| `T *p = mem.alloc_aligned(n, align)`, `mem.zero_aligned(n, align)`, `mem.free_aligned(p)` | at a multiple of align bytes (32: AVX, 64: a cache line) |
 | `mem.wipe(p, n)` | zero that the compiler can't drop (secrets) |
 | `T v = mem.load(addr)`, `mem.store(addr, v)` | any address, unaligned too |
 | `alloc_bytes`, `zero_bytes`, `grow_bytes`, `copy_bytes`, `move_bytes`, `set_bytes`, `same_bytes` | untyped |
@@ -775,6 +776,46 @@ int main(void) {
 ```
 ```output
 2 pairs, 2 near (3, 2.5)
+```
+
+Boxes, and a tree of them for things of any size (Box3D's dynamic tree,
+which rigid's broad phase stands on): `space.Box {lo, hi}` (`merge`,
+`contains`, `center`, `extents`, `perimeter`, `enlarge`, `overlap`),
+`space.Ray {origin, translation, max_fraction}`, `space.BoxCast {box,
+translation, max_fraction}`. `#import std/physics/space/bvh`:
+`bvh.Tree t = bvh.create(n)`, `t.add(box, category, data)` (an id),
+`t.move(id, box)`, `t.remove(id)`; `t.query(box, mask, all_bits, fn, ctx)`
+(`fn(id, data, ctx)`: true goes on), `t.ray_cast(&ray, mask, all_bits, fn,
+ctx)` (`fn` returns the ray's new fraction: 0 stops, less clips it),
+`t.box_cast`, `t.query_closest(point, ...)`, `t.rebuild(full)` (a better
+tree after many moves), `t.free()`. A box counts if its category & mask
+isn't 0.
+
+```c
+#include <stdio.h>
+#import std/physics/space
+#import std/physics/space/bvh
+
+bool found(int id, uint64_t data, void *ctx) {
+    printf("box %d (data %d)\n", id, (int)data);
+    (void)ctx;
+    return true;
+}
+
+int main(void) {
+    bvh.Tree t = bvh.create(16);
+    defer t.free();
+    for (int i = 0; i < 5; i++) {
+        float x = 2.0f * (float)i;
+        t.add((space.Box){{x, 0, 0}, {x + 1, 1, 1}}, ~0ull, (uint64_t)(10 * i));
+    }
+    t.query((space.Box){{3.5f, 0, 0}, {6.5f, 1, 1}}, ~0ull, false, found, NULL);
+    return 0;
+}
+```
+```output
+box 2 (data 20)
+box 3 (data 30)
 ```
 
 ## crypto

@@ -14,13 +14,13 @@
 // --- from src/aabb.h: its types, inline functions and macros ---
 
 // Ray cast an AABB. This is a custom function used by height fields.
-bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *maxFraction);
+bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *max_fraction);
 
 // Get the surface area (perimeter)
 inline float b3Perimeter(b3AABB a) {
-    float wx = a.upperBound.x - a.lowerBound.x;
-    float wy = a.upperBound.y - a.lowerBound.y;
-    float wz = a.upperBound.z - a.lowerBound.z;
+    float wx = a.hi.x - a.lo.x;
+    float wy = a.hi.y - a.lo.y;
+    float wz = a.hi.z - a.lo.z;
     return 2.0f * (wx * wz + wy * wx + wz * wy);
 }
 
@@ -28,33 +28,33 @@ inline float b3Perimeter(b3AABB a) {
 /// @return true if the AABB grew
 inline bool b3EnlargeAABB(b3AABB *a, b3AABB b) {
     bool changed = false;
-    if (b.lowerBound.x < a.lowerBound.x) {
-        a.lowerBound.x = b.lowerBound.x;
+    if (b.lo.x < a.lo.x) {
+        a.lo.x = b.lo.x;
         changed = true;
     }
 
-    if (b.lowerBound.y < a.lowerBound.y) {
-        a.lowerBound.y = b.lowerBound.y;
+    if (b.lo.y < a.lo.y) {
+        a.lo.y = b.lo.y;
         changed = true;
     }
 
-    if (b.lowerBound.z < a.lowerBound.z) {
-        a.lowerBound.z = b.lowerBound.z;
+    if (b.lo.z < a.lo.z) {
+        a.lo.z = b.lo.z;
         changed = true;
     }
 
-    if (a.upperBound.x < b.upperBound.x) {
-        a.upperBound.x = b.upperBound.x;
+    if (a.hi.x < b.hi.x) {
+        a.hi.x = b.hi.x;
         changed = true;
     }
 
-    if (a.upperBound.y < b.upperBound.y) {
-        a.upperBound.y = b.upperBound.y;
+    if (a.hi.y < b.hi.y) {
+        a.hi.y = b.hi.y;
         changed = true;
     }
 
-    if (a.upperBound.z < b.upperBound.z) {
-        a.upperBound.z = b.upperBound.z;
+    if (a.hi.z < b.hi.z) {
+        a.hi.z = b.hi.z;
         changed = true;
     }
 
@@ -64,16 +64,16 @@ inline bool b3EnlargeAABB(b3AABB *a, b3AABB b) {
 #if 0
 /// Do a and b overlap
 inline bool b3OverlapAABBs(b3AABB a, b3AABB b) {
-    return !(b.lowerBound.x > a.upperBound.x || b.lowerBound.y > a.upperBound.y || b.lowerBound.z > a.upperBound.z ||
-              a.lowerBound.x > b.upperBound.x || a.lowerBound.y > b.upperBound.y || a.lowerBound.z > b.upperBound.z);
+    return !(b.lo.x > a.hi.x || b.lo.y > a.hi.y || b.lo.z > a.hi.z ||
+              a.lo.x > b.hi.x || a.lo.y > b.hi.y || a.lo.z > b.hi.z);
 }
 #endif
 
 inline b3Vec3 b3FarthestPointOnAABB(b3AABB b, b3Vec3 p) {
     return (b3Vec3){
-        (p.x - b.lowerBound.x) > (b.upperBound.x - p.x) ? b.lowerBound.x : b.upperBound.x,
-        (p.y - b.lowerBound.y) > (b.upperBound.y - p.y) ? b.lowerBound.y : b.upperBound.y,
-        (p.z - b.lowerBound.z) > (b.upperBound.z - p.z) ? b.lowerBound.z : b.upperBound.z,
+        (p.x - b.lo.x) > (b.hi.x - p.x) ? b.lo.x : b.hi.x,
+        (p.y - b.lo.y) > (b.hi.y - p.y) ? b.lo.y : b.hi.y,
+        (p.z - b.lo.z) > (b.hi.z - p.z) ? b.lo.z : b.hi.z,
     };
 }
 
@@ -82,7 +82,7 @@ inline b3Vec3 b3FarthestPointOnAABB(b3AABB b, b3Vec3 p) {
 // Similar to Real-time Collision Detection, p179.
 // todo try
 // https://www.scratchapixel.com/lessons/3d-basic-rendering/minimal-ray-tracer-rendering-simple-shapes/ray-box-intersection.html
-bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *maxFraction) {
+bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *max_fraction) {
     // Ray direction and length
     b3Vec3 d = b3Sub(p2, p1);
     float rayLength = b3Length(d);
@@ -90,10 +90,10 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
     // Handle degenerate ray
     if (rayLength < FLT_EPSILON) {
         // Check if point is inside AABB
-        if (p1.x >= a.lowerBound.x && p1.x <= a.upperBound.x && p1.y >= a.lowerBound.y && p1.y <= a.upperBound.y &&
-             p1.z >= a.lowerBound.z && p1.z <= a.upperBound.z) {
+        if (p1.x >= a.lo.x && p1.x <= a.hi.x && p1.y >= a.lo.y && p1.y <= a.hi.y &&
+             p1.z >= a.lo.z && p1.z <= a.hi.z) {
             *minFraction = 0.0f;
-            *maxFraction = 0.0f;
+            *max_fraction = 0.0f;
             return true;
         }
 
@@ -110,8 +110,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
     {
         float rayComponent = rayDir.x;
         float rayStart = p1.x;
-        float boxMin = a.lowerBound.x;
-        float boxMax = a.upperBound.x;
+        float boxMin = a.lo.x;
+        float boxMax = a.hi.x;
 
         if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
@@ -145,8 +145,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
     {
         float rayComponent = rayDir.y;
         float rayStart = p1.y;
-        float boxMin = a.lowerBound.y;
-        float boxMax = a.upperBound.y;
+        float boxMin = a.lo.y;
+        float boxMax = a.hi.y;
 
         if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
@@ -180,8 +180,8 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
     {
         float rayComponent = rayDir.z;
         float rayStart = p1.z;
-        float boxMin = a.lowerBound.z;
-        float boxMax = a.upperBound.z;
+        float boxMin = a.lo.z;
+        float boxMax = a.hi.z;
 
         if (b3AbsFloat(rayComponent) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
@@ -218,7 +218,7 @@ bool b3RayCastAABB(b3AABB a, b3Vec3 p1, b3Vec3 p2, float *minFraction, float *ma
 
     // Convert distances to fractions
     *minFraction = b3ClampFloat(tMin / rayLength, 0.0f, 1.0f);
-    *maxFraction = b3ClampFloat(tMax / rayLength, 0.0f, 1.0f);
+    *max_fraction = b3ClampFloat(tMax / rayLength, 0.0f, 1.0f);
 
     return true;
 }

@@ -1,0 +1,8 @@
+count 10, bounds x 0..19
+box 4.5..8.2: 3 found, data sum 9
+ray from x 5.5: first box 3
+closest to x 7.4: box 3
+box swept x -3..8: 5 boxes in the way
+after moving 9, removing 0: 4 found, sum 18, count 9
+rebuilt: all 9 found, sum 45, height 4
+category 2, mask 1: 0 found; mask 2: 1 found (data 100)

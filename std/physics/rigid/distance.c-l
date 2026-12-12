@@ -1015,7 +1015,7 @@ b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input) {
                     }
 
                     float fraction = needed > 0.0f ? needed / approach : 0.0f;
-                    if (fraction >= input.maxFraction) {
+                    if (fraction >= input.max_fraction) {
                         // Still no hit because the max fraction is small.
                         return output;
                     }
@@ -1061,7 +1061,7 @@ b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input) {
                         b3Log("t = {%.9f, %.9f, %.9f}", t.x, t.y, t.z);
                     }
 
-                    b3Log("maxFraction = %.9f, canEncroach = %d", input.maxFraction, input.canEncroach);
+                    b3Log("max_fraction = %.9f, canEncroach = %d", input.max_fraction, input.canEncroach);
 
                     // Numerical problem. Likely extreme input.
                     return output;
@@ -1090,7 +1090,7 @@ b3CastOutput b3ShapeCast(const b3ShapeCastPairInput *input) {
 
         // Advance sweep
         alpha += (target - distanceOutput.distance) / denominator;
-        if (alpha >= input.maxFraction) {
+        if (alpha >= input.max_fraction) {
             // Success!
             return output;
         }
@@ -1547,7 +1547,7 @@ b3TOIOutput b3TimeOfImpact(const b3TOIInput *input) {
     b3ShapeProxy proxyB = input.proxyB;
 
     int maxPushBackIterations = proxyA.count + proxyB.count;
-    float tMax = input.maxFraction;
+    float tMax = input.max_fraction;
 
     // Setup target distance and tolerance
     float linearSlop = B3_LINEAR_SLOP;
@@ -1667,7 +1667,7 @@ b3TOIOutput b3TimeOfImpact(const b3TOIInput *input) {
             if (s2 - target > tolerance) {
                 // Success!
                 output.state = b3_toiStateSeparated;
-                output.fraction = input.maxFraction;
+                output.fraction = input.max_fraction;
                 done = true;
                 break;
             }
@@ -1749,7 +1749,7 @@ b3TOIOutput b3TimeOfImpact(const b3TOIInput *input) {
                 B3_VALIDATE(false);
 
                 rootIterationCount = 0;
-                t2 = input.maxFraction;
+                t2 = input.max_fraction;
                 force_fixed_axis(&function, t1);
                 B3_ASSERT(function.type != b3_separationEdges);
             }

@@ -13,8 +13,14 @@
 // For neighbours within one radius: particles that touch, a fluid's
 // (SPH) neighbours, collisions of bodies of about one size. The cell is
 // best about the radius you ask with (a radius several cells wide works,
-// scanning more cells). Bodies of very different sizes, or N-body
-// gravity (every body on every other), want a tree instead (later).
+// scanning more cells). Bodies of very different sizes want a tree:
+// std/physics/space/bvh (a dynamic tree of boxes, Box3D's); N-body
+// gravity (every body on every other) one of its own (later).
+//
+// The folder std/physics/space is one module: space.c-l (the grid),
+// box.c-l (space.Box {lo, hi}, space.Ray, space.BoxCast and their tests,
+// the box SIMD ops). bvh/ is a module of its own: #import
+// std/physics/space/bvh.
 //
 // Cost: build O(n); near: the points in the (2 ceil(r / cell) + 1)^d
 // cells around p; pairs: about n times that. Against every pair (n^2 /

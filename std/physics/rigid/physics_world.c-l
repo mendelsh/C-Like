@@ -7,6 +7,8 @@
 #module rigid
 
 #import c
+#import std/physics/space
+#import std/physics/space/bvh
 #import std/atomic
 #import std/bits
 #import std/map
@@ -32,7 +34,7 @@ b3DeclareArray(b3SolverSet);
 b3DeclareArray(b3Joint);
 b3DeclareArray(b3Contact);
 b3DeclareArray(b3Island);
-b3DeclareArray(b3AABB);
+b3DeclareArrayNative(b3AABB);
 b3DeclareArray(b3Shape);
 b3DeclareArray(b3Sensor);
 b3DeclareArray(b3SensorTaskContext);
@@ -951,7 +953,7 @@ static void collide_task(int startIndex, int endIndex, int workerIndex, void *co
         int shapeIdB = contact.shapeIdB;
 
         // Do proxies still overlap?
-        bool overlap = b3OverlapV(fatAABBs + shapeIdA, fatAABBs + shapeIdB);
+        bool overlap = space.overlap(fatAABBs + shapeIdA, fatAABBs + shapeIdB);
         if (overlap == false) {
             // This contact will be destroyed
             contact.flags |= b3_simDisjoint;
@@ -1407,11 +1409,11 @@ static void end_step(b3World *world) {
         b3AABB worldBounds = {0};
         bool haveBounds = false;
         for (int i = 0; i < b3_bodyTypeCount; ++i) {
-            b3DynamicTree *tree = world.broadPhase.trees + i;
-            if (b3DynamicTree_GetProxyCount(tree) == 0) {
+            bvh.Tree *tree = world.broadPhase.trees + i;
+            if (tree.count() == 0) {
                 continue;
             }
-            b3AABB bounds = b3DynamicTree_GetRootBounds(tree);
+            b3AABB bounds = tree.bounds();
             worldBounds = haveBounds ? b3AABB_Union(worldBounds, bounds) : bounds;
             haveBounds = true;
         }
@@ -1568,8 +1570,8 @@ static b3TaskBatch start_step(b3World *world, b3WorldId worldId, float timeStep,
 
     {
         b3Capacity *cv = &world.maxCapacity;
-        cv.staticShapeCount = b3MaxInt(cv.staticShapeCount, world.broadPhase.trees[b3_staticBody].proxyCount);
-        cv.dynamicShapeCount = b3MaxInt(cv.dynamicShapeCount, world.broadPhase.trees[b3_dynamicBody].proxyCount);
+        cv.staticShapeCount = b3MaxInt(cv.staticShapeCount, world.broadPhase.trees[b3_staticBody].proxy_count);
+        cv.dynamicShapeCount = b3MaxInt(cv.dynamicShapeCount, world.broadPhase.trees[b3_dynamicBody].proxy_count);
 
         int staticBodyCount = b3GetSolverSet(world, b3_staticSet).bodySims.count;
         cv.staticBodyCount = b3MaxInt(cv.staticBodyCount, staticBodyCount);
@@ -1916,7 +1918,7 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
     struct DrawContext drawContext = { world, draw };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3DynamicTree_Query(world.broadPhase.trees + i, draw.drawingBounds, maskBits, false, draw_query_callback, &drawContext);
+        bvh.query(world.broadPhase.trees + i, draw.drawingBounds, maskBits, false, draw_query_callback, &drawContext);
     }
 
     uint32_t wordCount = world.debugBodySet.blockCount;
@@ -2103,8 +2105,8 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
 
                     int shapeCount = 0;
                     b3AABB aabb = {
-                        .lowerBound = { FLT_MAX, FLT_MAX, FLT_MAX },
-                        .upperBound = { -FLT_MAX, -FLT_MAX, -FLT_MAX },
+                        .lo = { FLT_MAX, FLT_MAX, FLT_MAX },
+                        .hi = { -FLT_MAX, -FLT_MAX, -FLT_MAX },
                     };
 
                     for (int b = 0; b < island.bodies.count; ++b) {
@@ -2169,12 +2171,12 @@ b3AABB b3World_GetBounds(b3WorldId worldId) {
     bool haveBounds = false;
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3DynamicTree *tree = world.broadPhase.trees + i;
-        if (b3DynamicTree_GetProxyCount(tree) == 0) {
+        bvh.Tree *tree = world.broadPhase.trees + i;
+        if (tree.count() == 0) {
             continue;
         }
 
-        b3AABB bounds = b3DynamicTree_GetRootBounds(world.broadPhase.trees + i);
+        b3AABB bounds = bvh.bounds(world.broadPhase.trees + i);
 
         if (haveBounds) {
             worldBounds = b3AABB_Union(worldBounds, bounds);
@@ -2803,9 +2805,9 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     }
 
     // broad-phase
-    int staticTreeBytes = b3DynamicTree_GetByteCount(world.broadPhase.trees + b3_staticBody);
-    int kinematicTreeBytes = b3DynamicTree_GetByteCount(world.broadPhase.trees + b3_kinematicBody);
-    int dynamicTreeBytes = b3DynamicTree_GetByteCount(world.broadPhase.trees + b3_dynamicBody);
+    int staticTreeBytes = bvh.byte_count(world.broadPhase.trees + b3_staticBody);
+    int kinematicTreeBytes = bvh.byte_count(world.broadPhase.trees + b3_kinematicBody);
+    int dynamicTreeBytes = bvh.byte_count(world.broadPhase.trees + b3_dynamicBody);
     b3HashSet *pairSet = &world.broadPhase.pairSet;
     int pairSetBytes = b3GetHashSetBytes(pairSet);
     total += (uint64_t)staticTreeBytes + kinematicTreeBytes + dynamicTreeBytes + pairSetBytes;
@@ -2981,12 +2983,12 @@ b3Counters b3World_GetCounters(b3WorldId worldId) {
     s.jointCount = b3GetIdCount(&world.jointIdPool);
     s.islandCount = b3GetIdCount(&world.islandIdPool);
 
-    b3DynamicTree *staticTree = world.broadPhase.trees + b3_staticBody;
-    s.staticTreeHeight = b3DynamicTree_GetHeight(staticTree);
+    bvh.Tree *staticTree = world.broadPhase.trees + b3_staticBody;
+    s.staticTreeHeight = staticTree.height();
 
-    b3DynamicTree *dynamicTree = world.broadPhase.trees + b3_dynamicBody;
-    b3DynamicTree *kinematicTree = world.broadPhase.trees + b3_kinematicBody;
-    s.treeHeight = b3MaxInt(b3DynamicTree_GetHeight(dynamicTree), b3DynamicTree_GetHeight(kinematicTree));
+    bvh.Tree *dynamicTree = world.broadPhase.trees + b3_dynamicBody;
+    bvh.Tree *kinematicTree = world.broadPhase.trees + b3_kinematicBody;
+    s.treeHeight = b3MaxInt(dynamicTree.height(), kinematicTree.height());
 
     s.satCallCount = world.satCallCount;
     s.satCacheHitCount = world.satCacheHitCount;
@@ -3056,8 +3058,8 @@ static bool tree_query_callback(int proxyId, uint64_t userData, void *context) {
     return result;
 }
 
-b3TreeStats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
-    b3TreeStats treeStats = {0};
+bvh.Stats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
+    bvh.Stats treeStats = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidAABB(aabb), treeStats);
 
@@ -3081,11 +3083,11 @@ b3TreeStats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter fi
     WorldQueryContext worldContext = { world, fcn, filter, context };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3TreeStats treeResult =
-            b3DynamicTree_Query(world.broadPhase.trees + i, aabb, filter.maskBits, false, tree_query_callback, &worldContext);
+        bvh.Stats treeResult =
+            bvh.query(world.broadPhase.trees + i, aabb, filter.maskBits, false, tree_query_callback, &worldContext);
 
-        treeStats.nodeVisits += treeResult.nodeVisits;
-        treeStats.leafVisits += treeResult.leafVisits;
+        treeStats.node_visits += treeResult.node_visits;
+        treeStats.leaf_visits += treeResult.leaf_visits;
     }
 
     if (world.recording != NULL) {
@@ -3097,14 +3099,14 @@ b3TreeStats b3World_OverlapAABB(b3WorldId worldId, b3AABB aabb, b3QueryFilter fi
     return treeStats;
 }
 
-b3TreeStats b3World_OverlapAABB_Static(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn,
+bvh.Stats b3World_OverlapAABB_Static(b3WorldId worldId, b3AABB aabb, b3QueryFilter filter, b3OverlapResultFcn *fcn,
                                         void *context) {
-    B3_CHECK_INPUT_RETURN(b3IsValidAABB(aabb), (b3TreeStats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidAABB(aabb), (bvh.Stats){0});
 
     b3World *world = b3GetWorldFromId(worldId);
 
     WorldQueryContext worldContext = { world, fcn, filter, context };
-    return b3DynamicTree_QueryRelaxed(world.broadPhase.trees + b3_staticBody, aabb, filter.maskBits, false,
+    return bvh.query_relaxed(world.broadPhase.trees + b3_staticBody, aabb, filter.maskBits, false,
                                        tree_query_callback, &worldContext);
 }
 
@@ -3147,9 +3149,9 @@ static bool tree_overlap_callback(int proxyId, uint64_t userData, void *context)
     return result;
 }
 
-b3TreeStats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3QueryFilter filter,
+bvh.Stats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3QueryFilter filter,
                                   b3OverlapResultFcn *fcn, void *context) {
-    b3TreeStats treeStats = {0};
+    bvh.Stats treeStats = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), treeStats);
 
@@ -3178,11 +3180,11 @@ b3TreeStats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeP
     };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3TreeStats treeResult = b3DynamicTree_Query(world.broadPhase.trees + i, aabb, filter.maskBits, false,
+        bvh.Stats treeResult = bvh.query(world.broadPhase.trees + i, aabb, filter.maskBits, false,
                                                       tree_overlap_callback, &worldContext);
 
-        treeStats.nodeVisits += treeResult.nodeVisits;
-        treeStats.leafVisits += treeResult.leafVisits;
+        treeStats.node_visits += treeResult.node_visits;
+        treeStats.leaf_visits += treeResult.leaf_visits;
     }
 
     if (world.recording != NULL) {
@@ -3194,9 +3196,9 @@ b3TreeStats b3World_OverlapShape(b3WorldId worldId, b3Pos origin, const b3ShapeP
     return treeStats;
 }
 
-b3TreeStats b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy,
+bvh.Stats b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy,
                                          b3QueryFilter filter, b3OverlapResultFcn *fcn, void *context) {
-    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (bvh.Stats){0});
 
     b3World *world = b3GetWorldFromId(worldId);
 
@@ -3205,7 +3207,7 @@ b3TreeStats b3World_OverlapShape_Static(b3WorldId worldId, b3Pos origin, const b
         world, fcn, filter, *proxy, origin, context,
     };
 
-    return b3DynamicTree_QueryRelaxed(world.broadPhase.trees + b3_staticBody, aabb, filter.maskBits, false,
+    return bvh.query_relaxed(world.broadPhase.trees + b3_staticBody, aabb, filter.maskBits, false,
                                        tree_overlap_callback, &worldContext);
 }
 
@@ -3277,8 +3279,8 @@ void b3World_CollideMover(b3WorldId worldId, b3Pos origin, const b3Capsule *move
     b3Vec3 r = { mover.radius, mover.radius, mover.radius };
 
     b3AABB relBox;
-    relBox.lowerBound = b3Sub(b3Min(mover.center1, mover.center2), r);
-    relBox.upperBound = b3Add(b3Max(mover.center1, mover.center2), r);
+    relBox.lo = b3Sub(b3Min(mover.center1, mover.center2), r);
+    relBox.hi = b3Add(b3Max(mover.center1, mover.center2), r);
     b3AABB aabb = b3OffsetAABB(relBox, origin);
 
     WorldMoverContext worldContext = {
@@ -3286,7 +3288,7 @@ void b3World_CollideMover(b3WorldId worldId, b3Pos origin, const b3Capsule *move
     };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3DynamicTree_Query(world.broadPhase.trees + i, aabb, filter.maskBits, false, tree_collide_callback, &worldContext);
+        bvh.query(world.broadPhase.trees + i, aabb, filter.maskBits, false, tree_collide_callback, &worldContext);
     }
 
     if (world.recording != NULL) {
@@ -3316,7 +3318,7 @@ static float ray_cast_callback(const b3RayCastInput *input, int proxyId, uint64_
     b3QueryFilter queryFilter = worldContext.filter;
 
     if (b3ShouldQueryCollide(&shapeFilter, &queryFilter) == false) {
-        return input.maxFraction;
+        return input.max_fraction;
     }
 
     b3Body *body = b3Array_Get(world.bodies, shape.bodyId);
@@ -3328,7 +3330,7 @@ static float ray_cast_callback(const b3RayCastInput *input, int proxyId, uint64_
     b3CastOutput output = b3RayCastShape(shape, transform, &localInput);
 
     if (output.hit) {
-        B3_ASSERT(output.fraction <= input.maxFraction);
+        B3_ASSERT(output.fraction <= input.max_fraction);
 
         b3ShapeId id = { shapeId + 1, world.worldId, shape.generation };
         b3Pos point = b3OffsetPos(worldContext.origin, output.point);
@@ -3348,12 +3350,12 @@ static float ray_cast_callback(const b3RayCastInput *input, int proxyId, uint64_
         return fraction;
     }
 
-    return input.maxFraction;
+    return input.max_fraction;
 }
 
-b3TreeStats b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter, b3CastResultFcn *fcn,
+bvh.Stats b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter, b3CastResultFcn *fcn,
                              void *context) {
-    b3TreeStats treeStats = {0};
+    bvh.Stats treeStats = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), treeStats);
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), treeStats);
@@ -3383,16 +3385,16 @@ b3TreeStats b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation,
     WorldRayCastContext worldContext = { world, fcn, filter, 1.0f, origin, context };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3TreeStats treeResult =
-            b3DynamicTree_RayCast(world.broadPhase.trees + i, &input, filter.maskBits, false, ray_cast_callback, &worldContext);
-        treeStats.nodeVisits += treeResult.nodeVisits;
-        treeStats.leafVisits += treeResult.leafVisits;
+        bvh.Stats treeResult =
+            bvh.ray_cast(world.broadPhase.trees + i, &input, filter.maskBits, false, ray_cast_callback, &worldContext);
+        treeStats.node_visits += treeResult.node_visits;
+        treeStats.leaf_visits += treeResult.leaf_visits;
 
         if (worldContext.fraction == 0.0f) {
             break;
         }
 
-        input.maxFraction = worldContext.fraction;
+        input.max_fraction = worldContext.fraction;
     }
 
     if (world.recording != NULL) {
@@ -3404,17 +3406,17 @@ b3TreeStats b3World_CastRay(b3WorldId worldId, b3Pos origin, b3Vec3 translation,
     return treeStats;
 }
 
-b3TreeStats b3World_CastRay_Static(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
+bvh.Stats b3World_CastRay_Static(b3WorldId worldId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
                                     b3CastResultFcn *fcn, void *context) {
-    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
-    B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (b3TreeStats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (bvh.Stats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (bvh.Stats){0});
 
     b3World *world = b3GetWorldFromId(worldId);
 
     b3RayCastInput input = { b3ToVec3(origin), translation, 1.0f };
     WorldRayCastContext worldContext = { world, fcn, filter, 1.0f, origin, context };
 
-    return b3DynamicTree_RayCastRelaxed(world.broadPhase.trees + b3_staticBody, &input, filter.maskBits, false,
+    return bvh.ray_cast_relaxed(world.broadPhase.trees + b3_staticBody, &input, filter.maskBits, false,
                                          ray_cast_callback, &worldContext);
 }
 
@@ -3462,16 +3464,16 @@ b3RayResult b3World_CastRayClosest(b3WorldId worldId, b3Pos origin, b3Vec3 trans
     };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3TreeStats treeResult =
-            b3DynamicTree_RayCast(world.broadPhase.trees + i, &input, filter.maskBits, false, ray_cast_callback, &worldContext);
-        result.nodeVisits += treeResult.nodeVisits;
-        result.leafVisits += treeResult.leafVisits;
+        bvh.Stats treeResult =
+            bvh.ray_cast(world.broadPhase.trees + i, &input, filter.maskBits, false, ray_cast_callback, &worldContext);
+        result.node_visits += treeResult.node_visits;
+        result.leaf_visits += treeResult.leaf_visits;
 
         if (worldContext.fraction == 0.0f) {
             break;
         }
 
-        input.maxFraction = worldContext.fraction;
+        input.max_fraction = worldContext.fraction;
     }
 
     // Closed query, no user callback: record the inputs and the single result for the replay compare.
@@ -3512,13 +3514,13 @@ static float shape_cast_callback(const b3BoxCastInput *input, int proxyId, uint6
     b3QueryFilter queryFilter = worldContext.filter;
 
     if (b3ShouldQueryCollide(&shapeFilter, &queryFilter) == false) {
-        return input.maxFraction;
+        return input.max_fraction;
     }
 
     // Rebuild from the origin relative input, taking only the advancing fraction from the tree.
     // The tree box is world float and would lose the cast far from the origin.
     b3ShapeCastInput localInput = worldContext.input;
-    localInput.maxFraction = input.maxFraction;
+    localInput.max_fraction = input.max_fraction;
 
     // Re-center on the query origin so the per-shape cast stays in float precision far from the origin
     b3Body *body = b3Array_Get(world.bodies, shape.bodyId);
@@ -3544,12 +3546,12 @@ static float shape_cast_callback(const b3BoxCastInput *input, int proxyId, uint6
         return fraction;
     }
 
-    return input.maxFraction;
+    return input.max_fraction;
 }
 
-b3TreeStats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
+bvh.Stats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
                                b3QueryFilter filter, b3CastResultFcn *fcn, void *context) {
-    b3TreeStats treeStats = {0};
+    bvh.Stats treeStats = {0};
 
     B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), treeStats);
     B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), treeStats);
@@ -3581,7 +3583,7 @@ b3TreeStats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProx
     worldContext.origin = origin;
     worldContext.input.proxy = *proxy;
     worldContext.input.translation = translation;
-    worldContext.input.maxFraction = 1.0f;
+    worldContext.input.max_fraction = 1.0f;
     worldContext.input.canEncroach = false;
     worldContext.userContext = context;
 
@@ -3592,16 +3594,16 @@ b3TreeStats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProx
     b3BoxCastInput treeInput = { b3OffsetAABB(localBox, origin), translation, 1.0f };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3TreeStats treeResult = b3DynamicTree_BoxCast(world.broadPhase.trees + i, &treeInput, filter.maskBits, false,
+        bvh.Stats treeResult = bvh.box_cast(world.broadPhase.trees + i, &treeInput, filter.maskBits, false,
                                                         shape_cast_callback, &worldContext);
-        treeStats.nodeVisits += treeResult.nodeVisits;
-        treeStats.leafVisits += treeResult.leafVisits;
+        treeStats.node_visits += treeResult.node_visits;
+        treeStats.leaf_visits += treeResult.leaf_visits;
 
         if (worldContext.fraction == 0.0f) {
             break;
         }
 
-        treeInput.maxFraction = worldContext.fraction;
+        treeInput.max_fraction = worldContext.fraction;
     }
 
     if (world.recording != NULL) {
@@ -3613,10 +3615,10 @@ b3TreeStats b3World_CastShape(b3WorldId worldId, b3Pos origin, const b3ShapeProx
     return treeStats;
 }
 
-b3TreeStats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
+bvh.Stats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
                                       b3QueryFilter filter, b3CastResultFcn *fcn, void *context) {
-    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (b3TreeStats){0});
-    B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (b3TreeStats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidPosition(origin), (bvh.Stats){0});
+    B3_CHECK_INPUT_RETURN(b3IsValidVec3(translation), (bvh.Stats){0});
 
     b3World *world = b3GetWorldFromId(worldId);
 
@@ -3628,14 +3630,14 @@ b3TreeStats b3World_CastShape_Static(b3WorldId worldId, b3Pos origin, const b3Sh
     worldContext.origin = origin;
     worldContext.input.proxy = *proxy;
     worldContext.input.translation = translation;
-    worldContext.input.maxFraction = 1.0f;
+    worldContext.input.max_fraction = 1.0f;
     worldContext.input.canEncroach = false;
     worldContext.userContext = context;
 
     b3AABB localBox = b3MakeAABB(proxy.points, proxy.count, proxy.radius);
     b3BoxCastInput treeInput = { b3OffsetAABB(localBox, origin), translation, 1.0f };
 
-    return b3DynamicTree_BoxCastRelaxed(world.broadPhase.trees + b3_staticBody, &treeInput, filter.maskBits, false,
+    return bvh.box_cast_relaxed(world.broadPhase.trees + b3_staticBody, &treeInput, filter.maskBits, false,
                                          shape_cast_callback, &worldContext);
 }
 
@@ -3675,7 +3677,7 @@ static float mover_cast_callback(const b3BoxCastInput *input, int proxyId, uint6
 
     // Rebuild from the origin relative input, taking only the advancing fraction from the tree
     b3ShapeCastInput localInput = worldContext.input;
-    localInput.maxFraction = input.maxFraction;
+    localInput.max_fraction = input.max_fraction;
 
     // Re-center on the query origin so the per-shape cast stays in float precision far from the origin
     b3Body *body = b3Array_Get(world.bodies, shape.bodyId);
@@ -3728,7 +3730,7 @@ float b3World_CastMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover,
     };
     worldContext.input.proxy = (b3ShapeProxy){ &mover.center1, 2, mover.radius };
     worldContext.input.translation = translation;
-    worldContext.input.maxFraction = 1.0f;
+    worldContext.input.max_fraction = 1.0f;
     worldContext.input.canEncroach = mover.radius > 0.0f;
 
     // Bound the capsule in origin relative space then lift to a conservative world float box
@@ -3736,14 +3738,14 @@ float b3World_CastMover(b3WorldId worldId, b3Pos origin, const b3Capsule *mover,
     b3BoxCastInput treeInput = { b3OffsetAABB(b3MakeAABB(centers, 2, mover.radius), origin), translation, 1.0f };
 
     for (int i = 0; i < b3_bodyTypeCount; ++i) {
-        b3DynamicTree_BoxCast(world.broadPhase.trees + i, &treeInput, filter.maskBits, false, mover_cast_callback,
+        bvh.box_cast(world.broadPhase.trees + i, &treeInput, filter.maskBits, false, mover_cast_callback,
                                &worldContext);
 
         if (worldContext.fraction == 0.0f) {
             break;
         }
 
-        treeInput.maxFraction = worldContext.fraction;
+        treeInput.max_fraction = worldContext.fraction;
     }
 
     if (world.recording != NULL) {
@@ -3905,7 +3907,7 @@ void b3World_Explode(b3WorldId worldId, const b3ExplosionDef *explosionDef) {
     b3AABB localBox = { { -extent, -extent, -extent }, { extent, extent, extent } };
     b3AABB aabb = b3OffsetAABB(localBox, position);
 
-    b3DynamicTree_Query(world.broadPhase.trees + b3_dynamicBody, aabb, maskBits, false, explosion_callback, &explosionContext);
+    bvh.query(world.broadPhase.trees + b3_dynamicBody, aabb, maskBits, false, explosion_callback, &explosionContext);
 
 }
 
@@ -3917,8 +3919,8 @@ void b3World_RebuildStaticTree(b3WorldId worldId) {
 
     B3_REC(world, WorldRebuildStaticTree, worldId);
 
-    b3DynamicTree *staticTree = world.broadPhase.trees + b3_staticBody;
-    b3DynamicTree_Rebuild(staticTree, true);
+    bvh.Tree *staticTree = world.broadPhase.trees + b3_staticBody;
+    staticTree.rebuild(true);
 }
 
 void b3World_EnableSpeculative(b3WorldId worldId, bool flag) {

@@ -1,0 +1,100 @@
+// std/physics/space/bvh: a dynamic tree of boxes. A row of 10 unit boxes
+// along x (box i from x = 2i to 2i + 1), asked by box, ray, nearest point,
+// moving box; then moved, removed, rebuilt.
+#include <stdio.h>
+#import std/vec
+#import std/physics/space
+#import std/physics/space/bvh
+
+struct Found {
+    int n;
+    uint64_t sum;                            // of the user data found
+};
+
+bool found(int id, uint64_t data, void *ctx) {
+    Found *f = ctx;
+    (void)id;
+    f.n += 1;
+    f.sum += data;
+    return true;
+}
+
+// The ray stops at the first box it reaches: its fraction there.
+float hit(const space.Ray *ray, int id, uint64_t data, void *ctx) {
+    (void)id;
+    float x = 2.0f * (float)data;           // the box's near side
+    float t = (x - ray.origin.x) / ray.translation.x;
+    if (t < 0 || t > ray.max_fraction) return ray.max_fraction;
+    *(uint64_t *)ctx = data;
+    return t;                                // clip the ray here
+}
+
+// The squared distance from (7.4, 0.5, 0.5) to box `data`'s center.
+float closest(float best, int id, uint64_t data, void *ctx) {
+    (void)id;
+    float dx = 2.0f * (float)data + 0.5f - 7.4f;
+    float d = dx * dx;
+    if (d < best) *(uint64_t *)ctx = data;
+    return d < best ? d : best;
+}
+
+float swept(const space.BoxCast *cast, int id, uint64_t data, void *ctx) {
+    (void)id;
+    (void)data;
+    *(int *)ctx += 1;
+    return cast.max_fraction;               // go on: count every box in the way
+}
+
+space.Box unit_at(float x) {
+    return (space.Box){{x, 0, 0}, {x + 1, 1, 1}};
+}
+
+int main(void) {
+    bvh.Tree t = bvh.create(4);
+    defer t.free();
+    int ids[10];
+    for (int i = 0; i < 10; i++) ids[i] = t.add(unit_at(2.0f * (float)i), ~0ull, (uint64_t)i);
+    t.validate();
+    printf("count %d, bounds x %g..%g\n", t.count(), t.bounds().lo.x, t.bounds().hi.x);
+
+    Found f = {0};
+    t.query((space.Box){{4.5f, 0.2f, 0.2f}, {8.2f, 0.8f, 0.8f}}, ~0ull, false, found, &f);
+    printf("box 4.5..8.2: %d found, data sum %d\n", f.n, (int)f.sum);   // boxes 2, 3, 4
+
+    uint64_t first = 99;
+    space.Ray ray = {{5.5f, 0.5f, 0.5f}, {20, 0, 0}, 1};
+    t.ray_cast(&ray, ~0ull, false, hit, &first);
+    printf("ray from x 5.5: first box %d\n", (int)first);               // 3 (x 6)
+
+    uint64_t near = 99;
+    float best = 1e30f;
+    t.query_closest((vec.vec3){7.4f, 0.5f, 0.5f}, ~0ull, false, closest, &near, &best);
+    printf("closest to x 7.4: box %d\n", (int)near);                   // 3 (center 6.5; 4: 8.5)
+
+    int in_way = 0;
+    space.BoxCast cast = {unit_at(-3), {10, 0, 0}, 1};               // sweeps x -3..8
+    t.box_cast(&cast, ~0ull, false, swept, &in_way);
+    printf("box swept x -3..8: %d boxes in the way\n", in_way);         // 0, 1, 2, 3, 4
+
+    t.move(ids[9], unit_at(5.0f));                                     // box 9 to x 5..6 (between 2 and 3)
+    t.remove(ids[0]);
+    t.validate();
+    f = (Found){0};
+    t.query((space.Box){{4.5f, 0.2f, 0.2f}, {8.2f, 0.8f, 0.8f}}, ~0ull, false, found, &f);
+    printf("after moving 9, removing 0: %d found, sum %d, count %d\n", f.n, (int)f.sum, t.count());
+
+    t.rebuild(true);
+    t.validate();
+    f = (Found){0};
+    t.query((space.Box){{-100, -100, -100}, {100, 100, 100}}, ~0ull, false, found, &f);
+    printf("rebuilt: all %d found, sum %d, height %d\n", f.n, (int)f.sum, t.height());
+
+    // category bits: a query sees only boxes whose category & mask != 0
+    int odd = t.add(unit_at(30), 2, 100);
+    f = (Found){0};
+    t.query((space.Box){{29, 0, 0}, {32, 1, 1}}, 1, false, found, &f);
+    printf("category 2, mask 1: %d found; ", f.n);
+    t.query((space.Box){{29, 0, 0}, {32, 1, 1}}, 2, false, found, &f);
+    printf("mask 2: %d found (data %d)\n", f.n, (int)t.user_data(odd));
+    return 0;
+}

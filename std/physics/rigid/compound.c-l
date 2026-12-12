@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/physics/space
+#import std/physics/space/bvh
 #import std/map
 #import std/physics/rigid/b3heap
 
@@ -15,16 +17,16 @@
 
 // --- from src/compound.h: its types, inline functions and macros ---
 
-inline b3TreeView b3GetCompoundTreeView(const b3CompoundData *compound) {
-    b3TreeView view = {
-        .nodes = (const b3TreeNode *)((intptr_t)compound + compound.nodeOffset),
+inline bvh.View b3GetCompoundTreeView(const b3CompoundData *compound) {
+    bvh.View view = {
+        .nodes = (const bvh.Node *)((intptr_t)compound + compound.nodeOffset),
         .proxies = NULL,
     };
     return view;
 }
 
 b3TOIOutput b3CompoundTimeOfImpact(const b3CompoundData *compound, b3Transform transform, const b3ShapeProxy *proxy,
-                                    const b3Sweep *sweep, float maxFraction);
+                                    const b3Sweep *sweep, float max_fraction);
 
 // Transforms a sweep for a compound child shape
 b3Sweep b3MakeCompoundChildSweep(b3Transform compoundTransform, b3Transform childTransform);
@@ -257,7 +259,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         return NULL;
     }
 
-    b3DynamicTree tree = b3DynamicTree_Create(shapeCount);
+    bvh.Tree tree = bvh.create(shapeCount);
 
     int childIndex = 0;
 
@@ -302,7 +304,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         }
 
         b3AABB aabb = b3ComputeCapsuleAABB(&capsuleDef.capsule, b3Transform_identity);
-        b3DynamicTree_CreateProxy(&tree, aabb, ~0ull, childIndex);
+        tree.add(aabb, ~0ull, childIndex);
         childIndex += 1;
     }
 
@@ -317,7 +319,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
             const b3CompoundHullDef *hullDef = def.hulls + i;
             const b3HullData *hull = hullDef.hull;
             b3AABB aabb = b3ComputeHullAABB(hull, hullDef.transform);
-            b3DynamicTree_CreateProxy(&tree, aabb, ~0ull, childIndex);
+            tree.add(aabb, ~0ull, childIndex);
             childIndex += 1;
 
             // Look for an existing material.
@@ -362,7 +364,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
 
             const b3MeshData *meshData = meshDef.meshData;
             b3AABB aabb = b3ComputeMeshAABB(meshData, meshDef.transform, meshDef.scale);
-            b3DynamicTree_CreateProxy(&tree, aabb, ~0ull, childIndex);
+            tree.add(aabb, ~0ull, childIndex);
             childIndex += 1;
 
             // No effort to share mesh materials. It would be easier to do if the number of materials was limited.
@@ -424,20 +426,20 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
         }
 
         b3AABB aabb = b3ComputeSphereAABB(&sphereDef.sphere, b3Transform_identity);
-        b3DynamicTree_CreateProxy(&tree, aabb, ~0ull, childIndex);
+        tree.add(aabb, ~0ull, childIndex);
         childIndex += 1;
     }
 
     B3_ASSERT(materialCount <= materialCapacity);
     B3_ASSERT(materialCount <= UINT16_MAX);
-    B3_ASSERT(tree.proxyCount > 0);
+    B3_ASSERT(tree.proxy_count > 0);
 
-    b3DynamicTree_Rebuild(&tree, true);
+    tree.rebuild(true);
 
     // Tree nodes. The rebuild is dense, so only the live nodes travel.
     size_t byteCount = b3AlignUp8(sizeof(b3CompoundData));
     int nodeOffset = (int)byteCount;
-    byteCount += b3AlignUp8(tree.nodeEnd * sizeof(b3TreeNode));
+    byteCount += b3AlignUp8(tree.node_end * sizeof(bvh.Node));
     int materialOffset = (int)byteCount;
     byteCount += b3AlignUp8(materialCount * sizeof(b3SurfaceMaterial));
     int capsuleOffset = (int)byteCount;
@@ -485,9 +487,9 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     compound.version = B3_COMPOUND_VERSION;
     compound.byteCount = (int)byteCount;
     compound.nodeOffset = nodeOffset;
-    compound.bounds = b3DynamicTree_GetRootBounds(&tree);
-    compound.treeHeight = b3DynamicTree_GetHeight(&tree);
-    compound.nodeCount = tree.nodeEnd;
+    compound.bounds = tree.bounds();
+    compound.treeHeight = tree.height();
+    compound.nodeCount = tree.node_end;
     compound.materialOffset = materialOffset;
     compound.materialCount = materialCount;
     compound.capsuleOffset = capsuleOffset;
@@ -500,8 +502,8 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     compound.sphereCount = sphereCount;
 
     // Tree nodes
-    b3TreeNode *nodes = (b3TreeNode *)((intptr_t)compound + nodeOffset);
-    memcpy(nodes, tree.nodes, tree.nodeEnd * sizeof(b3TreeNode));
+    bvh.Node *nodes = (bvh.Node *)((intptr_t)compound + nodeOffset);
+    memcpy(nodes, tree.nodes, tree.node_end * sizeof(bvh.Node));
 
     // Materials
     B3_ASSERT(materialCount > 0);
@@ -583,7 +585,7 @@ b3CompoundData *b3CreateCompound(const b3CompoundDef *def) {
     b3Free(sphereInstances, sphereCount * sizeof(b3CompoundSphere));
     b3Free(materials, materialCapacity * sizeof(b3SurfaceMaterial));
     b3Free(meshMaterialStaging, meshMaterialTotal * sizeof(uint16_t));
-    b3DynamicTree_Destroy(&tree);
+    tree.free();
 
     return compound;
 }
@@ -614,7 +616,7 @@ const b3CompoundData *b3ValidateCompound(const uint8_t *bytes, int byteCount) {
         return NULL;
     }
 
-    int64_t nodeEnd = (int64_t)compound.nodeOffset + (int64_t)compound.nodeCount * (int64_t)sizeof(b3TreeNode);
+    int64_t nodeEnd = (int64_t)compound.nodeOffset + (int64_t)compound.nodeCount * (int64_t)sizeof(bvh.Node);
     if (nodeEnd > byteCount) {
         return NULL;
     }
@@ -690,8 +692,8 @@ bool b3OverlapCompound(const b3CompoundData *shape, b3Transform shapeTransform, 
     b3AABB aabb = b3ComputeProxyAABB(&context.proxy);
 
     // This query must be in the compound frame.
-    b3TreeView view = b3GetCompoundTreeView(shape);
-    (void)b3TreeView_Query(&view, aabb, ~0ull, false, compound_overlap_callback, &context);
+    bvh.View view = b3GetCompoundTreeView(shape);
+    (void)view.view_query(aabb, ~0ull, false, compound_overlap_callback, &context);
 
     return context.overlap;
 }
@@ -756,7 +758,7 @@ static float compound_ray_cast_callback(const b3RayCastInput *input, int proxyId
         return output.fraction;
     }
 
-    return input.maxFraction;
+    return input.max_fraction;
 }
 
 b3CastOutput b3RayCastCompound(const b3CompoundData *shape, const b3RayCastInput *input) {
@@ -766,8 +768,8 @@ b3CastOutput b3RayCastCompound(const b3CompoundData *shape, const b3RayCastInput
         .compound = shape,
         .output = &result,
     };
-    b3TreeView view = b3GetCompoundTreeView(shape);
-    (void)b3TreeView_RayCast(&view, input, ~0ull, false, compound_ray_cast_callback, &context);
+    bvh.View view = b3GetCompoundTreeView(shape);
+    (void)view.view_ray_cast(input, ~0ull, false, compound_ray_cast_callback, &context);
     return result;
 }
 
@@ -787,7 +789,7 @@ static float compound_shape_cast_callback(const b3BoxCastInput *input, int proxy
     b3Vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
     localInput.proxy = b3MakeLocalProxy(&shapeInput.proxy, child.transform, localPoints);
     localInput.translation = b3InvRotateVector(child.transform.q, shapeInput.translation);
-    localInput.maxFraction = input.maxFraction;
+    localInput.max_fraction = input.max_fraction;
     localInput.canEncroach = shapeInput.canEncroach;
 
     b3CastOutput output = {0};
@@ -828,7 +830,7 @@ static float compound_shape_cast_callback(const b3BoxCastInput *input, int proxy
         return output.fraction;
     }
 
-    return input.maxFraction;
+    return input.max_fraction;
 }
 
 b3CastOutput b3ShapeCastCompound(const b3CompoundData *shape, const b3ShapeCastInput *input) {
@@ -846,9 +848,9 @@ b3CastOutput b3ShapeCastCompound(const b3CompoundData *shape, const b3ShapeCastI
 
     // The compound tree is in the compound local frame, so the proxy box needs no origin offset
     b3AABB box = b3MakeAABB(input.proxy.points, input.proxy.count, input.proxy.radius);
-    b3BoxCastInput treeInput = { box, input.translation, input.maxFraction };
-    b3TreeView view = b3GetCompoundTreeView(shape);
-    (void)b3TreeView_BoxCast(&view, &treeInput, ~0ull, false, compound_shape_cast_callback, &context);
+    b3BoxCastInput treeInput = { box, input.translation, input.max_fraction };
+    bvh.View view = b3GetCompoundTreeView(shape);
+    (void)view.view_box_cast(&treeInput, ~0ull, false, compound_shape_cast_callback, &context);
     return result;
 }
 
@@ -871,8 +873,8 @@ void b3QueryCompound(const b3CompoundData *compound, b3AABB aabb, b3CompoundQuer
         .userContext = context,
     };
 
-    b3TreeView view = b3GetCompoundTreeView(compound);
-    b3TreeView_Query(&view, aabb, B3_DEFAULT_MASK_BITS, false, tree_query_callback_fcn, &compoundContext);
+    bvh.View view = b3GetCompoundTreeView(compound);
+    view.view_query(aabb, B3_DEFAULT_MASK_BITS, false, tree_query_callback_fcn, &compoundContext);
 }
 
 // (Box3D's #if 0 b3CompoundTimeOfImpact draft is left out: shape.c-l has the live one.)
@@ -964,14 +966,14 @@ int b3CollideMoverAndCompound(b3PlaneResult *planes, int capacity, const b3Compo
     };
 
     b3AABB aabb;
-    aabb.lowerBound = b3Min(mover.center1, mover.center2);
-    aabb.upperBound = b3Max(mover.center1, mover.center2);
+    aabb.lo = b3Min(mover.center1, mover.center2);
+    aabb.hi = b3Max(mover.center1, mover.center2);
     b3Vec3 r = { mover.radius, mover.radius, mover.radius };
-    aabb.lowerBound = b3Sub(aabb.lowerBound, r);
-    aabb.upperBound = b3Add(aabb.upperBound, r);
+    aabb.lo = b3Sub(aabb.lo, r);
+    aabb.hi = b3Add(aabb.hi, r);
 
-    b3TreeView view = b3GetCompoundTreeView(shape);
-    (void)b3TreeView_Query(&view, aabb, ~0ull, false, compound_mover_callback, &context);
+    bvh.View view = b3GetCompoundTreeView(shape);
+    (void)view.view_query(aabb, ~0ull, false, compound_mover_callback, &context);
 
     return context.planeCount;
 }

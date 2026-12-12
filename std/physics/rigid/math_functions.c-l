@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/physics/space
 #import std/vec
 
 
@@ -87,10 +88,8 @@ typedef b3Transform b3WorldTransform;
 typedef vec.mat3 b3Matrix3;
 
 /// Axis aligned bounding box.
-typedef struct b3AABB {
-    b3Vec3 lowerBound;
-    b3Vec3 upperBound;
-} b3AABB;
+// (std/physics/space: lo, hi)
+typedef space.Box b3AABB;
 
 /// A plane.
 /// separation = dot(normal, point) - offset
@@ -695,12 +694,12 @@ inline b3WorldTransform b3MakeWorldTransform(b3Transform t) {
 /// In single precision mode the the rounding is a no-op.
 inline b3AABB b3OffsetAABB(b3AABB localBox, b3Pos origin) {
     b3AABB out;
-    out.lowerBound.x = b3RoundDownFloat(origin.x + localBox.lowerBound.x);
-    out.lowerBound.y = b3RoundDownFloat(origin.y + localBox.lowerBound.y);
-    out.lowerBound.z = b3RoundDownFloat(origin.z + localBox.lowerBound.z);
-    out.upperBound.x = b3RoundUpFloat(origin.x + localBox.upperBound.x);
-    out.upperBound.y = b3RoundUpFloat(origin.y + localBox.upperBound.y);
-    out.upperBound.z = b3RoundUpFloat(origin.z + localBox.upperBound.z);
+    out.lo.x = b3RoundDownFloat(origin.x + localBox.lo.x);
+    out.lo.y = b3RoundDownFloat(origin.y + localBox.lo.y);
+    out.lo.z = b3RoundDownFloat(origin.z + localBox.lo.z);
+    out.hi.x = b3RoundUpFloat(origin.x + localBox.hi.x);
+    out.hi.y = b3RoundUpFloat(origin.y + localBox.hi.y);
+    out.hi.z = b3RoundUpFloat(origin.z + localBox.hi.z);
     return out;
 }
 
@@ -871,24 +870,24 @@ inline b3AABB b3MakeAABB(const b3Vec3 *points, int count, float radius) {
     B3_ASSERT(count > 0);
     b3AABB a = { points[0], points[0] };
     for (int i = 1; i < count; ++i) {
-        a.lowerBound = b3Min(a.lowerBound, points[i]);
-        a.upperBound = b3Max(a.upperBound, points[i]);
+        a.lo = b3Min(a.lo, points[i]);
+        a.hi = b3Max(a.hi, points[i]);
     }
 
     b3Vec3 r = { radius, radius, radius };
-    a.lowerBound = b3Sub(a.lowerBound, r);
-    a.upperBound = b3Add(a.upperBound, r);
+    a.lo = b3Sub(a.lo, r);
+    a.hi = b3Add(a.hi, r);
 
     return a;
 }
 
 /// Does a fully contain b?
 inline bool b3AABB_Contains(b3AABB a, b3AABB b) {
-    if (a.lowerBound.x > b.lowerBound.x || b.upperBound.x > a.upperBound.x)
+    if (a.lo.x > b.lo.x || b.hi.x > a.hi.x)
         return false;
-    if (a.lowerBound.y > b.lowerBound.y || b.upperBound.y > a.upperBound.y)
+    if (a.lo.y > b.lo.y || b.hi.y > a.hi.y)
         return false;
-    if (a.lowerBound.z > b.lowerBound.z || b.upperBound.z > a.upperBound.z)
+    if (a.lo.z > b.lo.z || b.hi.z > a.hi.z)
         return false;
 
     return true;
@@ -896,25 +895,25 @@ inline bool b3AABB_Contains(b3AABB a, b3AABB b) {
 
 /// Get the surface area of an axis-aligned bounding box.
 inline float b3AABB_Area(b3AABB a) {
-    b3Vec3 delta = b3Sub(a.upperBound, a.lowerBound);
+    b3Vec3 delta = b3Sub(a.hi, a.lo);
     return 2.0f * (delta.x * delta.y + delta.y * delta.z + delta.z * delta.x);
 }
 
 /// Get the center of an axis-aligned bounding box.
 inline b3Vec3 b3AABB_Center(b3AABB a) {
-    return b3MulSV(0.5f, b3Add(a.upperBound, a.lowerBound));
+    return b3MulSV(0.5f, b3Add(a.hi, a.lo));
 }
 
 /// Get the extents (half-widths) of an axis-aligned bounding box.
 inline b3Vec3 b3AABB_Extents(b3AABB a) {
-    return b3MulSV(0.5f, b3Sub(a.upperBound, a.lowerBound));
+    return b3MulSV(0.5f, b3Sub(a.hi, a.lo));
 }
 
 /// Get the union of two axis-aligned bounding boxes.
 inline b3AABB b3AABB_Union(b3AABB a, b3AABB b) {
     b3AABB out;
-    out.lowerBound = b3Min(a.lowerBound, b.lowerBound);
-    out.upperBound = b3Max(a.upperBound, b.upperBound);
+    out.lo = b3Min(a.lo, b.lo);
+    out.hi = b3Max(a.hi, b.hi);
     return out;
 }
 
@@ -923,19 +922,19 @@ inline b3AABB b3AABB_Inflate(b3AABB a, float extension) {
     b3Vec3 radius = { extension, extension, extension };
 
     b3AABB out;
-    out.lowerBound = b3Sub(a.lowerBound, radius);
-    out.upperBound = b3Add(a.upperBound, radius);
+    out.lo = b3Sub(a.lo, radius);
+    out.hi = b3Add(a.hi, radius);
     return out;
 }
 
 /// Do two axis-aligned boxes overlap?
 inline bool b3AABB_Overlaps(b3AABB a, b3AABB b) {
     // No intersection if separated along one axis
-    if (a.upperBound.x < b.lowerBound.x || a.lowerBound.x > b.upperBound.x)
+    if (a.hi.x < b.lo.x || a.lo.x > b.hi.x)
         return false;
-    if (a.upperBound.y < b.lowerBound.y || a.lowerBound.y > b.upperBound.y)
+    if (a.hi.y < b.lo.y || a.lo.y > b.hi.y)
         return false;
-    if (a.upperBound.z < b.lowerBound.z || a.lowerBound.z > b.upperBound.z)
+    if (a.hi.z < b.lo.z || a.lo.z > b.hi.z)
         return false;
 
     // Overlapping on all axis means bounds are intersecting
@@ -955,7 +954,7 @@ inline b3AABB b3AABB_Transform(b3Transform transform, b3AABB a) {
 
 /// Get the closest point on an axis-aligned bounding box.
 inline b3Vec3 b3ClosestPointToAABB(b3Vec3 point, b3AABB a) {
-    return b3Clamp(point, a.lowerBound, a.upperBound);
+    return b3Clamp(point, a.lo, a.hi);
 }
 
 /// One-dimensional mass-spring-damper simulation. Returns the new velocity given the position and
@@ -1079,23 +1078,23 @@ bool b3IsValidMatrix3(b3Matrix3 a) {
 }
 
 bool b3IsValidAABB(b3AABB a) {
-    if (b3IsValidVec3(a.lowerBound) == false) {
+    if (b3IsValidVec3(a.lo) == false) {
         return false;
     }
 
-    if (b3IsValidVec3(a.upperBound) == false) {
+    if (b3IsValidVec3(a.hi) == false) {
         return false;
     }
 
-    if (a.lowerBound.x > a.upperBound.x) {
+    if (a.lo.x > a.hi.x) {
         return false;
     }
 
-    if (a.lowerBound.y > a.upperBound.y) {
+    if (a.lo.y > a.hi.y) {
         return false;
     }
 
-    if (a.lowerBound.z > a.upperBound.z) {
+    if (a.lo.z > a.hi.z) {
         return false;
     }
 
@@ -1103,11 +1102,11 @@ bool b3IsValidAABB(b3AABB a) {
 }
 
 bool b3IsBoundedAABB(b3AABB a) {
-    if (a.lowerBound.x < -B3_HUGE || a.lowerBound.y < -B3_HUGE || a.lowerBound.z < -B3_HUGE) {
+    if (a.lo.x < -B3_HUGE || a.lo.y < -B3_HUGE || a.lo.z < -B3_HUGE) {
         return false;
     }
 
-    if (a.upperBound.x > B3_HUGE || a.upperBound.y > B3_HUGE || a.upperBound.z > B3_HUGE) {
+    if (a.hi.x > B3_HUGE || a.hi.y > B3_HUGE || a.hi.z > B3_HUGE) {
         return false;
     }
 
@@ -1119,11 +1118,11 @@ bool b3IsSaneAABB(b3AABB a) {
         return false;
     }
 
-    if (a.lowerBound.x < -B3_HUGE || a.lowerBound.y < -B3_HUGE || a.lowerBound.z < -B3_HUGE) {
+    if (a.lo.x < -B3_HUGE || a.lo.y < -B3_HUGE || a.lo.z < -B3_HUGE) {
         return false;
     }
 
-    if (a.upperBound.x > B3_HUGE || a.upperBound.y > B3_HUGE || a.upperBound.z > B3_HUGE) {
+    if (a.hi.x > B3_HUGE || a.hi.y > B3_HUGE || a.hi.z > B3_HUGE) {
         return false;
     }
 
@@ -1508,6 +1507,6 @@ b3Matrix3 b3Steiner(float mass, b3Vec3 origin) {
 
 bool b3IsValidRay(const b3RayCastInput *input) {
     bool isValid = b3IsValidVec3(input.origin) && b3IsValidVec3(input.translation) &&
-                   b3IsValidFloat(input.maxFraction) && 0.0f <= input.maxFraction && input.maxFraction < B3_HUGE;
+                   b3IsValidFloat(input.max_fraction) && 0.0f <= input.max_fraction && input.max_fraction < B3_HUGE;
     return isValid;
 }

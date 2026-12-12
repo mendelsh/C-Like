@@ -1,0 +1,244 @@
+// std/physics/space: boxes (axis aligned: lo, hi corners) and what is
+// asked of them: merge, contains, overlap, a ray or a moving box against
+// one; the box SIMD ops a tree's walk uses (std/simd: a box as two
+// registers). From Box3D (Erin Catto, MIT: std/physics/rigid/LICENSE).
+// One module: the folder std/physics/space; see space.c-l.
+#module space
+
+#import std/vec
+#import std/simd
+
+#include <math.h>
+
+// A box, its sides along the axes: lo its least corner, hi its greatest.
+struct Box {
+    vec.vec3 lo, hi;
+};
+
+// A ray (a segment): from origin to origin + translation, the part up to
+// max_fraction of it (1: all).
+struct Ray {
+    vec.vec3 origin;
+    vec.vec3 translation;
+    float max_fraction;
+};
+
+// A box moving by translation, up to max_fraction of it.
+struct BoxCast {
+    Box box;
+    vec.vec3 translation;
+    float max_fraction;
+};
+
+// The box around both.
+inline Box merge(Box a, Box b) {
+    Box out;
+    out.lo = vec.min(a.lo, b.lo);
+    out.hi = vec.max(a.hi, b.hi);
+    return out;
+}
+
+// Is b inside a (its sides may touch)?
+inline bool contains(Box a, Box b) {
+    if (a.lo.x > b.lo.x || b.hi.x > a.hi.x)
+        return false;
+    if (a.lo.y > b.lo.y || b.hi.y > a.hi.y)
+        return false;
+    if (a.lo.z > b.lo.z || b.hi.z > a.hi.z)
+        return false;
+
+    return true;
+}
+
+inline vec.vec3 center(Box a) {
+    return vec.n_mul(0.5f, vec.add(a.hi, a.lo));
+}
+
+// Half its size along each axis.
+inline vec.vec3 extents(Box a) {
+    return vec.n_mul(0.5f, vec.sub(a.hi, a.lo));
+}
+
+// The area of its sides (the measure a tree's build keeps least).
+inline float perimeter(Box a) {
+    float wx = a.hi.x - a.lo.x;
+    float wy = a.hi.y - a.lo.y;
+    float wz = a.hi.z - a.lo.z;
+    return 2.0f * (wx * wz + wy * wx + wz * wy);
+}
+
+// a grown to hold b too; false if it held b already.
+inline bool enlarge(Box *a, Box b) {
+    bool changed = false;
+    if (b.lo.x < a.lo.x) { a.lo.x = b.lo.x; changed = true; }
+    if (b.lo.y < a.lo.y) { a.lo.y = b.lo.y; changed = true; }
+    if (b.lo.z < a.lo.z) { a.lo.z = b.lo.z; changed = true; }
+    if (a.hi.x < b.hi.x) { a.hi.x = b.hi.x; changed = true; }
+    if (a.hi.y < b.hi.y) { a.hi.y = b.hi.y; changed = true; }
+    if (a.hi.z < b.hi.z) { a.hi.z = b.hi.z; changed = true; }
+    return changed;
+}
+
+// No NaN or infinity, and lo <= hi.
+bool is_valid(Box a) {
+    if (!isfinite(a.lo.x) || !isfinite(a.lo.y) || !isfinite(a.lo.z)) return false;
+    if (!isfinite(a.hi.x) || !isfinite(a.hi.y) || !isfinite(a.hi.z)) return false;
+    return a.lo.x <= a.hi.x && a.lo.y <= a.hi.y && a.lo.z <= a.hi.z;
+}
+
+// A box in registers: SSE2 and NEON two, its lower and upper corners (lane
+// 3 unused); plain C the box itself.
+#if defined(simd.SSE2)
+
+typedef struct {
+    __m128 lower;
+    __m128 upper;
+} BoxV;
+
+inline BoxV load_v(const Box *box) {
+    const float *base = &box.lo.x;
+    // Same offset as Neon to avoid UB.
+    __m128 v1 = _mm_loadu_ps(base + 2);
+    BoxV result;
+    result.lower = _mm_loadu_ps(base);
+    result.upper = _mm_shuffle_ps(v1, v1, _MM_SHUFFLE(3, 3, 2, 1));
+    return result;
+}
+
+inline bool overlap_v(BoxV a, BoxV b) {
+    __m128 test = _mm_and_ps(_mm_cmple_ps(a.lower, b.upper), _mm_cmple_ps(b.lower, a.upper));
+    return (_mm_movemask_ps(test) & 0x7) == 0x7;
+}
+
+
+inline bool overlap(const Box *a, const Box *b) {
+    return overlap_v(load_v(a), load_v(b));
+}
+
+inline BoxV merge_v(BoxV a, BoxV b) {
+    BoxV result;
+    result.lower = _mm_min_ps(a.lower, b.lower);
+    result.upper = _mm_max_ps(a.upper, b.upper);
+    return result;
+}
+
+
+// Conditionally store an AABB. Avoids a branch.
+inline void store_v(Box *box, BoxV value, bool condition) {
+    __m128 lane3 = _mm_castsi128_ps(_mm_set_epi32(-1, 0, 0, 0));
+    __m128 ux_splat = _mm_shuffle_ps(value.upper, value.upper, _MM_SHUFFLE(0, 0, 0, 0));
+    __m128 raw0 = _mm_or_ps(_mm_andnot_ps(lane3, value.lower), _mm_and_ps(lane3, ux_splat));
+    __m128 raw1 = _mm_shuffle_ps(raw0, value.upper, _MM_SHUFFLE(2, 1, 3, 2));
+
+    float *base = &box.lo.x;
+    __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(condition ? -1 : 0));
+    __m128 old0 = _mm_loadu_ps(base);
+    __m128 old1 = _mm_loadu_ps(base + 2);
+    _mm_storeu_ps(base, _mm_or_ps(_mm_and_ps(mask, raw0), _mm_andnot_ps(mask, old0)));
+    _mm_storeu_ps(base + 2, _mm_or_ps(_mm_and_ps(mask, raw1), _mm_andnot_ps(mask, old1)));
+}
+
+#elif defined(simd.NEON)
+
+typedef struct {
+    float32x4_t lower;
+    float32x4_t upper;
+} BoxV;
+
+inline BoxV load_v(const Box *box) {
+    const float *base = &box.lo.x;
+
+    // Offset to avoid reading off the end (avoid UB).
+    // [lz ux uy uz]
+    float32x4_t v1 = vld1q_f32(base + 2);
+    BoxV result;
+    // [lx ly lz -]
+    result.lower = vld1q_f32(base);
+    // [ux uy uz -]
+    result.upper = vextq_f32(v1, v1, 1);
+    return result;
+}
+
+inline bool overlap_v(BoxV a, BoxV b) {
+    static const uint32_t lane_mask[4] = { 0, 0, 0, 0xFFFFFFFFu };
+    uint32x4_t test = vandq_u32(vcleq_f32(a.lower, b.upper), vcleq_f32(b.lower, a.upper));
+    return vminvq_u32(vorrq_u32(test, vld1q_u32(lane_mask))) != 0;
+}
+
+
+inline bool overlap(const Box *a, const Box *b) {
+    return overlap_v(load_v(a), load_v(b));
+}
+
+inline BoxV merge_v(BoxV a, BoxV b) {
+    BoxV result;
+    result.lower = vminq_f32(a.lower, b.lower);
+    result.upper = vmaxq_f32(a.upper, b.upper);
+    return result;
+}
+
+
+inline void store_v(Box *box, BoxV value, bool condition) {
+    float32x4_t raw0 = vsetq_lane_f32(vgetq_lane_f32(value.upper, 0), value.lower, 3);
+    float32x4_t rotated = vextq_f32(value.upper, value.upper, 1);
+    float32x4_t raw1 = vcombine_f32(vget_high_f32(raw0), vget_low_f32(rotated));
+
+    float *base = &box.lo.x;
+    uint32x4_t mask = vdupq_n_u32(condition ? 0xFFFFFFFFu : 0u);
+    vst1q_f32(base, vbslq_f32(mask, raw0, vld1q_f32(base)));
+    vst1q_f32(base + 2, vbslq_f32(mask, raw1, vld1q_f32(base + 2)));
+}
+
+#else
+
+typedef Box BoxV;
+
+// (Box written out below: clc types each name with its first #if
+// branch's definition, the SSE2 one, so BoxV's fields aren't known here)
+
+inline Box load_v(const Box *box) {
+    return *box;
+}
+
+inline bool overlap_v(Box a, Box b) {
+    return a.lo.x <= b.hi.x && a.lo.y <= b.hi.y && a.lo.z <= b.hi.z &&
+           b.lo.x <= a.hi.x && b.lo.y <= a.hi.y && b.lo.z <= a.hi.z;
+}
+
+
+inline bool overlap(const Box *a, const Box *b) {
+    return overlap_v(*a, *b);
+}
+
+inline Box merge_v(Box a, Box b) {
+    return merge(a, b);
+}
+
+
+inline void store_v(Box *box, Box value, bool condition) {
+    if (condition) {
+        *box = value;
+    }
+}
+
+#endif
+
+// Test a ray for edge separation with an AABB (Gino, p80).
+inline bool ray_overlaps(simd.f32x3 node_min, simd.f32x3 node_max, simd.f32x3 ray_start, simd.f32x3 ray_delta) {
+    // Setup node
+    simd.f32x3 node_center = simd.mul3(simd.splat3(0.5f), simd.add3(node_min, node_max));
+    simd.f32x3 node_extent = simd.sub3(node_max, node_center);
+
+    // Setup ray
+    ray_start = simd.sub3(ray_start, node_center);
+
+    // SAT: Edge separation
+    simd.f32x3 edge_separation = simd.sub3(simd.abs3(simd.cross3(ray_delta, ray_start)), simd.cross3_sum(simd.abs3(ray_delta), node_extent));
+    return simd.all_le3(edge_separation, simd.splat3(0.0f));
+}
+
+inline Box merge_simd(Box a, Box b) {
+    Box result = {0};
+    store_v(&result, merge_v(load_v(&a), load_v(&b)), true);
+    return result;
+}

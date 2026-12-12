@@ -99,3 +99,11 @@
   results). The box code (`b3AABBV`, the ray and triangle tests, `b3GetSIMDWidth`) stays in
   `simd.c-l`, on std/simd; `simd_sse2.c-l`, `simd_neon.c-l`, `simd_scalar.c-l`,
   `simd_avx2.c-l`, `simd_wide.c-l` are gone.
+- The dynamic tree (step 258) is std/physics/space/bvh: `dynamic_tree.c` and `types.h`'s tree
+  part (`b3DynamicTree` is `bvh.Tree`, `b3TreeNode` `bvh.Node`, `b3TreeStats` `bvh.Stats`;
+  `b3DynamicTree_Query(&t, ...)` is `t.query(...)`, `B3_MOVED_NODE` `bvh.MOVED_NODE`, ...).
+  The box (`b3AABB`) is `space.Box {lo, hi}`, `b3RayCastInput` `space.Ray`, `b3BoxCastInput`
+  `space.BoxCast` (rigid keeps the C names as typedefs of them for now); the box SIMD code
+  (`b3AABBV`, `b3OverlapV`, `b3UnionV`, `b3TestBoundsRayOverlap`) is space's (`space.BoxV`,
+  `space.overlap_v`, `space.merge_simd`, `space.ray_overlaps`). `B3_ENABLE_VALIDATION`'s
+  tree checks are `-DSTD_BVH_VALIDATE`. The tree's memory is std/mem's aligned memory.

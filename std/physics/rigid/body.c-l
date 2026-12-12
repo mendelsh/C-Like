@@ -7,6 +7,7 @@
 #module rigid
 
 #import c
+#import std/physics/space
 
 
 
@@ -785,7 +786,7 @@ float b3Body_GetClosestPoint(b3BodyId bodyId, b3Vec3 *result, b3Vec3 target) {
 }
 
 b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translation, b3QueryFilter filter,
-                                 float maxFraction, b3WorldTransform bodyTransform) {
+                                 float max_fraction, b3WorldTransform bodyTransform) {
     b3World *world = b3GetUnlockedWorld(bodyId.world0);
     if (world == NULL) {
         return (b3BodyCastResult){0};
@@ -798,7 +799,7 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translatio
     b3RayCastInput shapeInput = {0};
     shapeInput.origin = b3Vec3_zero;
     shapeInput.translation = translation;
-    shapeInput.maxFraction = maxFraction;
+    shapeInput.max_fraction = max_fraction;
 
     b3Transform transform = b3ToRelativeTransform(bodyTransform, origin);
 
@@ -813,7 +814,7 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translatio
             continue;
         }
 
-        if (shapeOutput.fraction > shapeInput.maxFraction) {
+        if (shapeOutput.fraction > shapeInput.max_fraction) {
             continue;
         }
 
@@ -832,14 +833,14 @@ b3BodyCastResult b3Body_CastRay(b3BodyId bodyId, b3Pos origin, b3Vec3 translatio
             .hit = true,
         };
 
-        shapeInput.maxFraction = shapeOutput.fraction;
+        shapeInput.max_fraction = shapeOutput.fraction;
     })
 
     return result;
 }
 
 b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapeProxy *proxy, b3Vec3 translation,
-                                   b3QueryFilter filter, float maxFraction, bool canEncroach,
+                                   b3QueryFilter filter, float max_fraction, bool canEncroach,
                                    b3WorldTransform bodyTransform) {
     b3World *world = b3GetUnlockedWorld(bodyId.world0);
     if (world == NULL) {
@@ -854,7 +855,7 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapePr
     b3ShapeCastInput shapeInput = {0};
     shapeInput.proxy = *proxy;
     shapeInput.translation = translation;
-    shapeInput.maxFraction = maxFraction;
+    shapeInput.max_fraction = max_fraction;
     shapeInput.canEncroach = canEncroach;
 
     EACH_SHAPE(world, body, shape, {
@@ -868,7 +869,7 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapePr
             continue;
         }
 
-        if (shapeOutput.fraction > shapeInput.maxFraction) {
+        if (shapeOutput.fraction > shapeInput.max_fraction) {
             continue;
         }
 
@@ -887,7 +888,7 @@ b3BodyCastResult b3Body_CastShape(b3BodyId bodyId, b3Pos origin, const b3ShapePr
             .hit = true,
         };
 
-        shapeInput.maxFraction = shapeOutput.fraction;
+        shapeInput.max_fraction = shapeOutput.fraction;
     })
 
     return result;
@@ -996,7 +997,7 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3
     input.sweepB.q2 = b3Quat_identity;
     input.sweepB.localCenter = b3Vec3_zero;
 
-    input.maxFraction = 1.0f;
+    input.max_fraction = 1.0f;
 
     EACH_SHAPE(world, body, shape, {
         if (b3ShouldQueryCollide(&shape.filter, &filter) == false) {
@@ -1015,7 +1016,7 @@ b3BodyTOIResult b3Body_TimeOfImpactMover(b3BodyId bodyId, b3Pos origin, const b3
 
         // Mimic behavior in b3ContinuousQueryCallback. Ignore shapes that initially overlap.
         if (0.0f < output.fraction && output.fraction < result.fraction) {
-            input.maxFraction = output.fraction;
+            input.max_fraction = output.fraction;
 
             result.point = b3OffsetPos(origin, output.point);
             result.normal = output.normal;

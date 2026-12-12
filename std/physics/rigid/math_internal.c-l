@@ -400,5 +400,5 @@ inline b3Matrix3 b3TransformInertia(b3Transform transform, b3Matrix3 centralIner
 
 // Add a point to an AABB.
 inline b3AABB b3AABB_AddPoint(b3AABB a, b3Vec3 point) {
-    return (b3AABB){ b3Min(a.lowerBound, point), b3Max(a.upperBound, point) };
+    return (b3AABB){ b3Min(a.lo, point), b3Max(a.hi, point) };
 }

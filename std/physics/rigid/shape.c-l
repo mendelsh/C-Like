@@ -7,6 +7,7 @@
 #module rigid
 
 #import c
+#import std/physics/space
 
 // --- from src/shape.h: its types, inline functions and macros ---
 
@@ -102,7 +103,7 @@ bool b3OverlapShape(const b3Shape *shape, b3Transform transform, const b3ShapePr
 
 float b3GetShapeArea(const b3Shape *shape);
 float b3GetShapeProjectedArea(const b3Shape *shape, b3Vec3 planeNormal);
-b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweepA, b3Sweep *sweepB, float maxFraction);
+b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweepA, b3Sweep *sweepB, float max_fraction);
 
 int b3CollideMoverAndSphere(b3PlaneResult *result, const b3Sphere *shape, const b3Capsule *mover);
 int b3CollideMoverAndCapsule(b3PlaneResult *result, const b3Capsule *shape, const b3Capsule *mover);
@@ -755,8 +756,8 @@ b3AABB b3ComputeShapeAABB(const b3Shape *shape, b3Transform transform) {
 b3AABB b3ComputeFatShapeAABB(const b3Shape *shape, b3WorldTransform transform, float extra) {
     b3Vec3 r = { extra, extra, extra };
     b3AABB aabb = b3ComputeShapeAABB(shape, transform);
-    aabb.lowerBound = b3Sub(aabb.lowerBound, r);
-    aabb.upperBound = b3Add(aabb.upperBound, r);
+    aabb.lo = b3Sub(aabb.lo, r);
+    aabb.hi = b3Add(aabb.hi, r);
     return aabb;
 }
 
@@ -880,8 +881,8 @@ b3ShapeExtent b3ComputeShapeExtent(const b3Shape *shape, b3Vec3 localCenter) {
         case b3_compoundShape: {
             // This is shouldn't be needed but here for completeness
             b3AABB aabb = b3ComputeCompoundAABB(shape.compound, b3Transform_identity);
-            float r1 = b3Length(b3Sub(aabb.lowerBound, localCenter));
-            float r2 = b3Length(b3Sub(aabb.upperBound, localCenter));
+            float r1 = b3Length(b3Sub(aabb.lo, localCenter));
+            float r2 = b3Length(b3Sub(aabb.hi, localCenter));
             extent.minExtent = b3MinFloat(r1, r2);
             b3Vec3 p = b3FarthestPointOnAABB(aabb, localCenter);
             extent.maxExtent = b3Abs(b3Sub(p, localCenter));
@@ -904,8 +905,8 @@ b3ShapeExtent b3ComputeShapeExtent(const b3Shape *shape, b3Vec3 localCenter) {
         case b3_meshShape: {
             // This is needed for kinematic mesh sleeping
             b3AABB aabb = b3ComputeMeshAABB(shape.mesh.data, b3Transform_identity, shape.mesh.scale);
-            float r1 = b3Length(b3Sub(aabb.lowerBound, localCenter));
-            float r2 = b3Length(b3Sub(aabb.upperBound, localCenter));
+            float r1 = b3Length(b3Sub(aabb.lo, localCenter));
+            float r2 = b3Length(b3Sub(aabb.hi, localCenter));
             extent.minExtent = b3MinFloat(r1, r2);
             b3Vec3 p = b3FarthestPointOnAABB(aabb, localCenter);
             extent.maxExtent = b3Abs(b3Sub(p, localCenter));
@@ -1183,18 +1184,18 @@ b3ShapeProxy b3MakeLocalProxy(const b3ShapeProxy *proxy, b3Transform transform, 
 b3AABB b3ComputeProxyAABB(const b3ShapeProxy *proxy) {
     const b3Vec3 *points = proxy.points;
     b3AABB aabb = {
-        .lowerBound = points[0],
-        .upperBound = points[0],
+        .lo = points[0],
+        .hi = points[0],
     };
 
     for (int i = 1; i < proxy.count; ++i) {
-        aabb.lowerBound = b3Min(aabb.lowerBound, points[i]);
-        aabb.upperBound = b3Max(aabb.upperBound, points[i]);
+        aabb.lo = b3Min(aabb.lo, points[i]);
+        aabb.hi = b3Max(aabb.hi, points[i]);
     }
 
     b3Vec3 r = { proxy.radius, proxy.radius, proxy.radius };
-    aabb.lowerBound = b3Sub(aabb.lowerBound, r);
-    aabb.upperBound = b3Add(aabb.upperBound, r);
+    aabb.lo = b3Sub(aabb.lo, r);
+    aabb.hi = b3Add(aabb.hi, r);
     return aabb;
 }
 
@@ -2095,18 +2096,18 @@ static bool mesh_time_of_impact_fcn(b3Vec3 a, b3Vec3 b, b3Vec3 cv, int triangleI
 
     // It is possible for a hit at fraction == 0
 
-    if (0.0f < output.fraction && output.fraction < toiContext.toiInput.maxFraction) {
+    if (0.0f < output.fraction && output.fraction < toiContext.toiInput.max_fraction) {
         toiContext.toiOutput = output;
-        toiContext.toiInput.maxFraction = output.fraction;
+        toiContext.toiInput.max_fraction = output.fraction;
     } else if (0.0f == output.fraction) {
         // fallback to TOI of a small circle around the fast shape centroid
         b3TOIInput fallbackInput = toiContext.toiInput;
         fallbackInput.proxyB = (b3ShapeProxy){ &toiContext.localCentroidB, 1, toiContext.fallbackRadius + B3_LINEAR_SLOP };
         output = b3TimeOfImpact(&fallbackInput);
 
-        if (0.0f < output.fraction && output.fraction < toiContext.toiInput.maxFraction) {
+        if (0.0f < output.fraction && output.fraction < toiContext.toiInput.max_fraction) {
             toiContext.toiOutput = output;
-            toiContext.toiInput.maxFraction = output.fraction;
+            toiContext.toiInput.max_fraction = output.fraction;
             toiContext.toiOutput.usedFallback = true;
         }
     }
@@ -2201,9 +2202,9 @@ static bool compound_time_of_impact_fcn(const b3CompoundData *compound, int chil
             break;
     }
 
-    if (0.0f < output.fraction && output.fraction < toiContext.toiInput.maxFraction) {
+    if (0.0f < output.fraction && output.fraction < toiContext.toiInput.max_fraction) {
         toiContext.toiOutput = output;
-        toiContext.toiInput.maxFraction = output.fraction;
+        toiContext.toiInput.max_fraction = output.fraction;
     }
 
     // Clear this to be safe
@@ -2213,7 +2214,7 @@ static bool compound_time_of_impact_fcn(const b3CompoundData *compound, int chil
     return true;
 }
 
-b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweepA, b3Sweep *sweepB, float maxFraction) {
+b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweepA, b3Sweep *sweepB, float max_fraction) {
     bool isSensor = shapeA.sensorIndex != B3_NULL_INDEX;
 
     b3ShapeType typeA = shapeA.type;
@@ -2222,7 +2223,7 @@ b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweep
         b3CompoundImpactContext context = {0};
         context.toiInput.proxyB = b3MakeShapeProxy(shapeB);
         context.toiInput.sweepB = *sweepB;
-        context.toiInput.maxFraction = maxFraction;
+        context.toiInput.max_fraction = max_fraction;
 
         context.compoundTransform = (b3Transform){
             .p = sweepA.c1,
@@ -2236,7 +2237,7 @@ b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweep
         context.fallbackRadius = b3MaxFloat(0.75f * minExtent, B3_SPECULATIVE_DISTANCE);
 
         // Swept bounds of shapeB
-        b3AABB bounds = b3ComputeSweptShapeAABB(shapeB, sweepB, maxFraction);
+        b3AABB bounds = b3ComputeSweptShapeAABB(shapeB, sweepB, max_fraction);
 
         // Bounds local to mesh
         b3AABB localBounds = b3AABB_Transform(b3InvertTransform(context.compoundTransform), bounds);
@@ -2256,7 +2257,7 @@ b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweep
         context.toiInput.proxyA.count = 3;
         context.toiInput.proxyB = b3MakeShapeProxy(shapeB);
         context.toiInput.sweepB = *sweepB;
-        context.toiInput.maxFraction = maxFraction;
+        context.toiInput.max_fraction = max_fraction;
         context.isSensor = isSensor;
 
         b3Vec3 localCentroidB = b3GetShapeCentroid(shapeB);
@@ -2286,7 +2287,7 @@ b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweep
 
         // Swept bounds of shapeB
         // todo pass in xfA to get local bounds directly
-        b3AABB bounds = b3ComputeSweptShapeAABB(shapeB, sweepB, maxFraction);
+        b3AABB bounds = b3ComputeSweptShapeAABB(shapeB, sweepB, max_fraction);
 
         // Bounds local to mesh
         b3AABB localBounds = b3AABB_Transform(b3InvertTransform(xfA), bounds);
@@ -2307,13 +2308,13 @@ b3TOIOutput b3ShapeTimeOfImpact(b3Shape *shapeA, b3Shape *shapeB, b3Sweep *sweep
     input.proxyB = b3MakeShapeProxy(shapeB);
     input.sweepA = *sweepA;
     input.sweepB = *sweepB;
-    input.maxFraction = maxFraction;
+    input.max_fraction = max_fraction;
 
     b3TOIOutput output = b3TimeOfImpact(&input);
 
 #if 0
     // todo I'm not sure this is worth it for convex vs convex.
-    if (0.0f < output.fraction && output.fraction < maxFraction) {
+    if (0.0f < output.fraction && output.fraction < max_fraction) {
         return output;
     }
 

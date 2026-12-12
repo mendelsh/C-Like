@@ -3,8 +3,7 @@
 // LICENSE), in c-like on std/simd (its 4-float and 3D-vector operations;
 // the same bits): boxes loaded into SIMD registers, overlap and union
 // tests, a ray or a triangle against a box. One module: the folder
-// std/physics/rigid; see rigid.c-l. (These move with the tree to
-// physics/space: plan.c-l.)
+// std/physics/rigid; see rigid.c-l. (The triangle tests go with collision: plan.c-l.)
 #module rigid
 
 #import c
@@ -23,185 +22,14 @@ static b3AtomicInt simd_width;
 #define b3_halfV simd.splat3(0.5f)
 #define b3_oneV simd.splat3(1.0f)
 
-// A box in registers: SSE2 and NEON two, its lower and upper corners (lane
-// 3 unused); plain C the box itself.
-#if defined(simd.SSE2)
-
-typedef struct {
-    __m128 lower;
-    __m128 upper;
-} b3AABBV;
-
-static inline b3AABBV b3LoadAABBV(const b3AABB *aabb) {
-    const float *base = &aabb.lowerBound.x;
-    // Same offset as Neon to avoid UB.
-    __m128 v1 = _mm_loadu_ps(base + 2);
-    b3AABBV result;
-    result.lower = _mm_loadu_ps(base);
-    result.upper = _mm_shuffle_ps(v1, v1, _MM_SHUFFLE(3, 3, 2, 1));
-    return result;
-}
-
-static inline bool b3OverlapAABBV(b3AABBV a, b3AABBV b) {
-    __m128 test = _mm_and_ps(_mm_cmple_ps(a.lower, b.upper), _mm_cmple_ps(b.lower, a.upper));
-    return (_mm_movemask_ps(test) & 0x7) == 0x7;
-}
-
-static inline bool b3OverlapNode(b3AABBV av, const b3TreeNode *node) {
-    return b3OverlapAABBV(av, b3LoadAABBV(&node.aabb));
-}
-
-static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
-    return b3OverlapAABBV(b3LoadAABBV(a), b3LoadAABBV(b));
-}
-
-static inline b3AABBV b3UnionAABBV(b3AABBV a, b3AABBV b) {
-    b3AABBV result;
-    result.lower = _mm_min_ps(a.lower, b.lower);
-    result.upper = _mm_max_ps(a.upper, b.upper);
-    return result;
-}
-
-static inline b3AABBV b3UnionPairV(const b3TreeNode *pair) {
-    return b3UnionAABBV(b3LoadAABBV(&pair[0].aabb), b3LoadAABBV(&pair[1].aabb));
-}
-
-// Conditionally store an AABB. Avoids a branch.
-static inline void b3StoreAABBV(b3AABB *aabb, b3AABBV value, bool condition) {
-    __m128 lane3 = _mm_castsi128_ps(_mm_set_epi32(-1, 0, 0, 0));
-    __m128 uxSplat = _mm_shuffle_ps(value.upper, value.upper, _MM_SHUFFLE(0, 0, 0, 0));
-    __m128 raw0 = _mm_or_ps(_mm_andnot_ps(lane3, value.lower), _mm_and_ps(lane3, uxSplat));
-    __m128 raw1 = _mm_shuffle_ps(raw0, value.upper, _MM_SHUFFLE(2, 1, 3, 2));
-
-    float *base = &aabb.lowerBound.x;
-    __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(condition ? -1 : 0));
-    __m128 old0 = _mm_loadu_ps(base);
-    __m128 old1 = _mm_loadu_ps(base + 2);
-    _mm_storeu_ps(base, _mm_or_ps(_mm_and_ps(mask, raw0), _mm_andnot_ps(mask, old0)));
-    _mm_storeu_ps(base + 2, _mm_or_ps(_mm_and_ps(mask, raw1), _mm_andnot_ps(mask, old1)));
-}
-
-#elif defined(simd.NEON)
-
-typedef struct {
-    float32x4_t lower;
-    float32x4_t upper;
-} b3AABBV;
-
-static inline b3AABBV b3LoadAABBV(const b3AABB *aabb) {
-    const float *base = &aabb.lowerBound.x;
-
-    // Offset to avoid reading off the end (avoid UB).
-    // [lz ux uy uz]
-    float32x4_t v1 = vld1q_f32(base + 2);
-    b3AABBV result;
-    // [lx ly lz -]
-    result.lower = vld1q_f32(base);
-    // [ux uy uz -]
-    result.upper = vextq_f32(v1, v1, 1);
-    return result;
-}
-
-static inline bool b3OverlapAABBV(b3AABBV a, b3AABBV b) {
-    static const uint32_t laneMask[4] = { 0, 0, 0, 0xFFFFFFFFu };
-    uint32x4_t test = vandq_u32(vcleq_f32(a.lower, b.upper), vcleq_f32(b.lower, a.upper));
-    return vminvq_u32(vorrq_u32(test, vld1q_u32(laneMask))) != 0;
-}
-
-static inline bool b3OverlapNode(b3AABBV av, const b3TreeNode *node) {
-    return b3OverlapAABBV(av, b3LoadAABBV(&node.aabb));
-}
-
-static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
-    return b3OverlapAABBV(b3LoadAABBV(a), b3LoadAABBV(b));
-}
-
-static inline b3AABBV b3UnionAABBV(b3AABBV a, b3AABBV b) {
-    b3AABBV result;
-    result.lower = vminq_f32(a.lower, b.lower);
-    result.upper = vmaxq_f32(a.upper, b.upper);
-    return result;
-}
-
-static inline b3AABBV b3UnionPairV(const b3TreeNode *pair) {
-    return b3UnionAABBV(b3LoadAABBV(&pair[0].aabb), b3LoadAABBV(&pair[1].aabb));
-}
-
-static inline void b3StoreAABBV(b3AABB *aabb, b3AABBV value, bool condition) {
-    float32x4_t raw0 = vsetq_lane_f32(vgetq_lane_f32(value.upper, 0), value.lower, 3);
-    float32x4_t rotated = vextq_f32(value.upper, value.upper, 1);
-    float32x4_t raw1 = vcombine_f32(vget_high_f32(raw0), vget_low_f32(rotated));
-
-    float *base = &aabb.lowerBound.x;
-    uint32x4_t mask = vdupq_n_u32(condition ? 0xFFFFFFFFu : 0u);
-    vst1q_f32(base, vbslq_f32(mask, raw0, vld1q_f32(base)));
-    vst1q_f32(base + 2, vbslq_f32(mask, raw1, vld1q_f32(base + 2)));
-}
-
-#else
-
-typedef b3AABB b3AABBV;
-
-// (b3AABB written out below: clc types each name with its first #if
-// branch's definition, the SSE2 one, so b3AABBV's fields aren't known here)
-
-static inline b3AABB b3LoadAABBV(const b3AABB *aabb) {
-    return *aabb;
-}
-
-static inline bool b3OverlapAABBV(b3AABB a, b3AABB b) {
-    return a.lowerBound.x <= b.upperBound.x && a.lowerBound.y <= b.upperBound.y && a.lowerBound.z <= b.upperBound.z &&
-           b.lowerBound.x <= a.upperBound.x && b.lowerBound.y <= a.upperBound.y && b.lowerBound.z <= a.upperBound.z;
-}
-
-static inline bool b3OverlapNode(b3AABB av, const b3TreeNode *node) {
-    return b3OverlapAABBV(av, node.aabb);
-}
-
-static inline bool b3OverlapV(const b3AABB *a, const b3AABB *b) {
-    return b3OverlapAABBV(*a, *b);
-}
-
-static inline b3AABB b3UnionAABBV(b3AABB a, b3AABB b) {
-    return b3AABB_Union(a, b);
-}
-
-static inline b3AABB b3UnionPairV(const b3TreeNode *pair) {
-    return b3AABB_Union(pair[0].aabb, pair[1].aabb);
-}
-
-static inline void b3StoreAABBV(b3AABB *aabb, b3AABB value, bool condition) {
-    if (condition) {
-        *aabb = value;
-    }
-}
-
-#endif
+// (a box in registers, its overlap and union: std/physics/space, space.BoxV)
 
 static inline bool b3TestBoundsOverlap(simd.f32x3 nodeMin1, simd.f32x3 nodeMax1, simd.f32x3 nodeMin2, simd.f32x3 nodeMax2) {
     simd.f32x3 separation = simd.max3(simd.sub3(nodeMin2, nodeMax1), simd.sub3(nodeMin1, nodeMax2));
     return simd.all_le3(separation, b3_zeroV);
 }
 
-// Test a ray for edge separation with an AABB (Gino, p80).
-static inline bool b3TestBoundsRayOverlap(simd.f32x3 nodeMin, simd.f32x3 nodeMax, simd.f32x3 rayStart, simd.f32x3 rayDelta) {
-    // Setup node
-    simd.f32x3 nodeCenter = simd.mul3(b3_halfV, simd.add3(nodeMin, nodeMax));
-    simd.f32x3 nodeExtent = simd.sub3(nodeMax, nodeCenter);
 
-    // Setup ray
-    rayStart = simd.sub3(rayStart, nodeCenter);
-
-    // SAT: Edge separation
-    simd.f32x3 edgeSeparation = simd.sub3(simd.abs3(simd.cross3(rayDelta, rayStart)), simd.cross3_sum(simd.abs3(rayDelta), nodeExtent));
-    return simd.all_le3(edgeSeparation, b3_zeroV);
-}
-
-static inline b3AABB b3UnionV(b3AABB a, b3AABB b) {
-    b3AABB result = {0};
-    b3StoreAABBV(&result, b3UnionAABBV(b3LoadAABBV(&a), b3LoadAABBV(&b)), true);
-    return result;
-}
 
 #if defined( B3_SIMD_HAS_WIDTH_8 )
 

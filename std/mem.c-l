@@ -14,6 +14,8 @@
 //     mem.swap(&a[0], &a[9]);          // two T's change places
 //     mem.wipe(key, 32);               // set_zero the compiler can't drop (secrets)
 //     mem.free(a);
+//     float *v = mem.alloc_aligned(64, 32);   // at a multiple of 32 bytes
+//     mem.free_aligned(v);                    // (zero_aligned: all 0)
 //
 //     uint32_t w = mem.load(bytes + 6);   // a T from any address (unaligned too)
 //     mem.store(bytes + 6, w);            // (T from the value)
@@ -28,6 +30,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 static {
 
@@ -57,6 +62,38 @@ static {
 
 inline void free(void *p) {
     c.free(p);
+}
+
+// n items at an address that is a multiple of align bytes (a power of 2,
+// at least sizeof(void *): 32 for AVX, 64 for a cache line), not set; NULL
+// if there is no memory. Freed by free_aligned (not free: Windows keeps
+// such blocks apart).
+[T] T *alloc_aligned(size_t n, size_t align) {
+    if (!fits(n, sizeof(T))) return NULL;
+    size_t bytes = n ? n * sizeof(T) : 1;
+    if (bytes > SIZE_MAX - align) return NULL;
+    bytes = (bytes + align - 1) & ~(align - 1);    // aligned_alloc's rule: a multiple of align
+#if defined(_WIN32)
+    return (T *)_aligned_malloc(bytes, align);
+#else
+    void *p = NULL;
+    return posix_memalign(&p, align, bytes) == 0 ? (T *)p : NULL;
+#endif
+}
+
+// The same, all 0.
+[T] T *zero_aligned(size_t n, size_t align) {
+    T *p = alloc_aligned(n, align);
+    if (p && n) memset(p, 0, n * sizeof(T));
+    return p;
+}
+
+inline void free_aligned(void *p) {
+#if defined(_WIN32)
+    _aligned_free(p);
+#else
+    c.free(p);
+#endif
 }
 
 // n bytes (not set). void *: any pointer type takes it, like malloc's.

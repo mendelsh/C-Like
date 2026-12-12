@@ -15,6 +15,7 @@
 #module rigid
 
 #import c
+#import std/physics/space/bvh
 #import std/atomic
 #import std/bits
 #include <limits.h>
@@ -561,7 +562,7 @@ static {
         }
     }
 
-    // b3DynamicTree_Query's callback for continuous collision: shape
+    // bvh.query's callback for continuous collision: shape
     // shapeId (what the fast shape may hit), its time of impact.
     bool continuous_query(int proxyId, uint64_t userData, void *context) {
         (void)proxyId;
@@ -671,9 +672,9 @@ static {
         b3Transform xf2;
         xf2.q = sweep.q2;
         xf2.p = b3Sub(sweep.c2, b3RotateVector(sweep.q2, sweep.localCenter));
-        b3DynamicTree *staticTree = &world.broadPhase.trees[b3_staticBody];
-        b3DynamicTree *kinematicTree = &world.broadPhase.trees[b3_kinematicBody];
-        b3DynamicTree *dynamicTree = &world.broadPhase.trees[b3_dynamicBody];
+        bvh.Tree *staticTree = &world.broadPhase.trees[b3_staticBody];
+        bvh.Tree *kinematicTree = &world.broadPhase.trees[b3_kinematicBody];
+        bvh.Tree *dynamicTree = &world.broadPhase.trees[b3_dynamicBody];
         b3Body *fastBody = b3Array_Get(world.bodies, fastBodySim.bodyId);
         ContinuousContext context = {0};
         context.world = world;
@@ -702,10 +703,10 @@ static {
                 if (isShapeFast == false) continue;
             }
             b3AABB sweptBox = b3AABB_Union(box1, box2);
-            b3DynamicTree_Query(staticTree, sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
+            staticTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
             if (isBullet) {
-                b3DynamicTree_Query(kinematicTree, sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
-                b3DynamicTree_Query(dynamicTree, sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
+                kinematicTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
+                dynamicTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
             }
         }
         const float speculativeScalar = B3_SPECULATIVE_DISTANCE;
@@ -1720,8 +1721,8 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
     // the moving trees refit
     {
         uint64_t refitTicks = b3GetTicks();
-        b3DynamicTree_Refit(world.broadPhase.trees + b3_kinematicBody);
-        b3DynamicTree_Refit(world.broadPhase.trees + b3_dynamicBody);
+        bvh.refit(world.broadPhase.trees + b3_kinematicBody);
+        bvh.refit(world.broadPhase.trees + b3_dynamicBody);
         b3ValidateBroadPhase(&world.broadPhase);
         world.profile.refit = b3GetMilliseconds(refitTicks);
     }
@@ -1744,7 +1745,7 @@ void b3EndBullets(b3World *world, b3StepContext *stepContext) {
         // the bullet shapes' proxies enlarged, one after another (in an order
         // not deterministic, but without effect on the result)
         b3BroadPhase *broadPhase = &world.broadPhase;
-        b3DynamicTree *dynamicTree = broadPhase.trees + b3_dynamicBody;
+        bvh.Tree *dynamicTree = broadPhase.trees + b3_dynamicBody;
         b3Body *bodyArray = world.bodies.data;   // (quick array access matters here)
         b3BodySim *bodySimArray = awakeSet.bodySims.data;
         b3Shape *shapeArray = world.shapes.data;
@@ -1762,10 +1763,10 @@ void b3EndBullets(b3World *world, b3StepContext *stepContext) {
                 int proxyKey = shape.proxyKey;
                 int proxyId = B3_PROXY_ID(proxyKey);
                 B3_VALIDATE(B3_PROXY_TYPE(proxyKey) == b3_dynamicBody);
-                b3AABB treeAABB = b3DynamicTree_GetAABB(dynamicTree, proxyId);
+                b3AABB treeAABB = dynamicTree.box_of(proxyId);
                 b3AABB shapeFatAABB = world.fatAABBs.data[shapeId];
                 if (b3AABB_Contains(treeAABB, shapeFatAABB) == false) {
-                    b3DynamicTree_EnlargeProxy(dynamicTree, proxyId, shapeFatAABB);
+                    dynamicTree.enlarge(proxyId, shapeFatAABB);
                 }
                 shapeId = shape.nextShapeId;
             }

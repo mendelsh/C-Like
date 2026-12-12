@@ -101,7 +101,7 @@ b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input)
 
     float fraction = t - h;
 
-    if (fraction < 0.0f || input.maxFraction * length < fraction) {
+    if (fraction < 0.0f || input.max_fraction * length < fraction) {
         // intersection is point outside the range of the ray segment
 
         if (b3LengthSquared(s) < rr) {
@@ -117,9 +117,9 @@ b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input)
 
     output.fraction = fraction / length;
 
-    if (output.fraction > input.maxFraction) {
-        b3Log("sphere input fraction = %g, output fraction = %g", input.maxFraction, output.fraction);
-        output.fraction = input.maxFraction;
+    if (output.fraction > input.max_fraction) {
+        b3Log("sphere input fraction = %g, output fraction = %g", input.max_fraction, output.fraction);
+        output.fraction = input.max_fraction;
     }
 
     output.normal = b3Normalize(hitPoint);
@@ -172,7 +172,7 @@ b3CastOutput b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInput 
         return output;
     }
 
-    if (fraction > input.maxFraction) {
+    if (fraction > input.max_fraction) {
         return output;
     }
 
@@ -192,7 +192,7 @@ b3CastOutput b3ShapeCastSphere(const b3Sphere *sphere, const b3ShapeCastInput *i
     pairInput.proxyB = input.proxy;
     pairInput.transform = b3Transform_identity;
     pairInput.translationB = input.translation;
-    pairInput.maxFraction = input.maxFraction;
+    pairInput.max_fraction = input.max_fraction;
     pairInput.canEncroach = input.canEncroach;
 
     b3CastOutput output = b3ShapeCast(&pairInput);

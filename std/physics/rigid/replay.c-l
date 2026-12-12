@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/physics/space/bvh
 #import std/map
 #import std/physics/rigid/b3heap
 
@@ -58,7 +59,7 @@ typedef struct b3RecDrawQuery {
     b3QueryFilter filter;
     b3AABB aabb;                                  // world-space bounds of the query, swept for casts
     b3Vec3 proxyPoints[B3_MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
-    int proxyCount;
+    int proxy_count;
     float proxyRadius;
     b3Capsule mover; // cast/collide mover, origin relative
     b3Pos origin;
@@ -255,7 +256,7 @@ b3PogoJointDef b3RecR_POGOJOINTDEF(b3RecReader *rdr);
 b3TireJointDef b3RecR_TIREJOINTDEF(b3RecReader *rdr);
 b3QueryFilter b3RecR_QUERYFILTER(b3RecReader *rdr);
 b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr);
-b3TreeStats b3RecR_TREESTATS(b3RecReader *rdr);
+bvh.Stats b3RecR_TREESTATS(b3RecReader *rdr);
 b3RayResult b3RecR_RAYRESULT(b3RecReader *rdr);
 b3PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr);
 
@@ -410,8 +411,8 @@ b3Matrix3 b3RecR_MATRIX3(b3RecReader *rdr) {
 
 b3AABB b3RecR_AABB(b3RecReader *rdr) {
     b3AABB v;
-    v.lowerBound = b3RecR_VEC3(rdr);
-    v.upperBound = b3RecR_VEC3(rdr);
+    v.lo = b3RecR_VEC3(rdr);
+    v.hi = b3RecR_VEC3(rdr);
     return v;
 }
 
@@ -470,10 +471,10 @@ b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr) {
     return p;
 }
 
-b3TreeStats b3RecR_TREESTATS(b3RecReader *rdr) {
-    b3TreeStats v;
-    v.nodeVisits = b3RecR_I32(rdr);
-    v.leafVisits = b3RecR_I32(rdr);
+bvh.Stats b3RecR_TREESTATS(b3RecReader *rdr) {
+    bvh.Stats v;
+    v.node_visits = b3RecR_I32(rdr);
+    v.leaf_visits = b3RecR_I32(rdr);
     return v;
 }
 
@@ -1928,7 +1929,7 @@ static void rec_stash_proxy(b3RecDrawQuery *q, const b3ShapeProxy *proxy) {
     int count = proxy.count;
     if (count > B3_MAX_SHAPE_CAST_POINTS)
         count = B3_MAX_SHAPE_CAST_POINTS;
-    q.proxyCount = count;
+    q.proxy_count = count;
     q.proxyRadius = proxy.radius;
     for (int i = 0; i < count; ++i) {
         q.proxyPoints[i] = proxy.points[i];
@@ -1959,7 +1960,7 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
 
         case B3_RECQ_OVERLAP_SHAPE:
         case B3_RECQ_CAST_SHAPE:
-            count = q.proxyCount;
+            count = q.proxy_count;
             for (int i = 0; i < count; ++i) {
                 local[i] = q.proxyPoints[i];
             }
@@ -3211,7 +3212,7 @@ static void rec_draw_hit_bounds(const b3RecPlayer *player, const b3RecDrawQuery 
 // with a radius draws a translucent sphere, and a multi-point cloud draws its points. Capsule and hull
 // proxies are rare and fall through to the point cloud for now.
 static void rec_draw_proxy(b3DebugDraw *draw, b3Pos basePos, const b3RecDrawQuery *q, b3HexColor color) {
-    if (q.proxyCount == 1) {
+    if (q.proxy_count == 1) {
         b3Pos p = b3OffsetPos(basePos, q.proxyPoints[0]);
         if (q.proxyRadius > 0.0f) {
             if (draw.DrawSphereFcn) {
@@ -3220,14 +3221,14 @@ static void rec_draw_proxy(b3DebugDraw *draw, b3Pos basePos, const b3RecDrawQuer
         } else if (draw.DrawPointFcn) {
             draw.DrawPointFcn(p, 10.0f, color, draw.context);
         }
-    } else if (q.proxyCount == 2 && q.proxyRadius > 0.0f) {
+    } else if (q.proxy_count == 2 && q.proxyRadius > 0.0f) {
         if (draw.DrawCapsuleFcn) {
             b3Pos p1 = b3OffsetPos(basePos, q.proxyPoints[0]);
             b3Pos p2 = b3OffsetPos(basePos, q.proxyPoints[1]);
             draw.DrawCapsuleFcn(p1, p2, q.proxyRadius, color, 0.5f, draw.context);
         }
-    } else if (q.proxyCount >= 2 && draw.DrawPointFcn) {
-        for (int i = 0; i < q.proxyCount; ++i) {
+    } else if (q.proxy_count >= 2 && draw.DrawPointFcn) {
+        for (int i = 0; i < q.proxy_count; ++i) {
             draw.DrawPointFcn(b3OffsetPos(basePos, q.proxyPoints[i]), 6.0f, color, draw.context);
         }
     }

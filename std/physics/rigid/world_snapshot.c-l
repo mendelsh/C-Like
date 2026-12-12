@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/mem
+#import std/physics/space/bvh
 
 
 
@@ -57,9 +59,9 @@ static uint32_t compute_layout_hash(void) {
     MIX(sizeof(b3Visitor))
     MIX(sizeof(b3SolverSet))
     MIX(sizeof(b3GraphColor))
-    MIX(sizeof(b3DynamicTree))
-    MIX(sizeof(b3TreeNode))
-    MIX(sizeof(b3TreeProxy))
+    MIX(sizeof(bvh.Tree))
+    MIX(sizeof(bvh.Node))
+    MIX(sizeof(bvh.Proxy))
     MIX(sizeof(b3HullData))
     MIX(sizeof(b3HullVertex))
     MIX(sizeof(b3HullHalfEdge))
@@ -265,24 +267,24 @@ static void des_hash_set(b3SnapReader *r, b3HashSet *hs) {
 // DynamicTree: version, scalars, then nodes and parents to nodeEnd and proxies at capacity.
 // The empty node and the free pairs are sentinels below the end and travel as they are. Only the
 // stale tail above the end, the spare array and the rebuild scratch are skipped.
-static void ser_tree(b3RecBuffer *buf, const b3DynamicTree *tree) {
+static void ser_tree(b3RecBuffer *buf, const bvh.Tree *tree) {
     snap_w_bytes(buf, &tree.version, sizeof(uint64_t));
-    snap_w_i32(buf, tree.nodeEnd);
-    snap_w_i32(buf, tree.pairFreeList);
-    snap_w_i32(buf, tree.proxyCount);
-    snap_w_i32(buf, tree.proxyCapacity);
-    snap_w_i32(buf, tree.proxyFreeList);
-    snap_w_i32(buf, tree.dfsOrdered ? 1 : 0);
-    if (tree.nodeEnd > 0) {
-        snap_w_bytes(buf, tree.nodes, tree.nodeEnd * (int)sizeof(b3TreeNode));
-        snap_w_bytes(buf, tree.parents, tree.nodeEnd * (int)sizeof(int32_t));
+    snap_w_i32(buf, tree.node_end);
+    snap_w_i32(buf, tree.pair_free_list);
+    snap_w_i32(buf, tree.proxy_count);
+    snap_w_i32(buf, tree.proxy_capacity);
+    snap_w_i32(buf, tree.proxy_free_list);
+    snap_w_i32(buf, tree.dfs_ordered ? 1 : 0);
+    if (tree.node_end > 0) {
+        snap_w_bytes(buf, tree.nodes, tree.node_end * (int)sizeof(bvh.Node));
+        snap_w_bytes(buf, tree.parents, tree.node_end * (int)sizeof(int32_t));
     }
-    if (tree.proxyCapacity > 0) {
-        snap_w_bytes(buf, tree.proxies, tree.proxyCapacity * (int)sizeof(b3TreeProxy));
+    if (tree.proxy_capacity > 0) {
+        snap_w_bytes(buf, tree.proxies, tree.proxy_capacity * (int)sizeof(bvh.Proxy));
     }
 }
 
-static void des_tree(b3SnapReader *r, b3DynamicTree *tree) {
+static void des_tree(b3SnapReader *r, bvh.Tree *tree) {
     uint64_t version = 0;
     snap_r_bytes(r, &version, sizeof(uint64_t));
     int nodeEnd = snap_r_i32(r);
@@ -292,11 +294,11 @@ static void des_tree(b3SnapReader *r, b3DynamicTree *tree) {
     int proxyFreeList = snap_r_i32(r);
     bool dfsOrdered = snap_r_i32(r) != 0;
 
-    if (r.ok && snap_check_count(r, nodeEnd, (int)sizeof(b3TreeNode), (int)sizeof(b3TreeNode)) == false) {
+    if (r.ok && snap_check_count(r, nodeEnd, (int)sizeof(bvh.Node), (int)sizeof(bvh.Node)) == false) {
         r.ok = false;
     }
 
-    if (r.ok && snap_check_count(r, proxyCapacity, (int)sizeof(b3TreeProxy), (int)sizeof(b3TreeProxy)) == false) {
+    if (r.ok && snap_check_count(r, proxyCapacity, (int)sizeof(bvh.Proxy), (int)sizeof(bvh.Proxy)) == false) {
         r.ok = false;
     }
 
@@ -305,49 +307,29 @@ static void des_tree(b3SnapReader *r, b3DynamicTree *tree) {
     }
 
     // Free existing allocation including the spare array and any rebuild scratch
-    b3Free(tree.nodes, tree.nodeCapacity * (int)sizeof(b3TreeNode));
-    b3Free(tree.parents, tree.nodeCapacity * (int)sizeof(int32_t));
-    b3Free(tree.proxies, tree.proxyCapacity * (int)sizeof(b3TreeProxy));
-    b3Free(tree.swapNodes, tree.nodeCapacity * (int)sizeof(b3TreeNode));
-    b3Free(tree.leafIndices, tree.rebuildCapacity * (int)sizeof(int));
-    b3Free(tree.leafNodes, tree.rebuildCapacity * (int)sizeof(b3TreeNode));
-    b3Free(tree.leafBoxes, tree.rebuildCapacity * (int)sizeof(b3AABB));
-    b3Free(tree.leafCenters, tree.rebuildCapacity * (int)sizeof(b3Vec3));
-    b3Free(tree.binIndices, tree.rebuildCapacity * (int)sizeof(int));
-    tree.nodes = NULL;
-    tree.parents = NULL;
-    tree.proxies = NULL;
-    tree.swapNodes = NULL;
-    tree.leafIndices = NULL;
-    tree.leafNodes = NULL;
-    tree.leafBoxes = NULL;
-    tree.leafCenters = NULL;
-    tree.binIndices = NULL;
-    tree.nodeEnd = 0;
-    tree.nodeCapacity = 0;
-    tree.proxyCapacity = 0;
-    tree.rebuildCapacity = 0;
+    // (the tree's own free: its memory is std's, aligned; every field 0)
+    tree.free();
 
     if (!r.ok) {
         return;
     }
 
     tree.version = version;
-    tree.nodeEnd = nodeEnd;
-    tree.nodeCapacity = nodeEnd;
-    tree.pairFreeList = pairFreeList;
-    tree.proxyCount = proxyCount;
-    tree.proxyCapacity = proxyCapacity;
-    tree.proxyFreeList = proxyFreeList;
-    tree.dfsOrdered = dfsOrdered;
+    tree.node_end = nodeEnd;
+    tree.node_capacity = nodeEnd;
+    tree.pair_free_list = pairFreeList;
+    tree.proxy_count = proxyCount;
+    tree.proxy_capacity = proxyCapacity;
+    tree.proxy_free_list = proxyFreeList;
+    tree.dfs_ordered = dfsOrdered;
 
-    tree.nodes = (b3TreeNode *)b3Alloc(nodeEnd * (int)sizeof(b3TreeNode));
-    tree.parents = (int32_t *)b3Alloc(nodeEnd * (int)sizeof(int32_t));
-    snap_r_bytes(r, tree.nodes, nodeEnd * (int)sizeof(b3TreeNode));
+    tree.nodes = mem.alloc_aligned((size_t)nodeEnd, bvh.ALIGN);
+    tree.parents = mem.alloc_aligned((size_t)nodeEnd, bvh.ALIGN);
+    snap_r_bytes(r, tree.nodes, nodeEnd * (int)sizeof(bvh.Node));
     snap_r_bytes(r, tree.parents, nodeEnd * (int)sizeof(int32_t));
 
-    tree.proxies = (b3TreeProxy *)b3Alloc(proxyCapacity * (int)sizeof(b3TreeProxy));
-    snap_r_bytes(r, tree.proxies, proxyCapacity * (int)sizeof(b3TreeProxy));
+    tree.proxies = mem.alloc_aligned((size_t)proxyCapacity, bvh.ALIGN);
+    snap_r_bytes(r, tree.proxies, proxyCapacity * (int)sizeof(bvh.Proxy));
 }
 
 // Solver set: setIndex + 4 arrays (note: contactIndices is int array, not contactSims)

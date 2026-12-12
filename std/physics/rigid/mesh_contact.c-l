@@ -6,6 +6,7 @@
 #module rigid
 
 #import c
+#import std/physics/space
 #import std/simd
 #import std/bits
 #import std/mem
@@ -76,8 +77,8 @@ static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTran
     // Enlarge to the query bounds to absorb small movement
     float radius = B3_MAX_AABB_MARGIN + B3_SPECULATIVE_DISTANCE;
     b3Vec3 extension = { radius, radius, radius };
-    meshContact.queryBounds.lowerBound = b3Sub(bounds.lowerBound, extension);
-    meshContact.queryBounds.upperBound = b3Add(bounds.upperBound, extension);
+    meshContact.queryBounds.lo = b3Sub(bounds.lo, extension);
+    meshContact.queryBounds.hi = b3Add(bounds.hi, extension);
 
     // Query triangles
     b3TriangleQueryContext queryContext = {
@@ -1062,12 +1063,12 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
 
     simd.f32x4 marginW = simd.splat(hullMargin.x);
     b3AABB hullBounds = hullB != NULL ? hullB.aabb : (b3AABB){0};
-    simd.f32x4 hullLowerX = simd.splat(hullBounds.lowerBound.x);
-    simd.f32x4 hullLowerY = simd.splat(hullBounds.lowerBound.y);
-    simd.f32x4 hullLowerZ = simd.splat(hullBounds.lowerBound.z);
-    simd.f32x4 hullUpperX = simd.splat(hullBounds.upperBound.x);
-    simd.f32x4 hullUpperY = simd.splat(hullBounds.upperBound.y);
-    simd.f32x4 hullUpperZ = simd.splat(hullBounds.upperBound.z);
+    simd.f32x4 hullLowerX = simd.splat(hullBounds.lo.x);
+    simd.f32x4 hullLowerY = simd.splat(hullBounds.lo.y);
+    simd.f32x4 hullLowerZ = simd.splat(hullBounds.lo.z);
+    simd.f32x4 hullUpperX = simd.splat(hullBounds.hi.x);
+    simd.f32x4 hullUpperY = simd.splat(hullBounds.hi.y);
+    simd.f32x4 hullUpperZ = simd.splat(hullBounds.hi.z);
 
     for (int baseIndex = 0; baseIndex < triangleCount; baseIndex += 4) {
         int laneCount = b3MinInt(4, triangleCount - baseIndex);
@@ -1785,8 +1786,8 @@ static int collide_mesh_and_shape(b3Manifold *manifolds, int capacity, const b3M
     b3Vec3 extension = { margin, margin, margin };
     b3AABB shapeBounds = b3AABB_Transform(transformBtoA, localBounds);
     b3AABB queryBounds = {
-        .lowerBound = b3Sub(shapeBounds.lowerBound, extension),
-        .upperBound = b3Add(shapeBounds.upperBound, extension),
+        .lo = b3Sub(shapeBounds.lo, extension),
+        .hi = b3Add(shapeBounds.hi, extension),
     };
 
     b3TriangleQueryContext queryContext = {
