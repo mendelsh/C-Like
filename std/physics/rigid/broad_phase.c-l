@@ -3,6 +3,7 @@
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
 // folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
 // keeps its C name (c.b3...).
+// (expand: more than C: rigid's macros name collision's, B3_CHILD_MASK's collision.X.)
 #module rigid
 
 #import c
@@ -11,6 +12,8 @@
 #import std/physics/space
 #import std/physics/space/bvh
 #import std/sort
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <string.h>
@@ -276,7 +279,7 @@ static void emit_compound_pairs(b3PairContext *context, int compoundShapeId, int
     // Query bounds are float world space, so the demoted transform is the matching float frame
     vec.transform compoundTransform =
         b3ToRelativeTransform(b3GetBodyTransform(world, compoundShape.bodyId), b3Pos_zero);
-    b3AABB localAABB = b3AABB_Transform(vec.transform_inverse(compoundTransform), otherAABB);
+    b3AABB localAABB = space.transform(vec.transform_inverse(compoundTransform), otherAABB);
 
     b3CompoundPairContext compoundContext = {
         .pairContext = context,
@@ -287,7 +290,7 @@ static void emit_compound_pairs(b3PairContext *context, int compoundShapeId, int
 
     int startCount = context.pairKeys.count;
 
-    bvh.View view = b3GetCompoundTreeView(compoundShape.compound);
+    bvh.View view = collision.get_compound_tree_view(compoundShape.compound);
     view.view_query(localAABB, B3_DEFAULT_MASK_BITS, false, compound_child_callback, &compoundContext);
 
     if (context.pairKeys.count > startCount && should_create_pair(world, compoundShapeId, otherShapeId) == false) {
@@ -311,8 +314,8 @@ static void flush_candidate_pairs(b3PairContext *context) {
         const b3Shape *shapes = world.shapes.data;
         for (int i = 0; i < count1; ++i) {
             b3CandidatePair candidate = context.batch[i];
-            bool compoundA = shapes[candidate.shapeIdA].type == b3_compoundShape;
-            bool compoundB = shapes[candidate.shapeIdB].type == b3_compoundShape;
+            bool compoundA = shapes[candidate.shapeIdA].type == collision.COMPOUND_SHAPE;
+            bool compoundB = shapes[candidate.shapeIdB].type == collision.COMPOUND_SHAPE;
 
             if (compoundA) {
                 // Compound versus compound is not supported
@@ -726,7 +729,7 @@ bool b3BroadPhase_TestOverlap(const b3BroadPhase *bp, int proxyKeyA, int proxyKe
 
     b3AABB aabbA = bvh.box_of(bp.trees + typeIndexA, proxyIdA);
     b3AABB aabbB = bvh.box_of(bp.trees + typeIndexB, proxyIdB);
-    return b3AABB_Overlaps(aabbA, aabbB);
+    return space.overlaps(aabbA, aabbB);
 }
 
 int b3BroadPhase_GetShapeIndex(b3BroadPhase *bp, int proxyKey) {

@@ -7,6 +7,8 @@
 
 #import c
 #import std/atomic
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <stdio.h>
@@ -105,7 +107,7 @@ static void scheduler_worker_main(void *context) {
 b3Scheduler *b3CreateScheduler(int workerCount) {
     B3_ASSERT(0 < workerCount && workerCount <= B3_MAX_WORKERS);
 
-    b3Scheduler *scheduler = b3Alloc(sizeof(b3Scheduler));
+    b3Scheduler *scheduler = counted.alloc_bytes(sizeof(b3Scheduler));
     memset(scheduler, 0, sizeof(b3Scheduler));
 
     scheduler.workerCount = workerCount;
@@ -143,7 +145,7 @@ void b3DestroyScheduler(b3Scheduler *scheduler) {
     }
 
     b3DestroySemaphore(scheduler.taskSemaphore);
-    b3Free(scheduler, sizeof(b3Scheduler));
+    counted.free_bytes(scheduler, sizeof(b3Scheduler));
 }
 
 void b3ResetScheduler(b3Scheduler *scheduler) {

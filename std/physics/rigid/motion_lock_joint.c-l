@@ -8,6 +8,8 @@
 #import c
 #import std/vec
 #import std/math
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 void b3MotionLockJoint_EnableLinearLock(b3JointId jointId, int axis, bool flag) {
@@ -41,7 +43,7 @@ void b3MotionLockJoint_EnableAngularLock(b3JointId jointId, bool flag) {
     b3MotionLockJoint *joint = &base.motionLockJoint;
     if (flag != joint.lockRotationXY) {
         joint.lockRotationXY = flag;
-        joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
     }
 }
 
@@ -105,16 +107,16 @@ void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context) {
     base.invIB = bodySimB.invInertiaWorld;
 
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
-    base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
+    base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3MotionLockJoint *joint = &base.motionLockJoint;
-    joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
+    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
     joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
+    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
     // In double precision the frameA position can be very large when body A is at the origin. This helps mitigate it.
     // But it is probably better to use a motion lock body that is closer.
@@ -137,9 +139,9 @@ void b3PrepareMotionLockJoint(b3JointSim *base, b3StepContext *context) {
 
     if (context.enableWarmStarting == false) {
         joint.linearImpulse = (vec.vec3){0, 0, 0};
-        joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
     } else if (base.fixedRotation) {
-        joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
     }
 }
 
@@ -154,8 +156,8 @@ void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState dummyState = b3_identityBodyState;
 
     b3MotionLockJoint *joint = &base.motionLockJoint;
-    b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
-    b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
     vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
@@ -163,7 +165,7 @@ void b3WarmStartMotionLockJoint(b3JointSim *base, b3StepContext *context) {
 
     vec.mat3 axes = vec.quat_mat3(vec.quat_mul(stateA.deltaRotation, joint.frameA.q));
     vec.vec3 lambda = joint.linearImpulse;
-    vec.vec3 P = b3Blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
+    vec.vec3 P = collision.blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
 
     vec.vec3 angularImpulse =
         joint.angularImpulse.x * joint.perpAxisX + joint.angularImpulse.y * joint.perpAxisY;
@@ -192,8 +194,8 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
     b3BodyState dummyState = b3_identityBodyState;
 
     b3MotionLockJoint *joint = &base.motionLockJoint;
-    b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
-    b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -222,10 +224,10 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         joint.perpAxisX = perpAxisX;
         joint.perpAxisY = perpAxisY;
 
-        b3Vec2 bias = { 0.0f, 0.0f };
+        collision.Vec2 bias = { 0.0f, 0.0f };
         if (useBias) {
             float rate = base.constraintSoftness.biasRate;
-            bias = (b3Vec2){ .x = rate * relQ.x, .y = rate * relQ.y };
+            bias = (collision.Vec2){ .x = rate * relQ.x, .y = rate * relQ.y };
         }
 
         // Block solver to constrain rotation.
@@ -235,18 +237,18 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
         float kxx = perpAxisX @ kx;
         float kxy = perpAxisY @ kx;
         float kyy = perpAxisY @ ky;
-        b3Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
+        collision.Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
         vec.vec3 wRel = wB - wA;
-        b3Vec2 cdot = { wRel @ perpAxisX + bias.x, wRel @ perpAxisY + bias.y };
-        b3Vec2 solution = b3Solve2(k, cdot);
+        collision.Vec2 cdot = { wRel @ perpAxisX + bias.x, wRel @ perpAxisY + bias.y };
+        collision.Vec2 solution = collision.solve2(k, cdot);
 
-        b3Vec2 oldImpulse = joint.angularImpulse;
-        b3Vec2 impulse = {
+        collision.Vec2 oldImpulse = joint.angularImpulse;
+        collision.Vec2 impulse = {
             -massScale * solution.x - impulseScale * oldImpulse.x,
             -massScale * solution.y - impulseScale * oldImpulse.y,
         };
-        joint.angularImpulse = b3Add2(oldImpulse, impulse);
+        joint.angularImpulse = collision.add2(oldImpulse, impulse);
 
         vec.vec3 angularImpulse = impulse.x * perpAxisX + impulse.y * perpAxisY;
         wA = wA - iA @ angularImpulse;
@@ -316,8 +318,8 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
             if (count == 1) {
                 solution[0] = kd[0][0] > 0.0f ? rhs[0] / kd[0][0] : 0.0f;
             } else if (count == 2) {
-                b3Matrix2 k = { { kd[0][0], kd[1][0] }, { kd[0][1], kd[1][1] } };
-                b3Vec2 s = b3Solve2(k, (b3Vec2){ rhs[0], rhs[1] });
+                collision.Matrix2 k = { { kd[0][0], kd[1][0] }, { kd[0][1], kd[1][1] } };
+                collision.Vec2 s = collision.solve2(k, (collision.Vec2){ rhs[0], rhs[1] });
                 solution[0] = s.x;
                 solution[1] = s.y;
             } else {
@@ -326,7 +328,7 @@ void b3SolveMotionLockJoint(b3JointSim *base, b3StepContext *context, bool useBi
                     { kd[0][1], kd[1][1], kd[2][1] },
                     { kd[0][2], kd[1][2], kd[2][2] },
                 };
-                vec.vec3 s = b3Solve3(k, (vec.vec3){ rhs[0], rhs[1], rhs[2] });
+                vec.vec3 s = collision.solve3(k, (vec.vec3){ rhs[0], rhs[1], rhs[2] });
                 solution[0] = s.x;
                 solution[1] = s.y;
                 solution[2] = s.z;
@@ -376,8 +378,8 @@ static void draw_ring(b3DebugDraw *draw, b3WorldTransform frame, float radius, b
 
     vec.vec3 v1 = { radius, 0.0f, 0.0f };
     for (int index = 1; index <= kSliceCount; ++index) {
-        float alpha = 2.0f * B3_PI * (float)index / kSliceCount;
-        vec.vec3 v2 = { radius * b3Cos(alpha), radius * b3Sin(alpha), 0.0f };
+        float alpha = 2.0f * collision.PI * (float)index / kSliceCount;
+        vec.vec3 v2 = { radius * collision.cos(alpha), radius * collision.sin(alpha), 0.0f };
         draw.DrawSegmentFcn(b3TransformWorldPoint(frame, v1), b3TransformWorldPoint(frame, v2), color,
                               draw.context);
         v1 = v2;

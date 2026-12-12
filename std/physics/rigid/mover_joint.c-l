@@ -7,12 +7,14 @@
 
 #import c
 #import std/vec
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <stdio.h>
 
 void b3MoverJoint_SetLinearVelocity(b3JointId jointId, vec.vec3 velocity) {
-    B3_CHECK_INPUT(b3IsValidVec3(velocity));
+    B3_CHECK_INPUT(collision.is_valid_vec3(velocity));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, MoverJointSetLinearVelocity, jointId, velocity);
@@ -26,7 +28,7 @@ vec.vec3 b3MoverJoint_GetLinearVelocity(b3JointId jointId) {
 }
 
 void b3MoverJoint_SetMaxVelocityForce(b3JointId jointId, float maxForce) {
-    B3_CHECK_INPUT(b3IsValidFloat(maxForce) && maxForce >= 0.0f);
+    B3_CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, MoverJointSetMaxVelocityForce, jointId, maxForce);
@@ -76,8 +78,8 @@ void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
     base.invIB = (vec.mat3){0};
 
     b3MoverJoint *joint = &base.moverJoint;
-    joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
+    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
     vec.mat3 matrixB = vec.quat_mat3(quatB);
@@ -88,7 +90,7 @@ void b3PrepareMoverJoint(b3JointSim *base, b3StepContext *context) {
     joint.linearMass = k > 0.0f ? 1.0f / k : 0.0f;
 
     if (context.enableWarmStarting == false) {
-        joint.impulse = (b3Vec2){0};
+        joint.impulse = (collision.Vec2){0};
     }
 }
 
@@ -104,9 +106,9 @@ void b3WarmStartMoverJoint(b3JointSim *base, b3StepContext *context) {
     b3BodyState dummyState = b3_identityBodyState;
 
     b3BodyState *stateA =
-        joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
+        joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
     b3BodyState *stateB =
-        joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+        joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 P = joint.impulse.x * joint.axisX + joint.impulse.y * joint.axisZ;
     if (stateA.flags & b3_dynamicFlag) {
@@ -129,32 +131,32 @@ void b3SolveMoverJoint(b3JointSim *base, b3StepContext *context) {
 
     b3MoverJoint *joint = &base.moverJoint;
     b3BodyState *stateA =
-        joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
+        joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
     b3BodyState *stateB =
-        joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+        joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 vB = stateB.linearVelocity;
 
     float maxForce = joint.maxForce;
     vec.vec3 vr = vB - vA - joint.linearVelocity;
-    b3Vec2 cdot = { vr @ joint.axisX, vr @ joint.axisZ };
-    b3Vec2 deltaImpulse = b3MulSV2(-joint.linearMass, cdot);
-    b3Vec2 newImpulse = {
+    collision.Vec2 cdot = { vr @ joint.axisX, vr @ joint.axisZ };
+    collision.Vec2 deltaImpulse = collision.mul_sv2(-joint.linearMass, cdot);
+    collision.Vec2 newImpulse = {
         joint.impulse.x + deltaImpulse.x,
         joint.impulse.y + deltaImpulse.y,
     };
 
     float maxImpulse = context.h * maxForce;
 
-    float lengthSquared = b3Dot2(newImpulse, newImpulse);
+    float lengthSquared = collision.dot2(newImpulse, newImpulse);
     if (lengthSquared > maxImpulse * maxImpulse) {
         float scale = maxImpulse / sqrtf(lengthSquared);
         newImpulse.x *= scale;
         newImpulse.y *= scale;
     }
 
-    deltaImpulse = b3Sub2(newImpulse, joint.impulse);
+    deltaImpulse = collision.sub2(newImpulse, joint.impulse);
     joint.impulse = newImpulse;
 
     vec.vec3 P = deltaImpulse.x * joint.axisX + deltaImpulse.y * joint.axisZ;
@@ -175,7 +177,7 @@ static b3HexColor lerp_color(b3HexColor a, b3HexColor b, float t) {
     for (int shift = 0; shift < 24; shift += 8) {
         float ca = (float)(((uint32_t)a >> shift) & 0xFF);
         float cb = (float)(((uint32_t)b >> shift) & 0xFF);
-        uint32_t cv = (uint32_t)(b3LerpFloat(ca, cb, t) + 0.5f);
+        uint32_t cv = (uint32_t)(collision.lerp_float(ca, cb, t) + 0.5f);
         result |= cv << shift;
     }
     return (b3HexColor)result;
@@ -223,15 +225,15 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     vec.vec3 vB = stateB != NULL ? stateB.linearVelocity : (vec.vec3){0, 0, 0};
 
     vec.vec3 velocityError = vB - vA - joint.linearVelocity;
-    b3Vec2 planarVelocityError = { velocityError @ axisX, velocityError @ axisZ };
-    b3Vec2 targetVelocity = { joint.linearVelocity @ axisX,
+    collision.Vec2 planarVelocityError = { velocityError @ axisX, velocityError @ axisZ };
+    collision.Vec2 targetVelocity = { joint.linearVelocity @ axisX,
                               joint.linearVelocity @ axisZ };
 
     // Colorize ring by ratio of velocity error magnitude to target speed.
     b3HexColor color = b3_colorWhite;
-    float targetSpeed = b3Length2(targetVelocity);
+    float targetSpeed = collision.length2(targetVelocity);
     if (targetSpeed > 0.0f) {
-        float t = b3ClampFloat(b3Length2(planarVelocityError) / targetSpeed, 0.0f, 1.0f);
+        float t = collision.clamp_float(collision.length2(planarVelocityError) / targetSpeed, 0.0f, 1.0f);
         color = lerp_color(b3_colorWhite, b3_colorBlue, t);
     }
 
@@ -239,7 +241,7 @@ void b3DrawMoverJoint(b3DebugDraw *draw, b3World *world, b3JointSim *base,
     vec.vec3 rx = radius * axisX;
     vec.vec3 rz = radius * axisZ;
     const int segmentCount = 32;
-    b3CosSin cs = b3ComputeCosSin(2.0f * B3_PI / segmentCount);
+    collision.CosSin cs = collision.compute_cos_sin(2.0f * collision.PI / segmentCount);
     float x1 = 1.0f, y1 = 0.0f;
     b3Pos p1 = b3OffsetPos(frameB.p, rx);
     for (int i = 0; i < segmentCount; ++i) {

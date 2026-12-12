@@ -15,47 +15,50 @@
 //     s(t) = s0 + dot(cB(t) + rB(t) - cA(t) - rA(t), normal)
 //          = s_base + dot(dpB - dpA + rot(dqB, rB0) - rot(dqA, rA0), normal)
 //     s_base = s0 - dot(rB0 - rA0, normal)
+// (expand: more than C: rigid's macros name collision's, B3_TOI_RIGID_SEPARATION's collision.X.)
 #module rigid
 
 #import c
 #import std/vec
 #import std/math
 #import std/atomic
+#import std/physics/collision/counted
+#import std/physics/collision
 
 // --- from src/contact_solver.h: its types, inline functions and macros ---
 
 // This is used to make a contact point fully rigid with no push out for a time of impact.
 // It behaves like a speculative contact point that is slightly offset.
-#define B3_TOI_RIGID_SEPARATION ( 0.01f * B3_LINEAR_SLOP )
+#define B3_TOI_RIGID_SEPARATION ( 0.01f * collision.LINEAR_SLOP )
 
 // This is used in combination with B3_TOI_RIGID_SEPARATION to avoid making a deeper contact point rigid in a
 // secondary TOI (inner sphere fallback or second triangle). These deeper contact points need the push out.
-#define B3_TOI_RIGID_SEPARATION_LIMIT ( -B3_MESH_REST_OFFSET - B3_LINEAR_SLOP )
+#define B3_TOI_RIGID_SEPARATION_LIMIT ( -collision.MESH_REST_OFFSET - collision.LINEAR_SLOP )
 
 typedef struct b3ManifoldConstraintPoint {
     vec.vec3 rA, rB;
-    float baseSeparation;
+    float base_separation;
     float relativeVelocity;
-    float normalImpulse;
-    float totalNormalImpulse;
+    float normal_impulse;
+    float total_normal_impulse;
     float restitutionImpulse;
     float normalMass;
     float leverArm;
 } b3ManifoldConstraintPoint;
 
 typedef struct b3ManifoldConstraint {
-    b3ManifoldConstraintPoint points[B3_MAX_MANIFOLD_POINTS];
-    int pointCount;
+    b3ManifoldConstraintPoint points[collision.MAX_MANIFOLD_POINTS];
+    int point_count;
     vec.vec3 normal;
     vec.vec3 tangent1;
     vec.vec3 tangent2;
     // Friction centers
     vec.vec3 centerA, centerB;
     float twistMass;
-    float twistImpulse;
-    b3Matrix2 tangentMass;
-    b3Vec2 frictionImpulse;
-    vec.vec3 rollingImpulse;
+    float twist_impulse;
+    collision.Matrix2 tangentMass;
+    collision.Vec2 friction_impulse;
+    vec.vec3 rolling_impulse;
     float tangentVelocity1;
     float tangentVelocity2;
 } b3ManifoldConstraint;
@@ -63,15 +66,15 @@ typedef struct b3ManifoldConstraint {
 typedef struct b3ContactConstraint {
     b3ManifoldConstraint *constraints;
     struct b3Contact *contact;
-    int indexA;
-    int indexB;
+    int index_a;
+    int index_b;
     float invMassA, invMassB;
     vec.mat3 invIA, invIB;
     b3Softness softness;
     vec.mat3 rollingMass;
     float friction;
     float restitution;
-    float rollingResistance;
+    float rolling_resistance;
     int manifoldCount;
 } b3ContactConstraint;
 
@@ -146,7 +149,7 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
     b3BodyState *states = context.states;
     float warmStartScale = world.enableWarmStarting ? 1.0f : 0.0f;
     bool anyRestitution = false;
-    float invTau = 1.0f / B3_SPECULATIVE_DISTANCE;    // (friction center weighting)
+    float invTau = 1.0f / collision.SPECULATIVE_DISTANCE;    // (friction center weighting)
     b3GraphColor *overflow = &world.constraintGraph.colors[B3_OVERFLOW_INDEX];
     b3ManifoldConstraint *manifoldBase = overflow.manifoldConstraints;
     b3ContactConstraint *base = overflow.contactConstraints;
@@ -192,18 +195,18 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
         int manifoldCount = contact.manifoldCount;
         contactConstraint.contact = contact;
         contactConstraint.manifoldCount = manifoldCount;
-        contactConstraint.indexA = indexA;
-        contactConstraint.indexB = indexB;
+        contactConstraint.index_a = indexA;
+        contactConstraint.index_b = indexB;
         contactConstraint.invIA = iA;
         contactConstraint.invMassA = mA;
         contactConstraint.invIB = iB;
         contactConstraint.invMassB = mB;
-        contactConstraint.rollingMass = b3InvertMatrix(iA + iB);
+        contactConstraint.rollingMass = collision.invert_matrix(iA + iB);
         contactConstraint.softness =
             (contact.flags & b3_contactStaticFlag) != 0 ? context.staticSoftness : context.contactSoftness;
         contactConstraint.friction = contact.friction;
         contactConstraint.restitution = contact.restitution;
-        contactConstraint.rollingResistance = contact.rollingResistance;
+        contactConstraint.rolling_resistance = contact.rolling_resistance;
         // the points' normal velocity, only if needed
         bool haveRestitution = contact.restitution > 0.0f;
         bool hitEvents = (contact.flags & b3_simEnableHitEvent) != 0;
@@ -222,32 +225,32 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
         }
         b3ManifoldConstraint *manifoldConstraints = &manifoldBase[specs[index].manifoldStart];
         contactConstraint.constraints = manifoldConstraints;
-        b3Manifold *manifolds = contact.manifolds;
+        collision.Manifold *manifolds = contact.manifolds;
         for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            b3Manifold *manifold = &manifolds[manifoldIndex];
+            collision.Manifold *manifold = &manifolds[manifoldIndex];
             b3ManifoldConstraint *constraint = &manifoldConstraints[manifoldIndex];
-            int pointCount = manifold.pointCount;
+            int pointCount = manifold.point_count;
             vec.vec3 normal = manifold.normal;
-            vec.vec3 tangent1 = b3Perp(normal);
+            vec.vec3 tangent1 = collision.perp(normal);
             vec.vec3 tangent2 = vec.cross(tangent1, normal);
-            constraint.pointCount = pointCount;
+            constraint.point_count = pointCount;
             constraint.normal = normal;
             constraint.tangent1 = tangent1;
             constraint.tangent2 = tangent2;
-            constraint.tangentVelocity1 = contact.tangentVelocity @ constraint.tangent1;
-            constraint.tangentVelocity2 = contact.tangentVelocity @ constraint.tangent2;
+            constraint.tangentVelocity1 = contact.tangent_velocity @ constraint.tangent1;
+            constraint.tangentVelocity2 = contact.tangent_velocity @ constraint.tangent2;
             vec.vec3 centerA = (vec.vec3){0, 0, 0}, centerB = (vec.vec3){0, 0, 0};
             float totalFrictionWeight = 0.0f;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
                 b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                b3ManifoldPoint *mp = &manifold.points[pointIndex];
-                cp.rA = mp.anchorA;
-                cp.rB = mp.anchorB;
+                collision.ManifoldPoint *mp = &manifold.points[pointIndex];
+                cp.rA = mp.anchor_a;
+                cp.rB = mp.anchor_b;
                 float s = mp.separation;
                 if (s > B3_TOI_RIGID_SEPARATION_LIMIT) s = math.max(s, separationFloor);
-                cp.baseSeparation = s - (cp.rB - cp.rA) @ normal;
-                cp.normalImpulse = warmStartScale * mp.normalImpulse;
-                cp.totalNormalImpulse = 0.0f;
+                cp.base_separation = s - (cp.rB - cp.rA) @ normal;
+                cp.normal_impulse = warmStartScale * mp.normal_impulse;
+                cp.total_normal_impulse = 0.0f;
                 cp.restitutionImpulse = 0.0f;
                 vec.vec3 rA = cp.rA, rB = cp.rB;
                 vec.vec3 rnA = vec.cross(rA, normal), rnB = vec.cross(rB, normal);
@@ -258,10 +261,10 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
                     vec.vec3 vrB = vB + vec.cross(wB, rB);
                     float vn = normal @ (vrB - vrA);
                     cp.relativeVelocity = vn;
-                    mp.normalVelocity = hitEvents ? vn : 0.0f;
+                    mp.normal_velocity = hitEvents ? vn : 0.0f;
                 } else {
                     cp.relativeVelocity = 0.0f;
-                    mp.normalVelocity = 0.0f;
+                    mp.normal_velocity = 0.0f;
                 }
                 // The friction center's weights decay with separation (else a
                 // spinning top drifts: GyroscopicPrecession): points past twice
@@ -270,7 +273,7 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
                 // minimum weight: no branch, no divide by zero. Weighting by
                 // the last step's impulse, Dirk's idea, could jump about as
                 // the points jitter: a limit cycle.)
-                float weight = b3ClampFloat(2.0f - s * invTau, B3_MIN_FRICTION_WEIGHT, 1.0f);
+                float weight = collision.clamp_float(2.0f - s * invTau, B3_MIN_FRICTION_WEIGHT, 1.0f);
                 centerA = centerA + weight * rA;
                 centerB = centerB + weight * rB;
                 totalFrictionWeight += weight;
@@ -286,17 +289,17 @@ void b3PrepareContacts_Overflow(b3StepContext *context) {
             }
             vec.vec3 rtA1 = vec.cross(centerA, tangent1), rtA2 = vec.cross(centerA, tangent2);
             vec.vec3 rtB1 = vec.cross(centerB, tangent1), rtB2 = vec.cross(centerB, tangent2);
-            b3Matrix2 k;
+            collision.Matrix2 k;
             k.cx.x = mA + mB + rtA1 @ (iA @ rtA1) + rtB1 @ (iB @ rtB1);
             k.cy.y = mA + mB + rtA2 @ (iA @ rtA2) + rtB2 @ (iB @ rtB2);
             k.cx.y = k.cy.x = rtA1 @ (iA @ rtA2) + rtB1 @ (iB @ rtB2);
-            constraint.tangentMass = b3Invert2(k);
-            constraint.frictionImpulse.x = warmStartScale * (manifold.frictionImpulse @ tangent1);
-            constraint.frictionImpulse.y = warmStartScale * (manifold.frictionImpulse @ tangent2);
+            constraint.tangentMass = collision.invert2(k);
+            constraint.friction_impulse.x = warmStartScale * (manifold.friction_impulse @ tangent1);
+            constraint.friction_impulse.y = warmStartScale * (manifold.friction_impulse @ tangent2);
             float kt = normal @ ((iA + iB) @ normal);
             constraint.twistMass = kt > 0.0f ? 1.0f / kt : 0.0f;
-            constraint.twistImpulse = warmStartScale * manifold.twistImpulse;
-            constraint.rollingImpulse = warmStartScale * manifold.rollingImpulse;
+            constraint.twist_impulse = warmStartScale * manifold.twist_impulse;
+            constraint.rolling_impulse = warmStartScale * manifold.rolling_impulse;
         }
     }
     if (anyRestitution) atomic.store(&context.anyRestitution.value, 1);
@@ -321,26 +324,26 @@ void b3WarmStartContacts_Overflow(b3StepContext *context) {
             vec.vec3 normal = constraint.normal;
             float totalNormalImpulse = 0.0f;
             vec.vec3 momentA = (vec.vec3){0, 0, 0}, momentB = (vec.vec3){0, 0, 0};
-            int pointCount = constraint.pointCount;
+            int pointCount = constraint.point_count;
             for (int j = 0; j < pointCount; ++j) {
                 const b3ManifoldConstraintPoint *cp = &constraint.points[j];
-                totalNormalImpulse += cp.normalImpulse;
-                momentA = momentA + cp.normalImpulse * cp.rA;
-                momentB = momentB + cp.normalImpulse * cp.rB;
+                totalNormalImpulse += cp.normal_impulse;
+                momentA = momentA + cp.normal_impulse * cp.rA;
+                momentB = momentB + cp.normal_impulse * cp.rB;
             }
             // central friction, central twist friction, rolling resistance
-            vec.vec3 frictionImpulse = constraint.frictionImpulse.x * constraint.tangent1;
-            frictionImpulse = frictionImpulse + constraint.frictionImpulse.y * constraint.tangent2;
+            vec.vec3 frictionImpulse = constraint.friction_impulse.x * constraint.tangent1;
+            frictionImpulse = frictionImpulse + constraint.friction_impulse.y * constraint.tangent2;
             linearImpulse = linearImpulse + (frictionImpulse + totalNormalImpulse * normal);
-            vec.vec3 twistImpulse = constraint.twistImpulse * normal;
+            vec.vec3 twistImpulse = constraint.twist_impulse * normal;
             vec.vec3 angularA =
                 vec.cross(momentA, normal) + vec.cross(constraint.centerA, frictionImpulse) + twistImpulse;
             vec.vec3 angularB =
                 vec.cross(momentB, normal) + vec.cross(constraint.centerB, frictionImpulse) + twistImpulse;
-            angularImpulseA = angularImpulseA + (angularA + constraint.rollingImpulse);
-            angularImpulseB = angularImpulseB + (angularB + constraint.rollingImpulse);
+            angularImpulseA = angularImpulseA + (angularA + constraint.rolling_impulse);
+            angularImpulseB = angularImpulseB + (angularB + constraint.rolling_impulse);
         }
-        int indexA = contactConstraint.indexA, indexB = contactConstraint.indexB;
+        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
         b3BodyState *stateB = indexB == B3_NULL_INDEX ? &dummyState : &states[indexB];
         if (stateA.flags & b3_dynamicFlag) {
@@ -369,7 +372,7 @@ void b3PushContacts_Overflow(b3StepContext *context) {
     for (int i = 0; i < contactCount; ++i) {
         b3ContactConstraint *contactConstraint = &contactConstraints[i];
         int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.indexA, indexB = contactConstraint.indexB;
+        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
         b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
@@ -382,14 +385,14 @@ void b3PushContacts_Overflow(b3StepContext *context) {
         b3Softness softness = contactConstraint.softness;
         for (int j = 0; j < manifoldCount; ++j) {
             b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.pointCount;
+            int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
                 b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;                     // (fixed anchors for the impulses)
                 // the separation now (round-off if the anchor is far from the center of mass)
                 vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
-                float s = ds @ normal + cp.baseSeparation;
+                float s = ds @ normal + cp.base_separation;
                 float velocityBias, massScale, impulseScale;
                 if (s > 0.0f) {
                     velocityBias = s * inv_h;                      // (speculative: positive)
@@ -403,10 +406,10 @@ void b3PushContacts_Overflow(b3StepContext *context) {
                 vec.vec3 vrA = vA + vec.cross(wA, rA);
                 vec.vec3 vrB = vB + vec.cross(wB, rB);
                 float vn = (vrB - vrA) @ normal;
-                float deltaImpulse = -cp.normalMass * (massScale * vn + velocityBias) - impulseScale * cp.normalImpulse;
-                float newImpulse = math.max(cp.normalImpulse + deltaImpulse, 0.0f);   // (the sum clamped)
-                deltaImpulse = newImpulse - cp.normalImpulse;
-                cp.normalImpulse = newImpulse;
+                float deltaImpulse = -cp.normalMass * (massScale * vn + velocityBias) - impulseScale * cp.normal_impulse;
+                float newImpulse = math.max(cp.normal_impulse + deltaImpulse, 0.0f);   // (the sum clamped)
+                deltaImpulse = newImpulse - cp.normal_impulse;
+                cp.normal_impulse = newImpulse;
                 vec.vec3 P = deltaImpulse * normal;
                 vA = vA - mA * P;
                 wA = wA - iA @ vec.cross(rA, P);
@@ -437,7 +440,7 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
     for (int i = 0; i < contactCount; ++i) {
         b3ContactConstraint *contactConstraint = &contactConstraints[i];
         int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.indexA, indexB = contactConstraint.indexB;
+        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
         b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
@@ -448,26 +451,26 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
         vec.quat dqB = stateB.deltaRotation;
         vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
         float friction = contactConstraint.friction;
-        float rollingResistance = contactConstraint.rollingResistance;
+        float rollingResistance = contactConstraint.rolling_resistance;
         for (int j = 0; j < manifoldCount; ++j) {
             b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.pointCount;
+            int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             float totalNormalImpulse = 0.0f, totalTwistLimit = 0.0f;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
                 b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;
                 vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
-                float s = ds @ normal + cp.baseSeparation;
+                float s = ds @ normal + cp.base_separation;
                 float velocityBias = s > 0.0f ? s * inv_h : 0.0f;     // (speculative; 0 when overlapping)
                 vec.vec3 vrA = vA + vec.cross(wA, rA);
                 vec.vec3 vrB = vB + vec.cross(wB, rB);
                 float vn = (vrB - vrA) @ normal;
                 float deltaImpulse = -cp.normalMass * (vn + velocityBias);
-                float newImpulse = math.max(cp.normalImpulse + deltaImpulse, 0.0f);
-                deltaImpulse = newImpulse - cp.normalImpulse;
-                cp.normalImpulse = newImpulse;
-                cp.totalNormalImpulse += newImpulse;
+                float newImpulse = math.max(cp.normal_impulse + deltaImpulse, 0.0f);
+                deltaImpulse = newImpulse - cp.normal_impulse;
+                cp.normal_impulse = newImpulse;
+                cp.total_normal_impulse += newImpulse;
                 totalNormalImpulse += newImpulse;
                 totalTwistLimit += cp.leverArm * newImpulse;
                 vec.vec3 P = deltaImpulse * normal;
@@ -481,23 +484,23 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
                 float twistSpeed = constraint.normal @ (wB - wA);
                 float maxImpulse = friction * totalTwistLimit;
                 float deltaImpulse = -constraint.twistMass * twistSpeed;
-                float oldImpulse = constraint.twistImpulse;
-                constraint.twistImpulse = b3ClampFloat(oldImpulse + deltaImpulse, -maxImpulse, maxImpulse);
-                deltaImpulse = constraint.twistImpulse - oldImpulse;
+                float oldImpulse = constraint.twist_impulse;
+                constraint.twist_impulse = collision.clamp_float(oldImpulse + deltaImpulse, -maxImpulse, maxImpulse);
+                deltaImpulse = constraint.twist_impulse - oldImpulse;
                 wA = wA - iA @ (deltaImpulse * constraint.normal);
                 wB = wB + iB @ (deltaImpulse * constraint.normal);
             }
             // rolling resistance
             if (rollingResistance > 0.0f) {
                 vec.vec3 deltaImpulse = -(contactConstraint.rollingMass @ (wB - wA));
-                vec.vec3 oldImpulse = constraint.rollingImpulse;
-                constraint.rollingImpulse = oldImpulse + deltaImpulse;
+                vec.vec3 oldImpulse = constraint.rolling_impulse;
+                constraint.rolling_impulse = oldImpulse + deltaImpulse;
                 float maxImpulse = rollingResistance * totalNormalImpulse;
-                float magSqr = constraint.rollingImpulse @ constraint.rollingImpulse;
+                float magSqr = constraint.rolling_impulse @ constraint.rolling_impulse;
                 if (magSqr > maxImpulse * maxImpulse + FLT_EPSILON) {
-                    constraint.rollingImpulse = maxImpulse / sqrtf(magSqr) * constraint.rollingImpulse;
+                    constraint.rolling_impulse = maxImpulse / sqrtf(magSqr) * constraint.rolling_impulse;
                 }
-                deltaImpulse = constraint.rollingImpulse - oldImpulse;
+                deltaImpulse = constraint.rolling_impulse - oldImpulse;
                 wA = wA - iA @ deltaImpulse;
                 wB = wB + iB @ deltaImpulse;
             }
@@ -508,25 +511,25 @@ void b3SolveContacts_Overflow(b3StepContext *context) {
                 vec.vec3 vrA = vA + vec.cross(wA, rA);
                 vec.vec3 vrB = vB + vec.cross(wB, rB);
                 vec.vec3 vr = vrB - vrA;
-                b3Vec2 vt = {
+                collision.Vec2 vt = {
                     vr @ tangent1 - constraint.tangentVelocity1,
                     vr @ tangent2 - constraint.tangentVelocity2,
                 };
-                b3Vec2 tm = b3MulMV2(constraint.tangentMass, vt);
-                b3Vec2 deltaImpulse = {-tm.x, -tm.y};
-                b3Vec2 newImpulse = {
-                    constraint.frictionImpulse.x + deltaImpulse.x,
-                    constraint.frictionImpulse.y + deltaImpulse.y,
+                collision.Vec2 tm = collision.mul_mv2(constraint.tangentMass, vt);
+                collision.Vec2 deltaImpulse = {-tm.x, -tm.y};
+                collision.Vec2 newImpulse = {
+                    constraint.friction_impulse.x + deltaImpulse.x,
+                    constraint.friction_impulse.y + deltaImpulse.y,
                 };
                 float maxImpulse = friction * totalNormalImpulse;
-                float lengthSquared = b3Dot2(newImpulse, newImpulse);   // (the sum clamped)
+                float lengthSquared = collision.dot2(newImpulse, newImpulse);   // (the sum clamped)
                 if (lengthSquared > maxImpulse * maxImpulse) {
                     float scale = maxImpulse / sqrtf(lengthSquared);
                     newImpulse.x *= scale;
                     newImpulse.y *= scale;
                 }
-                deltaImpulse = b3Sub2(newImpulse, constraint.frictionImpulse);
-                constraint.frictionImpulse = newImpulse;
+                deltaImpulse = collision.sub2(newImpulse, constraint.friction_impulse);
+                constraint.friction_impulse = newImpulse;
                 vec.vec3 P = deltaImpulse.x * tangent1 + deltaImpulse.y * tangent2;
                 vA = vA - mA * P;
                 wA = wA - iA @ vec.cross(rA, P);
@@ -562,7 +565,7 @@ void b3ApplyRestitution_Overflow(b3StepContext *context) {
         float restitution = contactConstraint.restitution;
         if (propagate == false && restitution == 0.0f) continue;
         int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.indexA, indexB = contactConstraint.indexB;
+        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
         float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
         vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
         b3BodyState *stateA = indexA == B3_NULL_INDEX ? &dummyState : &states[indexA];
@@ -574,36 +577,36 @@ void b3ApplyRestitution_Overflow(b3StepContext *context) {
         vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
         for (int j = 0; j < manifoldCount; ++j) {
             b3ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.pointCount;
+            int pointCount = constraint.point_count;
             vec.vec3 normal = constraint.normal;
             for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
                 b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
                 vec.vec3 rA = cp.rA, rB = cp.rB;
                 // (a speculative point's total normal impulse is 0)
-                float compressionImpulse = cp.totalNormalImpulse - cp.restitutionImpulse;
+                float compressionImpulse = cp.total_normal_impulse - cp.restitutionImpulse;
                 bool armed = restitution > 0.0f && cp.relativeVelocity < -threshold && compressionImpulse > 0.0f;
                 float velocityBias;
                 if (armed) {
                     velocityBias = restitution * cp.relativeVelocity;
                 } else {
                     vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
-                    float s = ds @ normal + cp.baseSeparation;
+                    float s = ds @ normal + cp.base_separation;
                     velocityBias = s > 0.0f ? s * inv_h : 0.0f;
                 }
                 vec.vec3 vrA = vA + vec.cross(wA, rA);
                 vec.vec3 vrB = vB + vec.cross(wB, rB);
                 float vn = (vrB - vrA) @ normal;
                 float impulse = -cp.normalMass * (vn + velocityBias);
-                float newImpulse = math.max(cp.normalImpulse + impulse, 0.0f);
-                impulse = newImpulse - cp.normalImpulse;
+                float newImpulse = math.max(cp.normal_impulse + impulse, 0.0f);
+                impulse = newImpulse - cp.normal_impulse;
                 float approachImpulse = math.min(math.max(-cp.normalMass * vn, 0.0f), math.max(impulse, 0.0f));
                 if (armed) {
                     float allowance = restitution * (compressionImpulse + approachImpulse) - cp.restitutionImpulse;
                     impulse = math.min(impulse, approachImpulse + math.max(allowance, 0.0f));
                 }
-                cp.normalImpulse += impulse;
+                cp.normal_impulse += impulse;
                 cp.restitutionImpulse += impulse - approachImpulse;
-                cp.totalNormalImpulse += impulse;
+                cp.total_normal_impulse += impulse;
                 vec.vec3 P = impulse * normal;
                 vA = vA - mA * P;
                 wA = wA - iA @ vec.cross(rA, P);
@@ -642,22 +645,22 @@ void b3StoreImpulses_Overflow(b3StepContext *context) {
         B3_ASSERT(manifoldCount == contact.manifoldCount);
         bool checkHitEvents = (contact.flags & b3_simEnableHitEvent) != 0;
         bool flagged = false;
-        b3Manifold *manifolds = contact.manifolds;
+        collision.Manifold *manifolds = contact.manifolds;
         for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            b3Manifold *manifold = &manifolds[manifoldIndex];
+            collision.Manifold *manifold = &manifolds[manifoldIndex];
             b3ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
-            manifold.twistImpulse = constraint.twistImpulse;
-            manifold.frictionImpulse = constraint.frictionImpulse.x * constraint.tangent1 + constraint.frictionImpulse.y * constraint.tangent2;
-            manifold.rollingImpulse = constraint.rollingImpulse;
-            int count = constraint.pointCount;
-            B3_ASSERT(count == manifold.pointCount);
+            manifold.twist_impulse = constraint.twist_impulse;
+            manifold.friction_impulse = constraint.friction_impulse.x * constraint.tangent1 + constraint.friction_impulse.y * constraint.tangent2;
+            manifold.rolling_impulse = constraint.rolling_impulse;
+            int count = constraint.point_count;
+            B3_ASSERT(count == manifold.point_count);
             for (int pointIndex = 0; pointIndex < count; ++pointIndex) {
                 b3ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                b3ManifoldPoint *mp = &manifold.points[pointIndex];
-                mp.normalImpulse = cp.normalImpulse;
-                mp.totalNormalImpulse = cp.totalNormalImpulse;
-                if (checkHitEvents && flagged == false && mp.normalVelocity < negHitThreshold &&
-                    mp.totalNormalImpulse > 0.0f) {
+                collision.ManifoldPoint *mp = &manifold.points[pointIndex];
+                mp.normal_impulse = cp.normal_impulse;
+                mp.total_normal_impulse = cp.total_normal_impulse;
+                if (checkHitEvents && flagged == false && mp.normal_velocity < negHitThreshold &&
+                    mp.total_normal_impulse > 0.0f) {
                     b3SetBit(hitEventBitSet, contact.contactId);
                     hasHitEvents = true;
                     flagged = true;

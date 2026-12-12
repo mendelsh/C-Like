@@ -1,0 +1,88 @@
+// std/physics/collision: known answers. A sphere's and a box hull's mass
+// and inertia, rays against them, the distance between two spheres (GJK),
+// two spheres' contact, a turned box's bounds, the counted memory.
+#include <stdio.h>
+#include <math.h>
+#import std/vec
+#import std/physics/space
+#import std/physics/collision
+#import std/physics/collision/counted
+
+void show(const char *what, vec.vec3 v) {
+    printf("%s %.4f %.4f %.4f\n", what, v.x, v.y, v.z);
+}
+
+int main(void) {
+    // a ball of radius 0.5, 1000 kg/m^3: m = 4/3 pi r^3 rho, I = 2/5 m r^2
+    collision.Sphere ball = {{0, 0, 0}, 0.5f};
+    collision.MassData m = collision.compute_sphere_mass(&ball, 1000);
+    printf("ball: mass %.3f, inertia %.3f %.3f %.3f\n", m.mass, m.inertia[0].x, m.inertia[1].y, m.inertia[2].z);
+
+    // a ray along x from -2, 4 long: it meets the ball at x = -0.5 (1.5 / 4)
+    space.Ray ray = {{-2, 0, 0}, {4, 0, 0}, 1};
+    collision.CastOutput out = collision.ray_cast_sphere(&ball, &ray);
+    printf("ray: hit %d at %.4f\n", out.hit, out.fraction);
+    show("  point", out.point);
+    show("  normal", out.normal);
+
+    // a box 2 x 1 x 0.5 (half sizes 1, 0.5, 0.25), 2 kg/m^3: volume 1, mass 2,
+    // I = m / 12 (b^2 + c^2): 0.2083, 0.7083, 0.8333
+    collision.BoxHull box = collision.make_box_hull(1, 0.5f, 0.25f);
+    collision.MassData bm = collision.compute_hull_mass(&box.base, 2);
+    printf("box: mass %.4f, inertia %.4f %.4f %.4f\n", bm.mass, bm.inertia[0].x, bm.inertia[1].y, bm.inertia[2].z);
+
+    // straight down from y 5, 10 long: the top (y 0.5) at 4.5 / 10
+    space.Ray down = {{0, 5, 0}, {0, -10, 0}, 1};
+    collision.CastOutput hit = collision.ray_cast_hull(&box.base, &down);
+    printf("down: hit %d at %.4f\n", hit.hit, hit.fraction);
+    show("  normal", hit.normal);
+
+    // turned 90 degrees about z: its bounds 1 wide in x, 2 in y
+    vec.quat q = {0, 0, sinf(0.25f * (float)M_PI), cosf(0.25f * (float)M_PI)};
+    vec.transform xf = {{3, 0, 0}, q};
+    space.Box b = collision.compute_hull_box(&box.base, xf);
+    show("turned box lo", b.lo);
+    show("turned box hi", b.hi);
+
+    // space's box helpers on the box itself: the same turn, its area
+    // (2 (2 + 0.5 + 1) = 7), 0.5 more each side (27), overlaps
+    space.Box own = {{-1, -0.5f, -0.25f}, {1, 0.5f, 0.25f}};
+    space.Box turned = space.transform(xf, own);
+    show("space.transform lo", turned.lo);
+    printf("area %.4f, inflated area %.4f, overlaps one at x 0.5 %d, the turned (x 2.5) %d, one at x 5 %d\n",
+           space.area(own), space.area(space.inflate(own, 0.5f)),
+           space.overlaps(own, (space.Box){{0.5f, 0, 0}, {2, 1, 1}}), space.overlaps(own, turned),
+           space.overlaps(own, (space.Box){{5, 0, 0}, {6, 1, 1}}));
+
+    // the distance from a ball of 0.5 at 0 to one of 0.25 at x 2: 1.25
+    vec.vec3 center = {0, 0, 0};
+    collision.DistanceInput din = {};
+    din.proxy_a = (collision.ShapeProxy){&center, 1, 0.5f};
+    din.proxy_b = (collision.ShapeProxy){&center, 1, 0.25f};
+    din.transform = (vec.transform){{2, 0, 0}, vec.quat_identity()};
+    din.use_radii = true;
+    collision.SimplexCache cache = {};
+    collision.DistanceOutput d = collision.shape_distance(&din, &cache, NULL, 0);
+    printf("distance %.4f\n", d.distance);
+    show("  on a", d.point_a);
+    show("  on b", d.point_b);
+    show("  normal", d.normal);
+
+    // two balls of 0.5, 0.9 apart: 0.1 deep, the point halfway in the overlap
+    collision.LocalManifoldPoint points[collision.MAX_MANIFOLD_POINTS];
+    collision.LocalManifold man = {};
+    man.points = points;
+    vec.transform apart = {{0.9f, 0, 0}, vec.quat_identity()};
+    collision.collide_spheres(&man, collision.MAX_MANIFOLD_POINTS, &ball, &ball, apart);
+    printf("contact: %d point, separation %.4f\n", man.point_count, points[0].separation);
+    show("  point", points[0].point);
+    show("  normal", man.normal);
+
+    // the counted memory: every byte back
+    int64_t before = counted.byte_count();
+    float *v = counted.alloc_bytes(100 * sizeof(float));
+    printf("counted: %lld more, aligned %d\n", (long long)(counted.byte_count() - before), ((uintptr_t)v & 31) == 0);
+    counted.free_bytes(v, 100 * sizeof(float));
+    printf("counted: %lld after free\n", (long long)(counted.byte_count() - before));
+    return 0;
+}

@@ -1,0 +1,775 @@
+// std/physics/collision: Box3D's convex manifold wide code (from its src/convex_manifold_wide.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+_Static_assert(SIMD_WIDTH <= HULL_SOA_PADDING, "hull SoA padding must cover the SIMD width");
+
+static inline int round_up_to_simd_width(int count) {
+    return (count + SIMD_WIDTH - 1) & ~(SIMD_WIDTH - 1);
+}
+
+// Transform a SoA point/normal stream (already split into X/Y/Z) by out = -(R*v (+t)).
+// The inputs come straight from the hull's stored SoA arrays, so there's no transpose here.
+static inline void negative_transform_from_so_a(vec.mat3 R, vec.vec3 p, const float *in_x, const float *in_y, const float *in_z, int n,
+                                               float *out_x, float *out_y, float *out_z, bool is_point) {
+    // row-column
+    simd.vec3x4 r0 = { simd.splat(R[0].x), simd.splat(R[1].x), simd.splat(R[2].x) };
+    simd.vec3x4 r1 = { simd.splat(R[0].y), simd.splat(R[1].y), simd.splat(R[2].y) };
+    simd.vec3x4 r2 = { simd.splat(R[0].z), simd.splat(R[1].z), simd.splat(R[2].z) };
+
+    simd.vec3x4 t = { simd.zero(), simd.zero(), simd.zero() };
+    if (is_point) {
+        t = simd.splat_vec(p);
+    }
+
+    for (int i = 0; i < n; i += SIMD_WIDTH) {
+        simd.vec3x4 v = simd.load_vec(in_x + i, in_y + i, in_z + i);
+
+        // Rotate one vector per lane
+        simd.vec3x4 out = { simd.dot(r0, v), simd.dot(r1, v), simd.dot(r2, v) };
+
+        if (is_point) {
+            out = simd.add_vec(out, t);
+        }
+
+        simd.store_vec(out_x + i, out_y + i, out_z + i, simd.neg_vec(out));
+    }
+}
+
+_Static_assert(MAX_HULL_VERTICES == 128, "must be 128");
+
+#define HULL_BIT_COUNT 7
+
+// SIMD support point calculation using a SoA vertex array padded with repeats of the first vertex
+// to a multiple of 8.
+//
+// This minimizes (bias - dot), where the caller is expected to provide a bias that makes this always positive.
+// It can be direction dependent. The bias should be just big enough to ensure the value is positive because
+// an excessive bias causes a precision loss in the support calculation.
+//
+// The vertex index is embedded in the low HULL_BIT_COUNT mantissa bits of the value. By minimizing a value that
+// is always positive, the minimum carries the smallest index so that padded SoA values will never win. This is the
+// purpose of using the bias instead of maximizing the dot directly.
+//
+// The support is then recomputed exactly as dot(normal, vertex), without the embedded index.
+// todo consider using this for GJK
+static inline void get_support_wide(vec.vec3 normal, const float *vx, const float *vy, const float *vz, int n, float bias,
+                                     float *support, int *vertex_index) {
+    const simd.vec3x4 normal_w = simd.splat_vec(normal);
+    const simd.f32x4 bias_v = simd.splat(bias);
+
+    // Start the minimum at a large value.
+    simd.f32x4 min_value = simd.splat(INFINITY);
+
+    // Tail lanes hold vertex 0 with index bits >= vertex_count, so they never become the min value.
+    for (int i = 0; i < n; i += SIMD_WIDTH) {
+        simd.vec3x4 v = simd.load_vec(vx + i, vy + i, vz + i);
+        simd.f32x4 d = simd.dot(normal_w, v);
+
+        // This is always positive.
+        simd.f32x4 value = simd.sub(bias_v, d);
+        simd.f32x4 augmented_value = simd.embed_index(value, i, HULL_BIT_COUNT);
+        min_value = simd.min(min_value, augmented_value);
+    }
+
+    // One horizontal min, the winning lane's value and index bits ride through.
+    int vi = simd.min_index(min_value, HULL_BIT_COUNT);
+
+    // Exact support for the chosen vertex.
+    *vertex_index = vi;
+
+    // Dot product
+    *support = normal.x * vx[vi] + normal.y * vy[vi] + normal.z * vz[vi];
+}
+
+static inline float get_face_separation(vec.vec3 direction, float plane_dist, const float *vx, const float *vy,
+                                         const float *vz, int n, vec.vec3 center, vec.vec3 extents, int *vertex_index) {
+    float bias = direction @ center + 1.0625f * (vec.abs(direction) @ extents);
+    float support;
+    get_support_wide(direction, vx, vy, vz, n, bias, &support, vertex_index);
+    return plane_dist - support;
+}
+
+// Wide dot(n, d) for all face normals n of the hull, padded to the SIMD width.
+static inline void get_face_dots(const HullData *hull, vec.vec3 d, float *dots) {
+    int face_stride = get_hull_soa_stride(hull.face_count);
+    const float *nx = get_hull_soa_normals(hull);
+    const float *ny = nx + face_stride;
+    const float *nz = ny + face_stride;
+
+    simd.vec3x4 d_w = simd.splat_vec(d);
+
+    int wide_face_count = round_up_to_simd_width(hull.face_count);
+    for (int i = 0; i < wide_face_count; i += SIMD_WIDTH) {
+        // dot product per lane
+        simd.f32x4 m = simd.dot(simd.load_vec(nx + i, ny + i, nz + i), d_w);
+        simd.store(dots + i, m);
+    }
+}
+
+#define PARALLEL_TOL 1e-4f
+
+// Inscribed sphere edge test. https://box2d.org/posts/2026/09/inscribed-spheres/
+// The implementation here is a mix of the versions from Cairn Overturf and Dirk Gregorius:
+// https://gist.github.com/cairnc/dee7a2866da0709f2d9a77b6493b57b5
+// https://gist.github.com/dgregorius/e6751b5c00937cd21af63cba3c53c861
+// This benchmarks faster than the version from the blog post.
+static inline int test_edge_candidate_sorted(float a1, float a2, float cv, float bound) {
+    // We want to maximize
+    //
+    //   f(t) = dot(d, nlerp(n1, n2, t))
+    //
+    // over t in [0, 1], where
+    //
+    //   a1 = dot(n1, d)
+    //   a2 = dot(n2, d)
+    //   c  = dot(n1, n2).
+    //
+    // The maximum can occur either at an endpoint or at an interior
+    // critical point where f'(t) = 0.
+
+    // Since the endpoint values are a1 and a2, only the larger endpoint
+    // needs to be tested against the bound.
+    float hi = math.max(a1, a2);
+    float lo = math.min(a1, a2);
+    int exterior = hi >= bound;
+
+    // Differentiating f(t) gives
+    //
+    //           a2 - c*a1 - (1 - c)*(a1 + a2)*t
+    //   f'(t) = --------------------------------------
+    //           ((1 - t)^2 + t^2 + 2*c*t*(1 - t))^(3/2)
+    //
+    // The denominator is positive and the numerator is linear in t.
+    // An interior maximum therefore requires
+    //
+    //   f'(0) >= 0  ->  a2 >= c*a1
+    //   f'(1) <= 0  ->  a1 >= c*a2.
+    //
+    // After sorting these become
+    //
+    //   hi >= c*lo
+    //   lo >= c*hi.
+    //
+    // The second is always the stricter condition since
+    //
+    //   (hi - c*lo) - (lo - c*hi)
+    //       = (1 + c)*(hi - lo) >= 0.
+    //
+    // Thus both conditions reduce to u >= 0.
+    float u = lo - cv * hi;
+    int max_is_interior = u >= 0.0f;
+
+    // Solving f'(t) = 0 and evaluating f(t) at tmax gives
+    //
+    //   f(tmax)^2 =
+    //       (a1^2 + a2^2 - 2*c*a1*a2) / (1 - c^2).
+    //
+    // After sorting,
+    //
+    //   hi^2 + lo^2 - 2*c*hi*lo
+    //       = hi^2*(1 - c^2) + u^2.
+    //
+    // Let s = 1 - c^2 and rearrange f(tmax) >= bound:
+    //
+    //   u^2 >= (bound^2 - hi^2)*s.
+    float s = 1.0f - cv * cv;
+    float bound_term = (bound - hi) * (bound + hi);
+    float lhs = u * u;
+    float rhs = bound_term * s;
+    int max_beats_bound = lhs >= rhs;
+
+    // The interior expression contains 1 - c^2 in its denominator.
+    // When this approaches zero the arc is degenerate or ill-conditioned,
+    // so conservatively keep the edge as a candidate.
+    int nearly_parallel = s < PARALLEL_TOL;
+
+    int interior = max_is_interior & (max_beats_bound | nearly_parallel);
+
+    return exterior | interior;
+}
+
+// dot(n, other_center) - offset for all faces of the hull, padded to the SIMD width.
+static inline void get_face_plane_separations(const HullData *hull, vec.vec3 other_center, float *separations) {
+    get_face_dots(hull, other_center, separations);
+
+    const Plane *planes = get_hull_planes(hull);
+    int face_count = hull.face_count;
+    for (int i = 0; i < face_count; ++i) {
+        separations[i] -= planes[i].offset;
+    }
+}
+
+// The number of edge pair tests needed to make the extra culling pass worthwhile.
+#define EDGE_PROBE_MIN_TESTS 10
+
+// Re-test edge candidates against the plane separations of a probe point on the other hull
+static inline int filter_edge_candidates(const HullData *hull, const float *plane_separations, float bound, int *edge_indices,
+                                          int count) {
+    const HullHalfEdge *half_edges = get_hull_edges(hull);
+    const float *cosines = get_hull_edge_cosines(hull);
+    int kept_count = 0;
+
+    for (int k = 0; k < count; ++k) {
+        int i = edge_indices[k];
+        int i1 = half_edges[i].face;
+        int i2 = half_edges[i + 1].face;
+        float cv = cosines[i >> 1];
+        edge_indices[kept_count] = i;
+        kept_count += test_edge_candidate_sorted(plane_separations[i1], plane_separations[i2], cv, bound);
+    }
+
+    return kept_count;
+}
+
+// Temporary abbreviations for convenience.
+#define NE ( MAX_HULL_EDGES + SIMD_WIDTH )
+#define NF ( MAX_HULL_FACES + SIMD_WIDTH )
+#define NV ( MAX_HULL_VERTICES + SIMD_WIDTH )
+
+// SIMD separating axis test based on an implementation developed by Cairn Overturf.
+// See his article: https://cairnc.github.io/posts/improvements-to-the-separating-axis/
+AxisQuery compute_separating_axis_w4(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b,
+                                                bool early_return) {
+    vec.mat3 R = vec.quat_mat3(xf_b.q);
+    vec.mat3 inv_r = vec.transpose(R);
+
+    float speculative_distance = SPECULATIVE_DISTANCE;
+
+    AxisQuery res = {
+        .face_a = {
+                .normal = (vec.vec3){0, 0, 0},
+                .separation = -INFINITY,
+                .index_a = NULL_INDEX,
+                .index_b = NULL_INDEX,
+                .type = FACE_AXIS_A,
+            },
+        .face_b = {
+                .normal = (vec.vec3){0, 0, 0},
+                .separation = -INFINITY,
+                .index_a = NULL_INDEX,
+                .index_b = NULL_INDEX,
+                .type = FACE_AXIS_B,
+            },
+        .edge = {
+                .normal = (vec.vec3){0, 0, 0},
+                .separation = -INFINITY,
+                .index_a = NULL_INDEX,
+                .index_b = NULL_INDEX,
+                .type = EDGE_PAIR_AXIS,
+            },
+        .separated_feature = INVALID_AXIS,
+    };
+
+    int face_count_a = hull_a.face_count;
+    const Plane *planes_a = get_hull_planes(hull_a);
+
+    int vertex_stride_b = get_hull_soa_stride(hull_b.vertex_count);
+    const float *vx_b = get_hull_soa_vertices(hull_b);
+    const float *vy_b = vx_b + vertex_stride_b;
+    const float *vz_b = vy_b + vertex_stride_b;
+    int wide_vertex_count_b = round_up_to_simd_width(hull_b.vertex_count);
+
+    vec.vec3 c_b = space.center(hull_b.aabb);
+    vec.vec3 h_b = space.extents(hull_b.aabb);
+
+    // The hulls have a precomputed inner radius and centroid.
+    // A given axis cannot achieve a separation larger than:
+    // dot(axis, center_b - center_a) - inner_radius_a - inner_radius_b
+    // So this is the upper bound for the separation of a candidate axis.
+    // An axis can be skipped if it has an upper bound that is less than the current
+    // best separation. This lets me skip many of the candidates without computing
+    // support points.
+
+    vec.vec3 delta_center = R @ hull_b.center + xf_b.p - hull_a.center;
+    float center_distance = vec.length(delta_center);
+    float radius = hull_a.inner_radius + hull_b.inner_radius;
+
+    // Adjust the radius to ensure the best axis isn't skipped.
+    float radius_bound = radius - (LINEAR_SLOP + 0.001f * (center_distance + radius));
+
+    // Compute dot(normal_a, center_delta) for all face normals of hull_a.
+    _Alignas(WIDE_ALIGNMENT) float dot_a[NF];
+    get_face_dots(hull_a, delta_center, dot_a);
+
+    // Find the face of hull_a that most aligns with center_delta.
+    int seed_index_a = 0;
+    float max_dot_a = dot_a[0];
+    for (int i = 1; i < face_count_a; ++i) {
+        if (dot_a[i] > max_dot_a) {
+            max_dot_a = dot_a[i];
+            seed_index_a = i;
+        }
+    }
+
+    // Use the seed to get a lower bound on the separation for the faces of hull_a.
+    float floor_a = -INFINITY;
+    float seed_separation_a = -INFINITY;
+    int seed_vertex_b = 0;
+    if (early_return) {
+        Plane plane = planes_a[seed_index_a];
+        vec.vec3 direction = -(inv_r @ plane.normal);
+        float plane_dist = plane.normal @ xf_b.p - plane.offset;
+        seed_separation_a = get_face_separation(direction, plane_dist, vx_b, vy_b, vz_b, wide_vertex_count_b, c_b, h_b, &seed_vertex_b);
+        floor_a = math.min(seed_separation_a, speculative_distance);
+    }
+
+    // Test A's face planes against B's vertices.
+    for (int i = 0; i < face_count_a; ++i) {
+        // The bound offset ensures the seed will be evaluated.
+        if (dot_a[i] - radius_bound < math.max(floor_a, res.face_a.separation)) {
+            continue;
+        }
+
+        Plane plane = planes_a[i];
+        int vertex_index = seed_vertex_b;
+        float separation = seed_separation_a;
+
+        // Avoid recomputing the seed face separation.
+        if (early_return == false || i != seed_index_a) {
+            vec.vec3 direction = -(inv_r @ plane.normal);
+            float plane_dist = plane.normal @ xf_b.p - plane.offset;
+            separation = get_face_separation(direction, plane_dist, vx_b, vy_b, vz_b, wide_vertex_count_b, c_b, h_b, &vertex_index);
+        }
+
+        if (separation > res.face_a.separation) {
+            res.face_a.normal = plane.normal;
+            res.face_a.separation = separation;
+            res.face_a.index_a = i;
+            res.face_a.index_b = vertex_index;
+            if (separation > speculative_distance && early_return) {
+                res.separated_feature = FACE_AXIS_A;
+                return res;
+            }
+        }
+    }
+
+    VALIDATE(res.face_a.index_a != NULL_INDEX);
+
+    int face_count_b = hull_b.face_count;
+    const Plane *planes_b = get_hull_planes(hull_b);
+
+    int vertex_stride_a = get_hull_soa_stride(hull_a.vertex_count);
+    const float *vx_a = get_hull_soa_vertices(hull_a);
+    const float *vy_a = vx_a + vertex_stride_a;
+    const float *vz_a = vy_a + vertex_stride_a;
+    int wide_vertex_count_a = round_up_to_simd_width(hull_a.vertex_count);
+
+    vec.vec3 c_a = space.center(hull_a.aabb);
+    vec.vec3 h_a = space.extents(hull_a.aabb);
+
+    // Similarly, find the face of hull_b that most aligns with the vector pointing from center_b to center_a.
+    _Alignas(WIDE_ALIGNMENT) float dot_b[NF];
+    get_face_dots(hull_b, -(inv_r @ delta_center), dot_b);
+
+    int seed_index_b = 0;
+    float max_dot_b = dot_b[0];
+    for (int i = 1; i < face_count_b; ++i) {
+        if (dot_b[i] > max_dot_b) {
+            max_dot_b = dot_b[i];
+            seed_index_b = i;
+        }
+    }
+
+    // Get a lower bound on the separation for the faces of hull_b.
+    float floor_b = -INFINITY;
+    float seed_separation_b = -INFINITY;
+    int seed_vertex_a = 0;
+    if (early_return) {
+        Plane plane = planes_b[seed_index_b];
+        vec.vec3 direction = -(R @ plane.normal);
+        float plane_dist = direction @ xf_b.p - plane.offset;
+        seed_separation_b = get_face_separation(direction, plane_dist, vx_a, vy_a, vz_a, wide_vertex_count_a, c_a, h_a, &seed_vertex_a);
+
+        // Include the floor set by hull A faces.
+        floor_b = math.max(seed_separation_b, res.face_a.separation);
+        floor_b = math.min(floor_b, speculative_distance);
+    }
+
+    // Test B's face planes against A's vertices.
+    for (int i = 0; i < face_count_b; ++i) {
+        if (dot_b[i] - radius_bound < math.max(floor_b, res.face_b.separation)) {
+            continue;
+        }
+
+        Plane plane = planes_b[i];
+        vec.vec3 direction = -(R @ plane.normal);
+        int vertex_index = seed_vertex_a;
+        float separation = seed_separation_b;
+
+        // Avoid recomputing the seed face separation.
+        if (early_return == false || i != seed_index_b) {
+            float plane_dist = direction @ xf_b.p - plane.offset;
+            separation = get_face_separation(direction, plane_dist, vx_a, vy_a, vz_a, wide_vertex_count_a, c_a, h_a, &vertex_index);
+        }
+
+        if (separation > res.face_b.separation) {
+            res.face_b.normal = direction;
+            res.face_b.separation = separation;
+            res.face_b.index_a = vertex_index;
+            res.face_b.index_b = i;
+            if (separation > speculative_distance && early_return) {
+                res.separated_feature = FACE_AXIS_B;
+                return res;
+            }
+        }
+    }
+
+    // Transform B into A's space once, into SoA arrays. Extra space so tail can be set to zero.
+    _Static_assert((MAX_HULL_EDGES & (SIMD_WIDTH - 1)) == 0, "must be multiple of SIMD width");
+    _Static_assert((MAX_HULL_FACES & (HULL_SOA_PADDING - 1)) == 0, "must be multiple of hull SoA padding");
+    _Static_assert((MAX_HULL_VERTICES & (HULL_SOA_PADDING - 1)) == 0, "must be multiple of hull SoA padding");
+
+    VALIDATE(early_return == false ||
+                 center_distance >= math.max(res.face_a.separation, res.face_b.separation) + radius_bound);
+
+    // Gather edges of A that can feasibly create a separating axis that beats the maximum face separation.
+    int half_edge_count_a = hull_a.edge_count;
+    const HullHalfEdge *half_edges_a = get_hull_edges(hull_a);
+    int edge_indices_a[NE];
+    int na = 0;
+
+    int half_edge_count_b = hull_b.edge_count;
+    const HullHalfEdge *half_edges_b = get_hull_edges(hull_b);
+    int edge_indices_b[MAX_HULL_EDGES];
+    int nb = 0;
+
+    float max_face_separation = math.max(res.face_a.separation, res.face_b.separation);
+    float bound_slack = radius - radius_bound;
+    float threshold_a = early_return ? max_face_separation + hull_b.inner_radius - bound_slack : -INFINITY;
+    float threshold_b = early_return ? max_face_separation + hull_a.inner_radius - bound_slack : -INFINITY;
+
+    vec.vec3 center_bin_a = R @ hull_b.center + xf_b.p;
+    vec.vec3 center_ain_b = inv_r @ (hull_a.center - xf_b.p);
+
+    _Alignas(WIDE_ALIGNMENT) float plane_dot_a[NF];
+    _Alignas(WIDE_ALIGNMENT) float plane_dot_b[NF];
+    get_face_plane_separations(hull_a, center_bin_a, plane_dot_a);
+    get_face_plane_separations(hull_b, center_ain_b, plane_dot_b);
+
+    const float *cosines_a = get_hull_edge_cosines(hull_a);
+    const float *cosines_b = get_hull_edge_cosines(hull_b);
+
+    for (int i = 0; i < half_edge_count_a; i += 2) {
+        int i1 = half_edges_a[i].face;
+        int i2 = half_edges_a[i + 1].face;
+        float cv = cosines_a[i >> 1];
+        edge_indices_a[na] = i;
+        na += test_edge_candidate_sorted(plane_dot_a[i1], plane_dot_a[i2], cv, threshold_a);
+    }
+
+    for (int i = 0; i < half_edge_count_b; i += 2) {
+        int i1 = half_edges_b[i].face;
+        int i2 = half_edges_b[i + 1].face;
+        float cv = cosines_b[i >> 1];
+        edge_indices_b[nb] = i;
+        nb += test_edge_candidate_sorted(plane_dot_b[i1], plane_dot_b[i2], cv, threshold_b);
+    }
+
+    // Apply additional culling use the support points for the best face axes.
+    // The support vertices of the best faces are points on the other hull, so an edge pair axis cannot
+    // have a larger separation than the plane separation of these points over the arc of the edge.
+    // This can slow down boxes so skip this if there are not enough edge candidates.
+    if (early_return && nb * ((na + 3) >> 2) >= EDGE_PROBE_MIN_TESTS) {
+        float probe_bound = max_face_separation - (0.1f * LINEAR_SLOP + 0.001f * math.abs(center_distance + radius));
+
+        int vertex_b = res.face_a.index_b != NULL_INDEX ? res.face_a.index_b : seed_vertex_b;
+        vec.vec3 probe_b = { vx_b[vertex_b], vy_b[vertex_b], vz_b[vertex_b] };
+        get_face_plane_separations(hull_a, R @ probe_b + xf_b.p, plane_dot_a);
+        na = filter_edge_candidates(hull_a, plane_dot_a, probe_bound, edge_indices_a, na);
+
+        int vertex_a = res.face_b.index_a != NULL_INDEX ? res.face_b.index_a : seed_vertex_a;
+        vec.vec3 probe_a = { vx_a[vertex_a], vy_a[vertex_a], vz_a[vertex_a] };
+        get_face_plane_separations(hull_b, inv_r @ (probe_a - xf_b.p), plane_dot_b);
+        nb = filter_edge_candidates(hull_b, plane_dot_b, probe_bound, edge_indices_b, nb);
+    }
+
+    if (na == 0 || nb == 0) {
+        // No edge candidates found.
+        return res;
+    }
+
+    // The alignments below are not necessary, but they don't hurt.
+
+    // B face normals in A space, negated.
+    _Alignas(WIDE_ALIGNMENT) float b_f_nx[NF];
+    _Alignas(WIDE_ALIGNMENT) float b_f_ny[NF];
+    _Alignas(WIDE_ALIGNMENT) float b_f_nz[NF];
+
+    // B vertices in A space, negated.
+    _Alignas(WIDE_ALIGNMENT) float b_wx[NV];
+    _Alignas(WIDE_ALIGNMENT) float b_wy[NV];
+    _Alignas(WIDE_ALIGNMENT) float b_wz[NV];
+
+    int face_stride_b = get_hull_soa_stride(face_count_b);
+    const float *nx_b = get_hull_soa_normals(hull_b);
+    const float *ny_b = nx_b + face_stride_b;
+    const float *nz_b = ny_b + face_stride_b;
+
+    int wide_face_count_b = round_up_to_simd_width(face_count_b);
+    negative_transform_from_so_a(R, xf_b.p, nx_b, ny_b, nz_b, wide_face_count_b, b_f_nx, b_f_ny, b_f_nz, false);
+    negative_transform_from_so_a(R, xf_b.p, vx_b, vy_b, vz_b, wide_vertex_count_b, b_wx, b_wy, b_wz, true);
+
+    // Per A edge data, already in A's space so just gathered. n0 and n1 are the two face
+    // normals, d the edge vector av1-av0, v0 the first vertex. Tol is the
+    // parallel edge tolerance, scaled by the edge length.
+    _Alignas(WIDE_ALIGNMENT) float a_n0x[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_n0y[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_n0z[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_n1x[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_n1y[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_n1z[NE];
+    // dir = av1 - av0
+    _Alignas(WIDE_ALIGNMENT) float a_dx[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_dy[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_dz[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_v0x[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_v0y[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_v0z[NE];
+    _Alignas(WIDE_ALIGNMENT) float a_tol[NE];
+
+    float squared_tol = PARALLEL_EDGE_TOL * PARALLEL_EDGE_TOL;
+    for (int k = 0; k < na; ++k) {
+        const HullHalfEdge *edge = half_edges_a + edge_indices_a[k];
+        const HullHalfEdge *twin = edge + 1;
+
+        vec.vec3 A = planes_a[edge.face].normal;
+        vec.vec3 B = planes_a[twin.face].normal;
+        a_n0x[k] = A.x;
+        a_n0y[k] = A.y;
+        a_n0z[k] = A.z;
+        a_n1x[k] = B.x;
+        a_n1y[k] = B.y;
+        a_n1z[k] = B.z;
+
+        int v0 = edge.origin;
+        int v1 = twin.origin;
+
+        a_dx[k] = vx_a[v1] - vx_a[v0];
+        a_dy[k] = vy_a[v1] - vy_a[v0];
+        a_dz[k] = vz_a[v1] - vz_a[v0];
+        a_v0x[k] = vx_a[v0];
+        a_v0y[k] = vy_a[v0];
+        a_v0z[k] = vz_a[v0];
+
+        a_tol[k] = squared_tol * (a_dx[k] * a_dx[k] + a_dy[k] * a_dy[k] + a_dz[k] * a_dz[k]);
+    }
+
+    // Zero the tail lanes.
+    simd.f32x4 zero = simd.zero();
+    simd.vec3x4 zero_v = { zero, zero, zero };
+    simd.store_vec(a_n0x + na, a_n0y + na, a_n0z + na, zero_v);
+    simd.store_vec(a_n1x + na, a_n1y + na, a_n1z + na, zero_v);
+    simd.store_vec(a_dx + na, a_dy + na, a_dz + na, zero_v);
+    simd.store_vec(a_v0x + na, a_v0y + na, a_v0z + na, zero_v);
+
+    simd.store(a_tol + na, zero);
+
+    float linear_slop = LINEAR_SLOP;
+
+#if defined(simd.SCALAR)
+
+    // The SIMD emulated version of this code is very slow. This is a purely scalar version
+    // for platforms that don't have SIMD capability. It is much faster than SIMD emulation.
+    // WARNING: this math needs to match the SIMD version for cross platform determinism.
+
+    const float EPS = -linear_slop * linear_slop;
+
+    for (int j = 0; j < nb; ++j) {
+        const HullHalfEdge *edge = half_edges_b + edge_indices_b[j];
+        const HullHalfEdge *twin = edge + 1;
+        int f0 = edge.face;
+        int f1 = twin.face;
+        int v0 = edge.origin;
+        int v1 = twin.origin;
+
+        vec.vec3 C = { b_f_nx[f0], b_f_ny[f0], b_f_nz[f0] };
+        vec.vec3 D = { b_f_nx[f1], b_f_ny[f1], b_f_nz[f1] };
+        vec.vec3 bv0 = { b_wx[v0], b_wy[v0], b_wz[v0] };
+        vec.vec3 bv1 = { b_wx[v1], b_wy[v1], b_wz[v1] };
+        vec.vec3 DC = bv1 - bv0;
+
+        for (int i = 0; i < na; ++i) {
+            vec.vec3 d = { a_dx[i], a_dy[i], a_dz[i] };
+
+            // CBA = C.dir, DBA = D.dir, where dir = B_x_A
+            float CBA = C @ d;
+            float DBA = D @ d;
+            if (CBA * DBA >= EPS) {
+                continue;
+            }
+
+            vec.vec3 n0 = { a_n0x[i], a_n0y[i], a_n0z[i] };
+            vec.vec3 n1 = { a_n1x[i], a_n1y[i], a_n1z[i] };
+
+            // ADC = n0.DC, BDC = n1.DC, where DC = D_x_C
+            float ADC = n0 @ DC;
+            float BDC = n1 @ DC;
+            if (ADC * BDC >= EPS || CBA * BDC >= EPS) {
+                continue;
+            }
+
+            // Reject near parallel edges
+            float max_cd = math.max(CBA * CBA, DBA * DBA);
+            if (max_cd <= a_tol[i]) {
+                continue;
+            }
+
+            // t = -CBA / (DBA - CBA)
+            float t = -CBA / (DBA - CBA);
+
+            // normal = lerp(t, C, D) = C + (D-C)*t
+            vec.vec3 n = C + t * (D - C);
+            float len2 = n @ n;
+
+            float inv = 1.0f / sqrtf(len2);
+            n = inv * n;
+
+            // separation = -dot(normal, av0 + bv0)
+            vec.vec3 av0 = { a_v0x[i], a_v0y[i], a_v0z[i] };
+            float separation = -((av0 + bv0) @ n);
+
+            if (separation > res.edge.separation) {
+                res.edge.normal = n;
+                res.edge.separation = separation;
+
+                // Half edge index
+                res.edge.index_a = edge_indices_a[i];
+                res.edge.index_b = edge_indices_b[j];
+
+                if (separation > speculative_distance && early_return) {
+                    res.separated_feature = EDGE_PAIR_AXIS;
+                    return res;
+                }
+            }
+        }
+    }
+
+#else
+
+    // This tolerance can skip edges shorter than 1cm.
+    const simd.f32x4 EPS = simd.splat(-linear_slop * linear_slop);
+    const simd.f32x4 INF = simd.splat(INFINITY);
+
+    for (int j = 0; j < nb; ++j) {
+        const HullHalfEdge *edge = half_edges_b + edge_indices_b[j];
+        const HullHalfEdge *twin = edge + 1;
+        int f0 = edge.face;
+        int f1 = twin.face;
+        int v0 = edge.origin;
+        int v1 = twin.origin;
+
+        vec.vec3 n_c = { b_f_nx[f0], b_f_ny[f0], b_f_nz[f0] };
+        vec.vec3 n_d = { b_f_nx[f1], b_f_ny[f1], b_f_nz[f1] };
+        vec.vec3 p_b = { b_wx[v0], b_wy[v0], b_wz[v0] };
+        vec.vec3 q_b = { b_wx[v1], b_wy[v1], b_wz[v1] };
+
+        const simd.vec3x4 C = simd.splat_vec(n_c);
+        const simd.vec3x4 D = simd.splat_vec(n_d);
+        const simd.vec3x4 DC = simd.splat_vec(q_b - p_b);
+        const simd.vec3x4 bv0 = simd.splat_vec(p_b);
+
+        for (int i = 0; i < na; i += SIMD_WIDTH) {
+            simd.vec3x4 n0 = simd.load_vec(a_n0x + i, a_n0y + i, a_n0z + i);
+            simd.vec3x4 n1 = simd.load_vec(a_n1x + i, a_n1y + i, a_n1z + i);
+            simd.vec3x4 d = simd.load_vec(a_dx + i, a_dy + i, a_dz + i);
+            simd.vec3x4 av0 = simd.load_vec(a_v0x + i, a_v0y + i, a_v0z + i);
+
+            simd.f32x4 tol = simd.load(a_tol + i);
+
+            // CBA = C.dir, DBA = D.dir, where dir = B_x_A
+            simd.f32x4 CBA = simd.dot(C, d);
+            simd.f32x4 DBA = simd.dot(D, d);
+            // ADC = n0.DC, BDC = n1.DC, where DC = D_x_C
+            simd.f32x4 ADC = simd.dot(n0, DC);
+            simd.f32x4 BDC = simd.dot(n1, DC);
+
+            // Gauss map arc crossing test, CBA*DBA<eps and ADC*BDC<eps and CBA*BDC<eps
+            simd.f32x4 m1 = simd.lt(simd.mul(CBA, DBA), EPS);
+            simd.f32x4 m2 = simd.lt(simd.mul(ADC, BDC), EPS);
+            simd.f32x4 m3 = simd.lt(simd.mul(CBA, BDC), EPS);
+
+            // Reject near parallel edges. The arc lerp is ill conditioned when both of B's normals are nearly
+            // perpendicular to edge A, a scale invariant sine threshold relative to the edge length.
+            simd.f32x4 max_cd = simd.max(simd.mul(CBA, CBA), simd.mul(DBA, DBA));
+            simd.f32x4 not_parallel = simd.gt(max_cd, tol);
+            simd.f32x4 mask = simd.and(simd.and(m1, m2), simd.and(m3, not_parallel));
+
+            // Most A-edges fail the Gauss test, so skip the divide, sqrt and support work when no
+            // lane passed.
+            if (simd.any_true(mask) == false) {
+                continue;
+            }
+
+            // t = -CBA / (DBA - CBA)
+            simd.f32x4 t = simd.div(simd.neg(CBA), simd.sub(DBA, CBA));
+
+            // normal = lerp(t, C, D) = C + (D-C)*t
+            simd.vec3x4 n = simd.add_scaled(C, t, simd.sub_vec(D, C));
+
+            // normalize
+            simd.f32x4 len2 = simd.dot(n, n);
+            simd.f32x4 inv = simd.div(simd.splat(1.0f), simd.sqrt(len2));
+            n = simd.scale(inv, n);
+
+            // support = dot(normal, av0 + bv0)
+            simd.f32x4 support = simd.dot(simd.add_vec(av0, bv0), n);
+
+            // Lanes that fail the Gauss test can never win.
+            support = simd.blend(INF, support, mask);
+            simd.f32x4 separation = simd.neg(support);
+
+            // Test all supports against the running best at once. If none beats it, skip the
+            // store and scalar reduction.
+            simd.f32x4 improves = simd.gt(separation, simd.splat(res.edge.separation));
+            if (simd.any_true(improves) == false) {
+                continue;
+            }
+
+            _Alignas(WIDE_ALIGNMENT) float s_a[SIMD_WIDTH];
+            _Alignas(WIDE_ALIGNMENT) float nx_a[SIMD_WIDTH];
+            _Alignas(WIDE_ALIGNMENT) float ny_a[SIMD_WIDTH];
+            _Alignas(WIDE_ALIGNMENT) float nz_a[SIMD_WIDTH];
+            simd.store(s_a, separation);
+            simd.store_vec(nx_a, ny_a, nz_a, n);
+
+            // Reduce in lane order so ties keep the first edge and the early out takes the first
+            // improving support below zero. Padded tail lanes carry +INF support, so they never
+            // update or index edges out of range.
+            for (int lane = 0; lane < SIMD_WIDTH; lane++) {
+                int ei = i + lane;
+                float s = s_a[lane];
+                if (s > res.edge.separation) {
+                    res.edge.normal = (vec.vec3){ nx_a[lane], ny_a[lane], nz_a[lane] };
+                    res.edge.separation = s;
+
+                    // Half edge index
+                    res.edge.index_a = edge_indices_a[ei];
+                    res.edge.index_b = edge_indices_b[j];
+
+                    if (s > speculative_distance && early_return) {
+                        res.separated_feature = EDGE_PAIR_AXIS;
+                        return res;
+                    }
+                }
+            }
+        }
+    }
+#endif
+
+    return res;
+}
+

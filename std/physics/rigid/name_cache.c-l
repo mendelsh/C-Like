@@ -7,7 +7,8 @@
 
 #import c
 #import std/map
-#import std/physics/rigid/b3heap
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <string.h>
@@ -28,7 +29,7 @@ typedef struct b3NameEntry {
 b3DeclareArray(b3NameEntry);
 
 // Name id -> its entry's index (std/map, in Box3D's memory)
-typedef [uint32_t, int, ALLOC = b3heap.Heap]map.Map b3NameMap;
+typedef [uint32_t, int, ALLOC = counted.Heap]map.Map b3NameMap;
 
 typedef struct b3NameCache {
     b3DynamicArray_b3NameEntry entries;
@@ -91,7 +92,7 @@ void b3DestroyNameCache(b3NameCache *cache) {
     int count = cache.entries.count;
     for (int i = 0; i < count; ++i) {
         b3NameEntry *entry = cache.entries.data + i;
-        b3Free(entry.name, entry.length + 1);
+        counted.free_bytes(entry.name, entry.length + 1);
     }
 
     b3Array_Destroy(cache.entries);
@@ -117,7 +118,7 @@ uint32_t b3AddName(b3NameCache *cache, const char *name) {
         return id;
     }
 
-    char *clone = b3Alloc(length + 1);
+    char *clone = counted.alloc_bytes(length + 1);
     memcpy(clone, name, length + 1);
     int index = cache.entries.count;
     b3NameEntry entry = {
@@ -149,12 +150,12 @@ void b3LoadName(b3NameCache *cache, uint32_t id, char *name, int length) {
     }
 
     if (name[0] == 0 || id == B3_NULL_NAME) {
-        b3Free(name, length + 1);
+        counted.free_bytes(name, length + 1);
         return;
     }
 
     if (cache.map.get_ptr(&id)) {
-        b3Free(name, length + 1);
+        counted.free_bytes(name, length + 1);
         return;
     }
 

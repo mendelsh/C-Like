@@ -8,6 +8,8 @@
 #import c
 #import std/vec
 #import std/math
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes, int count) {
@@ -16,7 +18,7 @@ b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes
     }
 
     vec.vec3 delta = targetDelta;
-    float tolerance = B3_LINEAR_SLOP;
+    float tolerance = collision.LINEAR_SLOP;
 
     int iteration;
     for (iteration = 0; iteration < 20; ++iteration) {
@@ -25,13 +27,13 @@ b3PlaneSolverResult b3SolvePlanes(vec.vec3 targetDelta, b3CollisionPlane *planes
             b3CollisionPlane *plane = planes + planeIndex;
 
             // Add slop to prevent jitter
-            float separation = b3PlaneSeparation(plane.plane, delta) + B3_LINEAR_SLOP;
+            float separation = collision.plane_separation(plane.plane, delta) + collision.LINEAR_SLOP;
 
             float push = -separation;
 
             // Clamp accumulated push
             float accumulatedPush = plane.push;
-            plane.push = b3ClampFloat(plane.push + push, 0.0f, plane.pushLimit);
+            plane.push = collision.clamp_float(plane.push + push, 0.0f, plane.pushLimit);
             push = plane.push - accumulatedPush;
             delta = delta + push * plane.plane.normal;
 

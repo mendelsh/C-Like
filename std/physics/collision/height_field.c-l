@@ -1,0 +1,1606 @@
+// std/physics/collision: Box3D's height field code (from its src/height_field.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+#include <stdio.h>
+#include <string.h>
+
+/*
+    Convention
+
+    index = row * column_count + column
+    height = min_height + height_scale * compressed_heights[index];
+
+    column = index % column_count;
+    row = index / column_count;
+
+    x-axis : columns
+    z-axis : rows
+
+    00 --- 01 --- 02 --- 03 X
+    |  0   |  1   |  2   |
+    04 --- 05 --- 06 --- 07
+    |  3   |  4   |  5   |
+    08 --- 09 --- 10 --- 11
+    |  6   |  7   |  8   |
+    12 --- 13 --- 14 --- 15
+    Z
+
+    The quads exist before the column and row ends: row < row_count - 1 and column < column_count - 1
+    quad_index = row * (column_count - 1) + column
+
+    Quad origin index from quad index (needs row):
+    index = quad_index + row * column_count
+
+    Triangle index is related to the quad index
+    triangle_index = 2 * quad_index + (0/1)
+    quad_index = triangle_index / 2
+
+    Row and column from quad index:
+    row = quad_index / (column_count - 1)
+    column = quad_index - row * (column_count - 1)
+
+    The triangle diagonal is fixed.
+
+    triangle0 = {00, 04, 01} -> {11, 21, 12}
+    triangle1 = {04, 05, 01} -> {22, 12, 21}
+
+    11      12
+    00 ---- 01
+    |     / |
+    | 0 / 1 | 1
+    | /     |
+    04 ---- 05
+    21     22
+
+    For adjacency we have
+
+       NA
+       00 ---- 01 ---- 02
+       |     / |     / |
+    NA | 0 / 1 | 2 / 3 |
+       | /     | /     |
+       04 ---- 05 ---- 06
+       |     / |     / |
+    NA | 6 / 7 | 8 / 9 |
+       | /     | /     |
+       08 ---- 09 ---- 10
+
+       0: NA, NA, 1
+       1: 0, 6, 2
+
+    Triangle layouts
+
+       11  3  12
+       1 ----  3
+       |     /
+     1 | 0 / 2
+       | /
+       2
+       21
+
+              12
+              2
+            / |
+        2 / 1 | 1
+        /     |
+       3 ---- 1
+       21  3  22
+ */
+
+static vec.vec3 get_grid_point(const float *heights, int column_count, vec.vec3 scale, int row, int column) {
+    return scale * (vec.vec3){ (float)column, heights[row * column_count + column], (float)row };
+}
+
+static vec.vec3 get_grid_triangle_normal(const float *heights, int column_count, vec.vec3 scale, int row, int column, bool odd) {
+    vec.vec3 point11 = get_grid_point(heights, column_count, scale, row, column);
+    vec.vec3 point12 = get_grid_point(heights, column_count, scale, row, column + 1);
+    vec.vec3 point21 = get_grid_point(heights, column_count, scale, row + 1, column);
+    vec.vec3 point22 = get_grid_point(heights, column_count, scale, row + 1, column + 1);
+
+    vec.vec3 v1 = odd ? point22 : point11;
+    vec.vec3 v2 = odd ? point12 : point21;
+    vec.vec3 v3 = odd ? point21 : point12;
+    return vec.normalize(vec.cross(v2 - v1, v3 - v1));
+}
+
+// Mark vertices as flat or concave.
+static void mark_grid_edge(uint8_t *vertex_flags, int index1, int index2, vec.vec3 point1, vec.vec3 point2, vec.vec3 normal1,
+                            vec.vec3 normal2, bool clockwise) {
+    vec.vec3 outward = vec.cross(vec.normalize(point2 - point1), normal1);
+    float angle = atan2(normal2 @ outward, normal2 @ normal1);
+
+    // Quantize to match the mesh rule.
+    int8_t quantized = quantize_edge_angle(clockwise ? -angle : angle);
+
+    if (quantized != 0) {
+        vertex_flags[index1] = (uint8_t)(vertex_flags[index1] & ~FLAT_VERTEX);
+        vertex_flags[index2] = (uint8_t)(vertex_flags[index2] & ~FLAT_VERTEX);
+    }
+
+    if (quantized < 0) {
+        vertex_flags[index1] |= CONCAVE_VERTEX;
+        vertex_flags[index2] |= CONCAVE_VERTEX;
+    }
+}
+
+static void mark_grid_boundary(uint8_t *vertex_flags, int index1, int index2) {
+    vertex_flags[index1] = (uint8_t)(vertex_flags[index1] & ~FLAT_VERTEX);
+    vertex_flags[index2] = (uint8_t)(vertex_flags[index2] & ~FLAT_VERTEX);
+}
+
+HeightFieldData *create_height_field(const HeightFieldDef *data) {
+    int column_count = data.count_x;
+    int row_count = data.count_z;
+
+    int height_count = column_count * row_count;
+    assert(height_count >= 4);
+
+    int cell_count = (column_count - 1) * (row_count - 1);
+    int triangle_count = 2 * cell_count;
+
+    // Single blob: struct followed by the height, material, and flag arrays. Layout
+    // mirrors HullData/MeshData so the recording path can copy it with one memcpy.
+    size_t byte_count = align_up8(sizeof(HeightFieldData));
+    int heights_offset = (int)byte_count;
+    byte_count += align_up8(height_count * sizeof(uint16_t));
+    int material_offset = (int)byte_count;
+    byte_count += align_up8(cell_count * sizeof(uint8_t));
+    int flags_offset = (int)byte_count;
+    byte_count += align_up8(triangle_count * sizeof(uint8_t));
+    int vertex_flag_offset = (int)byte_count;
+    byte_count += align_up8((size_t)((height_count + 7) / 8));
+
+    // Zero the whole blob so alignment padding is defined. The construction-time hash
+    // sweeps raw bytes and would otherwise pick up uninitialized padding.
+    HeightFieldData *hf = (HeightFieldData *)counted.alloc_bytes(byte_count);
+    memset(hf, 0, byte_count);
+
+    hf.version = HEIGHT_FIELD_VERSION;
+    hf.byte_count = (int)byte_count;
+    hf.scale = data.scale;
+    hf.column_count = column_count;
+    hf.row_count = row_count;
+    hf.heights_offset = heights_offset;
+    hf.material_offset = material_offset;
+    hf.flags_offset = flags_offset;
+    hf.vertex_flag_offset = vertex_flag_offset;
+    hf.clockwise = data.clockwise_winding;
+
+    uint16_t *compressed_heights = (uint16_t *)((intptr_t)hf + heights_offset);
+    uint8_t *material_indices = (uint8_t *)((intptr_t)hf + material_offset);
+    uint8_t *flags = (uint8_t *)((intptr_t)hf + flags_offset);
+
+    const float *heights = data.heights;
+
+    assert(data.global_minimum_height <= data.global_maximum_height);
+    hf.min_height = data.global_minimum_height;
+    hf.max_height = data.global_maximum_height;
+
+    float height = math.max(hf.max_height - hf.min_height, LINEAR_SLOP);
+    hf.height_scale = height / UINT16_MAX;
+
+    float lower_height_bound = hf.max_height;
+    float upper_height_bound = hf.min_height;
+
+    float inv_height_scale = 1.0f / hf.height_scale;
+    for (int i = 0; i < height_count; ++i) {
+        float clamped_height = clamp_float(heights[i], hf.min_height, hf.max_height);
+        float scaled_height = (clamped_height - hf.min_height) * inv_height_scale;
+        compressed_heights[i] = (uint16_t)(math.min(scaled_height, (float)UINT16_MAX));
+
+        lower_height_bound = math.min(lower_height_bound, clamped_height);
+        upper_height_bound = math.max(upper_height_bound, clamped_height);
+    }
+
+    // Use decompressed heights for accurate convexity metrics.
+    float *decompressed_heights = (float *)counted.alloc_bytes(height_count * sizeof(float));
+    for (int i = 0; i < height_count; ++i) {
+        decompressed_heights[i] = hf.min_height + hf.height_scale * compressed_heights[i];
+    }
+    heights = decompressed_heights;
+
+    if (data.material_indices != NULL) {
+        for (int i = 0; i < cell_count; ++i) {
+            material_indices[i] = data.material_indices[i];
+        }
+    } else {
+        for (int i = 0; i < cell_count; ++i) {
+            material_indices[i] = 0;
+        }
+    }
+
+    hf.aabb.lo = (vec.vec3){ 0.0f, hf.scale.y * lower_height_bound, 0.0f };
+    hf.aabb.hi =
+        (vec.vec3){ hf.scale.x * (hf.column_count - 1), hf.scale.y * upper_height_bound, hf.scale.z * (hf.row_count - 1) };
+
+    float cos5_deg = 0.9962f;
+    vec.vec3 scale = hf.scale;
+
+    int triangle_index = 0;
+    for (int row = 0; row < row_count - 1; ++row) {
+        for (int column = 0; column < column_count - 1; ++column) {
+            // todo compute convexity flags
+            // This requires a couple things
+            // - determine all 3 adjacent triangles for each triangle
+            // - consider clockwise winding
+            // - consider borders where there is no adjacent triangle
+
+            int triangle_index1 = triangle_index;
+            int triangle_index2 = triangle_index + 1;
+            triangle_index += 2;
+
+            int cell_index = row * (column_count - 1) + column;
+
+            if (material_indices[cell_index] == HEIGHT_FIELD_HOLE) {
+                continue;
+            }
+
+            int flags1 = 0;
+            int flags2 = 0;
+
+            Plane plane1, plane2;
+            vec.vec3 center1, center2;
+
+            int index11 = row * column_count + column;
+            int index12 = index11 + 1;
+            int index21 = (row + 1) * column_count + column;
+            int index22 = index21 + 1;
+
+            {
+                float height11 = heights[index11];
+                float height12 = heights[index12];
+                float height21 = heights[index21];
+                float height22 = heights[index22];
+
+                float x1 = (float)(column);
+                float x2 = (float)(column + 1);
+                float z1 = (float)(row);
+                float z2 = (float)(row + 1);
+
+                // triangle 0 : 11, 21, 12
+                vec.vec3 vs0[3];
+                vs0[0] = scale * (vec.vec3){ x1, height11, z1 };
+                vs0[1] = scale * (vec.vec3){ x1, height21, z2 };
+                vs0[2] = scale * (vec.vec3){ x2, height12, z1 };
+                plane1 = make_plane_from_points(vs0[0], vs0[1], vs0[2]);
+
+                center1 = 1.0f / 3.0f * (vs0[0] + vs0[1] + vs0[2]);
+
+                // triangle 1 : 22, 12, 21
+                vec.vec3 vs1[3];
+                vs1[0] = scale * (vec.vec3){ x2, height22, z2 };
+                vs1[1] = scale * (vec.vec3){ x2, height12, z1 };
+                vs1[2] = scale * (vec.vec3){ x1, height21, z2 };
+                plane2 = make_plane_from_points(vs1[0], vs1[1], vs1[2]);
+
+                center2 = 1.0f / 3.0f * (vs1[0] + vs1[1] + vs1[2]);
+
+                float separation = plane_separation(plane1, vs1[0]);
+                float cos_angle = plane1.normal @ plane2.normal;
+                if (separation > 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= CONCAVE_EDGE2;
+                    flags2 |= CONCAVE_EDGE2;
+                }
+                if (separation < 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= INVERSE_CONCAVE_EDGE2;
+                    flags2 |= INVERSE_CONCAVE_EDGE2;
+                }
+            }
+
+            (void)center1;
+            (void)center2;
+
+            // top
+            int top_cell_index = (row - 1) * (column_count - 1) + column;
+            if (row > 0 && material_indices[top_cell_index] != HEIGHT_FIELD_HOLE) {
+                assert(0 <= top_cell_index && top_cell_index < cell_count);
+
+                int r = row - 1;
+                int cv = column;
+
+                int i11 = r * column_count + cv;
+                int i12 = i11 + 1;
+                int i21 = (r + 1) * column_count + cv;
+                int i22 = i21 + 1;
+
+                assert(i21 == index11);
+                assert(i22 == index12);
+
+                // float h11 = heights[i11];
+                float h12 = heights[i12];
+                float h21 = heights[i21];
+                float h22 = heights[i22];
+
+                float x1 = (float)(cv);
+                float x2 = (float)(cv + 1);
+                float z1 = (float)(r);
+                float z2 = (float)(r + 1);
+
+                // triangle 1
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x2, h22, z2 };
+                vs[1] = scale * (vec.vec3){ x2, h12, z1 };
+                vs[2] = scale * (vec.vec3){ x1, h21, z2 };
+
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
+
+                float separation = plane_separation(plane1, vs[1]);
+                float cos_angle = plane1.normal @ n;
+                if (separation > 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= CONCAVE_EDGE3;
+                }
+                if (separation < 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= INVERSE_CONCAVE_EDGE3;
+                }
+            }
+
+            int bottom_cell_index = (row + 1) * (column_count - 1) + column;
+            if (row + 1 < row_count - 1 && material_indices[bottom_cell_index] != HEIGHT_FIELD_HOLE) {
+                assert(0 <= bottom_cell_index && bottom_cell_index < cell_count);
+
+                int r = row + 1;
+                int cv = column;
+
+                int i11 = r * column_count + cv;
+                int i12 = i11 + 1;
+                int i21 = (r + 1) * column_count + cv;
+                // int i22 = i21 + 1;
+
+                assert(i11 == index21);
+                assert(i12 == index22);
+
+                float h11 = heights[i11];
+                float h12 = heights[i12];
+                float h21 = heights[i21];
+                // float h22 = heights[i22];
+
+                float x1 = (float)(cv);
+                float x2 = (float)(cv + 1);
+                float z1 = (float)(r);
+                float z2 = (float)(r + 1);
+
+                // triangle 0
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x1, h11, z1 };
+                vs[1] = scale * (vec.vec3){ x1, h21, z2 };
+                vs[2] = scale * (vec.vec3){ x2, h12, z1 };
+
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
+
+                float separation = plane_separation(plane2, vs[1]);
+                float cos_angle = plane2.normal @ n;
+                if (separation > 0.0f || cos_angle > cos5_deg) {
+                    flags2 |= CONCAVE_EDGE3;
+                }
+                if (separation < 0.0f || cos_angle > cos5_deg) {
+                    flags2 |= INVERSE_CONCAVE_EDGE3;
+                }
+            }
+
+            int left_cell_index = row * (column_count - 1) + column - 1;
+            if (column - 1 >= 0 && material_indices[left_cell_index] != HEIGHT_FIELD_HOLE) {
+                assert(0 <= left_cell_index && left_cell_index < cell_count);
+
+                int r = row;
+                int cv = column - 1;
+
+                int i11 = r * column_count + cv;
+                int i12 = i11 + 1;
+                int i21 = (r + 1) * column_count + cv;
+                int i22 = i21 + 1;
+
+                assert(i12 == index11);
+                assert(i22 == index21);
+
+                // float h11 = heights[i11];
+                float h12 = heights[i12];
+                float h21 = heights[i21];
+                float h22 = heights[i22];
+
+                float x1 = (float)(cv);
+                float x2 = (float)(cv + 1);
+                float z1 = (float)(r);
+                float z2 = (float)(r + 1);
+
+                // triangle 1
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x2, h22, z2 };
+                vs[1] = scale * (vec.vec3){ x2, h12, z1 };
+                vs[2] = scale * (vec.vec3){ x1, h21, z2 };
+
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
+
+                float separation = plane_separation(plane1, vs[2]);
+                float cos_angle = plane1.normal @ n;
+                if (separation > 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= CONCAVE_EDGE1;
+                }
+                if (separation < 0.0f || cos_angle > cos5_deg) {
+                    flags1 |= INVERSE_CONCAVE_EDGE1;
+                }
+            }
+
+            int right_cell_index = row * (column_count - 1) + column + 1;
+            if (column + 1 < column_count - 1 && material_indices[right_cell_index] != HEIGHT_FIELD_HOLE) {
+                assert(0 <= right_cell_index && right_cell_index < cell_count);
+
+                int r = row;
+                int cv = column + 1;
+
+                int i11 = r * column_count + cv;
+                int i12 = i11 + 1;
+                int i21 = (r + 1) * column_count + cv;
+                // int i22 = i21 + 1;
+
+                assert(i11 == index12);
+                assert(i21 == index22);
+
+                float h11 = heights[i11];
+                float h12 = heights[i12];
+                float h21 = heights[i21];
+                // float h22 = heights[i22];
+
+                float x1 = (float)(cv);
+                float x2 = (float)(cv + 1);
+                float z1 = (float)(r);
+                float z2 = (float)(r + 1);
+
+                // triangle 0
+                vec.vec3 vs[3];
+                vs[0] = scale * (vec.vec3){ x1, h11, z1 };
+                vs[1] = scale * (vec.vec3){ x1, h21, z2 };
+                vs[2] = scale * (vec.vec3){ x2, h12, z1 };
+
+                vec.vec3 n = vec.normalize(vec.cross(vs[1] - vs[0], vs[2] - vs[0]));
+
+                float separation = plane_separation(plane2, vs[2]);
+                float cos_angle = plane2.normal @ n;
+                if (separation > 0.0f || cos_angle > cos5_deg) {
+                    flags2 |= CONCAVE_EDGE1;
+                }
+                if (separation < 0.0f || cos_angle > cos5_deg) {
+                    flags2 |= INVERSE_CONCAVE_EDGE1;
+                }
+            }
+
+            assert(0 <= flags1 && flags1 <= UINT8_MAX);
+            assert(0 <= flags2 && flags2 <= UINT8_MAX);
+
+            flags[triangle_index1] = (uint8_t)flags1;
+            flags[triangle_index2] = (uint8_t)flags2;
+        }
+    }
+
+    assert(triangle_index == triangle_count);
+
+    // MeshVertexFlags
+    uint8_t *vertex_flags = (uint8_t *)counted.alloc_bytes(height_count * sizeof(uint8_t));
+    memset(vertex_flags, FLAT_VERTEX, height_count * sizeof(uint8_t));
+
+    bool clockwise = hf.clockwise != 0;
+    int cell_column_count = column_count - 1;
+    int cell_row_count = row_count - 1;
+
+    for (int row = 0; row < row_count; ++row) {
+        for (int column = 0; column < column_count; ++column) {
+            int index = row * column_count + column;
+            vec.vec3 point = get_grid_point(heights, column_count, scale, row, column);
+
+            if (column < cell_column_count) {
+                bool below = row < cell_row_count && material_indices[row * cell_column_count + column] != HEIGHT_FIELD_HOLE;
+                bool above =
+                    row > 0 && material_indices[(row - 1) * cell_column_count + column] != HEIGHT_FIELD_HOLE;
+                if (below && above) {
+                    vec.vec3 next = get_grid_point(heights, column_count, scale, row, column + 1);
+                    vec.vec3 normal1 = get_grid_triangle_normal(heights, column_count, scale, row, column, false);
+                    vec.vec3 normal2 = get_grid_triangle_normal(heights, column_count, scale, row - 1, column, true);
+                    mark_grid_edge(vertex_flags, index + 1, index, next, point, normal1, normal2, clockwise);
+                } else if (below || above) {
+                    mark_grid_boundary(vertex_flags, index, index + 1);
+                }
+            }
+
+            if (row < cell_row_count) {
+                bool right =
+                    column < cell_column_count && material_indices[row * cell_column_count + column] != HEIGHT_FIELD_HOLE;
+                bool left = column > 0 && material_indices[row * cell_column_count + column - 1] != HEIGHT_FIELD_HOLE;
+                if (right && left) {
+                    vec.vec3 next = get_grid_point(heights, column_count, scale, row + 1, column);
+                    vec.vec3 normal1 = get_grid_triangle_normal(heights, column_count, scale, row, column, false);
+                    vec.vec3 normal2 = get_grid_triangle_normal(heights, column_count, scale, row, column - 1, true);
+                    mark_grid_edge(vertex_flags, index, index + column_count, point, next, normal1, normal2, clockwise);
+                } else if (right || left) {
+                    mark_grid_boundary(vertex_flags, index, index + column_count);
+                }
+            }
+
+            if (row < cell_row_count && column < cell_column_count &&
+                 material_indices[row * cell_column_count + column] != HEIGHT_FIELD_HOLE) {
+                vec.vec3 point21 = get_grid_point(heights, column_count, scale, row + 1, column);
+                vec.vec3 point12 = get_grid_point(heights, column_count, scale, row, column + 1);
+                vec.vec3 normal1 = get_grid_triangle_normal(heights, column_count, scale, row, column, false);
+                vec.vec3 normal2 = get_grid_triangle_normal(heights, column_count, scale, row, column, true);
+                mark_grid_edge(vertex_flags, index + column_count, index + 1, point21, point12, normal1, normal2, clockwise);
+            }
+        }
+    }
+
+    uint8_t *vertex_bits = (uint8_t *)((intptr_t)hf + vertex_flag_offset);
+    for (int i = 0; i < height_count; ++i) {
+        if (vertex_flags[i] == 0) {
+            vertex_bits[i >> 3] |= (uint8_t)(1 << (i & 7));
+        }
+    }
+
+    counted.free_bytes(vertex_flags, height_count * sizeof(uint8_t));
+    counted.free_bytes(decompressed_heights, height_count * sizeof(float));
+
+    hf.hash = 0;
+    hf.hash = hash_non_zero((const uint8_t *)hf, hf.byte_count);
+
+    return hf;
+}
+
+// Decode the four corner vertices of a height field cell into local space.
+// Output order matches the index naming used throughout this file:
+// corners[0] = (column, row), corners[1] = (column + 1, row),
+// corners[2] = (column, row + 1), corners[3] = (column + 1, row + 1).
+static inline void get_height_field_cell_corners(const HeightFieldData *hf, int row, int column, vec.vec3 corners[4]) {
+    assert(0 <= row && row < hf.row_count - 1 && 0 <= column && column < hf.column_count - 1);
+
+    int column_count = hf.column_count;
+    int index11 = row * column_count + column;
+    int index12 = index11 + 1;
+    int index21 = (row + 1) * column_count + column;
+    int index22 = index21 + 1;
+
+    float min_height = hf.min_height;
+    float height_scale = hf.height_scale;
+    const uint16_t *heights = get_height_field_compressed_heights(hf);
+
+    float height11 = min_height + height_scale * heights[index11];
+    float height12 = min_height + height_scale * heights[index12];
+    float height21 = min_height + height_scale * heights[index21];
+    float height22 = min_height + height_scale * heights[index22];
+
+    float x1 = (float)(column);
+    float x2 = (float)(column + 1);
+    float z1 = (float)(row);
+    float z2 = (float)(row + 1);
+
+    vec.vec3 scale = hf.scale;
+    corners[0] = scale * (vec.vec3){ x1, height11, z1 };
+    corners[1] = scale * (vec.vec3){ x2, height12, z1 };
+    corners[2] = scale * (vec.vec3){ x1, height21, z2 };
+    corners[3] = scale * (vec.vec3){ x2, height22, z2 };
+}
+
+Triangle get_height_field_triangle(const HeightFieldData *height_field, int triangle_index) {
+    assert(0 <= triangle_index);
+    assert(triangle_index < 2 * (height_field.column_count - 1) * (height_field.row_count - 1));
+
+    Triangle triangle;
+    int column_count = height_field.column_count;
+    int quad_index = triangle_index >> 1;
+    int row = quad_index / (column_count - 1);
+    int column = quad_index - row * (column_count - 1);
+
+    int index11 = row * column_count + column;
+    int index12 = index11 + 1;
+    int index21 = (row + 1) * column_count + column;
+    int index22 = index21 + 1;
+
+    int cell_index = row * (column_count - 1) + column;
+
+    assert(quad_index == cell_index);
+    assert(get_height_field_material_indices(height_field)[cell_index] != HEIGHT_FIELD_HOLE);
+    (void)cell_index;
+
+    vec.vec3 corners[4];
+    get_height_field_cell_corners(height_field, row, column, corners);
+
+    if ((triangle_index & 1) == 0) {
+        triangle.vertices[0] = corners[0];
+        triangle.vertices[1] = corners[2];
+        triangle.vertices[2] = corners[1];
+        triangle.i1 = index11;
+        triangle.i2 = index21;
+        triangle.i3 = index12;
+    } else {
+        triangle.vertices[0] = corners[3];
+        triangle.vertices[1] = corners[1];
+        triangle.vertices[2] = corners[2];
+        triangle.i1 = index22;
+        triangle.i2 = index12;
+        triangle.i3 = index21;
+    }
+
+    if (height_field.clockwise) {
+        mem.swap(&triangle.vertices[1], &triangle.vertices[2]);
+        mem.swap(&triangle.i2, &triangle.i3);
+    }
+
+    return triangle;
+}
+
+int get_height_field_material(const HeightFieldData *height_field, int triangle_index) {
+    assert(0 <= triangle_index);
+    assert(triangle_index < 2 * (height_field.column_count - 1) * (height_field.row_count - 1));
+
+    int cell_index = triangle_index >> 1;
+    return get_height_field_material_indices(height_field)[cell_index];
+}
+
+bool get_height_field_neighbor_normal(const HeightFieldData *height_field, int triangle_index, int edge_index, vec.vec3 *normal) {
+    assert(0 <= triangle_index && triangle_index < get_height_field_triangle_count(height_field));
+    assert(0 <= edge_index && edge_index < 3);
+
+    if (height_field.clockwise) {
+        // Reflected
+        edge_index = 2 - edge_index;
+    }
+
+    int cell_column_count = height_field.column_count - 1;
+    int cell_row_count = height_field.row_count - 1;
+    int cell_index = triangle_index >> 1;
+    int row = cell_index / cell_column_count;
+    int column = cell_index - row * cell_column_count;
+    bool odd = (triangle_index & 1) == 1;
+
+    // Get the row and column for the neighbor cell.
+    if (edge_index == 0) {
+        column += odd ? 1 : -1;
+    } else if (edge_index == 2) {
+        row += odd ? 1 : -1;
+    }
+
+    if (row < 0 || row >= cell_row_count || column < 0 || column >= cell_column_count) {
+        return false;
+    }
+
+    int neighbor_cell = row * cell_column_count + column;
+
+    const uint8_t *material_indices = get_height_field_material_indices(height_field);
+    if (material_indices[neighbor_cell] == HEIGHT_FIELD_HOLE) {
+        return false;
+    }
+
+    Triangle neighbor = get_height_field_triangle(height_field, 2 * neighbor_cell + (odd ? 0 : 1));
+    vec.vec3 e1 = neighbor.vertices[1] - neighbor.vertices[0];
+    vec.vec3 e2 = neighbor.vertices[2] - neighbor.vertices[0];
+    *normal = vec.normalize(vec.cross(e1, e2));
+    return true;
+}
+
+bool is_height_field_vertex_convex(const HeightFieldData *height_field, int triangle_index, int vertex_index) {
+    assert(0 <= triangle_index && triangle_index < get_height_field_triangle_count(height_field));
+    assert(0 <= vertex_index && vertex_index < 3);
+
+    if (height_field.vertex_flag_offset == 0) {
+        return false;
+    }
+
+    if (height_field.clockwise) {
+        vertex_index = (3 - vertex_index) % 3;
+    }
+
+    int column_count = height_field.column_count;
+    int cell_index = triangle_index >> 1;
+    int row = cell_index / (column_count - 1);
+    int column = cell_index - row * (column_count - 1);
+
+    int offsets[2][3] = {
+        { 0, column_count, 1 },
+        { column_count + 1, 1, column_count },
+    };
+
+    int index = row * column_count + column + offsets[triangle_index & 1][vertex_index];
+    const uint8_t *vertex_bits = (const uint8_t *)((intptr_t)height_field + height_field.vertex_flag_offset);
+    return (vertex_bits[index >> 3] & (1 << (index & 7))) != 0;
+}
+
+int get_height_field_vertex_triangles(const HeightFieldData *height_field, int vertex, int triangles[6]) {
+    int column_count = height_field.column_count;
+    int cell_column_count = column_count - 1;
+    int cell_row_count = height_field.row_count - 1;
+    int row = vertex / column_count;
+    int column = vertex - row * column_count;
+
+    int row_offsets[4] = { 0, 0, -1, -1 };
+    int column_offsets[4] = { 0, -1, 0, -1 };
+    int first_parity[4] = { 0, 0, 0, 1 };
+    int last_parity[4] = { 0, 1, 1, 1 };
+
+    const uint8_t *material_indices = get_height_field_material_indices(height_field);
+    int count = 0;
+    for (int i = 0; i < 4; ++i) {
+        int cell_row = row + row_offsets[i];
+        int cell_column = column + column_offsets[i];
+        if (cell_row < 0 || cell_row >= cell_row_count || cell_column < 0 || cell_column >= cell_column_count) {
+            continue;
+        }
+
+        int cell_index = cell_row * cell_column_count + cell_column;
+        if (material_indices[cell_index] == HEIGHT_FIELD_HOLE) {
+            continue;
+        }
+
+        for (int parity = first_parity[i]; parity <= last_parity[i]; ++parity) {
+            triangles[count] = 2 * cell_index + parity;
+            count += 1;
+        }
+    }
+
+    return count;
+}
+
+space.Box compute_height_field_box(const HeightFieldData *shape, vec.transform transform) {
+    return space.transform(transform, shape.aabb);
+}
+
+CastOutput ray_cast_height_field(const HeightFieldData *height_field, const space.Ray *input) {
+    ShapeCastInput shape_cast_input = {0};
+    shape_cast_input.proxy = (ShapeProxy){ &input.origin, 1, 0.0f };
+    shape_cast_input.translation = input.translation;
+    shape_cast_input.max_fraction = input.max_fraction;
+
+    return shape_cast_height_field(height_field, &shape_cast_input);
+}
+
+// todo advance cast to the grid border immediately if it starts outside the row/column range
+// todo terminate the cast immediately if it leaves the row/column range
+CastOutput shape_cast_height_field(const HeightFieldData *height_field, const ShapeCastInput *input) {
+    space.Box shape_bounds = space.make(input.proxy.points, input.proxy.count, input.proxy.radius);
+    vec.vec3 shape_translation = input.translation;
+    vec.vec3 scale = height_field.scale;
+
+    // The shape start is the center of the proxy.
+    vec.vec3 shape_start = space.center(shape_bounds);
+    vec.vec3 shape_delta = input.max_fraction * shape_translation;
+    vec.vec3 shape_end = shape_start + shape_delta;
+
+    CastOutput result = {0};
+
+    vec.vec3 shape_extents = space.extents(shape_bounds);
+    vec.vec3 margin = { MAX_AABB_MARGIN, MAX_AABB_MARGIN, MAX_AABB_MARGIN };
+    space.Box combined_bounds = { height_field.aabb.lo - shape_extents - margin,
+                              height_field.aabb.hi + shape_extents + margin };
+
+    float min_fraction, max_fraction;
+    bool intersects = ray_cast_box(combined_bounds, shape_start, shape_end, &min_fraction, &max_fraction);
+    if (intersects == false) {
+        return result;
+    }
+
+    // These are for walking the grid, not the triangle cast.
+    // The triangle cast uses the unclamped ray and fraction.
+    vec.vec3 clamped_start = shape_start + min_fraction * shape_delta;
+    vec.vec3 clamped_delta = (max_fraction - min_fraction) * shape_delta;
+    vec.vec3 clamped_end = clamped_start + clamped_delta;
+
+    // Preserve the un-shifted center sweep. clamped_start/clamped_end get pushed out to the
+    // leading box corner below to drive the grid DDA, but the swept-volume AABB used to
+    // cull cells must stay centered on the actual shape path.
+    vec.vec3 center_start = clamped_start;
+    vec.vec3 center_end = clamped_end;
+
+    // The grid traversal starts from the leading shape bounds corner
+    float sign_x, sign_z;
+    if (shape_translation.x >= 0.0f) {
+        clamped_start.x += shape_extents.x;
+        sign_x = 1.0f;
+    } else {
+        clamped_start.x -= shape_extents.x;
+        sign_x = -1.0f;
+    }
+
+    if (shape_translation.z >= 0.0f) {
+        clamped_start.z += shape_extents.z;
+        sign_z = 1.0f;
+    } else {
+        clamped_start.z -= shape_extents.z;
+        sign_z = -1.0f;
+    }
+
+    // Shift the end as well
+    clamped_end = clamped_start + clamped_delta;
+
+    // Row and column range for the shape cast
+    int column_start = (int)floorf(clamped_start.x / scale.x);
+    int column_end = (int)floorf(clamped_end.x / scale.x);
+    int row_start = (int)floorf(clamped_start.z / scale.z);
+    int row_end = (int)floorf(clamped_end.z / scale.z);
+
+    vec.vec3 abs_clamped_delta = vec.abs(clamped_delta);
+
+    // Precompute increments for row and column traversal.
+    // The ray can be slightly tilted yet remain within a single row or column
+    // once rasterized.
+    float delta_alpha_x;
+    float next_fraction_x;
+    int delta_column;
+
+    if (column_start < column_end) {
+        assert(abs_clamped_delta.x > 0.0f);
+
+        // Going forward on x columns
+        delta_alpha_x = scale.x / abs_clamped_delta.x;
+        next_fraction_x = (scale.x * (column_start + 1) - clamped_start.x) / abs_clamped_delta.x;
+        delta_column = 1;
+    } else if (column_end < column_start) {
+        assert(abs_clamped_delta.x > 0.0f);
+
+        // Going backwards on x columns
+        delta_alpha_x = scale.x / abs_clamped_delta.x;
+        next_fraction_x = (clamped_start.x - scale.x * column_start) / abs_clamped_delta.x;
+        delta_column = -1;
+    } else {
+        // Cast stays in a single column
+        delta_alpha_x = 0.0f;
+        next_fraction_x = FLT_MAX;
+        delta_column = 0;
+    }
+
+    float delta_alpha_z;
+    float next_fraction_z;
+    int delta_row;
+
+    if (row_start < row_end) {
+        assert(abs_clamped_delta.z > 0.0f);
+
+        // Going forward on z rows
+        delta_alpha_z = scale.z / abs_clamped_delta.z;
+        next_fraction_z = (scale.z * (row_start + 1) - clamped_start.z) / abs_clamped_delta.z;
+        delta_row = 1;
+    } else if (row_end < row_start) {
+        assert(abs_clamped_delta.z > 0.0f);
+
+        // Going backwards on z rows
+        delta_alpha_z = scale.z / abs_clamped_delta.z;
+        next_fraction_z = (clamped_start.z - scale.z * row_start) / abs_clamped_delta.z;
+        delta_row = -1;
+    } else {
+        // Cast stays in a single row
+        delta_alpha_z = 0.0f;
+        next_fraction_z = FLT_MAX;
+        delta_row = 0;
+    }
+
+    // Column and row range for 2D projected initial shape bounds
+    int box_column_head = column_start;
+    int box_row_head = row_start;
+
+    int box_column_tail = (int)floorf((clamped_start.x - 2.0f * sign_x * shape_extents.x) / scale.x);
+    int box_row_tail = (int)floorf((clamped_start.z - 2.0f * sign_z * shape_extents.z) / scale.z);
+
+    float best_fraction = input.max_fraction;
+
+    // next_fraction_x / next_fraction_z advance in units of the clamped sweep
+    // [min_fraction, max_fraction], but best_fraction is a fraction of the full input
+    // translation. Precompute the affine map from clamped space to input space so
+    // the loop termination test compares like with like. Otherwise it can exit
+    // early and miss a closer hit in a later cell.
+    float grid_fraction_scale = input.max_fraction * (max_fraction - min_fraction);
+    float grid_fraction_offset = input.max_fraction * min_fraction;
+
+    int row_count = height_field.row_count;
+    int column_count = height_field.column_count;
+    int cell_count = (height_field.row_count - 1) * (height_field.column_count - 1);
+    (void)cell_count;
+
+    ShapeCastPairInput pair_input = {0};
+    pair_input.proxy_b = input.proxy;
+    pair_input.transform = vec.transform_identity();
+    pair_input.translation_b = input.translation;
+    pair_input.can_encroach = input.can_encroach;
+
+    space.Box cast_bounds;
+    cast_bounds.lo = vec.min(center_start, center_end) - shape_extents;
+    cast_bounds.hi = vec.max(center_start, center_end) + shape_extents;
+
+    // The ray origin is the center of the shape.
+    simd.f32x3 ray_origin = simd.load3(&shape_start.x);
+    simd.f32x3 ray_translation = simd.load3(&shape_translation.x);
+
+    bool clockwise = height_field.clockwise;
+
+    while (true) {
+        int column1, column2;
+        if (box_column_tail < box_column_head) {
+            column1 = box_column_tail;
+            column2 = box_column_head;
+        } else {
+            column1 = box_column_head;
+            column2 = box_column_tail;
+        }
+
+        int row1, row2;
+        if (box_row_tail < box_row_head) {
+            row1 = box_row_tail;
+            row2 = box_row_head;
+        } else {
+            row1 = box_row_head;
+            row2 = box_row_tail;
+        }
+
+        for (int row = row1; row <= row2; ++row) {
+            if (row < 0 || row_count - 1 <= row) {
+                continue;
+            }
+
+            for (int column = column1; column <= column2; ++column) {
+                if (column < 0 || column_count - 1 <= column) {
+                    continue;
+                }
+
+                int cell_index = row * (column_count - 1) + column;
+                assert(cell_index < cell_count);
+
+                uint8_t material_i = get_height_field_material_indices(height_field)[cell_index];
+                if (material_i == HEIGHT_FIELD_HOLE) {
+                    continue;
+                }
+
+                vec.vec3 corners[4];
+                get_height_field_cell_corners(height_field, row, column, corners);
+                vec.vec3 point11 = corners[0];
+                vec.vec3 point12 = corners[1];
+                vec.vec3 point21 = corners[2];
+                vec.vec3 point22 = corners[3];
+
+                if (clockwise) {
+                    mem.swap(&point12, &point21);
+                }
+
+                // I know the min/max x and z values, but not the min/max heights.
+                space.Box bounds;
+                bounds.lo = vec.min(vec.min(point11, point12), vec.min(point21, point22));
+                bounds.hi = vec.max(vec.max(point11, point12), vec.max(point21, point22));
+
+                if (space.overlaps(cast_bounds, bounds) == false) {
+                    continue;
+                }
+
+                int quad_index = row * (column_count - 1) + column;
+                int triangle_index1 = 2 * quad_index;
+                int triangle_index2 = triangle_index1 + 1;
+
+                if (input.proxy.count == 1 && input.proxy.radius == 0.0f) {
+                    // Ray cast
+                    {
+                        simd.f32x3 vertex1 = simd.load3(&point11.x);
+                        simd.f32x3 vertex2 = simd.load3(&point21.x);
+                        simd.f32x3 vertex3 = simd.load3(&point12.x);
+
+                        float alpha = intersect_ray_triangle(ray_origin, ray_translation, vertex1, vertex2, vertex3);
+                        assert(0 <= alpha && alpha <= 1.0f);
+
+                        if (alpha < best_fraction) {
+                            vec.vec3 edge1 = point21 - point11;
+                            vec.vec3 edge2 = point12 - point11;
+                            vec.vec3 normal = vec.cross(edge1, edge2);
+
+                            result.point = shape_start + alpha * shape_translation;
+                            result.normal = vec.normalize(normal);
+                            result.fraction = alpha;
+                            result.triangle_index = triangle_index1;
+                            result.material_index = material_i;
+                            result.hit = true;
+                            best_fraction = alpha;
+                        }
+                    }
+
+                    {
+                        simd.f32x3 vertex1 = simd.load3(&point22.x);
+                        simd.f32x3 vertex2 = simd.load3(&point12.x);
+                        simd.f32x3 vertex3 = simd.load3(&point21.x);
+
+                        float alpha = intersect_ray_triangle(ray_origin, ray_translation, vertex1, vertex2, vertex3);
+                        assert(0 <= alpha && alpha <= 1.0f);
+
+                        if (alpha < best_fraction) {
+                            vec.vec3 edge1 = point22 - point21;
+                            vec.vec3 edge2 = point12 - point21;
+                            vec.vec3 normal = vec.cross(edge1, edge2);
+
+                            result.point = shape_start + alpha * shape_translation;
+                            result.normal = vec.normalize(normal);
+                            result.fraction = alpha;
+                            result.triangle_index = triangle_index2;
+                            result.material_index = material_i;
+                            result.hit = true;
+                            best_fraction = alpha;
+                        }
+                    }
+                } else {
+                    // Shape cast
+                    {
+                        // shape_start is the center of the proxy.
+                        float volume_signed = signed_volume(point11, point21, point12, shape_start);
+
+                        if (volume_signed >= 0.0f) {
+                            // Shift origin to first vertex
+                            vec.vec3 origin = point11;
+                            vec.vec3 triangle_vertices[] = { (vec.vec3){0, 0, 0}, point21 - origin, point12 - origin };
+                            pair_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+                            pair_input.max_fraction = best_fraction;
+                            pair_input.transform.p = -origin;
+
+                            CastOutput pair_output = shape_cast(&pair_input);
+
+                            if (pair_output.hit) {
+                                best_fraction = pair_output.fraction;
+                                result = pair_output;
+                                result.point = result.point + origin;
+                                result.triangle_index = triangle_index1;
+                                result.material_index = material_i;
+                            }
+                        }
+                    }
+
+                    {
+                        // shape_start is the center of the proxy.
+                        float volume_signed = signed_volume(point21, point22, point12, shape_start);
+
+                        if (volume_signed >= 0.0f) {
+                            // Shift origin to first vertex
+                            vec.vec3 origin = point21;
+                            vec.vec3 triangle_vertices[] = { (vec.vec3){0, 0, 0}, point22 - origin, point12 - origin };
+                            pair_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+                            pair_input.max_fraction = best_fraction;
+                            pair_input.transform.p = -origin;
+
+                            CastOutput pair_output = shape_cast(&pair_input);
+
+                            if (pair_output.hit) {
+                                best_fraction = pair_output.fraction;
+                                result = pair_output;
+                                result.point = result.point + origin;
+                                result.triangle_index = triangle_index2;
+                                result.material_index = material_i;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // These fractions always increase to guarantee the loop eventually exits.
+        // Map them from clamped-sweep space into input-translation space before
+        // comparing against best_fraction.
+        float input_fraction_x = next_fraction_x == FLT_MAX ? FLT_MAX : grid_fraction_offset + next_fraction_x * grid_fraction_scale;
+        float input_fraction_z = next_fraction_z == FLT_MAX ? FLT_MAX : grid_fraction_offset + next_fraction_z * grid_fraction_scale;
+        if (input_fraction_x > best_fraction && input_fraction_z > best_fraction) {
+            break;
+        }
+
+        // Advance the cast to the next column or row
+        if (next_fraction_x <= next_fraction_z) {
+            if (box_column_head == column_end) {
+                // Hit the end already
+                break;
+            }
+
+            // Advance to next column
+            box_column_head += delta_column;
+
+            // Build a single column to cast
+            box_column_tail = box_column_head;
+
+            if (shape_extents.z == 0.0f) {
+                // Single row
+                box_row_tail = box_row_head;
+            } else {
+                // Rasterize shape row
+                float row_intercept = clamped_start.z + next_fraction_x * clamped_delta.z;
+                box_row_tail = (int)floorf((row_intercept - 2.0f * sign_z * shape_extents.z) / scale.z);
+            }
+
+            next_fraction_x += delta_alpha_x;
+        } else {
+            if (box_row_head == row_end) {
+                // Hit the end already
+                break;
+            }
+
+            // Advance to next row
+            box_row_head += delta_row;
+
+            // Build a single row to cast
+            box_row_tail = box_row_head;
+
+            if (shape_extents.x == 0.0f) {
+                // Single column
+                box_column_tail = box_column_head;
+            } else {
+                // Rasterize shape column
+                float column_intercept = clamped_start.x + next_fraction_z * clamped_delta.x;
+                box_column_tail = (int)floorf((column_intercept - 2.0f * sign_x * shape_extents.x) / scale.x);
+            }
+
+            next_fraction_z += delta_alpha_z;
+        }
+    }
+
+    return result;
+}
+
+bool overlap_height_field(const HeightFieldData *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    vec.vec3 buffer[MAX_SHAPE_CAST_POINTS];
+    ShapeProxy local_proxy = make_local_proxy(proxy, shape_transform, buffer);
+    space.Box aabb = compute_proxy_box(&local_proxy);
+
+    vec.vec3 scale = shape.scale;
+    int min_row = (int)floorf(aabb.lo.z / scale.z);
+    int max_row = (int)floorf(aabb.hi.z / scale.z);
+    int min_col = (int)floorf(aabb.lo.x / scale.x);
+    int max_col = (int)floorf(aabb.hi.x / scale.x);
+
+    simd.f32x3 bounds_min = simd.load3(&aabb.lo.x);
+    simd.f32x3 bounds_max = simd.load3(&aabb.hi.x);
+    simd.f32x3 bounds_center = simd.mul3(simd.splat3(0.5f), simd.add3(bounds_min, bounds_max));
+    simd.f32x3 bounds_extent = simd.sub3(bounds_max, bounds_center);
+
+    DistanceInput input;
+    input.proxy_b = local_proxy;
+    input.transform = vec.transform_identity();
+    input.use_radii = true;
+
+    SimplexCache cache = {0};
+
+    // Outer loop on rows and inner loop on columns so that triangle indices increase monotonically.
+    for (int row = min_row; row <= max_row; ++row) {
+        if (row < 0 || shape.row_count - 1 <= row) {
+            continue;
+        }
+
+        for (int column = min_col; column <= max_col; ++column) {
+            if (column < 0 || shape.column_count - 1 <= column) {
+                continue;
+            }
+
+            int cell_index = row * (shape.column_count - 1) + column;
+            assert(cell_index < (shape.row_count - 1) * (shape.column_count - 1));
+            uint8_t material = get_height_field_material_indices(shape)[cell_index];
+            if (material == HEIGHT_FIELD_HOLE) {
+                continue;
+            }
+
+            vec.vec3 corners[4];
+            get_height_field_cell_corners(shape, row, column, corners);
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
+
+            simd.f32x3 v11 = simd.load3(&point11.x);
+            simd.f32x3 v12 = simd.load3(&point12.x);
+            simd.f32x3 v21 = simd.load3(&point21.x);
+            simd.f32x3 v22 = simd.load3(&point22.x);
+
+            if (test_bounds_triangle_overlap(bounds_center, bounds_extent, v11, v21, v12)) {
+                vec.vec3 triangle_vertices[] = { point11, point21, point12 };
+                input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                // reset the cache
+                cache.count = 0;
+
+                // get distance between triangle and query shape
+                DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+
+                float tolerance = 0.1f * LINEAR_SLOP;
+                if (output.distance < tolerance) {
+                    // overlap detected
+                    return true;
+                }
+            }
+
+            if (test_bounds_triangle_overlap(bounds_center, bounds_extent, v21, v22, v12)) {
+                vec.vec3 triangle_vertices[] = { point22, point12, point21 };
+                input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                // reset the cache
+                cache.count = 0;
+
+                // get distance between triangle and query shape
+                DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+
+                float tolerance = 0.1f * LINEAR_SLOP;
+                if (output.distance < tolerance) {
+                    // overlap detected
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+void query_height_field(const HeightFieldData *height_field, space.Box bounds, MeshQueryFcn *fcn, void *context) {
+    vec.vec3 scale = height_field.scale;
+
+    int min_row = (int)floorf(bounds.lo.z / scale.z);
+    int max_row = (int)floorf(bounds.hi.z / scale.z);
+    int min_col = (int)floorf(bounds.lo.x / scale.x);
+    int max_col = (int)floorf(bounds.hi.x / scale.x);
+
+    // Outer loop on rows and inner loop on columns so that triangle indices
+    // increase monotonically.
+    for (int row = min_row; row <= max_row; ++row) {
+        if (row < 0 || height_field.row_count - 1 <= row) {
+            continue;
+        }
+
+        for (int column = min_col; column <= max_col; ++column) {
+            if (column < 0 || height_field.column_count - 1 <= column) {
+                continue;
+            }
+
+            int cell_index = row * (height_field.column_count - 1) + column;
+            assert(cell_index < (height_field.row_count - 1) * (height_field.column_count - 1));
+            uint8_t material = get_height_field_material_indices(height_field)[cell_index];
+            if (material == HEIGHT_FIELD_HOLE) {
+                continue;
+            }
+
+            vec.vec3 corners[4];
+            get_height_field_cell_corners(height_field, row, column, corners);
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
+
+            // I know the min/max x and z values, but not the min/max heights.
+            // This could be done with no branching in SIMD.
+            space.Box cell_bound;
+            cell_bound.lo = vec.min(vec.min(point11, point12), vec.min(point21, point22));
+            cell_bound.hi = vec.max(vec.max(point11, point12), vec.max(point21, point22));
+
+            if (space.overlaps(bounds, cell_bound)) {
+                int quad_index = row * (height_field.column_count - 1) + column;
+                int triangle_index = 2 * quad_index;
+
+                if (height_field.clockwise) {
+                    fcn(point11, point12, point21, triangle_index, context);
+                    fcn(point22, point21, point12, triangle_index + 1, context);
+                } else {
+                    fcn(point11, point21, point12, triangle_index, context);
+                    fcn(point22, point12, point21, triangle_index + 1, context);
+                }
+            }
+        }
+    }
+}
+
+int collide_mover_and_height_field(PlaneResult *planes, int capacity, const HeightFieldData *shape, const Capsule *mover) {
+    DistanceInput distance_input = {0};
+    distance_input.proxy_b = (ShapeProxy){ &mover.center1, 2, 0.0f };
+    distance_input.transform = vec.transform_identity();
+    distance_input.use_radii = false;
+
+    SimplexCache cache = {0};
+
+    float radius = mover.radius;
+    vec.vec3 center = vec.mix(mover.center1, mover.center2, 0.5f);
+    simd.f32x3 center1 = simd.load3(&mover.center1.x);
+    simd.f32x3 center2 = simd.load3(&mover.center2.x);
+    simd.f32x3 r = simd.splat3(radius);
+    simd.f32x3 bounds_min = simd.sub3(simd.min3(center1, center2), r);
+    simd.f32x3 bounds_max = simd.add3(simd.max3(center1, center2), r);
+    simd.f32x3 bounds_center = simd.mul3(simd.splat3(0.5f), simd.add3(bounds_min, bounds_max));
+    simd.f32x3 bounds_extent = simd.sub3(bounds_max, bounds_center);
+
+    float local_min_x = simd.x3(bounds_min);
+    float local_min_z = simd.z3(bounds_min);
+    float local_max_x = simd.x3(bounds_max);
+    float local_max_z = simd.z3(bounds_max);
+
+    vec.vec3 scale = shape.scale;
+    int min_row = (int)floorf(local_min_z / scale.z);
+    int max_row = (int)floorf(local_max_z / scale.z);
+    int min_col = (int)floorf(local_min_x / scale.x);
+    int max_col = (int)floorf(local_max_x / scale.x);
+
+    bool clock_wise = shape.clockwise;
+
+    int plane_count = 0;
+
+    // Outer loop on rows and inner loop on columns so that triangle indices
+    // increase monotonically.
+    for (int row = min_row; row <= max_row; ++row) {
+        if (row < 0 || shape.row_count - 1 <= row) {
+            continue;
+        }
+
+        for (int column = min_col; column <= max_col; ++column) {
+            if (column < 0 || shape.column_count - 1 <= column) {
+                continue;
+            }
+
+            int cell_index = row * (shape.column_count - 1) + column;
+            assert(cell_index < (shape.row_count - 1) * (shape.column_count - 1));
+            uint8_t material = get_height_field_material_indices(shape)[cell_index];
+            if (material == HEIGHT_FIELD_HOLE) {
+                continue;
+            }
+
+            vec.vec3 corners[4];
+            get_height_field_cell_corners(shape, row, column, corners);
+            vec.vec3 point11 = corners[0];
+            vec.vec3 point12 = corners[1];
+            vec.vec3 point21 = corners[2];
+            vec.vec3 point22 = corners[3];
+
+            if (clock_wise) {
+                mem.swap(&point12, &point21);
+            }
+
+            simd.f32x3 v11 = simd.load3(&point11.x);
+            simd.f32x3 v12 = simd.load3(&point12.x);
+            simd.f32x3 v21 = simd.load3(&point21.x);
+            simd.f32x3 v22 = simd.load3(&point22.x);
+
+            bool overlap1 = test_bounds_triangle_overlap(bounds_center, bounds_extent, v11, v21, v12);
+            if (overlap1) {
+                float volume_signed = signed_volume(point11, point21, point12, center);
+
+                // Front side?
+                if (volume_signed >= 0.0f) {
+                    vec.vec3 triangle_vertices[] = { point11, point21, point12 };
+                    distance_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                    // reset the cache
+                    cache.count = 0;
+
+                    // get distance between triangle and mover
+                    DistanceOutput distance_output = shape_distance(&distance_input, &cache, NULL, 0);
+
+                    if (distance_output.distance == 0.0f) {
+                        // deep overlap
+                    } else if (distance_output.distance <= mover.radius) {
+                        int triangle_index = 2 * cell_index;
+                        Plane plane = { distance_output.normal, mover.radius - distance_output.distance };
+                        planes[plane_count] = (PlaneResult){ plane, distance_output.point_a, triangle_index, 0, material };
+                        plane_count += 1;
+
+                        if (plane_count == capacity) {
+                            return plane_count;
+                        }
+                    }
+                }
+            }
+
+            bool overlap2 = test_bounds_triangle_overlap(bounds_center, bounds_extent, v21, v22, v12);
+            if (overlap2) {
+                float volume_signed = signed_volume(point22, point12, point21, center);
+
+                // Front side?
+                if (volume_signed >= 0.0f) {
+                    vec.vec3 triangle_vertices[] = { point22, point12, point21 };
+                    distance_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                    // reset the cache
+                    cache.count = 0;
+
+                    // get distance between triangle and mover
+                    DistanceOutput distance_output = shape_distance(&distance_input, &cache, NULL, 0);
+
+                    if (distance_output.distance == 0.0f) {
+                        // deep overlap
+                    } else if (distance_output.distance <= mover.radius) {
+                        int triangle_index = 2 * cell_index + 1;
+                        Plane plane = { distance_output.normal, mover.radius - distance_output.distance };
+                        planes[plane_count] = (PlaneResult){ plane, distance_output.point_a, triangle_index, 0, material };
+                        plane_count += 1;
+
+                        if (plane_count == capacity) {
+                            return plane_count;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return plane_count;
+}
+
+HeightFieldData *create_grid(int row_count, int column_count, vec.vec3 scale, bool make_holes) {
+    int height_count = row_count * column_count;
+    float *heights = (float *)counted.alloc_bytes(height_count * sizeof(float));
+
+    for (int i = 0; i < row_count; ++i) {
+        for (int j = 0; j < column_count; ++j) {
+            int k = i * column_count + j;
+            heights[k] = 0.0f;
+        }
+    }
+
+    int cell_count = (row_count - 1) * (column_count - 1);
+    uint8_t *material_indices = (uint8_t *)counted.alloc_bytes(cell_count * sizeof(uint8_t));
+
+    for (int i = 0; i < row_count - 1; ++i) {
+        for (int j = 0; j < column_count - 1; ++j) {
+            int k = i * (column_count - 1) + j;
+
+            if (make_holes && k > 0 && k % 16 == 0) {
+                material_indices[k] = HEIGHT_FIELD_HOLE;
+            } else {
+                material_indices[k] = 0;
+            }
+        }
+    }
+
+    HeightFieldDef data = {0};
+    data.heights = heights;
+    data.material_indices = material_indices;
+    data.scale = scale;
+    data.count_x = column_count;
+    data.count_z = row_count;
+    data.global_minimum_height = -256.0f;
+    data.global_maximum_height = 256.0f;
+    data.clockwise_winding = false;
+
+    HeightFieldData *height_field = create_height_field(&data);
+
+    counted.free_bytes(heights, height_count * sizeof(float));
+    counted.free_bytes(material_indices, cell_count * sizeof(uint8_t));
+
+    return height_field;
+}
+
+HeightFieldData *create_wave(int row_count, int column_count, vec.vec3 scale, float row_frequency, float column_frequency,
+                                 bool make_holes) {
+    int height_count = row_count * column_count;
+    float *heights = (float *)counted.alloc_bytes(height_count * sizeof(float));
+
+    float omega_z = 2.0f * PI * row_frequency;
+    float omega_x = 2.0f * PI * column_frequency;
+
+    CosSin cs = {0};
+
+    for (int i = 0; i < row_count; ++i) {
+        cs = compute_cos_sin(omega_z * i);
+        float row_height = cs.sine;
+
+        for (int j = 0; j < column_count; ++j) {
+            int k = i * column_count + j;
+            cs = compute_cos_sin(omega_x * j);
+            float column_height = cs.sine;
+            heights[k] = row_height * column_height;
+        }
+    }
+
+    int cell_count = (row_count - 1) * (column_count - 1);
+    uint8_t *material_indices = (uint8_t *)counted.alloc_bytes(cell_count * sizeof(uint8_t));
+
+    for (int i = 0; i < row_count - 1; ++i) {
+        for (int j = 0; j < column_count - 1; ++j) {
+            int k = i * (column_count - 1) + j;
+
+            if (make_holes && k > 0 && k % 16 == 0) {
+                material_indices[k] = HEIGHT_FIELD_HOLE;
+            } else {
+                material_indices[k] = 0;
+            }
+        }
+    }
+
+    HeightFieldDef data = {0};
+    data.heights = heights;
+    data.material_indices = material_indices;
+    data.scale = scale;
+    data.count_x = column_count;
+    data.count_z = row_count;
+    data.global_minimum_height = -256.0f;
+    data.global_maximum_height = 256.0f;
+    data.clockwise_winding = false;
+
+    HeightFieldData *height_field = create_height_field(&data);
+
+    counted.free_bytes(heights, height_count * sizeof(float));
+    counted.free_bytes(material_indices, cell_count * sizeof(uint8_t));
+
+    return height_field;
+}
+
+void destroy_height_field(HeightFieldData *height_field) {
+    counted.free_bytes(height_field, height_field.byte_count);
+}
+
+void dump_height_data(const HeightFieldDef *data, const char *file_name) {
+    FILE *file = fopen(file_name, "w");      // (MSVC: rigid.c-l's _CRT_SECURE_NO_WARNINGS)
+    if (file == NULL) {
+        return;
+    }
+    defer fclose(file);
+
+    fprintf(file, "%d %d\n", data.count_x, data.count_z);
+    fprintf(file, "%.9f %.9f %.9f\n", data.scale.x, data.scale.y, data.scale.z);
+    fprintf(file, "%.9f %.9f\n", data.global_minimum_height, data.global_maximum_height);
+    fprintf(file, "%d\n", data.clockwise_winding);
+
+    int height_count = data.count_x * data.count_z;
+    for (int i = 0; i < height_count; ++i) {
+        fprintf(file, "%.9f\n", data.heights[i]);
+    }
+
+    int material_count = (data.count_x - 1) * (data.count_z - 1);
+    for (int i = 0; i < material_count; ++i) {
+        fprintf(file, "%d\n", data.material_indices[i]);
+    }
+
+}
+
+HeightFieldData *load_height_field(const char *file_name) {
+    FILE *file = fopen(file_name, "r");
+    if (file == NULL) {
+        return NULL;
+    }
+    defer fclose(file);
+
+    HeightFieldDef data = {0};
+
+    // Read dimensions
+    if (fscanf(file, "%d %d", &data.count_x, &data.count_z) != 2) {
+        return NULL;
+    }
+
+    // Read scale
+    if (fscanf(file, "%f %f %f", &data.scale.x, &data.scale.y, &data.scale.z) != 3) {
+        return NULL;
+    }
+
+    // Read global height bounds
+    if (fscanf(file, "%f %f", &data.global_minimum_height, &data.global_maximum_height) != 2) {
+        return NULL;
+    }
+
+    // Read clockwise winding
+    int clockwise;
+    if (fscanf(file, "%d", &clockwise) != 1) {
+        return NULL;
+    }
+    data.clockwise_winding = clockwise != 0;
+
+    // Allocate and read height data
+    int height_count = data.count_x * data.count_z;
+    data.heights = (float *)counted.alloc_bytes(height_count * sizeof(float));
+    defer counted.free_bytes(data.heights, height_count * sizeof(float));      // (create_height_field copies)
+
+    for (int i = 0; i < height_count; ++i) {
+        if (fscanf(file, "%f", &data.heights[i]) != 1) {
+            return NULL;
+        }
+    }
+
+    // Allocate and read material indices
+    int material_count = (data.count_x - 1) * (data.count_z - 1);
+    data.material_indices = (uint8_t *)counted.alloc_bytes(material_count * sizeof(uint8_t));
+    defer counted.free_bytes(data.material_indices, material_count * sizeof(uint8_t));
+
+    for (int i = 0; i < material_count; ++i) {
+        int material_i;
+        if (fscanf(file, "%d", &material_i) != 1) {
+            return NULL;
+        }
+        data.material_indices[i] = (uint8_t)material_i;
+    }
+
+    return create_height_field(&data);
+}

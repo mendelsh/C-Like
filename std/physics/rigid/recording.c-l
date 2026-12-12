@@ -9,7 +9,9 @@
 #import std/vec
 #import std/physics/space/bvh
 #import std/map
-#import std/physics/rigid/b3heap
+#import std/physics/collision/counted
+#import std/physics/collision
+#import std/physics/space
 
 
 
@@ -95,7 +97,7 @@ typedef struct b3GeometryEntry {
     uint64_t contentHash;
     uint32_t id;
     b3GeometryKind kind;
-    int byteCount;
+    int byte_count;
     uint8_t *bytes;
     int hashNext;
 } b3GeometryEntry;
@@ -104,8 +106,8 @@ b3DeclareArray(b3GeometryEntry);
 
 // Content hash -> the first entry of its chain; tag key -> its index
 // (std/map, in Box3D's memory)
-typedef [uint64_t, uint32_t, ALLOC = b3heap.Heap]map.Map b3GeometryHashMap;
-typedef [uint64_t, uint32_t, ALLOC = b3heap.Heap]map.Map b3RecTagMap;
+typedef [uint64_t, uint32_t, ALLOC = counted.Heap]map.Map b3GeometryHashMap;
+typedef [uint64_t, uint32_t, ALLOC = counted.Heap]map.Map b3RecTagMap;
 
 // Growable array of geometry entries. Ids are array indices, so the array is serialized in order.
 // dedupMap maps content hash to entry id for O(1) dedup (made when first needed).
@@ -164,15 +166,15 @@ typedef b3Pos b3RecCType_POSITION;
 typedef b3WorldTransform b3RecCType_WORLDXF;
 typedef vec.mat3 b3RecCType_MATRIX3;
 typedef b3AABB b3RecCType_AABB;
-typedef b3Sphere b3RecCType_SPHERE;
-typedef b3Capsule b3RecCType_CAPSULE;
+typedef collision.Sphere b3RecCType_SPHERE;
+typedef collision.Capsule b3RecCType_CAPSULE;
 typedef b3QueryFilter b3RecCType_QUERYFILTER;
-typedef b3ShapeProxy b3RecCType_SHAPEPROXY;
+typedef collision.ShapeProxy b3RecCType_SHAPEPROXY;
 // Geometry reference: a plain u32 id into the trailing registry
 typedef uint32_t b3RecCType_GEOMID;
 typedef b3Filter b3RecCType_FILTER;
-typedef b3SurfaceMaterial b3RecCType_MATERIAL;
-typedef b3MassData b3RecCType_MASSDATA;
+typedef collision.SurfaceMaterial b3RecCType_MATERIAL;
+typedef collision.MassData b3RecCType_MASSDATA;
 typedef const char *b3RecCType_STR;
 typedef b3WorldId b3RecCType_WORLDID;
 typedef b3BodyId b3RecCType_BODYID;
@@ -424,20 +426,20 @@ void b3RecW_WORLDXF(b3RecBuffer *buf, b3WorldTransform v);
 void b3RecW_MATRIX3(b3RecBuffer *buf, vec.mat3 v);
 void b3RecW_AABB(b3RecBuffer *buf, b3AABB v);
 void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v);
-void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v);
+void b3RecW_SHAPEPROXY(b3RecBuffer *buf, collision.ShapeProxy v);
 void b3RecW_TREESTATS(b3RecBuffer *buf, bvh.Stats v);
 void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v);
-void b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v);
+void b3RecW_PLANERESULT(b3RecBuffer *buf, collision.PlaneResult v);
 void b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v);
 void b3RecW_BODYID(b3RecBuffer *buf, b3BodyId v);
 void b3RecW_SHAPEID(b3RecBuffer *buf, b3ShapeId v);
 void b3RecW_JOINTID(b3RecBuffer *buf, b3JointId v);
-void b3RecW_SPHERE(b3RecBuffer *buf, b3Sphere v);
-void b3RecW_CAPSULE(b3RecBuffer *buf, b3Capsule v);
+void b3RecW_SPHERE(b3RecBuffer *buf, collision.Sphere v);
+void b3RecW_CAPSULE(b3RecBuffer *buf, collision.Capsule v);
 void b3RecW_GEOMID(b3RecBuffer *buf, uint32_t v);
 void b3RecW_FILTER(b3RecBuffer *buf, b3Filter v);
-void b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v);
-void b3RecW_MASSDATA(b3RecBuffer *buf, b3MassData v);
+void b3RecW_MATERIAL(b3RecBuffer *buf, collision.SurfaceMaterial v);
+void b3RecW_MASSDATA(b3RecBuffer *buf, collision.MassData v);
 void b3RecW_EXPLOSIONDEF(b3RecBuffer *buf, b3ExplosionDef v);
 void b3RecW_BODYDEF(b3RecBuffer *buf, b3BodyDef v);
 void b3RecW_SHAPEDEF(b3RecBuffer *buf, b3ShapeDef v);
@@ -500,7 +502,7 @@ typedef struct b3RecQueryWriter {
         b3PlaneResultFcn *planeFcn;
         b3MoverFilterFcn *moverFilterFcn;
     } userFcn;
-    void *userContext;
+    void *user_context;
     b3RecBuffer buf; // per-call local payload, heap-backed
     int countOffset; // offset of the reserved u32 hit-count slot
     uint32_t hitCount;
@@ -516,7 +518,7 @@ void b3RecQueryCommit(b3Recording *rec, uint8_t opcode, b3RecQueryWriter *w);
 bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx);
 float b3RecCastTrampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
                            int childIndex, void *ctx);
-bool b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx);
+bool b3RecPlaneTrampoline(b3ShapeId id, const collision.PlaneResult *planes, int planeCount, void *ctx);
 
 // Geometry registry
 uint32_t b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t contentHash, const uint8_t *bytes, int byteCount);
@@ -535,10 +537,10 @@ uint64_t b3HashQueryTag(uint64_t id, const char *name);
 void b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *name);
 
 // Intern each large geometry kind and return a stable u32 id for use in create ops.
-uint32_t b3RecInternHull(b3Recording *rec, const b3HullData *hull);
-uint32_t b3RecInternMesh(b3Recording *rec, const b3MeshData *mesh);
-uint32_t b3RecInternHeightField(b3Recording *rec, const b3HeightFieldData *hf);
-uint32_t b3RecInternCompound(b3Recording *rec, const b3CompoundData *compound);
+uint32_t b3RecInternHull(b3Recording *rec, const collision.HullData *hull);
+uint32_t b3RecInternMesh(b3Recording *rec, const collision.MeshData *mesh);
+uint32_t b3RecInternHeightField(b3Recording *rec, const collision.HeightFieldData *hf);
+uint32_t b3RecInternCompound(b3Recording *rec, const collision.CompoundData *compound);
 
 // Lifecycle engine-side hooks
 void b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording);
@@ -571,9 +573,9 @@ void b3RecBufAppend(b3RecBuffer *buf, const void *data, int size) {
             newCap = buf.size + size + 64;
         }
         if (buf.data == NULL) {
-            buf.data = b3Alloc((size_t)newCap);
+            buf.data = counted.alloc_bytes((size_t)newCap);
         } else {
-            buf.data = b3GrowAlloc(buf.data, buf.capacity, newCap);
+            buf.data = counted.grow_bytes(buf.data, buf.capacity, newCap);
         }
         buf.capacity = newCap;
     }
@@ -584,7 +586,7 @@ void b3RecBufAppend(b3RecBuffer *buf, const void *data, int size) {
 
 void b3RecBufFree(b3RecBuffer *buf) {
     if (buf.data != NULL) {
-        b3Free(buf.data, (size_t)buf.capacity);
+        counted.free_bytes(buf.data, (size_t)buf.capacity);
         buf.data = NULL;
         buf.capacity = 0;
         buf.size = 0;
@@ -682,12 +684,12 @@ void b3RecW_QUERYFILTER(b3RecBuffer *buf, b3QueryFilter v) {
 
 // Variable length: count, then count points, then radius. The point cloud lives behind a pointer so
 // it cannot ride along as POD.
-void b3RecW_SHAPEPROXY(b3RecBuffer *buf, b3ShapeProxy v) {
+void b3RecW_SHAPEPROXY(b3RecBuffer *buf, collision.ShapeProxy v) {
     int count = v.count;
     if (count < 0)
         count = 0;
-    if (count > B3_MAX_SHAPE_CAST_POINTS)
-        count = B3_MAX_SHAPE_CAST_POINTS;
+    if (count > collision.MAX_SHAPE_CAST_POINTS)
+        count = collision.MAX_SHAPE_CAST_POINTS;
     b3RecW_I32(buf, count);
     for (int i = 0; i < count; ++i) {
         b3RecW_VEC3(buf, v.points[i]);
@@ -704,20 +706,20 @@ void b3RecW_RAYRESULT(b3RecBuffer *buf, b3RayResult v) {
     b3RecW_SHAPEID(buf, v.shapeId);
     b3RecW_POSITION(buf, v.point);
     b3RecW_VEC3(buf, v.normal);
-    b3RecW_U64(buf, v.userMaterialId);
+    b3RecW_U64(buf, v.user_material_id);
     b3RecW_F32(buf, v.fraction);
-    b3RecW_I32(buf, v.triangleIndex);
-    b3RecW_I32(buf, v.childIndex);
+    b3RecW_I32(buf, v.triangle_index);
+    b3RecW_I32(buf, v.child_index);
     b3RecW_BOOL(buf, v.hit);
 }
 
-void b3RecW_PLANERESULT(b3RecBuffer *buf, b3PlaneResult v) {
+void b3RecW_PLANERESULT(b3RecBuffer *buf, collision.PlaneResult v) {
     b3RecW_VEC3(buf, v.plane.normal);
     b3RecW_F32(buf, v.plane.offset);
     b3RecW_VEC3(buf, v.point);
-    b3RecW_I32(buf, v.triangleIndex);
-    b3RecW_I32(buf, v.childIndex);
-    b3RecW_I32(buf, v.materialIndex);
+    b3RecW_I32(buf, v.triangle_index);
+    b3RecW_I32(buf, v.child_index);
+    b3RecW_I32(buf, v.material_index);
 }
 
 void b3RecW_WORLDID(b3RecBuffer *buf, b3WorldId v) {
@@ -737,12 +739,12 @@ void b3RecW_JOINTID(b3RecBuffer *buf, b3JointId v) {
 }
 
 // Pointer-free POD; pointerWidth in the header gates the layout on replay
-void b3RecW_SPHERE(b3RecBuffer *buf, b3Sphere v) {
-    b3RecBufAppend(buf, &v, (int)sizeof(b3Sphere));
+void b3RecW_SPHERE(b3RecBuffer *buf, collision.Sphere v) {
+    b3RecBufAppend(buf, &v, (int)sizeof(collision.Sphere));
 }
 
-void b3RecW_CAPSULE(b3RecBuffer *buf, b3Capsule v) {
-    b3RecBufAppend(buf, &v, (int)sizeof(b3Capsule));
+void b3RecW_CAPSULE(b3RecBuffer *buf, collision.Capsule v) {
+    b3RecBufAppend(buf, &v, (int)sizeof(collision.Capsule));
 }
 
 void b3RecW_GEOMID(b3RecBuffer *buf, uint32_t v) {
@@ -755,16 +757,16 @@ void b3RecW_FILTER(b3RecBuffer *buf, b3Filter v) {
     b3RecW_I32(buf, v.groupIndex);
 }
 
-void b3RecW_MATERIAL(b3RecBuffer *buf, b3SurfaceMaterial v) {
+void b3RecW_MATERIAL(b3RecBuffer *buf, collision.SurfaceMaterial v) {
     b3RecW_F32(buf, v.friction);
     b3RecW_F32(buf, v.restitution);
-    b3RecW_F32(buf, v.rollingResistance);
-    b3RecW_VEC3(buf, v.tangentVelocity);
-    b3RecW_U64(buf, v.userMaterialId);
-    b3RecW_U32(buf, v.customColor);
+    b3RecW_F32(buf, v.rolling_resistance);
+    b3RecW_VEC3(buf, v.tangent_velocity);
+    b3RecW_U64(buf, v.user_material_id);
+    b3RecW_U32(buf, v.custom_color);
 }
 
-void b3RecW_MASSDATA(b3RecBuffer *buf, b3MassData v) {
+void b3RecW_MASSDATA(b3RecBuffer *buf, collision.MassData v) {
     b3RecW_F32(buf, v.mass);
     b3RecW_VEC3(buf, v.center);
     b3RecW_MATRIX3(buf, v.inertia);
@@ -864,7 +866,7 @@ void b3RecW_SHAPEDEF(b3RecBuffer *buf, b3ShapeDef v) {
     b3RecW_U64(buf, 0u);
     // Per-triangle materials: length-prefixed so the reader can rebuild the array.
     // Guard NULL so a default def (materialCount=0, materials=NULL) round-trips cleanly.
-    int matCount = (v.materials != NULL) ? v.materialCount : 0;
+    int matCount = (v.materials != NULL) ? v.material_count : 0;
     b3RecW_I32(buf, matCount);
     for (int i = 0; i < matCount; ++i) {
         b3RecW_MATERIAL(buf, v.materials[i]);
@@ -1058,13 +1060,13 @@ void b3RecW_TIREJOINTDEF(b3RecBuffer *buf, b3TireJointDef v) {
     b3RecW_F32(buf, v.bumpStopDampingRatio);
     b3RecW_F32(buf, v.lateralFriction);
     b3RecW_F32(buf, v.rollingFriction);
-    b3RecW_F32(buf, v.rollingResistance);
+    b3RecW_F32(buf, v.rolling_resistance);
     b3RecW_F32(buf, v.brakeForce);
     b3RecW_F32(buf, v.tireForceHeight);
     b3RecW_F32(buf, v.suspensionImpulse);
     b3RecW_F32(buf, v.stopImpulse);
     b3RecW_F32(buf, v.lateralImpulse);
-    b3RecW_F32(buf, v.rollingImpulse);
+    b3RecW_F32(buf, v.rolling_impulse);
 }
 
 // Query recording. A query collects a variable number of hits through a user callback, so the count
@@ -1106,7 +1108,7 @@ void b3RecCommitRecord(b3Recording *rec, uint8_t opcode, const uint8_t *payload,
 void b3RecQueryBegin(b3RecQueryWriter *w, void *context, uint64_t tagId, const char *tagName) {
     w.buf = (b3RecBuffer){0};
     w.userFcn.overlapFcn = NULL;
-    w.userContext = context;
+    w.user_context = context;
     w.hitCount = 0;
     w.countOffset = 0;
     w.tagId = tagId;
@@ -1136,7 +1138,7 @@ bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
     // The user fcn is NULL for an unfiltered mover cast: accept all, still record the decision so
     // replay reproduces the same per-shape accept stream.
-    bool ret = w.userFcn.overlapFcn != NULL ? w.userFcn.overlapFcn(id, w.userContext) : true;
+    bool ret = w.userFcn.overlapFcn != NULL ? w.userFcn.overlapFcn(id, w.user_context) : true;
     b3RecW_SHAPEID(&w.buf, id);
     b3RecW_BOOL(&w.buf, ret);
     w.hitCount++;
@@ -1146,7 +1148,7 @@ bool b3RecOverlapTrampoline(b3ShapeId id, void *ctx) {
 float b3RecCastTrampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float fraction, uint64_t userMaterialId, int triangleIndex,
                            int childIndex, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
-    float ret = w.userFcn.castFcn(id, point, normal, fraction, userMaterialId, triangleIndex, childIndex, w.userContext);
+    float ret = w.userFcn.castFcn(id, point, normal, fraction, userMaterialId, triangleIndex, childIndex, w.user_context);
     b3RecW_SHAPEID(&w.buf, id);
     b3RecW_POSITION(&w.buf, point);
     b3RecW_VEC3(&w.buf, normal);
@@ -1161,9 +1163,9 @@ float b3RecCastTrampoline(b3ShapeId id, b3Pos point, vec.vec3 normal, float frac
 
 // 3D delivers every plane for one shape in a single call. Record the shape, its plane count, each
 // plane, then the user return so replay reproduces the same per-shape batch. One hit per shape.
-bool b3RecPlaneTrampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx) {
+bool b3RecPlaneTrampoline(b3ShapeId id, const collision.PlaneResult *planes, int planeCount, void *ctx) {
     b3RecQueryWriter *w = (b3RecQueryWriter *)ctx;
-    bool ret = w.userFcn.planeFcn(id, planes, planeCount, w.userContext);
+    bool ret = w.userFcn.planeFcn(id, planes, planeCount, w.user_context);
     b3RecW_SHAPEID(&w.buf, id);
     b3RecW_I32(&w.buf, planeCount);
     for (int i = 0; i < planeCount; ++i) {
@@ -1242,7 +1244,7 @@ B3_REC_OPS(B3_REC_OP_WRITE_RET, B3_REC_ARG_NONE)
 static uint32_t registry_push(b3GeometryRegistry *reg, uint32_t *head, b3GeometryKind kind, uint64_t contentHash,
                               const uint8_t *bytes, int byteCount) {
     B3_ASSERT(byteCount > 0);
-    uint8_t *copy = b3Alloc((size_t)byteCount);
+    uint8_t *copy = counted.alloc_bytes((size_t)byteCount);
     memcpy(copy, bytes, (size_t)byteCount);
 
     uint32_t id = (uint32_t)reg.entries.count;
@@ -1250,7 +1252,7 @@ static uint32_t registry_push(b3GeometryRegistry *reg, uint32_t *head, b3Geometr
     entry.contentHash = contentHash;
     entry.id = id;
     entry.kind = kind;
-    entry.byteCount = byteCount;
+    entry.byte_count = byteCount;
     entry.bytes = copy;
     entry.hashNext = head ? (int)*head : B3_NULL_INDEX;
 
@@ -1274,7 +1276,7 @@ uint32_t b3InternGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t
         // Walk every entry sharing this hash so a collision still finds the identical blob.
         for (int index = (int)*head; index != B3_NULL_INDEX; index = reg.entries.data[index].hashNext) {
             b3GeometryEntry *e = reg.entries.data + index;
-            if (e.byteCount == byteCount && memcmp(e.bytes, bytes, (size_t)byteCount) == 0) {
+            if (e.byte_count == byteCount && memcmp(e.bytes, bytes, (size_t)byteCount) == 0) {
                 return e.id;
             }
         }
@@ -1289,7 +1291,7 @@ uint32_t b3AppendGeometry(b3GeometryRegistry *reg, b3GeometryKind kind, uint64_t
 
 void b3FreeRegistry(b3GeometryRegistry *reg) {
     for (int i = 0; i < reg.entries.count; ++i) {
-        b3Free(reg.entries.data[i].bytes, (size_t)reg.entries.data[i].byteCount);
+        counted.free_bytes(reg.entries.data[i].bytes, (size_t)reg.entries.data[i].byte_count);
     }
 
     b3Array_Destroy(reg.entries);
@@ -1320,7 +1322,7 @@ void b3RecInternTag(b3Recording *rec, uint64_t key, uint64_t id, const char *nam
 
     if (rec.tagCount == rec.tagCapacity) {
         int newCap = rec.tagCapacity == 0 ? 8 : 2 * rec.tagCapacity;
-        rec.tags = b3GrowAlloc(rec.tags, rec.tagCapacity * (int)sizeof(b3RecTag), newCap * (int)sizeof(b3RecTag));
+        rec.tags = counted.grow_bytes(rec.tags, rec.tagCapacity * (int)sizeof(b3RecTag), newCap * (int)sizeof(b3RecTag));
         rec.tagCapacity = newCap;
     }
 
@@ -1345,8 +1347,8 @@ void b3RecWriteRegistry(b3Recording *rec) {
     for (int i = 0; i < rec.registry.entries.count; ++i) {
         b3GeometryEntry *e = rec.registry.entries.data + i;
         b3RecW_U8(&rec.buffer, (uint8_t)e.kind);
-        b3RecW_U32(&rec.buffer, (uint32_t)e.byteCount);
-        b3RecBufAppend(&rec.buffer, e.bytes, e.byteCount);
+        b3RecW_U32(&rec.buffer, (uint32_t)e.byte_count);
+        b3RecBufAppend(&rec.buffer, e.bytes, e.byte_count);
     }
 
     b3RecW_U32(&rec.buffer, (uint32_t)rec.tagCount);
@@ -1360,11 +1362,11 @@ void b3RecWriteRegistry(b3Recording *rec) {
 // Lifecycle
 
 b3Recording *b3CreateRecording(int byteCapacity) {
-    b3Recording *rec = b3Alloc(sizeof(b3Recording));
+    b3Recording *rec = counted.alloc_bytes(sizeof(b3Recording));
     *rec = (b3Recording){0};
 
     int initCap = byteCapacity > 0 ? byteCapacity : 65536;
-    rec.buffer.data = (uint8_t *)b3Alloc((size_t)initCap);
+    rec.buffer.data = (uint8_t *)counted.alloc_bytes((size_t)initCap);
     rec.buffer.capacity = initCap;
     rec.buffer.size = 0;
     rec.lock = b3CreateMutex();
@@ -1379,11 +1381,11 @@ void b3DestroyRecording(b3Recording *recording) {
     b3RecBufFree(&recording.buffer);
     b3FreeRegistry(&recording.registry);
     if (recording.tags != NULL) {
-        b3Free(recording.tags, (size_t)recording.tagCapacity * sizeof(b3RecTag));
+        counted.free_bytes(recording.tags, (size_t)recording.tagCapacity * sizeof(b3RecTag));
     }
     recording.tagMap.free();      // (nothing if NULL)
     b3DestroyMutex(recording.lock);
-    b3Free(recording, sizeof(b3Recording));
+    counted.free_bytes(recording, sizeof(b3Recording));
 }
 
 const uint8_t *b3Recording_GetData(const b3Recording *recording) {
@@ -1395,7 +1397,7 @@ int b3Recording_GetSize(const b3Recording *recording) {
 }
 
 void b3RecAccumulateBounds(b3Recording *rec, b3AABB bounds) {
-    rec.accumulatedBounds = rec.haveBounds ? b3AABB_Union(rec.accumulatedBounds, bounds) : bounds;
+    rec.accumulatedBounds = rec.haveBounds ? space.merge(rec.accumulatedBounds, bounds) : bounds;
     rec.haveBounds = true;
 }
 
@@ -1406,7 +1408,7 @@ void b3StartRecordingIntoBuffer(b3World *world, b3Recording *recording) {
     recording.haveBounds = false;
     b3FreeRegistry(&recording.registry);
     if (recording.tags != NULL) {
-        b3Free(recording.tags, (size_t)recording.tagCapacity * sizeof(b3RecTag));
+        counted.free_bytes(recording.tags, (size_t)recording.tagCapacity * sizeof(b3RecTag));
         recording.tags = NULL;
     }
     recording.tagMap.free();
@@ -1546,24 +1548,24 @@ b3Recording *b3LoadRecordingFromFile(const char *path) {
 
 static uint32_t rec_intern_blob(b3Recording *rec, b3GeometryKind kind, const void *blob, int byteCount) {
     const uint8_t *bytes = (const uint8_t *)blob;
-    uint64_t h = b3Hash64NonZero(bytes, byteCount);
+    uint64_t h = collision.hash_non_zero(bytes, byteCount);
     return b3InternGeometry(&rec.registry, kind, h, bytes, byteCount);
 }
 
-uint32_t b3RecInternHull(b3Recording *rec, const b3HullData *hull) {
-    return rec_intern_blob(rec, b3_geometryHull, hull, hull.byteCount);
+uint32_t b3RecInternHull(b3Recording *rec, const collision.HullData *hull) {
+    return rec_intern_blob(rec, b3_geometryHull, hull, hull.byte_count);
 }
 
-uint32_t b3RecInternMesh(b3Recording *rec, const b3MeshData *mesh) {
-    return rec_intern_blob(rec, b3_geometryMesh, mesh, mesh.byteCount);
+uint32_t b3RecInternMesh(b3Recording *rec, const collision.MeshData *mesh) {
+    return rec_intern_blob(rec, b3_geometryMesh, mesh, mesh.byte_count);
 }
 
-uint32_t b3RecInternHeightField(b3Recording *rec, const b3HeightFieldData *hf) {
-    return rec_intern_blob(rec, b3_geometryHeightField, hf, hf.byteCount);
+uint32_t b3RecInternHeightField(b3Recording *rec, const collision.HeightFieldData *hf) {
+    return rec_intern_blob(rec, b3_geometryHeightField, hf, hf.byte_count);
 }
 
-uint32_t b3RecInternCompound(b3Recording *rec, const b3CompoundData *compound) {
-    return rec_intern_blob(rec, b3_geometryCompound, compound, compound.byteCount);
+uint32_t b3RecInternCompound(b3Recording *rec, const collision.CompoundData *compound) {
+    return rec_intern_blob(rec, b3_geometryCompound, compound, compound.byte_count);
 }
 
 uint64_t b3HashWorldState(b3World *world) {

@@ -29,6 +29,7 @@ All examples build and run (`docs/check.sh`).
 | [`vec`](#vec) | vectors, matrices, quaternions (`vec3`, `mat4`, `@`) |
 | [`simd`](#simd) | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
+| [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, spheres and boxes that stack, rest, roll, slide and bounce |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
@@ -651,6 +652,53 @@ int main(void) {
 -0.4161 -0.8323 (exact -0.4161), 1001 calls
 ```
 
+## physics/collision
+
+Shapes and how they meet, for any solver (physics/rigid stands on it):
+Box3D's collision (Erin Catto's, MIT), in c-like. Shapes:
+`collision.Sphere {center, radius}`, `Capsule {center1, center2, radius}`,
+`HullData` (convex: `create_hull(points, n, max)` / `destroy_hull`,
+`make_box_hull(hx, hy, hz)`: a `BoxHull`, its `.base`), `MeshData`
+(`create_mesh`), `HeightFieldData`, `CompoundData`. Each has
+`compute_X_box(&shape, xf)` (its bounds moved by a `vec.transform`),
+`ray_cast_X(&shape, &ray)` (a `CastOutput`: `hit`, `fraction`, `point`,
+`normal`), `shape_cast_X`, `overlap_X`; the convex ones
+`compute_X_mass(&shape, density)` (`MassData {mass, center, inertia}`).
+Between any two convex (`ShapeProxy {points, count, radius}`):
+`shape_distance` (GJK), `shape_cast`, `time_of_impact`. Contact points:
+`collide_spheres`, `collide_capsules`, `collide_hulls`,
+`collide_hull_and_sphere`, ..., `collide_triangle_and_hull` fill a
+`LocalManifold` (`normal`, `points[i].point`, `.separation`).
+`set_length_units_per_meter` scales its tolerances (1: meters). Its
+memory is `std/physics/collision/counted`: 32-byte aligned, counted
+(`counted.byte_count()`), the user's if `counted.set_allocator` gives
+functions; `counted.Heap` is that memory for std's containers.
+
+```c
+#include <stdio.h>
+#import std/vec
+#import std/physics/space
+#import std/physics/collision
+
+int main(void) {
+    collision.Sphere ball = {{0, 0, 0}, 0.5f};
+    collision.MassData m = collision.compute_sphere_mass(&ball, 1000);
+    space.Ray ray = {{-2, 0, 0}, {4, 0, 0}, 1};            // from x -2, 4 along x
+    collision.CastOutput out = collision.ray_cast_sphere(&ball, &ray);
+    printf("mass %.1f kg; the ray hits at x %.2f\n", m.mass, out.point.x);
+
+    collision.BoxHull box = collision.make_box_hull(1, 0.5f, 0.25f);   // half sizes
+    vec.transform xf = {{3, 0, 0}, vec.quat_identity()};
+    space.Box b = collision.compute_hull_box(&box.base, xf);
+    printf("the box from x %.1f to %.1f\n", b.lo.x, b.hi.x);
+    return 0;
+}
+```
+```output
+mass 523.6 kg; the ray hits at x -0.50
+the box from x 2.0 to 4.0
+```
+
 ## physics/particles
 
 Forces on point masses, each adding to an acceleration array: call them
@@ -709,7 +757,9 @@ distance 10.0, energy kept: yes
 ## physics/rigid
 
 Rigid bodies in 3D (float), on [Box3D](https://github.com/erincatto/box3d)
-(Erin Catto's engine, MIT, vendored unchanged: `std/physics/rigid/SOURCE.md`).
+(Erin Catto's engine, MIT), in c-like (`std/physics/rigid/SOURCE.md`); its
+general parts are physics/space (boxes, the tree) and physics/collision
+(shapes, casts, contact points).
 `rigid.World w = rigid.world(gravity, threads)` (threads 0: one a core,
 up to 8), `w.add(rigid.body(shape, pos, mass))` (its id; mass 0: static),
 `w.step(dt)` (a fixed dt). Shapes: `rigid.sphere(r)`, `rigid.box(half)`.
@@ -785,8 +835,10 @@ int main(void) {
 ```
 
 Boxes, and a tree of them for things of any size (Box3D's dynamic tree,
-which rigid's broad phase stands on): `space.Box {lo, hi}` (`merge`,
-`contains`, `center`, `extents`, `perimeter`, `enlarge`, `overlap`),
+which rigid's broad phase stands on): `space.Box {lo, hi}` (`make(points, n,
+radius)`, `merge`, `add_point`, `inflate`, `transform(xf, box)`,
+`contains`, `overlaps`, `center`, `extents`, `area`, `perimeter`,
+`closest_point`, `enlarge`, `overlap` (by pointer, SIMD)),
 `space.Ray {origin, translation, max_fraction}`, `space.BoxCast {box,
 translation, max_fraction}`. `#import std/physics/space/bvh`:
 `bvh.Tree t = bvh.create(n)`, `t.add(box, category, data)` (an id),

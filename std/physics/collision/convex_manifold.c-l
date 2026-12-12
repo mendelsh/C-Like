@@ -1,0 +1,1470 @@
+// std/physics/collision: Box3D's convex manifold code (from its src/convex_manifold.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+#include <float.h>
+
+static int clip_segment(ClipVertex segment[2], Plane plane) {
+    int vertex_count = 0;
+    ClipVertex vertex1 = segment[0];
+    ClipVertex vertex2 = segment[1];
+
+    float distance1 = plane_separation(plane, vertex1.position);
+    float distance2 = plane_separation(plane, vertex2.position);
+
+    // If the points are behind the plane
+    if (distance1 <= 0.0f) {
+        segment[vertex_count++] = vertex1;
+    }
+    if (distance2 <= 0.0f) {
+        segment[vertex_count++] = vertex2;
+    }
+
+    // If the points are on different sides of the plane
+    if (distance1 * distance2 < 0.0f) {
+        // Find intersection point of edge and plane
+        float t = distance1 / (distance1 - distance2);
+        segment[vertex_count].position = (1.0f - t) * vertex1.position + t * vertex2.position;
+        segment[vertex_count].pair = distance1 > 0.0f ? vertex1.pair : vertex2.pair;
+        vertex_count++;
+    }
+
+    return vertex_count;
+}
+
+static int clip_segment_to_hull_face(ClipVertex segment[2], const HullData *hull, int ref_face) {
+    const HullFace *faces = get_hull_faces(hull);
+    const Plane *planes = get_hull_planes(hull);
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const vec.vec3 *points = get_hull_points(hull);
+
+    Plane ref_plane = planes[ref_face];
+
+    const HullFace *face = faces + ref_face;
+
+    int edge_index = face.edge;
+
+    do {
+        const HullHalfEdge *edge = edges + edge_index;
+        int next_edge_index = edge.next;
+        const HullHalfEdge *next = edges + next_edge_index;
+
+        vec.vec3 vertex1 = points[edge.origin];
+        vec.vec3 vertex2 = points[next.origin];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, ref_plane.normal);
+
+        int point_count = clip_segment(segment, make_plane_from_normal_and_point(binormal, vertex1));
+        if (point_count < 2) {
+            return 0;
+        }
+
+        edge_index = next_edge_index;
+    } while (edge_index != face.edge);
+
+    return 2;
+}
+
+static SeparatingAxis query_face_direction_hull_and_capsule(const HullData *hull, const Capsule *capsule,
+                                                            vec.transform capsule_transform) {
+    int max_face_index = -1;
+    int max_vertex_index = -1;
+    float max_face_separation = -FLT_MAX;
+    const Plane *planes = get_hull_planes(hull);
+
+    vec.vec3 capsule_points[2] = {
+        vec.transform_point(capsule_transform, capsule.center1),
+        vec.transform_point(capsule_transform, capsule.center2),
+    };
+
+    for (int face_index = 0; face_index < hull.face_count; ++face_index) {
+        Plane plane = planes[face_index];
+
+        int vertex_index = get_point_support(capsule_points, 2, -plane.normal);
+        vec.vec3 support = capsule_points[vertex_index];
+        float separation = plane_separation(plane, support);
+        if (separation > max_face_separation) {
+            max_vertex_index = vertex_index;
+            max_face_index = face_index;
+            max_face_separation = separation;
+        }
+    }
+
+    return (SeparatingAxis){
+        .normal = planes[max_face_index].normal,
+        .separation = max_face_separation,
+        .index_a = (uint8_t)max_face_index,
+        .index_b = (uint8_t)max_vertex_index,
+    };
+}
+
+static SeparatingAxis query_edge_direction_hull_and_capsule(const HullData *hull, const Capsule *capsule,
+                                                            vec.transform capsule_transform) {
+    // Find axis of minimum penetration
+    vec.vec3 max_normal = (vec.vec3){0, 0, 0};
+    float max_separation = -FLT_MAX;
+    int max_index_a = NULL_INDEX;
+    int max_index_b = NULL_INDEX;
+
+    // We perform all computations in local space of the hull
+    vec.vec3 p_a = vec.transform_point(capsule_transform, capsule.center1);
+    vec.vec3 q_a = vec.transform_point(capsule_transform, capsule.center2);
+    vec.vec3 e_a = q_a - p_a;
+
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const vec.vec3 *points = get_hull_points(hull);
+    const Plane *planes = get_hull_planes(hull);
+    float squared_tolerance = PARALLEL_EDGE_TOL * PARALLEL_EDGE_TOL;
+
+    for (int index = 0; index < hull.edge_count; index += 2) {
+        const HullHalfEdge *edge = edges + index;
+        const HullHalfEdge *twin = edges + index + 1;
+        assert(edge.twin == index + 1 && twin.twin == index);
+
+        vec.vec3 q_b = points[twin.origin];
+        vec.vec3 u_b = planes[edge.face].normal;
+        vec.vec3 v_b = planes[twin.face].normal;
+
+        // An isolated edge (e.g. like in a capsule) defines a circle through the
+        // origin on the Gauss map. So testing for overlap between this circle and
+        // the arc AB simplifies to a plane test.
+        float cba = u_b @ e_a;
+        float dba = v_b @ e_a;
+
+        if (cba * dba < 0.0f) {
+            // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+            if (math.max(cba * cba, dba * dba) < squared_tolerance * vec.length_sq(e_a)) {
+                continue;
+            }
+
+            // The intersection of the arcs on the Gauss map is the edge pair axis. Cast the
+            // arc of hull B (from u_b to v_b) against the plane containing the arc of hull A:
+            // dot(u_b + t * (v_b - u_b), e_a) == 0
+            // then
+            // t = cba / (cba - dba)
+            //
+            // The signs of cba and dba differ (Minkowski test), so the division is safe.
+            //
+            // The axis generated points from B to A by construction since it lands between
+            // two face normals on B. This removes the need to orient the separation axis
+            // using the hull centers.
+            //
+            // The axis is perpendicular to both edges so I can use q_a and q_b as arbitrary
+            // points on edge_a and edge_b to measure the separation.
+
+            float t = cba / (cba - dba);
+            vec.vec3 axis = vec.mix(u_b, v_b, t);
+            VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+            axis = vec.normalize(axis);
+            float separation = axis @ (q_a - q_b);
+
+            if (separation > max_separation) {
+                // Note: We don't exit early if we find a separating axis here since we want to
+                // find the best one for caching and account for the convex radius later.
+                max_normal = axis;
+                max_separation = separation;
+                max_index_a = 0;
+                max_index_b = index;
+            }
+        }
+    }
+
+    // Save result
+    return (SeparatingAxis){
+        .normal = max_normal,
+        .separation = max_separation,
+        .index_a = max_index_a,
+        .index_b = max_index_b,
+    };
+}
+
+void collide_spheres(LocalManifold *manifold, int capacity, const Sphere *sphere_a, const Sphere *sphere_b,
+                       vec.transform transform_bto_a) {
+    if (capacity == 0) {
+        return;
+    }
+
+    // Work in shape_b coordinates
+    vec.vec3 center1 = sphere_a.center;
+    vec.vec3 center2 = vec.transform_point(transform_bto_a, sphere_b.center);
+
+    float total_radius = sphere_a.radius + sphere_b.radius;
+    float max_distance = total_radius + SPECULATIVE_DISTANCE;
+    vec.vec3 offset = center2 - center1;
+    float distance_sq = vec.length_sq(offset);
+
+    if (distance_sq > max_distance * max_distance) {
+        // We found a separating axis
+        return;
+    }
+
+    vec.vec3 normal = { 0.0f, 1.0f, 0.0f };
+    float distance = sqrtf(distance_sq);
+    if (distance * distance > 1000.0f * FLT_MIN) {
+        normal = 1.0f / distance * offset;
+    }
+
+    // Contact at the midpoint
+    // 0.5 * ( ((c1 + r_a*n) + c2) - r_b*n )
+    vec.vec3 point =
+        0.5f * (center1 + sphere_a.radius * normal + center2 - sphere_b.radius * normal);
+
+    // Manifold in frame B
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = distance - total_radius;
+    pt.pair = feature_pair_single;
+}
+
+void collide_capsule_and_sphere(LocalManifold *manifold, int capacity, const Capsule *capsule_a, const Sphere *sphere_b,
+                                vec.transform transform_bto_a) {
+    manifold.point_count = 0;
+
+    if (capacity < 1) {
+        return;
+    }
+
+    // Work in shape B coordinates
+    vec.vec3 center = vec.transform_point(transform_bto_a, sphere_b.center);
+    vec.vec3 center1 = capsule_a.center1;
+    vec.vec3 center2 = capsule_a.center2;
+
+    float total_radius = sphere_b.radius + capsule_a.radius;
+    float max_distance = total_radius + SPECULATIVE_DISTANCE;
+
+    vec.vec3 closest_point = point_to_segment_distance(center1, center2, center);
+    vec.vec3 offset = center - closest_point;
+    float distance_sq = vec.length_sq(offset);
+
+    if (distance_sq > max_distance * max_distance) {
+        // We found a separating axis
+        return;
+    }
+
+    vec.vec3 normal = { 0.0f, 1.0f, 0.0f };
+    float distance = sqrtf(distance_sq);
+    if (distance * distance > 1000.0f * FLT_MIN) {
+        normal = 1.0f / distance * offset;
+    }
+
+    // Contact at the midpoint
+    // 0.5 * (((center - s_b*n) + closest_point) + c_a*n)
+    vec.vec3 point =
+        0.5f * (center - sphere_b.radius * normal + closest_point + capsule_a.radius * normal);
+
+    // Manifold in frame B
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = distance - total_radius;
+    pt.pair = feature_pair_single;
+}
+
+void collide_hull_and_sphere(LocalManifold *manifold, int capacity, const HullData *hull_a, const Sphere *sphere_b,
+                             vec.transform transform_bto_a, SimplexCache *cache) {
+    manifold.point_count = 0;
+
+    if (capacity == 0) {
+        return;
+    }
+
+    vec.vec3 center = vec.transform_point(transform_bto_a, sphere_b.center);
+
+    const float speculative_distance = SPECULATIVE_DISTANCE;
+
+    // Work in shape_a coordinates
+
+    DistanceInput distance_input;
+    distance_input.proxy_a = (ShapeProxy){ get_hull_points(hull_a), hull_a.vertex_count, 0.0f };
+    distance_input.proxy_b = (ShapeProxy){ &center, 1, 0.0f };
+    distance_input.transform = vec.transform_identity();
+    distance_input.use_radii = false;
+
+    float radius_a = 0.0f;
+    float radius_b = sphere_b.radius;
+    float radius = radius_a + radius_b;
+
+    DistanceOutput distance_output = shape_distance(&distance_input, cache, NULL, 0);
+
+    if (distance_output.distance > radius + speculative_distance) {
+        // We found a separating axis
+        *cache = (SimplexCache){0};
+        return;
+    }
+
+    if (distance_output.distance > 100.0f * FLT_EPSILON) {
+        // Shallow penetration
+        vec.vec3 normal = vec.normalize(distance_output.point_b - distance_output.point_a);
+
+        // c_a is the projection of the sphere center onto to the hull (point_a if radius_a == 0).
+        vec.vec3 c_a = center + (radius_a - (center - distance_output.point_a) @ normal) * normal;
+
+        // c_b is the deepest point on the sphere with respect to the reference f
+        vec.vec3 c_b = center - radius_b * normal;
+
+        vec.vec3 point = vec.mix(c_a, c_b, 0.5f);
+
+        // Manifold in frame A
+        manifold.normal = normal;
+        manifold.point_count = 1;
+
+        LocalManifoldPoint *pt = manifold.points + 0;
+        pt.point = point;
+        pt.separation = distance_output.distance - radius;
+        pt.pair = feature_pair_single;
+    } else {
+        // Deep penetration
+        int best_index = -1;
+        float best_distance = -FLT_MAX;
+        const Plane *planes = get_hull_planes(hull_a);
+
+        for (int index = 0; index < hull_a.face_count; ++index) {
+            Plane plane = planes[index];
+
+            float distance = plane_separation(plane, center);
+            if (distance > best_distance) {
+                best_index = index;
+                best_distance = distance;
+            }
+        }
+        assert(best_index >= 0);
+
+        vec.vec3 normal = planes[best_index].normal;
+
+        // c_a is the projection of the sphere center onto to the hull
+        vec.vec3 c_a = center + (radius_a - (center - distance_output.point_a) @ normal) * normal;
+
+        // c_b is the deepest point on the sphere with respect to the reference f
+        vec.vec3 c_b = center - radius_b * normal;
+
+        vec.vec3 point = vec.mix(c_a, c_b, 0.5f);
+
+        // Manifold in frame A
+        manifold.normal = normal;
+        manifold.point_count = 1;
+
+        LocalManifoldPoint *pt = manifold.points + 0;
+        pt.point = point;
+        pt.separation = best_distance - radius;
+        pt.pair = feature_pair_single;
+    }
+}
+
+void collide_capsules(LocalManifold *manifold, int capacity, const Capsule *capsule_a, const Capsule *capsule_b,
+                        vec.transform transform_bto_a) {
+    manifold.point_count = 0;
+
+    if (capacity < 2) {
+        return;
+    }
+
+    // Work in shape_a coordinates
+    vec.vec3 center_a1 = capsule_a.center1;
+    vec.vec3 center_a2 = capsule_a.center2;
+    vec.vec3 center_b1 = vec.transform_point(transform_bto_a, capsule_b.center1);
+    vec.vec3 center_b2 = vec.transform_point(transform_bto_a, capsule_b.center2);
+
+    float radius = capsule_a.radius + capsule_b.radius;
+    float max_distance = radius + SPECULATIVE_DISTANCE;
+
+    SegmentDistanceResult result = segment_distance(center_a1, center_a2, center_b1, center_b2);
+    vec.vec3 offset = result.point2 - result.point1;
+    float distance_squared = vec.length_sq(offset);
+    float linear_slop = LINEAR_SLOP;
+    float min_distance = 0.01f * linear_slop;
+
+    if (distance_squared > max_distance * max_distance || distance_squared < min_distance * min_distance) {
+        // We found a separating axis
+        return;
+    }
+
+    float length_a;
+    vec.vec3 segment_a = center_a2 - center_a1;
+    vec.vec3 edge_a = vec.normalize_len(segment_a, &length_a);
+    if (length_a < MIN_CAPSULE_LENGTH) {
+        return;
+    }
+
+    float length_b;
+    vec.vec3 segment_b = center_b2 - center_b1;
+    vec.vec3 edge_b = vec.normalize_len(segment_b, &length_b);
+    if (length_b < MIN_CAPSULE_LENGTH) {
+        return;
+    }
+
+    // Parallel edges: |e_a x e_b| = sin(alpha)
+    const float alpha_tol = 0.05f;
+    const float alpha_tol_sqr = alpha_tol * alpha_tol;
+    vec.vec3 axis = vec.cross(edge_a, edge_b);
+
+    // Try to create two contact points if the capsules are nearly parallel
+    if (vec.length_sq(axis) < alpha_tol_sqr) {
+        // Clip segment B against side planes of segment A
+
+        // Sides planes of A
+        Plane planes_a[2];
+        planes_a[0].normal = -edge_a;
+        planes_a[0].offset = -(edge_a @ capsule_a.center1);
+        planes_a[1].normal = edge_a;
+        planes_a[1].offset = edge_a @ capsule_a.center2;
+
+        // Clip points for B
+        ClipVertex vertices_b[2];
+        vertices_b[0].position = center_b1;
+        vertices_b[0].separation = 0.0f;
+        vertices_b[0].pair = make_feature_pair(FEATURE_SHAPE_A, 0, FEATURE_SHAPE_A, 0);
+        vertices_b[1].position = center_b2;
+        vertices_b[1].separation = 0.0f;
+        vertices_b[1].pair = make_feature_pair(FEATURE_SHAPE_A, 1, FEATURE_SHAPE_A, 1);
+
+        int point_count = clip_segment(vertices_b, planes_a[0]);
+        if (point_count == 2) {
+            point_count = clip_segment(vertices_b, planes_a[1]);
+        }
+
+        if (point_count == 2) {
+            // Closest points on A to the clipped points on B.
+            vec.vec3 closest_point1 = point_to_segment_distance(center_a1, center_a2, vertices_b[0].position);
+            vec.vec3 closest_point2 = point_to_segment_distance(center_a1, center_a2, vertices_b[1].position);
+
+            float distance1 = vec.distance(closest_point1, vertices_b[0].position);
+            float distance2 = vec.distance(closest_point2, vertices_b[1].position);
+            if (distance1 <= radius && distance2 <= radius) {
+                if (distance1 < min_distance || distance2 < min_distance) {
+                    // Avoid divide by zero
+                    return;
+                }
+
+                vec.vec3 normal1 = 1.0f / distance1 * (vertices_b[0].position - closest_point1);
+                vec.vec3 normal2 = 1.0f / distance2 * (vertices_b[1].position - closest_point2);
+                vec.vec3 normal = vec.normalize(normal1 + normal2);
+                float radius_a = capsule_a.radius;
+                float radius_b = capsule_b.radius;
+
+                // Contact is at the midpoint: 0.5 * (((v_b.pos + r_a*n_k) + c_p) - r_b*n)
+                vec.vec3 point1 =
+                    0.5f * (vertices_b[0].position + radius_a * normal1 + closest_point1 - radius_b * normal);
+                vec.vec3 point2 =
+                    0.5f * (vertices_b[1].position + radius_a * normal2 + closest_point2 - radius_b * normal);
+
+                // Manifold in frame A
+                manifold.normal = normal;
+                manifold.point_count = 2;
+
+                LocalManifoldPoint *pt1 = manifold.points + 0;
+                pt1.point = point1;
+                pt1.separation = distance1 - radius;
+                pt1.pair = vertices_b[0].pair;
+
+                LocalManifoldPoint *pt2 = manifold.points + 1;
+                pt2.point = point2;
+                pt2.separation = distance2 - radius;
+                pt2.pair = vertices_b[1].pair;
+
+                return;
+            }
+        }
+    }
+
+    float distance;
+    vec.vec3 normal = vec.normalize_len(offset, &distance);
+    // Contact at the midpoint 0.5 * (((p1 + r_a*n) + p2) - r_b*n)
+    vec.vec3 point = 0.5f * (result.point1 + capsule_a.radius * normal + result.point2 - capsule_b.radius * normal);
+
+    // Manifold in frame A
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = distance - radius;
+    pt.pair = feature_pair_single;
+}
+
+static bool build_hull_face_and_capsule_contact(LocalManifold *manifold, const HullData *hull_a, const Capsule *capsule_b,
+                                              vec.transform transform_bto_a, SeparatingAxis query) {
+    // Work in shape_a coordinates
+    const Plane *planes = get_hull_planes(hull_a);
+
+    // Clip the capsule edge against the side planes of the reference face
+    int ref_face = query.index_a;
+    Plane ref_plane = planes[ref_face];
+
+    ClipVertex segment_b[2];
+    segment_b[0].position = vec.transform_point(transform_bto_a, capsule_b.center1);
+    segment_b[0].separation = 0.0f;
+    segment_b[0].pair = make_feature_pair(FEATURE_SHAPE_A, 0, FEATURE_SHAPE_A, 0);
+    segment_b[1].position = vec.transform_point(transform_bto_a, capsule_b.center2);
+    segment_b[1].separation = 0.0f;
+    segment_b[1].pair = make_feature_pair(FEATURE_SHAPE_A, 1, FEATURE_SHAPE_A, 1);
+
+    int point_count = clip_segment_to_hull_face(segment_b, hull_a, ref_face);
+    if (point_count < 2) {
+        return false;
+    }
+
+    float distance1 = plane_separation(ref_plane, segment_b[0].position);
+    float distance2 = plane_separation(ref_plane, segment_b[1].position);
+    const float speculative_distance = SPECULATIVE_DISTANCE;
+
+    if (distance1 <= speculative_distance || distance2 <= speculative_distance) {
+        vec.vec3 normal = ref_plane.normal;
+        vec.vec3 point1 = segment_b[0].position - 0.5f * (distance1 + capsule_b.radius) * normal;
+        vec.vec3 point2 = segment_b[1].position - 0.5f * (distance2 + capsule_b.radius) * normal;
+
+        // Manifold in frame A
+        manifold.normal = normal;
+        manifold.point_count = 2;
+
+        LocalManifoldPoint *pt1 = manifold.points + 0;
+        pt1.point = point1;
+        pt1.separation = distance1 - capsule_b.radius;
+        pt1.pair = segment_b[0].pair;
+
+        LocalManifoldPoint *pt2 = manifold.points + 1;
+        pt2.point = point2;
+        pt2.separation = distance2 - capsule_b.radius;
+        pt2.pair = segment_b[1].pair;
+
+        return true;
+    }
+
+    return false;
+}
+
+static bool build_hull_and_capsule_edge_contact(LocalManifold *manifold, int capacity, const HullData *hull_a,
+                                              const Capsule *capsule_b, vec.transform transform_bto_a, SeparatingAxis query) {
+    if (capacity < 1) {
+        return false;
+    }
+
+    // Work in shape_a coordinates
+
+    vec.vec3 pc = vec.transform_point(transform_bto_a, capsule_b.center1);
+    vec.vec3 qc = vec.transform_point(transform_bto_a, capsule_b.center2);
+    vec.vec3 ec = qc - pc;
+
+    const HullHalfEdge *edges = get_hull_edges(hull_a);
+    const vec.vec3 *points = get_hull_points(hull_a);
+
+    const HullHalfEdge *edge2 = edges + query.index_b;
+    const HullHalfEdge *twin2 = edges + edge2.twin;
+    vec.vec3 ph = points[edge2.origin];
+    vec.vec3 qh = points[twin2.origin];
+    vec.vec3 eh = qh - ph;
+
+    vec.vec3 normal = query.normal;
+
+    SegmentDistanceResult result = line_distance(ph, eh, pc, ec);
+
+    if (is_within_segments(&result) == false) {
+        // closest point beyond end points
+        return false;
+    }
+
+    vec.vec3 point = 0.5f * (result.point1 - capsule_b.radius * normal + result.point2);
+    float separation = normal @ (result.point2 - result.point1);
+    VALIDATE(math.abs(separation - query.separation) < LINEAR_SLOP);
+
+    // Manifold in frame A
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = separation - capsule_b.radius;
+    pt.pair = make_feature_pair(FEATURE_SHAPE_A, query.index_a, FEATURE_SHAPE_B, query.index_b);
+    return true;
+}
+
+void collide_hull_and_capsule(LocalManifold *manifold, int capacity, const HullData *hull_a, const Capsule *capsule_b,
+                              vec.transform transform_bto_a, SimplexCache *cache) {
+    manifold.point_count = 0;
+
+    if (capacity < 2) {
+        return;
+    }
+
+    // Work in shape_a coordinates
+    DistanceInput distance_input;
+    distance_input.proxy_a = (ShapeProxy){ get_hull_points(hull_a), hull_a.vertex_count, 0.0f };
+    distance_input.proxy_b = (ShapeProxy){ &capsule_b.center1, 2, 0.0f };
+    distance_input.transform = transform_bto_a;
+    distance_input.use_radii = false;
+
+    DistanceOutput distance_output = shape_distance(&distance_input, cache, NULL, 0);
+    const float speculative_distance = SPECULATIVE_DISTANCE;
+
+    if (distance_output.distance > capsule_b.radius + speculative_distance) {
+        // We found a separating axis
+        *cache = (SimplexCache){0};
+        return;
+    }
+
+    if (distance_output.distance > 100.0f * FLT_EPSILON) {
+        const Plane *planes = get_hull_planes(hull_a);
+
+        // Shallow penetration
+        vec.vec3 delta = distance_output.normal;
+        int ref_face = find_hull_support_face(hull_a, delta);
+        Plane ref_plane = planes[ref_face];
+
+        // Try to create two contact points if closest
+        // points difference is nearly parallel to face normal
+        const float k_tolerance = 0.998f;
+        if (math.abs(ref_plane.normal @ delta) > k_tolerance) {
+            // Clip capsule segment against side planes of reference face
+            ClipVertex vertices_b[2];
+            vertices_b[0].position = vec.transform_point(transform_bto_a, capsule_b.center1);
+            vertices_b[0].separation = 0.0f;
+            vertices_b[0].pair = make_feature_pair(FEATURE_SHAPE_A, 0, FEATURE_SHAPE_A, 0);
+            vertices_b[1].position = vec.transform_point(transform_bto_a, capsule_b.center2);
+            vertices_b[1].separation = 0.0f;
+            vertices_b[1].pair = make_feature_pair(FEATURE_SHAPE_A, 1, FEATURE_SHAPE_A, 1);
+
+            int point_count = clip_segment_to_hull_face(vertices_b, hull_a, ref_face);
+
+            if (point_count == 2) {
+                float distance1 = plane_separation(ref_plane, vertices_b[0].position);
+                float distance2 = plane_separation(ref_plane, vertices_b[1].position);
+                if (distance1 <= capsule_b.radius + speculative_distance || distance2 <= capsule_b.radius + speculative_distance) {
+                    vec.vec3 normal = ref_plane.normal;
+                    vec.vec3 point1 = vertices_b[0].position - 0.5f * (capsule_b.radius + distance1) * normal;
+                    vec.vec3 point2 = vertices_b[1].position - 0.5f * (capsule_b.radius + distance2) * normal;
+
+                    // Manifold in frame A
+                    manifold.normal = normal;
+                    manifold.point_count = 2;
+
+                    LocalManifoldPoint *pt1 = manifold.points + 0;
+                    pt1.point = point1;
+                    pt1.separation = distance1 - capsule_b.radius;
+                    pt1.pair = vertices_b[0].pair;
+
+                    LocalManifoldPoint *pt2 = manifold.points + 1;
+                    pt2.point = point2;
+                    pt2.separation = distance2 - capsule_b.radius;
+                    pt2.pair = vertices_b[1].pair;
+
+                    return;
+                }
+            }
+        }
+
+        // Create contact from closest points
+        vec.vec3 point =
+            0.5f * (distance_output.point_a - capsule_b.radius * delta + distance_output.point_b);
+
+        // Manifold in frame A
+        manifold.normal = delta;
+        manifold.point_count = 1;
+
+        LocalManifoldPoint *pt = manifold.points + 0;
+        pt.point = point;
+        pt.separation = distance_output.distance - capsule_b.radius;
+        pt.pair = feature_pair_single;
+        return;
+    }
+
+    // Deep penetration
+
+    SeparatingAxis face_query = query_face_direction_hull_and_capsule(hull_a, capsule_b, transform_bto_a);
+    if (face_query.separation > capsule_b.radius) {
+        // We found a separating axis
+        return;
+    }
+
+    SeparatingAxis edge_query = query_edge_direction_hull_and_capsule(hull_a, capsule_b, transform_bto_a);
+    if (edge_query.separation > capsule_b.radius) {
+        // We found a separating axis
+        return;
+    }
+
+    // Create face contact
+    float face_separation = face_query.separation - capsule_b.radius;
+    build_hull_face_and_capsule_contact(manifold, hull_a, capsule_b, transform_bto_a, face_query);
+    VALIDATE(manifold.point_count == 0 || manifold.point_count == 2);
+    if (manifold.point_count == 2) {
+        // This becomes the clipped separation.
+        face_separation = math.min(manifold.points[0].separation, manifold.points[1].separation);
+    }
+
+    // Is there a valid edge-edge axis?
+    if (edge_query.index_a == NULL_INDEX) {
+        return;
+    }
+
+    // Face contact can be empty if it does not realize the axis of minimum penetration.
+    // Create edge contact if face contact fails or edge contact is significantly better!
+    float linear_slop = LINEAR_SLOP;
+    float edge_separation = edge_query.separation - capsule_b.radius;
+    if (manifold.point_count == 0 || edge_separation > face_separation + linear_slop) {
+        // Edge contact
+        build_hull_and_capsule_edge_contact(manifold, capacity, hull_a, capsule_b, transform_bto_a, edge_query);
+    }
+}
+
+_Static_assert(MAX_MANIFOLD_POINTS >= 4, "must be 4 or more");
+
+#if MAX_MANIFOLD_POINTS == 4
+
+// Reduce the manifold points to a maximum of 4 points.
+// Note: this modifies the input point array to improve performance
+static void reduce_manifold_points(LocalManifold *manifold, int capacity, LocalManifoldPoint *points, int count) {
+    if (capacity < 4) {
+        return;
+    }
+
+    if (count <= 4) {
+        for (int i = 0; i < count; ++i) {
+            manifold.points[i] = points[i];
+        }
+
+        manifold.point_count = count;
+        return;
+    }
+
+    vec.vec3 normal = manifold.normal;
+    // float linear_slop = LINEAR_SLOP;
+    float speculative_distance = SPECULATIVE_DISTANCE;
+    float tol_sqr = speculative_distance * speculative_distance;
+
+    // This bias is very important for contact point consistency across time steps.
+    // It creates a pecking order to avoid flickering between candidates with similar scores.
+    float bias = 0.95f;
+
+    // Step 1: find extreme point that is touching
+    int best_index = NULL_INDEX;
+    float best_score = -FLT_MAX;
+
+    // Arbitrary tangent direction
+    // vec.vec3 perp1 = perp( normal );
+    // vec.vec3 perp2 = vec.cross(perp1, normal);
+    // vec.vec3 search_direction = -0.4535961214255773f * perp1 + 0.8912073600614354f * perp2;
+    vec.vec3 search_direction = arbitrary_perp(normal);
+    for (int index = 0; index < count; ++index) {
+        LocalManifoldPoint *pt = points + index;
+
+        if (pt.separation > speculative_distance) {
+            continue;
+        }
+
+        // The deeper the better
+        float score = -pt.separation + search_direction @ pt.point;
+        if (bias * score > best_score) {
+            best_index = index;
+            best_score = score;
+        }
+    }
+
+    VALIDATE(0 <= best_index && best_index < count);
+    if (best_index == NULL_INDEX) {
+        manifold.point_count = 0;
+        return;
+    }
+
+    manifold.points[0] = points[best_index];
+    manifold.point_count = 1;
+
+    // Remove best point from array
+    points[best_index] = points[count - 1];
+    count -= 1;
+
+    vec.vec3 a = manifold.points[0].point;
+
+    // Step 2: Find farthest point in 2D
+    best_score = 0.0f;
+    best_index = NULL_INDEX;
+
+    for (int index = 0; index < count; ++index) {
+        vec.vec3 p = points[index].point;
+        vec.vec3 d = p - a;
+        vec.vec3 v = d - d @ normal * normal;
+        float distance_squared = vec.length_sq(v);
+        float separation = math.max(0.0f, -points[index].separation);
+        float score = distance_squared + 4.0f * separation * separation;
+        if (bias * score > best_score) {
+            best_score = score;
+            best_index = index;
+        }
+    }
+
+    if (best_score < tol_sqr) {
+        return;
+    }
+
+    assert(0 <= best_index && best_index < count);
+    manifold.points[1] = points[best_index];
+    manifold.point_count = 2;
+
+    // Remove best point from array
+    points[best_index] = points[count - 1];
+    count -= 1;
+
+    vec.vec3 b = manifold.points[1].point;
+
+    // Step 3: Find the point with the maximum triangular area
+    best_score = tol_sqr;
+    best_index = NULL_INDEX;
+    float best_signed_area = 0.0f;
+    vec.vec3 ba = b - a;
+    for (int index = 0; index < count; ++index) {
+        vec.vec3 p = points[index].point;
+        float signed_area = normal @ vec.cross(ba, p - a);
+        float score = math.abs(signed_area);
+        if (bias * score >= best_score) {
+            best_score = score;
+            best_index = index;
+            best_signed_area = signed_area;
+        }
+    }
+
+    if (best_index == NULL_INDEX) {
+        return;
+    }
+
+    assert(best_index != NULL_INDEX);
+
+    manifold.points[2] = points[best_index];
+    manifold.point_count = 3;
+    points[best_index] = points[count - 1];
+    count -= 1;
+
+    vec.vec3 cv = manifold.points[2].point;
+
+    // Step 4: get the point that adds the most area outside the current triangle
+    best_score = tol_sqr;
+    best_index = NULL_INDEX;
+    float sign = best_signed_area < 0.0f ? -1.0f : 1.0f;
+    for (int index = 0; index < count; ++index) {
+        vec.vec3 p = points[index].point;
+        float u1 = sign * (normal @ vec.cross(p - a, ba));
+        float u2 = sign * (normal @ vec.cross(p - b, cv - b));
+        float u3 = sign * (normal @ vec.cross(p - cv, a - cv));
+        float score = math.max(u1, math.max(u2, u3));
+
+        if (bias * score > best_score) {
+            best_score = score;
+            best_index = index;
+        }
+    }
+
+    if (best_index != NULL_INDEX) {
+        manifold.points[manifold.point_count] = points[best_index];
+        manifold.point_count += 1;
+    }
+}
+
+#else
+
+static void reduce_manifold_points(LocalManifold *manifold, int capacity, LocalManifoldPoint *points, int count) {
+    if (capacity < 4) {
+        return;
+    }
+
+    assert(count <= MAX_CLIP_POINTS);
+
+    int target = math.min(capacity, MAX_MANIFOLD_POINTS);
+
+    if (count <= target) {
+        for (int i = 0; i < count; ++i) {
+            manifold.points[i] = points[i];
+        }
+
+        manifold.point_count = count;
+        return;
+    }
+
+    vec.vec3 normal = manifold.normal;
+    vec.vec3 u = perp(normal);
+    vec.vec3 v = vec.cross(normal, u);
+    vec.vec3 origin = points[0].point;
+
+    Point2D pts[MAX_CLIP_POINTS];
+    for (int i = 0; i < count; ++i) {
+        vec.vec3 d = points[i].point - origin;
+        pts[i].p = (Vec2){ d @ u, d @ v };
+        pts[i].separation = points[i].separation;
+        pts[i].original_index = i;
+    }
+
+    Point2D hull[2 * MAX_CLIP_POINTS];
+    int hull_count = hull2d(pts, count, hull, 0);
+    int final_count = simplify_hull2d(hull, hull_count, target);
+    assert(0 < final_count && final_count <= target);
+
+    for (int i = 0; i < final_count; ++i) {
+        int index = hull[i].original_index;
+        assert(0 <= index && index < count);
+        manifold.points[i] = points[index];
+    }
+
+    manifold.point_count = final_count;
+}
+
+#endif
+
+static int build_polygon(ClipVertex *out, vec.transform transform, const HullData *hull, int inc_face, Plane ref_plane) {
+    const HullFace *faces = get_hull_faces(hull);
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const vec.vec3 *points = get_hull_points(hull);
+
+    const HullFace *face = faces + inc_face;
+    int edge_index = face.edge;
+    assert(edges[edge_index].face == inc_face);
+
+    int out_count = 0;
+
+    vec.mat3 matrix = vec.quat_mat3(transform.q);
+
+    do {
+        const HullHalfEdge *edge = edges + edge_index;
+
+        int next_edge_index = edge.next;
+        const HullHalfEdge *next = edges + next_edge_index;
+
+        ClipVertex vertex;
+        vertex.position = matrix @ points[next.origin] + transform.p;
+        vertex.separation = plane_separation(ref_plane, vertex.position);
+        vertex.pair = make_feature_pair(FEATURE_SHAPE_B, edge_index, FEATURE_SHAPE_B, next_edge_index);
+
+        out[out_count] = vertex;
+        out_count += 1;
+
+        edge_index = next_edge_index;
+    } while (edge_index != face.edge && out_count < MAX_CLIP_POINTS);
+
+    VALIDATE(validate_polygon(out, out_count));
+
+    return out_count;
+}
+
+static bool build_face_a_contact(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                                 vec.transform transform_bto_a, SeparatingAxis query, SATCache *cache) {
+    assert(capacity > 0);
+    VALIDATE(query.type == FACE_AXIS_A);
+    VALIDATE(0 <= query.index_a && query.index_a < hull_a.face_count);
+    VALIDATE(0 <= query.index_b && query.index_b < hull_b.vertex_count);
+
+    const HullFace *faces_a = get_hull_faces(hull_a);
+    const HullHalfEdge *edges_a = get_hull_edges(hull_a);
+    const Plane *planes_a = get_hull_planes(hull_a);
+    const vec.vec3 *points_a = get_hull_points(hull_a);
+
+    // Reference face
+    int ref_face = query.index_a;
+    Plane ref_plane = planes_a[ref_face];
+
+    // Find incident face
+    vec.vec3 ref_normal_in_b = vec.quat_inv_rotate(transform_bto_a.q, ref_plane.normal);
+    int inc_face = find_incident_face(hull_b, ref_normal_in_b, query.index_b);
+
+    // Build clip polygon from incident face in frame A
+    ClipVertex buffer1[MAX_CLIP_POINTS], buffer2[MAX_CLIP_POINTS];
+    int point_count = build_polygon(buffer1, transform_bto_a, hull_b, inc_face, ref_plane);
+
+    // Clip incident face against side planes of reference face
+    ClipVertex *input = buffer1;
+    ClipVertex *output = buffer2;
+
+    const HullFace *face = faces_a + ref_face;
+    int edge_index = face.edge;
+
+    do {
+        const HullHalfEdge *edge = edges_a + edge_index;
+        int next_edge_index = edge.next;
+        const HullHalfEdge *next = edges_a + next_edge_index;
+        vec.vec3 vertex1 = points_a[edge.origin];
+        vec.vec3 vertex2 = points_a[next.origin];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, ref_plane.normal);
+
+        Plane clip_plane = make_plane_from_normal_and_point(binormal, vertex1);
+
+        point_count = clip_polygon(output, input, point_count, clip_plane, edge_index, ref_plane);
+        assert(point_count <= MAX_CLIP_POINTS);
+
+        mem.swap(&output, &input);
+
+        if (point_count < 3) {
+            *cache = (SATCache){0};
+            return false;
+        }
+
+        edge_index = next_edge_index;
+    } while (edge_index != face.edge);
+
+    point_count = math.min(point_count, MAX_CLIP_POINTS);
+
+    LocalManifoldPoint points[MAX_CLIP_POINTS];
+    float min_separation = FLT_MAX;
+
+    manifold.normal = ref_plane.normal;
+
+    for (int i = 0; i < point_count; ++i) {
+        ClipVertex *clip_point = input + i;
+        LocalManifoldPoint *pt = points + i;
+        *pt = (LocalManifoldPoint){0};
+
+        // Using the half-way point keeps the points in the same position when swapping reference face from A to B.
+        vec.vec3 point = clip_point.position - 0.5f * clip_point.separation * ref_plane.normal;
+
+        // Old way of pushing onto the reference face.
+        // vec.vec3 point = clip_point->position - clip_point->separation * ref_plane.normal;
+
+        pt.point = point;
+        pt.separation = clip_point.separation;
+        pt.pair = clip_point.pair;
+
+        min_separation = math.min(min_separation, clip_point.separation);
+    }
+
+    if (min_separation >= SPECULATIVE_DISTANCE) {
+        *cache = (SATCache){0};
+        return false;
+    }
+
+    reduce_manifold_points(manifold, capacity, points, point_count);
+
+    // Save cache
+    cache.separation = min_separation;
+    cache.type = (uint8_t)FACE_AXIS_A;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+
+    return true;
+}
+
+static bool build_face_b_contact(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                                 vec.transform transform_bto_a, SeparatingAxis query, SATCache *cache) {
+    VALIDATE(query.type == FACE_AXIS_B);
+
+    vec.transform transform_ato_b = vec.transform_inverse(transform_bto_a);
+    SeparatingAxis flipped_query = {
+        .normal = -query.normal,
+        .separation = query.separation,
+        .index_a = query.index_b,
+        .index_b = query.index_a,
+        .type = FACE_AXIS_A,
+    };
+
+    bool touching = build_face_a_contact(manifold, capacity, hull_b, hull_a, transform_ato_b, flipped_query, cache);
+    if (touching == false) {
+        *cache = (SATCache){0};
+        return false;
+    }
+
+    // Results are in frame B, need to transform them into frame A
+    vec.mat3 matrix = vec.quat_mat3(transform_bto_a.q);
+
+    // Transform and flip normal so it points from A to B, even though the B has the reference face.
+    manifold.normal = -(matrix @ manifold.normal);
+
+    // Transform points from frame B to frame A.
+    // Also flip the pairs to ensure correct matches.
+    for (int i = 0; i < manifold.point_count; ++i) {
+        LocalManifoldPoint *pt = manifold.points + i;
+        pt.point = matrix @ pt.point + transform_bto_a.p;
+        pt.pair = flip_pair(pt.pair);
+    }
+
+    cache.type = (uint8_t)FACE_AXIS_B;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+
+    return true;
+}
+
+static bool build_edge_contact(LocalManifold *manifold, const HullData *hull_a, const HullData *hull_b,
+                                vec.transform transform_bto_a, SeparatingAxis query, SATCache *cache) {
+    VALIDATE(query.type == EDGE_PAIR_AXIS);
+    VALIDATE(0 <= query.index_a && query.index_a < hull_a.edge_count);
+    VALIDATE(0 <= query.index_b && query.index_b < hull_b.edge_count);
+
+    // Work in shape_a coordinates
+    const HullHalfEdge *edges_a = get_hull_edges(hull_a);
+    const vec.vec3 *points_a = get_hull_points(hull_a);
+
+    const HullHalfEdge *edges_b = get_hull_edges(hull_b);
+    const vec.vec3 *points_b = get_hull_points(hull_b);
+
+    // VALIDATE( query.separation <= 2.0f * SPECULATIVE_DISTANCE );
+
+    const HullHalfEdge *edge_a = edges_a + query.index_a;
+    const HullHalfEdge *twin_a = edges_a + edge_a.twin;
+    vec.vec3 p_a = points_a[edge_a.origin];
+    vec.vec3 q_a = points_a[twin_a.origin];
+    vec.vec3 e_a = q_a - p_a;
+
+    const HullHalfEdge *edge_b = edges_b + query.index_b;
+    const HullHalfEdge *twin_b = edges_b + edge_b.twin;
+    vec.vec3 p_b = vec.transform_point(transform_bto_a, points_b[edge_b.origin]);
+    vec.vec3 q_b = vec.transform_point(transform_bto_a, points_b[twin_b.origin]);
+    vec.vec3 e_b = q_b - p_b;
+
+    vec.vec3 normal = query.normal;
+    SegmentDistanceResult result = line_distance(p_a, e_a, p_b, e_b);
+
+    if (is_within_segments(&result) == false) {
+        *cache = (SATCache){0};
+        return false;
+    }
+
+    // This can slide off the end from caching
+    float separation = normal @ (result.point2 - result.point1);
+    vec.vec3 point = 0.5f * (result.point1 + result.point2);
+
+    // Result in frame A
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = separation;
+    pt.pair = make_feature_pair(FEATURE_SHAPE_A, query.index_a, FEATURE_SHAPE_B, query.index_b);
+
+    // Save cache
+    cache.separation = separation;
+    cache.type = (uint8_t)EDGE_PAIR_AXIS;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+
+    return true;
+}
+
+AxisQuery compute_separating_axis_at_width(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return,
+                                            int simd_width) {
+#if defined( SIMD_HAS_WIDTH_8 )
+    if (simd_width == 8) {
+        return compute_separating_axis_w8(hull_a, hull_b, xf_b, early_return);
+    }
+#else
+    (void)simd_width;
+#endif
+
+    return compute_separating_axis_w4(hull_a, hull_b, xf_b, early_return);
+}
+
+AxisQuery compute_separating_axis(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return) {
+    return compute_separating_axis_at_width(hull_a, hull_b, xf_b, early_return, simd_width());
+}
+
+void collide_hulls_at_width(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                            vec.transform transform_bto_a, SATCache *cache, int simd_width) {
+    manifold.point_count = 0;
+
+    if (capacity < 4) {
+        return;
+    }
+
+    // Work in shape_a coordinates
+    float speculative_distance = SPECULATIVE_DISTANCE;
+
+    float linear_slop = LINEAR_SLOP;
+    const HullHalfEdge *edges_a = get_hull_edges(hull_a);
+    const Plane *planes_a = get_hull_planes(hull_a);
+    const vec.vec3 *points_a = get_hull_points(hull_a);
+
+    const HullHalfEdge *edges_b = get_hull_edges(hull_b);
+    const Plane *planes_b = get_hull_planes(hull_b);
+    const vec.vec3 *points_b = get_hull_points(hull_b);
+
+    cache.hit = 0;
+
+    // Attempt to use the cache to speed up collision
+    switch (cache.type) {
+        case INVALID_AXIS:
+            break;
+
+        case FACE_AXIS_A: {
+            assert(cache.index_a < hull_a.face_count);
+
+            // Check for separation using cached face
+            Plane plane = planes_a[cache.index_a];
+            vec.vec3 search_direction_in_b = -vec.quat_inv_rotate(transform_bto_a.q, plane.normal);
+
+            int vertex_index = find_hull_support_vertex(hull_b, search_direction_in_b);
+            vec.vec3 support = vec.transform_point(transform_bto_a, points_b[vertex_index]);
+            float separation = plane_separation(plane, support);
+
+            if (separation >= speculative_distance) {
+                // Cache hit, shapes are separated
+                cache.hit = 1;
+                return;
+            }
+
+            // Attempt face contact using cached feature
+            SeparatingAxis face_query;
+            face_query.normal = plane.normal;
+            face_query.separation = 0.0f;
+            face_query.index_a = cache.index_a;
+            face_query.index_b = vertex_index;
+            face_query.type = FACE_AXIS_A;
+
+            SATCache local_cache = {0};
+            bool touching = build_face_a_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, &local_cache);
+            if (touching == true && math.abs(cache.separation - local_cache.separation) < linear_slop) {
+                // Cache hit, contact points generated
+                cache.hit = 1;
+                return;
+            }
+        }
+        break;
+
+        case FACE_AXIS_B: {
+            assert(cache.index_b < hull_b.face_count);
+
+            // Check for separation using cached face
+            Plane plane = planes_b[cache.index_b];
+            vec.vec3 search_direction_in_a = -vec.quat_rotate(transform_bto_a.q, plane.normal);
+
+            // todo use get_support_wide
+            int vertex_index = find_hull_support_vertex(hull_a, search_direction_in_a);
+            vec.vec3 support = vec.transform_inv_point(transform_bto_a, points_a[vertex_index]);
+            float separation = plane_separation(plane, support);
+
+            if (separation >= speculative_distance) {
+                // Cache hit, shapes are separated
+                cache.hit = 1;
+                return;
+            }
+
+            // Attempt face contact using cached feature
+            SeparatingAxis face_query;
+            face_query.normal = -plane.normal;
+            face_query.separation = 0.0f;
+            face_query.index_a = vertex_index;
+            face_query.index_b = cache.index_b;
+            face_query.type = FACE_AXIS_B;
+
+            SATCache local_cache = {0};
+            bool touching = build_face_b_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, &local_cache);
+            if (touching == true && math.abs(cache.separation - local_cache.separation) < linear_slop) {
+                // Cache hit, contact points generated
+                cache.hit = 1;
+                return;
+            }
+        }
+        break;
+
+        case EDGE_PAIR_AXIS: {
+            int index_a = cache.index_a;
+            const HullHalfEdge *edge1 = edges_a + index_a;
+            const HullHalfEdge *twin1 = edges_a + index_a + 1;
+            assert(edge1.twin == index_a + 1 && twin1.twin == index_a);
+
+            vec.vec3 p_a = points_a[edge1.origin];
+            vec.vec3 q_a = points_a[twin1.origin];
+            vec.vec3 e_a = q_a - p_a;
+
+            vec.vec3 u_a = planes_a[edge1.face].normal;
+            vec.vec3 v_a = planes_a[twin1.face].normal;
+
+            int index_b = cache.index_b;
+            const HullHalfEdge *edge2 = edges_b + index_b;
+            const HullHalfEdge *twin2 = edges_b + index_b + 1;
+            assert(edge2.twin == index_b + 1 && twin2.twin == index_b);
+
+            vec.vec3 p_b = vec.transform_point(transform_bto_a, points_b[edge2.origin]);
+            vec.vec3 q_b = vec.transform_point(transform_bto_a, points_b[twin2.origin]);
+            vec.vec3 e_b = q_b - p_b;
+
+            vec.vec3 u_b = vec.quat_rotate(transform_bto_a.q, planes_b[edge2.face].normal);
+            vec.vec3 v_b = vec.quat_rotate(transform_bto_a.q, planes_b[twin2.face].normal);
+
+            // flipping the signs of u2 and v2
+            // cross(v2, u2) == cross(-v2, -u2)
+            // so we still use -e2
+            // but we can also use e1 = cross(u1, v1) and e2 = cross(u2, v2)
+            float cba = u_b @ e_a;
+            float dba = v_b @ e_a;
+            float adc = -(u_a @ e_b);
+            float bdc = -(v_a @ e_b);
+
+            if (cba * dba < 0.0f && adc * bdc < 0.0f && cba * bdc > 0.0f) {
+                // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+                float squared_tolerance = PARALLEL_EDGE_TOL * PARALLEL_EDGE_TOL;
+                if (math.max(cba * cba, dba * dba) >= squared_tolerance * vec.length_sq(e_a)) {
+                    // Transform reference center of the first hull into local space of the second hull
+                    float t = cba / (cba - dba);
+                    vec.vec3 axis = vec.mix(u_b, v_b, t);
+                    VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+                    axis = vec.normalize(axis);
+                    float separation = axis @ (q_a - q_b);
+
+                    if (separation > speculative_distance) {
+                        // Cache hit, shapes are separated
+                        cache.hit = 1;
+                        return;
+                    }
+
+                    // Try to rebuild contact from last features
+                    SeparatingAxis edge_query = {0};
+                    edge_query.normal = -axis;
+                    edge_query.separation = 0.0f;
+                    edge_query.index_a = cache.index_a;
+                    edge_query.index_b = cache.index_b;
+                    edge_query.type = EDGE_PAIR_AXIS;
+
+                    SATCache local_cache = {0};
+                    bool touching = build_edge_contact(manifold, hull_a, hull_b, transform_bto_a, edge_query, &local_cache);
+
+                    // This separation tolerance may have a big impact on performance in some benchmarks.
+                    if (touching && math.abs(cache.separation - local_cache.separation) < linear_slop) {
+                        // Cache hit, contact point generated
+                        cache.hit = 1;
+                        return;
+                    }
+                }
+            }
+        }
+        break;
+
+            // This case is for testing
+        case MANUAL_FACE_AXIS_A: {
+            AxisQuery axis_query = compute_separating_axis_at_width(hull_a, hull_b, transform_bto_a, false, simd_width);
+            SeparatingAxis face_query = axis_query.face_a;
+            build_face_a_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, cache);
+            return;
+        }
+
+            // This case is for testing
+        case MANUAL_FACE_AXIS_B: {
+            AxisQuery axis_query = compute_separating_axis_at_width(hull_a, hull_b, transform_bto_a, false, simd_width);
+            SeparatingAxis face_query = axis_query.face_b;
+            build_face_b_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, cache);
+            return;
+        }
+
+            // This case is for testing
+        case MANUAL_EDGE_PAIR_AXIS: {
+            AxisQuery axis_query = compute_separating_axis_at_width(hull_a, hull_b, transform_bto_a, false, simd_width);
+            SeparatingAxis edge_query = axis_query.edge;
+            if (edge_query.index_a != NULL_INDEX) {
+                build_edge_contact(manifold, hull_a, hull_b, transform_bto_a, edge_query, cache);
+            }
+            return;
+        }
+
+        default:
+            assert(false);
+            break;
+    }
+
+    manifold.point_count = 0;
+    *cache = (SATCache){0};
+
+    AxisQuery axis_query = compute_separating_axis_at_width(hull_a, hull_b, transform_bto_a, true, simd_width);
+
+    if (axis_query.separated_feature != INVALID_AXIS) {
+        // We found a separating axis
+        cache.type = axis_query.separated_feature;
+
+        if (axis_query.separated_feature == FACE_AXIS_A) {
+            VALIDATE(axis_query.face_a.separation > speculative_distance);
+            cache.separation = axis_query.face_a.separation;
+            cache.index_a = (uint8_t)axis_query.face_a.index_a;
+            cache.index_b = (uint8_t)axis_query.face_a.index_b;
+        } else if (axis_query.separated_feature == FACE_AXIS_B) {
+            VALIDATE(axis_query.face_b.separation > speculative_distance);
+            cache.separation = axis_query.face_b.separation;
+            cache.index_a = (uint8_t)axis_query.face_b.index_a;
+            cache.index_b = (uint8_t)axis_query.face_b.index_b;
+        } else {
+            assert(axis_query.separated_feature == EDGE_PAIR_AXIS);
+            VALIDATE(axis_query.edge.separation > speculative_distance);
+            cache.separation = axis_query.edge.separation;
+            cache.index_a = (uint8_t)axis_query.edge.index_a;
+            cache.index_b = (uint8_t)axis_query.edge.index_b;
+        }
+        return;
+    }
+
+    VALIDATE(axis_query.face_a.separation <= speculative_distance || axis_query.face_b.separation <= speculative_distance ||
+                 axis_query.edge.separation <= speculative_distance);
+
+    if (axis_query.face_a.separation > axis_query.face_b.separation) {
+        SeparatingAxis face_query = axis_query.face_a;
+        VALIDATE(0 <= face_query.index_a && face_query.index_a < hull_a.face_count);
+        VALIDATE(0 <= face_query.index_b && face_query.index_b < hull_b.vertex_count);
+
+        // Face contact A
+        build_face_a_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, cache);
+
+        VALIDATE(cache.index_a < hull_a.face_count);
+        VALIDATE(cache.index_b < hull_b.vertex_count);
+    } else {
+        SeparatingAxis face_query = axis_query.face_b;
+        VALIDATE(0 <= face_query.index_a && face_query.index_a < hull_a.vertex_count);
+        VALIDATE(0 <= face_query.index_b && face_query.index_b < hull_b.face_count);
+
+        // Face contact B
+        build_face_b_contact(manifold, capacity, hull_a, hull_b, transform_bto_a, face_query, cache);
+
+        VALIDATE(cache.index_a < hull_a.vertex_count);
+        VALIDATE(cache.index_b < hull_b.face_count);
+    }
+
+    SeparatingAxis edge_query = axis_query.edge;
+
+    if (edge_query.index_a == NULL_INDEX) {
+        // There are no valid edge pairs (all edges parallel)
+        return;
+    }
+
+    float face_separation = math.max(axis_query.face_a.separation, axis_query.face_b.separation);
+    float clip_separation = cache.separation;
+    float edge_tol = linear_slop;
+
+    // Face contact can be empty if it is not the axis of maximum separation. It can also
+    // be empty in narrow cases in the speculative region. If that case was important then
+    // a GJK fallback would be used. So far it doesn't seem important.
+    // Create edge contact if face contact fails or edge contact is significantly better.
+    if ((manifold.point_count == 0 && edge_query.separation > face_separation) ||
+         edge_query.separation > clip_separation + edge_tol) {
+        assert(0 <= edge_query.index_a && edge_query.index_a < hull_a.edge_count);
+        assert(0 <= edge_query.index_b && edge_query.index_b < hull_b.edge_count);
+
+        // Edge contact
+        LocalManifold edge_manifold = {0};
+        LocalManifoldPoint edge_point = {0};
+        edge_manifold.points = &edge_point;
+
+        SATCache edge_cache = {0};
+        build_edge_contact(&edge_manifold, hull_a, hull_b, transform_bto_a, edge_query, &edge_cache);
+
+        // It is possible with speculation to have vertex-vertex collision that is missed by SAT,
+        // so edge contact yields no points. In that case perhaps the face contact has some points.
+        if (edge_manifold.point_count == 1) {
+            // Copy edge manifold out, being careful to preserve manifold point buffer.
+            LocalManifoldPoint *points = manifold.points;
+            *manifold = edge_manifold;
+            manifold.points = points;
+            manifold.points[0] = edge_point;
+            *cache = edge_cache;
+        }
+    }
+}
+
+void collide_hulls(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                     vec.transform transform_bto_a, SATCache *cache) {
+    collide_hulls_at_width(manifold, capacity, hull_a, hull_b, transform_bto_a, cache, simd_width());
+}

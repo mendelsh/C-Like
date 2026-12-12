@@ -9,6 +9,8 @@
 #import std/vec
 #import std/mem
 #import std/physics/space/bvh
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 
@@ -49,7 +51,7 @@ static uint32_t compute_layout_hash(void) {
     MIX(sizeof(b3BodyState))
     MIX(sizeof(b3Shape))
     MIX(sizeof(b3Contact))
-    MIX(sizeof(b3Manifold))
+    MIX(sizeof(collision.Manifold))
     MIX(sizeof(b3Joint))
     MIX(sizeof(b3JointSim))
     MIX(sizeof(b3Island))
@@ -63,29 +65,29 @@ static uint32_t compute_layout_hash(void) {
     MIX(sizeof(bvh.Tree))
     MIX(sizeof(bvh.Node))
     MIX(sizeof(bvh.Proxy))
-    MIX(sizeof(b3HullData))
-    MIX(sizeof(b3HullVertex))
-    MIX(sizeof(b3HullHalfEdge))
-    MIX(sizeof(b3HullFace))
-    MIX(sizeof(b3Plane))
-    MIX(sizeof(b3MeshData))
-    MIX(sizeof(b3MeshNode))
-    MIX(sizeof(b3MeshTriangle))
-    MIX(sizeof(b3HeightFieldData))
-    MIX(sizeof(b3CompoundData))
-    MIX(sizeof(b3CompoundCapsule))
-    MIX(sizeof(b3CompoundSphere))
-    MIX(B3_HULL_VERSION & 0xFFFFFFFFu)
-    MIX(B3_HULL_VERSION >> 32)
-    MIX(B3_MESH_VERSION & 0xFFFFFFFFu)
-    MIX(B3_MESH_VERSION >> 32)
-    MIX(B3_HEIGHT_FIELD_VERSION & 0xFFFFFFFFu)
-    MIX(B3_HEIGHT_FIELD_VERSION >> 32)
-    MIX(B3_COMPOUND_VERSION & 0xFFFFFFFFu)
-    MIX(B3_COMPOUND_VERSION >> 32)
+    MIX(sizeof(collision.HullData))
+    MIX(sizeof(collision.HullVertex))
+    MIX(sizeof(collision.HullHalfEdge))
+    MIX(sizeof(collision.HullFace))
+    MIX(sizeof(collision.Plane))
+    MIX(sizeof(collision.MeshData))
+    MIX(sizeof(collision.MeshNode))
+    MIX(sizeof(collision.MeshTriangle))
+    MIX(sizeof(collision.HeightFieldData))
+    MIX(sizeof(collision.CompoundData))
+    MIX(sizeof(collision.CompoundCapsule))
+    MIX(sizeof(collision.CompoundSphere))
+    MIX(collision.HULL_VERSION & 0xFFFFFFFFu)
+    MIX(collision.HULL_VERSION >> 32)
+    MIX(collision.MESH_VERSION & 0xFFFFFFFFu)
+    MIX(collision.MESH_VERSION >> 32)
+    MIX(collision.HEIGHT_FIELD_VERSION & 0xFFFFFFFFu)
+    MIX(collision.HEIGHT_FIELD_VERSION >> 32)
+    MIX(collision.COMPOUND_VERSION & 0xFFFFFFFFu)
+    MIX(collision.COMPOUND_VERSION >> 32)
     MIX(sizeof(b3SetItem))
     MIX(sizeof(b3IdPool))
-    MIX(sizeof(b3SurfaceMaterial))
+    MIX(sizeof(collision.SurfaceMaterial))
     MIX(sizeof(b3ContactSpec))
     MIX(sizeof(b3TriangleCache))
     MIX(B3_GRAPH_COLOR_COUNT)
@@ -223,7 +225,7 @@ static void des_bit_set(b3SnapReader *r, b3BitSet *bs) {
         return;
     }
     uint32_t blockCapacity = blockCount > 0 ? blockCount : 1;
-    bs.bits = (uint64_t *)b3Alloc(blockCapacity * sizeof(uint64_t));
+    bs.bits = (uint64_t *)counted.alloc_bytes(blockCapacity * sizeof(uint64_t));
     memset(bs.bits, 0, blockCapacity * sizeof(uint64_t));
     bs.blockCapacity = blockCapacity;
     bs.blockCount = blockCount;
@@ -254,7 +256,7 @@ static void des_hash_set(b3SnapReader *r, b3HashSet *hs) {
         return;
     }
     if (cap > 0) {
-        hs.items = (b3SetItem *)b3Alloc(cap * sizeof(b3SetItem));
+        hs.items = (b3SetItem *)counted.alloc_bytes(cap * sizeof(b3SetItem));
         hs.capacity = cap;
         hs.count = cnt;
         snap_r_bytes(r, hs.items, (int)(cap * sizeof(b3SetItem)));
@@ -382,7 +384,7 @@ static void des_names(b3SnapReader *r, b3NameCache *cache) {
             r.ok = false;
             return;
         }
-        char *name = b3Alloc(length + 1);
+        char *name = counted.alloc_bytes(length + 1);
         snap_r_bytes(r, name, length);
         name[length] = 0;
         b3LoadName(cache, hash, name, length);
@@ -498,43 +500,43 @@ static void ser_shapes(b3RecBuffer *buf, b3World *world, b3Recording *rec) {
         // already rode along inline in the struct image, so write a zero length for it.
         const b3Shape *src = world.shapes.data + i;
         if (src.materials != NULL) {
-            snap_w_i32(buf, src.materialCount);
-            snap_w_bytes(buf, src.materials, src.materialCount * (int)sizeof(b3SurfaceMaterial));
+            snap_w_i32(buf, src.material_count);
+            snap_w_bytes(buf, src.materials, src.material_count * (int)sizeof(collision.SurfaceMaterial));
         } else {
             snap_w_i32(buf, 0);
         }
 
         // Geometry
         switch (src.type) {
-            case b3_sphereShape:
-                snap_w_i32(buf, (int)b3_sphereShape);
-                snap_w_bytes(buf, &src.sphere, sizeof(b3Sphere));
+            case collision.SPHERE_SHAPE:
+                snap_w_i32(buf, (int)collision.SPHERE_SHAPE);
+                snap_w_bytes(buf, &src.sphere, sizeof(collision.Sphere));
                 break;
-            case b3_capsuleShape:
-                snap_w_i32(buf, (int)b3_capsuleShape);
-                snap_w_bytes(buf, &src.capsule, sizeof(b3Capsule));
+            case collision.CAPSULE_SHAPE:
+                snap_w_i32(buf, (int)collision.CAPSULE_SHAPE);
+                snap_w_bytes(buf, &src.capsule, sizeof(collision.Capsule));
                 break;
-            case b3_hullShape: {
-                snap_w_i32(buf, (int)b3_hullShape);
+            case collision.HULL_SHAPE: {
+                snap_w_i32(buf, (int)collision.HULL_SHAPE);
                 uint32_t gid = b3RecInternHull(rec, src.hull);
                 snap_w_u32(buf, gid);
                 break;
             }
-            case b3_meshShape: {
-                snap_w_i32(buf, (int)b3_meshShape);
+            case collision.MESH_SHAPE: {
+                snap_w_i32(buf, (int)collision.MESH_SHAPE);
                 uint32_t gid = b3RecInternMesh(rec, src.mesh.data);
                 snap_w_u32(buf, gid);
                 snap_w_bytes(buf, &src.mesh.scale, sizeof(vec.vec3));
                 break;
             }
-            case b3_heightShape: {
-                snap_w_i32(buf, (int)b3_heightShape);
+            case collision.HEIGHT_SHAPE: {
+                snap_w_i32(buf, (int)collision.HEIGHT_SHAPE);
                 uint32_t gid = b3RecInternHeightField(rec, src.heightField);
                 snap_w_u32(buf, gid);
                 break;
             }
-            case b3_compoundShape: {
-                snap_w_i32(buf, (int)b3_compoundShape);
+            case collision.COMPOUND_SHAPE: {
+                snap_w_i32(buf, (int)collision.COMPOUND_SHAPE);
                 uint32_t gid = b3RecInternCompound(rec, src.compound);
                 snap_w_u32(buf, gid);
                 break;
@@ -568,8 +570,8 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
     void **savedUserShape = NULL;
     uint16_t *savedGeneration = NULL;
     if (oldShapeCount > 0) {
-        savedUserShape = (void **)b3Alloc((size_t)oldShapeCount * sizeof(void *));
-        savedGeneration = (uint16_t *)b3Alloc((size_t)oldShapeCount * sizeof(uint16_t));
+        savedUserShape = (void **)counted.alloc_bytes((size_t)oldShapeCount * sizeof(void *));
+        savedGeneration = (uint16_t *)counted.alloc_bytes((size_t)oldShapeCount * sizeof(uint16_t));
         for (int i = 0; i < oldShapeCount; ++i) {
             b3Shape *old = world.shapes.data + i;
             bool oldLive = (old.id == i);
@@ -619,13 +621,13 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
         // Owned material array (written before geoKind in serializer). A zero length means the single
         // material is already inline in the restored struct image, so leave materialCount as restored.
         if (matCount > 0) {
-            if (snap_check_count(r, matCount, (int)sizeof(b3SurfaceMaterial), (int)sizeof(b3SurfaceMaterial)) == false) {
+            if (snap_check_count(r, matCount, (int)sizeof(collision.SurfaceMaterial), (int)sizeof(collision.SurfaceMaterial)) == false) {
                 r.ok = false;
                 break;
             }
-            dst.materialCount = matCount;
-            dst.materials = (b3SurfaceMaterial *)b3Alloc((size_t)matCount * sizeof(b3SurfaceMaterial));
-            snap_r_bytes(r, dst.materials, matCount * (int)sizeof(b3SurfaceMaterial));
+            dst.material_count = matCount;
+            dst.materials = (collision.SurfaceMaterial *)counted.alloc_bytes((size_t)matCount * sizeof(collision.SurfaceMaterial));
+            snap_r_bytes(r, dst.materials, matCount * (int)sizeof(collision.SurfaceMaterial));
         } else {
             dst.materials = NULL;
         }
@@ -633,14 +635,14 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
         int geoKind = snap_r_i32(r);
 
         // Geometry
-        switch ((b3ShapeType)geoKind) {
-            case b3_sphereShape:
-                snap_r_bytes(r, &dst.sphere, sizeof(b3Sphere));
+        switch ((collision.ShapeType)geoKind) {
+            case collision.SPHERE_SHAPE:
+                snap_r_bytes(r, &dst.sphere, sizeof(collision.Sphere));
                 break;
-            case b3_capsuleShape:
-                snap_r_bytes(r, &dst.capsule, sizeof(b3Capsule));
+            case collision.CAPSULE_SHAPE:
+                snap_r_bytes(r, &dst.capsule, sizeof(collision.Capsule));
                 break;
-            case b3_hullShape: {
+            case collision.HULL_SHAPE: {
                 uint32_t gid = snap_r_u32(r);
                 if (!r.ok) {
                     break;
@@ -651,10 +653,10 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                     break;
                 }
                 // Hull is cloned into the world DB; pass raw bytes directly
-                dst.hull = b3AddHullToDatabase(world, (const b3HullData *)slot.bytes);
+                dst.hull = b3AddHullToDatabase(world, (const collision.HullData *)slot.bytes);
                 break;
             }
-            case b3_meshShape: {
+            case collision.MESH_SHAPE: {
                 uint32_t gid = snap_r_u32(r);
                 vec.vec3 scale;
                 snap_r_bytes(r, &scale, sizeof(vec.vec3));
@@ -667,11 +669,11 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                     break;
                 }
                 // Mesh is a self-contained blob used by reference; point straight at the pristine bytes.
-                dst.mesh.data = (const b3MeshData *)slot.bytes;
+                dst.mesh.data = (const collision.MeshData *)slot.bytes;
                 dst.mesh.scale = scale;
                 break;
             }
-            case b3_heightShape: {
+            case collision.HEIGHT_SHAPE: {
                 uint32_t gid = snap_r_u32(r);
                 if (!r.ok) {
                     break;
@@ -682,10 +684,10 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                     break;
                 }
                 // Self-contained blob used by reference; point straight at the pristine bytes.
-                dst.heightField = (const b3HeightFieldData *)slot.bytes;
+                dst.heightField = (const collision.HeightFieldData *)slot.bytes;
                 break;
             }
-            case b3_compoundShape: {
+            case collision.COMPOUND_SHAPE: {
                 uint32_t gid = snap_r_u32(r);
                 if (!r.ok) {
                     break;
@@ -695,7 +697,7 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                     r.ok = false;
                     break;
                 }
-                dst.compound = (const b3CompoundData *)slot.bytes;
+                dst.compound = (const collision.CompoundData *)slot.bytes;
                 break;
             }
             default:
@@ -714,13 +716,13 @@ static void des_shapes(b3SnapReader *r, b3World *world, b3RecReader *rdr) {
                 world.destroyDebugShape(savedUserShape[i], world.userDebugShapeContext);
             }
         }
-        b3Free(savedUserShape, (size_t)oldShapeCount * sizeof(void *));
-        b3Free(savedGeneration, (size_t)oldShapeCount * sizeof(uint16_t));
+        counted.free_bytes(savedUserShape, (size_t)oldShapeCount * sizeof(void *));
+        counted.free_bytes(savedGeneration, (size_t)oldShapeCount * sizeof(uint16_t));
     }
 }
 
 // Contact serialization. b3Contact is not fully POD:
-// - manifolds: heap array of b3Manifold, allocated via b3AllocateManifolds
+// - manifolds: heap array of collision.Manifold, allocated via b3AllocateManifolds
 // - meshContact.triangleCache: heap b3Array, active when b3_simMeshContact flag is set
 // Serialize: raw struct (with nulled manifolds/triangleCache), then manifolds, then triangleCache.
 static void ser_contacts(b3RecBuffer *buf, b3World *world) {
@@ -751,7 +753,7 @@ static void ser_contacts(b3RecBuffer *buf, b3World *world) {
         // Manifolds
         snap_w_i32(buf, cv.manifoldCount);
         if (cv.manifoldCount > 0 && cv.manifolds != NULL) {
-            snap_w_bytes(buf, cv.manifolds, cv.manifoldCount * (int)sizeof(b3Manifold));
+            snap_w_bytes(buf, cv.manifolds, cv.manifoldCount * (int)sizeof(collision.Manifold));
         }
 
         // Mesh triangleCache
@@ -798,14 +800,14 @@ static void des_contacts(b3SnapReader *r, b3World *world) {
         }
 
         if (isLive && manifoldCount > 0) {
-            if (manifoldCount > B3_MAX_MANIFOLDS ||
-                 snap_check_count(r, manifoldCount, (int)sizeof(b3Manifold), (int)sizeof(b3Manifold)) == false) {
+            if (manifoldCount > collision.MAX_MANIFOLDS ||
+                 snap_check_count(r, manifoldCount, (int)sizeof(collision.Manifold), (int)sizeof(collision.Manifold)) == false) {
                 r.ok = false;
                 break;
             }
             dst.manifolds = b3AllocateManifolds(world, manifoldCount);
             dst.manifoldCount = manifoldCount;
-            snap_r_bytes(r, dst.manifolds, manifoldCount * (int)sizeof(b3Manifold));
+            snap_r_bytes(r, dst.manifolds, manifoldCount * (int)sizeof(collision.Manifold));
         } else {
             dst.manifolds = NULL;
             dst.manifoldCount = 0;
@@ -841,12 +843,12 @@ static void free_live_sim_elements(b3World *world) {
         // A single material lives inline (materials == NULL). Multi material meshes and compounds own
         // the array, so free it exactly as b3DestroyShapeAllocations does.
         if (s.materials != NULL) {
-            b3Free(s.materials, (size_t)s.materialCount * sizeof(b3SurfaceMaterial));
+            counted.free_bytes(s.materials, (size_t)s.material_count * sizeof(collision.SurfaceMaterial));
             s.materials = NULL;
-            s.materialCount = 0;
+            s.material_count = 0;
         }
         // Hull is ref-counted in the world DB; release before overwrite so re-adding is ref-neutral.
-        if (s.type == b3_hullShape && s.hull != NULL) {
+        if (s.type == collision.HULL_SHAPE && s.hull != NULL) {
             b3RemoveHullFromDatabase(world, s.hull);
             s.hull = NULL;
         }

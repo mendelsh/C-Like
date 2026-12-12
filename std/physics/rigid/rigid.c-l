@@ -1,8 +1,10 @@
 // std/physics/rigid: rigid bodies in 3D (float): shapes that collide,
 // stack, rest, slide, roll and bounce. The engine is Box3D (Erin Catto's,
-// MIT: LICENSE; src/ and box3d/, unchanged: SOURCE.md says which and how
-// it's built); this module is c-like's way into it, at no cost: each call
-// is Box3D's own (nothing copied, nothing kept twice).
+// MIT: LICENSE), in c-like (SOURCE.md says which files and how); its
+// general parts are std/physics/space (boxes, the tree) and
+// std/physics/collision (shapes, casts, contact manifolds). This module's
+// rigid.World is c-like's way into it, at no cost: each call is Box3D's
+// own (nothing copied, nothing kept twice).
 //
 //     #import std/physics/rigid
 //
@@ -40,6 +42,8 @@
 #import std/list
 #import std/math
 #import std/thread
+#import std/physics/collision/counted
+#import std/physics/collision
 // MSVC: fopen and fscanf, not fopen_s and fscanf_s (the height field's and
 // the recording's files; the same for numbers and bytes). Once, here, before
 // the first #include: clc moves it to the top of the C, before any system
@@ -151,10 +155,10 @@ uint32_t add(World *w, Body b) {
     sd.baseMaterial.friction = b.friction;
     sd.baseMaterial.restitution = b.restitution;
     if (b.shape.kind == SPHERE) {
-        b3Sphere s = {{0, 0, 0}, b.shape.radius};
+        collision.Sphere s = {{0, 0, 0}, b.shape.radius};
         b.shape_id = b3CreateSphereShape(b.id, &sd, &s);
     } else {
-        b3BoxHull h = b3MakeBoxHull(b.shape.half.x, b.shape.half.y, b.shape.half.z);
+        collision.BoxHull h = collision.make_box_hull(b.shape.half.x, b.shape.half.y, b.shape.half.z);
         b.shape_id = b3CreateHullShape(b.id, &sd, &h.base);
     }
     w.bodies.push(b);

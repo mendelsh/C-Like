@@ -8,6 +8,8 @@
 #import c
 #import std/vec
 #import std/math
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 void b3WheelJoint_EnableSuspension(b3JointId jointId, bool enableSpring) {
@@ -27,7 +29,7 @@ bool b3WheelJoint_IsSuspensionEnabled(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSuspensionHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(b3IsValidFloat(hertz));
+    B3_CHECK_INPUT(collision.is_valid_float(hertz));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetSuspensionHertz, jointId, hertz);
@@ -41,7 +43,7 @@ float b3WheelJoint_GetSuspensionHertz(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSuspensionDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(b3IsValidFloat(dampingRatio));
+    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetSuspensionDampingRatio, jointId, dampingRatio);
@@ -81,8 +83,8 @@ float b3WheelJoint_GetUpperSuspensionLimit(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSuspensionLimits(b3JointId jointId, float lower, float upper) {
-    B3_CHECK_INPUT(b3IsValidFloat(lower));
-    B3_CHECK_INPUT(b3IsValidFloat(upper));
+    B3_CHECK_INPUT(collision.is_valid_float(lower));
+    B3_CHECK_INPUT(collision.is_valid_float(upper));
     B3_CHECK_INPUT(lower <= upper);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -112,7 +114,7 @@ bool b3WheelJoint_IsSpinMotorEnabled(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSpinMotorSpeed(b3JointId jointId, float motorSpeed) {
-    B3_CHECK_INPUT(b3IsValidFloat(motorSpeed));
+    B3_CHECK_INPUT(collision.is_valid_float(motorSpeed));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetSpinMotorSpeed, jointId, motorSpeed);
@@ -126,7 +128,7 @@ float b3WheelJoint_GetSpinMotorSpeed(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetMaxSpinTorque(b3JointId jointId, float torque) {
-    B3_CHECK_INPUT(b3IsValidFloat(torque));
+    B3_CHECK_INPUT(collision.is_valid_float(torque));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetMaxSpinTorque, jointId, torque);
@@ -144,7 +146,7 @@ void b3WheelJoint_EnableSteering(b3JointId jointId, bool flag) {
     B3_REC(world, WheelJointEnableSteering, jointId, flag);
     b3JointSim *joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
     if (joint.wheelJoint.enableSteering != flag) {
-        joint.wheelJoint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.wheelJoint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
         joint.wheelJoint.steeringSpringImpulse = 0.0f;
         joint.wheelJoint.lowerSteeringImpulse = 0.0f;
         joint.wheelJoint.upperSteeringImpulse = 0.0f;
@@ -158,7 +160,7 @@ bool b3WheelJoint_IsSteeringEnabled(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSteeringHertz(b3JointId jointId, float hertz) {
-    B3_CHECK_INPUT(b3IsValidFloat(hertz));
+    B3_CHECK_INPUT(collision.is_valid_float(hertz));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetSteeringHertz, jointId, hertz);
@@ -172,7 +174,7 @@ float b3WheelJoint_GetSteeringHertz(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSteeringDampingRatio(b3JointId jointId, float dampingRatio) {
-    B3_CHECK_INPUT(b3IsValidFloat(dampingRatio));
+    B3_CHECK_INPUT(collision.is_valid_float(dampingRatio));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetSteeringDampingRatio, jointId, dampingRatio);
@@ -186,7 +188,7 @@ float b3WheelJoint_GetSteeringDampingRatio(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetMaxSteeringTorque(b3JointId jointId, float maxTorque) {
-    B3_CHECK_INPUT(b3IsValidFloat(maxTorque));
+    B3_CHECK_INPUT(collision.is_valid_float(maxTorque));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetMaxSteeringTorque, jointId, maxTorque);
@@ -226,8 +228,8 @@ float b3WheelJoint_GetUpperSteeringLimit(b3JointId jointId) {
 }
 
 void b3WheelJoint_SetSteeringLimits(b3JointId jointId, float lowerRadians, float upperRadians) {
-    B3_CHECK_INPUT(b3IsValidFloat(lowerRadians));
-    B3_CHECK_INPUT(b3IsValidFloat(upperRadians));
+    B3_CHECK_INPUT(collision.is_valid_float(lowerRadians));
+    B3_CHECK_INPUT(collision.is_valid_float(upperRadians));
     B3_CHECK_INPUT(lowerRadians <= upperRadians);
 
     b3World *world = b3GetWorld(jointId.world0);
@@ -238,7 +240,7 @@ void b3WheelJoint_SetSteeringLimits(b3JointId jointId, float lowerRadians, float
 }
 
 void b3WheelJoint_SetTargetSteeringAngle(b3JointId jointId, float radians) {
-    B3_CHECK_INPUT(b3IsValidFloat(radians));
+    B3_CHECK_INPUT(collision.is_valid_float(radians));
 
     b3World *world = b3GetWorld(jointId.world0);
     B3_REC(world, WheelJointSetTargetSteeringAngle, jointId, radians);
@@ -319,7 +321,7 @@ float b3WheelJoint_GetSteeringAngle(b3JointId jointId) {
     float cs = matrixB[2] @ matrixA[2];
     float ss = -(matrixB[2] @ matrixA[1]);
 
-    return b3Atan2(ss, cs);
+    return collision.atan2(ss, cs);
 }
 
 float b3WheelJoint_GetSteeringTorque(b3JointId jointId) {
@@ -378,12 +380,12 @@ vec.vec3 b3GetWheelJointTorque(b3World *world, b3JointSim *base) {
 
         vec.vec3 perpAxis = vec.cross(spinAxis, matrixA[0]);
         float steeringImpulse = joint.steeringSpringImpulse + joint.lowerSteeringImpulse - joint.upperSteeringImpulse;
-        impulse = b3Blend3(joint.angularImpulse.x, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
+        impulse = collision.blend3(joint.angularImpulse.x, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
     } else {
         vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
         vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
         vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
-        impulse = b3Blend3(joint.angularImpulse.x, perpAxisX, joint.angularImpulse.y, perpAxisY, joint.spinImpulse,
+        impulse = collision.blend3(joint.angularImpulse.x, perpAxisX, joint.angularImpulse.y, perpAxisY, joint.spinImpulse,
                             spinAxis);
     }
 
@@ -420,18 +422,18 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
     base.invIB = bodySimB.invInertiaWorld;
 
     vec.mat3 invInertiaSum = base.invIA + base.invIB;
-    base.fixedRotation = b3Det(invInertiaSum) < 1000.0f * FLT_MIN;
+    base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
 
     b3WheelJoint *joint = &base.wheelJoint;
 
-    joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
-    joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
+    joint.index_a = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
+    joint.index_b = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
     joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.localCenter);
+    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
     joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.localCenter);
+    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
 
     // Compute the initial center delta. Incremental position updates are relative to this.
     joint.deltaCenter = b3SubPos(bodySimB.center, bodySimA.center);
@@ -478,8 +480,8 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
     }
 
     if (context.enableWarmStarting == false) {
-        joint.linearImpulse = (b3Vec2){ 0.0f, 0.0f };
-        joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.linearImpulse = (collision.Vec2){ 0.0f, 0.0f };
+        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
         joint.spinImpulse = 0.0f;
         joint.suspensionSpringImpulse = 0.0f;
         joint.lowerSuspensionImpulse = 0.0f;
@@ -488,7 +490,7 @@ void b3PrepareWheelJoint(b3JointSim *base, b3StepContext *context) {
         joint.lowerSteeringImpulse = 0.0f;
         joint.upperSteeringImpulse = 0.0f;
     } else if (base.fixedRotation) {
-        joint.angularImpulse = (b3Vec2){ 0.0f, 0.0f };
+        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
         joint.spinImpulse = 0.0f;
         joint.steeringSpringImpulse = 0.0f;
         joint.lowerSteeringImpulse = 0.0f;
@@ -509,8 +511,8 @@ void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
 
     b3WheelJoint *joint = &base.wheelJoint;
 
-    b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
-    b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
     vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
@@ -541,9 +543,9 @@ void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
     float angularImpulseX = joint.angularImpulse.x;
     float angularImpulseY = joint.angularImpulse.y;
 
-    vec.vec3 linearImpulse = b3Blend3(suspensionImpulse, matrixA[0], linearImpulseY, matrixA[1], linearImpulseZ, matrixA[2]);
-    vec.vec3 angularImpulseA = b3Blend3(suspensionImpulse, sAx, linearImpulseY, sAy, linearImpulseZ, sAz);
-    vec.vec3 angularImpulseB = b3Blend3(suspensionImpulse, sBx, linearImpulseY, sBy, linearImpulseZ, sBz);
+    vec.vec3 linearImpulse = collision.blend3(suspensionImpulse, matrixA[0], linearImpulseY, matrixA[1], linearImpulseZ, matrixA[2]);
+    vec.vec3 angularImpulseA = collision.blend3(suspensionImpulse, sAx, linearImpulseY, sAy, linearImpulseZ, sAz);
+    vec.vec3 angularImpulseB = collision.blend3(suspensionImpulse, sBx, linearImpulseY, sBy, linearImpulseZ, sBz);
     vec.vec3 angularImpulse;
 
     vec.vec3 spinAxis = matrixB[2];
@@ -559,13 +561,13 @@ void b3WarmStartWheelJoint(b3JointSim *base, b3StepContext *context) {
 
         vec.vec3 perpAxis = vec.cross(spinAxis, matrixA[0]);
         float steeringImpulse = joint.steeringSpringImpulse + joint.lowerSteeringImpulse - joint.upperSteeringImpulse;
-        angularImpulse = b3Blend3(angularImpulseX, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
+        angularImpulse = collision.blend3(angularImpulseX, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
     } else {
         vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
         vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
         vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
         angularImpulse =
-            b3Blend3(angularImpulseX, perpAxisX, angularImpulseY, perpAxisY, joint.spinImpulse, spinAxis);
+            collision.blend3(angularImpulseX, perpAxisX, angularImpulseY, perpAxisY, joint.spinImpulse, spinAxis);
     }
 
     if (stateA.flags & b3_dynamicFlag) {
@@ -592,8 +594,8 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
 
     b3WheelJoint *joint = &base.wheelJoint;
 
-    b3BodyState *stateA = joint.indexA == B3_NULL_INDEX ? &dummyState : context.states + joint.indexA;
-    b3BodyState *stateB = joint.indexB == B3_NULL_INDEX ? &dummyState : context.states + joint.indexB;
+    b3BodyState *stateA = joint.index_a == B3_NULL_INDEX ? &dummyState : context.states + joint.index_a;
+    b3BodyState *stateB = joint.index_b == B3_NULL_INDEX ? &dummyState : context.states + joint.index_b;
 
     vec.vec3 vA = stateA.linearVelocity;
     vec.vec3 wA = stateA.angularVelocity;
@@ -645,7 +647,7 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         float impulse = -joint.spinMass * cdot;
         float oldImpulse = joint.spinImpulse;
         float maxImpulse = context.h * joint.maxSpinTorque;
-        joint.spinImpulse = b3ClampFloat(joint.spinImpulse + impulse, -maxImpulse, maxImpulse);
+        joint.spinImpulse = collision.clamp_float(joint.spinImpulse + impulse, -maxImpulse, maxImpulse);
         impulse = joint.spinImpulse - oldImpulse;
 
         wA = wA - iA @ (impulse * spinAxis);
@@ -676,11 +678,11 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
 
     // steering
     if (joint.enableSteering && fixedRotation == false) {
-        float steeringAngle = b3Atan2(ss, cs);
+        float steeringAngle = collision.atan2(ss, cs);
 
         {
             // This is a real spring and should be applied even during relax
-            float cv = b3UnwindAngle(steeringAngle - joint.targetSteeringAngle);
+            float cv = collision.unwind_angle(steeringAngle - joint.targetSteeringAngle);
             float bias = joint.steeringSoftness.biasRate * cv;
             float massScale = joint.steeringSoftness.massScale;
             float impulseScale = joint.steeringSoftness.impulseScale;
@@ -689,7 +691,7 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             float oldImpulse = joint.steeringSpringImpulse;
             float impulse = -massScale * joint.steeringMass * (cdot + bias) - impulseScale * oldImpulse;
             float maxImpulse = context.h * joint.maxSteeringTorque;
-            joint.steeringSpringImpulse = b3ClampFloat(oldImpulse + impulse, -maxImpulse, maxImpulse);
+            joint.steeringSpringImpulse = collision.clamp_float(oldImpulse + impulse, -maxImpulse, maxImpulse);
             impulse = joint.steeringSpringImpulse - oldImpulse;
 
             wA = wA - iA @ (impulse * steeringAxis);
@@ -854,13 +856,13 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             wA = wA - deltaImpulse * (iA @ u);
             wB = wB + deltaImpulse * (iB @ u);
         } else {
-            b3Vec2 bias = { 0.0f, 0.0f };
+            collision.Vec2 bias = { 0.0f, 0.0f };
             float massScale = 1.0f;
             float impulseScale = 0.0f;
 
             if (useBias) {
-                b3Vec2 cv = { relQ.x, relQ.y };
-                bias = (b3Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
+                collision.Vec2 cv = { relQ.x, relQ.y };
+                bias = (collision.Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
                 massScale = base.constraintSoftness.massScale;
                 impulseScale = base.constraintSoftness.impulseScale;
             }
@@ -874,18 +876,18 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
             float kyy = perpAxisY @ (invInertiaSum @ perpAxisY);
             float kxy = perpAxisX @ (invInertiaSum @ perpAxisY);
 
-            b3Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
+            collision.Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
             vec.vec3 wRel = wB - wA;
-            b3Vec2 cdot = { wRel @ perpAxisX, wRel @ perpAxisY };
-            b3Vec2 oldImpulse = joint.angularImpulse;
-            b3Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
-            b3Vec2 sol = b3Solve2(k, cdotPlusBias);
-            b3Vec2 deltaImpulse = {
+            collision.Vec2 cdot = { wRel @ perpAxisX, wRel @ perpAxisY };
+            collision.Vec2 oldImpulse = joint.angularImpulse;
+            collision.Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
+            collision.Vec2 sol = collision.solve2(k, cdotPlusBias);
+            collision.Vec2 deltaImpulse = {
                 -massScale * sol.x - impulseScale * oldImpulse.x,
                 -massScale * sol.y - impulseScale * oldImpulse.y,
             };
-            joint.angularImpulse = (b3Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
+            joint.angularImpulse = (collision.Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
 
             vec.vec3 angularImpulse = deltaImpulse.x * perpAxisX + deltaImpulse.y * perpAxisY;
             wA = wA - iA @ angularImpulse;
@@ -898,18 +900,18 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         vec.vec3 perpY = matrixA[1];
         vec.vec3 perpZ = matrixA[2];
 
-        b3Vec2 bias = { 0.0f, 0.0f };
+        collision.Vec2 bias = { 0.0f, 0.0f };
         float massScale = 1.0f;
         float impulseScale = 0.0f;
         if (useBias) {
-            b3Vec2 cv = { perpY @ d, perpZ @ d };
-            bias = (b3Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
+            collision.Vec2 cv = { perpY @ d, perpZ @ d };
+            bias = (collision.Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
             massScale = base.constraintSoftness.massScale;
             impulseScale = base.constraintSoftness.impulseScale;
         }
 
         vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
-        b3Vec2 cdot = { perpY @ vRel, perpZ @ vRel };
+        collision.Vec2 cdot = { perpY @ vRel, perpZ @ vRel };
 
         //// K = [(1/m1 + 1/m2) * eye(2) - skew(r1) * invI1 * skew(r1) - skew(r2) * invI2 * skew(r2)]
         ///// Jx = [-perpX, -cross(d + rA, perpX), perpX, cross(rB, perpX)]
@@ -918,16 +920,16 @@ void b3SolveWheelJoint(b3JointSim *base, b3StepContext *context, bool useBias) {
         float kyz = sAy @ (iA @ sAz) + sBy @ (iB @ sBz);
         float kzz = mA + mB + sAz @ (iA @ sAz) + sBz @ (iB @ sBz);
 
-        b3Matrix2 k = { { kyy, kyz }, { kyz, kzz } };
+        collision.Matrix2 k = { { kyy, kyz }, { kyz, kzz } };
 
-        b3Vec2 oldImpulse = joint.linearImpulse;
-        b3Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
-        b3Vec2 sol = b3Solve2(k, cdotPlusBias);
-        b3Vec2 deltaImpulse = {
+        collision.Vec2 oldImpulse = joint.linearImpulse;
+        collision.Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
+        collision.Vec2 sol = collision.solve2(k, cdotPlusBias);
+        collision.Vec2 deltaImpulse = {
             -massScale * sol.x - impulseScale * oldImpulse.x,
             -massScale * sol.y - impulseScale * oldImpulse.y,
         };
-        joint.linearImpulse = (b3Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
+        joint.linearImpulse = (collision.Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
 
         vec.vec3 linearImpulse = deltaImpulse.x * perpY + deltaImpulse.y * perpZ;
 
@@ -1019,8 +1021,8 @@ void b3DrawWheelJoint(b3DebugDraw *draw, b3JointSim *base, b3WorldTransform tran
         float lower = joint.lowerSteeringLimit;
         float upper = joint.upperSteeringLimit;
 
-        b3CosSin cs = b3ComputeCosSin(lower);
-        b3CosSin delta = b3ComputeCosSin((upper - lower) / sliceCount);
+        collision.CosSin cs = collision.compute_cos_sin(lower);
+        collision.CosSin delta = collision.compute_cos_sin((upper - lower) / sliceCount);
         b3Pos vertex1 = b3TransformWorldPoint(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
 
         for (int index = 0; index < sliceCount; ++index) {

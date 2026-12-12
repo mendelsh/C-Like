@@ -1,0 +1,3120 @@
+// std/physics/collision: Box3D's mesh code (from its src/mesh.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+#import std/map
+
+// Dirk Gregorius contributed portions of this code
+
+
+
+// Node for a vertex linked list
+struct VertexNode {
+    int32_t vertex_index;
+    int next_node_index;
+};
+
+struct Primitive {
+    space.Box aabb;
+    vec.vec3 center;
+    int triangle_index;
+    int8_t bin_index[3];
+};
+
+DECLARE_ARRAY(VertexNode);
+DECLARE_ARRAY(MeshNode);
+DECLARE_ARRAY(MeshTriangle);
+// An array of vec3s (DECLARE_ARRAY_NATIVE's, written out: the macro
+// pastes the type's name into its own)
+struct Array_vec3 {
+    vec.vec3 *data;
+    int count;
+    int capacity;
+};
+DECLARE_ARRAY(Primitive);
+DECLARE_ARRAY_NATIVE(uint8_t);
+
+// Cell key -> the cell's first vertex node (std/map, in Box3D's memory)
+typedef [uint64_t, int, ALLOC = counted.Heap]map.Map VertexMap;
+
+#define BIN_COUNT 8
+#define DESIRED_TRIANGLES_PER_LEAF 4
+#define MESH_LEAF_NODE 3
+#define MAXIMUM_TRIANGLES_PER_LEAF 8
+#define MESH_STACK_SIZE 256
+
+static bool mesh_is_leaf(const MeshNode *node) {
+    return node.data.as_leaf.type == MESH_LEAF_NODE;
+}
+
+static MeshNode *get_mesh_nodes_write(MeshData *mesh) {
+    if (mesh.node_offset == 0) {
+        return NULL;
+    }
+
+    return (MeshNode *)((intptr_t)mesh + mesh.node_offset);
+}
+
+static MeshNode *get_left_child_write(MeshNode *node) {
+    // The left child follows its parent.
+    assert(!mesh_is_leaf(node));
+    return node + 1;
+}
+
+static const MeshNode *mesh_left_child(const MeshNode *node) {
+    // The left child follows its parent.
+    assert(!mesh_is_leaf(node));
+    return node + 1;
+}
+
+static MeshNode *get_right_child_write(MeshNode *node) {
+    // We store the offset of the right child relative to its parent
+    assert(!mesh_is_leaf(node));
+    return node + node.data.as_node.child_offset;
+}
+
+static const MeshNode *get_right_child(const MeshNode *node) {
+    // We store the offset of the right child relative to its parent
+    assert(!mesh_is_leaf(node));
+    return node + node.data.as_node.child_offset;
+}
+
+static const MeshNode *get_root(const MeshData *mesh) {
+    // The first node is the root
+    return get_mesh_nodes(mesh);
+}
+
+static MeshNode *get_root_write(MeshData *mesh) {
+    // The first node is the root
+    return get_mesh_nodes_write(mesh);
+}
+
+static MeshTriangle *get_mesh_triangles_write(MeshData *mesh) {
+    if (mesh.triangle_offset == 0) {
+        return NULL;
+    }
+
+    return (MeshTriangle *)((intptr_t)mesh + mesh.triangle_offset);
+}
+
+static vec.vec3 *get_mesh_vertices_write(MeshData *mesh) {
+    if (mesh.vertex_offset == 0) {
+        return NULL;
+    }
+
+    return (vec.vec3 *)((intptr_t)mesh + mesh.vertex_offset);
+}
+
+// static vec.vec3 get_vertex( MeshData& mesh, int vertex_index )
+//{
+//  assert( 0 <= vertex_index && vertex_index < mesh.vertex_count );
+//  vec.vec3* vertices = get_mesh_vertices( &mesh );
+//  return vertices[vertex_index];
+// }
+
+static uint8_t *get_mesh_material_indices_write(MeshData *mesh) {
+    if (mesh.material_offset == 0) {
+        return NULL;
+    }
+
+    return (uint8_t *)((intptr_t)mesh + mesh.material_offset);
+}
+
+static uint8_t *get_mesh_flags_write(MeshData *mesh) {
+    if (mesh.flags_offset == 0) {
+        return NULL;
+    }
+
+    return (uint8_t *)((intptr_t)mesh + mesh.flags_offset);
+}
+
+static int8_t *get_mesh_edge_angles_write(MeshData *mesh) {
+    if (mesh.edge_angle_offset == 0) {
+        return NULL;
+    }
+
+    return (int8_t *)((intptr_t)mesh + mesh.edge_angle_offset);
+}
+
+static uint8_t *get_mesh_vertex_flags_write(MeshData *mesh) {
+    if (mesh.vertex_flag_offset == 0) {
+        return NULL;
+    }
+
+    return (uint8_t *)((intptr_t)mesh + mesh.vertex_flag_offset);
+}
+
+static int mesh_node_height(const MeshNode *node) {
+    if (mesh_is_leaf(node)) {
+        return 0;
+    }
+
+    const MeshNode *left_child = mesh_left_child(node);
+    int left_height = mesh_node_height(left_child);
+    const MeshNode *right_child = get_right_child(node);
+    int right_height = mesh_node_height(right_child);
+
+    return 1 + math.max(left_height, right_height);
+}
+
+int get_height(const MeshData *mesh) {
+    const MeshNode *root = get_root(mesh);
+    if (root == NULL) {
+        return 0;
+    }
+
+    return mesh_node_height(root);
+}
+
+#if VALIDATION == 1
+static bool is_degenerate(vec.vec3 v1, vec.vec3 v2, vec.vec3 v3, float min_area) {
+    vec.vec3 normal = vec.cross(v2 - v1, v3 - v1);
+    float length_sq = vec.length_sq(normal);
+    return length_sq < min_area * min_area;
+}
+
+static bool is_non_degenerate(const MeshData *mesh, float min_area) {
+    const MeshTriangle *triangles = get_mesh_triangles(mesh);
+    const vec.vec3 *vertices = get_mesh_vertices(mesh);
+
+    // Check triangles
+    for (int index = 0; index < mesh.triangle_count; ++index) {
+        // Index range
+        MeshTriangle triangle = triangles[index];
+        if (triangle.index1 >= mesh.vertex_count) {
+            return false;
+        }
+
+        if (triangle.index2 >= mesh.vertex_count) {
+            return false;
+        }
+
+        if (triangle.index3 >= mesh.vertex_count) {
+            return false;
+        }
+
+        // Degenerate topology
+        if (triangle.index1 == triangle.index2) {
+            return false;
+        }
+        if (triangle.index1 == triangle.index3) {
+            return false;
+        }
+        if (triangle.index2 == triangle.index3) {
+            return false;
+        }
+
+        // Degenerate geometry
+        vec.vec3 vertex1 = vertices[triangle.index1];
+        vec.vec3 vertex2 = vertices[triangle.index2];
+        vec.vec3 vertex3 = vertices[triangle.index3];
+        if (is_degenerate(vertex1, vertex2, vertex3, min_area)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static inline space.Box get_node_aabb(const MeshNode *node) {
+    return (space.Box){
+        node.lo,
+        node.hi,
+    };
+}
+
+static bool is_consistent(const MeshData *mesh) {
+    const MeshTriangle *triangles = get_mesh_triangles(mesh);
+    const vec.vec3 *vertices = get_mesh_vertices(mesh);
+
+    // Check nodes
+    int count = 0;
+    const MeshNode *stack[64];
+    stack[count++] = get_root(mesh);
+
+    while (count > 0) {
+        const MeshNode *node = stack[--count];
+        space.Box node_bounds = get_node_aabb(node);
+
+        if (mesh_is_leaf(node) == false) {
+            const MeshNode *child1 = mesh_left_child(node);
+            space.Box bounds1 = get_node_aabb(child1);
+            const MeshNode *child2 = get_right_child(node);
+            space.Box bounds2 = get_node_aabb(child2);
+
+            if (space.contains(node_bounds, bounds1) == false) {
+                return false;
+            }
+
+            if (space.contains(node_bounds, bounds2) == false) {
+                return false;
+            }
+
+            stack[count++] = child2;
+            stack[count++] = child1;
+        } else {
+            space.Box triangle_bounds = EMPTY_BOX;
+            for (uint32_t index = 0; index < node.data.as_leaf.triangle_count; ++index) {
+                int triangle_index = node.triangle_offset + index;
+                assert(0 <= triangle_index && triangle_index < mesh.triangle_count);
+
+                MeshTriangle triangle = triangles[triangle_index];
+
+                space.Box vertex_bounds = EMPTY_BOX;
+                vertex_bounds = space.add_point(vertex_bounds, vertices[triangle.index1]);
+                vertex_bounds = space.add_point(vertex_bounds, vertices[triangle.index2]);
+                vertex_bounds = space.add_point(vertex_bounds, vertices[triangle.index3]);
+
+                triangle_bounds = space.merge(triangle_bounds, vertex_bounds);
+            }
+
+            if (!space.contains(node_bounds, triangle_bounds)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool is_valid_mesh(const MeshData *mesh_data) {
+    if (mesh_data == NULL) {
+        return false;
+    }
+
+    if (mesh_data.version != MESH_VERSION) {
+        return false;
+    }
+
+    if (mesh_data.byte_count < (int)sizeof(MeshData)) {
+        return false;
+    }
+
+    return is_consistent(mesh_data);
+}
+
+#else
+
+bool is_valid_mesh(const MeshData *mesh_data) {
+    if (mesh_data == NULL) {
+        return false;
+    }
+
+    if (mesh_data.version != MESH_VERSION) {
+        return false;
+    }
+
+    if (mesh_data.byte_count < (int)sizeof(MeshData)) {
+        return false;
+    }
+
+    return true;
+}
+
+#endif
+
+static inline vec.vec3 get_strided_vertex(const vec.vec3 *vertices, int index, size_t stride) {
+    return *(const vec.vec3 *)((const uint8_t *)vertices + index * stride);
+}
+
+struct SpatialHash {
+    Array_VertexNode nodes;
+    const vec.vec3 *vertices;
+    int vertex_count;
+    size_t stride;
+    VertexMap *vertex_map;
+    float cell_size;
+    float tolerance;
+};
+
+static void create_spatial_hash(SpatialHash *h, const vec.vec3 *vertices, int vertex_count, size_t stride,
+                                 float tolerance) {
+    h.vertices = vertices;
+    h.vertex_count = vertex_count;
+    h.stride = stride;
+    h.tolerance = tolerance;
+    h.cell_size = 2.0f * tolerance;
+    array_create_n(h.nodes, vertex_count);
+
+    h.vertex_map = map.create_map((size_t)vertex_count * 2);
+
+    assert(h.cell_size > 0.0f);
+}
+
+static void destroy_spatial_hash(SpatialHash *h) {
+    h.vertex_map.free();
+    array_destroy(h.nodes);
+}
+
+// Welding works by bucketing nearby vertices into identical keys in a hash table.
+// Bucketing is done manually with an array.
+static int32_t spatial_hash_find_duplicate(SpatialHash *h, int32_t current_index) {
+    assert(current_index < h.vertex_count);
+    size_t stride = h.stride;
+    vec.vec3 vertex = get_strided_vertex(h.vertices, current_index, stride);
+    float cell_size = h.cell_size;
+    float tolerance = h.tolerance;
+
+    // Get the grid coordinates for the current vertex
+    int32_t base_x = (int32_t)(floorf(vertex.x / cell_size));
+    int32_t base_y = (int32_t)(floorf(vertex.y / cell_size));
+    int32_t base_z = (int32_t)(floorf(vertex.z / cell_size));
+
+    // Check the current cell and all 26 neighboring cells (3x3x3 - 1)
+    for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dz = -1; dz <= 1; ++dz) {
+                int32_t x = base_x + dx;
+                int32_t y = base_y + dy;
+                int32_t z = base_z + dz;
+
+                // Compute hash for this neighboring cell (this is the key in the map)
+                uint64_t key = 0;
+                key ^= (uint64_t)(x) + 0x9e3779b9 + (key << 6) + (key >> 2);
+                key ^= (uint64_t)(y) + 0x9e3779b9 + (key << 6) + (key >> 2);
+                key ^= (uint64_t)(z) + 0x9e3779b9 + (key << 6) + (key >> 2);
+
+                int *head = h.vertex_map.get_ptr(&key);
+                if (head) {
+                    // Check all vertices in this key
+                    int node_index = *head;
+
+                    while (node_index != NULL_INDEX) {
+                        VertexNode node = h.nodes.data[node_index];
+
+                        int32_t existing_index = node.vertex_index;
+                        assert(existing_index < current_index);
+                        assert(existing_index < h.vertex_count);
+
+                        vec.vec3 other = get_strided_vertex(h.vertices, existing_index, stride);
+
+                        // IsEqual inlined: check if vertices are within tolerance
+                        if (fabsf(vertex.x - other.x) <= tolerance && fabsf(vertex.y - other.y) <= tolerance &&
+                             fabsf(vertex.z - other.z) <= tolerance) {
+                            // Found duplicate
+                            return existing_index;
+                        }
+
+                        node_index = node.next_node_index;
+                    }
+                }
+            }
+        }
+    }
+
+    // No duplicate found, add to hash table
+    uint64_t current_key = 0;
+    current_key ^= (uint64_t)(base_x) + 0x9e3779b9 + (current_key << 6) + (current_key >> 2);
+    current_key ^= (uint64_t)(base_y) + 0x9e3779b9 + (current_key << 6) + (current_key >> 2);
+    current_key ^= (uint64_t)(base_z) + 0x9e3779b9 + (current_key << 6) + (current_key >> 2);
+
+    int *head = h.vertex_map.get_ptr(&current_key);
+    if (head) {
+        int node_index = *head;
+
+        VertexNode node = {
+            .vertex_index = current_index,
+            .next_node_index = node_index,
+        };
+
+        *head = h.nodes.count;
+        array_push(h.nodes, node);
+    } else {
+        VertexNode node = {
+            .vertex_index = current_index,
+            .next_node_index = NULL_INDEX,
+        };
+
+        int first = h.nodes.count;
+        h.vertex_map.add(&current_key, &first);
+        array_push(h.nodes, node);
+    }
+
+    // Not welded
+    return NULL_INDEX;
+}
+
+struct WeldData {
+    const vec.vec3 *src_vertices;
+    const int32_t *src_indices;
+
+    vec.vec3 *dst_vertices;
+    int32_t *dst_indices;
+
+    int vertex_count;
+    int index_count;
+    size_t stride;
+};
+
+static int weld_vertices(WeldData *data, float tolerance) {
+    int vertex_count = data.vertex_count;
+    int unique_count = 0;
+    size_t stride = data.stride;
+
+    // Create spatial hash and find duplicates
+    SpatialHash spatial_hash;
+    create_spatial_hash(&spatial_hash, data.src_vertices, vertex_count, stride, tolerance);
+    Array_int vertex_mapping = {0};
+    array_resize(vertex_mapping, vertex_count);
+
+    for (int i = 0; i < vertex_count; ++i) {
+        int32_t duplicate_index = spatial_hash_find_duplicate(&spatial_hash, i);
+
+        if (duplicate_index == NULL_INDEX) {
+            // New unique vertex
+            vertex_mapping.data[i] = unique_count;
+            data.dst_vertices[unique_count] = get_strided_vertex(data.src_vertices, i, stride);
+            unique_count += 1;
+        } else {
+            // Found duplicate, map to existing vertex
+            vertex_mapping.data[i] = vertex_mapping.data[duplicate_index];
+        }
+    }
+
+    // Update indices to reference the new vertex array
+    int index_count = data.index_count;
+    for (int i = 0; i < index_count; ++i) {
+        int src_index = data.src_indices[i];
+        assert(0 <= src_index && src_index < vertex_count);
+        data.dst_indices[i] = vertex_mapping.data[src_index];
+    }
+
+    destroy_spatial_hash(&spatial_hash);
+    array_destroy(vertex_mapping);
+
+    return unique_count;
+}
+
+static inline void store_leaf(MeshNode *node, const space.Box *aabb, int triangle_count, int triangle_offset) {
+    node.data.as_leaf.type = MESH_LEAF_NODE;
+    node.data.as_leaf.triangle_count = triangle_count;
+    node.triangle_offset = triangle_offset;
+    node.lo = aabb.lo;
+    node.hi = aabb.hi;
+}
+
+
+_Static_assert(offsetof(Primitive, aabb.hi) == 3 * sizeof(float) &&
+                    offsetof(Primitive, center) == 6 * sizeof(float),
+                "primitive floats must be contiguous");
+
+static inline simd.f32x4 primitive_min_w4(simd.f32x4 a, simd.f32x4 b) {
+#if defined(simd.SSE2)
+    return simd.min(a, b);
+#else
+    return simd.blend(b, a, simd.lt(a, b));
+#endif
+}
+
+static inline simd.f32x4 primitive_max_w4(simd.f32x4 a, simd.f32x4 b) {
+#if defined(simd.SSE2)
+    return simd.max(a, b);
+#else
+    return simd.blend(b, a, simd.gt(a, b));
+#endif
+}
+
+static inline vec.vec3 primitive_lanes(simd.f32x4 v, int first) {
+    float lanes[4];
+    simd.store(lanes, v);
+    return (vec.vec3){ lanes[first], lanes[first + 1], lanes[first + 2] };
+}
+
+static space.Box primitive_bounds(const Primitive *primitives, int count) {
+    simd.f32x4 lower = simd.splat(FLT_MAX);
+    simd.f32x4 upper = simd.splat(-FLT_MAX);
+
+    for (int i = 0; i < count; ++i) {
+        const float *p = &primitives[i].aabb.lo.x;
+        lower = primitive_min_w4(lower, simd.load(p));
+        upper = primitive_max_w4(upper, simd.load(p + 2));
+    }
+
+    return (space.Box){ primitive_lanes(lower, 0), primitive_lanes(upper, 1) };
+}
+
+static space.Box primitive_center_bounds(const Primitive *primitives, int count) {
+    simd.f32x4 lower = simd.load(&primitives[0].aabb.lo.x + 5);
+    simd.f32x4 upper = lower;
+
+    for (int i = 1; i < count; ++i) {
+        simd.f32x4 center = simd.load(&primitives[i].aabb.lo.x + 5);
+        lower = primitive_min_w4(lower, center);
+        upper = primitive_max_w4(upper, center);
+    }
+
+    return (space.Box){ primitive_lanes(lower, 1), primitive_lanes(upper, 1) };
+}
+
+struct Bucket {
+    simd.f32x4 lower;
+    simd.f32x4 upper;
+    int count;
+};
+
+struct Split {
+    space.Box left_bounds;
+    space.Box right_bounds;
+    int axis;
+    int index;
+};
+
+static Split split_binned_sah(int count, Primitive *primitives) {
+    Split split;
+    split.axis = -1;
+    split.index = -1;
+
+    // Compute bounds of primitive centroids and choose split axis
+    space.Box bounds = primitive_center_bounds(primitives, count);
+    simd.f32x4 empty_lower = simd.splat(FLT_MAX);
+    simd.f32x4 empty_upper = simd.splat(-FLT_MAX);
+
+    // Compute costs for splitting after each bucket and keep track of best split
+    // This is a small O(n^2) loop. This can be further optimized, but it is already
+    // very fast and is kept for simplicity right now.
+    int best_bucket = -1;
+    float best_cost = FLT_MAX;
+
+    vec.vec3 extent = space.extents(bounds);
+    bool bin_axis[3];
+    float factors[3];
+    Bucket axis_buckets[3][BIN_COUNT];
+    for (int axis = 0; axis < 3; ++axis) {
+        bin_axis[axis] = get_by_index(extent, axis) >= LINEAR_SLOP;
+        factors[axis] = bin_axis[axis] ? BIN_COUNT * (1.0f - FLT_EPSILON) /
+                                            (get_by_index(bounds.hi, axis) - get_by_index(bounds.lo, axis))
+                                      : 0.0f;
+
+        for (int i = 0; i < BIN_COUNT; ++i) {
+            axis_buckets[axis][i].lower = empty_lower;
+            axis_buckets[axis][i].upper = empty_upper;
+            axis_buckets[axis][i].count = 0;
+        }
+    }
+
+    for (int i = 0; i < count; ++i) {
+        vec.vec3 center = primitives[i].center;
+        int index_x = (int)(factors[0] * (center.x - bounds.lo.x));
+        int index_y = (int)(factors[1] * (center.y - bounds.lo.y));
+        int index_z = (int)(factors[2] * (center.z - bounds.lo.z));
+        assert(0 <= index_x && index_x < BIN_COUNT);
+        assert(0 <= index_y && index_y < BIN_COUNT);
+        assert(0 <= index_z && index_z < BIN_COUNT);
+
+        primitives[i].bin_index[0] = (int8_t)index_x;
+        primitives[i].bin_index[1] = (int8_t)index_y;
+        primitives[i].bin_index[2] = (int8_t)index_z;
+
+        const float *p = &primitives[i].aabb.lo.x;
+        simd.f32x4 lower = simd.load(p);
+        simd.f32x4 upper = simd.load(p + 2);
+
+        Bucket *bucket_x = axis_buckets[0] + index_x;
+        bucket_x.count += 1;
+        bucket_x.lower = primitive_min_w4(bucket_x.lower, lower);
+        bucket_x.upper = primitive_max_w4(bucket_x.upper, upper);
+
+        Bucket *bucket_y = axis_buckets[1] + index_y;
+        bucket_y.count += 1;
+        bucket_y.lower = primitive_min_w4(bucket_y.lower, lower);
+        bucket_y.upper = primitive_max_w4(bucket_y.upper, upper);
+
+        Bucket *bucket_z = axis_buckets[2] + index_z;
+        bucket_z.count += 1;
+        bucket_z.lower = primitive_min_w4(bucket_z.lower, lower);
+        bucket_z.upper = primitive_max_w4(bucket_z.upper, upper);
+    }
+
+    for (int axis = 0; axis < 3; ++axis) {
+        if (bin_axis[axis] == false) {
+            continue;
+        }
+
+        Bucket *buckets = axis_buckets[axis];
+
+        // Evaluate splits
+        for (int i = 0; i < BIN_COUNT - 1; ++i) {
+            int left_count = 0;
+            simd.f32x4 left_lower = empty_lower;
+            simd.f32x4 left_upper = empty_upper;
+            for (int k = 0; k <= i; ++k) {
+                left_count += buckets[k].count;
+                left_lower = primitive_min_w4(left_lower, buckets[k].lower);
+                left_upper = primitive_max_w4(left_upper, buckets[k].upper);
+            }
+
+            int right_count = 0;
+            simd.f32x4 right_lower = empty_lower;
+            simd.f32x4 right_upper = empty_upper;
+            for (int k = i + 1; k < BIN_COUNT; ++k) {
+                right_count += buckets[k].count;
+                right_lower = primitive_min_w4(right_lower, buckets[k].lower);
+                right_upper = primitive_max_w4(right_upper, buckets[k].upper);
+            }
+
+            space.Box left_bounds = { primitive_lanes(left_lower, 0), primitive_lanes(left_upper, 1) };
+            space.Box right_bounds = { primitive_lanes(right_lower, 0), primitive_lanes(right_upper, 1) };
+
+            assert(left_count + right_count == count);
+            if (left_count > 0 && right_count > 0) {
+                float cost = left_count * space.area(left_bounds) + right_count * space.area(right_bounds);
+
+                if (cost < best_cost) {
+                    best_bucket = i;
+                    best_cost = cost;
+
+                    split.axis = axis;
+                    split.index = left_count;
+                    split.left_bounds = left_bounds;
+                    split.right_bounds = right_bounds;
+                }
+            }
+        }
+    }
+
+    // Partition
+    if (best_bucket >= 0) {
+        int axis = split.axis;
+
+        int split_index = 0;
+        for (int i = 0; i < count; ++i) {
+            int index = primitives[i].bin_index[axis];
+
+            if (index <= best_bucket) {
+                Primitive temp = primitives[i];
+                primitives[i] = primitives[split_index];
+                primitives[split_index] = temp;
+                split_index++;
+            }
+        }
+        assert(split_index == split.index);
+    }
+
+    return split;
+}
+
+static Split split_half(int count, Primitive *primitives) {
+    // Split in the middle
+    int split_index = count / 2;
+
+    space.Box left_bounds = primitive_bounds(primitives, split_index);
+    space.Box right_bounds = primitive_bounds(primitives + split_index, count - split_index);
+
+    space.Box bounds = space.merge(left_bounds, right_bounds);
+    int axis = major_axis(space.extents(bounds));
+
+    Split split;
+    split.axis = axis;
+    split.index = split_index;
+    split.left_bounds = left_bounds;
+    split.right_bounds = right_bounds;
+
+    return split;
+}
+
+static Split split_median(int count, Primitive *primitives) {
+    assert(count > 2);
+
+    space.Box center_bounds = primitive_center_bounds(primitives, count);
+    vec.vec3 lower_bound = center_bounds.lo;
+    vec.vec3 upper_bound = center_bounds.hi;
+
+    vec.vec3 d = upper_bound - lower_bound;
+    vec.vec3 cv = 0.5f * (lower_bound + upper_bound);
+
+    Split split = {0};
+    split.index = -1;
+
+    // Partition longest axis using the Hoare partition scheme
+    // https://en.wikipedia.org/wiki/Quicksort
+    // https://nicholasvadivelu.com/2021/01/11/array-partition/
+    int i1 = 0, i2 = count;
+    if (d.x >= d.y && d.x >= d.z) {
+        split.axis = 0;
+
+        float pivot = cv.x;
+
+        while (i1 < i2) {
+            while (i1 < i2 && primitives[i1].center.x < pivot) {
+                i1 += 1;
+            };
+
+            while (i1 < i2 && primitives[i2 - 1].center.x >= pivot) {
+                i2 -= 1;
+            };
+
+            if (i1 < i2) {
+                // Swap primitives
+                Primitive temp = primitives[i1];
+                primitives[i1] = primitives[i2 - 1];
+                primitives[i2 - 1] = temp;
+
+                i1 += 1;
+                i2 -= 1;
+            }
+        }
+    } else if (d.y >= d.z) {
+        split.axis = 1;
+
+        float pivot = cv.y;
+
+        while (i1 < i2) {
+            while (i1 < i2 && primitives[i1].center.y < pivot) {
+                i1 += 1;
+            };
+
+            while (i1 < i2 && primitives[i2 - 1].center.y >= pivot) {
+                i2 -= 1;
+            };
+
+            if (i1 < i2) {
+                // Swap primitives
+                Primitive temp = primitives[i1];
+                primitives[i1] = primitives[i2 - 1];
+                primitives[i2 - 1] = temp;
+
+                i1 += 1;
+                i2 -= 1;
+            }
+        }
+    } else {
+        split.axis = 2;
+
+        float pivot = cv.z;
+
+        while (i1 < i2) {
+            while (i1 < i2 && primitives[i1].center.z < pivot) {
+                i1 += 1;
+            };
+
+            while (i1 < i2 && primitives[i2 - 1].center.z >= pivot) {
+                i2 -= 1;
+            };
+
+            if (i1 < i2) {
+                // Swap primitives
+                Primitive temp = primitives[i1];
+                primitives[i1] = primitives[i2 - 1];
+                primitives[i2 - 1] = temp;
+
+                i1 += 1;
+                i2 -= 1;
+            }
+        }
+    }
+    assert(i1 == i2);
+    assert(0 <= i1 && i1 < count);
+
+    if (i1 == 0 || i1 == count - 1) {
+        // failed to split
+        i1 = count / 2;
+    }
+
+    split.index = i1;
+    split.left_bounds = primitive_bounds(primitives, i1);
+    split.right_bounds = primitive_bounds(primitives + i1, count - i1);
+    return split;
+}
+
+#if VALIDATION == 1
+
+static bool validate_split(int count, Primitive *primitives, const Split *split) {
+    if (split.axis < 0) {
+        return false;
+    }
+
+    for (int i = 0; i < split.index; ++i) {
+        if (!space.contains(split.left_bounds, primitives[i].aabb)) {
+            return false;
+        }
+    }
+
+    for (int i = split.index; i < count; ++i) {
+        if (!space.contains(split.right_bounds, primitives[i].aabb)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+#endif
+
+static int build_recursive(Array_MeshNode * nodes, int count, Primitive *primitives, Primitive *base,
+                             bool use_median_split, int *height) {
+    if (count > DESIRED_TRIANGLES_PER_LEAF) {
+        // Try to split the input set using the SAH
+        Split split;
+        if (use_median_split) {
+            split = split_median(count, primitives);
+        } else {
+            split = split_binned_sah(count, primitives);
+        }
+
+        if (split.axis < 0) {
+            if (count > MAXIMUM_TRIANGLES_PER_LEAF) {
+                // Re-split. This is a less optimal split and can create more false positives!
+                split = split_half(count, primitives);
+            } else {
+                space.Box bounds = primitive_bounds(primitives, count);
+
+                // We have only a few triangles left. Create a leaf.
+                int index = array_add_index(*nodes);
+                store_leaf(&nodes.data[index], &bounds, count, (int)(primitives - base));
+
+                return index;
+            }
+        }
+        VALIDATE(validate_split(count, primitives, &split));
+
+        // Allocate node and recurse
+        int index = array_add_index(*nodes);
+        int height_left = 0, height_right = 0;
+        int left_index = build_recursive(nodes, split.index, primitives, base, use_median_split, &height_left);
+        int right_index = build_recursive(nodes, count - split.index, primitives + split.index, base, use_median_split,
+                                           &height_right);
+
+        *height = math.max(height_left, height_right) + 1;
+
+        (void)left_index;
+        assert(left_index - index == 1 && right_index - index > 1);
+
+        space.Box aabb = space.merge(split.left_bounds, split.right_bounds);
+        MeshNode *node = array_get(*nodes, index);
+        node.data.as_node.axis = split.axis;
+        node.data.as_node.child_offset = right_index - index;
+        node.lo = aabb.lo;
+        node.hi = aabb.hi;
+
+        // Zero so mesh->hash is deterministic
+        node.triangle_offset = 0;
+
+        return index;
+    }
+
+    space.Box aabb = primitive_bounds(primitives, count);
+
+    int index = array_add_index(*nodes);
+    store_leaf(&nodes.data[index], &aabb, count, (int)(primitives - base));
+
+    *height = 1;
+
+    return index;
+}
+
+static bool sort_mesh_triangles(MeshData *mesh) {
+    MeshTriangle *triangles = get_mesh_triangles_write(mesh);
+    uint8_t *material_indices = get_mesh_material_indices_write(mesh);
+
+    // Sort triangles in depth-first-order
+    int offset = 0;
+    Array_MeshTriangle temp_triangles;
+    array_create_n(temp_triangles, mesh.triangle_count);
+
+    Array_uint8_t temp_material_indices;
+    array_create_n(temp_material_indices, mesh.triangle_count);
+
+    int count = 0;
+    MeshNode *stack[MESH_STACK_SIZE];
+    stack[count++] = get_root_write(mesh);
+
+    while (count > 0) {
+        MeshNode *node = stack[--count];
+
+        if (mesh_is_leaf(node) == false) {
+            if (count >= MESH_STACK_SIZE - 2) {
+                return false;
+            }
+
+            stack[count++] = get_right_child_write(node);
+            stack[count++] = get_left_child_write(node);
+        } else {
+            int triangle_count = node.data.as_leaf.triangle_count;
+            int triangle_offset = node.triangle_offset;
+
+            for (int triangle = 0; triangle < triangle_count; ++triangle) {
+                int index = triangle_offset + triangle;
+                array_push(temp_triangles, triangles[index]);
+                array_push(temp_material_indices, material_indices[index]);
+            }
+
+            node.triangle_offset = offset;
+            offset += triangle_count;
+        }
+    }
+
+    assert(offset == temp_triangles.count);
+    assert(temp_triangles.count == mesh.triangle_count);
+    assert(temp_material_indices.count == mesh.triangle_count);
+
+    // Copy sorted triangle array back to tree
+    memcpy(triangles, temp_triangles.data, mesh.triangle_count * sizeof(MeshTriangle));
+    memcpy(material_indices, temp_material_indices.data, mesh.triangle_count * sizeof(uint8_t));
+
+    array_destroy(temp_triangles);
+    array_destroy(temp_material_indices);
+
+    return true;
+}
+
+typedef struct {
+    int vertex1;
+    int vertex2;
+    int triangle1;
+    int triangle2;
+    uint16_t triangle_count;
+
+    // The index of an edge within the parent triangle: 0, 1, or 2. 0xFF is unset
+    uint8_t triangle_edge_index1;
+    uint8_t triangle_edge_index2;
+} MeshEdge;
+
+#define EDGE_ANGLE_STEPS 127.0f
+
+// Lookup table for 8-bit compressed triangle neighbor angles.
+static const CosSin s_quantized_cos_sin[255] = {
+    { 1.0f, 0.0f },
+    { 0.9999235f, 0.012368159f },
+    { 0.99969405f, 0.024734428f },
+    { 0.9993117f, 0.03709691f },
+    { 0.99877644f, 0.04945372f },
+    { 0.99808836f, 0.061802965f },
+    { 0.99724764f, 0.074142754f },
+    { 0.9962543f, 0.0864712f },
+    { 0.99510866f, 0.09878642f },
+    { 0.9938107f, 0.111086525f },
+    { 0.9923608f, 0.12336964f },
+    { 0.990759f, 0.13563387f },
+    { 0.9890057f, 0.14787737f },
+    { 0.9871011f, 0.16009824f },
+    { 0.9850455f, 0.17229462f },
+    { 0.98283917f, 0.18446463f },
+    { 0.98048246f, 0.19660644f },
+    { 0.97797585f, 0.20871817f },
+    { 0.97531956f, 0.22079796f },
+    { 0.9725141f, 0.23284398f },
+    { 0.96955985f, 0.24485438f },
+    { 0.9664573f, 0.25682732f },
+    { 0.9632069f, 0.26876098f },
+    { 0.9598091f, 0.2806535f },
+    { 0.95626456f, 0.29250312f },
+    { 0.9525737f, 0.304308f },
+    { 0.9487371f, 0.3160663f },
+    { 0.9447554f, 0.32777625f },
+    { 0.9406291f, 0.33943605f },
+    { 0.936359f, 0.35104394f },
+    { 0.9319456f, 0.36259815f },
+    { 0.9273896f, 0.37409684f },
+    { 0.9226918f, 0.38553834f },
+    { 0.9178528f, 0.39692086f },
+    { 0.91287345f, 0.40824264f },
+    { 0.9077544f, 0.419502f },
+    { 0.9024965f, 0.43069714f },
+    { 0.89710057f, 0.44182643f },
+    { 0.89156735f, 0.4528881f },
+    { 0.88589776f, 0.4638805f },
+    { 0.8800927f, 0.47480196f },
+    { 0.8741529f, 0.48565078f },
+    { 0.8680794f, 0.4964253f },
+    { 0.8618732f, 0.5071239f },
+    { 0.8555351f, 0.51774484f },
+    { 0.8490661f, 0.52828664f },
+    { 0.8424672f, 0.5387476f },
+    { 0.83573943f, 0.5491262f },
+    { 0.8288838f, 0.55942076f },
+    { 0.82190144f, 0.5696297f },
+    { 0.8147933f, 0.57975155f },
+    { 0.8075605f, 0.58978474f },
+    { 0.8002042f, 0.59972763f },
+    { 0.79272544f, 0.60957885f },
+    { 0.78512543f, 0.6193367f },
+    { 0.7774054f, 0.62899995f },
+    { 0.7695663f, 0.6385669f },
+    { 0.76160955f, 0.6480362f },
+    { 0.7535363f, 0.65740633f },
+    { 0.74534774f, 0.66667587f },
+    { 0.73704517f, 0.6758435f },
+    { 0.7286299f, 0.6849077f },
+    { 0.7201031f, 0.6938671f },
+    { 0.71146613f, 0.70272034f },
+    { 0.70272034f, 0.71146613f },
+    { 0.6938671f, 0.7201031f },
+    { 0.6849077f, 0.7286299f },
+    { 0.6758435f, 0.73704517f },
+    { 0.66667587f, 0.74534774f },
+    { 0.65740633f, 0.7535363f },
+    { 0.6480362f, 0.76160955f },
+    { 0.6385669f, 0.7695663f },
+    { 0.62899995f, 0.7774054f },
+    { 0.6193367f, 0.78512543f },
+    { 0.60957885f, 0.79272544f },
+    { 0.59972763f, 0.8002042f },
+    { 0.58978474f, 0.8075605f },
+    { 0.57975155f, 0.8147933f },
+    { 0.5696297f, 0.82190144f },
+    { 0.55942076f, 0.8288838f },
+    { 0.5491262f, 0.83573943f },
+    { 0.5387476f, 0.8424672f },
+    { 0.52828664f, 0.8490661f },
+    { 0.51774484f, 0.8555351f },
+    { 0.5071239f, 0.8618732f },
+    { 0.4964253f, 0.8680794f },
+    { 0.48565078f, 0.8741529f },
+    { 0.47480196f, 0.8800927f },
+    { 0.4638805f, 0.88589776f },
+    { 0.4528881f, 0.89156735f },
+    { 0.44182643f, 0.89710057f },
+    { 0.43069714f, 0.9024965f },
+    { 0.419502f, 0.9077544f },
+    { 0.40824264f, 0.91287345f },
+    { 0.39692086f, 0.9178528f },
+    { 0.38553834f, 0.9226918f },
+    { 0.37409684f, 0.9273896f },
+    { 0.36259815f, 0.9319456f },
+    { 0.35104394f, 0.936359f },
+    { 0.33943605f, 0.9406291f },
+    { 0.32777625f, 0.9447554f },
+    { 0.3160663f, 0.9487371f },
+    { 0.304308f, 0.9525737f },
+    { 0.29250312f, 0.95626456f },
+    { 0.2806535f, 0.9598091f },
+    { 0.26876098f, 0.9632069f },
+    { 0.25682732f, 0.9664573f },
+    { 0.24485438f, 0.96955985f },
+    { 0.23284398f, 0.9725141f },
+    { 0.22079796f, 0.97531956f },
+    { 0.20871817f, 0.97797585f },
+    { 0.19660644f, 0.98048246f },
+    { 0.18446463f, 0.98283917f },
+    { 0.17229462f, 0.9850455f },
+    { 0.16009824f, 0.9871011f },
+    { 0.14787737f, 0.9890057f },
+    { 0.13563387f, 0.990759f },
+    { 0.12336964f, 0.9923608f },
+    { 0.111086525f, 0.9938107f },
+    { 0.09878642f, 0.99510866f },
+    { 0.0864712f, 0.9962543f },
+    { 0.074142754f, 0.99724764f },
+    { 0.061802965f, 0.99808836f },
+    { 0.04945372f, 0.99877644f },
+    { 0.03709691f, 0.9993117f },
+    { 0.024734428f, 0.99969405f },
+    { 0.012368159f, 0.9999235f },
+    { 0.0f, 1.0f },
+    { -0.012368159f, 0.9999235f },
+    { -0.024734428f, 0.99969405f },
+    { -0.03709691f, 0.9993117f },
+    { -0.04945372f, 0.99877644f },
+    { -0.061802965f, 0.99808836f },
+    { -0.074142754f, 0.99724764f },
+    { -0.0864712f, 0.9962543f },
+    { -0.09878642f, 0.99510866f },
+    { -0.111086525f, 0.9938107f },
+    { -0.12336964f, 0.9923608f },
+    { -0.13563387f, 0.990759f },
+    { -0.14787737f, 0.9890057f },
+    { -0.16009824f, 0.9871011f },
+    { -0.17229462f, 0.9850455f },
+    { -0.18446463f, 0.98283917f },
+    { -0.19660644f, 0.98048246f },
+    { -0.20871817f, 0.97797585f },
+    { -0.22079796f, 0.97531956f },
+    { -0.23284398f, 0.9725141f },
+    { -0.24485438f, 0.96955985f },
+    { -0.25682732f, 0.9664573f },
+    { -0.26876098f, 0.9632069f },
+    { -0.2806535f, 0.9598091f },
+    { -0.29250312f, 0.95626456f },
+    { -0.304308f, 0.9525737f },
+    { -0.3160663f, 0.9487371f },
+    { -0.32777625f, 0.9447554f },
+    { -0.33943605f, 0.9406291f },
+    { -0.35104394f, 0.936359f },
+    { -0.36259815f, 0.9319456f },
+    { -0.37409684f, 0.9273896f },
+    { -0.38553834f, 0.9226918f },
+    { -0.39692086f, 0.9178528f },
+    { -0.40824264f, 0.91287345f },
+    { -0.419502f, 0.9077544f },
+    { -0.43069714f, 0.9024965f },
+    { -0.44182643f, 0.89710057f },
+    { -0.4528881f, 0.89156735f },
+    { -0.4638805f, 0.88589776f },
+    { -0.47480196f, 0.8800927f },
+    { -0.48565078f, 0.8741529f },
+    { -0.4964253f, 0.8680794f },
+    { -0.5071239f, 0.8618732f },
+    { -0.51774484f, 0.8555351f },
+    { -0.52828664f, 0.8490661f },
+    { -0.5387476f, 0.8424672f },
+    { -0.5491262f, 0.83573943f },
+    { -0.55942076f, 0.8288838f },
+    { -0.5696297f, 0.82190144f },
+    { -0.57975155f, 0.8147933f },
+    { -0.58978474f, 0.8075605f },
+    { -0.59972763f, 0.8002042f },
+    { -0.60957885f, 0.79272544f },
+    { -0.6193367f, 0.78512543f },
+    { -0.62899995f, 0.7774054f },
+    { -0.6385669f, 0.7695663f },
+    { -0.6480362f, 0.76160955f },
+    { -0.65740633f, 0.7535363f },
+    { -0.66667587f, 0.74534774f },
+    { -0.6758435f, 0.73704517f },
+    { -0.6849077f, 0.7286299f },
+    { -0.6938671f, 0.7201031f },
+    { -0.70272034f, 0.71146613f },
+    { -0.71146613f, 0.70272034f },
+    { -0.7201031f, 0.6938671f },
+    { -0.7286299f, 0.6849077f },
+    { -0.73704517f, 0.6758435f },
+    { -0.74534774f, 0.66667587f },
+    { -0.7535363f, 0.65740633f },
+    { -0.76160955f, 0.6480362f },
+    { -0.7695663f, 0.6385669f },
+    { -0.7774054f, 0.62899995f },
+    { -0.78512543f, 0.6193367f },
+    { -0.79272544f, 0.60957885f },
+    { -0.8002042f, 0.59972763f },
+    { -0.8075605f, 0.58978474f },
+    { -0.8147933f, 0.57975155f },
+    { -0.82190144f, 0.5696297f },
+    { -0.8288838f, 0.55942076f },
+    { -0.83573943f, 0.5491262f },
+    { -0.8424672f, 0.5387476f },
+    { -0.8490661f, 0.52828664f },
+    { -0.8555351f, 0.51774484f },
+    { -0.8618732f, 0.5071239f },
+    { -0.8680794f, 0.4964253f },
+    { -0.8741529f, 0.48565078f },
+    { -0.8800927f, 0.47480196f },
+    { -0.88589776f, 0.4638805f },
+    { -0.89156735f, 0.4528881f },
+    { -0.89710057f, 0.44182643f },
+    { -0.9024965f, 0.43069714f },
+    { -0.9077544f, 0.419502f },
+    { -0.91287345f, 0.40824264f },
+    { -0.9178528f, 0.39692086f },
+    { -0.9226918f, 0.38553834f },
+    { -0.9273896f, 0.37409684f },
+    { -0.9319456f, 0.36259815f },
+    { -0.936359f, 0.35104394f },
+    { -0.9406291f, 0.33943605f },
+    { -0.9447554f, 0.32777625f },
+    { -0.9487371f, 0.3160663f },
+    { -0.9525737f, 0.304308f },
+    { -0.95626456f, 0.29250312f },
+    { -0.9598091f, 0.2806535f },
+    { -0.9632069f, 0.26876098f },
+    { -0.9664573f, 0.25682732f },
+    { -0.96955985f, 0.24485438f },
+    { -0.9725141f, 0.23284398f },
+    { -0.97531956f, 0.22079796f },
+    { -0.97797585f, 0.20871817f },
+    { -0.98048246f, 0.19660644f },
+    { -0.98283917f, 0.18446463f },
+    { -0.9850455f, 0.17229462f },
+    { -0.9871011f, 0.16009824f },
+    { -0.9890057f, 0.14787737f },
+    { -0.990759f, 0.13563387f },
+    { -0.9923608f, 0.12336964f },
+    { -0.9938107f, 0.111086525f },
+    { -0.99510866f, 0.09878642f },
+    { -0.9962543f, 0.0864712f },
+    { -0.99724764f, 0.074142754f },
+    { -0.99808836f, 0.061802965f },
+    { -0.99877644f, 0.04945372f },
+    { -0.9993117f, 0.03709691f },
+    { -0.99969405f, 0.024734428f },
+    { -0.9999235f, 0.012368159f },
+    { -1.0f, 0.0f },
+};
+
+static CosSin get_quantized_cos_sin(int code) {
+    assert(-254 <= code && code <= 254);
+    int index = math.min(code < 0 ? -code : code, 254);
+    CosSin cs = s_quantized_cos_sin[index];
+    if (code < 0) {
+        cs.sine = -cs.sine;
+    }
+
+    return cs;
+}
+
+int8_t quantize_edge_angle(float radians) {
+    float scaled = radians * (EDGE_ANGLE_STEPS / PI);
+    int quantized = scaled >= 0.0f ? (int)(scaled + 0.5f) : -(int)(0.5f - scaled);
+    return (int8_t)clamp_int(quantized, -127, 127);
+}
+
+// Ring of mesh-space edge directions in 16-bit octahedral encoding.
+struct VertexRing {
+    // Number of boundary edges with 90 degree cliffs.
+    uint16_t cliff_count;
+};
+
+struct VertexRingEntry {
+    // Octohedral encoded edge direction.
+    uint16_t code;
+};
+
+static vec.vec3 fold_octahedral(float x, float y) {
+    return (vec.vec3){
+        (1.0f - math.abs(y)) * (x >= 0.0f ? 1.0f : -1.0f),
+        (1.0f - math.abs(x)) * (y >= 0.0f ? 1.0f : -1.0f),
+        0.0f,
+    };
+}
+
+static vec.vec3 decode_ring_direction(uint16_t code) {
+    float x = (float)(code & 0xFF) * (2.0f / 255.0f) - 1.0f;
+    float y = (float)(code >> 8) * (2.0f / 255.0f) - 1.0f;
+    float z = 1.0f - math.abs(x) - math.abs(y);
+    if (z < 0.0f) {
+        vec.vec3 folded = fold_octahedral(x, y);
+        x = folded.x;
+        y = folded.y;
+    }
+
+    return vec.normalize((vec.vec3){ x, y, z });
+}
+
+struct RingEncoder {
+    float *x;
+    float *y;
+    float *z;
+    VertexRingEntry *entries;
+    int count;
+    int capacity;
+};
+
+static void push_ring_entry(RingEncoder *encoder, vec.vec3 direction) {
+    int index = encoder.count;
+    assert(index < encoder.capacity);
+    encoder.x[index] = direction.x;
+    encoder.y[index] = direction.y;
+    encoder.z[index] = direction.z;
+    encoder.count = index + 1;
+}
+
+static void encode_ring_entries(RingEncoder *encoder) {
+    float *xs = encoder.x;
+    float *ys = encoder.y;
+    float *zs = encoder.z;
+    int count = encoder.count;
+
+    int padded_count = (count + 3) & ~3;
+    assert(padded_count <= encoder.capacity);
+    for (int i = count; i < padded_count; ++i) {
+        xs[i] = 0.0f;
+        ys[i] = 0.0f;
+        zs[i] = 1.0f;
+    }
+
+    for (int i = 0; i < count; i += 4) {
+        simd.f32x4 x = simd.load(xs + i);
+        simd.f32x4 y = simd.load(ys + i);
+        simd.f32x4 z = simd.load(zs + i);
+        simd.f32x4 zero = simd.zero();
+        simd.f32x4 one = simd.splat(1.0f);
+        simd.f32x4 minus_one = simd.splat(-1.0f);
+        simd.f32x4 sum = simd.add(simd.add(simd.abs(x), simd.abs(y)), simd.abs(z));
+        simd.f32x4 ox = simd.div(x, sum);
+        simd.f32x4 oy = simd.div(y, sum);
+        simd.f32x4 fx = simd.mul(simd.sub(one, simd.abs(oy)), simd.blend(one, minus_one, simd.lt(ox, zero)));
+        simd.f32x4 fy = simd.mul(simd.sub(one, simd.abs(ox)), simd.blend(one, minus_one, simd.lt(oy, zero)));
+        simd.f32x4 below = simd.lt(z, zero);
+        ox = simd.blend(ox, fx, below);
+        oy = simd.blend(oy, fy, below);
+        simd.f32x4 scale = simd.splat(127.5f);
+        simd.f32x4 half = simd.splat(0.5f);
+        simd.store(xs + i, simd.add(simd.mul(scale, simd.add(ox, one)), half));
+        simd.store(ys + i, simd.add(simd.mul(scale, simd.add(oy, one)), half));
+    }
+
+    for (int i = 0; i < count; ++i) {
+        int u = clamp_int((int)xs[i], 0, 255);
+        int v = clamp_int((int)ys[i], 0, 255);
+        encoder.entries[i].code = (uint16_t)(u | (v << 8));
+    }
+}
+
+bool get_mesh_neighbor_normal(const Mesh *mesh, int triangle_index, int edge_index, vec.vec3 *normal) {
+    const MeshData *data = mesh.data;
+    assert(0 <= triangle_index && triangle_index < data.triangle_count);
+    assert(0 <= edge_index && edge_index < 3);
+
+    const int8_t *edge_angles = get_mesh_edge_angles(data);
+    if (edge_angles == NULL) {
+        return false;
+    }
+
+    vec.vec3 scale = mesh.scale;
+    if (scale.x * scale.y * scale.z < 0.0f) {
+        // Reflected mesh.
+        edge_index = 2 - edge_index;
+    }
+
+    int8_t quantized = edge_angles[3 * triangle_index + edge_index];
+    if (quantized == BOUNDARY_EDGE_ANGLE) {
+        return false;
+    }
+
+    const MeshTriangle *triangles = get_mesh_triangles(data);
+    const vec.vec3 *vertices = get_mesh_vertices(data);
+    MeshTriangle triangle = triangles[triangle_index];
+    int indices[3] = { triangle.index1, triangle.index2, triangle.index3 };
+
+    vec.vec3 a = vertices[indices[edge_index]];
+    vec.vec3 b = vertices[indices[(edge_index + 1) % 3]];
+    vec.vec3 cv = vertices[indices[(edge_index + 2) % 3]];
+    vec.vec3 n = vec.normalize(vec.cross(b - a, cv - a));
+    vec.vec3 outward = vec.cross(vec.normalize(b - a), n);
+
+    CosSin cs = get_quantized_cos_sin(2 * quantized);
+    vec.vec3 unscaled = cs.cosine * n + cs.sine * outward;
+
+    vec.vec3 abs_scale = vec.abs(scale);
+    if (abs_scale.y == abs_scale.x && abs_scale.z == abs_scale.x) {
+        // Shortcut for uniform scale. Common case.
+        *normal = (vec.vec3){
+            scale.x < 0.0f ? -unscaled.x : unscaled.x,
+            scale.y < 0.0f ? -unscaled.y : unscaled.y,
+            scale.z < 0.0f ? -unscaled.z : unscaled.z,
+        };
+        return true;
+    }
+
+    // Handle non-uniform scale.
+    vec.vec3 inv_scale = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+    *normal = vec.normalize(inv_scale * unscaled);
+    return true;
+}
+
+static int get_mesh_vertex_index(const Mesh *mesh, MeshTriangle triangle, int vertex_index) {
+    vec.vec3 scale = mesh.scale;
+    if (scale.x * scale.y * scale.z < 0.0f) {
+        // Handle reflection.vertex_index = (3 - vertex_index) % 3;
+    }
+
+    int indices[3] = { triangle.index1, triangle.index2, triangle.index3 };
+    return indices[vertex_index];
+}
+
+int get_mesh_vertex_flag(const Mesh *mesh, int triangle_index, int vertex_index) {
+    const MeshData *data = mesh.data;
+    assert(0 <= triangle_index && triangle_index < data.triangle_count);
+    assert(0 <= vertex_index && vertex_index < 3);
+
+    const uint8_t *vertex_flags = get_mesh_vertex_flags(data);
+    if (vertex_flags == NULL) {
+        return FLAT_VERTEX;
+    }
+
+    MeshTriangle triangle = get_mesh_triangles(data)[triangle_index];
+    int index = get_mesh_vertex_index(mesh, triangle, vertex_index);
+    return vertex_flags[index];
+}
+
+// Is the candidate manifold normal in vertex Voronoi region?
+bool is_in_mesh_vertex_ring(const Mesh *mesh, int triangle_index, int vertex_index, vec.vec3 normal, float tolerance) {
+    const MeshData *data = mesh.data;
+    assert(0 <= triangle_index && triangle_index < data.triangle_count);
+    assert(0 <= vertex_index && vertex_index < 3);
+
+    if (data.vertex_ring_offset == 0) {
+        return true;
+    }
+
+    const MeshTriangle *triangles = get_mesh_triangles(data);
+    MeshTriangle triangle = triangles[triangle_index];
+    int vertex = get_mesh_vertex_index(mesh, triangle, vertex_index);
+
+    // Account for the mesh scale, including reflection. The cliff scale is separate
+    // to maintain the 90 degree angle that all cliffs use.
+    vec.vec3 scale = mesh.scale;
+    vec.vec3 edge_scale, cliff_scale;
+    vec.vec3 abs_scale = vec.abs(scale);
+    bool uniform = abs_scale.y == abs_scale.x && abs_scale.z == abs_scale.x;
+    if (uniform) {
+        edge_scale =
+            (vec.vec3){ scale.x < 0.0f ? -1.0f : 1.0f, scale.y < 0.0f ? -1.0f : 1.0f, scale.z < 0.0f ? -1.0f : 1.0f };
+        cliff_scale = edge_scale;
+    } else {
+        edge_scale = scale;
+        cliff_scale = (vec.vec3){ 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+    }
+
+    const int *starts = (const int *)((intptr_t)data + data.vertex_ring_offset);
+    int byte_count = starts[vertex + 1] - starts[vertex];
+    if (byte_count == 0) {
+        // Flat vertex
+        const vec.vec3 *vertices = get_mesh_vertices(data);
+        vec.vec3 face_normal =
+            make_normal_from_points(vertices[triangle.index1], vertices[triangle.index2], vertices[triangle.index3]);
+        face_normal = vec.normalize(cliff_scale * face_normal);
+        float cos_angle = normal @ face_normal;
+        return cos_angle > 0.0f && cos_angle * cos_angle >= 1.0f - tolerance * tolerance;
+    }
+
+    const VertexRing *ring = (const VertexRing *)((intptr_t)data + starts[vertex]);
+    const VertexRingEntry *entries = (const VertexRingEntry *)(ring + 1);
+    int entry_count = (byte_count - (int)sizeof(VertexRing)) / (int)sizeof(VertexRingEntry);
+    int edge_count = entry_count - ring.cliff_count;
+
+    vec.vec3 edge_normal = edge_scale * normal;
+    vec.vec3 cliff_normal = cliff_scale * normal;
+
+    for (int i = 0; i < entry_count; ++i) {
+        bool is_cliff = i >= edge_count;
+        vec.vec3 direction = decode_ring_direction(entries[i].code);
+        float lean = (is_cliff ? cliff_normal : edge_normal) @ direction;
+
+        float limit = tolerance;
+        if (uniform == false) {
+            limit *= vec.length((is_cliff ? cliff_scale : edge_scale) * direction);
+        }
+
+        if (lean > limit) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void identify_edges(MeshData *mesh, vec.vec3 *normals) {
+    MeshTriangle *triangles = get_mesh_triangles_write(mesh);
+    const vec.vec3 *vertices = get_mesh_vertices(mesh);
+    uint8_t *flags = get_mesh_flags_write(mesh);
+    int8_t *edge_angles = get_mesh_edge_angles_write(mesh);
+    assert(edge_angles != NULL);
+
+    int triangle_count = mesh.triangle_count;
+    int edge_count = 3 * triangle_count;
+
+    for (int i = 0; i < edge_count; ++i) {
+        edge_angles[i] = BOUNDARY_EDGE_ANGLE;
+    }
+
+    MeshEdge *edges = ALLOC(MeshEdge, edge_count);
+
+    for (int i = 0; i < triangle_count; ++i) {
+        MeshTriangle *triangle = triangles + i;
+        int i1 = triangle.index1;
+        int i2 = triangle.index2;
+        int i3 = triangle.index3;
+
+        edges[3 * i + 0].vertex1 = math.min(i1, i2);
+        edges[3 * i + 0].vertex2 = math.max(i1, i2);
+        edges[3 * i + 0].triangle1 = i;
+        edges[3 * i + 0].triangle2 = NULL_INDEX;
+        edges[3 * i + 0].triangle_edge_index1 = 0;
+        edges[3 * i + 0].triangle_edge_index2 = 0xFF;
+        edges[3 * i + 0].triangle_count = 1;
+
+        edges[3 * i + 1].vertex1 = math.min(i2, i3);
+        edges[3 * i + 1].vertex2 = math.max(i2, i3);
+        edges[3 * i + 1].triangle1 = i;
+        edges[3 * i + 1].triangle2 = NULL_INDEX;
+        edges[3 * i + 1].triangle_edge_index1 = 1;
+        edges[3 * i + 1].triangle_edge_index2 = 0xFF;
+        edges[3 * i + 1].triangle_count = 1;
+
+        edges[3 * i + 2].vertex1 = math.min(i3, i1);
+        edges[3 * i + 2].vertex2 = math.max(i3, i1);
+        edges[3 * i + 2].triangle1 = i;
+        edges[3 * i + 2].triangle2 = NULL_INDEX;
+        edges[3 * i + 2].triangle_edge_index1 = 2;
+        edges[3 * i + 2].triangle_edge_index2 = 0xFF;
+        edges[3 * i + 2].triangle_count = 1;
+
+        vec.vec3 v1 = vertices[i1];
+        vec.vec3 v2 = vertices[i2];
+        vec.vec3 v3 = vertices[i3];
+
+        vec.vec3 e1 = v2 - v1;
+        vec.vec3 e2 = v3 - v1;
+        vec.vec3 n = vec.cross(e1, e2);
+
+        normals[i] = vec.normalize(n);
+    }
+
+    // Counting sort for edges. Faster than a hashtable.
+    int vertex_count = mesh.vertex_count;
+    int *edge_starts = ALLOC(int, (vertex_count + 1));
+    int *sorted_edges = ALLOC(int, edge_count);
+    int *stamps = ALLOC(int, vertex_count);
+    int *first_edges = ALLOC(int, vertex_count);
+
+    for (int i = 0; i <= vertex_count; ++i) {
+        edge_starts[i] = 0;
+    }
+
+    for (int i = 0; i < vertex_count; ++i) {
+        stamps[i] = NULL_INDEX;
+    }
+
+    for (int i = 0; i < edge_count; ++i) {
+        assert(0 <= edges[i].vertex1 && edges[i].vertex2 < vertex_count);
+        edge_starts[edges[i].vertex1 + 1] += 1;
+    }
+
+    for (int i = 0; i < vertex_count; ++i) {
+        edge_starts[i + 1] += edge_starts[i];
+    }
+
+    for (int i = 0; i < edge_count; ++i) {
+        int vertex1 = edges[i].vertex1;
+        sorted_edges[edge_starts[vertex1]] = i;
+        edge_starts[vertex1] += 1;
+    }
+
+    // Find unique edges and assign adjacency
+    int begin = 0;
+    for (int vertex1 = 0; vertex1 < vertex_count; ++vertex1) {
+        int end = edge_starts[vertex1];
+        for (int j = begin; j < end; ++j) {
+            int i = sorted_edges[j];
+            MeshEdge *edge = edges + i;
+            int vertex2 = edge.vertex2;
+
+            // Establish twin.
+            if (stamps[vertex2] != vertex1) {
+                stamps[vertex2] = vertex1;
+                first_edges[vertex2] = i;
+                continue;
+            }
+
+            int other_index = first_edges[vertex2];
+            assert(other_index < i);
+
+            MeshEdge *base = edges + other_index;
+            if (base.triangle_count == 1) {
+                base.triangle2 = edge.triangle1;
+                base.triangle_edge_index2 = edge.triangle_edge_index1;
+            }
+
+            base.triangle_count += 1;
+        }
+
+        begin = end;
+    }
+
+    FREE(first_edges, int, vertex_count);
+    FREE(stamps, int, vertex_count);
+    FREE(sorted_edges, int, edge_count);
+    FREE(edge_starts, int, (vertex_count + 1));
+
+    int angle_capacity = (edge_count / 2 + 3) & ~3;
+    float *angle_ys = ALLOC(float, angle_capacity);
+    float *angle_xs = ALLOC(float, angle_capacity);
+    float *angle_length_sqs = ALLOC(float, angle_capacity);
+    int *angle_slots = ALLOC(int, 2 * angle_capacity);
+    int angle_count = 0;
+
+    for (int i = 0; i < edge_count; ++i) {
+        MeshEdge *edge = edges + i;
+        if (edge.triangle_count != 2) {
+            continue;
+        }
+
+        assert(edge.triangle_edge_index1 < 3);
+        assert(edge.triangle_edge_index2 < 3);
+
+        MeshTriangle *triangle1 = triangles + edge.triangle1;
+        MeshTriangle *triangle2 = triangles + edge.triangle2;
+        uint8_t *flag1 = flags + edge.triangle1;
+        uint8_t *flag2 = flags + edge.triangle2;
+
+        int j1 = triangle2.index1;
+        int j2 = triangle2.index2;
+        int j3 = triangle2.index3;
+
+        int opposite = NULL_INDEX;
+
+        switch (edge.triangle_edge_index2) {
+            case 0:
+                opposite = j3;
+                break;
+
+            case 1:
+                opposite = j1;
+                break;
+
+            case 2:
+                opposite = j2;
+                break;
+
+            default:
+                assert(false);
+        }
+
+        int i1 = triangle1.index1;
+        int i2 = triangle1.index2;
+        int i3 = triangle1.index3;
+
+        vec.vec3 v1 = vertices[i1];
+        vec.vec3 v2 = vertices[i2];
+        vec.vec3 v3 = vertices[i3];
+        vec.vec3 p = vertices[opposite];
+        vec.vec3 n1 = normals[edge.triangle1];
+        vec.vec3 n2 = normals[edge.triangle2];
+
+        // Quantize the angles between neighboring normals.
+        int indices1[3] = { i1, i2, i3 };
+        int indices2[3] = { j1, j2, j3 };
+        int k1 = edge.triangle_edge_index1;
+        int k2 = edge.triangle_edge_index2;
+        if (indices1[k1] == indices2[(k2 + 1) % 3]) {
+            vec.vec3 a = vertices[indices1[k1]];
+            vec.vec3 b = vertices[indices1[(k1 + 1) % 3]];
+            vec.vec3 edge_vector = b - a;
+            vec.vec3 outward = vec.cross(edge_vector, n1);
+            assert(angle_count < angle_capacity);
+            angle_ys[angle_count] = n2 @ outward;
+            angle_xs[angle_count] = n2 @ n1;
+            angle_length_sqs[angle_count] = edge_vector @ edge_vector;
+            angle_slots[2 * angle_count + 0] = 3 * edge.triangle1 + k1;
+            angle_slots[2 * angle_count + 1] = 3 * edge.triangle2 + k2;
+            angle_count += 1;
+        }
+
+        float cos5_deg = 0.9962f;
+        float volume_signed = signed_volume(v1, v2, v3, p);
+        float cos_angle = n1 @ n2;
+        if (volume_signed > 0.0f || cos_angle > cos5_deg) {
+            int edge_flags[3] = { CONCAVE_EDGE1, CONCAVE_EDGE2, CONCAVE_EDGE3 };
+            *flag1 |= edge_flags[edge.triangle_edge_index1];
+            *flag2 |= edge_flags[edge.triangle_edge_index2];
+        }
+
+        if (volume_signed < 0.0f || cos_angle > cos5_deg) {
+            int edge_flags[3] = { INVERSE_CONCAVE_EDGE1, INVERSE_CONCAVE_EDGE2, INVERSE_CONCAVE_EDGE3 };
+            *flag1 |= edge_flags[edge.triangle_edge_index1];
+            *flag2 |= edge_flags[edge.triangle_edge_index2];
+        }
+    }
+
+    int padded_angle_count = (angle_count + 3) & ~3;
+    assert(padded_angle_count <= angle_capacity);
+    for (int i = angle_count; i < padded_angle_count; ++i) {
+        angle_ys[i] = 0.0f;
+        angle_xs[i] = 0.0f;
+        angle_length_sqs[i] = 0.0f;
+    }
+
+    for (int i = 0; i < angle_count; i += 4) {
+        simd.f32x4 x = simd.mul(simd.load(angle_xs + i), simd.sqrt(simd.load(angle_length_sqs + i)));
+        simd.f32x4 angle = simd.atan2(simd.load(angle_ys + i), x);
+        simd.store(angle_ys + i, angle);
+    }
+
+    for (int i = 0; i < angle_count; ++i) {
+        int8_t quantized = quantize_edge_angle(angle_ys[i]);
+        edge_angles[angle_slots[2 * i + 0]] = quantized;
+        edge_angles[angle_slots[2 * i + 1]] = quantized;
+    }
+
+    FREE(angle_slots, int, 2 * angle_capacity);
+    FREE(angle_length_sqs, float, angle_capacity);
+    FREE(angle_xs, float, angle_capacity);
+    FREE(angle_ys, float, angle_capacity);
+
+    uint8_t *vertex_flags = get_mesh_vertex_flags_write(mesh);
+    assert(vertex_flags != NULL);
+
+    for (int i = 0; i < mesh.vertex_count; ++i) {
+        vertex_flags[i] = FLAT_VERTEX;
+    }
+
+    // Vertex flags for ghost collision handling.
+    for (int i = 0; i < triangle_count; ++i) {
+        int indices[3] = { triangles[i].index1, triangles[i].index2, triangles[i].index3 };
+        for (int k = 0; k < 3; ++k) {
+            int8_t angle = edge_angles[3 * i + k];
+            int a = indices[k];
+            int b = indices[k < 2 ? k + 1 : 0];
+
+            // Edge not flat?
+            if (angle != 0) {
+                vertex_flags[a] = (uint8_t)(vertex_flags[a] & ~FLAT_VERTEX);
+                vertex_flags[b] = (uint8_t)(vertex_flags[b] & ~FLAT_VERTEX);
+            }
+
+            // Edge concave?
+            if (angle < 0 && angle != BOUNDARY_EDGE_ANGLE) {
+                vertex_flags[a] |= CONCAVE_VERTEX;
+                vertex_flags[b] |= CONCAVE_VERTEX;
+            }
+        }
+    }
+
+    FREE(edges, MeshEdge, edge_count);
+}
+
+// Push the ring entry directions of a vertex to the encoder. Returns the cliff count.
+static int build_vertex_ring(const MeshData *mesh, const vec.vec3 *normals, const int *fan, int fan_count, int vertex,
+                              int *stamps, RingEncoder *encoder) {
+    const MeshTriangle *triangles = get_mesh_triangles(mesh);
+    const vec.vec3 *vertices = get_mesh_vertices(mesh);
+    const int8_t *edge_angles = get_mesh_edge_angles(mesh);
+
+    for (int i = 0; i < fan_count; ++i) {
+        MeshTriangle triangle = triangles[fan[i]];
+        int indices[3] = { triangle.index1, triangle.index2, triangle.index3 };
+        int k = indices[0] == vertex ? 0 : (indices[1] == vertex ? 1 : 2);
+
+        // The other vertex indices on this triangle that are not the input vertex index.
+        int others[2] = { indices[k < 2 ? k + 1 : 0], indices[k > 0 ? k - 1 : 2] };
+
+        for (int j = 0; j < 2; ++j) {
+            int other = others[j];
+            if (stamps[other] == vertex) {
+                continue;
+            }
+
+            stamps[other] = vertex;
+
+            // This encodes every edge. The intersection of all planes perpendicular to the edge axis builds
+            // the Voronoi region. That process can identify edges that don't contribute to the Voronoi region.
+            // That culling could save storage but is skipped for simplicity.
+            push_ring_entry(encoder, vertices[other] - vertices[vertex]);
+        }
+    }
+
+    int cliff_count = 0;
+    for (int i = 0; i < fan_count; ++i) {
+        int triangle_index = fan[i];
+        MeshTriangle triangle = triangles[triangle_index];
+        int indices[3] = { triangle.index1, triangle.index2, triangle.index3 };
+        int k = indices[0] == vertex ? 0 : (indices[1] == vertex ? 1 : 2);
+        int edge_indices[2] = { k, k > 0 ? k - 1 : 2 };
+
+        for (int j = 0; j < 2; ++j) {
+            if (edge_angles[3 * triangle_index + edge_indices[j]] != BOUNDARY_EDGE_ANGLE) {
+                continue;
+            }
+
+            // The cliff is a 90 degree drop.
+            push_ring_entry(encoder, -normals[triangle_index]);
+            cliff_count += 1;
+        }
+    }
+
+    return cliff_count;
+}
+
+// Build a neighbor angle ring for each vertex. Used to mitigate ghost collisions with minimal tolerances
+// and fudge factors.
+static MeshData *append_vertex_rings(MeshData *mesh, const vec.vec3 *normals) {
+    const MeshTriangle *triangles = get_mesh_triangles(mesh);
+    const uint8_t *vertex_flags = get_mesh_vertex_flags(mesh);
+    assert(vertex_flags != NULL);
+
+    int vertex_count = mesh.vertex_count;
+    int triangle_count = mesh.triangle_count;
+
+    // Triangle fan counts per vertex via counting sort and prefix sum.
+    int *fan_starts = ALLOC(int, (vertex_count + 1));
+
+    // Sub-arrays of triangle fans for each vertex.
+    int *fans = ALLOC(int, (3 * triangle_count));
+
+    // Cursors for walking fan sub-arrays.
+    int *cursors = ALLOC(int, vertex_count);
+
+    // Edge stamps to avoid visiting the same edge twice when
+    // iterating triangles.
+    int *stamps = ALLOC(int, vertex_count);
+
+    // Byte offsets for each sub-array of ring entries per vertex.
+    int *ring_starts = ALLOC(int, (vertex_count + 1));
+
+    // Counting sort
+    memset(fan_starts, 0, (vertex_count + 1) * sizeof(int));
+    for (int i = 0; i < triangle_count; ++i) {
+        fan_starts[triangles[i].index1 + 1] += 1;
+        fan_starts[triangles[i].index2 + 1] += 1;
+        fan_starts[triangles[i].index3 + 1] += 1;
+    }
+
+    for (int i = 0; i < vertex_count; ++i) {
+        fan_starts[i + 1] += fan_starts[i];
+    }
+
+    memcpy(cursors, fan_starts, vertex_count * sizeof(int));
+    for (int i = 0; i < triangle_count; ++i) {
+        fans[cursors[triangles[i].index1]++] = i;
+        fans[cursors[triangles[i].index2]++] = i;
+        fans[cursors[triangles[i].index3]++] = i;
+    }
+
+    for (int i = 0; i < vertex_count; ++i) {
+        stamps[i] = NULL_INDEX;
+    }
+
+    // Hey dude, I got an offset to the array of offsets.
+    size_t starts_offset = mesh.byte_count;
+
+    // After the array of offsets, the ring sub-arrays begin.
+    size_t ring_offset = starts_offset + align_up8((vertex_count + 1) * sizeof(int));
+
+    // Upper bound on entries: two edges per fan triangle and two cliffs per boundary edge.
+    const int8_t *edge_angles = get_mesh_edge_angles(mesh);
+    int entry_bound = 0;
+    for (int i = 0; i < vertex_count; ++i) {
+        if ((vertex_flags[i] & FLAT_VERTEX) == 0) {
+            entry_bound += 2 * (fan_starts[i + 1] - fan_starts[i]);
+        }
+    }
+
+    for (int i = 0; i < 3 * triangle_count; ++i) {
+        if (edge_angles[i] == BOUNDARY_EDGE_ANGLE) {
+            entry_bound += 2;
+        }
+    }
+
+    RingEncoder encoder = {0};
+    encoder.capacity = (entry_bound + 3) & ~3;
+    encoder.x = ALLOC(float, encoder.capacity);
+    encoder.y = ALLOC(float, encoder.capacity);
+    encoder.z = ALLOC(float, encoder.capacity);
+    encoder.entries = ALLOC(VertexRingEntry, encoder.capacity);
+
+    int *entry_starts = ALLOC(int, (vertex_count + 1));
+    int *cliff_counts = ALLOC(int, vertex_count);
+
+    // The vertex ring offset for the current vertex.
+    size_t offset = ring_offset;
+
+    for (int i = 0; i < vertex_count; ++i) {
+        ring_starts[i] = (int)offset;
+        entry_starts[i] = encoder.count;
+        cliff_counts[i] = 0;
+        if (vertex_flags[i] & FLAT_VERTEX) {
+            // Flat vertices don't store ring data.
+            continue;
+        }
+
+        const int *fan = fans + fan_starts[i];
+        int fan_count = fan_starts[i + 1] - fan_starts[i];
+        cliff_counts[i] = build_vertex_ring(mesh, normals, fan, fan_count, i, stamps, &encoder);
+        int entry_count = encoder.count - entry_starts[i];
+        offset += sizeof(VertexRing) + entry_count * sizeof(VertexRingEntry);
+    }
+
+    ring_starts[vertex_count] = (int)offset;
+    entry_starts[vertex_count] = encoder.count;
+
+    encode_ring_entries(&encoder);
+
+    // We now have the required space, grow the blob.
+    size_t byte_count = ring_offset + align_up8(offset - ring_offset);
+    MeshData *result = counted.alloc_bytes(byte_count);
+    memset(result, 0, byte_count);
+    memcpy(result, mesh, mesh.byte_count);
+    counted.free_bytes(mesh, mesh.byte_count);
+
+    result.byte_count = (int)byte_count;
+    result.vertex_ring_offset = (int)starts_offset;
+
+    // Copy the ring sub-array offsets per vertex. The vertex_count + 1 entry is the end offset.
+    memcpy((uint8_t *)result + starts_offset, ring_starts, (vertex_count + 1) * sizeof(int));
+
+    for (int i = 0; i < vertex_count; ++i) {
+        if (ring_starts[i + 1] == ring_starts[i]) {
+            continue;
+        }
+
+        VertexRing *ring = (VertexRing *)((uint8_t *)result + ring_starts[i]);
+        assert(cliff_counts[i] <= UINT16_MAX);
+        ring.cliff_count = (uint16_t)cliff_counts[i];
+
+        int entry_count = entry_starts[i + 1] - entry_starts[i];
+        memcpy(ring + 1, encoder.entries + entry_starts[i], entry_count * sizeof(VertexRingEntry));
+    }
+
+    FREE(cliff_counts, int, vertex_count);
+    FREE(entry_starts, int, (vertex_count + 1));
+    FREE(encoder.entries, VertexRingEntry, encoder.capacity);
+    FREE(encoder.z, float, encoder.capacity);
+    FREE(encoder.y, float, encoder.capacity);
+    FREE(encoder.x, float, encoder.capacity);
+    FREE(ring_starts, int, (vertex_count + 1));
+    FREE(stamps, int, vertex_count);
+    FREE(cursors, int, vertex_count);
+    FREE(fans, int, (3 * triangle_count));
+    FREE(fan_starts, int, (vertex_count + 1));
+
+    return result;
+}
+
+MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int material_count, bool identify_edges) {
+    assert(0 <= material_count && material_count <= UINT8_MAX);
+
+    // Create vertices
+    int vertex_count = (x_count + 1) * (z_count + 1);
+
+    Array_vec3 vertices = {0};
+    array_resize(vertices, vertex_count);
+    int index = 0;
+
+    float x_width = cell_width * x_count;
+    float z_width = cell_width * z_count;
+
+    float x = -0.5f * x_width;
+    for (int ix = 0; ix <= x_count; ++ix) {
+        float z = -0.5f * z_width;
+        for (int iz = 0; iz <= z_count; ++iz) {
+            vertices.data[index] = (vec.vec3){ x, 0.0f, z };
+            z += cell_width;
+            index += 1;
+        }
+        x += cell_width;
+    }
+    assert(index == vertex_count);
+
+    // Triangles
+    int triangle_count = 2 * x_count * z_count;
+
+    Array_int indices = {0};
+    array_resize(indices, 3 * triangle_count);
+
+    Array_uint8_t material_indices = {0};
+    array_resize(material_indices, triangle_count);
+
+    int material_i = 0;
+    index = 0;
+    for (int ix = 0; ix < x_count; ++ix) {
+        for (int iz = 0; iz < z_count; ++iz) {
+            int index1 = iz + (z_count + 1) * ix;
+            int index2 = index1 + 1;
+            int index3 = index2 + (z_count + 1);
+            int index4 = index3 - 1;
+
+            assert(index1 < vertex_count);
+            assert(index2 < vertex_count);
+            assert(index3 < vertex_count);
+            assert(index4 < vertex_count);
+
+            indices.data[index + 0] = index1;
+            indices.data[index + 1] = index2;
+            indices.data[index + 2] = index3;
+
+            indices.data[index + 3] = index3;
+            indices.data[index + 4] = index4;
+            indices.data[index + 5] = index1;
+
+            if (material_count > 0) {
+                material_indices.data[2 * material_i + 0] = (uint8_t)(material_i % material_count);
+                material_indices.data[2 * material_i + 1] = (uint8_t)(material_i % material_count);
+            }
+
+            material_i += 1;
+            index += 6;
+        }
+    }
+    assert(index == 3 * triangle_count);
+
+    MeshDef def = {0};
+    def.vertex_count = vertices.count;
+    def.vertices = vertices.data;
+    def.triangle_count = indices.count / 3;
+    def.indices = indices.data;
+    def.material_indices = material_count > 0 ? material_indices.data : NULL;
+    def.use_median_split = true;
+    def.identify_edges = identify_edges;
+
+    MeshData *mesh_data = create_mesh(&def, NULL, 0);
+
+    array_destroy(indices);
+    array_destroy(vertices);
+    array_destroy(material_indices);
+
+    return mesh_data;
+}
+
+MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amplitude, float row_frequency,
+                              float column_frequency) {
+    // Create vertices
+    int vertex_count = (x_count + 1) * (z_count + 1);
+
+    Array_vec3 vertices = {0};
+    array_resize(vertices, vertex_count);
+    int index = 0;
+
+    float x_width = cell_width * x_count;
+    float z_width = cell_width * z_count;
+
+    float omega_z = 2.0f * PI * row_frequency * cell_width;
+    float omega_x = 2.0f * PI * column_frequency * cell_width;
+
+    float x = -0.5f * x_width;
+    CosSin cs = {0};
+    for (int ix = 0; ix <= x_count; ++ix) {
+        cs = compute_cos_sin(omega_x * ix);
+        float row_height = cs.sine;
+
+        float z = -0.5f * z_width;
+        for (int iz = 0; iz <= z_count; ++iz) {
+            cs = compute_cos_sin(omega_z * iz);
+            float column_height = cs.sine;
+
+            float y = amplitude * row_height * column_height;
+            vertices.data[index] = (vec.vec3){ x, y, z };
+            z += cell_width;
+            index += 1;
+        }
+        x += cell_width;
+    }
+    assert(index == vertex_count);
+
+    // Triangles
+    int triangle_count = 2 * x_count * z_count;
+
+    Array_int indices = {0};
+    array_resize(indices, 3 * triangle_count);
+
+    index = 0;
+    for (int ix = 0; ix < x_count; ++ix) {
+        for (int iz = 0; iz < z_count; ++iz) {
+            int index1 = iz + (z_count + 1) * ix;
+            int index2 = index1 + 1;
+            int index3 = index2 + (z_count + 1);
+            int index4 = index3 - 1;
+
+            assert(index1 < vertex_count);
+            assert(index2 < vertex_count);
+            assert(index3 < vertex_count);
+            assert(index4 < vertex_count);
+
+            indices.data[index + 0] = index1;
+            indices.data[index + 1] = index2;
+            indices.data[index + 2] = index3;
+
+            indices.data[index + 3] = index3;
+            indices.data[index + 4] = index4;
+            indices.data[index + 5] = index1;
+
+            index += 6;
+        }
+    }
+    assert(index == 3 * triangle_count);
+
+    MeshDef def = {0};
+    def.vertex_count = vertices.count;
+    def.vertices = vertices.data;
+    def.triangle_count = indices.count / 3;
+    def.indices = indices.data;
+    def.use_median_split = true;
+    def.identify_edges = true;
+
+    MeshData *mesh_data = create_mesh(&def, NULL, 0);
+
+    array_destroy(indices);
+    array_destroy(vertices);
+
+    return mesh_data;
+}
+
+MeshData *create_torus_mesh(int radial_resolution, int tubular_resolution, float radius, float thickness) {
+    // Create vertices
+    Array_vec3 vertices = {0};
+
+    for (int radial_index = 0; radial_index < radial_resolution; radial_index++) {
+        for (int tubular_index = 0; tubular_index < tubular_resolution; tubular_index++) {
+            float u = (float)tubular_index / tubular_resolution * TWO_PI;
+            float v = (float)radial_index / radial_resolution * TWO_PI;
+
+            float x = (radius + thickness * cos(v)) * cos(u);
+            float y = (radius + thickness * cos(v)) * sin(u);
+            float z = thickness * sin(v);
+
+            vec.vec3 vertex = { x, y, z };
+            array_push(vertices, vertex);
+        }
+    }
+
+    // Triangles
+    Array_int indices = {0};
+    for (int radial_index1 = 0; radial_index1 < radial_resolution; radial_index1++) {
+        int radial_index2 = (radial_index1 + 1) % radial_resolution;
+        for (int tubular_index1 = 0; tubular_index1 < tubular_resolution; tubular_index1++) {
+            int tubular_index2 = (tubular_index1 + 1) % tubular_resolution;
+            int index1 = radial_index1 * tubular_resolution + tubular_index1;
+            int index2 = radial_index1 * tubular_resolution + tubular_index2;
+            int index3 = radial_index2 * tubular_resolution + tubular_index2;
+            int index4 = radial_index2 * tubular_resolution + tubular_index1;
+
+            array_push(indices, index1);
+            array_push(indices, index2);
+            array_push(indices, index3);
+
+            array_push(indices, index3);
+            array_push(indices, index4);
+            array_push(indices, index1);
+        }
+    }
+
+    MeshDef def = {0};
+    def.vertex_count = vertices.count;
+    def.vertices = vertices.data;
+    def.triangle_count = indices.count / 3;
+    def.indices = indices.data;
+    def.use_median_split = false;
+    def.identify_edges = true;
+
+    MeshData *mesh_data = create_mesh(&def, NULL, 0);
+
+    array_destroy(vertices);
+    array_destroy(indices);
+    return mesh_data;
+}
+
+MeshData *create_box_mesh(vec.vec3 center, vec.vec3 extent, bool identify_edges) {
+    float x = extent.x;
+    float y = extent.y;
+    float z = extent.z;
+    vec.vec3 vertices[] = {
+        { x, y, z },  { -x, y, z },  { -x, -y, z },  { x, -y, z },
+        { x, y, -z }, { -x, y, -z }, { -x, -y, -z }, { x, -y, -z },
+    };
+
+    for (int i = 0; i < 8; ++i) {
+        vertices[i] = vertices[i] + center;
+    }
+
+    int indices[] = {
+        0, 1, 3, 1, 2, 3, // front
+        0, 4, 1, 1, 4, 5, // top
+        0, 3, 7, 4, 0, 7, // right
+        4, 7, 5, 6, 5, 7, // back
+        1, 5, 2, 6, 2, 5, // left
+        3, 2, 7, 6, 7, 2, // bottom
+    };
+
+    MeshDef def = {0};
+    def.vertex_count = 8;
+    def.vertices = vertices;
+    def.triangle_count = 12;
+    def.indices = indices;
+    def.use_median_split = false;
+    def.identify_edges = identify_edges;
+
+    return create_mesh(&def, NULL, 0);
+}
+
+MeshData *create_hollow_box_mesh(vec.vec3 center, vec.vec3 extent) {
+    float x = extent.x;
+    float y = extent.y;
+    float z = extent.z;
+    vec.vec3 vertices[] = {
+        { x, y, z },  { -x, y, z },  { -x, -y, z },  { x, -y, z },
+        { x, y, -z }, { -x, y, -z }, { -x, -y, -z }, { x, -y, -z },
+    };
+
+    for (int i = 0; i < 8; ++i) {
+        vertices[i] = vertices[i] + center;
+    }
+
+    int indices[] = {
+        3, 1, 0, 3, 2, 1, // front
+        1, 4, 0, 5, 4, 1, // top
+        7, 3, 0, 7, 0, 4, // right
+        5, 7, 4, 7, 5, 6, // back
+        2, 5, 1, 5, 2, 6, // left
+        7, 2, 3, 2, 7, 6, // bottom
+    };
+
+    MeshDef def = {0};
+    def.vertex_count = 8;
+    def.vertices = vertices;
+    def.triangle_count = 12;
+    def.indices = indices;
+    def.use_median_split = false;
+    def.identify_edges = true;
+
+    return create_mesh(&def, NULL, 0);
+}
+
+MeshData *create_platform_mesh(vec.vec3 center, float height, float top_width, float bottom_width) {
+    float hb = 0.5f * bottom_width;
+    float ht = 0.5f * top_width;
+    float hy = 0.5f * height;
+    vec.vec3 vertices[] = {
+        { ht, hy, ht },  { -ht, hy, ht },  { -hb, -hy, hb },  { hb, -hy, hb },
+        { ht, hy, -ht }, { -ht, hy, -ht }, { -hb, -hy, -hb }, { hb, -hy, -hb },
+    };
+
+    for (int i = 0; i < 8; ++i) {
+        vertices[i] = vertices[i] + center;
+    }
+
+    int indices[] = {
+        0, 1, 3, 1, 2, 3, // front
+        0, 4, 1, 1, 4, 5, // top
+        0, 3, 7, 4, 0, 7, // right
+        4, 7, 5, 6, 5, 7, // back
+        1, 5, 2, 6, 2, 5, // left
+        3, 2, 7, 6, 7, 2, // bottom
+    };
+
+    MeshDef def = {0};
+    def.vertex_count = 8;
+    def.vertices = vertices;
+    def.triangle_count = 12;
+    def.indices = indices;
+    def.use_median_split = true;
+    def.identify_edges = true;
+
+    return create_mesh(&def, NULL, 0);
+}
+
+static void copy_vertices_with_stride(vec.vec3 *dst, const vec.vec3 *src, int count, size_t stride) {
+    if (stride == sizeof(vec.vec3)) {
+        memcpy(dst, src, count * sizeof(vec.vec3));
+        return;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        dst[i] = *(const vec.vec3 *)((const uint8_t *)src + i * stride);
+    }
+}
+
+// Stride larger than this likely indicates stride is uninitialized memory.
+#define MAX_STRIDE 4096
+
+// todo this should fail if the mesh has a height greater than MESH_STACK_SIZE
+MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int degenerate_capacity) {
+    if (def.stride != 0 && (def.stride < sizeof(vec.vec3) || MAX_STRIDE < def.stride)) {
+        return NULL;
+    }
+
+    if ((def.stride & 3) != 0) {
+        return NULL;
+    }
+
+    if (def.vertex_count < 3 || def.vertices == NULL || def.triangle_count <= 0 || def.indices == NULL) {
+        return NULL;
+    }
+
+    int triangle_count = def.triangle_count;
+    if (triangle_count == 0) {
+        return NULL;
+    }
+
+    int vertex_count = def.vertex_count;
+    size_t stride = def.stride == 0 ? sizeof(vec.vec3) : def.stride;
+
+    space.Box mesh_bounds = EMPTY_BOX;
+
+    // Clone indices and vertices to support welding
+    Array_int indices;
+    array_create_n(indices, 3 * triangle_count);
+
+    Array_vec3 vertices;
+    array_create_n(vertices, vertex_count);
+
+    if (def.weld_vertices && def.weld_tolerance > 0.0f) {
+        array_resize(vertices, vertex_count);
+        array_resize(indices, 3 * triangle_count);
+
+        WeldData data = {
+            .src_vertices = def.vertices,
+            .src_indices = def.indices,
+            .dst_vertices = vertices.data,
+            .dst_indices = indices.data,
+            .vertex_count = vertex_count,
+            .index_count = 3 * triangle_count,
+            .stride = stride,
+        };
+
+        vertices.count = weld_vertices(&data, def.weld_tolerance);
+        vertex_count = vertices.count;
+        assert(vertex_count <= def.vertex_count);
+    } else {
+        vertices.count = vertex_count;
+        copy_vertices_with_stride(vertices.data, def.vertices, vertex_count, stride);
+        array_append(indices, def.indices, 3 * triangle_count);
+    }
+
+    Array_Primitive primitives;
+    array_create_n(primitives, triangle_count);
+    int degenerate_count = 0;
+    float min_area = 0.01f * LINEAR_SLOP * LINEAR_SLOP;
+    float surface_area = 0.0f;
+    int material_count = 1;
+    bool clock_wise = def.clock_wise_winding;
+
+    for (int index = 0; index < triangle_count; ++index) {
+        int index1 = indices.data[3 * index + 0];
+        int index2 = indices.data[3 * index + 1];
+        int index3 = indices.data[3 * index + 2];
+
+        assert(0 <= index1 && index1 < vertex_count);
+        assert(0 <= index2 && index2 < vertex_count);
+        assert(0 <= index3 && index3 < vertex_count);
+
+        vec.vec3 vertex1 = vertices.data[index1];
+        vec.vec3 vertex2 = vertices.data[index2];
+        vec.vec3 vertex3 = vertices.data[index3];
+
+        vec.vec3 normal = vec.cross(vertex2 - vertex1, vertex3 - vertex1);
+        float area = 0.5f * vec.length(normal);
+
+        if (area < min_area) {
+            // log_message( "degenerate: %d %d %d\n", index1, index2, index3 );
+
+            if (index1 != index2 && index1 != index3 && index2 != index3) {
+                if (degenerate_triangle_indices != NULL && degenerate_count < degenerate_capacity) {
+                    degenerate_triangle_indices[degenerate_count] = index;
+                }
+
+                degenerate_count += 1;
+            }
+
+            continue;
+        }
+
+        surface_area += area;
+
+        space.Box box = {
+            .lo = vec.min(vertex1, vec.min(vertex2, vertex3)),
+            .hi = vec.max(vertex1, vec.max(vertex2, vertex3)),
+        };
+
+        vec.vec3 center = space.center(box);
+
+        Primitive primitive = {
+            .aabb = box,
+            .center = center,
+            .triangle_index = index,
+        };
+        array_push(primitives, primitive);
+
+        if (def.material_indices != NULL) {
+            material_count = math.max(material_count, def.material_indices[index] + 1);
+        }
+
+        mesh_bounds = space.merge(mesh_bounds, box);
+    }
+
+    // Update triangle count due to degenerates being skipped
+    triangle_count = primitives.count;
+
+    if (is_sane_box(mesh_bounds) == false) {
+        array_destroy(primitives);
+        array_destroy(indices);
+        array_destroy(vertices);
+        return NULL;
+    }
+
+    // Build the tree (this reorders the builder triangles)
+    Array_MeshNode temp_nodes;
+    array_create_n(temp_nodes, 2 * triangle_count - 1);
+
+    int tree_height = 0;
+    build_recursive(&temp_nodes, triangle_count, primitives.data, primitives.data, def.use_median_split, &tree_height);
+
+    // Allocate the mesh
+    size_t byte_count = align_up8(sizeof(MeshData));
+    int node_offset = (int)byte_count;
+    byte_count += align_up8(temp_nodes.count * sizeof(MeshNode));
+    int vertex_offset = (int)byte_count;
+    byte_count += align_up8(vertex_count * sizeof(vec.vec3));
+    int triangle_offset = (int)byte_count;
+    byte_count += align_up8(triangle_count * sizeof(MeshTriangle));
+    int material_indices_offset = (int)byte_count;
+    byte_count += align_up8(triangle_count * sizeof(uint8_t));
+    int flags_offset = (int)byte_count;
+    byte_count += align_up8(triangle_count * sizeof(uint8_t));
+    int edge_angle_offset = 0;
+    int vertex_flag_offset = 0;
+    if (def.identify_edges) {
+        edge_angle_offset = (int)byte_count;
+        byte_count += align_up8(3 * triangle_count * sizeof(int8_t));
+        vertex_flag_offset = (int)byte_count;
+        byte_count += align_up8(vertex_count * sizeof(uint8_t));
+    }
+
+    MeshData *mesh = counted.alloc_bytes(byte_count);
+
+    // zero initialize for determinism
+    memset(mesh, 0, byte_count);
+
+    mesh.version = MESH_VERSION;
+    mesh.byte_count = (int)byte_count;
+    mesh.bounds = mesh_bounds;
+    mesh.surface_area = surface_area;
+    mesh.node_count = temp_nodes.count;
+    mesh.tree_height = tree_height;
+    mesh.vertex_count = vertex_count;
+    mesh.triangle_count = triangle_count;
+    mesh.degenerate_count = degenerate_count;
+    mesh.node_offset = node_offset;
+    mesh.vertex_offset = vertex_offset;
+    mesh.triangle_offset = triangle_offset;
+    mesh.material_offset = material_indices_offset;
+    mesh.material_count = material_count;
+    mesh.flags_offset = flags_offset;
+    mesh.edge_angle_offset = edge_angle_offset;
+    mesh.vertex_flag_offset = vertex_flag_offset;
+
+    MeshNode *nodes = get_mesh_nodes_write(mesh);
+    MeshTriangle *triangles = get_mesh_triangles_write(mesh);
+    vec.vec3 *mesh_vertices = get_mesh_vertices_write(mesh);
+    uint8_t *material_indices = get_mesh_material_indices_write(mesh);
+    uint8_t *flags = get_mesh_flags_write(mesh);
+
+    memcpy(nodes, temp_nodes.data, temp_nodes.count * sizeof(MeshNode));
+    memcpy(mesh_vertices, vertices.data, vertex_count * sizeof(vec.vec3));
+
+    for (int index = 0; index < triangle_count; ++index) {
+        Primitive primitive = primitives.data[index];
+
+        int i1 = 3 * primitive.triangle_index + 0;
+        int i2 = 3 * primitive.triangle_index + 1;
+        int i3 = 3 * primitive.triangle_index + 2;
+        if (clock_wise) {
+            mem.swap(&i2, &i3);
+        }
+
+        triangles[index].index1 = indices.data[i1];
+        triangles[index].index2 = indices.data[i2];
+        triangles[index].index3 = indices.data[i3];
+        flags[index] = 0;
+
+        // Copy material indices if they exist. Otherwise the material indices are all zeroes.
+        if (def.material_indices != NULL) {
+            uint8_t material_i = def.material_indices[primitive.triangle_index];
+            material_indices[index] = material_i;
+        }
+    }
+
+    // Sort triangle in DFS order. Casts and volume queries will return sorted arrays.
+    // This also sorts material indices, but not the materials.
+    // This can fail if the BVH height is too large.
+    bool success = sort_mesh_triangles(mesh);
+    if (success == false) {
+        array_destroy(temp_nodes);
+        array_destroy(primitives);
+        array_destroy(indices);
+        array_destroy(vertices);
+        counted.free_bytes(mesh, byte_count);
+        return NULL;
+    }
+
+    if (def.identify_edges) {
+        int mesh_triangle_count = mesh.triangle_count;
+        vec.vec3 *normals = ALLOC(vec.vec3, mesh_triangle_count);
+
+        identify_edges(mesh, normals);
+
+        mesh = append_vertex_rings(mesh, normals);
+
+        FREE(normals, vec.vec3, mesh_triangle_count);
+    }
+
+    VALIDATE(is_non_degenerate(mesh, min_area));
+    VALIDATE(is_consistent(mesh));
+
+    array_destroy(temp_nodes);
+    array_destroy(primitives);
+    array_destroy(indices);
+    array_destroy(vertices);
+
+    mesh.hash = 0;
+    mesh.hash = hash_non_zero((uint8_t *)mesh, mesh.byte_count);
+
+    return mesh;
+}
+
+void destroy_mesh(MeshData *mesh) {
+    counted.free_bytes(mesh, mesh.byte_count);
+}
+
+bool overlap_mesh(const Mesh *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    assert(proxy.count > 0);
+    SimplexCache cache = {0};
+
+    vec.vec3 buffer[MAX_SHAPE_CAST_POINTS];
+    ShapeProxy local_proxy = make_local_proxy(proxy, shape_transform, buffer);
+    space.Box aabb = compute_proxy_box(&local_proxy);
+
+    vec.vec3 mesh_scale = shape.scale;
+
+    // Scale may have reflection so min/max may become invalid when unscaled
+    simd.f32x3 scale = simd.load3(&mesh_scale.x);
+    simd.f32x3 inv_scale = simd.div3(simd.splat3(1.0f), scale);
+    simd.f32x3 temp1 = simd.mul3(inv_scale, simd.load3(&aabb.lo.x));
+    simd.f32x3 temp2 = simd.mul3(inv_scale, simd.load3(&aabb.hi.x));
+    simd.f32x3 inv_scaled_bounds_min = simd.min3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_max = simd.max3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_center = simd.mul3(simd.splat3(0.5f), simd.add3(inv_scaled_bounds_min, inv_scaled_bounds_max));
+    simd.f32x3 inv_scaled_bounds_extent = simd.sub3(inv_scaled_bounds_max, inv_scaled_bounds_center);
+
+    DistanceInput input;
+    input.proxy_b = local_proxy;
+    input.transform = vec.transform_identity();
+    input.use_radii = true;
+
+    int count = 0;
+    const MeshNode *stack[MESH_STACK_SIZE];
+    const MeshNode *node = get_root(shape.data);
+    const MeshTriangle *triangles = get_mesh_triangles(shape.data);
+    const vec.vec3 *vertices = get_mesh_vertices(shape.data);
+
+    while (true) {
+        // Test node overlap in unscaled space
+        simd.f32x3 node_min = simd.load3(&node.lo.x);
+        simd.f32x3 node_max = simd.load3(&node.hi.x);
+        if (test_bounds_overlap(node_min, node_max, inv_scaled_bounds_min, inv_scaled_bounds_max)) {
+            if (mesh_is_leaf(node)) {
+                int triangle_count = node.data.as_leaf.triangle_count;
+                int triangle_offset = node.triangle_offset;
+
+                for (int index = 0; index < triangle_count; ++index) {
+                    int triangle_index = triangle_offset + index;
+                    MeshTriangle triangle = triangles[triangle_index];
+
+                    vec.vec3 vertex1 = vertices[triangle.index1];
+                    vec.vec3 vertex2 = vertices[triangle.index2];
+                    vec.vec3 vertex3 = vertices[triangle.index3];
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
+
+                    // Bounding box overlap test in unscaled space
+                    if (test_bounds_triangle_overlap(inv_scaled_bounds_center, inv_scaled_bounds_extent, v1, v2, v3)) {
+                        // Shape-triangle overlap test in scaled space. Winding order doesn't matter.
+                        vec.vec3 triangle_vertices[] = { mesh_scale * vertex1, mesh_scale * vertex2,
+                                                      mesh_scale * vertex3 };
+                        input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                        // reset the cache
+                        cache.count = 0;
+
+                        // get distance between triangle and query shape
+                        DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+
+                        float tolerance = 0.1f * LINEAR_SLOP;
+                        if (output.distance < tolerance) {
+                            // overlap detected
+                            return true;
+                        }
+                    }
+                }
+            } else {
+                // Recurse
+                assert(count <= MESH_STACK_SIZE - 1);
+                stack[count++] = get_right_child(node);
+                node = mesh_left_child(node);
+
+                continue;
+            }
+        }
+
+        if (count == 0) {
+            break;
+        }
+        node = stack[--count];
+    }
+
+    return false;
+}
+
+space.Box compute_mesh_box(const MeshData *shape, vec.transform transform, vec.vec3 scale) {
+    vec.vec3 scaled_lower = scale * shape.bounds.lo;
+    vec.vec3 scaled_upper = scale * shape.bounds.hi;
+    space.Box bounds = { vec.min(scaled_lower, scaled_upper), vec.max(scaled_lower, scaled_upper) };
+    return space.transform(transform, bounds);
+}
+
+CastOutput ray_cast_mesh(const Mesh *mesh, const space.Ray *input) {
+    const MeshData *data = mesh.data;
+    vec.vec3 mesh_scale = mesh.scale;
+
+    CastOutput best_output = {0};
+    best_output.fraction = input.max_fraction;
+    best_output.triangle_index = NULL_INDEX;
+
+    simd.f32x3 lambda = simd.splat3(input.max_fraction);
+
+    simd.f32x3 ray_start = simd.load3(&input.origin.x);
+    simd.f32x3 ray_delta = simd.load3(&input.translation.x);
+
+    simd.f32x3 scale = simd.load3(&mesh_scale.x);
+    simd.f32x3 inv_scale = simd.div3(simd.splat3(1.0f), scale);
+    bool ccw = mesh_scale.x * mesh_scale.y * mesh_scale.z > 0.0f;
+
+    // Use the inverse scaled ray for traversal of the BVH
+    simd.f32x3 inv_scaled_ray_start = simd.mul3(inv_scale, ray_start);
+    simd.f32x3 inv_scaled_ray_delta = simd.mul3(inv_scale, ray_delta);
+    simd.f32x3 inv_scaled_ray_end = simd.add3(inv_scaled_ray_start, simd.mul3(lambda, inv_scaled_ray_delta));
+    simd.f32x3 inv_scaled_ray_min = simd.min3(inv_scaled_ray_start, inv_scaled_ray_end);
+    simd.f32x3 inv_scaled_ray_max = simd.max3(inv_scaled_ray_start, inv_scaled_ray_end);
+
+    int count = 0;
+    const MeshNode *stack[MESH_STACK_SIZE];
+    const MeshNode *node = get_root(data);
+    const MeshTriangle *triangles = get_mesh_triangles(data);
+    const vec.vec3 *vertices = get_mesh_vertices(data);
+    const uint8_t *material_indices = get_mesh_material_indices(data);
+
+    while (true) {
+        // Test node/ray overlap using SAT
+        simd.f32x3 node_min = simd.load3(&node.lo.x);
+        simd.f32x3 node_max = simd.load3(&node.hi.x);
+        if (test_bounds_overlap(node_min, node_max, inv_scaled_ray_min, inv_scaled_ray_max) &&
+             space.ray_overlaps(node_min, node_max, inv_scaled_ray_start, inv_scaled_ray_delta)) {
+            // SAT: The node and ray overlap - process leaf node or recurse
+            if (mesh_is_leaf(node)) {
+                int triangle_count = node.data.as_leaf.triangle_count;
+                int triangle_offset = node.triangle_offset;
+
+                for (int index = 0; index < triangle_count; ++index) {
+                    int triangle_index = triangle_offset + index;
+                    MeshTriangle triangle = triangles[triangle_index];
+
+                    // Collide ray with triangle in scaled space
+                    vec.vec3 vertex1 = mesh_scale * vertices[triangle.index1];
+                    vec.vec3 vertex2, vertex3;
+
+                    // The CPU should predict this branch
+                    if (ccw) {
+                        vertex2 = mesh_scale * vertices[triangle.index2];
+                        vertex3 = mesh_scale * vertices[triangle.index3];
+                    } else {
+                        vertex2 = mesh_scale * vertices[triangle.index3];
+                        vertex3 = mesh_scale * vertices[triangle.index2];
+                    }
+
+                    // Collide ray with triangle in scaled space
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
+
+                    float alpha = intersect_ray_triangle(ray_start, ray_delta, v1, v2, v3);
+                    assert(0 <= alpha && alpha <= 1.0f);
+
+                    if (alpha < best_output.fraction) {
+                        vec.vec3 edge1 = vertex2 - vertex1;
+                        vec.vec3 edge2 = vertex3 - vertex1;
+                        best_output.normal = vec.normalize(vec.cross(edge1, edge2));
+                        best_output.point = input.origin + alpha * input.translation;
+                        best_output.fraction = alpha;
+                        best_output.triangle_index = triangle_index;
+                        best_output.material_index = material_indices[triangle_index];
+                        best_output.hit = true;
+
+                        // Update ray bounds in unscaled space
+                        lambda = simd.splat3(alpha);
+                        inv_scaled_ray_end = simd.add3(inv_scaled_ray_start, simd.mul3(lambda, inv_scaled_ray_delta));
+                        inv_scaled_ray_min = simd.min3(inv_scaled_ray_start, inv_scaled_ray_end);
+                        inv_scaled_ray_max = simd.max3(inv_scaled_ray_start, inv_scaled_ray_end);
+                    }
+                }
+            } else {
+                // Determine traversal order (front -> back) and recurse
+                int axis = node.data.as_node.axis;
+                if (simd.get3(inv_scaled_ray_delta, axis) > 0.0f) {
+                    assert(count <= MESH_STACK_SIZE - 1);
+                    stack[count++] = get_right_child(node);
+                    node = mesh_left_child(node);
+                } else {
+                    assert(count <= MESH_STACK_SIZE - 1);
+                    stack[count++] = mesh_left_child(node);
+                    node = get_right_child(node);
+                }
+
+                continue;
+            }
+        }
+
+        if (count == 0) {
+            break;
+        }
+        node = stack[--count];
+    }
+
+    return best_output;
+}
+
+CastOutput shape_cast_mesh(const Mesh *mesh, const ShapeCastInput *input) {
+    const MeshData *data = mesh.data;
+    vec.vec3 mesh_scale = mesh.scale;
+
+    CastOutput best_output = {0};
+    best_output.fraction = input.max_fraction;
+    best_output.triangle_index = NULL_INDEX;
+
+    simd.f32x3 lambda = simd.splat3(input.max_fraction);
+
+    space.Box shape_bounds = space.make(input.proxy.points, input.proxy.count, input.proxy.radius);
+    vec.vec3 center = space.center(shape_bounds);
+    vec.vec3 extents = space.extents(shape_bounds);
+    simd.f32x3 shape_extent = simd.load3(&extents.x);
+
+    simd.f32x3 ray_start = simd.load3(&center.x);
+    simd.f32x3 ray_delta = simd.load3(&input.translation.x);
+    simd.f32x3 ray_end = simd.add3(ray_start, simd.mul3(lambda, ray_delta));
+    simd.f32x3 ray_min = simd.min3(ray_start, ray_end);
+    simd.f32x3 ray_max = simd.max3(ray_start, ray_end);
+
+    simd.f32x3 scale = simd.load3(&mesh_scale.x);
+    simd.f32x3 inv_scale = simd.div3(simd.splat3(1.0f), scale);
+    simd.f32x3 abs_inv_scale = simd.abs3(inv_scale);
+    bool ccw = mesh_scale.x * mesh_scale.y * mesh_scale.z > 0.0f;
+
+    // Use the inverse scaled shape cast for traversal of the BVH
+    simd.f32x3 inv_scaled_ray_start = simd.mul3(inv_scale, ray_start);
+    simd.f32x3 inv_scaled_ray_delta = simd.mul3(inv_scale, ray_delta);
+    simd.f32x3 inv_scaled_ray_end = simd.add3(inv_scaled_ray_start, simd.mul3(lambda, inv_scaled_ray_delta));
+    simd.f32x3 inv_scaled_ray_min = simd.min3(inv_scaled_ray_start, inv_scaled_ray_end);
+    simd.f32x3 inv_scaled_ray_max = simd.max3(inv_scaled_ray_start, inv_scaled_ray_end);
+    simd.f32x3 inv_scaled_shape_extent = simd.mul3(abs_inv_scale, shape_extent);
+
+    int count = 0;
+    const MeshNode *stack[MESH_STACK_SIZE];
+    const MeshNode *node = get_root(data);
+    const MeshTriangle *triangles = get_mesh_triangles(data);
+    const vec.vec3 *vertices = get_mesh_vertices(data);
+    const uint8_t *material_indices = get_mesh_material_indices(data);
+
+    while (true) {
+        // Test node/ray overlap using SAT in unscaled space
+        simd.f32x3 node_min = simd.sub3(simd.load3(&node.lo.x), inv_scaled_shape_extent);
+        simd.f32x3 node_max = simd.add3(simd.load3(&node.hi.x), inv_scaled_shape_extent);
+
+        if (test_bounds_overlap(node_min, node_max, inv_scaled_ray_min, inv_scaled_ray_max) &&
+             space.ray_overlaps(node_min, node_max, inv_scaled_ray_start, inv_scaled_ray_delta)) {
+            // SAT: The node and ray overlap - process leaf node or recurse
+            if (mesh_is_leaf(node)) {
+                int triangle_count = node.data.as_leaf.triangle_count;
+                int triangle_offset = node.triangle_offset;
+
+                for (int index = 0; index < triangle_count; ++index) {
+                    int triangle_index = triangle_offset + index;
+                    MeshTriangle triangle = triangles[triangle_index];
+
+                    // Collide shape with triangle in scaled space
+                    vec.vec3 vertex1 = mesh_scale * vertices[triangle.index1];
+                    vec.vec3 vertex2, vertex3;
+
+                    // The CPU should predict this branch
+                    if (ccw) {
+                        vertex2 = mesh_scale * vertices[triangle.index2];
+                        vertex3 = mesh_scale * vertices[triangle.index3];
+                    } else {
+                        vertex2 = mesh_scale * vertices[triangle.index3];
+                        vertex3 = mesh_scale * vertices[triangle.index2];
+                    }
+
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
+
+                    simd.f32x3 triangle_min = simd.sub3(simd.min3(v1, simd.min3(v2, v3)), shape_extent);
+                    simd.f32x3 triangle_max = simd.add3(simd.max3(v1, simd.max3(v2, v3)), shape_extent);
+
+                    // Test extended triangle vs ray bounds overlap in scaled space. Skip edge tests.
+                    bool overlap = test_bounds_overlap(triangle_min, triangle_max, ray_min, ray_max);
+                    if (overlap == false) {
+                        continue;
+                    }
+
+                    // This test is in scaled space. vertices and center are scaled.
+                    float volume_signed = signed_volume(vertex1, vertex2, vertex3, center);
+                    if (volume_signed < 0.0f) {
+                        // Backside
+                        continue;
+                    }
+
+                    // Collide shape with triangle in scaled space.
+                    vec.vec3 origin = vertex1;
+                    vec.vec3 triangle_vertices[] = { (vec.vec3){0, 0, 0}, vertex2 - origin, vertex3 - origin };
+                    vec.transform shifted_origin = { -origin, vec.quat_identity() };
+
+                    ShapeCastPairInput pair_input;
+                    pair_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+                    pair_input.proxy_b = input.proxy;
+                    pair_input.transform = shifted_origin;
+                    pair_input.max_fraction = best_output.fraction;
+                    pair_input.translation_b = input.translation;
+                    pair_input.can_encroach = input.can_encroach;
+
+                    CastOutput pair_output = shape_cast(&pair_input);
+
+                    if (pair_output.hit) {
+                        pair_output.point = pair_output.point + origin;
+
+                        best_output = pair_output;
+                        best_output.triangle_index = triangle_index;
+                        best_output.material_index = material_indices[triangle_index];
+
+                        // Update ray bounds in scaled space
+                        lambda = simd.splat3(pair_output.fraction);
+                        ray_end = simd.add3(ray_start, simd.mul3(lambda, ray_delta));
+                        ray_min = simd.min3(ray_start, ray_end);
+                        ray_max = simd.max3(ray_start, ray_end);
+
+                        // Ray bounds in unscaled space
+                        inv_scaled_ray_end = simd.add3(inv_scaled_ray_start, simd.mul3(lambda, inv_scaled_ray_delta));
+                        inv_scaled_ray_min = simd.min3(inv_scaled_ray_start, inv_scaled_ray_end);
+                        inv_scaled_ray_max = simd.max3(inv_scaled_ray_start, inv_scaled_ray_end);
+                    }
+                }
+            } else {
+                // Determine traversal order (front -> back) and recurse
+                int axis = node.data.as_node.axis;
+                if (simd.get3(inv_scaled_ray_delta, axis) > 0.0f) {
+                    assert(count <= MESH_STACK_SIZE - 1);
+                    stack[count++] = get_right_child(node);
+                    node = mesh_left_child(node);
+                } else {
+                    assert(count <= MESH_STACK_SIZE - 1);
+                    stack[count++] = mesh_left_child(node);
+                    node = get_right_child(node);
+                }
+
+                continue;
+            }
+        }
+
+        if (count == 0) {
+            break;
+        }
+        node = stack[--count];
+    }
+
+    return best_output;
+}
+
+int collide_mover_and_mesh(PlaneResult *planes, int capacity, const Mesh *shape, const Capsule *mover) {
+    if (capacity == 0) {
+        return 0;
+    }
+
+    DistanceInput distance_input = {0};
+    distance_input.proxy_b = (ShapeProxy){ &mover.center1, 2, 0.0f };
+    distance_input.transform = vec.transform_identity();
+    distance_input.use_radii = false;
+
+    SimplexCache cache = {0};
+    float radius = mover.radius;
+    vec.vec3 center = vec.mix(mover.center1, mover.center2, 0.5f);
+    simd.f32x3 center1 = simd.load3(&mover.center1.x);
+    simd.f32x3 center2 = simd.load3(&mover.center2.x);
+    simd.f32x3 r = simd.splat3(radius);
+    simd.f32x3 bounds_min = simd.sub3(simd.min3(center1, center2), r);
+    simd.f32x3 bounds_max = simd.add3(simd.max3(center1, center2), r);
+
+    // Scale may have reflection so min/max may become invalid when unscaled
+    vec.vec3 mesh_scale = shape.scale;
+    bool ccw = mesh_scale.x * mesh_scale.y * mesh_scale.z > 0.0f;
+    simd.f32x3 scale = simd.load3(&mesh_scale.x);
+    simd.f32x3 inv_scale = simd.div3(simd.splat3(1.0f), scale);
+    simd.f32x3 temp1 = simd.mul3(inv_scale, bounds_min);
+    simd.f32x3 temp2 = simd.mul3(inv_scale, bounds_max);
+    simd.f32x3 inv_scaled_bounds_min = simd.min3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_max = simd.max3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_center = simd.mul3(simd.splat3(0.5f), simd.add3(inv_scaled_bounds_min, inv_scaled_bounds_max));
+    simd.f32x3 inv_scaled_bounds_extent = simd.sub3(inv_scaled_bounds_max, inv_scaled_bounds_center);
+
+    int count = 0;
+    const MeshNode *stack[MESH_STACK_SIZE];
+    const MeshNode *node = get_root(shape.data);
+    const MeshTriangle *triangles = get_mesh_triangles(shape.data);
+    const vec.vec3 *vertices = get_mesh_vertices(shape.data);
+    const uint8_t *material_indices = get_mesh_material_indices(shape.data);
+
+    int plane_count = 0;
+    while (plane_count < capacity) {
+        // Test node overlap in unscaled space
+        simd.f32x3 node_min = simd.load3(&node.lo.x);
+        simd.f32x3 node_max = simd.load3(&node.hi.x);
+        if (test_bounds_overlap(node_min, node_max, inv_scaled_bounds_min, inv_scaled_bounds_max)) {
+            if (mesh_is_leaf(node)) {
+                int triangle_count = node.data.as_leaf.triangle_count;
+                int triangle_offset = node.triangle_offset;
+
+                for (int index = 0; index < triangle_count; ++index) {
+                    int triangle_index = triangle_offset + index;
+                    MeshTriangle triangle = triangles[triangle_index];
+
+                    vec.vec3 vertex1 = vertices[triangle.index1];
+                    vec.vec3 vertex2 = vertices[triangle.index2];
+                    vec.vec3 vertex3 = vertices[triangle.index3];
+
+                    if (ccw == false) {
+                        mem.swap(&vertex2, &vertex3);
+                    }
+
+                    simd.f32x3 v1 = simd.load3(&vertex1.x);
+                    simd.f32x3 v2 = simd.load3(&vertex2.x);
+                    simd.f32x3 v3 = simd.load3(&vertex3.x);
+
+                    // Test triangle bounds overlap in unscaled space
+                    if (test_bounds_triangle_overlap(inv_scaled_bounds_center, inv_scaled_bounds_extent, v1, v2, v3)) {
+                        // Compute shape distance in scaled space.
+                        vec.vec3 triangle_vertices[] = { mesh_scale * vertex1, mesh_scale * vertex2,
+                                                      mesh_scale * vertex3 };
+
+                        // Vertices and center are in scaled space.
+                        float volume_signed =
+                            signed_volume(triangle_vertices[0], triangle_vertices[1], triangle_vertices[2], center);
+                        if (volume_signed < 0.0f) {
+                            // Backside
+                            continue;
+                        }
+
+                        distance_input.proxy_a = (ShapeProxy){ triangle_vertices, 3, 0.0f };
+
+                        // reset the cache
+                        cache.count = 0;
+
+                        // get distance between triangle and query shape
+                        DistanceOutput distance_output = shape_distance(&distance_input, &cache, NULL, 0);
+
+                        if (distance_output.distance == 0.0f) {
+                            // deep overlap
+                        } else if (distance_output.distance <= mover.radius) {
+                            Plane plane = { distance_output.normal, mover.radius - distance_output.distance };
+                            planes[plane_count] = (PlaneResult){ plane, distance_output.point_a, triangle_index, 0,
+                                                                  material_indices[triangle_index] };
+                            plane_count += 1;
+
+                            if (plane_count == capacity) {
+                                return plane_count;
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Recurse
+                assert(count <= MESH_STACK_SIZE - 1);
+                stack[count++] = get_right_child(node);
+                node = mesh_left_child(node);
+
+                continue;
+            }
+        }
+
+        if (count == 0) {
+            break;
+        }
+        node = stack[--count];
+    }
+
+    return plane_count;
+}
+
+void query_mesh(const Mesh *mesh, space.Box bounds, MeshQueryFcn *fcn, void *context) {
+    vec.vec3 mesh_scale = mesh.scale;
+    bool ccw = mesh_scale.x * mesh_scale.y * mesh_scale.z > 0.0f;
+
+    // Scale may have reflection so min/max may become invalid when unscaled
+    simd.f32x3 scale = simd.load3(&mesh_scale.x);
+    simd.f32x3 inv_scale = simd.div3(simd.splat3(1.0f), scale);
+    simd.f32x3 temp1 = simd.mul3(inv_scale, simd.load3(&bounds.lo.x));
+    simd.f32x3 temp2 = simd.mul3(inv_scale, simd.load3(&bounds.hi.x));
+    simd.f32x3 inv_scaled_bounds_min = simd.min3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_max = simd.max3(temp1, temp2);
+    simd.f32x3 inv_scaled_bounds_center = simd.mul3(simd.splat3(0.5f), simd.add3(inv_scaled_bounds_min, inv_scaled_bounds_max));
+    simd.f32x3 inv_scaled_bounds_extent = simd.sub3(inv_scaled_bounds_max, inv_scaled_bounds_center);
+
+    const MeshData *data = mesh.data;
+
+    int count = 0;
+    const MeshNode *stack[MESH_STACK_SIZE];
+    const MeshNode *node = get_root(data);
+    const MeshTriangle *triangles = get_mesh_triangles(data);
+    const vec.vec3 *vertices = get_mesh_vertices(data);
+
+    // Test node overlap in unscaled space
+    if (test_bounds_overlap(simd.load3(&node.lo.x), simd.load3(&node.hi.x), inv_scaled_bounds_min,
+                              inv_scaled_bounds_max) == false) {
+        return;
+    }
+
+    while (true) {
+        if (mesh_is_leaf(node)) {
+            int triangle_count = node.data.as_leaf.triangle_count;
+            int triangle_offset = node.triangle_offset;
+
+            for (int index = 0; index < triangle_count; ++index) {
+                int triangle_index = triangle_offset + index;
+                MeshTriangle triangle = triangles[triangle_index];
+
+                vec.vec3 vertex1 = vertices[triangle.index1];
+                vec.vec3 vertex2 = vertices[triangle.index2];
+                vec.vec3 vertex3 = vertices[triangle.index3];
+                simd.f32x3 v1 = simd.load3(&vertex1.x);
+                simd.f32x3 v2 = simd.load3(&vertex2.x);
+                simd.f32x3 v3 = simd.load3(&vertex3.x);
+
+                // Perform triangle overlap test in unscaled space.
+                // todo it is possible that some margins are getting scaled
+                if (test_bounds_triangle_overlap(inv_scaled_bounds_center, inv_scaled_bounds_extent, v1, v2, v3)) {
+                    vec.vec3 a = mesh_scale * vertex1;
+                    vec.vec3 b, cv;
+                    if (ccw) {
+                        b = mesh_scale * vertex2;
+                        cv = mesh_scale * vertex3;
+                    } else {
+                        b = mesh_scale * vertex3;
+                        cv = mesh_scale * vertex2;
+                    }
+
+                    bool result = fcn(a, b, cv, triangle_index, context);
+                    if (result == false) {
+                        return;
+                    }
+                }
+            }
+        } else {
+            const MeshNode *left_child = mesh_left_child(node);
+            const MeshNode *right_child = get_right_child(node);
+
+            bool overlap_left =
+                test_bounds_overlap(simd.load3(&left_child.lo.x), simd.load3(&left_child.hi.x),
+                                     inv_scaled_bounds_min, inv_scaled_bounds_max);
+            bool overlap_right =
+                test_bounds_overlap(simd.load3(&right_child.lo.x), simd.load3(&right_child.hi.x),
+                                     inv_scaled_bounds_min, inv_scaled_bounds_max);
+
+            if (overlap_left) {
+                if (overlap_right) {
+                    assert(count <= MESH_STACK_SIZE - 1);
+                    stack[count++] = right_child;
+                }
+
+                node = left_child;
+                continue;
+            }
+
+            if (overlap_right) {
+                node = right_child;
+                continue;
+            }
+        }
+
+        if (count == 0) {
+            break;
+        }
+        node = stack[--count];
+    }
+}

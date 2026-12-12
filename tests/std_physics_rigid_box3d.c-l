@@ -14,6 +14,7 @@
 #import std/physics/rigid
 #import std/vec
 #import std/random
+#import std/physics/collision
 
 // FNV-1a over n bytes
 uint64_t fnv(uint64_t h, const void *p, size_t n) {
@@ -96,7 +97,7 @@ vec.quat turn(random.Rand *rnd) {
 
 // The grounds: a bumpy triangle mesh, a height field, a static compound;
 // a sensor box over the mesh.
-void grounds(Scene *s, rigid.b3HullData *rock) {
+void grounds(Scene *s, collision.HullData *rock) {
     rigid.b3ShapeDef sd = rigid.b3DefaultShapeDef();
     sd.enableContactEvents = true;
 
@@ -117,13 +118,13 @@ void grounds(Scene *s, rigid.b3HullData *rock) {
             indices[n++] = b, indices[n++] = c2, indices[n++] = d;
         }
     }
-    rigid.b3MeshDef md = {0};
+    collision.MeshDef md = {0};
     md.vertices = points;
     md.indices = indices;
-    md.vertexCount = N * N;
-    md.triangleCount = n / 3;
-    md.identifyEdges = true;
-    rigid.b3MeshData *mesh = rigid.b3CreateMesh(&md, NULL, 0);
+    md.vertex_count = N * N;
+    md.triangle_count = n / 3;
+    md.identify_edges = true;
+    collision.MeshData *mesh = collision.create_mesh(&md, NULL, 0);
     rigid.b3BodyId ground = add_body(s, rigid.b3_staticBody, (vec.vec3){0, 0, 0}, vec.quat_identity());
     rigid.b3CreateMeshShape(ground, &sd, mesh, (vec.vec3){1, 1, 1});
 
@@ -131,32 +132,32 @@ void grounds(Scene *s, rigid.b3HullData *rock) {
     enum { H = 9 };
     float heights[H * H];
     for (int i = 0; i < H * H; i++) heights[i] = (float)((i * 5) % 7) * 0.1f;
-    rigid.b3HeightFieldDef hd = {0};
+    collision.HeightFieldDef hd = {0};
     hd.heights = heights;
     hd.scale = (vec.vec3){2, 1, 2};
-    hd.countX = H;
-    hd.countZ = H;
-    hd.globalMinimumHeight = 0;
-    hd.globalMaximumHeight = 1;
-    rigid.b3HeightFieldData *field = rigid.b3CreateHeightField(&hd);
+    hd.count_x = H;
+    hd.count_z = H;
+    hd.global_minimum_height = 0;
+    hd.global_maximum_height = 1;
+    collision.HeightFieldData *field = collision.create_height_field(&hd);
     rigid.b3BodyId hill = add_body(s, rigid.b3_staticBody, (vec.vec3){16, -0.5f, -8}, vec.quat_identity());
     rigid.b3CreateHeightFieldShape(hill, &sd, field);
 
     // the compound: two capsules, a rock, a sphere
-    rigid.b3CompoundCapsuleDef caps[2] = {
+    collision.CompoundCapsuleDef caps[2] = {
         {{{-2, 0.3f, 0}, {2, 0.3f, 0}, 0.3f}, rigid.b3DefaultShapeDef().baseMaterial},
         {{{0, 0.3f, -2}, {0, 0.3f, 2}, 0.3f}, rigid.b3DefaultShapeDef().baseMaterial},
     };
-    rigid.b3CompoundHullDef hulls[1] = {{rock, at(3, 0.5f, 3), rigid.b3DefaultShapeDef().baseMaterial}};
-    rigid.b3CompoundSphereDef balls[1] = {{{{-3, 0.5f, -3}, 0.6f}, rigid.b3DefaultShapeDef().baseMaterial}};
-    rigid.b3CompoundDef cd = {0};
+    collision.CompoundHullDef hulls[1] = {{rock, at(3, 0.5f, 3), rigid.b3DefaultShapeDef().baseMaterial}};
+    collision.CompoundSphereDef balls[1] = {{{{-3, 0.5f, -3}, 0.6f}, rigid.b3DefaultShapeDef().baseMaterial}};
+    collision.CompoundDef cd = {0};
     cd.capsules = caps;
-    cd.capsuleCount = 2;
+    cd.capsule_count = 2;
     cd.hulls = hulls;
-    cd.hullCount = 1;
+    cd.hull_count = 1;
     cd.spheres = balls;
-    cd.sphereCount = 1;
-    rigid.b3CompoundData *compound = rigid.b3CreateCompound(&cd);
+    cd.sphere_count = 1;
+    collision.CompoundData *compound = collision.create_compound(&cd);
     rigid.b3BodyId heap = add_body(s, rigid.b3_staticBody, (vec.vec3){-20, 0, 0}, vec.quat_identity());
     rigid.b3CreateBakedCompoundShape(heap, &sd, compound);
 
@@ -165,18 +166,18 @@ void grounds(Scene *s, rigid.b3HullData *rock) {
     sensor.isSensor = true;
     sensor.enableSensorEvents = true;
     rigid.b3BodyId eye = add_body(s, rigid.b3_staticBody, (vec.vec3){0, 1.5f, 0}, vec.quat_identity());
-    rigid.b3BoxHull box = rigid.b3MakeBoxHull(4, 1, 4);
+    collision.BoxHull box = collision.make_box_hull(4, 1, 4);
     rigid.b3CreateHullShape(eye, &sensor, &box.base);
 }
 
 // Shapes falling on the grounds: spheres, capsules, rocks (hulls of random
 // points), boxes.
-void shapes(Scene *s, random.Rand *rnd, rigid.b3HullData *rock) {
+void shapes(Scene *s, random.Rand *rnd, collision.HullData *rock) {
     rigid.b3ShapeDef sd = rigid.b3DefaultShapeDef();
     sd.enableSensorEvents = true;
     sd.enableContactEvents = true;
     sd.enableHitEvents = true;
-    rigid.b3BoxHull box = rigid.b3MakeBoxHull(0.3f, 0.2f, 0.4f);
+    collision.BoxHull box = collision.make_box_hull(0.3f, 0.2f, 0.4f);
     float r[6];
     for (int i = 0; i < 180; i++) {
         for (int k = 0; k < 6; k++) r[k] = rnd.f32();
@@ -184,15 +185,15 @@ void shapes(Scene *s, random.Rand *rnd, rigid.b3HullData *rock) {
         rigid.b3BodyId b = add_body(s, rigid.b3_dynamicBody, (vec.vec3){x, 3 + (float)i * 0.2f, r[1] * 12 - 6}, turn(rnd));
         sd.baseMaterial.friction = 0.3f + r[2] * 0.5f;
         sd.baseMaterial.restitution = r[3] * 0.3f;
-        sd.baseMaterial.rollingResistance = (i % 5 == 0) ? 0.1f : 0;
+        sd.baseMaterial.rolling_resistance = (i % 5 == 0) ? 0.1f : 0;
         switch (i % 4) {
         case 0: {
-            rigid.b3Sphere ball = {{0, 0, 0}, 0.2f + r[4] * 0.3f};
+            collision.Sphere ball = {{0, 0, 0}, 0.2f + r[4] * 0.3f};
             rigid.b3CreateSphereShape(b, &sd, &ball);
             break;
         }
         case 1: {
-            rigid.b3Capsule cap = {{0, -0.3f - r[4] * 0.3f, 0}, {0, 0.3f + r[4] * 0.3f, 0}, 0.15f + r[5] * 0.2f};
+            collision.Capsule cap = {{0, -0.3f - r[4] * 0.3f, 0}, {0, 0.3f + r[4] * 0.3f, 0}, 0.15f + r[5] * 0.2f};
             rigid.b3CreateCapsuleShape(b, &sd, &cap);
             break;
         }
@@ -212,8 +213,8 @@ void shapes(Scene *s, random.Rand *rnd, rigid.b3HullData *rock) {
 void joints(Scene *s) {
     rigid.b3ShapeDef sd = rigid.b3DefaultShapeDef();
     rigid.b3BodyId anchor = add_body(s, rigid.b3_staticBody, (vec.vec3){0, 20, 0}, vec.quat_identity());
-    rigid.b3Capsule link = {{-0.4f, 0, 0}, {0.4f, 0, 0}, 0.12f};
-    rigid.b3BoxHull block = rigid.b3MakeBoxHull(0.5f, 0.5f, 0.5f);
+    collision.Capsule link = {{-0.4f, 0, 0}, {0.4f, 0, 0}, 0.12f};
+    collision.BoxHull block = collision.make_box_hull(0.5f, 0.5f, 0.5f);
 
     // revolute chain (about z) and spherical chain, each 12 links
     for (int kind = 0; kind < 2; kind++) {
@@ -254,7 +255,7 @@ void joints(Scene *s) {
     }
 
     rigid.b3BodyId floor = add_body(s, rigid.b3_staticBody, (vec.vec3){0, -0.5f, 0}, vec.quat_identity());
-    rigid.b3BoxHull slab = rigid.b3MakeBoxHull(40, 0.5f, 40);
+    collision.BoxHull slab = collision.make_box_hull(40, 0.5f, 40);
     rigid.b3CreateHullShape(floor, &sd, &slab.base);
 
     // a weld pair, dropped on a corner
@@ -289,12 +290,12 @@ void joints(Scene *s) {
 
     // a cart: a chassis and four wheels on wheel joints, driven
     rigid.b3BodyId chassis = add_body(s, rigid.b3_dynamicBody, (vec.vec3){8, 1.5f, 8}, vec.quat_identity());
-    rigid.b3BoxHull body = rigid.b3MakeBoxHull(1.2f, 0.25f, 0.6f);
+    collision.BoxHull body = collision.make_box_hull(1.2f, 0.25f, 0.6f);
     rigid.b3CreateHullShape(chassis, &sd, &body.base);
     for (int k = 0; k < 4; k++) {
         float x = k < 2 ? -0.9f : 0.9f, z = k % 2 ? -0.8f : 0.8f;
         rigid.b3BodyId wheel = add_body(s, rigid.b3_dynamicBody, (vec.vec3){8 + x, 1.0f, 8 + z}, vec.quat_identity());
-        rigid.b3Sphere ball = {{0, 0, 0}, 0.35f};
+        collision.Sphere ball = {{0, 0, 0}, 0.35f};
         rigid.b3CreateSphereShape(wheel, &sd, &ball);
         rigid.b3WheelJointDef jd = rigid.b3DefaultWheelJointDef();
         jd.base.bodyIdA = chassis;
@@ -357,7 +358,7 @@ void joints(Scene *s) {
     rigid.b3CreateMotionLockJoint(s.world, &ld);
 
     rigid.b3BodyId upright = add_body(s, rigid.b3_dynamicBody, (vec.vec3){-6, 4, -8}, vec.quat_identity());
-    rigid.b3Capsule pole = {{0, -0.8f, 0}, {0, 0.8f, 0}, 0.2f};
+    collision.Capsule pole = {{0, -0.8f, 0}, {0, 0.8f, 0}, 0.2f};
     rigid.b3CreateCapsuleShape(upright, &sd, &pole);
     rigid.b3ParallelJointDef qd = rigid.b3DefaultParallelJointDef();
     qd.base.bodyIdA = floor;
@@ -393,17 +394,17 @@ void edits(Scene *s) {
     rigid.b3ShapeDef sd = rigid.b3DefaultShapeDef();
     sd.enableContactEvents = true;
     rigid.b3BodyId floor = add_body(s, rigid.b3_staticBody, (vec.vec3){0, -0.5f, 0}, vec.quat_identity());
-    rigid.b3BoxHull slab = rigid.b3MakeBoxHull(30, 0.5f, 30);
+    collision.BoxHull slab = collision.make_box_hull(30, 0.5f, 30);
     rigid.b3CreateHullShape(floor, &sd, &slab.base);
-    rigid.b3BoxHull block = rigid.b3MakeBoxHull(0.4f, 0.4f, 0.4f);
+    collision.BoxHull block = collision.make_box_hull(0.4f, 0.4f, 0.4f);
     for (int i = 0; i < 24; i++) {
         float x = (float)(i % 8) * 1.2f - 4, y = 0.4f + (float)(i / 8) * 0.85f;
         ed.body[i] = add_body(s, rigid.b3_dynamicBody, (vec.vec3){x, y, (float)(i % 3) * 0.1f}, vec.quat_identity());
         if (i % 6 == 5) {
-            rigid.b3Sphere ball = {{0, 0, 0}, 0.4f};
+            collision.Sphere ball = {{0, 0, 0}, 0.4f};
             ed.shape[i] = rigid.b3CreateSphereShape(ed.body[i], &sd, &ball);
         } else if (i % 6 == 4) {
-            rigid.b3Capsule cap = {{-0.3f, 0, 0}, {0.3f, 0, 0}, 0.35f};
+            collision.Capsule cap = {{-0.3f, 0, 0}, {0.3f, 0, 0}, 0.35f};
             ed.shape[i] = rigid.b3CreateCapsuleShape(ed.body[i], &sd, &cap);
         } else {
             ed.shape[i] = rigid.b3CreateHullShape(ed.body[i], &sd, &block.base);
@@ -427,7 +428,7 @@ void edits(Scene *s) {
 
     // a tire under a chassis, a pogo stick, a mover
     rigid.b3BodyId chassis = add_body(s, rigid.b3_dynamicBody, (vec.vec3){8, 1.5f, -4}, vec.quat_identity());
-    rigid.b3BoxHull body = rigid.b3MakeBoxHull(1, 0.2f, 0.5f);
+    collision.BoxHull body = collision.make_box_hull(1, 0.2f, 0.5f);
     rigid.b3CreateHullShape(chassis, &sd, &body.base);
     for (int k = 0; k < 2; k++) {
         rigid.b3TireJointDef td = rigid.b3DefaultTireJointDef();
@@ -445,7 +446,7 @@ void edits(Scene *s) {
         rigid.b3CreateTireJoint(s.world, &td);
     }
     rigid.b3BodyId stick = add_body(s, rigid.b3_dynamicBody, (vec.vec3){-8, 2, -4}, vec.quat_identity());
-    rigid.b3Capsule pole = {{0, -0.5f, 0}, {0, 0.5f, 0}, 0.15f};
+    collision.Capsule pole = {{0, -0.5f, 0}, {0, 0.5f, 0}, 0.15f};
     rigid.b3CreateCapsuleShape(stick, &sd, &pole);
     rigid.b3PogoJointDef pd = rigid.b3DefaultPogoJointDef();
     pd.base.bodyIdA = stick;
@@ -470,7 +471,7 @@ void edits(Scene *s) {
 }
 
 void edit(Scene *s, int f) {
-    rigid.b3BoxHull fat = rigid.b3MakeBoxHull(0.5f, 0.3f, 0.5f);
+    collision.BoxHull fat = collision.make_box_hull(0.5f, 0.3f, 0.5f);
     switch (f) {
     case 30:
         rigid.b3Body_ApplyLinearImpulse(ed.body[3], (vec.vec3){0, 6, 2}, (vec.vec3){-2, 0.6f, 0}, true);
@@ -494,7 +495,7 @@ void edit(Scene *s, int f) {
         break;
     case 180: {
         rigid.b3DestroyShape(ed.shape[16], true);
-        rigid.b3Sphere ball = {{0, 0, 0}, 0.3f};
+        collision.Sphere ball = {{0, 0, 0}, 0.3f};
         rigid.b3ShapeDef sd = rigid.b3DefaultShapeDef();
         ed.shape[16] = rigid.b3CreateSphereShape(ed.body[16], &sd, &ball);
         break;
@@ -522,7 +523,7 @@ void edit(Scene *s, int f) {
         rigid.b3Body_EnableSleep(ed.body[21], false);
         break;
     case 300: {
-        rigid.b3Capsule cap = {{0, -0.2f, 0}, {0, 0.2f, 0}, 0.3f};
+        collision.Capsule cap = {{0, -0.2f, 0}, {0, 0.2f, 0}, 0.3f};
         rigid.b3Shape_SetCapsule(ed.shape[22], &cap);
         rigid.b3Shape_SetHull(ed.shape[11], &fat.base);
         rigid.b3Shape_SetDensity(ed.shape[8], 3, true);
@@ -548,8 +549,8 @@ int main(void) {
         for (int k = 0; k < 3; k++) r[k] = rnd.f32();
         cloud[i] = (vec.vec3){r[0] * 0.8f - 0.4f, r[1] * 0.6f - 0.3f, r[2] * 0.7f - 0.35f};
     }
-    rigid.b3HullData *rock = rigid.b3CreateHull(cloud, 24, 16);
-    defer rigid.b3DestroyHull(rock);
+    collision.HullData *rock = collision.create_hull(cloud, 24, 16);
+    defer collision.destroy_hull(rock);
 
     rigid.b3WorldDef wd = rigid.b3DefaultWorldDef();
     Scene s = {0};

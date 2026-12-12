@@ -1,0 +1,1230 @@
+// std/physics/collision: Box3D's internal math (from its src/math_internal.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+#define TWO_PI 6.283185307f
+#define PI_OVER_TWO 1.570796327f
+#define PI_OVER_FOUR 0.785398163f
+#define SQRT3 1.732050808f
+
+// todo eliminate this
+const space.Box EMPTY_BOX = { { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+
+struct Matrix2 {
+    Vec2 cx, cy;
+};
+
+struct Triangle {
+    vec.vec3 vertices[3];
+    int i1, i2, i3;
+};
+
+struct TrianglePoint {
+    vec.vec3 point;
+    TriangleFeature feature;
+};
+
+struct ShapeExtent {
+    float min_extent;
+    vec.vec3 max_extent;
+};
+
+TrianglePoint closest_point_on_triangle(vec.vec3 a, vec.vec3 b, vec.vec3 cv, vec.vec3 p);
+
+float intersect_segment_triangle(vec.vec3 p, vec.vec3 q, vec.vec3 a, vec.vec3 b, vec.vec3 cv);
+float intersect_segment_sphere(vec.vec3 p, vec.vec3 q, vec.vec3 cv, float r);
+
+MassData compute_mass_properties(int triangle_count, const int *triangles, int vertex_count, const vec.vec3 *vertices,
+                                    float density);
+
+bool is_valid_mass_data(const MassData *mass_data);
+
+vec.mat3 sphere_inertia(float mass, float radius);
+vec.mat3 cylinder_inertia(float mass, float radius, float height);
+vec.mat3 box_inertia(float mass, vec.vec3 min, vec.vec3 max);
+
+// Inertia helper (Io = Ic + Is and Ic = Io - Is)
+int get_proxy_support(const ShapeProxy *proxy, vec.vec3 axis);
+int get_point_support(const vec.vec3 *points, int count, vec.vec3 axis);
+
+// Align up to 8 byte alignment.
+inline size_t align_up8(size_t x) {
+    return (x + 7u) & ~(size_t)7u;
+}
+
+// https://en.wikipedia.org/wiki/Floor_and_ceiling_functions
+inline int ceiling_int(int numerator, int denominator) {
+    VALIDATE(denominator > 0);
+    return (numerator + denominator - 1) / denominator;
+}
+
+// Assumes denominator == 2^exponent
+inline int ceiling_pow2(int numerator, int denominator, int exponent) {
+    VALIDATE(exponent > 0 && (denominator == 1 << exponent));
+    return (numerator + denominator - 1) >> exponent;
+}
+
+bool is_sweep_normalized(Sweep *sweep);
+
+inline float dot2(Vec2 v1, Vec2 v2) {
+    return v1.x * v2.x + v1.y * v2.y;
+}
+
+inline float length2(Vec2 v) {
+    return sqrtf(dot2(v, v));
+}
+
+inline float length_squared2(Vec2 v) {
+    return dot2(v, v);
+}
+
+inline Vec2 min_vec2(Vec2 v1, Vec2 v2) {
+    Vec2 v;
+    v.x = math.min(v1.x, v2.x);
+    v.y = math.min(v1.y, v2.y);
+    return v;
+}
+
+inline Vec2 max_vec2(Vec2 v1, Vec2 v2) {
+    Vec2 v;
+    v.x = math.max(v1.x, v2.x);
+    v.y = math.max(v1.y, v2.y);
+    return v;
+}
+
+inline void store(float *dst, vec.vec3 src) {
+    dst[0] = src.x;
+    dst[1] = src.y;
+    dst[2] = src.z;
+}
+
+inline vec.vec3 clamp_length(vec.vec3 v, float max_length) {
+    float length_sq = vec.length_sq(v);
+    if (length_sq <= max_length * max_length) {
+        return v;
+    }
+
+    float length = sqrtf(length_sq);
+    return max_length / length * v;
+}
+
+// Assume v is a unit vector
+inline vec.vec3 arbitrary_perp(vec.vec3 v) {
+    // Suppose vector a has all equal components and is a unit vector: a = (s, s, s)
+    // Then 3*s*s = 1, s = sqrt(1/3) = 0.57735. This means that at least one component
+    // of a unit vector must be greater or equal to 0.57735.
+    vec.vec3 p;
+    if (v.x < -0.5f || 0.5f < v.x) {
+        // x is non-zero and it should not go into the x component
+        // dot([ay + bz, cx, dx], [x, y, z]) = ayx + bzx + cxy + dzx
+        // for the dot product to be zero need: c = -a, d = -b
+        float a = 0.67f;
+        float b = -0.42f;
+        p = (vec.vec3){ a * v.y + b * v.z, -a * v.x, -b * v.x };
+    } else if (v.y < -0.5f || 0.5f < v.y) {
+        // y is non-zero and it should not go into the y component
+        // p = [ay, bx + cz, dy]
+        // axy + bxy + cyz + dyz = 0
+        // b = -a, d = -c
+        float a = 0.67f;
+        float cv = -0.42f;
+        p = (vec.vec3){ a * v.y, -a * v.x + cv * v.z, -cv * v.y };
+    } else {
+        // This would trip if the input is not a unit vector
+        VALIDATE(v.z < -0.5f || 0.5f < v.z);
+
+        // z is non-zero and it should not go into the z component
+        // p = [az, bz, cx + dy]
+        // axz + byz + cxz + dyz = 0
+        // c = -a, d = -b
+        float a = 0.67f;
+        float b = -0.42f;
+        p = (vec.vec3){ a * v.z, b * v.z, -a * v.x - b * v.y };
+    }
+
+    VALIDATE(vec.length_sq(p) > 0.1f);
+    VALIDATE(math.abs(p @ v) < 100.0f * FLT_EPSILON);
+
+    return vec.normalize(p);
+}
+
+inline vec.quat quat_from_exponential_map(vec.vec3 v) {
+    // Exponential map (Grassia)
+    float threshold = 0.018581361f;
+
+    float angle = vec.length(v);
+    if (angle < threshold) {
+        // Taylor expansion
+        vec.quat out;
+        out.xyz = (0.5f + angle * angle / 48.0f) * v;
+        out.w = cos(0.5f * angle);
+
+        return out;
+    }
+
+    return make_quat_from_axis_angle(1.0f / angle * v, angle);
+}
+
+/// Integrate rotation from angular velocity
+/// @param q1 initial rotation
+/// @param delta_rotation the angular displacement vector in radians (angular velocity multiplied by the time step)
+/// q2 = q1 + 0.5 * omega * q1
+inline vec.quat integrate_rotation(vec.quat q1, vec.vec3 delta_rotation) {
+#if 1
+    // https://fgiesen.wordpress.com/2012/08/24/quaternion-differentiation/
+    vec.quat qd = quat_of(0.5f * delta_rotation, 0.0f);
+    qd = vec.quat_mul(qd, q1);
+    vec.quat q2 = quat_of(q1.xyz + qd.xyz, qd.w + q1.w);
+    q2 = vec.quat_normalize(q2);
+    return q2;
+#else
+    return vec.quat_normalize(vec.quat_mul(quat_from_exponential_map(delta_rotation), q1));
+#endif
+}
+
+// Pseudo angular velocity from a quaternion target
+// w = 2 * (target - q) * conj(q)
+inline vec.vec3 delta_quat_to_rotation(vec.quat q, vec.quat target) {
+    vec.quat s = q;
+    if (q @ target < 0.0f) {
+        // Correct polarity
+        s = -q;
+    }
+
+    vec.quat diff = quat_of(target.xyz - s.xyz, target.w - s.w);
+    vec.quat product = vec.quat_mul(diff, vec.quat_conj(s));
+    return 2.0f * product.xyz;
+}
+
+inline float scalar_triple_product(vec.vec3 a, vec.vec3 b, vec.vec3 cv) {
+    vec.vec3 d;
+    d.x = b.y * cv.z - b.z * cv.y;
+    d.y = b.z * cv.x - b.x * cv.z;
+    d.z = b.x * cv.y - b.y * cv.x;
+    return a.x * d.x + a.y * d.y + a.z * d.z;
+}
+
+// Get a value by index. Avoid undefined behavior of code like (&v.x)[2].
+inline float get_by_index(vec.vec3 v, int index) {
+    VALIDATE(0 <= index && index < 3);
+    float temp[3] = { v.x, v.y, v.z };
+    return temp[index];
+}
+
+inline int major_axis(vec.vec3 v) {
+    return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0);
+}
+
+inline float min_element(vec.vec3 v) {
+    return math.min(v.x, math.min(v.y, v.z));
+}
+
+inline float max_element(vec.vec3 v) {
+    return math.max(v.x, math.max(v.y, v.z));
+}
+
+inline int max_element_index(vec.vec3 v) {
+    return v.x < v.y ? (v.y < v.z ? 2 : 1) : (v.x < v.z ? 2 : 0);
+}
+
+inline Vec2 add2(Vec2 a, Vec2 b) {
+    Vec2 cv = { a.x + b.x, a.y + b.y };
+    return cv;
+}
+
+inline Vec2 sub2(Vec2 a, Vec2 b) {
+    Vec2 cv = { a.x - b.x, a.y - b.y };
+    return cv;
+}
+
+inline Vec2 neg2(Vec2 v) {
+    Vec2 cv = { -v.x, -v.y };
+    return cv;
+}
+
+inline Vec2 mul_sv2(float s, Vec2 v) {
+    Vec2 cv = { s * v.x, s * v.y };
+    return cv;
+}
+
+// a + s * b
+inline Vec2 mul_add2(Vec2 a, float s, Vec2 b) {
+    Vec2 cv = { a.x + s * b.x, a.y + s * b.y };
+    return cv;
+}
+
+// a - s * b
+inline Vec2 mul_sub2(Vec2 a, float s, Vec2 b) {
+    Vec2 cv = { a.x - s * b.x, a.y - s * b.y };
+    return cv;
+}
+
+inline float cross2(Vec2 a, Vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+inline float distance_squared2(Vec2 a, Vec2 b) {
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    return dx * dx + dy * dy;
+}
+
+inline Vec2 mul_mv2(Matrix2 m, Vec2 a) {
+    Vec2 b = { m.cx.x * a.x + m.cy.x * a.y, m.cx.y * a.x + m.cy.y * a.y };
+    return b;
+}
+
+inline Matrix2 mul_mm2(Matrix2 m1, Matrix2 m2) {
+    Matrix2 out;
+    out.cx = mul_mv2(m1, m2.cx);
+    out.cy = mul_mv2(m1, m2.cy);
+    return out;
+}
+
+inline float det2(Matrix2 m) {
+    return m.cx.x * m.cy.y - m.cx.y * m.cy.x;
+}
+
+inline Matrix2 invert2(Matrix2 m) {
+    float det = det2(m);
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
+        float inv_det = 1.0f / det;
+        return (Matrix2){
+            { inv_det * m.cy.y, -inv_det * m.cx.y },
+            { -inv_det * m.cy.x, inv_det * m.cx.x },
+        };
+    }
+
+    return (Matrix2){ { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+}
+
+// Assumes positive semi-definite
+inline Vec2 solve2(Matrix2 m, Vec2 b) {
+    float det = det2(m);
+    if (det > 1000.0f * FLT_MIN) {
+        float inv_det = 1.0f / det;
+        return (Vec2){
+            inv_det * m.cy.y * b.x - inv_det * m.cy.x * b.y,
+            -inv_det * m.cx.y * b.x + inv_det * m.cx.x * b.y,
+        };
+    }
+
+    return (Vec2){ 0.0f, 0.0f };
+}
+
+// Convenience function: s * a + t * b + u * c
+inline vec.vec3 blend3(float s, vec.vec3 a, float t, vec.vec3 b, float u, vec.vec3 cv) {
+    vec.vec3 d = {
+        s * a.x + t * b.x + u * cv.x,
+        s * a.y + t * b.y + u * cv.y,
+        s * a.z + t * b.z + u * cv.z,
+    };
+    return d;
+}
+
+inline vec.vec3 modified_cross(vec.vec3 a, vec.vec3 b) {
+    vec.vec3 cv;
+    cv.x = a.y * b.z + a.z * b.y;
+    cv.y = a.z * b.x + a.x * b.z;
+    cv.z = a.x * b.y + a.y * b.x;
+    return cv;
+}
+
+inline vec.mat3 make_diagonal_matrix(float a, float b, float cv) {
+    return (vec.mat3){ { a, 0.0f, 0.0f }, { 0.0f, b, 0.0f }, { 0.0f, 0.0f, cv } };
+}
+
+inline Plane normalize_plane(Plane plane) {
+    float inv_length = 1.0f / vec.length(plane.normal);
+    return (Plane){ inv_length * plane.normal, inv_length * plane.offset };
+}
+
+inline Plane make_plane_from_normal_and_point(vec.vec3 normal, vec.vec3 point) {
+    return (Plane){ normal, normal @ point };
+}
+
+inline Plane make_plane_from_points(vec.vec3 point1, vec.vec3 point2, vec.vec3 point3) {
+    Plane plane;
+    plane.normal = vec.cross(point2 - point1, point3 - point1);
+    plane.normal = vec.normalize(plane.normal);
+    plane.offset = plane.normal @ point1;
+    return plane;
+}
+
+inline vec.vec3 make_normal_from_points(vec.vec3 point1, vec.vec3 point2, vec.vec3 point3) {
+    vec.vec3 normal = vec.cross(point2 - point1, point3 - point1);
+    return vec.normalize(normal);
+}
+
+// normal2 = q * normal1
+// offset2 = dot(normal2, p) + offset1
+inline Plane transform_plane(vec.transform transform, Plane plane) {
+    vec.vec3 normal = vec.quat_rotate(transform.q, plane.normal);
+    return (Plane){ normal, plane.offset + normal @ transform.p };
+}
+
+/// Signed separation of a point from a plane
+inline float plane_separation(Plane plane, vec.vec3 point) {
+    return plane.normal @ point - plane.offset;
+}
+
+// Negative if p is below the triangle v1-v2-v3
+inline float signed_volume(vec.vec3 v1, vec.vec3 v2, vec.vec3 v3, vec.vec3 p) {
+    vec.vec3 e1 = v2 - v1;
+    vec.vec3 e2 = v3 - v1;
+    vec.vec3 n = vec.cross(e1, e2);
+    return n @ (p - v1);
+}
+
+// todo eliminate this
+inline bool is_within_segments(const SegmentDistanceResult *result) {
+    return (0.0f <= result.fraction1 && result.fraction1 <= 1.0f) &&
+           (0.0f <= result.fraction2 && result.fraction2 <= 1.0f);
+}
+
+inline vec.mat3 rotate_inertia(vec.quat q, vec.mat3 central_inertia) {
+    vec.mat3 rotation_matrix = vec.quat_mat3(q);
+    vec.mat3 inertia = rotation_matrix @ (central_inertia @ vec.transpose(rotation_matrix));
+    return inertia;
+}
+
+inline vec.mat3 transform_inertia(vec.transform transform, vec.mat3 central_inertia, float mass) {
+    vec.mat3 inertia = rotate_inertia(transform.q, central_inertia);
+    inertia = inertia + steiner(mass, transform.p);
+    return inertia;
+}
+
+
+// --- from math_functions.h: the math collision uses (rigid uses it too) ---
+
+// The quaternion of vector part v and number part s (Box3D's { v, s }).
+inline vec.quat quat_of(vec.vec3 v, float s) {
+    return (vec.quat){ v.x, v.y, v.z, s };
+}
+
+/// @return an integer clamped between a lower and upper bound.
+inline int clamp_int(int a, int lower, int upper) {
+    return a < lower ? lower : (upper < a ? upper : a);
+}
+
+/// @return a float clamped between a lower and upper bound.
+inline float clamp_float(float a, float lower, float upper) {
+    return a < lower ? lower : (upper < a ? upper : a);
+}
+
+/// Interpolate a scalar.
+inline float lerp_float(float a, float b, float alpha) {
+    return (1.0f - alpha) * a + alpha * b;
+}
+
+/// Compute an approximate arctangent in the range [-pi, pi]
+/// This is hand coded for cross-platform determinism. The atan2f
+/// function in the standard library is not cross-platform deterministic.
+/// Accurate to around 0.0023 degrees.
+/// https://stackoverflow.com/questions/46210708/atan2-approximation-with-11bits-in-mantissa-on-x86with-sse2-and-armwith-vfpv4
+inline float atan2(float y, float x) {
+    // Added check for (0,0) to match atan2f and avoid NaN
+    if (x == 0.0f && y == 0.0f) {
+        return 0.0f;
+    }
+
+    float ax = math.abs(x);
+    float ay = math.abs(y);
+    float mx = math.max(ay, ax);
+    float mn = math.min(ay, ax);
+    float a = mn / mx;
+
+    // Minimax polynomial approximation to atan(a) on [0,1]
+    float s = a * a;
+    float cv = s * a;
+    float q = s * s;
+    float r = 0.024840285f * q + 0.18681418f;
+    float t = -0.094097948f * q - 0.33213072f;
+    r = r * s + t;
+    r = r * cv + a;
+
+    // Map to full circle
+    if (ay > ax) {
+        r = 1.57079637f - r;
+    }
+
+    if (x < 0) {
+        r = 3.14159274f - r;
+    }
+
+    if (y < 0) {
+        r = -r;
+    }
+
+    return r;
+}
+
+/// @deprecated
+inline float sin(float radians) {
+    CosSin cs = compute_cos_sin(radians);
+    return cs.sine;
+}
+
+/// @deprecated
+inline float cos(float radians) {
+    CosSin cs = compute_cos_sin(radians);
+    return cs.cosine;
+}
+
+/// Convert any angle into the range [-pi, pi].
+inline float unwind_angle(float radians) {
+    // Assuming this is deterministic
+    return remainderf(radians, 2.0f * PI);
+}
+
+/// Get a unit vector that is perpendicular to the supplied vector.
+inline vec.vec3 perp(vec.vec3 a) {
+    // Suppose vector a has all equal components and is a unit vector: a = (s, s, s)
+    // Then 3*s*s = 1, s = sqrt(1/3) = 0.57735. This means that at least one component
+    // of a unit vector must be greater or equal to 0.57735.
+    vec.vec3 p;
+    if (a.x < -0.5f || 0.5f < a.x) {
+        p = (vec.vec3){ a.y, -a.x, 0.0f };
+    } else {
+        p = (vec.vec3){ 0.0f, a.z, -a.y };
+    }
+
+    return vec.normalize(p);
+}
+
+/// Is a vector normalized? In other words, does it have unit length?
+inline bool is_normalized(vec.vec3 a) {
+    float aa = a @ a;
+    return math.abs(1.0f - aa) < 100.0f * FLT_EPSILON;
+}
+
+/// Component-wise -1 or 1 (1 if zero).
+inline vec.vec3 sign(vec.vec3 a) {
+    return (vec.vec3){
+        a.x >= 0.0f ? 1.0f : -1.0f,
+        a.y >= 0.0f ? 1.0f : -1.0f,
+        a.z >= 0.0f ? 1.0f : -1.0f,
+    };
+}
+
+/// Create a safe scaling value for scaling collision. This allows
+/// negative scale, but keeps scale sufficiently far from zero.
+inline vec.vec3 safe_scale(vec.vec3 a) {
+    vec.vec3 abs_scale = vec.abs(a);
+    vec.vec3 min_scale = { MIN_SCALE, MIN_SCALE, MIN_SCALE };
+    vec.vec3 safe_scale_v = sign(a) * vec.max(abs_scale, min_scale);
+    return safe_scale_v;
+}
+
+/// Does the supplied quaternion have unit length?
+inline bool is_normalized_quat(vec.quat q) {
+    float qq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    return 1.0f - 20.0f * FLT_EPSILON < qq && qq < 1.0f + 20.0f * FLT_EPSILON;
+}
+
+/// Make a quaternion that is equivalent to rotating around an axis by a specified angle.
+inline vec.quat make_quat_from_axis_angle(vec.vec3 axis, float radians) {
+    assert(is_normalized(axis));
+    CosSin cs = compute_cos_sin(0.5f * radians);
+    vec.quat q = { cs.sine * axis.x, cs.sine * axis.y, cs.sine * axis.z, cs.cosine };
+    return q;
+}
+
+/// Get the axis and angle from a quaternion. Assumes the quaternion is normalized.
+inline vec.vec3 get_axis_angle(float *radians, vec.quat q) {
+    float length = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
+    *radians = 2.0f * atan2(length, q.w);
+    if (length > 0.0f) {
+        float inv_length = 1.0f / length;
+        vec.vec3 axis = { inv_length * q.x, inv_length * q.y, inv_length * q.z };
+        return axis;
+    }
+
+    return (vec.vec3){0, 0, 0};
+}
+
+/// Get the angle for a quaternion in radians
+inline float get_quat_angle(vec.quat q) {
+    float length = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
+    return 2.0f * atan2(length, q.w);
+}
+
+/// Twist angle around the z-axis, used for twist limit and revolute angle limit
+inline float get_twist_angle(vec.quat q) {
+    // Account for polarity to keep the twist angle in range.
+    // This is simpler than asking the user to check polarity or unwinding.
+    float twist = q.w < 0.0f ? atan2(-q.z, -q.w) : atan2(q.z, q.w);
+    twist *= 2.0f;
+    assert(-PI <= twist && twist <= PI);
+    return twist;
+}
+
+/// Swing angle used for cone limit
+inline float get_swing_angle(vec.quat q) {
+    // Polarity should not matter because all terms are squared.
+    float x = sqrtf(q.z * q.z + q.w * q.w);
+    float y = sqrtf(q.x * q.x + q.y * q.y);
+    float swing = 2.0f * atan2(y, x);
+    assert(0.0f <= swing && swing <= PI);
+    return swing;
+}
+
+/// Compute the determinant of a 3-by-3 matrix.
+inline float determinant(vec.mat3 m) {
+    return m[0] @ vec.cross(m[1], m[2]);
+}
+
+/// General matrix inverse.
+inline vec.mat3 invert_matrix(vec.mat3 m) {
+    float det = determinant(m);
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
+        float inv_det = 1.0f / det;
+        vec.mat3 out;
+        out[0] = inv_det * vec.cross(m[1], m[2]);
+        out[1] = inv_det * vec.cross(m[2], m[0]);
+        out[2] = inv_det * vec.cross(m[0], m[1]);
+
+        return vec.transpose(out);
+    }
+
+    return (vec.mat3){0};
+}
+
+/// Solve a matrix equation.
+/// @return inv(m) * a
+inline vec.vec3 solve3(vec.mat3 m, vec.vec3 a) {
+    float det = determinant(m);
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
+        float inv_det = 1.0f / det;
+        vec.mat3 s;
+        s[0] = vec.cross(m[1], m[2]);
+        s[1] = vec.cross(m[2], m[0]);
+        s[2] = vec.cross(m[0], m[1]);
+
+        vec.vec3 b = {
+            inv_det * (s[0] @ a),
+            inv_det * (s[1] @ a),
+            inv_det * (s[2] @ a),
+        };
+
+        return b;
+    }
+
+    return (vec.vec3){0, 0, 0};
+}
+
+/// Invert a matrix.
+inline vec.mat3 invert_t(vec.mat3 m) {
+    float det = determinant(m);
+    if (math.abs(det) > 1000.0f * FLT_MIN) {
+        float inv_det = 1.0f / det;
+        vec.mat3 out;
+        out[0] = inv_det * vec.cross(m[1], m[2]);
+        out[1] = inv_det * vec.cross(m[2], m[0]);
+        out[2] = inv_det * vec.cross(m[0], m[1]);
+        return out;
+    }
+
+    return (vec.mat3){0};
+}
+
+/// Get the component-wise absolute value of a matrix.
+inline vec.mat3 abs_matrix3(vec.mat3 m) {
+    vec.mat3 out;
+    out[0] = vec.abs(m[0]);
+    out[1] = vec.abs(m[1]);
+    out[2] = vec.abs(m[2]);
+
+    return out;
+}
+
+bool is_valid_float(float a) {
+    if (isnan(a)) {
+        return false;
+    }
+
+    if (isinf(a)) {
+        return false;
+    }
+
+    return true;
+}
+
+bool is_valid_vec3(vec.vec3 a) {
+    if (isnan(a.x) || isnan(a.y) || isnan(a.z)) {
+        return false;
+    }
+
+    if (isinf(a.x) || isinf(a.y) || isinf(a.z)) {
+        return false;
+    }
+
+    return true;
+}
+
+bool is_valid_quat(vec.quat a) {
+    if (isnan(a.x) || isnan(a.y) || isnan(a.z) || isnan(a.w)) {
+        return false;
+    }
+
+    if (isinf(a.x) || isinf(a.y) || isinf(a.z) || isinf(a.w)) {
+        return false;
+    }
+
+    return is_normalized_quat(a);
+}
+
+bool is_valid_transform(vec.transform a) {
+    return is_valid_vec3(a.p) && is_valid_quat(a.q);
+}
+
+bool is_valid_matrix3(vec.mat3 a) {
+    return is_valid_vec3(a[0]) && is_valid_vec3(a[1]) && is_valid_vec3(a[2]);
+}
+
+bool is_bounded_box(space.Box a) {
+    if (a.lo.x < -HUGE || a.lo.y < -HUGE || a.lo.z < -HUGE) {
+        return false;
+    }
+
+    if (a.hi.x > HUGE || a.hi.y > HUGE || a.hi.z > HUGE) {
+        return false;
+    }
+
+    return true;
+}
+
+bool is_sane_box(space.Box a) {
+    if (space.is_valid(a) == false) {
+        return false;
+    }
+
+    if (a.lo.x < -HUGE || a.lo.y < -HUGE || a.lo.z < -HUGE) {
+        return false;
+    }
+
+    if (a.hi.x > HUGE || a.hi.y > HUGE || a.hi.z > HUGE) {
+        return false;
+    }
+
+    return true;
+}
+
+bool is_valid_plane(Plane a) {
+    if (is_valid_vec3(a.normal) == false) {
+        return false;
+    }
+
+    if (is_normalized(a.normal) == false) {
+        return false;
+    }
+
+    return is_valid_float(a.offset);
+}
+
+// Approximate cosine and sine for determinism. In my testing cosf and sinf produced
+// the same results on x64 and ARM using MSVC, GCC, and Clang. However, I don't trust
+// this result.
+// https://en.wikipedia.org/wiki/Bh%C4%81skara_I%27s_sine_approximation_formula
+CosSin compute_cos_sin(float radians) {
+#if 0
+    return {
+        cosf(radians),
+        sinf(radians),
+    };
+#else
+    float x = unwind_angle(radians);
+    float pi2 = PI * PI;
+
+    // cosine needs angle in [-pi/2, pi/2]
+    float cv;
+    if (x < -0.5f * PI) {
+        float y = x + PI;
+        float y2 = y * y;
+        cv = -(pi2 - 4.0f * y2) / (pi2 + y2);
+    } else if (x > 0.5f * PI) {
+        float y = x - PI;
+        float y2 = y * y;
+        cv = -(pi2 - 4.0f * y2) / (pi2 + y2);
+    } else {
+        float y2 = x * x;
+        cv = (pi2 - 4.0f * y2) / (pi2 + y2);
+    }
+
+    // sine needs angle in [0, pi]
+    float s;
+    if (x < 0.0f) {
+        float y = x + PI;
+        s = -16.0f * y * (PI - y) / (5.0f * pi2 - 4.0f * y * (PI - y));
+    } else {
+        s = 16.0f * x * (PI - x) / (5.0f * pi2 - 4.0f * x * (PI - x));
+    }
+
+    float mag = sqrtf(s * s + cv * cv);
+    float inv_mag = mag > 0.0f ? 1.0f / mag : 0.0f;
+    CosSin cs = { cv * inv_mag, s * inv_mag };
+    return cs;
+#endif
+}
+
+vec.quat make_quat_from_matrix(const vec.mat3 *m) {
+    vec.vec3 c1 = (*m)[0];
+    vec.vec3 c2 = (*m)[1];
+    vec.vec3 c3 = (*m)[2];
+
+    vec.quat q;
+
+    float trace = (*m)[0].x + (*m)[1].y + (*m)[2].z;
+    if (trace >= 0.0f) {
+        q.x = c2.z - c3.y;
+        q.y = c3.x - c1.z;
+        q.z = c1.y - c2.x;
+        q.w = trace + 1.0f;
+    } else {
+        if (c1.x > c2.y && c1.x > c3.z) {
+            q.x = c1.x - c2.y - c3.z + 1.0f;
+            q.y = c2.x + c1.y;
+            q.z = c3.x + c1.z;
+            q.w = c2.z - c3.y;
+        } else if (c2.y > c3.z) {
+            q.x = c1.y + c2.x;
+            q.y = c2.y - c3.z - c1.x + 1.0f;
+            q.z = c3.y + c2.z;
+            q.w = c3.x - c1.z;
+        } else {
+            q.x = c1.z + c3.x;
+            q.y = c2.z + c3.y;
+            q.z = c3.z - c1.x - c2.y + 1.0f;
+            q.w = c1.y - c2.x;
+        }
+    }
+
+    // The algorithm is simplified and made more accurate by normalizing at the end
+    return vec.quat_normalize(q);
+}
+
+vec.quat compute_quat_between_unit_vectors(vec.vec3 v1, vec.vec3 v2) {
+    assert(is_normalized(v1));
+    assert(is_normalized(v2));
+
+    vec.quat out;
+
+    vec.vec3 m = vec.mix(v1, v2, 0.5f);
+    float tolerance = 100.0f * FLT_EPSILON;
+    if (vec.length_sq(m) > tolerance * tolerance) {
+        out.xyz = vec.cross(v1, m);
+        out.w = v1 @ m;
+    } else {
+        // Anti-parallel: Use a perpendicular vector
+        if (math.abs(v1.x) > 0.5f) {
+            out.x = v1.y;
+            out.y = -v1.x;
+            out.z = 0.0f;
+        } else {
+            out.x = 0.0f;
+            out.y = v1.z;
+            out.z = -v1.y;
+        }
+
+        out.w = 0.0f;
+    }
+
+    // The algorithm is simplified and made more accurate by normalizing at the end
+    return vec.quat_normalize(out);
+}
+
+SegmentDistanceResult line_distance(vec.vec3 p1, vec.vec3 d1, vec.vec3 p2, vec.vec3 d2) {
+    SegmentDistanceResult result;
+
+    // Solve A*x = b
+    float a11 = d1 @ d1;
+    float a12 = -(d1 @ d2);
+    float a21 = d2 @ d1;
+    float a22 = -(d2 @ d2);
+
+    vec.vec3 w = p1 - p2;
+    float b1 = -(d1 @ w);
+    float b2 = -(d2 @ w);
+
+    float det = a11 * a22 - a12 * a21;
+    if (det * det < 1000.0f * FLT_MIN) {
+        // Lines are parallel - project p2 onto line L1: x1 = p1 + s1 * d1
+        float s1 = (p2 - p1) @ d1 / (d1 @ d1);
+        float s2 = 0.0f;
+
+        result.point1 = p1 + s1 * d1;
+        result.fraction1 = s1;
+        result.point2 = p2 + s2 * d2;
+        result.fraction2 = s2;
+
+        return result;
+    }
+
+    float s1 = (a22 * b1 - a12 * b2) / det;
+    float s2 = (a11 * b2 - a21 * b1) / det;
+
+    result.point1 = p1 + s1 * d1;
+    result.fraction1 = s1;
+    result.point2 = p2 + s2 * d2;
+    result.fraction2 = s2;
+    return result;
+}
+
+SegmentDistanceResult segment_distance(vec.vec3 p1, vec.vec3 q1, vec.vec3 p2, vec.vec3 q2) {
+    SegmentDistanceResult result;
+
+    vec.vec3 d1 = q1 - p1;
+    vec.vec3 d2 = q2 - p2;
+    vec.vec3 r = p1 - p2;
+
+    float a = d1 @ d1;
+    float b = d1 @ d2;
+    float cv = d1 @ r;
+    float e = d2 @ d2;
+    float f = d2 @ r;
+
+    // Check if one of the segments degenerates into a point
+    if (a < 100.0f * FLT_EPSILON && e < 100.0f * FLT_EPSILON) {
+        // Both segments degenerate into points
+        result.point1 = p1;
+        result.fraction1 = 0.0f;
+        result.point2 = p2;
+        result.fraction2 = 0.0f;
+
+        return result;
+    }
+
+    if (a < 100.0f * FLT_EPSILON) {
+        // First segment degenerates into a point
+        float s2 = clamp_float(f / e, 0.0f, 1.0f);
+
+        result.point1 = p1;
+        result.fraction1 = 0.0f;
+        result.point2 = p2 + s2 * d2;
+        result.fraction2 = s2;
+
+        return result;
+    }
+
+    if (e < 100.0f * FLT_EPSILON) {
+        // Second segment degenerates into a point
+        float s1 = clamp_float(-cv / a, 0.0f, 1.0f);
+
+        result.point1 = p1 + s1 * d1;
+        result.fraction1 = s1;
+        result.point2 = p2;
+        result.fraction2 = 0.0f;
+
+        return result;
+    }
+
+    // Non-degenerate case
+    float denom = a * e - b * b;
+    float s1 = denom > 1000.0f * FLT_MIN ? clamp_float((b * f - cv * e) / denom, 0.0f, 1.0f) : 0.0f;
+    float s2 = (b * s1 + f) / e;
+
+    // Clamp lambda2 and recompute lambda1 if necessary
+    if (s2 < 0.0f) {
+        s1 = clamp_float(-cv / a, 0.0f, 1.0f);
+        s2 = 0.0f;
+    } else if (s2 > 1.0f) {
+        s1 = clamp_float((b - cv) / a, 0.0f, 1.0f);
+        s2 = 1.0f;
+    }
+
+    result.point1 = p1 + s1 * d1;
+    result.fraction1 = s1;
+    result.point2 = p2 + s2 * d2;
+    result.fraction2 = s2;
+
+    return result;
+}
+
+vec.vec3 point_to_segment_distance(vec.vec3 a, vec.vec3 b, vec.vec3 q) {
+    vec.vec3 ab = b - a;
+    vec.vec3 aq = q - a;
+
+    float alpha = ab @ aq;
+
+    if (alpha <= 0.0f) {
+        // q projects outside interval [a, b] on the side of a
+        return a;
+    } else {
+        float denominator = ab @ ab;
+        if (alpha > denominator) {
+            // q projects outside interval [a, b] on the side of b
+            return b;
+        } else {
+            // q projects inside interval [a, b]
+            alpha /= denominator;
+            return a + alpha * ab;
+        }
+    }
+}
+
+// Real-Time Collision Detection p141.
+TrianglePoint closest_point_on_triangle(vec.vec3 a, vec.vec3 b, vec.vec3 cv, vec.vec3 p) {
+    // Check if P lies in vertex region of A
+    vec.vec3 ab = b - a;
+    vec.vec3 ac = cv - a;
+    vec.vec3 ap = p - a;
+
+    float d1 = ab @ ap;
+    float d2 = ac @ ap;
+    if (d1 <= 0.0f && d2 <= 0.0f) {
+        return (TrianglePoint){ a, FEATURE_VERTEX1 };
+    }
+
+    // Check if P lies in vertex region of B
+    vec.vec3 bp = p - b;
+
+    float d3 = ab @ bp;
+    float d4 = ac @ bp;
+    if (d3 >= 0.0f && d4 <= d3) {
+        return (TrianglePoint){ b, FEATURE_VERTEX2 };
+    }
+
+    // Check if P lies in edge region AB
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        float t = d1 / (d1 - d3);
+        return (TrianglePoint){ a + t * ab, FEATURE_EDGE1 };
+    }
+
+    // Check if P lies in vertex region of C
+    vec.vec3 cp = p - cv;
+
+    float d5 = ab @ cp;
+    float d6 = ac @ cp;
+    if (d6 >= 0.0f && d5 <= d6) {
+        return (TrianglePoint){ cv, FEATURE_VERTEX3 };
+    }
+
+    // Check if P lies in edge region AC
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        float t = d2 / (d2 - d6);
+        return (TrianglePoint){ a + t * ac, FEATURE_EDGE3 };
+    }
+
+    // Check if P lies in edge region of BC
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && d4 >= d3 && d5 >= d6) {
+        vec.vec3 bc = cv - b;
+
+        float t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (TrianglePoint){ b + t * bc, FEATURE_EDGE2 };
+    }
+
+    // P inside face region ABC
+    float t1 = vb / (va + vb + vc);
+    float t2 = vc / (va + vb + vc);
+
+    vec.vec3 q = a + t1 * ab;
+    q = q + t2 * ac;
+    return (TrianglePoint){ q, FEATURE_TRIANGLE_FACE };
+}
+
+vec.mat3 sphere_inertia(float mass, float radius) {
+    float i = 0.4f * mass * radius * radius;
+    return make_diagonal_matrix(i, i, i);
+}
+
+vec.mat3 cylinder_inertia(float mass, float radius, float height) {
+    float ixx = mass * (3 * radius * radius + height * height) / 12.0f;
+    float iyy = 0.5f * mass * radius * radius;
+    return make_diagonal_matrix(ixx, iyy, ixx);
+}
+
+vec.mat3 box_inertia(float mass, vec.vec3 min, vec.vec3 max) {
+    vec.vec3 delta = max - min;
+    float ixx = mass * (delta.y * delta.y + delta.z * delta.z) / 12.0f;
+    float iyy = mass * (delta.x * delta.x + delta.z * delta.z) / 12.0f;
+    float izz = mass * (delta.x * delta.x + delta.y * delta.y) / 12.0f;
+
+    return make_diagonal_matrix(ixx, iyy, izz);
+}
+
+// https://en.wikipedia.org/wiki/Parallel_axis_theorem
+vec.mat3 steiner(float mass, vec.vec3 origin) {
+    // Usage: Io = Ic + Is and Ic = Io - Is
+    float ixx = mass * (origin.y * origin.y + origin.z * origin.z);
+    float iyy = mass * (origin.x * origin.x + origin.z * origin.z);
+    float izz = mass * (origin.x * origin.x + origin.y * origin.y);
+    float ixy = -mass * origin.x * origin.y;
+    float ixz = -mass * origin.x * origin.z;
+    float iyz = -mass * origin.y * origin.z;
+
+    // Write
+    vec.mat3 out;
+    out[0].x = ixx;
+    out[1].x = ixy;
+    out[2].x = ixz;
+    out[0].y = ixy;
+    out[1].y = iyy;
+    out[2].y = iyz;
+    out[0].z = ixz;
+    out[1].z = iyz;
+    out[2].z = izz;
+
+    return out;
+}
+
+bool is_valid_ray(const space.Ray *input) {
+    bool is_valid = is_valid_vec3(input.origin) && is_valid_vec3(input.translation) &&
+                   is_valid_float(input.max_fraction) && 0.0f <= input.max_fraction && input.max_fraction < HUGE;
+    return is_valid;
+}
+
+/// A 2D vector.
+struct Vec2 {
+    float x;
+    float y;
+};
+
+/// Cosine and sine pair.
+/// This uses a custom implementation designed for cross-platform determinism.
+struct CosSin {
+    /// cosine and sine
+    float cosine;
+    float sine;
+};
+
+/// A plane.
+/// separation = dot(normal, point) - offset
+struct Plane {
+    vec.vec3 normal;
+    float offset;
+};
+
+/// The closest points between to segments or infinite lines.
+struct SegmentDistanceResult {
+    vec.vec3 point1;
+    float fraction1;
+    vec.vec3 point2;
+    float fraction2;
+};
+
+/// Minimum scale used for scaling collision meshes, etc.
+#define MIN_SCALE 0.01f
+
+
+// --- the triangle tests (Box3D's simd.c) ---
+
+static inline bool test_bounds_overlap(simd.f32x3 node_min1, simd.f32x3 node_max1, simd.f32x3 node_min2, simd.f32x3 node_max2) {
+    simd.f32x3 separation = simd.max3(simd.sub3(node_min2, node_max1), simd.sub3(node_min1, node_max2));
+    return simd.all_le3(separation, simd.splat3(0.0f));
+}
+
+bool test_bounds_triangle_overlap(simd.f32x3 node_center, simd.f32x3 node_extent, simd.f32x3 vertex1, simd.f32x3 vertex2, simd.f32x3 vertex3) {
+    simd.f32x3 two = simd.splat3(2.0f);
+
+    // Setup triangle
+    vertex1 = simd.sub3(vertex1, node_center);
+    vertex2 = simd.sub3(vertex2, node_center);
+    vertex3 = simd.sub3(vertex3, node_center);
+
+    // Face separation
+    simd.f32x3 triangle_min = simd.min3(vertex1, simd.min3(vertex2, vertex3));
+    simd.f32x3 triangle_max = simd.max3(vertex1, simd.max3(vertex2, vertex3));
+
+    simd.f32x3 separation1 = simd.sub3(triangle_min, node_extent);
+    simd.f32x3 separation2 = simd.add3(triangle_max, node_extent);
+
+    simd.f32x3 face_separation = simd.max3(separation1, simd.neg3(separation2));
+    if (simd.any_gt3(face_separation, simd.splat3(0.0f))) {
+        return false;
+    }
+
+    // SAT: Face separation
+    simd.f32x3 edge1 = simd.sub3(vertex2, vertex1);
+    simd.f32x3 edge2 = simd.sub3(vertex3, vertex2);
+    simd.f32x3 edge3 = simd.sub3(vertex1, vertex3);
+
+    simd.f32x3 normal = simd.cross3(edge1, edge2);
+
+    simd.f32x3 triangle_separation = simd.sub3(simd.abs3(simd.dot3(normal, vertex1)), simd.dot3(simd.abs3(normal), node_extent));
+    if (simd.any_gt3(triangle_separation, simd.splat3(0.0f))) {
+        return false;
+    }
+
+    // SAT: Edge separation
+    simd.f32x3 edge_separation1 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge1, simd.add3(vertex1, vertex3))), simd.abs3(simd.cross3(edge1, edge3))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge1), node_extent)));
+    if (simd.any_gt3(edge_separation1, simd.splat3(0.0f))) {
+        return false;
+    }
+
+    simd.f32x3 edge_separation2 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge2, simd.add3(vertex1, vertex2))), simd.abs3(simd.cross3(edge2, edge1))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge2), node_extent)));
+    if (simd.any_gt3(edge_separation2, simd.splat3(0.0f))) {
+        return false;
+    }
+
+    simd.f32x3 edge_separation3 = simd.sub3(simd.sub3(simd.abs3(simd.cross3(edge3, simd.add3(vertex2, vertex3))), simd.abs3(simd.cross3(edge3, edge2))),
+                                    simd.mul3(two, simd.cross3_sum(simd.abs3(edge3), node_extent)));
+    if (simd.any_gt3(edge_separation3, simd.splat3(0.0f))) {
+        return false;
+    }
+
+    return true;
+}
+
+float intersect_ray_triangle(simd.f32x3 ray_start, simd.f32x3 ray_delta, simd.f32x3 vertex1, simd.f32x3 vertex2, simd.f32x3 vertex3) {
+    // Test if ray intersects this triangle sharing same calculations for each triangle
+    {
+        simd.f32x3 edge1 = simd.sub3(vertex3, vertex2);
+        simd.f32x3 edge2 = simd.sub3(vertex1, vertex3);
+        simd.f32x3 edge3 = simd.sub3(vertex2, vertex1);
+
+        simd.f32x3 mid_point1 = simd.mul3(simd.splat3(0.5f), simd.add3(vertex2, vertex3));
+        simd.f32x3 mid_point2 = simd.mul3(simd.splat3(0.5f), simd.add3(vertex3, vertex1));
+        simd.f32x3 mid_point3 = simd.mul3(simd.splat3(0.5f), simd.add3(vertex1, vertex2));
+
+        simd.f32x3 normal1 = simd.cross3(edge1, simd.sub3(mid_point1, ray_start));
+        simd.f32x3 normal2 = simd.cross3(edge2, simd.sub3(mid_point2, ray_start));
+        simd.f32x3 normal3 = simd.cross3(edge3, simd.sub3(mid_point3, ray_start));
+        simd.transpose3(&normal1, &normal2, &normal3);
+
+        simd.f32x3 ray_delta_x = simd.splat_x3(ray_delta);
+        simd.f32x3 ray_delta_y = simd.splat_y3(ray_delta);
+        simd.f32x3 ray_delta_z = simd.splat_z3(ray_delta);
+
+        simd.f32x3 volumes = simd.add3(simd.add3(simd.mul3(normal1, ray_delta_x), simd.mul3(normal2, ray_delta_y)), simd.mul3(normal3, ray_delta_z));
+        if (simd.any_lt3(volumes, simd.splat3(0.0f))) {
+            return 1.0f;
+        }
+    }
+
+    // Compute intersection with triangle plane
+    simd.f32x3 edge1 = simd.sub3(vertex2, vertex1);
+    simd.f32x3 edge2 = simd.sub3(vertex3, vertex1);
+    simd.f32x3 normal = simd.cross3(edge1, edge2);
+
+    simd.f32x3 denominator = simd.dot3(normal, ray_delta);
+    if (simd.any_ge3(denominator, simd.splat3(0.0f))) {
+        return 1.0f;
+    }
+
+    simd.f32x3 lambda = simd.div3(simd.dot3(normal, simd.sub3(vertex1, ray_start)), denominator);
+    if (simd.any_le3(lambda, simd.splat3(0.0f))) {
+        return 1.0f;
+    }
+
+    lambda = simd.min3(lambda, simd.splat3(1.0f));
+    return simd.x3(lambda);
+}
+

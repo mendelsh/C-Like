@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 // --- from src/block_allocator.h: its types, inline functions and macros ---
@@ -43,7 +45,7 @@ b3BlockAllocator b3CreateBlockAllocator(int elementSize, int initialCount) {
     B3_ASSERT(elementSize >= (int)sizeof(void *));
 
     // The free list stores a pointer inside each element, so the stride must keep every element aligned.
-    // Blocks come from b3Alloc, so a stride that is a multiple of B3_BLOCK_ALIGNMENT aligns all elements.
+    // Blocks come from counted.alloc_bytes, so a stride that is a multiple of B3_BLOCK_ALIGNMENT aligns all elements.
     elementSize = ((elementSize - 1) | (B3_BLOCK_ALIGNMENT - 1)) + 1;
 
     b3BlockAllocator allocator = {0};
@@ -59,7 +61,7 @@ b3BlockAllocator b3CreateBlockAllocator(int elementSize, int initialCount) {
         b3Array_Resize(allocator.blocks, count);
 
         for (int i = 0; i < allocator.blocks.count; ++i) {
-            allocator.blocks.data[i].memory = b3Alloc(B3_BLOCK_SIZE * elementSize);
+            allocator.blocks.data[i].memory = counted.alloc_bytes(B3_BLOCK_SIZE * elementSize);
         }
     }
 
@@ -68,7 +70,7 @@ b3BlockAllocator b3CreateBlockAllocator(int elementSize, int initialCount) {
 
 void b3DestroyBlockAllocator(b3BlockAllocator *allocator) {
     for (int i = 0; i < allocator.blocks.count; ++i) {
-        b3Free(allocator.blocks.data[i].memory, B3_BLOCK_SIZE * allocator.elementSize);
+        counted.free_bytes(allocator.blocks.data[i].memory, B3_BLOCK_SIZE * allocator.elementSize);
     }
 
     b3Array_Destroy(allocator.blocks);
@@ -95,7 +97,7 @@ void *b3AllocateElement(b3BlockAllocator *allocator) {
         b3Array_Resize(allocator.blocks, requiredBlockCount);
 
         for (int i = oldCount; i < requiredBlockCount; ++i) {
-            allocator.blocks.data[i].memory = b3Alloc(B3_BLOCK_SIZE * allocator.elementSize);
+            allocator.blocks.data[i].memory = counted.alloc_bytes(B3_BLOCK_SIZE * allocator.elementSize);
         }
     }
 

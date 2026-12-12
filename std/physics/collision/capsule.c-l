@@ -1,47 +1,53 @@
-// std/physics/rigid: Box3D's capsule code (from its src/capsule.c, Erin Catto, MIT:
-// LICENSE), in c-like: the same steps in the same order
-// (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
-#module rigid
+// std/physics/collision: Box3D's capsule code (from its src/capsule.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
 
 #import c
 #import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
 
-
-b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
+MassData compute_capsule_mass(const Capsule *shape, float density) {
     vec.vec3 c1 = shape.center1;
     vec.vec3 c2 = shape.center2;
     float r = shape.radius;
 
     // Cylinder
-    float cylinderHeight = vec.distance(c1, c2);
-    float cylinderVolume = B3_PI * r * r * cylinderHeight;
-    float cylinderMass = cylinderVolume * density;
+    float cylinder_height = vec.distance(c1, c2);
+    float cylinder_volume = PI * r * r * cylinder_height;
+    float cylinder_mass = cylinder_volume * density;
 
     // Sphere
-    float sphereVolume = (4.0f / 3.0f) * B3_PI * r * r * r;
-    float sphereMass = sphereVolume * density;
+    float sphere_volume = (4.0f / 3.0f) * PI * r * r * r;
+    float sphere_mass = sphere_volume * density;
 
     // Local accumulated inertia
-    vec.mat3 inertia = b3CylinderInertia(cylinderMass, r, cylinderHeight) + b3SphereInertia(sphereMass, r);
+    vec.mat3 inertia = cylinder_inertia(cylinder_mass, r, cylinder_height) + sphere_inertia(sphere_mass, r);
 
-    float steiner = 0.125f * sphereMass * (3.0f * r + 2.0f * cylinderHeight) * cylinderHeight;
+    float steiner = 0.125f * sphere_mass * (3.0f * r + 2.0f * cylinder_height) * cylinder_height;
     inertia[0].x += steiner;
     inertia[2].z += steiner;
 
     // Align capsule axis with chosen up-axis
     vec.mat3 rotation = [3]vec.identity();
-    if (cylinderHeight * cylinderHeight > 1000.0f * FLT_MIN) {
+    if (cylinder_height * cylinder_height > 1000.0f * FLT_MIN) {
         vec.vec3 direction = vec.normalize(c2 - c1);
-        vec.quat q = b3ComputeQuatBetweenUnitVectors((vec.vec3){0, 1, 0}, direction);
+        vec.quat q = compute_quat_between_unit_vectors((vec.vec3){0, 1, 0}, direction);
         rotation = vec.quat_mat3(q);
     }
 
-    float mass = sphereMass + cylinderMass;
+    float mass = sphere_mass + cylinder_mass;
     vec.vec3 center = 0.5f * (c1 + c2);
 
-    b3MassData out;
+    MassData out;
     out.mass = mass;
     out.center = center;
 
@@ -51,73 +57,73 @@ b3MassData b3ComputeCapsuleMass(const b3Capsule *shape, float density) {
     return out;
 }
 
-b3AABB b3ComputeCapsuleAABB(const b3Capsule *shape, vec.transform transform) {
+space.Box compute_capsule_box(const Capsule *shape, vec.transform transform) {
     float r = shape.radius;
 
     vec.vec3 center1 = vec.transform_point(transform, shape.center1);
     vec.vec3 center2 = vec.transform_point(transform, shape.center2);
     vec.vec3 extent = { r, r, r };
 
-    b3AABB aabb;
+    space.Box aabb;
     aabb.lo = vec.min(center1, center2) - extent;
     aabb.hi = vec.max(center1, center2) + extent;
     return aabb;
 }
 
-b3AABB b3ComputeSweptCapsuleAABB(const b3Capsule *shape, vec.transform xf1, vec.transform xf2) {
+space.Box compute_swept_capsule_box(const Capsule *shape, vec.transform xf1, vec.transform xf2) {
     vec.vec3 r = { shape.radius, shape.radius, shape.radius };
     vec.vec3 a = vec.transform_point(xf1, shape.center1);
     vec.vec3 b = vec.transform_point(xf1, shape.center2);
     vec.vec3 cv = vec.transform_point(xf2, shape.center1);
     vec.vec3 d = vec.transform_point(xf2, shape.center2);
 
-    b3AABB aabb = {
+    space.Box aabb = {
         .lo = vec.min(vec.min(a, b), vec.min(cv, d)) - r,
         .hi = vec.max(vec.max(a, b), vec.max(cv, d)) + r,
     };
     return aabb;
 }
 
-bool b3OverlapCapsule(const b3Capsule *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
-    b3DistanceInput input;
-    input.proxyA = (b3ShapeProxy){ &shape.center1, 2, shape.radius };
-    input.proxyB = *proxy;
-    input.transform = vec.transform_inv_mul(shapeTransform, vec.transform_identity());
-    input.useRadii = true;
+bool overlap_capsule(const Capsule *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    DistanceInput input;
+    input.proxy_a = (ShapeProxy){ &shape.center1, 2, shape.radius };
+    input.proxy_b = *proxy;
+    input.transform = vec.transform_inv_mul(shape_transform, vec.transform_identity());
+    input.use_radii = true;
 
-    b3SimplexCache cache = {0};
-    b3DistanceOutput output = b3ShapeDistance(&input, &cache, NULL, 0);
-    return output.distance < B3_OVERLAP_SLOP;
+    SimplexCache cache = {0};
+    DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+    return output.distance < OVERLAP_SLOP;
 }
 
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
-b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *input) {
-    B3_ASSERT(b3IsValidRay(input));
+CastOutput ray_cast_capsule(const Capsule *shape, const space.Ray *input) {
+    assert(is_valid_ray(input));
 
     vec.vec3 c1 = shape.center1;
     vec.vec3 c2 = shape.center2;
     float r = shape.radius;
 
     // Initialize result structure
-    b3CastOutput output = {0};
+    CastOutput output = {0};
 
     vec.vec3 d = c2 - c1;
 
     // Fall back to sphere if the capsule is short
-    float tol = 0.01f * B3_LINEAR_SLOP;
-    float lengthSquared = vec.length_sq(d);
-    if (lengthSquared < tol * tol) {
-        vec.vec3 sphereCenter = 0.5f * (shape.center1 + shape.center2);
-        b3Sphere sphere = { sphereCenter, shape.radius };
-        return b3RayCastSphere(&sphere, input);
+    float tol = 0.01f * LINEAR_SLOP;
+    float length_squared = vec.length_sq(d);
+    if (length_squared < tol * tol) {
+        vec.vec3 sphere_center = 0.5f * (shape.center1 + shape.center2);
+        Sphere sphere = { sphere_center, shape.radius };
+        return ray_cast_sphere(&sphere, input);
     }
 
     // Vector from first center to ray origin.
     vec.vec3 s = input.origin - c1;
 
     // Capsule axis
-    float length = sqrtf(lengthSquared);
+    float length = sqrtf(length_squared);
     vec.vec3 axis = 1.0f / length * d;
 
     // Project ray origin onto capsule axis.
@@ -135,10 +141,10 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
     // Is the ray origin within the infinite cylinder along the capsule axis?
     if (sc2 < r * r) {
         // Clamped barycentric coordinate of ray origin projected onto capsule axis.
-        float uClamped = b3ClampFloat(u, 0.0f, length);
+        float u_clamped = clamp_float(u, 0.0f, length);
 
         // The closest point on the bounded capsule segment, relative to c1.
-        vec.vec3 cp = uClamped * axis;
+        vec.vec3 cp = u_clamped * axis;
 
         // Vector from ray origin to closest point on segment.
         vec.vec3 scp = s - cp;
@@ -154,20 +160,20 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
         }
 
         // The ray can hit an endcap.
-        b3Sphere sphere = {
+        Sphere sphere = {
             .center = c1 + cp,
             .radius = r,
         };
 
-        return b3RayCastSphere(&sphere, input);
+        return ray_cast_sphere(&sphere, input);
     }
 
     // Ray axis. A zero length ray reaching here starts outside the capsule, so it misses.
-    // Same zero length convention as b3RayCastSphere.
+    // Same zero length convention as ray_cast_sphere.
     vec.vec3 dr = input.translation;
-    float rayLength;
-    vec.vec3 rayAxis = vec.normalize_len(dr, &rayLength);
-    if (rayLength == 0.0f) {
+    float ray_length;
+    vec.vec3 ray_axis = vec.normalize_len(dr, &ray_length);
+    if (ray_length == 0.0f) {
         return output;
     }
 
@@ -212,7 +218,7 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
     // t2 = (a12 * sa1 - sa2) / det
 
     vec.vec3 a1 = axis;
-    vec.vec3 a2 = rayAxis;
+    vec.vec3 a2 = ray_axis;
     float a12 = a1 @ a2;
 
     // Ray distance to the near intersection with the infinite cylinder. Length units.
@@ -249,12 +255,12 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
         // Ray and capsules axes are not parallel.
 
         // Closest points between the infinite ray and the infinite capsule axis.
-        float invDet = 1.0f / det;
+        float inv_det = 1.0f / det;
         float sa1 = u;
         float sa2 = s @ a2;
 
-        float t1 = (sa1 - a12 * sa2) * invDet;
-        float t2 = (a12 * sa1 - sa2) * invDet;
+        float t1 = (sa1 - a12 * sa2) * inv_det;
+        float t2 = (a12 * sa1 - sa2) * inv_det;
 
         // Closest points
         vec.vec3 p1 = t1 * a1;
@@ -272,13 +278,13 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
         // Intersect the infinite ray with the infinite cylinder. Like ray versus sphere this is done
         // relative to the closest point to avoid round-off errors. Length units, not a fraction.
         // https://en.wikipedia.org/wiki/Line-cylinder_intersection
-        float h = sqrtf((r * r - g2) * invDet);
+        float h = sqrtf((r * r - g2) * inv_det);
 
         tr = t2 - h;
     }
 
     // Outside ray?
-    if (tr < 0.0f || input.max_fraction * rayLength < tr) {
+    if (tr < 0.0f || input.max_fraction * ray_length < tr) {
         return output;
     }
 
@@ -288,27 +294,27 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
     // Outside c1 end?
     if (tc < 0.0f) {
         // Ray cast sphere 1.
-        b3Sphere sphere = {
+        Sphere sphere = {
             .center = c1,
             .radius = r,
         };
 
-        return b3RayCastSphere(&sphere, input);
+        return ray_cast_sphere(&sphere, input);
     }
 
     // Outside c2 end?
     if (length < tc) {
         // Ray cast sphere 2.
-        b3Sphere sphere = {
+        Sphere sphere = {
             .center = c2,
             .radius = r,
         };
 
-        return b3RayCastSphere(&sphere, input);
+        return ray_cast_sphere(&sphere, input);
     }
 
     // Hit point on capsule side, relative to c1.
-    vec.vec3 p = s + tr * rayAxis;
+    vec.vec3 p = s + tr * ray_axis;
 
     // Hit normal.
     vec.vec3 normal = p - tc * axis;
@@ -316,48 +322,48 @@ b3CastOutput b3RayCastCapsule(const b3Capsule *shape, const b3RayCastInput *inpu
 
     output.point = c1 + p;
     output.normal = normal;
-    output.fraction = b3ClampFloat(tr / rayLength, 0.0f, input.max_fraction);
+    output.fraction = clamp_float(tr / ray_length, 0.0f, input.max_fraction);
     output.hit = true;
     return output;
 }
 
-b3CastOutput b3ShapeCastCapsule(const b3Capsule *capsule, const b3ShapeCastInput *input) {
-    b3ShapeCastPairInput pairInput;
-    pairInput.proxyA = (b3ShapeProxy){ &capsule.center1, 2, capsule.radius };
-    pairInput.proxyB = input.proxy;
-    pairInput.transform = vec.transform_identity();
-    pairInput.translationB = input.translation;
-    pairInput.max_fraction = input.max_fraction;
-    pairInput.canEncroach = input.canEncroach;
+CastOutput shape_cast_capsule(const Capsule *capsule, const ShapeCastInput *input) {
+    ShapeCastPairInput pair_input;
+    pair_input.proxy_a = (ShapeProxy){ &capsule.center1, 2, capsule.radius };
+    pair_input.proxy_b = input.proxy;
+    pair_input.transform = vec.transform_identity();
+    pair_input.translation_b = input.translation;
+    pair_input.max_fraction = input.max_fraction;
+    pair_input.can_encroach = input.can_encroach;
 
-    b3CastOutput output = b3ShapeCast(&pairInput);
+    CastOutput output = shape_cast(&pair_input);
     return output;
 }
 
-int b3CollideMoverAndCapsule(b3PlaneResult *result, const b3Capsule *shape, const b3Capsule *mover) {
-    float totalRadius = mover.radius + shape.radius;
+int collide_mover_and_capsule(PlaneResult *result, const Capsule *shape, const Capsule *mover) {
+    float total_radius = mover.radius + shape.radius;
 
-    b3SegmentDistanceResult approach = b3SegmentDistance(shape.center1, shape.center2, mover.center1, mover.center2);
+    SegmentDistanceResult approach = segment_distance(shape.center1, shape.center2, mover.center1, mover.center2);
 
     // The normal points from the shape toward the mover.
     float distance;
     vec.vec3 normal = vec.normalize_len(approach.point2 - approach.point1, &distance);
 
-    if (distance > totalRadius) {
+    if (distance > total_radius) {
         return 0;
     }
 
-    float linearSlop = B3_LINEAR_SLOP;
-    if (distance < linearSlop) {
+    float linear_slop = LINEAR_SLOP;
+    if (distance < linear_slop) {
         // Deep overlap: the core segments intersect. Pick an arbitrary direction perpendicular
         // the to capsule axis.
-        float moverLength;
-        vec.vec3 moverAxis = vec.normalize_len(mover.center2 - mover.center1, &moverLength);
-        normal = moverLength > linearSlop ? b3Perp(moverAxis) : (vec.vec3){0, 1, 0};
+        float mover_length;
+        vec.vec3 mover_axis = vec.normalize_len(mover.center2 - mover.center1, &mover_length);
+        normal = mover_length > linear_slop ? perp(mover_axis) : (vec.vec3){0, 1, 0};
         distance = 0.0f;
     }
 
-    b3Plane plane = { normal, totalRadius - distance };
-    *result = (b3PlaneResult){ plane, approach.point1, 0, 0, 0 };
+    Plane plane = { normal, total_radius - distance };
+    *result = (PlaneResult){ plane, approach.point1, 0, 0, 0 };
     return 1;
 }

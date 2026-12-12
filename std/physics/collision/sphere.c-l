@@ -1,64 +1,72 @@
-// std/physics/rigid: Box3D's sphere code (from its src/sphere.c, Erin Catto, MIT:
-// LICENSE), in c-like: the same steps in the same order
-// (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
-#module rigid
+// std/physics/collision: Box3D's sphere code (from its src/sphere.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
 
 #import c
 #import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
 // Dirk Gregorius contributed portions of this code
 
 
 
-b3MassData b3ComputeSphereMass(const b3Sphere *shape, float density) {
+MassData compute_sphere_mass(const Sphere *shape, float density) {
     vec.vec3 center = shape.center;
     float radius = shape.radius;
 
-    float volume = 4.0f / 3.0f * B3_PI * radius * radius * radius;
+    float volume = 4.0f / 3.0f * PI * radius * radius * radius;
     float mass = volume * density;
     float ixx = 0.4f * mass * radius * radius;
 
-    b3MassData out;
+    MassData out;
     out.mass = mass;
     out.center = center;
 
     // Inertia about the center of mass
-    out.inertia = b3MakeDiagonalMatrix(ixx, ixx, ixx);
+    out.inertia = make_diagonal_matrix(ixx, ixx, ixx);
     return out;
 }
 
-b3AABB b3ComputeSphereAABB(const b3Sphere *shape, vec.transform transform) {
+space.Box compute_sphere_box(const Sphere *shape, vec.transform transform) {
     vec.vec3 center = vec.transform_point(transform, shape.center);
     float radius = shape.radius;
     vec.vec3 extent = { radius, radius, radius };
-    return (b3AABB){ center - extent, center + extent };
+    return (space.Box){ center - extent, center + extent };
 }
 
-b3AABB b3ComputeSweptSphereAABB(const b3Sphere *shape, vec.transform xf1, vec.transform xf2) {
+space.Box compute_swept_sphere_box(const Sphere *shape, vec.transform xf1, vec.transform xf2) {
     vec.vec3 r = { shape.radius, shape.radius, shape.radius };
     vec.vec3 center1 = vec.transform_point(xf1, shape.center);
     vec.vec3 center2 = vec.transform_point(xf2, shape.center);
-    return (b3AABB){ vec.min(center1, center2) - r, vec.max(center1, center2) + r };
+    return (space.Box){ vec.min(center1, center2) - r, vec.max(center1, center2) + r };
 }
 
-bool b3OverlapSphere(const b3Sphere *shape, vec.transform shapeTransform, const b3ShapeProxy *proxy) {
-    b3DistanceInput input;
-    input.proxyA = (b3ShapeProxy){ &shape.center, 1, shape.radius };
-    input.proxyB = *proxy;
-    input.transform = vec.transform_inv_mul(shapeTransform, vec.transform_identity());
-    input.useRadii = true;
+bool overlap_sphere(const Sphere *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    DistanceInput input;
+    input.proxy_a = (ShapeProxy){ &shape.center, 1, shape.radius };
+    input.proxy_b = *proxy;
+    input.transform = vec.transform_inv_mul(shape_transform, vec.transform_identity());
+    input.use_radii = true;
 
-    b3SimplexCache cache = {0};
-    b3DistanceOutput output = b3ShapeDistance(&input, &cache, NULL, 0);
-    return output.distance < B3_OVERLAP_SLOP;
+    SimplexCache cache = {0};
+    DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+    return output.distance < OVERLAP_SLOP;
 }
 
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
-b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input) {
-    B3_ASSERT(b3IsValidRay(input));
-    b3CastOutput output = {0};
+CastOutput ray_cast_sphere(const Sphere *shape, const space.Ray *input) {
+    assert(is_valid_ray(input));
+    CastOutput output = {0};
 
     vec.vec3 p = shape.center;
 
@@ -114,16 +122,16 @@ b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input)
         return output;
     }
 
-    vec.vec3 hitPoint = s + fraction * d;
+    vec.vec3 hit_point = s + fraction * d;
 
     output.fraction = fraction / length;
 
     if (output.fraction > input.max_fraction) {
-        b3Log("sphere input fraction = %g, output fraction = %g", input.max_fraction, output.fraction);
+        log_message("sphere input fraction = %g, output fraction = %g", input.max_fraction, output.fraction);
         output.fraction = input.max_fraction;
     }
 
-    output.normal = vec.normalize(hitPoint);
+    output.normal = vec.normalize(hit_point);
     output.point = p + shape.radius * output.normal;
     output.hit = true;
 
@@ -133,10 +141,10 @@ b3CastOutput b3RayCastSphere(const b3Sphere *shape, const b3RayCastInput *input)
 // Precision Improvements for Ray / Sphere Intersection - Ray Tracing Gems 2019
 // http://www.codercorner.com/blog/?p=321
 // This will do interior hits.
-b3CastOutput b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInput *input) {
+CastOutput ray_cast_hollow_sphere(const Sphere *sphere, const space.Ray *input) {
     vec.vec3 p = sphere.center;
 
-    b3CastOutput output = {0};
+    CastOutput output = {0};
 
     // Shift ray so sphere center is the origin
     vec.vec3 s = input.origin - p;
@@ -177,52 +185,52 @@ b3CastOutput b3RayCastHollowSphere(const b3Sphere *sphere, const b3RayCastInput 
         return output;
     }
 
-    vec.vec3 hitPoint = s + fraction * d;
+    vec.vec3 hit_point = s + fraction * d;
 
     output.fraction = fraction;
-    output.normal = vec.normalize(hitPoint);
+    output.normal = vec.normalize(hit_point);
     output.point = p + sphere.radius * output.normal;
     output.hit = true;
 
     return output;
 }
 
-b3CastOutput b3ShapeCastSphere(const b3Sphere *sphere, const b3ShapeCastInput *input) {
-    b3ShapeCastPairInput pairInput;
-    pairInput.proxyA = (b3ShapeProxy){ &sphere.center, 1, sphere.radius };
-    pairInput.proxyB = input.proxy;
-    pairInput.transform = vec.transform_identity();
-    pairInput.translationB = input.translation;
-    pairInput.max_fraction = input.max_fraction;
-    pairInput.canEncroach = input.canEncroach;
+CastOutput shape_cast_sphere(const Sphere *sphere, const ShapeCastInput *input) {
+    ShapeCastPairInput pair_input;
+    pair_input.proxy_a = (ShapeProxy){ &sphere.center, 1, sphere.radius };
+    pair_input.proxy_b = input.proxy;
+    pair_input.transform = vec.transform_identity();
+    pair_input.translation_b = input.translation;
+    pair_input.max_fraction = input.max_fraction;
+    pair_input.can_encroach = input.can_encroach;
 
-    b3CastOutput output = b3ShapeCast(&pairInput);
+    CastOutput output = shape_cast(&pair_input);
     return output;
 }
 
-int b3CollideMoverAndSphere(b3PlaneResult *result, const b3Sphere *shape, const b3Capsule *mover) {
-    float totalRadius = mover.radius + shape.radius;
-    vec.vec3 closest = b3PointToSegmentDistance(mover.center1, mover.center2, shape.center);
+int collide_mover_and_sphere(PlaneResult *result, const Sphere *shape, const Capsule *mover) {
+    float total_radius = mover.radius + shape.radius;
+    vec.vec3 closest = point_to_segment_distance(mover.center1, mover.center2, shape.center);
 
     // The normal points from the sphere toward the mover.
     float distance;
     vec.vec3 normal = vec.normalize_len(closest - shape.center, &distance);
 
-    if (distance > totalRadius) {
+    if (distance > total_radius) {
         return 0;
     }
 
-    float linearSlop = B3_LINEAR_SLOP;
-    if (distance < linearSlop) {
+    float linear_slop = LINEAR_SLOP;
+    if (distance < linear_slop) {
         // Deep overlap: the mover axis passes through the sphere center, so no
         // direction is preferred. Push perpendicular to the mover axis.
         float length;
         vec.vec3 axis = vec.normalize_len(mover.center2 - mover.center1, &length);
-        normal = length > linearSlop ? b3Perp(axis) : (vec.vec3){0, 1, 0};
+        normal = length > linear_slop ? perp(axis) : (vec.vec3){0, 1, 0};
         distance = 0.0f;
     }
 
-    b3Plane plane = { normal, totalRadius - distance };
-    *result = (b3PlaneResult){ plane, shape.center, 0, 0, 0 };
+    Plane plane = { normal, total_radius - distance };
+    *result = (PlaneResult){ plane, shape.center, 0, 0, 0 };
     return 1;
 }

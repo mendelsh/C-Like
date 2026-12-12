@@ -1,0 +1,2992 @@
+// std/physics/collision: Box3D's hull code (from its src/hull.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+#import std/sort
+#import std/map
+
+// Dirk Gregorius contributed portions of this code
+
+
+
+
+#include <float.h>
+#include <stdlib.h>
+#include <string.h>
+
+// --- from src/hull.h: its types, inline functions and macros ---
+
+
+// Big enough to handle AVX2.
+#define HULL_SOA_PADDING 8
+
+inline int get_hull_soa_stride(int count) {
+    return (count + HULL_SOA_PADDING - 1) & ~(HULL_SOA_PADDING - 1);
+}
+
+uint64_t hash_hull_data(const HullData *hull);
+bool compare_hull_data(const HullData *hull1, const HullData *hull2);
+
+// Hulls kept once by their bytes (std/map, in Box3D's memory: counted.Heap). The
+// world's hull database holds each hull it keeps (HullRef: the hull and
+// how many shapes use it); compound baking numbers the hulls it shares.
+bool same_hull(const HullData *const *a, const HullData *const *b) {
+    return compare_hull_data(*a, *b);
+}
+
+uint64_t hull_key_hash(const HullData *const *hull) {
+    return hash_hull_data(*hull);
+}
+
+struct HullRef {
+    const HullData *hull;    // the one kept (the world's own copy)
+    int count;                 // the shapes that use it
+};
+
+typedef [const HullData *, HullRef, same_hull, hull_key_hash, ALLOC = counted.Heap]map.Map HullMap;
+typedef [const HullData *, int, same_hull, hull_key_hash, ALLOC = counted.Heap]map.Map HullIndexMap;
+
+// --- (src/hull.h ends) ---
+
+#define AXIS_X 0
+#define AXIS_Y 1
+#define AXIS_Z 2
+
+#define MARK_VISIBLE 0
+#define MARK_DELETE 1
+
+// Final hull is index-encoded with uint8_t, so vertex/edge/face counts are capped at 256.
+#define HULL_MAX_COUNT ( UINT8_MAX + 1 )
+
+struct QHListNode {
+    struct QHListNode *prev;
+    struct QHListNode *next;
+};
+
+
+struct QHVertex {
+    // Intrusive list link. Must be first so (QHVertex*)node_ptr is valid.
+    QHListNode link;
+
+    QHFace *conflict_face;
+    vec.vec3 position;
+
+    // Index in the finalized hull, stamped during emit. NULL_INDEX until then.
+    int final_index;
+    bool reachable;
+};
+
+struct QHHalfEdge {
+    // Edge ring (CCW) around the owning face. Not an external list.
+    struct QHHalfEdge *prev;
+    struct QHHalfEdge *next;
+
+    QHVertex *origin;
+    QHFace *face;
+    struct QHHalfEdge *twin;
+
+    // Index in the finalized hull, stamped during emit. NULL_INDEX until then.
+    int final_index;
+};
+
+struct QHFace {
+    // Intrusive list link. Must be first so (QHFace*)node_ptr is valid.
+    QHListNode link;
+
+    QHHalfEdge *edge;
+
+    int mark;
+    float area;
+    Plane plane;
+    vec.vec3 centroid;
+    float max_conflict_distance;
+
+    // Sentinel head for this face's conflict list of QHVertex.
+    QHVertex conflict_list_head;
+
+    // Cached farthest conflict vertex (above HullBuilder::min_outside).
+    // NULL when no conflict above threshold; max_conflict_distance is then min_outside.
+    QHVertex *max_conflict;
+
+    // Index in the finalized hull, stamped during emit. NULL_INDEX until then.
+    int final_index;
+    bool flipped;
+};
+
+// One frame of the iterative horizon DFS. Replaces a recursive call to hull_builder_build_horizon.
+struct HorizonFrame {
+    QHFace *face;
+    QHHalfEdge *start_edge; // ring termination sentinel
+    QHHalfEdge *edge;      // next edge to process
+    bool started;            // false until the first edge of this ring has been processed
+};
+
+// All working memory for one hull build, carved from a single counted.alloc_bytes block.
+struct HullBuilder {
+    float tolerance;
+    float min_radius;
+    float min_outside;
+
+    vec.vec3 interior_point;
+
+    // List sentinels. Only the link is meaningful; other fields are unused.
+    QHVertex orphaned_list;
+    QHVertex vertex_list;
+    QHFace face_list;
+
+    // Bump-allocated pools with pointer-based free lists for faces and edges.
+    QHVertex *vertex_base;
+    int vertex_capacity;
+    int vertex_count;
+
+    QHHalfEdge *edge_base;
+    int edge_capacity;
+    int edge_count;
+
+    // LIFO free list. Built with edge->next.
+    QHHalfEdge *edge_free_head;
+
+    QHFace *face_base;
+    int face_capacity;
+    int face_count;
+
+    // LIFO free list. Built with face->link.next.
+    QHFace *face_free_head;
+
+    // Reusable scratch buffers.
+    QHHalfEdge **horizon;
+    int horizon_capacity;
+    int horizon_count;
+
+    QHFace **cone;
+    int cone_capacity;
+    int cone_count;
+
+    QHFace **merged_faces;
+    int merged_faces_capacity;
+    int merged_faces_count;
+
+    // DFS stack used by the iterative hull_builder_build_horizon. Depth bounded by live faces.
+    HorizonFrame *horizon_stack;
+    int horizon_stack_capacity;
+
+    // Final counts of the constructed hull (vertex_list / face_list / half-edges around faces).
+    int final_vertex_count;
+    int final_half_edge_count;
+    int final_face_count;
+
+    bool failed;
+};
+
+static inline void qh_list_init(QHListNode *head) {
+    head.prev = head;
+    head.next = head;
+}
+
+#define LIST_EMPTY( A ) ( ( A )->next == ( A ) )
+
+static inline bool qh_list_contains(const QHListNode *node) {
+    return node.prev != NULL && node.next != NULL;
+}
+
+// Insert node before `where`.
+static inline void qh_list_insert(QHListNode *node, QHListNode *where) {
+    assert(!qh_list_contains(node) && qh_list_contains(where));
+
+    node.prev = where.prev;
+    node.next = where;
+
+    node.prev.next = node;
+    node.next.prev = node;
+}
+
+static inline void qh_list_remove(QHListNode *node) {
+    assert(qh_list_contains(node));
+
+    node.prev.next = node.next;
+    node.next.prev = node.prev;
+
+    node.prev = NULL;
+    node.next = NULL;
+}
+
+static inline void qh_list_push_back(QHListNode *head, QHListNode *node) {
+    qh_list_insert(node, head.prev);
+}
+
+static QHVertex *hull_builder_new_vertex(HullBuilder *b, vec.vec3 position) {
+    assert(b.vertex_count < b.vertex_capacity);
+    QHVertex *vertex = b.vertex_base + b.vertex_count++;
+
+    vertex.link.prev = NULL;
+    vertex.link.next = NULL;
+    vertex.conflict_face = NULL;
+    vertex.position = position;
+    vertex.final_index = NULL_INDEX;
+    vertex.reachable = false;
+
+    return vertex;
+}
+
+static QHHalfEdge *hull_builder_new_edge(HullBuilder *b) {
+    QHHalfEdge *edge;
+    if (b.edge_free_head != NULL) {
+        edge = b.edge_free_head;
+        b.edge_free_head = edge.next;
+    } else {
+        assert(b.edge_count < b.edge_capacity);
+        edge = b.edge_base + b.edge_count++;
+    }
+    // All other fields (prev/next/origin/face/twin) are written by NewFace immediately after.
+    edge.final_index = NULL_INDEX;
+    return edge;
+}
+
+static void hull_builder_retire_edge(HullBuilder *b, QHHalfEdge *edge) {
+    edge.next = b.edge_free_head;
+    b.edge_free_head = edge;
+}
+
+static QHFace *hull_builder_new_face(HullBuilder *b, QHVertex *v1, QHVertex *v2, QHVertex *v3) {
+    QHFace *face;
+    if (b.face_free_head != NULL) {
+        face = b.face_free_head;
+        // link.next was used as free-list pointer; recover next head before we clobber.
+        b.face_free_head = (QHFace *)face.link.next;
+    } else {
+        assert(b.face_count < b.face_capacity);
+        face = b.face_base + b.face_count++;
+    }
+
+    // link.prev: NULL on retired faces (cleared by Remove); NULL here so PushBack's
+    // !qh_list_contains assert holds for fresh bump slots too.
+    // link.next: was the free-list pointer on reused slots, now stale; PushBack overwrites.
+    face.link.prev = NULL;
+    face.link.next = NULL;
+    face.max_conflict = NULL;
+    face.max_conflict_distance = 0.0f;
+    face.final_index = NULL_INDEX;
+
+    QHHalfEdge *edge1 = hull_builder_new_edge(b);
+    QHHalfEdge *edge2 = hull_builder_new_edge(b);
+    QHHalfEdge *edge3 = hull_builder_new_edge(b);
+
+    vec.vec3 p1 = v1.position;
+    vec.vec3 p2 = v2.position;
+    vec.vec3 p3 = v3.position;
+
+    Plane plane;
+    plane.normal = vec.cross(p2 - p1, p3 - p1);
+    float length;
+    plane.normal = vec.normalize_len(plane.normal, &length);
+    plane.offset = plane.normal @ p1;
+
+    float area = 0.5f * length;
+
+    face.edge = edge1;
+    face.mark = MARK_VISIBLE;
+    face.area = area;
+    face.centroid = 1.0f / 3.0f * (v1.position + (v2.position + v3.position));
+    face.plane = plane;
+    face.flipped = plane_separation(plane, b.interior_point) > 0.0f;
+    qh_list_init(&face.conflict_list_head.link);
+
+    edge1.prev = edge3;
+    edge1.next = edge2;
+    edge1.origin = v1;
+    edge1.face = face;
+    edge1.twin = NULL;
+
+    edge2.prev = edge1;
+    edge2.next = edge3;
+    edge2.origin = v2;
+    edge2.face = face;
+    edge2.twin = NULL;
+
+    edge3.prev = edge2;
+    edge3.next = edge1;
+    edge3.origin = v3;
+    edge3.face = face;
+    edge3.twin = NULL;
+
+    return face;
+}
+
+// Remove face and add to free list.
+static void hull_builder_retire_face(HullBuilder *b, QHFace *face) {
+    // Sometimes a cone face gets merged and never added to the list.
+    if (qh_list_contains(&face.link)) {
+        qh_list_remove(&face.link);
+    }
+
+    face.edge = NULL;
+    // link.prev is already NULL after Remove (or was never set).
+    VALIDATE(face.link.prev == NULL);
+    face.link.next = (QHListNode *)b.face_free_head;
+    b.face_free_head = face;
+}
+
+static space.Box build_bounds(int vertex_count, const vec.vec3 *vertices) {
+    space.Box bounds = EMPTY_BOX;
+    for (int i = 0; i < vertex_count; ++i) {
+        bounds.lo = vec.min(bounds.lo, vertices[i]);
+        bounds.hi = vec.max(bounds.hi, vertices[i]);
+    }
+    return bounds;
+}
+
+static void find_farthest_points_along_cardinal_axes(int *index1_out, int *index2_out, float tolerance, int vertex_count,
+                                                   const vec.vec3 *vertex_base) {
+    *index1_out = NULL_INDEX;
+    *index2_out = NULL_INDEX;
+
+    vec.vec3 v0 = vertex_base[0];
+    vec.vec3 min_pt[3] = { v0, v0, v0 };
+    vec.vec3 max_pt[3] = { v0, v0, v0 };
+
+    int min_index[3] = { 0, 0, 0 };
+    int max_index[3] = { 0, 0, 0 };
+
+    for (int i = 1; i < vertex_count; ++i) {
+        vec.vec3 v = vertex_base[i];
+
+        if (v.x < min_pt[AXIS_X].x) {
+            min_pt[AXIS_X] = v;
+            min_index[AXIS_X] = i;
+        } else if (v.x > max_pt[AXIS_X].x) {
+            max_pt[AXIS_X] = v;
+            max_index[AXIS_X] = i;
+        }
+
+        if (v.y < min_pt[AXIS_Y].y) {
+            min_pt[AXIS_Y] = v;
+            min_index[AXIS_Y] = i;
+        } else if (v.y > max_pt[AXIS_Y].y) {
+            max_pt[AXIS_Y] = v;
+            max_index[AXIS_Y] = i;
+        }
+
+        if (v.z < min_pt[AXIS_Z].z) {
+            min_pt[AXIS_Z] = v;
+            min_index[AXIS_Z] = i;
+        } else if (v.z > max_pt[AXIS_Z].z) {
+            max_pt[AXIS_Z] = v;
+            max_index[AXIS_Z] = i;
+        }
+    }
+
+    vec.vec3 distance;
+    distance.x = max_pt[AXIS_X].x - min_pt[AXIS_X].x;
+    distance.y = max_pt[AXIS_Y].y - min_pt[AXIS_Y].y;
+    distance.z = max_pt[AXIS_Z].z - min_pt[AXIS_Z].z;
+
+    float distance_array[3] = { distance.x, distance.y, distance.z };
+    int max_element_i = max_element_index(distance);
+
+    if (distance_array[max_element_i] > 2.0f * tolerance) {
+        *index1_out = min_index[max_element_i];
+        *index2_out = max_index[max_element_i];
+    }
+}
+
+static int find_farthest_point_from_line(int index1, int index2, float tolerance, int vertex_count,
+                                        const vec.vec3 *vertex_base) {
+    vec.vec3 a = vertex_base[index1];
+    vec.vec3 b = vertex_base[index2];
+
+    // |ap x ab|^2 / |ab|^2 is the squared perpendicular distance from p to the line.
+    // Compares against (2 * tolerance)^2
+    vec.vec3 ab = b - a;
+    float ab_length_sqr = ab @ ab;
+    assert(ab_length_sqr > 0.0f);
+
+    float inv_ab_length_sqr = 1.0f / ab_length_sqr;
+    float max_distance_sqr = 4.0f * tolerance * tolerance;
+    int max_index = NULL_INDEX;
+
+    for (int i = 0; i < vertex_count; ++i) {
+        if (i == index1 || i == index2) {
+            continue;
+        }
+
+        vec.vec3 ap = vertex_base[i] - a;
+        vec.vec3 cross = vec.cross(ap, ab);
+        float distance_sqr = cross @ cross * inv_ab_length_sqr;
+        if (distance_sqr > max_distance_sqr) {
+            max_distance_sqr = distance_sqr;
+            max_index = i;
+        }
+    }
+
+    return max_index;
+}
+
+static int find_farthest_point_from_plane(int index1, int index2, int index3, float tolerance, int vertex_count,
+                                         const vec.vec3 *vertex_base) {
+    vec.vec3 a = vertex_base[index1];
+    vec.vec3 b = vertex_base[index2];
+    vec.vec3 cv = vertex_base[index3];
+
+    Plane plane = make_plane_from_points(a, b, cv);
+
+    float max_distance = 2.0f * tolerance;
+    int max_index = NULL_INDEX;
+
+    for (int i = 0; i < vertex_count; ++i) {
+        if (i == index1 || i == index2 || i == index3) {
+            continue;
+        }
+
+        float distance = math.abs(plane_separation(plane, vertex_base[i]));
+        if (distance > max_distance) {
+            max_distance = distance;
+            max_index = i;
+        }
+    }
+
+    return max_index;
+}
+
+static bool is_edge_convex(const QHHalfEdge *edge, float tolerance) {
+    float distance = plane_separation(edge.face.plane, edge.twin.face.centroid);
+    return distance < -tolerance;
+}
+
+static bool is_edge_concave(const QHHalfEdge *edge, float tolerance) {
+    float distance = plane_separation(edge.face.plane, edge.twin.face.centroid);
+    return distance > tolerance;
+}
+
+static int vertex_count_of_face(const QHFace *face) {
+    int count = 0;
+    const QHHalfEdge *edge = face.edge;
+    do {
+        count++;
+        edge = edge.next;
+    } while (edge != face.edge);
+
+    return count;
+}
+
+static void link_face(QHFace *face, int index, QHHalfEdge *twin) {
+    assert(face != twin.face);
+
+    QHHalfEdge *edge = face.edge;
+    while (index-- > 0) {
+        assert(edge.face == face);
+        edge = edge.next;
+    }
+
+    assert(edge != twin);
+    edge.twin = twin;
+    twin.twin = edge;
+}
+
+static void link_faces(QHFace *face1, int index1, QHFace *face2, int index2) {
+    assert(face1 != face2);
+
+    QHHalfEdge *edge1 = face1.edge;
+    while (index1-- > 0) {
+        edge1 = edge1.next;
+    }
+
+    QHHalfEdge *edge2 = face2.edge;
+    while (index2-- > 0) {
+        edge2 = edge2.next;
+    }
+
+    assert(edge1 != edge2);
+    edge1.twin = edge2;
+    edge2.twin = edge1;
+}
+
+static bool newell_plane(QHFace *face) {
+    int count = 0;
+    vec.vec3 centroid = (vec.vec3){0, 0, 0};
+    vec.vec3 normal = (vec.vec3){0, 0, 0};
+
+    QHHalfEdge *edge = face.edge;
+    assert(edge.face == face);
+
+    // Use the first vertex as the origin to reduce round-off
+    vec.vec3 origin = edge.origin.position;
+
+    do {
+        QHHalfEdge *twin = edge.twin;
+        assert(twin.twin == edge);
+
+        vec.vec3 v1 = edge.origin.position - origin;
+        vec.vec3 v2 = twin.origin.position - origin;
+
+        count++;
+        centroid = centroid + v1;
+        normal.x += (v1.y - v2.y) * (v1.z + v2.z);
+        normal.y += (v1.z - v2.z) * (v1.x + v2.x);
+        normal.z += (v1.x - v2.x) * (v1.y + v2.y);
+
+        edge = edge.next;
+    } while (edge != face.edge);
+
+    float length = vec.length(normal);
+    if (count < 3 || (length > 0.0f) == false) {
+        return false;
+    }
+
+    centroid = 1.0f / (float)count * centroid;
+    centroid = centroid + origin;
+    normal = 1.0f / length * normal;
+
+    face.centroid = centroid;
+    face.plane = make_plane_from_normal_and_point(normal, centroid);
+    face.area = 0.5f * length;
+    return true;
+}
+
+static bool check_consistency(const QHFace *face) {
+    if (face.mark == MARK_DELETE) {
+        return false;
+    }
+
+    if (vertex_count_of_face(face) < 3) {
+        return false;
+    }
+
+    const QHHalfEdge *edge = face.edge;
+
+    do {
+        const QHHalfEdge *twin = edge.twin;
+
+        if (twin == NULL) {
+            return false;
+        }
+        if (twin.face == NULL) {
+            return false;
+        }
+        if (twin.face == face) {
+            return false;
+        }
+        if (twin.face.mark == MARK_DELETE) {
+            return false;
+        }
+        if (twin.twin != edge) {
+            return false;
+        }
+        if (edge.next.origin != twin.origin) {
+            return false;
+        }
+        if (edge.origin != twin.next.origin) {
+            return false;
+        }
+        if (edge.face != face) {
+            return false;
+        }
+
+        edge = edge.next;
+    } while (edge != face.edge);
+
+    return true;
+}
+
+static void hull_builder_compute_tolerance(HullBuilder *b, int point_count, const vec.vec3 *points) {
+    space.Box bounds = build_bounds(point_count, points);
+    vec.vec3 max_abs = vec.max(vec.abs(bounds.lo), vec.abs(bounds.hi));
+
+    float max_sum = max_abs.x + max_abs.y + max_abs.z;
+    float max_coord = math.max(max_abs.x, math.max(max_abs.y, max_abs.z));
+    float max_distance = math.min(SQRT3 * max_coord, max_sum);
+
+    float tolerance = (3.0f * max_distance * 1.01f + max_coord) * FLT_EPSILON;
+
+    b.tolerance = tolerance;
+    b.min_radius = 4.0f * b.tolerance;
+    b.min_outside = 2.0f * b.min_radius;
+    assert(b.min_radius < b.min_outside + 3.0f * FLT_EPSILON);
+}
+
+static bool hull_builder_build_initial_hull(HullBuilder *b, int point_count, const vec.vec3 *points) {
+    int index1, index2;
+    find_farthest_points_along_cardinal_axes(&index1, &index2, b.tolerance, point_count, points);
+    if (index1 < 0 || index2 < 0) {
+        return false;
+    }
+
+    int index3 = find_farthest_point_from_line(index1, index2, b.tolerance, point_count, points);
+    if (index3 < 0) {
+        return false;
+    }
+
+    int index4 = find_farthest_point_from_plane(index1, index2, index3, b.tolerance, point_count, points);
+    if (index4 < 0) {
+        return false;
+    }
+
+    vec.vec3 v1 = points[index1] - points[index4];
+    vec.vec3 v2 = points[index2] - points[index4];
+    vec.vec3 v3 = points[index3] - points[index4];
+
+    if (scalar_triple_product(v1, v2, v3) < 0.0f) {
+        int temp = index2;
+        index2 = index3;
+        index3 = temp;
+    }
+
+    b.interior_point = (vec.vec3){0, 0, 0};
+    b.interior_point = b.interior_point + points[index1];
+    b.interior_point = b.interior_point + points[index2];
+    b.interior_point = b.interior_point + points[index3];
+    b.interior_point = b.interior_point + points[index4];
+    b.interior_point = 0.25f * b.interior_point;
+
+    QHVertex *vertex1 = hull_builder_new_vertex(b, points[index1]);
+    qh_list_push_back(&b.vertex_list.link, &vertex1.link);
+    QHVertex *vertex2 = hull_builder_new_vertex(b, points[index2]);
+    qh_list_push_back(&b.vertex_list.link, &vertex2.link);
+    QHVertex *vertex3 = hull_builder_new_vertex(b, points[index3]);
+    qh_list_push_back(&b.vertex_list.link, &vertex3.link);
+    QHVertex *vertex4 = hull_builder_new_vertex(b, points[index4]);
+    qh_list_push_back(&b.vertex_list.link, &vertex4.link);
+
+    QHFace *face1 = hull_builder_new_face(b, vertex1, vertex2, vertex3);
+    qh_list_push_back(&b.face_list.link, &face1.link);
+    QHFace *face2 = hull_builder_new_face(b, vertex4, vertex2, vertex1);
+    qh_list_push_back(&b.face_list.link, &face2.link);
+    QHFace *face3 = hull_builder_new_face(b, vertex4, vertex3, vertex2);
+    qh_list_push_back(&b.face_list.link, &face3.link);
+    QHFace *face4 = hull_builder_new_face(b, vertex4, vertex1, vertex3);
+    qh_list_push_back(&b.face_list.link, &face4.link);
+
+    link_faces(face1, 0, face2, 1);
+    link_faces(face1, 1, face3, 1);
+    link_faces(face1, 2, face4, 1);
+
+    link_faces(face2, 0, face3, 2);
+    link_faces(face3, 0, face4, 2);
+    link_faces(face4, 0, face2, 2);
+
+#if STD_COLLISION_DEBUG
+    assert(check_consistency(face1));
+    assert(check_consistency(face2));
+    assert(check_consistency(face3));
+    assert(check_consistency(face4));
+#endif
+
+    for (int index = 0; index < point_count; ++index) {
+        if (index == index1 || index == index2 || index == index3 || index == index4) {
+            continue;
+        }
+
+        vec.vec3 point = points[index];
+
+        float max_distance = b.min_outside;
+        QHFace *max_face = NULL;
+
+        for (QHListNode *node = b.face_list.link.next; node != &b.face_list.link; node = node.next) {
+            QHFace *face = (QHFace *)node;
+            float distance = plane_separation(face.plane, point);
+            if (distance > max_distance) {
+                max_distance = distance;
+                max_face = face;
+            }
+        }
+
+        if (max_face != NULL) {
+            QHVertex *vertex = hull_builder_new_vertex(b, point);
+            vertex.conflict_face = max_face;
+            qh_list_push_back(&max_face.conflict_list_head.link, &vertex.link);
+            if (max_distance > max_face.max_conflict_distance) {
+                max_face.max_conflict_distance = max_distance;
+                max_face.max_conflict = vertex;
+            }
+        }
+    }
+
+    return true;
+}
+
+// Recompute the farthest-conflict cache after a face's plane changes.
+// Walks the existing conflict list once; cost is bounded by that list, not the global pool.
+static void hull_builder_recache_conflicts(QHFace *face, float min_outside) {
+    QHVertex *max_vertex = NULL;
+    float max_distance = min_outside;
+
+    for (QHListNode *node = face.conflict_list_head.link.next; node != &face.conflict_list_head.link;
+          node = node.next) {
+        QHVertex *vertex = (QHVertex *)node;
+        float distance = plane_separation(face.plane, vertex.position);
+        if (distance > max_distance) {
+            max_distance = distance;
+            max_vertex = vertex;
+        }
+    }
+
+    face.max_conflict = max_vertex;
+    face.max_conflict_distance = max_distance;
+}
+
+static QHVertex *hull_builder_next_conflict_vertex(const HullBuilder *b) {
+    QHVertex *max_vertex = NULL;
+    float max_distance = b.min_outside;
+
+    for (const QHListNode *face_node = b.face_list.link.next; face_node != &b.face_list.link;
+          face_node = face_node.next) {
+        const QHFace *face = (const QHFace *)face_node;
+        if (face.max_conflict != NULL && face.max_conflict_distance > max_distance) {
+            max_distance = face.max_conflict_distance;
+            max_vertex = face.max_conflict;
+        }
+    }
+
+    return max_vertex;
+}
+
+// Move every conflict vertex of `face` onto the orphaned list and clear their conflict_face.
+static void hull_builder_drain_conflict_list(HullBuilder *b, QHFace *face) {
+    QHListNode *node = face.conflict_list_head.link.next;
+    while (node != &face.conflict_list_head.link) {
+        QHVertex *orphan = (QHVertex *)node;
+        node = node.next;
+
+        orphan.conflict_face = NULL;
+        qh_list_remove(&orphan.link);
+        qh_list_push_back(&b.orphaned_list.link, &orphan.link);
+    }
+    assert(LIST_EMPTY(&face.conflict_list_head.link));
+}
+
+// Mark a face for deletion, drain its conflict list, and populate a fresh DFS frame for it.
+// `entry_edge` is the half-edge in `face` whose twin lies in the just-deleted parent face, or
+// NULL for the seed. The frame skips `entry_edge` on recursive entries (it would be ignored
+// anyway since the parent's mark is now DELETE, but skipping saves one iteration).
+static void hull_builder_enter_horizon_face(HullBuilder *b, QHFace *face, QHHalfEdge *entry_edge,
+                                            HorizonFrame *frame_out) {
+    face.mark = MARK_DELETE;
+    hull_builder_drain_conflict_list(b, face);
+
+    frame_out.face = face;
+    frame_out.started = false;
+    if (entry_edge != NULL) {
+        frame_out.start_edge = entry_edge;
+        frame_out.edge = entry_edge.next;
+    } else {
+        frame_out.start_edge = face.edge;
+        frame_out.edge = face.edge;
+    }
+}
+
+static void hull_builder_build_horizon(HullBuilder *b, QHVertex *apex, QHFace *seed) {
+    HorizonFrame *stack = b.horizon_stack;
+    int top = 0;
+
+    assert(top < b.horizon_stack_capacity);
+    hull_builder_enter_horizon_face(b, seed, NULL, &stack[top++]);
+
+    while (top > 0) {
+        HorizonFrame *f = &stack[top - 1];
+
+        if (f.started && f.edge == f.start_edge) {
+            top--;
+            continue;
+        }
+        f.started = true;
+
+        QHHalfEdge *edge = f.edge;
+        QHHalfEdge *twin = edge.twin;
+        f.edge = edge.next;
+
+        if (twin.face.mark != MARK_VISIBLE) {
+            continue;
+        }
+
+        float distance = plane_separation(twin.face.plane, apex.position);
+        if (distance > b.min_radius) {
+            assert(top < b.horizon_stack_capacity);
+            hull_builder_enter_horizon_face(b, twin.face, twin, &stack[top++]);
+        } else {
+            assert(b.horizon_count < b.horizon_capacity);
+            b.horizon[b.horizon_count++] = edge;
+        }
+    }
+}
+
+static void hull_builder_build_cone(HullBuilder *b, QHVertex *apex) {
+    for (int i = 0; i < b.horizon_count; ++i) {
+        QHHalfEdge *edge = b.horizon[i];
+        assert(edge.twin.twin == edge);
+
+        QHFace *face = hull_builder_new_face(b, apex, edge.origin, edge.twin.origin);
+        assert(b.cone_count < b.cone_capacity);
+        b.cone[b.cone_count++] = face;
+
+        link_face(face, 1, edge.twin);
+    }
+
+    QHFace *face1 = b.cone[b.cone_count - 1];
+    for (int i = 0; i < b.cone_count; ++i) {
+        QHFace *face2 = b.cone[i];
+        link_faces(face1, 2, face2, 0);
+        face1 = face2;
+    }
+}
+
+// Retire half-edges in the half-open ring range [begin, end) by pushing each onto edge_free_head.
+// The caller has already detached these edges from the live face ring (rewire happens before
+// destroy), so they are unreachable from the live hull.
+static void hull_builder_destroy_edges(HullBuilder *b, QHHalfEdge *begin, QHHalfEdge *end) {
+    QHHalfEdge *edge = begin;
+    while (edge != end) {
+        QHHalfEdge *next = edge.next;
+        hull_builder_retire_edge(b, edge);
+        edge = next;
+    }
+}
+
+static void hull_builder_connect_edges(HullBuilder *b, QHHalfEdge *prev, QHHalfEdge *next) {
+    assert(prev != next);
+    assert(prev.face == next.face);
+
+    // If both shared neighbors are the same face, prev and next together would orphan that face.
+    if (prev.twin.face == next.twin.face) {
+        // next is redundant.
+        if (next.face.edge == next) {
+            next.face.edge = prev;
+        }
+
+        QHHalfEdge *twin;
+        if (vertex_count_of_face(prev.twin.face) == 3) {
+            // Capture all 3 half-edges of the dead triangle before the rewire overwrites prev->twin.
+            QHHalfEdge *dead_edge0 = prev.twin;       // prev->twin (will be rewired below)
+            QHHalfEdge *dead_edge1 = next.twin;       // next->twin
+            QHHalfEdge *dead_edge2 = next.twin.prev; // third edge of the dead triangle
+
+            twin = dead_edge2.twin;
+            assert(twin.face.mark != MARK_DELETE);
+
+            if (twin.face == prev.face) {
+                b.failed = true;
+                return;
+            }
+
+            QHFace *opposing_face = prev.twin.face;
+            opposing_face.mark = MARK_DELETE;
+            assert(b.merged_faces_count < b.merged_faces_capacity);
+            b.merged_faces[b.merged_faces_count++] = opposing_face;
+
+            prev.next = next.next;
+            prev.next.prev = prev;
+
+            prev.twin = twin;
+            twin.twin = prev;
+
+            // Drop the redundant vertex (slot abandoned in the bump allocator).
+            qh_list_remove(&next.origin.link);
+
+            // Retire the 3 half-edges of the dead triangle now that the rewire is complete.
+            hull_builder_retire_edge(b, dead_edge0);
+            hull_builder_retire_edge(b, dead_edge1);
+            hull_builder_retire_edge(b, dead_edge2);
+        } else {
+            twin = next.twin;
+
+            if (twin.face.edge == prev.twin) {
+                twin.face.edge = twin;
+            }
+
+            twin.next = prev.twin.next;
+            twin.next.prev = twin;
+            // prev->twin slot is retired to the edge free list.
+            hull_builder_retire_edge(b, prev.twin);
+
+            prev.next = next.next;
+            prev.next.prev = prev;
+
+            prev.twin = twin;
+            twin.twin = prev;
+
+            // Drop the redundant vertex (slot abandoned in the bump allocator).
+            qh_list_remove(&next.origin.link);
+        }
+
+        // Twin->face changed shape; recompute its plane and refresh its cached max conflict.
+        if (newell_plane(twin.face) == false) {
+            b.failed = true;
+            return;
+        }
+
+        hull_builder_recache_conflicts(twin.face, b.min_outside);
+    } else {
+        prev.next = next;
+        next.prev = prev;
+    }
+}
+
+static void hull_builder_absorb_faces(HullBuilder *b, QHFace *face) {
+    for (int i = 0; i < b.merged_faces_count; ++i) {
+        assert(b.merged_faces[i].mark == MARK_DELETE);
+        QHListNode *head = &b.merged_faces[i].conflict_list_head.link;
+
+        QHListNode *node = head.next;
+        while (node != head) {
+            QHVertex *vertex = (QHVertex *)node;
+            node = node.next;
+
+            qh_list_remove(&vertex.link);
+
+            float distance = plane_separation(face.plane, vertex.position);
+            if (distance > b.min_outside) {
+                qh_list_push_back(&face.conflict_list_head.link, &vertex.link);
+                vertex.conflict_face = face;
+                if (distance > face.max_conflict_distance) {
+                    face.max_conflict_distance = distance;
+                    face.max_conflict = vertex;
+                }
+            } else {
+                qh_list_push_back(&b.orphaned_list.link, &vertex.link);
+                vertex.conflict_face = NULL;
+            }
+        }
+
+        assert(LIST_EMPTY(head));
+
+        // Conflict list is now drained. Retire this face to the free list.
+        hull_builder_retire_face(b, b.merged_faces[i]);
+    }
+}
+
+static void hull_builder_connect_faces(HullBuilder *b, QHHalfEdge *edge) {
+    QHFace *face = edge.face;
+
+    QHHalfEdge *twin = edge.twin;
+
+    QHHalfEdge *edge_prev = edge.prev;
+    QHHalfEdge *edge_next = edge.next;
+    QHHalfEdge *twin_prev = twin.prev;
+    QHHalfEdge *twin_next = twin.next;
+
+    while (edge_prev.twin.face == twin.face) {
+        assert(edge_prev.twin == twin_next);
+        assert(twin_next.twin == edge_prev);
+
+        edge_prev = edge_prev.prev;
+        twin_next = twin_next.next;
+
+        if (edge_prev == edge) {
+            b.failed = true;
+            return;
+        }
+    }
+    assert(edge_prev.face != twin_next.face);
+
+    while (edge_next.twin.face == twin.face) {
+        assert(edge_next.twin == twin_prev);
+        assert(twin_prev.twin == edge_next);
+
+        edge_next = edge_next.next;
+        twin_prev = twin_prev.prev;
+
+        if (edge_next == edge) {
+            b.failed = true;
+            return;
+        }
+    }
+    assert(edge_next.face != twin_prev.face);
+
+    face.edge = edge_prev;
+
+    // Discard opposing face.merged_faces is single-buffered: ConnectFaces does not nest.
+    b.merged_faces_count = 0;
+    assert(b.merged_faces_count < b.merged_faces_capacity);
+    b.merged_faces[b.merged_faces_count++] = twin.face;
+    twin.face.mark = MARK_DELETE;
+    twin.face.edge = NULL;
+
+    for (QHHalfEdge *absorbed = twin_next; absorbed != twin_prev.next; absorbed = absorbed.next) {
+        absorbed.face = face;
+    }
+
+    hull_builder_destroy_edges(b, edge_prev.next, edge_next);
+    hull_builder_destroy_edges(b, twin_prev.next, twin_next);
+
+    if (twin_next == twin_prev && edge_prev.twin.face == twin_next.twin.face) {
+        b.failed = true;
+        return;
+    }
+
+    hull_builder_connect_edges(b, edge_prev, twin_next);
+    if (b.failed) {
+        return;
+    }
+
+    hull_builder_connect_edges(b, twin_prev, edge_next);
+    if (b.failed || newell_plane(face) == false) {
+        b.failed = true;
+        return;
+    }
+
+    // Existing conflicts now have stale distances under the new plane; AbsorbFaces will then
+    // add more incrementally and update the cache as it goes.
+    hull_builder_recache_conflicts(face, b.min_outside);
+#if STD_COLLISION_DEBUG
+    assert(check_consistency(face));
+#endif
+
+    hull_builder_absorb_faces(b, face);
+}
+
+static bool hull_builder_merge_concave(HullBuilder *b, QHFace *face) {
+    QHHalfEdge *edge = face.edge;
+
+    do {
+        QHHalfEdge *twin = edge.twin;
+
+        if (is_edge_concave(edge, b.min_radius) || is_edge_concave(twin, b.min_radius)) {
+            hull_builder_connect_faces(b, edge);
+            return b.failed == false;
+        }
+
+        edge = edge.next;
+    } while (edge != face.edge);
+
+    return false;
+}
+
+static bool hull_builder_merge_coplanar(HullBuilder *b, QHFace *face) {
+    QHHalfEdge *edge = face.edge;
+
+    do {
+        QHHalfEdge *twin = edge.twin;
+
+        if (!is_edge_convex(edge, b.min_radius) || !is_edge_convex(twin, b.min_radius)) {
+            hull_builder_connect_faces(b, edge);
+            return b.failed == false;
+        }
+
+        edge = edge.next;
+    } while (edge != face.edge);
+
+    return false;
+}
+
+static void hull_builder_merge_faces(HullBuilder *b) {
+    for (int i = 0; i < b.cone_count; ++i) {
+        QHFace *face = b.cone[i];
+        if (face.mark == MARK_VISIBLE && face.flipped) {
+            face.flipped = false;
+
+            float best_area = 0;
+            QHHalfEdge *best_edge = NULL;
+
+            QHHalfEdge *edge = face.edge;
+            do {
+                QHHalfEdge *twin = edge.twin;
+                float area = twin.face.area;
+                if (area > best_area) {
+                    best_area = area;
+                    best_edge = edge;
+                }
+
+                edge = edge.next;
+            } while (edge != face.edge);
+
+            assert(best_edge != NULL);
+            hull_builder_connect_faces(b, best_edge);
+            if (b.failed) {
+                return;
+            }
+        }
+    }
+
+    for (int i = 0; i < b.cone_count; ++i) {
+        QHFace *face = b.cone[i];
+        if (face.mark == MARK_VISIBLE) {
+            while (hull_builder_merge_concave(b, face)) {
+            }
+
+            if (b.failed) {
+                return;
+            }
+        }
+    }
+
+    for (int i = 0; i < b.cone_count; ++i) {
+        QHFace *face = b.cone[i];
+        if (face.mark == MARK_VISIBLE) {
+            while (hull_builder_merge_coplanar(b, face)) {
+            }
+
+            if (b.failed) {
+                return;
+            }
+        }
+    }
+}
+
+static void hull_builder_resolve_vertices(HullBuilder *b) {
+    QHListNode *node = b.orphaned_list.link.next;
+    while (node != &b.orphaned_list.link) {
+        QHVertex *vertex = (QHVertex *)node;
+        node = node.next;
+        qh_list_remove(&vertex.link);
+
+        float max_distance = b.min_outside;
+        QHFace *max_face = NULL;
+
+        for (int i = 0; i < b.cone_count; ++i) {
+            if (b.cone[i].mark == MARK_VISIBLE) {
+                float distance = plane_separation(b.cone[i].plane, vertex.position);
+                if (distance > max_distance) {
+                    max_distance = distance;
+                    max_face = b.cone[i];
+                }
+            }
+        }
+
+        if (max_face != NULL) {
+            assert(max_face.mark == MARK_VISIBLE);
+            qh_list_push_back(&max_face.conflict_list_head.link, &vertex.link);
+            vertex.conflict_face = max_face;
+            if (max_distance > max_face.max_conflict_distance) {
+                max_face.max_conflict_distance = max_distance;
+                max_face.max_conflict = vertex;
+            }
+        }
+        // Otherwise: vertex is interior to the hull. Its slot in the bump pool is abandoned.
+    }
+
+    assert(LIST_EMPTY(&b.orphaned_list.link));
+}
+
+static void hull_builder_resolve_faces(HullBuilder *b) {
+    // Splice deleted faces out of the face list. Faces already retired by AbsorbFaces are no
+    // longer on face_list, so guard with qh_list_contains before removing.
+    QHListNode *node = b.face_list.link.next;
+    while (node != &b.face_list.link) {
+        QHFace *face = (QHFace *)node;
+        node = node.next;
+
+        if (face.mark == MARK_DELETE && qh_list_contains(&face.link)) {
+            assert(LIST_EMPTY(&face.conflict_list_head.link));
+
+            // Each half-edge is owned by exactly one face, so ring walks over the
+            // dead region retire every interior edge exactly once. Merge deleted
+            // faces are already off the face list.
+            QHHalfEdge *start = face.edge;
+            QHHalfEdge *edge = start;
+            do {
+                QHHalfEdge *next = edge.next;
+                hull_builder_retire_edge(b, edge);
+                edge = next;
+            } while (edge != start);
+
+            hull_builder_retire_face(b, face);
+        }
+    }
+
+    for (int i = 0; i < b.cone_count; ++i) {
+        QHFace *face = b.cone[i];
+        if (face.mark == MARK_DELETE) {
+            continue;
+        }
+        qh_list_push_back(&b.face_list.link, &face.link);
+    }
+}
+
+static void hull_builder_add_vertex_to_hull(HullBuilder *b, QHVertex *vertex) {
+    QHFace *face = vertex.conflict_face;
+    vertex.conflict_face = NULL;
+    qh_list_remove(&vertex.link);
+    qh_list_push_back(&b.vertex_list.link, &vertex.link);
+
+    b.horizon_count = 0;
+    hull_builder_build_horizon(b, vertex, face);
+    assert(b.horizon_count >= 3);
+
+    b.cone_count = 0;
+    hull_builder_build_cone(b, vertex);
+    assert(b.cone_count >= 3);
+
+    hull_builder_merge_faces(b);
+    if (b.failed) {
+        return;
+    }
+
+    hull_builder_resolve_vertices(b);
+    hull_builder_resolve_faces(b);
+}
+
+static void hull_builder_clean_hull(HullBuilder *b, vec.vec3 origin) {
+    int face_count = 0;
+    int half_edge_count = 0;
+
+    for (QHListNode *face_node = b.face_list.link.next; face_node != &b.face_list.link; face_node = face_node.next) {
+        QHFace *face = (QHFace *)face_node;
+        QHHalfEdge *edge = face.edge;
+
+        do {
+            edge.origin.reachable = true;
+            edge = edge.next;
+            half_edge_count++;
+        } while (edge != face.edge);
+
+        face.plane.offset += face.plane.normal @ origin;
+        face.centroid = face.centroid + origin;
+        face_count++;
+    }
+
+    int vertex_count = 0;
+    QHListNode *node = b.vertex_list.link.next;
+    while (node != &b.vertex_list.link) {
+        QHVertex *vertex = (QHVertex *)node;
+        node = node.next;
+
+        if (!vertex.reachable) {
+            qh_list_remove(&vertex.link);
+        } else {
+            vertex.position = vertex.position + origin;
+            vertex_count++;
+        }
+    }
+
+    b.interior_point = b.interior_point + origin;
+
+    b.final_vertex_count = vertex_count;
+    b.final_half_edge_count = half_edge_count;
+    b.final_face_count = face_count;
+}
+
+static bool hull_builder_is_consistent(const HullBuilder *b) {
+    int v = b.final_vertex_count;
+    int e = b.final_half_edge_count / 2;
+    int f = b.final_face_count;
+
+    if (v - e + f != 2 || f < 4) {
+        return false;
+    }
+
+    for (const QHListNode *face_node = b.face_list.link.next; face_node != &b.face_list.link;
+          face_node = face_node.next) {
+        const QHFace *face = (const QHFace *)face_node;
+        if (face.edge.face != face) {
+            return false;
+        }
+
+        if (!check_consistency(face)) {
+            return false;
+        }
+
+        if (plane_separation(face.plane, b.interior_point) > 0) {
+            return false;
+        }
+
+        if (face.mark != MARK_VISIBLE) {
+            return false;
+        }
+
+        const QHHalfEdge *edge = face.edge;
+
+        do {
+            if (edge.next.origin != edge.twin.origin) {
+                return false;
+            }
+            if (edge.prev.next != edge) {
+                return false;
+            }
+            if (edge.next.prev != edge) {
+                return false;
+            }
+            if (edge.twin.twin != edge) {
+                return false;
+            }
+            if (edge.face != face) {
+                return false;
+            }
+            if (vec.distance_sq(edge.origin.position, edge.twin.origin.position) < 1000.0f * FLT_MIN) {
+                return false;
+            }
+
+            edge = edge.next;
+        } while (edge != face.edge);
+    }
+
+    return true;
+}
+
+// Determine if this hull is too thin to be usable as a collision shape.
+static bool hull_builder_is_thin(const HullBuilder *b) {
+    QHVertex *first = (QHVertex *)b.vertex_list.link.next;
+    vec.vec3 lower = first.position;
+    vec.vec3 upper = first.position;
+    for (QHListNode *node = b.vertex_list.link.next; node != &b.vertex_list.link; node = node.next) {
+        QHVertex *vertex = (QHVertex *)node;
+        lower = vec.min(lower, vertex.position);
+        upper = vec.max(upper, vertex.position);
+    }
+
+    vec.vec3 extent = upper - lower;
+    float max_extent = math.max(extent.x, math.max(extent.y, extent.z));
+    float min_width = math.max(0.001f * max_extent, LINEAR_SLOP);
+
+    for (QHListNode *face_node = b.face_list.link.next; face_node != &b.face_list.link; face_node = face_node.next) {
+        QHFace *face = (QHFace *)face_node;
+        float width = 0.0f;
+        for (QHListNode *node = b.vertex_list.link.next; node != &b.vertex_list.link; node = node.next) {
+            QHVertex *vertex = (QHVertex *)node;
+            width = math.max(width, -plane_separation(face.plane, vertex.position));
+            if (width >= min_width) {
+                break;
+            }
+        }
+
+        if (width < min_width) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Returns false if hull creation failed.
+static bool hull_builder_construct(HullBuilder *b, const vec.vec3 *points, int point_count, int max_vertex_count,
+                                     vec.vec3 origin, vec.vec3 *shifted_points) {
+    if (point_count < 4) {
+        return false;
+    }
+
+    for (int i = 0; i < point_count; ++i) {
+        shifted_points[i] = points[i] - origin;
+    }
+
+    hull_builder_compute_tolerance(b, point_count, shifted_points);
+    bool have_initial_hull = hull_builder_build_initial_hull(b, point_count, shifted_points);
+    if (have_initial_hull == false) {
+        return false;
+    }
+
+    int budget = clamp_int(max_vertex_count - 4, 0, HULL_MAX_COUNT - 4);
+
+    QHVertex *vertex = hull_builder_next_conflict_vertex(b);
+    while (vertex && budget > 0) {
+        hull_builder_add_vertex_to_hull(b, vertex);
+        if (b.failed) {
+            return false;
+        }
+
+        vertex = hull_builder_next_conflict_vertex(b);
+        budget -= 1;
+    }
+
+    if (hull_builder_is_thin(b)) {
+        return false;
+    }
+
+    hull_builder_clean_hull(b, origin);
+    return hull_builder_is_consistent(b);
+}
+
+struct HullWorkSizes {
+    // Input point count
+    int N;
+    // Output point limit
+    int M;
+    int vertex_capacity;
+    int edge_capacity;
+    int face_capacity;
+    int horizon_capacity;
+    int cone_capacity;
+    int merged_faces_capacity;
+    int horizon_stack_capacity;
+    size_t total_bytes;
+
+    size_t offset_vertex;
+    size_t offset_edge;
+    size_t offset_face;
+    size_t offset_horizon;
+    size_t offset_cone;
+    size_t offset_merged_faces;
+    size_t offset_horizon_stack;
+    size_t offset_shifted_points;
+};
+
+static HullWorkSizes compute_hull_work_sizes(int point_count, int clamped_max_count) {
+    HullWorkSizes s;
+    s.N = point_count;
+    s.M = clamped_max_count;
+
+    // Vertices: 4 initial hull vertices + at most one per remaining input point. No free list.
+    s.vertex_capacity = point_count + 4;
+
+    // Edges and faces use free-list recycling; capacity is proportional to live hull size.
+    // edge_capacity: peak is ~twice live edges plus cone edges. Minimum 48.
+    s.edge_capacity = math.max(48, 24 * s.M - 48);
+
+    // face_capacity: peak intermediate state live faces (<=2*M-4) plus full cone (<=3*M-6). Minimum 16.
+    s.face_capacity = math.max(16, 5 * s.M - 10);
+
+    // Horizon/cone bounded by current half-edge count. Merged faces by face count.
+    s.horizon_capacity = math.max(6, 3 * s.M - 6);
+    s.cone_capacity = s.horizon_capacity;
+    s.merged_faces_capacity = math.max(4, 2 * s.M - 4);
+
+    // Horizon DFS depth is bounded by the number of live faces (Euler: <=2*M-4).
+    s.horizon_stack_capacity = math.max(4, 2 * s.M - 4);
+
+    size_t offset = 0;
+
+    s.offset_vertex = offset;
+    offset = align_up8(offset + (size_t)s.vertex_capacity * sizeof(QHVertex));
+
+    s.offset_edge = offset;
+    offset = align_up8(offset + (size_t)s.edge_capacity * sizeof(QHHalfEdge));
+
+    s.offset_face = offset;
+    offset = align_up8(offset + (size_t)s.face_capacity * sizeof(QHFace));
+
+    s.offset_horizon = offset;
+    offset = align_up8(offset + (size_t)s.horizon_capacity * sizeof(QHHalfEdge *));
+
+    s.offset_cone = offset;
+    offset = align_up8(offset + (size_t)s.cone_capacity * sizeof(QHFace *));
+
+    s.offset_merged_faces = offset;
+    offset = align_up8(offset + (size_t)s.merged_faces_capacity * sizeof(QHFace *));
+
+    s.offset_horizon_stack = offset;
+    offset = align_up8(offset + (size_t)s.horizon_stack_capacity * sizeof(HorizonFrame));
+
+    s.offset_shifted_points = offset;
+    offset += (size_t)point_count * sizeof(vec.vec3);
+
+    s.total_bytes = offset;
+    return s;
+}
+
+static void hull_builder_init(HullBuilder *b, char *mem, const HullWorkSizes *s) {
+    memset(b, 0, sizeof(*b));
+    qh_list_init(&b.orphaned_list.link);
+    qh_list_init(&b.vertex_list.link);
+    qh_list_init(&b.face_list.link);
+
+    b.vertex_base = (QHVertex *)(mem + s.offset_vertex);
+    b.vertex_capacity = s.vertex_capacity;
+
+    b.edge_base = (QHHalfEdge *)(mem + s.offset_edge);
+    b.edge_capacity = s.edge_capacity;
+
+    b.face_base = (QHFace *)(mem + s.offset_face);
+    b.face_capacity = s.face_capacity;
+
+    b.horizon = (QHHalfEdge **)(mem + s.offset_horizon);
+    b.horizon_capacity = s.horizon_capacity;
+
+    b.cone = (QHFace **)(mem + s.offset_cone);
+    b.cone_capacity = s.cone_capacity;
+
+    b.merged_faces = (QHFace **)(mem + s.offset_merged_faces);
+    b.merged_faces_capacity = s.merged_faces_capacity;
+
+    b.horizon_stack = (HorizonFrame *)(mem + s.offset_horizon_stack);
+    b.horizon_stack_capacity = s.horizon_stack_capacity;
+}
+
+static vec.vec3 *get_hull_points_write(HullData *hull) {
+    if (hull.point_offset == 0) {
+        return NULL;
+    }
+    return (vec.vec3 *)((intptr_t)hull + hull.point_offset);
+}
+
+static Plane *get_hull_planes_write(HullData *hull) {
+    if (hull.plane_offset == 0) {
+        return NULL;
+    }
+    return (Plane *)((intptr_t)hull + hull.plane_offset);
+}
+
+static HullVertex *get_hull_vertices_write(HullData *hull) {
+    if (hull.vertex_offset == 0) {
+        return NULL;
+    }
+    return (HullVertex *)((intptr_t)hull + hull.vertex_offset);
+}
+
+static HullHalfEdge *get_hull_edges_write(HullData *hull) {
+    if (hull.edge_offset == 0) {
+        return NULL;
+    }
+    return (HullHalfEdge *)((intptr_t)hull + hull.edge_offset);
+}
+
+static float *get_hull_soa_vertices_write(HullData *hull) {
+    if (hull.soa_vertex_offset == 0) {
+        return NULL;
+    }
+    return (float *)((intptr_t)hull + hull.soa_vertex_offset);
+}
+
+static float *get_hull_soa_normals_write(HullData *hull) {
+    if (hull.soa_normal_offset == 0) {
+        return NULL;
+    }
+    return (float *)((intptr_t)hull + hull.soa_normal_offset);
+}
+
+static void update_hull_edge_cosines(HullData *hull) {
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const Plane *planes = get_hull_planes(hull);
+    float *cosines = (float *)((intptr_t)hull + hull.edge_cosine_offset);
+    int count = hull.edge_count / 2;
+
+    for (int i = 0; i < count; ++i) {
+        cosines[i] = planes[edges[2 * i].face].normal @ planes[edges[2 * i + 1].face].normal;
+    }
+}
+
+int find_hull_support_vertex(const HullData *hull, vec.vec3 direction) {
+    int best_index = NULL_INDEX;
+    float best_dot = -FLT_MAX;
+
+    int vertex_count = hull.vertex_count;
+    const float *vx = get_hull_soa_vertices(hull);
+
+    int soa_vertex_count = get_hull_soa_stride(vertex_count);
+    const float *vy = vx + soa_vertex_count;
+    const float *vz = vy + soa_vertex_count;
+
+    simd.f32x4 dx = simd.splat(direction.x);
+    simd.f32x4 dy = simd.splat(direction.y);
+    simd.f32x4 dz = simd.splat(direction.z);
+    simd.f32x4 four = simd.splat(4.0f);
+    simd.f32x4 index = simd.set(0.0f, 1.0f, 2.0f, 3.0f);
+    simd.f32x4 best_dot_w = simd.splat(-FLT_MAX);
+    simd.f32x4 best_index_w = simd.splat(-1.0f);
+
+    // Keep this at 4 wide to avoid regressing 4 wide platforms.
+    int loop_count = (vertex_count + 3) & ~3;
+    for (int i = 0; i < loop_count; i += 4) {
+        simd.f32x4 dot = simd.add(simd.add(simd.mul(dx, simd.load(vx + i)), simd.mul(dy, simd.load(vy + i))),
+                                 simd.mul(dz, simd.load(vz + i)));
+        simd.f32x4 mask = simd.gt(dot, best_dot_w);
+        best_dot_w = simd.blend(best_dot_w, dot, mask);
+        best_index_w = simd.blend(best_index_w, index, mask);
+        index = simd.add(index, four);
+    }
+
+    _Alignas(16) float dots[4];
+    _Alignas(16) float indices[4];
+    simd.store(dots, best_dot_w);
+    simd.store(indices, best_index_w);
+
+    for (int lane = 0; lane < 4; ++lane) {
+        int lane_index = (int)indices[lane];
+        if (lane_index >= 0 && (dots[lane] > best_dot || (dots[lane] == best_dot && lane_index < best_index))) {
+            best_index = lane_index;
+            best_dot = dots[lane];
+        }
+    }
+
+    assert(0 <= best_index && best_index < vertex_count);
+    return best_index;
+}
+
+int find_hull_support_face(const HullData *hull, vec.vec3 direction) {
+    int best_index = NULL_INDEX;
+    float best_dot = -FLT_MAX;
+
+    int face_count = hull.face_count;
+    const Plane *planes = get_hull_planes(hull);
+
+    for (int index = 0; index < face_count; ++index) {
+        float dot = planes[index].normal @ direction;
+        if (dot > best_dot) {
+            best_dot = dot;
+            best_index = index;
+        }
+    }
+    assert(best_index >= 0);
+
+    return best_index;
+}
+
+#if VALIDATION
+
+bool is_valid_hull(const HullData *hull) {
+    if (hull.version != HULL_VERSION) {
+        return false;
+    }
+
+    int v = hull.vertex_count;
+    int e = hull.edge_count / 2;
+    int f = hull.face_count;
+
+    if (v - e + f != 2) {
+        return false;
+    }
+
+    const HullVertex *vertices = get_hull_vertices(hull);
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    for (int index = 0; index < hull.vertex_count; ++index) {
+        const HullVertex *vertex = vertices + index;
+        const HullHalfEdge *edge = edges + vertex.edge;
+
+        if (edge.origin != index) {
+            return false;
+        }
+    }
+
+    for (int index = 0; index < hull.edge_count; index += 2) {
+        const HullHalfEdge *edge = edges + index + 0;
+        const HullHalfEdge *twin = edges + index + 1;
+
+        if (edge.twin != index + 1) {
+            return false;
+        }
+
+        if (twin.twin != index + 0) {
+            return false;
+        }
+    }
+
+    const HullFace *faces = get_hull_faces(hull);
+    const Plane *planes = get_hull_planes(hull);
+    for (int face_index = 0; face_index < hull.face_count; ++face_index) {
+        const HullFace *face = faces + face_index;
+
+        int base_edge_index = face.edge;
+        const HullHalfEdge *edge = edges + base_edge_index;
+
+        Plane plane = planes[face_index];
+        if (plane_separation(plane, hull.center) >= 0.0f) {
+            return false;
+        }
+
+        int edge_index = base_edge_index;
+        do {
+            edge = edges + edge_index;
+            const HullHalfEdge *next = edges + edge.next;
+            const HullHalfEdge *twin = edges + edge.twin;
+
+            if (edge.face != face_index) {
+                return false;
+            }
+
+            if (twin.twin != edge_index) {
+                return false;
+            }
+
+            if (next.origin != twin.origin) {
+                return false;
+            }
+
+            edge_index = edge.next;
+        } while (edge_index != base_edge_index);
+    }
+
+    if (hull.volume <= 0.0f) {
+        return false;
+    }
+
+    if (hull.surface_area <= 0.0f) {
+        return false;
+    }
+
+    if (hull.inner_radius <= 0.0f) {
+        return false;
+    }
+
+    return true;
+}
+
+#else
+
+bool is_valid_hull(const HullData *hull) {
+    (void)hull;
+    return true;
+}
+
+#endif
+
+HullData *create_cylinder(float height, float radius, float y_offset, int sides) {
+    assert(height > 0.0f);
+    assert(radius > 0.0f);
+    assert(3 <= sides && sides <= 32);
+
+    int point_count = 2 * sides;
+    vec.vec3 *points = (vec.vec3 *)counted.alloc_bytes(point_count * sizeof(vec.vec3));
+    assert(points != NULL);
+    defer counted.free_bytes(points, point_count * sizeof(vec.vec3));
+
+    float alpha = 0.0f;
+    float delta_alpha = 2.0f * PI / sides;
+
+    for (int index = 0; index < sides; ++index) {
+        float sin_alpha = sin(alpha);
+        float cos_alpha = cos(alpha);
+
+        points[2 * index + 0] = (vec.vec3){ radius * cos_alpha, y_offset, radius * sin_alpha };
+        points[2 * index + 1] = (vec.vec3){ radius * cos_alpha, y_offset + height, radius * sin_alpha };
+
+        alpha += delta_alpha;
+    }
+
+    HullData *hull = create_hull(points, point_count, point_count);
+    assert(hull.vertex_count == point_count);
+    assert(hull.edge_count == 6 * sides);
+    assert(hull.face_count == sides + 2);
+
+    return hull;
+}
+
+HullData *create_cone(float height, float radius1, float radius2, int slices) {
+    assert(height > 0.0f);
+    assert(radius1 > 0.0f);
+    assert(radius2 > 0.0f);
+    assert(4 <= slices && slices <= 32);
+
+    int point_count = 2 * slices;
+    vec.vec3 *points = (vec.vec3 *)counted.alloc_bytes(point_count * sizeof(vec.vec3));
+    assert(points != NULL);
+    defer counted.free_bytes(points, point_count * sizeof(vec.vec3));
+
+    float alpha = 0.0f;
+    float delta_alpha = 2.0f * PI / slices;
+
+    for (int index = 0; index < slices; ++index) {
+        float sin_alpha = sin(alpha);
+        float cos_alpha = cos(alpha);
+
+        points[2 * index + 0] = (vec.vec3){ radius1 * cos_alpha, 0.0f, radius1 * sin_alpha };
+        points[2 * index + 1] = (vec.vec3){ radius2 * cos_alpha, height, radius2 * sin_alpha };
+
+        alpha += delta_alpha;
+    }
+
+    HullData *hull = create_hull(points, point_count, point_count);
+    assert(hull.vertex_count == point_count);
+    assert(hull.edge_count == 6 * slices);
+    assert(hull.face_count == slices + 2);
+
+    return hull;
+}
+
+HullData *create_rock(float radius) {
+    int point_count = 10;
+
+    // Golden ratio
+    const float phi = (1.0f + sqrtf(5.0f)) / 2.0f;
+
+    // Fibonacci lattice
+    vec.vec3 points[10];
+
+    // Azimuthal angle
+    float theta = 2.0f * PI / phi;
+
+    CosSin cs = { 1.0f, 0.0 };
+    CosSin delta_cs = compute_cos_sin(theta);
+
+    for (int i = 0; i < point_count; ++i) {
+        // Z coordinate
+        float z = 1.0f - (2.0f * i + 1.0f) / point_count;
+        // Radius in xy-plane
+        float radius_XY = sqrtf(1.0f - z * z);
+
+        points[i].x = radius * radius_XY * cs.cosine;
+        points[i].y = radius * radius_XY * cs.sine;
+        points[i].z = radius * z;
+
+        CosSin cs0 = cs;
+        cs.cosine = delta_cs.cosine * cs0.cosine - delta_cs.sine * cs0.sine;
+        cs.sine = delta_cs.sine * cs0.cosine + delta_cs.cosine * cs0.sine;
+    }
+
+    return create_hull(points, point_count, point_count);
+}
+
+// PEEL's BasicRandom. This is just for testing.
+static uint32_t next_complex_hull_random(uint32_t *state) {
+    *state = *state * 2147001325u + 715136305u;
+    return *state;
+}
+
+static float complex_hull_random_float(uint32_t *state) {
+    return (float)(next_complex_hull_random(state) & 0xffff) / 65535.0f - 0.5f;
+}
+
+static vec.vec3 complex_hull_random_direction(uint32_t *state) {
+    vec.vec3 point;
+    float length_squared;
+    do {
+        point.x = complex_hull_random_float(state);
+        point.y = complex_hull_random_float(state);
+        point.z = complex_hull_random_float(state);
+        length_squared = point @ point;
+    } while (length_squared > 0.25f);
+
+    return vec.normalize(point);
+}
+
+HullData *create_complex_hull(float radius) {
+    enum {
+        point_count = 32
+    };
+
+    vec.vec3 points[point_count];
+    uint32_t state = 42;
+    for (int i = 0; i < point_count; ++i) {
+        points[i] = radius * complex_hull_random_direction(&state);
+    }
+
+    return create_hull(points, point_count, point_count);
+}
+
+static void update_hull_bounds(HullData *hull) {
+    const vec.vec3 *points = get_hull_points(hull);
+    int vertex_count = hull.vertex_count;
+
+    assert(vertex_count > 0);
+    space.Box bounds;
+    bounds.lo = points[0];
+    bounds.hi = points[0];
+
+    for (int i = 1; i < vertex_count; ++i) {
+        vec.vec3 p = points[i];
+        bounds.lo = vec.min(bounds.lo, p);
+        bounds.hi = vec.max(bounds.hi, p);
+    }
+
+    hull.aabb = bounds;
+}
+
+// M. Kallay - "Computing the Moment of Inertia of a Solid Defined by a Triangle Mesh"
+static bool update_hull_bulk_properties(HullData *hull) {
+    const vec.vec3 *points = get_hull_points(hull);
+    const HullFace *faces = get_hull_faces(hull);
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const Plane *planes = get_hull_planes(hull);
+
+    float area = 0.0f;
+    float volume = 0.0f;
+    vec.vec3 center = (vec.vec3){0, 0, 0};
+
+    // Use the first vertex to reduce round-off errors.
+    vec.vec3 origin = points[0];
+
+    float xx = 0.0f;
+    float xy = 0.0f;
+    float yy = 0.0f;
+    float xz = 0.0f;
+    float zz = 0.0f;
+    float yz = 0.0f;
+
+    int face_count = hull.face_count;
+
+    for (int face_index = 0; face_index < face_count; ++face_index) {
+        const HullFace *face = faces + face_index;
+        const HullHalfEdge *edge1 = edges + face.edge;
+        const HullHalfEdge *edge2 = edges + edge1.next;
+        const HullHalfEdge *edge3 = edges + edge2.next;
+
+        assert(edge1 != edge3);
+        assert(edge1.origin < hull.vertex_count);
+
+        vec.vec3 v1 = points[edge1.origin] - origin;
+
+        do {
+            assert(edge2.origin < hull.vertex_count);
+            assert(edge3.origin < hull.vertex_count);
+
+            vec.vec3 v2 = points[edge2.origin] - origin;
+            vec.vec3 v3 = points[edge3.origin] - origin;
+
+            area += vec.length(vec.cross(v2 - v1, v3 - v1));
+
+            float det = scalar_triple_product(v1, v2, v3);
+
+            volume += det;
+
+            vec.vec3 v4 = v1 + (v2 + v3);
+            center = center + det * v4;
+
+            xx += det * (v1.x * v1.x + v2.x * v2.x + v3.x * v3.x + v4.x * v4.x);
+            yy += det * (v1.y * v1.y + v2.y * v2.y + v3.y * v3.y + v4.y * v4.y);
+            zz += det * (v1.z * v1.z + v2.z * v2.z + v3.z * v3.z + v4.z * v4.z);
+            xy += det * (v1.x * v1.y + v2.x * v2.y + v3.x * v3.y + v4.x * v4.y);
+            xz += det * (v1.x * v1.z + v2.x * v2.z + v3.x * v3.z + v4.x * v4.z);
+            yz += det * (v1.y * v1.z + v2.y * v2.z + v3.y * v3.z + v4.y * v4.z);
+
+            edge2 = edge3;
+            edge3 = edges + edge3.next;
+        } while (edge1 != edge3);
+    }
+
+    VALIDATE(volume > 0.0f);
+
+    vec.vec3 local_center = volume > 0.0f ? 0.25f / volume * center : (vec.vec3){0, 0, 0};
+    center = local_center + origin;
+
+    float radius = FLT_MAX;
+    for (int face_index = 0; face_index < face_count; ++face_index) {
+        Plane plane = planes[face_index];
+        float distance = plane_separation(plane, center);
+        VALIDATE(distance < 0.0f);
+
+        radius = math.min(radius, -distance);
+    }
+
+    VALIDATE(0.0f < radius && radius < FLT_MAX);
+
+    vec.mat3 inertia;
+    inertia[0].x = yy + zz;
+    inertia[1].x = -xy;
+    inertia[2].x = -xz;
+    inertia[0].y = -xy;
+    inertia[1].y = xx + zz;
+    inertia[2].y = -yz;
+    inertia[0].z = -xz;
+    inertia[1].z = -yz;
+    inertia[2].z = xx + yy;
+
+    float mass = volume / 6.0f;
+
+    vec.mat3 central_inertia = 1.0f / 120.0f * inertia;
+    central_inertia = central_inertia - steiner(mass, local_center);
+
+    hull.center = center;
+    hull.central_inertia = central_inertia;
+    hull.volume = mass;
+    hull.surface_area = 0.5f * area;
+    hull.inner_radius = radius;
+
+    if (mass <= 0.0f) {
+        return false;
+    }
+
+    if (volume <= 0.0f) {
+        return false;
+    }
+
+    if (area <= 0.0f) {
+        return false;
+    }
+
+    if (radius <= 0.0f) {
+        return false;
+    }
+
+    return true;
+}
+
+HullData *create_hull(const vec.vec3 *points, int point_count, int max_vertex_count) {
+    if (point_count < 4) {
+        return NULL;
+    }
+
+    vec.vec3 origin = points[0];
+    int clamped_max_count = clamp_int(max_vertex_count, 4, MAX_HULL_VERTICES);
+
+    // Single allocation for all working memory.
+    HullWorkSizes sizes = compute_hull_work_sizes(point_count, clamped_max_count);
+    char *work = counted.alloc_bytes(sizes.total_bytes);
+    defer counted.free_bytes(work, sizes.total_bytes);       // (each return; no builder pointer outlives it)
+
+    HullBuilder builder;
+    hull_builder_init(&builder, work, &sizes);
+
+    vec.vec3 *shifted_points = (vec.vec3 *)(work + sizes.offset_shifted_points);
+
+    bool ok = hull_builder_construct(&builder, points, point_count, clamped_max_count, origin, shifted_points);
+    if (ok == false) {
+        return NULL;
+    }
+
+    if (builder.final_vertex_count > MAX_HULL_VERTICES) {
+        log_message("hull final vertex count of %d exceeds limit of %d", builder.final_vertex_count, MAX_HULL_VERTICES);
+        return NULL;
+    }
+
+    if (builder.final_face_count > MAX_HULL_FACES) {
+        log_message("hull final face count of %d exceeds limit of %d", builder.final_face_count, MAX_HULL_FACES);
+        return NULL;
+    }
+
+    int max_half_edge_count = 2 * MAX_HULL_EDGES;
+    if (builder.final_half_edge_count > max_half_edge_count) {
+        log_message("hull final half edge count of %d exceeds limit of %d", builder.final_half_edge_count, max_half_edge_count);
+        return NULL;
+    }
+
+    // Walk lists into temp arrays bounded by HULL_MAX_COUNT, stamping final_index on each node so
+    // the resolution pass below is O(E + F) instead of O(E^2 + F^2).
+    const QHVertex *temp_vertices[HULL_MAX_COUNT];
+    int vertex_count = 0;
+    for (QHListNode *node = builder.vertex_list.link.next; node != &builder.vertex_list.link; node = node.next) {
+        assert(vertex_count < HULL_MAX_COUNT);
+
+        QHVertex *vertex = (QHVertex *)node;
+        vertex.final_index = vertex_count;
+        temp_vertices[vertex_count++] = vertex;
+    }
+
+    // Collect edges in twin-paired order (i, i+1) by stamping each pair as we discover it.
+    const QHFace *temp_faces[HULL_MAX_COUNT];
+    const QHHalfEdge *temp_edges[HULL_MAX_COUNT];
+    int face_count = 0;
+    int edge_count = 0;
+
+    for (QHListNode *face_node = builder.face_list.link.next; face_node != &builder.face_list.link;
+          face_node = face_node.next) {
+        assert(face_count < HULL_MAX_COUNT);
+
+        QHFace *face = (QHFace *)face_node;
+        face.final_index = face_count;
+        temp_faces[face_count++] = face;
+
+        QHHalfEdge *edge = face.edge;
+        do {
+            if (edge.final_index < 0) {
+                assert(edge_count + 1 < HULL_MAX_COUNT);
+
+                edge.final_index = edge_count;
+                temp_edges[edge_count++] = edge;
+                edge.twin.final_index = edge_count;
+                temp_edges[edge_count++] = edge.twin;
+            }
+            edge = edge.next;
+        } while (edge != face.edge);
+    }
+
+    int soa_vertex_count = get_hull_soa_stride(vertex_count);
+    int soa_normal_count = get_hull_soa_stride(face_count);
+
+    // Allocate the hull. Arrays hang off the end.
+    size_t byte_count = align_up8(sizeof(HullData));
+    int vertex_offset = (int)byte_count;
+    byte_count += align_up8(vertex_count * (int)sizeof(HullVertex));
+    int point_offset = (int)byte_count;
+    byte_count += align_up8(vertex_count * (int)sizeof(vec.vec3));
+    int edge_offset = (int)byte_count;
+    byte_count += align_up8(edge_count * (int)sizeof(HullHalfEdge));
+    int plane_offset = (int)byte_count;
+    byte_count += align_up8(face_count * (int)sizeof(Plane));
+    int face_offset = (int)byte_count;
+    byte_count += align_up8(face_count * (int)sizeof(HullFace));
+    int soa_vertex_offset = (int)byte_count;
+    byte_count += align_up8(3 * soa_vertex_count * (int)sizeof(float));
+    int soa_normal_offset = (int)byte_count;
+    byte_count += align_up8(3 * soa_normal_count * (int)sizeof(float));
+    int edge_cosine_offset = (int)byte_count;
+    byte_count += align_up8((edge_count / 2) * (int)sizeof(float));
+
+    HullData *hull = counted.alloc_bytes(byte_count);
+    memset(hull, 0, byte_count);
+
+    hull.version = HULL_VERSION;
+    hull.vertex_offset = vertex_offset;
+    hull.point_offset = point_offset;
+    hull.edge_offset = edge_offset;
+    hull.plane_offset = plane_offset;
+    hull.face_offset = face_offset;
+    hull.soa_vertex_offset = soa_vertex_offset;
+    hull.soa_normal_offset = soa_normal_offset;
+    hull.edge_cosine_offset = edge_cosine_offset;
+
+    hull.vertex_count = vertex_count;
+    hull.edge_count = edge_count;
+    hull.face_count = face_count;
+
+    hull.byte_count = (int)byte_count;
+
+    HullVertex *vertices = get_hull_vertices_write(hull);
+    HullHalfEdge *edges = get_hull_edges_write(hull);
+    HullFace *faces = (HullFace *)((intptr_t)hull + hull.face_offset);
+    vec.vec3 *final_points = get_hull_points_write(hull);
+    Plane *planes = get_hull_planes_write(hull);
+    float *soa_vertices = get_hull_soa_vertices_write(hull);
+    float *soa_normals = get_hull_soa_normals_write(hull);
+
+    float *vx = soa_vertices;
+    float *vy = vx + soa_vertex_count;
+    float *vz = vy + soa_vertex_count;
+
+    for (int index = 0; index < vertex_count; ++index) {
+        vertices[index].edge = 0;
+        vec.vec3 p = temp_vertices[index].position;
+        final_points[index] = p;
+
+        vx[index] = p.x;
+        vy[index] = p.y;
+        vz[index] = p.z;
+    }
+
+    for (int index = vertex_count; index < soa_vertex_count; ++index) {
+        vx[index] = vx[0];
+        vy[index] = vy[0];
+        vz[index] = vz[0];
+    }
+
+    for (int index = 0; index < edge_count; ++index) {
+        const QHHalfEdge *edge = temp_edges[index];
+        assert(0 <= edge.next.final_index && edge.next.final_index <= UINT8_MAX);
+        assert(0 <= edge.twin.final_index && edge.twin.final_index <= UINT8_MAX);
+        assert(0 <= edge.face.final_index && edge.face.final_index <= UINT8_MAX);
+        assert(0 <= edge.origin.final_index && edge.origin.final_index <= UINT8_MAX);
+
+        edges[index].next = (uint8_t)edge.next.final_index;
+        edges[index].twin = (uint8_t)edge.twin.final_index;
+        edges[index].face = (uint8_t)edge.face.final_index;
+        edges[index].origin = (uint8_t)edge.origin.final_index;
+
+        vertices[edge.origin.final_index].edge = (uint8_t)index;
+    }
+
+    float *nx = soa_normals;
+    float *ny = nx + soa_normal_count;
+    float *nz = ny + soa_normal_count;
+
+    for (int index = 0; index < face_count; ++index) {
+        const QHFace *face = temp_faces[index];
+        assert(0 <= face.edge.final_index && face.edge.final_index <= UINT8_MAX);
+
+        faces[index].edge = (uint8_t)face.edge.final_index;
+        planes[index] = face.plane;
+
+        vec.vec3 n = face.plane.normal;
+        nx[index] = n.x;
+        ny[index] = n.y;
+        nz[index] = n.z;
+    }
+
+    for (int index = face_count; index < soa_normal_count; ++index) {
+        nx[index] = 0.0f;
+        ny[index] = 0.0f;
+        nz[index] = 0.0f;
+    }
+
+    update_hull_edge_cosines(hull);
+
+    update_hull_bounds(hull);
+    bool success = update_hull_bulk_properties(hull);
+    if (success == false) {
+        destroy_hull(hull);
+        return NULL;
+    }
+
+    if (is_valid_hull(hull) == false) {
+        destroy_hull(hull);
+        return NULL;
+    }
+
+    hull.hash = 0;
+    hull.hash = hash_non_zero((uint8_t *)hull, hull.byte_count);
+
+    return hull;
+}
+
+HullData *clone_hull(const HullData *hull) {
+    if (hull == NULL || is_valid_hull(hull) == false) {
+        return NULL;
+    }
+
+    HullData *clone = counted.alloc_bytes(hull.byte_count);
+    memcpy(clone, hull, hull.byte_count);
+
+    return clone;
+}
+
+uint64_t hash_hull_data(const HullData *hull) {
+    return hull.hash;
+}
+
+bool compare_hull_data(const HullData *hull1, const HullData *hull2) {
+    if (hull1 == hull2) {
+        return true;
+    }
+
+    if (hull1.byte_count != hull2.byte_count) {
+        return false;
+    }
+
+    return memcmp(hull1, hull2, hull1.byte_count) == 0;
+}
+
+// Hull identity covers every byte, so the structs carry explicit padding. These lock
+// the layout, re-audit padding if a size changes.
+_Static_assert(sizeof(HullData) == 152, "unexpected hull data size");
+_Static_assert(sizeof(BoxHull) == 696, "unexpected box hull size");
+
+// The hull map's memory in bytes, about (its slots: key, value and a byte
+// of hash each), the kept hulls not counted.
+size_t hull_map_byte_count(const HullMap *map) {
+    return map ? map.capacity * (sizeof(const HullData *) + sizeof(HullRef) + 1) : 0;
+}
+
+HullData *clone_and_transform_hull(const HullData *original, vec.transform transform, vec.vec3 scale) {
+    if (original == NULL || is_valid_hull(original) == false) {
+        return NULL;
+    }
+
+    HullData *hull = counted.alloc_bytes(original.byte_count);
+    memcpy(hull, original, original.byte_count);
+
+    vec.vec3 safe_scale_v = safe_scale(scale);
+
+    HullHalfEdge *edges = get_hull_edges_write(hull);
+    const HullFace *faces = get_hull_faces(hull);
+    int face_count = hull.face_count;
+    int vertex_count = hull.vertex_count;
+
+    if (safe_scale_v.x * safe_scale_v.y * safe_scale_v.z < 0.0f) {
+        // Reflected: reverse edge winding for each face.
+        for (int i = 0; i < face_count; ++i) {
+            const HullFace *face = faces + i;
+
+            int start_edge_index = face.edge;
+            int current_edge_index = start_edge_index;
+            int prev_edge_index = NULL_INDEX;
+
+            do {
+                HullHalfEdge *edge = edges + current_edge_index;
+
+                if (edge.next == start_edge_index) {
+                    prev_edge_index = current_edge_index;
+                    break;
+                }
+
+                current_edge_index = edge.next;
+            } while (current_edge_index != start_edge_index);
+
+            assert(prev_edge_index != NULL_INDEX);
+
+            current_edge_index = start_edge_index;
+
+            do {
+                HullHalfEdge *edge = edges + current_edge_index;
+                uint8_t next_index = edge.next;
+                edge.next = (uint8_t)prev_edge_index;
+
+                if (current_edge_index < edge.twin) {
+                    HullHalfEdge *twin = edges + edge.twin;
+                    mem.swap(&edge.origin, &twin.origin);
+                }
+
+                prev_edge_index = current_edge_index;
+                current_edge_index = next_index;
+            } while (current_edge_index != start_edge_index);
+        }
+
+        HullVertex *vertices = get_hull_vertices_write(hull);
+
+        for (int i = 0; i < vertex_count; ++i) {
+            HullVertex *vertex = vertices + i;
+            const HullHalfEdge *edge = edges + vertex.edge;
+            vertex.edge = edge.twin;
+        }
+    }
+
+    vec.mat3 matrix = vec.quat_mat3(transform.q);
+    vec.vec3 *points = get_hull_points_write(hull);
+
+    int soa_vertex_count = get_hull_soa_stride(vertex_count);
+    float *vx = get_hull_soa_vertices_write(hull);
+    float *vy = vx + soa_vertex_count;
+    float *vz = vy + soa_vertex_count;
+
+    for (int i = 0; i < vertex_count; ++i) {
+        vec.vec3 p = matrix @ (safe_scale_v * points[i]) + transform.p;
+        points[i] = p;
+        vx[i] = p.x;
+        vy[i] = p.y;
+        vz[i] = p.z;
+    }
+
+    for (int i = vertex_count; i < soa_vertex_count; ++i) {
+        vx[i] = vx[0];
+        vy[i] = vy[0];
+        vz[i] = vz[0];
+    }
+
+    Plane *planes = get_hull_planes_write(hull);
+    int soa_normal_count = get_hull_soa_stride(face_count);
+    float *nx = get_hull_soa_normals_write(hull);
+    float *ny = nx + soa_normal_count;
+    float *nz = ny + soa_normal_count;
+
+    for (int i = 0; i < face_count; ++i) {
+        int count = 0;
+        vec.vec3 centroid = (vec.vec3){0, 0, 0};
+        vec.vec3 normal = (vec.vec3){0, 0, 0};
+
+        const HullFace *face = faces + i;
+        uint8_t start_edge_index = face.edge;
+        uint8_t current_edge_index = start_edge_index;
+
+        const HullHalfEdge *start_edge = edges + current_edge_index;
+        assert(start_edge.face == i);
+        assert(start_edge.origin < vertex_count);
+
+        vec.vec3 origin = points[start_edge.origin];
+
+        do {
+            HullHalfEdge *edge = edges + current_edge_index;
+            HullHalfEdge *twin = edges + edge.twin;
+            assert(twin.twin == current_edge_index);
+
+            vec.vec3 v1 = points[edge.origin] - origin;
+            vec.vec3 v2 = points[twin.origin] - origin;
+
+            count++;
+            centroid = centroid + v1;
+            normal.x += (v1.y - v2.y) * (v1.z + v2.z);
+            normal.y += (v1.z - v2.z) * (v1.x + v2.x);
+            normal.z += (v1.x - v2.x) * (v1.y + v2.y);
+
+            current_edge_index = edge.next;
+        } while (current_edge_index != start_edge_index);
+
+        assert(count > 0);
+        centroid = 1.0f / (float)count * centroid;
+        centroid = centroid + origin;
+
+        float area = vec.length(normal);
+        assert(area > 0.0f);
+        normal = 1.0f / area * normal;
+
+        planes[i] = make_plane_from_normal_and_point(normal, centroid);
+
+        nx[i] = normal.x;
+        ny[i] = normal.y;
+        nz[i] = normal.z;
+    }
+
+    for (int i = face_count; i < soa_normal_count; ++i) {
+        nx[i] = 0.0f;
+        ny[i] = 0.0f;
+        nz[i] = 0.0f;
+    }
+
+    update_hull_edge_cosines(hull);
+
+    update_hull_bounds(hull);
+    bool success = update_hull_bulk_properties(hull);
+    if (success == false) {
+        counted.free_bytes(hull, original.byte_count);
+        return NULL;
+    }
+
+    // Must ensure the hash is 0 so it doesn't contribute to itself.
+    hull.hash = 0;
+    hull.hash = hash_non_zero((uint8_t *)hull, hull.byte_count);
+
+    VALIDATE(is_valid_hull(hull));
+
+    return hull;
+}
+
+void destroy_hull(HullData *hull) {
+    if (hull == NULL) {
+        return;
+    }
+
+    counted.free_bytes(hull, hull.byte_count);
+}
+
+MassData compute_hull_mass(const HullData *shape, float density) {
+    MassData out;
+    out.mass = density * shape.volume;
+    out.center = shape.center;
+
+    // Inertia about the center of mass
+    out.inertia = density * shape.central_inertia;
+    return out;
+}
+
+space.Box compute_hull_box(const HullData *shape, vec.transform transform) {
+    return space.transform(transform, shape.aabb);
+}
+
+space.Box compute_swept_hull_box(const HullData *shape, vec.transform xf1, vec.transform xf2) {
+    space.Box aabb1 = space.transform(xf1, shape.aabb);
+    space.Box aabb2 = space.transform(xf2, shape.aabb);
+    return space.merge(aabb1, aabb2);
+}
+
+bool overlap_hull(const HullData *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    const vec.vec3 *points = get_hull_points(shape);
+
+    DistanceInput input;
+    input.proxy_a = (ShapeProxy){ points, shape.vertex_count, 0.0f };
+    input.proxy_b = *proxy;
+    input.transform = vec.transform_inv_mul(shape_transform, vec.transform_identity());
+    input.use_radii = true;
+
+    SimplexCache cache = {0};
+    DistanceOutput output = shape_distance(&input, &cache, NULL, 0);
+    return output.distance < OVERLAP_SLOP;
+}
+
+CastOutput ray_cast_hull(const HullData *shape, const space.Ray *input) {
+    assert(is_valid_ray(input));
+    CastOutput output = {0};
+
+    float lower = 0.0f;
+    float upper = input.max_fraction;
+    int best_face = NULL_INDEX;
+
+    const Plane *planes = get_hull_planes(shape);
+
+    for (int face_index = 0; face_index < shape.face_count; ++face_index) {
+        Plane plane = planes[face_index];
+
+        float distance = plane.offset - plane.normal @ input.origin;
+        float denominator = plane.normal @ input.translation;
+
+        if (denominator == 0.0f) {
+            if (distance < 0.0f) {
+                return output;
+            }
+        } else {
+            float fraction = distance / denominator;
+
+            if (denominator < 0.0f) {
+                if (fraction > lower) {
+                    best_face = face_index;
+                    lower = fraction;
+                }
+            } else {
+                if (fraction < upper) {
+                    upper = fraction;
+                }
+            }
+
+            if (upper < lower) {
+                return output;
+            }
+        }
+    }
+
+    if (best_face >= 0) {
+        output.point = input.origin + lower * input.translation;
+        output.normal = planes[best_face].normal;
+        output.fraction = lower;
+        output.hit = true;
+    } else {
+        output.point = input.origin;
+        output.hit = true;
+    }
+
+    return output;
+}
+
+CastOutput shape_cast_hull(const HullData *shape, const ShapeCastInput *input) {
+    const vec.vec3 *points = get_hull_points(shape);
+
+    ShapeCastPairInput pair_input;
+    pair_input.proxy_a = (ShapeProxy){ points, shape.vertex_count, 0.0f };
+    pair_input.proxy_b = input.proxy;
+    pair_input.transform = vec.transform_identity();
+    pair_input.translation_b = input.translation;
+    pair_input.max_fraction = input.max_fraction;
+    pair_input.can_encroach = input.can_encroach;
+
+    CastOutput output = shape_cast(&pair_input);
+    return output;
+}
+
+int collide_mover_and_hull(PlaneResult *result, const HullData *shape, const Capsule *mover) {
+    const vec.vec3 *points = get_hull_points(shape);
+    DistanceInput distance_input;
+    distance_input.proxy_a = (ShapeProxy){ points, shape.vertex_count, 0.0f };
+    distance_input.proxy_b = (ShapeProxy){ &mover.center1, 2, mover.radius };
+    distance_input.transform = vec.transform_identity();
+    distance_input.use_radii = false;
+
+    float total_radius = mover.radius;
+
+    SimplexCache cache = {0};
+    DistanceOutput distance_output = shape_distance(&distance_input, &cache, NULL, 0);
+
+    if (distance_output.distance == 0.0f) {
+        // I could handle deep overlap on hulls, but there is no reasonable solution for
+        // deep overlap on meshes. So if someone converted a hull to a mesh there would be
+        // different behavior. So I think there is not a good reason to handle deep overlap
+        // on hulls.
+        return 0;
+    }
+
+    if (distance_output.distance <= total_radius) {
+        Plane plane = { distance_output.normal, total_radius - distance_output.distance };
+        *result = (PlaneResult){ plane, distance_output.point_a, 0, 0, 0 };
+        return 1;
+    }
+
+    return 0;
+}
+
+ShapeExtent compute_hull_extent(const HullData *hull, vec.vec3 origin) {
+    const vec.vec3 *points = get_hull_points(hull);
+
+    ShapeExtent extent;
+    extent.min_extent = hull.inner_radius;
+    extent.max_extent = (vec.vec3){0, 0, 0};
+    for (int index = 0; index < hull.vertex_count; ++index) {
+        vec.vec3 point = points[index];
+        extent.max_extent = vec.max(extent.max_extent, vec.abs(point - origin));
+    }
+
+    return extent;
+}
+
+float compute_hull_projected_area(const HullData *hull, vec.vec3 direction) {
+    float area = 0.0f;
+
+    int face_count = hull.face_count;
+    const HullFace *hull_faces = get_hull_faces(hull);
+    const HullHalfEdge *hull_edges = get_hull_edges(hull);
+    const vec.vec3 *hull_points = get_hull_points(hull);
+
+    for (int i = 0; i < face_count; ++i) {
+        const HullFace *face = hull_faces + i;
+
+        int base_edge = face.edge;
+        const HullHalfEdge *edge = hull_edges + base_edge;
+        vec.vec3 p1 = hull_points[edge.origin];
+
+        int edge_index = edge.next;
+        edge = hull_edges + edge_index;
+        vec.vec3 p2 = hull_points[edge.origin];
+
+        edge_index = edge.next;
+
+        do {
+            edge = hull_edges + edge_index;
+            vec.vec3 p3 = hull_points[edge.origin];
+
+            vec.vec3 e1 = p2 - p1;
+            vec.vec3 e2 = p3 - p1;
+            vec.vec3 n = vec.cross(e1, e2);
+            float a = n @ direction;
+            area += math.max(a, 0.0f);
+
+            p2 = p3;
+            edge_index = edge.next;
+        } while (edge_index != base_edge);
+    }
+
+    return 0.5f * area;
+}
+
+// Constant template box (vertex/edge/face/topology). make_transformed_box_hull copies and
+// fills in the runtime-dependent fields (box_points, box_planes, aabb, mass properties, hash).
+static const BoxHull s_box_hull = {
+    .base = {
+            .version = HULL_VERSION,
+            .byte_count = sizeof(BoxHull),
+            .hash = 0,
+            .vertex_count = 8,
+            .edge_count = 24,
+            .face_count = 6,
+            .vertex_offset = offsetof(BoxHull, box_vertices),
+            .point_offset = offsetof(BoxHull, box_points),
+            .edge_offset = offsetof(BoxHull, box_edges),
+            .plane_offset = offsetof(BoxHull, box_planes),
+            .face_offset = offsetof(BoxHull, box_faces),
+            .soa_vertex_offset = offsetof(BoxHull, vx),
+            .soa_normal_offset = offsetof(BoxHull, nx),
+            .edge_cosine_offset = offsetof(BoxHull, edge_cosines),
+        },
+    .box_vertices = {
+            [0] = { .edge = 8 },
+            [1] = { .edge = 1 },
+            [2] = { .edge = 0 },
+            [3] = { .edge = 9 },
+            [4] = { .edge = 13 },
+            [5] = { .edge = 3 },
+            [6] = { .edge = 5 },
+            [7] = { .edge = 11 },
+        },
+    .box_edges = {
+            [0] = { 2, 1, 2, 0 },    [1] = { 17, 0, 1, 5 },   [2] = { 4, 3, 1, 0 },    [3] = { 20, 2, 5, 3 },
+            [4] = { 6, 5, 5, 0 },    [5] = { 23, 4, 6, 4 },   [6] = { 0, 7, 6, 0 },    [7] = { 18, 6, 2, 2 },
+            [8] = { 10, 9, 0, 1 },   [9] = { 21, 8, 3, 5 },   [10] = { 12, 11, 3, 1 }, [11] = { 16, 10, 7, 2 },
+            [12] = { 14, 13, 7, 1 }, [13] = { 19, 12, 4, 4 }, [14] = { 8, 15, 4, 1 },  [15] = { 22, 14, 0, 3 },
+            [16] = { 7, 17, 3, 2 },  [17] = { 9, 16, 2, 5 },  [18] = { 11, 19, 6, 2 }, [19] = { 5, 18, 7, 4 },
+            [20] = { 15, 21, 1, 3 }, [21] = { 1, 20, 0, 5 },  [22] = { 3, 23, 4, 3 },  [23] = { 13, 22, 5, 4 },
+        },
+    .box_faces = {
+            [0] = { .edge = 0 },
+            [1] = { .edge = 8 },
+            [2] = { .edge = 16 },
+            [3] = { .edge = 20 },
+            [4] = { .edge = 19 },
+            [5] = { .edge = 21 },
+        },
+};
+
+BoxHull make_transformed_box_hull(float hx, float hy, float hz, vec.transform transform) {
+    assert(is_valid_transform(transform));
+
+    BoxHull box_hull = s_box_hull;
+
+    float min_h = 0.2f * LINEAR_SLOP;
+    vec.vec3 h = vec.max((vec.vec3){ min_h, min_h, min_h }, (vec.vec3){ hx, hy, hz });
+
+    box_hull.base.aabb = space.transform(transform, (space.Box){ -h, h });
+    box_hull.base.surface_area = 8.0f * (h.x * h.y + h.x * h.z + h.y * h.z);
+    box_hull.base.volume = 8.0f * h.x * h.y * h.z;
+    box_hull.base.inner_radius = math.min(h.x, math.min(h.y, h.z));
+    box_hull.base.center = transform.p;
+
+    vec.mat3 inertia_of_box = box_inertia(box_hull.base.volume, -h, h);
+    box_hull.base.central_inertia = rotate_inertia(transform.q, inertia_of_box);
+
+    vec.vec3 lower = -h;
+    vec.vec3 upper = h;
+
+    box_hull.box_planes[0] = transform_plane(transform, make_plane_from_normal_and_point(-(vec.vec3){1, 0, 0}, lower));
+    box_hull.box_planes[1] = transform_plane(transform, make_plane_from_normal_and_point((vec.vec3){1, 0, 0}, upper));
+    box_hull.box_planes[2] = transform_plane(transform, make_plane_from_normal_and_point(-(vec.vec3){0, 1, 0}, lower));
+    box_hull.box_planes[3] = transform_plane(transform, make_plane_from_normal_and_point((vec.vec3){0, 1, 0}, upper));
+    box_hull.box_planes[4] = transform_plane(transform, make_plane_from_normal_and_point(-(vec.vec3){0, 0, 1}, lower));
+    box_hull.box_planes[5] = transform_plane(transform, make_plane_from_normal_and_point((vec.vec3){0, 0, 1}, upper));
+
+    box_hull.box_points[0] = vec.transform_point(transform, (vec.vec3){ h.x, h.y, h.z });
+    box_hull.box_points[1] = vec.transform_point(transform, (vec.vec3){ -h.x, h.y, h.z });
+    box_hull.box_points[2] = vec.transform_point(transform, (vec.vec3){ -h.x, -h.y, h.z });
+    box_hull.box_points[3] = vec.transform_point(transform, (vec.vec3){ h.x, -h.y, h.z });
+    box_hull.box_points[4] = vec.transform_point(transform, (vec.vec3){ h.x, h.y, -h.z });
+    box_hull.box_points[5] = vec.transform_point(transform, (vec.vec3){ -h.x, h.y, -h.z });
+    box_hull.box_points[6] = vec.transform_point(transform, (vec.vec3){ -h.x, -h.y, -h.z });
+    box_hull.box_points[7] = vec.transform_point(transform, (vec.vec3){ h.x, -h.y, -h.z });
+
+    // SOA
+    box_hull.vx[0] = box_hull.box_points[0].x;
+    box_hull.vx[1] = box_hull.box_points[1].x;
+    box_hull.vx[2] = box_hull.box_points[2].x;
+    box_hull.vx[3] = box_hull.box_points[3].x;
+    box_hull.vx[4] = box_hull.box_points[4].x;
+    box_hull.vx[5] = box_hull.box_points[5].x;
+    box_hull.vx[6] = box_hull.box_points[6].x;
+    box_hull.vx[7] = box_hull.box_points[7].x;
+
+    box_hull.vy[0] = box_hull.box_points[0].y;
+    box_hull.vy[1] = box_hull.box_points[1].y;
+    box_hull.vy[2] = box_hull.box_points[2].y;
+    box_hull.vy[3] = box_hull.box_points[3].y;
+    box_hull.vy[4] = box_hull.box_points[4].y;
+    box_hull.vy[5] = box_hull.box_points[5].y;
+    box_hull.vy[6] = box_hull.box_points[6].y;
+    box_hull.vy[7] = box_hull.box_points[7].y;
+
+    box_hull.vz[0] = box_hull.box_points[0].z;
+    box_hull.vz[1] = box_hull.box_points[1].z;
+    box_hull.vz[2] = box_hull.box_points[2].z;
+    box_hull.vz[3] = box_hull.box_points[3].z;
+    box_hull.vz[4] = box_hull.box_points[4].z;
+    box_hull.vz[5] = box_hull.box_points[5].z;
+    box_hull.vz[6] = box_hull.box_points[6].z;
+    box_hull.vz[7] = box_hull.box_points[7].z;
+
+    box_hull.nx[0] = box_hull.box_planes[0].normal.x;
+    box_hull.nx[1] = box_hull.box_planes[1].normal.x;
+    box_hull.nx[2] = box_hull.box_planes[2].normal.x;
+    box_hull.nx[3] = box_hull.box_planes[3].normal.x;
+    box_hull.nx[4] = box_hull.box_planes[4].normal.x;
+    box_hull.nx[5] = box_hull.box_planes[5].normal.x;
+    box_hull.nx[6] = 0.0f;
+    box_hull.nx[7] = 0.0f;
+
+    box_hull.ny[0] = box_hull.box_planes[0].normal.y;
+    box_hull.ny[1] = box_hull.box_planes[1].normal.y;
+    box_hull.ny[2] = box_hull.box_planes[2].normal.y;
+    box_hull.ny[3] = box_hull.box_planes[3].normal.y;
+    box_hull.ny[4] = box_hull.box_planes[4].normal.y;
+    box_hull.ny[5] = box_hull.box_planes[5].normal.y;
+    box_hull.ny[6] = 0.0f;
+    box_hull.ny[7] = 0.0f;
+
+    box_hull.nz[0] = box_hull.box_planes[0].normal.z;
+    box_hull.nz[1] = box_hull.box_planes[1].normal.z;
+    box_hull.nz[2] = box_hull.box_planes[2].normal.z;
+    box_hull.nz[3] = box_hull.box_planes[3].normal.z;
+    box_hull.nz[4] = box_hull.box_planes[4].normal.z;
+    box_hull.nz[5] = box_hull.box_planes[5].normal.z;
+    box_hull.nz[6] = 0.0f;
+    box_hull.nz[7] = 0.0f;
+
+    // Must ensure the hash is 0 so it doesn't contribute to itself.
+    box_hull.base.hash = 0;
+    box_hull.base.hash = hash_non_zero((uint8_t *)&box_hull.base, box_hull.base.byte_count);
+
+    return box_hull;
+}
+
+BoxHull make_cube_hull(float half_width) {
+    return make_box_hull(half_width, half_width, half_width);
+}
+
+BoxHull make_offset_box_hull(float hx, float hy, float hz, vec.vec3 offset) {
+    vec.transform transform = { .p = offset, .q = vec.quat_identity() };
+    return make_transformed_box_hull(hx, hy, hz, transform);
+}
+
+BoxHull make_box_hull(float hx, float hy, float hz) {
+    return make_transformed_box_hull(hx, hy, hz, vec.transform_identity());
+}
+
+void scale_box(vec.vec3 *half_widths, vec.transform *transform, vec.vec3 post_scale, float min_half_width) {
+    assert(is_valid_float(min_half_width) && min_half_width > 0.0f);
+
+    vec.quat q = transform.q;
+
+    if (post_scale.x < 0.0f || post_scale.y < 0.0f || post_scale.z < 0.0f) {
+        // todo this might be unnecessary if rotation is identity
+        // todo compare with polar decomposition (much more expensive)
+        vec.mat3 m = vec.quat_mat3(q);
+        m[0].x *= post_scale.x;
+        m[1].x *= post_scale.x;
+        m[2].x *= post_scale.x;
+        m[0].y *= post_scale.y;
+        m[1].y *= post_scale.y;
+        m[2].y *= post_scale.y;
+        m[0].z *= post_scale.z;
+        m[1].z *= post_scale.z;
+        m[2].z *= post_scale.z;
+        m[0] = vec.normalize(m[0]);
+        m[1] = vec.normalize(m[1]);
+        m[2] = vec.normalize(m[2]);
+        m[0] = post_scale.x < 0.0f ? -m[0] : m[0];
+        m[1] = post_scale.y < 0.0f ? -m[1] : m[1];
+        m[2] = post_scale.z < 0.0f ? -m[2] : m[2];
+        q = make_quat_from_matrix(&m);
+    }
+
+    vec.vec3 abs_scale = vec.abs(post_scale);
+
+    vec.vec3 h = *half_widths;
+    vec.vec3 p1 = abs_scale * vec.quat_rotate(q, -h);
+    vec.vec3 p2 = abs_scale * vec.quat_rotate(q, h);
+
+    vec.vec3 local_p1 = vec.quat_inv_rotate(q, p1);
+    vec.vec3 local_p2 = vec.quat_inv_rotate(q, p2);
+
+    vec.vec3 lower = vec.min(local_p1, local_p2);
+    vec.vec3 upper = vec.max(local_p1, local_p2);
+
+    vec.vec3 scaled_half_width = 0.5f * (upper - lower);
+
+    vec.vec3 m_limit = { min_half_width, min_half_width, min_half_width };
+    *half_widths = vec.max(scaled_half_width, m_limit);
+    transform.p = post_scale * transform.p;
+    transform.q = q;
+}
+
+// todo use new hull scaling technique
+BoxHull make_scaled_box_hull(vec.vec3 half_widths, vec.transform transform, vec.vec3 post_scale) {
+    assert(is_valid_transform(transform));
+
+    vec.vec3 h = half_widths;
+    vec.transform xf = transform;
+    scale_box(&h, &xf, post_scale, 4.0f * LINEAR_SLOP);
+    return make_transformed_box_hull(h.x, h.y, h.z, xf);
+}
+
+// 2D hull (Andrew's monotone chain)
+
+// cross(b - a, c - a)
+static inline float cross2_d(Vec2 a, Vec2 b, Vec2 cv) {
+    return (b.x - a.x) * (cv.y - a.y) - (b.y - a.y) * (cv.x - a.x);
+}
+
+// Iteratively remove the vertices contributing the least area.
+int simplify_hull2d(Point2D *hull, int count1, int target) {
+    assert(target >= 3);
+
+    if (count1 <= 3) {
+        return count1;
+    }
+
+    float linear_slop = LINEAR_SLOP;
+    float area_tol = 0.25f * linear_slop * linear_slop;
+    int count2 = count1;
+
+    for (;;) {
+        float min_area = FLT_MAX;
+        int min_index = 0;
+
+        for (int i = 0; i < count2; i++) {
+            int prev = (i + count2 - 1) % count2;
+            int next = (i + 1) % count2;
+            float area = cross2_d(hull[prev].p, hull[i].p, hull[next].p);
+            VALIDATE(area >= -FLT_EPSILON);
+
+            if (area + area_tol < min_area) {
+                min_area = area;
+                min_index = i;
+            }
+        }
+
+        if (count2 <= 3 || (min_area > area_tol && count2 <= target)) {
+            break;
+        }
+
+        count2 -= 1;
+        if (min_index < count2) {
+            memmove(hull + min_index, hull + (min_index + 1), (count2 - min_index) * sizeof(Point2D));
+        }
+    }
+
+    return count2;
+}
+
+// Comparator for sorting points for the 2D hull.
+static inline bool is_point2_d_less(const Point2D *a, const Point2D *b) {
+    if (a.p.x != b.p.x) {
+        return a.p.x < b.p.x;
+    }
+
+    if (a.p.y != b.p.y) {
+        return a.p.y < b.p.y;
+    }
+
+    return a.original_index < b.original_index;
+}
+
+// Welds points that have been sorted O(n) time
+static int weld2_d(Point2D *pts, int count1) {
+    if (count1 <= 1) {
+        return count1;
+    }
+
+    float linear_slop = 0.25f * LINEAR_SLOP;
+    float tol_sqr = linear_slop * linear_slop;
+
+    int count2 = 1;
+    int base_index = 0;
+    for (int i = 1; i < count1; i++) {
+        float distance_sqr = distance_squared2(pts[i].p, pts[base_index].p);
+        if (distance_sqr < tol_sqr) {
+            if (pts[i].original_index < pts[base_index].original_index) {
+                pts[base_index] = pts[i];
+            }
+        } else {
+            pts[count2] = pts[i];
+            base_index = count2;
+            count2 += 1;
+        }
+    }
+
+    return count2;
+}
+
+// Only merge points that line up exactly.
+static int merge_exact2_d(Point2D *pts, int count1) {
+    float separation_tol = LINEAR_SLOP;
+
+    int count2 = 0;
+    for (int i = 0; i < count1; i++) {
+        Point2D point = pts[i];
+        if (count2 > 0 && pts[count2 - 1].p.x == point.p.x && pts[count2 - 1].p.y == point.p.y) {
+            if (point.separation < pts[count2 - 1].separation - separation_tol) {
+                pts[count2 - 1] = point;
+            }
+        } else {
+            pts[count2] = point;
+            count2 += 1;
+        }
+    }
+
+    return count2;
+}
+
+static bool hull_index_less(const Point2D *a, const Point2D *b) {
+    return a.original_index < b.original_index;     // (each point's own)
+}
+
+// Andrew's monotone chain convex hull algorithm
+// hull must have space for 2 * count1 points
+int hull2d(Point2D *pts, int count, Point2D *hull, int flags) {
+    if (count <= 0) {
+        return 0;
+    }
+
+    [Point2D, is_point2_d_less]sort.sort(pts[0..count]);    // (x, y, index: a whole order)
+
+    int count1;
+    if (flags & HULL2D_EXACT_MERGE) {
+        count1 = merge_exact2_d(pts, count);
+    } else {
+        count1 = weld2_d(pts, count);
+    }
+
+    bool keep_collinear = (flags & HULL2D_KEEP_COLLINEAR) != 0;
+
+    int count2 = 0;
+    if (count1 <= 2) {
+        for (int i = 0; i < count1; i++) {
+            hull[i] = pts[i];
+        }
+
+        count2 = count1;
+    } else {
+        for (int i = 0; i < count1; i++) {
+            while (count2 >= 2) {
+                float area = cross2_d(hull[count2 - 2].p, hull[count2 - 1].p, pts[i].p);
+                if (area > 0.0f || (keep_collinear && area == 0.0f)) {
+                    break;
+                }
+
+                count2 -= 1;
+            }
+
+            VALIDATE(count2 < 2 * count1);
+            hull[count2] = pts[i];
+            count2 += 1;
+        }
+
+        int lower_count = count2 + 1;
+        int lower_index = count2 - 2;
+
+        for (int i = count1 - 2; i >= 0; i--) {
+            if (lower_index >= 0 && hull[lower_index].p.x == pts[i].p.x && hull[lower_index].p.y == pts[i].p.y) {
+                lower_index -= 1;
+                if (i > 0) {
+                    continue;
+                }
+            }
+
+            while (count2 >= lower_count) {
+                float area = cross2_d(hull[count2 - 2].p, hull[count2 - 1].p, pts[i].p);
+                if (area > 0.0f || (keep_collinear && area == 0.0f)) {
+                    break;
+                }
+
+                count2 -= 1;
+            }
+
+            VALIDATE(count2 < 2 * count1);
+            hull[count2] = pts[i];
+            count2 += 1;
+        }
+
+        VALIDATE(hull[0].original_index == hull[count2 - 1].original_index);
+        count2 -= 1;
+    }
+
+    VALIDATE(count2 <= count1);
+
+    if (flags & HULL2D_INDEX_ORDER) {
+        [Point2D, hull_index_less]sort.sort(hull[0..count2]);
+    }
+
+    return count2;
+}

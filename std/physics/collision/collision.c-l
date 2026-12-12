@@ -1,0 +1,652 @@
+// std/physics/collision: Box3D's collision API (from its box3d/collision.h, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+// What a shape is made of and how it meets another, for any solver
+// (std/physics/rigid uses it): Box3D's shapes, their mass and bounds, ray
+// and shape casts, the distance between two (GJK), the time they touch,
+// and contact points. Boxes and rays are std/physics/space's.
+//
+//     #import std/physics/collision
+//
+//     collision.Sphere ball = {{0, 0, 0}, 0.5f};
+//     collision.MassData m = collision.compute_sphere_mass(&ball, 1000);   // m.mass, m.center, m.inertia
+//     space.Ray ray = {{-2, 0, 0}, {4, 0, 0}, 1};                           // from, by, max fraction
+//     collision.CastOutput out = collision.ray_cast_sphere(&ball, &ray);    // out.hit, fraction, point, normal
+//     collision.BoxHull box = collision.make_box_hull(1, 0.5f, 0.25f);      // half sizes; box.base: a HullData
+//     space.Box b = collision.compute_hull_box(&box.base, xf);             // its bounds, moved by xf
+//
+// Shapes: Sphere, Capsule, HullData (create_hull from points or
+// make_box_hull; destroy_hull), MeshData (create_mesh), HeightFieldData
+// (create_height_field), CompoundData (create_compound). Each has
+// compute_X_box, ray_cast_X, shape_cast_X, overlap_X; the convex ones
+// compute_X_mass too. Any two convex: shape_distance (GJK on ShapeProxy
+// point clouds), shape_cast, time_of_impact. Contact: collide_spheres,
+// collide_capsules, collide_hulls, collide_hull_and_sphere, ...,
+// collide_triangle_and_hull fill a LocalManifold (normal, points:
+// point, separation) in A's frame. Memory: std/physics/collision/counted.
+// Sizes scale with set_length_units_per_meter (1: meters).
+//
+// -DSTD_COLLISION_VALIDATE checks more (slow: tests).
+// (the dynamic tree: std/physics/space/bvh)
+
+/**
+ * @addtogroup hull
+ * @{
+ */
+
+/// Get read only hull vertices.
+inline const HullVertex *get_hull_vertices(const HullData *hull) {
+    if (hull.vertex_offset == 0) {
+        return NULL;
+    }
+
+    return (const HullVertex *)((intptr_t)hull + hull.vertex_offset);
+}
+
+/// Get read only hull points.
+inline const vec.vec3 *get_hull_points(const HullData *hull) {
+    if (hull.point_offset == 0) {
+        return NULL;
+    }
+
+    return (const vec.vec3 *)((intptr_t)hull + hull.point_offset);
+}
+
+/// Get read only hull half edges.
+inline const HullHalfEdge *get_hull_edges(const HullData *hull) {
+    if (hull.edge_offset == 0) {
+        return NULL;
+    }
+
+    return (const HullHalfEdge *)((intptr_t)hull + hull.edge_offset);
+}
+
+/// Get read only hull planes.
+inline const Plane *get_hull_planes(const HullData *hull) {
+    if (hull.plane_offset == 0) {
+        return NULL;
+    }
+
+    return (const Plane *)((intptr_t)hull + hull.plane_offset);
+}
+
+/// Get read only hull faces.
+inline const HullFace *get_hull_faces(const HullData *hull) {
+    if (hull.face_offset == 0) {
+        return NULL;
+    }
+
+    return (const HullFace *)((intptr_t)hull + hull.face_offset);
+}
+
+/// Get read only SOA vertices. This is an array of vertices with all x values,
+/// y values, and z values as separate arrays. The array lengths are padded to
+/// a multiple of 8. The padded values are repeats of the first value.
+inline const float *get_hull_soa_vertices(const HullData *hull) {
+    if (hull.soa_vertex_offset == 0) {
+        return NULL;
+    }
+
+    return (const float *)((intptr_t)hull + hull.soa_vertex_offset);
+}
+
+/// Get read only SOA unit normal vectors. This is an array of normals with all x values,
+/// y values, and z values as separate arrays. The array lengths are padded to
+/// a multiple of 8. The padded values are 0.
+inline const float *get_hull_soa_normals(const HullData *hull) {
+    if (hull.soa_normal_offset == 0) {
+        return NULL;
+    }
+
+    return (const float *)((intptr_t)hull + hull.soa_normal_offset);
+}
+
+/// Get the dot products of the two adjacent face normals for each full edge.
+inline const float *get_hull_edge_cosines(const HullData *hull) {
+    if (hull.edge_cosine_offset == 0) {
+        return NULL;
+    }
+
+    return (const float *)((intptr_t)hull + hull.edge_cosine_offset);
+}
+
+/// Create a tessellated cylinder as a hull.
+HullData *create_cylinder(float height, float radius, float y_offset, int sides);
+
+/// Create a tessellated cone as a hull.
+HullData *create_cone(float height, float radius1, float radius2, int slices);
+
+/// Create a rock shaped hull.
+HullData *create_rock(float radius);
+
+/// Hull of 32 pseudo random points on a sphere. From the convex pile hull in PEEL.
+HullData *create_complex_hull(float radius);
+
+/// Create a generic convex hull from a point cloud. Fails on degenerate input such as fewer than four
+/// points, coplanar points, or a hull thinner than the larger of LINEAR_SLOP and 0.1% of its largest
+/// extent. Also fails if MAX_HULL_VERTICES, MAX_HULL_FACES, or MAX_HULL_EDGES is exceeded.
+/// @param points the point cloud
+/// @param point_count the number of points
+/// @param max_vertex_count the vertex limit of the result, clamped to [4, MAX_HULL_VERTICES]
+/// @return the hull or NULL on failure. Free it with destroy_hull.
+HullData *create_hull(const vec.vec3 *points, int point_count, int max_vertex_count);
+
+/// Deep clone a hull.
+HullData *clone_hull(const HullData *hull);
+
+/// Clone and transform a hull. Supports non-uniform and mirroring scale.
+HullData *clone_and_transform_hull(const HullData *original, vec.transform transform, vec.vec3 scale);
+
+/// Destroy a hull. NULL is ignored.
+void destroy_hull(HullData *hull);
+
+/// Make a cube as a hull. Do not call destroy_hull on this.
+BoxHull make_cube_hull(float half_width);
+
+/// Make a box as a hull. Do not call destroy_hull on this.
+BoxHull make_box_hull(float hx, float hy, float hz);
+
+/// Make an offset box as a hull. Do not call destroy_hull on this.
+BoxHull make_offset_box_hull(float hx, float hy, float hz, vec.vec3 offset);
+
+/// Make a transformed box as a hull. Do not call destroy_hull on this.
+/// @param hx, hy, hz positive half widths
+/// @param transform local transform of box
+BoxHull make_transformed_box_hull(float hx, float hy, float hz, vec.transform transform);
+
+/// This makes a transformed box hull with post scaling. This is useful for boxes that are scaled in
+/// a level editor. Such scaling can have reflection and shear. In the case of shear the result
+/// may be approximate. If you need to support shear consider using create_hull.
+/// Do not call destroy_hull on this.
+/// @param half_widths positive half widths
+/// @param transform local transform of box
+/// @param post_scale scale applied after the transform, may be negative
+BoxHull make_scaled_box_hull(vec.vec3 half_widths, vec.transform transform, vec.vec3 post_scale);
+
+/// This takes a box with a transform and post scale and converts it into a box with the post scale
+/// resolved with new half-widths and transform. This accepts non-uniform and negative scale.
+/// This is approximate if there is shear.
+/// @param half_widths [in/out] the box half widths
+/// @param transform [in/out] the box transform with rotation and translation
+/// @param post_scale the post scale being applied to the box after the transform
+/// @param min_half_width the minimum half width after scale is applied
+void scale_box(vec.vec3 *half_widths, vec.transform *transform, vec.vec3 post_scale, float min_half_width);
+
+/**@}*/ // hull
+
+/**
+ * @addtogroup mesh
+ * @{
+ */
+
+/// Get read only mesh BVH nodes.
+inline const MeshNode *get_mesh_nodes(const MeshData *mesh) {
+    if (mesh.node_offset == 0) {
+        return NULL;
+    }
+
+    return (const MeshNode *)((intptr_t)mesh + mesh.node_offset);
+}
+
+/// Get read only mesh vertices.
+inline const vec.vec3 *get_mesh_vertices(const MeshData *mesh) {
+    if (mesh.vertex_offset == 0) {
+        return NULL;
+    }
+
+    return (const vec.vec3 *)((intptr_t)mesh + mesh.vertex_offset);
+}
+
+/// Get read only mesh triangles.
+inline const MeshTriangle *get_mesh_triangles(const MeshData *mesh) {
+    if (mesh.triangle_offset == 0) {
+        return NULL;
+    }
+
+    return (const MeshTriangle *)((intptr_t)mesh + mesh.triangle_offset);
+}
+
+/// Get read only mesh materials. The count is equal to the triangle count.
+inline const uint8_t *get_mesh_material_indices(const MeshData *mesh) {
+    if (mesh.material_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint8_t *)((intptr_t)mesh + mesh.material_offset);
+}
+
+/// Get read only mesh flags. The count is equal to the triangle count.
+inline const uint8_t *get_mesh_flags(const MeshData *mesh) {
+    if (mesh.flags_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint8_t *)((intptr_t)mesh + mesh.flags_offset);
+}
+
+/// Get read only quantized angles between neighboring triangle normals.
+inline const int8_t *get_mesh_edge_angles(const MeshData *mesh) {
+    if (mesh.edge_angle_offset == 0) {
+        return NULL;
+    }
+
+    return (const int8_t *)((intptr_t)mesh + mesh.edge_angle_offset);
+}
+
+/// Get read only vertex flags.
+inline const uint8_t *get_mesh_vertex_flags(const MeshData *mesh) {
+    if (mesh.vertex_flag_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint8_t *)((intptr_t)mesh + mesh.vertex_flag_offset);
+}
+
+/// Create a grid mesh along the x and z axes.
+/// @param x_count the number of rows in the x direction
+/// @param z_count the number of rows in the z direction
+/// @param cell_width the width of each cell
+/// @param material_count the number of materials to generate
+/// @param identify_edges compute adjacency information
+MeshData *create_grid_mesh(int x_count, int z_count, float cell_width, int material_count, bool identify_edges);
+
+/// Create a wave mesh along the x and z axes.
+MeshData *create_wave_mesh(int x_count, int z_count, float cell_width, float amplitude, float row_frequency,
+                                     float column_frequency);
+
+/// Create a torus mesh.
+MeshData *create_torus_mesh(int radial_resolution, int tubular_resolution, float radius, float thickness);
+
+/// Create a box mesh.
+MeshData *create_box_mesh(vec.vec3 center, vec.vec3 extent, bool identify_edges);
+
+/// Create a hollow box mesh.
+MeshData *create_hollow_box_mesh(vec.vec3 center, vec.vec3 extent);
+
+/// Create a platform mesh. A truncated pyramid.
+MeshData *create_platform_mesh(vec.vec3 center, float height, float top_width, float bottom_width);
+
+/// Create a generic mesh.
+MeshData *create_mesh(const MeshDef *def, int *degenerate_triangle_indices, int degenerate_capacity);
+
+/// Destroy a mesh.
+void destroy_mesh(MeshData *mesh);
+
+/// Get the height of the mesh BVH.
+int get_height(const MeshData *mesh);
+
+/**@}*/ // mesh
+
+/**
+ * @addtogroup height_field
+ * @{
+ */
+
+/// Get read only compressed heights. One uint16_t per grid point.
+inline const uint16_t *get_height_field_compressed_heights(const HeightFieldData *hf) {
+    if (hf.heights_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint16_t *)((intptr_t)hf + hf.heights_offset);
+}
+
+/// Get read only material indices. One uint8_t per cell.
+inline const uint8_t *get_height_field_material_indices(const HeightFieldData *hf) {
+    if (hf.material_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint8_t *)((intptr_t)hf + hf.material_offset);
+}
+
+/// Get read only triangle flags. One uint8_t per triangle.
+inline const uint8_t *get_height_field_flags(const HeightFieldData *hf) {
+    if (hf.flags_offset == 0) {
+        return NULL;
+    }
+
+    return (const uint8_t *)((intptr_t)hf + hf.flags_offset);
+}
+
+/// Create a generic height field.
+HeightFieldData *create_height_field(const HeightFieldDef *data);
+
+/// Create a grid as a height field.
+HeightFieldData *create_grid(int row_count, int column_count, vec.vec3 scale, bool make_holes);
+
+/// Create a wave grid as a height field.
+HeightFieldData *create_wave(int row_count, int column_count, vec.vec3 scale, float row_frequency,
+                                        float column_frequency, bool make_holes);
+
+/// Destroy a height field.
+void destroy_height_field(HeightFieldData *height_field);
+
+/// Save input height data to a file
+void dump_height_data(const HeightFieldDef *data, const char *file_name);
+
+/// Create a height field by loading a previously saved height data
+HeightFieldData *load_height_field(const char *file_name);
+
+/**@}*/ // height_field
+
+/**
+ * @addtogroup compound
+ * @{
+ */
+
+/// Get a child shape of a compound.
+ChildShape get_compound_child(const CompoundData *compound, int child_index);
+
+/// Query a compound shape for children that overlap an AABB.
+void query_compound(const CompoundData *compound, space.Box aabb, CompoundQueryFcn *fcn, void *context);
+
+/// Access a child capsule by index.
+CompoundCapsule get_compound_capsule(const CompoundData *compound, int index);
+
+/// Access a child hull by index.
+CompoundHull get_compound_hull(const CompoundData *compound, int index);
+
+/// Access a child mesh by index.
+CompoundMesh get_compound_mesh(const CompoundData *compound, int index);
+
+/// Access a child sphere by index.
+CompoundSphere get_compound_sphere(const CompoundData *compound, int index);
+
+/// Access the compound material array.
+const SurfaceMaterial *get_compound_materials(const CompoundData *compound);
+
+/// Create a compound shape. All input data in the definition is cloned into the resulting compound.
+CompoundData *create_compound(const CompoundDef *def);
+
+/// Destroy a compound shape.
+void destroy_compound(CompoundData *compound);
+
+/// Cast serialized bytes into a compound and validate. Returns null if invalid.
+const CompoundData *validate_compound(const uint8_t *bytes, int byte_count);
+
+/**@}*/ // compound
+
+/**
+ * @addtogroup geometry
+ * @{
+ */
+
+/// Compute mass properties of a sphere
+MassData compute_sphere_mass(const Sphere *shape, float density);
+
+/// Compute mass properties of a capsule
+MassData compute_capsule_mass(const Capsule *shape, float density);
+
+/// Compute mass properties of a hull
+MassData compute_hull_mass(const HullData *shape, float density);
+
+/// Compute the bounding box of a transformed sphere
+space.Box compute_sphere_box(const Sphere *shape, vec.transform transform);
+
+/// Compute the bounding box of a transformed capsule
+space.Box compute_capsule_box(const Capsule *shape, vec.transform transform);
+
+/// Compute the bounding box of a transformed hull
+space.Box compute_hull_box(const HullData *shape, vec.transform transform);
+
+/// Compute the bounding box of a transformed mesh. Scale may be non-uniform and have negative components.
+space.Box compute_mesh_box(const MeshData *shape, vec.transform transform, vec.vec3 scale);
+
+/// Compute the bounding box of a transformed height-field
+space.Box compute_height_field_box(const HeightFieldData *shape, vec.transform transform);
+
+/// Compute the bounding box of a compound
+space.Box compute_compound_box(const CompoundData *shape, vec.transform transform);
+
+/**@}*/ // geometry
+
+/**
+ * @addtogroup query
+ * @{
+ */
+
+/// Use this to ensure your ray cast input is valid and avoid internal assertions.
+bool is_valid_ray(const space.Ray *input);
+
+/// Overlap shape versus capsule
+bool overlap_capsule(const Capsule *shape, vec.transform shape_transform, const ShapeProxy *proxy);
+
+/// Overlap shape versus compound
+bool overlap_compound(const CompoundData *shape, vec.transform shape_transform, const ShapeProxy *proxy);
+
+/// Overlap shape versus height field
+bool overlap_height_field(const HeightFieldData *shape, vec.transform shape_transform,
+                                  const ShapeProxy *proxy);
+
+/// Overlap shape versus hull
+bool overlap_hull(const HullData *shape, vec.transform shape_transform, const ShapeProxy *proxy);
+
+/// Overlap shape versus mesh
+bool overlap_mesh(const Mesh *shape, vec.transform shape_transform, const ShapeProxy *proxy);
+
+/// Overlap shape versus sphere
+bool overlap_sphere(const Sphere *shape, vec.transform shape_transform, const ShapeProxy *proxy);
+
+/// Ray cast versus sphere in local space. A zero length ray is a point query. Initial overlap
+/// reports a hit at the ray origin with zero fraction and zero normal.
+CastOutput ray_cast_sphere(const Sphere *shape, const space.Ray *input);
+
+/// Ray cast versus a hollow sphere shell in local space. Unlike the solid sphere a ray starting
+/// inside is not an overlap: it passes through and hits the far wall.
+CastOutput ray_cast_hollow_sphere(const Sphere *shape, const space.Ray *input);
+
+/// Ray cast versus capsule in local space. A zero length ray is a point query. Initial overlap
+/// reports a hit at the ray origin with zero fraction and zero normal.
+CastOutput ray_cast_capsule(const Capsule *shape, const space.Ray *input);
+
+/// Ray cast versus compound in local space. A zero length ray is a point query. Initial overlap
+/// with a child reports a hit at the ray origin with zero fraction and zero normal.
+CastOutput ray_cast_compound(const CompoundData *shape, const space.Ray *input);
+
+/// Ray cast versus hull shape in local space. A zero length ray is a point query. Initial overlap
+/// reports a hit at the ray origin with zero fraction and zero normal.
+CastOutput ray_cast_hull(const HullData *shape, const space.Ray *input);
+
+/// Ray cast versus mesh in local space. A thin surface with no interior, so there is no overlap case.
+CastOutput ray_cast_mesh(const Mesh *shape, const space.Ray *input);
+
+/// Ray cast versus height field in local space. A thin surface with no interior, so there is no overlap case.
+CastOutput ray_cast_height_field(const HeightFieldData *shape, const space.Ray *input);
+
+/// Shape cast versus a sphere. Initial overlap is treated as a miss.
+CastOutput shape_cast_sphere(const Sphere *shape, const ShapeCastInput *input);
+
+/// Shape cast versus a capsule. Initial overlap is treated as a miss.
+CastOutput shape_cast_capsule(const Capsule *shape, const ShapeCastInput *input);
+
+/// Shape cast versus compound. Initial overlap is treated as a miss.
+CastOutput shape_cast_compound(const CompoundData *shape, const ShapeCastInput *input);
+
+/// Shape cast versus a hull. Initial overlap is treated as a miss.
+CastOutput shape_cast_hull(const HullData *shape, const ShapeCastInput *input);
+
+/// Shape cast versus a mesh. Initial overlap is treated as a miss.
+CastOutput shape_cast_mesh(const Mesh *shape, const ShapeCastInput *input);
+
+/// Shape cast versus a height field. Initial overlap is treated as a miss.
+CastOutput shape_cast_height_field(const HeightFieldData *shape, const ShapeCastInput *input);
+
+/// Query callback.
+typedef bool MeshQueryFcn(vec.vec3 a, vec.vec3 b, vec.vec3 cv, int triangle_index, void *context);
+
+/// Query a mesh for triangles overlapping a bounding box in local space. May have false positives. Useful for debug
+/// draw.
+/// @param mesh the mesh to query, includes scale
+/// @param bounds the bounding box in local space
+/// @param fcn a user function to collect triangles
+/// @param context the context sent to the user function.
+void query_mesh(const Mesh *mesh, const space.Box bounds, MeshQueryFcn *fcn, void *context);
+
+/// Query a height field for triangles overlapping a bounding box in local space. May have false positives. Useful for
+/// debug draw.
+/// @param height_field the height field to query
+/// @param bounds the bounding box in local space
+/// @param fcn a user function to collect triangles
+/// @param context the context sent to the user function.
+void query_height_field(const HeightFieldData *height_field, space.Box bounds, MeshQueryFcn *fcn,
+                                void *context);
+
+/// Compute the closest points between two shapes represented as point clouds.
+/// SimplexCache cache is input/output. On the first call set SimplexCache.count to zero.
+/// The query runs in frame A, so the witness points and normal are returned in frame A.
+/// The underlying GJK algorithm may be debugged by passing in debug simplexes and capacity. You may pass in NULL and 0
+/// for these.
+DistanceOutput shape_distance(const DistanceInput *input, SimplexCache *cache, Simplex *simplexes,
+                                         int simplex_capacity);
+
+/// Perform a linear shape cast of shape B moving and shape A fixed. Determines the hit point, normal, and translation
+/// fraction. The query runs in frame A, so the hit point and normal are returned in frame A. Initially touching shapes
+/// are a miss.
+CastOutput shape_cast(const ShapeCastPairInput *input);
+
+/// Evaluate the transform sweep at a specific time.
+vec.transform get_sweep_transform(const Sweep *sweep, float time);
+
+/// Compute the upper bound on time before two shapes penetrate. Time is represented as
+/// a fraction between [0,t_max]. This uses a swept separating axis and may miss some intermediate,
+/// non-tunneling collisions. If you change the time interval, you should call this function
+/// again.
+TOIOutput time_of_impact(const TOIInput *input);
+
+/**@}*/ // query
+
+/**
+ * @addtogroup collision
+ * @{
+ */
+
+/// Collide two spheres.
+void collide_spheres(LocalManifold *manifold, int capacity, const Sphere *sphere_a, const Sphere *sphere_b,
+                              vec.transform transform_bto_a);
+
+/// Collide a capsule and a sphere.
+void collide_capsule_and_sphere(LocalManifold *manifold, int capacity, const Capsule *capsule_a,
+                                       const Sphere *sphere_b, vec.transform transform_bto_a);
+
+/// Collide a hull and a sphere.
+void collide_hull_and_sphere(LocalManifold *manifold, int capacity, const HullData *hull_a,
+                                    const Sphere *sphere_b, vec.transform transform_bto_a, SimplexCache *cache);
+
+/// Collide two capsules.
+void collide_capsules(LocalManifold *manifold, int capacity, const Capsule *capsule_a,
+                               const Capsule *capsule_b, vec.transform transform_bto_a);
+
+/// Collide a hull and a capsule.
+void collide_hull_and_capsule(LocalManifold *manifold, int capacity, const HullData *hull_a,
+                                     const Capsule *capsule_b, vec.transform transform_bto_a, SimplexCache *cache);
+
+/// Collide two hulls.
+void collide_hulls(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                            vec.transform transform_bto_a, SATCache *cache);
+
+/// Collide a triangle and capsule. Normal points from triangle to capsule.
+void collide_triangle_and_capsule(LocalManifold *manifold, int capacity, const vec.vec3 *triangle_a,
+                                         const Capsule *capsule_b, SimplexCache *cache);
+
+/// Collide a triangle and hull. Normal points from triangle to hull.
+void collide_triangle_and_hull(LocalManifold *manifold, int capacity, vec.vec3 v1, vec.vec3 v2, vec.vec3 v3,
+                                      const HullData *hull_b, SATCache *cache, bool enable_speculative);
+
+/// Collide a triangle and sphere. Normal points from triangle to sphere.
+void collide_triangle_and_sphere(LocalManifold *manifold, int capacity, const vec.vec3 *triangle_a,
+                                        const Sphere *sphere_b);
+
+/// Collide a mesh and hull for testing.
+int collide_mesh_and_hull(Manifold *manifolds, int capacity, const Mesh *mesh, const HullData *hull,
+                                 vec.transform transform_bto_a, bool enable_speculative, bool handle_ghosts);
+
+/// Collide a mesh and sphere for testing.
+int collide_mesh_and_sphere(Manifold *manifolds, int capacity, const Mesh *mesh, const Sphere *sphere,
+                                   vec.transform transform_bto_a, bool enable_speculative, bool handle_ghosts);
+
+/// This is used for computing 2D hulls in service of contact manifold simplification.
+/// Placed here for testing. Internal.
+struct Point2D {
+    Vec2 p;          ///< 2D point
+    float separation;  ///< separation of the associated contact point
+    int original_index; ///< original index of the associated contact point
+};
+
+/// Options for how a 2D hull is built.
+enum Hull2DFlags {
+    /// Keep collinear points.
+    HULL2D_KEEP_COLLINEAR = 0x01,
+
+    /// Only merge identical points.
+    HULL2D_EXACT_MERGE = 0x02,
+
+    /// Order the output points by the input order.
+    HULL2D_INDEX_ORDER = 0x04,
+};
+
+/// Compute a 2D hull. Used internally for contact manifold simplification. Here for testing.
+int hull2d(Point2D *pts, int count, Point2D *hull, int flags);
+
+/// Simplify a 2D hull. Used internally for contact manifold simplification. Here for testing.
+int simplify_hull2d(Point2D *hull, int count, int target);
+
+/**@}*/ // collision
+
+
+
+// --- from shape.c: a shape's proxy and bounds ---
+
+space.Box compute_proxy_box(const ShapeProxy *proxy) {
+    const vec.vec3 *points = proxy.points;
+    space.Box aabb = {
+        .lo = points[0],
+        .hi = points[0],
+    };
+
+    for (int i = 1; i < proxy.count; ++i) {
+        aabb.lo = vec.min(aabb.lo, points[i]);
+        aabb.hi = vec.max(aabb.hi, points[i]);
+    }
+
+    vec.vec3 r = { proxy.radius, proxy.radius, proxy.radius };
+    aabb.lo = aabb.lo - r;
+    aabb.hi = aabb.hi + r;
+    return aabb;
+}
+
+ShapeProxy make_local_proxy(const ShapeProxy *proxy, vec.transform transform, vec.vec3 *buffer) {
+    vec.transform inv_transform = vec.transform_inverse(transform);
+    vec.mat3 R = vec.quat_mat3(inv_transform.q);
+
+    int count = math.min(proxy.count, MAX_SHAPE_CAST_POINTS);
+    for (int i = 0; i < count; ++i) {
+        buffer[i] = R @ proxy.points[i] + inv_transform.p;
+    }
+
+    return (ShapeProxy){
+        .points = buffer,
+        .count = count,
+        .radius = proxy.radius,
+    };
+}
+
+inline int get_height_field_triangle_count(const HeightFieldData *height_field) {
+    int cell_count = (height_field.row_count - 1) * (height_field.column_count - 1);
+    return 2 * cell_count;
+}
+

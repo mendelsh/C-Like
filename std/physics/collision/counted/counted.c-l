@@ -1,0 +1,115 @@
+// std/physics/collision/counted: Box3D's memory (its b3Alloc, Erin Catto,
+// MIT: std/physics/rigid/LICENSE): blocks at a multiple of ALIGNMENT bytes
+// (SIMD loads), counted (byte_count: a leak test), from the user's
+// functions if set_allocator gave them; and Heap, the same memory for
+// std's containers (as std/heap is malloc's). std/physics/collision and
+// std/physics/rigid allocate here.
+//
+//     #import std/physics/collision/counted
+//
+//     float *v = counted.alloc_bytes(100 * sizeof(float));   // 0 bytes: NULL
+//     counted.free_bytes(v, 100 * sizeof(float));             // its size too
+//     [int, int, ALLOC = counted.Heap]map.Map *m = map.create_map();
+//
+// A module of its own: a container's allocator module has alloc, grow and
+// free (of a Heap); collision's own names don't.
+#module counted
+
+#import std/mem
+#import std/atomic
+
+#include <assert.h>
+#include <string.h>
+
+#define ALIGNMENT 32
+
+// The user's allocator: size bytes (a multiple of alignment) at a multiple
+// of alignment.
+typedef void *AllocFn(size_t size, int32_t alignment);
+
+// The user's free: mem from AllocFn, and its size.
+typedef void FreeFn(void *mem, size_t size);
+
+static AllocFn *alloc_fn = NULL;
+static FreeFn *free_fn = NULL;
+static int64_t bytes_out;
+
+// Set before anything is made (NULL, NULL: std/mem's).
+void set_allocator(AllocFn *a, FreeFn *f) {
+    alloc_fn = a;
+    free_fn = f;
+}
+
+// The bytes allocated now.
+int64_t byte_count(void) {
+    return atomic.load(&bytes_out);
+}
+
+void *alloc_bytes(size_t size) {
+    if (size == 0) {
+        return NULL;
+    }
+
+    atomic.add(&bytes_out, (int64_t)size);    // (Box3D: (int), which free didn't match)
+
+    // a multiple of ALIGNMENT (aligned_alloc's rule)
+    size_t aligned_size = ((size - 1) | (ALIGNMENT - 1)) + 1;
+    void *ptr = alloc_fn != NULL ? alloc_fn(aligned_size, ALIGNMENT) : (void *)[uint8_t]mem.alloc_aligned(aligned_size, ALIGNMENT);
+
+    assert(ptr != NULL);
+    assert(((uintptr_t)ptr & (ALIGNMENT - 1)) == 0);
+    return ptr;
+}
+
+void free_bytes(void *p, size_t size) {
+    if (p == NULL) {
+        return;
+    }
+
+    if (free_fn != NULL) {
+        size_t aligned_size = size > 0 ? ((size - 1) | (ALIGNMENT - 1)) + 1 : 0;
+        free_fn(p, aligned_size);
+    } else {
+        mem.free_aligned(p);
+    }
+
+    atomic.add(&bytes_out, -(int64_t)size);
+}
+
+void *zero_bytes(size_t size) {
+    void *p = alloc_bytes(size);
+    if (p != NULL) {
+        memset(p, 0, size);
+    }
+    return p;
+}
+
+// p's old_size bytes moved to new_size bytes (Box3D's b3GrowAlloc).
+void *grow_bytes(void *p, int old_size, int new_size) {
+    assert(new_size > old_size);
+    void *q = alloc_bytes((size_t)new_size);
+    if (old_size > 0) {
+        memcpy(q, p, (size_t)old_size);
+        free_bytes(p, (size_t)old_size);
+    }
+    return q;
+}
+
+// Heap: an allocator for std's containers (empty: a container's pointer
+// to it is NULL).
+struct Heap {};
+
+void *alloc(Heap *h, size_t n) {
+    (void)h;
+    return alloc_bytes(n);
+}
+
+void *grow(Heap *h, void *p, size_t old, size_t n) {
+    (void)h;
+    return grow_bytes(p, (int)old, (int)n);
+}
+
+void free(Heap *h, void *p, size_t n) {
+    (void)h;
+    free_bytes(p, n);
+}

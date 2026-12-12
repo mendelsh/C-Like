@@ -3,6 +3,8 @@
 #module rigid
 
 #import c
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <string.h>
@@ -41,7 +43,7 @@
 #define b3Array_CreateN( a, n )                                                                                                  \
     do                                                                                                                           \
     {                                                                                                                            \
-        ( a ).data = ( n ) > 0 ? b3GrowAlloc( NULL, 0, ( n ) * sizeof( *( a ).data ) ) : NULL;         \
+        ( a ).data = ( n ) > 0 ? counted.grow_bytes( NULL, 0, ( n ) * sizeof( *( a ).data ) ) : NULL;         \
         ( a ).count = 0;                                                                                                         \
         ( a ).capacity = ( n );                                                                                                  \
     }                                                                                                                            \
@@ -50,7 +52,7 @@
 #define b3Array_Destroy( a )                                                                                                     \
     do                                                                                                                           \
     {                                                                                                                            \
-        b3Free( ( a ).data, ( a ).capacity * sizeof( *( a ).data ) );                                                            \
+        counted.free_bytes( ( a ).data, ( a ).capacity * sizeof( *( a ).data ) );                                                            \
         ( a ).data = NULL;                                                                                                       \
         ( a ).count = 0;                                                                                                         \
         ( a ).capacity = 0;                                                                                                      \
@@ -64,7 +66,7 @@
         {                                                                                                                        \
             int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
             int newSize = ( n ) * sizeof( *( a ).data );                                                                         \
-            ( a ).data = b3GrowAlloc( ( a ).data, oldSize, newSize );                                  \
+            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
             ( a ).capacity = ( n );                                                                                              \
         }                                                                                                                        \
     }                                                                                                                            \
@@ -87,7 +89,7 @@
             int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
             int newCapacity = ( a ).capacity == 0 ? 8 : 2 * ( a ).capacity;                                                      \
             int newSize = newCapacity * sizeof( *( a ).data );                                                                   \
-            ( a ).data = b3GrowAlloc( ( a ).data, oldSize, newSize );                                  \
+            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
             ( a ).capacity = newCapacity;                                                                                        \
         }                                                                                                                        \
         ( a ).data[( a ).count++] = ( value );                                                                                   \
@@ -119,7 +121,7 @@
             int newCapacity = req > 2 ? req + ( req >> 1 ) : 8;                                                                  \
             int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
             int newSize = newCapacity * sizeof( *( a ).data );                                                                   \
-            ( a ).data = b3GrowAlloc( ( a ).data, oldSize, newSize );                                  \
+            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
             ( a ).capacity = newCapacity;                                                                                        \
         }                                                                                                                        \
         if ( _n > 0 )                                                                                                            \
@@ -151,7 +153,7 @@ inline void *b3EmplaceHelper(void **data, int *count, int *capacity, int elem_si
         int oldSize = oldCapacity * elem_size;
         int newCapacity = (oldCapacity == 0 ? 16 : 2 * oldCapacity);
         int newSize = newCapacity * elem_size;
-        *data = b3GrowAlloc(*data, oldSize, newSize);
+        *data = counted.grow_bytes(*data, oldSize, newSize);
         *capacity = newCapacity;
     }
     return (char *)*data + (*count)++ * elem_size;

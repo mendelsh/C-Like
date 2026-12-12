@@ -1,0 +1,982 @@
+// std/physics/collision: Box3D's compound code (from its src/compound.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+#import std/map
+
+#include <string.h>
+
+// --- from src/compound.h: its types, inline functions and macros ---
+
+inline bvh.View get_compound_tree_view(const CompoundData *compound) {
+    bvh.View view = {
+        .nodes = (const bvh.Node *)((intptr_t)compound + compound.node_offset),
+        .proxies = NULL,
+    };
+    return view;
+}
+
+TOIOutput compound_time_of_impact(const CompoundData *compound, vec.transform transform, const ShapeProxy *proxy,
+                                    const Sweep *sweep, float max_fraction);
+
+// Transforms a sweep for a compound child shape
+Sweep make_compound_child_sweep(vec.transform compound_transform, vec.transform child_transform);
+
+int collide_mover_and_compound(PlaneResult *planes, int capacity, const CompoundData *shape, const Capsule *mover);
+
+// --- (src/compound.h ends) ---
+
+struct SharedHull {
+    const HullData *hull;
+    int hull_offset;
+};
+
+struct SharedMesh {
+    const MeshData *mesh_data;
+    int mesh_offset;
+};
+
+struct HullInstance {
+    vec.transform transform;
+    uint32_t hull_offset;
+    uint16_t material_index;
+    uint16_t padding;
+};
+
+_Static_assert(sizeof(HullInstance) == sizeof(vec.transform) + sizeof(uint32_t) + 2 * sizeof(uint16_t),
+                "review padding");
+
+struct MeshInstance {
+    vec.transform transform;
+    vec.vec3 scale;
+    uint32_t mesh_offset;
+    uint32_t material_offset;
+    uint32_t material_count;
+};
+
+_Static_assert(sizeof(CompoundCapsule) == sizeof(Capsule) + 2 * sizeof(uint16_t), "review padding");
+_Static_assert(sizeof(CompoundSphere) == sizeof(Sphere) + 2 * sizeof(uint16_t), "review padding");
+_Static_assert(sizeof(CompoundData) == sizeof(uint64_t) + sizeof(space.Box) + 16 * sizeof(int), "review padding");
+
+const SurfaceMaterial *get_compound_materials(const CompoundData *compound) {
+    if (compound.material_offset == 0) {
+        return NULL;
+    }
+
+    return (SurfaceMaterial *)((intptr_t)compound + compound.material_offset);
+}
+
+CompoundCapsule get_compound_capsule(const CompoundData *compound, int index) {
+    assert(0 <= index && index < compound.capsule_count && compound.capsule_offset > 0);
+
+    CompoundCapsule result = {0};
+    if (compound.capsule_offset == 0) {
+        return result;
+    }
+
+    const CompoundCapsule *capsules = (const CompoundCapsule *)((intptr_t)compound + compound.capsule_offset);
+    return capsules[index];
+}
+
+CompoundHull get_compound_hull(const CompoundData *compound, int index) {
+    assert(0 <= index && index < compound.hull_count && compound.hull_offset > 0);
+
+    CompoundHull result = {0};
+    if (compound.hull_offset == 0) {
+        return result;
+    }
+
+    const HullInstance *hull_instances = (const HullInstance *)((intptr_t)compound + compound.hull_offset);
+    uint32_t hull_offset = hull_instances[index].hull_offset;
+    assert(hull_offset >= compound.hull_offset + compound.hull_count * sizeof(HullInstance));
+    result.hull = (const HullData *)((intptr_t)compound + hull_offset);
+    result.transform = hull_instances[index].transform;
+    result.material_index = hull_instances[index].material_index;
+    return result;
+}
+
+CompoundMesh get_compound_mesh(const CompoundData *compound, int index) {
+    assert(0 <= index && index < compound.mesh_count && compound.mesh_offset > 0);
+
+    CompoundMesh result = {0};
+    if (compound.mesh_offset == 0) {
+        return result;
+    }
+
+    const MeshInstance *mesh_instances = (const MeshInstance *)((intptr_t)compound + compound.mesh_offset);
+    uint32_t mesh_offset = mesh_instances[index].mesh_offset;
+    assert(mesh_offset >= compound.mesh_offset + compound.mesh_count * sizeof(HullInstance));
+    result.mesh_data = (const MeshData *)((intptr_t)compound + mesh_offset);
+    result.transform = mesh_instances[index].transform;
+    result.scale = mesh_instances[index].scale;
+    result.material_indices = (const uint16_t *)((intptr_t)compound + mesh_instances[index].material_offset);
+    result.material_count = (int)mesh_instances[index].material_count;
+    return result;
+}
+
+CompoundSphere get_compound_sphere(const CompoundData *compound, int index) {
+    assert(0 <= index && index < compound.sphere_count && compound.sphere_offset > 0);
+
+    CompoundSphere result = {0};
+    if (compound.sphere_offset == 0) {
+        return result;
+    }
+
+    const CompoundSphere *spheres = (const CompoundSphere *)((intptr_t)compound + compound.sphere_offset);
+    return spheres[index];
+}
+
+ChildShape get_compound_child(const CompoundData *compound, int child_index) {
+    // Capsule?
+    if (0 <= child_index && child_index < compound.capsule_count) {
+        assert(compound.capsule_offset > 0);
+        const CompoundCapsule *capsules = (const CompoundCapsule *)((intptr_t)compound + compound.capsule_offset);
+        return (ChildShape){
+            .capsule = capsules[child_index].capsule,
+            .transform = vec.transform_identity(),
+            .material_indices = &capsules[child_index].material_index,
+            .material_count = 1,
+            .type = CAPSULE_SHAPE,
+        };
+    }
+    child_index -= compound.capsule_count;
+
+    // Hull?
+    if (0 <= child_index && child_index < compound.hull_count) {
+        assert(compound.hull_offset > 0);
+        const HullInstance *hull_instances = (const HullInstance *)((intptr_t)compound + compound.hull_offset);
+        uint32_t hull_offset = hull_instances[child_index].hull_offset;
+        return (ChildShape){
+            .hull = (const HullData *)((intptr_t)compound + hull_offset),
+            .transform = hull_instances[child_index].transform,
+            .material_indices = &hull_instances[child_index].material_index,
+            .material_count = 1,
+            .type = HULL_SHAPE,
+        };
+    }
+    child_index -= compound.hull_count;
+
+    // Mesh?
+    if (0 <= child_index && child_index < compound.mesh_count) {
+        CompoundMesh compound_mesh = get_compound_mesh(compound, child_index);
+
+        return (ChildShape){
+            .mesh = {
+                    .data = compound_mesh.mesh_data,
+                    .scale = compound_mesh.scale,
+                },
+            .transform = compound_mesh.transform,
+            .material_indices = compound_mesh.material_indices,
+            .material_count = compound_mesh.material_count,
+            .type = MESH_SHAPE,
+        };
+    }
+    child_index -= compound.mesh_count;
+
+    assert(0 <= child_index && child_index < compound.sphere_count);
+
+    // Sphere?
+    {
+        assert(compound.sphere_offset > 0);
+        const CompoundSphere *spheres = (const CompoundSphere *)((intptr_t)compound + compound.sphere_offset);
+        return (ChildShape){
+            .sphere = spheres[child_index].sphere,
+            .transform = vec.transform_identity(),
+            .material_indices = &spheres[child_index].material_index,
+            .material_count = 1,
+            .type = SPHERE_SHAPE,
+        };
+    }
+}
+
+// Meshes and materials kept once by their bytes while baking (std/map, in
+// Box3D's memory): each the index of its first one. (A map's order doesn't
+// reach the result: indexes come in the order they're met.)
+bool same_mesh(const MeshData *const *a, const MeshData *const *b) {
+    if (*a == *b) return true;
+    if ((*a).byte_count != (*b).byte_count) return false;
+    return memcmp(*a, *b, (size_t)(*a).byte_count) == 0;
+}
+
+uint64_t mesh_key_hash(const MeshData *const *mesh) {
+    return hash_non_zero((const uint8_t *)*mesh, (*mesh).byte_count);
+}
+
+_Static_assert(sizeof(SurfaceMaterial) == 40, "review padding");
+
+bool same_material(const SurfaceMaterial *const *a, const SurfaceMaterial *const *b) {
+    assert((*a).padding == 0 && (*b).padding == 0);
+    if (*a == *b) return true;
+    return memcmp(*a, *b, sizeof(SurfaceMaterial)) == 0;
+}
+
+uint64_t material_key_hash(const SurfaceMaterial *const *material) {
+    assert((*material).padding == 0);
+    return hash_non_zero((const uint8_t *)*material, (int)sizeof(SurfaceMaterial));
+}
+
+typedef [const MeshData *, int, same_mesh, mesh_key_hash, ALLOC = counted.Heap]map.Map MeshMap;
+typedef [const SurfaceMaterial *, int, same_material, material_key_hash, ALLOC = counted.Heap]map.Map MaterialMap;
+
+// The index a material, hull or mesh has in its map, or next if it has
+// none (then added with next).
+int material_index(MaterialMap **m, const SurfaceMaterial *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
+
+int hull_index(HullIndexMap **m, const HullData *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
+
+int mesh_index(MeshMap **m, const MeshData *key, int next) {
+    int *found = (*m).get_ptr(&key);
+    if (found) return *found;
+    (*m).add(&key, &next);
+    return next;
+}
+
+CompoundData *create_compound(const CompoundDef *def) {
+    int convex_count = def.capsule_count + def.hull_count + def.sphere_count;
+    int shape_count = convex_count + def.mesh_count;
+
+    if (shape_count >= MAX_CHILD_SHAPES) {
+        assert(false);
+        return NULL;
+    }
+
+    bvh.Tree tree = bvh.create(shape_count);
+
+    int child_index = 0;
+
+    // Instances
+    int capsule_count = def.capsule_count;
+    CompoundCapsule *capsule_instances = counted.zero_bytes(capsule_count * sizeof(CompoundCapsule));
+    int hull_count = def.hull_count;
+    HullInstance *hull_instances = counted.zero_bytes(hull_count * sizeof(HullInstance));
+    int mesh_count = def.mesh_count;
+    MeshInstance *mesh_instances = counted.zero_bytes(mesh_count * sizeof(MeshInstance));
+    int sphere_count = def.sphere_count;
+    CompoundSphere *sphere_instances = counted.zero_bytes(sphere_count * sizeof(CompoundSphere));
+
+    // Determine material capacity.
+    int material_capacity = convex_count;
+    for (int i = 0; i < def.mesh_count; ++i) {
+        assert(def.meshes[i].material_count > 0);
+        material_capacity += def.meshes[i].material_count;
+    }
+
+    // Material map for convex material sharing. Mesh materials are not shared for simplicity.
+    MaterialMap *material_map = map.create_map((size_t)material_capacity * 2);
+    SurfaceMaterial *materials = counted.zero_bytes(material_capacity * sizeof(SurfaceMaterial));
+    int material_count = 0;
+
+    int mesh_material_total = material_capacity - convex_count;
+    uint16_t *mesh_material_staging = counted.zero_bytes(mesh_material_total * sizeof(uint16_t));
+    int mesh_material_cursor = 0;
+
+    for (int i = 0; i < def.capsule_count; ++i) {
+        const CompoundCapsuleDef *capsule_def = def.capsules + i;
+        capsule_instances[i].capsule = capsule_def.capsule;
+
+        // Look for an existing material.
+        int material_i = material_index(&material_map, &capsule_def.material, material_count);
+        capsule_instances[i].material_index = (uint16_t)material_i;
+
+        // Is this a new material?
+        if (material_i == material_count) {
+            materials[material_i] = capsule_def.material;
+            material_count += 1;
+        }
+
+        space.Box aabb = compute_capsule_box(&capsule_def.capsule, vec.transform_identity());
+        tree.add(aabb, ~0ull, child_index);
+        child_index += 1;
+    }
+
+    // Hulls
+    SharedHull *shared_hulls = counted.zero_bytes(hull_count * sizeof(SharedHull));
+    int shared_hull_count = 0;
+
+    if (hull_count > 0) {
+        HullIndexMap *hull_map = map.create_map((size_t)hull_count * 2);
+
+        for (int i = 0; i < hull_count; ++i) {
+            const CompoundHullDef *hull_def = def.hulls + i;
+            const HullData *hull = hull_def.hull;
+            space.Box aabb = compute_hull_box(hull, hull_def.transform);
+            tree.add(aabb, ~0ull, child_index);
+            child_index += 1;
+
+            // Look for an existing material.
+            int material_i = material_index(&material_map, &hull_def.material, material_count);
+            hull_instances[i].material_index = (uint16_t)material_i;
+
+            // Is this a new material?
+            if (material_i == material_count) {
+                materials[material_i] = hull_def.material;
+                material_count += 1;
+            }
+
+            hull_instances[i].transform = hull_def.transform;
+
+            // Look for an existing matching hull
+            int shared_hull_index = hull_index(&hull_map, hull, shared_hull_count);
+
+            // The offset isn't known yet, so store the index of the shared hull
+            hull_instances[i].hull_offset = shared_hull_index;
+
+            // Is this a new hull?
+            if (shared_hull_index == shared_hull_count) {
+                // Create a shared hull. The offset is determined below.
+                shared_hulls[shared_hull_index].hull = hull;
+                shared_hulls[shared_hull_index].hull_offset = NULL_INDEX;
+                shared_hull_count += 1;
+            }
+        }
+
+        hull_map.free();
+    }
+
+    // Meshes
+    SharedMesh *shared_meshes = counted.zero_bytes(mesh_count * sizeof(SharedMesh));
+    int shared_mesh_count = 0;
+
+    if (mesh_count > 0) {
+        MeshMap *mesh_map = map.create_map((size_t)mesh_count * 2);
+
+        for (int i = 0; i < mesh_count; ++i) {
+            const CompoundMeshDef *mesh_def = def.meshes + i;
+
+            const MeshData *mesh_data = mesh_def.mesh_data;
+            space.Box aabb = compute_mesh_box(mesh_data, mesh_def.transform, mesh_def.scale);
+            tree.add(aabb, ~0ull, child_index);
+            child_index += 1;
+
+            // No effort to share mesh materials. It would be easier to do if the number of materials was limited.
+            assert(mesh_data.material_count == mesh_def.material_count);
+
+            int mesh_material_start = mesh_material_cursor;
+
+            for (int j = 0; j < mesh_def.material_count; ++j) {
+                // Look for an existing material.
+                int material_i = material_index(&material_map, &mesh_def.materials[j], material_count);
+                mesh_material_staging[mesh_material_cursor] = (uint16_t)material_i;
+                mesh_material_cursor += 1;
+
+                // Is this a new material?
+                if (material_i == material_count) {
+                    materials[material_i] = mesh_def.materials[j];
+                    material_count += 1;
+                }
+            }
+
+            // Look for an existing matching mesh.
+            int shared_mesh_index = mesh_index(&mesh_map, mesh_data, shared_mesh_count);
+
+            // Create mesh instance.
+            mesh_instances[i].transform = def.meshes[i].transform;
+            mesh_instances[i].scale = def.meshes[i].scale;
+
+            mesh_instances[i].material_offset = (uint32_t)mesh_material_start;
+            mesh_instances[i].material_count = (uint32_t)mesh_def.material_count;
+
+            // The offset isn't known yet, so store the index of the shared mesh.
+            mesh_instances[i].mesh_offset = shared_mesh_index;
+
+            // Is this a new mesh?
+            if (shared_mesh_index == shared_mesh_count) {
+                // Create a shared mesh. The offset is determined below.
+                shared_meshes[shared_mesh_index].mesh_data = mesh_data;
+                shared_meshes[shared_mesh_index].mesh_offset = NULL_INDEX;
+                shared_mesh_count += 1;
+            }
+        }
+
+        mesh_map.free();
+    }
+
+    // Spheres
+    for (int i = 0; i < def.sphere_count; ++i) {
+        const CompoundSphereDef *sphere_def = def.spheres + i;
+        sphere_instances[i].sphere = sphere_def.sphere;
+
+        // Look for an existing material.
+        int material_i = material_index(&material_map, &sphere_def.material, material_count);
+        sphere_instances[i].material_index = (uint16_t)material_i;
+
+        // Is this a new material?
+        if (material_i == material_count) {
+            materials[material_i] = sphere_def.material;
+            material_count += 1;
+        }
+
+        space.Box aabb = compute_sphere_box(&sphere_def.sphere, vec.transform_identity());
+        tree.add(aabb, ~0ull, child_index);
+        child_index += 1;
+    }
+
+    assert(material_count <= material_capacity);
+    assert(material_count <= UINT16_MAX);
+    assert(tree.proxy_count > 0);
+
+    tree.rebuild(true);
+
+    // Tree nodes. The rebuild is dense, so only the live nodes travel.
+    size_t byte_count = align_up8(sizeof(CompoundData));
+    int node_offset = (int)byte_count;
+    byte_count += align_up8(tree.node_end * sizeof(bvh.Node));
+    int material_offset = (int)byte_count;
+    byte_count += align_up8(material_count * sizeof(SurfaceMaterial));
+    int capsule_offset = (int)byte_count;
+    byte_count += align_up8(def.capsule_count * sizeof(CompoundCapsule));
+
+    // Hull data layout has another level of indirection to allow for tight data packing
+    // 1. hull instance array : hull count array of HullInstance with individual hull transforms and offsets
+    // 2. heterogeneous array of shared hull data : each shared hull can have a different byte count, so direct indexing is not
+    // possible
+    int hull_array_offset = (int)byte_count;
+
+    // Array of hull instances
+    byte_count += align_up8(hull_count * sizeof(HullInstance));
+
+    // Packed shared hull blobs
+    for (int i = 0; i < shared_hull_count; ++i) {
+        shared_hulls[i].hull_offset = (int)byte_count;
+        byte_count += align_up8(shared_hulls[i].hull.byte_count);
+    }
+
+    // Mesh data layout has another level of indirection to allow for tight data packing
+    // 1. mesh instance array : mesh count array of MeshInstance with individual mesh transform, scale, and offset
+    // 2. heterogeneous array of shared mesh data : each shared mesh can have a different byte count, so direct indexing is not
+    // possible
+    int mesh_array_offset = (int)byte_count;
+
+    // Array of mesh instances
+    byte_count += align_up8(mesh_count * sizeof(MeshInstance));
+
+    int mesh_material_map_offset = (int)byte_count;
+    byte_count += align_up8(mesh_material_total * sizeof(uint16_t));
+
+    // Packed shared mesh blobs
+    for (int i = 0; i < shared_mesh_count; ++i) {
+        shared_meshes[i].mesh_offset = (int)byte_count;
+        byte_count += align_up8(shared_meshes[i].mesh_data.byte_count);
+    }
+
+    int sphere_offset = (int)byte_count;
+    byte_count += align_up8(def.sphere_count * sizeof(CompoundSphere));
+
+    CompoundData *compound = counted.alloc_bytes(byte_count);
+    memset(compound, 0, byte_count);
+
+    compound.version = COMPOUND_VERSION;
+    compound.byte_count = (int)byte_count;
+    compound.node_offset = node_offset;
+    compound.bounds = tree.bounds();
+    compound.tree_height = tree.height();
+    compound.node_count = tree.node_end;
+    compound.material_offset = material_offset;
+    compound.material_count = material_count;
+    compound.capsule_offset = capsule_offset;
+    compound.capsule_count = capsule_count;
+    compound.hull_offset = hull_array_offset;
+    compound.hull_count = hull_count;
+    compound.mesh_offset = mesh_array_offset;
+    compound.mesh_count = mesh_count;
+    compound.sphere_offset = sphere_offset;
+    compound.sphere_count = sphere_count;
+
+    // Tree nodes
+    bvh.Node *nodes = (bvh.Node *)((intptr_t)compound + node_offset);
+    memcpy(nodes, tree.nodes, tree.node_end * sizeof(bvh.Node));
+
+    // Materials
+    assert(material_count > 0);
+    SurfaceMaterial *destination_materials = (SurfaceMaterial *)((intptr_t)compound + compound.material_offset);
+    if (materials != NULL) {
+        memcpy(destination_materials, materials, material_count * sizeof(SurfaceMaterial));
+    }
+
+    // Capsules
+    if (def.capsule_count > 0) {
+        assert(compound.capsule_offset > 0);
+        CompoundCapsule *capsules = (CompoundCapsule *)((intptr_t)compound + compound.capsule_offset);
+        memcpy(capsules, capsule_instances, capsule_count * sizeof(CompoundCapsule));
+    }
+
+    // Hulls
+    for (int i = 0; i < hull_count; ++i) {
+        // Fix up offsets
+        int shared_index = hull_instances[i].hull_offset;
+        assert(0 <= shared_index && shared_index < shared_hull_count);
+        hull_instances[i].hull_offset = shared_hulls[shared_index].hull_offset;
+    }
+
+    if (hull_count > 0) {
+        HullInstance *destination_hull_instances = (HullInstance *)((intptr_t)compound + hull_array_offset);
+        memcpy(destination_hull_instances, hull_instances, hull_count * sizeof(HullInstance));
+    }
+
+    for (int i = 0; i < shared_hull_count; ++i) {
+        int offset = shared_hulls[i].hull_offset;
+        HullData *destination_hull = (HullData *)((intptr_t)compound + offset);
+        memcpy(destination_hull, shared_hulls[i].hull, shared_hulls[i].hull.byte_count);
+    }
+
+    compound.shared_hull_count = shared_hull_count;
+
+    // Meshes
+    for (int i = 0; i < mesh_count; ++i) {
+        // Fix up offsets
+        int shared_index = mesh_instances[i].mesh_offset;
+        assert(0 <= shared_index && shared_index < shared_mesh_count);
+        mesh_instances[i].mesh_offset = shared_meshes[shared_index].mesh_offset;
+
+        uint32_t material_start = mesh_instances[i].material_offset;
+        mesh_instances[i].material_offset = (uint32_t)mesh_material_map_offset + material_start * (uint32_t)sizeof(uint16_t);
+    }
+
+    if (mesh_count > 0) {
+        MeshInstance *destination_mesh_instances = (MeshInstance *)((intptr_t)compound + mesh_array_offset);
+        memcpy(destination_mesh_instances, mesh_instances, mesh_count * sizeof(MeshInstance));
+    }
+
+    if (mesh_material_total > 0) {
+        uint16_t *destination_mesh_materials = (uint16_t *)((intptr_t)compound + mesh_material_map_offset);
+        memcpy(destination_mesh_materials, mesh_material_staging, mesh_material_total * sizeof(uint16_t));
+    }
+
+    for (int i = 0; i < shared_mesh_count; ++i) {
+        int offset = shared_meshes[i].mesh_offset;
+        MeshData *destination_mesh = (MeshData *)((intptr_t)compound + offset);
+        memcpy(destination_mesh, shared_meshes[i].mesh_data, shared_meshes[i].mesh_data.byte_count);
+    }
+
+    compound.shared_mesh_count = shared_mesh_count;
+
+    // Spheres
+    if (def.sphere_count > 0) {
+        assert(compound.sphere_offset > 0);
+        CompoundSphere *spheres = (CompoundSphere *)((intptr_t)compound + compound.sphere_offset);
+        memcpy(spheres, sphere_instances, sphere_count * sizeof(CompoundSphere));
+    }
+
+    material_map.free();
+    counted.free_bytes(shared_hulls, hull_count * sizeof(SharedHull));
+    counted.free_bytes(shared_meshes, mesh_count * sizeof(SharedMesh));
+    counted.free_bytes(capsule_instances, capsule_count * sizeof(CompoundCapsule));
+    counted.free_bytes(hull_instances, hull_count * sizeof(HullInstance));
+    counted.free_bytes(mesh_instances, mesh_count * sizeof(MeshInstance));
+    counted.free_bytes(sphere_instances, sphere_count * sizeof(CompoundSphere));
+    counted.free_bytes(materials, material_capacity * sizeof(SurfaceMaterial));
+    counted.free_bytes(mesh_material_staging, mesh_material_total * sizeof(uint16_t));
+    tree.free();
+
+    return compound;
+}
+
+void destroy_compound(CompoundData *compound) {
+    counted.free_bytes(compound, compound.byte_count);
+}
+
+const CompoundData *validate_compound(const uint8_t *bytes, int byte_count) {
+    if (bytes == NULL || byte_count < (int)sizeof(CompoundData)) {
+        return NULL;
+    }
+
+    const CompoundData *compound = (const CompoundData *)bytes;
+    if (compound.version != COMPOUND_VERSION) {
+        return NULL;
+    }
+
+    if (compound.byte_count != byte_count) {
+        return NULL;
+    }
+
+    if (compound.node_offset < (int)sizeof(CompoundData) || (compound.node_offset & 7) != 0) {
+        return NULL;
+    }
+
+    if (compound.node_count < 2) {
+        return NULL;
+    }
+
+    int64_t node_end = (int64_t)compound.node_offset + (int64_t)compound.node_count * (int64_t)sizeof(bvh.Node);
+    if (node_end > byte_count) {
+        return NULL;
+    }
+
+    return compound;
+}
+
+space.Box compute_compound_box(const CompoundData *shape, vec.transform transform) {
+    return space.transform(transform, shape.bounds);
+}
+
+struct CompoundOverlapContext {
+    const CompoundData *compound;
+    // proxy in the compound frame
+    ShapeProxy proxy;
+    bool overlap;
+};
+
+static bool compound_overlap_callback(int proxy_id, uint64_t user_data, void *context) {
+    (void)proxy_id;
+
+    int child_index = (int)user_data;
+    struct CompoundOverlapContext *overlap_context = context;
+    ChildShape child = get_compound_child(overlap_context.compound, child_index);
+
+    bool overlap = false;
+    switch (child.type) {
+        case CAPSULE_SHAPE:
+            overlap = overlap_capsule(&child.capsule, child.transform, &overlap_context.proxy);
+            break;
+
+        case HULL_SHAPE:
+            overlap = overlap_hull(child.hull, child.transform, &overlap_context.proxy);
+            break;
+
+        case MESH_SHAPE:
+            overlap = overlap_mesh(&child.mesh, child.transform, &overlap_context.proxy);
+            break;
+
+        case SPHERE_SHAPE:
+            overlap = overlap_sphere(&child.sphere, child.transform, &overlap_context.proxy);
+            break;
+
+        default:
+            assert(false);
+            break;
+    }
+
+    if (overlap) {
+        // Done
+        overlap_context.overlap = true;
+        return false;
+    }
+
+    // Continue the query if there is no overlap
+    return true;
+}
+
+// This is dealing with multiple transforms:
+// - the compound shape transform
+// - the compound child shape transforms
+bool overlap_compound(const CompoundData *shape, vec.transform shape_transform, const ShapeProxy *proxy) {
+    assert(0 < proxy.count && proxy.count <= MAX_SHAPE_CAST_POINTS);
+
+    // Use local proxy.
+    vec.vec3 buffer[MAX_SHAPE_CAST_POINTS];
+    struct CompoundOverlapContext context = {
+        .compound = shape,
+        .proxy = make_local_proxy(proxy, shape_transform, buffer),
+        .overlap = false,
+    };
+
+    space.Box aabb = compute_proxy_box(&context.proxy);
+
+    // This query must be in the compound frame.
+    bvh.View view = get_compound_tree_view(shape);
+    (void)view.view_query(aabb, ~0ull, false, compound_overlap_callback, &context);
+
+    return context.overlap;
+}
+
+struct CompoundCastContext {
+    const CompoundData *compound;
+    CastOutput *output;
+    // origin of the shape cast, the box cast callback only carries the advancing fraction
+    const ShapeCastInput *shape_input;
+};
+
+static float compound_ray_cast_callback(const space.Ray *input, int proxy_id, uint64_t user_data, void *context) {
+    (void)proxy_id;
+
+    struct CompoundCastContext *cast_context = context;
+    const CompoundData *compound = cast_context.compound;
+
+    int child_index = (int)user_data;
+
+    ChildShape child = get_compound_child(compound, child_index);
+
+    // Get the input in child local space.
+    space.Ray local_input = *input;
+    local_input.origin = vec.transform_inv_point(child.transform, input.origin);
+    local_input.translation = vec.quat_inv_rotate(child.transform.q, input.translation);
+
+    CastOutput output = {0};
+
+    switch (child.type) {
+        case CAPSULE_SHAPE:
+            output = ray_cast_capsule(&child.capsule, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        case HULL_SHAPE:
+            output = ray_cast_hull(child.hull, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        case MESH_SHAPE: {
+            output = ray_cast_mesh(&child.mesh, &local_input);
+            assert(0 <= output.material_index && output.material_index < child.material_count);
+            output.material_index = child.material_indices[output.material_index];
+        }
+        break;
+
+        case SPHERE_SHAPE:
+            output = ray_cast_sphere(&child.sphere, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        default:
+            assert(false);
+            break;
+    }
+
+    if (output.hit) {
+        output.point = vec.transform_point(child.transform, output.point);
+        output.normal = vec.quat_rotate(child.transform.q, output.normal);
+        output.child_index = child_index;
+        *cast_context.output = output;
+        return output.fraction;
+    }
+
+    return input.max_fraction;
+}
+
+CastOutput ray_cast_compound(const CompoundData *shape, const space.Ray *input) {
+    CastOutput result = {0};
+
+    struct CompoundCastContext context = {
+        .compound = shape,
+        .output = &result,
+    };
+    bvh.View view = get_compound_tree_view(shape);
+    (void)view.view_ray_cast(input, ~0ull, false, compound_ray_cast_callback, &context);
+    return result;
+}
+
+static float compound_shape_cast_callback(const space.BoxCast *input, int proxy_id, uint64_t user_data, void *context) {
+    (void)proxy_id;
+
+    struct CompoundCastContext *cast_context = context;
+    const CompoundData *compound = cast_context.compound;
+    const ShapeCastInput *shape_input = cast_context.shape_input;
+
+    int child_index = (int)user_data;
+
+    ChildShape child = get_compound_child(compound, child_index);
+
+    // Get the input in the child local space.
+    ShapeCastInput local_input = {0};
+    vec.vec3 local_points[MAX_SHAPE_CAST_POINTS];
+    local_input.proxy = make_local_proxy(&shape_input.proxy, child.transform, local_points);
+    local_input.translation = vec.quat_inv_rotate(child.transform.q, shape_input.translation);
+    local_input.max_fraction = input.max_fraction;
+    local_input.can_encroach = shape_input.can_encroach;
+
+    CastOutput output = {0};
+
+    switch (child.type) {
+        case CAPSULE_SHAPE:
+            output = shape_cast_capsule(&child.capsule, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        case HULL_SHAPE:
+            output = shape_cast_hull(child.hull, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        case MESH_SHAPE: {
+            output = shape_cast_mesh(&child.mesh, &local_input);
+            assert(0 <= output.material_index && output.material_index < child.material_count);
+            output.material_index = child.material_indices[output.material_index];
+        }
+        break;
+
+        case SPHERE_SHAPE:
+            output = shape_cast_sphere(&child.sphere, &local_input);
+            output.material_index = child.material_indices[0];
+            break;
+
+        default:
+            assert(false);
+            break;
+    }
+
+    if (output.hit) {
+        output.point = vec.transform_point(child.transform, output.point);
+        output.normal = vec.quat_rotate(child.transform.q, output.normal);
+        output.child_index = child_index;
+        *cast_context.output = output;
+        return output.fraction;
+    }
+
+    return input.max_fraction;
+}
+
+CastOutput shape_cast_compound(const CompoundData *shape, const ShapeCastInput *input) {
+    CastOutput result = {0};
+
+    if (input.proxy.count == 0) {
+        return result;
+    }
+
+    struct CompoundCastContext context = {
+        .compound = shape,
+        .output = &result,
+        .shape_input = input,
+    };
+
+    // The compound tree is in the compound local frame, so the proxy box needs no origin offset
+    space.Box box = space.make(input.proxy.points, input.proxy.count, input.proxy.radius);
+    space.BoxCast tree_input = { box, input.translation, input.max_fraction };
+    bvh.View view = get_compound_tree_view(shape);
+    (void)view.view_box_cast(&tree_input, ~0ull, false, compound_shape_cast_callback, &context);
+    return result;
+}
+
+struct CompoundQueryContext {
+    const CompoundData *compound;
+    CompoundQueryFcn *fcn;
+    void *user_context;
+};
+
+static bool tree_query_callback_fcn(int proxy_id, uint64_t user_data, void *tree_context) {
+    (void)proxy_id;
+    struct CompoundQueryContext *context = tree_context;
+    return context.fcn(context.compound, (int)user_data, context.user_context);
+}
+
+void query_compound(const CompoundData *compound, space.Box aabb, CompoundQueryFcn *fcn, void *context) {
+    struct CompoundQueryContext compound_context = {
+        .compound = compound,
+        .fcn = fcn,
+        .user_context = context,
+    };
+
+    bvh.View view = get_compound_tree_view(compound);
+    view.view_query(aabb, UINT64_MAX, false, tree_query_callback_fcn, &compound_context);
+}
+
+// (Box3D's #if 0 compound_time_of_impact draft is left out: shape.c-l has the live one.)
+
+// xf = xf_p * xf_c
+Sweep make_compound_child_sweep(vec.transform compound_transform, vec.transform child_transform) {
+    vec.transform xf = vec.transform_mul(compound_transform, child_transform);
+    return (Sweep){
+        .local_center = (vec.vec3){0, 0, 0},
+        .c1 = xf.p,
+        .c2 = xf.p,
+        .q1 = xf.q,
+        .q2 = xf.q,
+    };
+}
+
+struct CompoundMoverContext {
+    const CompoundData *compound;
+    PlaneResult *planes;
+    int plane_capacity;
+    int plane_count;
+    Capsule mover;
+};
+
+static bool compound_mover_callback(int proxy_id, uint64_t user_data, void *context) {
+    (void)proxy_id;
+
+    int child_index = (int)user_data;
+    struct CompoundMoverContext *mover_context = context;
+    ChildShape child = get_compound_child(mover_context.compound, child_index);
+
+    // Transform mover to child space
+    Capsule local_mover;
+    local_mover.center1 = vec.transform_inv_point(child.transform, mover_context.mover.center1);
+    local_mover.center2 = vec.transform_inv_point(child.transform, mover_context.mover.center2);
+    local_mover.radius = mover_context.mover.radius;
+
+    int capacity = mover_context.plane_capacity - mover_context.plane_count;
+    assert(capacity > 0);
+
+    PlaneResult *planes = mover_context.planes + mover_context.plane_count;
+    int plane_count = 0;
+
+    switch (child.type) {
+        case CAPSULE_SHAPE:
+            plane_count = collide_mover_and_capsule(planes, &child.capsule, &local_mover);
+            break;
+
+        case HULL_SHAPE:
+            plane_count = collide_mover_and_hull(planes, child.hull, &local_mover);
+            break;
+
+        case MESH_SHAPE:
+            plane_count = collide_mover_and_mesh(planes, capacity, &child.mesh, &local_mover);
+            break;
+
+        case SPHERE_SHAPE:
+            plane_count = collide_mover_and_sphere(planes, &child.sphere, &local_mover);
+            break;
+
+        default:
+            assert(false);
+            break;
+    }
+
+    // Transform results back to shape space
+    for (int i = 0; i < plane_count; ++i) {
+        planes[i].plane.normal = vec.quat_rotate(child.transform.q, planes[i].plane.normal);
+        planes[i].point = vec.transform_point(child.transform, planes[i].point);
+
+        planes[i].child_index = child_index;
+        assert(0 <= planes[i].material_index && planes[i].material_index < child.material_count);
+        planes[i].material_index = child.material_indices[planes[i].material_index];
+    }
+
+    mover_context.plane_count += plane_count;
+
+    // Continue query while there is room for more planes
+    return mover_context.plane_count < mover_context.plane_capacity;
+}
+
+int collide_mover_and_compound(PlaneResult *planes, int capacity, const CompoundData *shape, const Capsule *mover) {
+    struct CompoundMoverContext context = {
+        .compound = shape,
+        .planes = planes,
+        .plane_capacity = capacity,
+        .plane_count = 0,
+        .mover = *mover,
+    };
+
+    space.Box aabb;
+    aabb.lo = vec.min(mover.center1, mover.center2);
+    aabb.hi = vec.max(mover.center1, mover.center2);
+    vec.vec3 r = { mover.radius, mover.radius, mover.radius };
+    aabb.lo = aabb.lo - r;
+    aabb.hi = aabb.hi + r;
+
+    bvh.View view = get_compound_tree_view(shape);
+    (void)view.view_query(aabb, ~0ull, false, compound_mover_callback, &context);
+
+    return context.plane_count;
+}

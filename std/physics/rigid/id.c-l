@@ -3,6 +3,8 @@
 #module rigid
 
 #import c
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 // Note: this file should be stand-alone

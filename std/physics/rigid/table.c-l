@@ -3,11 +3,14 @@
 // (tests/std_physics_rigid_determinism: the same bits). One module: the
 // folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
 // keeps its C name (c.b3...).
+// (expand: more than C: rigid's macros name collision's, B3_CHILD_MASK's collision.X.)
 #module rigid
 
 #import c
 #import std/atomic
 #import std/bits
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 #include <string.h>
@@ -45,7 +48,7 @@ typedef struct b3HashSet {
 } b3HashSet;
 
 #define B3_SHAPE_MASK ( B3_MAX_SHAPES - 1 )
-#define B3_CHILD_MASK ( B3_MAX_CHILD_SHAPES - 1 )
+#define B3_CHILD_MASK ( collision.MAX_CHILD_SHAPES - 1 )
 
 inline uint64_t b3ShapePairKey(int s1, int s2, int c) {
     if (s1 < s2) {
@@ -94,14 +97,14 @@ b3HashSet b3CreateSet(int32_t capacity) {
     }
 
     set.count = 0;
-    set.items = (b3SetItem *)b3Alloc(set.capacity * sizeof(b3SetItem));
+    set.items = (b3SetItem *)counted.alloc_bytes(set.capacity * sizeof(b3SetItem));
     memset(set.items, 0, set.capacity * sizeof(b3SetItem));
 
     return set;
 }
 
 void b3DestroySet(b3HashSet *set) {
-    b3Free(set.items, set.capacity * sizeof(b3SetItem));
+    counted.free_bytes(set.items, set.capacity * sizeof(b3SetItem));
     set.items = NULL;
     set.count = 0;
     set.capacity = 0;
@@ -146,7 +149,7 @@ static void grow_table(b3HashSet *set) {
     set.count = 0;
     // Capacity must be a power of 2
     set.capacity = 2 * oldCapacity;
-    set.items = (b3SetItem *)b3Alloc(set.capacity * sizeof(b3SetItem));
+    set.items = (b3SetItem *)counted.alloc_bytes(set.capacity * sizeof(b3SetItem));
     memset(set.items, 0, set.capacity * sizeof(b3SetItem));
 
     // Transfer items into new array
@@ -162,7 +165,7 @@ static void grow_table(b3HashSet *set) {
 
     B3_ASSERT(set.count == oldCount);
 
-    b3Free(oldItems, oldCapacity * sizeof(b3SetItem));
+    counted.free_bytes(oldItems, oldCapacity * sizeof(b3SetItem));
 }
 
 bool b3ContainsKey(const b3HashSet *set, uint64_t key) {

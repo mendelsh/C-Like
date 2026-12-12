@@ -20,6 +20,8 @@
 
 #import c
 #import std/math
+#import std/physics/collision/counted
+#import std/physics/collision
 #include <string.h>
 
 // --- from src/constraint_graph.h: its types, inline functions and macros ---
@@ -178,7 +180,7 @@ void b3AddContactToGraph(b3World *world, b3Contact *contact) {
     contact.encodedBodySimA = b3EncodeBodySimIndex(bodyA);
     contact.encodedBodySimB = b3EncodeBodySimIndex(bodyB);
     if (isScalar) {
-        B3_ASSERT(contact.manifoldCount <= B3_MAX_MANIFOLDS);
+        B3_ASSERT(contact.manifoldCount <= collision.MAX_MANIFOLDS);
         b3ContactSpec spec = {
             .contactId = contact.contactId,
             .manifoldStart = 0,

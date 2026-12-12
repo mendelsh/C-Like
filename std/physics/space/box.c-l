@@ -8,6 +8,7 @@
 #import std/vec
 #import std/simd
 
+#include <assert.h>
 #include <math.h>
 
 // A box, its sides along the axes: lo its least corner, hi its greatest.
@@ -84,6 +85,71 @@ bool is_valid(Box a) {
     if (!isfinite(a.lo.x) || !isfinite(a.lo.y) || !isfinite(a.lo.z)) return false;
     if (!isfinite(a.hi.x) || !isfinite(a.hi.y) || !isfinite(a.hi.z)) return false;
     return a.lo.x <= a.hi.x && a.lo.y <= a.hi.y && a.lo.z <= a.hi.z;
+}
+
+// The box around count points (count > 0), radius more on every side.
+inline Box make(const vec.vec3 *points, int count, float radius) {
+    assert(count > 0);
+    Box a = {points[0], points[0]};
+    for (int i = 1; i < count; ++i) {
+        a.lo = vec.min(a.lo, points[i]);
+        a.hi = vec.max(a.hi, points[i]);
+    }
+
+    vec.vec3 r = {radius, radius, radius};
+    a.lo = a.lo - r;
+    a.hi = a.hi + r;
+    return a;
+}
+
+// The area of its sides.
+inline float area(Box a) {
+    vec.vec3 delta = a.hi - a.lo;
+    return 2.0f * (delta.x * delta.y + delta.y * delta.z + delta.z * delta.x);
+}
+
+// extension more on every side.
+inline Box inflate(Box a, float extension) {
+    vec.vec3 radius = {extension, extension, extension};
+    Box out;
+    out.lo = a.lo - radius;
+    out.hi = a.hi + radius;
+    return out;
+}
+
+// Do they overlap (touching counts)? (overlap: by pointer, in SIMD.)
+inline bool overlaps(Box a, Box b) {
+    if (a.hi.x < b.lo.x || a.lo.x > b.hi.x)
+        return false;
+    if (a.hi.y < b.lo.y || a.lo.y > b.hi.y)
+        return false;
+    if (a.hi.z < b.lo.z || a.lo.z > b.hi.z)
+        return false;
+    return true;
+}
+
+// The box around a moved and turned: may be larger than the box of the
+// moved shape.
+inline Box transform(vec.transform xf, Box a) {
+    vec.vec3 c = vec.transform_point(xf, center(a));
+    vec.mat3 m = vec.quat_mat3(xf.q);
+    vec.mat3 abs_m;
+    abs_m[0] = vec.abs(m[0]);
+    abs_m[1] = vec.abs(m[1]);
+    abs_m[2] = vec.abs(m[2]);
+    vec.vec3 extent = abs_m @ extents(a);
+    Box out = {c - extent, c + extent};
+    return out;
+}
+
+// The point of the box closest to point.
+inline vec.vec3 closest_point(vec.vec3 point, Box a) {
+    return vec.clamp_v(point, a.lo, a.hi);
+}
+
+// The box grown to hold point.
+inline Box add_point(Box a, vec.vec3 point) {
+    return (Box){vec.min(a.lo, point), vec.max(a.hi, point)};
 }
 
 // A box in registers: SSE2 and NEON two, its lower and upper corners (lane

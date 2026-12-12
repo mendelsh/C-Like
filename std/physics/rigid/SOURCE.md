@@ -75,7 +75,8 @@
   `collision.c-l`, `math_internal.c-l`, `simd_sse2.c-l`, `simd_neon.c-l`, `simd_scalar.c-l`,
   `simd_avx2.c-l`, `simd_wide.c-l`, `container.c-l`), and the `c.` names are gone but
   four (step 256): `b3Alloc`, `b3Free`, `b3GrowAlloc` (b3heap's, which rigid imports, calls
-  them by their C names) and `b3InternalAssert` (`B3_ASSERT` is a C macro). `recording_ops.inl` is the macro `B3_REC_OPS(OP, ARG)`
+  them by their C names; step 260: std/physics/collision/counted's) and `b3InternalAssert`
+  (`B3_ASSERT` is a C macro). `recording_ops.inl` is the macro `B3_REC_OPS(OP, ARG)`
   (recording.c-l); `contact_solver_wide.inl`, `convex_manifold_wide.inl` are `.c-l` files (4 wide).
 - The rest (step 256): `box3d/base.h`, `config.h`, `constants.h`, `id.h` and `src/core.h`,
   `ctz.h`, `platform.h`, `algorithm.h`, `bitset.h`, `table.h` as c-like (base, core, ctz,
@@ -113,3 +114,19 @@
   `b3RotateVector` `vec.quat_rotate`, `b3TransformPoint` `vec.transform_point`, ... (std/vec took
   Box3D's order of the arithmetic). Planes, segment distance, `b3Atan2`, `b3ComputeCosSin`,
   inertia and the AABB helpers keep their b3 names in `math_functions.c-l` for now.
+- The collision geometry (step 260) is std/physics/collision: `aabb`, `sphere`, `capsule`, `hull`,
+  `mesh`, `height_field`, `compound`, `distance`, `manifold`, `convex_manifold(_wide)`,
+  `triangle_manifold`, `math_internal`, the API of `collision.h`, `types.h`'s shape, query and
+  manifold types, and the math collision uses from `math_functions` (planes, segment distance,
+  inertia, `b3Atan2`, ...), `simd` (the triangle tests, the SIMD width) and `constants`
+  (`B3_LINEAR_SLOP`, ...). In c-like names: types `b3Foo` are `collision.Foo` (`b3HullData`
+  `collision.HullData`), functions `b3FooBar` `collision.foo_bar` (AABB as box:
+  `b3ComputeHullAABB` is `collision.compute_hull_box`), enum values `b3_fooBar`
+  `collision.FOO_BAR`, macros `B3_FOO` `collision.FOO`, fields snake_case (`pointCount` is
+  `point_count`, also in rigid's own structs of the same field names). The AABB helpers are
+  space's (`b3AABB_Union` `space.merge`, `b3AABB_Transform` `space.transform`, ...). Box3D's
+  memory (`b3Alloc`: counted, the user's allocator) is std/physics/collision/counted (`b3heap/`
+  is its `counted.Heap`); its log and length units are collision's (`collision.log_message`,
+  `collision.length_units_per_meter`); rigid's `b3SetAllocator`, `b3SetLogFcn`,
+  `b3SetLengthUnitsPerMeter` set them. `B3_ASSERT` is `assert` there, `B3_VALIDATE`
+  `-DSTD_COLLISION_VALIDATE`. `mesh_contact.c-l` (it needs the world) stays in rigid.

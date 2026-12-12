@@ -12,6 +12,7 @@
 // stage, color by color (a color's constraints share no dynamic body).
 // Box3D's profiling zones (Tracy: nothing unless BOX3D_PROFILE) aren't
 // here. What Box3D's C still calls keeps its C name (c.b3...).
+// (expand: more than C: rigid's macros name collision's, B3_MAX_ROTATION's collision.X.)
 #module rigid
 
 #import c
@@ -20,6 +21,9 @@
 #import std/physics/space/bvh
 #import std/atomic
 #import std/bits
+#import std/physics/collision/counted
+#import std/physics/collision
+#import std/physics/space
 #include <limits.h>
 #include <stdio.h>
 
@@ -338,7 +342,7 @@ inline b3Softness b3MakeSoft(float hertz, float zeta, float h) {
         };
     }
 
-    float omega = 2.0f * B3_PI * hertz;
+    float omega = 2.0f * collision.PI * hertz;
     float a1 = 2.0f * zeta + h * omega;
     float a2 = h * omega * a1;
     float a3 = 1.0f / (1.0f + a2);
@@ -406,15 +410,15 @@ struct ContinuousContext {
     b3BodySim *fastBodySim;
     b3Shape *fastShape;
     vec.vec3 centroid1, centroid2;
-    b3Sweep sweep;
+    collision.Sweep sweep;
     b3Pos base;                  // the world base the sweeps are re-centered on (TOI in float precision far out)
     float fraction;
     b3SensorHit sensorHits[MAX_CONTINUOUS_SENSOR_HITS];
     float sensorFractions[MAX_CONTINUOUS_SENSOR_HITS];
     int sensorCount;
-    int distanceIterations;
-    int pushBackIterations;
-    int rootIterations;
+    int distance_iterations;
+    int push_back_iterations;
+    int root_iterations;
 };
 
 static {
@@ -477,7 +481,7 @@ static {
                         {i02 + h * (w2 * i22 - w3 * i12 - Iw2), i12 + h * (w3 * i02 - w1 * i22 + Iw1),
                          i22 + h * (w1 * i12 - w2 * i02)},
                     };
-                    omega2 = omega2 - b3Solve3(J, b);
+                    omega2 = omega2 - collision.solve3(J, b);
                 }
                 w = vec.quat_rotate(q, omega2);
             }
@@ -512,7 +516,7 @@ static {
             state.linearVelocity = v;
             state.angularVelocity = w;
             state.deltaPosition = state.deltaPosition + h * v;
-            state.deltaRotation = b3IntegrateRotation(state.deltaRotation, h * w);
+            state.deltaRotation = collision.integrate_rotation(state.deltaRotation, h * w);
         }
     }
 
@@ -602,9 +606,9 @@ static {
             }
         }
         // (todo, Box3D's: does a sweep on shape A help with bullets?)
-        b3Sweep sweepA = b3MakeRelativeSweep(bodySim, continuousContext.base);
+        collision.Sweep sweepA = b3MakeRelativeSweep(bodySim, continuousContext.base);
         // the time of impact (every shape type)
-        b3TOIOutput output = b3ShapeTimeOfImpact(shape, fastShape, &sweepA, &continuousContext.sweep,
+        collision.TOIOutput output = b3ShapeTimeOfImpact(shape, fastShape, &sweepA, &continuousContext.sweep,
                                                  continuousContext.fraction);
         if (isSensor) {
             // a sensor hit sooner than the solid hit so far
@@ -628,9 +632,9 @@ static {
             }
             if (didHit) {
                 continuousContext.fraction = output.fraction;
-                continuousContext.distanceIterations = math.max(continuousContext.distanceIterations, output.distanceIterations);
-                continuousContext.pushBackIterations = math.max(continuousContext.pushBackIterations, output.pushBackIterations);
-                continuousContext.rootIterations = math.max(continuousContext.rootIterations, output.rootIterations);
+                continuousContext.distance_iterations = math.max(continuousContext.distance_iterations, output.distance_iterations);
+                continuousContext.push_back_iterations = math.max(continuousContext.push_back_iterations, output.push_back_iterations);
+                continuousContext.root_iterations = math.max(continuousContext.root_iterations, output.root_iterations);
             }
         }
         return true;                         // (the query goes on)
@@ -641,14 +645,14 @@ static {
     bool is_shape_fast(const b3Shape *shape, vec.vec3 centroid1, vec.vec3 centroid2, float rotationChord, float safetyFactor) {
         float radius;
         switch (shape.type) {
-        case b3_sphereShape:
+        case collision.SPHERE_SHAPE:
             radius = shape.sphere.radius;
             break;
-        case b3_capsuleShape:
+        case collision.CAPSULE_SHAPE:
             radius = 0.5f * vec.distance(shape.capsule.center1, shape.capsule.center2) + shape.capsule.radius;
             break;
-        case b3_hullShape: {
-            vec.vec3 farthestPoint = b3FarthestPointOnAABB(shape.hull.aabb, shape.localCentroid);
+        case collision.HULL_SHAPE: {
+            vec.vec3 farthestPoint = collision.farthest_point_on_box(shape.hull.aabb, shape.localCentroid);
             radius = vec.distance(farthestPoint, shape.localCentroid);
         } break;
         default:
@@ -667,13 +671,13 @@ static {
         B3_VALIDATE(fastBodySim.flags & b3_isFast);
         // the sweep re-centered on the fast body (the TOI and the query in float precision)
         b3Pos base = fastBodySim.center0;
-        b3Sweep sweep = b3MakeRelativeSweep(fastBodySim, base);
+        collision.Sweep sweep = b3MakeRelativeSweep(fastBodySim, base);
         vec.transform xf1;
         xf1.q = sweep.q1;
-        xf1.p = sweep.c1 - vec.quat_rotate(sweep.q1, sweep.localCenter);
+        xf1.p = sweep.c1 - vec.quat_rotate(sweep.q1, sweep.local_center);
         vec.transform xf2;
         xf2.q = sweep.q2;
-        xf2.p = sweep.c2 - vec.quat_rotate(sweep.q2, sweep.localCenter);
+        xf2.p = sweep.c2 - vec.quat_rotate(sweep.q2, sweep.local_center);
         bvh.Tree *staticTree = &world.broadPhase.trees[b3_staticBody];
         bvh.Tree *kinematicTree = &world.broadPhase.trees[b3_kinematicBody];
         bvh.Tree *dynamicTree = &world.broadPhase.trees[b3_dynamicBody];
@@ -698,25 +702,25 @@ static {
             // (xf2 is relative to the base: back to world space, rounded outward)
             b3AABB box2 = b3OffsetAABB(b3ComputeShapeAABB(fastShape, xf2), base);
             fastShape.aabb = box2;           // (kept: no impact, not computed again)
-            if (fastShape.type == b3_meshShape || fastShape.type == b3_heightShape) continue;   // (no CCD for meshes)
+            if (fastShape.type == collision.MESH_SHAPE || fastShape.type == collision.HEIGHT_SHAPE) continue;   // (no CCD for meshes)
             if (fastShape.sensorIndex != B3_NULL_INDEX) continue;                               // (nor sensors)
             if (isBullet == false) {
                 bool isShapeFast = is_shape_fast(fastShape, context.centroid1, context.centroid2, rotationChord, safetyFactor);
                 if (isShapeFast == false) continue;
             }
-            b3AABB sweptBox = b3AABB_Union(box1, box2);
+            b3AABB sweptBox = space.merge(box1, box2);
             staticTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
             if (isBullet) {
                 kinematicTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
                 dynamicTree.query(sweptBox, B3_DEFAULT_MASK_BITS, false, continuous_query, &context);
             }
         }
-        const float speculativeScalar = B3_SPECULATIVE_DISTANCE;
+        const float speculativeScalar = collision.SPECULATIVE_DISTANCE;
         if (context.fraction < 1.0f) {
             // a time of impact (the sweep relative to the base: the base added back)
             vec.quat q = vec.nlerp(sweep.q1, sweep.q2, context.fraction);
             vec.vec3 cv = vec.mix(sweep.c1, sweep.c2, context.fraction);
-            vec.vec3 origin = cv - vec.quat_rotate(q, sweep.localCenter);
+            vec.vec3 origin = cv - vec.quat_rotate(q, sweep.local_center);
             // the body advanced to it
             b3WorldTransform transform = {b3OffsetPos(base, origin), q};
             b3Pos center = b3OffsetPos(base, cv);
@@ -741,8 +745,8 @@ static {
                 b3AABB aabb = b3ComputeFatShapeAABB(shape, transform, speculativeScalar);   // (at the impact pose)
                 shape.aabb = aabb;
                 b3AABB *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                if (b3AABB_Contains(*shapeFatAABB, aabb) == false) {
-                    *shapeFatAABB = b3AABB_Inflate(aabb, shape.aabbMargin);
+                if (space.contains(*shapeFatAABB, aabb) == false) {
+                    *shapeFatAABB = space.inflate(aabb, shape.aabbMargin);
                     // regular bodies mark the tree moved (atomics); bullets later
                     if (isBullet == false) {
                         b3BroadPhase_MarkProxyMoved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);
@@ -761,8 +765,8 @@ static {
                 b3Shape *shape = b3Array_Get(world.shapes, shapeId);
                 // (shape.aabb is still right, from above)
                 b3AABB *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                if (b3AABB_Contains(*shapeFatAABB, shape.aabb) == false) {
-                    *shapeFatAABB = b3AABB_Inflate(shape.aabb, shape.aabbMargin);
+                if (space.contains(*shapeFatAABB, shape.aabb) == false) {
+                    *shapeFatAABB = space.inflate(shape.aabb, shape.aabbMargin);
                     if (isBullet == false) {
                         b3BroadPhase_MarkProxyMoved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);
                     } else {
@@ -776,9 +780,9 @@ static {
         for (int i = 0; i < context.sensorCount; ++i) {
             if (context.sensorFractions[i] < context.fraction) b3Array_Push(taskContext.sensorHits, context.sensorHits[i]);
         }
-        taskContext.distanceIterations = math.max(taskContext.distanceIterations, context.distanceIterations);
-        taskContext.pushBackIterations = math.max(taskContext.pushBackIterations, context.pushBackIterations);
-        taskContext.rootIterations = math.max(taskContext.rootIterations, context.rootIterations);
+        taskContext.distance_iterations = math.max(taskContext.distance_iterations, context.distance_iterations);
+        taskContext.push_back_iterations = math.max(taskContext.push_back_iterations, context.push_back_iterations);
+        taskContext.root_iterations = math.max(taskContext.root_iterations, context.root_iterations);
     }
 
     // The bodies finalized (a b3ParallelForCallback): transforms, sleep
@@ -800,7 +804,7 @@ static {
         b3BodyMoveEvent *moveEvents = world.bodyMoveEvents.data;   // (already its size)
         b3TaskContext *taskContext = &world.taskContexts.data[workerIndex];
         b3BitSet *awakeIslandBitSet = &taskContext.awakeIslandBitSet;
-        const float speculativeScalar = B3_SPECULATIVE_DISTANCE;
+        const float speculativeScalar = collision.SPECULATIVE_DISTANCE;
         for (int simIndex = startIndex; simIndex < endIndex; ++simIndex) {
             b3BodyState *state = &states[simIndex];
             b3BodySim *sim = &sims[simIndex];
@@ -808,26 +812,26 @@ static {
             vec.vec3 w = state.angularVelocity;
             vec.vec3 localOmega = vec.quat_inv_rotate(sim.transform.q, w);
             vec.vec3 localDeltaRotation = vec.quat_inv_rotate(sim.transform.q, state.deltaRotation.xyz);
-            if (b3IsValidVec3(v) == false || b3IsValidVec3(w) == false) {
+            if (collision.is_valid_vec3(v) == false || collision.is_valid_vec3(w) == false) {
                 const char *name = b3FindNameWithDefault(&world.names, bodies[sim.bodyId].nameId, "NULL");
                 b3Log("unstable: %s", name);
             }
-            B3_ASSERT(b3IsValidVec3(v));
-            B3_ASSERT(b3IsValidVec3(w));
+            B3_ASSERT(collision.is_valid_vec3(v));
+            B3_ASSERT(collision.is_valid_vec3(w));
             sim.center = b3OffsetPos(sim.center, state.deltaPosition);
             sim.transform.q = vec.quat_normalize(vec.quat_mul(state.deltaRotation, sim.transform.q));
             // the farthest point's velocity (rotation counted)
-            vec.vec3 velocityArc = b3ModifiedCross(vec.abs(localOmega), sim.maxExtent);
+            vec.vec3 velocityArc = collision.modified_cross(vec.abs(localOmega), sim.max_extent);
             float maxVelocity = vec.length(v) + vec.length(velocityArc);
             // sleep sees position correction too, not only velocity (q = [sin(a/2) v,
             // cos(a/2)]: for small angles |a| ~ 2 |sin(a/2) v|), but less
-            vec.vec3 rotationArc = b3ModifiedCross(vec.abs(localDeltaRotation), sim.maxExtent);
+            vec.vec3 rotationArc = collision.modified_cross(vec.abs(localDeltaRotation), sim.max_extent);
             float maxDeltaPosition = vec.length(state.deltaPosition) + 2.0f * vec.length(rotationArc);
             float positionSleepFactor = 0.5f;
             float sleepVelocity = math.max(maxVelocity, positionSleepFactor * invTimeStep * maxDeltaPosition);
             state.deltaPosition = (vec.vec3){0, 0, 0};           // (the deltas reset)
             state.deltaRotation = vec.quat_identity();
-            sim.transform.p = b3OffsetPos(sim.center, -vec.quat_rotate(sim.transform.q, sim.localCenter));
+            sim.transform.p = b3OffsetPos(sim.center, -vec.quat_rotate(sim.transform.q, sim.local_center));
             b3Body *body = &bodies[sim.bodyId];          // (a cache miss, but its shapes are needed below)
             body.bodyMoveIndex = simIndex;
             body.sleepVelocity = sleepVelocity;
@@ -849,7 +853,7 @@ static {
                 body.sleepTime = 0.0f;
                 float safetyFactor = body.safetyFactor;
                 float maxMotion = math.max(maxDeltaPosition, maxVelocity * timeStep);
-                if (body.type == b3_dynamicBody && enableContinuous && maxMotion > safetyFactor * sim.minExtent) {
+                if (body.type == b3_dynamicBody && enableContinuous && maxMotion > safetyFactor * sim.min_extent) {
                     sim.flags |= b3_isFast;              // (debug drawing, contact recycling)
                     // fast: continuous collision now; bullets later (the order
                     // of the sweeps doesn't matter: deterministic)
@@ -895,8 +899,8 @@ static {
                     b3AABB aabb = b3ComputeFatShapeAABB(shape, transform, speculativeScalar);
                     shape.aabb = aabb;
                     b3AABB *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                    if (b3AABB_Contains(*shapeFatAABB, aabb) == false) {
-                        *shapeFatAABB = b3AABB_Inflate(aabb, shape.aabbMargin);
+                    if (space.contains(*shapeFatAABB, aabb) == false) {
+                        *shapeFatAABB = space.inflate(aabb, shape.aabbMargin);
                         b3BroadPhase_MarkProxyMoved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);   // (atomics)
                     }
                     shapeId = shape.nextShapeId;
@@ -1681,19 +1685,19 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
                     bool found = false;
                     int triangleIndex = 0;
                     int manifoldCount = contact.manifoldCount;
-                    b3Manifold *manifolds = contact.manifolds;
+                    collision.Manifold *manifolds = contact.manifolds;
                     for (int i = 0; i < manifoldCount; ++i) {
-                        b3Manifold *manifold = &manifolds[i];
-                        int pointCount = manifold.pointCount;
+                        collision.Manifold *manifold = &manifolds[i];
+                        int pointCount = manifold.point_count;
                         for (int p = 0; p < pointCount; ++p) {
-                            b3ManifoldPoint *mp = &manifold.points[p];
-                            float approachSpeed = -mp.normalVelocity;
+                            collision.ManifoldPoint *mp = &manifold.points[p];
+                            float approachSpeed = -mp.normal_velocity;
                             // (its total impulse: a speculative point may not be colliding)
-                            if (approachSpeed > event.approachSpeed && mp.totalNormalImpulse > 0.0f) {
+                            if (approachSpeed > event.approachSpeed && mp.total_normal_impulse > 0.0f) {
                                 event.approachSpeed = approachSpeed;
-                                event.point = b3OffsetPos(midCenter, vec.mix(mp.anchorA, mp.anchorB, 0.5f));
+                                event.point = b3OffsetPos(midCenter, vec.mix(mp.anchor_a, mp.anchor_b, 0.5f));
                                 event.normal = manifold.normal;
-                                triangleIndex = mp.triangleIndex;
+                                triangleIndex = mp.triangle_index;
                                 found = true;
                             }
                         }
@@ -1709,7 +1713,7 @@ void b3BeginBullets(b3World *world, b3StepContext *stepContext) {
                         };
                         // (shape B is never a compound today, b3CreateContact asserts: its child
                         // index doesn't matter; shape A carries the compound)
-                        event.userMaterialIdA = b3GetShapeUserMaterialId(shapeA, contact.childIndex, triangleIndex);
+                        event.userMaterialIdA = b3GetShapeUserMaterialId(shapeA, contact.child_index, triangleIndex);
                         event.userMaterialIdB = b3GetShapeUserMaterialId(shapeB, 0, triangleIndex);
                         b3Array_Push(world.contactHitEvents, event);
                     }
@@ -1767,7 +1771,7 @@ void b3EndBullets(b3World *world, b3StepContext *stepContext) {
                 B3_VALIDATE(B3_PROXY_TYPE(proxyKey) == b3_dynamicBody);
                 b3AABB treeAABB = dynamicTree.box_of(proxyId);
                 b3AABB shapeFatAABB = world.fatAABBs.data[shapeId];
-                if (b3AABB_Contains(treeAABB, shapeFatAABB) == false) {
+                if (space.contains(treeAABB, shapeFatAABB) == false) {
                     dynamicTree.enlarge(proxyId, shapeFatAABB);
                 }
                 shapeId = shape.nextShapeId;

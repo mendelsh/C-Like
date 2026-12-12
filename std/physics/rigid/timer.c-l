@@ -11,6 +11,8 @@
 #import c
 #import std/thread
 #import std/time
+#import std/physics/collision/counted
+#import std/physics/collision
 
 // Ticks are nanoseconds (std/time's clock: only goes forward).
 uint64_t b3GetTicks(void) {
@@ -42,13 +44,13 @@ struct b3Mutex {
 };
 
 b3Mutex *b3CreateMutex(void) {
-    b3Mutex *m = b3Alloc(sizeof(b3Mutex));
+    b3Mutex *m = counted.alloc_bytes(sizeof(b3Mutex));
     *m = (b3Mutex){};
     return m;
 }
 
 void b3DestroyMutex(b3Mutex *m) {
-    b3Free(m, sizeof(b3Mutex));
+    counted.free_bytes(m, sizeof(b3Mutex));
 }
 
 void b3LockMutex(b3Mutex *m) {
@@ -67,14 +69,14 @@ struct b3Semaphore {
 };
 
 b3Semaphore *b3CreateSemaphore(int initCount) {
-    b3Semaphore *s = b3Alloc(sizeof(b3Semaphore));
+    b3Semaphore *s = counted.alloc_bytes(sizeof(b3Semaphore));
     *s = (b3Semaphore){};
     s.count = initCount;
     return s;
 }
 
 void b3DestroySemaphore(b3Semaphore *s) {
-    b3Free(s, sizeof(b3Semaphore));
+    counted.free_bytes(s, sizeof(b3Semaphore));
 }
 
 void b3WaitSemaphore(b3Semaphore *s) {
@@ -97,7 +99,7 @@ struct b3Thread {
 
 b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *name) {
     (void)name;
-    b3Thread *t = b3Alloc(sizeof(b3Thread));
+    b3Thread *t = counted.alloc_bytes(sizeof(b3Thread));
     t.t = [void]thread.start(function, context);
     B3_ASSERT(t.t.ok);
     return t;
@@ -105,5 +107,5 @@ b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *
 
 void b3JoinThread(b3Thread *t) {
     t.t.join();
-    b3Free(t, sizeof(b3Thread));
+    counted.free_bytes(t, sizeof(b3Thread));
 }

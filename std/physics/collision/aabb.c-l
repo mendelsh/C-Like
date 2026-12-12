@@ -1,25 +1,29 @@
-// std/physics/rigid: Box3D's aabb code (from its src/aabb.c, Erin Catto, MIT:
-// LICENSE), in c-like: the same steps in the same order
-// (tests/std_physics_rigid_determinism: the same bits). One module: the
-// folder std/physics/rigid; see rigid.c-l. What Box3D's C still calls
-// keeps its C name (c.b3...).
-#module rigid
+// std/physics/collision: Box3D's box code (from its src/aabb.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
 
 #import c
 #import std/vec
 #import std/math
-
-
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
 
 #include <float.h>
 
 // --- from src/aabb.h: its types, inline functions and macros ---
 
 // Ray cast an AABB. This is a custom function used by height fields.
-bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float *max_fraction);
+bool ray_cast_box(space.Box a, vec.vec3 p1, vec.vec3 p2, float *min_fraction, float *max_fraction);
 
 // Get the surface area (perimeter)
-inline float b3Perimeter(b3AABB a) {
+inline float perimeter(space.Box a) {
     float wx = a.hi.x - a.lo.x;
     float wy = a.hi.y - a.lo.y;
     float wz = a.hi.z - a.lo.z;
@@ -28,7 +32,7 @@ inline float b3Perimeter(b3AABB a) {
 
 /// Enlarge a to contain b
 /// @return true if the AABB grew
-inline bool b3EnlargeAABB(b3AABB *a, b3AABB b) {
+inline bool enlarge_box(space.Box *a, space.Box b) {
     bool changed = false;
     if (b.lo.x < a.lo.x) {
         a.lo.x = b.lo.x;
@@ -65,13 +69,13 @@ inline bool b3EnlargeAABB(b3AABB *a, b3AABB b) {
 
 #if 0
 /// Do a and b overlap
-inline bool b3OverlapAABBs(b3AABB a, b3AABB b) {
+inline bool overlap_boxs(space.Box a, space.Box b) {
     return !(b.lo.x > a.hi.x || b.lo.y > a.hi.y || b.lo.z > a.hi.z ||
               a.lo.x > b.hi.x || a.lo.y > b.hi.y || a.lo.z > b.hi.z);
 }
 #endif
 
-inline vec.vec3 b3FarthestPointOnAABB(b3AABB b, vec.vec3 p) {
+inline vec.vec3 farthest_point_on_box(space.Box b, vec.vec3 p) {
     return (vec.vec3){
         (p.x - b.lo.x) > (b.hi.x - p.x) ? b.lo.x : b.hi.x,
         (p.y - b.lo.y) > (b.hi.y - p.y) ? b.lo.y : b.hi.y,
@@ -84,17 +88,17 @@ inline vec.vec3 b3FarthestPointOnAABB(b3AABB b, vec.vec3 p) {
 // Similar to Real-time Collision Detection, p179.
 // todo try
 // https://www.scratchapixel.com/lessons/3d-basic-rendering/minimal-ray-tracer-rendering-simple-shapes/ray-box-intersection.html
-bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float *max_fraction) {
+bool ray_cast_box(space.Box a, vec.vec3 p1, vec.vec3 p2, float *min_fraction, float *max_fraction) {
     // Ray direction and length
     vec.vec3 d = p2 - p1;
-    float rayLength = vec.length(d);
+    float ray_length = vec.length(d);
 
     // Handle degenerate ray
-    if (rayLength < FLT_EPSILON) {
+    if (ray_length < FLT_EPSILON) {
         // Check if point is inside AABB
         if (p1.x >= a.lo.x && p1.x <= a.hi.x && p1.y >= a.lo.y && p1.y <= a.hi.y &&
              p1.z >= a.lo.z && p1.z <= a.hi.z) {
-            *minFraction = 0.0f;
+            *min_fraction = 0.0f;
             *max_fraction = 0.0f;
             return true;
         }
@@ -102,28 +106,28 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
         return false;
     }
 
-    vec.vec3 rayDir = 1.0f / rayLength * d;
+    vec.vec3 ray_dir = 1.0f / ray_length * d;
 
     // Slab method for ray-AABB intersection
-    float tMin = 0.0f;
-    float tMax = rayLength;
+    float t_min = 0.0f;
+    float t_max = ray_length;
 
     // x-axis
     {
-        float rayComponent = rayDir.x;
-        float rayStart = p1.x;
-        float boxMin = a.lo.x;
-        float boxMax = a.hi.x;
+        float ray_component = ray_dir.x;
+        float ray_start = p1.x;
+        float box_min = a.lo.x;
+        float box_max = a.hi.x;
 
-        if (math.abs(rayComponent) < FLT_EPSILON) {
+        if (math.abs(ray_component) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
-            if (rayStart < boxMin || rayStart > boxMax) {
+            if (ray_start < box_min || ray_start > box_max) {
                 return false;
             }
         } else {
             // Compute intersection distances
-            float t1 = (boxMin - rayStart) / rayComponent;
-            float t2 = (boxMax - rayStart) / rayComponent;
+            float t1 = (box_min - ray_start) / ray_component;
+            float t2 = (box_max - ray_start) / ray_component;
 
             // Ensure t1 <= t2
             if (t1 > t2) {
@@ -133,11 +137,11 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
             }
 
             // Update intersection interval
-            tMin = math.max(tMin, t1);
-            tMax = math.min(tMax, t2);
+            t_min = math.max(t_min, t1);
+            t_max = math.min(t_max, t2);
 
             // Check for no intersection
-            if (tMin > tMax) {
+            if (t_min > t_max) {
                 return false;
             }
         }
@@ -145,20 +149,20 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
 
     // y-axis
     {
-        float rayComponent = rayDir.y;
-        float rayStart = p1.y;
-        float boxMin = a.lo.y;
-        float boxMax = a.hi.y;
+        float ray_component = ray_dir.y;
+        float ray_start = p1.y;
+        float box_min = a.lo.y;
+        float box_max = a.hi.y;
 
-        if (math.abs(rayComponent) < FLT_EPSILON) {
+        if (math.abs(ray_component) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
-            if (rayStart < boxMin || rayStart > boxMax) {
+            if (ray_start < box_min || ray_start > box_max) {
                 return false;
             }
         } else {
             // Compute intersection distances
-            float t1 = (boxMin - rayStart) / rayComponent;
-            float t2 = (boxMax - rayStart) / rayComponent;
+            float t1 = (box_min - ray_start) / ray_component;
+            float t2 = (box_max - ray_start) / ray_component;
 
             // Ensure t1 <= t2
             if (t1 > t2) {
@@ -168,11 +172,11 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
             }
 
             // Update intersection interval
-            tMin = math.max(tMin, t1);
-            tMax = math.min(tMax, t2);
+            t_min = math.max(t_min, t1);
+            t_max = math.min(t_max, t2);
 
             // Check for no intersection
-            if (tMin > tMax) {
+            if (t_min > t_max) {
                 return false;
             }
         }
@@ -180,20 +184,20 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
 
     // z-axis
     {
-        float rayComponent = rayDir.z;
-        float rayStart = p1.z;
-        float boxMin = a.lo.z;
-        float boxMax = a.hi.z;
+        float ray_component = ray_dir.z;
+        float ray_start = p1.z;
+        float box_min = a.lo.z;
+        float box_max = a.hi.z;
 
-        if (math.abs(rayComponent) < FLT_EPSILON) {
+        if (math.abs(ray_component) < FLT_EPSILON) {
             // Ray is parallel to slab, check if ray origin is within slab
-            if (rayStart < boxMin || rayStart > boxMax) {
+            if (ray_start < box_min || ray_start > box_max) {
                 return false;
             }
         } else {
             // Compute intersection distances
-            float t1 = (boxMin - rayStart) / rayComponent;
-            float t2 = (boxMax - rayStart) / rayComponent;
+            float t1 = (box_min - ray_start) / ray_component;
+            float t2 = (box_max - ray_start) / ray_component;
 
             // Ensure t1 <= t2
             if (t1 > t2) {
@@ -203,24 +207,24 @@ bool b3RayCastAABB(b3AABB a, vec.vec3 p1, vec.vec3 p2, float *minFraction, float
             }
 
             // Update intersection interval
-            tMin = math.max(tMin, t1);
-            tMax = math.min(tMax, t2);
+            t_min = math.max(t_min, t1);
+            t_max = math.min(t_max, t2);
 
             // Check for no intersection
-            if (tMin > tMax) {
+            if (t_min > t_max) {
                 return false;
             }
         }
     }
 
     // Check if intersection is behind ray start
-    if (tMax < 0.0f) {
+    if (t_max < 0.0f) {
         return false;
     }
 
     // Convert distances to fractions
-    *minFraction = b3ClampFloat(tMin / rayLength, 0.0f, 1.0f);
-    *max_fraction = b3ClampFloat(tMax / rayLength, 0.0f, 1.0f);
+    *min_fraction = clamp_float(t_min / ray_length, 0.0f, 1.0f);
+    *max_fraction = clamp_float(t_max / ray_length, 0.0f, 1.0f);
 
     return true;
 }

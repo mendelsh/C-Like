@@ -11,6 +11,8 @@
 #import std/physics/space/bvh
 #import std/sort
 #import std/bits
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 
@@ -60,17 +62,17 @@ typedef struct b3SensorQueryContext {
 
 static bool overlap_sensor(b3Shape *sensorShape, vec.transform sensorTransform, b3Shape *visitorShape,
                              vec.transform visitorTransform) {
-    b3ShapeType type = sensorShape.type;
+    collision.ShapeType type = sensorShape.type;
 
-    b3ShapeProxy proxy = b3MakeShapeProxy(visitorShape);
+    collision.ShapeProxy proxy = b3MakeShapeProxy(visitorShape);
 
     // Get the visitor shape in the frame of the sensor
     vec.transform relativeTransform = vec.transform_inv_mul(sensorTransform, visitorTransform);
 
-    vec.vec3 localPoints[B3_MAX_SHAPE_CAST_POINTS];
-    b3ShapeProxy localProxy;
+    vec.vec3 localPoints[collision.MAX_SHAPE_CAST_POINTS];
+    collision.ShapeProxy localProxy;
 
-    localProxy.count = math.min(proxy.count, B3_MAX_SHAPE_CAST_POINTS);
+    localProxy.count = math.min(proxy.count, collision.MAX_SHAPE_CAST_POINTS);
     for (int i = 0; i < localProxy.count; ++i) {
         localPoints[i] = vec.transform_point(relativeTransform, proxy.points[i]);
     }
@@ -79,23 +81,23 @@ static bool overlap_sensor(b3Shape *sensorShape, vec.transform sensorTransform, 
     localProxy.radius = proxy.radius;
 
     switch (type) {
-        case b3_capsuleShape:
-            return b3OverlapCapsule(&sensorShape.capsule, vec.transform_identity(), &localProxy);
+        case collision.CAPSULE_SHAPE:
+            return collision.overlap_capsule(&sensorShape.capsule, vec.transform_identity(), &localProxy);
 
-        case b3_compoundShape:
-            return b3OverlapCompound(sensorShape.compound, vec.transform_identity(), &localProxy);
+        case collision.COMPOUND_SHAPE:
+            return collision.overlap_compound(sensorShape.compound, vec.transform_identity(), &localProxy);
 
-        case b3_heightShape:
-            return b3OverlapHeightField(sensorShape.heightField, vec.transform_identity(), &localProxy);
+        case collision.HEIGHT_SHAPE:
+            return collision.overlap_height_field(sensorShape.heightField, vec.transform_identity(), &localProxy);
 
-        case b3_hullShape:
-            return b3OverlapHull(sensorShape.hull, vec.transform_identity(), &localProxy);
+        case collision.HULL_SHAPE:
+            return collision.overlap_hull(sensorShape.hull, vec.transform_identity(), &localProxy);
 
-        case b3_meshShape:
-            return b3OverlapMesh(&sensorShape.mesh, vec.transform_identity(), &localProxy);
+        case collision.MESH_SHAPE:
+            return collision.overlap_mesh(&sensorShape.mesh, vec.transform_identity(), &localProxy);
 
-        case b3_sphereShape:
-            return b3OverlapSphere(&sensorShape.sphere, vec.transform_identity(), &localProxy);
+        case collision.SPHERE_SHAPE:
+            return collision.overlap_sphere(&sensorShape.sphere, vec.transform_identity(), &localProxy);
 
         default:
             B3_ASSERT(false);

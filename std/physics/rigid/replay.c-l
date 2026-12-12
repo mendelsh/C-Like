@@ -10,7 +10,9 @@
 #import std/math
 #import std/physics/space/bvh
 #import std/map
-#import std/physics/rigid/b3heap
+#import std/physics/collision/counted
+#import std/physics/collision
+#import std/physics/space
 
 
 
@@ -32,11 +34,11 @@ typedef struct b3RecRecordedHit {
     b3Pos point;
     vec.vec3 normal;
     float fraction;
-    uint64_t userMaterialId;
-    int triangleIndex;
-    int childIndex;
-    b3PlaneResult plane; // collide-mover: this plane
-    int planeCount;      // collide-mover: planes in this hit's shape group (replicated)
+    uint64_t user_material_id;
+    int triangle_index;
+    int child_index;
+    collision.PlaneResult plane; // collide-mover: this plane
+    int plane_count;      // collide-mover: planes in this hit's shape group (replicated)
     float userReturnF;   // cast queries
     bool userReturnB;    // overlap / collide-mover (per shape, replicated)
 } b3RecRecordedHit;
@@ -60,10 +62,10 @@ typedef struct b3RecDrawQuery {
     uint64_t key; // identity key (hash of caller id+name), 0 = untagged
     b3QueryFilter filter;
     b3AABB aabb;                                  // world-space bounds of the query, swept for casts
-    vec.vec3 proxyPoints[B3_MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
+    vec.vec3 proxyPoints[collision.MAX_SHAPE_CAST_POINTS]; // overlap/cast shape proxy, origin relative
     int proxy_count;
     float proxyRadius;
-    b3Capsule mover; // cast/collide mover, origin relative
+    collision.Capsule mover; // cast/collide mover, origin relative
     b3Pos origin;
     vec.vec3 translation;
     float castFraction;    // cast-mover result fraction
@@ -77,7 +79,7 @@ typedef struct b3RecDrawQuery {
 // ops run.
 typedef struct b3RegistrySlot {
     b3GeometryKind kind;
-    int byteCount;
+    int byte_count;
     uint8_t *bytes; // raw bytes from the file (always freed at teardown)
 } b3RegistrySlot;
 
@@ -99,7 +101,7 @@ typedef struct b3RecReader {
     b3RecPlayer *owner;
 
     // Scratch for per-triangle materials in shape defs (grown on demand, freed at teardown)
-    b3SurfaceMaterial *matScratch;
+    collision.SurfaceMaterial *matScratch;
     int matScratchCap;
 
     // Scratch for string reads. Used by b3RecR_STR to pass names to b3BodyDef and b3ShapeDef.
@@ -124,7 +126,7 @@ typedef struct b3RecReader {
     b3RecRecordedHit *hits;
     int hitCap;
 
-    // Scratch for a shape-proxy point cloud read from the stream. b3ShapeProxy holds the points
+    // Scratch for a shape-proxy point cloud read from the stream. collision.ShapeProxy holds the points
     // behind a pointer, so a decoded proxy borrows this until the next proxy read or teardown.
     vec.vec3 *proxyScratch;
     int proxyScratchCap;
@@ -233,12 +235,12 @@ b3WorldId b3RecR_WORLDID(b3RecReader *rdr);
 b3BodyId b3RecR_BODYID(b3RecReader *rdr);
 b3ShapeId b3RecR_SHAPEID(b3RecReader *rdr);
 b3JointId b3RecR_JOINTID(b3RecReader *rdr);
-b3Sphere b3RecR_SPHERE(b3RecReader *rdr);
-b3Capsule b3RecR_CAPSULE(b3RecReader *rdr);
+collision.Sphere b3RecR_SPHERE(b3RecReader *rdr);
+collision.Capsule b3RecR_CAPSULE(b3RecReader *rdr);
 uint32_t b3RecR_GEOMID(b3RecReader *rdr);
 b3Filter b3RecR_FILTER(b3RecReader *rdr);
-b3SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr);
-b3MassData b3RecR_MASSDATA(b3RecReader *rdr);
+collision.SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr);
+collision.MassData b3RecR_MASSDATA(b3RecReader *rdr);
 const char *b3RecR_STR(b3RecReader *rdr);
 b3ExplosionDef b3RecR_EXPLOSIONDEF(b3RecReader *rdr);
 b3BodyDef b3RecR_BODYDEF(b3RecReader *rdr);
@@ -257,10 +259,10 @@ b3MoverJointDef b3RecR_MOVERJOINTDEF(b3RecReader *rdr);
 b3PogoJointDef b3RecR_POGOJOINTDEF(b3RecReader *rdr);
 b3TireJointDef b3RecR_TIREJOINTDEF(b3RecReader *rdr);
 b3QueryFilter b3RecR_QUERYFILTER(b3RecReader *rdr);
-b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr);
+collision.ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr);
 bvh.Stats b3RecR_TREESTATS(b3RecReader *rdr);
 b3RayResult b3RecR_RAYRESULT(b3RecReader *rdr);
-b3PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr);
+collision.PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr);
 
 // Grow the reader's hit scratch to at least n entries, preserving contents. n is bounded by the
 // file size since every recorded hit consumes at least one byte.
@@ -442,10 +444,10 @@ static bool rec_reserve_scratch(b3RecReader *rdr, void **data, int *cap, int nee
         return true;
     }
     int newCap = need <= INT_MAX / elemSize - 8 ? need + 8 : need;
-    void *grown = b3Alloc((size_t)newCap * (size_t)elemSize);
+    void *grown = counted.alloc_bytes((size_t)newCap * (size_t)elemSize);
     if (*data != NULL) {
         memcpy(grown, *data, (size_t)*cap * (size_t)elemSize);
-        b3Free(*data, (size_t)*cap * (size_t)elemSize);
+        counted.free_bytes(*data, (size_t)*cap * (size_t)elemSize);
     }
     *data = grown;
     *cap = newCap;
@@ -454,13 +456,13 @@ static bool rec_reserve_scratch(b3RecReader *rdr, void **data, int *cap, int nee
 
 // Variable length, mirrors b3RecW_SHAPEPROXY: count, count points, radius. The decoded proxy borrows
 // the reader's scratch for its point cloud, valid until the next proxy read.
-b3ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr) {
-    b3ShapeProxy p = {0};
+collision.ShapeProxy b3RecR_SHAPEPROXY(b3RecReader *rdr) {
+    collision.ShapeProxy p = {0};
     int count = b3RecR_I32(rdr);
     if (count < 0)
         count = 0;
-    if (count > B3_MAX_SHAPE_CAST_POINTS)
-        count = B3_MAX_SHAPE_CAST_POINTS;
+    if (count > collision.MAX_SHAPE_CAST_POINTS)
+        count = collision.MAX_SHAPE_CAST_POINTS;
     if (count > 0 &&
          rec_reserve_scratch(rdr, (void **)&rdr.proxyScratch, &rdr.proxyScratchCap, count, (int)sizeof(vec.vec3))) {
         for (int i = 0; i < count; ++i) {
@@ -486,22 +488,22 @@ b3RayResult b3RecR_RAYRESULT(b3RecReader *rdr) {
     v.shapeId = b3RecR_SHAPEID(rdr);
     v.point = b3RecR_POSITION(rdr);
     v.normal = b3RecR_VEC3(rdr);
-    v.userMaterialId = b3RecR_U64(rdr);
+    v.user_material_id = b3RecR_U64(rdr);
     v.fraction = b3RecR_F32(rdr);
-    v.triangleIndex = b3RecR_I32(rdr);
-    v.childIndex = b3RecR_I32(rdr);
+    v.triangle_index = b3RecR_I32(rdr);
+    v.child_index = b3RecR_I32(rdr);
     v.hit = b3RecR_BOOL(rdr);
     return v;
 }
 
-b3PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr) {
-    b3PlaneResult v;
+collision.PlaneResult b3RecR_PLANERESULT(b3RecReader *rdr) {
+    collision.PlaneResult v;
     v.plane.normal = b3RecR_VEC3(rdr);
     v.plane.offset = b3RecR_F32(rdr);
     v.point = b3RecR_VEC3(rdr);
-    v.triangleIndex = b3RecR_I32(rdr);
-    v.childIndex = b3RecR_I32(rdr);
-    v.materialIndex = b3RecR_I32(rdr);
+    v.triangle_index = b3RecR_I32(rdr);
+    v.child_index = b3RecR_I32(rdr);
+    v.material_index = b3RecR_I32(rdr);
     return v;
 }
 
@@ -521,14 +523,14 @@ b3JointId b3RecR_JOINTID(b3RecReader *rdr) {
     return b3LoadJointId(b3RecR_U64(rdr));
 }
 
-b3Sphere b3RecR_SPHERE(b3RecReader *rdr) {
-    b3Sphere s;
+collision.Sphere b3RecR_SPHERE(b3RecReader *rdr) {
+    collision.Sphere s;
     rec_rdr_blob(rdr, &s, (int)sizeof(s));
     return s;
 }
 
-b3Capsule b3RecR_CAPSULE(b3RecReader *rdr) {
-    b3Capsule cv;
+collision.Capsule b3RecR_CAPSULE(b3RecReader *rdr) {
+    collision.Capsule cv;
     rec_rdr_blob(rdr, &cv, (int)sizeof(cv));
     return cv;
 }
@@ -545,19 +547,19 @@ b3Filter b3RecR_FILTER(b3RecReader *rdr) {
     return f;
 }
 
-b3SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr) {
-    b3SurfaceMaterial m = b3DefaultSurfaceMaterial();
+collision.SurfaceMaterial b3RecR_MATERIAL(b3RecReader *rdr) {
+    collision.SurfaceMaterial m = b3DefaultSurfaceMaterial();
     m.friction = b3RecR_F32(rdr);
     m.restitution = b3RecR_F32(rdr);
-    m.rollingResistance = b3RecR_F32(rdr);
-    m.tangentVelocity = b3RecR_VEC3(rdr);
-    m.userMaterialId = b3RecR_U64(rdr);
-    m.customColor = b3RecR_U32(rdr);
+    m.rolling_resistance = b3RecR_F32(rdr);
+    m.tangent_velocity = b3RecR_VEC3(rdr);
+    m.user_material_id = b3RecR_U64(rdr);
+    m.custom_color = b3RecR_U32(rdr);
     return m;
 }
 
-b3MassData b3RecR_MASSDATA(b3RecReader *rdr) {
-    b3MassData md;
+collision.MassData b3RecR_MASSDATA(b3RecReader *rdr) {
+    collision.MassData md;
     md.mass = b3RecR_F32(rdr);
     md.center = b3RecR_VEC3(rdr);
     md.inertia = b3RecR_MATRIX3(rdr);
@@ -636,18 +638,18 @@ b3ShapeDef b3RecR_SHAPEDEF(b3RecReader *rdr) {
         matCount = 0;
     }
     if (matCount > 0 &&
-         rec_reserve_scratch(rdr, (void **)&rdr.matScratch, &rdr.matScratchCap, matCount, (int)sizeof(b3SurfaceMaterial))) {
+         rec_reserve_scratch(rdr, (void **)&rdr.matScratch, &rdr.matScratchCap, matCount, (int)sizeof(collision.SurfaceMaterial))) {
         for (int i = 0; i < matCount; ++i) {
             rdr.matScratch[i] = b3RecR_MATERIAL(rdr);
         }
         def.materials = rdr.matScratch;
-        def.materialCount = matCount;
+        def.material_count = matCount;
     } else {
         for (int i = 0; i < matCount; ++i) {
             (void)b3RecR_MATERIAL(rdr);
         }
         def.materials = NULL;
-        def.materialCount = 0;
+        def.material_count = 0;
     }
 
     def.baseMaterial = b3RecR_MATERIAL(rdr);
@@ -864,13 +866,13 @@ b3TireJointDef b3RecR_TIREJOINTDEF(b3RecReader *rdr) {
     def.bumpStopDampingRatio = b3RecR_F32(rdr);
     def.lateralFriction = b3RecR_F32(rdr);
     def.rollingFriction = b3RecR_F32(rdr);
-    def.rollingResistance = b3RecR_F32(rdr);
+    def.rolling_resistance = b3RecR_F32(rdr);
     def.brakeForce = b3RecR_F32(rdr);
     def.tireForceHeight = b3RecR_F32(rdr);
     def.suspensionImpulse = b3RecR_F32(rdr);
     def.stopImpulse = b3RecR_F32(rdr);
     def.lateralImpulse = b3RecR_F32(rdr);
-    def.rollingImpulse = b3RecR_F32(rdr);
+    def.rolling_impulse = b3RecR_F32(rdr);
     return def;
 }
 
@@ -1167,7 +1169,7 @@ void b3RecDispatch_CreateHullShape(const b3RecArgs_CreateHullShape *a, b3RecRead
     }
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     // Hull is cloned by b3CreateHullShape into the world DB; no caching needed.
-    b3ShapeId gotId = b3CreateHullShape(bodyId, &a.def, (const b3HullData *)slot.bytes);
+    b3ShapeId gotId = b3CreateHullShape(bodyId, &a.def, (const collision.HullData *)slot.bytes);
     rec_check_shape_id(rdr, gotId, recId);
 }
 
@@ -1183,7 +1185,7 @@ void b3RecDispatch_CreateMeshShape(const b3RecArgs_CreateMeshShape *a, b3RecRead
         rdr.ok = false;
         return;
     }
-    const b3MeshData *mesh = (const b3MeshData *)slot.bytes;
+    const collision.MeshData *mesh = (const collision.MeshData *)slot.bytes;
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     b3ShapeId gotId = b3CreateMeshShape(bodyId, &a.def, mesh, a.scale);
     rec_check_shape_id(rdr, gotId, recId);
@@ -1201,7 +1203,7 @@ void b3RecDispatch_CreateHeightFieldShape(const b3RecArgs_CreateHeightFieldShape
         rdr.ok = false;
         return;
     }
-    const b3HeightFieldData *hf = (const b3HeightFieldData *)slot.bytes;
+    const collision.HeightFieldData *hf = (const collision.HeightFieldData *)slot.bytes;
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     b3ShapeId gotId = b3CreateHeightFieldShape(bodyId, &a.def, hf);
     rec_check_shape_id(rdr, gotId, recId);
@@ -1219,7 +1221,7 @@ void b3RecDispatch_CreateCompoundShape(const b3RecArgs_CreateCompoundShape *a, b
         rdr.ok = false;
         return;
     }
-    const b3CompoundData *compound = (const b3CompoundData *)slot.bytes;
+    const collision.CompoundData *compound = (const collision.CompoundData *)slot.bytes;
     b3BodyId bodyId = rec_make_body_id(rdr, a.body);
     // b3CreateCompoundShape takes a non-const def pointer; cast away const for the scratch def
     b3ShapeDef shapeDef = a.def;
@@ -1292,7 +1294,7 @@ void b3RecDispatch_ShapeSetHull(const b3RecArgs_ShapeSetHull *a, b3RecReader *rd
         return;
     }
     b3ShapeId shapeId = rec_make_shape_id(rdr, a.shape);
-    b3Shape_SetHull(shapeId, (const b3HullData *)slot.bytes);
+    b3Shape_SetHull(shapeId, (const collision.HullData *)slot.bytes);
 }
 
 void b3RecDispatch_ShapeSetMesh(const b3RecArgs_ShapeSetMesh *a, b3RecReader *rdr) {
@@ -1304,7 +1306,7 @@ void b3RecDispatch_ShapeSetMesh(const b3RecArgs_ShapeSetMesh *a, b3RecReader *rd
         return;
     }
     b3ShapeId shapeId = rec_make_shape_id(rdr, a.shape);
-    const b3MeshData *mesh = (const b3MeshData *)slot.bytes;
+    const collision.MeshData *mesh = (const collision.MeshData *)slot.bytes;
     b3Shape_SetMesh(shapeId, mesh, a.scale);
 }
 
@@ -1890,8 +1892,8 @@ static float rec_replay_cast_trampoline(b3ShapeId id, b3Pos point, vec.vec3 norm
     // from the origin.
     if (id.index1 != h.id.index1 || id.generation != h.id.generation ||
          rec_vec3_differs(b3SubPos(point, h.point), (vec.vec3){0, 0, 0}) || rec_vec3_differs(normal, h.normal) ||
-         rec_f32_differs(fraction, h.fraction) || userMaterialId != h.userMaterialId || triangleIndex != h.triangleIndex ||
-         childIndex != h.childIndex) {
+         rec_f32_differs(fraction, h.fraction) || userMaterialId != h.user_material_id || triangleIndex != h.triangle_index ||
+         childIndex != h.child_index) {
         rc.rdr.diverged = true;
     }
     return h.userReturnF;
@@ -1900,14 +1902,14 @@ static float rec_replay_cast_trampoline(b3ShapeId id, b3Pos point, vec.vec3 norm
 // 3D delivers a whole shape's planes in one call. The recorded group starts at the cursor with its
 // plane count and user return replicated on each hit, so compare the batch and advance by the
 // recorded count to stay aligned with the stream even when the count itself diverged.
-static bool rec_replay_plane_trampoline(b3ShapeId id, const b3PlaneResult *planes, int planeCount, void *ctx) {
+static bool rec_replay_plane_trampoline(b3ShapeId id, const collision.PlaneResult *planes, int planeCount, void *ctx) {
     b3RecReplayQueryCtx *rc = ctx;
     if (rc.cursor >= rc.count) {
         rc.rdr.diverged = true;
         return true;
     }
     const b3RecRecordedHit *head = &rc.hits[rc.cursor];
-    int recordedCount = head.planeCount;
+    int recordedCount = head.plane_count;
     bool ret = head.userReturnB;
     if (id.index1 != head.id.index1 || id.generation != head.id.generation || recordedCount != planeCount) {
         rc.rdr.diverged = true;
@@ -1917,8 +1919,8 @@ static bool rec_replay_plane_trampoline(b3ShapeId id, const b3PlaneResult *plane
         const b3RecRecordedHit *h = &rc.hits[rc.cursor + i];
         if (rec_vec3_differs(h.plane.plane.normal, planes[i].plane.normal) ||
              rec_f32_differs(h.plane.plane.offset, planes[i].plane.offset) ||
-             rec_vec3_differs(h.plane.point, planes[i].point) || h.plane.triangleIndex != planes[i].triangleIndex ||
-             h.plane.childIndex != planes[i].childIndex || h.plane.materialIndex != planes[i].materialIndex) {
+             rec_vec3_differs(h.plane.point, planes[i].point) || h.plane.triangle_index != planes[i].triangle_index ||
+             h.plane.child_index != planes[i].child_index || h.plane.material_index != planes[i].material_index) {
             rc.rdr.diverged = true;
         }
     }
@@ -1927,10 +1929,10 @@ static bool rec_replay_plane_trampoline(b3ShapeId id, const b3PlaneResult *plane
 }
 
 // Copy a decoded proxy's points into a draw record so the overlay does not depend on reader scratch.
-static void rec_stash_proxy(b3RecDrawQuery *q, const b3ShapeProxy *proxy) {
+static void rec_stash_proxy(b3RecDrawQuery *q, const collision.ShapeProxy *proxy) {
     int count = proxy.count;
-    if (count > B3_MAX_SHAPE_CAST_POINTS)
-        count = B3_MAX_SHAPE_CAST_POINTS;
+    if (count > collision.MAX_SHAPE_CAST_POINTS)
+        count = collision.MAX_SHAPE_CAST_POINTS;
     q.proxy_count = count;
     q.proxyRadius = proxy.radius;
     for (int i = 0; i < count; ++i) {
@@ -1948,7 +1950,7 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
 
     // Shape points relative to the origin, plus the fattening radius. A ray has no shape, so it falls
     // through to a single point at the origin.
-    vec.vec3 local[B3_MAX_SHAPE_CAST_POINTS];
+    vec.vec3 local[collision.MAX_SHAPE_CAST_POINTS];
     int count = 0;
     float radius = 0.0f;
     switch (q.kind) {
@@ -1980,13 +1982,13 @@ static void rec_compute_query_bounds(b3RecDrawQuery *q) {
     // Sweep each point across the translation. A non-cast query has zero translation, so both ends
     // coincide and the duplicates fold away.
     b3Pos end = b3OffsetPos(q.origin, q.translation);
-    vec.vec3 world[2 * B3_MAX_SHAPE_CAST_POINTS] = {0};
+    vec.vec3 world[2 * collision.MAX_SHAPE_CAST_POINTS] = {0};
     int n = 0;
     for (int i = 0; i < count; ++i) {
         world[n++] = b3ToVec3(b3OffsetPos(q.origin, local[i]));
         world[n++] = b3ToVec3(b3OffsetPos(end, local[i]));
     }
-    q.aabb = b3MakeAABB(world, n, radius);
+    q.aabb = space.make(world, n, radius);
 }
 
 void b3RecDispatch_QueryOverlapAABB(const b3RecArgs_QueryOverlapAABB *a, b3RecReader *rdr) {
@@ -2048,9 +2050,9 @@ void b3RecDispatch_QueryCastRay(const b3RecArgs_QueryCastRay *a, b3RecReader *rd
         rdr.hits[i].point = b3RecR_POSITION(rdr);
         rdr.hits[i].normal = b3RecR_VEC3(rdr);
         rdr.hits[i].fraction = b3RecR_F32(rdr);
-        rdr.hits[i].userMaterialId = b3RecR_U64(rdr);
-        rdr.hits[i].triangleIndex = b3RecR_I32(rdr);
-        rdr.hits[i].childIndex = b3RecR_I32(rdr);
+        rdr.hits[i].user_material_id = b3RecR_U64(rdr);
+        rdr.hits[i].triangle_index = b3RecR_I32(rdr);
+        rdr.hits[i].child_index = b3RecR_I32(rdr);
         rdr.hits[i].userReturnF = b3RecR_F32(rdr);
     }
     (void)b3RecR_TREESTATS(rdr);
@@ -2079,9 +2081,9 @@ void b3RecDispatch_QueryCastShape(const b3RecArgs_QueryCastShape *a, b3RecReader
         rdr.hits[i].point = b3RecR_POSITION(rdr);
         rdr.hits[i].normal = b3RecR_VEC3(rdr);
         rdr.hits[i].fraction = b3RecR_F32(rdr);
-        rdr.hits[i].userMaterialId = b3RecR_U64(rdr);
-        rdr.hits[i].triangleIndex = b3RecR_I32(rdr);
-        rdr.hits[i].childIndex = b3RecR_I32(rdr);
+        rdr.hits[i].user_material_id = b3RecR_U64(rdr);
+        rdr.hits[i].triangle_index = b3RecR_I32(rdr);
+        rdr.hits[i].child_index = b3RecR_I32(rdr);
         rdr.hits[i].userReturnF = b3RecR_F32(rdr);
     }
     (void)b3RecR_TREESTATS(rdr);
@@ -2111,7 +2113,7 @@ void b3RecDispatch_QueryCastRayClosest(const b3RecArgs_QueryCastRayClosest *a, b
          (got.hit &&
            (got.shapeId.index1 != recId.index1 || got.shapeId.generation != recId.generation ||
              rec_vec3_differs(b3SubPos(got.point, rec.point), (vec.vec3){0, 0, 0}) || rec_vec3_differs(got.normal, rec.normal) ||
-             rec_f32_differs(got.fraction, rec.fraction) || got.userMaterialId != rec.userMaterialId))) {
+             rec_f32_differs(got.fraction, rec.fraction) || got.user_material_id != rec.user_material_id))) {
         rdr.diverged = true;
     }
     if (rdr.owner) {
@@ -2178,7 +2180,7 @@ void b3RecDispatch_QueryCollideMover(const b3RecArgs_QueryCollideMover *a, b3Rec
         bool ret = b3RecR_BOOL(rdr);
         for (int i = 0; i < planeCount; ++i) {
             rdr.hits[total + i].id = id;
-            rdr.hits[total + i].planeCount = planeCount;
+            rdr.hits[total + i].plane_count = planeCount;
             rdr.hits[total + i].userReturnB = ret;
         }
         total += planeCount;
@@ -2277,12 +2279,12 @@ static void rec_grow(void **data, int *capacity, int need, int keep, int elemSiz
     if (newCap < need) {
         newCap = need;
     }
-    void *grown = b3Alloc((size_t)newCap * (size_t)elemSize);
+    void *grown = counted.alloc_bytes((size_t)newCap * (size_t)elemSize);
     if (*data != NULL) {
         if (keep > 0) {
             memcpy(grown, *data, (size_t)keep * (size_t)elemSize);
         }
-        b3Free(*data, (size_t)*capacity * (size_t)elemSize);
+        counted.free_bytes(*data, (size_t)*capacity * (size_t)elemSize);
     }
     *data = grown;
     *capacity = newCap;
@@ -2359,12 +2361,12 @@ static void rec_seed_body_ids(b3RecPlayer *player) {
 static void rec_seed_frame0_body_ids(b3RecPlayer *player) {
     rec_seed_body_ids(player);
     if (player.frame0BodyIds != NULL) {
-        b3Free(player.frame0BodyIds, (size_t)player.frame0BodyIdCount * sizeof(b3BodyId));
+        counted.free_bytes(player.frame0BodyIds, (size_t)player.frame0BodyIdCount * sizeof(b3BodyId));
         player.frame0BodyIds = NULL;
     }
     player.frame0BodyIdCount = player.bodyIdCount;
     if (player.bodyIdCount > 0) {
-        player.frame0BodyIds = (b3BodyId *)b3Alloc((size_t)player.bodyIdCount * sizeof(b3BodyId));
+        player.frame0BodyIds = (b3BodyId *)counted.alloc_bytes((size_t)player.bodyIdCount * sizeof(b3BodyId));
         memcpy(player.frame0BodyIds, player.bodyIds, (size_t)player.bodyIdCount * sizeof(b3BodyId));
     }
 }
@@ -2393,7 +2395,7 @@ static void rec_load_tags(b3RecReader *rdr, const uint8_t *rp, const uint8_t *da
         return;
     }
 
-    b3RecTag *tags = (b3RecTag *)b3Alloc((size_t)count * sizeof(b3RecTag));
+    b3RecTag *tags = (b3RecTag *)counted.alloc_bytes((size_t)count * sizeof(b3RecTag));
     memset(tags, 0, (size_t)count * sizeof(b3RecTag));
 
     b3RecTagMap *lookup = map.create_map();
@@ -2438,10 +2440,10 @@ static void rec_free_slots(b3RegistrySlot *slots, int slotCount) {
     for (int i = 0; i < slotCount; ++i) {
         b3RegistrySlot *slot = slots + i;
         if (slot.bytes != NULL) {
-            b3Free(slot.bytes, (size_t)slot.byteCount);
+            counted.free_bytes(slot.bytes, (size_t)slot.byte_count);
         }
     }
-    b3Free(slots, (size_t)slotCount * sizeof(b3RegistrySlot));
+    counted.free_bytes(slots, (size_t)slotCount * sizeof(b3RegistrySlot));
 }
 
 // Load the trailing registry block and fill rdr->slots/slotCount, then the optional tag table.
@@ -2483,7 +2485,7 @@ static bool rec_load_slots(b3RecReader *rdr, const void *data, int size, uint64_
         return false;
     }
 
-    b3RegistrySlot *slots = (b3RegistrySlot *)b3Alloc((size_t)count * sizeof(b3RegistrySlot));
+    b3RegistrySlot *slots = (b3RegistrySlot *)counted.alloc_bytes((size_t)count * sizeof(b3RegistrySlot));
     memset(slots, 0, (size_t)count * sizeof(b3RegistrySlot));
 
     for (uint32_t i = 0; i < count; ++i) {
@@ -2501,15 +2503,15 @@ static bool rec_load_slots(b3RecReader *rdr, const void *data, int size, uint64_
         } else if ((size_t)byteCount > (size_t)(dataEnd - rp)) {
             error = "bytes out of bounds";
         } else {
-            uint8_t *bytes = (uint8_t *)b3Alloc((size_t)byteCount);
+            uint8_t *bytes = (uint8_t *)counted.alloc_bytes((size_t)byteCount);
             memcpy(bytes, rp, (size_t)byteCount);
             slots[i].kind = (b3GeometryKind)kind;
-            slots[i].byteCount = (int)byteCount;
+            slots[i].byte_count = (int)byteCount;
             slots[i].bytes = bytes;
 
             // Validate the compound.
             // todo validate other types?
-            if (kind == b3_geometryCompound && b3ValidateCompound(bytes, (int)byteCount) == NULL) {
+            if (kind == b3_geometryCompound && collision.validate_compound(bytes, (int)byteCount) == NULL) {
                 error = "is not a valid compound";
             }
         }
@@ -2567,10 +2569,10 @@ static void rec_scan_file(b3RecPlayer *player) {
 // Free one keyframe's heap.
 static void free_keyframe(b3RecKeyframe *kf) {
     if (kf.image != NULL) {
-        b3Free(kf.image, (size_t)kf.imageCapacity);
+        counted.free_bytes(kf.image, (size_t)kf.imageCapacity);
     }
     if (kf.bodyIds != NULL) {
-        b3Free(kf.bodyIds, (size_t)kf.bodyIdCount * sizeof(b3BodyId));
+        counted.free_bytes(kf.bodyIds, (size_t)kf.bodyIdCount * sizeof(b3BodyId));
     }
 }
 
@@ -2582,8 +2584,8 @@ static void rec_seed_keyframe_registry(b3RecPlayer *player) {
     b3GeometryRegistry *reg = &player.keyframeRec.registry;
     for (int i = 0; i < player.rdr.slotCount; ++i) {
         b3RegistrySlot *slot = player.rdr.slots + i;
-        uint64_t h = b3Hash64NonZero(slot.bytes, slot.byteCount);
-        uint32_t id = b3AppendGeometry(reg, slot.kind, h, slot.bytes, slot.byteCount);
+        uint64_t h = collision.hash_non_zero(slot.bytes, slot.byte_count);
+        uint32_t id = b3AppendGeometry(reg, slot.kind, h, slot.bytes, slot.byte_count);
         // Seeding in order without dedup keeps id == slot index.
         B3_ASSERT(id == (uint32_t)i);
         (void)id;
@@ -2632,7 +2634,7 @@ static void rec_capture_keyframe(b3RecPlayer *player) {
     // Grow the keyframe ring if needed.
     if (player.keyframeCount >= player.keyframeCapacity) {
         int newCap = player.keyframeCapacity < 8 ? 8 : player.keyframeCapacity * 2;
-        player.keyframes = (b3RecKeyframe *)b3GrowAlloc(
+        player.keyframes = (b3RecKeyframe *)counted.grow_bytes(
             player.keyframes, player.keyframeCapacity * (int)sizeof(b3RecKeyframe), newCap * (int)sizeof(b3RecKeyframe));
         player.keyframeCapacity = newCap;
     }
@@ -2648,7 +2650,7 @@ static void rec_capture_keyframe(b3RecPlayer *player) {
     kf.bodyIdCount = player.bodyIdCount;
     kf.bodyIds = NULL;
     if (bodyBytes > 0) {
-        kf.bodyIds = (b3BodyId *)b3Alloc(bodyBytes);
+        kf.bodyIds = (b3BodyId *)counted.alloc_bytes(bodyBytes);
         memcpy(kf.bodyIds, player.bodyIds, bodyBytes);
     }
 
@@ -2742,10 +2744,10 @@ b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount) {
     int registryEnd = (int)registryEnd64;
 
     // Own a private copy so the caller can free their buffer right away.
-    uint8_t *copy = b3Alloc((size_t)size);
+    uint8_t *copy = counted.alloc_bytes((size_t)size);
     memcpy(copy, data, (size_t)size);
 
-    b3RecPlayer *player = b3Alloc(sizeof(b3RecPlayer));
+    b3RecPlayer *player = counted.alloc_bytes(sizeof(b3RecPlayer));
     memset(player, 0, sizeof(b3RecPlayer));
 
     player.data = copy;
@@ -2791,8 +2793,8 @@ b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount) {
     // Load the trailing geometry registry.
     if (!rec_load_slots(&player.rdr, copy, size, hdr.registryOffset, hdr.registryByteCount)) {
         b3DestroyWorld(worldId);
-        b3Free(copy, (size_t)size);
-        b3Free(player, sizeof(b3RecPlayer));
+        counted.free_bytes(copy, (size_t)size);
+        counted.free_bytes(player, sizeof(b3RecPlayer));
         return NULL;
     }
 
@@ -2807,11 +2809,11 @@ b3RecPlayer *b3CreatePlayer(const void *data, int size, int workerCount) {
             b3DestroyWorld(worldId);
             rec_free_slots(player.rdr.slots, player.rdr.slotCount);
             if (player.rdr.tags != NULL) {
-                b3Free(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
+                counted.free_bytes(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
             }
             player.rdr.tagMap.free();
-            b3Free(copy, (size_t)size);
-            b3Free(player, sizeof(b3RecPlayer));
+            counted.free_bytes(copy, (size_t)size);
+            counted.free_bytes(player, sizeof(b3RecPlayer));
             return NULL;
         }
         player.rdr.cursor = headerEnd;
@@ -2845,25 +2847,25 @@ void b3DestroyPlayer(b3RecPlayer *player) {
 
     // Free reader scratch.
     if (player.rdr.matScratch != NULL) {
-        b3Free(player.rdr.matScratch, (size_t)player.rdr.matScratchCap * sizeof(b3SurfaceMaterial));
+        counted.free_bytes(player.rdr.matScratch, (size_t)player.rdr.matScratchCap * sizeof(collision.SurfaceMaterial));
     }
     if (player.rdr.proxyScratch != NULL) {
-        b3Free(player.rdr.proxyScratch, (size_t)player.rdr.proxyScratchCap * sizeof(vec.vec3));
+        counted.free_bytes(player.rdr.proxyScratch, (size_t)player.rdr.proxyScratchCap * sizeof(vec.vec3));
     }
     if (player.rdr.hits != NULL) {
-        b3Free(player.rdr.hits, (size_t)player.rdr.hitCap * sizeof(b3RecRecordedHit));
+        counted.free_bytes(player.rdr.hits, (size_t)player.rdr.hitCap * sizeof(b3RecRecordedHit));
     }
     if (player.rdr.tags != NULL) {
-        b3Free(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
+        counted.free_bytes(player.rdr.tags, (size_t)player.rdr.tagCapacity * sizeof(b3RecTag));
     }
     player.rdr.tagMap.free();         // (nothing if NULL)
 
     // Free the per-frame query store.
     if (player.frameQueries != NULL) {
-        b3Free(player.frameQueries, (size_t)player.frameQueryCap * sizeof(b3RecDrawQuery));
+        counted.free_bytes(player.frameQueries, (size_t)player.frameQueryCap * sizeof(b3RecDrawQuery));
     }
     if (player.frameHits != NULL) {
-        b3Free(player.frameHits, (size_t)player.frameHitCap * sizeof(b3RecRecordedHit));
+        counted.free_bytes(player.frameHits, (size_t)player.frameHitCap * sizeof(b3RecRecordedHit));
     }
 
     // Free keyframe ring.
@@ -2871,7 +2873,7 @@ void b3DestroyPlayer(b3RecPlayer *player) {
         free_keyframe(player.keyframes + i);
     }
     if (player.keyframes != NULL) {
-        b3Free(player.keyframes, (size_t)player.keyframeCapacity * sizeof(b3RecKeyframe));
+        counted.free_bytes(player.keyframes, (size_t)player.keyframeCapacity * sizeof(b3RecKeyframe));
     }
 
     // The keyframe recording owns only its buffer and registry; b3DestroyRecording frees both.
@@ -2881,20 +2883,20 @@ void b3DestroyPlayer(b3RecPlayer *player) {
 
     // Free the outliner body lists.
     if (player.bodyIds != NULL) {
-        b3Free(player.bodyIds, (size_t)player.bodyIdCap * sizeof(b3BodyId));
+        counted.free_bytes(player.bodyIds, (size_t)player.bodyIdCap * sizeof(b3BodyId));
     }
     if (player.frame0BodyIds != NULL) {
-        b3Free(player.frame0BodyIds, (size_t)player.frame0BodyIdCount * sizeof(b3BodyId));
+        counted.free_bytes(player.frame0BodyIds, (size_t)player.frame0BodyIdCount * sizeof(b3BodyId));
     }
 
     // frame0Image points into the owned data copy, not separately allocated.
 
-    b3Free(player.data, (size_t)player.size);
+    counted.free_bytes(player.data, (size_t)player.size);
 
     // Restore the global length scale.
     b3SetLengthUnitsPerMeter(player.previousLengthScale);
 
-    b3Free(player, sizeof(b3RecPlayer));
+    counted.free_bytes(player, sizeof(b3RecPlayer));
 }
 
 bool b3RecPlayer_StepFrame(b3RecPlayer *player) {
@@ -3132,7 +3134,7 @@ void b3RecPlayer_SetWorkerCount(b3RecPlayer *player, int count) {
         return;
     }
 
-    player.recordedWorkerCount = b3ClampInt(count, 1, B3_MAX_WORKERS);
+    player.recordedWorkerCount = collision.clamp_int(count, 1, B3_MAX_WORKERS);
 
     // Apply to the live world now so the next steps re-partition without a rebuild. Worker count is
     // host state, not part of a keyframe image, so it survives an in-place restore. A rebuild on
@@ -3370,7 +3372,7 @@ void b3RecPlayer_DrawFrameQueries(b3RecPlayer *player, b3DebugDraw *draw, int qu
             }
             b3Pos labelPos = q.origin;
             if (q.kind == B3_RECQ_OVERLAP_AABB) {
-                labelPos = b3ToPos(b3AABB_Center(q.aabb));
+                labelPos = b3ToPos(space.center(q.aabb));
             } else if (q.kind == B3_RECQ_CAST_MOVER || q.kind == B3_RECQ_COLLIDE_MOVER) {
                 // Sit the label just past the center2 end cap, which for an upright mover is above it.
                 b3Pos c1 = b3OffsetPos(q.origin, q.mover.center1);

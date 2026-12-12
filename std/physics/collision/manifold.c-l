@@ -1,0 +1,274 @@
+// std/physics/collision: Box3D's manifold code (from its src/manifold.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+// Dirk Gregorius contributed portions of this code
+
+
+
+// --- from src/manifold.h: its types, inline functions and macros ---
+
+#define MAX_CLIP_POINTS 64
+
+struct SeparatingAxis {
+    vec.vec3 normal;
+    float separation;
+    int index_a;
+    int index_b;
+    SeparatingFeature type;
+};
+
+struct AxisQuery {
+    SeparatingAxis face_a;
+    SeparatingAxis face_b;
+    SeparatingAxis edge;
+    SeparatingFeature separated_feature;
+};
+
+struct ClipVertex {
+    vec.vec3 position;
+    float separation;
+    FeaturePair pair;
+};
+
+enum FeatureOwner {
+    FEATURE_SHAPE_A = 0,
+    FEATURE_SHAPE_B = 1
+};
+
+int find_incident_face(const HullData *hull, vec.vec3 ref_normal, int vertex_index);
+FeaturePair make_feature_pair(FeatureOwner owner1, int index1, FeatureOwner owner2, int index2);
+
+FeaturePair flip_pair(FeaturePair pair);
+
+int clip_polygon(ClipVertex *out, ClipVertex *polygon, int count, Plane clip_plane, int edge, Plane ref_plane);
+
+AxisQuery compute_separating_axis(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return);
+AxisQuery compute_separating_axis_at_width(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return,
+                                            int simd_width);
+void collide_hulls_at_width(LocalManifold *manifold, int capacity, const HullData *hull_a, const HullData *hull_b,
+                            vec.transform transform_bto_a, SATCache *cache, int simd_width);
+
+void build_triangle_and_capsule_face_contact(LocalManifold *manifold, const vec.vec3 *triangle, Plane plane,
+                                           const Capsule *capsule);
+
+void build_triangle_and_hull_face_contact(LocalManifold *manifold, int capacity, const vec.vec3 *triangle, const HullData *hull,
+                                         SATCache *cache, bool enable_speculative);
+
+AxisQuery compute_separating_axis_w4(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return);
+AxisQuery compute_separating_axis_w8(const HullData *hull_a, const HullData *hull_b, vec.transform xf_b, bool early_return);
+
+#if VALIDATION
+bool validate_polygon(ClipVertex *polygon, int count);
+#endif
+
+// For single point contact, such as sphere-sphere, sphere-capsule, sphere-triangle
+const FeaturePair feature_pair_single = {0};
+
+inline uint32_t make_feature_id(FeaturePair pair) {
+    return ((uint32_t)pair.owner1 << 24) | ((uint32_t)pair.index1 << 16) | ((uint32_t)pair.owner2 << 8) |
+           (uint32_t)pair.index2;
+}
+
+inline SeparatingAxis get_best_axis(const AxisQuery *query) {
+    VALIDATE(query.face_a.type == FACE_AXIS_A);
+    VALIDATE(query.edge.type == EDGE_PAIR_AXIS);
+    VALIDATE(query.face_b.type == FACE_AXIS_B);
+
+    if (query.face_a.separation > query.face_b.separation) {
+        if (query.edge.separation > query.face_a.separation) {
+            return query.edge;
+        }
+
+        return query.face_a;
+    }
+
+    if (query.edge.separation > query.face_b.separation) {
+        return query.edge;
+    }
+
+    return query.face_b;
+}
+
+// --- (src/manifold.h ends) ---
+
+
+// This was extended to make the wedge shape get the correct incident face.
+// Instead of looking directly for the most anti-parallel face, we first find the closest vertex (passed in).
+// Then we look for all edges coming out of that vertex and look for the edge that is
+// most perpendicular to the reference normal.
+// Then from that edge, we select the adjacent face that is most anti-parallel to the reference normal.
+int find_incident_face(const HullData *hull, vec.vec3 ref_normal, int vertex_index) {
+    assert(0 <= vertex_index && vertex_index < hull.vertex_count);
+
+    const HullVertex *vertices = get_hull_vertices(hull);
+    const HullHalfEdge *edges = get_hull_edges(hull);
+    const Plane *planes = get_hull_planes(hull);
+    const vec.vec3 *points = get_hull_points(hull);
+
+    int min_edge_index = -1;
+    float min_edge_projection = FLT_MAX;
+
+    const HullVertex *vertex = vertices + vertex_index;
+    assert(vertex);
+
+    int edge_index = vertex.edge;
+    const HullHalfEdge *edge = edges + edge_index;
+    vec.vec3 edge_origin = points[edge.origin];
+    assert(edge.origin == vertex_index);
+
+    do {
+        const HullHalfEdge *twin = edges + edge.twin;
+        vec.vec3 twin_origin = points[twin.origin];
+
+        vec.vec3 axis = vec.normalize(twin_origin - edge_origin);
+        float edge_projection = math.abs(axis @ ref_normal);
+        if (edge_projection < min_edge_projection) {
+            min_edge_index = edge_index;
+            min_edge_projection = edge_projection;
+        }
+
+        edge_index = twin.next;
+        edge = edges + edge_index;
+        assert(edge.origin == vertex_index);
+    } while (edge != edges + vertex.edge);
+    assert(min_edge_index >= 0);
+
+    const HullHalfEdge *min_edge = edges + min_edge_index;
+    int min_face_index1 = min_edge.face;
+    Plane min_plane1 = planes[min_face_index1];
+
+    const HullHalfEdge *min_twin = edges + min_edge.twin;
+    int min_face_index2 = min_twin.face;
+    Plane min_plane2 = planes[min_face_index2];
+
+    return min_plane1.normal @ ref_normal < min_plane2.normal @ ref_normal ? min_face_index1 : min_face_index2;
+}
+
+FeaturePair make_feature_pair(FeatureOwner owner1, int index1, FeatureOwner owner2, int index2) {
+    assert(0 <= index1 && index1 <= UINT8_MAX);
+    assert(0 <= index2 && index2 <= UINT8_MAX);
+
+    FeaturePair pair;
+    pair.index1 = (uint8_t)index1;
+    pair.owner1 = (uint8_t)owner1;
+    pair.index2 = (uint8_t)index2;
+    pair.owner2 = (uint8_t)owner2;
+    return pair;
+}
+
+// This logic seems wrong but it is designed so that choosing
+// face A or B as the reference face does not change the resulting
+// feature pair. This way the contact impulses are persisted even
+// if there is reference face flip-flop. This is verified in the
+// HullAndHull sample using the SATCache with a manual feature
+// specified such as MANUAL_FACE_AXIS_A.
+FeaturePair flip_pair(FeaturePair pair) {
+    assert(pair.owner1 == 0 || pair.owner1 == 1);
+    assert(pair.owner2 == 0 || pair.owner2 == 1);
+    mem.swap(&pair.owner1, &pair.owner2);
+    pair.owner1 = 1 - pair.owner1;
+    pair.owner2 = 1 - pair.owner2;
+    mem.swap(&pair.index1, &pair.index2);
+    return pair;
+}
+
+#if VALIDATION
+bool validate_polygon(ClipVertex *polygon, int count) {
+    // Empty polygons are valid (we can clip away all points when re-constructing manifolds from cache)
+    if (count == 0) {
+        return true;
+    }
+
+    // Validate that incoming and outgoing edges match
+    ClipVertex vertex1 = polygon[count - 1];
+    for (int i = 0; i < count; ++i) {
+        ClipVertex vertex2 = polygon[i];
+
+        if (vertex1.pair.owner2 != vertex2.pair.owner1) {
+            return false;
+        }
+
+        if (vertex1.pair.index2 != vertex2.pair.index1) {
+            return false;
+        }
+
+        vertex1 = vertex2;
+    }
+
+    return true;
+}
+#endif
+
+int clip_polygon(ClipVertex *out, ClipVertex *polygon, int count, Plane clip_plane, int edge, Plane ref_plane) {
+    assert(count >= 3);
+
+    ClipVertex vertex1 = polygon[count - 1];
+    float distance1 = plane_separation(clip_plane, vertex1.position);
+    int out_count = 0;
+
+    for (int index = 0; index < count; ++index) {
+        ClipVertex vertex2 = polygon[index];
+        float distance2 = plane_separation(clip_plane, vertex2.position);
+
+        // Clip edge against plane (Sutherland-Hodgman clipping)
+        if (distance1 <= 0.0f && distance2 <= 0.0f) {
+            // Both vertices are behind the plane - keep vertex2
+            out[out_count] = vertex2;
+            out_count += 1;
+        } else if (distance1 <= 0.0f && distance2 > 0.0f) {
+            // Vertex1 is behind of the plane, vertex2 is in front -> intersection point
+            float fraction = distance1 / (distance1 - distance2);
+            vec.vec3 position = vertex1.position + fraction * (vertex2.position - vertex1.position);
+
+            // Keep intersection point and adjust outgoing edge
+            ClipVertex vertex;
+            vertex.position = position;
+            vertex.separation = plane_separation(ref_plane, position);
+            vertex.pair = vertex2.pair;
+            vertex.pair.owner2 = FEATURE_SHAPE_A;
+            vertex.pair.index2 = (uint8_t)edge;
+            out[out_count] = vertex;
+            out_count += 1;
+        } else if (distance2 <= 0.0f && distance1 > 0.0f) {
+            // Vertex1 is in front, vertex2 is behind of the plane, -> intersection point
+            float fraction = distance1 / (distance1 - distance2);
+            vec.vec3 position = vertex1.position + fraction * (vertex2.position - vertex1.position);
+
+            // Keep intersection point and adjust incoming edge
+            ClipVertex vertex;
+            vertex.position = position;
+            vertex.separation = plane_separation(ref_plane, position);
+            vertex.pair = vertex1.pair;
+            vertex.pair.owner1 = FEATURE_SHAPE_A;
+            vertex.pair.index1 = (uint8_t)edge;
+            out[out_count] = vertex;
+            out_count += 1;
+
+            // And also keep vertex2
+            out[out_count] = vertex2;
+            out_count += 1;
+        }
+
+        // Keep vertex2 as starting vertex for next edge
+        vertex1 = vertex2;
+        distance1 = distance2;
+    }
+
+    VALIDATE(validate_polygon(out, out_count));
+
+    return out_count;
+}

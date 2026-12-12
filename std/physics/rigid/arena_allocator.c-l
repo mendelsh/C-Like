@@ -6,6 +6,8 @@
 #module rigid
 
 #import c
+#import std/physics/collision/counted
+#import std/physics/collision
 
 
 // --- from src/arena_allocator.h: its types, inline functions and macros ---
@@ -114,12 +116,12 @@ b3Stack b3CreateStack(int capacity) {
     B3_ASSERT(capacity >= 0);
     b3Stack stack = {0};
     stack.capacity = capacity;
-    stack.memory = (char *)b3Alloc(capacity);
+    stack.memory = (char *)counted.alloc_bytes(capacity);
     return stack;
 }
 
 void b3DestroyStack(b3Stack *stack) {
-    b3Free(stack.memory, stack.capacity);
+    counted.free_bytes(stack.memory, stack.capacity);
 }
 
 void *b3StackAlloc(b3Stack *stack, int size, const char *name) {
@@ -135,7 +137,7 @@ void *b3StackAlloc(b3Stack *stack, int size, const char *name) {
     entry.name = name;
     if (stack.index + alignedSize > stack.capacity) {
         // fall back to the heap (undesirable)
-        entry.data = (char *)b3Alloc(alignedSize);
+        entry.data = (char *)counted.alloc_bytes(alignedSize);
         entry.usedMalloc = true;
 
         B3_ASSERT(((uintptr_t)entry.data & (B3_ALIGNMENT - 1)) == 0);
@@ -163,7 +165,7 @@ void b3StackFree(b3Stack *stack, void *mem) {
     b3StackEntry *entry = stack.entries + (entryCount - 1);
     B3_ASSERT(mem == entry.data);
     if (entry.usedMalloc) {
-        b3Free(mem, entry.size);
+        counted.free_bytes(mem, entry.size);
     } else {
         stack.index -= entry.size;
     }
@@ -176,9 +178,9 @@ void b3GrowStack(b3Stack *stack) {
     B3_ASSERT(stack.allocation == 0);
 
     if (stack.maxAllocation > stack.capacity) {
-        b3Free(stack.memory, stack.capacity);
+        counted.free_bytes(stack.memory, stack.capacity);
         stack.capacity = stack.maxAllocation + stack.maxAllocation / 2;
-        stack.memory = (char *)b3Alloc(stack.capacity);
+        stack.memory = (char *)counted.alloc_bytes(stack.capacity);
     }
 }
 
@@ -196,11 +198,11 @@ int b3GetMaxStackAllocation(b3Stack *stack) {
 
 b3Arena b3CreateArena(int capacity) {
     int cv = capacity > 8 ? capacity : 8;
-    b3ArenaSharedState *shared = (b3ArenaSharedState *)b3Alloc(sizeof(b3ArenaSharedState));
+    b3ArenaSharedState *shared = (b3ArenaSharedState *)counted.alloc_bytes(sizeof(b3ArenaSharedState));
     *shared = (b3ArenaSharedState){0};
 
     return (b3Arena){
-        .memory = (char *)b3Alloc(cv),
+        .memory = (char *)counted.alloc_bytes(cv),
         .capacity = cv,
         .index = 0,
         .shared = shared,
@@ -211,18 +213,18 @@ void b3DestroyArena(b3Arena *arena) {
     b3ArenaSharedState *shared = arena.shared;
     if (shared != NULL) {
         for (int i = 0; i < shared.overflows.count; ++i) {
-            b3Free(shared.overflows.data[i].data, shared.overflows.data[i].size);
+            counted.free_bytes(shared.overflows.data[i].data, shared.overflows.data[i].size);
         }
         b3Array_Destroy(shared.overflows);
-        b3Free(shared, sizeof(b3ArenaSharedState));
+        counted.free_bytes(shared, sizeof(b3ArenaSharedState));
     }
-    b3Free(arena.memory, arena.capacity);
+    counted.free_bytes(arena.memory, arena.capacity);
     *arena = (b3Arena){0};
 }
 
 void *b3ArenaOverflowAlloc(b3Arena *arena, int size) {
     b3ArenaSharedState *shared = arena.shared;
-    char *data = (char *)b3Alloc(size);
+    char *data = (char *)counted.alloc_bytes(size);
     b3OverflowBlock block = { data, size };
     b3Array_Push(shared.overflows, block);
     shared.overflowBytes += size;
@@ -233,7 +235,7 @@ void b3ArenaSync(b3Arena *arena) {
     b3ArenaSharedState *shared = arena.shared;
 
     for (int i = 0; i < shared.overflows.count; ++i) {
-        b3Free(shared.overflows.data[i].data, shared.overflows.data[i].size);
+        counted.free_bytes(shared.overflows.data[i].data, shared.overflows.data[i].size);
     }
     b3Array_Clear(shared.overflows);
 
@@ -242,9 +244,9 @@ void b3ArenaSync(b3Arena *arena) {
         shared.peakDemand = demand;
     }
     if (demand > arena.capacity) {
-        b3Free(arena.memory, arena.capacity);
+        counted.free_bytes(arena.memory, arena.capacity);
         int newCapacity = demand + demand / 2;
-        arena.memory = (char *)b3Alloc(newCapacity);
+        arena.memory = (char *)counted.alloc_bytes(newCapacity);
         arena.capacity = newCapacity;
     }
 

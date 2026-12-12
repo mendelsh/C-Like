@@ -1,0 +1,1255 @@
+// std/physics/collision: Box3D's triangle manifold code (from its src/triangle_manifold.c, Erin Catto, MIT:
+// std/physics/rigid/LICENSE), in c-like: the same steps in the same order
+// (rigid's golden tests: the same bits). One module: the folder
+// std/physics/collision; see collision.c-l.
+#module collision
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd
+#import std/mem
+#import std/atomic
+#import std/hash
+#import std/physics/space
+#import std/physics/space/bvh
+#import std/physics/collision/counted
+
+// cosine of hull normal versus edge axis tolerance.
+#define CROSSING_TOLERANCE 0.1f
+
+struct TriangleData {
+    vec.vec3 v1, v2, v3;
+    vec.vec3 e1, e2, e3;
+    Plane plane;
+};
+
+// Indexed by the 3-bit vertex mask
+static const TriangleFeature s_triangle_features[8] = {
+    FEATURE_NONE,         // 000  (unreachable)
+    FEATURE_VERTEX1,      // 001
+    FEATURE_VERTEX2,      // 010
+    FEATURE_EDGE1,        // 011  v1,v2
+    FEATURE_VERTEX3,      // 100
+    FEATURE_EDGE3,        // 101  v1,v3
+    FEATURE_EDGE2,        // 110  v2,v3
+    FEATURE_TRIANGLE_FACE, // 111
+};
+
+static TriangleFeature get_triangle_feature(const SimplexCache *cache) {
+    int count = cache.count;
+    assert(0 < count && count < 4);
+
+    // Bit i set means triangle vertex i participates in the simplex.
+    int mask = 0;
+    for (int i = 0; i < count; ++i) {
+        assert(cache.index_a[i] < 3);
+        mask |= 1 << cache.index_a[i];
+    }
+
+    return s_triangle_features[mask];
+}
+
+void collide_triangle_and_sphere(LocalManifold *manifold, int capacity, const vec.vec3 *triangle_a, const Sphere *sphere_b) {
+    manifold.point_count = 0;
+
+    if (capacity == 0) {
+        return;
+    }
+
+    vec.vec3 center = sphere_b.center;
+    vec.vec3 v1 = triangle_a[0], v2 = triangle_a[1], v3 = triangle_a[2];
+    Plane plane = make_plane_from_points(v1, v2, v3);
+
+    float offset = plane_separation(plane, center);
+    if (offset < 0.0f) {
+        // Cull back side collision
+        return;
+    }
+
+    float radius = sphere_b.radius;
+
+    // Closest point on triangle to sphere center
+    TrianglePoint closest = closest_point_on_triangle(v1, v2, v3, center);
+
+    // Test separating axis
+    float squared_distance = vec.distance_sq(closest.point, center);
+    float speculative_distance = SPECULATIVE_DISTANCE;
+    float max_distance = radius + speculative_distance;
+    if (squared_distance > max_distance * max_distance) {
+        return;
+    }
+
+    float distance = sqrtf(squared_distance);
+
+    // Normal points from triangle to sphere
+    vec.vec3 normal;
+    if (distance * distance > 1000.0f * FLT_MIN) {
+        normal = 1.0f / distance * (center - closest.point);
+    } else {
+        normal = vec.normalize(vec.cross(v2 - v1, v3 - v1));
+    }
+
+    // contact point mid-way
+    // p = 0.5 * (c + q) - 0.5 * r * n
+    vec.vec3 contact_point = 0.5f * (center - radius * normal + closest.point);
+
+    manifold.normal = normal;
+    manifold.point_count = 1;
+    manifold.feature = closest.feature;
+
+    LocalManifoldPoint *mp = manifold.points + 0;
+    mp.point = contact_point;
+    mp.separation = distance - radius;
+    mp.pair = feature_pair_single;
+}
+
+static bool clip_segment_to_triangle_face(ClipVertex segment[2], const vec.vec3 *points, Plane plane) {
+    vec.vec3 vertex1 = points[2];
+    for (int i = 0; i < 3; ++i) {
+        vec.vec3 vertex2 = points[i];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, plane.normal);
+
+        Plane clip_plane = make_plane_from_normal_and_point(binormal, vertex1);
+
+        int vertex_count = 0;
+        ClipVertex p1 = segment[0];
+        ClipVertex p2 = segment[1];
+
+        float distance1 = plane_separation(clip_plane, p1.position);
+        float distance2 = plane_separation(clip_plane, p2.position);
+
+        // If the points are behind the plane
+        if (distance1 <= 0.0f) {
+            segment[vertex_count++] = p1;
+        }
+        if (distance2 <= 0.0f) {
+            segment[vertex_count++] = p2;
+        }
+
+        // If the points are on different sides of the plane
+        if ((distance1 > 0.0f) != (distance2 > 0.0f)) {
+            // Find intersection point of edge and plane
+            float t = distance1 / (distance1 - distance2);
+            segment[vertex_count].position = vec.mix(p1.position, p2.position, t);
+            segment[vertex_count].pair = distance1 > 0.0f ? p1.pair : p2.pair;
+            vertex_count++;
+        }
+
+        if (vertex_count != 2) {
+            return false;
+        }
+
+        vertex1 = vertex2;
+    }
+
+    return true;
+}
+
+static SeparatingAxis query_triangle_face_and_capsule(Plane plane, const Capsule *capsule) {
+    float separation1 = plane_separation(plane, capsule.center1);
+    float separation2 = plane_separation(plane, capsule.center2);
+
+    if (separation1 < separation2) {
+        return (SeparatingAxis){
+            .normal = plane.normal,
+            .separation = separation1,
+            .index_a = 0,
+            .index_b = 0,
+        };
+    }
+
+    return (SeparatingAxis){
+        .normal = plane.normal,
+        .separation = separation2,
+        .index_a = 0,
+        .index_b = 1,
+    };
+}
+
+static SeparatingAxis query_triangle_and_capsule_edges(const vec.vec3 *vertices, Plane plane, const Capsule *capsule) {
+    // Work in the local space of the capsule
+    vec.vec3 p1 = capsule.center1;
+    vec.vec3 p2 = capsule.center2;
+    vec.vec3 capsule_edge = p2 - p1;
+
+    // Find axis of minimum penetration
+    vec.vec3 max_normal = (vec.vec3){0, 0, 0};
+    float max_separation = -FLT_MAX;
+    int max_index1 = NULL_INDEX;
+    int max_index2 = NULL_INDEX;
+    float squared_tolerance = 0.005f * 0.005f;
+
+    int edge_index = 2;
+    float a = capsule_edge @ plane.normal;
+    vec.vec3 v1 = vertices[2];
+    for (int index = 0; index < 3; ++index) {
+        vec.vec3 v2 = vertices[index];
+        vec.vec3 triangle_edge = v2 - v1;
+        vec.vec3 side_normal = vec.normalize(vec.cross(triangle_edge, plane.normal));
+
+        // Pretend the triangle edge embeds a zero area face with a side normal. This
+        // provides a way to find an edge-edge normal that points outward from
+        // the triangle.
+        float b = capsule_edge @ side_normal;
+
+        // Is the capsule edge parallel to the triangle edge? If so, face contact can handle it.
+        if (a * a + b * b < squared_tolerance * vec.length_sq(capsule_edge)) {
+            v1 = v2;
+            edge_index = index;
+            continue;
+        }
+
+        // Similar to hull vs hull (its edge query)
+        vec.vec3 axis;
+        if (a * b <= 0.0f) {
+            float t = b / (b - a);
+            axis = vec.mix(side_normal, plane.normal, t);
+        } else {
+            float t = b / (a + b);
+            axis = vec.mix(side_normal, -plane.normal, t);
+        }
+
+        VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+        axis = vec.normalize(axis);
+        float separation = axis @ (p1 - v1);
+
+        if (separation > max_separation) {
+            // Note: We don't exit early if we find a separating axis here since we want to
+            // find the best one for caching and account for the convex radius later.
+            max_normal = axis;
+            max_separation = separation;
+            max_index1 = edge_index;
+            max_index2 = 0;
+        }
+
+        v1 = v2;
+        edge_index = index;
+    }
+
+    // Save result
+    return (SeparatingAxis){
+        .normal = max_normal,
+        .separation = max_separation,
+        .index_a = max_index1,
+        .index_b = max_index2,
+    };
+}
+
+void build_triangle_and_capsule_face_contact(LocalManifold *manifold, const vec.vec3 *triangle, Plane plane,
+                                           const Capsule *capsule) {
+    assert(manifold.point_count == 0);
+
+    ClipVertex segment[2];
+    segment[0].position = capsule.center1;
+    segment[0].separation = 0.0f;
+    segment[0].pair = make_feature_pair(FEATURE_SHAPE_A, 0, FEATURE_SHAPE_A, 0);
+    segment[1].position = capsule.center2;
+    segment[1].separation = 0.0f;
+    segment[1].pair = make_feature_pair(FEATURE_SHAPE_A, 1, FEATURE_SHAPE_A, 1);
+
+    bool have_points = clip_segment_to_triangle_face(segment, triangle, plane);
+    if (have_points == false) {
+        return;
+    }
+
+    float radius = capsule.radius;
+    float distance1 = plane_separation(plane, segment[0].position);
+    float distance2 = plane_separation(plane, segment[1].position);
+
+    float speculative_distance = SPECULATIVE_DISTANCE;
+    if (distance1 > speculative_distance + radius && distance2 > speculative_distance + radius) {
+        return;
+    }
+
+    // Average points. Half-way between capsule bottom and triangle plane.
+    vec.vec3 point1 = segment[0].position - 0.5f * (distance1 + capsule.radius) * plane.normal;
+    vec.vec3 point2 = segment[1].position - 0.5f * (distance2 + capsule.radius) * plane.normal;
+
+    manifold.normal = plane.normal;
+    manifold.feature = FEATURE_TRIANGLE_FACE;
+    manifold.point_count = 2;
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point1;
+    pt.separation = distance1 - capsule.radius;
+    pt.pair = segment[0].pair;
+
+    pt = manifold.points + 1;
+    pt.point = point2;
+    pt.separation = distance2 - capsule.radius;
+    pt.pair = segment[1].pair;
+}
+
+static void build_triangle_and_capsule_edge_contact(LocalManifold *manifold, const vec.vec3 *triangle, Plane plane,
+                                                  const Capsule *capsule, SeparatingAxis query) {
+    assert(0 <= query.index_a && query.index_a < 3);
+
+    vec.vec3 p1 = capsule.center1;
+    vec.vec3 p2 = capsule.center2;
+    vec.vec3 capsule_edge = p2 - p1;
+
+    const vec.vec3 *vs = triangle;
+
+    vec.vec3 v1 = vs[query.index_a];
+    vec.vec3 v2 = vs[(query.index_a + 1) % 3];
+    vec.vec3 triangle_edge = v2 - v1;
+
+    vec.vec3 side_normal = vec.normalize(vec.cross(triangle_edge, plane.normal));
+
+    // Pretend the triangle edge embeds a zero area face with a side normal. This
+    // provides a way to find an edge-edge normal that points outward from
+    // the triangle.
+    float a = capsule_edge @ plane.normal;
+    float b = capsule_edge @ side_normal;
+
+    // Is the capsule edge parallel to the triangle edge? If so, face contact can handle it.
+    float squared_tolerance = 0.005f * 0.005f;
+    if (a * a + b * b < squared_tolerance * vec.length_sq(capsule_edge)) {
+        return;
+    }
+
+    // Similar to hull vs hull (its edge query)
+    vec.vec3 normal = query.normal;
+    SegmentDistanceResult result = line_distance(v1, triangle_edge, p1, capsule_edge);
+
+    if (result.fraction1 < 0.0f || 1.0f < result.fraction1 || result.fraction2 < 0.0f || 1.0f < result.fraction2) {
+        // closest point beyond end points
+        return;
+    }
+
+    vec.vec3 point = vec.mix(result.point1, result.point2 - capsule.radius * normal, 0.5f);
+    float separation = normal @ (p1 - v1);
+
+    manifold.normal = normal;
+    manifold.point_count = 1;
+
+    TriangleFeature edges_features[] = { FEATURE_EDGE1, FEATURE_EDGE2, FEATURE_EDGE3 };
+    manifold.feature = edges_features[query.index_a];
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = separation - capsule.radius;
+    pt.pair = make_feature_pair(FEATURE_SHAPE_A, query.index_a, FEATURE_SHAPE_B, query.index_b);
+}
+
+void collide_triangle_and_capsule(LocalManifold *manifold, int capacity, const vec.vec3 *triangle_a, const Capsule *capsule_b,
+                                  SimplexCache *cache) {
+    manifold.point_count = 0;
+
+    if (capacity < 2) {
+        return;
+    }
+
+    vec.vec3 v1 = triangle_a[0], v2 = triangle_a[1], v3 = triangle_a[2];
+    Plane plane = make_plane_from_points(v1, v2, v3);
+    vec.vec3 capsule_center = vec.mix(capsule_b.center1, capsule_b.center2, 0.5f);
+
+    float offset = plane_separation(plane, capsule_center);
+    if (offset < 0.0f) {
+        // Cull back side collision
+        return;
+    }
+
+    DistanceInput distance_input;
+    distance_input.proxy_a = (ShapeProxy){ triangle_a, 3, 0.0f };
+    distance_input.proxy_b = (ShapeProxy){ &capsule_b.center1, 2, 0.0f };
+    distance_input.transform = vec.transform_identity();
+    distance_input.use_radii = false;
+
+    DistanceOutput distance_output = shape_distance(&distance_input, cache, NULL, 0);
+    float speculative_distance = SPECULATIVE_DISTANCE;
+    float radius = capsule_b.radius;
+    if (distance_output.distance > radius + speculative_distance) {
+        // Shapes are separated, persist the cache
+        return;
+    }
+
+    if (distance_output.distance > 100.0f * FLT_EPSILON) {
+        // Shallow penetration
+        vec.vec3 delta = vec.normalize(distance_output.point_b - distance_output.point_a);
+
+        // Try to create two contact points if closest points difference is nearly parallel to face normal
+        const float k_tolerance = 0.2f;
+        float cos_angle = math.abs(plane.normal @ delta);
+        if (cos_angle > k_tolerance) {
+            // Clip capsule segment against side planes of reference face
+            ClipVertex segment[2];
+            segment[0].position = capsule_b.center1;
+            segment[0].separation = 0.0f;
+            segment[0].pair = make_feature_pair(FEATURE_SHAPE_A, 0, FEATURE_SHAPE_A, 0);
+            segment[1].position = capsule_b.center2;
+            segment[1].separation = 0.0f;
+            segment[1].pair = make_feature_pair(FEATURE_SHAPE_A, 1, FEATURE_SHAPE_A, 1);
+
+            bool have_points = clip_segment_to_triangle_face(segment, triangle_a, plane);
+
+            if (have_points == true) {
+                float distance1 = plane_separation(plane, segment[0].position);
+                float distance2 = plane_separation(plane, segment[1].position);
+
+                vec.vec3 normal = plane.normal;
+                vec.vec3 point1 = segment[0].position - 0.5f * (radius + distance1) * normal;
+                vec.vec3 point2 = segment[1].position - 0.5f * (radius + distance2) * normal;
+
+                // Normal points from triangle to capsule
+                manifold.normal = normal;
+                manifold.feature = FEATURE_TRIANGLE_FACE;
+                manifold.point_count = 2;
+
+                LocalManifoldPoint *mp = manifold.points + 0;
+                mp.point = point1;
+                mp.separation = distance1 - radius;
+                mp.pair = segment[0].pair;
+
+                mp = manifold.points + 1;
+                mp.point = point2;
+                mp.separation = distance2 - radius;
+                mp.pair = segment[1].pair;
+
+                return;
+            }
+        }
+
+        // Create contact from closest points.
+        vec.vec3 point = vec.mix(distance_output.point_a, distance_output.point_b - radius * delta, 0.5f);
+
+        // Normal points from triangle to capsule.
+        manifold.normal = delta;
+        manifold.point_count = 1;
+        manifold.feature = get_triangle_feature(cache);
+
+        LocalManifoldPoint *mp = manifold.points + 0;
+        mp.point = point;
+        mp.separation = distance_output.distance - radius;
+        mp.pair = feature_pair_single;
+
+        return;
+    }
+
+    // Deep penetration
+
+    SeparatingAxis face_query = query_triangle_face_and_capsule(plane, capsule_b);
+    if (face_query.separation > radius) {
+        // Shapes are separated. Should be impossible for a reasonable capsule radius.
+        return;
+    }
+
+    SeparatingAxis edge_query = query_triangle_and_capsule_edges(triangle_a, plane, capsule_b);
+    if (edge_query.separation > radius) {
+        // Shapes are separated. Should be impossible for a reasonable capsule radius.
+        return;
+    }
+
+    // Create face contact
+    float face_separation = face_query.separation - radius;
+    build_triangle_and_capsule_face_contact(manifold, triangle_a, plane, capsule_b);
+    VALIDATE(manifold.point_count == 0 || manifold.point_count == 2);
+    if (manifold.point_count == 2) {
+        // This becomes the clipped separation.
+        face_separation = math.min(manifold.points[0].separation, manifold.points[1].separation);
+    }
+
+    if (edge_query.index_a == NULL_INDEX) {
+        // No valid edge contact.
+        return;
+    }
+
+    // Face contact can be empty if it does not realize the axis of minimum penetration.
+    // Create edge contact if face contact fails or edge contact is significantly better!
+    float linear_slop = LINEAR_SLOP;
+    float edge_separation = edge_query.separation - radius;
+    if (manifold.point_count == 0 || edge_separation > face_separation + linear_slop) {
+        // Edge contact
+        build_triangle_and_capsule_edge_contact(manifold, triangle_a, plane, capsule_b, edge_query);
+    }
+}
+
+static inline int get_triangle_support(vec.vec3 *points, vec.vec3 direction) {
+    int index = 0;
+    float distance = points[0] @ direction;
+
+    float d = points[1] @ direction;
+    if (d > distance) {
+        distance = d;
+        index = 1;
+    }
+
+    d = points[2] @ direction;
+    if (d > distance) {
+        return 2;
+    }
+
+    return index;
+}
+
+static SeparatingAxis query_triangle_face(const TriangleData *triangle, const HullData *hull) {
+    const vec.vec3 *hull_points = get_hull_points(hull);
+    Plane plane = triangle.plane;
+    vec.vec3 normal = -plane.normal;
+    int vertex_index = find_hull_support_vertex(hull, normal);
+    vec.vec3 support = hull_points[vertex_index];
+    float separation = plane_separation(plane, support);
+
+    return (SeparatingAxis){
+        .normal = plane.normal,
+        .separation = separation,
+        .index_a = 0,
+        .index_b = vertex_index,
+        .type = FACE_AXIS_A,
+    };
+}
+
+static SeparatingAxis query_hull_face(const TriangleData *triangle, const HullData *hull) {
+    const Plane *hull_planes = get_hull_planes(hull);
+    int face_count = hull.face_count;
+
+    vec.vec3 triangle_points[] = { triangle.v1, triangle.v2, triangle.v3 };
+
+    vec.vec3 max_normal = (vec.vec3){0, 0, 0};
+    float max_face_separation = -INFINITY;
+    int max_face_index = NULL_INDEX;
+    int max_vertex_index = NULL_INDEX;
+
+    for (int face_index = 0; face_index < face_count; ++face_index) {
+        Plane plane = hull_planes[face_index];
+
+        int vertex_index = get_triangle_support(triangle_points, -plane.normal);
+        vec.vec3 support = triangle_points[vertex_index];
+        float separation = plane_separation(plane, support);
+        if (separation > max_face_separation) {
+            max_normal = plane.normal;
+            max_face_separation = separation;
+            max_face_index = face_index;
+            max_vertex_index = vertex_index;
+        }
+    }
+
+    // Normal points from triangle to hull
+    return (SeparatingAxis){
+        .normal = -max_normal,
+        .separation = max_face_separation,
+        .index_a = max_vertex_index,
+        .index_b = max_face_index,
+        .type = FACE_AXIS_B,
+    };
+}
+
+// A: hull, B: triangle
+static SeparatingAxis query_triangle_and_hull_edges(const TriangleData *triangle, const HullData *hull) {
+    SeparatingAxis result = {
+        .normal = (vec.vec3){0, 0, 0},
+        .separation = -INFINITY,
+        .index_a = NULL_INDEX,
+        .index_b = NULL_INDEX,
+        .type = EDGE_PAIR_AXIS,
+    };
+
+    vec.vec3 triangle_points[] = { triangle.v1, triangle.v2, triangle.v3 };
+    vec.vec3 triangle_edges[] = { triangle.e1, triangle.e2, triangle.e3 };
+    vec.vec3 tri_normal = triangle.plane.normal;
+
+    const HullHalfEdge *hull_edges = get_hull_edges(hull);
+    const vec.vec3 *hull_points = get_hull_points(hull);
+    const Plane *hull_planes = get_hull_planes(hull);
+    int edge_count = hull.edge_count;
+    float squared_tolerance = 0.005f * 0.005f;
+
+    for (int i = 0; i < edge_count; i += 2) {
+        const HullHalfEdge *edge = hull_edges + i;
+        const HullHalfEdge *twin = hull_edges + i + 1;
+        assert(edge.twin == i + 1 && twin.twin == i);
+
+        vec.vec3 hull_point = hull_points[edge.origin];
+        vec.vec3 hull_edge = hull_points[twin.origin] - hull_point;
+
+        vec.vec3 hull_normal1 = hull_planes[edge.face].normal;
+        vec.vec3 hull_normal2 = hull_planes[twin.face].normal;
+
+        for (int j = 0; j < 3; ++j) {
+            vec.vec3 tri_edge = triangle_edges[j];
+
+            float cab = hull_normal1 @ tri_edge;
+            float dab = hull_normal2 @ tri_edge;
+            float bcd = tri_normal @ hull_edge;
+            if (cab * dab >= 0.0f || cab * bcd <= 0.0f) {
+                continue;
+            }
+
+            // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+            if (math.max(cab * cab, dab * dab) < squared_tolerance * vec.length_sq(tri_edge)) {
+                continue;
+            }
+
+            // Similar to hull vs hull (its edge query)
+            // dot(hull_normal1 + t * (hull_normal2 - hull_normal1), tri_edge) = 0
+            // Normal points out of hull by construction.
+            float t = cab / (cab - dab);
+            vec.vec3 axis = vec.mix(hull_normal1, hull_normal2, t);
+            VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+            axis = vec.normalize(axis);
+            float separation = axis @ (triangle_points[j] - hull_point);
+
+            if (separation > result.separation) {
+                // Note: We don't exit early if we find a separating axis here since we want to
+                // find the best one for caching.
+                // Flip normal to point from triangle to hull.
+                result.normal = -axis;
+                result.separation = separation;
+                result.index_a = j;
+                result.index_b = i;
+            }
+        }
+    }
+
+    return result;
+}
+
+static float collide_hull_face(LocalManifold *manifold, int point_capacity, const TriangleData *triangle,
+                                const HullData *hull, SeparatingAxis query, SATCache *cache, bool enable_speculative) {
+    VALIDATE(query.type == FACE_AXIS_B);
+    VALIDATE(0 <= query.index_a && query.index_a < 3);
+    VALIDATE(0 <= query.index_b && query.index_b < hull.face_count);
+
+    manifold.point_count = 0;
+
+    const HullFace *hull_faces = get_hull_faces(hull);
+    const HullHalfEdge *hull_edges = get_hull_edges(hull);
+    const Plane *hull_planes = get_hull_planes(hull);
+    const vec.vec3 *hull_points = get_hull_points(hull);
+
+    // Reference hull face
+    Plane ref_plane = hull_planes[query.index_b];
+
+    // Build clip polygon from triangle face (the incident face)
+    ClipVertex buffer1[MAX_CLIP_POINTS], buffer2[MAX_CLIP_POINTS];
+
+    vec.vec3 v1 = triangle.v1;
+    vec.vec3 v2 = triangle.v2;
+    vec.vec3 v3 = triangle.v3;
+    buffer1[0].position = v1;
+    buffer1[0].separation = plane_separation(ref_plane, v1);
+    buffer1[0].pair = make_feature_pair(FEATURE_SHAPE_B, 2, FEATURE_SHAPE_B, 0);
+    buffer1[1].position = v2;
+    buffer1[1].separation = plane_separation(ref_plane, v2);
+    buffer1[1].pair = make_feature_pair(FEATURE_SHAPE_B, 0, FEATURE_SHAPE_B, 1);
+    buffer1[2].position = v3;
+    buffer1[2].separation = plane_separation(ref_plane, v3);
+    buffer1[2].pair = make_feature_pair(FEATURE_SHAPE_B, 1, FEATURE_SHAPE_B, 2);
+    int point_count = 3;
+
+    // Clip triangle face against side planes of reference face
+    ClipVertex *input = buffer1;
+    ClipVertex *output = buffer2;
+
+    const HullFace *face = hull_faces + query.index_b;
+    int edge_index = face.edge;
+
+    do {
+        const HullHalfEdge *edge = hull_edges + edge_index;
+        int next_edge_index = edge.next;
+        const HullHalfEdge *next = hull_edges + next_edge_index;
+        vec.vec3 vertex1 = hull_points[edge.origin];
+        vec.vec3 vertex2 = hull_points[next.origin];
+        vec.vec3 tangent = vec.normalize(vertex2 - vertex1);
+        vec.vec3 binormal = vec.cross(tangent, ref_plane.normal);
+
+        Plane clip_plane = make_plane_from_normal_and_point(binormal, vertex1);
+
+        point_count = clip_polygon(output, input, point_count, clip_plane, edge_index, ref_plane);
+        assert(point_count <= MAX_CLIP_POINTS);
+
+        if (point_count < 3) {
+            // Using a stale cache
+            *cache = (SATCache){0};
+            return query.separation;
+        }
+
+        // Swap buffers, output becomes input for the next clipping plane
+        mem.swap(&output, &input);
+        edge_index = next_edge_index;
+    } while (edge_index != face.edge);
+
+    point_count = math.min(point_count, point_capacity);
+    float min_separation = FLT_MAX;
+    int final_point_count = 0;
+
+    for (int i = 0; i < point_count; ++i) {
+        ClipVertex *clip_point = input + i;
+        min_separation = math.min(min_separation, clip_point.separation);
+
+        if (enable_speculative == false && clip_point.separation > MESH_REST_OFFSET) {
+            continue;
+        }
+
+        // Move point onto hull face improved culling
+        vec.vec3 point = clip_point.position - clip_point.separation * ref_plane.normal;
+
+        LocalManifoldPoint *pt = manifold.points + final_point_count;
+        pt.point = point;
+        pt.separation = clip_point.separation;
+        pt.pair = flip_pair(clip_point.pair);
+
+        final_point_count += 1;
+    }
+
+    float speculative_distance = enable_speculative ? SPECULATIVE_DISTANCE : MESH_REST_OFFSET;
+    if (min_separation > speculative_distance) {
+        // This can occur with a stale SAT cache
+        manifold.point_count = 0;
+        *cache = (SATCache){0};
+        return min_separation;
+    }
+
+    manifold.point_count = final_point_count;
+    manifold.normal = -ref_plane.normal;
+    manifold.feature = FEATURE_HULL_FACE;
+
+    // Save cache
+    cache.separation = min_separation;
+    cache.type = FACE_AXIS_B;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+    return min_separation;
+}
+
+static float collide_triangle_face(LocalManifold *manifold, int point_capacity, const TriangleData *triangle,
+                                    const HullData *hull, SeparatingAxis query, SATCache *cache, bool enable_speculative) {
+    VALIDATE(query.type == FACE_AXIS_A);
+    VALIDATE(query.index_a == 0);
+    VALIDATE(0 <= query.index_b && query.index_b < hull.vertex_count);
+    VALIDATE(manifold.point_count == 0);
+
+    const HullFace *hull_faces = get_hull_faces(hull);
+    const HullHalfEdge *hull_edges = get_hull_edges(hull);
+    const vec.vec3 *hull_points = get_hull_points(hull);
+
+    // Find incident face
+    Plane ref_plane = triangle.plane;
+
+    int inc_face = find_incident_face(hull, ref_plane.normal, query.index_b);
+
+    // Build clip polygon from incident face
+    ClipVertex buffer1[2 * MAX_CLIP_POINTS], buffer2[2 * MAX_CLIP_POINTS];
+    int point_count = 0;
+    const HullFace *face = hull_faces + inc_face;
+    int hull_edge_index = face.edge;
+
+    do {
+        const HullHalfEdge *edge = hull_edges + hull_edge_index;
+
+        int next_edge_index = edge.next;
+        const HullHalfEdge *next = hull_edges + next_edge_index;
+
+        vec.vec3 hull_point = hull_points[next.origin];
+        buffer1[point_count].position = hull_point;
+        buffer1[point_count].separation = plane_separation(ref_plane, hull_point);
+        buffer1[point_count].pair = make_feature_pair(FEATURE_SHAPE_B, hull_edge_index, FEATURE_SHAPE_B, next_edge_index);
+
+        point_count += 1;
+        hull_edge_index = next_edge_index;
+    } while (hull_edge_index != face.edge && point_count < 2 * MAX_CLIP_POINTS);
+
+    assert(point_count >= 3);
+
+    // Clip incident face against side planes of reference face (triangle)
+    ClipVertex *input = buffer1;
+    ClipVertex *output = buffer2;
+
+    vec.vec3 triangle_points[] = { triangle.v1, triangle.v2, triangle.v3 };
+    vec.vec3 triangle_edges[] = { triangle.e1, triangle.e2, triangle.e3 };
+
+    for (int i = 0; i < 3 && point_count > 0; ++i) {
+        vec.vec3 side_normal = vec.cross(triangle_edges[i], ref_plane.normal);
+        side_normal = vec.normalize(side_normal);
+
+        Plane clip_plane = make_plane_from_normal_and_point(side_normal, triangle_points[i]);
+
+        point_count = clip_polygon(output, input, point_count, clip_plane, i, ref_plane);
+        assert(point_count <= 2 * MAX_CLIP_POINTS);
+
+        mem.swap(&output, &input);
+    }
+
+    if (point_count == 0) {
+        // Triangle face clipped away. Invalidate cache.
+        *cache = (SATCache){0};
+        return FLT_MAX;
+    }
+
+    point_count = math.min(point_count, point_capacity);
+
+    float min_separation = FLT_MAX;
+
+    int final_point_count = 0;
+    for (int i = 0; i < point_count; ++i) {
+        ClipVertex *clip_point = input + i;
+        min_separation = math.min(min_separation, clip_point.separation);
+
+        if (enable_speculative == false && clip_point.separation > MESH_REST_OFFSET) {
+            continue;
+        }
+
+        // Move point onto triangle surface for improved culling
+        // vec.vec3 point = clip_point->position - clip_point->separation * ref_plane.normal;
+        vec.vec3 point = clip_point.position;
+
+        LocalManifoldPoint *pt = manifold.points + final_point_count;
+        pt.point = point;
+        pt.separation = clip_point.separation;
+        pt.pair = clip_point.pair;
+
+        final_point_count += 1;
+    }
+
+    float speculative_distance = enable_speculative ? SPECULATIVE_DISTANCE : MESH_REST_OFFSET;
+    if (min_separation >= speculative_distance) {
+        // This can happens if the objects move a part while re-using a cached axis
+        *cache = (SATCache){0};
+        return min_separation;
+    }
+
+    manifold.point_count = final_point_count;
+    manifold.normal = ref_plane.normal;
+    manifold.feature = FEATURE_TRIANGLE_FACE;
+
+    // Save cache
+    cache.separation = min_separation;
+    cache.type = FACE_AXIS_A;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+    return min_separation;
+}
+
+static void collide_triangle_and_hull_edges(LocalManifold *manifold, int capacity, vec.vec3 triangle_point, vec.vec3 triangle_edge,
+                                           const HullData *hull, SeparatingAxis query, SATCache *cache) {
+    VALIDATE(query.type == EDGE_PAIR_AXIS);
+    VALIDATE(0 <= query.index_a && query.index_a < 3);
+    VALIDATE(0 <= query.index_b && query.index_b < hull.edge_count);
+    VALIDATE(query.separation <= 2.0f * SPECULATIVE_DISTANCE);
+
+    vec.vec3 p_a = triangle_point;
+    vec.vec3 e_a = triangle_edge;
+
+    const HullHalfEdge *edges_b = get_hull_edges(hull);
+    const vec.vec3 *points_b = get_hull_points(hull);
+    const HullHalfEdge *edge_b = edges_b + query.index_b;
+    const HullHalfEdge *twin_b = edges_b + edge_b.twin;
+    vec.vec3 p_b = points_b[edge_b.origin];
+    vec.vec3 q_b = points_b[twin_b.origin];
+    vec.vec3 e_b = q_b - p_b;
+
+    // Get the closest points between the infinite edge lines
+    SegmentDistanceResult result = line_distance(p_a, e_a, p_b, e_b);
+
+    // Is one of the closest points outside of the associated edge segment?
+    if (capacity == 0 || result.fraction1 < 0.0f || 1.0f < result.fraction1 || result.fraction2 < 0.0f ||
+         1.0f < result.fraction2) {
+        // Invalid edge pair, no points generated
+        assert(manifold.point_count == 0);
+        *cache = (SATCache){0};
+        return;
+    }
+
+    float separation = query.normal @ (p_b - p_a);
+    vec.vec3 point = 0.5f * (result.point1 + result.point2);
+
+    LocalManifoldPoint *pt = manifold.points + 0;
+    pt.point = point;
+    pt.separation = separation;
+    pt.pair = make_feature_pair(FEATURE_SHAPE_A, query.index_a, FEATURE_SHAPE_B, query.index_b);
+
+    // Save cache
+    cache.separation = separation;
+    cache.type = EDGE_PAIR_AXIS;
+    cache.index_a = (uint8_t)query.index_a;
+    cache.index_b = (uint8_t)query.index_b;
+
+    manifold.normal = query.normal;
+    manifold.point_count = 1;
+
+    TriangleFeature edges_features[] = { FEATURE_EDGE1, FEATURE_EDGE2, FEATURE_EDGE3 };
+    manifold.feature = edges_features[query.index_a];
+}
+
+// Triangle face contact wrapper.
+void build_triangle_and_hull_face_contact(LocalManifold *manifold, int capacity, const vec.vec3 *triangle, const HullData *hull,
+                                         SATCache *cache, bool enable_speculative) {
+    manifold.point_count = 0;
+
+    TriangleData triangle_data = {
+        .v1 = triangle[0],
+        .v2 = triangle[1],
+        .v3 = triangle[2],
+        .e1 = triangle[1] - triangle[0],
+        .e2 = triangle[2] - triangle[1],
+        .e3 = triangle[0] - triangle[2],
+        .plane = make_plane_from_points(triangle[0], triangle[1], triangle[2]),
+    };
+
+    SeparatingAxis query = query_triangle_face(&triangle_data, hull);
+    SATCache face_cache = {0};
+    collide_triangle_face(manifold, capacity, &triangle_data, hull, query, &face_cache, enable_speculative);
+
+    if (manifold.point_count > 0) {
+        *cache = face_cache;
+    }
+}
+
+
+// Triangle is in the local space of the hull for efficiency.
+void collide_triangle_and_hull(LocalManifold *manifold, int capacity, vec.vec3 v1, vec.vec3 v2, vec.vec3 v3,
+                               const HullData *hull_b, SATCache *cache, bool enable_speculative) {
+    manifold.point_count = 0;
+    manifold.feature = FEATURE_NONE;
+
+    if (capacity < 4) {
+        return;
+    }
+
+    Plane triangle_plane = make_plane_from_points(v1, v2, v3);
+    float linear_slop = LINEAR_SLOP;
+
+    float offset = plane_separation(triangle_plane, hull_b.center);
+    if (cache.type == BACKSIDE_AXIS) {
+        // Use hysteresis to avoid jitter on wavy meshes
+        if (math.abs(cache.separation - offset) < linear_slop) {
+            return;
+        }
+
+        cache.type = INVALID_AXIS;
+    }
+
+    if (offset < -linear_slop) {
+        // Cull back side collision. Cache offset to add hysteresis.
+        cache.type = BACKSIDE_AXIS;
+        cache.separation = offset;
+        return;
+    }
+
+    vec.vec3 triangle_points[] = { v1, v2, v3 };
+    vec.vec3 triangle_edges[] = { v2 - v1, v3 - v2, v1 - v3 };
+
+    TriangleData triangle = {
+        .v1 = v1,
+        .v2 = v2,
+        .v3 = v3,
+        .e1 = triangle_edges[0],
+        .e2 = triangle_edges[1],
+        .e3 = triangle_edges[2],
+        .plane = triangle_plane,
+    };
+
+    const HullHalfEdge *edges = get_hull_edges(hull_b);
+    const Plane *hull_planes = get_hull_planes(hull_b);
+    const vec.vec3 *hull_points = get_hull_points(hull_b);
+
+    float speculative_distance = enable_speculative ? SPECULATIVE_DISTANCE : MESH_REST_OFFSET;
+    cache.hit = 1;
+
+    // Attempt to use the cache to speed up collision
+    switch (cache.type) {
+        case FACE_AXIS_A: {
+            assert(cache.index_a == 0);
+
+            int vertex_index = find_hull_support_vertex(hull_b, -triangle_plane.normal);
+            vec.vec3 support = hull_points[vertex_index];
+            float separation = plane_separation(triangle_plane, support);
+            if (separation > speculative_distance) {
+                // Cache hit, shapes are separated
+                return;
+            }
+
+            SeparatingAxis face_query;
+            face_query.normal = triangle_plane.normal;
+            face_query.separation = separation;
+            face_query.index_a = cache.index_a;
+            face_query.index_b = vertex_index;
+            face_query.type = FACE_AXIS_A;
+
+            // Read cache but don't modify it
+            SATCache local_cache = *cache;
+            float clipped_separation =
+                collide_triangle_face(manifold, capacity, &triangle, hull_b, face_query, &local_cache, enable_speculative);
+
+            if (manifold.point_count > 0 && math.abs(cache.separation - clipped_separation) < linear_slop) {
+                // Cache hit, contact points generated
+                return;
+            }
+
+            // Invalidate cache and fall through
+            manifold.point_count = 0;
+            *cache = (SATCache){0};
+        }
+        break;
+
+        case FACE_AXIS_B: {
+            assert(cache.index_b < hull_b.face_count);
+
+            Plane plane = hull_planes[cache.index_b];
+
+            // Get triangle support point
+            int vertex_index = 0;
+            float distance = -(v1 @ plane.normal);
+            for (int i = 1; i < 3; ++i) {
+                float d = -(triangle_points[i] @ plane.normal);
+                if (d > distance) {
+                    distance = d;
+                    vertex_index = i;
+                }
+            }
+
+            vec.vec3 support = triangle_points[vertex_index];
+
+            // Separation of triangle support point with hull plane
+            float separation = plane_separation(plane, support);
+            if (separation > speculative_distance) {
+                // Cache hit, shapes are separated
+                return;
+            }
+
+            // Note: it is possible for a hull face to lean into an edge direction while mainting
+            // a valid cache. But this has never been observed.
+
+            // Deep overlap may lead to an invalid cache
+            // todo confirm
+            bool is_deep = separation < -2.0f * linear_slop;
+
+            // Don't persist deep cache or allow separation to change too much
+            if (is_deep == false) {
+                //  Try to rebuild contact from last features
+                SeparatingAxis face_query;
+                face_query.normal = -plane.normal;
+                face_query.separation = separation;
+                face_query.index_a = vertex_index;
+                face_query.index_b = cache.index_b;
+                face_query.type = FACE_AXIS_B;
+
+                // Read cache but don't modify it
+                SATCache local_cache = *cache;
+                float clipped_separation =
+                    collide_hull_face(manifold, capacity, &triangle, hull_b, face_query, &local_cache, enable_speculative);
+
+                // Cache reuse is only successful if it creates contact points and the clipped separation didn't change much.
+                if (manifold.point_count > 0 && math.abs(cache.separation - clipped_separation) < linear_slop) {
+                    // Cache hit, contact points generated
+                    return;
+                }
+            }
+
+            // Invalidate cache and fall through
+            manifold.point_count = 0;
+            *cache = (SATCache){0};
+        }
+        break;
+
+        case EDGE_PAIR_AXIS: {
+            assert(cache.index_a < 3);
+            int index_a = cache.index_a;
+
+            vec.vec3 tri_point = triangle_points[index_a];
+            vec.vec3 tri_edge = triangle_edges[index_a];
+
+            assert(cache.index_b < hull_b.edge_count - 1);
+            int index_b = cache.index_b;
+
+            const HullHalfEdge *edge2 = edges + index_b;
+            const HullHalfEdge *twin2 = edges + index_b + 1;
+            assert(edge2.twin == index_b + 1 && twin2.twin == index_b);
+
+            vec.vec3 hull_point = hull_points[edge2.origin];
+            vec.vec3 hull_edge = hull_points[twin2.origin] - hull_point;
+            vec.vec3 hull_normal1 = hull_planes[edge2.face].normal;
+            vec.vec3 hull_normal2 = hull_planes[twin2.face].normal;
+
+            // Confirm the edge pair is still a Minkowski face.
+            // See "Collision Detection of Convex Polyhedra Based on Duality Transformation"
+            // Simplified for triangle versus hull.
+            float cab = hull_normal1 @ tri_edge;
+            float dab = hull_normal2 @ tri_edge;
+            float bcd = triangle_plane.normal @ hull_edge;
+
+            if (cab * dab < 0.0f && cab * bcd > 0.0f) {
+                float squared_tolerance = 0.005f * 0.005f;
+
+                // Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+                if (math.max(cab * cab, dab * dab) >= squared_tolerance * vec.length_sq(tri_edge)) {
+                    // Similar to hull vs hull (its edge query)
+                    // dot(hull_normal1 + t * (hull_normal2 - hull_normal1), tri_edge) = 0
+                    // Normal points out of hull by construction.
+                    float t = cab / (cab - dab);
+                    vec.vec3 axis = vec.mix(hull_normal1, hull_normal2, t);
+                    VALIDATE(vec.length_sq(axis) > 1000.0f * FLT_MIN);
+                    axis = vec.normalize(axis);
+                    float separation = axis @ (tri_point - hull_point);
+                    if (separation > speculative_distance) {
+                        // Cache hit, shapes are separated
+                        return;
+                    }
+
+                    if (math.abs(cache.separation - separation) < linear_slop) {
+                        // Try to rebuild contact from last features
+                        // Flip normal to point from triangle to hull
+                        SeparatingAxis edge_query;
+                        edge_query.normal = -axis;
+                        edge_query.index_a = index_a;
+                        edge_query.index_b = index_b;
+                        edge_query.separation = separation;
+                        edge_query.type = EDGE_PAIR_AXIS;
+
+                        // Read cache but don't modify it
+                        SATCache local_cache = *cache;
+                        collide_triangle_and_hull_edges(manifold, capacity, tri_point, tri_edge, hull_b, edge_query, &local_cache);
+
+                        if (manifold.point_count > 0) {
+                            // Cache hit, contact point generated
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Invalidate cache and fall through
+            *cache = (SATCache){0};
+        }
+        break;
+
+            // This case is for testing
+        case MANUAL_FACE_AXIS_A: {
+            SeparatingAxis query = query_triangle_face(&triangle, hull_b);
+            collide_triangle_face(manifold, capacity, &triangle, hull_b, query, cache, enable_speculative);
+            return;
+        }
+
+            // This case is for testing
+        case MANUAL_FACE_AXIS_B: {
+            SeparatingAxis query = query_hull_face(&triangle, hull_b);
+            collide_hull_face(manifold, capacity, &triangle, hull_b, query, cache, enable_speculative);
+            return;
+        }
+
+            // This case is for testing
+        case MANUAL_EDGE_PAIR_AXIS: {
+            SeparatingAxis query = query_triangle_and_hull_edges(&triangle, hull_b);
+            if (query.index_a != NULL_INDEX) {
+                vec.vec3 triangle_point = triangle_points[query.index_a];
+                vec.vec3 triangle_edge = triangle_edges[query.index_a];
+                collide_triangle_and_hull_edges(manifold, capacity, triangle_point, triangle_edge, hull_b, query, cache);
+            }
+            return;
+        }
+
+        default:
+            assert(cache.type == INVALID_AXIS);
+            break;
+    }
+
+    // Cache miss
+    cache.hit = 0;
+
+    // Find axis of minimum penetration
+    SeparatingAxis face_query_a = query_triangle_face(&triangle, hull_b);
+    if (face_query_a.separation > speculative_distance) {
+        // Separating axis found
+        cache.separation = face_query_a.separation;
+        cache.type = FACE_AXIS_A;
+        cache.index_a = (uint8_t)face_query_a.index_a;
+        cache.index_b = (uint8_t)face_query_a.index_b;
+        return;
+    }
+
+    SeparatingAxis face_query_b = query_hull_face(&triangle, hull_b);
+    if (face_query_b.separation > speculative_distance) {
+        // Separating axis found
+        cache.separation = face_query_b.separation;
+        cache.type = FACE_AXIS_B;
+        cache.index_a = (uint8_t)face_query_b.index_a;
+        cache.index_b = (uint8_t)face_query_b.index_b;
+        return;
+    }
+
+    SeparatingAxis edge_query = query_triangle_and_hull_edges(&triangle, hull_b);
+    if (edge_query.separation > speculative_distance) {
+        // Separating axis found
+        cache.separation = edge_query.separation;
+        cache.type = EDGE_PAIR_AXIS;
+        cache.index_a = (uint8_t)edge_query.index_a;
+        cache.index_b = (uint8_t)edge_query.index_b;
+        return;
+    }
+
+    float clip_separation;
+
+    // Don't admit a hull face significantly opposed to the triangle face.
+    // Need a tolerance to avoid ghost collisions.
+    bool pushing_down = face_query_b.normal @ triangle_plane.normal < -0.25f;
+    if (face_query_b.separation >= face_query_a.separation && pushing_down == false) {
+        clip_separation = collide_hull_face(manifold, capacity, &triangle, hull_b, face_query_b, cache, enable_speculative);
+    } else {
+        clip_separation = collide_triangle_face(manifold, capacity, &triangle, hull_b, face_query_a, cache, enable_speculative);
+    }
+
+    // Does an edge axis exist?
+    if (edge_query.index_a != NULL_INDEX) {
+        // When axes are aligned the edge separation can be garbage.
+        // If a face axis has positive separation there may be no points.
+        float max_face_separation = math.max(face_query_a.separation, face_query_b.separation);
+
+        // The edge axis can win if the hull face axis is significantly aligned with the edge axis.
+        bool crosses_edge = false;
+        if (manifold.point_count >= 1 && manifold.feature == FEATURE_HULL_FACE && edge_query.separation > clip_separation) {
+            vec.vec3 edge_axis = vec.normalize(triangle_edges[edge_query.index_a]);
+
+            // Is the angle less than ~84 degrees?
+            crosses_edge = math.abs(face_query_b.normal @ edge_axis) > CROSSING_TOLERANCE;
+        }
+
+        if ((manifold.point_count == 0 && edge_query.separation > max_face_separation) ||
+             (manifold.point_count == 1 && edge_query.separation > clip_separation + linear_slop) || crosses_edge) {
+            assert(0 <= edge_query.index_a && edge_query.index_a < 3);
+            vec.vec3 triangle_point = triangle_points[edge_query.index_a];
+            vec.vec3 triangle_edge = triangle_edges[edge_query.index_a];
+            manifold.point_count = 0;
+            collide_triangle_and_hull_edges(manifold, capacity, triangle_point, triangle_edge, hull_b, edge_query, cache);
+
+            if (crosses_edge && manifold.point_count == 0) {
+                collide_hull_face(manifold, capacity, &triangle, hull_b, face_query_b, cache, enable_speculative);
+            }
+        }
+    }
+
+    // Using the speculative distance means that sometimes there are no valid contact points from SAT.
+    // In this fall back to GJK. This is important to prevent tunneling in rare cases.
+    if (manifold.point_count == 0) {
+        vec.vec3 triangle_b[] = { v1, v2, v3 };
+        DistanceInput input = {0};
+        input.proxy_a = (ShapeProxy){
+            .points = triangle_b,
+            .count = 3,
+            .radius = 0.0f,
+        };
+        input.proxy_b = (ShapeProxy){ .points = hull_points, .count = hull_b.vertex_count, .radius = 0.0f };
+        input.transform = vec.transform_identity();
+        input.use_radii = false;
+
+        SimplexCache simplex_cache = {0};
+        DistanceOutput output = shape_distance(&input, &simplex_cache, NULL, 0);
+
+        if (0.0f < output.distance && output.distance <= speculative_distance) {
+            assert(0 < simplex_cache.count && simplex_cache.count <= 3);
+
+            manifold.point_count = 1;
+            manifold.feature = get_triangle_feature(&simplex_cache);
+            manifold.normal = output.normal;
+            manifold.points[0].point = output.point_b;
+            manifold.points[0].separation = output.distance;
+
+            // This feature pair not accurate but maybe it doesn't matter
+            manifold.points[0].pair = feature_pair_single;
+        }
+
+        // No way to cache this scenario
+        *cache = (SATCache){0};
+    }
+}
