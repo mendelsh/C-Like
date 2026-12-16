@@ -28,115 +28,115 @@
 // Blocks (Box3D's sizes), its tasks the step's batch's. The callback is a
 // thread.BlockFn: fn(start, end, worker, context), worker stable across
 // its calls from one task (an index into per-worker state, e.g.
-// world->taskContexts.data + workerIndex).
+// world->task_contexts.data + worker_index).
 struct ParallelForTask {
     thread.Blocks *shared;
-    int workerIndex;
+    int worker_index;
 };
 
-void reset_task_batch(StepContext *stepContext);
-void add_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context);
-void stage_deferred_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context);
+void reset_task_batch(StepContext *step_context);
+void add_task(StepContext *step_context, TaskType type, TaskCallback *fcn, void *context);
+void stage_deferred_task(StepContext *step_context, TaskType type, TaskCallback *fcn, void *context);
 
-// Divide [0, itemCount) into blocks and add up to world->workerCount tasks to the current
+// Divide [0, item_count) into blocks and add up to world->worker_count tasks to the current
 // batch. Each task loops, atomically claiming the next unclaimed block until the range is
-// drained. minRange is the minimum block size. Block size grows once itemCount exceeds
-// 32 * workerCount * minRange so block count stays bounded.
-void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
+// drained. min_range is the minimum block size. Block size grows once item_count exceeds
+// 32 * worker_count * min_range so block count stays bounded.
+void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int item_count, int min_range,
                          void *context);
 
 // --- (src/parallel_for.h ends) ---
 
-static void run_step_task(void *taskContext) {
-    StepTask *task = taskContext;
-    StepContext *stepContext = task.stepContext;
+static void run_step_task(void *task_context) {
+    StepTask *task = task_context;
+    StepContext *step_context = task.step_context;
 
     task.fcn(task.context);
 
-    int index = (int)(task - stepContext.stepTasks);
-    if (stepContext.tasks[index].deferred) {
-        if (atomic.add(&stepContext.treePending.value, -1) == 1 && stepContext.signalSemaphores) {
-            stepContext.treeSemaphore.release();
+    int index = (int)(task - step_context.step_tasks);
+    if (step_context.tasks[index].deferred) {
+        if (atomic.add(&step_context.tree_pending.value, -1) == 1 && step_context.signal_semaphores) {
+            step_context.tree_semaphore.release();
         }
     } else {
-        if (atomic.add(&stepContext.pendingCount.value, -1) == 1 && stepContext.signalSemaphores) {
-            stepContext.batchSemaphore.release();
+        if (atomic.add(&step_context.pending_count.value, -1) == 1 && step_context.signal_semaphores) {
+            step_context.batch_semaphore.release();
         }
     }
 }
 
-void reset_task_batch(StepContext *stepContext) {
-    stepContext.batchTaskBase = 1;
-    stepContext.batchTaskCount = 0;
-    stepContext.joinTree = false;
+void reset_task_batch(StepContext *step_context) {
+    step_context.batch_task_base = 1;
+    step_context.batch_task_count = 0;
+    step_context.join_tree = false;
 }
 
-void add_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context) {
-    int index = stepContext.batchTaskBase + stepContext.batchTaskCount;
+void add_task(StepContext *step_context, TaskType type, TaskCallback *fcn, void *context) {
+    int index = step_context.batch_task_base + step_context.batch_task_count;
     ASSERT(1 <= index && index < STEP_TASK_CAPACITY);
 
-    StepTask *stepTask = stepContext.stepTasks + index;
-    stepTask.fcn = fcn;
-    stepTask.context = context;
-    stepTask.stepContext = stepContext;
+    StepTask *step_task = step_context.step_tasks + index;
+    step_task.fcn = fcn;
+    step_task.context = context;
+    step_task.step_context = step_context;
 
-    stepContext.tasks[index] = (Task){
+    step_context.tasks[index] = (Task){
         .fcn = run_step_task,
-        .context = stepTask,
+        .context = step_task,
         .type = type,
         .deferred = false,
     };
 
-    stepContext.batchTaskCount += 1;
-    stepContext.taskCount += 1;
+    step_context.batch_task_count += 1;
+    step_context.task_count += 1;
 }
 
-void stage_deferred_task(StepContext *stepContext, TaskType type, TaskCallback *fcn, void *context) {
-    ASSERT(stepContext.treeStaged == false);
+void stage_deferred_task(StepContext *step_context, TaskType type, TaskCallback *fcn, void *context) {
+    ASSERT(step_context.tree_staged == false);
 
-    StepTask *stepTask = stepContext.stepTasks + 0;
-    stepTask.fcn = fcn;
-    stepTask.context = context;
-    stepTask.stepContext = stepContext;
+    StepTask *step_task = step_context.step_tasks + 0;
+    step_task.fcn = fcn;
+    step_task.context = context;
+    step_task.step_context = step_context;
 
-    stepContext.tasks[0] = (Task){
+    step_context.tasks[0] = (Task){
         .fcn = run_step_task,
-        .context = stepTask,
+        .context = step_task,
         .type = type,
         .deferred = true,
     };
 
-    stepContext.treeStaged = true;
-    stepContext.taskCount += 1;
-    atomic.store(&stepContext.treePending.value, 1);
+    step_context.tree_staged = true;
+    step_context.task_count += 1;
+    atomic.store(&step_context.tree_pending.value, 1);
 }
 
-static void parallel_for_trampoline(void *taskContext) {
-    ParallelForTask *task = (ParallelForTask *)taskContext;
-    task.shared.work(task.workerIndex);
+static void parallel_for_trampoline(void *task_context) {
+    ParallelForTask *task = (ParallelForTask *)task_context;
+    task.shared.work(task.worker_index);
 }
 
-void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
+void stage_parallel_for(WorldData *world, TaskType type, thread.BlockFn *callback, int item_count, int min_range,
                          void *context) {
-    if (itemCount <= 0) {
+    if (item_count <= 0) {
         return;
     }
 
-    int workerCount = world.workerCount;
-    ASSERT(0 < workerCount && workerCount <= MAX_WORKERS);
+    int worker_count = world.worker_count;
+    ASSERT(0 < worker_count && worker_count <= MAX_WORKERS);
 
-    // Blocks of minRange, up to 32 a worker; larger past that (std/thread's
+    // Blocks of min_range, up to 32 a worker; larger past that (std/thread's
     // Blocks: Box3D's sizes)
-    StepContext *stepContext = world.stepContext;
-    thread.Blocks *shared = &stepContext.parallelFor;
-    *shared = thread.blocks(itemCount, minRange, workerCount, callback, context);
+    StepContext *step_context = world.step_context;
+    thread.Blocks *shared = &step_context.parallel_for;
+    *shared = thread.blocks(item_count, min_range, worker_count, callback, context);
 
     // No point enqueueing more tasks than blocks.
-    int taskCount = shared.tasks();
-    for (int i = 0; i < taskCount; ++i) {
-        ParallelForTask *task = stepContext.parallelForTasks + i;
+    int task_count = shared.tasks();
+    for (int i = 0; i < task_count; ++i) {
+        ParallelForTask *task = step_context.parallel_for_tasks + i;
         task.shared = shared;
-        task.workerIndex = i;
-        add_task(stepContext, type, parallel_for_trampoline, task);
+        task.worker_index = i;
+        add_task(step_context, type, parallel_for_trampoline, task);
     }
 }

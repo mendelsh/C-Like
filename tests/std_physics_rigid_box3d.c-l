@@ -78,7 +78,7 @@ void run(const char *name, Scene *s, int steps, void (*edit)(Scene *s, int frame
         s.world.step(1 / 60.0f, 4);
         rigid.ContactEvents ce = s.world.contact_events();
         rigid.SensorEvents se = s.world.sensor_events();
-        int counts[5] = {ce.beginCount, ce.endCount, ce.hitCount, se.beginCount, se.endCount};
+        int counts[5] = {ce.begin_count, ce.end_count, ce.hit_count, se.begin_count, se.end_count};
         s.events = fnv(s.events, counts, sizeof counts);
         if (f % 50 == 0) printf(" %016llx", (unsigned long long)state(s));
     }
@@ -99,7 +99,7 @@ vec.quat turn(random.Rand *rnd) {
 // a sensor box over the mesh.
 void grounds(Scene *s, collision.HullData *rock) {
     rigid.ShapeDef sd = rigid.default_shape_def();
-    sd.enableContactEvents = true;
+    sd.enable_contact_events = true;
 
     // the mesh: 13 x 13 points, 2 apart, heights from a pattern
     enum { N = 13 };
@@ -145,11 +145,11 @@ void grounds(Scene *s, collision.HullData *rock) {
 
     // the compound: two capsules, a rock, a sphere
     collision.CompoundCapsuleDef caps[2] = {
-        {{{-2, 0.3f, 0}, {2, 0.3f, 0}, 0.3f}, rigid.default_shape_def().baseMaterial},
-        {{{0, 0.3f, -2}, {0, 0.3f, 2}, 0.3f}, rigid.default_shape_def().baseMaterial},
+        {{{-2, 0.3f, 0}, {2, 0.3f, 0}, 0.3f}, rigid.default_shape_def().base_material},
+        {{{0, 0.3f, -2}, {0, 0.3f, 2}, 0.3f}, rigid.default_shape_def().base_material},
     };
-    collision.CompoundHullDef hulls[1] = {{rock, at(3, 0.5f, 3), rigid.default_shape_def().baseMaterial}};
-    collision.CompoundSphereDef balls[1] = {{{{-3, 0.5f, -3}, 0.6f}, rigid.default_shape_def().baseMaterial}};
+    collision.CompoundHullDef hulls[1] = {{rock, at(3, 0.5f, 3), rigid.default_shape_def().base_material}};
+    collision.CompoundSphereDef balls[1] = {{{{-3, 0.5f, -3}, 0.6f}, rigid.default_shape_def().base_material}};
     collision.CompoundDef cd = {0};
     cd.capsules = caps;
     cd.capsule_count = 2;
@@ -163,8 +163,8 @@ void grounds(Scene *s, collision.HullData *rock) {
 
     // a sensor over the mesh
     rigid.ShapeDef sensor = rigid.default_shape_def();
-    sensor.isSensor = true;
-    sensor.enableSensorEvents = true;
+    sensor.is_sensor = true;
+    sensor.enable_sensor_events = true;
     rigid.Body eye = add_body(s, rigid.STATIC_BODY, (vec.vec3){0, 1.5f, 0}, vec.quat_identity());
     collision.BoxHull box = collision.make_box_hull(4, 1, 4);
     rigid.create_hull_shape(eye, &sensor, &box.base);
@@ -174,18 +174,18 @@ void grounds(Scene *s, collision.HullData *rock) {
 // points), boxes.
 void shapes(Scene *s, random.Rand *rnd, collision.HullData *rock) {
     rigid.ShapeDef sd = rigid.default_shape_def();
-    sd.enableSensorEvents = true;
-    sd.enableContactEvents = true;
-    sd.enableHitEvents = true;
+    sd.enable_sensor_events = true;
+    sd.enable_contact_events = true;
+    sd.enable_hit_events = true;
     collision.BoxHull box = collision.make_box_hull(0.3f, 0.2f, 0.4f);
     float r[6];
     for (int i = 0; i < 180; i++) {
         for (int k = 0; k < 6; k++) r[k] = rnd.f32();
         float x = (i % 3 == 0) ? r[0] * 20 - 10 : (i % 3 == 1) ? 16 + r[0] * 14 : -20 + r[0] * 8 - 4;
         rigid.Body b = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){x, 3 + (float)i * 0.2f, r[1] * 12 - 6}, turn(rnd));
-        sd.baseMaterial.friction = 0.3f + r[2] * 0.5f;
-        sd.baseMaterial.restitution = r[3] * 0.3f;
-        sd.baseMaterial.rolling_resistance = (i % 5 == 0) ? 0.1f : 0;
+        sd.base_material.friction = 0.3f + r[2] * 0.5f;
+        sd.base_material.restitution = r[3] * 0.3f;
+        sd.base_material.rolling_resistance = (i % 5 == 0) ? 0.1f : 0;
         switch (i % 4) {
         case 0: {
             collision.Sphere ball = {{0, 0, 0}, 0.2f + r[4] * 0.3f};
@@ -226,28 +226,28 @@ void joints(Scene *s) {
             vec.transform fa = i == 0 ? at(0.5f, 0, z) : at(0.5f, 0, 0);
             if (kind == 0) {
                 rigid.RevoluteJointDef jd = rigid.default_revolute_joint_def();
-                jd.base.bodyIdA = prev;
-                jd.base.bodyIdB = b;
-                jd.base.localFrameA = fa;
-                jd.base.localFrameB = at(-0.5f, 0, 0);
-                jd.enableSpring = i % 3 == 0;
+                jd.base.body_id_a = prev;
+                jd.base.body_id_b = b;
+                jd.base.local_frame_a = fa;
+                jd.base.local_frame_b = at(-0.5f, 0, 0);
+                jd.enable_spring = i % 3 == 0;
                 jd.hertz = 2;
-                jd.dampingRatio = 0.3f;
-                jd.enableLimit = i % 4 == 1;
-                jd.lowerAngle = -0.5f;
-                jd.upperAngle = 0.7f;
+                jd.damping_ratio = 0.3f;
+                jd.enable_limit = i % 4 == 1;
+                jd.lower_angle = -0.5f;
+                jd.upper_angle = 0.7f;
                 rigid.create_revolute_joint(s.world, &jd);
             } else {
                 rigid.SphericalJointDef jd = rigid.default_spherical_joint_def();
-                jd.base.bodyIdA = prev;
-                jd.base.bodyIdB = b;
-                jd.base.localFrameA = fa;
-                jd.base.localFrameB = at(-0.5f, 0, 0);
-                jd.enableConeLimit = i % 2 == 0;
-                jd.coneAngle = 0.6f;
-                jd.enableTwistLimit = i % 3 == 0;
-                jd.lowerTwistAngle = -0.4f;
-                jd.upperTwistAngle = 0.4f;
+                jd.base.body_id_a = prev;
+                jd.base.body_id_b = b;
+                jd.base.local_frame_a = fa;
+                jd.base.local_frame_b = at(-0.5f, 0, 0);
+                jd.enable_cone_limit = i % 2 == 0;
+                jd.cone_angle = 0.6f;
+                jd.enable_twist_limit = i % 3 == 0;
+                jd.lower_twist_angle = -0.4f;
+                jd.upper_twist_angle = 0.4f;
                 rigid.create_spherical_joint(s.world, &jd);
             }
             prev = b;
@@ -264,28 +264,28 @@ void joints(Scene *s) {
     rigid.create_hull_shape(w1, &sd, &block.base);
     rigid.create_hull_shape(w2, &sd, &block.base);
     rigid.WeldJointDef wd = rigid.default_weld_joint_def();
-    wd.base.bodyIdA = w1;
-    wd.base.bodyIdB = w2;
-    wd.base.localFrameA = at(0.5f, 0.3f, 0);
-    wd.base.localFrameB = at(-0.5f, -0.3f, 0);
-    wd.linearHertz = 5;
-    wd.angularHertz = 3;
+    wd.base.body_id_a = w1;
+    wd.base.body_id_b = w2;
+    wd.base.local_frame_a = at(0.5f, 0.3f, 0);
+    wd.base.local_frame_b = at(-0.5f, -0.3f, 0);
+    wd.linear_hertz = 5;
+    wd.angular_hertz = 3;
     rigid.create_weld_joint(s.world, &wd);
 
     // a slider on the floor: limit and motor
     rigid.Body slider = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){-12, 0.5f, 4}, vec.quat_identity());
     rigid.create_hull_shape(slider, &sd, &block.base);
     rigid.PrismaticJointDef pd = rigid.default_prismatic_joint_def();
-    pd.base.bodyIdA = floor;
-    pd.base.bodyIdB = slider;
-    pd.base.localFrameA = at(-12, 1, 4);
-    pd.base.localFrameB = at(0, 0, 0);
-    pd.enableLimit = true;
-    pd.lowerTranslation = -2;
-    pd.upperTranslation = 3;
-    pd.enableMotor = true;
-    pd.maxMotorForce = 50;
-    pd.motorSpeed = 1.5f;
+    pd.base.body_id_a = floor;
+    pd.base.body_id_b = slider;
+    pd.base.local_frame_a = at(-12, 1, 4);
+    pd.base.local_frame_b = at(0, 0, 0);
+    pd.enable_limit = true;
+    pd.lower_translation = -2;
+    pd.upper_translation = 3;
+    pd.enable_motor = true;
+    pd.max_motor_force = 50;
+    pd.motor_speed = 1.5f;
     rigid.create_prismatic_joint(s.world, &pd);
 
     // a cart: a chassis and four wheels on wheel joints, driven
@@ -298,16 +298,16 @@ void joints(Scene *s) {
         collision.Sphere ball = {{0, 0, 0}, 0.35f};
         rigid.create_sphere_shape(wheel, &sd, &ball);
         rigid.WheelJointDef jd = rigid.default_wheel_joint_def();
-        jd.base.bodyIdA = chassis;
-        jd.base.bodyIdB = wheel;
-        jd.base.localFrameA = at(x, -0.5f, z);
-        jd.base.localFrameB = at(0, 0, 0);
-        jd.enableSuspensionSpring = true;
-        jd.suspensionHertz = 4;
-        jd.suspensionDampingRatio = 0.7f;
-        jd.enableSpinMotor = true;
-        jd.maxSpinTorque = 20;
-        jd.spinSpeed = 3;
+        jd.base.body_id_a = chassis;
+        jd.base.body_id_b = wheel;
+        jd.base.local_frame_a = at(x, -0.5f, z);
+        jd.base.local_frame_b = at(0, 0, 0);
+        jd.enable_suspension_spring = true;
+        jd.suspension_hertz = 4;
+        jd.suspension_damping_ratio = 0.7f;
+        jd.enable_spin_motor = true;
+        jd.max_spin_torque = 20;
+        jd.spin_speed = 3;
         rigid.create_wheel_joint(s.world, &jd);
     }
 
@@ -315,33 +315,33 @@ void joints(Scene *s) {
     rigid.Body bob = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){-3, 15, 0}, vec.quat_identity());
     rigid.create_hull_shape(bob, &sd, &block.base);
     rigid.DistanceJointDef dd = rigid.default_distance_joint_def();
-    dd.base.bodyIdA = anchor;
-    dd.base.bodyIdB = bob;
-    dd.base.localFrameA = at(-3, 0, 0);
-    dd.base.localFrameB = at(0, 0.5f, 0);
+    dd.base.body_id_a = anchor;
+    dd.base.body_id_b = bob;
+    dd.base.local_frame_a = at(-3, 0, 0);
+    dd.base.local_frame_b = at(0, 0.5f, 0);
     dd.length = 4;
-    dd.enableSpring = true;
+    dd.enable_spring = true;
     dd.hertz = 1.5f;
-    dd.dampingRatio = 0.1f;
-    dd.enableLimit = true;
-    dd.minLength = 2;
-    dd.maxLength = 6;
+    dd.damping_ratio = 0.1f;
+    dd.enable_limit = true;
+    dd.min_length = 2;
+    dd.max_length = 6;
     rigid.create_distance_joint(s.world, &dd);
 
     // a motor joint pulling a box toward a place above the floor
     rigid.Body pulled = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){4, 1, -6}, vec.quat_identity());
     rigid.create_hull_shape(pulled, &sd, &block.base);
     rigid.MotorJointDef md = rigid.default_motor_joint_def();
-    md.base.bodyIdA = floor;
-    md.base.bodyIdB = pulled;
-    md.base.localFrameA = at(6, 3, -6);
-    md.base.localFrameB = at(0, 0, 0);
-    md.linearHertz = 2;
-    md.linearDampingRatio = 0.5f;
-    md.maxSpringForce = 100;
-    md.angularHertz = 2;
-    md.angularDampingRatio = 0.5f;
-    md.maxSpringTorque = 50;
+    md.base.body_id_a = floor;
+    md.base.body_id_b = pulled;
+    md.base.local_frame_a = at(6, 3, -6);
+    md.base.local_frame_b = at(0, 0, 0);
+    md.linear_hertz = 2;
+    md.linear_damping_ratio = 0.5f;
+    md.max_spring_force = 100;
+    md.angular_hertz = 2;
+    md.angular_damping_ratio = 0.5f;
+    md.max_spring_torque = 50;
     rigid.create_motor_joint(s.world, &md);
 
     // a box held to a plane (motion lock), one kept upright (parallel),
@@ -349,25 +349,25 @@ void joints(Scene *s) {
     rigid.Body locked = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){-4, 6, -6}, vec.quat_normalize((vec.quat){0.2f, 0.1f, 0, 1}));
     rigid.create_hull_shape(locked, &sd, &block.base);
     rigid.MotionLockJointDef ld = rigid.default_motion_lock_joint_def();
-    ld.base.bodyIdA = floor;
-    ld.base.bodyIdB = locked;
-    ld.base.localFrameA = at(-4, 6.5f, -6);
-    ld.base.localFrameB = at(0, 0, 0);
-    ld.lockLinearZ = true;
-    ld.lockAngularXY = true;
+    ld.base.body_id_a = floor;
+    ld.base.body_id_b = locked;
+    ld.base.local_frame_a = at(-4, 6.5f, -6);
+    ld.base.local_frame_b = at(0, 0, 0);
+    ld.lock_linear_z = true;
+    ld.lock_angular_xy = true;
     rigid.create_motion_lock_joint(s.world, &ld);
 
     rigid.Body upright = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){-6, 4, -8}, vec.quat_identity());
     collision.Capsule pole = {{0, -0.8f, 0}, {0, 0.8f, 0}, 0.2f};
     rigid.create_capsule_shape(upright, &sd, &pole);
     rigid.ParallelJointDef qd = rigid.default_parallel_joint_def();
-    qd.base.bodyIdA = floor;
-    qd.base.bodyIdB = upright;
-    qd.base.localFrameA = at(-6, 4.5f, -8);
-    qd.base.localFrameB = at(0, 0, 0);
+    qd.base.body_id_a = floor;
+    qd.base.body_id_b = upright;
+    qd.base.local_frame_a = at(-6, 4.5f, -8);
+    qd.base.local_frame_b = at(0, 0, 0);
     qd.hertz = 3;
-    qd.dampingRatio = 0.5f;
-    qd.maxTorque = 30;
+    qd.damping_ratio = 0.5f;
+    qd.max_torque = 30;
     rigid.create_parallel_joint(s.world, &qd);
 
     rigid.Body f1 = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){10, 4, -2}, vec.quat_identity());
@@ -375,8 +375,8 @@ void joints(Scene *s) {
     rigid.create_hull_shape(f1, &sd, &block.base);
     rigid.create_hull_shape(f2, &sd, &block.base);
     rigid.FilterJointDef fd = rigid.default_filter_joint_def();
-    fd.base.bodyIdA = f1;
-    fd.base.bodyIdB = f2;
+    fd.base.body_id_a = f1;
+    fd.base.body_id_b = f2;
     rigid.create_filter_joint(s.world, &fd);
 }
 
@@ -392,7 +392,7 @@ Edits ed;
 
 void edits(Scene *s) {
     rigid.ShapeDef sd = rigid.default_shape_def();
-    sd.enableContactEvents = true;
+    sd.enable_contact_events = true;
     rigid.Body floor = add_body(s, rigid.STATIC_BODY, (vec.vec3){0, -0.5f, 0}, vec.quat_identity());
     collision.BoxHull slab = collision.make_box_hull(30, 0.5f, 30);
     rigid.create_hull_shape(floor, &sd, &slab.base);
@@ -413,17 +413,17 @@ void edits(Scene *s) {
     // revolute joints along the bottom row, a weld on the next
     for (int k = 0; k < 6; k++) {
         rigid.RevoluteJointDef jd = rigid.default_revolute_joint_def();
-        jd.base.bodyIdA = ed.body[k];
-        jd.base.bodyIdB = ed.body[k + 1];
-        jd.base.localFrameA = at(0.6f, 0.4f, 0);
-        jd.base.localFrameB = at(-0.6f, 0.4f, 0);
+        jd.base.body_id_a = ed.body[k];
+        jd.base.body_id_b = ed.body[k + 1];
+        jd.base.local_frame_a = at(0.6f, 0.4f, 0);
+        jd.base.local_frame_b = at(-0.6f, 0.4f, 0);
         ed.joint[k] = rigid.create_revolute_joint(s.world, &jd);
     }
     rigid.WeldJointDef wd = rigid.default_weld_joint_def();
-    wd.base.bodyIdA = ed.body[9];
-    wd.base.bodyIdB = ed.body[10];
-    wd.base.localFrameA = at(0.6f, 0, 0);
-    wd.base.localFrameB = at(-0.6f, 0, 0);
+    wd.base.body_id_a = ed.body[9];
+    wd.base.body_id_b = ed.body[10];
+    wd.base.local_frame_a = at(0.6f, 0, 0);
+    wd.base.local_frame_b = at(-0.6f, 0, 0);
     ed.joint[6] = rigid.create_weld_joint(s.world, &wd);
 
     // a tire under a chassis, a pogo stick, a mover
@@ -432,41 +432,41 @@ void edits(Scene *s) {
     rigid.create_hull_shape(chassis, &sd, &body.base);
     for (int k = 0; k < 2; k++) {
         rigid.TireJointDef td = rigid.default_tire_joint_def();
-        td.base.bodyIdA = chassis;
-        td.base.bodyIdB = floor;
-        td.base.localFrameA = at(k ? 0.8f : -0.8f, -0.2f, 0);
-        td.base.localFrameB = at(0, 0, 0);
+        td.base.body_id_a = chassis;
+        td.base.body_id_b = floor;
+        td.base.local_frame_a = at(k ? 0.8f : -0.8f, -0.2f, 0);
+        td.base.local_frame_b = at(0, 0, 0);
         td.normal = (vec.vec3){0, 1, 0};
         td.radius = 0.4f;
-        td.halfWidth = 0.15f;
-        td.maxSuspensionLength = 0.6f;
-        td.restLength = 0.4f;
-        td.suspensionHertz = 4;
-        td.suspensionDampingRatio = 0.7f;
+        td.half_width = 0.15f;
+        td.max_suspension_length = 0.6f;
+        td.rest_length = 0.4f;
+        td.suspension_hertz = 4;
+        td.suspension_damping_ratio = 0.7f;
         rigid.create_tire_joint(s.world, &td);
     }
     rigid.Body stick = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){-8, 2, -4}, vec.quat_identity());
     collision.Capsule pole = {{0, -0.5f, 0}, {0, 0.5f, 0}, 0.15f};
     rigid.create_capsule_shape(stick, &sd, &pole);
     rigid.PogoJointDef pd = rigid.default_pogo_joint_def();
-    pd.base.bodyIdA = stick;
-    pd.base.bodyIdB = floor;
-    pd.base.localFrameA = at(0, -0.6f, 0);
-    pd.base.localFrameB = at(-8, 0, -4);
+    pd.base.body_id_a = stick;
+    pd.base.body_id_b = floor;
+    pd.base.local_frame_a = at(0, -0.6f, 0);
+    pd.base.local_frame_b = at(-8, 0, -4);
     pd.normal = (vec.vec3){0, 1, 0};
-    pd.restLength = 0.8f;
+    pd.rest_length = 0.8f;
     pd.hertz = 3;
-    pd.dampingRatio = 0.4f;
-    pd.maxTensionForce = 500;
-    pd.maxCompressionForce = 500;
+    pd.damping_ratio = 0.4f;
+    pd.max_tension_force = 500;
+    pd.max_compression_force = 500;
     rigid.create_pogo_joint(s.world, &pd);
     rigid.Body slid = add_body(s, rigid.DYNAMIC_BODY, (vec.vec3){0, 0.4f, 6}, vec.quat_identity());
     rigid.create_hull_shape(slid, &sd, &block.base);
     rigid.MoverJointDef md = rigid.default_mover_joint_def();
-    md.base.bodyIdA = floor;
-    md.base.bodyIdB = slid;
-    md.linearVelocity = (vec.vec3){1.5f, 0, 0};
-    md.maxForce = 80;
+    md.base.body_id_a = floor;
+    md.base.body_id_b = slid;
+    md.linear_velocity = (vec.vec3){1.5f, 0, 0};
+    md.max_force = 80;
     rigid.create_mover_joint(s.world, &md);
 }
 
@@ -503,7 +503,7 @@ void edit(Scene *s, int f) {
     case 210: {
         ed.shape[17].set_friction(0.05f);
         rigid.Filter filter = rigid.default_shape_def().filter;
-        filter.categoryBits = 2;
+        filter.category_bits = 2;
         ed.shape[18].set_filter(filter, true);
         ed.joint[4].set_collide_connected(true);
         break;
@@ -513,7 +513,7 @@ void edit(Scene *s, int f) {
         ex.position = (vec.vec3){0, 0, 0};
         ex.radius = 5;
         ex.falloff = 2;
-        ex.impulsePerArea = 3;
+        ex.impulse_per_area = 3;
         s.world.explode(&ex);
         break;
     }

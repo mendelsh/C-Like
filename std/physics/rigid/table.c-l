@@ -145,21 +145,21 @@ static void add_key_have_capacity(HashSet *set, uint64_t key, uint32_t hash) {
 }
 
 static void grow_table(HashSet *set) {
-    uint32_t oldCount = set.count;
-    (void)oldCount;
+    uint32_t old_count = set.count;
+    (void)old_count;
 
-    uint32_t oldCapacity = set.capacity;
-    SetItem *oldItems = set.items;
+    uint32_t old_capacity = set.capacity;
+    SetItem *old_items = set.items;
 
     set.count = 0;
     // Capacity must be a power of 2
-    set.capacity = 2 * oldCapacity;
+    set.capacity = 2 * old_capacity;
     set.items = (SetItem *)counted.alloc_bytes(set.capacity * sizeof(SetItem));
     memset(set.items, 0, set.capacity * sizeof(SetItem));
 
     // Transfer items into new array
-    for (uint32_t i = 0; i < oldCapacity; ++i) {
-        SetItem *item = oldItems + i;
+    for (uint32_t i = 0; i < old_capacity; ++i) {
+        SetItem *item = old_items + i;
         if (item.hash == 0) {
             // this item was empty
             continue;
@@ -168,9 +168,9 @@ static void grow_table(HashSet *set) {
         add_key_have_capacity(set, item.key, item.hash);
     }
 
-    ASSERT(set.count == oldCount);
+    ASSERT(set.count == old_count);
 
-    counted.free_bytes(oldItems, oldCapacity * sizeof(SetItem));
+    counted.free_bytes(old_items, old_capacity * sizeof(SetItem));
 }
 
 bool contains_key(const HashSet *set, uint64_t key) {

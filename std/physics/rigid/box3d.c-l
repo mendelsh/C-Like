@@ -35,7 +35,7 @@
 World create_world(const WorldDef *def);
 
 /// Destroy a world
-void destroy(World worldId);
+void destroy(World world_id);
 
 /// Get the current number of worlds
 int get_world_count(void);
@@ -49,95 +49,95 @@ bool is_valid(World id);
 /// Simulate a world for one time step. This performs collision detection, integration, and
 /// constraint solution. A time step of zero runs the broad-phase and collision, but skips the
 /// solver. So you can still get contact and sensor events.
-/// @param worldId The world to simulate
-/// @param timeStep The amount of time to simulate, this should be a fixed number. Usually 1/60.
-/// @param subStepCount The number of sub-steps, increasing the sub-step count can increase
+/// @param world_id The world to simulate
+/// @param time_step The amount of time to simulate, this should be a fixed number. Usually 1/60.
+/// @param sub_step_count The number of sub-steps, increasing the sub-step count can increase
 /// accuracy. Usually 4.
-void step(World worldId, float timeStep, int subStepCount);
+void step(World world_id, float time_step, int sub_step_count);
 
 /// The pull model for tasking. Instead of getting task callbacks from step you can call
 /// this to kick off a step and get an array of tasks to execute.
-TaskBatch begin_step(World worldId, float timeStep, int subStepCount);
+TaskBatch begin_step(World world_id, float time_step, int sub_step_count);
 
 /// Call this after executing each task batch. The step is done when the batch is empty.
-TaskBatch continue_step(World worldId);
+TaskBatch continue_step(World world_id);
 
 /// Call this to draw shapes and other debug draw data
-void draw(World worldId, DebugDraw *draw, uint64_t maskBits);
+void draw(World world_id, DebugDraw *draw, uint64_t mask_bits);
 
 /// Get the world's bounds. This is the bounding box that covers the current simulation. May have a
 /// small amount of padding.
-space.Box bounds(World worldId);
+space.Box bounds(World world_id);
 
 /// Get the body events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-BodyEvents body_events(World worldId);
+BodyEvents body_events(World world_id);
 
 /// Get sensor events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-SensorEvents sensor_events(World worldId);
+SensorEvents sensor_events(World world_id);
 
 /// Get contact events for this current time step. The event data is transient. Do not store a
 /// reference to this data.
-ContactEvents contact_events(World worldId);
+ContactEvents contact_events(World world_id);
 
 /// Get the joint events for the current time step. The event data is transient. Do not store a
 /// reference to this data.
-JointEvents joint_events(World worldId);
+JointEvents joint_events(World world_id);
 
 /// Overlap test for all shapes that *potentially* overlap the provided AABB.
-bvh.Stats overlap_box(World worldId, space.Box aabb, QueryFilter filter, OverlapResultFcn *fcn,
+bvh.Stats overlap_box(World world_id, space.Box aabb, QueryFilter filter, OverlapResultFcn *fcn,
                                         void *context);
 
 /// Overlap test for all shapes that overlap the provided shape proxy. The proxy points are relative
 /// to the world origin, which lets the query stay precise far from the world origin.
-bvh.Stats overlap_shape(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+bvh.Stats overlap_shape(World world_id, vec.vec3 origin, const collision.ShapeProxy *proxy,
                                          QueryFilter filter, OverlapResultFcn *fcn, void *context);
 
 /// Cast a ray into the world to collect shapes in the path of the ray.
 /// Your callback function controls whether you get the closest point, any point, or n-points.
 /// Ignores back-side collision on meshes and height-fields.
 /// @note The callback function may receive shapes in any order
-/// @param worldId The world to cast the ray against
+/// @param world_id The world to cast the ray against
 /// @param origin The start point of the ray
 /// @param translation The translation of the ray from the start point to the end point
 /// @param filter Contains bit flags to filter unwanted shapes from the results
 /// @param fcn A user implemented callback function
 /// @param context A user context that is passed along to the callback function
 /// @return traversal performance counters
-bvh.Stats cast_ray(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+bvh.Stats cast_ray(World world_id, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
                                     CastResultFcn *fcn, void *context);
 
 /// Cast a ray into the world to collect the closest hit. This is a convenience function. Ignores
 /// initial overlap. This is less general than cast_ray() and does not allow for custom
 /// filtering. Ignores back-side collision on meshes and height-fields.
-RayResult cast_ray_closest(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter);
+RayResult cast_ray_closest(World world_id, vec.vec3 origin, vec.vec3 translation, QueryFilter filter);
 
 /// Cast a shape through the world. Similar to a cast ray except that a shape is cast instead of a
 /// point. The proxy points are relative to the origin and the hit points come back as world
 /// positions, so the cast stays precise far from the world origin. Ignores back-side collision on
 /// meshes and height-fields.
 /// @see cast_ray
-bvh.Stats cast_shape(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
+bvh.Stats cast_shape(World world_id, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
                                       QueryFilter filter, CastResultFcn *fcn, void *context);
 
 /// Overlap test for all shapes that *potentially* overlap the provided AABB. This only considers static bodies,
 /// so it may be invoked concurrently with step. This is not thread-safe with creation and destruction
 /// operations. This is a workaround for The Legend of California and may be removed later if the workaround is no
 /// longer needed. This is not part of a strategy to make concurrent queries thread-safe.
-bvh.Stats overlap_box_static(World worldId, space.Box aabb, QueryFilter filter,
+bvh.Stats overlap_box_static(World world_id, space.Box aabb, QueryFilter filter,
                                                OverlapResultFcn *fcn, void *context);
 
 /// Similar for shape overlap.
-bvh.Stats overlap_shape_static(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+bvh.Stats overlap_shape_static(World world_id, vec.vec3 origin, const collision.ShapeProxy *proxy,
                                                 QueryFilter filter, OverlapResultFcn *fcn, void *context);
 
 /// Similar for cast ray.
-bvh.Stats cast_ray_static(World worldId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+bvh.Stats cast_ray_static(World world_id, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
                                            CastResultFcn *fcn, void *context);
 
 /// Similar for cast shape.
-bvh.Stats cast_shape_static(World worldId, vec.vec3 origin, const collision.ShapeProxy *proxy,
+bvh.Stats cast_shape_static(World world_id, vec.vec3 origin, const collision.ShapeProxy *proxy,
                                              vec.vec3 translation, QueryFilter filter, CastResultFcn *fcn,
                                              void *context);
 
@@ -145,7 +145,7 @@ bvh.Stats cast_shape_static(World worldId, vec.vec3 origin, const collision.Shap
 /// other shapes while reducing clipping. This is not a good source of information about what the
 /// mover is touching. Instead use the planes returned by collide_mover. Ignores back-side
 /// collision on meshes and height-fields.
-/// @param worldId World to cast the mover against
+/// @param world_id World to cast the mover against
 /// @param origin World position the mover capsule is relative to
 /// @param mover Capsule mover, relative to the origin
 /// @param translation Desired mover translation
@@ -153,157 +153,157 @@ bvh.Stats cast_shape_static(World worldId, vec.vec3 origin, const collision.Shap
 /// @param fcn Optional callback for custom shape filtering
 /// @param context A user context that is passed along to the callback function
 /// @return the translation fraction
-float cast_mover(World worldId, vec.vec3 origin, const collision.Capsule *mover, vec.vec3 translation,
+float cast_mover(World world_id, vec.vec3 origin, const collision.Capsule *mover, vec.vec3 translation,
                                 QueryFilter filter, MoverFilterFcn *fcn, void *context);
 
 /// Collide a capsule mover with the world, gathering collision planes that can be fed to
 /// solve_planes. Useful for kinematic character movement. The mover and the returned planes are
 /// relative to the origin. Ignores back-side collision on meshes and height-fields.
-void collide_mover(World worldId, vec.vec3 origin, const collision.Capsule *mover, QueryFilter filter,
+void collide_mover(World world_id, vec.vec3 origin, const collision.Capsule *mover, QueryFilter filter,
                                   PlaneResultFcn *fcn, void *context);
 
 /// Enable/disable sleep. If your application does not need sleeping, you can gain some performance
 /// by disabling sleep completely at the world level.
 /// @see WorldDef
-void enable_sleeping(World worldId, bool flag);
+void enable_sleeping(World world_id, bool flag);
 
 /// Is body sleeping enabled?
-bool is_sleeping_enabled(World worldId);
+bool is_sleeping_enabled(World world_id);
 
 /// Enable/disable continuous collision between dynamic and static bodies. Generally you should keep
 /// continuous collision enabled to prevent fast moving objects from going through static objects.
 /// The performance gain from disabling continuous collision is minor.
 /// @see WorldDef
-void enable_continuous(World worldId, bool flag);
+void enable_continuous(World world_id, bool flag);
 
 /// Is continuous collision enabled?
-bool is_continuous_enabled(World worldId);
+bool is_continuous_enabled(World world_id);
 
 /// Adjust the restitution threshold. It is recommended not to make this value very small
 /// because it will prevent bodies from sleeping. Usually in meters per second.
 /// @see WorldDef
-void set_restitution_threshold(World worldId, float value);
+void set_restitution_threshold(World world_id, float value);
 
 /// Get the restitution speed threshold. Usually in meters per second.
-float restitution_threshold(World worldId);
+float restitution_threshold(World world_id);
 
 /// Set the number of iterations used by the restitution solver.
 /// @see MAX_RESTITUTION_ITERATIONS
-void set_restitution_iterations(World worldId, int iterations);
+void set_restitution_iterations(World world_id, int iterations);
 
 /// Get the number of iterations used by the restitution solver.
-int restitution_iterations(World worldId);
+int restitution_iterations(World world_id);
 
 /// Enable restitution propagation.
-void enable_restitution_propagation(World worldId, bool flag);
+void enable_restitution_propagation(World world_id, bool flag);
 
 /// Is restitution propagation enabled?
-bool is_restitution_propagation_enabled(World worldId);
+bool is_restitution_propagation_enabled(World world_id);
 
 /// Adjust the hit event threshold. This controls the collision speed needed to generate a
 /// ContactHitEvent. Usually in meters per second.
-/// @see WorldDef::hitEventThreshold
-void set_hit_event_threshold(World worldId, float value);
+/// @see WorldDef::hit_event_threshold
+void set_hit_event_threshold(World world_id, float value);
 
 /// Get the hit event speed threshold. Usually in meters per second.
-float hit_event_threshold(World worldId);
+float hit_event_threshold(World world_id);
 
 /// Register the custom filter callback. This is optional.
-void set_custom_filter_callback(World worldId, CustomFilterFcn *fcn, void *context);
+void set_custom_filter_callback(World world_id, CustomFilterFcn *fcn, void *context);
 
 /// Register the pre-solve callback. This is optional.
-void set_pre_solve_callback(World worldId, PreSolveFcn *fcn, void *context);
+void set_pre_solve_callback(World world_id, PreSolveFcn *fcn, void *context);
 
 /// Set the gravity vector for the entire world. Box3D has no concept of an up direction and this
 /// is left as a decision for the application. Usually in m/s^2.
 /// @see WorldDef
-void set_gravity(World worldId, vec.vec3 gravity);
+void set_gravity(World world_id, vec.vec3 gravity);
 
 /// Get the gravity vector
-vec.vec3 gravity(World worldId);
+vec.vec3 gravity(World world_id);
 
 /// Apply a radial explosion
-/// @param worldId The world id
-/// @param explosionDef The explosion definition
-void explode(World worldId, const ExplosionDef *explosionDef);
+/// @param world_id The world id
+/// @param explosion_def The explosion definition
+void explode(World world_id, const ExplosionDef *explosion_def);
 
 /// Adjust contact tuning parameters
-/// @param worldId The world id
+/// @param world_id The world id
 /// @param hertz The contact stiffness (cycles per second)
-/// @param dampingRatio The contact bounciness with 1 being critical damping (non-dimensional)
-/// @param contactSpeed The maximum contact constraint push out speed (meters per second)
+/// @param damping_ratio The contact bounciness with 1 being critical damping (non-dimensional)
+/// @param contact_speed The maximum contact constraint push out speed (meters per second)
 /// @note Advanced feature
-void set_contact_tuning(World worldId, float hertz, float dampingRatio, float contactSpeed);
+void set_contact_tuning(World world_id, float hertz, float damping_ratio, float contact_speed);
 
 /// Set the contact point recycling distance. Setting this to zero disables contact point recycling.
 /// Usually in meters.
-void set_contact_recycle_distance(World worldId, float recycleDistance);
+void set_contact_recycle_distance(World world_id, float recycle_distance);
 
 /// Get the contact point recycling distance. Usually in meters.
-float contact_recycle_distance(World worldId);
+float contact_recycle_distance(World world_id);
 
 /// Set the maximum linear speed. Usually in m/s.
-void set_maximum_linear_speed(World worldId, float maximumLinearSpeed);
+void set_maximum_linear_speed(World world_id, float maximum_linear_speed);
 
 /// Get the maximum linear speed. Usually in m/s.
-float maximum_linear_speed(World worldId);
+float maximum_linear_speed(World world_id);
 
 /// Set the tolerance for gyroscopic torque. [0, 1]
 /// @note modifying this only affects new bodies or bodies that get their mass updated.
-void set_isotropic_inertia_tolerance(World worldId, float tolerance);
+void set_isotropic_inertia_tolerance(World world_id, float tolerance);
 
 /// Get the tolerance for gyroscopic torque. [0, 1]
-float isotropic_inertia_tolerance(World worldId);
+float isotropic_inertia_tolerance(World world_id);
 
 /// Enable/disable constraint warm starting. Advanced feature for testing. Disabling
 /// warm starting greatly reduces stability and provides no performance gain.
-void enable_warm_starting(World worldId, bool flag);
+void enable_warm_starting(World world_id, bool flag);
 
 /// Is constraint warm starting enabled?
-bool is_warm_starting_enabled(World worldId);
+bool is_warm_starting_enabled(World world_id);
 
 /// Enable the SSE2 fallback even when AVX2 is present. This is for testing.
 /// Normally you should use the CMake build settings to disable AVX2.
-void enable_sse2_fallback(World worldId, bool flag);
+void enable_sse2_fallback(World world_id, bool flag);
 
 /// Get the number of awake bodies
-int awake_body_count(World worldId);
+int awake_body_count(World world_id);
 
 /// Get the current world performance profile
-Profile profile(World worldId);
+Profile profile(World world_id);
 
 /// Get world counters and sizes
-Counters counters(World worldId);
+Counters counters(World world_id);
 
 /// Get max capacity. This can be used with WorldDef to avoid run-time allocations and copies
-Capacity max_capacity(World worldId);
+Capacity max_capacity(World world_id);
 
 /// Set the user data pointer.
-void set_user_data(World worldId, void *userData);
+void set_user_data(World world_id, void *user_data);
 
 /// Get the user data pointer.
-void *user_data(World worldId);
+void *user_data(World world_id);
 
 /// Set the friction callback. Passing NULL resets to default.
-void set_friction_callback(World worldId, FrictionCallback *callback);
+void set_friction_callback(World world_id, FrictionCallback *callback);
 
 /// Set the restitution callback. Passing NULL resets to default.
-void set_restitution_callback(World worldId, RestitutionCallback *callback);
+void set_restitution_callback(World world_id, RestitutionCallback *callback);
 
 /// Set the worker count. Must be in the range [1, MAX_WORKERS]
-void set_worker_count(World worldId, int count);
+void set_worker_count(World world_id, int count);
 
 /// Get the worker count.
-int worker_count(World worldId);
+int worker_count(World world_id);
 
 /// Dump memory stats to log.
-void dump_memory_stats(World worldId);
+void dump_memory_stats(World world_id);
 
 /// Dump shape bounds to box3d_bounds.txt
-void dump_shape_bounds(World worldId, BodyType type);
+void dump_shape_bounds(World world_id, BodyType type);
 
 /// This is for internal testing
-void enable_speculative(World worldId, bool flag);
+void enable_speculative(World world_id, bool flag);
 
 /**
  * @defgroup recording Recording
@@ -316,7 +316,7 @@ void enable_speculative(World worldId, bool flag);
 /// Create a recording buffer with an optional initial byte capacity.
 /// Pass 0 to use the default (64 KiB). The buffer grows on demand.
 /// @return a new recording, owned by the caller
-Recording *create_recording(int byteCapacity);
+Recording *create_recording(int byte_capacity);
 
 /// Destroy a recording and free its buffer.
 /// @param recording may be NULL
@@ -334,14 +334,14 @@ int recording_get_size(const Recording *recording);
 
 /// Begin recording world mutations into the provided buffer.
 /// The buffer is reset on each call so a single Recording can be reused for multiple sessions.
-/// @param worldId the world to record
+/// @param world_id the world to record
 /// @param recording the recording handle to write into
-void start_recording(World worldId, Recording *recording);
+void start_recording(World world_id, Recording *recording);
 
 /// End the current recording session. Writes the trailing geometry registry and
 /// backpatches the header. The buffer remains valid until the recording is destroyed.
-/// @param worldId the world currently being recorded
-void stop_recording(World worldId);
+/// @param world_id the world currently being recorded
+void stop_recording(World world_id);
 
 /// Save the recording buffer to a file. Returns true on success.
 /// @param recording the recording to save
@@ -358,29 +358,29 @@ Recording *load_recording_from_file(const char *path);
 /// StateHash record. Returns true if replay completed without id mismatches or hash divergences.
 /// @param data pointer to recording bytes
 /// @param size byte count of the recording
-/// @param workerCount reserved for future multithreaded replay; pass 1 for now
-bool validate_replay(const void *data, int size, int workerCount);
+/// @param worker_count reserved for future multithreaded replay; pass 1 for now
+bool validate_replay(const void *data, int size, int worker_count);
 
 /// Opaque incremental replay player with a keyframe ring for O(interval) backward seek.
 
 /// Summary of a recording, read once at open so a viewer can frame and label it.
 struct RecPlayerInfo {
-    int frameCount;    // total recorded steps
-    int workerCount;   // worker count requested for the replay world
-    float timeStep;    // dt of the recorded steps
-    int subStepCount;  // recorded sub-steps
-    float lengthScale; // length units per meter in effect when recorded
+    int frame_count;    // total recorded steps
+    int worker_count;   // worker count requested for the replay world
+    float time_step;    // dt of the recorded steps
+    int sub_step_count;  // recorded sub-steps
+    float length_scale; // length units per meter in effect when recorded
     space.Box bounds;     // accumulated world bounds over the recording, zero-extent if unavailable
 };
 
 /// Create a player over a recording. Owns a private copy of the bytes.
 /// @param data pointer to recording bytes
 /// @param size byte count of the recording
-/// @param workerCount worker count for the replay world; pass 1 to match a serial recording.
+/// @param worker_count worker count for the replay world; pass 1 to match a serial recording.
 /// Replaying at a different count re-partitions the constraint graph, so the StateHash check
 /// becomes a cross-thread determinism test. Adjustable later with rec_player_set_worker_count.
 /// @return a new player, or NULL on bad header or deserialization failure
-RecPlayer *create_player(const void *data, int size, int workerCount);
+RecPlayer *create_player(const void *data, int size, int worker_count);
 
 /// Destroy the player and free all memory. Restores the previous global length scale.
 void destroy_player(RecPlayer *player);
@@ -399,7 +399,7 @@ void rec_player_restart(RecPlayer *player);
 
 /// Seek to a specific frame. Forward seek steps op-by-op; backward seek restores
 /// the nearest keyframe then re-steps the remaining gap.
-void rec_player_seek_frame(RecPlayer *player, int targetFrame);
+void rec_player_seek_frame(RecPlayer *player, int target_frame);
 
 /// @return the world currently driven by this player
 World rec_player_get_world_id(const RecPlayer *player);
@@ -434,11 +434,11 @@ void rec_player_set_worker_count(RecPlayer *player, int count);
 /// Tune the keyframe ring used to speed up backward seeking. A keyframe is a periodic snapshot the
 /// player restores from instead of replaying from the start, trading memory for seek speed.
 /// @param player the recording player
-/// @param budgetBytes memory cap for the kept snapshots; the spacing widens to stay under it
-/// @param minIntervalFrames finest spacing between keyframes, in frames
+/// @param budget_bytes memory cap for the kept snapshots; the spacing widens to stay under it
+/// @param min_interval_frames finest spacing between keyframes, in frames
 /// A zero budget or a non-positive interval keeps that value. Clears the existing ring, so call
 /// rec_player_restart afterward to repopulate it under the new policy.
-void rec_player_set_keyframe_policy(RecPlayer *player, size_t budgetBytes, int minIntervalFrames);
+void rec_player_set_keyframe_policy(RecPlayer *player, size_t budget_bytes, int min_interval_frames);
 
 /// @return the keyframe memory budget in bytes
 size_t rec_player_get_keyframe_budget(const RecPlayer *player);
@@ -466,20 +466,20 @@ Body rec_player_get_body_id(const RecPlayer *player, int index);
 /// once right after rec_player_create and re-read the world id afterward. The callbacks
 /// persist across Restart and backward seeks, which recreate the world internally.
 /// @param player the player to configure
-/// @param createDebugShape called when a replayed shape is added; returns a user draw handle
-/// @param destroyDebugShape called when a replayed shape is removed; may be NULL
+/// @param create_debug_shape called when a replayed shape is added; returns a user draw handle
+/// @param destroy_debug_shape called when a replayed shape is removed; may be NULL
 /// @param context user context passed to both callbacks
-void rec_player_set_debug_shape_callbacks(RecPlayer *player, CreateDebugShapeCallback *createDebugShape,
-                                                DestroyDebugShapeCallback *destroyDebugShape, void *context);
+void rec_player_set_debug_shape_callbacks(RecPlayer *player, CreateDebugShapeCallback *create_debug_shape,
+                                                DestroyDebugShapeCallback *destroy_debug_shape, void *context);
 
 /// Draw the spatial queries recorded during the most recently replayed frame, layered on top of the
 /// world. Call after draw. NULL draw function pointers are skipped.
 /// @param player a valid player handle
 /// @param draw debug draw callbacks
-/// @param queryIndex index of the frame query to draw, or -1 to draw all of them
-/// @param selectedIndex index of the query to emphasize (reserved color plus a label), or -1 for
+/// @param query_index index of the frame query to draw, or -1 to draw all of them
+/// @param selected_index index of the query to emphasize (reserved color plus a label), or -1 for
 /// none
-void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int queryIndex, int selectedIndex);
+void rec_player_draw_frame_queries(RecPlayer *player, DebugDraw *draw, int query_index, int selected_index);
 
 /// The kind of a recorded spatial query, matching the public query and cast functions.
 enum RecQueryType {
@@ -499,7 +499,7 @@ struct RecQueryInfo {
     space.Box aabb;        // world-space bounds of the query, swept for casts
     vec.vec3 origin;       // query origin (zero for overlap AABB)
     vec.vec3 translation; // ray and cast translation
-    int hitCount;       // number of recorded results
+    int hit_count;       // number of recorded results
     uint64_t key;       // identity key, the hash of (id, name), 0 if untagged
     uint64_t id;        // query id, 0 if none
     const char *name;   // query label, NULL if none
@@ -520,7 +520,7 @@ int rec_player_get_frame_query_count(const RecPlayer *player);
 RecQueryInfo rec_player_get_frame_query(const RecPlayer *player, int index);
 
 /// Get one result of a recorded query from the most recently replayed frame.
-RecQueryHit rec_player_get_frame_query_hit(const RecPlayer *player, int queryIndex, int hitIndex);
+RecQueryHit rec_player_get_frame_query_hit(const RecPlayer *player, int query_index, int hit_index);
 
 /**@}*/ // recording
 
@@ -539,327 +539,327 @@ RecQueryHit rec_player_get_frame_query_hit(const RecPlayer *player, int queryInd
 /// Body myBodyId = create_body(myWorldId, &bodyDef);
 /// @endcode
 /// @warning This function is locked during callbacks.
-Body create_body(World worldId, const BodyDef *def);
+Body create_body(World world_id, const BodyDef *def);
 
 /// Destroy a rigid body given an id. This destroys all shapes and joints attached to the body.
 /// Do not keep references to the associated shapes and joints.
-void destroy(Body bodyId);
+void destroy(Body body_id);
 
 /// Body identifier validation. A valid body exists in a world and is non-null.
 /// This can be used to detect orphaned ids. Provides validation for up to 64K allocations.
 bool is_valid(Body id);
 
 /// Get the body type: static, kinematic, or dynamic
-BodyType type(Body bodyId);
+BodyType type(Body body_id);
 
 /// Change the body type. This is an expensive operation. This automatically updates the mass
 /// properties regardless of the automatic mass setting.
-void set_type(Body bodyId, BodyType type);
+void set_type(Body body_id, BodyType type);
 
 /// Set the body name.
-void set_name(Body bodyId, const char *name);
+void set_name(Body body_id, const char *name);
 
 /// Get the body name. Returns an empty string if the name isn't set.
-const char *name(Body bodyId);
+const char *name(Body body_id);
 
 /// Set the user data for a body
-void set_user_data(Body bodyId, void *userData);
+void set_user_data(Body body_id, void *user_data);
 
 /// Get the user data stored in a body
-void *user_data(Body bodyId);
+void *user_data(Body body_id);
 
 /// Get the world position of a body. This is the location of the body origin.
-vec.vec3 position(Body bodyId);
+vec.vec3 position(Body body_id);
 
 /// Get the world rotation of a body as a quaternion
-vec.quat rotation(Body bodyId);
+vec.quat rotation(Body body_id);
 
 /// Get the world transform of a body.
-vec.transform transform(Body bodyId);
+vec.transform transform(Body body_id);
 
 /// Set the world transform of a body. This acts as a teleport and is fairly expensive.
 /// @note Generally you should create a body with the intended transform.
 /// @see BodyDef::position and BodyDef::rotation.
-void set_transform(Body bodyId, vec.vec3 position, vec.quat rotation);
+void set_transform(Body body_id, vec.vec3 position, vec.quat rotation);
 
 /// Get a local point on a body given a world point.
-vec.vec3 local_point(Body bodyId, vec.vec3 worldPoint);
+vec.vec3 local_point(Body body_id, vec.vec3 world_point);
 
 /// Get a world point on a body given a local point.
-vec.vec3 world_point(Body bodyId, vec.vec3 localPoint);
+vec.vec3 world_point(Body body_id, vec.vec3 local_point);
 
 /// Get a local vector on a body given a world vector.
-vec.vec3 local_vector(Body bodyId, vec.vec3 worldVector);
+vec.vec3 local_vector(Body body_id, vec.vec3 world_vector);
 
 /// Get a world vector on a body given a local vector.
-vec.vec3 world_vector(Body bodyId, vec.vec3 localVector);
+vec.vec3 world_vector(Body body_id, vec.vec3 local_vector);
 
 /// Get the linear velocity of a body's center of mass. Usually in meters per second.
-vec.vec3 linear_velocity(Body bodyId);
+vec.vec3 linear_velocity(Body body_id);
 
 /// Get the angular velocity of a body in radians per second.
-vec.vec3 angular_velocity(Body bodyId);
+vec.vec3 angular_velocity(Body body_id);
 
 /// Set the linear velocity of a body at the center of mass. Usually in meters per second.
-void set_linear_velocity(Body bodyId, vec.vec3 linearVelocity);
+void set_linear_velocity(Body body_id, vec.vec3 linear_velocity);
 
 /// Set the angular velocity of a body in radians per second.
-void set_angular_velocity(Body bodyId, vec.vec3 angularVelocity);
+void set_angular_velocity(Body body_id, vec.vec3 angular_velocity);
 
 /// Set the velocity to reach the given transform after a given time step.
 /// The result will be close but maybe not exact. This is meant for kinematic bodies.
 /// The target is not applied if the velocity would be below the sleep threshold.
 /// This will optionally wake the body if asleep, but only if the movement is significant.
-void set_target_transform(Body bodyId, vec.transform target, float timeStep, bool wake);
+void set_target_transform(Body body_id, vec.transform target, float time_step, bool wake);
 
 /// Get the linear velocity of a local point attached to a body. Usually in meters per second.
-vec.vec3 local_point_velocity(Body bodyId, vec.vec3 localPoint);
+vec.vec3 local_point_velocity(Body body_id, vec.vec3 local_point);
 
 /// Get the linear velocity of a world point attached to a body. Usually in meters per second.
-vec.vec3 world_point_velocity(Body bodyId, vec.vec3 worldPoint);
+vec.vec3 world_point_velocity(Body body_id, vec.vec3 world_point);
 
 /// Apply a force at a world point. If the force is not applied at the center of mass,
 /// it will generate a torque and affect the angular velocity. This optionally wakes up the body.
 /// The force is ignored if the body is not awake.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param force The world force vector, usually in newtons (N)
 /// @param point The world position of the point of application
 /// @param wake Option to wake up the body
-void apply_force(Body bodyId, vec.vec3 force, vec.vec3 point, bool wake);
+void apply_force(Body body_id, vec.vec3 force, vec.vec3 point, bool wake);
 
 /// Apply a force to the center of mass. This optionally wakes up the body.
 /// The force is ignored if the body is not awake.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param force the world force vector, usually in newtons (N).
 /// @param wake also wake up the body
-void apply_force_to_center(Body bodyId, vec.vec3 force, bool wake);
+void apply_force_to_center(Body body_id, vec.vec3 force, bool wake);
 
 /// Apply a torque. This affects the angular velocity without affecting the linear velocity.
 /// This optionally wakes the body. The torque is ignored if the body is not awake.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param torque the world torque vector, usually in N*m.
 /// @param wake also wake up the body
-void apply_torque(Body bodyId, vec.vec3 torque, bool wake);
+void apply_torque(Body body_id, vec.vec3 torque, bool wake);
 
 /// Apply an impulse at a point. This immediately modifies the velocity.
 /// It also modifies the angular velocity if the point of application
 /// is not at the center of mass. This optionally wakes the body.
 /// The impulse is ignored if the body is not awake.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param impulse the world impulse vector, usually in N*s or kg*m/s.
 /// @param point the world position of the point of application.
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady force,
 /// use a force instead, which will work better with the sub-stepping solver.
-void apply_linear_impulse(Body bodyId, vec.vec3 impulse, vec.vec3 point, bool wake);
+void apply_linear_impulse(Body body_id, vec.vec3 impulse, vec.vec3 point, bool wake);
 
 /// Apply an impulse to the center of mass. This immediately modifies the velocity.
 /// The impulse is ignored if the body is not awake. This optionally wakes the body.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param impulse the world impulse vector, usually in N*s or kg*m/s.
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady force,
 /// use a force instead, which will work better with the sub-stepping solver.
-void apply_linear_impulse_to_center(Body bodyId, vec.vec3 impulse, bool wake);
+void apply_linear_impulse_to_center(Body body_id, vec.vec3 impulse, bool wake);
 
 /// Apply an angular impulse in world space. The impulse is ignored if the body is not awake.
 /// This optionally wakes the body.
-/// @param bodyId The body id
+/// @param body_id The body id
 /// @param impulse the world angular impulse vector, usually in units of kg*m*m/s
 /// @param wake also wake up the body
 /// @warning This should be used for one-shot impulses. If you need a steady torque,
 /// use a torque instead, which will work better with the sub-stepping solver.
-void apply_angular_impulse(Body bodyId, vec.vec3 impulse, bool wake);
+void apply_angular_impulse(Body body_id, vec.vec3 impulse, bool wake);
 
 /// Get the mass of the body, usually in kilograms
-float mass(Body bodyId);
+float mass(Body body_id);
 
 /// Get the rotational inertia of the body in local space, usually in kg*m^2
-vec.mat3 local_rotational_inertia(Body bodyId);
+vec.mat3 local_rotational_inertia(Body body_id);
 
 /// Get the inverse mass of the body, usually in 1/kilograms
-float inverse_mass(Body bodyId);
+float inverse_mass(Body body_id);
 
 /// Get the inverse rotational inertia of the body in world space, usually in 1/kg*m^2
-vec.mat3 world_inverse_rotational_inertia(Body bodyId);
+vec.mat3 world_inverse_rotational_inertia(Body body_id);
 
 /// Get the center of mass position of the body in local space
-vec.vec3 local_center(Body bodyId);
+vec.vec3 local_center(Body body_id);
 
 /// Get the center of mass position of the body in world space
-vec.vec3 world_center(Body bodyId);
+vec.vec3 world_center(Body body_id);
 
 /// Override the body's mass properties. Normally this is computed automatically using the
 /// shape geometry and density. This information is lost if a shape is added or removed or if the
 /// body type changes.
-void set_mass_data(Body bodyId, collision.MassData massData);
+void set_mass_data(Body body_id, collision.MassData mass_data);
 
 /// Get the mass data for a body
-collision.MassData mass_data(Body bodyId);
+collision.MassData mass_data(Body body_id);
 
 /// This updates the mass properties to the sum of the mass properties of the shapes.
 /// This normally does not need to be called unless you called SetMassData to override
 /// the mass and you later want to reset the mass.
 /// You may also use this when automatic mass computation has been disabled.
 /// You should call this regardless of body type.
-void apply_mass_from_shapes(Body bodyId);
+void apply_mass_from_shapes(Body body_id);
 
 /// Adjust the linear damping. Normally this is set in BodyDef before creation.
-void set_linear_damping(Body bodyId, float linearDamping);
+void set_linear_damping(Body body_id, float linear_damping);
 
 /// Get the current linear damping.
-float linear_damping(Body bodyId);
+float linear_damping(Body body_id);
 
 /// Adjust the angular damping. Normally this is set in BodyDef before creation.
-void set_angular_damping(Body bodyId, float angularDamping);
+void set_angular_damping(Body body_id, float angular_damping);
 
 /// Get the current angular damping.
-float angular_damping(Body bodyId);
+float angular_damping(Body body_id);
 
 /// Adjust the gravity scale. Normally this is set in BodyDef before creation.
-/// @see BodyDef::gravityScale
-void set_gravity_scale(Body bodyId, float gravityScale);
+/// @see BodyDef::gravity_scale
+void set_gravity_scale(Body body_id, float gravity_scale);
 
 /// Get the current gravity scale
-float gravity_scale(Body bodyId);
+float gravity_scale(Body body_id);
 
 /// @return true if this body is awake
-bool is_awake(Body bodyId);
+bool is_awake(Body body_id);
 
 /// Wake a body from sleep. This wakes the entire island the body is touching.
 /// @warning Putting a body to sleep will put the entire island of bodies touching this body to
 /// sleep, which can be expensive and possibly unintuitive.
-void set_awake(Body bodyId, bool awake);
+void set_awake(Body body_id, bool awake);
 
 /// Enable or disable sleeping for this body. If sleeping is disabled the body will wake.
-void enable_sleep(Body bodyId, bool enableSleep);
+void enable_sleep(Body body_id, bool enable_sleep);
 
 /// Returns true if sleeping is enabled for this body
-bool is_sleep_enabled(Body bodyId);
+bool is_sleep_enabled(Body body_id);
 
 /// Set the sleep threshold, usually in meters per second
-void set_sleep_threshold(Body bodyId, float sleepThreshold);
+void set_sleep_threshold(Body body_id, float sleep_threshold);
 
 /// Get the sleep threshold, usually in meters per second.
-float sleep_threshold(Body bodyId);
+float sleep_threshold(Body body_id);
 
 /// Set the continuous collision safety factor. Smaller is safer but can lead to hitching.
 /// Recommended range [0.01, 0.5]. Non-dimensional.
-void set_safety_factor(Body bodyId, float safetyFactor);
+void set_safety_factor(Body body_id, float safety_factor);
 
 /// Get the continuous collision safety factor. Non-dimensional.
-float safety_factor(Body bodyId);
+float safety_factor(Body body_id);
 
 /// Returns true if this body is enabled
-bool is_enabled(Body bodyId);
+bool is_enabled(Body body_id);
 
 /// Disable a body by removing it completely from the simulation. This is expensive.
-void disable(Body bodyId);
+void disable(Body body_id);
 
 /// Enable a body by adding it to the simulation. This is expensive.
-void enable(Body bodyId);
+void enable(Body body_id);
 
 /// Fix the rotation of this body. Sets the angular velocity to zero.
-void set_fixed_rotation(Body bodyId, bool flag);
+void set_fixed_rotation(Body body_id, bool flag);
 
 /// Does this body have fixed rotation?
-bool is_fixed_rotation(Body bodyId);
+bool is_fixed_rotation(Body body_id);
 
 /// Set this body to be a bullet. A bullet does continuous collision detection
 /// against dynamic bodies (but not other bullets).
-void set_bullet(Body bodyId, bool flag);
+void set_bullet(Body body_id, bool flag);
 
 /// Is this body a bullet?
-bool is_bullet(Body bodyId);
+bool is_bullet(Body body_id);
 
 /// Allow this body to rotate fast. Useful for axially symmetric bodies, such as vehicle wheels.
 /// Normally rotation speed is clamped to improve CCD. However, this clamping is unnecessary for
 /// bodies that only rotate fast around an axis of symmetry.
-void allow_fast_rotation(Body bodyId, bool flag);
+void allow_fast_rotation(Body body_id, bool flag);
 
 /// Is this body allowed to rotate fast?
-bool is_fast_rotation_allowed(Body bodyId);
+bool is_fast_rotation_allowed(Body body_id);
 
 /// Enable or disable contact recycling for this body. Contact recycling is a performance
 /// optimization that reuses contact manifolds when bodies move slightly. Disabling it can avoid
 /// ghost collisions on characters at the cost of higher per-step work. Existing contacts retain
 /// their prior setting; only contacts created after this call see the new value.
-/// @see BodyDef::enableContactRecycling
-void enable_contact_recycling(Body bodyId, bool flag);
+/// @see BodyDef::enable_contact_recycling
+void enable_contact_recycling(Body body_id, bool flag);
 
 /// Is contact recycling enabled on this body?
-bool is_contact_recycling_enabled(Body bodyId);
+bool is_contact_recycling_enabled(Body body_id);
 
 /// Enable/disable hit events on all shapes
-/// @see ShapeDef::enableHitEvents
-void enable_hit_events(Body bodyId, bool flag);
+/// @see ShapeDef::enable_hit_events
+void enable_hit_events(Body body_id, bool flag);
 
 /// Get the world that owns this body
-World world(Body bodyId);
+World world(Body body_id);
 
 /// Get the number of shapes on this body
-int shape_count(Body bodyId);
+int shape_count(Body body_id);
 
 /// Get the shape ids for all shapes on this body, up to the provided capacity.
 /// @returns the number of shape ids stored in the user array
-int shapes(Body bodyId, Shape *shapeArray, int capacity);
+int shapes(Body body_id, Shape *shape_array, int capacity);
 
 /// Get the number of joints on this body
-int joint_count(Body bodyId);
+int joint_count(Body body_id);
 
 /// Get the joint ids for all joints on this body, up to the provided capacity
 /// @returns the number of joint ids stored in the user array
-int joints(Body bodyId, Joint *jointArray, int capacity);
+int joints(Body body_id, Joint *joint_array, int capacity);
 
 /// Get the maximum capacity required for retrieving all the touching contacts on a body
-int contact_capacity(Body bodyId);
+int contact_capacity(Body body_id);
 
 /// Get the touching contact data for a body
-int contact_data(Body bodyId, ContactInfo *contactData, int capacity);
+int contact_data(Body body_id, ContactInfo *contact_data, int capacity);
 
 /// Get the current world AABB that contains all the attached shapes. Note that this may not
 /// encompass the body origin. If there are no shapes attached then the returned AABB is empty and
 /// centered on the body origin.
-space.Box compute_box(Body bodyId);
+space.Box compute_box(Body body_id);
 
 /// The minimum distance from any shape to the shape centroid.
-float min_extent(Body bodyId);
+float min_extent(Body body_id);
 
 /// The maximum extent vector from any point on the body shapes to the center of mass.
-vec.vec3 max_extent(Body bodyId);
+vec.vec3 max_extent(Body body_id);
 
 /// The maximum extent vector from any point on the body shapes to the body origin. Conservative.
-vec.vec3 max_extent_origin(Body bodyId);
+vec.vec3 max_extent_origin(Body body_id);
 
 /// Get the closest point on a body to a world target.
-float closest_point(Body bodyId, vec.vec3 *result, vec.vec3 target);
+float closest_point(Body body_id, vec.vec3 *result, vec.vec3 target);
 
 /// Cast a ray at a specific body using a specified body transform.
 /// Ignores back-side collision on meshes and height-fields.
-BodyCastResult cast_ray(Body bodyId, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
-                                        float max_fraction, vec.transform bodyTransform);
+BodyCastResult cast_ray(Body body_id, vec.vec3 origin, vec.vec3 translation, QueryFilter filter,
+                                        float max_fraction, vec.transform body_transform);
 
 /// Cast a shape at a specific body using a specified body transform.
 /// Ignores back-side collision on meshes and height-fields.
-BodyCastResult cast_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
-                                          QueryFilter filter, float max_fraction, bool canEncroach,
-                                          vec.transform bodyTransform);
+BodyCastResult cast_shape(Body body_id, vec.vec3 origin, const collision.ShapeProxy *proxy, vec.vec3 translation,
+                                          QueryFilter filter, float max_fraction, bool can_encroach,
+                                          vec.transform body_transform);
 
 /// Overlap a shape with a specific body using a specified body transform.
-bool overlap_shape(Body bodyId, vec.vec3 origin, const collision.ShapeProxy *proxy, QueryFilter filter,
-                                 vec.transform bodyTransform);
+bool overlap_shape(Body body_id, vec.vec3 origin, const collision.ShapeProxy *proxy, QueryFilter filter,
+                                 vec.transform body_transform);
 
 /// Collide a character mover with a specific body using a specified body transform.
 /// Only considers convex shapes on the body.
-int collide_mover(Body bodyId, BodyPlaneResult *bodyPlanes, int planeCapacity, vec.vec3 origin,
-                                const collision.Capsule *mover, QueryFilter filter, vec.transform bodyTransform);
+int collide_mover(Body body_id, BodyPlaneResult *body_planes, int plane_capacity, vec.vec3 origin,
+                                const collision.Capsule *mover, QueryFilter filter, vec.transform body_transform);
 
 /// Perform a time of impact between a character mover and a body using specified sweep transforms.
 /// Initial overlap of any shape on the body is ignored. A non-overlapped shape can still be hit.
 /// Only considers convex shapes on the body.
-BodyTOIResult time_of_impact_mover(Body bodyId, vec.vec3 origin, const collision.Capsule *mover,
-                                                 vec.vec3 moverTranslation, QueryFilter filter,
-                                                 vec.transform bodyTransform1, vec.transform bodyTransform2);
+BodyTOIResult time_of_impact_mover(Body body_id, vec.vec3 origin, const collision.Capsule *mover,
+                                                 vec.vec3 mover_translation, QueryFilter filter,
+                                                 vec.transform body_transform1, vec.transform body_transform2);
 
 /** @} */ // body
 
@@ -878,24 +878,24 @@ BodyTOIResult time_of_impact_mover(Body bodyId, vec.vec3 origin, const collision
 /// Create a circle shape and attach it to a body. The shape definition and geometry are fully
 /// cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-Shape create_sphere_shape(Body bodyId, const ShapeDef *def, const collision.Sphere *sphere);
+Shape create_sphere_shape(Body body_id, const ShapeDef *def, const collision.Sphere *sphere);
 
 /// Create a capsule shape and attach it to a body. The shape definition and geometry are fully
 /// cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-Shape create_capsule_shape(Body bodyId, const ShapeDef *def, const collision.Capsule *capsule);
+Shape create_capsule_shape(Body body_id, const ShapeDef *def, const collision.Capsule *capsule);
 
 /// Create a convex hull shape and attach it to a body. The shape definition is fully cloned.
 /// Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-Shape create_hull_shape(Body bodyId, const ShapeDef *def, const collision.HullData *hull);
+Shape create_hull_shape(Body body_id, const ShapeDef *def, const collision.HullData *hull);
 
 /// Create a convex hull shape and attach it to a body. The hull is cloned then transformed with
 /// scale applied first. Use this for non-uniform or mirrored scale or a baked local transform. The
 /// baked result is shared through the world hull database. The shape definition and geometry are
 /// fully cloned. Contacts are not created until the next time step.
 /// @return the shape id for accessing the shape
-Shape create_transformed_hull_shape(Body bodyId, const ShapeDef *def, const collision.HullData *hull,
+Shape create_transformed_hull_shape(Body body_id, const ShapeDef *def, const collision.HullData *hull,
                                                vec.transform transform, vec.vec3 scale);
 
 /// Create a mesh hull shape and attach it to a body. The shape definition is fully cloned but the
@@ -904,7 +904,7 @@ Shape create_transformed_hull_shape(Body bodyId, const ShapeDef *def, const coll
 /// @warning this holds reference to the input mesh data which must remain valid for the lifetime of
 /// this shape
 /// @return the shape id for accessing the shape
-Shape create_mesh_shape(Body bodyId, const ShapeDef *def, const collision.MeshData *mesh, vec.vec3 scale);
+Shape create_mesh_shape(Body body_id, const ShapeDef *def, const collision.MeshData *mesh, vec.vec3 scale);
 
 /// Create a height-field shape and attach it to a body. The shape definition is fully cloned but
 /// the height field is not. Contacts are not created until the next time step. Height field is only
@@ -912,212 +912,212 @@ Shape create_mesh_shape(Body bodyId, const ShapeDef *def, const collision.MeshDa
 /// @warning this holds reference to the input height field which must remain valid for the lifetime
 /// of this shape
 /// @return the shape id for accessing the shape
-Shape create_height_field_shape(Body bodyId, const ShapeDef *def,
-                                           const collision.HeightFieldData *heightField);
+Shape create_height_field_shape(Body body_id, const ShapeDef *def,
+                                           const collision.HeightFieldData *height_field);
 
 /// Baked compound shapes are only allowed on static bodies.
 /// Note: runtime compounds are achieved by adding multiple shapes to a body.
 /// Runtime compounds can be dynamic and/or kinematic.
-Shape create_baked_compound_shape(Body bodyId, ShapeDef *def, const collision.CompoundData *compound);
+Shape create_baked_compound_shape(Body body_id, ShapeDef *def, const collision.CompoundData *compound);
 
 /// Destroy a shape. You may defer the body mass update which can improve performance if several
 /// shapes on a
 /// body are destroyed at once.
 /// @see apply_mass_from_shapes
-void destroy(Shape shapeId, bool updateBodyMass);
+void destroy(Shape shape_id, bool update_body_mass);
 
 /// Shape identifier validation. Provides validation for up to 64K allocations.
 bool is_valid(Shape id);
 
 /// Get the type of a shape
-collision.ShapeType type(Shape shapeId);
+collision.ShapeType type(Shape shape_id);
 
 /// Get the id of the body that a shape is attached to
-Body body(Shape shapeId);
+Body body(Shape shape_id);
 
 /// Get the world that owns this shape
-World world(Shape shapeId);
+World world(Shape shape_id);
 
 /// Returns true if the shape is a sensor
-bool is_sensor(Shape shapeId);
+bool is_sensor(Shape shape_id);
 
 /// Set the shape name.
-void set_name(Shape shapeId, const char *name);
+void set_name(Shape shape_id, const char *name);
 
 /// Get the shape name. Returns an empty string if the name isn't set.
-const char *name(Shape shapeId);
+const char *name(Shape shape_id);
 
 /// Set the user data for a shape
-void set_user_data(Shape shapeId, void *userData);
+void set_user_data(Shape shape_id, void *user_data);
 
 /// Get the user data for a shape. This is useful when you get a shape id
 /// from an event or query.
-void *user_data(Shape shapeId);
+void *user_data(Shape shape_id);
 
 /// Set the mass density of a shape, usually in kg/m^3.
 /// This will optionally update the mass properties on the parent body.
 /// @see ShapeDef::density, apply_mass_from_shapes
-void set_density(Shape shapeId, float density, bool updateBodyMass);
+void set_density(Shape shape_id, float density, bool update_body_mass);
 
 /// Get the density of a shape, usually in kg/m^3
-float density(Shape shapeId);
+float density(Shape shape_id);
 
 /// Set the friction on a shape
-void set_friction(Shape shapeId, float friction);
+void set_friction(Shape shape_id, float friction);
 
 /// Get the friction of a shape
-float friction(Shape shapeId);
+float friction(Shape shape_id);
 
 /// Set the shape restitution (bounciness)
-void set_restitution(Shape shapeId, float restitution);
+void set_restitution(Shape shape_id, float restitution);
 
 /// Get the shape restitution
-float restitution(Shape shapeId);
+float restitution(Shape shape_id);
 
 /// Set the shape base surface material. Does not change per triangle materials.
-void set_surface_material(Shape shapeId, collision.SurfaceMaterial surfaceMaterial);
+void set_surface_material(Shape shape_id, collision.SurfaceMaterial surface_material);
 
 /// Get the base shape surface material.
-collision.SurfaceMaterial surface_material(Shape shapeId);
+collision.SurfaceMaterial surface_material(Shape shape_id);
 
 /// Get the number of mesh surface materials.
-int mesh_material_count(Shape shapeId);
+int mesh_material_count(Shape shape_id);
 
 /// Set a surface material for a mesh shape.
-void set_mesh_material(Shape shapeId, collision.SurfaceMaterial surfaceMaterial, int index);
+void set_mesh_material(Shape shape_id, collision.SurfaceMaterial surface_material, int index);
 
 /// Get a surface material for a mesh shape
-collision.SurfaceMaterial mesh_surface_material(Shape shapeId, int index);
+collision.SurfaceMaterial mesh_surface_material(Shape shape_id, int index);
 
 /// Get the shape filter
-Filter filter(Shape shapeId);
+Filter filter(Shape shape_id);
 
 /// Set the current filter. This is almost as expensive as recreating the shape.
 /// @see ShapeDef::filter
-/// @param shapeId the shape
+/// @param shape_id the shape
 /// @param filter the new filter
-/// @param invokeContacts if true then the shape will have all contacts recomputed the next time
+/// @param invoke_contacts if true then the shape will have all contacts recomputed the next time
 /// step (expensive)
-void set_filter(Shape shapeId, Filter filter, bool invokeContacts);
+void set_filter(Shape shape_id, Filter filter, bool invoke_contacts);
 
 /// Enable sensor events for this shape. Only applies to kinematic and dynamic bodies. Ignored for
 /// sensors.
-/// @see ShapeDef::isSensor
-void enable_sensor_events(Shape shapeId, bool flag);
+/// @see ShapeDef::is_sensor
+void enable_sensor_events(Shape shape_id, bool flag);
 
 /// Returns true if sensor events are enabled
-bool are_sensor_events_enabled(Shape shapeId);
+bool are_sensor_events_enabled(Shape shape_id);
 
 /// Enable contact events for this shape. Only applies to kinematic and dynamic bodies. Ignored for
 /// sensors.
-/// @see ShapeDef::enableContactEvents
-void enable_contact_events(Shape shapeId, bool flag);
+/// @see ShapeDef::enable_contact_events
+void enable_contact_events(Shape shape_id, bool flag);
 
 /// Returns true if contact events are enabled
-bool are_contact_events_enabled(Shape shapeId);
+bool are_contact_events_enabled(Shape shape_id);
 
 /// Enable pre-solve contact events for this shape. Only applies to dynamic bodies. These are
 /// expensive and must be carefully handled due to multithreading. Ignored for sensors.
 /// @see PreSolveFcn
-void enable_pre_solve_events(Shape shapeId, bool flag);
+void enable_pre_solve_events(Shape shape_id, bool flag);
 
 /// Returns true if pre-solve events are enabled
-bool are_pre_solve_events_enabled(Shape shapeId);
+bool are_pre_solve_events_enabled(Shape shape_id);
 
 /// Enable contact hit events for this shape. Ignored for sensors.
-/// @see WorldDef.hitEventThreshold
-void enable_hit_events(Shape shapeId, bool flag);
+/// @see WorldDef.hit_event_threshold
+void enable_hit_events(Shape shape_id, bool flag);
 
 /// Returns true if hit events are enabled
-bool are_hit_events_enabled(Shape shapeId);
+bool are_hit_events_enabled(Shape shape_id);
 
 /// Ray cast a shape directly. The ray runs from origin to origin + translation and the hit point
 /// comes back as a world position, so the cast stays precise far from the world origin.
-WorldCastOutput ray_cast(Shape shapeId, vec.vec3 origin, vec.vec3 translation);
+WorldCastOutput ray_cast(Shape shape_id, vec.vec3 origin, vec.vec3 translation);
 
 /// Get a copy of the shape's sphere. Asserts the type is correct.
-collision.Sphere sphere(Shape shapeId);
+collision.Sphere sphere(Shape shape_id);
 
 /// Get a copy of the shape's capsule. Asserts the type is correct.
-collision.Capsule capsule(Shape shapeId);
+collision.Capsule capsule(Shape shape_id);
 
 /// Get the shape's convex hull. Asserts the type is correct.
-const collision.HullData *hull(Shape shapeId);
+const collision.HullData *hull(Shape shape_id);
 
 /// Get the shape's mesh. Asserts the type is correct.
-collision.Mesh mesh(Shape shapeId);
+collision.Mesh mesh(Shape shape_id);
 
 /// Get the shape's height field. Asserts the type is correct.
-const collision.HeightFieldData *height_field(Shape shapeId);
+const collision.HeightFieldData *height_field(Shape shape_id);
 
 /// Get the shape's compound. Asserts the type is correct.
-const collision.CompoundData *compound(Shape shapeId);
+const collision.CompoundData *compound(Shape shape_id);
 
 /// Allows you to change a shape to be a sphere or update the current sphere.
 /// This does not modify the mass properties.
 /// @see apply_mass_from_shapes
-void set_sphere(Shape shapeId, const collision.Sphere *sphere);
+void set_sphere(Shape shape_id, const collision.Sphere *sphere);
 
 /// Allows you to change a shape to be a capsule or update the current capsule.
 /// This does not modify the mass properties.
 /// @see apply_mass_from_shapes
-void set_capsule(Shape shapeId, const collision.Capsule *capsule);
+void set_capsule(Shape shape_id, const collision.Capsule *capsule);
 
 /// Allows you to change a shape to be a hull or update the current hull.
 /// This does not modify the mass properties.
 /// @see apply_mass_from_shapes
-void set_hull(Shape shapeId, const collision.HullData *hull);
+void set_hull(Shape shape_id, const collision.HullData *hull);
 
 /// Allows you to change a shape to be a mesh or update the current mesh.
 /// This does not modify the mass properties.
 /// @see apply_mass_from_shapes
-void set_mesh(Shape shapeId, const collision.MeshData *meshData, vec.vec3 scale);
+void set_mesh(Shape shape_id, const collision.MeshData *mesh_data, vec.vec3 scale);
 
 /// Get the maximum capacity required for retrieving all the touching contacts on a shape
-int contact_capacity(Shape shapeId);
+int contact_capacity(Shape shape_id);
 
-/// Get the touching contact data for a shape. The provided shapeId will be either shapeIdA or
-/// shapeIdB on the contact data.
+/// Get the touching contact data for a shape. The provided shape_id will be either shape_id_a or
+/// shape_id_b on the contact data.
 /// @note Box3D uses speculative collision so some contact points may be separated.
 /// @returns the number of elements filled in the provided array
 /// @warning do not ignore the return value, it specifies the valid number of elements
-int contact_data(Shape shapeId, ContactInfo *contactData, int capacity);
+int contact_data(Shape shape_id, ContactInfo *contact_data, int capacity);
 
 /// Get the maximum capacity required for retrieving all the overlapped shapes on a sensor shape.
 /// This returns 0 if the provided shape is not a sensor.
-/// @param shapeId the id of a sensor shape
+/// @param shape_id the id of a sensor shape
 /// @returns the required capacity to get all the overlaps in shape_get_sensor_overlaps
-int sensor_capacity(Shape shapeId);
+int sensor_capacity(Shape shape_id);
 
 /// Get the overlap data for a sensor shape.
-/// @param shapeId the id of a sensor shape
-/// @param visitorIds a user allocated array that is filled with the overlapping shapes (visitors)
+/// @param shape_id the id of a sensor shape
+/// @param visitor_ids a user allocated array that is filled with the overlapping shapes (visitors)
 /// @param capacity the capacity of overlappedShapes
 /// @returns the number of elements filled in the provided array
 /// @warning do not ignore the return value, it specifies the valid number of elements
 /// @warning overlaps may contain destroyed shapes so use is_valid to confirm each overlap
-int sensor_data(Shape shapeId, Shape *visitorIds, int capacity);
+int sensor_data(Shape shape_id, Shape *visitor_ids, int capacity);
 
 /// Get the current world AABB
-space.Box box(Shape shapeId);
+space.Box box(Shape shape_id);
 
 /// Compute the mass data for a shape
-collision.MassData compute_mass_data(Shape shapeId);
+collision.MassData compute_mass_data(Shape shape_id);
 
 /// Get the closest point on a shape to a target point. Target and result are in world space.
-vec.vec3 closest_point(Shape shapeId, vec.vec3 target);
+vec.vec3 closest_point(Shape shape_id, vec.vec3 target);
 
 /// Apply a wind force to the body for this shape using the density of air. This considers
 /// the projected area of the shape in the wind direction. This also considers
 /// the relative velocity of the shape.
-/// @param shapeId the shape id
+/// @param shape_id the shape id
 /// @param wind the wind velocity in world space
 /// @param drag the drag coefficient, the force that opposes the relative velocity
 /// @param lift the lift coefficient, the force that is perpendicular to the relative velocity
-/// @param maxSpeed the maximum relative speed. Speed cap is necessary for stability. Typically
+/// @param max_speed the maximum relative speed. Speed cap is necessary for stability. Typically
 /// 10m/s or less.
 /// @param wake should this wake the body
-void apply_wind(Shape shapeId, vec.vec3 wind, float drag, float lift, float maxSpeed, bool wake);
+void apply_wind(Shape shape_id, vec.vec3 wind, float drag, float lift, float max_speed, bool wake);
 
 /** @} */ // shape
 
@@ -1129,87 +1129,87 @@ void apply_wind(Shape shapeId, vec.vec3 wind, float drag, float lift, float maxS
  */
 
 /// Destroy a joint
-void destroy(Joint jointId, bool wakeAttached);
+void destroy(Joint joint_id, bool wake_attached);
 
 /// Joint identifier validation. Provides validation for up to 64K allocations.
 bool is_valid(Joint id);
 
 /// Get the joint type
-JointType type(Joint jointId);
+JointType type(Joint joint_id);
 
 /// Get body A id on a joint
-Body body_a(Joint jointId);
+Body body_a(Joint joint_id);
 
 /// Get body B id on a joint
-Body body_b(Joint jointId);
+Body body_b(Joint joint_id);
 
 /// Get the world that owns this joint
-World world(Joint jointId);
+World world(Joint joint_id);
 
-/// Set the local frame on bodyA
-void set_local_frame_a(Joint jointId, vec.transform localFrame);
+/// Set the local frame on body_a
+void set_local_frame_a(Joint joint_id, vec.transform local_frame);
 
-/// Get the local frame on bodyA
-vec.transform local_frame_a(Joint jointId);
+/// Get the local frame on body_a
+vec.transform local_frame_a(Joint joint_id);
 
-/// Set the local frame on bodyB
-void set_local_frame_b(Joint jointId, vec.transform localFrame);
+/// Set the local frame on body_b
+void set_local_frame_b(Joint joint_id, vec.transform local_frame);
 
-/// Get the local frame on bodyB
-vec.transform local_frame_b(Joint jointId);
+/// Get the local frame on body_b
+vec.transform local_frame_b(Joint joint_id);
 
 /// Toggle collision between connected bodies
-void set_collide_connected(Joint jointId, bool shouldCollide);
+void set_collide_connected(Joint joint_id, bool should_collide);
 
 /// Is collision allowed between connected bodies?
-bool collide_connected(Joint jointId);
+bool collide_connected(Joint joint_id);
 
 /// Set the user data on a joint
-void set_user_data(Joint jointId, void *userData);
+void set_user_data(Joint joint_id, void *user_data);
 
 /// Get the user data on a joint
-void *user_data(Joint jointId);
+void *user_data(Joint joint_id);
 
 /// Wake the bodies connect to this joint
-void wake_bodies(Joint jointId);
+void wake_bodies(Joint joint_id);
 
 /// Is the joint awake? If true then an attached body is awake.
-bool is_awake(Joint jointId);
+bool is_awake(Joint joint_id);
 
 /// Get the current constraint force for this joint
-vec.vec3 constraint_force(Joint jointId);
+vec.vec3 constraint_force(Joint joint_id);
 
 /// Get the current constraint torque for this joint
-vec.vec3 constraint_torque(Joint jointId);
+vec.vec3 constraint_torque(Joint joint_id);
 
 /// Get the current linear separation error for this joint. Does not consider admissible movement.
 /// Usually in meters.
-float linear_separation(Joint jointId);
+float linear_separation(Joint joint_id);
 
 /// Get the current angular separation error for this joint. Does not consider admissible movement.
 /// Usually in radians.
-float angular_separation(Joint jointId);
+float angular_separation(Joint joint_id);
 
 /// Set the joint constraint tuning. Advanced feature.
-/// @param jointId the joint
+/// @param joint_id the joint
 /// @param hertz the stiffness in Hertz (cycles per second)
-/// @param dampingRatio the non-dimensional damping ratio (one for critical damping)
-void set_constraint_tuning(Joint jointId, float hertz, float dampingRatio);
+/// @param damping_ratio the non-dimensional damping ratio (one for critical damping)
+void set_constraint_tuning(Joint joint_id, float hertz, float damping_ratio);
 
 /// Get the joint constraint tuning. Advanced feature.
-void constraint_tuning(Joint jointId, float *hertz, float *dampingRatio);
+void constraint_tuning(Joint joint_id, float *hertz, float *damping_ratio);
 
 /// Set the force threshold for joint events (Newtons)
-void set_force_threshold(Joint jointId, float threshold);
+void set_force_threshold(Joint joint_id, float threshold);
 
 /// Get the force threshold for joint events (Newtons)
-float force_threshold(Joint jointId);
+float force_threshold(Joint joint_id);
 
 /// Set the torque threshold for joint events (N-m)
-void set_torque_threshold(Joint jointId, float threshold);
+void set_torque_threshold(Joint joint_id, float threshold);
 
 /// Get the torque threshold for joint events (N-m)
-float torque_threshold(Joint jointId);
+float torque_threshold(Joint joint_id);
 
 /**
  * @defgroup parallel_joint Parallel Joint
@@ -1219,25 +1219,25 @@ float torque_threshold(Joint jointId);
 
 /// Create a parallel joint
 /// @see ParallelJointDef for details
-ParallelJoint create_parallel_joint(World worldId, const ParallelJointDef *def);
+ParallelJoint create_parallel_joint(World world_id, const ParallelJointDef *def);
 
 /// Set the spring stiffness in Hertz
-void set_spring_hertz(ParallelJoint jointId, float hertz);
+void set_spring_hertz(ParallelJoint joint_id, float hertz);
 
 /// Set the spring damping ratio, non-dimensional
-void set_spring_damping_ratio(ParallelJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(ParallelJoint joint_id, float damping_ratio);
 
 /// Get the spring Hertz
-float spring_hertz(ParallelJoint jointId);
+float spring_hertz(ParallelJoint joint_id);
 
 /// Get the spring damping ratio
-float spring_damping_ratio(ParallelJoint jointId);
+float spring_damping_ratio(ParallelJoint joint_id);
 
 /// Set the maximum spring torque, usually in newton-meters
-void set_max_torque(ParallelJoint jointId, float force);
+void set_max_torque(ParallelJoint joint_id, float force);
 
 /// Get the maximum spring torque, usually in newton-meters
-float max_torque(ParallelJoint jointId);
+float max_torque(ParallelJoint joint_id);
 
 /** @} */ // parallel_joint
 
@@ -1249,19 +1249,19 @@ float max_torque(ParallelJoint jointId);
 
 /// Create a motion lock joint.
 /// @see MotionLockJointDef for details
-MotionLockJoint create_motion_lock_joint(World worldId, const MotionLockJointDef *def);
+MotionLockJoint create_motion_lock_joint(World world_id, const MotionLockJointDef *def);
 
 /// Enable/disable a linear lock.
-void enable_linear_lock(MotionLockJoint jointId, int axis, bool flag);
+void enable_linear_lock(MotionLockJoint joint_id, int axis, bool flag);
 
 /// Is a linear lock enabled?
-bool is_linear_lock_enabled(MotionLockJoint jointId, int axis);
+bool is_linear_lock_enabled(MotionLockJoint joint_id, int axis);
 
 /// Enable/disable the angular lock.
-void enable_angular_lock(MotionLockJoint jointId, bool flag);
+void enable_angular_lock(MotionLockJoint joint_id, bool flag);
 
 /// Is the angular lock enabled?
-bool is_angular_lock_enabled(MotionLockJoint jointId);
+bool is_angular_lock_enabled(MotionLockJoint joint_id);
 
 /** @} */ // motion_lock_joint
 
@@ -1273,79 +1273,79 @@ bool is_angular_lock_enabled(MotionLockJoint jointId);
 
 /// Create a distance joint
 /// @see DistanceJointDef for details
-DistanceJoint create_distance_joint(World worldId, const DistanceJointDef *def);
+DistanceJoint create_distance_joint(World world_id, const DistanceJointDef *def);
 
 /// Set the rest length of a distance joint
-/// @param jointId The id for a distance joint
+/// @param joint_id The id for a distance joint
 /// @param length The new distance joint length
-void set_length(DistanceJoint jointId, float length);
+void set_length(DistanceJoint joint_id, float length);
 
 /// Get the rest length of a distance joint
-float length(DistanceJoint jointId);
+float length(DistanceJoint joint_id);
 
 /// Enable/disable the distance joint spring. When disabled the distance joint is rigid.
-void enable_spring(DistanceJoint jointId, bool enableSpring);
+void enable_spring(DistanceJoint joint_id, bool enable_spring);
 
 /// Is the distance joint spring enabled?
-bool is_spring_enabled(DistanceJoint jointId);
+bool is_spring_enabled(DistanceJoint joint_id);
 
 /// Set the force range for the spring.
-void set_spring_force_range(DistanceJoint jointId, float lowerForce, float upperForce);
+void set_spring_force_range(DistanceJoint joint_id, float lower_force, float upper_force);
 
 /// Get the force range for the spring.
-void spring_force_range(DistanceJoint jointId, float *lowerForce, float *upperForce);
+void spring_force_range(DistanceJoint joint_id, float *lower_force, float *upper_force);
 
 /// Set the spring stiffness in Hertz
-void set_spring_hertz(DistanceJoint jointId, float hertz);
+void set_spring_hertz(DistanceJoint joint_id, float hertz);
 
 /// Set the spring damping ratio, non-dimensional
-void set_spring_damping_ratio(DistanceJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(DistanceJoint joint_id, float damping_ratio);
 
 /// Get the spring Hertz
-float spring_hertz(DistanceJoint jointId);
+float spring_hertz(DistanceJoint joint_id);
 
 /// Get the spring damping ratio
-float spring_damping_ratio(DistanceJoint jointId);
+float spring_damping_ratio(DistanceJoint joint_id);
 
 /// Enable joint limit. The limit only works if the joint spring is enabled. Otherwise the joint is
 /// rigid and the limit has no effect.
-void enable_limit(DistanceJoint jointId, bool enableLimit);
+void enable_limit(DistanceJoint joint_id, bool enable_limit);
 
 /// Is the distance joint limit enabled?
-bool is_limit_enabled(DistanceJoint jointId);
+bool is_limit_enabled(DistanceJoint joint_id);
 
 /// Set the minimum and maximum length parameters of a distance joint
-void set_length_range(DistanceJoint jointId, float minLength, float maxLength);
+void set_length_range(DistanceJoint joint_id, float min_length, float max_length);
 
 /// Get the distance joint minimum length
-float min_length(DistanceJoint jointId);
+float min_length(DistanceJoint joint_id);
 
 /// Get the distance joint maximum length
-float max_length(DistanceJoint jointId);
+float max_length(DistanceJoint joint_id);
 
 /// Get the current length of a distance joint
-float current_length(DistanceJoint jointId);
+float current_length(DistanceJoint joint_id);
 
 /// Enable/disable the distance joint motor
-void enable_motor(DistanceJoint jointId, bool enableMotor);
+void enable_motor(DistanceJoint joint_id, bool enable_motor);
 
 /// Is the distance joint motor enabled?
-bool is_motor_enabled(DistanceJoint jointId);
+bool is_motor_enabled(DistanceJoint joint_id);
 
 /// Set the distance joint motor speed, usually in meters per second
-void set_motor_speed(DistanceJoint jointId, float motorSpeed);
+void set_motor_speed(DistanceJoint joint_id, float motor_speed);
 
 /// Get the distance joint motor speed, usually in meters per second
-float motor_speed(DistanceJoint jointId);
+float motor_speed(DistanceJoint joint_id);
 
 /// Set the distance joint maximum motor force, usually in newtons
-void set_max_motor_force(DistanceJoint jointId, float force);
+void set_max_motor_force(DistanceJoint joint_id, float force);
 
 /// Get the distance joint maximum motor force, usually in newtons
-float max_motor_force(DistanceJoint jointId);
+float max_motor_force(DistanceJoint joint_id);
 
 /// Get the distance joint current motor force, usually in newtons
-float motor_force(DistanceJoint jointId);
+float motor_force(DistanceJoint joint_id);
 
 /** @} */ // distance_joint
 
@@ -1363,67 +1363,67 @@ float motor_force(DistanceJoint jointId);
 
 /// Create a motor joint
 /// @see MotorJointDef for details
-MotorJoint create_motor_joint(World worldId, const MotorJointDef *def);
+MotorJoint create_motor_joint(World world_id, const MotorJointDef *def);
 
 /// Set the desired relative linear velocity in meters per second
-void set_linear_velocity(MotorJoint jointId, vec.vec3 velocity);
+void set_linear_velocity(MotorJoint joint_id, vec.vec3 velocity);
 
 /// Get the desired relative linear velocity in meters per second
-vec.vec3 linear_velocity(MotorJoint jointId);
+vec.vec3 linear_velocity(MotorJoint joint_id);
 
 /// Set the desired relative angular velocity in radians per second
-void set_angular_velocity(MotorJoint jointId, vec.vec3 velocity);
+void set_angular_velocity(MotorJoint joint_id, vec.vec3 velocity);
 
 /// Get the desired relative angular velocity in radians per second
-vec.vec3 angular_velocity(MotorJoint jointId);
+vec.vec3 angular_velocity(MotorJoint joint_id);
 
 /// Set the motor joint maximum force, usually in newtons
-void set_max_velocity_force(MotorJoint jointId, float maxForce);
+void set_max_velocity_force(MotorJoint joint_id, float max_force);
 
 /// Get the motor joint maximum force, usually in newtons
-float max_velocity_force(MotorJoint jointId);
+float max_velocity_force(MotorJoint joint_id);
 
 /// Set the motor joint maximum torque, usually in newton-meters
-void set_max_velocity_torque(MotorJoint jointId, float maxTorque);
+void set_max_velocity_torque(MotorJoint joint_id, float max_torque);
 
 /// Get the motor joint maximum torque, usually in newton-meters
-float max_velocity_torque(MotorJoint jointId);
+float max_velocity_torque(MotorJoint joint_id);
 
 /// Set the spring linear hertz stiffness
-void set_linear_hertz(MotorJoint jointId, float hertz);
+void set_linear_hertz(MotorJoint joint_id, float hertz);
 
 /// Get the spring linear hertz stiffness
-float linear_hertz(MotorJoint jointId);
+float linear_hertz(MotorJoint joint_id);
 
 /// Set the spring linear damping ratio. Use 1.0 for critical damping.
-void set_linear_damping_ratio(MotorJoint jointId, float damping);
+void set_linear_damping_ratio(MotorJoint joint_id, float damping);
 
 /// Get the spring linear damping ratio.
-float linear_damping_ratio(MotorJoint jointId);
+float linear_damping_ratio(MotorJoint joint_id);
 
 /// Set the spring angular hertz stiffness
-void set_angular_hertz(MotorJoint jointId, float hertz);
+void set_angular_hertz(MotorJoint joint_id, float hertz);
 
 /// Get the spring angular hertz stiffness
-float angular_hertz(MotorJoint jointId);
+float angular_hertz(MotorJoint joint_id);
 
 /// Set the spring angular damping ratio. Use 1.0 for critical damping.
-void set_angular_damping_ratio(MotorJoint jointId, float damping);
+void set_angular_damping_ratio(MotorJoint joint_id, float damping);
 
 /// Get the spring angular damping ratio.
-float angular_damping_ratio(MotorJoint jointId);
+float angular_damping_ratio(MotorJoint joint_id);
 
 /// Set the maximum spring force in newtons.
-void set_max_spring_force(MotorJoint jointId, float maxForce);
+void set_max_spring_force(MotorJoint joint_id, float max_force);
 
 /// Get the maximum spring force in newtons.
-float max_spring_force(MotorJoint jointId);
+float max_spring_force(MotorJoint joint_id);
 
 /// Set the maximum spring torque in newtons * meters
-void set_max_spring_torque(MotorJoint jointId, float maxTorque);
+void set_max_spring_torque(MotorJoint joint_id, float max_torque);
 
 /// Get the maximum spring torque in newtons * meters
-float max_spring_torque(MotorJoint jointId);
+float max_spring_torque(MotorJoint joint_id);
 
 /**@}*/ // motor_joint
 
@@ -1439,19 +1439,19 @@ float max_spring_torque(MotorJoint jointId);
 
 /// Create a mover joint.
 /// @see MoverJointDef for details
-MoverJoint create_mover_joint(World worldId, const MoverJointDef *def);
+MoverJoint create_mover_joint(World world_id, const MoverJointDef *def);
 
 /// Set the desired relative linear velocity, usually in meters per second.
-void set_linear_velocity(MoverJoint jointId, vec.vec3 velocity);
+void set_linear_velocity(MoverJoint joint_id, vec.vec3 velocity);
 
 /// Get the desired relative linear velocity, usually in meters per second.
-vec.vec3 linear_velocity(MoverJoint jointId);
+vec.vec3 linear_velocity(MoverJoint joint_id);
 
 /// Set the joint maximum force, usually in newtons.
-void set_max_velocity_force(MoverJoint jointId, float maxForce);
+void set_max_velocity_force(MoverJoint joint_id, float max_force);
 
 /// Get the joint maximum force, usually in newtons.
-float max_velocity_force(MoverJoint jointId);
+float max_velocity_force(MoverJoint joint_id);
 
 /**@}*/ // mover_joint
 
@@ -1465,54 +1465,54 @@ float max_velocity_force(MoverJoint jointId);
 
 /// Create a pogo joint
 /// @see PogoJointDef for details
-PogoJoint create_pogo_joint(World worldId, const PogoJointDef *def);
+PogoJoint create_pogo_joint(World world_id, const PogoJointDef *def);
 
 /// Set the rest length of a pogo joint
-/// @param jointId The id for a pogo joint
+/// @param joint_id The id for a pogo joint
 /// @param length The new pogo joint length
-void set_rest_length(PogoJoint jointId, float length);
+void set_rest_length(PogoJoint joint_id, float length);
 
 /// Get the rest length of a pogo joint
-float rest_length(PogoJoint jointId);
+float rest_length(PogoJoint joint_id);
 
 /// Set the spring stiffness in Hertz
-void set_spring_hertz(PogoJoint jointId, float hertz);
+void set_spring_hertz(PogoJoint joint_id, float hertz);
 
 /// Get the spring Hertz
-float spring_hertz(PogoJoint jointId);
+float spring_hertz(PogoJoint joint_id);
 
 /// Set the spring damping ratio, non-dimensional
-void set_spring_damping_ratio(PogoJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(PogoJoint joint_id, float damping_ratio);
 
 /// Get the spring damping ratio
-float spring_damping_ratio(PogoJoint jointId);
+float spring_damping_ratio(PogoJoint joint_id);
 
 /// Set the max tension force, usually in Newtons.
-void set_max_tension_force(PogoJoint jointId, float force);
+void set_max_tension_force(PogoJoint joint_id, float force);
 
 /// Get the max tension force, usually in Newtons.
-float max_tension_force(PogoJoint jointId);
+float max_tension_force(PogoJoint joint_id);
 
 /// Set the max compression force, usually in Newtons.
-void set_max_compression_force(PogoJoint jointId, float force);
+void set_max_compression_force(PogoJoint joint_id, float force);
 
 /// Get the max compression force, usually in Newtons.
-float max_compression_force(PogoJoint jointId);
+float max_compression_force(PogoJoint joint_id);
 
 /// Set the unit ground normal.
-void set_normal(PogoJoint jointId, vec.vec3 normal);
+void set_normal(PogoJoint joint_id, vec.vec3 normal);
 
 /// Get the unit ground normal.
-vec.vec3 normal(PogoJoint jointId);
+vec.vec3 normal(PogoJoint joint_id);
 
 /// Get the current length of the pogo.
-float current_length(PogoJoint jointId);
+float current_length(PogoJoint joint_id);
 
 /// Get the internal pogo velocity.
-float current_speed(PogoJoint jointId);
+float current_speed(PogoJoint joint_id);
 
 /// Get the internal pogo impulse.
-float impulse(PogoJoint jointId);
+float impulse(PogoJoint joint_id);
 
 /**@}*/ // pogo_joint
 
@@ -1527,7 +1527,7 @@ float impulse(PogoJoint jointId);
 
 /// Create a filter joint.
 /// @see FilterJointDef for details
-Joint create_filter_joint(World worldId, const FilterJointDef *def);
+Joint create_filter_joint(World world_id, const FilterJointDef *def);
 
 /**@}*/ // filter_joint
 
@@ -1542,75 +1542,75 @@ Joint create_filter_joint(World worldId, const FilterJointDef *def);
 
 /// Create a prismatic (slider) joint.
 /// @see PrismaticJointDef for details
-PrismaticJoint create_prismatic_joint(World worldId, const PrismaticJointDef *def);
+PrismaticJoint create_prismatic_joint(World world_id, const PrismaticJointDef *def);
 
 /// Enable/disable the joint spring.
-void enable_spring(PrismaticJoint jointId, bool enableSpring);
+void enable_spring(PrismaticJoint joint_id, bool enable_spring);
 
 /// Is the prismatic joint spring enabled or not?
-bool is_spring_enabled(PrismaticJoint jointId);
+bool is_spring_enabled(PrismaticJoint joint_id);
 
 /// Set the prismatic joint stiffness in Hertz.
 /// This should usually be less than a quarter of the simulation rate. For example, if the
 /// simulation runs at 60Hz then the joint stiffness should be 15Hz or less.
-void set_spring_hertz(PrismaticJoint jointId, float hertz);
+void set_spring_hertz(PrismaticJoint joint_id, float hertz);
 
 /// Get the prismatic joint stiffness in Hertz
-float spring_hertz(PrismaticJoint jointId);
+float spring_hertz(PrismaticJoint joint_id);
 
 /// Set the prismatic joint damping ratio (non-dimensional)
-void set_spring_damping_ratio(PrismaticJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(PrismaticJoint joint_id, float damping_ratio);
 
 /// Get the prismatic spring damping ratio (non-dimensional)
-float spring_damping_ratio(PrismaticJoint jointId);
+float spring_damping_ratio(PrismaticJoint joint_id);
 
 /// Set the prismatic joint target translation. Usually in meters.
-void set_target_translation(PrismaticJoint jointId, float targetTranslation);
+void set_target_translation(PrismaticJoint joint_id, float target_translation);
 
 /// Get the prismatic joint target translation. Usually in meters.
-float target_translation(PrismaticJoint jointId);
+float target_translation(PrismaticJoint joint_id);
 
 /// Enable/disable a prismatic joint limit
-void enable_limit(PrismaticJoint jointId, bool enableLimit);
+void enable_limit(PrismaticJoint joint_id, bool enable_limit);
 
 /// Is the prismatic joint limit enabled?
-bool is_limit_enabled(PrismaticJoint jointId);
+bool is_limit_enabled(PrismaticJoint joint_id);
 
 /// Get the prismatic joint lower limit
-float lower_limit(PrismaticJoint jointId);
+float lower_limit(PrismaticJoint joint_id);
 
 /// Get the prismatic joint upper limit
-float upper_limit(PrismaticJoint jointId);
+float upper_limit(PrismaticJoint joint_id);
 
 /// Set the prismatic joint limits
-void set_limits(PrismaticJoint jointId, float lower, float upper);
+void set_limits(PrismaticJoint joint_id, float lower, float upper);
 
 /// Enable/disable a prismatic joint motor
-void enable_motor(PrismaticJoint jointId, bool enableMotor);
+void enable_motor(PrismaticJoint joint_id, bool enable_motor);
 
 /// Is the prismatic joint motor enabled?
-bool is_motor_enabled(PrismaticJoint jointId);
+bool is_motor_enabled(PrismaticJoint joint_id);
 
 /// Set the prismatic joint motor speed, usually in meters per second
-void set_motor_speed(PrismaticJoint jointId, float motorSpeed);
+void set_motor_speed(PrismaticJoint joint_id, float motor_speed);
 
 /// Get the prismatic joint motor speed, usually in meters per second
-float motor_speed(PrismaticJoint jointId);
+float motor_speed(PrismaticJoint joint_id);
 
 /// Set the prismatic joint maximum motor force, usually in newtons
-void set_max_motor_force(PrismaticJoint jointId, float force);
+void set_max_motor_force(PrismaticJoint joint_id, float force);
 
 /// Get the prismatic joint maximum motor force, usually in newtons
-float max_motor_force(PrismaticJoint jointId);
+float max_motor_force(PrismaticJoint joint_id);
 
 /// Get the prismatic joint current motor force, usually in newtons
-float motor_force(PrismaticJoint jointId);
+float motor_force(PrismaticJoint joint_id);
 
 /// Get the current joint translation, usually in meters.
-float translation(PrismaticJoint jointId);
+float translation(PrismaticJoint joint_id);
 
 /// Get the current joint translation speed, usually in meters per second.
-float speed(PrismaticJoint jointId);
+float speed(PrismaticJoint joint_id);
 
 /**@}*/ // prismatic_joint
 
@@ -1625,77 +1625,77 @@ float speed(PrismaticJoint jointId);
 
 /// Create a revolute joint
 /// @see RevoluteJointDef for details
-RevoluteJoint create_revolute_joint(World worldId, const RevoluteJointDef *def);
+RevoluteJoint create_revolute_joint(World world_id, const RevoluteJointDef *def);
 
 /// Enable/disable the revolute joint spring
-void enable_spring(RevoluteJoint jointId, bool enableSpring);
+void enable_spring(RevoluteJoint joint_id, bool enable_spring);
 
 /// Is the revolute angular spring enabled?
-bool is_spring_enabled(RevoluteJoint jointId);
+bool is_spring_enabled(RevoluteJoint joint_id);
 
 /// Set the revolute joint spring stiffness in Hertz
-void set_spring_hertz(RevoluteJoint jointId, float hertz);
+void set_spring_hertz(RevoluteJoint joint_id, float hertz);
 
 /// Get the revolute joint spring stiffness in Hertz
-float spring_hertz(RevoluteJoint jointId);
+float spring_hertz(RevoluteJoint joint_id);
 
 /// Set the revolute joint spring damping ratio, non-dimensional
-void set_spring_damping_ratio(RevoluteJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(RevoluteJoint joint_id, float damping_ratio);
 
 /// Get the revolute joint spring damping ratio, non-dimensional
-float spring_damping_ratio(RevoluteJoint jointId);
+float spring_damping_ratio(RevoluteJoint joint_id);
 
 /// Set the maximum spring torque. Usually in newton-meters.
-void set_max_spring_torque(RevoluteJoint jointId, float torque);
+void set_max_spring_torque(RevoluteJoint joint_id, float torque);
 
 /// Get the maximum spring torque. Usually in newton-meters.
-float max_spring_torque(RevoluteJoint jointId);
+float max_spring_torque(RevoluteJoint joint_id);
 
 /// Set the revolute joint target angle in radians
-void set_target_angle(RevoluteJoint jointId, float targetRadians);
+void set_target_angle(RevoluteJoint joint_id, float target_radians);
 
 /// Get the revolute joint target angle in radians
-float target_angle(RevoluteJoint jointId);
+float target_angle(RevoluteJoint joint_id);
 
 /// Get the revolute joint current angle in radians relative to the reference angle
-/// @see RevoluteJointDef::referenceAngle
-float angle(RevoluteJoint jointId);
+/// @see RevoluteJointDef::reference_angle
+float angle(RevoluteJoint joint_id);
 
 /// Enable/disable the revolute joint limit
-void enable_limit(RevoluteJoint jointId, bool enableLimit);
+void enable_limit(RevoluteJoint joint_id, bool enable_limit);
 
 /// Is the revolute joint limit enabled?
-bool is_limit_enabled(RevoluteJoint jointId);
+bool is_limit_enabled(RevoluteJoint joint_id);
 
 /// Get the revolute joint lower limit in radians
-float lower_limit(RevoluteJoint jointId);
+float lower_limit(RevoluteJoint joint_id);
 
 /// Get the revolute joint upper limit in radians
-float upper_limit(RevoluteJoint jointId);
+float upper_limit(RevoluteJoint joint_id);
 
 /// Set the revolute joint limits in radians
-void set_limits(RevoluteJoint jointId, float lowerLimitRadians, float upperLimitRadians);
+void set_limits(RevoluteJoint joint_id, float lower_limit_radians, float upper_limit_radians);
 
 /// Enable/disable a revolute joint motor
-void enable_motor(RevoluteJoint jointId, bool enableMotor);
+void enable_motor(RevoluteJoint joint_id, bool enable_motor);
 
 /// Is the revolute joint motor enabled?
-bool is_motor_enabled(RevoluteJoint jointId);
+bool is_motor_enabled(RevoluteJoint joint_id);
 
 /// Set the revolute joint motor speed in radians per second
-void set_motor_speed(RevoluteJoint jointId, float motorSpeed);
+void set_motor_speed(RevoluteJoint joint_id, float motor_speed);
 
 /// Get the revolute joint motor speed in radians per second
-float motor_speed(RevoluteJoint jointId);
+float motor_speed(RevoluteJoint joint_id);
 
 /// Get the revolute joint current motor torque, usually in newton-meters
-float motor_torque(RevoluteJoint jointId);
+float motor_torque(RevoluteJoint joint_id);
 
 /// Set the revolute joint maximum motor torque, usually in newton-meters
-void set_max_motor_torque(RevoluteJoint jointId, float torque);
+void set_max_motor_torque(RevoluteJoint joint_id, float torque);
 
 /// Get the revolute joint maximum motor torque, usually in newton-meters
-float max_motor_torque(RevoluteJoint jointId);
+float max_motor_torque(RevoluteJoint joint_id);
 
 /**@}*/ // revolute_joint
 
@@ -1710,85 +1710,85 @@ float max_motor_torque(RevoluteJoint jointId);
 
 /// Create a spherical joint
 /// @see SphericalJointDef for details
-SphericalJoint create_spherical_joint(World worldId, const SphericalJointDef *def);
+SphericalJoint create_spherical_joint(World world_id, const SphericalJointDef *def);
 
 /// Enable/disable the spherical joint cone limit
-void enable_cone_limit(SphericalJoint jointId, bool enableLimit);
+void enable_cone_limit(SphericalJoint joint_id, bool enable_limit);
 
 /// Is the spherical joint cone limit enabled?
-bool is_cone_limit_enabled(SphericalJoint jointId);
+bool is_cone_limit_enabled(SphericalJoint joint_id);
 
 /// Get the spherical joint cone limit in radians
-float cone_limit(SphericalJoint jointId);
+float cone_limit(SphericalJoint joint_id);
 
 /// Set the spherical joint limits in radians
-void set_cone_limit(SphericalJoint jointId, float angleRadians);
+void set_cone_limit(SphericalJoint joint_id, float angle_radians);
 
 /// Get the spherical joint current cone angle in radians.
-float cone_angle(SphericalJoint jointId);
+float cone_angle(SphericalJoint joint_id);
 
 /// Enable/disable the spherical joint limit
-void enable_twist_limit(SphericalJoint jointId, bool enableLimit);
+void enable_twist_limit(SphericalJoint joint_id, bool enable_limit);
 
 /// Is the spherical joint limit enabled?
-bool is_twist_limit_enabled(SphericalJoint jointId);
+bool is_twist_limit_enabled(SphericalJoint joint_id);
 
 /// Get the spherical joint lower limit in radians
-float lower_twist_limit(SphericalJoint jointId);
+float lower_twist_limit(SphericalJoint joint_id);
 
 /// Get the spherical joint upper limit in radians
-float upper_twist_limit(SphericalJoint jointId);
+float upper_twist_limit(SphericalJoint joint_id);
 
 /// Set the spherical joint limits in radians
-void set_twist_limits(SphericalJoint jointId, float lowerLimitRadians, float upperLimitRadians);
+void set_twist_limits(SphericalJoint joint_id, float lower_limit_radians, float upper_limit_radians);
 
 /// Get the spherical joint current twist angle in radians.
-float twist_angle(SphericalJoint jointId);
+float twist_angle(SphericalJoint joint_id);
 
 /// Enable/disable the spherical joint spring
-void enable_spring(SphericalJoint jointId, bool enableSpring);
+void enable_spring(SphericalJoint joint_id, bool enable_spring);
 
 /// Is the spherical angular spring enabled?
-bool is_spring_enabled(SphericalJoint jointId);
+bool is_spring_enabled(SphericalJoint joint_id);
 
 /// Set the spherical joint spring stiffness in Hertz
-void set_spring_hertz(SphericalJoint jointId, float hertz);
+void set_spring_hertz(SphericalJoint joint_id, float hertz);
 
 /// Get the spherical joint spring stiffness in Hertz
-float spring_hertz(SphericalJoint jointId);
+float spring_hertz(SphericalJoint joint_id);
 
 /// Set the spherical joint spring damping ratio, non-dimensional
-void set_spring_damping_ratio(SphericalJoint jointId, float dampingRatio);
+void set_spring_damping_ratio(SphericalJoint joint_id, float damping_ratio);
 
 /// Get the spherical joint spring damping ratio, non-dimensional
-float spring_damping_ratio(SphericalJoint jointId);
+float spring_damping_ratio(SphericalJoint joint_id);
 
 /// Set the spherical joint spring target rotation
-void set_target_rotation(SphericalJoint jointId, vec.quat targetRotation);
+void set_target_rotation(SphericalJoint joint_id, vec.quat target_rotation);
 
 /// Get the spherical joint spring target rotation
-vec.quat target_rotation(SphericalJoint jointId);
+vec.quat target_rotation(SphericalJoint joint_id);
 
 /// Enable/disable a spherical joint motor
-void enable_motor(SphericalJoint jointId, bool enableMotor);
+void enable_motor(SphericalJoint joint_id, bool enable_motor);
 
 /// Is the spherical joint motor enabled?
-bool is_motor_enabled(SphericalJoint jointId);
+bool is_motor_enabled(SphericalJoint joint_id);
 
 /// Set the spherical joint motor velocity in radians per second.
-void set_motor_velocity(SphericalJoint jointId, vec.vec3 motorVelocity);
+void set_motor_velocity(SphericalJoint joint_id, vec.vec3 motor_velocity);
 
 /// Get the spherical joint motor velocity in radians per second
-vec.vec3 motor_velocity(SphericalJoint jointId);
+vec.vec3 motor_velocity(SphericalJoint joint_id);
 
 /// Get the spherical joint current motor torque, usually in newton-meters
-vec.vec3 motor_torque(SphericalJoint jointId);
+vec.vec3 motor_torque(SphericalJoint joint_id);
 
 /// Set the spherical joint maximum motor torque, usually in newton-meters
-void set_max_motor_torque(SphericalJoint jointId, float torque);
+void set_max_motor_torque(SphericalJoint joint_id, float torque);
 
 /// Get the spherical joint maximum motor torque, usually in newton-meters
-float max_motor_torque(SphericalJoint jointId);
+float max_motor_torque(SphericalJoint joint_id);
 
 /**@}*/ // spherical_joint
 
@@ -1801,46 +1801,46 @@ float max_motor_torque(SphericalJoint jointId);
  */
 
 /// Create a tire joint.
-TireJoint create_tire_joint(World worldId, const TireJointDef *def);
+TireJoint create_tire_joint(World world_id, const TireJointDef *def);
 
 /// Update the tire contact point. Usually from a ray or shape cast.
-void set_contact(TireJoint jointId, vec.vec3 localPointA, vec.vec3 normal);
+void set_contact(TireJoint joint_id, vec.vec3 local_point_a, vec.vec3 normal);
 
 /// Get the tire contact normal.
-vec.vec3 normal(TireJoint jointId);
+vec.vec3 normal(TireJoint joint_id);
 
 /// Set the current brake force. Used to apply brakes.
-void set_brake_force(TireJoint jointId, float force);
+void set_brake_force(TireJoint joint_id, float force);
 
 /// Get the current brake force.
-float brake_force(TireJoint jointId);
+float brake_force(TireJoint joint_id);
 
 /// Get the current suspension length.
-float suspension_length(TireJoint jointId);
+float suspension_length(TireJoint joint_id);
 
 /// Get the suspension normal force.
-float normal_force(TireJoint jointId);
+float normal_force(TireJoint joint_id);
 
 /// Get the friction lateral (side-ways) force.
-float lateral_force(TireJoint jointId);
+float lateral_force(TireJoint joint_id);
 
 /// Get the rolling (grip) force.
-float rolling_force(TireJoint jointId);
+float rolling_force(TireJoint joint_id);
 
 /// Is the tire friction at the limit?
-bool is_saturated(TireJoint jointId);
+bool is_saturated(TireJoint joint_id);
 
 /// Get the suspension impulse.
-float suspension_impulse(TireJoint jointId);
+float suspension_impulse(TireJoint joint_id);
 
 /// Get the stop impulse (bottom out).
-float stop_impulse(TireJoint jointId);
+float stop_impulse(TireJoint joint_id);
 
 /// Get the lateral friction impulse.
-float lateral_impulse(TireJoint jointId);
+float lateral_impulse(TireJoint joint_id);
 
 /// Get the forward friction impulse.
-float rolling_impulse(TireJoint jointId);
+float rolling_impulse(TireJoint joint_id);
 
 /**@}*/ // tire_joint
 
@@ -1859,31 +1859,31 @@ float rolling_impulse(TireJoint jointId);
 
 /// Create a weld joint
 /// @see WeldJointDef for details
-WeldJoint create_weld_joint(World worldId, const WeldJointDef *def);
+WeldJoint create_weld_joint(World world_id, const WeldJointDef *def);
 
 /// Set the weld joint linear stiffness in Hertz. 0 is rigid.
-void set_linear_hertz(WeldJoint jointId, float hertz);
+void set_linear_hertz(WeldJoint joint_id, float hertz);
 
 /// Get the weld joint linear stiffness in Hertz
-float linear_hertz(WeldJoint jointId);
+float linear_hertz(WeldJoint joint_id);
 
 /// Set the weld joint linear damping ratio (non-dimensional)
-void set_linear_damping_ratio(WeldJoint jointId, float dampingRatio);
+void set_linear_damping_ratio(WeldJoint joint_id, float damping_ratio);
 
 /// Get the weld joint linear damping ratio (non-dimensional)
-float linear_damping_ratio(WeldJoint jointId);
+float linear_damping_ratio(WeldJoint joint_id);
 
 /// Set the weld joint angular stiffness in Hertz. 0 is rigid.
-void set_angular_hertz(WeldJoint jointId, float hertz);
+void set_angular_hertz(WeldJoint joint_id, float hertz);
 
 /// Get the weld joint angular stiffness in Hertz
-float angular_hertz(WeldJoint jointId);
+float angular_hertz(WeldJoint joint_id);
 
 /// Set weld joint angular damping ratio, non-dimensional
-void set_angular_damping_ratio(WeldJoint jointId, float dampingRatio);
+void set_angular_damping_ratio(WeldJoint joint_id, float damping_ratio);
 
 /// Get the weld joint angular damping ratio, non-dimensional
-float angular_damping_ratio(WeldJoint jointId);
+float angular_damping_ratio(WeldJoint joint_id);
 
 /**@}*/ // weld_joint
 
@@ -1899,115 +1899,115 @@ float angular_damping_ratio(WeldJoint jointId);
 
 /// Create a wheel joint.
 /// @see WheelJointDef for details.
-WheelJoint create_wheel_joint(World worldId, const WheelJointDef *def);
+WheelJoint create_wheel_joint(World world_id, const WheelJointDef *def);
 
 /// Enable/disable the wheel joint spring.
-void enable_suspension(WheelJoint jointId, bool flag);
+void enable_suspension(WheelJoint joint_id, bool flag);
 
 /// Is the wheel joint spring enabled?
-bool is_suspension_enabled(WheelJoint jointId);
+bool is_suspension_enabled(WheelJoint joint_id);
 
 /// Set the wheel joint stiffness in Hertz.
-void set_suspension_hertz(WheelJoint jointId, float hertz);
+void set_suspension_hertz(WheelJoint joint_id, float hertz);
 
 /// Get the wheel joint stiffness in Hertz.
-float suspension_hertz(WheelJoint jointId);
+float suspension_hertz(WheelJoint joint_id);
 
 /// Set the wheel joint damping ratio, non-dimensional.
-void set_suspension_damping_ratio(WheelJoint jointId, float dampingRatio);
+void set_suspension_damping_ratio(WheelJoint joint_id, float damping_ratio);
 
 /// Get the wheel joint damping ratio, non-dimensional.
-float suspension_damping_ratio(WheelJoint jointId);
+float suspension_damping_ratio(WheelJoint joint_id);
 
 /// Enable/disable the wheel joint limit.
-void enable_suspension_limit(WheelJoint jointId, bool flag);
+void enable_suspension_limit(WheelJoint joint_id, bool flag);
 
 /// Is the wheel joint limit enabled?
-bool is_suspension_limit_enabled(WheelJoint jointId);
+bool is_suspension_limit_enabled(WheelJoint joint_id);
 
 /// Get the wheel joint lower limit.
-float lower_suspension_limit(WheelJoint jointId);
+float lower_suspension_limit(WheelJoint joint_id);
 
 /// Get the wheel joint upper limit.
-float upper_suspension_limit(WheelJoint jointId);
+float upper_suspension_limit(WheelJoint joint_id);
 
 /// Set the wheel joint limits.
-void set_suspension_limits(WheelJoint jointId, float lower, float upper);
+void set_suspension_limits(WheelJoint joint_id, float lower, float upper);
 
 /// Enable/disable the wheel joint motor.
-void enable_spin_motor(WheelJoint jointId, bool flag);
+void enable_spin_motor(WheelJoint joint_id, bool flag);
 
 /// Is the wheel joint motor enabled?
-bool is_spin_motor_enabled(WheelJoint jointId);
+bool is_spin_motor_enabled(WheelJoint joint_id);
 
 /// Set the wheel joint motor speed in radians per second.
-void set_spin_motor_speed(WheelJoint jointId, float speed);
+void set_spin_motor_speed(WheelJoint joint_id, float speed);
 
 /// Get the wheel joint motor speed in radians per second.
-float spin_motor_speed(WheelJoint jointId);
+float spin_motor_speed(WheelJoint joint_id);
 
 /// Set the wheel joint maximum motor torque, usually in newton-meters.
-void set_max_spin_torque(WheelJoint jointId, float torque);
+void set_max_spin_torque(WheelJoint joint_id, float torque);
 
 /// Get the wheel joint maximum motor torque, usually in newton-meters.
-float max_spin_torque(WheelJoint jointId);
+float max_spin_torque(WheelJoint joint_id);
 
 /// Get the current spin speed in radians per second.
-float spin_speed(WheelJoint jointId);
+float spin_speed(WheelJoint joint_id);
 
 /// Get the wheel joint current motor torque, usually in newton-meters.
-float spin_torque(WheelJoint jointId);
+float spin_torque(WheelJoint joint_id);
 
 /// Enable/disable wheel steering. Steering allows the wheel to rotate about the suspension axis.
-void enable_steering(WheelJoint jointId, bool flag);
+void enable_steering(WheelJoint joint_id, bool flag);
 
 /// Can the wheel steer?
-bool is_steering_enabled(WheelJoint jointId);
+bool is_steering_enabled(WheelJoint joint_id);
 
 /// Set the wheel joint steering stiffness in Hertz.
-void set_steering_hertz(WheelJoint jointId, float hertz);
+void set_steering_hertz(WheelJoint joint_id, float hertz);
 
 /// Get the wheel joint steering stiffness in Hertz.
-float steering_hertz(WheelJoint jointId);
+float steering_hertz(WheelJoint joint_id);
 
 /// Set the wheel joint steering damping ratio, non-dimensional.
-void set_steering_damping_ratio(WheelJoint jointId, float dampingRatio);
+void set_steering_damping_ratio(WheelJoint joint_id, float damping_ratio);
 
 /// Get the wheel joint steering damping ratio, non-dimensional.
-float steering_damping_ratio(WheelJoint jointId);
+float steering_damping_ratio(WheelJoint joint_id);
 
 /// Set the wheel joint maximum steering torque in N*m.
-void set_max_steering_torque(WheelJoint jointId, float torque);
+void set_max_steering_torque(WheelJoint joint_id, float torque);
 
 /// Get the wheel joint maximum steering torque in N*m.
-float max_steering_torque(WheelJoint jointId);
+float max_steering_torque(WheelJoint joint_id);
 
 /// Enable/disable the wheel joint steering limit.
-void enable_steering_limit(WheelJoint jointId, bool flag);
+void enable_steering_limit(WheelJoint joint_id, bool flag);
 
 /// Is the wheel joint steering limit enabled?
-bool is_steering_limit_enabled(WheelJoint jointId);
+bool is_steering_limit_enabled(WheelJoint joint_id);
 
 /// Get the wheel joint lower steering limit in radians.
-float lower_steering_limit(WheelJoint jointId);
+float lower_steering_limit(WheelJoint joint_id);
 
 /// Get the wheel joint upper steering limit in radians.
-float upper_steering_limit(WheelJoint jointId);
+float upper_steering_limit(WheelJoint joint_id);
 
 /// Set the wheel joint steering limits in radians.
-void set_steering_limits(WheelJoint jointId, float lowerRadians, float upperRadians);
+void set_steering_limits(WheelJoint joint_id, float lower_radians, float upper_radians);
 
 /// Set the wheel joint target steering angle in radians.
-void set_target_steering_angle(WheelJoint jointId, float radians);
+void set_target_steering_angle(WheelJoint joint_id, float radians);
 
 /// Get the wheel joint target steering angle in radians.
-float target_steering_angle(WheelJoint jointId);
+float target_steering_angle(WheelJoint joint_id);
 
 /// Get the current steering angle in radians.
-float steering_angle(WheelJoint jointId);
+float steering_angle(WheelJoint joint_id);
 
 /// Get the current steering torque in N*m.
-float steering_torque(WheelJoint jointId);
+float steering_torque(WheelJoint joint_id);
 
 /**@}*/ // wheel_joint
 
@@ -2023,6 +2023,6 @@ float steering_torque(WheelJoint jointId);
 bool is_valid(Contact id);
 
 /// Get the manifolds for a contact. The manifold may have no points if the contact is not touching.
-ContactInfo data(Contact contactId);
+ContactInfo data(Contact contact_id);
 
 /**@}*/ // contact

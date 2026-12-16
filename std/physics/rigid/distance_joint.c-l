@@ -17,207 +17,207 @@
 #import std/frame
 
 
-void set_length(DistanceJoint jointId, float length) {
+void set_length(DistanceJoint joint_id, float length) {
     CHECK_INPUT(collision.is_valid_float(length));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetLength, jointId, length);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetLength, joint_id, length);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
 
     joint.length = collision.clamp_float(length, collision.LINEAR_SLOP, collision.HUGE);
     joint.impulse = 0.0f;
-    joint.lowerImpulse = 0.0f;
-    joint.upperImpulse = 0.0f;
+    joint.lower_impulse = 0.0f;
+    joint.upper_impulse = 0.0f;
 }
 
-float length(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
+float length(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
     return joint.length;
 }
 
-void enable_limit(DistanceJoint jointId, bool enableLimit) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointEnableLimit, jointId, enableLimit);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
-    joint.enableLimit = enableLimit;
+void enable_limit(DistanceJoint joint_id, bool enable_limit) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointEnableLimit, joint_id, enable_limit);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
+    joint.enable_limit = enable_limit;
 }
 
-bool is_limit_enabled(DistanceJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return joint.distanceJoint.enableLimit;
+bool is_limit_enabled(DistanceJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return joint.distance_joint.enable_limit;
 }
 
-void set_length_range(DistanceJoint jointId, float minLength, float maxLength) {
-    CHECK_INPUT(collision.is_valid_float(minLength));
-    CHECK_INPUT(collision.is_valid_float(maxLength));
+void set_length_range(DistanceJoint joint_id, float min_length, float max_length) {
+    CHECK_INPUT(collision.is_valid_float(min_length));
+    CHECK_INPUT(collision.is_valid_float(max_length));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetLengthRange, jointId, minLength, maxLength);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetLengthRange, joint_id, min_length, max_length);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
 
-    minLength = collision.clamp_float(minLength, collision.LINEAR_SLOP, collision.HUGE);
-    maxLength = collision.clamp_float(maxLength, collision.LINEAR_SLOP, collision.HUGE);
-    joint.minLength = math.min(minLength, maxLength);
-    joint.maxLength = math.max(minLength, maxLength);
+    min_length = collision.clamp_float(min_length, collision.LINEAR_SLOP, collision.HUGE);
+    max_length = collision.clamp_float(max_length, collision.LINEAR_SLOP, collision.HUGE);
+    joint.min_length = math.min(min_length, max_length);
+    joint.max_length = math.max(min_length, max_length);
     joint.impulse = 0.0f;
-    joint.lowerImpulse = 0.0f;
-    joint.upperImpulse = 0.0f;
+    joint.lower_impulse = 0.0f;
+    joint.upper_impulse = 0.0f;
 }
 
-float min_length(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
-    return joint.minLength;
+float min_length(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
+    return joint.min_length;
 }
 
-float max_length(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
-    return joint.maxLength;
+float max_length(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
+    return joint.max_length;
 }
 
-float current_length(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
+float current_length(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
 
-    WorldData *world = get_unlocked_world(jointId.world0);
+    WorldData *world = get_unlocked_world(joint_id.world0);
     if (world == NULL) {
         return 0.0f;
     }
 
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformB = get_body_transform(world, base.bodyIdB);
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_b = get_body_transform(world, base.body_id_b);
 
-    vec.vec3 pA = transform_world_point(transformA, base.localFrameA.p);
-    vec.vec3 pB = transform_world_point(transformB, base.localFrameB.p);
-    vec.vec3 d = sub_pos(pB, pA);
+    vec.vec3 p_a = transform_world_point(transform_a, base.local_frame_a.p);
+    vec.vec3 p_b = transform_world_point(transform_b, base.local_frame_b.p);
+    vec.vec3 d = sub_pos(p_b, p_a);
     float length = vec.length(d);
     return length;
 }
 
-void enable_spring(DistanceJoint jointId, bool enableSpring) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointEnableSpring, jointId, enableSpring);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    base.distanceJoint.enableSpring = enableSpring;
+void enable_spring(DistanceJoint joint_id, bool enable_spring) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointEnableSpring, joint_id, enable_spring);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    base.distance_joint.enable_spring = enable_spring;
 }
 
-bool is_spring_enabled(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return base.distanceJoint.enableSpring;
+bool is_spring_enabled(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return base.distance_joint.enable_spring;
 }
 
-void set_spring_force_range(DistanceJoint jointId, float lowerForce, float upperForce) {
-    CHECK_INPUT(collision.is_valid_float(lowerForce));
-    CHECK_INPUT(collision.is_valid_float(upperForce));
-    CHECK_INPUT(lowerForce <= upperForce);
+void set_spring_force_range(DistanceJoint joint_id, float lower_force, float upper_force) {
+    CHECK_INPUT(collision.is_valid_float(lower_force));
+    CHECK_INPUT(collision.is_valid_float(upper_force));
+    CHECK_INPUT(lower_force <= upper_force);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetSpringForceRange, jointId, lowerForce, upperForce);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    base.distanceJoint.lowerSpringForce = lowerForce;
-    base.distanceJoint.upperSpringForce = upperForce;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetSpringForceRange, joint_id, lower_force, upper_force);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    base.distance_joint.lower_spring_force = lower_force;
+    base.distance_joint.upper_spring_force = upper_force;
 }
 
-void spring_force_range(DistanceJoint jointId, float *lowerForce, float *upperForce) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    *lowerForce = base.distanceJoint.lowerSpringForce;
-    *upperForce = base.distanceJoint.upperSpringForce;
+void spring_force_range(DistanceJoint joint_id, float *lower_force, float *upper_force) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    *lower_force = base.distance_joint.lower_spring_force;
+    *upper_force = base.distance_joint.upper_spring_force;
 }
 
-void set_spring_hertz(DistanceJoint jointId, float hertz) {
+void set_spring_hertz(DistanceJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetSpringHertz, jointId, hertz);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    base.distanceJoint.hertz = hertz;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetSpringHertz, joint_id, hertz);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    base.distance_joint.hertz = hertz;
 }
 
-void set_spring_damping_ratio(DistanceJoint jointId, float dampingRatio) {
-    CHECK_INPUT(collision.is_valid_float(dampingRatio));
+void set_spring_damping_ratio(DistanceJoint joint_id, float damping_ratio) {
+    CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetSpringDampingRatio, jointId, dampingRatio);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    base.distanceJoint.dampingRatio = dampingRatio;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetSpringDampingRatio, joint_id, damping_ratio);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    base.distance_joint.damping_ratio = damping_ratio;
 }
 
-float spring_hertz(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
+float spring_hertz(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
     return joint.hertz;
 }
 
-float spring_damping_ratio(DistanceJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    DistanceJointData *joint = &base.distanceJoint;
-    return joint.dampingRatio;
+float spring_damping_ratio(DistanceJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    DistanceJointData *joint = &base.distance_joint;
+    return joint.damping_ratio;
 }
 
-void enable_motor(DistanceJoint jointId, bool enableMotor) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointEnableMotor, jointId, enableMotor);
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    if (enableMotor != joint.distanceJoint.enableMotor) {
-        joint.distanceJoint.enableMotor = enableMotor;
-        joint.distanceJoint.motorImpulse = 0.0f;
+void enable_motor(DistanceJoint joint_id, bool enable_motor) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointEnableMotor, joint_id, enable_motor);
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    if (enable_motor != joint.distance_joint.enable_motor) {
+        joint.distance_joint.enable_motor = enable_motor;
+        joint.distance_joint.motor_impulse = 0.0f;
     }
 }
 
-bool is_motor_enabled(DistanceJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return joint.distanceJoint.enableMotor;
+bool is_motor_enabled(DistanceJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return joint.distance_joint.enable_motor;
 }
 
-void set_motor_speed(DistanceJoint jointId, float motorSpeed) {
-    CHECK_INPUT(collision.is_valid_float(motorSpeed));
+void set_motor_speed(DistanceJoint joint_id, float motor_speed) {
+    CHECK_INPUT(collision.is_valid_float(motor_speed));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetMotorSpeed, jointId, motorSpeed);
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    joint.distanceJoint.motorSpeed = motorSpeed;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetMotorSpeed, joint_id, motor_speed);
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    joint.distance_joint.motor_speed = motor_speed;
 }
 
-float motor_speed(DistanceJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return joint.distanceJoint.motorSpeed;
+float motor_speed(DistanceJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return joint.distance_joint.motor_speed;
 }
 
-float motor_force(DistanceJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return world.inv_h * base.distanceJoint.motorImpulse;
+float motor_force(DistanceJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return world.inv_h * base.distance_joint.motor_impulse;
 }
 
-void set_max_motor_force(DistanceJoint jointId, float force) {
+void set_max_motor_force(DistanceJoint joint_id, float force) {
     CHECK_INPUT(collision.is_valid_float(force));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, DistanceJointSetMaxMotorForce, jointId, force);
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    joint.distanceJoint.maxMotorForce = force;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, DistanceJointSetMaxMotorForce, joint_id, force);
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    joint.distance_joint.max_motor_force = force;
 }
 
-float max_motor_force(DistanceJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, DISTANCE_JOINT);
-    return joint.distanceJoint.maxMotorForce;
+float max_motor_force(DistanceJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, DISTANCE_JOINT);
+    return joint.distance_joint.max_motor_force;
 }
 
 vec.vec3 get_distance_joint_force(WorldData *world, JointSim *base) {
-    DistanceJointData *joint = &base.distanceJoint;
+    DistanceJointData *joint = &base.distance_joint;
 
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformB = get_body_transform(world, base.bodyIdB);
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_b = get_body_transform(world, base.body_id_b);
 
-    vec.vec3 pA = transform_world_point(transformA, base.localFrameA.p);
-    vec.vec3 pB = transform_world_point(transformB, base.localFrameB.p);
-    vec.vec3 d = sub_pos(pB, pA);
+    vec.vec3 p_a = transform_world_point(transform_a, base.local_frame_a.p);
+    vec.vec3 p_b = transform_world_point(transform_b, base.local_frame_b.p);
+    vec.vec3 d = sub_pos(p_b, p_a);
     vec.vec3 axis = vec.normalize(d);
-    float force = (joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse) * world.inv_h;
+    float force = (joint.impulse + joint.lower_impulse - joint.upper_impulse + joint.motor_impulse) * world.inv_h;
     return force * axis;
 }
 
@@ -233,84 +233,84 @@ vec.vec3 get_distance_joint_force(WorldData *world, JointSim *base) {
 // u = (p2 - p1) / norm(p2 - p1)
 // Cdot = dot(u, v2 + cross(w2, r2) - v1 - cross(w1, r1))
 // J = [-u -cross(r1, u) u cross(r2, u)]
-// K = J * invM * JT
+// K = J * inv_m * JT
 //   = invMass1 + invI1 * cross(r1, u)^2 + invMass2 + invI2 * cross(r2, u)^2
 
 void prepare_distance_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == DISTANCE_JOINT);
 
     // chase body id to the solver set where the body lives
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
     WorldData *world = context.world;
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    float mA = bodySimA.invMass;
-    vec.mat3 iA = bodySimA.invInertiaWorld;
-    float mB = bodySimB.invMass;
-    vec.mat3 iB = bodySimB.invInertiaWorld;
+    float m_a = body_sim_a.inv_mass;
+    vec.mat3 i_a = body_sim_a.inv_inertia_world;
+    float m_b = body_sim_b.inv_mass;
+    vec.mat3 i_b = body_sim_b.inv_inertia_world;
 
-    base.invMassA = mA;
-    base.invMassB = mB;
-    base.invIA = iA;
-    base.invIB = iB;
+    base.inv_mass_a = m_a;
+    base.inv_mass_b = m_b;
+    base.inv_ia = i_a;
+    base.inv_ib = i_b;
 
-    DistanceJointData *joint = &base.distanceJoint;
+    DistanceJointData *joint = &base.distance_joint;
 
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
     // initial anchors in world space
-    joint.anchor_a = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
-    joint.anchor_b = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
-    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
+    joint.anchor_a = vec.quat_rotate(body_sim_a.transform.q, base.local_frame_a.p - body_sim_a.local_center);
+    joint.anchor_b = vec.quat_rotate(body_sim_b.transform.q, base.local_frame_b.p - body_sim_b.local_center);
+    joint.delta_center = sub_pos(body_sim_b.center, body_sim_a.center);
 
-    vec.vec3 rA = joint.anchor_a;
-    vec.vec3 rB = joint.anchor_b;
-    vec.vec3 separation = rB - rA + joint.deltaCenter;
+    vec.vec3 r_a = joint.anchor_a;
+    vec.vec3 r_b = joint.anchor_b;
+    vec.vec3 separation = r_b - r_a + joint.delta_center;
     vec.vec3 axis = vec.normalize(separation);
 
     // compute effective mass
-    vec.vec3 crA = vec.cross(rA, axis);
-    vec.vec3 crB = vec.cross(rB, axis);
-    float k = mA + mB + crA @ (iA @ crA) + crB @ (iB @ crB);
-    joint.axialMass = k > 0.0f ? 1.0f / k : 0.0f;
+    vec.vec3 cr_a = vec.cross(r_a, axis);
+    vec.vec3 cr_b = vec.cross(r_b, axis);
+    float k = m_a + m_b + cr_a @ (i_a @ cr_a) + cr_b @ (i_b @ cr_b);
+    joint.axial_mass = k > 0.0f ? 1.0f / k : 0.0f;
 
-    joint.distanceSoftness = make_soft(joint.hertz, joint.dampingRatio, context.h);
+    joint.distance_softness = make_soft(joint.hertz, joint.damping_ratio, context.h);
 
-    if (context.enableWarmStarting == false) {
+    if (context.enable_warm_starting == false) {
         joint.impulse = 0.0f;
-        joint.lowerImpulse = 0.0f;
-        joint.upperImpulse = 0.0f;
-        joint.motorImpulse = 0.0f;
+        joint.lower_impulse = 0.0f;
+        joint.upper_impulse = 0.0f;
+        joint.motor_impulse = 0.0f;
     } else {
         // Clear impulses when features are disabled.
-        bool soft = joint.enableSpring && (joint.minLength < joint.maxLength || joint.enableLimit == false);
+        bool soft = joint.enable_spring && (joint.min_length < joint.max_length || joint.enable_limit == false);
 
         if (soft && (joint.hertz > 0.0f) == false) {
             joint.impulse = 0.0f;
         }
 
-        if (soft == false || joint.enableLimit == false) {
-            joint.lowerImpulse = 0.0f;
-            joint.upperImpulse = 0.0f;
+        if (soft == false || joint.enable_limit == false) {
+            joint.lower_impulse = 0.0f;
+            joint.upper_impulse = 0.0f;
         }
 
-        if (soft == false || joint.enableMotor == false) {
-            joint.motorImpulse = 0.0f;
+        if (soft == false || joint.enable_motor == false) {
+            joint.motor_impulse = 0.0f;
         }
     }
 }
@@ -318,66 +318,66 @@ void prepare_distance_joint(JointSim *base, StepContext *context) {
 void warm_start_distance_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == DISTANCE_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    DistanceJointData *joint = &base.distanceJoint;
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    DistanceJointData *joint = &base.distance_joint;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.anchor_a);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.anchor_b);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.anchor_a);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.anchor_b);
 
-    vec.vec3 ds = stateB.deltaPosition - stateA.deltaPosition + (rB - rA);
-    vec.vec3 separation = joint.deltaCenter + ds;
+    vec.vec3 ds = state_b.delta_position - state_a.delta_position + (r_b - r_a);
+    vec.vec3 separation = joint.delta_center + ds;
     vec.vec3 axis = vec.normalize(separation);
 
-    float axialImpulse = joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse;
-    vec.vec3 P = axialImpulse * axis;
+    float axial_impulse = joint.impulse + joint.lower_impulse - joint.upper_impulse + joint.motor_impulse;
+    vec.vec3 P = axial_impulse * axis;
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = stateA.linearVelocity - mA * P;
-        stateA.angularVelocity = stateA.angularVelocity - iA @ vec.cross(rA, P);
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = state_a.linear_velocity - m_a * P;
+        state_a.angular_velocity = state_a.angular_velocity - i_a @ vec.cross(r_a, P);
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = stateB.linearVelocity + mB * P;
-        stateB.angularVelocity = stateB.angularVelocity + iB @ vec.cross(rB, P);
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = state_b.linear_velocity + m_b * P;
+        state_b.angular_velocity = state_b.angular_velocity + i_b @ vec.cross(r_b, P);
     }
 }
 
-void solve_distance_joint(JointSim *base, StepContext *context, bool useBias) {
+void solve_distance_joint(JointSim *base, StepContext *context, bool use_bias) {
     ASSERT(base.type == DISTANCE_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    DistanceJointData *joint = &base.distanceJoint;
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    DistanceJointData *joint = &base.distance_joint;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
     // current anchors
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.anchor_a);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.anchor_b);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.anchor_a);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.anchor_b);
 
     // current separation
-    vec.vec3 ds = stateB.deltaPosition - stateA.deltaPosition + (rB - rA);
-    vec.vec3 separation = joint.deltaCenter + ds;
+    vec.vec3 ds = state_b.delta_position - state_a.delta_position + (r_b - r_a);
+    vec.vec3 separation = joint.delta_center + ds;
 
     float length = vec.length(separation);
     vec.vec3 axis = vec.normalize(separation);
@@ -385,178 +385,178 @@ void solve_distance_joint(JointSim *base, StepContext *context, bool useBias) {
     // joint is soft if
     // - spring is enabled
     // - and (joint limit is disabled or limits are not equal)
-    if (joint.enableSpring && (joint.minLength < joint.maxLength || joint.enableLimit == false)) {
+    if (joint.enable_spring && (joint.min_length < joint.max_length || joint.enable_limit == false)) {
         // spring
         if (joint.hertz > 0.0f) {
             // Cdot = dot(u, v + cross(w, r))
-            vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+            vec.vec3 vr = v_b - v_a + (vec.cross(w_b, r_b) - vec.cross(w_a, r_a));
             float Cdot = axis @ vr;
             float C = length - joint.length;
-            float bias = joint.distanceSoftness.biasRate * C;
+            float bias = joint.distance_softness.bias_rate * C;
 
-            float m = joint.distanceSoftness.massScale * joint.axialMass;
-            float oldImpulse = joint.impulse;
-            float impulse = -m * (Cdot + bias) - joint.distanceSoftness.impulseScale * oldImpulse;
+            float m = joint.distance_softness.mass_scale * joint.axial_mass;
+            float old_impulse = joint.impulse;
+            float impulse = -m * (Cdot + bias) - joint.distance_softness.impulse_scale * old_impulse;
             float h = context.h;
-            joint.impulse = collision.clamp_float(joint.impulse + impulse, joint.lowerSpringForce * h, joint.upperSpringForce * h);
-            impulse = joint.impulse - oldImpulse;
+            joint.impulse = collision.clamp_float(joint.impulse + impulse, joint.lower_spring_force * h, joint.upper_spring_force * h);
+            impulse = joint.impulse - old_impulse;
 
             vec.vec3 P = impulse * axis;
-            vA = vA - mA * P;
-            wA = wA - iA @ vec.cross(rA, P);
-            vB = vB + mB * P;
-            wB = wB + iB @ vec.cross(rB, P);
+            v_a = v_a - m_a * P;
+            w_a = w_a - i_a @ vec.cross(r_a, P);
+            v_b = v_b + m_b * P;
+            w_b = w_b + i_b @ vec.cross(r_b, P);
         }
 
-        if (joint.enableLimit) {
+        if (joint.enable_limit) {
             // lower limit
             {
-                vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+                vec.vec3 vr = v_b - v_a + (vec.cross(w_b, r_b) - vec.cross(w_a, r_a));
                 float Cdot = axis @ vr;
 
-                float C = length - joint.minLength;
+                float C = length - joint.min_length;
 
                 float bias = 0.0f;
-                float massCoeff = 1.0f;
-                float impulseCoeff = 0.0f;
+                float mass_coeff = 1.0f;
+                float impulse_coeff = 0.0f;
                 if (C > 0.0f) {
                     // speculative
                     bias = C * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * C;
-                    massCoeff = base.constraintSoftness.massScale;
-                    impulseCoeff = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * C;
+                    mass_coeff = base.constraint_softness.mass_scale;
+                    impulse_coeff = base.constraint_softness.impulse_scale;
                 }
 
-                float impulse = -massCoeff * joint.axialMass * (Cdot + bias) - impulseCoeff * joint.lowerImpulse;
-                float newImpulse = math.max(0.0f, joint.lowerImpulse + impulse);
-                impulse = newImpulse - joint.lowerImpulse;
-                joint.lowerImpulse = newImpulse;
+                float impulse = -mass_coeff * joint.axial_mass * (Cdot + bias) - impulse_coeff * joint.lower_impulse;
+                float new_impulse = math.max(0.0f, joint.lower_impulse + impulse);
+                impulse = new_impulse - joint.lower_impulse;
+                joint.lower_impulse = new_impulse;
 
                 vec.vec3 P = impulse * axis;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
 
             // upper
             {
-                vec.vec3 vr = vA - vB + (vec.cross(wA, rA) - vec.cross(wB, rB));
+                vec.vec3 vr = v_a - v_b + (vec.cross(w_a, r_a) - vec.cross(w_b, r_b));
                 float Cdot = axis @ vr;
 
-                float C = joint.maxLength - length;
+                float C = joint.max_length - length;
 
                 float bias = 0.0f;
-                float massScale = 1.0f;
-                float impulseScale = 0.0f;
+                float mass_scale = 1.0f;
+                float impulse_scale = 0.0f;
                 if (C > 0.0f) {
                     // speculative
                     bias = C * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * C;
-                    massScale = base.constraintSoftness.massScale;
-                    impulseScale = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * C;
+                    mass_scale = base.constraint_softness.mass_scale;
+                    impulse_scale = base.constraint_softness.impulse_scale;
                 }
 
-                float impulse = -massScale * joint.axialMass * (Cdot + bias) - impulseScale * joint.upperImpulse;
-                float newImpulse = math.max(0.0f, joint.upperImpulse + impulse);
-                impulse = newImpulse - joint.upperImpulse;
-                joint.upperImpulse = newImpulse;
+                float impulse = -mass_scale * joint.axial_mass * (Cdot + bias) - impulse_scale * joint.upper_impulse;
+                float new_impulse = math.max(0.0f, joint.upper_impulse + impulse);
+                impulse = new_impulse - joint.upper_impulse;
+                joint.upper_impulse = new_impulse;
 
                 vec.vec3 P = -impulse * axis;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
         }
 
-        if (joint.enableMotor) {
-            vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+        if (joint.enable_motor) {
+            vec.vec3 vr = v_b - v_a + (vec.cross(w_b, r_b) - vec.cross(w_a, r_a));
             float Cdot = axis @ vr;
-            float impulse = joint.axialMass * (joint.motorSpeed - Cdot);
-            float oldImpulse = joint.motorImpulse;
-            float maxImpulse = context.h * joint.maxMotorForce;
-            joint.motorImpulse = collision.clamp_float(joint.motorImpulse + impulse, -maxImpulse, maxImpulse);
-            impulse = joint.motorImpulse - oldImpulse;
+            float impulse = joint.axial_mass * (joint.motor_speed - Cdot);
+            float old_impulse = joint.motor_impulse;
+            float max_impulse = context.h * joint.max_motor_force;
+            joint.motor_impulse = collision.clamp_float(joint.motor_impulse + impulse, -max_impulse, max_impulse);
+            impulse = joint.motor_impulse - old_impulse;
 
             vec.vec3 P = impulse * axis;
-            vA = vA - mA * P;
-            wA = wA - iA @ vec.cross(rA, P);
-            vB = vB + mB * P;
-            wB = wB + iB @ vec.cross(rB, P);
+            v_a = v_a - m_a * P;
+            w_a = w_a - i_a @ vec.cross(r_a, P);
+            v_b = v_b + m_b * P;
+            w_b = w_b + i_b @ vec.cross(r_b, P);
         }
     } else {
         // rigid constraint
-        vec.vec3 vr = vB - vA + (vec.cross(wB, rB) - vec.cross(wA, rA));
+        vec.vec3 vr = v_b - v_a + (vec.cross(w_b, r_b) - vec.cross(w_a, r_a));
         float Cdot = axis @ vr;
 
         float C = length - joint.length;
 
         float bias = 0.0f;
-        float massScale = 1.0f;
-        float impulseScale = 0.0f;
-        if (useBias) {
-            bias = base.constraintSoftness.biasRate * C;
-            massScale = base.constraintSoftness.massScale;
-            impulseScale = base.constraintSoftness.impulseScale;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            bias = base.constraint_softness.bias_rate * C;
+            mass_scale = base.constraint_softness.mass_scale;
+            impulse_scale = base.constraint_softness.impulse_scale;
         }
 
-        float impulse = -massScale * joint.axialMass * (Cdot + bias) - impulseScale * joint.impulse;
+        float impulse = -mass_scale * joint.axial_mass * (Cdot + bias) - impulse_scale * joint.impulse;
         joint.impulse += impulse;
 
         vec.vec3 P = impulse * axis;
-        vA = vA - mA * P;
-        wA = wA - iA @ vec.cross(rA, P);
-        vB = vB + mB * P;
-        wB = wB + iB @ vec.cross(rB, P);
+        v_a = v_a - m_a * P;
+        w_a = w_a - i_a @ vec.cross(r_a, P);
+        v_b = v_b + m_b * P;
+        w_b = w_b + i_b @ vec.cross(r_b, P);
     }
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
-void draw_distance_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB) {
+void draw_distance_joint(DebugDraw *draw, JointSim *base, vec.transform transform_a, vec.transform transform_b) {
     ASSERT(base.type == DISTANCE_JOINT);
 
-    DistanceJointData *joint = &base.distanceJoint;
+    DistanceJointData *joint = &base.distance_joint;
 
-    vec.vec3 pA = transform_world_point(transformA, base.localFrameA.p);
-    vec.vec3 pB = transform_world_point(transformB, base.localFrameB.p);
+    vec.vec3 p_a = transform_world_point(transform_a, base.local_frame_a.p);
+    vec.vec3 p_b = transform_world_point(transform_b, base.local_frame_b.p);
 
-    vec.vec3 axis = vec.normalize(sub_pos(pB, pA));
+    vec.vec3 axis = vec.normalize(sub_pos(p_b, p_a));
 
-    if (joint.minLength < joint.maxLength && joint.enableLimit) {
-        vec.vec3 pMin = offset_pos(pA, joint.minLength * axis);
-        vec.vec3 pMax = offset_pos(pA, joint.maxLength * axis);
+    if (joint.min_length < joint.max_length && joint.enable_limit) {
+        vec.vec3 p_min = offset_pos(p_a, joint.min_length * axis);
+        vec.vec3 p_max = offset_pos(p_a, joint.max_length * axis);
 
-        if (joint.minLength > collision.LINEAR_SLOP) {
-            draw.DrawPointFcn(pMin, 6.0f, COLOR_LIGHT_GREEN, draw.context);
+        if (joint.min_length > collision.LINEAR_SLOP) {
+            draw.DrawPointFcn(p_min, 6.0f, COLOR_LIGHT_GREEN, draw.context);
         }
 
-        if (joint.maxLength < collision.HUGE) {
-            draw.DrawPointFcn(pMax, 6.0f, COLOR_RED, draw.context);
+        if (joint.max_length < collision.HUGE) {
+            draw.DrawPointFcn(p_max, 6.0f, COLOR_RED, draw.context);
         }
 
-        if (joint.minLength > collision.LINEAR_SLOP && joint.maxLength < collision.HUGE) {
-            draw.DrawSegmentFcn(pMin, pMax, COLOR_GRAY, draw.context);
+        if (joint.min_length > collision.LINEAR_SLOP && joint.max_length < collision.HUGE) {
+            draw.DrawSegmentFcn(p_min, p_max, COLOR_GRAY, draw.context);
         }
     }
 
-    draw.DrawSegmentFcn(pA, pB, COLOR_WHITE, draw.context);
-    draw.DrawPointFcn(pA, 4.0f, COLOR_WHITE, draw.context);
-    draw.DrawPointFcn(pB, 4.0f, COLOR_WHITE, draw.context);
+    draw.DrawSegmentFcn(p_a, p_b, COLOR_WHITE, draw.context);
+    draw.DrawPointFcn(p_a, 4.0f, COLOR_WHITE, draw.context);
+    draw.DrawPointFcn(p_b, 4.0f, COLOR_WHITE, draw.context);
 
-    if (joint.hertz > 0.0f && joint.enableSpring) {
-        vec.vec3 pRest = offset_pos(pA, joint.length * axis);
-        draw.DrawPointFcn(pRest, 4.0f, COLOR_BLUE, draw.context);
+    if (joint.hertz > 0.0f && joint.enable_spring) {
+        vec.vec3 p_rest = offset_pos(p_a, joint.length * axis);
+        draw.DrawPointFcn(p_rest, 4.0f, COLOR_BLUE, draw.context);
     }
 }

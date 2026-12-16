@@ -24,13 +24,13 @@
  * For example in C++:
  *
  * @code{.cxx}
- * World worldId = {};
+ * World world_id = {};
  * @endcode
  *
  * Or in C:
  *
  * @code{.c}
- * World worldId = {0};
+ * World world_id = {0};
  * @endcode
  *
  * These are both considered null.

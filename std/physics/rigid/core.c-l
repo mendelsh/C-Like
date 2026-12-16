@@ -135,14 +135,14 @@ typedef void *AllocFcn(size_t size, int32_t alignment);
 typedef counted.FreeFn counted.FreeFn;
 
 /// Prototype for the user assert callback. Return 0 to skip the debugger break.
-typedef int AssertFcn(const char *condition, const char *fileName, int lineNumber);
+typedef int AssertFcn(const char *condition, const char *file_name, int line_number);
 
 /// Prototype for user log callback. Used to log warnings.
 typedef collision.LogFn collision.LogFn;
 
 /// This allows the user to override the allocation functions. These should be
 /// set during application startup.
-void set_allocator(AllocFcn *allocFcn, counted.FreeFn *freeFcn);
+void set_allocator(AllocFcn *alloc_fcn, counted.FreeFn *free_fcn);
 
 /// Total bytes allocated by Box3D
 int64_t get_byte_count(void) {
@@ -150,8 +150,8 @@ int64_t get_byte_count(void) {
 }
 
 /// Override the default assert callback.
-/// @param assertFcn a non-null assert callback
-void set_assert_fcn(AssertFcn *assertFcn);
+/// @param assert_fcn a non-null assert callback
+void set_assert_fcn(AssertFcn *assert_fcn);
 
 /// see https://github.com/scottt/debugbreak
 #if defined( _MSC_VER )
@@ -185,7 +185,7 @@ void set_assert_fcn(AssertFcn *assertFcn);
 #endif
 
 /// Override the default logging callback.
-void set_log_fcn(collision.LogFn *logFcn);
+void set_log_fcn(collision.LogFn *log_fcn);
 
 /// Version numbering scheme.
 /// See https://semver.org/
@@ -325,8 +325,8 @@ struct AtomicI64 {
 // Use to validate definitions. Do not take my cookie.
 #define SECRET_COOKIE 1152023
 
-#define CHECK_DEF( DEF ) ASSERT( DEF->internalValue == SECRET_COOKIE )
-#define CHECK_JOINT_DEF( DEF ) ASSERT( DEF->base.internalValue == SECRET_COOKIE )
+#define CHECK_DEF( DEF ) ASSERT( DEF->internal_value == SECRET_COOKIE )
+#define CHECK_JOINT_DEF( DEF ) ASSERT( DEF->base.internal_value == SECRET_COOKIE )
 
 // Skip bad input even in release builds.
 #define CHECK_INPUT( CONDITION )                                                                                              \
@@ -357,7 +357,7 @@ struct AtomicI64 {
 #define ALLOC( T, N ) (T*)counted.alloc_bytes( N * sizeof( T ) );
 #define FREE( M, T, N ) counted.free_bytes( M, N * sizeof( T ) );
 
-void *grow_alloc_zeroed(void *oldMem, int oldSize, int newSize);
+void *grow_alloc_zeroed(void *old_mem, int old_size, int new_size);
 
 #define GROW( A, N, M ) counted.grow_bytes( ( A ), (int)( ( N ) * sizeof( *( A ) ) ), (int)( ( M ) * sizeof( *( A ) ) ) )
 #define GROW_ZERO( A, N, M ) grow_alloc_zeroed( ( A ), (int)( ( N ) * sizeof( *( A ) ) ), (int)( ( M ) * sizeof( *( A ) ) ) )
@@ -406,12 +406,12 @@ void str_cpy(char *dst, int size, const char *src);
 #endif
 
 // Prefetch a byte range. The range may not be cache line aligned.
-inline void prefetch_range(const void *address, int byteCount) {
+inline void prefetch_range(const void *address, int byte_count) {
     const char *p = (const char *)address;
-    for (int offset = 0; offset < byteCount; offset += 64) {
+    for (int offset = 0; offset < byte_count; offset += 64) {
         prefetch(p + offset);
     }
-    prefetch(p + byteCount - 1);
+    prefetch(p + byte_count - 1);
 }
 
 // Relaxed load on a plain word. Lets a racing reader peek before paying for a read modify write.
@@ -477,8 +477,8 @@ static float length_units_per_meter = 1.0f;
 
 
 
-static int default_assert_fcn(const char *condition, const char *fileName, int lineNumber) {
-    printf("BOX3D ASSERTION: %s, %s, line %d\n", condition, fileName, lineNumber);
+static int default_assert_fcn(const char *condition, const char *file_name, int line_number) {
+    printf("BOX3D ASSERTION: %s, %s, line %d\n", condition, file_name, line_number);
 
     // return non-zero to break to debugger
     return 1;
@@ -486,14 +486,14 @@ static int default_assert_fcn(const char *condition, const char *fileName, int l
 
 AssertFcn *assert_handler = default_assert_fcn;
 
-void set_assert_fcn(AssertFcn *assertFcn) {
-    ASSERT(assertFcn != NULL);
-    assert_handler = assertFcn;
+void set_assert_fcn(AssertFcn *assert_fcn) {
+    ASSERT(assert_fcn != NULL);
+    assert_handler = assert_fcn;
 }
 
 #if !defined( NDEBUG ) || defined( STD_RIGID_ASSERT )
-int internal_assert(const char *condition, const char *fileName, int lineNumber) {
-    int result = assert_handler(condition, fileName, lineNumber);
+int internal_assert(const char *condition, const char *file_name, int line_number) {
+    int result = assert_handler(condition, file_name, line_number);
     if (result) {
         BREAKPOINT;
     }
@@ -501,8 +501,8 @@ int internal_assert(const char *condition, const char *fileName, int lineNumber)
 }
 #endif
 
-void set_log_fcn(collision.LogFn *logFcn) {
-    collision.set_log(logFcn);
+void set_log_fcn(collision.LogFn *log_fcn) {
+    collision.set_log(log_fcn);
 }
 
 Version get_version(void) {
@@ -517,14 +517,14 @@ int get_max_manifold_points(void) {
     return collision.MAX_MANIFOLD_POINTS;
 }
 
-void set_allocator(AllocFcn *allocFcn, counted.FreeFn *freeFcn) {
-    counted.set_allocator(allocFcn, freeFcn);
+void set_allocator(AllocFcn *alloc_fcn, counted.FreeFn *free_fcn) {
+    counted.set_allocator(alloc_fcn, free_fcn);
 }
 
-void *grow_alloc_zeroed(void *oldMem, int oldSize, int newSize) {
-    void *newMem = counted.grow_bytes(oldMem, oldSize, newSize);
-    memset((char *)newMem + oldSize, 0, (size_t)(newSize - oldSize));
-    return newMem;
+void *grow_alloc_zeroed(void *old_mem, int old_size, int new_size) {
+    void *new_mem = counted.grow_bytes(old_mem, old_size, new_size);
+    memset((char *)new_mem + old_size, 0, (size_t)(new_size - old_size));
+    return new_mem;
 }
 
 

@@ -52,28 +52,28 @@
 // - this creates a lot of static graph colors and can overflow
 
 struct GraphColor {
-    // This bitset is indexed by bodyId so this is over-sized to encompass static bodies
+    // This bitset is indexed by body_id so this is over-sized to encompass static bodies
     // however I never traverse these bits or use the bit count for anything
     // This bitset is unused on the overflow color.
-    BitSet bodySet;
+    BitSet body_set;
 
     // cache friendly arrays
-    Array_JointSim jointSims;
+    Array_JointSim joint_sims;
 
-    Array_int convexContacts;
+    Array_int convex_contacts;
     Array_ContactSpec contacts;
 
     // These are used for convex contacts
-    void *wideConstraints;
-    int wideConstraintCount;
+    void *wide_constraints;
+    int wide_constraint_count;
 
-    void *wideMeshConstraints;
-    int *wideMeshManifoldStarts;
-    int wideMeshConstraintCount;
+    void *wide_mesh_constraints;
+    int *wide_mesh_manifold_starts;
+    int wide_mesh_constraint_count;
 
     // These are used for mesh and overflow contacts
-    struct ManifoldConstraint *manifoldConstraints;
-    struct ContactConstraint *contactConstraints;
+    struct ManifoldConstraint *manifold_constraints;
+    struct ContactConstraint *contact_constraints;
 };
 
 struct ConstraintGraph {
@@ -81,15 +81,15 @@ struct ConstraintGraph {
     GraphColor colors[GRAPH_COLOR_COUNT];
 };
 
-void create_graph(ConstraintGraph *graph, int bodyCapacity);
+void create_graph(ConstraintGraph *graph, int body_capacity);
 void destroy_graph(ConstraintGraph *graph);
 
 void add_contact_to_graph(WorldData *world, ContactData *contact);
-void remove_contact_from_graph(WorldData *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex, bool meshContact);
+void remove_contact_from_graph(WorldData *world, int body_id_a, int body_id_b, int color_index, int local_index, bool mesh_contact);
 
 JointSim *create_joint_in_graph(WorldData *world, JointData *joint);
-void add_joint_to_graph(WorldData *world, JointSim *jointSim, JointData *joint);
-void remove_joint_from_graph(WorldData *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex);
+void add_joint_to_graph(WorldData *world, JointSim *joint_sim, JointData *joint);
+void remove_joint_from_graph(WorldData *world, int body_id_a, int body_id_b, int color_index, int local_index);
 
 // --- (src/constraint_graph.h ends) ---
 
@@ -114,23 +114,23 @@ static {
             // dynamic constraint colors can't take the ones kept for static constraints
             for (int i = 0; i < DYNAMIC_COLOR_COUNT; ++i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.bodySet.get(a) || color.bodySet.get(b)) continue;
-                color.bodySet.set_grow(a);
-                color.bodySet.set_grow(b);
+                if (color.body_set.get(a) || color.body_set.get(b)) continue;
+                color.body_set.set_grow(a);
+                color.body_set.set_grow(b);
                 return i;
             }
         } else if (ta == DYNAMIC_BODY) {
             for (int i = OVERFLOW_INDEX - 1; i >= 1; --i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.bodySet.get(a)) continue;
-                color.bodySet.set_grow(a);
+                if (color.body_set.get(a)) continue;
+                color.body_set.set_grow(a);
                 return i;
             }
         } else if (tb == DYNAMIC_BODY) {
             for (int i = OVERFLOW_INDEX - 1; i >= 1; --i) {
                 GraphColor *color = &graph.colors[i];
-                if (color.bodySet.get(b)) continue;
-                color.bodySet.set_grow(b);
+                if (color.body_set.get(b)) continue;
+                color.body_set.set_grow(b);
                 return i;
             }
         }
@@ -144,129 +144,129 @@ HexColor get_graph_color(int index) {
     return graph_colors[index];
 }
 
-void create_graph(ConstraintGraph *graph, int bodyCapacity) {
+void create_graph(ConstraintGraph *graph, int body_capacity) {
     _Static_assert(GRAPH_COLOR_COUNT >= 2, "must have at least two constraint graph colors");
     _Static_assert(OVERFLOW_INDEX == GRAPH_COLOR_COUNT - 1, "bad over flow index");
     *graph = (ConstraintGraph){0};
-    bodyCapacity = math.max(bodyCapacity, 8);
+    body_capacity = math.max(body_capacity, 8);
     // each color's bit set (not the overflow color's)
     for (int i = 0; i < OVERFLOW_INDEX; ++i) {
         GraphColor *color = &graph.colors[i];
-        color.bodySet = bitset.make(bodyCapacity);
-        color.bodySet.resize(bodyCapacity);
+        color.body_set = bitset.make(body_capacity);
+        color.body_set.resize(body_capacity);
     }
 }
 
 void destroy_graph(ConstraintGraph *graph) {
     for (int i = 0; i < GRAPH_COLOR_COUNT; ++i) {
         GraphColor *color = &graph.colors[i];
-        ASSERT(i != OVERFLOW_INDEX || color.bodySet.bits == NULL);   // (the overflow color has none)
-        color.bodySet.free();
-        array_destroy(color.convexContacts);
+        ASSERT(i != OVERFLOW_INDEX || color.body_set.bits == NULL);   // (the overflow color has none)
+        color.body_set.free();
+        array_destroy(color.convex_contacts);
         array_destroy(color.contacts);
-        array_destroy(color.jointSims);
+        array_destroy(color.joint_sims);
     }
 }
 
 // A contact starts not touching; it's cloned into the graph once it is.
 void add_contact_to_graph(WorldData *world, ContactData *contact) {
-    ASSERT(contact.manifoldCount > 0);
+    ASSERT(contact.manifold_count > 0);
     ASSERT(contact.flags & CONTACT_TOUCHING_FLAG);
-    ConstraintGraph *graph = &world.constraintGraph;
-    int bodyIdA = contact.edges[0].bodyId, bodyIdB = contact.edges[1].bodyId;
-    BodyData *bodyA = array_get(world.bodies, bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, bodyIdB);
-    int colorIndex = color_for(graph, bodyIdA, bodyIdB, bodyA.type, bodyB.type);
-    bool isScalar = (contact.flags & SIM_MESH_CONTACT) || colorIndex == OVERFLOW_INDEX;
-    GraphColor *color = &graph.colors[colorIndex];
-    contact.colorIndex = colorIndex;
-    contact.localIndex = isScalar ? color.contacts.count : color.convexContacts.count;
-    contact.encodedBodySimA = encode_body_sim_index(bodyA);
-    contact.encodedBodySimB = encode_body_sim_index(bodyB);
-    if (isScalar) {
-        ASSERT(contact.manifoldCount <= collision.MAX_MANIFOLDS);
+    ConstraintGraph *graph = &world.constraint_graph;
+    int body_id_a = contact.edges[0].body_id, body_id_b = contact.edges[1].body_id;
+    BodyData *body_a = array_get(world.bodies, body_id_a);
+    BodyData *body_b = array_get(world.bodies, body_id_b);
+    int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
+    bool is_scalar = (contact.flags & SIM_MESH_CONTACT) || color_index == OVERFLOW_INDEX;
+    GraphColor *color = &graph.colors[color_index];
+    contact.color_index = color_index;
+    contact.local_index = is_scalar ? color.contacts.count : color.convex_contacts.count;
+    contact.encoded_body_sim_a = encode_body_sim_index(body_a);
+    contact.encoded_body_sim_b = encode_body_sim_index(body_b);
+    if (is_scalar) {
+        ASSERT(contact.manifold_count <= collision.MAX_MANIFOLDS);
         ContactSpec spec = {
-            .contactId = contact.contactId,
-            .manifoldStart = 0,
-            .manifoldCount = (uint16_t)contact.manifoldCount,
+            .contact_id = contact.contact_id,
+            .manifold_start = 0,
+            .manifold_count = (uint16_t)contact.manifold_count,
         };
         array_push(color.contacts, spec);
     } else {
-        array_push(color.convexContacts, contact.contactId);
+        array_push(color.convex_contacts, contact.contact_id);
     }
 }
 
-void remove_contact_from_graph(WorldData *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex,
-                                bool meshContact) {
-    ConstraintGraph *graph = &world.constraintGraph;
-    ASSERT(0 <= colorIndex && colorIndex < GRAPH_COLOR_COUNT);
-    GraphColor *color = &graph.colors[colorIndex];
-    if (colorIndex != OVERFLOW_INDEX) {
+void remove_contact_from_graph(WorldData *world, int body_id_a, int body_id_b, int color_index, int local_index,
+                                bool mesh_contact) {
+    ConstraintGraph *graph = &world.constraint_graph;
+    ASSERT(0 <= color_index && color_index < GRAPH_COLOR_COUNT);
+    GraphColor *color = &graph.colors[color_index];
+    if (color_index != OVERFLOW_INDEX) {
         // (this may clear a static body's bit: no effect)
-        color.bodySet.clear(bodyIdA);
-        color.bodySet.clear(bodyIdB);
+        color.body_set.clear(body_id_a);
+        color.body_set.clear(body_id_b);
     }
-    if (meshContact || colorIndex == OVERFLOW_INDEX) {
-        int movedIndex = array_remove_swap(color.contacts, localIndex);
-        if (movedIndex != NULL_INDEX) {
+    if (mesh_contact || color_index == OVERFLOW_INDEX) {
+        int moved_index = array_remove_swap(color.contacts, local_index);
+        if (moved_index != NULL_INDEX) {
             // the contact moved into its place: its index fixed
-            int movedContactId = color.contacts.data[localIndex].contactId;
-            ContactData *movedContact = array_get(world.contacts, movedContactId);
-            ASSERT(movedContact.setIndex == AWAKE_SET);
-            ASSERT(movedContact.colorIndex == colorIndex);
-            ASSERT(movedContact.localIndex == movedIndex);
-            movedContact.localIndex = localIndex;
+            int moved_contact_id = color.contacts.data[local_index].contact_id;
+            ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+            ASSERT(moved_contact.set_index == AWAKE_SET);
+            ASSERT(moved_contact.color_index == color_index);
+            ASSERT(moved_contact.local_index == moved_index);
+            moved_contact.local_index = local_index;
         }
     } else {
-        int movedIndex = array_remove_swap(color.convexContacts, localIndex);
-        if (movedIndex != NULL_INDEX) {
-            int movedContactId = color.convexContacts.data[localIndex];
-            ContactData *movedContact = array_get(world.contacts, movedContactId);
-            ASSERT(movedContact.setIndex == AWAKE_SET);
-            ASSERT(movedContact.colorIndex == colorIndex);
-            ASSERT(movedContact.localIndex == movedIndex);
-            ASSERT((movedContact.flags & SIM_MESH_CONTACT) == 0);
-            movedContact.localIndex = localIndex;
+        int moved_index = array_remove_swap(color.convex_contacts, local_index);
+        if (moved_index != NULL_INDEX) {
+            int moved_contact_id = color.convex_contacts.data[local_index];
+            ContactData *moved_contact = array_get(world.contacts, moved_contact_id);
+            ASSERT(moved_contact.set_index == AWAKE_SET);
+            ASSERT(moved_contact.color_index == color_index);
+            ASSERT(moved_contact.local_index == moved_index);
+            ASSERT((moved_contact.flags & SIM_MESH_CONTACT) == 0);
+            moved_contact.local_index = local_index;
         }
     }
 }
 
 JointSim *create_joint_in_graph(WorldData *world, JointData *joint) {
-    ConstraintGraph *graph = &world.constraintGraph;
-    int bodyIdA = joint.edges[0].bodyId, bodyIdB = joint.edges[1].bodyId;
-    BodyData *bodyA = array_get(world.bodies, bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, bodyIdB);
-    int colorIndex = color_for(graph, bodyIdA, bodyIdB, bodyA.type, bodyB.type);
-    JointSim *jointSim = array_emplace(graph.colors[colorIndex].jointSims);
-    memset(jointSim, 0, sizeof(JointSim));
-    joint.colorIndex = colorIndex;
-    joint.localIndex = graph.colors[colorIndex].jointSims.count - 1;
-    return jointSim;
+    ConstraintGraph *graph = &world.constraint_graph;
+    int body_id_a = joint.edges[0].body_id, body_id_b = joint.edges[1].body_id;
+    BodyData *body_a = array_get(world.bodies, body_id_a);
+    BodyData *body_b = array_get(world.bodies, body_id_b);
+    int color_index = color_for(graph, body_id_a, body_id_b, body_a.type, body_b.type);
+    JointSim *joint_sim = array_emplace(graph.colors[color_index].joint_sims);
+    memset(joint_sim, 0, sizeof(JointSim));
+    joint.color_index = color_index;
+    joint.local_index = graph.colors[color_index].joint_sims.count - 1;
+    return joint_sim;
 }
 
-void add_joint_to_graph(WorldData *world, JointSim *jointSim, JointData *joint) {
-    JointSim *jointDst = create_joint_in_graph(world, joint);
-    memcpy(jointDst, jointSim, sizeof(JointSim));
+void add_joint_to_graph(WorldData *world, JointSim *joint_sim, JointData *joint) {
+    JointSim *joint_dst = create_joint_in_graph(world, joint);
+    memcpy(joint_dst, joint_sim, sizeof(JointSim));
 }
 
-void remove_joint_from_graph(WorldData *world, int bodyIdA, int bodyIdB, int colorIndex, int localIndex) {
-    ConstraintGraph *graph = &world.constraintGraph;
-    ASSERT(0 <= colorIndex && colorIndex < GRAPH_COLOR_COUNT);
-    GraphColor *color = &graph.colors[colorIndex];
-    if (colorIndex != OVERFLOW_INDEX) {
+void remove_joint_from_graph(WorldData *world, int body_id_a, int body_id_b, int color_index, int local_index) {
+    ConstraintGraph *graph = &world.constraint_graph;
+    ASSERT(0 <= color_index && color_index < GRAPH_COLOR_COUNT);
+    GraphColor *color = &graph.colors[color_index];
+    if (color_index != OVERFLOW_INDEX) {
         // (may clear a static body's bit: no effect)
-        color.bodySet.clear(bodyIdA);
-        color.bodySet.clear(bodyIdB);
+        color.body_set.clear(body_id_a);
+        color.body_set.clear(body_id_b);
     }
-    int movedIndex = array_remove_swap(color.jointSims, localIndex);
-    if (movedIndex != NULL_INDEX) {
+    int moved_index = array_remove_swap(color.joint_sims, local_index);
+    if (moved_index != NULL_INDEX) {
         // the joint moved into its place: its index fixed
-        JointSim *movedJointSim = &color.jointSims.data[localIndex];
-        int movedId = movedJointSim.jointId;
-        JointData *movedJoint = array_get(world.joints, movedId);
-        ASSERT(movedJoint.setIndex == AWAKE_SET);
-        ASSERT(movedJoint.colorIndex == colorIndex);
-        ASSERT(movedJoint.localIndex == movedIndex);
-        movedJoint.localIndex = localIndex;
+        JointSim *moved_joint_sim = &color.joint_sims.data[local_index];
+        int moved_id = moved_joint_sim.joint_id;
+        JointData *moved_joint = array_get(world.joints, moved_id);
+        ASSERT(moved_joint.set_index == AWAKE_SET);
+        ASSERT(moved_joint.color_index == color_index);
+        ASSERT(moved_joint.local_index == moved_index);
+        moved_joint.local_index = local_index;
     }
 }

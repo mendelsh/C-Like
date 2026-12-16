@@ -26,18 +26,18 @@
 // Cached contact data stored in the island for fast contiguous iteration.
 // Avoids touching ContactData during union-find in split_island.
 struct ContactLink {
-    int contactId;
-    int bodyIdA;
-    int bodyIdB;
+    int contact_id;
+    int body_id_a;
+    int body_id_b;
 };
 
 DECLARE_ARRAY(ContactLink);
 
 // Cached joint data stored in the island for fast contiguous iteration.
 struct JointLink {
-    int jointId;
-    int bodyIdA;
-    int bodyIdB;
+    int joint_id;
+    int body_id_a;
+    int body_id_b;
 };
 
 DECLARE_ARRAY(JointLink);
@@ -48,7 +48,7 @@ DECLARE_ARRAY(JointLink);
 // Use bit array to emit start/stop touching events in defined order, per thread. Try using contact index, assuming contacts are
 // created in a deterministic order. bit-wise OR together bit arrays and issue changes:
 // - start touching: merge islands - temporary linked list - mark root island dirty - wake all - largest island is root
-// - stop touching: increment constraintRemoveCount
+// - stop touching: increment constraint_remove_count
 
 // Persistent island for awake bodies, joints, and contacts.
 // Contacts are touching.
@@ -58,17 +58,17 @@ DECLARE_ARRAY(JointLink);
 struct Island {
     // index of solver set stored in WorldData
     // may be NULL_INDEX
-    int setIndex;
+    int set_index;
 
     // island index within set
     // may be NULL_INDEX
-    int localIndex;
+    int local_index;
 
-    int islandId;
+    int island_id;
 
     // Keeps track of how many contacts have been removed from this island.
     // This is used to determine if an island is a candidate for splitting.
-    int constraintRemoveCount;
+    int constraint_remove_count;
 
     // I tried using a stack array for this but the data pointer goes out of
     // sync when the world island array grows.
@@ -85,11 +85,11 @@ struct Island {
 
 // This is used to move islands across solver sets
 struct IslandSim {
-    int islandId;
+    int island_id;
 };
 
-Island *create_island(WorldData *world, int setIndex);
-void destroy_island(WorldData *world, int islandId);
+Island *create_island(WorldData *world, int set_index);
+void destroy_island(WorldData *world, int island_id);
 
 // Link contacts into the island graph when it starts having contact points
 void link_contact(WorldData *world, ContactData *contact);
@@ -103,189 +103,189 @@ void link_joint(WorldData *world, JointData *joint);
 // Unlink a joint from the island graph when it is destroyed
 void unlink_joint(WorldData *world, JointData *joint);
 
-void split_island(WorldData *world, int baseId);
+void split_island(WorldData *world, int base_id);
 void split_island_task(void *context);
 
-void validate_island(WorldData *world, int islandId);
+void validate_island(WorldData *world, int island_id);
 
 // --- (src/island.h ends) ---
 
-Island *create_island(WorldData *world, int setIndex) {
-    ASSERT(setIndex == AWAKE_SET || setIndex >= FIRST_SLEEPING_SET);
-    int islandId = world.islandIdPool.take();
-    if (islandId == world.islands.count) {
-        Island emptyIsland = {0};
-        array_push(world.islands, emptyIsland);
+Island *create_island(WorldData *world, int set_index) {
+    ASSERT(set_index == AWAKE_SET || set_index >= FIRST_SLEEPING_SET);
+    int island_id = world.island_id_pool.take();
+    if (island_id == world.islands.count) {
+        Island empty_island = {0};
+        array_push(world.islands, empty_island);
     } else {
-        ASSERT(world.islands.data[islandId].setIndex == NULL_INDEX);
+        ASSERT(world.islands.data[island_id].set_index == NULL_INDEX);
     }
-    SolverSet *set = get_solver_set(world, setIndex);
-    Island *island = array_get(world.islands, islandId);
-    island.setIndex = setIndex;
-    island.localIndex = set.islandSims.count;
-    island.islandId = islandId;
+    SolverSet *set = get_solver_set(world, set_index);
+    Island *island = array_get(world.islands, island_id);
+    island.set_index = set_index;
+    island.local_index = set.island_sims.count;
+    island.island_id = island_id;
     array_create(island.bodies);
     array_create(island.contacts);
     array_create(island.joints);
-    island.constraintRemoveCount = 0;
-    IslandSim *islandSim = array_emplace(set.islandSims);
-    islandSim.islandId = islandId;
+    island.constraint_remove_count = 0;
+    IslandSim *island_sim = array_emplace(set.island_sims);
+    island_sim.island_id = island_id;
     return island;
 }
 
 // (the island empty already)
-void destroy_island(WorldData *world, int islandId) {
-    if (world.splitIslandId == islandId) world.splitIslandId = NULL_INDEX;
-    Island *island = array_get(world.islands, islandId);
-    SolverSet *set = get_solver_set(world, island.setIndex);
-    int localIndex = island.localIndex;
-    int lastIndex = set.islandSims.count - 1;
-    ASSERT(0 <= localIndex && localIndex <= lastIndex);
-    int moveIslandId = set.islandSims.data[lastIndex].islandId;
-    set.islandSims.data[localIndex] = set.islandSims.data[lastIndex];
-    world.islands.data[moveIslandId].localIndex = localIndex;
-    set.islandSims.count -= 1;
+void destroy_island(WorldData *world, int island_id) {
+    if (world.split_island_id == island_id) world.split_island_id = NULL_INDEX;
+    Island *island = array_get(world.islands, island_id);
+    SolverSet *set = get_solver_set(world, island.set_index);
+    int local_index = island.local_index;
+    int last_index = set.island_sims.count - 1;
+    ASSERT(0 <= local_index && local_index <= last_index);
+    int move_island_id = set.island_sims.data[last_index].island_id;
+    set.island_sims.data[local_index] = set.island_sims.data[last_index];
+    world.islands.data[move_island_id].local_index = local_index;
+    set.island_sims.count -= 1;
     // the island and its id freed (its generation kept)
     array_destroy(island.bodies);
     array_destroy(island.contacts);
     array_destroy(island.joints);
-    island.constraintRemoveCount = 0;
-    island.localIndex = NULL_INDEX;
-    island.islandId = NULL_INDEX;
-    island.setIndex = NULL_INDEX;
-    world.islandIdPool.put(islandId);
+    island.constraint_remove_count = 0;
+    island.local_index = NULL_INDEX;
+    island.island_id = NULL_INDEX;
+    island.set_index = NULL_INDEX;
+    world.island_id_pool.put(island_id);
 }
 
 static {
 
     // One island of the two (the bigger: fewer cache misses), the other's
     // bodies, contacts and joints moved in.
-    int merge_islands(WorldData *world, int islandIdA, int islandIdB) {
-        if (islandIdA == islandIdB) return islandIdA;
-        if (islandIdA == NULL_INDEX) {
-            ASSERT(islandIdB != NULL_INDEX);
-            return islandIdB;
+    int merge_islands(WorldData *world, int island_id_a, int island_id_b) {
+        if (island_id_a == island_id_b) return island_id_a;
+        if (island_id_a == NULL_INDEX) {
+            ASSERT(island_id_b != NULL_INDEX);
+            return island_id_b;
         }
-        if (islandIdB == NULL_INDEX) {
-            ASSERT(islandIdA != NULL_INDEX);
-            return islandIdA;
+        if (island_id_b == NULL_INDEX) {
+            ASSERT(island_id_a != NULL_INDEX);
+            return island_id_a;
         }
-        Island *islandA = array_get(world.islands, islandIdA);
-        Island *islandB = array_get(world.islands, islandIdB);
-        bool aBigger = islandA.bodies.count >= islandB.bodies.count;
-        Island *bigIsland = aBigger ? islandA : islandB;
-        Island *smallIsland = aBigger ? islandB : islandA;
-        int bigIslandId = bigIsland.islandId;
-        array_reserve(bigIsland.bodies, bigIsland.bodies.count + smallIsland.bodies.count);
-        for (int i = 0; i < smallIsland.bodies.count; ++i) {
-            int bodyId = smallIsland.bodies.data[i];
-            BodyData *body = array_get(world.bodies, bodyId);
-            VALIDATE(body.islandId == smallIsland.islandId);
-            body.islandId = bigIslandId;
-            body.islandIndex = bigIsland.bodies.count;
-            array_push(bigIsland.bodies, bodyId);
+        Island *island_a = array_get(world.islands, island_id_a);
+        Island *island_b = array_get(world.islands, island_id_b);
+        bool a_bigger = island_a.bodies.count >= island_b.bodies.count;
+        Island *big_island = a_bigger ? island_a : island_b;
+        Island *small_island = a_bigger ? island_b : island_a;
+        int big_island_id = big_island.island_id;
+        array_reserve(big_island.bodies, big_island.bodies.count + small_island.bodies.count);
+        for (int i = 0; i < small_island.bodies.count; ++i) {
+            int body_id = small_island.bodies.data[i];
+            BodyData *body = array_get(world.bodies, body_id);
+            VALIDATE(body.island_id == small_island.island_id);
+            body.island_id = big_island_id;
+            body.island_index = big_island.bodies.count;
+            array_push(big_island.bodies, body_id);
         }
-        if (smallIsland.contacts.count > 0) {
-            array_reserve(bigIsland.contacts, bigIsland.contacts.count + smallIsland.contacts.count);
-            for (int i = 0; i < smallIsland.contacts.count; ++i) {
-                ContactLink *link = &smallIsland.contacts.data[i];
-                ContactData *contact = array_get(world.contacts, link.contactId);
-                contact.islandId = bigIslandId;
-                contact.islandIndex = bigIsland.contacts.count;
-                array_push(bigIsland.contacts, *link);
+        if (small_island.contacts.count > 0) {
+            array_reserve(big_island.contacts, big_island.contacts.count + small_island.contacts.count);
+            for (int i = 0; i < small_island.contacts.count; ++i) {
+                ContactLink *link = &small_island.contacts.data[i];
+                ContactData *contact = array_get(world.contacts, link.contact_id);
+                contact.island_id = big_island_id;
+                contact.island_index = big_island.contacts.count;
+                array_push(big_island.contacts, *link);
             }
         }
-        if (smallIsland.joints.count > 0) {
-            array_reserve(bigIsland.joints, bigIsland.joints.count + smallIsland.joints.count);
-            for (int i = 0; i < smallIsland.joints.count; ++i) {
-                JointLink *link = &smallIsland.joints.data[i];
-                JointData *joint = array_get(world.joints, link.jointId);
-                joint.islandId = bigIslandId;
-                joint.islandIndex = bigIsland.joints.count;
-                array_push(bigIsland.joints, *link);
+        if (small_island.joints.count > 0) {
+            array_reserve(big_island.joints, big_island.joints.count + small_island.joints.count);
+            for (int i = 0; i < small_island.joints.count; ++i) {
+                JointLink *link = &small_island.joints.data[i];
+                JointData *joint = array_get(world.joints, link.joint_id);
+                joint.island_id = big_island_id;
+                joint.island_index = big_island.joints.count;
+                array_push(big_island.joints, *link);
             }
         }
-        bigIsland.constraintRemoveCount += smallIsland.constraintRemoveCount;   // (removed constraints counted)
-        destroy_island(world, smallIsland.islandId);
-        validate_island(world, bigIslandId);
-        return bigIslandId;
+        big_island.constraint_remove_count += small_island.constraint_remove_count;   // (removed constraints counted)
+        destroy_island(world, small_island.island_id);
+        validate_island(world, big_island_id);
+        return big_island_id;
     }
 
-    void add_contact_to_island(WorldData *world, int islandId, ContactData *contact) {
-        ASSERT(contact.islandId == NULL_INDEX);
-        ASSERT(contact.islandIndex == NULL_INDEX);
-        Island *island = array_get(world.islands, islandId);
-        contact.islandId = islandId;
-        contact.islandIndex = island.contacts.count;
+    void add_contact_to_island(WorldData *world, int island_id, ContactData *contact) {
+        ASSERT(contact.island_id == NULL_INDEX);
+        ASSERT(contact.island_index == NULL_INDEX);
+        Island *island = array_get(world.islands, island_id);
+        contact.island_id = island_id;
+        contact.island_index = island.contacts.count;
         ContactLink link;
-        link.contactId = contact.contactId;
-        link.bodyIdA = contact.edges[0].bodyId;
-        link.bodyIdB = contact.edges[1].bodyId;
+        link.contact_id = contact.contact_id;
+        link.body_id_a = contact.edges[0].body_id;
+        link.body_id_b = contact.edges[1].body_id;
         array_push(island.contacts, link);
-        validate_island(world, islandId);
+        validate_island(world, island_id);
     }
 
-    void add_joint_to_island(WorldData *world, int islandId, JointData *joint) {
-        ASSERT(joint.islandId == NULL_INDEX);
-        ASSERT(joint.islandIndex == NULL_INDEX);
-        Island *island = array_get(world.islands, islandId);
-        joint.islandId = islandId;
-        joint.islandIndex = island.joints.count;
+    void add_joint_to_island(WorldData *world, int island_id, JointData *joint) {
+        ASSERT(joint.island_id == NULL_INDEX);
+        ASSERT(joint.island_index == NULL_INDEX);
+        Island *island = array_get(world.islands, island_id);
+        joint.island_id = island_id;
+        joint.island_index = island.joints.count;
         JointLink link;
-        link.jointId = joint.jointId;
-        link.bodyIdA = joint.edges[0].bodyId;
-        link.bodyIdB = joint.edges[1].bodyId;
+        link.joint_id = joint.joint_id;
+        link.body_id_a = joint.edges[0].body_id;
+        link.body_id_b = joint.edges[1].body_id;
         array_push(island.joints, link);
-        validate_island(world, islandId);
+        validate_island(world, island_id);
     }
 
     // Union-find (https://en.wikipedia.org/wiki/Disjoint-set_data_structure):
     // a node's root, the path halved on the way (later finds quicker).
     int find_root(int parents[..], int node) {
         while (parents[node] != node) {
-            int grandParent = parents[parents[node]];
-            parents[node] = grandParent;
-            node = grandParent;
+            int grand_parent = parents[parents[node]];
+            parents[node] = grand_parent;
+            node = grand_parent;
         }
         return node;
     }
 
     // The components of node1 and node2 joined (by rank: the trees kept
     // balanced), their contact and joint counts added.
-    void union_nodes(int parents[..], int ranks[..], int node1, int node2, int contactCounts[..], int jointCounts[..]) {
+    void union_nodes(int parents[..], int ranks[..], int node1, int node2, int contact_counts[..], int joint_counts[..]) {
         int root1 = find_root(parents, node1);
         int root2 = find_root(parents, node2);
         if (root1 == root2) return;
         if (ranks[root1] < ranks[root2]) {
             parents[root1] = root2;
-            contactCounts[root2] += contactCounts[root1];
-            jointCounts[root2] += jointCounts[root1];
+            contact_counts[root2] += contact_counts[root1];
+            joint_counts[root2] += joint_counts[root1];
         } else if (ranks[root1] > ranks[root2]) {
             parents[root2] = root1;
-            contactCounts[root1] += contactCounts[root2];
-            jointCounts[root1] += jointCounts[root2];
+            contact_counts[root1] += contact_counts[root2];
+            joint_counts[root1] += joint_counts[root2];
         } else {
             parents[root2] = root1;
             ranks[root1] += 1;
-            contactCounts[root1] += contactCounts[root2];
-            jointCounts[root1] += jointCounts[root2];
+            contact_counts[root1] += contact_counts[root2];
+            joint_counts[root1] += joint_counts[root2];
         }
     }
 
     // A constraint between bodies a and b in the split: their components
     // joined (static bodies connect nothing), counted in counts (its root's).
-    void union_constraint(BodyData *bodies, int bodyIdA, int bodyIdB, int parents[..], int ranks[..], int contactCounts[..],
-                          int jointCounts[..], int counts[..]) {
-        int islandIndexA = bodies[bodyIdA].islandIndex;
-        int islandIndexB = bodies[bodyIdB].islandIndex;
-        if (islandIndexA != NULL_INDEX && islandIndexB != NULL_INDEX) {
-            VALIDATE(0 <= islandIndexA && islandIndexA < (int)parents.len);
-            VALIDATE(0 <= islandIndexB && islandIndexB < (int)parents.len);
-            union_nodes(parents, ranks, islandIndexA, islandIndexB, contactCounts, jointCounts);
-            counts[find_root(parents, islandIndexA)] += 1;
+    void union_constraint(BodyData *bodies, int body_id_a, int body_id_b, int parents[..], int ranks[..], int contact_counts[..],
+                          int joint_counts[..], int counts[..]) {
+        int island_index_a = bodies[body_id_a].island_index;
+        int island_index_b = bodies[body_id_b].island_index;
+        if (island_index_a != NULL_INDEX && island_index_b != NULL_INDEX) {
+            VALIDATE(0 <= island_index_a && island_index_a < (int)parents.len);
+            VALIDATE(0 <= island_index_b && island_index_b < (int)parents.len);
+            union_nodes(parents, ranks, island_index_a, island_index_b, contact_counts, joint_counts);
+            counts[find_root(parents, island_index_a)] += 1;
         } else {
-            int islandIndex = islandIndexA != NULL_INDEX ? islandIndexA : islandIndexB;
-            counts[find_root(parents, islandIndex)] += 1;
+            int island_index = island_index_a != NULL_INDEX ? island_index_a : island_index_b;
+            counts[find_root(parents, island_index)] += 1;
         }
     }
 
@@ -295,233 +295,233 @@ static {
 // their islands merged.
 void link_contact(WorldData *world, ContactData *contact) {
     ASSERT((contact.flags & CONTACT_TOUCHING_FLAG) != 0);
-    int bodyIdA = contact.edges[0].bodyId;
-    int bodyIdB = contact.edges[1].bodyId;
-    BodyData *bodyA = array_get(world.bodies, bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, bodyIdB);
-    ASSERT(bodyA.setIndex != DISABLED_SET && bodyB.setIndex != DISABLED_SET);
-    ASSERT(bodyA.setIndex != STATIC_SET || bodyB.setIndex != STATIC_SET);
+    int body_id_a = contact.edges[0].body_id;
+    int body_id_b = contact.edges[1].body_id;
+    BodyData *body_a = array_get(world.bodies, body_id_a);
+    BodyData *body_b = array_get(world.bodies, body_id_b);
+    ASSERT(body_a.set_index != DISABLED_SET && body_b.set_index != DISABLED_SET);
+    ASSERT(body_a.set_index != STATIC_SET || body_b.set_index != STATIC_SET);
     // one awake, the other asleep: the other woken
-    if (bodyA.setIndex == AWAKE_SET && bodyB.setIndex >= FIRST_SLEEPING_SET) wake_solver_set(world, bodyB.setIndex);
-    if (bodyB.setIndex == AWAKE_SET && bodyA.setIndex >= FIRST_SLEEPING_SET) wake_solver_set(world, bodyA.setIndex);
-    int islandIdA = bodyA.islandId;
-    int islandIdB = bodyB.islandId;
+    if (body_a.set_index == AWAKE_SET && body_b.set_index >= FIRST_SLEEPING_SET) wake_solver_set(world, body_b.set_index);
+    if (body_b.set_index == AWAKE_SET && body_a.set_index >= FIRST_SLEEPING_SET) wake_solver_set(world, body_a.set_index);
+    int island_id_a = body_a.island_id;
+    int island_id_b = body_b.island_id;
     // (static bodies have none)
-    ASSERT(bodyA.setIndex != STATIC_SET || islandIdA == NULL_INDEX);
-    ASSERT(bodyB.setIndex != STATIC_SET || islandIdB == NULL_INDEX);
-    ASSERT(islandIdA != NULL_INDEX || islandIdB != NULL_INDEX);
-    int finalIslandId = merge_islands(world, islandIdA, islandIdB);   // (one of them destroyed)
-    add_contact_to_island(world, finalIslandId, contact);
+    ASSERT(body_a.set_index != STATIC_SET || island_id_a == NULL_INDEX);
+    ASSERT(body_b.set_index != STATIC_SET || island_id_b == NULL_INDEX);
+    ASSERT(island_id_a != NULL_INDEX || island_id_b != NULL_INDEX);
+    int final_island_id = merge_islands(world, island_id_a, island_id_b);   // (one of them destroyed)
+    add_contact_to_island(world, final_island_id, contact);
 }
 
 // A contact out of its island (no points now, or destroyed): counted as
 // removed (the island split later).
 void unlink_contact(WorldData *world, ContactData *contact) {
-    ASSERT(contact.islandId != NULL_INDEX);
-    int islandId = contact.islandId;
-    Island *island = array_get(world.islands, islandId);
-    int removeIndex = contact.islandIndex;
-    ASSERT(0 <= removeIndex && removeIndex < island.contacts.count);
-    ASSERT(island.contacts.data[removeIndex].contactId == contact.contactId);
-    int movedIndex = array_remove_swap(island.contacts, removeIndex);
-    if (movedIndex != NULL_INDEX) {
-        ContactLink *movedLink = &island.contacts.data[removeIndex];
-        ContactData *movedContact = array_get(world.contacts, movedLink.contactId);
-        ASSERT(movedContact.islandIndex == movedIndex);
-        movedContact.islandIndex = removeIndex;
+    ASSERT(contact.island_id != NULL_INDEX);
+    int island_id = contact.island_id;
+    Island *island = array_get(world.islands, island_id);
+    int remove_index = contact.island_index;
+    ASSERT(0 <= remove_index && remove_index < island.contacts.count);
+    ASSERT(island.contacts.data[remove_index].contact_id == contact.contact_id);
+    int moved_index = array_remove_swap(island.contacts, remove_index);
+    if (moved_index != NULL_INDEX) {
+        ContactLink *moved_link = &island.contacts.data[remove_index];
+        ContactData *moved_contact = array_get(world.contacts, moved_link.contact_id);
+        ASSERT(moved_contact.island_index == moved_index);
+        moved_contact.island_index = remove_index;
     }
-    contact.islandId = NULL_INDEX;
-    contact.islandIndex = NULL_INDEX;
-    island.constraintRemoveCount += 1;
-    validate_island(world, islandId);
+    contact.island_id = NULL_INDEX;
+    contact.island_index = NULL_INDEX;
+    island.constraint_remove_count += 1;
+    validate_island(world, island_id);
 }
 
 void link_joint(WorldData *world, JointData *joint) {
-    BodyData *bodyA = array_get(world.bodies, joint.edges[0].bodyId);
-    BodyData *bodyB = array_get(world.bodies, joint.edges[1].bodyId);
-    ASSERT(bodyA.type == DYNAMIC_BODY || bodyB.type == DYNAMIC_BODY);
-    if (bodyA.setIndex == AWAKE_SET && bodyB.setIndex >= FIRST_SLEEPING_SET) {
-        wake_solver_set(world, bodyB.setIndex);
-    } else if (bodyB.setIndex == AWAKE_SET && bodyA.setIndex >= FIRST_SLEEPING_SET) {
-        wake_solver_set(world, bodyA.setIndex);
+    BodyData *body_a = array_get(world.bodies, joint.edges[0].body_id);
+    BodyData *body_b = array_get(world.bodies, joint.edges[1].body_id);
+    ASSERT(body_a.type == DYNAMIC_BODY || body_b.type == DYNAMIC_BODY);
+    if (body_a.set_index == AWAKE_SET && body_b.set_index >= FIRST_SLEEPING_SET) {
+        wake_solver_set(world, body_b.set_index);
+    } else if (body_b.set_index == AWAKE_SET && body_a.set_index >= FIRST_SLEEPING_SET) {
+        wake_solver_set(world, body_a.set_index);
     }
-    int islandIdA = bodyA.islandId;
-    int islandIdB = bodyB.islandId;
-    ASSERT(islandIdA != NULL_INDEX || islandIdB != NULL_INDEX);
-    int finalIslandId = merge_islands(world, islandIdA, islandIdB);
-    add_joint_to_island(world, finalIslandId, joint);
+    int island_id_a = body_a.island_id;
+    int island_id_b = body_b.island_id;
+    ASSERT(island_id_a != NULL_INDEX || island_id_b != NULL_INDEX);
+    int final_island_id = merge_islands(world, island_id_a, island_id_b);
+    add_joint_to_island(world, final_island_id, joint);
 }
 
 void unlink_joint(WorldData *world, JointData *joint) {
-    if (joint.islandId == NULL_INDEX) return;
-    int islandId = joint.islandId;
-    Island *island = array_get(world.islands, islandId);
-    int removeIndex = joint.islandIndex;
-    ASSERT(0 <= removeIndex && removeIndex < island.joints.count);
-    ASSERT(island.joints.data[removeIndex].jointId == joint.jointId);
-    int movedIndex = array_remove_swap(island.joints, removeIndex);
-    if (movedIndex != NULL_INDEX) {
-        JointLink *movedLink = &island.joints.data[removeIndex];
-        JointData *movedJoint = array_get(world.joints, movedLink.jointId);
-        ASSERT(movedJoint.islandIndex == movedIndex);
-        movedJoint.islandIndex = removeIndex;
+    if (joint.island_id == NULL_INDEX) return;
+    int island_id = joint.island_id;
+    Island *island = array_get(world.islands, island_id);
+    int remove_index = joint.island_index;
+    ASSERT(0 <= remove_index && remove_index < island.joints.count);
+    ASSERT(island.joints.data[remove_index].joint_id == joint.joint_id);
+    int moved_index = array_remove_swap(island.joints, remove_index);
+    if (moved_index != NULL_INDEX) {
+        JointLink *moved_link = &island.joints.data[remove_index];
+        JointData *moved_joint = array_get(world.joints, moved_link.joint_id);
+        ASSERT(moved_joint.island_index == moved_index);
+        moved_joint.island_index = remove_index;
     }
-    joint.islandId = NULL_INDEX;
-    joint.islandIndex = NULL_INDEX;
-    island.constraintRemoveCount += 1;
-    validate_island(world, islandId);
+    joint.island_id = NULL_INDEX;
+    joint.island_index = NULL_INDEX;
+    island.constraint_remove_count += 1;
+    validate_island(world, island_id);
 }
 
-// Island baseId split into its connected parts (union-find over its
+// Island base_id split into its connected parts (union-find over its
 // contacts and joints); still one: kept as it is.
-void split_island(WorldData *world, int baseId) {
-    Island *baseIsland = array_get(world.islands, baseId);
-    ASSERT(baseIsland.constraintRemoveCount > 0);
-    ASSERT(baseIsland.setIndex == AWAKE_SET);
-    validate_island(world, baseId);
-    // its arrays kept here (making islands may move world.islands: baseIsland no good then)
-    int baseBodyCount = baseIsland.bodies.count;
-    int *baseBodyIds = baseIsland.bodies.data;
-    int baseBodyCapacity = baseIsland.bodies.capacity;
-    int baseContactCount = baseIsland.contacts.count;
-    ContactLink *baseContacts = baseIsland.contacts.data;
-    int baseContactCapacity = baseIsland.contacts.capacity;
-    int baseJointCount = baseIsland.joints.count;
-    JointLink *baseJoints = baseIsland.joints.data;
-    int baseJointCapacity = baseIsland.joints.capacity;
+void split_island(WorldData *world, int base_id) {
+    Island *base_island = array_get(world.islands, base_id);
+    ASSERT(base_island.constraint_remove_count > 0);
+    ASSERT(base_island.set_index == AWAKE_SET);
+    validate_island(world, base_id);
+    // its arrays kept here (making islands may move world.islands: base_island no good then)
+    int base_body_count = base_island.bodies.count;
+    int *base_body_ids = base_island.bodies.data;
+    int base_body_capacity = base_island.bodies.capacity;
+    int base_contact_count = base_island.contacts.count;
+    ContactLink *base_contacts = base_island.contacts.data;
+    int base_contact_capacity = base_island.contacts.capacity;
+    int base_joint_count = base_island.joints.count;
+    JointLink *base_joints = base_island.joints.data;
+    int base_joint_capacity = base_island.joints.capacity;
     Stack *alloc = &world.stack;
     // (no lock: nothing else uses the allocator while this runs; the counts
     // before the ranks, so the ranks can go first: the arena is LIFO)
-    size_t n = (size_t)baseBodyCount;
-    int[..] parents = ((int *)alloc.push(baseBodyCount * sizeof(int), "parents"))[0..n];
-    int[..] contactCounts = ((int *)alloc.push(baseBodyCount * sizeof(int), "contact counts"))[0..n];
-    int[..] jointCounts = ((int *)alloc.push(baseBodyCount * sizeof(int), "joint counts"))[0..n];
-    int[..] ranks = ((int *)alloc.push(baseBodyCount * sizeof(int), "ranks"))[0..n];
+    size_t n = (size_t)base_body_count;
+    int[..] parents = ((int *)alloc.push(base_body_count * sizeof(int), "parents"))[0..n];
+    int[..] contact_counts = ((int *)alloc.push(base_body_count * sizeof(int), "contact counts"))[0..n];
+    int[..] joint_counts = ((int *)alloc.push(base_body_count * sizeof(int), "joint counts"))[0..n];
+    int[..] ranks = ((int *)alloc.push(base_body_count * sizeof(int), "ranks"))[0..n];
     for (size_t i = 0; i < n; ++i) {
         parents[i] = (int)i;
         ranks[i] = 0;
-        contactCounts[i] = 0;
-        jointCounts[i] = 0;
+        contact_counts[i] = 0;
+        joint_counts[i] = 0;
     }
     BodyData *bodies = world.bodies.data;
     // the contacts' and joints' components joined, each counted
-    for (int i = 0; i < baseContactCount; ++i) {
-        VALIDATE(0 <= baseContacts[i].bodyIdA && baseContacts[i].bodyIdA < world.bodies.count);
-        VALIDATE(0 <= baseContacts[i].bodyIdB && baseContacts[i].bodyIdB < world.bodies.count);
-        union_constraint(bodies, baseContacts[i].bodyIdA, baseContacts[i].bodyIdB, parents, ranks, contactCounts,
-                         jointCounts, contactCounts);
+    for (int i = 0; i < base_contact_count; ++i) {
+        VALIDATE(0 <= base_contacts[i].body_id_a && base_contacts[i].body_id_a < world.bodies.count);
+        VALIDATE(0 <= base_contacts[i].body_id_b && base_contacts[i].body_id_b < world.bodies.count);
+        union_constraint(bodies, base_contacts[i].body_id_a, base_contacts[i].body_id_b, parents, ranks, contact_counts,
+                         joint_counts, contact_counts);
     }
-    for (int i = 0; i < baseJointCount; ++i) {
-        VALIDATE(0 <= baseJoints[i].bodyIdA && baseJoints[i].bodyIdA < world.bodies.count);
-        VALIDATE(0 <= baseJoints[i].bodyIdB && baseJoints[i].bodyIdB < world.bodies.count);
-        union_constraint(bodies, baseJoints[i].bodyIdA, baseJoints[i].bodyIdB, parents, ranks, contactCounts,
-                         jointCounts, jointCounts);
+    for (int i = 0; i < base_joint_count; ++i) {
+        VALIDATE(0 <= base_joints[i].body_id_a && base_joints[i].body_id_a < world.bodies.count);
+        VALIDATE(0 <= base_joints[i].body_id_b && base_joints[i].body_id_b < world.bodies.count);
+        union_constraint(bodies, base_joints[i].body_id_a, base_joints[i].body_id_b, parents, ranks, contact_counts,
+                         joint_counts, joint_counts);
     }
     alloc.pop(ranks.ptr);
     // every parent made its root; the components counted
-    int componentCount = 0;
+    int component_count = 0;
     for (size_t i = 0; i < n; ++i) {
         parents[i] = find_root(parents, (int)i);
-        if (parents[i] == (int)i) componentCount += 1;
+        if (parents[i] == (int)i) component_count += 1;
     }
-    if (componentCount == 1) {               // (still connected: no split)
-        baseIsland.constraintRemoveCount = 0;
-        alloc.pop(jointCounts.ptr);
-        alloc.pop(contactCounts.ptr);
+    if (component_count == 1) {               // (still connected: no split)
+        base_island.constraint_remove_count = 0;
+        alloc.pop(joint_counts.ptr);
+        alloc.pop(contact_counts.ptr);
         alloc.pop(parents.ptr);
         return;
     }
     // its arrays taken off it (destroy_island mustn't free them)
-    baseIsland.bodies.data = NULL;
-    baseIsland.bodies.count = 0;
-    baseIsland.bodies.capacity = 0;
-    baseIsland.contacts.data = NULL;
-    baseIsland.contacts.count = 0;
-    baseIsland.contacts.capacity = 0;
-    baseIsland.joints.data = NULL;
-    baseIsland.joints.count = 0;
-    baseIsland.joints.capacity = 0;
-    baseIsland = NULL;                       // (not to be used below)
+    base_island.bodies.data = NULL;
+    base_island.bodies.count = 0;
+    base_island.bodies.capacity = 0;
+    base_island.contacts.data = NULL;
+    base_island.contacts.count = 0;
+    base_island.contacts.capacity = 0;
+    base_island.joints.data = NULL;
+    base_island.joints.count = 0;
+    base_island.joints.capacity = 0;
+    base_island = NULL;                       // (not to be used below)
     // a root body's new island index (roots only)
-    int[..] rootMap = ((int *)alloc.push(baseBodyCount * sizeof(int), "root map"))[0..n];
-    for (size_t i = 0; i < n; ++i) rootMap[i] = NULL_INDEX;
-    size_t m = (size_t)componentCount;
-    int[..] componentBodyCounts = ((int *)alloc.push(componentCount * sizeof(int), "component body counts"))[0..m];
-    int[..] componentContactCounts =
-        ((int *)alloc.push(componentCount * sizeof(int), "component contact counts"))[0..m];
-    int[..] componentJointCounts = ((int *)alloc.push(componentCount * sizeof(int), "component joint counts"))[0..m];
-    int islandCount = 0;
+    int[..] root_map = ((int *)alloc.push(base_body_count * sizeof(int), "root map"))[0..n];
+    for (size_t i = 0; i < n; ++i) root_map[i] = NULL_INDEX;
+    size_t m = (size_t)component_count;
+    int[..] component_body_counts = ((int *)alloc.push(component_count * sizeof(int), "component body counts"))[0..m];
+    int[..] component_contact_counts =
+        ((int *)alloc.push(component_count * sizeof(int), "component contact counts"))[0..m];
+    int[..] component_joint_counts = ((int *)alloc.push(component_count * sizeof(int), "component joint counts"))[0..m];
+    int island_count = 0;
     // each root a new island (its counts: the root's)
     for (size_t i = 0; i < n; ++i) {
-        int rootIndex = parents[i];
-        if (rootMap[rootIndex] == NULL_INDEX) {
-            rootMap[rootIndex] = islandCount;
-            componentBodyCounts[islandCount] = 0;
-            componentContactCounts[islandCount] = contactCounts[rootIndex];
-            componentJointCounts[islandCount] = jointCounts[rootIndex];
-            islandCount += 1;
+        int root_index = parents[i];
+        if (root_map[root_index] == NULL_INDEX) {
+            root_map[root_index] = island_count;
+            component_body_counts[island_count] = 0;
+            component_contact_counts[island_count] = contact_counts[root_index];
+            component_joint_counts[island_count] = joint_counts[root_index];
+            island_count += 1;
         }
-        componentBodyCounts[rootMap[rootIndex]] += 1;
+        component_body_counts[root_map[root_index]] += 1;
     }
-    ASSERT(islandCount == componentCount);
-    int[..] islandIds = ((int *)alloc.push(islandCount * sizeof(int), "island ids"))[0..(size_t)islandCount];
+    ASSERT(island_count == component_count);
+    int[..] island_ids = ((int *)alloc.push(island_count * sizeof(int), "island ids"))[0..(size_t)island_count];
     // the new islands, their arrays reserved (no growing, no copying)
-    for (int i = 0; i < islandCount; ++i) {
-        Island *newIsland = create_island(world, AWAKE_SET);   // (baseIsland no good now)
-        islandIds[i] = newIsland.islandId;
-        array_reserve(newIsland.bodies, componentBodyCounts[i]);
-        array_reserve(newIsland.contacts, componentContactCounts[i]);
-        array_reserve(newIsland.joints, componentJointCounts[i]);
+    for (int i = 0; i < island_count; ++i) {
+        Island *new_island = create_island(world, AWAKE_SET);   // (base_island no good now)
+        island_ids[i] = new_island.island_id;
+        array_reserve(new_island.bodies, component_body_counts[i]);
+        array_reserve(new_island.contacts, component_contact_counts[i]);
+        array_reserve(new_island.joints, component_joint_counts[i]);
     }
     // the bodies to their islands
-    for (int i = 0; i < baseBodyCount; ++i) {
-        int bodyId = baseBodyIds[i];
+    for (int i = 0; i < base_body_count; ++i) {
+        int body_id = base_body_ids[i];
         int root = find_root(parents, i);
-        int newIslandId = islandIds[rootMap[root]];
-        BodyData *body = array_get(world.bodies, bodyId);
-        Island *newIsland = array_get(world.islands, newIslandId);
-        body.islandId = newIslandId;
-        body.islandIndex = newIsland.bodies.count;
-        VALIDATE(newIsland.bodies.count < newIsland.bodies.capacity);
-        array_push(newIsland.bodies, bodyId);
+        int new_island_id = island_ids[root_map[root]];
+        BodyData *body = array_get(world.bodies, body_id);
+        Island *new_island = array_get(world.islands, new_island_id);
+        body.island_id = new_island_id;
+        body.island_index = new_island.bodies.count;
+        VALIDATE(new_island.bodies.count < new_island.bodies.capacity);
+        array_push(new_island.bodies, body_id);
     }
     // the contacts and joints to their bodies' (static bodies have no island)
-    for (int i = 0; i < baseContactCount; ++i) {
-        ContactLink *link = &baseContacts[i];
-        ContactData *contact = array_get(world.contacts, link.contactId);
-        BodyData *bodyA = array_get(world.bodies, link.bodyIdA);
-        BodyData *bodyB = array_get(world.bodies, link.bodyIdB);
-        int targetIslandId = bodyA.islandId != NULL_INDEX ? bodyA.islandId : bodyB.islandId;
-        Island *targetIsland = array_get(world.islands, targetIslandId);
-        contact.islandId = targetIslandId;
-        contact.islandIndex = targetIsland.contacts.count;
-        VALIDATE(targetIsland.contacts.count < targetIsland.contacts.capacity);
-        array_push(targetIsland.contacts, *link);
+    for (int i = 0; i < base_contact_count; ++i) {
+        ContactLink *link = &base_contacts[i];
+        ContactData *contact = array_get(world.contacts, link.contact_id);
+        BodyData *body_a = array_get(world.bodies, link.body_id_a);
+        BodyData *body_b = array_get(world.bodies, link.body_id_b);
+        int target_island_id = body_a.island_id != NULL_INDEX ? body_a.island_id : body_b.island_id;
+        Island *target_island = array_get(world.islands, target_island_id);
+        contact.island_id = target_island_id;
+        contact.island_index = target_island.contacts.count;
+        VALIDATE(target_island.contacts.count < target_island.contacts.capacity);
+        array_push(target_island.contacts, *link);
     }
-    for (int i = 0; i < baseJointCount; ++i) {
-        JointLink *link = &baseJoints[i];
-        JointData *joint = array_get(world.joints, link.jointId);
-        BodyData *bodyA = array_get(world.bodies, link.bodyIdA);
-        BodyData *bodyB = array_get(world.bodies, link.bodyIdB);
-        int targetIslandId = bodyA.islandId != NULL_INDEX ? bodyA.islandId : bodyB.islandId;
-        Island *targetIsland = array_get(world.islands, targetIslandId);
-        joint.islandId = targetIslandId;
-        joint.islandIndex = targetIsland.joints.count;
-        VALIDATE(targetIsland.joints.count < targetIsland.joints.capacity);
-        array_push(targetIsland.joints, *link);
+    for (int i = 0; i < base_joint_count; ++i) {
+        JointLink *link = &base_joints[i];
+        JointData *joint = array_get(world.joints, link.joint_id);
+        BodyData *body_a = array_get(world.bodies, link.body_id_a);
+        BodyData *body_b = array_get(world.bodies, link.body_id_b);
+        int target_island_id = body_a.island_id != NULL_INDEX ? body_a.island_id : body_b.island_id;
+        Island *target_island = array_get(world.islands, target_island_id);
+        joint.island_id = target_island_id;
+        joint.island_index = target_island.joints.count;
+        VALIDATE(target_island.joints.count < target_island.joints.capacity);
+        array_push(target_island.joints, *link);
     }
-    destroy_island(world, baseId);
+    destroy_island(world, base_id);
     // the arrays taken off it freed here; the arena's in LIFO order
-    counted.free_bytes(baseBodyIds, baseBodyCapacity * sizeof(int));
-    counted.free_bytes(baseContacts, baseContactCapacity * sizeof(ContactLink));
-    counted.free_bytes(baseJoints, baseJointCapacity * sizeof(JointLink));
-    alloc.pop(islandIds.ptr);
-    alloc.pop(componentJointCounts.ptr);
-    alloc.pop(componentContactCounts.ptr);
-    alloc.pop(componentBodyCounts.ptr);
-    alloc.pop(rootMap.ptr);
-    alloc.pop(jointCounts.ptr);
-    alloc.pop(contactCounts.ptr);
+    counted.free_bytes(base_body_ids, base_body_capacity * sizeof(int));
+    counted.free_bytes(base_contacts, base_contact_capacity * sizeof(ContactLink));
+    counted.free_bytes(base_joints, base_joint_capacity * sizeof(JointLink));
+    alloc.pop(island_ids.ptr);
+    alloc.pop(component_joint_counts.ptr);
+    alloc.pop(component_contact_counts.ptr);
+    alloc.pop(component_body_counts.ptr);
+    alloc.pop(root_map.ptr);
+    alloc.pop(joint_counts.ptr);
+    alloc.pop(contact_counts.ptr);
     alloc.pop(parents.ptr);
 }
 
@@ -533,50 +533,50 @@ void split_island(WorldData *world, int baseId) {
 void split_island_task(void *context) {
     uint64_t ticks = get_ticks();
     WorldData *world = context;
-    ASSERT(world.splitIslandId != NULL_INDEX);
-    split_island(world, world.splitIslandId);
-    world.splitIslandId = NULL_INDEX;
-    world.profile.splitIslands += get_milliseconds(ticks);
+    ASSERT(world.split_island_id != NULL_INDEX);
+    split_island(world, world.split_island_id);
+    world.split_island_id = NULL_INDEX;
+    world.profile.split_islands += get_milliseconds(ticks);
 }
 
 #if ENABLE_VALIDATION
-void validate_island(WorldData *world, int islandId) {
-    if (islandId == NULL_INDEX) return;
-    Island *island = array_get(world.islands, islandId);
-    ASSERT(island.islandId == islandId);
-    ASSERT(island.setIndex != NULL_INDEX);
+void validate_island(WorldData *world, int island_id) {
+    if (island_id == NULL_INDEX) return;
+    Island *island = array_get(world.islands, island_id);
+    ASSERT(island.island_id == island_id);
+    ASSERT(island.set_index != NULL_INDEX);
     ASSERT(island.bodies.count > 0);
-    ASSERT(island.bodies.count <= world.bodyIdPool.count());
+    ASSERT(island.bodies.count <= world.body_id_pool.count());
     for (int i = 0; i < island.bodies.count; ++i) {
         BodyData *body = array_get(world.bodies, island.bodies.data[i]);
-        ASSERT(body.islandId == islandId);
-        ASSERT(body.islandIndex == i);
-        ASSERT(body.setIndex == island.setIndex);
+        ASSERT(body.island_id == island_id);
+        ASSERT(body.island_index == i);
+        ASSERT(body.set_index == island.set_index);
     }
     if (island.contacts.count > 0) {
-        ASSERT(island.contacts.count <= world.contactIdPool.count());
+        ASSERT(island.contacts.count <= world.contact_id_pool.count());
         for (int i = 0; i < island.contacts.count; ++i) {
             ContactLink *link = &island.contacts.data[i];
-            ContactData *contact = array_get(world.contacts, link.contactId);
-            ASSERT(contact.setIndex == island.setIndex);
-            ASSERT(contact.islandId == islandId);
-            ASSERT(contact.islandIndex == i);
+            ContactData *contact = array_get(world.contacts, link.contact_id);
+            ASSERT(contact.set_index == island.set_index);
+            ASSERT(contact.island_id == island_id);
+            ASSERT(contact.island_index == i);
         }
     }
     if (island.joints.count > 0) {
-        ASSERT(island.joints.count <= world.jointIdPool.count());
+        ASSERT(island.joints.count <= world.joint_id_pool.count());
         for (int i = 0; i < island.joints.count; ++i) {
             JointLink *link = &island.joints.data[i];
-            JointData *joint = array_get(world.joints, link.jointId);
-            ASSERT(joint.setIndex == island.setIndex);
-            ASSERT(joint.islandId == islandId);
-            ASSERT(joint.islandIndex == i);
+            JointData *joint = array_get(world.joints, link.joint_id);
+            ASSERT(joint.set_index == island.set_index);
+            ASSERT(joint.island_id == island_id);
+            ASSERT(joint.island_index == i);
         }
     }
 }
 #else
-void validate_island(WorldData *world, int islandId) {
+void validate_island(WorldData *world, int island_id) {
     (void)world;
-    (void)islandId;
+    (void)island_id;
 }
 #endif

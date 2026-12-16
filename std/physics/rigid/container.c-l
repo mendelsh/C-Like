@@ -69,9 +69,9 @@
     {                                                                                                                            \
         if ( ( a ).capacity < n )                                                                                                \
         {                                                                                                                        \
-            int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
-            int newSize = ( n ) * sizeof( *( a ).data );                                                                         \
-            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
+            int old_size = ( a ).capacity * sizeof( *( a ).data );                                                                \
+            int new_size = ( n ) * sizeof( *( a ).data );                                                                         \
+            ( a ).data = counted.grow_bytes( ( a ).data, old_size, new_size );                                  \
             ( a ).capacity = ( n );                                                                                              \
         }                                                                                                                        \
     }                                                                                                                            \
@@ -91,11 +91,11 @@
     {                                                                                                                            \
         if ( ( a ).count >= ( a ).capacity )                                                                                     \
         {                                                                                                                        \
-            int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
-            int newCapacity = ( a ).capacity == 0 ? 8 : 2 * ( a ).capacity;                                                      \
-            int newSize = newCapacity * sizeof( *( a ).data );                                                                   \
-            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
-            ( a ).capacity = newCapacity;                                                                                        \
+            int old_size = ( a ).capacity * sizeof( *( a ).data );                                                                \
+            int new_capacity = ( a ).capacity == 0 ? 8 : 2 * ( a ).capacity;                                                      \
+            int new_size = new_capacity * sizeof( *( a ).data );                                                                   \
+            ( a ).data = counted.grow_bytes( ( a ).data, old_size, new_size );                                  \
+            ( a ).capacity = new_capacity;                                                                                        \
         }                                                                                                                        \
         ( a ).data[( a ).count++] = ( value );                                                                                   \
     }                                                                                                                            \
@@ -123,11 +123,11 @@
         if ( ( a ).count + _n > ( a ).capacity )                                                                                 \
         {                                                                                                                        \
             int req = ( a ).count + _n;                                                                                          \
-            int newCapacity = req > 2 ? req + ( req >> 1 ) : 8;                                                                  \
-            int oldSize = ( a ).capacity * sizeof( *( a ).data );                                                                \
-            int newSize = newCapacity * sizeof( *( a ).data );                                                                   \
-            ( a ).data = counted.grow_bytes( ( a ).data, oldSize, newSize );                                  \
-            ( a ).capacity = newCapacity;                                                                                        \
+            int new_capacity = req > 2 ? req + ( req >> 1 ) : 8;                                                                  \
+            int old_size = ( a ).capacity * sizeof( *( a ).data );                                                                \
+            int new_size = new_capacity * sizeof( *( a ).data );                                                                   \
+            ( a ).data = counted.grow_bytes( ( a ).data, old_size, new_size );                                  \
+            ( a ).capacity = new_capacity;                                                                                        \
         }                                                                                                                        \
         if ( _n > 0 )                                                                                                            \
         {                                                                                                                        \
@@ -154,22 +154,22 @@
 
 inline void *emplace_helper(void **data, int *count, int *capacity, int elem_size) {
     if (*count >= *capacity) {
-        int oldCapacity = *capacity;
-        int oldSize = oldCapacity * elem_size;
-        int newCapacity = (oldCapacity == 0 ? 16 : 2 * oldCapacity);
-        int newSize = newCapacity * elem_size;
-        *data = counted.grow_bytes(*data, oldSize, newSize);
-        *capacity = newCapacity;
+        int old_capacity = *capacity;
+        int old_size = old_capacity * elem_size;
+        int new_capacity = (old_capacity == 0 ? 16 : 2 * old_capacity);
+        int new_size = new_capacity * elem_size;
+        *data = counted.grow_bytes(*data, old_size, new_size);
+        *capacity = new_capacity;
     }
     return (char *)*data + (*count)++ * elem_size;
 }
 
-inline int remove_helper(void *data, int *count, int index, int elementSize) {
+inline int remove_helper(void *data, int *count, int index, int element_size) {
     ASSERT(0 <= index && index < *count && "Array index out of bounds");
 
     (*count)--;
     if (index != *count) {
-        memcpy((char *)data + index * elementSize, (char *)data + (*count) * elementSize, elementSize);
+        memcpy((char *)data + index * element_size, (char *)data + (*count) * element_size, element_size);
         return *count;
     }
 

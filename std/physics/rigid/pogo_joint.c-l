@@ -18,142 +18,142 @@
 
 #include <stdio.h>
 
-void set_rest_length(PogoJoint jointId, float length) {
+void set_rest_length(PogoJoint joint_id, float length) {
     CHECK_INPUT(collision.is_valid_float(length) && length >= 0.0f);
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    if (joint.pogoJoint.restLength == length) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    if (joint.pogo_joint.rest_length == length) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetRestLength, jointId, length);
-    joint.pogoJoint.restLength = length;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetRestLength, joint_id, length);
+    joint.pogo_joint.rest_length = length;
 }
 
-float rest_length(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.restLength;
+float rest_length(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.rest_length;
 }
 
-void set_spring_hertz(PogoJoint jointId, float hertz) {
+void set_spring_hertz(PogoJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    if (joint.pogoJoint.hertz == hertz) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    if (joint.pogo_joint.hertz == hertz) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetSpringHertz, jointId, hertz);
-    joint.pogoJoint.hertz = hertz;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetSpringHertz, joint_id, hertz);
+    joint.pogo_joint.hertz = hertz;
 }
 
-float spring_hertz(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.hertz;
+float spring_hertz(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.hertz;
 }
 
-void set_spring_damping_ratio(PogoJoint jointId, float dampingRatio) {
-    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_spring_damping_ratio(PogoJoint joint_id, float damping_ratio) {
+    CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    if (joint.pogoJoint.dampingRatio == dampingRatio) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    if (joint.pogo_joint.damping_ratio == damping_ratio) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetSpringDampingRatio, jointId, dampingRatio);
-    joint.pogoJoint.dampingRatio = dampingRatio;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetSpringDampingRatio, joint_id, damping_ratio);
+    joint.pogo_joint.damping_ratio = damping_ratio;
 }
 
-float spring_damping_ratio(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.dampingRatio;
+float spring_damping_ratio(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.damping_ratio;
 }
 
-void set_max_tension_force(PogoJoint jointId, float force) {
+void set_max_tension_force(PogoJoint joint_id, float force) {
     CHECK_INPUT(collision.is_valid_float(force) && force >= 0.0f);
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    if (joint.pogoJoint.maxTensionForce == force) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    if (joint.pogo_joint.max_tension_force == force) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetMaxTensionForce, jointId, force);
-    joint.pogoJoint.maxTensionForce = force;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetMaxTensionForce, joint_id, force);
+    joint.pogo_joint.max_tension_force = force;
 }
 
-float max_tension_force(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.maxTensionForce;
+float max_tension_force(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.max_tension_force;
 }
 
-void set_max_compression_force(PogoJoint jointId, float force) {
+void set_max_compression_force(PogoJoint joint_id, float force) {
     CHECK_INPUT(collision.is_valid_float(force) && force >= 0.0f);
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    if (joint.pogoJoint.maxCompressionForce == force) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    if (joint.pogo_joint.max_compression_force == force) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetMaxCompressionForce, jointId, force);
-    joint.pogoJoint.maxCompressionForce = force;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetMaxCompressionForce, joint_id, force);
+    joint.pogo_joint.max_compression_force = force;
 }
 
-float max_compression_force(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.maxCompressionForce;
+float max_compression_force(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.max_compression_force;
 }
 
-void set_normal(PogoJoint jointId, vec.vec3 normal) {
+void set_normal(PogoJoint joint_id, vec.vec3 normal) {
     CHECK_INPUT(collision.is_valid_vec3(normal) && collision.is_normalized(normal));
 
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    vec.vec3 current = joint.pogoJoint.normal;
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    vec.vec3 current = joint.pogo_joint.normal;
     if (current.x == normal.x && current.y == normal.y && current.z == normal.z) {
         return;
     }
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, PogoJointSetNormal, jointId, normal);
-    joint.pogoJoint.normal = normal;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, PogoJointSetNormal, joint_id, normal);
+    joint.pogo_joint.normal = normal;
 }
 
-vec.vec3 normal(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.normal;
+vec.vec3 normal(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.normal;
 }
 
-float current_length(PogoJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, POGO_JOINT);
+float current_length(PogoJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, POGO_JOINT);
 
-    vec.transform worldTransformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformA = to_relative_transform(worldTransformA, worldTransformA.p);
-    vec.transform transformB =
-        to_relative_transform(get_body_transform(world, base.bodyIdB), worldTransformA.p);
+    vec.transform world_transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_a = to_relative_transform(world_transform_a, world_transform_a.p);
+    vec.transform transform_b =
+        to_relative_transform(get_body_transform(world, base.body_id_b), world_transform_a.p);
 
-    vec.vec3 axis = vec.quat_rotate(vec.quat_mul(transformB.q, base.localFrameB.q), (vec.vec3){0, 1, 0});
-    vec.vec3 pA = vec.transform_point(transformA, base.localFrameA.p);
-    vec.vec3 pB = vec.transform_point(transformB, base.localFrameB.p);
-    return (pB - pA) @ axis;
+    vec.vec3 axis = vec.quat_rotate(vec.quat_mul(transform_b.q, base.local_frame_b.q), (vec.vec3){0, 1, 0});
+    vec.vec3 p_a = vec.transform_point(transform_a, base.local_frame_a.p);
+    vec.vec3 p_b = vec.transform_point(transform_b, base.local_frame_b.p);
+    return (p_b - p_a) @ axis;
 }
 
-float impulse(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.impulse;
+float impulse(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.impulse;
 }
 
-float current_speed(PogoJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, POGO_JOINT);
-    return joint.pogoJoint.velocity;
+float current_speed(PogoJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, POGO_JOINT);
+    return joint.pogo_joint.velocity;
 }
 
 vec.vec3 get_pogo_joint_force(WorldData *world, JointSim *base) {
-    return world.inv_h * base.pogoJoint.impulse * base.pogoJoint.normal;
+    return world.inv_h * base.pogo_joint.impulse * base.pogo_joint.normal;
 }
 
 void prepare_pogo_joint(JointSim *base, StepContext *context) {
@@ -162,52 +162,52 @@ void prepare_pogo_joint(JointSim *base, StepContext *context) {
     WorldData *world = context.world;
 
     // chase body id to the solver set where the body lives
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    float mA = bodySimA.invMass;
-    float mB = bodySimB.invMass;
-    vec.mat3 iA = bodySimA.invInertiaWorld;
-    vec.mat3 iB = bodySimB.invInertiaWorld;
+    float m_a = body_sim_a.inv_mass;
+    float m_b = body_sim_b.inv_mass;
+    vec.mat3 i_a = body_sim_a.inv_inertia_world;
+    vec.mat3 i_b = body_sim_b.inv_inertia_world;
 
-    base.invMassA = mA;
-    base.invMassB = mB;
-    base.invIA = iA;
-    base.invIB = iB;
+    base.inv_mass_a = m_a;
+    base.inv_mass_b = m_b;
+    base.inv_ia = i_a;
+    base.inv_ib = i_b;
 
-    PogoJointData *joint = &base.pogoJoint;
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    PogoJointData *joint = &base.pogo_joint;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
-    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
-    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
+    joint.frame_a.q = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
+    joint.frame_a.p = vec.quat_rotate(body_sim_a.transform.q, base.local_frame_a.p - body_sim_a.local_center);
+    joint.frame_b.q = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    joint.frame_b.p = vec.quat_rotate(body_sim_b.transform.q, base.local_frame_b.p - body_sim_b.local_center);
 
     // Compute the initial center delta. Incremental position updates are relative to this.
-    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
+    joint.delta_center = sub_pos(body_sim_b.center, body_sim_a.center);
 
-    vec.vec3 rnA = vec.cross(joint.frameA.p, joint.normal);
-    vec.vec3 rnB = vec.cross(joint.frameB.p, joint.normal);
-    float k = mA + mB + rnA @ (iA @ rnA) + rnB @ (iB @ rnB);
-    joint.linearMass = k > 0.0f ? 1.0f / k : 0.0f;
+    vec.vec3 rn_a = vec.cross(joint.frame_a.p, joint.normal);
+    vec.vec3 rn_b = vec.cross(joint.frame_b.p, joint.normal);
+    float k = m_a + m_b + rn_a @ (i_a @ rn_a) + rn_b @ (i_b @ rn_b);
+    joint.linear_mass = k > 0.0f ? 1.0f / k : 0.0f;
 
-    if (context.enableWarmStarting == false) {
+    if (context.enable_warm_starting == false) {
         joint.velocity = 0.0f;
         joint.impulse = 0.0f;
     }
@@ -216,12 +216,12 @@ void prepare_pogo_joint(JointSim *base, StepContext *context) {
 void warm_start_pogo_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == POGO_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
-    PogoJointData *joint = &base.pogoJoint;
+    PogoJointData *joint = &base.pogo_joint;
 
     if (joint.hertz == 0.0f) {
         joint.impulse = 0.0f;
@@ -229,125 +229,125 @@ void warm_start_pogo_joint(JointSim *base, StepContext *context) {
     }
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    BodyState *stateA =
-        joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB =
-        joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a =
+        joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b =
+        joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
-    vec.vec3 linearImpulse = joint.impulse * joint.normal;
+    vec.vec3 linear_impulse = joint.impulse * joint.normal;
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = stateA.linearVelocity - mA * linearImpulse;
-        stateA.angularVelocity =
-            stateA.angularVelocity - iA @ vec.cross(rA, linearImpulse);
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = state_a.linear_velocity - m_a * linear_impulse;
+        state_a.angular_velocity =
+            state_a.angular_velocity - i_a @ vec.cross(r_a, linear_impulse);
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = stateB.linearVelocity + mB * linearImpulse;
-        stateB.angularVelocity =
-            stateB.angularVelocity + iB @ vec.cross(rB, linearImpulse);
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = state_b.linear_velocity + m_b * linear_impulse;
+        state_b.angular_velocity =
+            state_b.angular_velocity + i_b @ vec.cross(r_b, linear_impulse);
     }
 }
 
-void solve_pogo_joint(JointSim *base, StepContext *context, bool useBias) {
+void solve_pogo_joint(JointSim *base, StepContext *context, bool use_bias) {
     ASSERT(base.type == POGO_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    PogoJointData *joint = &base.pogoJoint;
+    PogoJointData *joint = &base.pogo_joint;
     if (joint.hertz == 0.0f) {
         joint.impulse = 0.0f;
         joint.velocity = 0.0f;
         return;
     }
 
-    BodyState *stateA =
-        joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB =
-        joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a =
+        joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b =
+        joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
     float bias = 0.0f;
-    if (useBias) {
+    if (use_bias) {
         // This is a custom pogo position correction designed to avoid feeding velocity into
         // the mover body. Otherwise the mover can make huge jumps going up stairs. This still
         // works with continuous collision.
 
-        vec.vec3 dcA = stateA.deltaPosition;
-        vec.vec3 dcB = stateB.deltaPosition;
-        vec.vec3 d = dcB - dcA + (rB - rA) + joint.deltaCenter;
+        vec.vec3 dc_a = state_a.delta_position;
+        vec.vec3 dc_b = state_b.delta_position;
+        vec.vec3 d = dc_b - dc_a + (r_b - r_a) + joint.delta_center;
 
         // The pogo axis is usually fixed as the world y-axis. Different than the ground normal.
-        vec.vec3 pogoAxis = vec.quat_rotate(joint.frameB.q, (vec.vec3){0, 1, 0});
-        float cv = pogoAxis @ d - joint.restLength;
+        vec.vec3 pogo_axis = vec.quat_rotate(joint.frame_b.q, (vec.vec3){0, 1, 0});
+        float cv = pogo_axis @ d - joint.rest_length;
 
-        // This could be divided by dot(joint->normal, pogoAxis) to account for the constraint
+        // This could be divided by dot(joint->normal, pogo_axis) to account for the constraint
         // direction, but I'd rather diminish the pogo recovery rate than risk making it huge.
         joint.velocity =
-            spring_damper(joint.hertz, joint.dampingRatio, cv, joint.velocity, context.h);
+            spring_damper(joint.hertz, joint.damping_ratio, cv, joint.velocity, context.h);
         bias = -joint.velocity;
     }
 
-    vec.vec3 vr = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rA));
+    vec.vec3 vr = v_b + vec.cross(w_b, r_b) - (v_a + vec.cross(w_a, r_a));
     float cdot = joint.normal @ vr;
 
-    float maxTensionImpulse = context.h * joint.maxTensionForce;
-    float maxCompressionImpulse = context.h * joint.maxCompressionForce;
-    float oldImpulse = joint.impulse;
-    float impulse = -joint.linearMass * (cdot + bias);
+    float max_tension_impulse = context.h * joint.max_tension_force;
+    float max_compression_impulse = context.h * joint.max_compression_force;
+    float old_impulse = joint.impulse;
+    float impulse = -joint.linear_mass * (cdot + bias);
     joint.impulse =
-        collision.clamp_float(joint.impulse + impulse, -maxTensionImpulse, maxCompressionImpulse);
-    impulse = joint.impulse - oldImpulse;
+        collision.clamp_float(joint.impulse + impulse, -max_tension_impulse, max_compression_impulse);
+    impulse = joint.impulse - old_impulse;
 
     vec.vec3 P = impulse * joint.normal;
-    vA = vA - mA * P;
-    wA = wA - iA @ vec.cross(rA, P);
-    vB = vB + mB * P;
-    wB = wB + iB @ vec.cross(rB, P);
+    v_a = v_a - m_a * P;
+    w_a = w_a - i_a @ vec.cross(r_a, P);
+    v_b = v_b + m_b * P;
+    w_b = w_b + i_b @ vec.cross(r_b, P);
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
 void draw_pogo_joint(DebugDraw *draw, WorldData *world, JointSim *base,
-                      vec.transform transformA, vec.transform transformB, float scale) {
+                      vec.transform transform_a, vec.transform transform_b, float scale) {
     ASSERT(base.type == POGO_JOINT);
 
-    PogoJointData *joint = &base.pogoJoint;
+    PogoJointData *joint = &base.pogo_joint;
 
-    vec.vec3 pA = transform_world_point(transformA, base.localFrameA.p);
-    vec.vec3 pB = transform_world_point(transformB, base.localFrameB.p);
-    vec.vec3 axis = vec.quat_rotate(vec.quat_mul(transformB.q, base.localFrameB.q), (vec.vec3){0, 1, 0});
+    vec.vec3 p_a = transform_world_point(transform_a, base.local_frame_a.p);
+    vec.vec3 p_b = transform_world_point(transform_b, base.local_frame_b.p);
+    vec.vec3 axis = vec.quat_rotate(vec.quat_mul(transform_b.q, base.local_frame_b.q), (vec.vec3){0, 1, 0});
     vec.vec3 perp1 = collision.perp(axis);
     vec.vec3 perp2 = vec.cross(axis, perp1);
 
-    float length = sub_pos(pB, pA) @ axis;
-    vec.vec3 foot = offset_pos(pB, -length * axis);
+    float length = sub_pos(p_b, p_a) @ axis;
+    vec.vec3 foot = offset_pos(p_b, -length * axis);
 
     float force = world.inv_h * joint.impulse;
 
@@ -357,9 +357,9 @@ void draw_pogo_joint(DebugDraw *draw, WorldData *world, JointSim *base,
     HexColor color;
     if (joint.hertz == 0.0f) {
         color = COLOR_GRAY;
-    } else if (force > 0.0f && force >= saturation * joint.maxCompressionForce) {
+    } else if (force > 0.0f && force >= saturation * joint.max_compression_force) {
         color = COLOR_RED;
-    } else if (force < 0.0f && -force >= saturation * joint.maxTensionForce) {
+    } else if (force < 0.0f && -force >= saturation * joint.max_tension_force) {
         color = COLOR_RED;
     } else if (force > 0.0f) {
         color = COLOR_LIME_GREEN;
@@ -370,19 +370,19 @@ void draw_pogo_joint(DebugDraw *draw, WorldData *world, JointSim *base,
     }
 
     // Spring
-    int segmentCount = 12;
+    int segment_count = 12;
     float width = 0.1f * scale;
-    vec.vec3 p1 = pB;
-    for (int i = 1; i <= segmentCount; ++i) {
-        float side = i == segmentCount ? 0.0f : (i & 1) ? width : -width;
-        float t = (float)i / (float)segmentCount;
-        vec.vec3 p2 = offset_pos(pB, -t * length * axis + side * perp2);
+    vec.vec3 p1 = p_b;
+    for (int i = 1; i <= segment_count; ++i) {
+        float side = i == segment_count ? 0.0f : (i & 1) ? width : -width;
+        float t = (float)i / (float)segment_count;
+        vec.vec3 p2 = offset_pos(p_b, -t * length * axis + side * perp2);
         draw.DrawSegmentFcn(p1, p2, color, draw.context);
         p1 = p2;
     }
 
     // Ground plane
-    vec.vec3 rest = offset_pos(pB, -joint.restLength * axis);
+    vec.vec3 rest = offset_pos(p_b, -joint.rest_length * axis);
     float tick = 1.5f * width;
     draw.DrawSegmentFcn(offset_pos(rest, -tick * perp1),
                           offset_pos(rest, tick * perp1), COLOR_WHITE,
@@ -391,18 +391,18 @@ void draw_pogo_joint(DebugDraw *draw, WorldData *world, JointSim *base,
                           offset_pos(rest, tick * perp2), COLOR_WHITE,
                           draw.context);
 
-    if (vec.length(sub_pos(pA, foot)) > collision.LINEAR_SLOP) {
-        draw.DrawSegmentFcn(foot, pA, COLOR_DIM_GRAY, draw.context);
+    if (vec.length(sub_pos(p_a, foot)) > collision.LINEAR_SLOP) {
+        draw.DrawSegmentFcn(foot, p_a, COLOR_DIM_GRAY, draw.context);
     }
 
-    draw.DrawPointFcn(pA, 6.0f, color, draw.context);
-    draw.DrawSegmentFcn(pA, offset_pos(pA, 0.5f * scale * joint.normal),
+    draw.DrawPointFcn(p_a, 6.0f, color, draw.context);
+    draw.DrawSegmentFcn(p_a, offset_pos(p_a, 0.5f * scale * joint.normal),
                           COLOR_ORANGE, draw.context);
 
-    if (draw.drawJointExtras) {
+    if (draw.draw_joint_extras) {
         char buffer[96];
         snprintf(buffer, 96, "length = %.3f, rest = %.3f, f = %.1f, v = %.3f", length,
-                  joint.restLength, force, joint.velocity);
-        draw.DrawStringFcn(pB, buffer, color, draw.context);
+                  joint.rest_length, force, joint.velocity);
+        draw.DrawStringFcn(p_b, buffer, color, draw.context);
     }
 }

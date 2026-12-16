@@ -17,19 +17,19 @@
 #import std/frame
 
 
-PlaneSolverResult solve_planes(vec.vec3 targetDelta, CollisionPlane *planes, int count) {
+PlaneSolverResult solve_planes(vec.vec3 target_delta, CollisionPlane *planes, int count) {
     for (int i = 0; i < count; ++i) {
         planes[i].push = 0.0f;
     }
 
-    vec.vec3 delta = targetDelta;
+    vec.vec3 delta = target_delta;
     float tolerance = collision.LINEAR_SLOP;
 
     int iteration;
     for (iteration = 0; iteration < 20; ++iteration) {
-        float totalPush = 0.0f;
-        for (int planeIndex = 0; planeIndex < count; ++planeIndex) {
-            CollisionPlane *plane = planes + planeIndex;
+        float total_push = 0.0f;
+        for (int plane_index = 0; plane_index < count; ++plane_index) {
+            CollisionPlane *plane = planes + plane_index;
 
             // Add slop to prevent jitter
             float separation = collision.plane_separation(plane.plane, delta) + collision.LINEAR_SLOP;
@@ -37,32 +37,32 @@ PlaneSolverResult solve_planes(vec.vec3 targetDelta, CollisionPlane *planes, int
             float push = -separation;
 
             // Clamp accumulated push
-            float accumulatedPush = plane.push;
-            plane.push = collision.clamp_float(plane.push + push, 0.0f, plane.pushLimit);
-            push = plane.push - accumulatedPush;
+            float accumulated_push = plane.push;
+            plane.push = collision.clamp_float(plane.push + push, 0.0f, plane.push_limit);
+            push = plane.push - accumulated_push;
             delta = delta + push * plane.plane.normal;
 
             // Track maximum push for convergence
-            totalPush += math.abs(push);
+            total_push += math.abs(push);
         }
 
-        if (totalPush < tolerance) {
+        if (total_push < tolerance) {
             break;
         }
     }
 
     return (PlaneSolverResult){
         .delta = delta,
-        .iterationCount = iteration,
+        .iteration_count = iteration,
     };
 }
 
 vec.vec3 clip_vector(vec.vec3 vector, const CollisionPlane *planes, int count) {
     vec.vec3 v = vector;
 
-    for (int planeIndex = 0; planeIndex < count; ++planeIndex) {
-        const CollisionPlane *plane = planes + planeIndex;
-        if (plane.push == 0.0f || plane.clipVelocity == false) {
+    for (int plane_index = 0; plane_index < count; ++plane_index) {
+        const CollisionPlane *plane = planes + plane_index;
+        if (plane.push == 0.0f || plane.clip_velocity == false) {
             continue;
         }
 

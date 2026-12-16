@@ -12,8 +12,8 @@
 // A contact's separation while substepping: the normal held, the bodies
 // moved by dp and turned by dq since the step began, the anchors r turned
 // with them:
-//     s(t) = s0 + dot(cB(t) + rB(t) - cA(t) - rA(t), normal)
-//          = s_base + dot(dpB - dpA + rot(dqB, rB0) - rot(dqA, rA0), normal)
+//     s(t) = s0 + dot(cB(t) + r_b(t) - cA(t) - r_a(t), normal)
+//          = s_base + dot(dp_b - dp_a + rot(dq_b, rB0) - rot(dq_a, rA0), normal)
 //     s_base = s0 - dot(rB0 - rA0, normal)
 // (expand: more than C: rigid's macros name collision's, TOI_RIGID_SEPARATION's collision.X.)
 #module rigid
@@ -41,14 +41,14 @@
 #define TOI_RIGID_SEPARATION_LIMIT ( -collision.MESH_REST_OFFSET - collision.LINEAR_SLOP )
 
 struct ManifoldConstraintPoint {
-    vec.vec3 rA, rB;
+    vec.vec3 r_a, r_b;
     float base_separation;
-    float relativeVelocity;
+    float relative_velocity;
     float normal_impulse;
     float total_normal_impulse;
-    float restitutionImpulse;
-    float normalMass;
-    float leverArm;
+    float restitution_impulse;
+    float normal_mass;
+    float lever_arm;
 };
 
 struct ManifoldConstraint {
@@ -58,14 +58,14 @@ struct ManifoldConstraint {
     vec.vec3 tangent1;
     vec.vec3 tangent2;
     // Friction centers
-    vec.vec3 centerA, centerB;
-    float twistMass;
+    vec.vec3 center_a, center_b;
+    float twist_mass;
     float twist_impulse;
-    collision.Matrix2 tangentMass;
+    collision.Matrix2 tangent_mass;
     collision.Vec2 friction_impulse;
     vec.vec3 rolling_impulse;
-    float tangentVelocity1;
-    float tangentVelocity2;
+    float tangent_velocity1;
+    float tangent_velocity2;
 };
 
 struct ContactConstraint {
@@ -73,17 +73,17 @@ struct ContactConstraint {
     struct ContactData *contact;
     int index_a;
     int index_b;
-    float invMassA, invMassB;
-    vec.mat3 invIA, invIB;
+    float inv_mass_a, inv_mass_b;
+    vec.mat3 inv_ia, inv_ib;
     Softness softness;
-    vec.mat3 rollingMass;
+    vec.mat3 rolling_mass;
     float friction;
     float restitution;
     float rolling_resistance;
-    int manifoldCount;
+    int manifold_count;
 };
 
-int get_wide_contact_constraint_byte_count(int simdWidth);
+int get_wide_contact_constraint_byte_count(int simd_width);
 
 // Overflow contacts don't fit into the constraint graph coloring
 void prepare_contacts_overflow(StepContext *context);
@@ -98,14 +98,14 @@ void warm_start_contacts_convex(SolverBlock block, StepContext *context);
 void push_contacts_convex(SolverBlock block, StepContext *context);
 void solve_contacts_convex(SolverBlock block, StepContext *context);
 void apply_restitution_convex(SolverBlock block, StepContext *context);
-void store_impulses_convex(SolverBlock block, StepContext *context, int workerIndex);
+void store_impulses_convex(SolverBlock block, StepContext *context, int worker_index);
 
 void prepare_contacts_convex_w4(SolverBlock block, StepContext *context);
 void warm_start_contacts_convex_w4(SolverBlock block, StepContext *context);
 void push_contacts_convex_w4(SolverBlock block, StepContext *context);
 void solve_contacts_convex_w4(SolverBlock block, StepContext *context);
 void apply_restitution_convex_w4(SolverBlock block, StepContext *context);
-void store_impulses_convex_w4(SolverBlock block, StepContext *context, int workerIndex);
+void store_impulses_convex_w4(SolverBlock block, StepContext *context, int worker_index);
 int get_wide_contact_constraint_byte_count_w4(void);
 
 void prepare_contacts_convex_w8(SolverBlock block, StepContext *context);
@@ -113,7 +113,7 @@ void warm_start_contacts_convex_w8(SolverBlock block, StepContext *context);
 void push_contacts_convex_w8(SolverBlock block, StepContext *context);
 void solve_contacts_convex_w8(SolverBlock block, StepContext *context);
 void apply_restitution_convex_w8(SolverBlock block, StepContext *context);
-void store_impulses_convex_w8(SolverBlock block, StepContext *context, int workerIndex);
+void store_impulses_convex_w8(SolverBlock block, StepContext *context, int worker_index);
 int get_wide_contact_constraint_byte_count_w8(void);
 
 void prepare_contacts_mesh_wide(SolverBlock block, StepContext *context);
@@ -121,16 +121,16 @@ void warm_start_contacts_mesh_wide(SolverBlock block, StepContext *context);
 void push_contacts_mesh_wide(SolverBlock block, StepContext *context);
 void solve_contacts_mesh_wide(SolverBlock block, StepContext *context);
 void apply_restitution_mesh_wide(SolverBlock block, StepContext *context);
-void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int workerIndex);
-int get_wide_mesh_constraint_byte_count(int simdWidth);
-int get_wide_mesh_manifold_byte_count(int simdWidth);
+void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int worker_index);
+int get_wide_mesh_constraint_byte_count(int simd_width);
+int get_wide_mesh_manifold_byte_count(int simd_width);
 
 void prepare_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
 void warm_start_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
 void push_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
 void solve_contacts_mesh_wide_w4(SolverBlock block, StepContext *context);
 void apply_restitution_mesh_wide_w4(SolverBlock block, StepContext *context);
-void store_impulses_mesh_wide_w4(SolverBlock block, StepContext *context, int workerIndex);
+void store_impulses_mesh_wide_w4(SolverBlock block, StepContext *context, int worker_index);
 int get_wide_mesh_constraint_byte_count_w4(void);
 int get_wide_mesh_manifold_byte_count_w4(void);
 
@@ -139,7 +139,7 @@ void warm_start_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
 void push_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
 void solve_contacts_mesh_wide_w8(SolverBlock block, StepContext *context);
 void apply_restitution_mesh_wide_w8(SolverBlock block, StepContext *context);
-void store_impulses_mesh_wide_w8(SolverBlock block, StepContext *context, int workerIndex);
+void store_impulses_mesh_wide_w8(SolverBlock block, StepContext *context, int worker_index);
 int get_wide_mesh_constraint_byte_count_w8(void);
 int get_wide_mesh_manifold_byte_count_w8(void);
 
@@ -150,125 +150,125 @@ int get_wide_mesh_manifold_byte_count_w8(void);
 // The overflow contacts' constraints, from their manifolds.
 void prepare_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
-    BodySim *bodySims = context.sims;
+    BodySim *body_sims = context.sims;
     BodyState *states = context.states;
-    float warmStartScale = world.enableWarmStarting ? 1.0f : 0.0f;
-    bool anyRestitution = false;
-    float invTau = 1.0f / collision.SPECULATIVE_DISTANCE;    // (friction center weighting)
-    GraphColor *overflow = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    ManifoldConstraint *manifoldBase = overflow.manifoldConstraints;
-    ContactConstraint *base = overflow.contactConstraints;
+    float warm_start_scale = world.enable_warm_starting ? 1.0f : 0.0f;
+    bool any_restitution = false;
+    float inv_tau = 1.0f / collision.SPECULATIVE_DISTANCE;    // (friction center weighting)
+    GraphColor *overflow = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    ManifoldConstraint *manifold_base = overflow.manifold_constraints;
+    ContactConstraint *base = overflow.contact_constraints;
     ContactSpec *specs = overflow.contacts.data;
-    int contactCount = overflow.contacts.count;
-    for (int index = 0; index < contactCount; ++index) {
-        ContactConstraint *contactConstraint = &base[index];
-        int contactId = specs[index].contactId;
-        ContactData *contact = array_get(world.contacts, contactId);
-        ASSERT(contact.contactId == contactId);
-        int indexA = decode_awake_index(contact.encodedBodySimA);
-        int indexB = decode_awake_index(contact.encodedBodySimB);
-        prepare_recycled_contact(contact, bodySims, context.staticSims);
+    int contact_count = overflow.contacts.count;
+    for (int index = 0; index < contact_count; ++index) {
+        ContactConstraint *contact_constraint = &base[index];
+        int contact_id = specs[index].contact_id;
+        ContactData *contact = array_get(world.contacts, contact_id);
+        ASSERT(contact.contact_id == contact_id);
+        int index_a = decode_awake_index(contact.encoded_body_sim_a);
+        int index_b = decode_awake_index(contact.encoded_body_sim_b);
+        prepare_recycled_contact(contact, body_sims, context.static_sims);
 #if ENABLE_VALIDATION
-        BodyData *checkA = array_get(world.bodies, contact.edges[0].bodyId);
-        BodyData *checkB = array_get(world.bodies, contact.edges[1].bodyId);
-        ASSERT(contact.encodedBodySimA == encode_body_sim_index(checkA));
-        ASSERT(contact.encodedBodySimB == encode_body_sim_index(checkB));
+        BodyData *check_a = array_get(world.bodies, contact.edges[0].body_id);
+        BodyData *check_b = array_get(world.bodies, contact.edges[1].body_id);
+        ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(check_a));
+        ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(check_b));
 #endif
-        uint32_t simFlags = 0;
-        float mA, mB;
-        vec.mat3 iA, iB;
-        if (indexA == NULL_INDEX) {
-            mA = 0.0f;
-            iA = (vec.mat3){0};
+        uint32_t sim_flags = 0;
+        float m_a, m_b;
+        vec.mat3 i_a, i_b;
+        if (index_a == NULL_INDEX) {
+            m_a = 0.0f;
+            i_a = (vec.mat3){0};
         } else {
-            BodySim *simA = &bodySims[indexA];
-            mA = simA.invMass;
-            iA = simA.invInertiaWorld;
-            simFlags |= simA.flags;
+            BodySim *sim_a = &body_sims[index_a];
+            m_a = sim_a.inv_mass;
+            i_a = sim_a.inv_inertia_world;
+            sim_flags |= sim_a.flags;
         }
-        if (indexB == NULL_INDEX) {
-            mB = 0.0f;
-            iB = (vec.mat3){0};
+        if (index_b == NULL_INDEX) {
+            m_b = 0.0f;
+            i_b = (vec.mat3){0};
         } else {
-            BodySim *simB = &bodySims[indexB];
-            mB = simB.invMass;
-            iB = simB.invInertiaWorld;
-            simFlags |= simB.flags;
+            BodySim *sim_b = &body_sims[index_b];
+            m_b = sim_b.inv_mass;
+            i_b = sim_b.inv_inertia_world;
+            sim_flags |= sim_b.flags;
         }
         // a body with a time of impact: the contact made rigid, a little into the speculative band
-        float separationFloor = (simFlags & HAD_TIME_OF_IMPACT) != 0 ? TOI_RIGID_SEPARATION : -FLT_MAX;
-        int manifoldCount = contact.manifoldCount;
-        contactConstraint.contact = contact;
-        contactConstraint.manifoldCount = manifoldCount;
-        contactConstraint.index_a = indexA;
-        contactConstraint.index_b = indexB;
-        contactConstraint.invIA = iA;
-        contactConstraint.invMassA = mA;
-        contactConstraint.invIB = iB;
-        contactConstraint.invMassB = mB;
-        contactConstraint.rollingMass = collision.invert_matrix(iA + iB);
-        contactConstraint.softness =
-            (contact.flags & CONTACT_STATIC_FLAG) != 0 ? context.staticSoftness : context.contactSoftness;
-        contactConstraint.friction = contact.friction;
-        contactConstraint.restitution = contact.restitution;
-        contactConstraint.rolling_resistance = contact.rolling_resistance;
+        float separation_floor = (sim_flags & HAD_TIME_OF_IMPACT) != 0 ? TOI_RIGID_SEPARATION : -FLT_MAX;
+        int manifold_count = contact.manifold_count;
+        contact_constraint.contact = contact;
+        contact_constraint.manifold_count = manifold_count;
+        contact_constraint.index_a = index_a;
+        contact_constraint.index_b = index_b;
+        contact_constraint.inv_ia = i_a;
+        contact_constraint.inv_mass_a = m_a;
+        contact_constraint.inv_ib = i_b;
+        contact_constraint.inv_mass_b = m_b;
+        contact_constraint.rolling_mass = collision.invert_matrix(i_a + i_b);
+        contact_constraint.softness =
+            (contact.flags & CONTACT_STATIC_FLAG) != 0 ? context.static_softness : context.contact_softness;
+        contact_constraint.friction = contact.friction;
+        contact_constraint.restitution = contact.restitution;
+        contact_constraint.rolling_resistance = contact.rolling_resistance;
         // the points' normal velocity, only if needed
-        bool haveRestitution = contact.restitution > 0.0f;
-        bool hitEvents = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
-        bool sampleVelocity = haveRestitution || hitEvents;
-        anyRestitution = anyRestitution || haveRestitution;
-        vec.vec3 vA = (vec.vec3){0, 0, 0}, wA = (vec.vec3){0, 0, 0}, vB = (vec.vec3){0, 0, 0}, wB = (vec.vec3){0, 0, 0};
-        if (sampleVelocity) {
-            if (indexA != NULL_INDEX) {
-                vA = states[indexA].linearVelocity;
-                wA = states[indexA].angularVelocity;
+        bool have_restitution = contact.restitution > 0.0f;
+        bool hit_events = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
+        bool sample_velocity = have_restitution || hit_events;
+        any_restitution = any_restitution || have_restitution;
+        vec.vec3 v_a = (vec.vec3){0, 0, 0}, w_a = (vec.vec3){0, 0, 0}, v_b = (vec.vec3){0, 0, 0}, w_b = (vec.vec3){0, 0, 0};
+        if (sample_velocity) {
+            if (index_a != NULL_INDEX) {
+                v_a = states[index_a].linear_velocity;
+                w_a = states[index_a].angular_velocity;
             }
-            if (indexB != NULL_INDEX) {
-                vB = states[indexB].linearVelocity;
-                wB = states[indexB].angularVelocity;
+            if (index_b != NULL_INDEX) {
+                v_b = states[index_b].linear_velocity;
+                w_b = states[index_b].angular_velocity;
             }
         }
-        ManifoldConstraint *manifoldConstraints = &manifoldBase[specs[index].manifoldStart];
-        contactConstraint.constraints = manifoldConstraints;
+        ManifoldConstraint *manifold_constraints = &manifold_base[specs[index].manifold_start];
+        contact_constraint.constraints = manifold_constraints;
         collision.Manifold *manifolds = contact.manifolds;
-        for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            collision.Manifold *manifold = &manifolds[manifoldIndex];
-            ManifoldConstraint *constraint = &manifoldConstraints[manifoldIndex];
-            int pointCount = manifold.point_count;
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            collision.Manifold *manifold = &manifolds[manifold_index];
+            ManifoldConstraint *constraint = &manifold_constraints[manifold_index];
+            int point_count = manifold.point_count;
             vec.vec3 normal = manifold.normal;
             vec.vec3 tangent1 = collision.perp(normal);
             vec.vec3 tangent2 = vec.cross(tangent1, normal);
-            constraint.point_count = pointCount;
+            constraint.point_count = point_count;
             constraint.normal = normal;
             constraint.tangent1 = tangent1;
             constraint.tangent2 = tangent2;
-            constraint.tangentVelocity1 = contact.tangent_velocity @ constraint.tangent1;
-            constraint.tangentVelocity2 = contact.tangent_velocity @ constraint.tangent2;
-            vec.vec3 centerA = (vec.vec3){0, 0, 0}, centerB = (vec.vec3){0, 0, 0};
-            float totalFrictionWeight = 0.0f;
-            for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                collision.ManifoldPoint *mp = &manifold.points[pointIndex];
-                cp.rA = mp.anchor_a;
-                cp.rB = mp.anchor_b;
+            constraint.tangent_velocity1 = contact.tangent_velocity @ constraint.tangent1;
+            constraint.tangent_velocity2 = contact.tangent_velocity @ constraint.tangent2;
+            vec.vec3 center_a = (vec.vec3){0, 0, 0}, center_b = (vec.vec3){0, 0, 0};
+            float total_friction_weight = 0.0f;
+            for (int point_index = 0; point_index < point_count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                collision.ManifoldPoint *mp = &manifold.points[point_index];
+                cp.r_a = mp.anchor_a;
+                cp.r_b = mp.anchor_b;
                 float s = mp.separation;
-                if (s > TOI_RIGID_SEPARATION_LIMIT) s = math.max(s, separationFloor);
-                cp.base_separation = s - (cp.rB - cp.rA) @ normal;
-                cp.normal_impulse = warmStartScale * mp.normal_impulse;
+                if (s > TOI_RIGID_SEPARATION_LIMIT) s = math.max(s, separation_floor);
+                cp.base_separation = s - (cp.r_b - cp.r_a) @ normal;
+                cp.normal_impulse = warm_start_scale * mp.normal_impulse;
                 cp.total_normal_impulse = 0.0f;
-                cp.restitutionImpulse = 0.0f;
-                vec.vec3 rA = cp.rA, rB = cp.rB;
-                vec.vec3 rnA = vec.cross(rA, normal), rnB = vec.cross(rB, normal);
-                float kNormal = mA + mB + rnA @ (iA @ rnA) + rnB @ (iB @ rnB);
-                cp.normalMass = kNormal > 0.0f ? 1.0f / kNormal : 0.0f;
-                if (sampleVelocity) {
-                    vec.vec3 vrA = vA + vec.cross(wA, rA);
-                    vec.vec3 vrB = vB + vec.cross(wB, rB);
-                    float vn = normal @ (vrB - vrA);
-                    cp.relativeVelocity = vn;
-                    mp.normal_velocity = hitEvents ? vn : 0.0f;
+                cp.restitution_impulse = 0.0f;
+                vec.vec3 r_a = cp.r_a, r_b = cp.r_b;
+                vec.vec3 rn_a = vec.cross(r_a, normal), rn_b = vec.cross(r_b, normal);
+                float k_normal = m_a + m_b + rn_a @ (i_a @ rn_a) + rn_b @ (i_b @ rn_b);
+                cp.normal_mass = k_normal > 0.0f ? 1.0f / k_normal : 0.0f;
+                if (sample_velocity) {
+                    vec.vec3 vr_a = v_a + vec.cross(w_a, r_a);
+                    vec.vec3 vr_b = v_b + vec.cross(w_b, r_b);
+                    float vn = normal @ (vr_b - vr_a);
+                    cp.relative_velocity = vn;
+                    mp.normal_velocity = hit_events ? vn : 0.0f;
                 } else {
-                    cp.relativeVelocity = 0.0f;
+                    cp.relative_velocity = 0.0f;
                     mp.normal_velocity = 0.0f;
                 }
                 // The friction center's weights decay with separation (else a
@@ -278,86 +278,86 @@ void prepare_contacts_overflow(StepContext *context) {
                 // minimum weight: no branch, no divide by zero. Weighting by
                 // the last step's impulse, Dirk's idea, could jump about as
                 // the points jitter: a limit cycle.)
-                float weight = collision.clamp_float(2.0f - s * invTau, MIN_FRICTION_WEIGHT, 1.0f);
-                centerA = centerA + weight * rA;
-                centerB = centerB + weight * rB;
-                totalFrictionWeight += weight;
+                float weight = collision.clamp_float(2.0f - s * inv_tau, MIN_FRICTION_WEIGHT, 1.0f);
+                center_a = center_a + weight * r_a;
+                center_b = center_b + weight * r_b;
+                total_friction_weight += weight;
             }
-            float invWeight = 1.0f / totalFrictionWeight;
-            centerA = invWeight * centerA;
-            centerB = invWeight * centerB;
-            constraint.centerA = centerA;
-            constraint.centerB = centerB;
-            for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                cp.leverArm = vec.distance(cp.rA, centerA);
+            float inv_weight = 1.0f / total_friction_weight;
+            center_a = inv_weight * center_a;
+            center_b = inv_weight * center_b;
+            constraint.center_a = center_a;
+            constraint.center_b = center_b;
+            for (int point_index = 0; point_index < point_count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                cp.lever_arm = vec.distance(cp.r_a, center_a);
             }
-            vec.vec3 rtA1 = vec.cross(centerA, tangent1), rtA2 = vec.cross(centerA, tangent2);
-            vec.vec3 rtB1 = vec.cross(centerB, tangent1), rtB2 = vec.cross(centerB, tangent2);
+            vec.vec3 rt_a1 = vec.cross(center_a, tangent1), rt_a2 = vec.cross(center_a, tangent2);
+            vec.vec3 rt_b1 = vec.cross(center_b, tangent1), rt_b2 = vec.cross(center_b, tangent2);
             collision.Matrix2 k;
-            k.cx.x = mA + mB + rtA1 @ (iA @ rtA1) + rtB1 @ (iB @ rtB1);
-            k.cy.y = mA + mB + rtA2 @ (iA @ rtA2) + rtB2 @ (iB @ rtB2);
-            k.cx.y = k.cy.x = rtA1 @ (iA @ rtA2) + rtB1 @ (iB @ rtB2);
-            constraint.tangentMass = collision.invert2(k);
-            constraint.friction_impulse.x = warmStartScale * (manifold.friction_impulse @ tangent1);
-            constraint.friction_impulse.y = warmStartScale * (manifold.friction_impulse @ tangent2);
-            float kt = normal @ ((iA + iB) @ normal);
-            constraint.twistMass = kt > 0.0f ? 1.0f / kt : 0.0f;
-            constraint.twist_impulse = warmStartScale * manifold.twist_impulse;
-            constraint.rolling_impulse = warmStartScale * manifold.rolling_impulse;
+            k.cx.x = m_a + m_b + rt_a1 @ (i_a @ rt_a1) + rt_b1 @ (i_b @ rt_b1);
+            k.cy.y = m_a + m_b + rt_a2 @ (i_a @ rt_a2) + rt_b2 @ (i_b @ rt_b2);
+            k.cx.y = k.cy.x = rt_a1 @ (i_a @ rt_a2) + rt_b1 @ (i_b @ rt_b2);
+            constraint.tangent_mass = collision.invert2(k);
+            constraint.friction_impulse.x = warm_start_scale * (manifold.friction_impulse @ tangent1);
+            constraint.friction_impulse.y = warm_start_scale * (manifold.friction_impulse @ tangent2);
+            float kt = normal @ ((i_a + i_b) @ normal);
+            constraint.twist_mass = kt > 0.0f ? 1.0f / kt : 0.0f;
+            constraint.twist_impulse = warm_start_scale * manifold.twist_impulse;
+            constraint.rolling_impulse = warm_start_scale * manifold.rolling_impulse;
         }
     }
-    if (anyRestitution) atomic.store(&context.anyRestitution.value, 1);
+    if (any_restitution) atomic.store(&context.any_restitution.value, 1);
 }
 
 // The last step's impulses applied again (warm starting).
 void warm_start_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
-    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
-    BodyState *states = awakeSet.bodyStates.data;
-    ContactConstraint *constraints = color.contactConstraints;
-    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contactCount = color.contacts.count;
-    for (int constraintIndex = 0; constraintIndex < contactCount; ++constraintIndex) {
-        const ContactConstraint *contactConstraint = &constraints[constraintIndex];
-        vec.vec3 linearImpulse = (vec.vec3){0, 0, 0}, angularImpulseA = (vec.vec3){0, 0, 0}, angularImpulseB = (vec.vec3){0, 0, 0};
-        int manifoldCount = contactConstraint.manifoldCount;
-        for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
+    GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+    BodyState *states = awake_set.body_states.data;
+    ContactConstraint *constraints = color.contact_constraints;
+    BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
+    int contact_count = color.contacts.count;
+    for (int constraint_index = 0; constraint_index < contact_count; ++constraint_index) {
+        const ContactConstraint *contact_constraint = &constraints[constraint_index];
+        vec.vec3 linear_impulse = (vec.vec3){0, 0, 0}, angular_impulse_a = (vec.vec3){0, 0, 0}, angular_impulse_b = (vec.vec3){0, 0, 0};
+        int manifold_count = contact_constraint.manifold_count;
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            ManifoldConstraint *constraint = &contact_constraint.constraints[manifold_index];
             // normal impulses (fixed anchors)
             vec.vec3 normal = constraint.normal;
-            float totalNormalImpulse = 0.0f;
-            vec.vec3 momentA = (vec.vec3){0, 0, 0}, momentB = (vec.vec3){0, 0, 0};
-            int pointCount = constraint.point_count;
-            for (int j = 0; j < pointCount; ++j) {
+            float total_normal_impulse = 0.0f;
+            vec.vec3 moment_a = (vec.vec3){0, 0, 0}, moment_b = (vec.vec3){0, 0, 0};
+            int point_count = constraint.point_count;
+            for (int j = 0; j < point_count; ++j) {
                 const ManifoldConstraintPoint *cp = &constraint.points[j];
-                totalNormalImpulse += cp.normal_impulse;
-                momentA = momentA + cp.normal_impulse * cp.rA;
-                momentB = momentB + cp.normal_impulse * cp.rB;
+                total_normal_impulse += cp.normal_impulse;
+                moment_a = moment_a + cp.normal_impulse * cp.r_a;
+                moment_b = moment_b + cp.normal_impulse * cp.r_b;
             }
             // central friction, central twist friction, rolling resistance
-            vec.vec3 frictionImpulse = constraint.friction_impulse.x * constraint.tangent1;
-            frictionImpulse = frictionImpulse + constraint.friction_impulse.y * constraint.tangent2;
-            linearImpulse = linearImpulse + (frictionImpulse + totalNormalImpulse * normal);
-            vec.vec3 twistImpulse = constraint.twist_impulse * normal;
-            vec.vec3 angularA =
-                vec.cross(momentA, normal) + vec.cross(constraint.centerA, frictionImpulse) + twistImpulse;
-            vec.vec3 angularB =
-                vec.cross(momentB, normal) + vec.cross(constraint.centerB, frictionImpulse) + twistImpulse;
-            angularImpulseA = angularImpulseA + (angularA + constraint.rolling_impulse);
-            angularImpulseB = angularImpulseB + (angularB + constraint.rolling_impulse);
+            vec.vec3 friction_impulse = constraint.friction_impulse.x * constraint.tangent1;
+            friction_impulse = friction_impulse + constraint.friction_impulse.y * constraint.tangent2;
+            linear_impulse = linear_impulse + (friction_impulse + total_normal_impulse * normal);
+            vec.vec3 twist_impulse = constraint.twist_impulse * normal;
+            vec.vec3 angular_a =
+                vec.cross(moment_a, normal) + vec.cross(constraint.center_a, friction_impulse) + twist_impulse;
+            vec.vec3 angular_b =
+                vec.cross(moment_b, normal) + vec.cross(constraint.center_b, friction_impulse) + twist_impulse;
+            angular_impulse_a = angular_impulse_a + (angular_a + constraint.rolling_impulse);
+            angular_impulse_b = angular_impulse_b + (angular_b + constraint.rolling_impulse);
         }
-        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
-        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
-        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
-        if (stateA.flags & DYNAMIC_FLAG) {
-            stateA.linearVelocity = stateA.linearVelocity - contactConstraint.invMassA * linearImpulse;
-            stateA.angularVelocity = stateA.angularVelocity - contactConstraint.invIA @ angularImpulseA;
+        int index_a = contact_constraint.index_a, index_b = contact_constraint.index_b;
+        BodyState *state_a = index_a == NULL_INDEX ? &dummy_state : &states[index_a];
+        BodyState *state_b = index_b == NULL_INDEX ? &dummy_state : &states[index_b];
+        if (state_a.flags & DYNAMIC_FLAG) {
+            state_a.linear_velocity = state_a.linear_velocity - contact_constraint.inv_mass_a * linear_impulse;
+            state_a.angular_velocity = state_a.angular_velocity - contact_constraint.inv_ia @ angular_impulse_a;
         }
-        if (stateB.flags & DYNAMIC_FLAG) {
-            stateB.linearVelocity = stateB.linearVelocity + contactConstraint.invMassB * linearImpulse;
-            stateB.angularVelocity = stateB.angularVelocity + contactConstraint.invIB @ angularImpulseB;
+        if (state_b.flags & DYNAMIC_FLAG) {
+            state_b.linear_velocity = state_b.linear_velocity + contact_constraint.inv_mass_b * linear_impulse;
+            state_b.angular_velocity = state_b.angular_velocity + contact_constraint.inv_ib @ angular_impulse_b;
         }
     }
 }
@@ -367,68 +367,68 @@ void warm_start_contacts_overflow(StepContext *context) {
 // Jenga stack).
 void push_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
-    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    ContactConstraint *contactConstraints = color.contactConstraints;
+    GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contact_constraints = color.contact_constraints;
     BodyState *states = context.states;
-    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contactCount = color.contacts.count;
+    BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
+    int contact_count = color.contacts.count;
     float inv_h = context.inv_h;
-    const float contactSpeed = context.world.contactSpeed;
-    for (int i = 0; i < contactCount; ++i) {
-        ContactConstraint *contactConstraint = &contactConstraints[i];
-        int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
-        float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
-        vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
-        vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
-        vec.quat dqA = stateA.deltaRotation;
-        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
-        vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
-        vec.quat dqB = stateB.deltaRotation;
-        vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
-        Softness softness = contactConstraint.softness;
-        for (int j = 0; j < manifoldCount; ++j) {
-            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.point_count;
+    const float contact_speed = context.world.contact_speed;
+    for (int i = 0; i < contact_count; ++i) {
+        ContactConstraint *contact_constraint = &contact_constraints[i];
+        int manifold_count = contact_constraint.manifold_count;
+        int index_a = contact_constraint.index_a, index_b = contact_constraint.index_b;
+        float m_a = contact_constraint.inv_mass_a, m_b = contact_constraint.inv_mass_b;
+        vec.mat3 i_a = contact_constraint.inv_ia, i_b = contact_constraint.inv_ib;
+        BodyState *state_a = index_a == NULL_INDEX ? &dummy_state : &states[index_a];
+        vec.vec3 v_a = state_a.linear_velocity, w_a = state_a.angular_velocity;
+        vec.quat dq_a = state_a.delta_rotation;
+        BodyState *state_b = index_b == NULL_INDEX ? &dummy_state : &states[index_b];
+        vec.vec3 v_b = state_b.linear_velocity, w_b = state_b.angular_velocity;
+        vec.quat dq_b = state_b.delta_rotation;
+        vec.vec3 dp = state_b.delta_position - state_a.delta_position;
+        Softness softness = contact_constraint.softness;
+        for (int j = 0; j < manifold_count; ++j) {
+            ManifoldConstraint *constraint = &contact_constraint.constraints[j];
+            int point_count = constraint.point_count;
             vec.vec3 normal = constraint.normal;
-            for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                vec.vec3 rA = cp.rA, rB = cp.rB;                     // (fixed anchors for the impulses)
+            for (int point_index = 0; point_index < point_count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                vec.vec3 r_a = cp.r_a, r_b = cp.r_b;                     // (fixed anchors for the impulses)
                 // the separation now (round-off if the anchor is far from the center of mass)
-                vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
+                vec.vec3 ds = dp + (vec.quat_rotate(dq_b, r_b) - vec.quat_rotate(dq_a, r_a));
                 float s = ds @ normal + cp.base_separation;
-                float velocityBias, massScale, impulseScale;
+                float velocity_bias, mass_scale, impulse_scale;
                 if (s > 0.0f) {
-                    velocityBias = s * inv_h;                      // (speculative: positive)
-                    massScale = 1.0f;
-                    impulseScale = 0.0f;
+                    velocity_bias = s * inv_h;                      // (speculative: positive)
+                    mass_scale = 1.0f;
+                    impulse_scale = 0.0f;
                 } else {
-                    velocityBias = math.max(softness.massScale * softness.biasRate * s, -contactSpeed);   // (overlap: negative)
-                    massScale = softness.massScale;
-                    impulseScale = softness.impulseScale;
+                    velocity_bias = math.max(softness.mass_scale * softness.bias_rate * s, -contact_speed);   // (overlap: negative)
+                    mass_scale = softness.mass_scale;
+                    impulse_scale = softness.impulse_scale;
                 }
-                vec.vec3 vrA = vA + vec.cross(wA, rA);
-                vec.vec3 vrB = vB + vec.cross(wB, rB);
-                float vn = (vrB - vrA) @ normal;
-                float deltaImpulse = -cp.normalMass * (massScale * vn + velocityBias) - impulseScale * cp.normal_impulse;
-                float newImpulse = math.max(cp.normal_impulse + deltaImpulse, 0.0f);   // (the sum clamped)
-                deltaImpulse = newImpulse - cp.normal_impulse;
-                cp.normal_impulse = newImpulse;
-                vec.vec3 P = deltaImpulse * normal;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                vec.vec3 vr_a = v_a + vec.cross(w_a, r_a);
+                vec.vec3 vr_b = v_b + vec.cross(w_b, r_b);
+                float vn = (vr_b - vr_a) @ normal;
+                float delta_impulse = -cp.normal_mass * (mass_scale * vn + velocity_bias) - impulse_scale * cp.normal_impulse;
+                float new_impulse = math.max(cp.normal_impulse + delta_impulse, 0.0f);   // (the sum clamped)
+                delta_impulse = new_impulse - cp.normal_impulse;
+                cp.normal_impulse = new_impulse;
+                vec.vec3 P = delta_impulse * normal;
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
         }
-        if (stateA.flags & DYNAMIC_FLAG) {
-            stateA.linearVelocity = vA;
-            stateA.angularVelocity = wA;
+        if (state_a.flags & DYNAMIC_FLAG) {
+            state_a.linear_velocity = v_a;
+            state_a.angular_velocity = w_a;
         }
-        if (stateB.flags & DYNAMIC_FLAG) {
-            stateB.linearVelocity = vB;
-            stateB.angularVelocity = wB;
+        if (state_b.flags & DYNAMIC_FLAG) {
+            state_b.linear_velocity = v_b;
+            state_b.angular_velocity = w_b;
         }
     }
 }
@@ -436,119 +436,119 @@ void push_contacts_overflow(StepContext *context) {
 // The contacts solved: normal, twist friction, rolling resistance, friction.
 void solve_contacts_overflow(StepContext *context) {
     WorldData *world = context.world;
-    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    ContactConstraint *contactConstraints = color.contactConstraints;
+    GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contact_constraints = color.contact_constraints;
     BodyState *states = context.states;
-    BodyState dummyState = IDENTITY_BODY_STATE;    // (a static body has no solver body)
-    int contactCount = color.contacts.count;
+    BodyState dummy_state = IDENTITY_BODY_STATE;    // (a static body has no solver body)
+    int contact_count = color.contacts.count;
     float inv_h = context.inv_h;
-    for (int i = 0; i < contactCount; ++i) {
-        ContactConstraint *contactConstraint = &contactConstraints[i];
-        int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
-        float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
-        vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
-        vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
-        vec.quat dqA = stateA.deltaRotation;
-        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
-        vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
-        vec.quat dqB = stateB.deltaRotation;
-        vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
-        float friction = contactConstraint.friction;
-        float rollingResistance = contactConstraint.rolling_resistance;
-        for (int j = 0; j < manifoldCount; ++j) {
-            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.point_count;
+    for (int i = 0; i < contact_count; ++i) {
+        ContactConstraint *contact_constraint = &contact_constraints[i];
+        int manifold_count = contact_constraint.manifold_count;
+        int index_a = contact_constraint.index_a, index_b = contact_constraint.index_b;
+        float m_a = contact_constraint.inv_mass_a, m_b = contact_constraint.inv_mass_b;
+        vec.mat3 i_a = contact_constraint.inv_ia, i_b = contact_constraint.inv_ib;
+        BodyState *state_a = index_a == NULL_INDEX ? &dummy_state : &states[index_a];
+        vec.vec3 v_a = state_a.linear_velocity, w_a = state_a.angular_velocity;
+        vec.quat dq_a = state_a.delta_rotation;
+        BodyState *state_b = index_b == NULL_INDEX ? &dummy_state : &states[index_b];
+        vec.vec3 v_b = state_b.linear_velocity, w_b = state_b.angular_velocity;
+        vec.quat dq_b = state_b.delta_rotation;
+        vec.vec3 dp = state_b.delta_position - state_a.delta_position;
+        float friction = contact_constraint.friction;
+        float rolling_resistance = contact_constraint.rolling_resistance;
+        for (int j = 0; j < manifold_count; ++j) {
+            ManifoldConstraint *constraint = &contact_constraint.constraints[j];
+            int point_count = constraint.point_count;
             vec.vec3 normal = constraint.normal;
-            float totalNormalImpulse = 0.0f, totalTwistLimit = 0.0f;
-            for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                vec.vec3 rA = cp.rA, rB = cp.rB;
-                vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
+            float total_normal_impulse = 0.0f, total_twist_limit = 0.0f;
+            for (int point_index = 0; point_index < point_count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                vec.vec3 r_a = cp.r_a, r_b = cp.r_b;
+                vec.vec3 ds = dp + (vec.quat_rotate(dq_b, r_b) - vec.quat_rotate(dq_a, r_a));
                 float s = ds @ normal + cp.base_separation;
-                float velocityBias = s > 0.0f ? s * inv_h : 0.0f;     // (speculative; 0 when overlapping)
-                vec.vec3 vrA = vA + vec.cross(wA, rA);
-                vec.vec3 vrB = vB + vec.cross(wB, rB);
-                float vn = (vrB - vrA) @ normal;
-                float deltaImpulse = -cp.normalMass * (vn + velocityBias);
-                float newImpulse = math.max(cp.normal_impulse + deltaImpulse, 0.0f);
-                deltaImpulse = newImpulse - cp.normal_impulse;
-                cp.normal_impulse = newImpulse;
-                cp.total_normal_impulse += newImpulse;
-                totalNormalImpulse += newImpulse;
-                totalTwistLimit += cp.leverArm * newImpulse;
-                vec.vec3 P = deltaImpulse * normal;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                float velocity_bias = s > 0.0f ? s * inv_h : 0.0f;     // (speculative; 0 when overlapping)
+                vec.vec3 vr_a = v_a + vec.cross(w_a, r_a);
+                vec.vec3 vr_b = v_b + vec.cross(w_b, r_b);
+                float vn = (vr_b - vr_a) @ normal;
+                float delta_impulse = -cp.normal_mass * (vn + velocity_bias);
+                float new_impulse = math.max(cp.normal_impulse + delta_impulse, 0.0f);
+                delta_impulse = new_impulse - cp.normal_impulse;
+                cp.normal_impulse = new_impulse;
+                cp.total_normal_impulse += new_impulse;
+                total_normal_impulse += new_impulse;
+                total_twist_limit += cp.lever_arm * new_impulse;
+                vec.vec3 P = delta_impulse * normal;
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
             // central twist friction
             {
-                float twistSpeed = constraint.normal @ (wB - wA);
-                float maxImpulse = friction * totalTwistLimit;
-                float deltaImpulse = -constraint.twistMass * twistSpeed;
-                float oldImpulse = constraint.twist_impulse;
-                constraint.twist_impulse = collision.clamp_float(oldImpulse + deltaImpulse, -maxImpulse, maxImpulse);
-                deltaImpulse = constraint.twist_impulse - oldImpulse;
-                wA = wA - iA @ (deltaImpulse * constraint.normal);
-                wB = wB + iB @ (deltaImpulse * constraint.normal);
+                float twist_speed = constraint.normal @ (w_b - w_a);
+                float max_impulse = friction * total_twist_limit;
+                float delta_impulse = -constraint.twist_mass * twist_speed;
+                float old_impulse = constraint.twist_impulse;
+                constraint.twist_impulse = collision.clamp_float(old_impulse + delta_impulse, -max_impulse, max_impulse);
+                delta_impulse = constraint.twist_impulse - old_impulse;
+                w_a = w_a - i_a @ (delta_impulse * constraint.normal);
+                w_b = w_b + i_b @ (delta_impulse * constraint.normal);
             }
             // rolling resistance
-            if (rollingResistance > 0.0f) {
-                vec.vec3 deltaImpulse = -(contactConstraint.rollingMass @ (wB - wA));
-                vec.vec3 oldImpulse = constraint.rolling_impulse;
-                constraint.rolling_impulse = oldImpulse + deltaImpulse;
-                float maxImpulse = rollingResistance * totalNormalImpulse;
-                float magSqr = constraint.rolling_impulse @ constraint.rolling_impulse;
-                if (magSqr > maxImpulse * maxImpulse + FLT_EPSILON) {
-                    constraint.rolling_impulse = maxImpulse / sqrtf(magSqr) * constraint.rolling_impulse;
+            if (rolling_resistance > 0.0f) {
+                vec.vec3 delta_impulse = -(contact_constraint.rolling_mass @ (w_b - w_a));
+                vec.vec3 old_impulse = constraint.rolling_impulse;
+                constraint.rolling_impulse = old_impulse + delta_impulse;
+                float max_impulse = rolling_resistance * total_normal_impulse;
+                float mag_sqr = constraint.rolling_impulse @ constraint.rolling_impulse;
+                if (mag_sqr > max_impulse * max_impulse + FLT_EPSILON) {
+                    constraint.rolling_impulse = max_impulse / sqrtf(mag_sqr) * constraint.rolling_impulse;
                 }
-                deltaImpulse = constraint.rolling_impulse - oldImpulse;
-                wA = wA - iA @ deltaImpulse;
-                wB = wB + iB @ deltaImpulse;
+                delta_impulse = constraint.rolling_impulse - old_impulse;
+                w_a = w_a - i_a @ delta_impulse;
+                w_b = w_b + i_b @ delta_impulse;
             }
             // central friction (at the friction centers: fixed anchors)
             {
                 vec.vec3 tangent1 = constraint.tangent1, tangent2 = constraint.tangent2;
-                vec.vec3 rA = constraint.centerA, rB = constraint.centerB;
-                vec.vec3 vrA = vA + vec.cross(wA, rA);
-                vec.vec3 vrB = vB + vec.cross(wB, rB);
-                vec.vec3 vr = vrB - vrA;
+                vec.vec3 r_a = constraint.center_a, r_b = constraint.center_b;
+                vec.vec3 vr_a = v_a + vec.cross(w_a, r_a);
+                vec.vec3 vr_b = v_b + vec.cross(w_b, r_b);
+                vec.vec3 vr = vr_b - vr_a;
                 collision.Vec2 vt = {
-                    vr @ tangent1 - constraint.tangentVelocity1,
-                    vr @ tangent2 - constraint.tangentVelocity2,
+                    vr @ tangent1 - constraint.tangent_velocity1,
+                    vr @ tangent2 - constraint.tangent_velocity2,
                 };
-                collision.Vec2 tm = collision.mul_mv2(constraint.tangentMass, vt);
-                collision.Vec2 deltaImpulse = {-tm.x, -tm.y};
-                collision.Vec2 newImpulse = {
-                    constraint.friction_impulse.x + deltaImpulse.x,
-                    constraint.friction_impulse.y + deltaImpulse.y,
+                collision.Vec2 tm = collision.mul_mv2(constraint.tangent_mass, vt);
+                collision.Vec2 delta_impulse = {-tm.x, -tm.y};
+                collision.Vec2 new_impulse = {
+                    constraint.friction_impulse.x + delta_impulse.x,
+                    constraint.friction_impulse.y + delta_impulse.y,
                 };
-                float maxImpulse = friction * totalNormalImpulse;
-                float lengthSquared = collision.dot2(newImpulse, newImpulse);   // (the sum clamped)
-                if (lengthSquared > maxImpulse * maxImpulse) {
-                    float scale = maxImpulse / sqrtf(lengthSquared);
-                    newImpulse.x *= scale;
-                    newImpulse.y *= scale;
+                float max_impulse = friction * total_normal_impulse;
+                float length_squared = collision.dot2(new_impulse, new_impulse);   // (the sum clamped)
+                if (length_squared > max_impulse * max_impulse) {
+                    float scale = max_impulse / sqrtf(length_squared);
+                    new_impulse.x *= scale;
+                    new_impulse.y *= scale;
                 }
-                deltaImpulse = collision.sub2(newImpulse, constraint.friction_impulse);
-                constraint.friction_impulse = newImpulse;
-                vec.vec3 P = deltaImpulse.x * tangent1 + deltaImpulse.y * tangent2;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                delta_impulse = collision.sub2(new_impulse, constraint.friction_impulse);
+                constraint.friction_impulse = new_impulse;
+                vec.vec3 P = delta_impulse.x * tangent1 + delta_impulse.y * tangent2;
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
         }
-        if (stateA.flags & DYNAMIC_FLAG) {
-            stateA.linearVelocity = vA;
-            stateA.angularVelocity = wA;
+        if (state_a.flags & DYNAMIC_FLAG) {
+            state_a.linear_velocity = v_a;
+            state_a.angular_velocity = w_a;
         }
-        if (stateB.flags & DYNAMIC_FLAG) {
-            stateB.linearVelocity = vB;
-            stateB.angularVelocity = wB;
+        if (state_b.flags & DYNAMIC_FLAG) {
+            state_b.linear_velocity = v_b;
+            state_b.angular_velocity = w_b;
         }
     }
 }
@@ -557,75 +557,75 @@ void solve_contacts_overflow(StepContext *context) {
 // kinetic restitution: no energy gained).
 void apply_restitution_overflow(StepContext *context) {
     WorldData *world = context.world;
-    GraphColor *color = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    ContactConstraint *contactConstraints = color.contactConstraints;
+    GraphColor *color = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    ContactConstraint *contact_constraints = color.contact_constraints;
     BodyState *states = context.states;
-    float threshold = world.restitutionThreshold;
+    float threshold = world.restitution_threshold;
     float inv_h = context.inv_h;
-    bool propagate = world.enableRestitutionPropagation;
-    BodyState dummyState = IDENTITY_BODY_STATE;
-    int contactCount = color.contacts.count;
-    for (int i = 0; i < contactCount; ++i) {
-        ContactConstraint *contactConstraint = &contactConstraints[i];
-        float restitution = contactConstraint.restitution;
+    bool propagate = world.enable_restitution_propagation;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
+    int contact_count = color.contacts.count;
+    for (int i = 0; i < contact_count; ++i) {
+        ContactConstraint *contact_constraint = &contact_constraints[i];
+        float restitution = contact_constraint.restitution;
         if (propagate == false && restitution == 0.0f) continue;
-        int manifoldCount = contactConstraint.manifoldCount;
-        int indexA = contactConstraint.index_a, indexB = contactConstraint.index_b;
-        float mA = contactConstraint.invMassA, mB = contactConstraint.invMassB;
-        vec.mat3 iA = contactConstraint.invIA, iB = contactConstraint.invIB;
-        BodyState *stateA = indexA == NULL_INDEX ? &dummyState : &states[indexA];
-        vec.vec3 vA = stateA.linearVelocity, wA = stateA.angularVelocity;
-        vec.quat dqA = stateA.deltaRotation;
-        BodyState *stateB = indexB == NULL_INDEX ? &dummyState : &states[indexB];
-        vec.vec3 vB = stateB.linearVelocity, wB = stateB.angularVelocity;
-        vec.quat dqB = stateB.deltaRotation;
-        vec.vec3 dp = stateB.deltaPosition - stateA.deltaPosition;
-        for (int j = 0; j < manifoldCount; ++j) {
-            ManifoldConstraint *constraint = &contactConstraint.constraints[j];
-            int pointCount = constraint.point_count;
+        int manifold_count = contact_constraint.manifold_count;
+        int index_a = contact_constraint.index_a, index_b = contact_constraint.index_b;
+        float m_a = contact_constraint.inv_mass_a, m_b = contact_constraint.inv_mass_b;
+        vec.mat3 i_a = contact_constraint.inv_ia, i_b = contact_constraint.inv_ib;
+        BodyState *state_a = index_a == NULL_INDEX ? &dummy_state : &states[index_a];
+        vec.vec3 v_a = state_a.linear_velocity, w_a = state_a.angular_velocity;
+        vec.quat dq_a = state_a.delta_rotation;
+        BodyState *state_b = index_b == NULL_INDEX ? &dummy_state : &states[index_b];
+        vec.vec3 v_b = state_b.linear_velocity, w_b = state_b.angular_velocity;
+        vec.quat dq_b = state_b.delta_rotation;
+        vec.vec3 dp = state_b.delta_position - state_a.delta_position;
+        for (int j = 0; j < manifold_count; ++j) {
+            ManifoldConstraint *constraint = &contact_constraint.constraints[j];
+            int point_count = constraint.point_count;
             vec.vec3 normal = constraint.normal;
-            for (int pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                vec.vec3 rA = cp.rA, rB = cp.rB;
+            for (int point_index = 0; point_index < point_count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                vec.vec3 r_a = cp.r_a, r_b = cp.r_b;
                 // (a speculative point's total normal impulse is 0)
-                float compressionImpulse = cp.total_normal_impulse - cp.restitutionImpulse;
-                bool armed = restitution > 0.0f && cp.relativeVelocity < -threshold && compressionImpulse > 0.0f;
-                float velocityBias;
+                float compression_impulse = cp.total_normal_impulse - cp.restitution_impulse;
+                bool armed = restitution > 0.0f && cp.relative_velocity < -threshold && compression_impulse > 0.0f;
+                float velocity_bias;
                 if (armed) {
-                    velocityBias = restitution * cp.relativeVelocity;
+                    velocity_bias = restitution * cp.relative_velocity;
                 } else {
-                    vec.vec3 ds = dp + (vec.quat_rotate(dqB, rB) - vec.quat_rotate(dqA, rA));
+                    vec.vec3 ds = dp + (vec.quat_rotate(dq_b, r_b) - vec.quat_rotate(dq_a, r_a));
                     float s = ds @ normal + cp.base_separation;
-                    velocityBias = s > 0.0f ? s * inv_h : 0.0f;
+                    velocity_bias = s > 0.0f ? s * inv_h : 0.0f;
                 }
-                vec.vec3 vrA = vA + vec.cross(wA, rA);
-                vec.vec3 vrB = vB + vec.cross(wB, rB);
-                float vn = (vrB - vrA) @ normal;
-                float impulse = -cp.normalMass * (vn + velocityBias);
-                float newImpulse = math.max(cp.normal_impulse + impulse, 0.0f);
-                impulse = newImpulse - cp.normal_impulse;
-                float approachImpulse = math.min(math.max(-cp.normalMass * vn, 0.0f), math.max(impulse, 0.0f));
+                vec.vec3 vr_a = v_a + vec.cross(w_a, r_a);
+                vec.vec3 vr_b = v_b + vec.cross(w_b, r_b);
+                float vn = (vr_b - vr_a) @ normal;
+                float impulse = -cp.normal_mass * (vn + velocity_bias);
+                float new_impulse = math.max(cp.normal_impulse + impulse, 0.0f);
+                impulse = new_impulse - cp.normal_impulse;
+                float approach_impulse = math.min(math.max(-cp.normal_mass * vn, 0.0f), math.max(impulse, 0.0f));
                 if (armed) {
-                    float allowance = restitution * (compressionImpulse + approachImpulse) - cp.restitutionImpulse;
-                    impulse = math.min(impulse, approachImpulse + math.max(allowance, 0.0f));
+                    float allowance = restitution * (compression_impulse + approach_impulse) - cp.restitution_impulse;
+                    impulse = math.min(impulse, approach_impulse + math.max(allowance, 0.0f));
                 }
                 cp.normal_impulse += impulse;
-                cp.restitutionImpulse += impulse - approachImpulse;
+                cp.restitution_impulse += impulse - approach_impulse;
                 cp.total_normal_impulse += impulse;
                 vec.vec3 P = impulse * normal;
-                vA = vA - mA * P;
-                wA = wA - iA @ vec.cross(rA, P);
-                vB = vB + mB * P;
-                wB = wB + iB @ vec.cross(rB, P);
+                v_a = v_a - m_a * P;
+                w_a = w_a - i_a @ vec.cross(r_a, P);
+                v_b = v_b + m_b * P;
+                w_b = w_b + i_b @ vec.cross(r_b, P);
             }
         }
-        if (stateA.flags & DYNAMIC_FLAG) {
-            stateA.linearVelocity = vA;
-            stateA.angularVelocity = wA;
+        if (state_a.flags & DYNAMIC_FLAG) {
+            state_a.linear_velocity = v_a;
+            state_a.angular_velocity = w_a;
         }
-        if (stateB.flags & DYNAMIC_FLAG) {
-            stateB.linearVelocity = vB;
-            stateB.angularVelocity = wB;
+        if (state_b.flags & DYNAMIC_FLAG) {
+            state_b.linear_velocity = v_b;
+            state_b.angular_velocity = w_b;
         }
     }
 }
@@ -634,53 +634,53 @@ void apply_restitution_overflow(StepContext *context) {
 // events flagged.
 void store_impulses_overflow(StepContext *context) {
     WorldData *world = context.world;
-    GraphColor *overflow = &world.constraintGraph.colors[OVERFLOW_INDEX];
-    ContactConstraint *base = overflow.contactConstraints;
-    int contactCount = overflow.contacts.count;
-    TaskContext *taskContext = world.taskContexts.data;
-    BitSet *hitEventBitSet = &taskContext.hitEventBitSet;
-    bool hasHitEvents = taskContext.hasHitEvents;
-    float negHitThreshold = -world.hitEventThreshold;
-    for (int index = 0; index < contactCount; ++index) {
-        ContactConstraint *contactConstraint = &base[index];
-        ContactData *contact = contactConstraint.contact;
+    GraphColor *overflow = &world.constraint_graph.colors[OVERFLOW_INDEX];
+    ContactConstraint *base = overflow.contact_constraints;
+    int contact_count = overflow.contacts.count;
+    TaskContext *task_context = world.task_contexts.data;
+    BitSet *hit_event_bit_set = &task_context.hit_event_bit_set;
+    bool has_hit_events = task_context.has_hit_events;
+    float neg_hit_threshold = -world.hit_event_threshold;
+    for (int index = 0; index < contact_count; ++index) {
+        ContactConstraint *contact_constraint = &base[index];
+        ContactData *contact = contact_constraint.contact;
         ASSERT(contact != NULL);
-        VALIDATE(contact.contactId == overflow.contacts.data[index].contactId);
-        int manifoldCount = contactConstraint.manifoldCount;
-        ASSERT(manifoldCount == contact.manifoldCount);
-        bool checkHitEvents = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
+        VALIDATE(contact.contact_id == overflow.contacts.data[index].contact_id);
+        int manifold_count = contact_constraint.manifold_count;
+        ASSERT(manifold_count == contact.manifold_count);
+        bool check_hit_events = (contact.flags & SIM_ENABLE_HIT_EVENT) != 0;
         bool flagged = false;
         collision.Manifold *manifolds = contact.manifolds;
-        for (int manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-            collision.Manifold *manifold = &manifolds[manifoldIndex];
-            ManifoldConstraint *constraint = &contactConstraint.constraints[manifoldIndex];
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            collision.Manifold *manifold = &manifolds[manifold_index];
+            ManifoldConstraint *constraint = &contact_constraint.constraints[manifold_index];
             manifold.twist_impulse = constraint.twist_impulse;
             manifold.friction_impulse = constraint.friction_impulse.x * constraint.tangent1 + constraint.friction_impulse.y * constraint.tangent2;
             manifold.rolling_impulse = constraint.rolling_impulse;
             int count = constraint.point_count;
             ASSERT(count == manifold.point_count);
-            for (int pointIndex = 0; pointIndex < count; ++pointIndex) {
-                ManifoldConstraintPoint *cp = &constraint.points[pointIndex];
-                collision.ManifoldPoint *mp = &manifold.points[pointIndex];
+            for (int point_index = 0; point_index < count; ++point_index) {
+                ManifoldConstraintPoint *cp = &constraint.points[point_index];
+                collision.ManifoldPoint *mp = &manifold.points[point_index];
                 mp.normal_impulse = cp.normal_impulse;
                 mp.total_normal_impulse = cp.total_normal_impulse;
-                if (checkHitEvents && flagged == false && mp.normal_velocity < negHitThreshold &&
+                if (check_hit_events && flagged == false && mp.normal_velocity < neg_hit_threshold &&
                     mp.total_normal_impulse > 0.0f) {
-                    hitEventBitSet.set(contact.contactId);
-                    hasHitEvents = true;
+                    hit_event_bit_set.set(contact.contact_id);
+                    has_hit_events = true;
                     flagged = true;
                 }
             }
         }
     }
-    taskContext.hasHitEvents = hasHitEvents;
+    task_context.has_hit_events = has_hit_events;
 }
 
 // --- the wide (SIMD) solver's entry points: 8 wide (AVX2) or 4 ---
 
 void prepare_contacts_convex(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         prepare_contacts_convex_w8(block, context);
         return;
     }
@@ -690,7 +690,7 @@ void prepare_contacts_convex(SolverBlock block, StepContext *context) {
 
 void warm_start_contacts_convex(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         warm_start_contacts_convex_w8(block, context);
         return;
     }
@@ -700,7 +700,7 @@ void warm_start_contacts_convex(SolverBlock block, StepContext *context) {
 
 void push_contacts_convex(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         push_contacts_convex_w8(block, context);
         return;
     }
@@ -710,7 +710,7 @@ void push_contacts_convex(SolverBlock block, StepContext *context) {
 
 void solve_contacts_convex(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         solve_contacts_convex_w8(block, context);
         return;
     }
@@ -720,7 +720,7 @@ void solve_contacts_convex(SolverBlock block, StepContext *context) {
 
 void apply_restitution_convex(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         apply_restitution_convex_w8(block, context);
         return;
     }
@@ -728,28 +728,28 @@ void apply_restitution_convex(SolverBlock block, StepContext *context) {
     apply_restitution_convex_w4(block, context);
 }
 
-void store_impulses_convex(SolverBlock block, StepContext *context, int workerIndex) {
+void store_impulses_convex(SolverBlock block, StepContext *context, int worker_index) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
-        store_impulses_convex_w8(block, context, workerIndex);
+    if (context.world.simd_width == 8) {
+        store_impulses_convex_w8(block, context, worker_index);
         return;
     }
 #endif
-    store_impulses_convex_w4(block, context, workerIndex);
+    store_impulses_convex_w4(block, context, worker_index);
 }
 
-int get_wide_contact_constraint_byte_count(int simdWidth) {
+int get_wide_contact_constraint_byte_count(int simd_width) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return get_wide_contact_constraint_byte_count_w8();
+    if (simd_width == 8) return get_wide_contact_constraint_byte_count_w8();
 #else
-    (void)simdWidth;
+    (void)simd_width;
 #endif
     return get_wide_contact_constraint_byte_count_w4();
 }
 
 void prepare_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         prepare_contacts_mesh_wide_w8(block, context);
         return;
     }
@@ -759,7 +759,7 @@ void prepare_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 
 void warm_start_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         warm_start_contacts_mesh_wide_w8(block, context);
         return;
     }
@@ -769,7 +769,7 @@ void warm_start_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 
 void push_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         push_contacts_mesh_wide_w8(block, context);
         return;
     }
@@ -779,7 +779,7 @@ void push_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 
 void solve_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         solve_contacts_mesh_wide_w8(block, context);
         return;
     }
@@ -789,7 +789,7 @@ void solve_contacts_mesh_wide(SolverBlock block, StepContext *context) {
 
 void apply_restitution_mesh_wide(SolverBlock block, StepContext *context) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
+    if (context.world.simd_width == 8) {
         apply_restitution_mesh_wide_w8(block, context);
         return;
     }
@@ -797,30 +797,30 @@ void apply_restitution_mesh_wide(SolverBlock block, StepContext *context) {
     apply_restitution_mesh_wide_w4(block, context);
 }
 
-void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int workerIndex) {
+void store_impulses_mesh_wide(SolverBlock block, StepContext *context, int worker_index) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (context.world.simdWidth == 8) {
-        store_impulses_mesh_wide_w8(block, context, workerIndex);
+    if (context.world.simd_width == 8) {
+        store_impulses_mesh_wide_w8(block, context, worker_index);
         return;
     }
 #endif
-    store_impulses_mesh_wide_w4(block, context, workerIndex);
+    store_impulses_mesh_wide_w4(block, context, worker_index);
 }
 
-int get_wide_mesh_constraint_byte_count(int simdWidth) {
+int get_wide_mesh_constraint_byte_count(int simd_width) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return get_wide_mesh_constraint_byte_count_w8();
+    if (simd_width == 8) return get_wide_mesh_constraint_byte_count_w8();
 #else
-    (void)simdWidth;
+    (void)simd_width;
 #endif
     return get_wide_mesh_constraint_byte_count_w4();
 }
 
-int get_wide_mesh_manifold_byte_count(int simdWidth) {
+int get_wide_mesh_manifold_byte_count(int simd_width) {
 #if defined(SIMD_HAS_WIDTH_8)
-    if (simdWidth == 8) return get_wide_mesh_manifold_byte_count_w8();
+    if (simd_width == 8) return get_wide_mesh_manifold_byte_count_w8();
 #else
-    (void)simdWidth;
+    (void)simd_width;
 #endif
     return get_wide_mesh_manifold_byte_count_w4();
 }

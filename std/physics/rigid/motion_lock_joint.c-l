@@ -17,56 +17,56 @@
 #import std/frame
 
 
-void enable_linear_lock(MotionLockJoint jointId, int axis, bool flag) {
+void enable_linear_lock(MotionLockJoint joint_id, int axis, bool flag) {
     CHECK_INPUT(0 <= axis && axis < 3);
-    WorldData *world = get_world(jointId.world0);
-    REC(world, MotionLockJointEnableLinearLock, jointId, axis, flag);
-    JointSim *base = get_joint_sim_check_type(jointId, MOTION_LOCK_JOINT);
-    MotionLockJointData *joint = &base.motionLockJoint;
-    if (flag != joint.lockLinear[axis]) {
-        joint.lockLinear[axis] = flag;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, MotionLockJointEnableLinearLock, joint_id, axis, flag);
+    JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    if (flag != joint.lock_linear[axis]) {
+        joint.lock_linear[axis] = flag;
         if (axis == 0) {
-            joint.linearImpulse.x = 0.0f;
+            joint.linear_impulse.x = 0.0f;
         } else if (axis == 1) {
-            joint.linearImpulse.y = 0.0f;
+            joint.linear_impulse.y = 0.0f;
         } else {
-            joint.linearImpulse.z = 0.0f;
+            joint.linear_impulse.z = 0.0f;
         }
     }
 }
 
-bool is_linear_lock_enabled(MotionLockJoint jointId, int axis) {
+bool is_linear_lock_enabled(MotionLockJoint joint_id, int axis) {
     CHECK_INPUT_RETURN(0 <= axis && axis < 3, false);
-    JointSim *base = get_joint_sim_check_type(jointId, MOTION_LOCK_JOINT);
-    return base.motionLockJoint.lockLinear[axis];
+    JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
+    return base.motion_lock_joint.lock_linear[axis];
 }
 
-void enable_angular_lock(MotionLockJoint jointId, bool flag) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, MotionLockJointEnableAngularLock, jointId, flag);
-    JointSim *base = get_joint_sim_check_type(jointId, MOTION_LOCK_JOINT);
-    MotionLockJointData *joint = &base.motionLockJoint;
-    if (flag != joint.lockRotationXY) {
-        joint.lockRotationXY = flag;
-        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
+void enable_angular_lock(MotionLockJoint joint_id, bool flag) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, MotionLockJointEnableAngularLock, joint_id, flag);
+    JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    if (flag != joint.lock_rotation_xy) {
+        joint.lock_rotation_xy = flag;
+        joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
     }
 }
 
-bool is_angular_lock_enabled(MotionLockJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, MOTION_LOCK_JOINT);
-    return base.motionLockJoint.lockRotationXY;
+bool is_angular_lock_enabled(MotionLockJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, MOTION_LOCK_JOINT);
+    return base.motion_lock_joint.lock_rotation_xy;
 }
 
 vec.vec3 get_motion_lock_joint_force(WorldData *world, JointSim *base) {
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.vec3 force = world.inv_h * base.motionLockJoint.linearImpulse;
-    force = vec.quat_rotate(base.localFrameA.q, force);
-    return vec.quat_rotate(transformA.q, force);
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.vec3 force = world.inv_h * base.motion_lock_joint.linear_impulse;
+    force = vec.quat_rotate(base.local_frame_a.q, force);
+    return vec.quat_rotate(transform_a.q, force);
 }
 
 vec.vec3 get_motion_lock_joint_torque(WorldData *world, JointSim *base) {
-    MotionLockJointData *joint = &base.motionLockJoint;
-    vec.vec3 impulse = joint.angularImpulse.x * joint.perpAxisX + joint.angularImpulse.y * joint.perpAxisY;
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    vec.vec3 impulse = joint.angular_impulse.x * joint.perp_axis_x + joint.angular_impulse.y * joint.perp_axis_y;
     return world.inv_h * impulse;
 }
 
@@ -74,18 +74,18 @@ static inline bool is_zero_inverse_inertia(vec.mat3 m) {
     return m[0].x == 0.0f && m[1].y == 0.0f && m[2].z == 0.0f;
 }
 
-static inline void compute_perp_axes(vec.quat quatA, vec.quat relQ, vec.vec3 *perpAxisX, vec.vec3 *perpAxisY) {
-    vec.vec3 rX = relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0});
-    vec.vec3 rY = relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0});
-    *perpAxisX = 0.5f * vec.quat_rotate(quatA, rX);
-    *perpAxisY = 0.5f * vec.quat_rotate(quatA, rY);
+static inline void compute_perp_axes(vec.quat quat_a, vec.quat rel_q, vec.vec3 *perp_axis_x, vec.vec3 *perp_axis_y) {
+    vec.vec3 r_x = rel_q.w * (vec.vec3){1, 0, 0} + vec.cross(rel_q.xyz, (vec.vec3){1, 0, 0});
+    vec.vec3 r_y = rel_q.w * (vec.vec3){0, 1, 0} + vec.cross(rel_q.xyz, (vec.vec3){0, 1, 0});
+    *perp_axis_x = 0.5f * vec.quat_rotate(quat_a, r_x);
+    *perp_axis_y = 0.5f * vec.quat_rotate(quat_a, r_y);
 }
 
-static inline vec.vec3 get_motion_lock_separation(const MotionLockJointData *joint, const BodyState *stateA,
-                                         const BodyState *stateB, vec.vec3 rA, vec.vec3 rB) {
-    vec.vec3 dpA = stateA.deltaPosition + (rA - joint.frameA.p);
-    vec.vec3 dpB = stateB.deltaPosition + (rB - joint.frameB.p);
-    return joint.separation + (dpB - dpA);
+static inline vec.vec3 get_motion_lock_separation(const MotionLockJointData *joint, const BodyState *state_a,
+                                         const BodyState *state_b, vec.vec3 r_a, vec.vec3 r_b) {
+    vec.vec3 dp_a = state_a.delta_position + (r_a - joint.frame_a.p);
+    vec.vec3 dp_b = state_b.delta_position + (r_b - joint.frame_b.p);
+    return joint.separation + (dp_b - dp_a);
 }
 
 void prepare_motion_lock_joint(JointSim *base, StepContext *context) {
@@ -93,224 +93,224 @@ void prepare_motion_lock_joint(JointSim *base, StepContext *context) {
 
     WorldData *world = context.world;
 
-    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
+    BodyData *body_a = array_get(world.bodies, base.body_id_a);
+    BodyData *body_b = array_get(world.bodies, base.body_id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    base.invMassA = bodySimA.invMass;
-    base.invMassB = bodySimB.invMass;
-    base.invIA = bodySimA.invInertiaWorld;
-    base.invIB = bodySimB.invInertiaWorld;
+    base.inv_mass_a = body_sim_a.inv_mass;
+    base.inv_mass_b = body_sim_b.inv_mass;
+    base.inv_ia = body_sim_a.inv_inertia_world;
+    base.inv_ib = body_sim_b.inv_inertia_world;
 
-    vec.mat3 invInertiaSum = base.invIA + base.invIB;
-    base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
+    vec.mat3 inv_inertia_sum = base.inv_ia + base.inv_ib;
+    base.fixed_rotation = collision.determinant(inv_inertia_sum) < 1000.0f * FLT_MIN;
 
-    MotionLockJointData *joint = &base.motionLockJoint;
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
-    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
-    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
+    joint.frame_a.q = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
+    joint.frame_a.p = vec.quat_rotate(body_sim_a.transform.q, base.local_frame_a.p - body_sim_a.local_center);
+    joint.frame_b.q = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    joint.frame_b.p = vec.quat_rotate(body_sim_b.transform.q, base.local_frame_b.p - body_sim_b.local_center);
 
-    // In double precision the frameA position can be very large when body A is at the origin. This helps mitigate it.
+    // In double precision the frame_a position can be very large when body A is at the origin. This helps mitigate it.
     // But it is probably better to use a motion lock body that is closer.
-    vec.vec3 posA = offset_pos(bodySimA.center, joint.frameA.p);
-    vec.vec3 posB = offset_pos(bodySimB.center, joint.frameB.p);
-    joint.separation = sub_pos(posB, posA);
+    vec.vec3 pos_a = offset_pos(body_sim_a.center, joint.frame_a.p);
+    vec.vec3 pos_b = offset_pos(body_sim_b.center, joint.frame_b.p);
+    joint.separation = sub_pos(pos_b, pos_a);
 
-    bool zeroIA = is_zero_inverse_inertia(base.invIA);
-    bool zeroIB = is_zero_inverse_inertia(base.invIB);
-    bool anchorAtCenterB = joint.frameB.p.x == 0.0f && joint.frameB.p.y == 0.0f && joint.frameB.p.z == 0.0f;
-    joint.diagonal = zeroIA && (zeroIB || anchorAtCenterB);
+    bool zero_ia = is_zero_inverse_inertia(base.inv_ia);
+    bool zero_ib = is_zero_inverse_inertia(base.inv_ib);
+    bool anchor_at_center_b = joint.frame_b.p.x == 0.0f && joint.frame_b.p.y == 0.0f && joint.frame_b.p.z == 0.0f;
+    joint.diagonal = zero_ia && (zero_ib || anchor_at_center_b);
 
-    vec.quat quatB = joint.frameB.q;
-    if (joint.frameA.q @ quatB < 0.0f) {
-        quatB = -quatB;
+    vec.quat quat_b = joint.frame_b.q;
+    if (joint.frame_a.q @ quat_b < 0.0f) {
+        quat_b = -quat_b;
     }
 
-    vec.quat relQ = vec.quat_inv_mul(joint.frameA.q, quatB);
-    compute_perp_axes(joint.frameA.q, relQ, &joint.perpAxisX, &joint.perpAxisY);
+    vec.quat rel_q = vec.quat_inv_mul(joint.frame_a.q, quat_b);
+    compute_perp_axes(joint.frame_a.q, rel_q, &joint.perp_axis_x, &joint.perp_axis_y);
 
-    if (context.enableWarmStarting == false) {
-        joint.linearImpulse = (vec.vec3){0, 0, 0};
-        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
-    } else if (base.fixedRotation) {
-        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
+    if (context.enable_warm_starting == false) {
+        joint.linear_impulse = (vec.vec3){0, 0, 0};
+        joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
+    } else if (base.fixed_rotation) {
+        joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
     }
 }
 
 void warm_start_motion_lock_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == MOTION_LOCK_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    MotionLockJointData *joint = &base.motionLockJoint;
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
-    vec.vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
+    vec.vec3 d = get_motion_lock_separation(joint, state_a, state_b, r_a, r_b);
 
-    vec.mat3 axes = vec.quat_mat3(vec.quat_mul(stateA.deltaRotation, joint.frameA.q));
-    vec.vec3 lambda = joint.linearImpulse;
+    vec.mat3 axes = vec.quat_mat3(vec.quat_mul(state_a.delta_rotation, joint.frame_a.q));
+    vec.vec3 lambda = joint.linear_impulse;
     vec.vec3 P = collision.blend3(lambda.x, axes[0], lambda.y, axes[1], lambda.z, axes[2]);
 
-    vec.vec3 angularImpulse =
-        joint.angularImpulse.x * joint.perpAxisX + joint.angularImpulse.y * joint.perpAxisY;
-    vec.vec3 LA = vec.cross(rA + d, P) + angularImpulse;
-    vec.vec3 LB = vec.cross(rB, P) + angularImpulse;
+    vec.vec3 angular_impulse =
+        joint.angular_impulse.x * joint.perp_axis_x + joint.angular_impulse.y * joint.perp_axis_y;
+    vec.vec3 LA = vec.cross(r_a + d, P) + angular_impulse;
+    vec.vec3 LB = vec.cross(r_b, P) + angular_impulse;
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = stateA.linearVelocity - mA * P;
-        stateA.angularVelocity = stateA.angularVelocity - iA @ LA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = state_a.linear_velocity - m_a * P;
+        state_a.angular_velocity = state_a.angular_velocity - i_a @ LA;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = stateB.linearVelocity + mB * P;
-        stateB.angularVelocity = stateB.angularVelocity + iB @ LB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = state_b.linear_velocity + m_b * P;
+        state_b.angular_velocity = state_b.angular_velocity + i_b @ LB;
     }
 }
 
-void solve_motion_lock_joint(JointSim *base, StepContext *context, bool useBias) {
+void solve_motion_lock_joint(JointSim *base, StepContext *context, bool use_bias) {
     ASSERT(base.type == MOTION_LOCK_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    MotionLockJointData *joint = &base.motionLockJoint;
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    MotionLockJointData *joint = &base.motion_lock_joint;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
-    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
+    vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
 
-    float massScale = 1.0f;
-    float impulseScale = 0.0f;
-    if (useBias) {
-        massScale = base.constraintSoftness.massScale;
-        impulseScale = base.constraintSoftness.impulseScale;
+    float mass_scale = 1.0f;
+    float impulse_scale = 0.0f;
+    if (use_bias) {
+        mass_scale = base.constraint_softness.mass_scale;
+        impulse_scale = base.constraint_softness.impulse_scale;
     }
 
-    if (joint.lockRotationXY && base.fixedRotation == false) {
-        vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
-        if (quatA @ quatB < 0.0f) {
-            quatB = -quatB;
+    if (joint.lock_rotation_xy && base.fixed_rotation == false) {
+        vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
+        if (quat_a @ quat_b < 0.0f) {
+            quat_b = -quat_b;
         }
 
-        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+        vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
-        vec.vec3 perpAxisX, perpAxisY;
-        compute_perp_axes(quatA, relQ, &perpAxisX, &perpAxisY);
-        joint.perpAxisX = perpAxisX;
-        joint.perpAxisY = perpAxisY;
+        vec.vec3 perp_axis_x, perp_axis_y;
+        compute_perp_axes(quat_a, rel_q, &perp_axis_x, &perp_axis_y);
+        joint.perp_axis_x = perp_axis_x;
+        joint.perp_axis_y = perp_axis_y;
 
         collision.Vec2 bias = { 0.0f, 0.0f };
-        if (useBias) {
-            float rate = base.constraintSoftness.biasRate;
-            bias = (collision.Vec2){ .x = rate * relQ.x, .y = rate * relQ.y };
+        if (use_bias) {
+            float rate = base.constraint_softness.bias_rate;
+            bias = (collision.Vec2){ .x = rate * rel_q.x, .y = rate * rel_q.y };
         }
 
         // Block solver to constrain rotation.
-        vec.mat3 invInertiaSum = iA + iB;
-        vec.vec3 kx = invInertiaSum @ perpAxisX;
-        vec.vec3 ky = invInertiaSum @ perpAxisY;
-        float kxx = perpAxisX @ kx;
-        float kxy = perpAxisY @ kx;
-        float kyy = perpAxisY @ ky;
+        vec.mat3 inv_inertia_sum = i_a + i_b;
+        vec.vec3 kx = inv_inertia_sum @ perp_axis_x;
+        vec.vec3 ky = inv_inertia_sum @ perp_axis_y;
+        float kxx = perp_axis_x @ kx;
+        float kxy = perp_axis_y @ kx;
+        float kyy = perp_axis_y @ ky;
         collision.Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
-        vec.vec3 wRel = wB - wA;
-        collision.Vec2 cdot = { wRel @ perpAxisX + bias.x, wRel @ perpAxisY + bias.y };
+        vec.vec3 w_rel = w_b - w_a;
+        collision.Vec2 cdot = { w_rel @ perp_axis_x + bias.x, w_rel @ perp_axis_y + bias.y };
         collision.Vec2 solution = collision.solve2(k, cdot);
 
-        collision.Vec2 oldImpulse = joint.angularImpulse;
+        collision.Vec2 old_impulse = joint.angular_impulse;
         collision.Vec2 impulse = {
-            -massScale * solution.x - impulseScale * oldImpulse.x,
-            -massScale * solution.y - impulseScale * oldImpulse.y,
+            -mass_scale * solution.x - impulse_scale * old_impulse.x,
+            -mass_scale * solution.y - impulse_scale * old_impulse.y,
         };
-        joint.angularImpulse = collision.add2(oldImpulse, impulse);
+        joint.angular_impulse = collision.add2(old_impulse, impulse);
 
-        vec.vec3 angularImpulse = impulse.x * perpAxisX + impulse.y * perpAxisY;
-        wA = wA - iA @ angularImpulse;
-        wB = wB + iB @ angularImpulse;
+        vec.vec3 angular_impulse = impulse.x * perp_axis_x + impulse.y * perp_axis_y;
+        w_a = w_a - i_a @ angular_impulse;
+        w_b = w_b + i_b @ angular_impulse;
     }
 
-    int axisIndices[3];
+    int axis_indices[3];
     int count = 0;
     for (int i = 0; i < 3; ++i) {
-        if (joint.lockLinear[i]) {
-            axisIndices[count] = i;
+        if (joint.lock_linear[i]) {
+            axis_indices[count] = i;
             count += 1;
         }
     }
 
     if (count > 0) {
-        vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-        vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
-        vec.vec3 d = get_motion_lock_separation(joint, stateA, stateB, rA, rB);
-        vec.vec3 rAd = rA + d;
+        vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+        vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
+        vec.vec3 d = get_motion_lock_separation(joint, state_a, state_b, r_a, r_b);
+        vec.vec3 r_ad = r_a + d;
 
-        vec.mat3 frameAxes = vec.quat_mat3(quatA);
-        vec.vec3 allAxes[3] = { frameAxes[0], frameAxes[1], frameAxes[2] };
+        vec.mat3 frame_axes = vec.quat_mat3(quat_a);
+        vec.vec3 all_axes[3] = { frame_axes[0], frame_axes[1], frame_axes[2] };
 
-        vec.vec3 vRel = vB + vec.cross(wB, rB) - (vA + vec.cross(wA, rAd));
-        float biasRate = useBias ? base.constraintSoftness.biasRate : 0.0f;
+        vec.vec3 v_rel = v_b + vec.cross(w_b, r_b) - (v_a + vec.cross(w_a, r_ad));
+        float bias_rate = use_bias ? base.constraint_softness.bias_rate : 0.0f;
 
         vec.vec3 axes[3];
-        vec.vec3 sA[3];
-        vec.vec3 sB[3];
+        vec.vec3 s_a[3];
+        vec.vec3 s_b[3];
         float rhs[3];
-        float oldImpulses[3] = { joint.linearImpulse.x, joint.linearImpulse.y, joint.linearImpulse.z };
+        float old_impulses[3] = { joint.linear_impulse.x, joint.linear_impulse.y, joint.linear_impulse.z };
         float impulses[3] = { 0.0f, 0.0f, 0.0f };
 
         for (int i = 0; i < count; ++i) {
-            vec.vec3 axis = allAxes[axisIndices[i]];
+            vec.vec3 axis = all_axes[axis_indices[i]];
             axes[i] = axis;
-            sA[i] = vec.cross(rAd, axis);
-            sB[i] = vec.cross(rB, axis);
-            rhs[i] = vRel @ axis + biasRate * (d @ axis);
+            s_a[i] = vec.cross(r_ad, axis);
+            s_b[i] = vec.cross(r_b, axis);
+            rhs[i] = v_rel @ axis + bias_rate * (d @ axis);
         }
 
-        float m = mA + mB;
+        float m = m_a + m_b;
 
         if (joint.diagonal) {
             // The block matrix is diagonal. No need to do a matrix inverse.
-            float invM = m > 0.0f ? 1.0f / m : 0.0f;
+            float inv_m = m > 0.0f ? 1.0f / m : 0.0f;
             for (int i = 0; i < count; ++i) {
-                impulses[i] = -massScale * invM * rhs[i] - impulseScale * oldImpulses[axisIndices[i]];
+                impulses[i] = -mass_scale * inv_m * rhs[i] - impulse_scale * old_impulses[axis_indices[i]];
             }
         } else {
             float kd[3][3];
             for (int i = 0; i < count; ++i) {
-                vec.vec3 iAsA = iA @ sA[i];
-                vec.vec3 iBsB = iB @ sB[i];
+                vec.vec3 i_as_a = i_a @ s_a[i];
+                vec.vec3 i_bs_b = i_b @ s_b[i];
                 for (int j = i; j < count; ++j) {
-                    float k = sA[j] @ iAsA + sB[j] @ iBsB;
+                    float k = s_a[j] @ i_as_a + s_b[j] @ i_bs_b;
                     if (i == j) {
                         k += m;
                     }
@@ -340,7 +340,7 @@ void solve_motion_lock_joint(JointSim *base, StepContext *context, bool useBias)
             }
 
             for (int i = 0; i < count; ++i) {
-                impulses[i] = -massScale * solution[i] - impulseScale * oldImpulses[axisIndices[i]];
+                impulses[i] = -mass_scale * solution[i] - impulse_scale * old_impulses[axis_indices[i]];
             }
         }
 
@@ -348,42 +348,42 @@ void solve_motion_lock_joint(JointSim *base, StepContext *context, bool useBias)
         vec.vec3 LA = (vec.vec3){0, 0, 0};
         vec.vec3 LB = (vec.vec3){0, 0, 0};
         for (int i = 0; i < count; ++i) {
-            oldImpulses[axisIndices[i]] += impulses[i];
+            old_impulses[axis_indices[i]] += impulses[i];
             P = P + impulses[i] * axes[i];
-            LA = LA + impulses[i] * sA[i];
-            LB = LB + impulses[i] * sB[i];
+            LA = LA + impulses[i] * s_a[i];
+            LB = LB + impulses[i] * s_b[i];
         }
 
-        joint.linearImpulse = (vec.vec3){ oldImpulses[0], oldImpulses[1], oldImpulses[2] };
+        joint.linear_impulse = (vec.vec3){ old_impulses[0], old_impulses[1], old_impulses[2] };
 
-        vA = vA - mA * P;
-        vB = vB + mB * P;
+        v_a = v_a - m_a * P;
+        v_b = v_b + m_b * P;
 
         if (joint.diagonal == false) {
-            wA = wA - iA @ LA;
-            wB = wB + iB @ LB;
+            w_a = w_a - i_a @ LA;
+            w_b = w_b + i_b @ LB;
         }
     }
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
 static void draw_ring(DebugDraw *draw, vec.transform frame, float radius, HexColor color) {
     enum {
-        kSliceCount = 16
+        k_slice_count = 16
     };
 
     vec.vec3 v1 = { radius, 0.0f, 0.0f };
-    for (int index = 1; index <= kSliceCount; ++index) {
-        float alpha = 2.0f * collision.PI * (float)index / kSliceCount;
+    for (int index = 1; index <= k_slice_count; ++index) {
+        float alpha = 2.0f * collision.PI * (float)index / k_slice_count;
         vec.vec3 v2 = { radius * collision.cos(alpha), radius * collision.sin(alpha), 0.0f };
         draw.DrawSegmentFcn(transform_world_point(frame, v1), transform_world_point(frame, v2), color,
                               draw.context);
@@ -391,70 +391,70 @@ static void draw_ring(DebugDraw *draw, vec.transform frame, float radius, HexCol
     }
 }
 
-void draw_motion_lock_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
-                            vec.transform transformB, float scale) {
-    MotionLockJointData *joint = &base.motionLockJoint;
+void draw_motion_lock_joint(DebugDraw *draw, JointSim *base, vec.transform transform_a,
+                            vec.transform transform_b, float scale) {
+    MotionLockJointData *joint = &base.motion_lock_joint;
 
-    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
-    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
+    vec.transform frame_a = mul_world_transforms(transform_a, base.local_frame_a);
+    vec.transform frame_b = mul_world_transforms(transform_b, base.local_frame_b);
 
-    vec.mat3 axesA = vec.quat_mat3(frameA.q);
-    vec.vec3 axes[3] = { axesA[0], axesA[1], axesA[2] };
-    vec.vec3 delta = sub_pos(frameB.p, frameA.p);
+    vec.mat3 axes_a = vec.quat_mat3(frame_a.q);
+    vec.vec3 axes[3] = { axes_a[0], axes_a[1], axes_a[2] };
+    vec.vec3 delta = sub_pos(frame_b.p, frame_a.p);
 
     float margin = 0.25f * scale;
-    vec.vec3 freeAxes[3];
+    vec.vec3 free_axes[3];
     float lower[3];
     float upper[3];
-    int freeCount = 0;
-    vec.vec3 freeDelta = (vec.vec3){0, 0, 0};
+    int free_count = 0;
+    vec.vec3 free_delta = (vec.vec3){0, 0, 0};
 
     for (int i = 0; i < 3; ++i) {
-        if (joint.lockLinear[i]) {
+        if (joint.lock_linear[i]) {
             continue;
         }
 
         float d = delta @ axes[i];
-        freeAxes[freeCount] = axes[i];
-        lower[freeCount] = math.min(d, 0.0f) - margin;
-        upper[freeCount] = math.max(d, 0.0f) + margin;
-        freeDelta = freeDelta + d * axes[i];
-        freeCount += 1;
+        free_axes[free_count] = axes[i];
+        lower[free_count] = math.min(d, 0.0f) - margin;
+        upper[free_count] = math.max(d, 0.0f) + margin;
+        free_delta = free_delta + d * axes[i];
+        free_count += 1;
     }
 
-    HexColor lockColor = COLOR_ORANGE;
+    HexColor lock_color = COLOR_ORANGE;
 
-    if (freeCount == 1) {
-        vec.vec3 p1 = offset_pos(frameA.p, lower[0] * freeAxes[0]);
-        vec.vec3 p2 = offset_pos(frameA.p, upper[0] * freeAxes[0]);
-        draw.DrawSegmentFcn(p1, p2, lockColor, draw.context);
-    } else if (freeCount == 2) {
+    if (free_count == 1) {
+        vec.vec3 p1 = offset_pos(frame_a.p, lower[0] * free_axes[0]);
+        vec.vec3 p2 = offset_pos(frame_a.p, upper[0] * free_axes[0]);
+        draw.DrawSegmentFcn(p1, p2, lock_color, draw.context);
+    } else if (free_count == 2) {
         vec.vec3 corners[4] = {
-            offset_pos(frameA.p, lower[0] * freeAxes[0] + lower[1] * freeAxes[1]),
-            offset_pos(frameA.p, upper[0] * freeAxes[0] + lower[1] * freeAxes[1]),
-            offset_pos(frameA.p, upper[0] * freeAxes[0] + upper[1] * freeAxes[1]),
-            offset_pos(frameA.p, lower[0] * freeAxes[0] + upper[1] * freeAxes[1]),
+            offset_pos(frame_a.p, lower[0] * free_axes[0] + lower[1] * free_axes[1]),
+            offset_pos(frame_a.p, upper[0] * free_axes[0] + lower[1] * free_axes[1]),
+            offset_pos(frame_a.p, upper[0] * free_axes[0] + upper[1] * free_axes[1]),
+            offset_pos(frame_a.p, lower[0] * free_axes[0] + upper[1] * free_axes[1]),
         };
 
         for (int i = 0; i < 4; ++i) {
-            draw.DrawSegmentFcn(corners[i], corners[(i + 1) % 4], lockColor, draw.context);
+            draw.DrawSegmentFcn(corners[i], corners[(i + 1) % 4], lock_color, draw.context);
         }
     }
 
-    if (freeCount < 3) {
-        draw.DrawPointFcn(frameA.p, 6.0f, lockColor, draw.context);
-        draw.DrawSegmentFcn(offset_pos(frameA.p, freeDelta), frameB.p, COLOR_RED, draw.context);
+    if (free_count < 3) {
+        draw.DrawPointFcn(frame_a.p, 6.0f, lock_color, draw.context);
+        draw.DrawSegmentFcn(offset_pos(frame_a.p, free_delta), frame_b.p, COLOR_RED, draw.context);
     }
 
-    if (joint.lockRotationXY) {
+    if (joint.lock_rotation_xy) {
         float length = 0.2f * scale;
-        vec.vec3 axisB = vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1});
-        draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, length * axes[2]), COLOR_YELLOW,
+        vec.vec3 axis_b = vec.quat_rotate(frame_b.q, (vec.vec3){0, 0, 1});
+        draw.DrawSegmentFcn(frame_a.p, offset_pos(frame_a.p, length * axes[2]), COLOR_YELLOW,
                               draw.context);
-        draw_ring(draw, frameA, 0.5f * length, COLOR_YELLOW);
-        draw.DrawSegmentFcn(frameB.p, offset_pos(frameB.p, length * axisB), COLOR_VIOLET,
+        draw_ring(draw, frame_a, 0.5f * length, COLOR_YELLOW);
+        draw.DrawSegmentFcn(frame_b.p, offset_pos(frame_b.p, length * axis_b), COLOR_VIOLET,
                               draw.context);
     }
 
-    draw.DrawPointFcn(frameB.p, 8.0f, COLOR_VIOLET, draw.context);
+    draw.DrawPointFcn(frame_b.p, 8.0f, COLOR_VIOLET, draw.context);
 }

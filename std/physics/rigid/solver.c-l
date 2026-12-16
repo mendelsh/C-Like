@@ -36,24 +36,24 @@
 // --- from src/solver.h: its types, inline functions and macros ---
 
 // Solver work is partitioned into fixed-size blocks that worker threads claim
-// in parallel via atomic CAS on a per-block syncIndex. The descriptor (SolverBlock)
+// in parallel via atomic CAS on a per-block sync_index. The descriptor (SolverBlock)
 // and the atomic counter sit in a wrapping SyncBlock so the CAS-winner can
 // pass the descriptor by value into stage tasks without aliasing the atomic
 // memory other threads are CAS-writing. Three properties of this design
 // matter for performance:
 //
-// 1. Distributed contention. Per-block atomic syncIndex avoids the cache line stampede
+// 1. Distributed contention. Per-block atomic sync_index avoids the cache line stampede
 //    that a single shared fetch_add counter would cause. Once a worker
 //    settles into a block range, its CAS targets live in its own L1.
 //
-// 2. Monotonic syncIndex across iterations. Iterative stages (warm start,
+// 2. Monotonic sync_index across iterations. Iterative stages (warm start,
 //    solve, relax) reuse the same block array every sub-step iteration.
-//    syncIndex grows each iteration; workers CAS (prev, prev+1), so the
+//    sync_index grows each iteration; workers CAS (prev, prev+1), so the
 //    main thread never touches any per-block state between iterations.
-//    Non-iterative stages simply use syncIndex 1.
+//    Non-iterative stages simply use sync_index 1.
 //
 // 3. L2 affinity across iterations. Each worker picks a start offset from
-//    its workerIndex, then scans forward and (after wrap) backward:
+//    its worker_index, then scans forward and (after wrap) backward:
 //
 //      blocks:   [0] [1] [2] [3] [4] [5] [6] [7]
 //                 ^           ^           ^   ^
@@ -99,12 +99,12 @@ enum StepPhase {
 struct StepTask {
     TaskCallback *fcn;
     void *context;
-    StepContext *stepContext;
+    StepContext *step_context;
 };
 
 struct WorkerContext {
     StepContext *context;
-    int workerIndex;
+    int worker_index;
 };
 
 #define STEP_TASK_CAPACITY ( MAX_WORKERS + 2 )
@@ -149,18 +149,18 @@ enum SolverBlockType {
 
 // Solver block describes a multithreaded unit of work.
 struct SolverBlock {
-    int startIndex;
+    int start_index;
     uint16_t count;
     // SolverBlockType
-    uint8_t blockType;
-    uint8_t colorIndex;
+    uint8_t block_type;
+    uint8_t color_index;
 };
 
-// A unit of multithreaded work along with atomic synchronization. The syncIndex grows
+// A unit of multithreaded work along with atomic synchronization. The sync_index grows
 // monotonically allowing the solver block to be re-used across sub-steps.
 struct SyncBlock {
     SolverBlock block;
-    AtomicInt syncIndex;
+    AtomicInt sync_index;
 };
 
 // Each stage must be completed before going to the next stage.
@@ -168,23 +168,23 @@ struct SyncBlock {
 struct SolverStage {
     SyncBlock *blocks;
     SolverStageType type;
-    int blockCount;
-    uint8_t colorIndex;
-    AtomicInt completionCount;
+    int block_count;
+    uint8_t color_index;
+    AtomicInt completion_count;
 };
 
 // Constraint softness
 struct Softness {
-    float biasRate;
-    float massScale;
-    float impulseScale;
+    float bias_rate;
+    float mass_scale;
+    float impulse_scale;
 };
 
 // Prepare/store run as a flat parallel-for over the whole wide-constraint
 // range. Each span maps a slice of that range back to the owning color's
 // contacts so workers can decode flat wide-slot indices without touching
 // graph state. The spans array has one entry per active color plus a sentinel
-// whose start == wideContactCount.
+// whose start == wide_contact_count.
 struct WidePrepareSpan {
     int start;
     int count;
@@ -207,46 +207,46 @@ struct JointPrepareSpan {
 // Context for a time step. Recreated each time step.
 struct StepContext {
     StepPhase phase;
-    bool pairsUpdated;
-    bool treeStaged;
-    bool treeLaunched;
-    bool solveSkipped;
-    bool joinTree;
-    bool signalSemaphores;
+    bool pairs_updated;
+    bool tree_staged;
+    bool tree_launched;
+    bool solve_skipped;
+    bool join_tree;
+    bool signal_semaphores;
 
-    int batchTaskBase;
-    int batchTaskCount;
-    int taskCount;
-    int enqueueCount;
+    int batch_task_base;
+    int batch_task_count;
+    int task_count;
+    int enqueue_count;
 
     Task tasks[STEP_TASK_CAPACITY];
-    StepTask stepTasks[STEP_TASK_CAPACITY];
+    StepTask step_tasks[STEP_TASK_CAPACITY];
 
-    thread.Blocks parallelFor;
-    ParallelForTask parallelForTasks[MAX_WORKERS];
-    WorkerContext workerContexts[MAX_WORKERS];
+    thread.Blocks parallel_for;
+    ParallelForTask parallel_for_tasks[MAX_WORKERS];
+    WorkerContext worker_contexts[MAX_WORKERS];
 
-    thread.Semaphore *batchSemaphore;
-    thread.Semaphore *treeSemaphore;
+    thread.Semaphore *batch_semaphore;
+    thread.Semaphore *tree_semaphore;
 
-    uint64_t stepTicks;
-    uint64_t pairTicks;
-    uint64_t collideTicks;
-    uint64_t solveTicks;
-    uint64_t constraintTicks;
-    uint64_t transformTicks;
-    uint64_t bulletTicks;
-    uint64_t sensorTicks;
+    uint64_t step_ticks;
+    uint64_t pair_ticks;
+    uint64_t collide_ticks;
+    uint64_t solve_ticks;
+    uint64_t constraint_ticks;
+    uint64_t transform_ticks;
+    uint64_t bullet_ticks;
+    uint64_t sensor_ticks;
 
-    int awakeBodyCount;
-    int collideContactCount;
+    int awake_body_count;
+    int collide_contact_count;
 
-    SyncBlock *bodyBlocks;
-    SyncBlock *convexBlocks;
-    SyncBlock *meshBlocks;
-    SyncBlock *jointBlocks;
-    SyncBlock *graphBlocks;
-    int *meshLaneOrder;
+    SyncBlock *body_blocks;
+    SyncBlock *convex_blocks;
+    SyncBlock *mesh_blocks;
+    SyncBlock *joint_blocks;
+    SyncBlock *graph_blocks;
+    int *mesh_lane_order;
 
     // time step
     float dt;
@@ -258,12 +258,12 @@ struct StepContext {
     float h;
     float inv_h;
 
-    int subStepCount;
+    int sub_step_count;
 
-    Softness contactSoftness;
-    Softness staticSoftness;
+    Softness contact_softness;
+    Softness static_softness;
 
-    float maxLinearVelocity;
+    float max_linear_velocity;
 
     struct WorldData *world;
     struct ConstraintGraph *graph;
@@ -275,42 +275,42 @@ struct StepContext {
     BodySim *sims;
 
     // shortcut to body sims from static set
-    BodySim *staticSims;
+    BodySim *static_sims;
 
     // array of all shape ids for shapes that have enlarged AABBs
-    int *enlargedShapes;
-    int enlargedShapeCount;
+    int *enlarged_shapes;
+    int enlarged_shape_count;
 
     // Array of bullet bodies that need continuous collision handling
-    int *bulletBodies;
-    AtomicInt bulletBodyCount;
+    int *bullet_bodies;
+    AtomicInt bullet_body_count;
 
-    AtomicInt anyRestitution;
+    AtomicInt any_restitution;
 
     // Contact ids for simplified parallel-for access. Used in narrow-phase.
     // These contacts may or may not be touching. They are associated with awake bodies.
-    int *awakeContactIndices;
+    int *awake_contact_indices;
 
     // Flat view of the wide contact constraint array used by prepare and store.
-    // widePrepareSpans has activeColorCount + 1 entries, the last being a sentinel
-    // at wideContactCount. wideConstraints is the contiguous base
-    // pointer. Per-color slices live at colors[i].wideConstraints.
-    void *wideConstraints;
-    WidePrepareSpan widePrepareSpans[GRAPH_COLOR_COUNT + 1];
-    int wideContactCount;
+    // wide_prepare_spans has active_color_count + 1 entries, the last being a sentinel
+    // at wide_contact_count. wide_constraints is the contiguous base
+    // pointer. Per-color slices live at colors[i].wide_constraints.
+    void *wide_constraints;
+    WidePrepareSpan wide_prepare_spans[GRAPH_COLOR_COUNT + 1];
+    int wide_contact_count;
 
-    void *wideMeshConstraints;
-    int *wideMeshManifoldStarts;
-    MeshPrepareSpan meshPrepareSpans[GRAPH_COLOR_COUNT + 1];
-    JointPrepareSpan jointPrepareSpans[GRAPH_COLOR_COUNT + 1];
+    void *wide_mesh_constraints;
+    int *wide_mesh_manifold_starts;
+    MeshPrepareSpan mesh_prepare_spans[GRAPH_COLOR_COUNT + 1];
+    JointPrepareSpan joint_prepare_spans[GRAPH_COLOR_COUNT + 1];
 
-    int activeColorCount;
-    int workerCount;
+    int active_color_count;
+    int worker_count;
 
     SolverStage *stages;
-    int stageCount;
-    int orchestratorIndex;
-    bool enableWarmStarting;
+    int stage_count;
+    int orchestrator_index;
+    bool enable_warm_starting;
 
     // padding to prevent false sharing
     char padding1[64];
@@ -320,31 +320,31 @@ struct StepContext {
     // This means a delayed worker thread will catch up without repeating already completed
     // work (causing a race condition).
     // sync index (16-bits) | stage type (16-bits)
-    AtomicU32 atomicSyncBits;
+    AtomicU32 atomic_sync_bits;
 
     // padding to prevent false sharing
     char padding2[64];
 
-    AtomicInt orchestratorClaimed;
+    AtomicInt orchestrator_claimed;
 
     // padding to prevent false sharing
     char padding3[64];
 
-    AtomicInt pendingCount;
-    AtomicInt treePending;
+    AtomicInt pending_count;
+    AtomicInt tree_pending;
 };
 
-bool begin_solve(WorldData *world, StepContext *stepContext);
-void begin_finalize(WorldData *world, StepContext *stepContext);
-void begin_bullets(WorldData *world, StepContext *stepContext);
-void end_bullets(WorldData *world, StepContext *stepContext);
+bool begin_solve(WorldData *world, StepContext *step_context);
+void begin_finalize(WorldData *world, StepContext *step_context);
+void begin_bullets(WorldData *world, StepContext *step_context);
+void end_bullets(WorldData *world, StepContext *step_context);
 
 inline Softness make_soft(float hertz, float zeta, float h) {
     if (hertz == 0.0f) {
         return (Softness){
-            .biasRate = 0.0f,
-            .massScale = 0.0f,
-            .impulseScale = 0.0f,
+            .bias_rate = 0.0f,
+            .mass_scale = 0.0f,
+            .impulse_scale = 0.0f,
         };
     }
 
@@ -354,30 +354,30 @@ inline Softness make_soft(float hertz, float zeta, float h) {
     float a3 = 1.0f / (1.0f + a2);
 
     // bias = w / (2 * z + hw)
-    // massScale = hw * (2 * z + hw) / (1 + hw * (2 * z + hw))
-    // impulseScale = 1 / (1 + hw * (2 * z + hw))
+    // mass_scale = hw * (2 * z + hw) / (1 + hw * (2 * z + hw))
+    // impulse_scale = 1 / (1 + hw * (2 * z + hw))
 
     // If z == 0
     // bias = 1/h
-    // massScale = hw^2 / (1 + hw^2)
-    // impulseScale = 1 / (1 + hw^2)
+    // mass_scale = hw^2 / (1 + hw^2)
+    // impulse_scale = 1 / (1 + hw^2)
 
     // w -> inf
     // bias = 1/h
-    // massScale = 1
-    // impulseScale = 0
+    // mass_scale = 1
+    // impulse_scale = 0
 
     // if w = pi / 4  * inv_h
-    // massScale = (pi/4)^2 / (1 + (pi/4)^2) = pi^2 / (16 + pi^2) ~= 0.38
-    // impulseScale = 1 / (1 + (pi/4)^2) = 16 / (16 + pi^2) ~= 0.62
+    // mass_scale = (pi/4)^2 / (1 + (pi/4)^2) = pi^2 / (16 + pi^2) ~= 0.38
+    // impulse_scale = 1 / (1 + (pi/4)^2) = 16 / (16 + pi^2) ~= 0.62
 
     // In all cases:
-    // massScale + impulseScale == 1
+    // mass_scale + impulse_scale == 1
 
     return (Softness){
-        .biasRate = omega / a1,
-        .massScale = a2 * a3,
-        .impulseScale = a3,
+        .bias_rate = omega / a1,
+        .mass_scale = a2 * a3,
+        .impulse_scale = a3,
     };
 }
 
@@ -413,15 +413,15 @@ static void cpu_pause(void) {
 // A fast body's continuous collision: what it may hit, the earliest hit.
 struct ContinuousContext {
     WorldData *world;
-    BodySim *fastBodySim;
-    ShapeData *fastShape;
+    BodySim *fast_body_sim;
+    ShapeData *fast_shape;
     vec.vec3 centroid1, centroid2;
     collision.Sweep sweep;
     vec.vec3 base;                  // the world base the sweeps are re-centered on (TOI in float precision far out)
     float fraction;
-    SensorHit sensorHits[MAX_CONTINUOUS_SENSOR_HITS];
-    float sensorFractions[MAX_CONTINUOUS_SENSOR_HITS];
-    int sensorCount;
+    SensorHit sensor_hits[MAX_CONTINUOUS_SENSOR_HITS];
+    float sensor_fractions[MAX_CONTINUOUS_SENSOR_HITS];
+    int sensor_count;
     int distance_iterations;
     int push_back_iterations;
     int root_iterations;
@@ -431,39 +431,39 @@ static {
 
     // The bodies' velocities: forces, gravity, damping, gyroscopic torque.
     void integrate_velocities_task(SolverBlock block, StepContext *context) {
-        VALIDATE(block.startIndex + block.count <= get_solver_set(context.world, AWAKE_SET).bodyStates.count);
+        VALIDATE(block.start_index + block.count <= get_solver_set(context.world, AWAKE_SET).body_states.count);
         BodyState *states = context.states;
         BodySim *sims = context.sims;
         vec.vec3 gravity = context.world.gravity;
         float h = context.h;
-        for (int i = block.startIndex; i < block.startIndex + block.count; ++i) {
+        for (int i = block.start_index; i < block.start_index + block.count; ++i) {
             BodySim *sim = &sims[i];
             BodyState *state = &states[i];
-            vec.vec3 v = state.linearVelocity;
-            vec.vec3 w = state.angularVelocity;
+            vec.vec3 v = state.linear_velocity;
+            vec.vec3 w = state.angular_velocity;
             // Damping: dv/dt + c v = 0, so v(t) = v0 exp(-c t) and a step is
             // v2 = exp(-c dt) v1; Pade's approximation: v2 = v1 / (1 + c dt).
-            float linearDamping = 1.0f / (1.0f + h * sim.linearDamping);
-            float angularDamping = 1.0f / (1.0f + h * sim.angularDamping);
+            float linear_damping = 1.0f / (1.0f + h * sim.linear_damping);
+            float angular_damping = 1.0f / (1.0f + h * sim.angular_damping);
             // (a kinematic body's gravity scale is 0)
-            float gravityScale = sim.invMass > 0.0f ? sim.gravityScale : 0.0f;
-            vec.vec3 linearVelocityDelta = h * sim.invMass * sim.force + h * gravityScale * gravity;
-            v = linearVelocityDelta + linearDamping * v;
-            vec.vec3 angularVelocityDelta = h * (sim.invInertiaWorld @ sim.torque);
-            w = angularVelocityDelta + angularDamping * w;
+            float gravity_scale = sim.inv_mass > 0.0f ? sim.gravity_scale : 0.0f;
+            vec.vec3 linear_velocity_delta = h * sim.inv_mass * sim.force + h * gravity_scale * gravity;
+            v = linear_velocity_delta + linear_damping * v;
+            vec.vec3 angular_velocity_delta = h * (sim.inv_inertia_world @ sim.torque);
+            w = angular_velocity_delta + angular_damping * w;
             // Gyroscopic torque: I (w2 - w1) + h cross(w2, I w2) = 0 solved
             // by Newton-Raphson, in local coordinates (the Jacobian simpler):
             // better long skinny bodies. Nearly isotropic inertia makes
             // cross(w2, I w2) ~ 0: skipped then.
             if (sim.flags & ENABLE_GYROSCOPIC_TORQUE) {
                 vec.quat q0 = sim.transform.q;
-                vec.quat q = vec.quat_mul(state.deltaRotation, q0);
+                vec.quat q = vec.quat_mul(state.delta_rotation, q0);
                 vec.vec3 omega1 = vec.quat_inv_rotate(q, w);
                 vec.vec3 omega2 = omega1;
                 // the symmetric inertia tensor: 6 entries (column-major)
                 float i00 = sim.inertia[0].x, i01 = sim.inertia[1].x, i02 = sim.inertia[2].x;
                 float i11 = sim.inertia[1].y, i12 = sim.inertia[2].y, i22 = sim.inertia[2].z;
-                for (int gyroIteration = 0; gyroIteration < GYROSCOPIC_ITERATIONS; ++gyroIteration) {
+                for (int gyro_iteration = 0; gyro_iteration < GYROSCOPIC_ITERATIONS; ++gyro_iteration) {
                     float w1 = omega2.x, w2 = omega2.y, w3 = omega2.z;
                     // I omega2 (the residual's and the Jacobian's)
                     float Iw1 = i00 * w1 + i01 * w2 + i02 * w3;
@@ -491,164 +491,164 @@ static {
                 }
                 w = vec.quat_rotate(q, omega2);
             }
-            state.linearVelocity = v;
-            state.angularVelocity = w;
+            state.linear_velocity = v;
+            state.angular_velocity = w;
         }
     }
 
     // The bodies moved: speeds capped, then positions and rotations.
     void integrate_positions_task(SolverBlock block, StepContext *context) {
-        VALIDATE(block.startIndex + block.count <= get_solver_set(context.world, AWAKE_SET).bodyStates.count);
+        VALIDATE(block.start_index + block.count <= get_solver_set(context.world, AWAKE_SET).body_states.count);
         BodyState *states = context.states;
         float h = context.h;
-        float maxLinearSpeed = context.maxLinearVelocity;
-        float maxAngularSpeed = MAX_ROTATION * context.inv_dt;
-        float maxLinearSpeedSquared = maxLinearSpeed * maxLinearSpeed;
-        float maxAngularSpeedSquared = maxAngularSpeed * maxAngularSpeed;
-        for (int i = block.startIndex; i < block.startIndex + block.count; ++i) {
+        float max_linear_speed = context.max_linear_velocity;
+        float max_angular_speed = MAX_ROTATION * context.inv_dt;
+        float max_linear_speed_squared = max_linear_speed * max_linear_speed;
+        float max_angular_speed_squared = max_angular_speed * max_angular_speed;
+        for (int i = block.start_index; i < block.start_index + block.count; ++i) {
             BodyState *state = &states[i];
-            vec.vec3 v = state.linearVelocity;
-            vec.vec3 w = state.angularVelocity;
-            if (v @ v > maxLinearSpeedSquared) {
-                float ratio = maxLinearSpeed / vec.length(v);
+            vec.vec3 v = state.linear_velocity;
+            vec.vec3 w = state.angular_velocity;
+            if (v @ v > max_linear_speed_squared) {
+                float ratio = max_linear_speed / vec.length(v);
                 v = ratio * v;
                 state.flags |= IS_SPEED_CAPPED;
             }
-            if (w @ w > maxAngularSpeedSquared && (state.flags & ALLOW_FAST_ROTATION) == 0) {
-                float ratio = maxAngularSpeed / vec.length(w);
+            if (w @ w > max_angular_speed_squared && (state.flags & ALLOW_FAST_ROTATION) == 0) {
+                float ratio = max_angular_speed / vec.length(w);
                 w = ratio * w;
                 state.flags |= IS_SPEED_CAPPED;
             }
-            state.linearVelocity = v;
-            state.angularVelocity = w;
-            state.deltaPosition = state.deltaPosition + h * v;
-            state.deltaRotation = collision.integrate_rotation(state.deltaRotation, h * w);
+            state.linear_velocity = v;
+            state.angular_velocity = w;
+            state.delta_position = state.delta_position + h * v;
+            state.delta_rotation = collision.integrate_rotation(state.delta_rotation, h * w);
         }
     }
 
     void prepare_joints_task(SolverBlock block, StepContext *context) {
-        JointPrepareSpan *spans = context.jointPrepareSpans;
-        int index = block.startIndex;
-        int endIndex = block.startIndex + block.count;
+        JointPrepareSpan *spans = context.joint_prepare_spans;
+        int index = block.start_index;
+        int end_index = block.start_index + block.count;
         // the start index's color (a linear search, but quick)
-        int colorIndex = 0;
-        while (spans[colorIndex + 1].start <= index) colorIndex += 1;
-        while (index < endIndex) {
-            int colorStart = spans[colorIndex].start;
-            int colorEndIndex = math.min(spans[colorIndex + 1].start, endIndex);
-            JointSim *joints = spans[colorIndex].joints;
-            for (; index < colorEndIndex; ++index) {
-                ASSERT(0 <= index - colorStart && index - colorStart < spans[colorIndex].count);
-                JointSim *joint = &joints[index - colorStart];
+        int color_index = 0;
+        while (spans[color_index + 1].start <= index) color_index += 1;
+        while (index < end_index) {
+            int color_start = spans[color_index].start;
+            int color_end_index = math.min(spans[color_index + 1].start, end_index);
+            JointSim *joints = spans[color_index].joints;
+            for (; index < color_end_index; ++index) {
+                ASSERT(0 <= index - color_start && index - color_start < spans[color_index].count);
+                JointSim *joint = &joints[index - color_start];
                 prepare_joint(joint, context);
             }
-            colorIndex += 1;
+            color_index += 1;
         }
     }
 
     void warm_start_joints_task(SolverBlock block, StepContext *context) {
-        GraphColor *color = &context.graph.colors[block.colorIndex];
-        JointSim *joints = color.jointSims.data;
-        for (int i = block.startIndex; i < block.startIndex + block.count; ++i) {
+        GraphColor *color = &context.graph.colors[block.color_index];
+        JointSim *joints = color.joint_sims.data;
+        for (int i = block.start_index; i < block.start_index + block.count; ++i) {
             warm_start_joint(&joints[i], context);
         }
     }
 
-    void solve_joints_task(SolverBlock block, StepContext *context, bool useBias, int workerIndex) {
-        GraphColor *color = &context.graph.colors[block.colorIndex];
-        JointSim *joints = color.jointSims.data;
-        ASSERT(0 <= block.startIndex && block.startIndex + block.count <= color.jointSims.count);
-        BitSet *jointStateBitSet = &context.world.taskContexts.data[workerIndex].jointStateBitSet;
-        for (int i = block.startIndex; i < block.startIndex + block.count; ++i) {
+    void solve_joints_task(SolverBlock block, StepContext *context, bool use_bias, int worker_index) {
+        GraphColor *color = &context.graph.colors[block.color_index];
+        JointSim *joints = color.joint_sims.data;
+        ASSERT(0 <= block.start_index && block.start_index + block.count <= color.joint_sims.count);
+        BitSet *joint_state_bit_set = &context.world.task_contexts.data[worker_index].joint_state_bit_set;
+        for (int i = block.start_index; i < block.start_index + block.count; ++i) {
             JointSim *joint = &joints[i];
-            solve_joint(joint, context, useBias);
-            if (useBias && (joint.forceThreshold < FLT_MAX || joint.torqueThreshold < FLT_MAX) &&
-                jointStateBitSet.get(joint.jointId) == false) {
+            solve_joint(joint, context, use_bias);
+            if (use_bias && (joint.force_threshold < FLT_MAX || joint.torque_threshold < FLT_MAX) &&
+                joint_state_bit_set.get(joint.joint_id) == false) {
                 float force, torque;
                 get_joint_reaction(context.world, joint, context.inv_h, &force, &torque);
                 // past a threshold (0: every awake joint reported): flagged
-                if (force >= joint.forceThreshold || torque >= joint.torqueThreshold) {
-                    jointStateBitSet.set(joint.jointId);
+                if (force >= joint.force_threshold || torque >= joint.torque_threshold) {
+                    joint_state_bit_set.set(joint.joint_id);
                 }
             }
         }
     }
 
     // bvh.query's callback for continuous collision: shape
-    // shapeId (what the fast shape may hit), its time of impact.
-    bool continuous_query(int proxyId, uint64_t userData, void *context) {
-        (void)proxyId;
-        int shapeId = (int)userData;
-        ContinuousContext *continuousContext = context;
-        ShapeData *fastShape = continuousContext.fastShape;
-        BodySim *fastBodySim = continuousContext.fastBodySim;
-        ASSERT(fastShape.sensorIndex == NULL_INDEX);
-        if (shapeId == fastShape.id) return true;                // (the same shape)
-        WorldData *world = continuousContext.world;
-        ShapeData *shape = array_get(world.shapes, shapeId);
-        if (shape.bodyId == fastShape.bodyId) return true;       // (the same body)
+    // shape_id (what the fast shape may hit), its time of impact.
+    bool continuous_query(int proxy_id, uint64_t user_data, void *context) {
+        (void)proxy_id;
+        int shape_id = (int)user_data;
+        ContinuousContext *continuous_context = context;
+        ShapeData *fast_shape = continuous_context.fast_shape;
+        BodySim *fast_body_sim = continuous_context.fast_body_sim;
+        ASSERT(fast_shape.sensor_index == NULL_INDEX);
+        if (shape_id == fast_shape.id) return true;                // (the same shape)
+        WorldData *world = continuous_context.world;
+        ShapeData *shape = array_get(world.shapes, shape_id);
+        if (shape.body_id == fast_shape.body_id) return true;       // (the same body)
         // sensors only if both shapes want sensor events
-        bool isSensor = shape.sensorIndex != NULL_INDEX;
-        if (isSensor && ((shape.flags & ENABLE_SENSOR_EVENTS) == 0 || (fastShape.flags & ENABLE_SENSOR_EVENTS) == 0)) {
+        bool is_sensor = shape.sensor_index != NULL_INDEX;
+        if (is_sensor && ((shape.flags & ENABLE_SENSOR_EVENTS) == 0 || (fast_shape.flags & ENABLE_SENSOR_EVENTS) == 0)) {
             return true;
         }
-        bool canCollide = should_shapes_collide(fastShape.filter, shape.filter);
-        if (canCollide == false) return true;
-        BodyData *body = array_get(world.bodies, shape.bodyId);
-        BodySim *bodySim = get_body_sim(world, body);
-        ASSERT(body.type == STATIC_BODY || (fastBodySim.flags & IS_BULLET));
+        bool can_collide = should_shapes_collide(fast_shape.filter, shape.filter);
+        if (can_collide == false) return true;
+        BodyData *body = array_get(world.bodies, shape.body_id);
+        BodySim *body_sim = get_body_sim(world, body);
+        ASSERT(body.type == STATIC_BODY || (fast_body_sim.flags & IS_BULLET));
         if (body.flags & IS_BULLET) return true;                // (bullets: skipped)
-        BodyData *fastBody = array_get(world.bodies, fastBodySim.bodyId);
-        canCollide = should_bodies_collide(world, fastBody, body);
-        if (canCollide == false) return true;
+        BodyData *fast_body = array_get(world.bodies, fast_body_sim.body_id);
+        can_collide = should_bodies_collide(world, fast_body, body);
+        if (can_collide == false) return true;
         // the program's own filter
-        if ((shape.flags & ENABLE_CUSTOM_FILTERING) != 0 || (fastShape.flags & ENABLE_CUSTOM_FILTERING) != 0) {
-            CustomFilterFcn *customFilterFcn = world.customFilterFcn;
-            if (customFilterFcn != NULL) {
-                Shape idA = {shape.id + 1, world.worldId, shape.generation};
-                Shape idB = {fastShape.id + 1, world.worldId, fastShape.generation};
-                canCollide = customFilterFcn(idA, idB, world.customFilterContext);
-                if (canCollide == false) return true;
+        if ((shape.flags & ENABLE_CUSTOM_FILTERING) != 0 || (fast_shape.flags & ENABLE_CUSTOM_FILTERING) != 0) {
+            CustomFilterFcn *custom_filter_fcn = world.custom_filter_fcn;
+            if (custom_filter_fcn != NULL) {
+                Shape id_a = {shape.id + 1, world.world_id, shape.generation};
+                Shape id_b = {fast_shape.id + 1, world.world_id, fast_shape.generation};
+                can_collide = custom_filter_fcn(id_a, id_b, world.custom_filter_context);
+                if (can_collide == false) return true;
             }
         }
         // (todo, Box3D's: does a sweep on shape A help with bullets?)
-        collision.Sweep sweepA = make_relative_sweep(bodySim, continuousContext.base);
+        collision.Sweep sweep_a = make_relative_sweep(body_sim, continuous_context.base);
         // the time of impact (every shape type)
-        collision.TOIOutput output = shape_time_of_impact(shape, fastShape, &sweepA, &continuousContext.sweep,
-                                                 continuousContext.fraction);
-        if (isSensor) {
+        collision.TOIOutput output = shape_time_of_impact(shape, fast_shape, &sweep_a, &continuous_context.sweep,
+                                                 continuous_context.fraction);
+        if (is_sensor) {
             // a sensor hit sooner than the solid hit so far
-            if (output.fraction <= continuousContext.fraction && continuousContext.sensorCount < MAX_CONTINUOUS_SENSOR_HITS) {
-                int index = continuousContext.sensorCount;
-                SensorHit sensorHit = {
-                    .sensorId = shape.id,
-                    .visitorId = fastShape.id,
+            if (output.fraction <= continuous_context.fraction && continuous_context.sensor_count < MAX_CONTINUOUS_SENSOR_HITS) {
+                int index = continuous_context.sensor_count;
+                SensorHit sensor_hit = {
+                    .sensor_id = shape.id,
+                    .visitor_id = fast_shape.id,
                 };
-                continuousContext.sensorHits[index] = sensorHit;
-                continuousContext.sensorFractions[index] = output.fraction;
-                continuousContext.sensorCount += 1;
+                continuous_context.sensor_hits[index] = sensor_hit;
+                continuous_context.sensor_fractions[index] = output.fraction;
+                continuous_context.sensor_count += 1;
             }
-        } else if (0.0f < output.fraction && output.fraction < continuousContext.fraction) {
-            bool didHit = true;
-            if (didHit && ((shape.flags & ENABLE_PRE_SOLVE_EVENTS) || (fastShape.flags & ENABLE_PRE_SOLVE_EVENTS))) {
-                Shape shapeIdA = {shape.id + 1, world.worldId, shape.generation};
-                Shape shapeIdB = {fastShape.id + 1, world.worldId, fastShape.generation};
-                vec.vec3 point = offset_pos(continuousContext.base, output.point);
-                didHit = world.preSolveFcn(shapeIdA, shapeIdB, point, output.normal, world.preSolveContext);
+        } else if (0.0f < output.fraction && output.fraction < continuous_context.fraction) {
+            bool did_hit = true;
+            if (did_hit && ((shape.flags & ENABLE_PRE_SOLVE_EVENTS) || (fast_shape.flags & ENABLE_PRE_SOLVE_EVENTS))) {
+                Shape shape_id_a = {shape.id + 1, world.world_id, shape.generation};
+                Shape shape_id_b = {fast_shape.id + 1, world.world_id, fast_shape.generation};
+                vec.vec3 point = offset_pos(continuous_context.base, output.point);
+                did_hit = world.pre_solve_fcn(shape_id_a, shape_id_b, point, output.normal, world.pre_solve_context);
             }
-            if (didHit) {
-                continuousContext.fraction = output.fraction;
-                continuousContext.distance_iterations = math.max(continuousContext.distance_iterations, output.distance_iterations);
-                continuousContext.push_back_iterations = math.max(continuousContext.push_back_iterations, output.push_back_iterations);
-                continuousContext.root_iterations = math.max(continuousContext.root_iterations, output.root_iterations);
+            if (did_hit) {
+                continuous_context.fraction = output.fraction;
+                continuous_context.distance_iterations = math.max(continuous_context.distance_iterations, output.distance_iterations);
+                continuous_context.push_back_iterations = math.max(continuous_context.push_back_iterations, output.push_back_iterations);
+                continuous_context.root_iterations = math.max(continuous_context.root_iterations, output.root_iterations);
             }
         }
         return true;                         // (the query goes on)
     }
 
-    // Does the shape move far for its size (more than safetyFactor times its
+    // Does the shape move far for its size (more than safety_factor times its
     // smallest extent)?
-    bool is_shape_fast(const ShapeData *shape, vec.vec3 centroid1, vec.vec3 centroid2, float rotationChord, float safetyFactor) {
+    bool is_shape_fast(const ShapeData *shape, vec.vec3 centroid1, vec.vec3 centroid2, float rotation_chord, float safety_factor) {
         float radius;
         switch (shape.type) {
         case collision.SPHERE_SHAPE:
@@ -658,70 +658,70 @@ static {
             radius = 0.5f * vec.distance(shape.capsule.center1, shape.capsule.center2) + shape.capsule.radius;
             break;
         case collision.HULL_SHAPE: {
-            vec.vec3 farthestPoint = collision.farthest_point_on_box(shape.hull.aabb, shape.localCentroid);
-            radius = vec.distance(farthestPoint, shape.localCentroid);
+            vec.vec3 farthest_point = collision.farthest_point_on_box(shape.hull.aabb, shape.local_centroid);
+            radius = vec.distance(farthest_point, shape.local_centroid);
         } break;
         default:
             return true;
         }
-        float minExtent = compute_shape_min_extent(shape, shape.localCentroid);
-        float maxMotion = vec.distance(centroid1, centroid2) + rotationChord * radius;
-        return maxMotion > safetyFactor * minExtent;
+        float min_extent = compute_shape_min_extent(shape, shape.local_centroid);
+        float max_motion = vec.distance(centroid1, centroid2) + rotation_chord * radius;
+        return max_motion > safety_factor * min_extent;
     }
 
     // Continuous collision of a fast dynamic body against static ones
     // (bullets: against all): the body moved back to its earliest hit.
-    void solve_continuous(WorldData *world, int bodySimIndex, TaskContext *taskContext, float dt) {
-        SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
-        BodySim *fastBodySim = array_get(awakeSet.bodySims, bodySimIndex);
-        VALIDATE(fastBodySim.flags & IS_FAST);
+    void solve_continuous(WorldData *world, int body_sim_index, TaskContext *task_context, float dt) {
+        SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+        BodySim *fast_body_sim = array_get(awake_set.body_sims, body_sim_index);
+        VALIDATE(fast_body_sim.flags & IS_FAST);
         // the sweep re-centered on the fast body (the TOI and the query in float precision)
-        vec.vec3 base = fastBodySim.center0;
-        collision.Sweep sweep = make_relative_sweep(fastBodySim, base);
+        vec.vec3 base = fast_body_sim.center0;
+        collision.Sweep sweep = make_relative_sweep(fast_body_sim, base);
         vec.transform xf1;
         xf1.q = sweep.q1;
         xf1.p = sweep.c1 - vec.quat_rotate(sweep.q1, sweep.local_center);
         vec.transform xf2;
         xf2.q = sweep.q2;
         xf2.p = sweep.c2 - vec.quat_rotate(sweep.q2, sweep.local_center);
-        bvh.Tree *staticTree = &world.broadPhase.trees[STATIC_BODY];
-        bvh.Tree *kinematicTree = &world.broadPhase.trees[KINEMATIC_BODY];
-        bvh.Tree *dynamicTree = &world.broadPhase.trees[DYNAMIC_BODY];
-        BodyData *fastBody = array_get(world.bodies, fastBodySim.bodyId);
+        bvh.Tree *static_tree = &world.broad_phase.trees[STATIC_BODY];
+        bvh.Tree *kinematic_tree = &world.broad_phase.trees[KINEMATIC_BODY];
+        bvh.Tree *dynamic_tree = &world.broad_phase.trees[DYNAMIC_BODY];
+        BodyData *fast_body = array_get(world.bodies, fast_body_sim.body_id);
         ContinuousContext context = {0};
         context.world = world;
         context.sweep = sweep;
         context.base = base;
-        context.fastBodySim = fastBodySim;
+        context.fast_body_sim = fast_body_sim;
         context.fraction = 1.0f;
-        bool isBullet = (fastBodySim.flags & IS_BULLET) != 0;
-        float safetyFactor = fastBody.safetyFactor;
-        float rotationChord = 2.0f * vec.length(vec.quat_inv_mul(sweep.q1, sweep.q2).xyz);
-        int shapeId = fastBody.headShapeId;
-        while (shapeId != NULL_INDEX) {
-            ShapeData *fastShape = array_get(world.shapes, shapeId);
-            shapeId = fastShape.nextShapeId;
-            context.fastShape = fastShape;
-            context.centroid1 = vec.transform_point(xf1, fastShape.localCentroid);
-            context.centroid2 = vec.transform_point(xf2, fastShape.localCentroid);
-            space.Box box1 = fastShape.aabb;
+        bool is_bullet = (fast_body_sim.flags & IS_BULLET) != 0;
+        float safety_factor = fast_body.safety_factor;
+        float rotation_chord = 2.0f * vec.length(vec.quat_inv_mul(sweep.q1, sweep.q2).xyz);
+        int shape_id = fast_body.head_shape_id;
+        while (shape_id != NULL_INDEX) {
+            ShapeData *fast_shape = array_get(world.shapes, shape_id);
+            shape_id = fast_shape.next_shape_id;
+            context.fast_shape = fast_shape;
+            context.centroid1 = vec.transform_point(xf1, fast_shape.local_centroid);
+            context.centroid2 = vec.transform_point(xf2, fast_shape.local_centroid);
+            space.Box box1 = fast_shape.aabb;
             // (xf2 is relative to the base: back to world space, rounded outward)
-            space.Box box2 = offset_box(compute_shape_box(fastShape, xf2), base);
-            fastShape.aabb = box2;           // (kept: no impact, not computed again)
-            if (fastShape.type == collision.MESH_SHAPE || fastShape.type == collision.HEIGHT_SHAPE) continue;   // (no CCD for meshes)
-            if (fastShape.sensorIndex != NULL_INDEX) continue;                               // (nor sensors)
-            if (isBullet == false) {
-                bool isShapeFast = is_shape_fast(fastShape, context.centroid1, context.centroid2, rotationChord, safetyFactor);
-                if (isShapeFast == false) continue;
+            space.Box box2 = offset_box(compute_shape_box(fast_shape, xf2), base);
+            fast_shape.aabb = box2;           // (kept: no impact, not computed again)
+            if (fast_shape.type == collision.MESH_SHAPE || fast_shape.type == collision.HEIGHT_SHAPE) continue;   // (no CCD for meshes)
+            if (fast_shape.sensor_index != NULL_INDEX) continue;                               // (nor sensors)
+            if (is_bullet == false) {
+                bool shape_fast = is_shape_fast(fast_shape, context.centroid1, context.centroid2, rotation_chord, safety_factor);
+                if (shape_fast == false) continue;
             }
-            space.Box sweptBox = space.merge(box1, box2);
-            staticTree.query(sweptBox, DEFAULT_MASK_BITS, false, continuous_query, &context);
-            if (isBullet) {
-                kinematicTree.query(sweptBox, DEFAULT_MASK_BITS, false, continuous_query, &context);
-                dynamicTree.query(sweptBox, DEFAULT_MASK_BITS, false, continuous_query, &context);
+            space.Box swept_box = space.merge(box1, box2);
+            static_tree.query(swept_box, DEFAULT_MASK_BITS, false, continuous_query, &context);
+            if (is_bullet) {
+                kinematic_tree.query(swept_box, DEFAULT_MASK_BITS, false, continuous_query, &context);
+                dynamic_tree.query(swept_box, DEFAULT_MASK_BITS, false, continuous_query, &context);
             }
         }
-        const float speculativeScalar = collision.SPECULATIVE_DISTANCE;
+        const float speculative_scalar = collision.SPECULATIVE_DISTANCE;
         if (context.fraction < 1.0f) {
             // a time of impact (the sweep relative to the base: the base added back)
             vec.quat q = vec.nlerp(sweep.q1, sweep.q2, context.fraction);
@@ -730,121 +730,121 @@ static {
             // the body advanced to it
             vec.transform transform = {offset_pos(base, origin), q};
             vec.vec3 center = offset_pos(base, cv);
-            fastBodySim.transform = transform;
-            fastBodySim.center = center;
-            fastBodySim.rotation0 = q;
-            fastBodySim.center0 = center;
-            fastBodySim.flags |= HAD_TIME_OF_IMPACT;
+            fast_body_sim.transform = transform;
+            fast_body_sim.center = center;
+            fast_body_sim.rotation0 = q;
+            fast_body_sim.center0 = center;
+            fast_body_sim.flags |= HAD_TIME_OF_IMPACT;
             // the time lost loses gravity's part (other forces and torques: not yet)
-            BodyState *fastBodyState = array_get(awakeSet.bodyStates, bodySimIndex);
-            vec.vec3 v = fastBodyState.linearVelocity;
-            float timeLoss = (1.0f - context.fraction) * dt;
-            vec.vec3 dv = -timeLoss * fastBodySim.gravityScale * world.gravity;
-            fastBodyState.linearVelocity = v + dv;
+            BodyState *fast_body_state = array_get(awake_set.body_states, body_sim_index);
+            vec.vec3 v = fast_body_state.linear_velocity;
+            float time_loss = (1.0f - context.fraction) * dt;
+            vec.vec3 dv = -time_loss * fast_body_sim.gravity_scale * world.gravity;
+            fast_body_state.linear_velocity = v + dv;
             // its move event (written before CCD) at the impact pose
-            BodyMoveEvent *event = array_get(world.bodyMoveEvents, bodySimIndex);
-            event.transform = fastBodySim.transform;
+            BodyMoveEvent *event = array_get(world.body_move_events, body_sim_index);
+            event.transform = fast_body_sim.transform;
             // its AABBs for the broad phase (a fast body may not move much: may need no enlarging)
-            shapeId = fastBody.headShapeId;
-            while (shapeId != NULL_INDEX) {
-                ShapeData *shape = array_get(world.shapes, shapeId);
-                space.Box aabb = compute_fat_shape_box(shape, transform, speculativeScalar);   // (at the impact pose)
+            shape_id = fast_body.head_shape_id;
+            while (shape_id != NULL_INDEX) {
+                ShapeData *shape = array_get(world.shapes, shape_id);
+                space.Box aabb = compute_fat_shape_box(shape, transform, speculative_scalar);   // (at the impact pose)
                 shape.aabb = aabb;
-                space.Box *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                if (space.contains(*shapeFatAABB, aabb) == false) {
-                    *shapeFatAABB = space.inflate(aabb, shape.aabbMargin);
+                space.Box *shape_fat_aabb = &world.fat_aab_bs.data[shape_id];
+                if (space.contains(*shape_fat_aabb, aabb) == false) {
+                    *shape_fat_aabb = space.inflate(aabb, shape.aabb_margin);
                     // regular bodies mark the tree moved (atomics); bullets later
-                    if (isBullet == false) {
-                        broad_phase_mark_proxy_moved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);
+                    if (is_bullet == false) {
+                        broad_phase_mark_proxy_moved(&world.broad_phase, shape.proxy_key, *shape_fat_aabb);
                     } else {
-                        fastBodySim.flags |= ENLARGE_BULLET_BOUNDS;
+                        fast_body_sim.flags |= ENLARGE_BULLET_BOUNDS;
                     }
                 }
-                shapeId = shape.nextShapeId;
+                shape_id = shape.next_shape_id;
             }
         } else {
             // no time of impact: the body advanced
-            fastBodySim.rotation0 = fastBodySim.transform.q;
-            fastBodySim.center0 = fastBodySim.center;
-            shapeId = fastBody.headShapeId;
-            while (shapeId != NULL_INDEX) {
-                ShapeData *shape = array_get(world.shapes, shapeId);
+            fast_body_sim.rotation0 = fast_body_sim.transform.q;
+            fast_body_sim.center0 = fast_body_sim.center;
+            shape_id = fast_body.head_shape_id;
+            while (shape_id != NULL_INDEX) {
+                ShapeData *shape = array_get(world.shapes, shape_id);
                 // (shape.aabb is still right, from above)
-                space.Box *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                if (space.contains(*shapeFatAABB, shape.aabb) == false) {
-                    *shapeFatAABB = space.inflate(shape.aabb, shape.aabbMargin);
-                    if (isBullet == false) {
-                        broad_phase_mark_proxy_moved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);
+                space.Box *shape_fat_aabb = &world.fat_aab_bs.data[shape_id];
+                if (space.contains(*shape_fat_aabb, shape.aabb) == false) {
+                    *shape_fat_aabb = space.inflate(shape.aabb, shape.aabb_margin);
+                    if (is_bullet == false) {
+                        broad_phase_mark_proxy_moved(&world.broad_phase, shape.proxy_key, *shape_fat_aabb);
                     } else {
-                        fastBodySim.flags |= ENLARGE_BULLET_BOUNDS;
+                        fast_body_sim.flags |= ENLARGE_BULLET_BOUNDS;
                     }
                 }
-                shapeId = shape.nextShapeId;
+                shape_id = shape.next_shape_id;
             }
         }
         // sensor hits (not after a solid hit) to the task context, for later, in order
-        for (int i = 0; i < context.sensorCount; ++i) {
-            if (context.sensorFractions[i] < context.fraction) array_push(taskContext.sensorHits, context.sensorHits[i]);
+        for (int i = 0; i < context.sensor_count; ++i) {
+            if (context.sensor_fractions[i] < context.fraction) array_push(task_context.sensor_hits, context.sensor_hits[i]);
         }
-        taskContext.distance_iterations = math.max(taskContext.distance_iterations, context.distance_iterations);
-        taskContext.push_back_iterations = math.max(taskContext.push_back_iterations, context.push_back_iterations);
-        taskContext.root_iterations = math.max(taskContext.root_iterations, context.root_iterations);
+        task_context.distance_iterations = math.max(task_context.distance_iterations, context.distance_iterations);
+        task_context.push_back_iterations = math.max(task_context.push_back_iterations, context.push_back_iterations);
+        task_context.root_iterations = math.max(task_context.root_iterations, context.root_iterations);
     }
 
     // The bodies finalized (a thread.BlockFn): transforms, sleep
     // velocities, move events, fast bodies' continuous collision (bullets
     // later), the inverse inertia in world space, islands kept awake, the
     // shapes' AABBs.
-    void finalize_bodies_task(int startIndex, int endIndex, int workerIndex, void *context) {
-        StepContext *stepContext = (StepContext *)context;
-        WorldData *world = stepContext.world;
+    void finalize_bodies_task(int start_index, int end_index, int worker_index, void *context) {
+        StepContext *step_context = (StepContext *)context;
+        WorldData *world = step_context.world;
         BodyData *bodies = world.bodies.data;
-        BodySim *sims = stepContext.sims;
-        BodyState *states = stepContext.states;
-        ASSERT(endIndex <= world.bodyMoveEvents.count);
-        bool enableSleep = world.enableSleep;
-        bool enableContinuous = world.enableContinuous;
-        float timeStep = stepContext.dt;
-        float invTimeStep = stepContext.inv_dt;
-        uint16_t worldId = world.worldId;
-        BodyMoveEvent *moveEvents = world.bodyMoveEvents.data;   // (already its size)
-        TaskContext *taskContext = &world.taskContexts.data[workerIndex];
-        BitSet *awakeIslandBitSet = &taskContext.awakeIslandBitSet;
-        const float speculativeScalar = collision.SPECULATIVE_DISTANCE;
-        for (int simIndex = startIndex; simIndex < endIndex; ++simIndex) {
-            BodyState *state = &states[simIndex];
-            BodySim *sim = &sims[simIndex];
-            vec.vec3 v = state.linearVelocity;
-            vec.vec3 w = state.angularVelocity;
-            vec.vec3 localOmega = vec.quat_inv_rotate(sim.transform.q, w);
-            vec.vec3 localDeltaRotation = vec.quat_inv_rotate(sim.transform.q, state.deltaRotation.xyz);
+        BodySim *sims = step_context.sims;
+        BodyState *states = step_context.states;
+        ASSERT(end_index <= world.body_move_events.count);
+        bool enable_sleep = world.enable_sleep;
+        bool enable_continuous = world.enable_continuous;
+        float time_step = step_context.dt;
+        float inv_time_step = step_context.inv_dt;
+        uint16_t world_id = world.world_id;
+        BodyMoveEvent *move_events = world.body_move_events.data;   // (already its size)
+        TaskContext *task_context = &world.task_contexts.data[worker_index];
+        BitSet *awake_island_bit_set = &task_context.awake_island_bit_set;
+        const float speculative_scalar = collision.SPECULATIVE_DISTANCE;
+        for (int sim_index = start_index; sim_index < end_index; ++sim_index) {
+            BodyState *state = &states[sim_index];
+            BodySim *sim = &sims[sim_index];
+            vec.vec3 v = state.linear_velocity;
+            vec.vec3 w = state.angular_velocity;
+            vec.vec3 local_omega = vec.quat_inv_rotate(sim.transform.q, w);
+            vec.vec3 local_delta_rotation = vec.quat_inv_rotate(sim.transform.q, state.delta_rotation.xyz);
             if (collision.is_valid_vec3(v) == false || collision.is_valid_vec3(w) == false) {
-                const char *name = find_name_with_default(&world.names, bodies[sim.bodyId].nameId, "NULL");
+                const char *name = find_name_with_default(&world.names, bodies[sim.body_id].name_id, "NULL");
                 collision.log_message("unstable: %s", name);
             }
             ASSERT(collision.is_valid_vec3(v));
             ASSERT(collision.is_valid_vec3(w));
-            sim.center = offset_pos(sim.center, state.deltaPosition);
-            sim.transform.q = vec.quat_normalize(vec.quat_mul(state.deltaRotation, sim.transform.q));
+            sim.center = offset_pos(sim.center, state.delta_position);
+            sim.transform.q = vec.quat_normalize(vec.quat_mul(state.delta_rotation, sim.transform.q));
             // the farthest point's velocity (rotation counted)
-            vec.vec3 velocityArc = collision.modified_cross(vec.abs(localOmega), sim.max_extent);
-            float maxVelocity = vec.length(v) + vec.length(velocityArc);
+            vec.vec3 velocity_arc = collision.modified_cross(vec.abs(local_omega), sim.max_extent);
+            float max_velocity = vec.length(v) + vec.length(velocity_arc);
             // sleep sees position correction too, not only velocity (q = [sin(a/2) v,
             // cos(a/2)]: for small angles |a| ~ 2 |sin(a/2) v|), but less
-            vec.vec3 rotationArc = collision.modified_cross(vec.abs(localDeltaRotation), sim.max_extent);
-            float maxDeltaPosition = vec.length(state.deltaPosition) + 2.0f * vec.length(rotationArc);
-            float positionSleepFactor = 0.5f;
-            float sleepVelocity = math.max(maxVelocity, positionSleepFactor * invTimeStep * maxDeltaPosition);
-            state.deltaPosition = (vec.vec3){0, 0, 0};           // (the deltas reset)
-            state.deltaRotation = vec.quat_identity();
+            vec.vec3 rotation_arc = collision.modified_cross(vec.abs(local_delta_rotation), sim.max_extent);
+            float max_delta_position = vec.length(state.delta_position) + 2.0f * vec.length(rotation_arc);
+            float position_sleep_factor = 0.5f;
+            float sleep_velocity = math.max(max_velocity, position_sleep_factor * inv_time_step * max_delta_position);
+            state.delta_position = (vec.vec3){0, 0, 0};           // (the deltas reset)
+            state.delta_rotation = vec.quat_identity();
             sim.transform.p = offset_pos(sim.center, -vec.quat_rotate(sim.transform.q, sim.local_center));
-            BodyData *body = &bodies[sim.bodyId];          // (a cache miss, but its shapes are needed below)
-            body.bodyMoveIndex = simIndex;
-            body.sleepVelocity = sleepVelocity;
-            moveEvents[simIndex].userData = body.userData;
-            moveEvents[simIndex].transform = sim.transform;
-            moveEvents[simIndex].bodyId = (Body){sim.bodyId + 1, worldId, body.generation};
-            moveEvents[simIndex].fellAsleep = false;
+            BodyData *body = &bodies[sim.body_id];          // (a cache miss, but its shapes are needed below)
+            body.body_move_index = sim_index;
+            body.sleep_velocity = sleep_velocity;
+            move_events[sim_index].user_data = body.user_data;
+            move_events[sim_index].transform = sim.transform;
+            move_events[sim_index].body_id = (Body){sim.body_id + 1, world_id, body.generation};
+            move_events[sim_index].fell_asleep = false;
             sim.force = (vec.vec3){0, 0, 0};                     // (applied force and torque reset)
             sim.torque = (vec.vec3){0, 0, 0};
             // (deferred mass never made: apply_mass_from_shapes or set_mass_data not called)
@@ -854,20 +854,20 @@ static {
             sim.flags &= ~(IS_FAST | BODY_TRANSIENT_FLAGS);
             body.flags |= (state.flags & IS_SPEED_CAPPED);   // (for debug drawing)
             state.flags &= ~BODY_TRANSIENT_FLAGS;
-            if (enableSleep == false || (body.flags & ENABLE_SLEEP) == 0 || sleepVelocity > body.sleepThreshold) {
+            if (enable_sleep == false || (body.flags & ENABLE_SLEEP) == 0 || sleep_velocity > body.sleep_threshold) {
                 // not sleepy
-                body.sleepTime = 0.0f;
-                float safetyFactor = body.safetyFactor;
-                float maxMotion = math.max(maxDeltaPosition, maxVelocity * timeStep);
-                if (body.type == DYNAMIC_BODY && enableContinuous && maxMotion > safetyFactor * sim.min_extent) {
+                body.sleep_time = 0.0f;
+                float safety_factor = body.safety_factor;
+                float max_motion = math.max(max_delta_position, max_velocity * time_step);
+                if (body.type == DYNAMIC_BODY && enable_continuous && max_motion > safety_factor * sim.min_extent) {
                     sim.flags |= IS_FAST;              // (debug drawing, contact recycling)
                     // fast: continuous collision now; bullets later (the order
                     // of the sweeps doesn't matter: deterministic)
                     if (sim.flags & IS_BULLET) {
-                        int bulletIndex = atomic.add(&stepContext.bulletBodyCount.value, 1);
-                        stepContext.bulletBodies[bulletIndex] = simIndex;
+                        int bullet_index = atomic.add(&step_context.bullet_body_count.value, 1);
+                        step_context.bullet_bodies[bullet_index] = sim_index;
                     } else {
-                        solve_continuous(world, simIndex, taskContext, timeStep);
+                        solve_continuous(world, sim_index, task_context, time_step);
                     }
                 } else {
                     sim.center0 = sim.center;            // (safe to advance)
@@ -877,39 +877,39 @@ static {
                 // safe to advance, and falling asleep
                 sim.center0 = sim.center;
                 sim.rotation0 = sim.transform.q;
-                body.sleepTime += timeStep;
+                body.sleep_time += time_step;
             }
             // the inverse inertia in world space
-            vec.mat3 rotationMatrix = vec.quat_mat3(sim.transform.q);
-            sim.invInertiaWorld = rotationMatrix @ sim.invInertiaLocal @ vec.transpose(rotationMatrix);
+            vec.mat3 rotation_matrix = vec.quat_mat3(sim.transform.q);
+            sim.inv_inertia_world = rotation_matrix @ sim.inv_inertia_local @ vec.transpose(rotation_matrix);
             // any one body keeps its island awake
-            Island *island = array_get(world.islands, body.islandId);
-            if (body.sleepTime < TIME_TO_SLEEP) {
-                awakeIslandBitSet.set(island.localIndex);
-            } else if (island.constraintRemoveCount > 0) {
+            Island *island = array_get(world.islands, body.island_id);
+            if (body.sleep_time < TIME_TO_SLEEP) {
+                awake_island_bit_set.set(island.local_index);
+            } else if (island.constraint_remove_count > 0) {
                 // sleepy, but its island must split first: the sleepiest
                 // candidate kept (ties by island id: deterministic; the
                 // reduction across workers breaks them the same way)
-                if (body.sleepTime > taskContext.splitSleepTime ||
-                    (body.sleepTime == taskContext.splitSleepTime && body.islandId > taskContext.splitIslandId)) {
-                    taskContext.splitIslandId = body.islandId;
-                    taskContext.splitSleepTime = body.sleepTime;
+                if (body.sleep_time > task_context.split_sleep_time ||
+                    (body.sleep_time == task_context.split_sleep_time && body.island_id > task_context.split_island_id)) {
+                    task_context.split_island_id = body.island_id;
+                    task_context.split_sleep_time = body.sleep_time;
                 }
             }
             // its shapes' AABBs (a fast body's: done by solve_continuous; a bullet's: later)
             if ((sim.flags & IS_FAST) == 0) {
                 vec.transform transform = sim.transform;
-                int shapeId = body.headShapeId;
-                while (shapeId != NULL_INDEX) {
-                    ShapeData *shape = array_get(world.shapes, shapeId);
-                    space.Box aabb = compute_fat_shape_box(shape, transform, speculativeScalar);
+                int shape_id = body.head_shape_id;
+                while (shape_id != NULL_INDEX) {
+                    ShapeData *shape = array_get(world.shapes, shape_id);
+                    space.Box aabb = compute_fat_shape_box(shape, transform, speculative_scalar);
                     shape.aabb = aabb;
-                    space.Box *shapeFatAABB = &world.fatAABBs.data[shapeId];
-                    if (space.contains(*shapeFatAABB, aabb) == false) {
-                        *shapeFatAABB = space.inflate(aabb, shape.aabbMargin);
-                        broad_phase_mark_proxy_moved(&world.broadPhase, shape.proxyKey, *shapeFatAABB);   // (atomics)
+                    space.Box *shape_fat_aabb = &world.fat_aab_bs.data[shape_id];
+                    if (space.contains(*shape_fat_aabb, aabb) == false) {
+                        *shape_fat_aabb = space.inflate(aabb, shape.aabb_margin);
+                        broad_phase_mark_proxy_moved(&world.broad_phase, shape.proxy_key, *shape_fat_aabb);   // (atomics)
                     }
-                    shapeId = shape.nextShapeId;
+                    shape_id = shape.next_shape_id;
                 }
             }
         }
@@ -926,63 +926,63 @@ static {
     // size, which can limit how many there are; with many items the size
     // grows, still at most M blocks a worker. M: small for little overhead,
     // large enough for workers to steal work.
-    BlockDim compute_block_count(int itemCount, int minSize, int maxBlockCount) {
+    BlockDim compute_block_count(int item_count, int min_size, int max_block_count) {
         BlockDim dim = {0};
-        if (itemCount == 0) return dim;
-        if (itemCount <= minSize * maxBlockCount) dim.size = minSize;
-        else dim.size = (itemCount + maxBlockCount - 1) / maxBlockCount;
-        dim.count = (itemCount + dim.size - 1) / dim.size;
+        if (item_count == 0) return dim;
+        if (item_count <= min_size * max_block_count) dim.size = min_size;
+        else dim.size = (item_count + max_block_count - 1) / max_block_count;
+        dim.count = (item_count + dim.size - 1) / dim.size;
         ASSERT(dim.count >= 1);
-        ASSERT(dim.size * dim.count >= itemCount);
+        ASSERT(dim.size * dim.count >= item_count);
         return dim;
     }
 
     // Blocks for a run of items (their claim counters zeroed: workers CAS
     // (0, 1) in the first stage that owns them).
-    void init_blocks(SyncBlock *blocks, BlockDim dim, int itemCount, uint8_t blockType, uint8_t colorIndex) {
+    void init_blocks(SyncBlock *blocks, BlockDim dim, int item_count, uint8_t block_type, uint8_t color_index) {
         if (dim.count == 0) return;
-        ASSERT(itemCount >= dim.count);
-        int blockSize = dim.size;
-        ASSERT(blockSize <= UINT16_MAX);       // (a simulation too big)
+        ASSERT(item_count >= dim.count);
+        int block_size = dim.size;
+        ASSERT(block_size <= UINT16_MAX);       // (a simulation too big)
         for (int i = 0; i < dim.count; ++i) {
-            blocks[i].block.startIndex = i * blockSize;
-            blocks[i].block.count = (uint16_t)blockSize;
-            blocks[i].block.blockType = blockType;
-            blocks[i].block.colorIndex = colorIndex;
-            atomic.store(&blocks[i].syncIndex.value, 0);
+            blocks[i].block.start_index = i * block_size;
+            blocks[i].block.count = (uint16_t)block_size;
+            blocks[i].block.block_type = block_type;
+            blocks[i].block.color_index = color_index;
+            atomic.store(&blocks[i].sync_index.value, 0);
         }
-        blocks[dim.count - 1].block.count = (uint16_t)(itemCount - (dim.count - 1) * blockSize);   // (the last may not be full)
-        VALIDATE(blocks[dim.count - 1].block.count <= blockSize);
-        VALIDATE((dim.count - 1) * dim.size + blocks[dim.count - 1].block.count == itemCount);
+        blocks[dim.count - 1].block.count = (uint16_t)(item_count - (dim.count - 1) * block_size);   // (the last may not be full)
+        VALIDATE(blocks[dim.count - 1].block.count <= block_size);
+        VALIDATE((dim.count - 1) * dim.size + blocks[dim.count - 1].block.count == item_count);
     }
 
-    SolverStage *init_stage(SolverStage *stage, SolverStageType type, SyncBlock *blocks, int blockCount,
-                              uint8_t colorIndex) {
+    SolverStage *init_stage(SolverStage *stage, SolverStageType type, SyncBlock *blocks, int block_count,
+                              uint8_t color_index) {
         stage.type = type;
         stage.blocks = blocks;
-        stage.blockCount = blockCount;
-        stage.colorIndex = colorIndex;
-        atomic.store(&stage.completionCount.value, 0);
+        stage.block_count = block_count;
+        stage.color_index = color_index;
+        atomic.store(&stage.completion_count.value, 0);
         return stage + 1;
     }
 
     // A stage per color for each iteration (warm start, solve, relax,
     // restitution): a color's iterations share its blocks, so each block's
     // sync index grows across them.
-    SolverStage *init_color_stages(SolverStage *stage, SolverStageType type, int iterations, int activeColorCount,
-                                     SyncBlock **colorBlocks, int *colorBlockCounts, int *activeColorIndices) {
+    SolverStage *init_color_stages(SolverStage *stage, SolverStageType type, int iterations, int active_color_count,
+                                     SyncBlock **color_blocks, int *color_block_counts, int *active_color_indices) {
         for (int j = 0; j < iterations; ++j) {
-            for (int i = 0; i < activeColorCount; ++i) {
-                stage = init_stage(stage, type, colorBlocks[i], colorBlockCounts[i], (uint8_t)activeColorIndices[i]);
+            for (int i = 0; i < active_color_count; ++i) {
+                stage = init_stage(stage, type, color_blocks[i], color_block_counts[i], (uint8_t)active_color_indices[i]);
             }
         }
         return stage;
     }
 
-    void execute_block(SolverStage *stage, StepContext *context, SolverBlock block, int workerIndex) {
-        SolverStageType stageType = stage.type;
-        SolverBlockType blockType = (SolverBlockType)block.blockType;
-        switch (stageType) {
+    void execute_block(SolverStage *stage, StepContext *context, SolverBlock block, int worker_index) {
+        SolverStageType stage_type = stage.type;
+        SolverBlockType block_type = (SolverBlockType)block.block_type;
+        switch (stage_type) {
         case STAGE_PREPARE_JOINTS:
             prepare_joints_task(block, context);
             break;
@@ -996,86 +996,86 @@ static {
             integrate_velocities_task(block, context);
             break;
         case STAGE_WARM_START:
-            if (blockType == GRAPH_JOINT_BLOCK) warm_start_joints_task(block, context);
-            else if (blockType == GRAPH_WIDE_CONTACT_BLOCK) warm_start_contacts_convex(block, context);
+            if (block_type == GRAPH_JOINT_BLOCK) warm_start_joints_task(block, context);
+            else if (block_type == GRAPH_WIDE_CONTACT_BLOCK) warm_start_contacts_convex(block, context);
             else warm_start_contacts_mesh_wide(block, context);
             break;
         case STAGE_SOLVE:
-            if (blockType == GRAPH_JOINT_BLOCK) solve_joints_task(block, context, true, workerIndex);
-            else if (blockType == GRAPH_WIDE_CONTACT_BLOCK) push_contacts_convex(block, context);
+            if (block_type == GRAPH_JOINT_BLOCK) solve_joints_task(block, context, true, worker_index);
+            else if (block_type == GRAPH_WIDE_CONTACT_BLOCK) push_contacts_convex(block, context);
             else push_contacts_mesh_wide(block, context);
             break;
         case STAGE_INTEGRATE_POSITIONS:
             integrate_positions_task(block, context);
             break;
         case STAGE_RELAX:
-            if (blockType == GRAPH_JOINT_BLOCK) solve_joints_task(block, context, false, workerIndex);
-            else if (blockType == GRAPH_WIDE_CONTACT_BLOCK) solve_contacts_convex(block, context);
+            if (block_type == GRAPH_JOINT_BLOCK) solve_joints_task(block, context, false, worker_index);
+            else if (block_type == GRAPH_WIDE_CONTACT_BLOCK) solve_contacts_convex(block, context);
             else solve_contacts_mesh_wide(block, context);
             break;
         case STAGE_RESTITUTION:
-            if (blockType == GRAPH_WIDE_CONTACT_BLOCK) apply_restitution_convex(block, context);
-            else if (blockType == GRAPH_CONTACT_BLOCK) apply_restitution_mesh_wide(block, context);
+            if (block_type == GRAPH_WIDE_CONTACT_BLOCK) apply_restitution_convex(block, context);
+            else if (block_type == GRAPH_CONTACT_BLOCK) apply_restitution_mesh_wide(block, context);
             break;
         case STAGE_STORE_WIDE_IMPULSES:
-            store_impulses_convex(block, context, workerIndex);
+            store_impulses_convex(block, context, worker_index);
             break;
         case STAGE_STORE_IMPULSES:
-            store_impulses_mesh_wide(block, context, workerIndex);
+            store_impulses_mesh_wide(block, context, worker_index);
             break;
         }
     }
 
     // Workers start at staggered blocks (not all touching the same ones).
-    int worker_start_index(int workerIndex, int blockCount, int workerCount) {
-        if (blockCount <= workerCount) return workerIndex < blockCount ? workerIndex : NULL_INDEX;
-        int blocksPerWorker = blockCount / workerCount;
-        int remainder = blockCount - blocksPerWorker * workerCount;
-        return blocksPerWorker * workerIndex + math.min(remainder, workerIndex);
+    int worker_start_index(int worker_index, int block_count, int worker_count) {
+        if (block_count <= worker_count) return worker_index < block_count ? worker_index : NULL_INDEX;
+        int blocks_per_worker = block_count / worker_count;
+        int remainder = block_count - blocks_per_worker * worker_count;
+        return blocks_per_worker * worker_index + math.min(remainder, worker_index);
     }
 
     // A stage: its blocks, each with an atomic sync index. A worker starts
     // at its own block and goes round the ring, claiming (CAS) any not
     // claimed yet.
-    void execute_stage(SolverStage *stage, StepContext *context, int previousSyncIndex, int syncIndex, int workerIndex) {
-        int completedCount = 0;
+    void execute_stage(SolverStage *stage, StepContext *context, int previous_sync_index, int sync_index, int worker_index) {
+        int completed_count = 0;
         SyncBlock *blocks = stage.blocks;
-        int blockCount = stage.blockCount;
-        int startIndex = worker_start_index(workerIndex, blockCount, context.workerCount);
-        if (startIndex == NULL_INDEX) {
-            if (workerIndex != context.orchestratorIndex) return;
-            startIndex = 0;
+        int block_count = stage.block_count;
+        int start_index = worker_start_index(worker_index, block_count, context.worker_count);
+        if (start_index == NULL_INDEX) {
+            if (worker_index != context.orchestrator_index) return;
+            start_index = 0;
         }
-        ASSERT(0 <= startIndex && startIndex < blockCount);
-        int blockIndex = startIndex;
-        for (int i = 0; i < blockCount; ++i) {
-            if ((atomic.compare_swap(&blocks[blockIndex].syncIndex.value, previousSyncIndex, syncIndex) == previousSyncIndex)) {
-                ASSERT(completedCount < blockCount);
+        ASSERT(0 <= start_index && start_index < block_count);
+        int block_index = start_index;
+        for (int i = 0; i < block_count; ++i) {
+            if ((atomic.compare_swap(&blocks[block_index].sync_index.value, previous_sync_index, sync_index) == previous_sync_index)) {
+                ASSERT(completed_count < block_count);
                 // (the block's descriptor by value: the copy never aliases the CAS target)
-                execute_block(stage, context, blocks[blockIndex].block, workerIndex);
-                completedCount += 1;
+                execute_block(stage, context, blocks[block_index].block, worker_index);
+                completed_count += 1;
             }
-            blockIndex += 1;
-            if (blockIndex >= blockCount) blockIndex = 0;
+            block_index += 1;
+            if (block_index >= block_count) block_index = 0;
         }
-        (void)atomic.add(&stage.completionCount.value, completedCount);
+        (void)atomic.add(&stage.completion_count.value, completed_count);
     }
 
     // A stage on the orchestrator (whichever solver task took that role).
-    void execute_main_stage(SolverStage *stage, StepContext *context, uint32_t syncBits) {
-        int blockCount = stage.blockCount;
-        if (blockCount == 0) return;
-        int workerIndex = context.orchestratorIndex;
-        if (blockCount == 1) {
-            execute_block(stage, context, stage.blocks[0].block, workerIndex);
+    void execute_main_stage(SolverStage *stage, StepContext *context, uint32_t sync_bits) {
+        int block_count = stage.block_count;
+        if (block_count == 0) return;
+        int worker_index = context.orchestrator_index;
+        if (block_count == 1) {
+            execute_block(stage, context, stage.blocks[0].block, worker_index);
         } else {
-            atomic.store(&context.atomicSyncBits.value, syncBits);
-            int syncIndex = (syncBits >> 16) & 0xFFFF;
-            ASSERT(syncIndex > 0);
-            int previousSyncIndex = syncIndex - 1;
-            execute_stage(stage, context, previousSyncIndex, syncIndex, workerIndex);
-            while (atomic.load(&stage.completionCount.value) != blockCount) cpu_pause();   // (the thieves finishing)
-            atomic.store(&stage.completionCount.value, 0);
+            atomic.store(&context.atomic_sync_bits.value, sync_bits);
+            int sync_index = (sync_bits >> 16) & 0xFFFF;
+            ASSERT(sync_index > 0);
+            int previous_sync_index = sync_index - 1;
+            execute_stage(stage, context, previous_sync_index, sync_index, worker_index);
+            while (atomic.load(&stage.completion_count.value) != block_count) cpu_pause();   // (the thieves finishing)
+            atomic.store(&stage.completion_count.value, 0);
         }
     }
 
@@ -1089,173 +1089,173 @@ static {
     // monotonically (they share their blocks), so a worker knows the
     // previous one (what its CAS expects). The others spin, waiting for
     // each stage's sync bits; UINT_MAX: done.
-    void solver_task(void *taskContext) {
-        WorkerContext *workerContext = (WorkerContext *)taskContext;
-        int workerIndex = workerContext.workerIndex;
-        StepContext *context = workerContext.context;
-        int activeColorCount = context.activeColorCount;
+    void solver_task(void *task_context) {
+        WorkerContext *worker_context = (WorkerContext *)task_context;
+        int worker_index = worker_context.worker_index;
+        StepContext *context = worker_context.context;
+        int active_color_count = context.active_color_count;
         SolverStage *stages = context.stages;
         Profile *profile = &context.world.profile;
-        if ((atomic.compare_swap(&context.orchestratorClaimed.value, 0, 1) == 0)) {
-            context.orchestratorIndex = workerIndex;
+        if ((atomic.compare_swap(&context.orchestrator_claimed.value, 0, 1) == 0)) {
+            context.orchestrator_index = worker_index;
             // stages: prepare joints, prepare contacts, integrate velocities,
             // warm start, solve, integrate positions, relax, store impulses
             uint64_t ticks = get_ticks();
-            int bodySyncIndex = 1;
-            int stageIndex = 0;
+            int body_sync_index = 1;
+            int stage_index = 0;
             // the joints prepared
-            uint32_t jointSyncIndex = 1;
-            uint32_t syncBits = (jointSyncIndex << 16) | stageIndex;
-            ASSERT(stages[stageIndex].type == STAGE_PREPARE_JOINTS);
-            execute_main_stage(stages + stageIndex, context, syncBits);
-            stageIndex += 1;
-            jointSyncIndex += 1;
+            uint32_t joint_sync_index = 1;
+            uint32_t sync_bits = (joint_sync_index << 16) | stage_index;
+            ASSERT(stages[stage_index].type == STAGE_PREPARE_JOINTS);
+            execute_main_stage(stages + stage_index, context, sync_bits);
+            stage_index += 1;
+            joint_sync_index += 1;
             // the convex contacts prepared
-            uint32_t convexSyncIndex = 1;
-            syncBits = (convexSyncIndex << 16) | stageIndex;
-            ASSERT(stages[stageIndex].type == STAGE_PREPARE_WIDE_CONTACTS);
-            execute_main_stage(stages + stageIndex, context, syncBits);
-            stageIndex += 1;
-            convexSyncIndex += 1;
+            uint32_t convex_sync_index = 1;
+            sync_bits = (convex_sync_index << 16) | stage_index;
+            ASSERT(stages[stage_index].type == STAGE_PREPARE_WIDE_CONTACTS);
+            execute_main_stage(stages + stage_index, context, sync_bits);
+            stage_index += 1;
+            convex_sync_index += 1;
             // the mesh contacts prepared
-            uint32_t meshSyncIndex = 1;
-            syncBits = (meshSyncIndex << 16) | stageIndex;
-            ASSERT(stages[stageIndex].type == STAGE_PREPARE_CONTACTS);
-            execute_main_stage(stages + stageIndex, context, syncBits);
-            stageIndex += 1;
-            meshSyncIndex += 1;
+            uint32_t mesh_sync_index = 1;
+            sync_bits = (mesh_sync_index << 16) | stage_index;
+            ASSERT(stages[stage_index].type == STAGE_PREPARE_CONTACTS);
+            execute_main_stage(stages + stage_index, context, sync_bits);
+            stage_index += 1;
+            mesh_sync_index += 1;
             // overflow work on this thread (these don't fit the coloring)
             prepare_joints_overflow(context);
             prepare_contacts_overflow(context);
-            profile.prepareConstraints += get_milliseconds_and_reset(&ticks);
-            int graphSyncIndex = 1;
-            int subStepCount = context.subStepCount;
-            for (int subStepIndex = 0; subStepIndex < subStepCount; ++subStepIndex) {
+            profile.prepare_constraints += get_milliseconds_and_reset(&ticks);
+            int graph_sync_index = 1;
+            int sub_step_count = context.sub_step_count;
+            for (int sub_step_index = 0; sub_step_index < sub_step_count; ++sub_step_index) {
                 // the stage index again each substep (the sync bits still grow: their upper bits)
-                int iterationStageIndex = stageIndex;
+                int iteration_stage_index = stage_index;
                 // velocities integrated
-                syncBits = (bodySyncIndex << 16) | iterationStageIndex;
-                ASSERT(stages[iterationStageIndex].type == STAGE_INTEGRATE_VELOCITIES);
-                execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                iterationStageIndex += 1;
-                bodySyncIndex += 1;
-                profile.integrateVelocities += get_milliseconds_and_reset(&ticks);
+                sync_bits = (body_sync_index << 16) | iteration_stage_index;
+                ASSERT(stages[iteration_stage_index].type == STAGE_INTEGRATE_VELOCITIES);
+                execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                iteration_stage_index += 1;
+                body_sync_index += 1;
+                profile.integrate_velocities += get_milliseconds_and_reset(&ticks);
                 // warm start
                 warm_start_joints_overflow(context);
                 warm_start_contacts_overflow(context);
-                for (int colorIndex = 0; colorIndex < activeColorCount; ++colorIndex) {
-                    syncBits = (graphSyncIndex << 16) | iterationStageIndex;
-                    ASSERT(stages[iterationStageIndex].type == STAGE_WARM_START);
-                    execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                    iterationStageIndex += 1;
+                for (int color_index = 0; color_index < active_color_count; ++color_index) {
+                    sync_bits = (graph_sync_index << 16) | iteration_stage_index;
+                    ASSERT(stages[iteration_stage_index].type == STAGE_WARM_START);
+                    execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                    iteration_stage_index += 1;
                 }
-                graphSyncIndex += 1;
-                profile.warmStart += get_milliseconds_and_reset(&ticks);
+                graph_sync_index += 1;
+                profile.warm_start += get_milliseconds_and_reset(&ticks);
                 // solve (overflow first: lower priority, usually dynamic-dynamic)
-                bool useBias = true;
+                bool use_bias = true;
                 for (int j = 0; j < ITERATIONS; ++j) {
-                    solve_joints_overflow(context, useBias);
+                    solve_joints_overflow(context, use_bias);
                     push_contacts_overflow(context);
-                    for (int colorIndex = 0; colorIndex < activeColorCount; ++colorIndex) {
-                        syncBits = (graphSyncIndex << 16) | iterationStageIndex;
-                        ASSERT(stages[iterationStageIndex].type == STAGE_SOLVE);
-                        execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                        iterationStageIndex += 1;
+                    for (int color_index = 0; color_index < active_color_count; ++color_index) {
+                        sync_bits = (graph_sync_index << 16) | iteration_stage_index;
+                        ASSERT(stages[iteration_stage_index].type == STAGE_SOLVE);
+                        execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                        iteration_stage_index += 1;
                     }
-                    graphSyncIndex += 1;
+                    graph_sync_index += 1;
                 }
-                profile.solveImpulses += get_milliseconds_and_reset(&ticks);
+                profile.solve_impulses += get_milliseconds_and_reset(&ticks);
                 // positions integrated
-                ASSERT(stages[iterationStageIndex].type == STAGE_INTEGRATE_POSITIONS);
-                syncBits = (bodySyncIndex << 16) | iterationStageIndex;
-                execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                iterationStageIndex += 1;
-                bodySyncIndex += 1;
-                profile.integratePositions += get_milliseconds_and_reset(&ticks);
+                ASSERT(stages[iteration_stage_index].type == STAGE_INTEGRATE_POSITIONS);
+                sync_bits = (body_sync_index << 16) | iteration_stage_index;
+                execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                iteration_stage_index += 1;
+                body_sync_index += 1;
+                profile.integrate_positions += get_milliseconds_and_reset(&ticks);
                 // relax
-                useBias = false;
+                use_bias = false;
                 for (int j = 0; j < RELAX_ITERATIONS; ++j) {
-                    solve_joints_overflow(context, useBias);
+                    solve_joints_overflow(context, use_bias);
                     solve_contacts_overflow(context);
-                    for (int colorIndex = 0; colorIndex < activeColorCount; ++colorIndex) {
-                        syncBits = (graphSyncIndex << 16) | iterationStageIndex;
-                        ASSERT(stages[iterationStageIndex].type == STAGE_RELAX);
-                        execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                        iterationStageIndex += 1;
+                    for (int color_index = 0; color_index < active_color_count; ++color_index) {
+                        sync_bits = (graph_sync_index << 16) | iteration_stage_index;
+                        ASSERT(stages[iteration_stage_index].type == STAGE_RELAX);
+                        execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                        iteration_stage_index += 1;
                     }
-                    graphSyncIndex += 1;
+                    graph_sync_index += 1;
                 }
-                profile.relaxImpulses += get_milliseconds_and_reset(&ticks);
+                profile.relax_impulses += get_milliseconds_and_reset(&ticks);
             }
             // past the substeps' stages: integrate velocities, warm start, solve, integrate positions, relax
-            stageIndex += 1 + activeColorCount + ITERATIONS * activeColorCount + 1 + RELAX_ITERATIONS * activeColorCount;
-            int restitutionIterations = context.world.restitutionIterations;
-            if (restitutionIterations > 0 && atomic.load(&context.anyRestitution.value) != 0) {
-                for (int j = 0; j < restitutionIterations; ++j) {
+            stage_index += 1 + active_color_count + ITERATIONS * active_color_count + 1 + RELAX_ITERATIONS * active_color_count;
+            int restitution_iterations = context.world.restitution_iterations;
+            if (restitution_iterations > 0 && atomic.load(&context.any_restitution.value) != 0) {
+                for (int j = 0; j < restitution_iterations; ++j) {
                     apply_restitution_overflow(context);
-                    int iterationStageIndex = stageIndex;
-                    for (int colorIndex = 0; colorIndex < activeColorCount; ++colorIndex) {
-                        syncBits = (graphSyncIndex << 16) | iterationStageIndex;
-                        ASSERT(stages[iterationStageIndex].type == STAGE_RESTITUTION);
-                        execute_main_stage(stages + iterationStageIndex, context, syncBits);
-                        iterationStageIndex += 1;
+                    int iteration_stage_index = stage_index;
+                    for (int color_index = 0; color_index < active_color_count; ++color_index) {
+                        sync_bits = (graph_sync_index << 16) | iteration_stage_index;
+                        ASSERT(stages[iteration_stage_index].type == STAGE_RESTITUTION);
+                        execute_main_stage(stages + iteration_stage_index, context, sync_bits);
+                        iteration_stage_index += 1;
                     }
-                    graphSyncIndex += 1;
+                    graph_sync_index += 1;
                 }
                 profile.restitution += get_milliseconds_and_reset(&ticks);
             }
-            stageIndex += activeColorCount;
+            stage_index += active_color_count;
             // impulses stored
             store_impulses_overflow(context);
-            syncBits = (convexSyncIndex << 16) | stageIndex;
-            ASSERT(stages[stageIndex].type == STAGE_STORE_WIDE_IMPULSES);
-            execute_main_stage(stages + stageIndex, context, syncBits);
-            stageIndex += 1;
-            syncBits = (meshSyncIndex << 16) | stageIndex;
-            ASSERT(stages[stageIndex].type == STAGE_STORE_IMPULSES);
-            execute_main_stage(stages + stageIndex, context, syncBits);
-            stageIndex += 1;
-            profile.storeImpulses += get_milliseconds_and_reset(&ticks);
-            atomic.store(&context.atomicSyncBits.value, UINT_MAX);   // (the workers: done)
-            ASSERT(stageIndex == context.stageCount);
+            sync_bits = (convex_sync_index << 16) | stage_index;
+            ASSERT(stages[stage_index].type == STAGE_STORE_WIDE_IMPULSES);
+            execute_main_stage(stages + stage_index, context, sync_bits);
+            stage_index += 1;
+            sync_bits = (mesh_sync_index << 16) | stage_index;
+            ASSERT(stages[stage_index].type == STAGE_STORE_IMPULSES);
+            execute_main_stage(stages + stage_index, context, sync_bits);
+            stage_index += 1;
+            profile.store_impulses += get_milliseconds_and_reset(&ticks);
+            atomic.store(&context.atomic_sync_bits.value, UINT_MAX);   // (the workers: done)
+            ASSERT(stage_index == context.stage_count);
             return;
         }
         // a worker: spin until the sync bits change (wasted time, but graph
         // coloring needs it; todo, Box3D's: a better spinner), then the stage
-        uint32_t lastSyncBits = 0;
+        uint32_t last_sync_bits = 0;
         while (true) {
-            uint32_t syncBits;
-            int spinCount = 0;
-            while ((syncBits = atomic.load(&context.atomicSyncBits.value)) == lastSyncBits) {
-                if (spinCount > 5) {
+            uint32_t sync_bits;
+            int spin_count = 0;
+            while ((sync_bits = atomic.load(&context.atomic_sync_bits.value)) == last_sync_bits) {
+                if (spin_count > 5) {
                     yield();
-                    spinCount = 0;
+                    spin_count = 0;
                 } else {
                     cpu_pause();
                     cpu_pause();
-                    spinCount += 1;
+                    spin_count += 1;
                 }
             }
-            if (syncBits == UINT_MAX) break;     // (done)
-            int stageIndex = syncBits & 0xFFFF;
-            ASSERT(stageIndex < context.stageCount);
-            int syncIndex = (syncBits >> 16) & 0xFFFF;
-            ASSERT(syncIndex > 0);
-            int previousSyncIndex = syncIndex - 1;
-            execute_stage(stages + stageIndex, context, previousSyncIndex, syncIndex, workerIndex);
-            lastSyncBits = syncBits;
+            if (sync_bits == UINT_MAX) break;     // (done)
+            int stage_index = sync_bits & 0xFFFF;
+            ASSERT(stage_index < context.stage_count);
+            int sync_index = (sync_bits >> 16) & 0xFFFF;
+            ASSERT(sync_index > 0);
+            int previous_sync_index = sync_index - 1;
+            execute_stage(stages + stage_index, context, previous_sync_index, sync_index, worker_index);
+            last_sync_bits = sync_bits;
         }
     }
 
     // Bullets' continuous collision (a thread.BlockFn), after the
     // other bodies are final.
-    void bullet_body_task(int startIndex, int endIndex, int workerIndex, void *context) {
-        StepContext *stepContext = (StepContext *)context;
-        TaskContext *taskContext = array_get(stepContext.world.taskContexts, workerIndex);
-        ASSERT(startIndex <= endIndex);
-        for (int i = startIndex; i < endIndex; ++i) {
-            int simIndex = stepContext.bulletBodies[i];
-            solve_continuous(stepContext.world, simIndex, taskContext, stepContext.dt);
+    void bullet_body_task(int start_index, int end_index, int worker_index, void *context) {
+        StepContext *step_context = (StepContext *)context;
+        TaskContext *task_context = array_get(step_context.world.task_contexts, worker_index);
+        ASSERT(start_index <= end_index);
+        for (int i = start_index; i < end_index; ++i) {
+            int sim_index = step_context.bullet_bodies[i];
+            solve_continuous(step_context.world, sim_index, task_context, step_context.dt);
         }
     }
 
@@ -1263,587 +1263,587 @@ static {
 
 // The solve set up (graph coloring): the step's blocks and stages, the
 // tasks added (an island split, the solver tasks). false: no awake body.
-bool begin_solve(WorldData *world, StepContext *stepContext) {
-    int simdShift = world.simdWidth == 8 ? 3 : 2;
-    world.stepIndex += 1;                    // (only steps that move the simulation)
-    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
-    int awakeBodyCount = awakeSet.bodySims.count;
-    if (awakeBodyCount == 0) return false;
-    stepContext.awakeBodyCount = awakeBodyCount;
-    uint64_t setupTicks = get_ticks();
+bool begin_solve(WorldData *world, StepContext *step_context) {
+    int simd_shift = world.simd_width == 8 ? 3 : 2;
+    world.step_index += 1;                    // (only steps that move the simulation)
+    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+    int awake_body_count = awake_set.body_sims.count;
+    if (awake_body_count == 0) return false;
+    step_context.awake_body_count = awake_body_count;
+    uint64_t setup_ticks = get_ticks();
     // fast bodies' buffer (continuous collision)
-    atomic.store(&stepContext.bulletBodyCount.value, 0);
-    stepContext.bulletBodies = world.stack.push(awakeBodyCount * sizeof(int), "bullet bodies");
-    ConstraintGraph *graph = &world.constraintGraph;
+    atomic.store(&step_context.bullet_body_count.value, 0);
+    step_context.bullet_bodies = world.stack.push(awake_body_count * sizeof(int), "bullet bodies");
+    ConstraintGraph *graph = &world.constraint_graph;
     GraphColor *colors = graph.colors;
-    stepContext.sims = awakeSet.bodySims.data;
-    stepContext.staticSims = get_solver_set(world, STATIC_SET).bodySims.data;
-    stepContext.states = awakeSet.bodyStates.data;
+    step_context.sims = awake_set.body_sims.data;
+    step_context.static_sims = get_solver_set(world, STATIC_SET).body_sims.data;
+    step_context.states = awake_set.body_states.data;
     // the colors in use
-    int activeColorCount = 0;
+    int active_color_count = 0;
     for (int i = 0; i < GRAPH_COLOR_COUNT - 1; ++i) {
-        int perColorContactCount = colors[i].convexContacts.count + colors[i].contacts.count;
-        int perColorJointCount = colors[i].jointSims.count;
-        int occupancyCount = perColorContactCount + perColorJointCount;
-        activeColorCount += occupancyCount > 0 ? 1 : 0;
+        int per_color_contact_count = colors[i].convex_contacts.count + colors[i].contacts.count;
+        int per_color_joint_count = colors[i].joint_sims.count;
+        int occupancy_count = per_color_contact_count + per_color_joint_count;
+        active_color_count += occupancy_count > 0 ? 1 : 0;
     }
-    array_resize(world.bodyMoveEvents, awakeBodyCount);   // (for the move events)
-    int workerCount = world.workerCount;
-    const int maxBlockCount = 4 * workerCount;              // (4 blocks a worker: work stealing)
+    array_resize(world.body_move_events, awake_body_count);   // (for the move events)
+    int worker_count = world.worker_count;
+    const int max_block_count = 4 * worker_count;              // (4 blocks a worker: work stealing)
     // body blocks: over the bodies themselves (integration, transforms)
-    int minBodiesPerBlock = 32;
-    BlockDim bodyDim = compute_block_count(awakeBodyCount, minBodiesPerBlock, maxBlockCount);
-    const int minContactsPerBlock = 4;
-    const int minJointsPerBlock = 4;
+    int min_bodies_per_block = 32;
+    BlockDim body_dim = compute_block_count(awake_body_count, min_bodies_per_block, max_block_count);
+    const int min_contacts_per_block = 4;
+    const int min_joints_per_block = 4;
     // each active color's blocks: convex contacts, mesh contacts, joints
-    int activeColorIndices[GRAPH_COLOR_COUNT];
-    int colorWideContactCounts[GRAPH_COLOR_COUNT];
-    int colorMeshContactCounts[GRAPH_COLOR_COUNT];
-    int colorMeshGroupCounts[GRAPH_COLOR_COUNT];
-    int colorJointCounts[GRAPH_COLOR_COUNT];
-    BlockDim graphWideContactDims[GRAPH_COLOR_COUNT];
-    BlockDim graphMeshContactDims[GRAPH_COLOR_COUNT];
-    BlockDim graphJointDims[GRAPH_COLOR_COUNT];
-    int graphBlockCount = 0;
-    int wideContactCount = 0, meshContactCount = 0, meshGroupCount = 0, jointCount = 0;
+    int active_color_indices[GRAPH_COLOR_COUNT];
+    int color_wide_contact_counts[GRAPH_COLOR_COUNT];
+    int color_mesh_contact_counts[GRAPH_COLOR_COUNT];
+    int color_mesh_group_counts[GRAPH_COLOR_COUNT];
+    int color_joint_counts[GRAPH_COLOR_COUNT];
+    BlockDim graph_wide_contact_dims[GRAPH_COLOR_COUNT];
+    BlockDim graph_mesh_contact_dims[GRAPH_COLOR_COUNT];
+    BlockDim graph_joint_dims[GRAPH_COLOR_COUNT];
+    int graph_block_count = 0;
+    int wide_contact_count = 0, mesh_contact_count = 0, mesh_group_count = 0, joint_count = 0;
     int active = 0;                          // (the active color's index)
     for (int i = 0; i < GRAPH_COLOR_COUNT - 1; ++i) {
         GraphColor *color = &colors[i];
-        int colorConvexContactCount = color.convexContacts.count;
-        int colorMeshContactCount = color.contacts.count;
-        int colorJointCount = color.jointSims.count;
-        if (colorConvexContactCount + colorMeshContactCount + colorJointCount == 0) continue;
-        activeColorIndices[active] = i;
+        int color_convex_contact_count = color.convex_contacts.count;
+        int color_mesh_contact_count = color.contacts.count;
+        int color_joint_count = color.joint_sims.count;
+        if (color_convex_contact_count + color_mesh_contact_count + color_joint_count == 0) continue;
+        active_color_indices[active] = i;
         // wide constraints: the count rounded up to whole SIMD widths
-        int colorWideConstraintCount = colorConvexContactCount > 0 ? ((colorConvexContactCount - 1) >> simdShift) + 1 : 0;
-        wideContactCount += colorWideConstraintCount;
-        colorWideContactCounts[active] = colorWideConstraintCount;
-        colorMeshContactCounts[active] = colorMeshContactCount;
-        meshContactCount += colorMeshContactCount;
-        int colorMeshGroupCount = colorMeshContactCount > 0 ? ((colorMeshContactCount - 1) >> simdShift) + 1 : 0;
-        colorMeshGroupCounts[active] = colorMeshGroupCount;
-        meshGroupCount += colorMeshGroupCount;
-        colorJointCounts[active] = colorJointCount;
-        jointCount += colorJointCount;
-        graphWideContactDims[active] = compute_block_count(colorWideConstraintCount, minContactsPerBlock, maxBlockCount);
-        graphMeshContactDims[active] = compute_block_count(colorMeshGroupCount, minContactsPerBlock, maxBlockCount);
-        graphJointDims[active] = compute_block_count(colorJointCount, minJointsPerBlock, maxBlockCount);
-        graphBlockCount += graphWideContactDims[active].count + graphMeshContactDims[active].count +
-                           graphJointDims[active].count;
+        int color_wide_constraint_count = color_convex_contact_count > 0 ? ((color_convex_contact_count - 1) >> simd_shift) + 1 : 0;
+        wide_contact_count += color_wide_constraint_count;
+        color_wide_contact_counts[active] = color_wide_constraint_count;
+        color_mesh_contact_counts[active] = color_mesh_contact_count;
+        mesh_contact_count += color_mesh_contact_count;
+        int color_mesh_group_count = color_mesh_contact_count > 0 ? ((color_mesh_contact_count - 1) >> simd_shift) + 1 : 0;
+        color_mesh_group_counts[active] = color_mesh_group_count;
+        mesh_group_count += color_mesh_group_count;
+        color_joint_counts[active] = color_joint_count;
+        joint_count += color_joint_count;
+        graph_wide_contact_dims[active] = compute_block_count(color_wide_constraint_count, min_contacts_per_block, max_block_count);
+        graph_mesh_contact_dims[active] = compute_block_count(color_mesh_group_count, min_contacts_per_block, max_block_count);
+        graph_joint_dims[active] = compute_block_count(color_joint_count, min_joints_per_block, max_block_count);
+        graph_block_count += graph_wide_contact_dims[active].count + graph_mesh_contact_dims[active].count +
+                           graph_joint_dims[active].count;
         active += 1;
     }
-    activeColorCount = active;
+    active_color_count = active;
     // prepare and store: one flat parallel-for over all the wide constraints,
     // in even blocks (a block finds its colors through the spans: it needn't
     // keep to one)
-    BlockDim convexPrepareDim = compute_block_count(wideContactCount, minContactsPerBlock, maxBlockCount);
-    BlockDim meshPrepareDim = compute_block_count(meshGroupCount, minContactsPerBlock, maxBlockCount);
-    BlockDim jointPrepareDim = compute_block_count(jointCount, minJointsPerBlock, maxBlockCount);
-    int wideContactByteCount = get_wide_contact_constraint_byte_count(world.simdWidth);
-    void *wideConstraints = world.stack.push(wideContactCount * wideContactByteCount, "wide contacts");
-    int *meshLaneOrder = world.stack.push(meshContactCount * sizeof(int), "mesh lane order");
-    int *meshManifoldStarts = world.stack.push((meshGroupCount + 1) * sizeof(int), "mesh manifold starts");
+    BlockDim convex_prepare_dim = compute_block_count(wide_contact_count, min_contacts_per_block, max_block_count);
+    BlockDim mesh_prepare_dim = compute_block_count(mesh_group_count, min_contacts_per_block, max_block_count);
+    BlockDim joint_prepare_dim = compute_block_count(joint_count, min_joints_per_block, max_block_count);
+    int wide_contact_byte_count = get_wide_contact_constraint_byte_count(world.simd_width);
+    void *wide_constraints = world.stack.push(wide_contact_count * wide_contact_byte_count, "wide contacts");
+    int *mesh_lane_order = world.stack.push(mesh_contact_count * sizeof(int), "mesh lane order");
+    int *mesh_manifold_starts = world.stack.push((mesh_group_count + 1) * sizeof(int), "mesh manifold starts");
     // mesh contacts sorted by their manifold count (those with more solved
     // together: SIMD lanes fuller, less ragged)
-    int meshSlotCount = 0;
+    int mesh_slot_count = 0;
     {
-        int maxManifoldCount = 0;
-        for (int i = 0; i < activeColorCount; ++i) {
-            GraphColor *color = &colors[activeColorIndices[i]];
+        int max_manifold_count = 0;
+        for (int i = 0; i < active_color_count; ++i) {
+            GraphColor *color = &colors[active_color_indices[i]];
             const ContactSpec *specs = color.contacts.data;
-            int colorContactCount = colorMeshContactCounts[i];
-            for (int j = 0; j < colorContactCount; ++j) maxManifoldCount = math.max(maxManifoldCount, specs[j].manifoldCount);
+            int color_contact_count = color_mesh_contact_counts[i];
+            for (int j = 0; j < color_contact_count; ++j) max_manifold_count = math.max(max_manifold_count, specs[j].manifold_count);
         }
-        int *bucketStarts = world.stack.push((maxManifoldCount + 1) * sizeof(int), "mesh buckets");
-        int orderBase = 0, groupBase = 0;
-        for (int i = 0; i < activeColorCount; ++i) {
-            GraphColor *color = &colors[activeColorIndices[i]];
-            int colorContactCount = colorMeshContactCounts[i];
-            if (colorContactCount == 0) continue;
+        int *bucket_starts = world.stack.push((max_manifold_count + 1) * sizeof(int), "mesh buckets");
+        int order_base = 0, group_base = 0;
+        for (int i = 0; i < active_color_count; ++i) {
+            GraphColor *color = &colors[active_color_indices[i]];
+            int color_contact_count = color_mesh_contact_counts[i];
+            if (color_contact_count == 0) continue;
             const ContactSpec *specs = color.contacts.data;
-            int *order = meshLaneOrder + orderBase;
-            for (int k = 0; k <= maxManifoldCount; ++k) bucketStarts[k] = 0;
-            for (int j = 0; j < colorContactCount; ++j) bucketStarts[specs[j].manifoldCount] += 1;
+            int *order = mesh_lane_order + order_base;
+            for (int k = 0; k <= max_manifold_count; ++k) bucket_starts[k] = 0;
+            for (int j = 0; j < color_contact_count; ++j) bucket_starts[specs[j].manifold_count] += 1;
             int start = 0;
-            for (int k = maxManifoldCount; k >= 0; --k) {
-                int count = bucketStarts[k];
-                bucketStarts[k] = start;
+            for (int k = max_manifold_count; k >= 0; --k) {
+                int count = bucket_starts[k];
+                bucket_starts[k] = start;
                 start += count;
             }
-            for (int j = 0; j < colorContactCount; ++j) order[bucketStarts[specs[j].manifoldCount]++] = j;
-            int colorMeshGroupCount = colorMeshGroupCounts[i];
-            for (int g = 0; g < colorMeshGroupCount; ++g) {
-                int slotCount = specs[order[g << simdShift]].manifoldCount;
-                meshManifoldStarts[groupBase + g] = meshSlotCount;
-                meshSlotCount += slotCount;
+            for (int j = 0; j < color_contact_count; ++j) order[bucket_starts[specs[j].manifold_count]++] = j;
+            int color_mesh_group_count = color_mesh_group_counts[i];
+            for (int g = 0; g < color_mesh_group_count; ++g) {
+                int slot_count = specs[order[g << simd_shift]].manifold_count;
+                mesh_manifold_starts[group_base + g] = mesh_slot_count;
+                mesh_slot_count += slot_count;
             }
-            orderBase += colorContactCount;
-            groupBase += colorMeshGroupCount;
+            order_base += color_contact_count;
+            group_base += color_mesh_group_count;
         }
-        ASSERT(orderBase == meshContactCount);
-        ASSERT(groupBase == meshGroupCount);
-        meshManifoldStarts[meshGroupCount] = meshSlotCount;
-        world.stack.pop(bucketStarts);
+        ASSERT(order_base == mesh_contact_count);
+        ASSERT(group_base == mesh_group_count);
+        mesh_manifold_starts[mesh_group_count] = mesh_slot_count;
+        world.stack.pop(bucket_starts);
     }
-    int wideMeshConstraintByteCount = get_wide_mesh_constraint_byte_count(world.simdWidth);
-    int wideMeshManifoldByteCount = get_wide_mesh_manifold_byte_count(world.simdWidth);
-    void *wideMeshConstraints = world.stack.push(meshGroupCount * wideMeshConstraintByteCount +
-                                                               meshSlotCount * wideMeshManifoldByteCount, "wide mesh constraints");
+    int wide_mesh_constraint_byte_count = get_wide_mesh_constraint_byte_count(world.simd_width);
+    int wide_mesh_manifold_byte_count = get_wide_mesh_manifold_byte_count(world.simd_width);
+    void *wide_mesh_constraints = world.stack.push(mesh_group_count * wide_mesh_constraint_byte_count +
+                                                               mesh_slot_count * wide_mesh_manifold_byte_count, "wide mesh constraints");
     GraphColor *overflow = &colors[OVERFLOW_INDEX];
-    int overflowCount = overflow.contacts.count;
-    int overflowManifoldCount = 0;
-    for (int i = 0; i < overflowCount; ++i) {
-        overflow.contacts.data[i].manifoldStart = overflowManifoldCount;
-        overflowManifoldCount += overflow.contacts.data[i].manifoldCount;
+    int overflow_count = overflow.contacts.count;
+    int overflow_manifold_count = 0;
+    for (int i = 0; i < overflow_count; ++i) {
+        overflow.contacts.data[i].manifold_start = overflow_manifold_count;
+        overflow_manifold_count += overflow.contacts.data[i].manifold_count;
     }
-    overflow.contactConstraints = world.stack.push(overflowCount * sizeof(ContactConstraint), "overflow contacts");
-    overflow.manifoldConstraints =
-        world.stack.push(overflowManifoldCount * sizeof(ManifoldConstraint), "overflow manifolds");
+    overflow.contact_constraints = world.stack.push(overflow_count * sizeof(ContactConstraint), "overflow contacts");
+    overflow.manifold_constraints =
+        world.stack.push(overflow_manifold_count * sizeof(ManifoldConstraint), "overflow manifolds");
     // the spans for the flat prepare / store (one an active color, and an
     // end at the totals), the wide constraint buffer cut across the colors
-    WidePrepareSpan *widePrepareSpans = stepContext.widePrepareSpans;
-    MeshPrepareSpan *meshPrepareSpans = stepContext.meshPrepareSpans;
-    JointPrepareSpan *jointPrepareSpans = stepContext.jointPrepareSpans;
+    WidePrepareSpan *wide_prepare_spans = step_context.wide_prepare_spans;
+    MeshPrepareSpan *mesh_prepare_spans = step_context.mesh_prepare_spans;
+    JointPrepareSpan *joint_prepare_spans = step_context.joint_prepare_spans;
     {
-        int wideBase = 0, contactBase = 0, meshGroupBase = 0, jointBase = 0;
-        for (int i = 0; i < activeColorCount; ++i) {
-            int j = activeColorIndices[i];
+        int wide_base = 0, contact_base = 0, mesh_group_base = 0, joint_base = 0;
+        for (int i = 0; i < active_color_count; ++i) {
+            int j = active_color_indices[i];
             GraphColor *color = &colors[j];
-            int colorConvexContactCount = color.convexContacts.count;
-            widePrepareSpans[i].start = wideBase;
-            widePrepareSpans[i].count = colorConvexContactCount;
-            widePrepareSpans[i].contacts = color.convexContacts.data;
-            if (colorConvexContactCount == 0) {
-                color.wideConstraints = NULL;
-                color.wideConstraintCount = 0;
+            int color_convex_contact_count = color.convex_contacts.count;
+            wide_prepare_spans[i].start = wide_base;
+            wide_prepare_spans[i].count = color_convex_contact_count;
+            wide_prepare_spans[i].contacts = color.convex_contacts.data;
+            if (color_convex_contact_count == 0) {
+                color.wide_constraints = NULL;
+                color.wide_constraint_count = 0;
             } else {
-                color.wideConstraints = ((uint8_t *)wideConstraints + wideBase * wideContactByteCount);
-                int colorContactCountW = ((colorConvexContactCount - 1) >> simdShift) + 1;
-                color.wideConstraintCount = colorContactCountW;
-                wideBase += colorContactCountW;
+                color.wide_constraints = ((uint8_t *)wide_constraints + wide_base * wide_contact_byte_count);
+                int color_contact_count_w = ((color_convex_contact_count - 1) >> simd_shift) + 1;
+                color.wide_constraint_count = color_contact_count_w;
+                wide_base += color_contact_count_w;
             }
-            int colorContactCount = color.contacts.count;
-            meshPrepareSpans[i].start = meshGroupBase;
-            meshPrepareSpans[i].count = colorContactCount;
-            meshPrepareSpans[i].contacts = color.contacts.data;
-            meshPrepareSpans[i].order = meshLaneOrder + contactBase;
-            if (colorContactCount == 0) {
-                color.wideMeshConstraints = NULL;
-                color.wideMeshManifoldStarts = NULL;
-                color.wideMeshConstraintCount = 0;
+            int color_contact_count = color.contacts.count;
+            mesh_prepare_spans[i].start = mesh_group_base;
+            mesh_prepare_spans[i].count = color_contact_count;
+            mesh_prepare_spans[i].contacts = color.contacts.data;
+            mesh_prepare_spans[i].order = mesh_lane_order + contact_base;
+            if (color_contact_count == 0) {
+                color.wide_mesh_constraints = NULL;
+                color.wide_mesh_manifold_starts = NULL;
+                color.wide_mesh_constraint_count = 0;
             } else {
-                int colorMeshGroupCount = colorMeshGroupCounts[i];
-                color.wideMeshConstraints = (uint8_t *)wideMeshConstraints + meshGroupBase * wideMeshConstraintByteCount +
-                                            meshManifoldStarts[meshGroupBase] * wideMeshManifoldByteCount;
-                color.wideMeshManifoldStarts = meshManifoldStarts + meshGroupBase;
-                color.wideMeshConstraintCount = colorMeshGroupCount;
-                meshGroupBase += colorMeshGroupCount;
-                contactBase += colorContactCount;
+                int color_mesh_group_count = color_mesh_group_counts[i];
+                color.wide_mesh_constraints = (uint8_t *)wide_mesh_constraints + mesh_group_base * wide_mesh_constraint_byte_count +
+                                            mesh_manifold_starts[mesh_group_base] * wide_mesh_manifold_byte_count;
+                color.wide_mesh_manifold_starts = mesh_manifold_starts + mesh_group_base;
+                color.wide_mesh_constraint_count = color_mesh_group_count;
+                mesh_group_base += color_mesh_group_count;
+                contact_base += color_contact_count;
             }
-            jointPrepareSpans[i].start = jointBase;
-            jointPrepareSpans[i].count = color.jointSims.count;
-            jointPrepareSpans[i].joints = color.jointSims.data;
-            jointBase += color.jointSims.count;
+            joint_prepare_spans[i].start = joint_base;
+            joint_prepare_spans[i].count = color.joint_sims.count;
+            joint_prepare_spans[i].joints = color.joint_sims.data;
+            joint_base += color.joint_sims.count;
         }
         // the ends
-        widePrepareSpans[activeColorCount].start = wideContactCount;
-        widePrepareSpans[activeColorCount].count = 0;
-        widePrepareSpans[activeColorCount].contacts = NULL;
-        ASSERT(wideBase == wideContactCount);
-        meshPrepareSpans[activeColorCount].start = meshGroupCount;
-        meshPrepareSpans[activeColorCount].count = 0;
-        meshPrepareSpans[activeColorCount].contacts = NULL;
-        meshPrepareSpans[activeColorCount].order = NULL;
-        ASSERT(contactBase == meshContactCount);
-        ASSERT(meshGroupBase == meshGroupCount);
-        jointPrepareSpans[activeColorCount].start = jointCount;
-        jointPrepareSpans[activeColorCount].count = 0;
-        jointPrepareSpans[activeColorCount].joints = NULL;
-        ASSERT(jointBase == jointCount);
+        wide_prepare_spans[active_color_count].start = wide_contact_count;
+        wide_prepare_spans[active_color_count].count = 0;
+        wide_prepare_spans[active_color_count].contacts = NULL;
+        ASSERT(wide_base == wide_contact_count);
+        mesh_prepare_spans[active_color_count].start = mesh_group_count;
+        mesh_prepare_spans[active_color_count].count = 0;
+        mesh_prepare_spans[active_color_count].contacts = NULL;
+        mesh_prepare_spans[active_color_count].order = NULL;
+        ASSERT(contact_base == mesh_contact_count);
+        ASSERT(mesh_group_base == mesh_group_count);
+        joint_prepare_spans[active_color_count].start = joint_count;
+        joint_prepare_spans[active_color_count].count = 0;
+        joint_prepare_spans[active_color_count].joints = NULL;
+        ASSERT(joint_base == joint_count);
     }
     // the stages: prepare joints, prepare wide contacts, prepare contacts,
     // integrate velocities, warm start (a color each), solve, integrate
     // positions, relax, restitution, store wide impulses, store impulses
-    int stageCount = 0;
-    stageCount += 1;
-    stageCount += 1;
-    stageCount += 1;
-    stageCount += 1;
-    stageCount += activeColorCount;
-    stageCount += ITERATIONS * activeColorCount;
-    stageCount += 1;
-    stageCount += RELAX_ITERATIONS * activeColorCount;
-    stageCount += activeColorCount;
-    stageCount += 1;
-    stageCount += 1;
-    SolverStage *stages = world.stack.push(stageCount * sizeof(SolverStage), "stages");
-    SyncBlock *bodyBlocks = world.stack.push(bodyDim.count * sizeof(SyncBlock), "body blocks");
-    SyncBlock *convexBlocks = world.stack.push(convexPrepareDim.count * sizeof(SyncBlock), "convex blocks");
-    SyncBlock *meshBlocks = world.stack.push(meshPrepareDim.count * sizeof(SyncBlock), "mesh blocks");
-    SyncBlock *jointBlocks = world.stack.push(jointPrepareDim.count * sizeof(SyncBlock), "joint blocks");
-    SyncBlock *graphBlocks = world.stack.push(graphBlockCount * sizeof(SyncBlock), "graph blocks");
-    init_blocks(bodyBlocks, bodyDim, awakeBodyCount, BODY_BLOCK, UINT8_MAX);
+    int stage_count = 0;
+    stage_count += 1;
+    stage_count += 1;
+    stage_count += 1;
+    stage_count += 1;
+    stage_count += active_color_count;
+    stage_count += ITERATIONS * active_color_count;
+    stage_count += 1;
+    stage_count += RELAX_ITERATIONS * active_color_count;
+    stage_count += active_color_count;
+    stage_count += 1;
+    stage_count += 1;
+    SolverStage *stages = world.stack.push(stage_count * sizeof(SolverStage), "stages");
+    SyncBlock *body_blocks = world.stack.push(body_dim.count * sizeof(SyncBlock), "body blocks");
+    SyncBlock *convex_blocks = world.stack.push(convex_prepare_dim.count * sizeof(SyncBlock), "convex blocks");
+    SyncBlock *mesh_blocks = world.stack.push(mesh_prepare_dim.count * sizeof(SyncBlock), "mesh blocks");
+    SyncBlock *joint_blocks = world.stack.push(joint_prepare_dim.count * sizeof(SyncBlock), "joint blocks");
+    SyncBlock *graph_blocks = world.stack.push(graph_block_count * sizeof(SyncBlock), "graph blocks");
+    init_blocks(body_blocks, body_dim, awake_body_count, BODY_BLOCK, UINT8_MAX);
     // prepare: one flat parallel-for over all the constraints (the task maps
     // the flat slots back to each color's arrays through the spans)
-    init_blocks(convexBlocks, convexPrepareDim, wideContactCount, WIDE_CONTACT_BLOCK, UINT8_MAX);
-    init_blocks(meshBlocks, meshPrepareDim, meshGroupCount, CONTACT_BLOCK, UINT8_MAX);
-    init_blocks(jointBlocks, jointPrepareDim, jointCount, JOINT_BLOCK, UINT8_MAX);
+    init_blocks(convex_blocks, convex_prepare_dim, wide_contact_count, WIDE_CONTACT_BLOCK, UINT8_MAX);
+    init_blocks(mesh_blocks, mesh_prepare_dim, mesh_group_count, CONTACT_BLOCK, UINT8_MAX);
+    init_blocks(joint_blocks, joint_prepare_dim, joint_count, JOINT_BLOCK, UINT8_MAX);
     // the graph's blocks: each color's joint blocks, then its contact blocks
-    SyncBlock *graphColorBlocks[GRAPH_COLOR_COUNT] = {0};
-    SyncBlock *baseGraphBlock = graphBlocks;
-    int graphBlockCounts[GRAPH_COLOR_COUNT] = {0};
-    for (int i = 0; i < activeColorCount; ++i) {
-        graphColorBlocks[i] = baseGraphBlock;
-        uint8_t colorIndex = (uint8_t)activeColorIndices[i];
-        init_blocks(baseGraphBlock, graphJointDims[i], colorJointCounts[i], GRAPH_JOINT_BLOCK, colorIndex);
-        baseGraphBlock += graphJointDims[i].count;
-        init_blocks(baseGraphBlock, graphWideContactDims[i], colorWideContactCounts[i], GRAPH_WIDE_CONTACT_BLOCK, colorIndex);
-        baseGraphBlock += graphWideContactDims[i].count;
-        init_blocks(baseGraphBlock, graphMeshContactDims[i], colorMeshGroupCounts[i], GRAPH_CONTACT_BLOCK, colorIndex);
-        baseGraphBlock += graphMeshContactDims[i].count;
-        graphBlockCounts[i] = graphJointDims[i].count + graphWideContactDims[i].count + graphMeshContactDims[i].count;
+    SyncBlock *graph_color_blocks[GRAPH_COLOR_COUNT] = {0};
+    SyncBlock *base_graph_block = graph_blocks;
+    int graph_block_counts[GRAPH_COLOR_COUNT] = {0};
+    for (int i = 0; i < active_color_count; ++i) {
+        graph_color_blocks[i] = base_graph_block;
+        uint8_t color_index = (uint8_t)active_color_indices[i];
+        init_blocks(base_graph_block, graph_joint_dims[i], color_joint_counts[i], GRAPH_JOINT_BLOCK, color_index);
+        base_graph_block += graph_joint_dims[i].count;
+        init_blocks(base_graph_block, graph_wide_contact_dims[i], color_wide_contact_counts[i], GRAPH_WIDE_CONTACT_BLOCK, color_index);
+        base_graph_block += graph_wide_contact_dims[i].count;
+        init_blocks(base_graph_block, graph_mesh_contact_dims[i], color_mesh_group_counts[i], GRAPH_CONTACT_BLOCK, color_index);
+        base_graph_block += graph_mesh_contact_dims[i].count;
+        graph_block_counts[i] = graph_joint_dims[i].count + graph_wide_contact_dims[i].count + graph_mesh_contact_dims[i].count;
     }
-    ASSERT((ptrdiff_t)(baseGraphBlock - graphBlocks) == graphBlockCount);
+    ASSERT((ptrdiff_t)(base_graph_block - graph_blocks) == graph_block_count);
     SolverStage *stage = stages;
-    stage = init_stage(stage, STAGE_PREPARE_JOINTS, jointBlocks, jointPrepareDim.count, UINT8_MAX);
-    stage = init_stage(stage, STAGE_PREPARE_WIDE_CONTACTS, convexBlocks, convexPrepareDim.count, UINT8_MAX);
-    stage = init_stage(stage, STAGE_PREPARE_CONTACTS, meshBlocks, meshPrepareDim.count, UINT8_MAX);
-    stage = init_stage(stage, STAGE_INTEGRATE_VELOCITIES, bodyBlocks, bodyDim.count, UINT8_MAX);
-    stage = init_color_stages(stage, STAGE_WARM_START, 1, activeColorCount, graphColorBlocks, graphBlockCounts,
-                              activeColorIndices);
-    stage = init_color_stages(stage, STAGE_SOLVE, ITERATIONS, activeColorCount, graphColorBlocks, graphBlockCounts,
-                              activeColorIndices);
-    stage = init_stage(stage, STAGE_INTEGRATE_POSITIONS, bodyBlocks, bodyDim.count, UINT8_MAX);
-    stage = init_color_stages(stage, STAGE_RELAX, RELAX_ITERATIONS, activeColorCount, graphColorBlocks, graphBlockCounts,
-                              activeColorIndices);
-    stage = init_color_stages(stage, STAGE_RESTITUTION, 1, activeColorCount, graphColorBlocks, graphBlockCounts,
-                              activeColorIndices);
-    stage = init_stage(stage, STAGE_STORE_WIDE_IMPULSES, convexBlocks, convexPrepareDim.count, UINT8_MAX);
-    stage = init_stage(stage, STAGE_STORE_IMPULSES, meshBlocks, meshPrepareDim.count, UINT8_MAX);
-    ASSERT((int)(stage - stages) == stageCount);
-    ASSERT(workerCount <= MAX_WORKERS);
-    stepContext.graph = graph;
-    stepContext.activeColorCount = activeColorCount;
-    stepContext.workerCount = workerCount;
-    stepContext.stageCount = stageCount;
-    stepContext.stages = stages;
-    stepContext.bodyBlocks = bodyBlocks;
-    stepContext.convexBlocks = convexBlocks;
-    stepContext.meshBlocks = meshBlocks;
-    stepContext.jointBlocks = jointBlocks;
-    stepContext.graphBlocks = graphBlocks;
-    stepContext.wideConstraints = wideConstraints;
-    stepContext.wideContactCount = wideContactCount;
-    stepContext.wideMeshConstraints = wideMeshConstraints;
-    stepContext.wideMeshManifoldStarts = meshManifoldStarts;
-    stepContext.meshLaneOrder = meshLaneOrder;
-    stepContext.orchestratorIndex = NULL_INDEX;
-    atomic.store(&stepContext.atomicSyncBits.value, 0);
-    atomic.store(&stepContext.orchestratorClaimed.value, 0);
-    world.profile.solverSetup = get_milliseconds_and_reset(&setupTicks);
-    stepContext.constraintTicks = get_ticks();
-    int jointIdCapacity = world.jointIdPool.capacity();
-    int contactIdCapacity = world.contactIdPool.capacity();
-    for (int i = 0; i < workerCount; ++i) {
-        TaskContext *taskContext = array_get(world.taskContexts, i);
-        taskContext.jointStateBitSet.resize(jointIdCapacity);
-        taskContext.hitEventBitSet.resize(contactIdCapacity);
-        taskContext.hasHitEvents = false;
+    stage = init_stage(stage, STAGE_PREPARE_JOINTS, joint_blocks, joint_prepare_dim.count, UINT8_MAX);
+    stage = init_stage(stage, STAGE_PREPARE_WIDE_CONTACTS, convex_blocks, convex_prepare_dim.count, UINT8_MAX);
+    stage = init_stage(stage, STAGE_PREPARE_CONTACTS, mesh_blocks, mesh_prepare_dim.count, UINT8_MAX);
+    stage = init_stage(stage, STAGE_INTEGRATE_VELOCITIES, body_blocks, body_dim.count, UINT8_MAX);
+    stage = init_color_stages(stage, STAGE_WARM_START, 1, active_color_count, graph_color_blocks, graph_block_counts,
+                              active_color_indices);
+    stage = init_color_stages(stage, STAGE_SOLVE, ITERATIONS, active_color_count, graph_color_blocks, graph_block_counts,
+                              active_color_indices);
+    stage = init_stage(stage, STAGE_INTEGRATE_POSITIONS, body_blocks, body_dim.count, UINT8_MAX);
+    stage = init_color_stages(stage, STAGE_RELAX, RELAX_ITERATIONS, active_color_count, graph_color_blocks, graph_block_counts,
+                              active_color_indices);
+    stage = init_color_stages(stage, STAGE_RESTITUTION, 1, active_color_count, graph_color_blocks, graph_block_counts,
+                              active_color_indices);
+    stage = init_stage(stage, STAGE_STORE_WIDE_IMPULSES, convex_blocks, convex_prepare_dim.count, UINT8_MAX);
+    stage = init_stage(stage, STAGE_STORE_IMPULSES, mesh_blocks, mesh_prepare_dim.count, UINT8_MAX);
+    ASSERT((int)(stage - stages) == stage_count);
+    ASSERT(worker_count <= MAX_WORKERS);
+    step_context.graph = graph;
+    step_context.active_color_count = active_color_count;
+    step_context.worker_count = worker_count;
+    step_context.stage_count = stage_count;
+    step_context.stages = stages;
+    step_context.body_blocks = body_blocks;
+    step_context.convex_blocks = convex_blocks;
+    step_context.mesh_blocks = mesh_blocks;
+    step_context.joint_blocks = joint_blocks;
+    step_context.graph_blocks = graph_blocks;
+    step_context.wide_constraints = wide_constraints;
+    step_context.wide_contact_count = wide_contact_count;
+    step_context.wide_mesh_constraints = wide_mesh_constraints;
+    step_context.wide_mesh_manifold_starts = mesh_manifold_starts;
+    step_context.mesh_lane_order = mesh_lane_order;
+    step_context.orchestrator_index = NULL_INDEX;
+    atomic.store(&step_context.atomic_sync_bits.value, 0);
+    atomic.store(&step_context.orchestrator_claimed.value, 0);
+    world.profile.solver_setup = get_milliseconds_and_reset(&setup_ticks);
+    step_context.constraint_ticks = get_ticks();
+    int joint_id_capacity = world.joint_id_pool.capacity();
+    int contact_id_capacity = world.contact_id_pool.capacity();
+    for (int i = 0; i < worker_count; ++i) {
+        TaskContext *task_context = array_get(world.task_contexts, i);
+        task_context.joint_state_bit_set.resize(joint_id_capacity);
+        task_context.hit_event_bit_set.resize(contact_id_capacity);
+        task_context.has_hit_events = false;
     }
     // an awake island split (it changes the stack allocator, the world's
     // islands and solver set, the bodies', contacts' and joints' island
     // indices): here, as it may be slow and this is a safe place (not with
     // FinalizeBodies)
-    if (world.splitIslandId != NULL_INDEX) add_task(stepContext, TASK_ISLAND_SPLIT, &split_island_task, world);
-    for (int i = 0; i < workerCount; ++i) {
-        WorkerContext *workerContext = stepContext.workerContexts + i;
-        workerContext.context = stepContext;
-        workerContext.workerIndex = i;
-        add_task(stepContext, TASK_SOLVER, &solver_task, workerContext);
+    if (world.split_island_id != NULL_INDEX) add_task(step_context, TASK_ISLAND_SPLIT, &split_island_task, world);
+    for (int i = 0; i < worker_count; ++i) {
+        WorkerContext *worker_context = step_context.worker_contexts + i;
+        worker_context.context = step_context;
+        worker_context.worker_index = i;
+        add_task(step_context, TASK_SOLVER, &solver_task, worker_context);
     }
     return true;
 }
 
 // The bodies finalized (after the solver and the island split).
-void begin_finalize(WorldData *world, StepContext *stepContext) {
-    world.splitIslandId = NULL_INDEX;
-    world.profile.constraints = get_milliseconds(stepContext.constraintTicks);
-    stepContext.transformTicks = get_ticks();
-    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
-    int awakeBodyCount = stepContext.awakeBodyCount;
-    ASSERT(awakeBodyCount == awakeSet.bodySims.count);
+void begin_finalize(WorldData *world, StepContext *step_context) {
+    world.split_island_id = NULL_INDEX;
+    world.profile.constraints = get_milliseconds(step_context.constraint_ticks);
+    step_context.transform_ticks = get_ticks();
+    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+    int awake_body_count = step_context.awake_body_count;
+    ASSERT(awake_body_count == awake_set.body_sims.count);
     // the island bit set finalizing uses
-    int awakeIslandCount = awakeSet.islandSims.count;
-    for (int i = 0; i < world.workerCount; ++i) {
-        TaskContext *taskContext = &world.taskContexts.data[i];
-        array_clear(taskContext.sensorHits);
-        taskContext.awakeIslandBitSet.resize(awakeIslandCount);
-        taskContext.splitIslandId = NULL_INDEX;
-        taskContext.splitSleepTime = 0.0f;
+    int awake_island_count = awake_set.island_sims.count;
+    for (int i = 0; i < world.worker_count; ++i) {
+        TaskContext *task_context = &world.task_contexts.data[i];
+        array_clear(task_context.sensor_hits);
+        task_context.awake_island_bit_set.resize(awake_island_count);
+        task_context.split_island_id = NULL_INDEX;
+        task_context.split_sleep_time = 0.0f;
     }
-    validate_no_moved(&world.broadPhase);
-    stage_parallel_for(world, TASK_FINALIZE, &finalize_bodies_task, awakeBodyCount, 8, stepContext);
+    validate_no_moved(&world.broad_phase);
+    stage_parallel_for(world, TASK_FINALIZE, &finalize_bodies_task, awake_body_count, 8, step_context);
 }
 
 // The step's buffers freed; joint and hit events reported; the trees
 // refit; bullets' continuous collision started.
-void begin_bullets(WorldData *world, StepContext *stepContext) {
-    GraphColor *overflow = &world.constraintGraph.colors[OVERFLOW_INDEX];
+void begin_bullets(WorldData *world, StepContext *step_context) {
+    GraphColor *overflow = &world.constraint_graph.colors[OVERFLOW_INDEX];
     // (freed in reverse order)
-    world.stack.pop(stepContext.graphBlocks);
-    world.stack.pop(stepContext.jointBlocks);
-    world.stack.pop(stepContext.meshBlocks);
-    world.stack.pop(stepContext.convexBlocks);
-    world.stack.pop(stepContext.bodyBlocks);
-    world.stack.pop(stepContext.stages);
-    world.stack.pop(overflow.manifoldConstraints);
-    world.stack.pop(overflow.contactConstraints);
-    world.stack.pop(stepContext.wideMeshConstraints);
-    world.stack.pop(stepContext.wideMeshManifoldStarts);
-    world.stack.pop(stepContext.meshLaneOrder);
-    world.stack.pop(stepContext.wideConstraints);
-    stepContext.graphBlocks = NULL;
-    stepContext.jointBlocks = NULL;
-    stepContext.meshBlocks = NULL;
-    stepContext.convexBlocks = NULL;
-    stepContext.bodyBlocks = NULL;
-    stepContext.stages = NULL;
-    stepContext.wideMeshConstraints = NULL;
-    stepContext.wideMeshManifoldStarts = NULL;
-    stepContext.meshLaneOrder = NULL;
-    stepContext.wideConstraints = NULL;
-    world.profile.transforms = get_milliseconds(stepContext.transformTicks);
+    world.stack.pop(step_context.graph_blocks);
+    world.stack.pop(step_context.joint_blocks);
+    world.stack.pop(step_context.mesh_blocks);
+    world.stack.pop(step_context.convex_blocks);
+    world.stack.pop(step_context.body_blocks);
+    world.stack.pop(step_context.stages);
+    world.stack.pop(overflow.manifold_constraints);
+    world.stack.pop(overflow.contact_constraints);
+    world.stack.pop(step_context.wide_mesh_constraints);
+    world.stack.pop(step_context.wide_mesh_manifold_starts);
+    world.stack.pop(step_context.mesh_lane_order);
+    world.stack.pop(step_context.wide_constraints);
+    step_context.graph_blocks = NULL;
+    step_context.joint_blocks = NULL;
+    step_context.mesh_blocks = NULL;
+    step_context.convex_blocks = NULL;
+    step_context.body_blocks = NULL;
+    step_context.stages = NULL;
+    step_context.wide_mesh_constraints = NULL;
+    step_context.wide_mesh_manifold_starts = NULL;
+    step_context.mesh_lane_order = NULL;
+    step_context.wide_constraints = NULL;
+    world.profile.transforms = get_milliseconds(step_context.transform_ticks);
 
     // joint events: the joints flagged (force or torque past a threshold) on any worker
     {
-        uint64_t jointEventTicks = get_ticks();
-        BitSet *jointStateBitSet = &world.taskContexts.data[0].jointStateBitSet;
-        for (int i = 1; i < world.workerCount; ++i) jointStateBitSet.merge(&world.taskContexts.data[i].jointStateBitSet);
-        uint32_t wordCount = jointStateBitSet.block_count;
-        uint64_t *words = jointStateBitSet.bits;
-        JointData *jointArray = world.joints.data;
-        uint16_t worldIndex0 = world.worldId;
-        for (uint32_t k = 0; k < wordCount; ++k) {
+        uint64_t joint_event_ticks = get_ticks();
+        BitSet *joint_state_bit_set = &world.task_contexts.data[0].joint_state_bit_set;
+        for (int i = 1; i < world.worker_count; ++i) joint_state_bit_set.merge(&world.task_contexts.data[i].joint_state_bit_set);
+        uint32_t word_count = joint_state_bit_set.block_count;
+        uint64_t *words = joint_state_bit_set.bits;
+        JointData *joint_array = world.joints.data;
+        uint16_t world_index0 = world.world_id;
+        for (uint32_t k = 0; k < word_count; ++k) {
             uint64_t word = words[k];
             while (word != 0) {
                 uint32_t ctz = (uint32_t)bits.lsb(word);
-                int jointId = (int)(64 * k + ctz);
-                ASSERT(jointId < world.joints.capacity);
-                JointData *joint = &jointArray[jointId];
-                ASSERT(joint.setIndex == AWAKE_SET);
+                int joint_id = (int)(64 * k + ctz);
+                ASSERT(joint_id < world.joints.capacity);
+                JointData *joint = &joint_array[joint_id];
+                ASSERT(joint.set_index == AWAKE_SET);
                 JointEvent event = {
-                    .jointId =
+                    .joint_id =
                         {
-                            .index1 = jointId + 1,
-                            .world0 = worldIndex0,
+                            .index1 = joint_id + 1,
+                            .world0 = world_index0,
                             .generation = joint.generation,
                         },
-                    .userData = joint.userData,
+                    .user_data = joint.user_data,
                 };
-                array_push(world.jointEvents, event);
+                array_push(world.joint_events, event);
                 word = word & (word - 1);    // (the lowest bit set cleared)
             }
         }
-        world.profile.jointEvents = get_milliseconds(jointEventTicks);
+        world.profile.joint_events = get_milliseconds(joint_event_ticks);
     }
 
     // hit events: contacts flagged when their impulses were stored (none: skipped)
     {
-        uint64_t hitTicks = get_ticks();
-        ASSERT(world.contactHitEvents.count == 0);
-        bool anyHitEvents = false;
-        for (int i = 0; i < world.workerCount; ++i) {
-            if (world.taskContexts.data[i].hasHitEvents) {
-                anyHitEvents = true;
+        uint64_t hit_ticks = get_ticks();
+        ASSERT(world.contact_hit_events.count == 0);
+        bool any_hit_events = false;
+        for (int i = 0; i < world.worker_count; ++i) {
+            if (world.task_contexts.data[i].has_hit_events) {
+                any_hit_events = true;
                 break;
             }
         }
-        if (anyHitEvents) {
+        if (any_hit_events) {
             // the workers' bits into worker 0's
-            BitSet *hitEventBitSet = &world.taskContexts.data[0].hitEventBitSet;
-            for (int i = 1; i < world.workerCount; ++i) {
-                if (world.taskContexts.data[i].hasHitEvents) {
-                    hitEventBitSet.merge(&world.taskContexts.data[i].hitEventBitSet);
+            BitSet *hit_event_bit_set = &world.task_contexts.data[0].hit_event_bit_set;
+            for (int i = 1; i < world.worker_count; ++i) {
+                if (world.task_contexts.data[i].has_hit_events) {
+                    hit_event_bit_set.merge(&world.task_contexts.data[i].hit_event_bit_set);
                 }
             }
-            float threshold = world.hitEventThreshold;
-            ContactData *contactArray = world.contacts.data;
-            uint16_t worldId = world.worldId;
-            uint32_t wordCount = hitEventBitSet.block_count;
-            uint64_t *words = hitEventBitSet.bits;
-            for (uint32_t k = 0; k < wordCount; ++k) {
+            float threshold = world.hit_event_threshold;
+            ContactData *contact_array = world.contacts.data;
+            uint16_t world_id = world.world_id;
+            uint32_t word_count = hit_event_bit_set.block_count;
+            uint64_t *words = hit_event_bit_set.bits;
+            for (uint32_t k = 0; k < word_count; ++k) {
                 uint64_t word = words[k];
                 while (word != 0) {
                     uint32_t ctz = (uint32_t)bits.lsb(word);
-                    int contactId = (int)(64 * k + ctz);
-                    ContactData *contact = &contactArray[contactId];
-                    ASSERT(contact.setIndex == AWAKE_SET && contact.colorIndex != NULL_INDEX);
-                    ShapeData *shapeA = array_get(world.shapes, contact.shapeIdA);
-                    ShapeData *shapeB = array_get(world.shapes, contact.shapeIdB);
-                    BodyData *bodyA = array_get(world.bodies, shapeA.bodyId);
-                    BodyData *bodyB = array_get(world.bodies, shapeB.bodyId);
-                    BodySim *simA = get_body_sim(world, bodyA);
-                    BodySim *simB = get_body_sim(world, bodyB);
-                    vec.vec3 midCenter = lerp_position(simA.center, simB.center, 0.5f);
+                    int contact_id = (int)(64 * k + ctz);
+                    ContactData *contact = &contact_array[contact_id];
+                    ASSERT(contact.set_index == AWAKE_SET && contact.color_index != NULL_INDEX);
+                    ShapeData *shape_a = array_get(world.shapes, contact.shape_id_a);
+                    ShapeData *shape_b = array_get(world.shapes, contact.shape_id_b);
+                    BodyData *body_a = array_get(world.bodies, shape_a.body_id);
+                    BodyData *body_b = array_get(world.bodies, shape_b.body_id);
+                    BodySim *sim_a = get_body_sim(world, body_a);
+                    BodySim *sim_b = get_body_sim(world, body_b);
+                    vec.vec3 mid_center = lerp_position(sim_a.center, sim_b.center, 0.5f);
                     ContactHitEvent event = {0};
-                    event.approachSpeed = threshold;
+                    event.approach_speed = threshold;
                     bool found = false;
-                    int triangleIndex = 0;
-                    int manifoldCount = contact.manifoldCount;
+                    int triangle_index = 0;
+                    int manifold_count = contact.manifold_count;
                     collision.Manifold *manifolds = contact.manifolds;
-                    for (int i = 0; i < manifoldCount; ++i) {
+                    for (int i = 0; i < manifold_count; ++i) {
                         collision.Manifold *manifold = &manifolds[i];
-                        int pointCount = manifold.point_count;
-                        for (int p = 0; p < pointCount; ++p) {
+                        int point_count = manifold.point_count;
+                        for (int p = 0; p < point_count; ++p) {
                             collision.ManifoldPoint *mp = &manifold.points[p];
-                            float approachSpeed = -mp.normal_velocity;
+                            float approach_speed = -mp.normal_velocity;
                             // (its total impulse: a speculative point may not be colliding)
-                            if (approachSpeed > event.approachSpeed && mp.total_normal_impulse > 0.0f) {
-                                event.approachSpeed = approachSpeed;
-                                event.point = offset_pos(midCenter, vec.mix(mp.anchor_a, mp.anchor_b, 0.5f));
+                            if (approach_speed > event.approach_speed && mp.total_normal_impulse > 0.0f) {
+                                event.approach_speed = approach_speed;
+                                event.point = offset_pos(mid_center, vec.mix(mp.anchor_a, mp.anchor_b, 0.5f));
                                 event.normal = manifold.normal;
-                                triangleIndex = mp.triangle_index;
+                                triangle_index = mp.triangle_index;
                                 found = true;
                             }
                         }
                     }
                     if (found == true) {
-                        event.shapeIdA = (Shape){shapeA.id + 1, worldId, shapeA.generation};
-                        event.shapeIdB = (Shape){shapeB.id + 1, worldId, shapeB.generation};
-                        event.contactId = (Contact){
-                            .index1 = contact.contactId + 1,
-                            .world0 = worldId,
+                        event.shape_id_a = (Shape){shape_a.id + 1, world_id, shape_a.generation};
+                        event.shape_id_b = (Shape){shape_b.id + 1, world_id, shape_b.generation};
+                        event.contact_id = (Contact){
+                            .index1 = contact.contact_id + 1,
+                            .world0 = world_id,
                             .padding = 0,
                             .generation = contact.generation,
                         };
                         // (shape B is never a compound today, create_contact asserts: its child
                         // index doesn't matter; shape A carries the compound)
-                        event.userMaterialIdA = get_shape_user_material_id(shapeA, contact.child_index, triangleIndex);
-                        event.userMaterialIdB = get_shape_user_material_id(shapeB, 0, triangleIndex);
-                        array_push(world.contactHitEvents, event);
+                        event.user_material_id_a = get_shape_user_material_id(shape_a, contact.child_index, triangle_index);
+                        event.user_material_id_b = get_shape_user_material_id(shape_b, 0, triangle_index);
+                        array_push(world.contact_hit_events, event);
                     }
                     word = word & (word - 1);
                 }
             }
         }
-        world.profile.hitEvents = get_milliseconds(hitTicks);
+        world.profile.hit_events = get_milliseconds(hit_ticks);
     }
 
     // the moving trees refit
     {
-        uint64_t refitTicks = get_ticks();
-        bvh.refit(world.broadPhase.trees + KINEMATIC_BODY);
-        bvh.refit(world.broadPhase.trees + DYNAMIC_BODY);
-        validate_broad_phase(&world.broadPhase);
-        world.profile.refit = get_milliseconds(refitTicks);
+        uint64_t refit_ticks = get_ticks();
+        bvh.refit(world.broad_phase.trees + KINEMATIC_BODY);
+        bvh.refit(world.broad_phase.trees + DYNAMIC_BODY);
+        validate_broad_phase(&world.broad_phase);
+        world.profile.refit = get_milliseconds(refit_ticks);
     }
 
     // bullets (a bullet body may be moving slowly)
-    int bulletBodyCount = atomic.load(&stepContext.bulletBodyCount.value);
-    if (bulletBodyCount > 0) {
-        stepContext.bulletTicks = get_ticks();
-        int minRange = 8;
-        stage_parallel_for(world, TASK_CONTINUOUS, &bullet_body_task, bulletBodyCount, minRange, stepContext);
+    int bullet_body_count = atomic.load(&step_context.bullet_body_count.value);
+    if (bullet_body_count > 0) {
+        step_context.bullet_ticks = get_ticks();
+        int min_range = 8;
+        stage_parallel_for(world, TASK_CONTINUOUS, &bullet_body_task, bullet_body_count, min_range, step_context);
     }
 }
 
 // The bullets' broad-phase proxies enlarged; sensor hits reported;
 // islands put to sleep.
-void end_bullets(WorldData *world, StepContext *stepContext) {
-    SolverSet *awakeSet = get_solver_set(world, AWAKE_SET);
-    int bulletBodyCount = atomic.load(&stepContext.bulletBodyCount.value);
-    if (bulletBodyCount > 0) {
+void end_bullets(WorldData *world, StepContext *step_context) {
+    SolverSet *awake_set = get_solver_set(world, AWAKE_SET);
+    int bullet_body_count = atomic.load(&step_context.bullet_body_count.value);
+    if (bullet_body_count > 0) {
         // the bullet shapes' proxies enlarged, one after another (in an order
         // not deterministic, but without effect on the result)
-        BroadPhase *broadPhase = &world.broadPhase;
-        bvh.Tree *dynamicTree = broadPhase.trees + DYNAMIC_BODY;
-        BodyData *bodyArray = world.bodies.data;   // (quick array access matters here)
-        BodySim *bodySimArray = awakeSet.bodySims.data;
-        ShapeData *shapeArray = world.shapes.data;
-        int *bulletBodySimIndices = stepContext.bulletBodies;
-        for (int i = 0; i < bulletBodyCount; ++i) {
-            BodySim *bulletBodySim = &bodySimArray[bulletBodySimIndices[i]];
-            if ((bulletBodySim.flags & ENLARGE_BULLET_BOUNDS) == 0) continue;
-            bulletBodySim.flags &= ~ENLARGE_BULLET_BOUNDS;
-            int bodyId = bulletBodySim.bodyId;
-            ASSERT(0 <= bodyId && bodyId < world.bodies.count);
-            BodyData *bulletBody = &bodyArray[bodyId];
-            int shapeId = bulletBody.headShapeId;
-            while (shapeId != NULL_INDEX) {
-                ShapeData *shape = &shapeArray[shapeId];
-                int proxyKey = shape.proxyKey;
-                int proxyId = PROXY_ID(proxyKey);
-                VALIDATE(PROXY_TYPE(proxyKey) == DYNAMIC_BODY);
-                space.Box treeAABB = dynamicTree.box_of(proxyId);
-                space.Box shapeFatAABB = world.fatAABBs.data[shapeId];
-                if (space.contains(treeAABB, shapeFatAABB) == false) {
-                    dynamicTree.enlarge(proxyId, shapeFatAABB);
+        BroadPhase *broad_phase = &world.broad_phase;
+        bvh.Tree *dynamic_tree = broad_phase.trees + DYNAMIC_BODY;
+        BodyData *body_array = world.bodies.data;   // (quick array access matters here)
+        BodySim *body_sim_array = awake_set.body_sims.data;
+        ShapeData *shape_array = world.shapes.data;
+        int *bullet_body_sim_indices = step_context.bullet_bodies;
+        for (int i = 0; i < bullet_body_count; ++i) {
+            BodySim *bullet_body_sim = &body_sim_array[bullet_body_sim_indices[i]];
+            if ((bullet_body_sim.flags & ENLARGE_BULLET_BOUNDS) == 0) continue;
+            bullet_body_sim.flags &= ~ENLARGE_BULLET_BOUNDS;
+            int body_id = bullet_body_sim.body_id;
+            ASSERT(0 <= body_id && body_id < world.bodies.count);
+            BodyData *bullet_body = &body_array[body_id];
+            int shape_id = bullet_body.head_shape_id;
+            while (shape_id != NULL_INDEX) {
+                ShapeData *shape = &shape_array[shape_id];
+                int proxy_key = shape.proxy_key;
+                int proxy_id = PROXY_ID(proxy_key);
+                VALIDATE(PROXY_TYPE(proxy_key) == DYNAMIC_BODY);
+                space.Box tree_aabb = dynamic_tree.box_of(proxy_id);
+                space.Box shape_fat_aabb = world.fat_aab_bs.data[shape_id];
+                if (space.contains(tree_aabb, shape_fat_aabb) == false) {
+                    dynamic_tree.enlarge(proxy_id, shape_fat_aabb);
                 }
-                shapeId = shape.nextShapeId;
+                shape_id = shape.next_shape_id;
             }
         }
-        world.profile.bullets = get_milliseconds(stepContext.bulletTicks);
+        world.profile.bullets = get_milliseconds(step_context.bullet_ticks);
     }
-    world.stack.pop(stepContext.bulletBodies);
-    stepContext.bulletBodies = NULL;
-    atomic.store(&stepContext.bulletBodyCount.value, 0);
+    world.stack.pop(step_context.bullet_bodies);
+    step_context.bullet_bodies = NULL;
+    atomic.store(&step_context.bullet_body_count.value, 0);
 
     // sensor hits (bullets' too)
     {
-        uint64_t sensorHitTicks = get_ticks();
-        int workerCount = world.workerCount;
-        ASSERT(workerCount == world.taskContexts.count);
-        for (int i = 0; i < workerCount; ++i) {
-            TaskContext *taskContext = &world.taskContexts.data[i];
-            int hitCount = taskContext.sensorHits.count;
-            SensorHit *hits = taskContext.sensorHits.data;
-            for (int j = 0; j < hitCount; ++j) {
+        uint64_t sensor_hit_ticks = get_ticks();
+        int worker_count = world.worker_count;
+        ASSERT(worker_count == world.task_contexts.count);
+        for (int i = 0; i < worker_count; ++i) {
+            TaskContext *task_context = &world.task_contexts.data[i];
+            int hit_count = task_context.sensor_hits.count;
+            SensorHit *hits = task_context.sensor_hits.data;
+            for (int j = 0; j < hit_count; ++j) {
                 SensorHit hit = hits[j];
-                ShapeData *sensorShape = array_get(world.shapes, hit.sensorId);
-                ShapeData *visitor = array_get(world.shapes, hit.visitorId);
-                Sensor *sensor = array_get(world.sensors, sensorShape.sensorIndex);
-                Visitor shapeRef = {
-                    .shapeId = hit.visitorId,
+                ShapeData *sensor_shape = array_get(world.shapes, hit.sensor_id);
+                ShapeData *visitor = array_get(world.shapes, hit.visitor_id);
+                Sensor *sensor = array_get(world.sensors, sensor_shape.sensor_index);
+                Visitor shape_ref = {
+                    .shape_id = hit.visitor_id,
                     .generation = visitor.generation,
                 };
-                array_push(sensor.hits, shapeRef);
+                array_push(sensor.hits, shape_ref);
             }
         }
-        world.profile.sensorHits = get_milliseconds(sensorHitTicks);
+        world.profile.sensor_hits = get_milliseconds(sensor_hit_ticks);
     }
 
     // islands to sleep: last (it invalidates the enlarged body bits; todo,
     // Box3D's: in parallel with the tree refit)
-    if (world.enableSleep == true) {
-        uint64_t sleepTicks = get_ticks();
+    if (world.enable_sleep == true) {
+        uint64_t sleep_ticks = get_ticks();
         // the next step's island to split (no need when sleep is off)
-        ASSERT(world.splitIslandId == NULL_INDEX);
-        float splitSleepTimer = 0.0f;
-        for (int i = 0; i < world.workerCount; ++i) {
-            TaskContext *taskContext = &world.taskContexts.data[i];
-            if (taskContext.splitIslandId != NULL_INDEX && taskContext.splitSleepTime >= splitSleepTimer) {
-                ASSERT(taskContext.splitSleepTime > 0.0f);
+        ASSERT(world.split_island_id == NULL_INDEX);
+        float split_sleep_timer = 0.0f;
+        for (int i = 0; i < world.worker_count; ++i) {
+            TaskContext *task_context = &world.task_contexts.data[i];
+            if (task_context.split_island_id != NULL_INDEX && task_context.split_sleep_time >= split_sleep_timer) {
+                ASSERT(task_context.split_sleep_time > 0.0f);
                 // ties: the largest island id (deterministic, work stealing or not)
-                if (taskContext.splitSleepTime == splitSleepTimer && taskContext.splitIslandId < world.splitIslandId) {
+                if (task_context.split_sleep_time == split_sleep_timer && task_context.split_island_id < world.split_island_id) {
                     continue;
                 }
-                world.splitIslandId = taskContext.splitIslandId;
-                splitSleepTimer = taskContext.splitSleepTime;
+                world.split_island_id = task_context.split_island_id;
+                split_sleep_timer = task_context.split_sleep_time;
             }
         }
-        BitSet *awakeIslandBitSet = &world.taskContexts.data[0].awakeIslandBitSet;
-        for (int i = 1; i < world.workerCount; ++i) {
-            awakeIslandBitSet.merge(&world.taskContexts.data[i].awakeIslandBitSet);
+        BitSet *awake_island_bit_set = &world.task_contexts.data[0].awake_island_bit_set;
+        for (int i = 1; i < world.worker_count; ++i) {
+            awake_island_bit_set.merge(&world.task_contexts.data[i].awake_island_bit_set);
         }
         // in reverse (this moves islands to sleeping sets)
-        IslandSim *islands = awakeSet.islandSims.data;
-        int count = awakeSet.islandSims.count;
-        for (int islandIndex = count - 1; islandIndex >= 0; islandIndex -= 1) {
-            if (awakeIslandBitSet.get(islandIndex) == true) continue;   // (still awake)
-            IslandSim *island = &islands[islandIndex];
-            try_sleep_island(world, island.islandId);
+        IslandSim *islands = awake_set.island_sims.data;
+        int count = awake_set.island_sims.count;
+        for (int island_index = count - 1; island_index >= 0; island_index -= 1) {
+            if (awake_island_bit_set.get(island_index) == true) continue;   // (still awake)
+            IslandSim *island = &islands[island_index];
+            try_sleep_island(world, island.island_id);
         }
         validate_solver_sets(world);
-        world.profile.sleepIslands = get_milliseconds(sleepTicks);
+        world.profile.sleep_islands = get_milliseconds(sleep_ticks);
     }
 }

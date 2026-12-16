@@ -161,4 +161,5 @@
   `space.Box`, `b3RayCastInput` `space.Ray`, `b3BoxCastInput` `space.BoxCast`. Build flags:
   `BOX3D_VALIDATE` is `STD_RIGID_VALIDATE`, `B3_ENABLE_ASSERT` `STD_RIGID_ASSERT`. The easy way in
   (`rigid.new_world`, `w.add(rigid.solid(...))`) gives Box3D's own handles (no second World).
-  Fields and locals keep Box3D's camelCase for one more step.
+  Fields, parameters and locals are snake_case too (step 265: `linearVelocity` is
+  `linear_velocity`, `bodyId` `body_id`).

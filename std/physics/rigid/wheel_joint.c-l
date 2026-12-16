@@ -17,381 +17,381 @@
 #import std/frame
 
 
-void enable_suspension(WheelJoint jointId, bool enableSpring) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointEnableSuspension, jointId, enableSpring);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
+void enable_suspension(WheelJoint joint_id, bool enable_spring) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointEnableSuspension, joint_id, enable_spring);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
 
-    if (enableSpring != joint.wheelJoint.enableSuspensionSpring) {
-        joint.wheelJoint.enableSuspensionSpring = enableSpring;
-        joint.wheelJoint.suspensionSpringImpulse = 0.0f;
+    if (enable_spring != joint.wheel_joint.enable_suspension_spring) {
+        joint.wheel_joint.enable_suspension_spring = enable_spring;
+        joint.wheel_joint.suspension_spring_impulse = 0.0f;
     }
 }
 
-bool is_suspension_enabled(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.enableSuspensionSpring;
+bool is_suspension_enabled(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.enable_suspension_spring;
 }
 
-void set_suspension_hertz(WheelJoint jointId, float hertz) {
+void set_suspension_hertz(WheelJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSuspensionHertz, jointId, hertz);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.suspensionHertz = hertz;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSuspensionHertz, joint_id, hertz);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.suspension_hertz = hertz;
 }
 
-float suspension_hertz(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.suspensionHertz;
+float suspension_hertz(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.suspension_hertz;
 }
 
-void set_suspension_damping_ratio(WheelJoint jointId, float dampingRatio) {
-    CHECK_INPUT(collision.is_valid_float(dampingRatio));
+void set_suspension_damping_ratio(WheelJoint joint_id, float damping_ratio) {
+    CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSuspensionDampingRatio, jointId, dampingRatio);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.suspensionDampingRatio = dampingRatio;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSuspensionDampingRatio, joint_id, damping_ratio);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.suspension_damping_ratio = damping_ratio;
 }
 
-float suspension_damping_ratio(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.suspensionDampingRatio;
+float suspension_damping_ratio(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.suspension_damping_ratio;
 }
 
-void enable_suspension_limit(WheelJoint jointId, bool enableLimit) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointEnableSuspensionLimit, jointId, enableLimit);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    if (joint.wheelJoint.enableSuspensionLimit != enableLimit) {
-        joint.wheelJoint.lowerSuspensionImpulse = 0.0f;
-        joint.wheelJoint.upperSuspensionImpulse = 0.0f;
-        joint.wheelJoint.enableSuspensionLimit = enableLimit;
+void enable_suspension_limit(WheelJoint joint_id, bool enable_limit) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointEnableSuspensionLimit, joint_id, enable_limit);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    if (joint.wheel_joint.enable_suspension_limit != enable_limit) {
+        joint.wheel_joint.lower_suspension_impulse = 0.0f;
+        joint.wheel_joint.upper_suspension_impulse = 0.0f;
+        joint.wheel_joint.enable_suspension_limit = enable_limit;
     }
 }
 
-bool is_suspension_limit_enabled(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.enableSuspensionLimit;
+bool is_suspension_limit_enabled(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.enable_suspension_limit;
 }
 
-float lower_suspension_limit(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.lowerSuspensionLimit;
+float lower_suspension_limit(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.lower_suspension_limit;
 }
 
-float upper_suspension_limit(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.upperSuspensionLimit;
+float upper_suspension_limit(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.upper_suspension_limit;
 }
 
-void set_suspension_limits(WheelJoint jointId, float lower, float upper) {
+void set_suspension_limits(WheelJoint joint_id, float lower, float upper) {
     CHECK_INPUT(collision.is_valid_float(lower));
     CHECK_INPUT(collision.is_valid_float(upper));
     CHECK_INPUT(lower <= upper);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSuspensionLimits, jointId, lower, upper);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    if (lower != joint.wheelJoint.lowerSuspensionLimit || upper != joint.wheelJoint.upperSuspensionLimit) {
-        joint.wheelJoint.lowerSuspensionLimit = lower;
-        joint.wheelJoint.upperSuspensionLimit = upper;
-        joint.wheelJoint.lowerSuspensionImpulse = 0.0f;
-        joint.wheelJoint.upperSuspensionImpulse = 0.0f;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSuspensionLimits, joint_id, lower, upper);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    if (lower != joint.wheel_joint.lower_suspension_limit || upper != joint.wheel_joint.upper_suspension_limit) {
+        joint.wheel_joint.lower_suspension_limit = lower;
+        joint.wheel_joint.upper_suspension_limit = upper;
+        joint.wheel_joint.lower_suspension_impulse = 0.0f;
+        joint.wheel_joint.upper_suspension_impulse = 0.0f;
     }
 }
 
-void enable_spin_motor(WheelJoint jointId, bool enableMotor) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointEnableSpinMotor, jointId, enableMotor);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    if (joint.wheelJoint.enableSpinMotor != enableMotor) {
-        joint.wheelJoint.spinImpulse = 0.0f;
-        joint.wheelJoint.enableSpinMotor = enableMotor;
+void enable_spin_motor(WheelJoint joint_id, bool enable_motor) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointEnableSpinMotor, joint_id, enable_motor);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    if (joint.wheel_joint.enable_spin_motor != enable_motor) {
+        joint.wheel_joint.spin_impulse = 0.0f;
+        joint.wheel_joint.enable_spin_motor = enable_motor;
     }
 }
 
-bool is_spin_motor_enabled(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.enableSpinMotor;
+bool is_spin_motor_enabled(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.enable_spin_motor;
 }
 
-void set_spin_motor_speed(WheelJoint jointId, float motorSpeed) {
-    CHECK_INPUT(collision.is_valid_float(motorSpeed));
+void set_spin_motor_speed(WheelJoint joint_id, float motor_speed) {
+    CHECK_INPUT(collision.is_valid_float(motor_speed));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSpinMotorSpeed, jointId, motorSpeed);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.spinSpeed = motorSpeed;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSpinMotorSpeed, joint_id, motor_speed);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.spin_speed = motor_speed;
 }
 
-float spin_motor_speed(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.spinSpeed;
+float spin_motor_speed(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.spin_speed;
 }
 
-void set_max_spin_torque(WheelJoint jointId, float torque) {
+void set_max_spin_torque(WheelJoint joint_id, float torque) {
     CHECK_INPUT(collision.is_valid_float(torque));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetMaxSpinTorque, jointId, torque);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.maxSpinTorque = torque;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetMaxSpinTorque, joint_id, torque);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.max_spin_torque = torque;
 }
 
-float max_spin_torque(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.maxSpinTorque;
+float max_spin_torque(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.max_spin_torque;
 }
 
-void enable_steering(WheelJoint jointId, bool flag) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointEnableSteering, jointId, flag);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    if (joint.wheelJoint.enableSteering != flag) {
-        joint.wheelJoint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
-        joint.wheelJoint.steeringSpringImpulse = 0.0f;
-        joint.wheelJoint.lowerSteeringImpulse = 0.0f;
-        joint.wheelJoint.upperSteeringImpulse = 0.0f;
-        joint.wheelJoint.enableSteering = flag;
+void enable_steering(WheelJoint joint_id, bool flag) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointEnableSteering, joint_id, flag);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    if (joint.wheel_joint.enable_steering != flag) {
+        joint.wheel_joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
+        joint.wheel_joint.steering_spring_impulse = 0.0f;
+        joint.wheel_joint.lower_steering_impulse = 0.0f;
+        joint.wheel_joint.upper_steering_impulse = 0.0f;
+        joint.wheel_joint.enable_steering = flag;
     }
 }
 
-bool is_steering_enabled(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.enableSteering;
+bool is_steering_enabled(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.enable_steering;
 }
 
-void set_steering_hertz(WheelJoint jointId, float hertz) {
+void set_steering_hertz(WheelJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSteeringHertz, jointId, hertz);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.steeringHertz = hertz;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSteeringHertz, joint_id, hertz);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.steering_hertz = hertz;
 }
 
-float steering_hertz(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.steeringHertz;
+float steering_hertz(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.steering_hertz;
 }
 
-void set_steering_damping_ratio(WheelJoint jointId, float dampingRatio) {
-    CHECK_INPUT(collision.is_valid_float(dampingRatio));
+void set_steering_damping_ratio(WheelJoint joint_id, float damping_ratio) {
+    CHECK_INPUT(collision.is_valid_float(damping_ratio));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSteeringDampingRatio, jointId, dampingRatio);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.steeringDampingRatio = dampingRatio;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSteeringDampingRatio, joint_id, damping_ratio);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.steering_damping_ratio = damping_ratio;
 }
 
-float steering_damping_ratio(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.steeringDampingRatio;
+float steering_damping_ratio(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.steering_damping_ratio;
 }
 
-void set_max_steering_torque(WheelJoint jointId, float maxTorque) {
-    CHECK_INPUT(collision.is_valid_float(maxTorque));
+void set_max_steering_torque(WheelJoint joint_id, float max_torque) {
+    CHECK_INPUT(collision.is_valid_float(max_torque));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetMaxSteeringTorque, jointId, maxTorque);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.maxSteeringTorque = maxTorque;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetMaxSteeringTorque, joint_id, max_torque);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.max_steering_torque = max_torque;
 }
 
-float max_steering_torque(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.maxSteeringTorque;
+float max_steering_torque(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.max_steering_torque;
 }
 
-void enable_steering_limit(WheelJoint jointId, bool flag) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointEnableSteeringLimit, jointId, flag);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    if (joint.wheelJoint.enableSteeringLimit != flag) {
-        joint.wheelJoint.lowerSteeringImpulse = 0.0f;
-        joint.wheelJoint.upperSteeringImpulse = 0.0f;
-        joint.wheelJoint.enableSteeringLimit = flag;
+void enable_steering_limit(WheelJoint joint_id, bool flag) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointEnableSteeringLimit, joint_id, flag);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    if (joint.wheel_joint.enable_steering_limit != flag) {
+        joint.wheel_joint.lower_steering_impulse = 0.0f;
+        joint.wheel_joint.upper_steering_impulse = 0.0f;
+        joint.wheel_joint.enable_steering_limit = flag;
     }
 }
 
-bool is_steering_limit_enabled(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.enableSteeringLimit;
+bool is_steering_limit_enabled(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.enable_steering_limit;
 }
 
-float lower_steering_limit(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.lowerSteeringLimit;
+float lower_steering_limit(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.lower_steering_limit;
 }
 
-float upper_steering_limit(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.upperSteeringLimit;
+float upper_steering_limit(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.upper_steering_limit;
 }
 
-void set_steering_limits(WheelJoint jointId, float lowerRadians, float upperRadians) {
-    CHECK_INPUT(collision.is_valid_float(lowerRadians));
-    CHECK_INPUT(collision.is_valid_float(upperRadians));
-    CHECK_INPUT(lowerRadians <= upperRadians);
+void set_steering_limits(WheelJoint joint_id, float lower_radians, float upper_radians) {
+    CHECK_INPUT(collision.is_valid_float(lower_radians));
+    CHECK_INPUT(collision.is_valid_float(upper_radians));
+    CHECK_INPUT(lower_radians <= upper_radians);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetSteeringLimits, jointId, lowerRadians, upperRadians);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.lowerSteeringLimit = lowerRadians;
-    joint.wheelJoint.upperSteeringLimit = upperRadians;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetSteeringLimits, joint_id, lower_radians, upper_radians);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.lower_steering_limit = lower_radians;
+    joint.wheel_joint.upper_steering_limit = upper_radians;
 }
 
-void set_target_steering_angle(WheelJoint jointId, float radians) {
+void set_target_steering_angle(WheelJoint joint_id, float radians) {
     CHECK_INPUT(collision.is_valid_float(radians));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, WheelJointSetTargetSteeringAngle, jointId, radians);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    joint.wheelJoint.targetSteeringAngle = radians;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, WheelJointSetTargetSteeringAngle, joint_id, radians);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    joint.wheel_joint.target_steering_angle = radians;
 }
 
-float target_steering_angle(WheelJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return joint.wheelJoint.targetSteeringAngle;
+float target_steering_angle(WheelJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return joint.wheel_joint.target_steering_angle;
 }
 
-float spin_speed(WheelJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, WHEEL_JOINT);
+float spin_speed(WheelJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
 
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    SolverSet *setB = get_solver_set(world, bodyB.setIndex);
-    int localIndexB = bodyB.localIndex;
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    SolverSet *set_b = get_solver_set(world, body_b.set_index);
+    int local_index_b = body_b.local_index;
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    vec.vec3 spinAxis = vec.quat_rotate(quatB, (vec.vec3){0, 0, 1});
+    vec.quat quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    vec.vec3 spin_axis = vec.quat_rotate(quat_b, (vec.vec3){0, 0, 1});
 
-    vec.vec3 wA = (vec.vec3){0, 0, 0};
-    BodyState *stateA = get_body_state(world, bodyA);
-    if (stateA != NULL) {
-        wA = stateA.angularVelocity;
+    vec.vec3 w_a = (vec.vec3){0, 0, 0};
+    BodyState *state_a = get_body_state(world, body_a);
+    if (state_a != NULL) {
+        w_a = state_a.angular_velocity;
     }
 
-    vec.vec3 wB = (vec.vec3){0, 0, 0};
-    BodyState *stateB = get_body_state(world, bodyB);
-    if (stateB != NULL) {
-        wB = stateB.angularVelocity;
+    vec.vec3 w_b = (vec.vec3){0, 0, 0};
+    BodyState *state_b = get_body_state(world, body_b);
+    if (state_b != NULL) {
+        w_b = state_b.angular_velocity;
     }
 
-    float speed = (wB - wA) @ spinAxis;
+    float speed = (w_b - w_a) @ spin_axis;
     return speed;
 }
 
-float spin_torque(WheelJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return world.inv_h * joint.wheelJoint.spinImpulse;
+float spin_torque(WheelJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return world.inv_h * joint.wheel_joint.spin_impulse;
 }
 
-float steering_angle(WheelJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, WHEEL_JOINT);
+float steering_angle(WheelJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
 
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    SolverSet *setA = get_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_solver_set(world, bodyB.setIndex);
+    SolverSet *set_a = get_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    vec.quat quatA = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
+    vec.quat quat_a = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
+    vec.quat quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
 
-    vec.mat3 matrixA = vec.quat_mat3(quatA);
-    vec.mat3 matrixB = vec.quat_mat3(quatB);
+    vec.mat3 matrix_a = vec.quat_mat3(quat_a);
+    vec.mat3 matrix_b = vec.quat_mat3(quat_b);
 
     // Twist around x-axis
-    float cs = matrixB[2] @ matrixA[2];
-    float ss = -(matrixB[2] @ matrixA[1]);
+    float cs = matrix_b[2] @ matrix_a[2];
+    float ss = -(matrix_b[2] @ matrix_a[1]);
 
     return collision.atan2(ss, cs);
 }
 
-float steering_torque(WheelJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *joint = get_joint_sim_check_type(jointId, WHEEL_JOINT);
-    return world.inv_h * joint.wheelJoint.steeringSpringImpulse;
+float steering_torque(WheelJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *joint = get_joint_sim_check_type(joint_id, WHEEL_JOINT);
+    return world.inv_h * joint.wheel_joint.steering_spring_impulse;
 }
 
 vec.vec3 get_wheel_joint_force(WorldData *world, JointSim *base) {
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    WheelJointData *joint = &base.wheelJoint;
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    WheelJointData *joint = &base.wheel_joint;
 
     // impulse in joint space
     vec.vec3 impulse = {
-        joint.suspensionSpringImpulse + joint.lowerSuspensionImpulse - joint.upperSuspensionImpulse,
-        joint.linearImpulse.x,
-        joint.linearImpulse.y,
+        joint.suspension_spring_impulse + joint.lower_suspension_impulse - joint.upper_suspension_impulse,
+        joint.linear_impulse.x,
+        joint.linear_impulse.y,
     };
 
     // convert impulse to force
     vec.vec3 force = world.inv_h * impulse;
 
     // convert to body space
-    force = vec.quat_rotate(base.localFrameA.q, force);
+    force = vec.quat_rotate(base.local_frame_a.q, force);
 
     // convert to world space
-    force = vec.quat_rotate(transformA.q, force);
+    force = vec.quat_rotate(transform_a.q, force);
     return force;
 }
 
 vec.vec3 get_wheel_joint_torque(WorldData *world, JointSim *base) {
     ASSERT(base.type == WHEEL_JOINT);
 
-    WheelJointData *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheel_joint;
 
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformB = get_body_transform(world, base.bodyIdB);
-    vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
-    vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
-    if (quatA @ quatB < 0.0f) {
-        quatB = -quatB;
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_b = get_body_transform(world, base.body_id_b);
+    vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
+    vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
+    if (quat_a @ quat_b < 0.0f) {
+        quat_b = -quat_b;
     }
 
-    vec.mat3 matrixA = vec.quat_mat3(quatA);
-    vec.mat3 matrixB = vec.quat_mat3(quatB);
-    vec.vec3 spinAxis = matrixB[2];
+    vec.mat3 matrix_a = vec.quat_mat3(quat_a);
+    vec.mat3 matrix_b = vec.quat_mat3(quat_b);
+    vec.vec3 spin_axis = matrix_b[2];
 
     vec.vec3 impulse;
-    if (joint.enableSteering) {
-        float cs = matrixB[2] @ matrixA[2];
-        float ss = -(matrixB[2] @ matrixA[1]);
+    if (joint.enable_steering) {
+        float cs = matrix_b[2] @ matrix_a[2];
+        float ss = -(matrix_b[2] @ matrix_a[1]);
         float den = cs * cs + ss * ss;
         den = den > 0.0f ? 1.0f / den : 0.0f;
-        vec.vec3 steeringAxis =
-            den * vec.cross(matrixB[2], -cs * matrixA[1] - ss * matrixA[2]);
+        vec.vec3 steering_axis =
+            den * vec.cross(matrix_b[2], -cs * matrix_a[1] - ss * matrix_a[2]);
 
-        vec.vec3 perpAxis = vec.cross(spinAxis, matrixA[0]);
-        float steeringImpulse = joint.steeringSpringImpulse + joint.lowerSteeringImpulse - joint.upperSteeringImpulse;
-        impulse = collision.blend3(joint.angularImpulse.x, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
+        vec.vec3 perp_axis = vec.cross(spin_axis, matrix_a[0]);
+        float steering_impulse = joint.steering_spring_impulse + joint.lower_steering_impulse - joint.upper_steering_impulse;
+        impulse = collision.blend3(joint.angular_impulse.x, perp_axis, joint.spin_impulse, spin_axis, steering_impulse, steering_axis);
     } else {
-        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
-        vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
-        vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
-        impulse = collision.blend3(joint.angularImpulse.x, perpAxisX, joint.angularImpulse.y, perpAxisY, joint.spinImpulse,
-                            spinAxis);
+        vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
+        vec.vec3 perp_axis_x = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){1, 0, 0} + vec.cross(rel_q.xyz, (vec.vec3){1, 0, 0}));
+        vec.vec3 perp_axis_y = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){0, 1, 0} + vec.cross(rel_q.xyz, (vec.vec3){0, 1, 0}));
+        impulse = collision.blend3(joint.angular_impulse.x, perp_axis_x, joint.angular_impulse.y, perp_axis_y, joint.spin_impulse,
+                            spin_axis);
     }
 
     return world.inv_h * impulse;
@@ -403,331 +403,331 @@ void prepare_wheel_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == WHEEL_JOINT);
 
     // chase body id to the solver set where the body lives
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
     WorldData *world = context.world;
 
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    base.invMassA = bodySimA.invMass;
-    base.invMassB = bodySimB.invMass;
-    base.invIA = bodySimA.invInertiaWorld;
-    base.invIB = bodySimB.invInertiaWorld;
+    base.inv_mass_a = body_sim_a.inv_mass;
+    base.inv_mass_b = body_sim_b.inv_mass;
+    base.inv_ia = body_sim_a.inv_inertia_world;
+    base.inv_ib = body_sim_b.inv_inertia_world;
 
-    vec.mat3 invInertiaSum = base.invIA + base.invIB;
-    base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
+    vec.mat3 inv_inertia_sum = base.inv_ia + base.inv_ib;
+    base.fixed_rotation = collision.determinant(inv_inertia_sum) < 1000.0f * FLT_MIN;
 
-    WheelJointData *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheel_joint;
 
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
-    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
-    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
+    joint.frame_a.q = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
+    joint.frame_a.p = vec.quat_rotate(body_sim_a.transform.q, base.local_frame_a.p - body_sim_a.local_center);
+    joint.frame_b.q = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    joint.frame_b.p = vec.quat_rotate(body_sim_b.transform.q, base.local_frame_b.p - body_sim_b.local_center);
 
     // Compute the initial center delta. Incremental position updates are relative to this.
-    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
+    joint.delta_center = sub_pos(body_sim_b.center, body_sim_a.center);
 
-    vec.vec3 rA = joint.frameA.p;
-    vec.vec3 rB = joint.frameB.p;
+    vec.vec3 r_a = joint.frame_a.p;
+    vec.vec3 r_b = joint.frame_b.p;
 
-    vec.mat3 matrixA = vec.quat_mat3(joint.frameA.q);
-    vec.mat3 matrixB = vec.quat_mat3(joint.frameB.q);
+    vec.mat3 matrix_a = vec.quat_mat3(joint.frame_a.q);
+    vec.mat3 matrix_b = vec.quat_mat3(joint.frame_b.q);
 
     // todo use fresh effective masses in the sub-step to avoid divergence like I saw for the prismatic joint
 
     {
-        vec.vec3 suspensionAxis = matrixA[0];
-        vec.vec3 rAn = vec.cross(rA, suspensionAxis);
-        vec.vec3 rBn = vec.cross(rB, suspensionAxis);
+        vec.vec3 suspension_axis = matrix_a[0];
+        vec.vec3 r_an = vec.cross(r_a, suspension_axis);
+        vec.vec3 r_bn = vec.cross(r_b, suspension_axis);
 
-        float k = base.invMassA + base.invMassB + rAn @ (base.invIA @ rAn) +
-                  rBn @ (base.invIB @ rBn);
-        joint.suspensionMass = k > 0.0f ? 1.0f / k : 0.0f;
+        float k = base.inv_mass_a + base.inv_mass_b + r_an @ (base.inv_ia @ r_an) +
+                  r_bn @ (base.inv_ib @ r_bn);
+        joint.suspension_mass = k > 0.0f ? 1.0f / k : 0.0f;
     }
 
-    joint.suspensionSoftness = make_soft(joint.suspensionHertz, joint.suspensionDampingRatio, context.h);
-    joint.steeringSoftness = make_soft(joint.steeringHertz, joint.steeringDampingRatio, context.h);
+    joint.suspension_softness = make_soft(joint.suspension_hertz, joint.suspension_damping_ratio, context.h);
+    joint.steering_softness = make_soft(joint.steering_hertz, joint.steering_damping_ratio, context.h);
 
     {
         // Rotation axis is the z-axis of body A.
-        vec.vec3 spinAxis = matrixB[2];
-        float k = spinAxis @ (invInertiaSum @ spinAxis);
-        joint.spinMass = k > 0.0f ? 1.0f / k : 0.0f;
+        vec.vec3 spin_axis = matrix_b[2];
+        float k = spin_axis @ (inv_inertia_sum @ spin_axis);
+        joint.spin_mass = k > 0.0f ? 1.0f / k : 0.0f;
     }
 
     {
         // Twist constraint around x-axis
-        float cs = matrixB[2] @ matrixA[2];
-        float ss = -(matrixB[2] @ matrixA[1]);
+        float cs = matrix_b[2] @ matrix_a[2];
+        float ss = -(matrix_b[2] @ matrix_a[1]);
         float den = cs * cs + ss * ss;
         den = den > 0.0f ? 1.0f / den : 0.0f;
-        vec.vec3 steeringAxis =
-            den * vec.cross(matrixB[2], -cs * matrixA[1] - ss * matrixA[2]);
+        vec.vec3 steering_axis =
+            den * vec.cross(matrix_b[2], -cs * matrix_a[1] - ss * matrix_a[2]);
 
-        float k = steeringAxis @ (invInertiaSum @ steeringAxis);
-        joint.steeringMass = k > 0.0f ? 1.0f / k : 0.0f;
+        float k = steering_axis @ (inv_inertia_sum @ steering_axis);
+        joint.steering_mass = k > 0.0f ? 1.0f / k : 0.0f;
     }
 
-    if (context.enableWarmStarting == false) {
-        joint.linearImpulse = (collision.Vec2){ 0.0f, 0.0f };
-        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
-        joint.spinImpulse = 0.0f;
-        joint.suspensionSpringImpulse = 0.0f;
-        joint.lowerSuspensionImpulse = 0.0f;
-        joint.upperSuspensionImpulse = 0.0f;
-        joint.steeringSpringImpulse = 0.0f;
-        joint.lowerSteeringImpulse = 0.0f;
-        joint.upperSteeringImpulse = 0.0f;
-    } else if (base.fixedRotation) {
-        joint.angularImpulse = (collision.Vec2){ 0.0f, 0.0f };
-        joint.spinImpulse = 0.0f;
-        joint.steeringSpringImpulse = 0.0f;
-        joint.lowerSteeringImpulse = 0.0f;
-        joint.upperSteeringImpulse = 0.0f;
+    if (context.enable_warm_starting == false) {
+        joint.linear_impulse = (collision.Vec2){ 0.0f, 0.0f };
+        joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
+        joint.spin_impulse = 0.0f;
+        joint.suspension_spring_impulse = 0.0f;
+        joint.lower_suspension_impulse = 0.0f;
+        joint.upper_suspension_impulse = 0.0f;
+        joint.steering_spring_impulse = 0.0f;
+        joint.lower_steering_impulse = 0.0f;
+        joint.upper_steering_impulse = 0.0f;
+    } else if (base.fixed_rotation) {
+        joint.angular_impulse = (collision.Vec2){ 0.0f, 0.0f };
+        joint.spin_impulse = 0.0f;
+        joint.steering_spring_impulse = 0.0f;
+        joint.lower_steering_impulse = 0.0f;
+        joint.upper_steering_impulse = 0.0f;
     }
 }
 
 void warm_start_wheel_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == WHEEL_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    WheelJointData *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheel_joint;
 
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
-    vec.vec3 d = stateB.deltaPosition - stateA.deltaPosition + joint.deltaCenter + (rB - rA);
+    vec.vec3 d = state_b.delta_position - state_a.delta_position + joint.delta_center + (r_b - r_a);
 
-    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
-    vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
-    if (quatA @ quatB < 0.0f) {
+    vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
+    vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
+    if (quat_a @ quat_b < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
-        quatB = -quatB;
+        quat_b = -quat_b;
     }
 
-    vec.mat3 matrixA = vec.quat_mat3(quatA);
-    vec.mat3 matrixB = vec.quat_mat3(quatB);
+    vec.mat3 matrix_a = vec.quat_mat3(quat_a);
+    vec.mat3 matrix_b = vec.quat_mat3(quat_b);
 
-    vec.vec3 sAx = vec.cross(d + rA, matrixA[0]);
-    vec.vec3 sBx = vec.cross(rB, matrixA[0]);
-    vec.vec3 sAy = vec.cross(d + rA, matrixA[1]);
-    vec.vec3 sBy = vec.cross(rB, matrixA[1]);
-    vec.vec3 sAz = vec.cross(d + rA, matrixA[2]);
-    vec.vec3 sBz = vec.cross(rB, matrixA[2]);
+    vec.vec3 s_ax = vec.cross(d + r_a, matrix_a[0]);
+    vec.vec3 s_bx = vec.cross(r_b, matrix_a[0]);
+    vec.vec3 s_ay = vec.cross(d + r_a, matrix_a[1]);
+    vec.vec3 s_by = vec.cross(r_b, matrix_a[1]);
+    vec.vec3 s_az = vec.cross(d + r_a, matrix_a[2]);
+    vec.vec3 s_bz = vec.cross(r_b, matrix_a[2]);
 
-    float suspensionImpulse = joint.suspensionSpringImpulse + joint.lowerSuspensionImpulse - joint.upperSuspensionImpulse;
+    float suspension_impulse = joint.suspension_spring_impulse + joint.lower_suspension_impulse - joint.upper_suspension_impulse;
 
-    float linearImpulseY = joint.linearImpulse.x;
-    float linearImpulseZ = joint.linearImpulse.y;
-    float angularImpulseX = joint.angularImpulse.x;
-    float angularImpulseY = joint.angularImpulse.y;
+    float linear_impulse_y = joint.linear_impulse.x;
+    float linear_impulse_z = joint.linear_impulse.y;
+    float angular_impulse_x = joint.angular_impulse.x;
+    float angular_impulse_y = joint.angular_impulse.y;
 
-    vec.vec3 linearImpulse = collision.blend3(suspensionImpulse, matrixA[0], linearImpulseY, matrixA[1], linearImpulseZ, matrixA[2]);
-    vec.vec3 angularImpulseA = collision.blend3(suspensionImpulse, sAx, linearImpulseY, sAy, linearImpulseZ, sAz);
-    vec.vec3 angularImpulseB = collision.blend3(suspensionImpulse, sBx, linearImpulseY, sBy, linearImpulseZ, sBz);
-    vec.vec3 angularImpulse;
+    vec.vec3 linear_impulse = collision.blend3(suspension_impulse, matrix_a[0], linear_impulse_y, matrix_a[1], linear_impulse_z, matrix_a[2]);
+    vec.vec3 angular_impulse_a = collision.blend3(suspension_impulse, s_ax, linear_impulse_y, s_ay, linear_impulse_z, s_az);
+    vec.vec3 angular_impulse_b = collision.blend3(suspension_impulse, s_bx, linear_impulse_y, s_by, linear_impulse_z, s_bz);
+    vec.vec3 angular_impulse;
 
-    vec.vec3 spinAxis = matrixB[2];
+    vec.vec3 spin_axis = matrix_b[2];
 
-    if (joint.enableSteering) {
+    if (joint.enable_steering) {
         // Twist constraint around x-axis
-        float cs = matrixB[2] @ matrixA[2];
-        float ss = -(matrixB[2] @ matrixA[1]);
+        float cs = matrix_b[2] @ matrix_a[2];
+        float ss = -(matrix_b[2] @ matrix_a[1]);
         float den = cs * cs + ss * ss;
         den = den > 0.0f ? 1.0f / den : 0.0f;
-        vec.vec3 steeringAxis =
-            den * vec.cross(matrixB[2], -cs * matrixA[1] - ss * matrixA[2]);
+        vec.vec3 steering_axis =
+            den * vec.cross(matrix_b[2], -cs * matrix_a[1] - ss * matrix_a[2]);
 
-        vec.vec3 perpAxis = vec.cross(spinAxis, matrixA[0]);
-        float steeringImpulse = joint.steeringSpringImpulse + joint.lowerSteeringImpulse - joint.upperSteeringImpulse;
-        angularImpulse = collision.blend3(angularImpulseX, perpAxis, joint.spinImpulse, spinAxis, steeringImpulse, steeringAxis);
+        vec.vec3 perp_axis = vec.cross(spin_axis, matrix_a[0]);
+        float steering_impulse = joint.steering_spring_impulse + joint.lower_steering_impulse - joint.upper_steering_impulse;
+        angular_impulse = collision.blend3(angular_impulse_x, perp_axis, joint.spin_impulse, spin_axis, steering_impulse, steering_axis);
     } else {
-        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
-        vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
-        vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
-        angularImpulse =
-            collision.blend3(angularImpulseX, perpAxisX, angularImpulseY, perpAxisY, joint.spinImpulse, spinAxis);
+        vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
+        vec.vec3 perp_axis_x = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){1, 0, 0} + vec.cross(rel_q.xyz, (vec.vec3){1, 0, 0}));
+        vec.vec3 perp_axis_y = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){0, 1, 0} + vec.cross(rel_q.xyz, (vec.vec3){0, 1, 0}));
+        angular_impulse =
+            collision.blend3(angular_impulse_x, perp_axis_x, angular_impulse_y, perp_axis_y, joint.spin_impulse, spin_axis);
     }
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = stateA.linearVelocity - mA * linearImpulse;
-        stateA.angularVelocity = stateA.angularVelocity - iA @ (angularImpulseA + angularImpulse);
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = state_a.linear_velocity - m_a * linear_impulse;
+        state_a.angular_velocity = state_a.angular_velocity - i_a @ (angular_impulse_a + angular_impulse);
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = stateB.linearVelocity + mB * linearImpulse;
-        stateB.angularVelocity = stateB.angularVelocity + iB @ (angularImpulseB + angularImpulse);
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = state_b.linear_velocity + m_b * linear_impulse;
+        state_b.angular_velocity = state_b.angular_velocity + i_b @ (angular_impulse_b + angular_impulse);
     }
 }
 
-void solve_wheel_joint(JointSim *base, StepContext *context, bool useBias) {
+void solve_wheel_joint(JointSim *base, StepContext *context, bool use_bias) {
     ASSERT(base.type == WHEEL_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    WheelJointData *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheel_joint;
 
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
-    bool fixedRotation = base.fixedRotation;
+    bool fixed_rotation = base.fixed_rotation;
 
     // current anchors
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
-    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
-    vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
+    vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
+    vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
 
-    if (quatA @ quatB < 0.0f) {
+    if (quat_a @ quat_b < 0.0f) {
         // this keeps the rotation angle in the range [-pi, pi]
-        quatB = -quatB;
+        quat_b = -quat_b;
     }
 
-    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
-    vec.mat3 matrixA = vec.quat_mat3(quatA);
-    vec.mat3 matrixB = vec.quat_mat3(quatB);
+    vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
+    vec.mat3 matrix_a = vec.quat_mat3(quat_a);
+    vec.mat3 matrix_b = vec.quat_mat3(quat_b);
 
-    // vec.vec3 spinAxis = vec.quat_rotate(quatB, (vec.vec3){0, 0, 1});
+    // vec.vec3 spin_axis = vec.quat_rotate(quat_b, (vec.vec3){0, 0, 1});
 
-    vec.vec3 d = stateB.deltaPosition - stateA.deltaPosition + joint.deltaCenter + (rB - rA);
-    vec.vec3 sAx = vec.cross(d + rA, matrixA[0]);
-    vec.vec3 sBx = vec.cross(rB, matrixA[0]);
-    vec.vec3 sAy = vec.cross(d + rA, matrixA[1]);
-    vec.vec3 sBy = vec.cross(rB, matrixA[1]);
-    vec.vec3 sAz = vec.cross(d + rA, matrixA[2]);
-    vec.vec3 sBz = vec.cross(rB, matrixA[2]);
+    vec.vec3 d = state_b.delta_position - state_a.delta_position + joint.delta_center + (r_b - r_a);
+    vec.vec3 s_ax = vec.cross(d + r_a, matrix_a[0]);
+    vec.vec3 s_bx = vec.cross(r_b, matrix_a[0]);
+    vec.vec3 s_ay = vec.cross(d + r_a, matrix_a[1]);
+    vec.vec3 s_by = vec.cross(r_b, matrix_a[1]);
+    vec.vec3 s_az = vec.cross(d + r_a, matrix_a[2]);
+    vec.vec3 s_bz = vec.cross(r_b, matrix_a[2]);
 
-    float translation = matrixA[0] @ d;
+    float translation = matrix_a[0] @ d;
 
     // Steering param ib = cz_b, ia = cz_a, ja = -cy_a
-    float cs = matrixB[2] @ matrixA[2];
-    float ss = -(matrixB[2] @ matrixA[1]);
+    float cs = matrix_b[2] @ matrix_a[2];
+    float ss = -(matrix_b[2] @ matrix_a[1]);
     float den = cs * cs + ss * ss;
     den = den > 0.0f ? 1.0f / den : 0.0f;
-    vec.vec3 steeringAxis =
-        den * vec.cross(matrixB[2], -cs * matrixA[1] - ss * matrixA[2]);
+    vec.vec3 steering_axis =
+        den * vec.cross(matrix_b[2], -cs * matrix_a[1] - ss * matrix_a[2]);
 
     // motor constraint
-    if (joint.enableSpinMotor && fixedRotation == false) {
-        vec.vec3 spinAxis = matrixB[2];
-        float cdot = (wB - wA) @ spinAxis - joint.spinSpeed;
-        float impulse = -joint.spinMass * cdot;
-        float oldImpulse = joint.spinImpulse;
-        float maxImpulse = context.h * joint.maxSpinTorque;
-        joint.spinImpulse = collision.clamp_float(joint.spinImpulse + impulse, -maxImpulse, maxImpulse);
-        impulse = joint.spinImpulse - oldImpulse;
+    if (joint.enable_spin_motor && fixed_rotation == false) {
+        vec.vec3 spin_axis = matrix_b[2];
+        float cdot = (w_b - w_a) @ spin_axis - joint.spin_speed;
+        float impulse = -joint.spin_mass * cdot;
+        float old_impulse = joint.spin_impulse;
+        float max_impulse = context.h * joint.max_spin_torque;
+        joint.spin_impulse = collision.clamp_float(joint.spin_impulse + impulse, -max_impulse, max_impulse);
+        impulse = joint.spin_impulse - old_impulse;
 
-        wA = wA - iA @ (impulse * spinAxis);
-        wB = wB + iB @ (impulse * spinAxis);
+        w_a = w_a - i_a @ (impulse * spin_axis);
+        w_b = w_b + i_b @ (impulse * spin_axis);
     }
 
     // suspension
-    if (joint.enableSuspensionSpring) {
+    if (joint.enable_suspension_spring) {
         // This is a real spring and should be applied even during relax
         float cv = translation;
-        float bias = joint.suspensionSoftness.biasRate * cv;
-        float massScale = joint.suspensionSoftness.massScale;
-        float impulseScale = joint.suspensionSoftness.impulseScale;
+        float bias = joint.suspension_softness.bias_rate * cv;
+        float mass_scale = joint.suspension_softness.mass_scale;
+        float impulse_scale = joint.suspension_softness.impulse_scale;
 
-        float cdot = matrixA[0] @ (vB - vA) + sBx @ wB - sAx @ wA;
-        float impulse = -massScale * joint.suspensionMass * (cdot + bias) - impulseScale * joint.suspensionSpringImpulse;
-        joint.suspensionSpringImpulse += impulse;
+        float cdot = matrix_a[0] @ (v_b - v_a) + s_bx @ w_b - s_ax @ w_a;
+        float impulse = -mass_scale * joint.suspension_mass * (cdot + bias) - impulse_scale * joint.suspension_spring_impulse;
+        joint.suspension_spring_impulse += impulse;
 
-        vec.vec3 linearImpulse = impulse * matrixA[0];
-        vec.vec3 angularImpulseA = impulse * sAx;
-        vec.vec3 angularImpulseB = impulse * sBx;
+        vec.vec3 linear_impulse = impulse * matrix_a[0];
+        vec.vec3 angular_impulse_a = impulse * s_ax;
+        vec.vec3 angular_impulse_b = impulse * s_bx;
 
-        vA = vA - mA * linearImpulse;
-        wA = wA - iA @ angularImpulseA;
-        vB = vB + mB * linearImpulse;
-        wB = wB + iB @ angularImpulseB;
+        v_a = v_a - m_a * linear_impulse;
+        w_a = w_a - i_a @ angular_impulse_a;
+        v_b = v_b + m_b * linear_impulse;
+        w_b = w_b + i_b @ angular_impulse_b;
     }
 
     // steering
-    if (joint.enableSteering && fixedRotation == false) {
-        float steeringAngle = collision.atan2(ss, cs);
+    if (joint.enable_steering && fixed_rotation == false) {
+        float steering_angle = collision.atan2(ss, cs);
 
         {
             // This is a real spring and should be applied even during relax
-            float cv = collision.unwind_angle(steeringAngle - joint.targetSteeringAngle);
-            float bias = joint.steeringSoftness.biasRate * cv;
-            float massScale = joint.steeringSoftness.massScale;
-            float impulseScale = joint.steeringSoftness.impulseScale;
+            float cv = collision.unwind_angle(steering_angle - joint.target_steering_angle);
+            float bias = joint.steering_softness.bias_rate * cv;
+            float mass_scale = joint.steering_softness.mass_scale;
+            float impulse_scale = joint.steering_softness.impulse_scale;
 
-            float cdot = steeringAxis @ (wB - wA);
-            float oldImpulse = joint.steeringSpringImpulse;
-            float impulse = -massScale * joint.steeringMass * (cdot + bias) - impulseScale * oldImpulse;
-            float maxImpulse = context.h * joint.maxSteeringTorque;
-            joint.steeringSpringImpulse = collision.clamp_float(oldImpulse + impulse, -maxImpulse, maxImpulse);
-            impulse = joint.steeringSpringImpulse - oldImpulse;
+            float cdot = steering_axis @ (w_b - w_a);
+            float old_impulse = joint.steering_spring_impulse;
+            float impulse = -mass_scale * joint.steering_mass * (cdot + bias) - impulse_scale * old_impulse;
+            float max_impulse = context.h * joint.max_steering_torque;
+            joint.steering_spring_impulse = collision.clamp_float(old_impulse + impulse, -max_impulse, max_impulse);
+            impulse = joint.steering_spring_impulse - old_impulse;
 
-            wA = wA - iA @ (impulse * steeringAxis);
-            wB = wB + iB @ (impulse * steeringAxis);
+            w_a = w_a - i_a @ (impulse * steering_axis);
+            w_b = w_b + i_b @ (impulse * steering_axis);
         }
 
-        if (joint.enableSteeringLimit) {
+        if (joint.enable_steering_limit) {
             // Lower limit
             {
-                float cv = steeringAngle - joint.lowerSteeringLimit;
+                float cv = steering_angle - joint.lower_steering_limit;
                 float bias = 0.0f;
-                float massScale = 1.0f;
-                float impulseScale = 0.0f;
+                float mass_scale = 1.0f;
+                float impulse_scale = 0.0f;
 
                 if (cv > 0.0f) {
                     // speculation
                     bias = cv * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * cv;
-                    massScale = base.constraintSoftness.massScale;
-                    impulseScale = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * cv;
+                    mass_scale = base.constraint_softness.mass_scale;
+                    impulse_scale = base.constraint_softness.impulse_scale;
                 }
 
-                float cdot = steeringAxis @ (wB - wA);
-                float oldImpulse = joint.lowerSteeringImpulse;
-                float impulse = -massScale * joint.steeringMass * (cdot + bias) - impulseScale * oldImpulse;
-                joint.lowerSteeringImpulse = math.max(oldImpulse + impulse, 0.0f);
-                impulse = joint.lowerSteeringImpulse - oldImpulse;
+                float cdot = steering_axis @ (w_b - w_a);
+                float old_impulse = joint.lower_steering_impulse;
+                float impulse = -mass_scale * joint.steering_mass * (cdot + bias) - impulse_scale * old_impulse;
+                joint.lower_steering_impulse = math.max(old_impulse + impulse, 0.0f);
+                impulse = joint.lower_steering_impulse - old_impulse;
 
-                wA = wA - iA @ (impulse * steeringAxis);
-                wB = wB + iB @ (impulse * steeringAxis);
+                w_a = w_a - i_a @ (impulse * steering_axis);
+                w_b = w_b + i_b @ (impulse * steering_axis);
             }
 
             // Upper limit
@@ -735,65 +735,65 @@ void solve_wheel_joint(JointSim *base, StepContext *context, bool useBias) {
             // This also keeps the impulse positive when the limit is active.
             {
                 // sign flipped
-                float cv = joint.upperSteeringLimit - steeringAngle;
+                float cv = joint.upper_steering_limit - steering_angle;
                 float bias = 0.0f;
-                float massScale = 1.0f;
-                float impulseScale = 0.0f;
+                float mass_scale = 1.0f;
+                float impulse_scale = 0.0f;
 
                 if (cv > 0.0f) {
                     // speculation
                     bias = cv * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * cv;
-                    massScale = base.constraintSoftness.massScale;
-                    impulseScale = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * cv;
+                    mass_scale = base.constraint_softness.mass_scale;
+                    impulse_scale = base.constraint_softness.impulse_scale;
                 }
 
                 // sign flipped on cdot
-                float cdot = steeringAxis @ (wA - wB);
-                float oldImpulse = joint.upperSteeringImpulse;
-                float impulse = -massScale * joint.steeringMass * (cdot + bias) - impulseScale * oldImpulse;
-                joint.upperSteeringImpulse = math.max(oldImpulse + impulse, 0.0f);
-                impulse = joint.upperSteeringImpulse - oldImpulse;
+                float cdot = steering_axis @ (w_a - w_b);
+                float old_impulse = joint.upper_steering_impulse;
+                float impulse = -mass_scale * joint.steering_mass * (cdot + bias) - impulse_scale * old_impulse;
+                joint.upper_steering_impulse = math.max(old_impulse + impulse, 0.0f);
+                impulse = joint.upper_steering_impulse - old_impulse;
 
                 // sign flipped on applied impulse
-                wA = wA + iA @ (impulse * steeringAxis);
-                wB = wB - iB @ (impulse * steeringAxis);
+                w_a = w_a + i_a @ (impulse * steering_axis);
+                w_b = w_b - i_b @ (impulse * steering_axis);
             }
         }
     }
 
-    if (joint.enableSuspensionLimit) {
+    if (joint.enable_suspension_limit) {
         // Lower limit
         {
-            float cv = translation - joint.lowerSuspensionLimit;
+            float cv = translation - joint.lower_suspension_limit;
             float bias = 0.0f;
-            float massScale = 1.0f;
-            float impulseScale = 0.0f;
+            float mass_scale = 1.0f;
+            float impulse_scale = 0.0f;
 
             if (cv > 0.0f) {
                 // speculation
                 bias = cv * context.inv_h;
-            } else if (useBias) {
-                bias = base.constraintSoftness.biasRate * cv;
-                massScale = base.constraintSoftness.massScale;
-                impulseScale = base.constraintSoftness.impulseScale;
+            } else if (use_bias) {
+                bias = base.constraint_softness.bias_rate * cv;
+                mass_scale = base.constraint_softness.mass_scale;
+                impulse_scale = base.constraint_softness.impulse_scale;
             }
 
-            float cdot = matrixA[0] @ (vB - vA) + sBx @ wB - sAx @ wA;
-            float impulse = -massScale * joint.suspensionMass * (cdot + bias) - impulseScale * joint.lowerSuspensionImpulse;
-            float oldImpulse = joint.lowerSuspensionImpulse;
-            joint.lowerSuspensionImpulse = math.max(oldImpulse + impulse, 0.0f);
-            impulse = joint.lowerSuspensionImpulse - oldImpulse;
+            float cdot = matrix_a[0] @ (v_b - v_a) + s_bx @ w_b - s_ax @ w_a;
+            float impulse = -mass_scale * joint.suspension_mass * (cdot + bias) - impulse_scale * joint.lower_suspension_impulse;
+            float old_impulse = joint.lower_suspension_impulse;
+            joint.lower_suspension_impulse = math.max(old_impulse + impulse, 0.0f);
+            impulse = joint.lower_suspension_impulse - old_impulse;
 
-            vec.vec3 linearImpulse = impulse * matrixA[0];
-            vec.vec3 angularImpulseA = impulse * sAx;
-            vec.vec3 angularImpulseB = impulse * sBx;
+            vec.vec3 linear_impulse = impulse * matrix_a[0];
+            vec.vec3 angular_impulse_a = impulse * s_ax;
+            vec.vec3 angular_impulse_b = impulse * s_bx;
 
-            vA = vA - mA * linearImpulse;
-            wA = wA - iA @ angularImpulseA;
-            vB = vB + mB * linearImpulse;
-            wB = wB + iB @ angularImpulseB;
+            v_a = v_a - m_a * linear_impulse;
+            w_a = w_a - i_a @ angular_impulse_a;
+            v_b = v_b + m_b * linear_impulse;
+            w_b = w_b + i_b @ angular_impulse_b;
         }
 
         // Upper limit
@@ -801,236 +801,236 @@ void solve_wheel_joint(JointSim *base, StepContext *context, bool useBias) {
         // This also keeps the impulse positive when the limit is active.
         {
             // sign flipped
-            float cv = joint.upperSuspensionLimit - translation;
+            float cv = joint.upper_suspension_limit - translation;
             float bias = 0.0f;
-            float massScale = 1.0f;
-            float impulseScale = 0.0f;
+            float mass_scale = 1.0f;
+            float impulse_scale = 0.0f;
 
             if (cv > 0.0f) {
                 // speculation
                 bias = cv * context.inv_h;
-            } else if (useBias) {
-                bias = base.constraintSoftness.biasRate * cv;
-                massScale = base.constraintSoftness.massScale;
-                impulseScale = base.constraintSoftness.impulseScale;
+            } else if (use_bias) {
+                bias = base.constraint_softness.bias_rate * cv;
+                mass_scale = base.constraint_softness.mass_scale;
+                impulse_scale = base.constraint_softness.impulse_scale;
             }
 
             // sign flipped on cdot
-            float cdot = matrixA[0] @ (vA - vB) + sAx @ wA - sBx @ wB;
-            float impulse = -massScale * joint.suspensionMass * (cdot + bias) - impulseScale * joint.upperSuspensionImpulse;
-            float oldImpulse = joint.upperSuspensionImpulse;
-            joint.upperSuspensionImpulse = math.max(oldImpulse + impulse, 0.0f);
-            impulse = joint.upperSuspensionImpulse - oldImpulse;
+            float cdot = matrix_a[0] @ (v_a - v_b) + s_ax @ w_a - s_bx @ w_b;
+            float impulse = -mass_scale * joint.suspension_mass * (cdot + bias) - impulse_scale * joint.upper_suspension_impulse;
+            float old_impulse = joint.upper_suspension_impulse;
+            joint.upper_suspension_impulse = math.max(old_impulse + impulse, 0.0f);
+            impulse = joint.upper_suspension_impulse - old_impulse;
 
-            vec.vec3 linearImpulse = impulse * matrixA[0];
-            vec.vec3 angularImpulseA = impulse * sAx;
-            vec.vec3 angularImpulseB = impulse * sBx;
+            vec.vec3 linear_impulse = impulse * matrix_a[0];
+            vec.vec3 angular_impulse_a = impulse * s_ax;
+            vec.vec3 angular_impulse_b = impulse * s_bx;
 
             // sign flipped on applied impulse
-            vA = vA + mA * linearImpulse;
-            wA = wA + iA @ angularImpulseA;
-            vB = vB - mB * linearImpulse;
-            wB = wB - iB @ angularImpulseB;
+            v_a = v_a + m_a * linear_impulse;
+            w_a = w_a + i_a @ angular_impulse_a;
+            v_b = v_b - m_b * linear_impulse;
+            w_b = w_b - i_b @ angular_impulse_b;
         }
     }
 
     // Collinearity constraint
-    if (fixedRotation == false) {
-        if (joint.enableSteering == true) {
+    if (fixed_rotation == false) {
+        if (joint.enable_steering == true) {
             float bias = 0.0f;
-            float massScale = 1.0f;
-            float impulseScale = 0.0f;
-            if (useBias) {
-                float cv = matrixA[0] @ matrixB[2];
+            float mass_scale = 1.0f;
+            float impulse_scale = 0.0f;
+            if (use_bias) {
+                float cv = matrix_a[0] @ matrix_b[2];
 
-                bias = base.constraintSoftness.biasRate * cv;
-                massScale = base.constraintSoftness.massScale;
-                impulseScale = base.constraintSoftness.impulseScale;
+                bias = base.constraint_softness.bias_rate * cv;
+                mass_scale = base.constraint_softness.mass_scale;
+                impulse_scale = base.constraint_softness.impulse_scale;
             }
 
-            vec.vec3 u = vec.cross(matrixB[2], matrixA[0]);
-            float cdot = (wB - wA) @ u;
+            vec.vec3 u = vec.cross(matrix_b[2], matrix_a[0]);
+            float cdot = (w_b - w_a) @ u;
 
-            vec.mat3 invInertiaSum = iA + iB;
-            float k = u @ (invInertiaSum @ u);
-            float perpMass = k > 0.0f ? 1.0f / k : 0.0f;
+            vec.mat3 inv_inertia_sum = i_a + i_b;
+            float k = u @ (inv_inertia_sum @ u);
+            float perp_mass = k > 0.0f ? 1.0f / k : 0.0f;
 
-            float deltaImpulse = -massScale * perpMass * (cdot + bias) - impulseScale * joint.angularImpulse.x;
-            joint.angularImpulse.x += deltaImpulse;
+            float delta_impulse = -mass_scale * perp_mass * (cdot + bias) - impulse_scale * joint.angular_impulse.x;
+            joint.angular_impulse.x += delta_impulse;
 
-            wA = wA - deltaImpulse * (iA @ u);
-            wB = wB + deltaImpulse * (iB @ u);
+            w_a = w_a - delta_impulse * (i_a @ u);
+            w_b = w_b + delta_impulse * (i_b @ u);
         } else {
             collision.Vec2 bias = { 0.0f, 0.0f };
-            float massScale = 1.0f;
-            float impulseScale = 0.0f;
+            float mass_scale = 1.0f;
+            float impulse_scale = 0.0f;
 
-            if (useBias) {
-                collision.Vec2 cv = { relQ.x, relQ.y };
-                bias = (collision.Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
-                massScale = base.constraintSoftness.massScale;
-                impulseScale = base.constraintSoftness.impulseScale;
+            if (use_bias) {
+                collision.Vec2 cv = { rel_q.x, rel_q.y };
+                bias = (collision.Vec2){ base.constraint_softness.bias_rate * cv.x, base.constraint_softness.bias_rate * cv.y };
+                mass_scale = base.constraint_softness.mass_scale;
+                impulse_scale = base.constraint_softness.impulse_scale;
             }
 
             // Collinearity constraint as 2-by-2
-            vec.vec3 perpAxisX = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){1, 0, 0} + vec.cross(relQ.xyz, (vec.vec3){1, 0, 0}));
-            vec.vec3 perpAxisY = 0.5f * vec.quat_rotate(quatA, relQ.w * (vec.vec3){0, 1, 0} + vec.cross(relQ.xyz, (vec.vec3){0, 1, 0}));
+            vec.vec3 perp_axis_x = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){1, 0, 0} + vec.cross(rel_q.xyz, (vec.vec3){1, 0, 0}));
+            vec.vec3 perp_axis_y = 0.5f * vec.quat_rotate(quat_a, rel_q.w * (vec.vec3){0, 1, 0} + vec.cross(rel_q.xyz, (vec.vec3){0, 1, 0}));
 
-            vec.mat3 invInertiaSum = iA + iB;
-            float kxx = perpAxisX @ (invInertiaSum @ perpAxisX);
-            float kyy = perpAxisY @ (invInertiaSum @ perpAxisY);
-            float kxy = perpAxisX @ (invInertiaSum @ perpAxisY);
+            vec.mat3 inv_inertia_sum = i_a + i_b;
+            float kxx = perp_axis_x @ (inv_inertia_sum @ perp_axis_x);
+            float kyy = perp_axis_y @ (inv_inertia_sum @ perp_axis_y);
+            float kxy = perp_axis_x @ (inv_inertia_sum @ perp_axis_y);
 
             collision.Matrix2 k = { { kxx, kxy }, { kxy, kyy } };
 
-            vec.vec3 wRel = wB - wA;
-            collision.Vec2 cdot = { wRel @ perpAxisX, wRel @ perpAxisY };
-            collision.Vec2 oldImpulse = joint.angularImpulse;
-            collision.Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
-            collision.Vec2 sol = collision.solve2(k, cdotPlusBias);
-            collision.Vec2 deltaImpulse = {
-                -massScale * sol.x - impulseScale * oldImpulse.x,
-                -massScale * sol.y - impulseScale * oldImpulse.y,
+            vec.vec3 w_rel = w_b - w_a;
+            collision.Vec2 cdot = { w_rel @ perp_axis_x, w_rel @ perp_axis_y };
+            collision.Vec2 old_impulse = joint.angular_impulse;
+            collision.Vec2 cdot_plus_bias = { cdot.x + bias.x, cdot.y + bias.y };
+            collision.Vec2 sol = collision.solve2(k, cdot_plus_bias);
+            collision.Vec2 delta_impulse = {
+                -mass_scale * sol.x - impulse_scale * old_impulse.x,
+                -mass_scale * sol.y - impulse_scale * old_impulse.y,
             };
-            joint.angularImpulse = (collision.Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
+            joint.angular_impulse = (collision.Vec2){ old_impulse.x + delta_impulse.x, old_impulse.y + delta_impulse.y };
 
-            vec.vec3 angularImpulse = deltaImpulse.x * perpAxisX + deltaImpulse.y * perpAxisY;
-            wA = wA - iA @ angularImpulse;
-            wB = wB + iB @ angularImpulse;
+            vec.vec3 angular_impulse = delta_impulse.x * perp_axis_x + delta_impulse.y * perp_axis_y;
+            w_a = w_a - i_a @ angular_impulse;
+            w_b = w_b + i_b @ angular_impulse;
         }
     }
 
     // Solve point-to-line constraint
     {
-        vec.vec3 perpY = matrixA[1];
-        vec.vec3 perpZ = matrixA[2];
+        vec.vec3 perp_y = matrix_a[1];
+        vec.vec3 perp_z = matrix_a[2];
 
         collision.Vec2 bias = { 0.0f, 0.0f };
-        float massScale = 1.0f;
-        float impulseScale = 0.0f;
-        if (useBias) {
-            collision.Vec2 cv = { perpY @ d, perpZ @ d };
-            bias = (collision.Vec2){ base.constraintSoftness.biasRate * cv.x, base.constraintSoftness.biasRate * cv.y };
-            massScale = base.constraintSoftness.massScale;
-            impulseScale = base.constraintSoftness.impulseScale;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            collision.Vec2 cv = { perp_y @ d, perp_z @ d };
+            bias = (collision.Vec2){ base.constraint_softness.bias_rate * cv.x, base.constraint_softness.bias_rate * cv.y };
+            mass_scale = base.constraint_softness.mass_scale;
+            impulse_scale = base.constraint_softness.impulse_scale;
         }
 
-        vec.vec3 vRel = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA + d);
-        collision.Vec2 cdot = { perpY @ vRel, perpZ @ vRel };
+        vec.vec3 v_rel = v_b + vec.cross(w_b, r_b) - v_a - vec.cross(w_a, r_a + d);
+        collision.Vec2 cdot = { perp_y @ v_rel, perp_z @ v_rel };
 
         //// K = [(1/m1 + 1/m2) * eye(2) - skew(r1) * invI1 * skew(r1) - skew(r2) * invI2 * skew(r2)]
-        ///// Jx = [-perpX, -cross(d + rA, perpX), perpX, cross(rB, perpX)]
+        ///// Jx = [-perpX, -cross(d + r_a, perpX), perpX, cross(r_b, perpX)]
 
-        float kyy = mA + mB + sAy @ (iA @ sAy) + sBy @ (iB @ sBy);
-        float kyz = sAy @ (iA @ sAz) + sBy @ (iB @ sBz);
-        float kzz = mA + mB + sAz @ (iA @ sAz) + sBz @ (iB @ sBz);
+        float kyy = m_a + m_b + s_ay @ (i_a @ s_ay) + s_by @ (i_b @ s_by);
+        float kyz = s_ay @ (i_a @ s_az) + s_by @ (i_b @ s_bz);
+        float kzz = m_a + m_b + s_az @ (i_a @ s_az) + s_bz @ (i_b @ s_bz);
 
         collision.Matrix2 k = { { kyy, kyz }, { kyz, kzz } };
 
-        collision.Vec2 oldImpulse = joint.linearImpulse;
-        collision.Vec2 cdotPlusBias = { cdot.x + bias.x, cdot.y + bias.y };
-        collision.Vec2 sol = collision.solve2(k, cdotPlusBias);
-        collision.Vec2 deltaImpulse = {
-            -massScale * sol.x - impulseScale * oldImpulse.x,
-            -massScale * sol.y - impulseScale * oldImpulse.y,
+        collision.Vec2 old_impulse = joint.linear_impulse;
+        collision.Vec2 cdot_plus_bias = { cdot.x + bias.x, cdot.y + bias.y };
+        collision.Vec2 sol = collision.solve2(k, cdot_plus_bias);
+        collision.Vec2 delta_impulse = {
+            -mass_scale * sol.x - impulse_scale * old_impulse.x,
+            -mass_scale * sol.y - impulse_scale * old_impulse.y,
         };
-        joint.linearImpulse = (collision.Vec2){ oldImpulse.x + deltaImpulse.x, oldImpulse.y + deltaImpulse.y };
+        joint.linear_impulse = (collision.Vec2){ old_impulse.x + delta_impulse.x, old_impulse.y + delta_impulse.y };
 
-        vec.vec3 linearImpulse = deltaImpulse.x * perpY + deltaImpulse.y * perpZ;
+        vec.vec3 linear_impulse = delta_impulse.x * perp_y + delta_impulse.y * perp_z;
 
-        vA = vA - mA * linearImpulse;
-        wA = wA - iA @ (deltaImpulse.x * sAy + deltaImpulse.y * sAz);
-        vB = vB + mB * linearImpulse;
-        wB = wB + iB @ (deltaImpulse.x * sBy + deltaImpulse.y * sBz);
+        v_a = v_a - m_a * linear_impulse;
+        w_a = w_a - i_a @ (delta_impulse.x * s_ay + delta_impulse.y * s_az);
+        v_b = v_b + m_b * linear_impulse;
+        w_b = w_b + i_b @ (delta_impulse.x * s_by + delta_impulse.y * s_bz);
     }
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
 #if 0
 void dump() {
-    int32 indexA = joint.bodyA.joint.islandIndex;
-    int32 indexB = joint.bodyB.joint.islandIndex;
+    int32 index_a = joint.body_a.joint.island_index;
+    int32 index_b = joint.body_b.joint.island_index;
 
     dump_text("  WheelJointDef jd;\n");
-    dump_text("  jd.bodyA = sims[%d];\n", indexA);
-    dump_text("  jd.bodyB = sims[%d];\n", indexB);
-    dump_text("  jd.collideConnected = bool(%d);\n", joint.collideConnected);
-    dump_text("  jd.localAnchorA.Set(%.9g, %.9g);\n", joint.localAnchorA.x, joint.localAnchorA.y);
-    dump_text("  jd.localAnchorB.Set(%.9g, %.9g);\n", joint.localAnchorB.x, joint.localAnchorB.y);
-    dump_text("  jd.referenceAngle = %.9g;\n", joint.referenceAngle);
-    dump_text("  jd.enableLimit = bool(%d);\n", joint.enableLimit);
-    dump_text("  jd.lowerAngle = %.9g;\n", joint.lowerAngle);
-    dump_text("  jd.upperAngle = %.9g;\n", joint.upperAngle);
-    dump_text("  jd.enableMotor = bool(%d);\n", joint.enableMotor);
-    dump_text("  jd.motorSpeed = %.9g;\n", joint.motorSpeed);
-    dump_text("  jd.maxMotorTorque = %.9g;\n", joint.maxMotorTorque);
+    dump_text("  jd.bodyA = sims[%d];\n", index_a);
+    dump_text("  jd.bodyB = sims[%d];\n", index_b);
+    dump_text("  jd.collideConnected = bool(%d);\n", joint.collide_connected);
+    dump_text("  jd.localAnchorA.Set(%.9g, %.9g);\n", joint.local_anchor_a.x, joint.local_anchor_a.y);
+    dump_text("  jd.localAnchorB.Set(%.9g, %.9g);\n", joint.local_anchor_b.x, joint.local_anchor_b.y);
+    dump_text("  jd.referenceAngle = %.9g;\n", joint.reference_angle);
+    dump_text("  jd.enableLimit = bool(%d);\n", joint.enable_limit);
+    dump_text("  jd.lowerAngle = %.9g;\n", joint.lower_angle);
+    dump_text("  jd.upperAngle = %.9g;\n", joint.upper_angle);
+    dump_text("  jd.enableMotor = bool(%d);\n", joint.enable_motor);
+    dump_text("  jd.motorSpeed = %.9g;\n", joint.motor_speed);
+    dump_text("  jd.maxMotorTorque = %.9g;\n", joint.max_motor_torque);
     dump_text("  joints[%d] = joint->world->CreateJoint(&jd);\n", joint.index);
 }
 #endif
 
-void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
+void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transform_a, vec.transform transform_b, float scale) {
     ASSERT(base.type == WHEEL_JOINT);
 
-    WheelJointData *joint = &base.wheelJoint;
+    WheelJointData *joint = &base.wheel_joint;
 
-    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
-    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
+    vec.transform frame_a = mul_world_transforms(transform_a, base.local_frame_a);
+    vec.transform frame_b = mul_world_transforms(transform_b, base.local_frame_b);
 
-    vec.mat3 matrixA = vec.quat_mat3(frameA.q);
-    vec.mat3 matrixB = vec.quat_mat3(frameB.q);
+    vec.mat3 matrix_a = vec.quat_mat3(frame_a.q);
+    vec.mat3 matrix_b = vec.quat_mat3(frame_b.q);
 
-    draw.DrawSegmentFcn(frameA.p, frameB.p, COLOR_BLUE, draw.context);
+    draw.DrawSegmentFcn(frame_a.p, frame_b.p, COLOR_BLUE, draw.context);
 
-    if (joint.enableSuspensionLimit) {
-        vec.vec3 lower = offset_pos(frameA.p, joint.lowerSuspensionLimit * matrixA[0]);
-        vec.vec3 upper = offset_pos(frameA.p, joint.upperSuspensionLimit * matrixA[0]);
-        vec.vec3 perp = matrixA[1];
+    if (joint.enable_suspension_limit) {
+        vec.vec3 lower = offset_pos(frame_a.p, joint.lower_suspension_limit * matrix_a[0]);
+        vec.vec3 upper = offset_pos(frame_a.p, joint.upper_suspension_limit * matrix_a[0]);
+        vec.vec3 perp = matrix_a[1];
         draw.DrawSegmentFcn(lower, upper, COLOR_GRAY, draw.context);
         draw.DrawSegmentFcn(offset_pos(lower, -0.1f * scale * perp), offset_pos(lower, 0.1f * scale * perp),
                               COLOR_GREEN, draw.context);
         draw.DrawSegmentFcn(offset_pos(upper, -0.1f * scale * perp), offset_pos(upper, 0.1f * scale * perp),
                               COLOR_RED, draw.context);
     } else {
-        draw.DrawSegmentFcn(offset_pos(frameA.p, -1.0f * scale * matrixA[0]),
-                              offset_pos(frameA.p, 1.0f * scale * matrixA[0]), COLOR_GRAY, draw.context);
+        draw.DrawSegmentFcn(offset_pos(frame_a.p, -1.0f * scale * matrix_a[0]),
+                              offset_pos(frame_a.p, 1.0f * scale * matrix_a[0]), COLOR_GRAY, draw.context);
     }
 
-    if (joint.enableSteering && joint.enableSteeringLimit) {
-        // vec.quat quatA = frameA.q;
-        // vec.quat quatB = frameB.q;
+    if (joint.enable_steering && joint.enable_steering_limit) {
+        // vec.quat quat_a = frame_a.q;
+        // vec.quat quat_b = frame_b.q;
 
-        // if ( quatA @ quatB < 0.0f )
+        // if ( quat_a @ quat_b < 0.0f )
         //{
         //  // this keeps the twist angle in the range [-pi, pi]
-        //  quatB = -quatB;
+        //  quat_b = -quat_b;
         // }
 
-        // vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+        // vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
         vec.transform frame = {
-            .p = frameB.p,
-            .q = frameA.q,
+            .p = frame_b.p,
+            .q = frame_a.q,
         };
 
         const float radius = 0.5f * scale;
-        const int sliceCount = 16;
-        float lower = joint.lowerSteeringLimit;
-        float upper = joint.upperSteeringLimit;
+        const int slice_count = 16;
+        float lower = joint.lower_steering_limit;
+        float upper = joint.upper_steering_limit;
 
         collision.CosSin cs = collision.compute_cos_sin(lower);
-        collision.CosSin delta = collision.compute_cos_sin((upper - lower) / sliceCount);
+        collision.CosSin delta = collision.compute_cos_sin((upper - lower) / slice_count);
         vec.vec3 vertex1 = transform_world_point(frame, (vec.vec3){ 0.0f, -radius * cs.sine, radius * cs.cosine });
 
-        for (int index = 0; index < sliceCount; ++index) {
+        for (int index = 0; index < slice_count; ++index) {
             float cosine = delta.cosine * cs.cosine - delta.sine * cs.sine;
             float sine = delta.sine * cs.cosine + delta.cosine * cs.sine;
             cs.cosine = cosine;
@@ -1042,7 +1042,7 @@ void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
                 draw.DrawSegmentFcn(frame.p, vertex1, COLOR_CYAN, draw.context);
             }
 
-            if (index == sliceCount - 1) {
+            if (index == slice_count - 1) {
                 draw.DrawSegmentFcn(vertex2, frame.p, COLOR_CYAN, draw.context);
             }
             draw.DrawSegmentFcn(vertex1, vertex2, COLOR_CYAN, draw.context);
@@ -1051,9 +1051,9 @@ void draw_wheel_joint(DebugDraw *draw, JointSim *base, vec.transform transformA,
         }
     }
 
-    draw.DrawSegmentFcn(offset_pos(frameB.p, -0.5f * scale * matrixB[2]),
-                          offset_pos(frameB.p, 0.5f * scale * matrixB[2]), COLOR_MAGENTA, draw.context);
+    draw.DrawSegmentFcn(offset_pos(frame_b.p, -0.5f * scale * matrix_b[2]),
+                          offset_pos(frame_b.p, 0.5f * scale * matrix_b[2]), COLOR_MAGENTA, draw.context);
 
-    draw.DrawPointFcn(frameA.p, 5.0f, COLOR_GRAY, draw.context);
-    draw.DrawPointFcn(frameB.p, 5.0f, COLOR_DIM_GRAY, draw.context);
+    draw.DrawPointFcn(frame_a.p, 5.0f, COLOR_GRAY, draw.context);
+    draw.DrawPointFcn(frame_b.p, 5.0f, COLOR_DIM_GRAY, draw.context);
 }

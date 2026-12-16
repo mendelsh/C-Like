@@ -17,230 +17,230 @@
 #import std/frame
 
 
-void enable_cone_limit(SphericalJoint jointId, bool enableLimit) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointEnableConeLimit, jointId, enableLimit);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    if (enableLimit != base.sphericalJoint.enableConeLimit) {
-        base.sphericalJoint.swingImpulse = 0.0f;
+void enable_cone_limit(SphericalJoint joint_id, bool enable_limit) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointEnableConeLimit, joint_id, enable_limit);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    if (enable_limit != base.spherical_joint.enable_cone_limit) {
+        base.spherical_joint.swing_impulse = 0.0f;
     }
-    base.sphericalJoint.enableConeLimit = enableLimit;
+    base.spherical_joint.enable_cone_limit = enable_limit;
 }
 
-bool is_cone_limit_enabled(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.enableConeLimit;
+bool is_cone_limit_enabled(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.enable_cone_limit;
 }
 
-float cone_limit(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.coneAngle;
+float cone_limit(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.cone_angle;
 }
 
-void set_cone_limit(SphericalJoint jointId, float angleRadians) {
-    CHECK_INPUT(collision.is_valid_float(angleRadians) && 0 <= angleRadians && angleRadians <= 0.5f * collision.PI);
+void set_cone_limit(SphericalJoint joint_id, float angle_radians) {
+    CHECK_INPUT(collision.is_valid_float(angle_radians) && 0 <= angle_radians && angle_radians <= 0.5f * collision.PI);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetConeLimit, jointId, angleRadians);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.coneAngle = angleRadians;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetConeLimit, joint_id, angle_radians);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.cone_angle = angle_radians;
 }
 
-float cone_angle(SphericalJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformB = get_body_transform(world, base.bodyIdB);
+float cone_angle(SphericalJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_b = get_body_transform(world, base.body_id_b);
 
-    vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
-    vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
+    vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
+    vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
 
-    if (quatA @ quatB < 0.0f) {
+    if (quat_a @ quat_b < 0.0f) {
         // this keeps the swing angle in the range [0, pi]
-        quatB = -quatB;
+        quat_b = -quat_b;
     }
 
-    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+    vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
-    return collision.get_swing_angle(relQ);
+    return collision.get_swing_angle(rel_q);
 }
 
-void enable_twist_limit(SphericalJoint jointId, bool enableLimit) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointEnableTwistLimit, jointId, enableLimit);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    if (enableLimit != base.sphericalJoint.enableTwistLimit) {
-        base.sphericalJoint.lowerTwistImpulse = 0.0f;
-        base.sphericalJoint.upperTwistImpulse = 0.0f;
+void enable_twist_limit(SphericalJoint joint_id, bool enable_limit) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointEnableTwistLimit, joint_id, enable_limit);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    if (enable_limit != base.spherical_joint.enable_twist_limit) {
+        base.spherical_joint.lower_twist_impulse = 0.0f;
+        base.spherical_joint.upper_twist_impulse = 0.0f;
     }
-    base.sphericalJoint.enableTwistLimit = enableLimit;
+    base.spherical_joint.enable_twist_limit = enable_limit;
 }
 
-bool is_twist_limit_enabled(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.enableTwistLimit;
+bool is_twist_limit_enabled(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.enable_twist_limit;
 }
 
-float lower_twist_limit(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.lowerTwistAngle;
+float lower_twist_limit(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.lower_twist_angle;
 }
 
-float upper_twist_limit(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.upperTwistAngle;
+float upper_twist_limit(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.upper_twist_angle;
 }
 
-void set_twist_limits(SphericalJoint jointId, float lowerLimitRadians, float upperLimitRadians) {
-    CHECK_INPUT(collision.is_valid_float(lowerLimitRadians));
-    CHECK_INPUT(collision.is_valid_float(upperLimitRadians));
+void set_twist_limits(SphericalJoint joint_id, float lower_limit_radians, float upper_limit_radians) {
+    CHECK_INPUT(collision.is_valid_float(lower_limit_radians));
+    CHECK_INPUT(collision.is_valid_float(upper_limit_radians));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetTwistLimits, jointId, lowerLimitRadians, upperLimitRadians);
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetTwistLimits, joint_id, lower_limit_radians, upper_limit_radians);
 
-    float lowerAngle = math.min(lowerLimitRadians, upperLimitRadians);
-    float upperAngle = math.max(lowerLimitRadians, upperLimitRadians);
+    float lower_angle = math.min(lower_limit_radians, upper_limit_radians);
+    float upper_angle = math.max(lower_limit_radians, upper_limit_radians);
 
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.lowerTwistAngle = collision.clamp_float(lowerAngle, -0.99f * collision.PI, 0.99f * collision.PI);
-    base.sphericalJoint.upperTwistAngle = collision.clamp_float(upperAngle, -0.99f * collision.PI, 0.99f * collision.PI);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.lower_twist_angle = collision.clamp_float(lower_angle, -0.99f * collision.PI, 0.99f * collision.PI);
+    base.spherical_joint.upper_twist_angle = collision.clamp_float(upper_angle, -0.99f * collision.PI, 0.99f * collision.PI);
 }
 
-float twist_angle(SphericalJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    vec.transform transformA = get_body_transform(world, base.bodyIdA);
-    vec.transform transformB = get_body_transform(world, base.bodyIdB);
+float twist_angle(SphericalJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    vec.transform transform_a = get_body_transform(world, base.body_id_a);
+    vec.transform transform_b = get_body_transform(world, base.body_id_b);
 
-    vec.quat quatA = vec.quat_mul(transformA.q, base.localFrameA.q);
-    vec.quat quatB = vec.quat_mul(transformB.q, base.localFrameB.q);
+    vec.quat quat_a = vec.quat_mul(transform_a.q, base.local_frame_a.q);
+    vec.quat quat_b = vec.quat_mul(transform_b.q, base.local_frame_b.q);
 
-    if (quatA @ quatB < 0.0f) {
+    if (quat_a @ quat_b < 0.0f) {
         // this keeps the twist angle in the range [-pi, pi]
-        quatB = -quatB;
+        quat_b = -quat_b;
     }
 
-    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+    vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
-    return collision.get_twist_angle(relQ);
+    return collision.get_twist_angle(rel_q);
 }
 
-void enable_spring(SphericalJoint jointId, bool enableSpring) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointEnableSpring, jointId, enableSpring);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    if (enableSpring != base.sphericalJoint.enableSpring) {
-        base.sphericalJoint.springImpulse = (vec.vec3){0, 0, 0};
+void enable_spring(SphericalJoint joint_id, bool enable_spring) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointEnableSpring, joint_id, enable_spring);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    if (enable_spring != base.spherical_joint.enable_spring) {
+        base.spherical_joint.spring_impulse = (vec.vec3){0, 0, 0};
     }
-    base.sphericalJoint.enableSpring = enableSpring;
+    base.spherical_joint.enable_spring = enable_spring;
 }
 
-bool is_spring_enabled(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.enableSpring;
+bool is_spring_enabled(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.enable_spring;
 }
 
-void set_target_rotation(SphericalJoint jointId, vec.quat targetRotation) {
-    CHECK_INPUT(collision.is_valid_quat(targetRotation));
+void set_target_rotation(SphericalJoint joint_id, vec.quat target_rotation) {
+    CHECK_INPUT(collision.is_valid_quat(target_rotation));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetTargetRotation, jointId, targetRotation);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.targetRotation = targetRotation;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetTargetRotation, joint_id, target_rotation);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.target_rotation = target_rotation;
 }
 
-vec.quat target_rotation(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.targetRotation;
+vec.quat target_rotation(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.target_rotation;
 }
 
-void set_spring_hertz(SphericalJoint jointId, float hertz) {
+void set_spring_hertz(SphericalJoint joint_id, float hertz) {
     CHECK_INPUT(collision.is_valid_float(hertz) && hertz >= 0.0f);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetSpringHertz, jointId, hertz);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.hertz = hertz;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetSpringHertz, joint_id, hertz);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.hertz = hertz;
 }
 
-float spring_hertz(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.hertz;
+float spring_hertz(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.hertz;
 }
 
-void set_spring_damping_ratio(SphericalJoint jointId, float dampingRatio) {
-    CHECK_INPUT(collision.is_valid_float(dampingRatio) && dampingRatio >= 0.0f);
+void set_spring_damping_ratio(SphericalJoint joint_id, float damping_ratio) {
+    CHECK_INPUT(collision.is_valid_float(damping_ratio) && damping_ratio >= 0.0f);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetSpringDampingRatio, jointId, dampingRatio);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.dampingRatio = dampingRatio;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetSpringDampingRatio, joint_id, damping_ratio);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.damping_ratio = damping_ratio;
 }
 
-float spring_damping_ratio(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.dampingRatio;
+float spring_damping_ratio(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.damping_ratio;
 }
 
-void enable_motor(SphericalJoint jointId, bool enableMotor) {
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointEnableMotor, jointId, enableMotor);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    if (enableMotor != base.sphericalJoint.enableMotor) {
-        base.sphericalJoint.motorImpulse = (vec.vec3){0, 0, 0};
+void enable_motor(SphericalJoint joint_id, bool enable_motor) {
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointEnableMotor, joint_id, enable_motor);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    if (enable_motor != base.spherical_joint.enable_motor) {
+        base.spherical_joint.motor_impulse = (vec.vec3){0, 0, 0};
     }
-    base.sphericalJoint.enableMotor = enableMotor;
+    base.spherical_joint.enable_motor = enable_motor;
 }
 
-bool is_motor_enabled(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.enableMotor;
+bool is_motor_enabled(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.enable_motor;
 }
 
-void set_motor_velocity(SphericalJoint jointId, vec.vec3 motorVelocity) {
-    CHECK_INPUT(collision.is_valid_vec3(motorVelocity));
+void set_motor_velocity(SphericalJoint joint_id, vec.vec3 motor_velocity) {
+    CHECK_INPUT(collision.is_valid_vec3(motor_velocity));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetMotorVelocity, jointId, motorVelocity);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.motorVelocity = motorVelocity;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetMotorVelocity, joint_id, motor_velocity);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.motor_velocity = motor_velocity;
 }
 
-vec.vec3 motor_velocity(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.motorVelocity;
+vec.vec3 motor_velocity(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.motor_velocity;
 }
 
-void set_max_motor_torque(SphericalJoint jointId, float maxForce) {
-    CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
+void set_max_motor_torque(SphericalJoint joint_id, float max_force) {
+    CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, SphericalJointSetMaxMotorTorque, jointId, maxForce);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    base.sphericalJoint.maxMotorTorque = maxForce;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, SphericalJointSetMaxMotorTorque, joint_id, max_force);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    base.spherical_joint.max_motor_torque = max_force;
 }
 
-float max_motor_torque(SphericalJoint jointId) {
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return base.sphericalJoint.maxMotorTorque;
+float max_motor_torque(SphericalJoint joint_id) {
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return base.spherical_joint.max_motor_torque;
 }
 
-vec.vec3 motor_torque(SphericalJoint jointId) {
-    WorldData *world = get_world(jointId.world0);
-    JointSim *base = get_joint_sim_check_type(jointId, SPHERICAL_JOINT);
-    return world.inv_h * base.sphericalJoint.motorImpulse;
+vec.vec3 motor_torque(SphericalJoint joint_id) {
+    WorldData *world = get_world(joint_id.world0);
+    JointSim *base = get_joint_sim_check_type(joint_id, SPHERICAL_JOINT);
+    return world.inv_h * base.spherical_joint.motor_impulse;
 }
 
 vec.vec3 get_spherical_joint_force(WorldData *world, JointSim *base) {
-    vec.vec3 force = world.inv_h * base.sphericalJoint.linearImpulse;
+    vec.vec3 force = world.inv_h * base.spherical_joint.linear_impulse;
     return force;
 }
 
 vec.vec3 get_spherical_joint_torque(WorldData *world, JointSim *base) {
-    SphericalJointData *joint = &base.sphericalJoint;
-    vec.vec3 impulse = joint.springImpulse + joint.motorImpulse;
-    impulse = impulse - joint.swingImpulse * joint.swingAxis;
-    impulse = impulse + (joint.lowerTwistImpulse - joint.upperTwistImpulse) * joint.twistJacobian;
+    SphericalJointData *joint = &base.spherical_joint;
+    vec.vec3 impulse = joint.spring_impulse + joint.motor_impulse;
+    impulse = impulse - joint.swing_impulse * joint.swing_axis;
+    impulse = impulse + (joint.lower_twist_impulse - joint.upper_twist_impulse) * joint.twist_jacobian;
     return world.inv_h * impulse;
 }
 
@@ -249,7 +249,7 @@ vec.vec3 get_spherical_joint_torque(WorldData *world, JointSim *base) {
 // Cdot = v2 - v1
 //      = v2 + cross(w2, r2) - v1 - cross(w1, r1)
 // J = [-I r1_skew I -r2_skew ]
-// K = J * invM * transpose(J)
+// K = J * inv_m * transpose(J)
 // transpose(skew(r)) = -skew(r)
 // K = diag(1/m1 + 1/m2) - r1_skew * invI1 * r1_skew - r2_skew * invI2 * r2_skew
 
@@ -263,417 +263,417 @@ void prepare_spherical_joint(JointSim *base, StepContext *context) {
 
     WorldData *world = context.world;
 
-    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
+    BodyData *body_a = array_get(world.bodies, base.body_id_a);
+    BodyData *body_b = array_get(world.bodies, base.body_id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    base.invMassA = bodySimA.invMass;
-    base.invMassB = bodySimB.invMass;
-    base.invIA = bodySimA.invInertiaWorld;
-    base.invIB = bodySimB.invInertiaWorld;
+    base.inv_mass_a = body_sim_a.inv_mass;
+    base.inv_mass_b = body_sim_b.inv_mass;
+    base.inv_ia = body_sim_a.inv_inertia_world;
+    base.inv_ib = body_sim_b.inv_inertia_world;
 
-    vec.mat3 invInertiaSum = base.invIA + base.invIB;
-    base.fixedRotation = collision.determinant(invInertiaSum) < 1000.0f * FLT_MIN;
+    vec.mat3 inv_inertia_sum = base.inv_ia + base.inv_ib;
+    base.fixed_rotation = collision.determinant(inv_inertia_sum) < 1000.0f * FLT_MIN;
 
-    SphericalJointData *joint = &base.sphericalJoint;
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    SphericalJointData *joint = &base.spherical_joint;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
     // Compute joint anchor frames with world space rotation, relative to center of mass
-    joint.frameA.q = vec.quat_mul(bodySimA.transform.q, base.localFrameA.q);
-    joint.frameA.p = vec.quat_rotate(bodySimA.transform.q, base.localFrameA.p - bodySimA.local_center);
-    joint.frameB.q = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    joint.frameB.p = vec.quat_rotate(bodySimB.transform.q, base.localFrameB.p - bodySimB.local_center);
+    joint.frame_a.q = vec.quat_mul(body_sim_a.transform.q, base.local_frame_a.q);
+    joint.frame_a.p = vec.quat_rotate(body_sim_a.transform.q, base.local_frame_a.p - body_sim_a.local_center);
+    joint.frame_b.q = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    joint.frame_b.p = vec.quat_rotate(body_sim_b.transform.q, base.local_frame_b.p - body_sim_b.local_center);
 
-    joint.deltaCenter = sub_pos(bodySimB.center, bodySimA.center);
+    joint.delta_center = sub_pos(body_sim_b.center, body_sim_a.center);
 
     // Cone axis is the z-axis of body A.
-    vec.vec3 coneAxis = vec.quat_rotate(joint.frameA.q, (vec.vec3){0, 0, 1});
+    vec.vec3 cone_axis = vec.quat_rotate(joint.frame_a.q, (vec.vec3){0, 0, 1});
 
     // Twist axis is the z-axis of body B.
-    vec.vec3 twistAxis = vec.quat_rotate(joint.frameB.q, (vec.vec3){0, 0, 1});
+    vec.vec3 twist_axis = vec.quat_rotate(joint.frame_b.q, (vec.vec3){0, 0, 1});
 
-    if (joint.enableConeLimit) {
+    if (joint.enable_cone_limit) {
         // Swing axis may be zero
-        vec.vec3 swingAxis = vec.normalize(vec.cross(coneAxis, twistAxis));
-        float k = swingAxis @ (invInertiaSum @ swingAxis);
-        joint.swingMass = k > 0.0f ? 1.0f / k : 0.0f;
-        joint.swingAxis = swingAxis;
+        vec.vec3 swing_axis = vec.normalize(vec.cross(cone_axis, twist_axis));
+        float k = swing_axis @ (inv_inertia_sum @ swing_axis);
+        joint.swing_mass = k > 0.0f ? 1.0f / k : 0.0f;
+        joint.swing_axis = swing_axis;
     }
 
-    if (joint.enableTwistLimit) {
-        vec.quat relQ = vec.quat_inv_mul(joint.frameA.q, joint.frameB.q);
-        float tanThetaOver2 = sqrtf((relQ.x * relQ.x + relQ.y * relQ.y) / (relQ.z * relQ.z + relQ.w * relQ.w));
+    if (joint.enable_twist_limit) {
+        vec.quat rel_q = vec.quat_inv_mul(joint.frame_a.q, joint.frame_b.q);
+        float tan_theta_over2 = sqrtf((rel_q.x * rel_q.x + rel_q.y * rel_q.y) / (rel_q.z * rel_q.z + rel_q.w * rel_q.w));
 
         // todo verify this Jacobian using a finite difference, unit test?
-        vec.vec3 swingAxis = vec.normalize(vec.cross(coneAxis, twistAxis));
-        vec.vec3 perpAxis = vec.cross(swingAxis, coneAxis);
-        vec.vec3 twistJacobian = coneAxis + tanThetaOver2 * perpAxis;
-        float k = twistJacobian @ (invInertiaSum @ twistJacobian);
-        joint.twistMass = k > 0.0f ? 1.0f / k : 0.0f;
-        joint.twistJacobian = twistJacobian;
+        vec.vec3 swing_axis = vec.normalize(vec.cross(cone_axis, twist_axis));
+        vec.vec3 perp_axis = vec.cross(swing_axis, cone_axis);
+        vec.vec3 twist_jacobian = cone_axis + tan_theta_over2 * perp_axis;
+        float k = twist_jacobian @ (inv_inertia_sum @ twist_jacobian);
+        joint.twist_mass = k > 0.0f ? 1.0f / k : 0.0f;
+        joint.twist_jacobian = twist_jacobian;
     }
 
-    if (base.fixedRotation == false) {
-        joint.rotationMass = collision.invert_matrix(invInertiaSum);
+    if (base.fixed_rotation == false) {
+        joint.rotation_mass = collision.invert_matrix(inv_inertia_sum);
     } else {
-        joint.rotationMass = (vec.mat3){0};
+        joint.rotation_mass = (vec.mat3){0};
     }
 
-    joint.springSoftness = make_soft(joint.hertz, joint.dampingRatio, context.h);
+    joint.spring_softness = make_soft(joint.hertz, joint.damping_ratio, context.h);
 
-    if (context.enableWarmStarting == false) {
-        joint.linearImpulse = (vec.vec3){0, 0, 0};
-        joint.motorImpulse = (vec.vec3){0, 0, 0};
-        joint.springImpulse = (vec.vec3){0, 0, 0};
-        joint.swingImpulse = 0.0f;
-        joint.lowerTwistImpulse = 0.0f;
-        joint.upperTwistImpulse = 0.0f;
-    } else if (base.fixedRotation) {
-        joint.motorImpulse = (vec.vec3){0, 0, 0};
-        joint.springImpulse = (vec.vec3){0, 0, 0};
-        joint.swingImpulse = 0.0f;
-        joint.lowerTwistImpulse = 0.0f;
-        joint.upperTwistImpulse = 0.0f;
+    if (context.enable_warm_starting == false) {
+        joint.linear_impulse = (vec.vec3){0, 0, 0};
+        joint.motor_impulse = (vec.vec3){0, 0, 0};
+        joint.spring_impulse = (vec.vec3){0, 0, 0};
+        joint.swing_impulse = 0.0f;
+        joint.lower_twist_impulse = 0.0f;
+        joint.upper_twist_impulse = 0.0f;
+    } else if (base.fixed_rotation) {
+        joint.motor_impulse = (vec.vec3){0, 0, 0};
+        joint.spring_impulse = (vec.vec3){0, 0, 0};
+        joint.swing_impulse = 0.0f;
+        joint.lower_twist_impulse = 0.0f;
+        joint.upper_twist_impulse = 0.0f;
     }
 }
 
 void warm_start_spherical_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == SPHERICAL_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    SphericalJointData *joint = &base.sphericalJoint;
+    SphericalJointData *joint = &base.spherical_joint;
 
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
-    vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-    vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+    vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+    vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
-    vec.vec3 angularImpulse = joint.springImpulse + joint.motorImpulse;
-    angularImpulse = angularImpulse - joint.swingImpulse * joint.swingAxis;
-    angularImpulse = angularImpulse + (joint.lowerTwistImpulse - joint.upperTwistImpulse) * joint.twistJacobian;
+    vec.vec3 angular_impulse = joint.spring_impulse + joint.motor_impulse;
+    angular_impulse = angular_impulse - joint.swing_impulse * joint.swing_axis;
+    angular_impulse = angular_impulse + (joint.lower_twist_impulse - joint.upper_twist_impulse) * joint.twist_jacobian;
 
-    vA = vA - mA * joint.linearImpulse;
-    wA = wA - iA @ (vec.cross(rA, joint.linearImpulse) + angularImpulse);
+    v_a = v_a - m_a * joint.linear_impulse;
+    w_a = w_a - i_a @ (vec.cross(r_a, joint.linear_impulse) + angular_impulse);
 
-    vB = vB + mB * joint.linearImpulse;
-    wB = wB + iB @ (vec.cross(rB, joint.linearImpulse) + angularImpulse);
+    v_b = v_b + m_b * joint.linear_impulse;
+    w_b = w_b + i_b @ (vec.cross(r_b, joint.linear_impulse) + angular_impulse);
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
-void solve_spherical_joint(JointSim *base, StepContext *context, bool useBias) {
-    float mA = base.invMassA;
-    float mB = base.invMassB;
-    vec.mat3 iA = base.invIA;
-    vec.mat3 iB = base.invIB;
+void solve_spherical_joint(JointSim *base, StepContext *context, bool use_bias) {
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
+    vec.mat3 i_a = base.inv_ia;
+    vec.mat3 i_b = base.inv_ib;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    SphericalJointData *joint = &base.sphericalJoint;
-    BodyState *stateA = joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB = joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    SphericalJointData *joint = &base.spherical_joint;
+    BodyState *state_a = joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b = joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 wA = stateA.angularVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
-    vec.vec3 wB = stateB.angularVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 w_a = state_a.angular_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
+    vec.vec3 w_b = state_b.angular_velocity;
 
-    bool fixedRotation = base.fixedRotation;
-    vec.quat quatA = vec.quat_mul(stateA.deltaRotation, joint.frameA.q);
-    vec.quat quatB = vec.quat_mul(stateB.deltaRotation, joint.frameB.q);
+    bool fixed_rotation = base.fixed_rotation;
+    vec.quat quat_a = vec.quat_mul(state_a.delta_rotation, joint.frame_a.q);
+    vec.quat quat_b = vec.quat_mul(state_b.delta_rotation, joint.frame_b.q);
 
-    vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+    vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
-    if (fixedRotation == false &&
-         (joint.enableSpring || joint.enableMotor || joint.enableTwistLimit || joint.enableConeLimit)) {
-        vec.mat3 invInertiaSum = iA + iB;
-        vec.vec3 cdot = wB - wA;
-        vec.vec3 angularImpulse = (vec.vec3){0, 0, 0};
+    if (fixed_rotation == false &&
+         (joint.enable_spring || joint.enable_motor || joint.enable_twist_limit || joint.enable_cone_limit)) {
+        vec.mat3 inv_inertia_sum = i_a + i_b;
+        vec.vec3 cdot = w_b - w_a;
+        vec.vec3 angular_impulse = (vec.vec3){0, 0, 0};
 
         // Solve spring
-        if (joint.enableSpring) {
+        if (joint.enable_spring) {
             // Rotation constraint error
-            vec.vec3 deltaRotation = collision.delta_quat_to_rotation(relQ, joint.targetRotation);
-            vec.vec3 cv = -vec.quat_rotate(quatA, deltaRotation);
+            vec.vec3 delta_rotation = collision.delta_quat_to_rotation(rel_q, joint.target_rotation);
+            vec.vec3 cv = -vec.quat_rotate(quat_a, delta_rotation);
 
-            vec.vec3 bias = joint.springSoftness.biasRate * cv;
-            float massScale = joint.springSoftness.massScale;
-            float impulseScale = joint.springSoftness.impulseScale;
+            vec.vec3 bias = joint.spring_softness.bias_rate * cv;
+            float mass_scale = joint.spring_softness.mass_scale;
+            float impulse_scale = joint.spring_softness.impulse_scale;
 
-            vec.vec3 impulse = -massScale * (joint.rotationMass @ (cdot + bias)) - impulseScale * joint.springImpulse;
-            joint.springImpulse = joint.springImpulse + impulse;
+            vec.vec3 impulse = -mass_scale * (joint.rotation_mass @ (cdot + bias)) - impulse_scale * joint.spring_impulse;
+            joint.spring_impulse = joint.spring_impulse + impulse;
 
-            cdot = cdot + invInertiaSum @ impulse;
-            angularImpulse = angularImpulse + impulse;
+            cdot = cdot + inv_inertia_sum @ impulse;
+            angular_impulse = angular_impulse + impulse;
         }
 
-        if (joint.enableMotor) {
+        if (joint.enable_motor) {
             // Motor velocity in joint frame A.
-            vec.vec3 motorVelocity = vec.quat_rotate(quatA, joint.motorVelocity);
-            vec.vec3 lambda = -(joint.rotationMass @ (cdot - motorVelocity));
-            vec.vec3 newImpulse = joint.motorImpulse + lambda;
-            float length = vec.length(newImpulse);
-            float maxImpulse = joint.maxMotorTorque * context.h;
-            if (length > maxImpulse) {
-                newImpulse = maxImpulse / length * newImpulse;
+            vec.vec3 motor_velocity = vec.quat_rotate(quat_a, joint.motor_velocity);
+            vec.vec3 lambda = -(joint.rotation_mass @ (cdot - motor_velocity));
+            vec.vec3 new_impulse = joint.motor_impulse + lambda;
+            float length = vec.length(new_impulse);
+            float max_impulse = joint.max_motor_torque * context.h;
+            if (length > max_impulse) {
+                new_impulse = max_impulse / length * new_impulse;
             }
 
-            lambda = newImpulse - joint.motorImpulse;
-            joint.motorImpulse = newImpulse;
+            lambda = new_impulse - joint.motor_impulse;
+            joint.motor_impulse = new_impulse;
 
-            cdot = cdot + invInertiaSum @ lambda;
-            angularImpulse = angularImpulse + lambda;
+            cdot = cdot + inv_inertia_sum @ lambda;
+            angular_impulse = angular_impulse + lambda;
         }
 
-        if (joint.enableTwistLimit) {
-            float twistAngle = collision.get_twist_angle(relQ);
+        if (joint.enable_twist_limit) {
+            float twist_angle = collision.get_twist_angle(rel_q);
 
             // todo does an updated twist axis help?
 
-            vec.vec3 twistJacobian = joint.twistJacobian;
-            vec.vec3 twistResponse = invInertiaSum @ twistJacobian;
+            vec.vec3 twist_jacobian = joint.twist_jacobian;
+            vec.vec3 twist_response = inv_inertia_sum @ twist_jacobian;
 
             // Lower limit
             {
-                float cv = twistAngle - joint.lowerTwistAngle;
+                float cv = twist_angle - joint.lower_twist_angle;
                 float bias = 0.0f;
-                float massScale = 1.0f;
-                float impulseScale = 0.0f;
+                float mass_scale = 1.0f;
+                float impulse_scale = 0.0f;
                 if (cv > 0.0f) {
                     // speculation
                     bias = cv * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * cv;
-                    massScale = base.constraintSoftness.massScale;
-                    impulseScale = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * cv;
+                    mass_scale = base.constraint_softness.mass_scale;
+                    impulse_scale = base.constraint_softness.impulse_scale;
                 }
 
-                float twistCdot = cdot @ twistJacobian;
-                float oldImpulse = joint.lowerTwistImpulse;
-                float deltaImpulse =
-                    math.max(-massScale * joint.twistMass * (twistCdot + bias) - impulseScale * oldImpulse, -oldImpulse);
-                joint.lowerTwistImpulse = oldImpulse + deltaImpulse;
+                float twist_cdot = cdot @ twist_jacobian;
+                float old_impulse = joint.lower_twist_impulse;
+                float delta_impulse =
+                    math.max(-mass_scale * joint.twist_mass * (twist_cdot + bias) - impulse_scale * old_impulse, -old_impulse);
+                joint.lower_twist_impulse = old_impulse + delta_impulse;
 
-                cdot = cdot + deltaImpulse * twistResponse;
-                angularImpulse = angularImpulse + deltaImpulse * twistJacobian;
+                cdot = cdot + delta_impulse * twist_response;
+                angular_impulse = angular_impulse + delta_impulse * twist_jacobian;
             }
 
             // Upper limit
             {
-                float cv = joint.upperTwistAngle - twistAngle;
+                float cv = joint.upper_twist_angle - twist_angle;
                 float bias = 0.0f;
-                float massScale = 1.0f;
-                float impulseScale = 0.0f;
+                float mass_scale = 1.0f;
+                float impulse_scale = 0.0f;
                 if (cv > 0.0f) {
                     // speculation
                     bias = cv * context.inv_h;
-                } else if (useBias) {
-                    bias = base.constraintSoftness.biasRate * cv;
-                    massScale = base.constraintSoftness.massScale;
-                    impulseScale = base.constraintSoftness.impulseScale;
+                } else if (use_bias) {
+                    bias = base.constraint_softness.bias_rate * cv;
+                    mass_scale = base.constraint_softness.mass_scale;
+                    impulse_scale = base.constraint_softness.impulse_scale;
                 }
 
                 // sign flipped on Cdot
-                float twistCdot = -(cdot @ twistJacobian);
-                float oldImpulse = joint.upperTwistImpulse;
-                float deltaImpulse =
-                    math.max(-massScale * joint.twistMass * (twistCdot + bias) - impulseScale * oldImpulse, -oldImpulse);
-                joint.upperTwistImpulse = oldImpulse + deltaImpulse;
+                float twist_cdot = -(cdot @ twist_jacobian);
+                float old_impulse = joint.upper_twist_impulse;
+                float delta_impulse =
+                    math.max(-mass_scale * joint.twist_mass * (twist_cdot + bias) - impulse_scale * old_impulse, -old_impulse);
+                joint.upper_twist_impulse = old_impulse + delta_impulse;
 
                 // sign flipped on applied impulse
-                cdot = cdot - deltaImpulse * twistResponse;
-                angularImpulse = angularImpulse - deltaImpulse * twistJacobian;
+                cdot = cdot - delta_impulse * twist_response;
+                angular_impulse = angular_impulse - delta_impulse * twist_jacobian;
             }
         }
 
-        if (joint.enableConeLimit) {
-            float swingAngle = collision.get_swing_angle(relQ);
+        if (joint.enable_cone_limit) {
+            float swing_angle = collision.get_swing_angle(rel_q);
 
             // todo does an updated swing axis help?
-            // vec.vec3 axisA = vec.quat_rotate(quatA, (vec.vec3){0, 0, 1});
-            // vec.vec3 axisB = vec.quat_rotate(quatB, (vec.vec3){0, 0, 1});
-            // vec.vec3 swingAxis = vec.normalize(vec.cross(axisA, axisB));
-            // joint->swingAxis = swingAxis;
+            // vec.vec3 axis_a = vec.quat_rotate(quat_a, (vec.vec3){0, 0, 1});
+            // vec.vec3 axis_b = vec.quat_rotate(quat_b, (vec.vec3){0, 0, 1});
+            // vec.vec3 swing_axis = vec.normalize(vec.cross(axis_a, axis_b));
+            // joint->swing_axis = swing_axis;
 
-            vec.vec3 swingAxis = joint.swingAxis;
+            vec.vec3 swing_axis = joint.swing_axis;
 
-            float cv = joint.coneAngle - swingAngle;
+            float cv = joint.cone_angle - swing_angle;
             float bias = 0.0f;
-            float massScale = 1.0f;
-            float impulseScale = 0.0f;
+            float mass_scale = 1.0f;
+            float impulse_scale = 0.0f;
             if (cv > 0.0f) {
                 // speculation
                 bias = cv * context.inv_h;
-            } else if (useBias) {
-                bias = base.constraintSoftness.biasRate * cv;
-                massScale = base.constraintSoftness.massScale;
-                impulseScale = base.constraintSoftness.impulseScale;
+            } else if (use_bias) {
+                bias = base.constraint_softness.bias_rate * cv;
+                mass_scale = base.constraint_softness.mass_scale;
+                impulse_scale = base.constraint_softness.impulse_scale;
             }
 
             // sign flipped on Cdot
-            float swingCdot = -(cdot @ swingAxis);
-            float oldImpulse = joint.swingImpulse;
-            float deltaImpulse =
-                math.max(-massScale * joint.swingMass * (swingCdot + bias) - impulseScale * oldImpulse, -oldImpulse);
-            joint.swingImpulse = oldImpulse + deltaImpulse;
+            float swing_cdot = -(cdot @ swing_axis);
+            float old_impulse = joint.swing_impulse;
+            float delta_impulse =
+                math.max(-mass_scale * joint.swing_mass * (swing_cdot + bias) - impulse_scale * old_impulse, -old_impulse);
+            joint.swing_impulse = old_impulse + delta_impulse;
 
             // sign flipped on applied impulse
-            angularImpulse = angularImpulse - deltaImpulse * swingAxis;
+            angular_impulse = angular_impulse - delta_impulse * swing_axis;
         }
 
-        wA = wA - iA @ angularImpulse;
-        wB = wB + iB @ angularImpulse;
+        w_a = w_a - i_a @ angular_impulse;
+        w_b = w_b + i_b @ angular_impulse;
     }
 
     // Solve point-to-point constraint
     {
-        vec.vec3 rA = vec.quat_rotate(stateA.deltaRotation, joint.frameA.p);
-        vec.vec3 rB = vec.quat_rotate(stateB.deltaRotation, joint.frameB.p);
+        vec.vec3 r_a = vec.quat_rotate(state_a.delta_rotation, joint.frame_a.p);
+        vec.vec3 r_b = vec.quat_rotate(state_b.delta_rotation, joint.frame_b.p);
 
-        vec.vec3 cdot = vB + vec.cross(wB, rB) - vA - vec.cross(wA, rA);
+        vec.vec3 cdot = v_b + vec.cross(w_b, r_b) - v_a - vec.cross(w_a, r_a);
 
         vec.vec3 bias = (vec.vec3){0, 0, 0};
-        float massScale = 1.0f;
-        float impulseScale = 0.0f;
-        if (useBias) {
-            vec.vec3 dcA = stateA.deltaPosition;
-            vec.vec3 dcB = stateB.deltaPosition;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            vec.vec3 dc_a = state_a.delta_position;
+            vec.vec3 dc_b = state_b.delta_position;
 
-            vec.vec3 separation = dcB - dcA + (rB - rA);
-            separation = separation + joint.deltaCenter;
+            vec.vec3 separation = dc_b - dc_a + (r_b - r_a);
+            separation = separation + joint.delta_center;
 
-            bias = base.constraintSoftness.biasRate * separation;
-            massScale = base.constraintSoftness.massScale;
-            impulseScale = base.constraintSoftness.impulseScale;
+            bias = base.constraint_softness.bias_rate * separation;
+            mass_scale = base.constraint_softness.mass_scale;
+            impulse_scale = base.constraint_softness.impulse_scale;
         }
 
-        vec.vec3 b = solve_point_constraint(mA, mB, base.invIA, base.invIB, rA, rB, cdot + bias);
+        vec.vec3 b = solve_point_constraint(m_a, m_b, base.inv_ia, base.inv_ib, r_a, r_b, cdot + bias);
 
-        vec.vec3 impulse = -massScale * b - impulseScale * joint.linearImpulse;
-        joint.linearImpulse = joint.linearImpulse + impulse;
+        vec.vec3 impulse = -mass_scale * b - impulse_scale * joint.linear_impulse;
+        joint.linear_impulse = joint.linear_impulse + impulse;
 
-        vA = vA - mA * impulse;
-        wA = wA - iA @ vec.cross(rA, impulse);
-        vB = vB + mB * impulse;
-        wB = wB + iB @ vec.cross(rB, impulse);
+        v_a = v_a - m_a * impulse;
+        w_a = w_a - i_a @ vec.cross(r_a, impulse);
+        v_b = v_b + m_b * impulse;
+        w_b = w_b + i_b @ vec.cross(r_b, impulse);
     }
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
-        stateA.angularVelocity = wA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
+        state_a.angular_velocity = w_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
-        stateB.angularVelocity = wB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
+        state_b.angular_velocity = w_b;
     }
 }
 
-void draw_spherical_joint(DebugDraw *draw, JointSim *base, vec.transform transformA, vec.transform transformB, float scale) {
-    vec.transform frameA = mul_world_transforms(transformA, base.localFrameA);
+void draw_spherical_joint(DebugDraw *draw, JointSim *base, vec.transform transform_a, vec.transform transform_b, float scale) {
+    vec.transform frame_a = mul_world_transforms(transform_a, base.local_frame_a);
 
     float length1 = 0.1f * scale;
-    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){1, 0, 0})), COLOR_RED,
+    draw.DrawSegmentFcn(frame_a.p, offset_pos(frame_a.p, length1 * vec.quat_rotate(frame_a.q, (vec.vec3){1, 0, 0})), COLOR_RED,
                           draw.context);
-    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 1, 0})), COLOR_GREEN,
+    draw.DrawSegmentFcn(frame_a.p, offset_pos(frame_a.p, length1 * vec.quat_rotate(frame_a.q, (vec.vec3){0, 1, 0})), COLOR_GREEN,
                           draw.context);
-    draw.DrawSegmentFcn(frameA.p, offset_pos(frameA.p, length1 * vec.quat_rotate(frameA.q, (vec.vec3){0, 0, 1})), COLOR_BLUE,
+    draw.DrawSegmentFcn(frame_a.p, offset_pos(frame_a.p, length1 * vec.quat_rotate(frame_a.q, (vec.vec3){0, 0, 1})), COLOR_BLUE,
                           draw.context);
 
-    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
+    vec.transform frame_b = mul_world_transforms(transform_b, base.local_frame_b);
 
     float length2 = 0.2f * scale;
-    draw.DrawSegmentFcn(frameB.p, offset_pos(frameB.p, length2 * vec.quat_rotate(frameB.q, (vec.vec3){0, 0, 1})), COLOR_ORANGE,
+    draw.DrawSegmentFcn(frame_b.p, offset_pos(frame_b.p, length2 * vec.quat_rotate(frame_b.q, (vec.vec3){0, 0, 1})), COLOR_ORANGE,
                           draw.context);
 
-    SphericalJointData *joint = &base.sphericalJoint;
-    enum { kSliceCount = 16 };
+    SphericalJointData *joint = &base.spherical_joint;
+    enum { k_slice_count = 16 };
 
     // Twist limit
-    if (joint.enableTwistLimit) {
-        vec.quat quatA = frameA.q;
-        vec.quat quatB = frameB.q;
+    if (joint.enable_twist_limit) {
+        vec.quat quat_a = frame_a.q;
+        vec.quat quat_b = frame_b.q;
 
-        if (quatA @ quatB < 0.0f) {
+        if (quat_a @ quat_b < 0.0f) {
             // this keeps the twist angle in the range [-pi, pi]
-            quatB = -quatB;
+            quat_b = -quat_b;
         }
 
-        vec.quat relQ = vec.quat_inv_mul(quatA, quatB);
+        vec.quat rel_q = vec.quat_inv_mul(quat_a, quat_b);
 
-        const float wedgeRadius = 0.1f * scale;
-        for (int index = 0; index < kSliceCount; ++index) {
-            float t1 = (float)(index + 0) / kSliceCount;
-            float alpha1 = (1.0f - t1) * joint.lowerTwistAngle + t1 * joint.upperTwistAngle;
-            float t2 = (float)(index + 1) / kSliceCount;
-            float alpha2 = (1.0f - t2) * joint.lowerTwistAngle + t2 * joint.upperTwistAngle;
+        const float wedge_radius = 0.1f * scale;
+        for (int index = 0; index < k_slice_count; ++index) {
+            float t1 = (float)(index + 0) / k_slice_count;
+            float alpha1 = (1.0f - t1) * joint.lower_twist_angle + t1 * joint.upper_twist_angle;
+            float t2 = (float)(index + 1) / k_slice_count;
+            float alpha2 = (1.0f - t2) * joint.lower_twist_angle + t2 * joint.upper_twist_angle;
 
-            vec.vec3 vertex1 = { wedgeRadius * collision.cos(alpha1), wedgeRadius * collision.sin(alpha1), 0.0f };
-            vec.vec3 vertex2 = { wedgeRadius * collision.cos(alpha2), wedgeRadius * collision.sin(alpha2), 0.0f };
+            vec.vec3 vertex1 = { wedge_radius * collision.cos(alpha1), wedge_radius * collision.sin(alpha1), 0.0f };
+            vec.vec3 vertex2 = { wedge_radius * collision.cos(alpha2), wedge_radius * collision.sin(alpha2), 0.0f };
 
             if (index == 0) {
-                draw.DrawSegmentFcn(frameA.p, transform_world_point(frameA, vertex1), COLOR_CYAN, draw.context);
+                draw.DrawSegmentFcn(frame_a.p, transform_world_point(frame_a, vertex1), COLOR_CYAN, draw.context);
             }
 
-            if (index == kSliceCount - 1) {
-                draw.DrawSegmentFcn(transform_world_point(frameA, vertex2), frameA.p, COLOR_CYAN, draw.context);
+            if (index == k_slice_count - 1) {
+                draw.DrawSegmentFcn(transform_world_point(frame_a, vertex2), frame_a.p, COLOR_CYAN, draw.context);
             }
-            draw.DrawSegmentFcn(transform_world_point(frameA, vertex1), transform_world_point(frameA, vertex2), COLOR_CYAN,
+            draw.DrawSegmentFcn(transform_world_point(frame_a, vertex1), transform_world_point(frame_a, vertex2), COLOR_CYAN,
                                   draw.context);
         }
 
-        float twistAngle = collision.get_twist_angle(relQ);
-        vec.vec3 p2 = { wedgeRadius * collision.cos(twistAngle), wedgeRadius * collision.sin(twistAngle), 0.0f };
-        draw.DrawSegmentFcn(frameA.p, transform_world_point(frameA, p2), COLOR_YELLOW, draw.context);
+        float twist_angle = collision.get_twist_angle(rel_q);
+        vec.vec3 p2 = { wedge_radius * collision.cos(twist_angle), wedge_radius * collision.sin(twist_angle), 0.0f };
+        draw.DrawSegmentFcn(frame_a.p, transform_world_point(frame_a, p2), COLOR_YELLOW, draw.context);
     }
 
     // Swing limit
-    if (joint.enableConeLimit) {
+    if (joint.enable_cone_limit) {
         const float radius = 0.1f * scale;
-        float coneRadius = radius * collision.sin(joint.coneAngle);
-        float coneHeight = radius * collision.cos(joint.coneAngle);
+        float cone_radius = radius * collision.sin(joint.cone_angle);
+        float cone_height = radius * collision.cos(joint.cone_angle);
 
-        for (int index = 0; index < kSliceCount; ++index) {
-            float phi1 = 2.0f * (index + 0) / kSliceCount * collision.PI;
-            float phi2 = 2.0f * (index + 1) / kSliceCount * collision.PI;
+        for (int index = 0; index < k_slice_count; ++index) {
+            float phi1 = 2.0f * (index + 0) / k_slice_count * collision.PI;
+            float phi2 = 2.0f * (index + 1) / k_slice_count * collision.PI;
 
-            vec.vec3 vertex1 = { coneRadius * collision.cos(phi1), coneRadius * collision.sin(phi1), coneHeight };
-            vec.vec3 vertex2 = { coneRadius * collision.cos(phi2), coneRadius * collision.sin(phi2), coneHeight };
+            vec.vec3 vertex1 = { cone_radius * collision.cos(phi1), cone_radius * collision.sin(phi1), cone_height };
+            vec.vec3 vertex2 = { cone_radius * collision.cos(phi2), cone_radius * collision.sin(phi2), cone_height };
 
-            draw.DrawSegmentFcn(frameA.p, transform_world_point(frameA, vertex1), COLOR_CYAN, draw.context);
-            draw.DrawSegmentFcn(transform_world_point(frameA, vertex1), transform_world_point(frameA, vertex2), COLOR_CYAN,
+            draw.DrawSegmentFcn(frame_a.p, transform_world_point(frame_a, vertex1), COLOR_CYAN, draw.context);
+            draw.DrawSegmentFcn(transform_world_point(frame_a, vertex1), transform_world_point(frame_a, vertex2), COLOR_CYAN,
                                   draw.context);
         }
     }

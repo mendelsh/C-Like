@@ -191,14 +191,14 @@ inline vec.transform make_world_transform(vec.transform t) {
 /// encloses the double precision box. Far from the origin a plain conversion could clip a
 /// shape out of its own box.
 /// In single precision mode the the rounding is a no-op.
-inline space.Box offset_box(space.Box localBox, vec.vec3 origin) {
+inline space.Box offset_box(space.Box local_box, vec.vec3 origin) {
     space.Box out;
-    out.lo.x = round_down_float(origin.x + localBox.lo.x);
-    out.lo.y = round_down_float(origin.y + localBox.lo.y);
-    out.lo.z = round_down_float(origin.z + localBox.lo.z);
-    out.hi.x = round_up_float(origin.x + localBox.hi.x);
-    out.hi.y = round_up_float(origin.y + localBox.hi.y);
-    out.hi.z = round_up_float(origin.z + localBox.hi.z);
+    out.lo.x = round_down_float(origin.x + local_box.lo.x);
+    out.lo.y = round_down_float(origin.y + local_box.lo.y);
+    out.lo.z = round_down_float(origin.z + local_box.lo.z);
+    out.hi.x = round_up_float(origin.x + local_box.hi.x);
+    out.hi.y = round_up_float(origin.y + local_box.hi.y);
+    out.hi.z = round_up_float(origin.z + local_box.hi.z);
     return out;
 }
 
@@ -222,13 +222,13 @@ inline space.Box offset_box(space.Box localBox, vec.vec3 origin) {
 
 /// One-dimensional mass-spring-damper simulation. Returns the new velocity given the position and
 /// time step. You can then compute the new position using:
-/// position += timeStep * newVelocity
+/// position += time_step * newVelocity
 /// This drives towards a zero position. By using implicit integration we get a stable solution that
 /// doesn't require transcendental functions.
-inline float spring_damper(float hertz, float dampingRatio, float position, float velocity, float timeStep) {
+inline float spring_damper(float hertz, float damping_ratio, float position, float velocity, float time_step) {
     float omega = 2.0f * collision.PI * hertz;
-    float omegaH = omega * timeStep;
-    return (velocity - omega * omegaH * position) / (1.0f + 2.0f * dampingRatio * omegaH + omegaH * omegaH);
+    float omega_h = omega * time_step;
+    return (velocity - omega * omega_h * position) / (1.0f + 2.0f * damping_ratio * omega_h + omega_h * omega_h);
 }
 
 

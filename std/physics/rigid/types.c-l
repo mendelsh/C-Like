@@ -45,22 +45,22 @@ const char *get_task_type_name(TaskType type);
 
 /// Task interface
 /// This is the prototype for a Box3D task. Your task system is expected to run this callback on a
-/// worker thread, exactly once per enqueue, passing back the same taskContext pointer supplied to
+/// worker thread, exactly once per enqueue, passing back the same task_context pointer supplied to
 /// EnqueueTaskCallback.
 /// @ingroup world
-typedef void TaskCallback(void *taskContext);
+typedef void TaskCallback(void *task_context);
 
 /// These functions can be provided to Box3D to invoke a task system.
 /// Returns a pointer to the user's task object. May be nullptr. A nullptr indicates to Box3D that
 /// the work was executed serially within the callback and there is no need to call
 /// FinishTaskCallback. Otherwise the returned value must be non-null will be passed to
-/// FinishTaskCallback as the userTask.
+/// FinishTaskCallback as the user_task.
 /// @param task the Box3D task to be called by the scheduler
-/// @param taskContext the Box3D context object that the scheduler must pass to the task
-/// @param userContext the scheduler context object that is opaque to Box3D
-/// @param taskType the task type that the scheduler can use for diagnostics
+/// @param task_context the Box3D context object that the scheduler must pass to the task
+/// @param user_context the scheduler context object that is opaque to Box3D
+/// @param task_type the task type that the scheduler can use for diagnostics
 /// @ingroup world
-typedef void *EnqueueTaskCallback(TaskCallback *task, void *taskContext, void *userContext, TaskType taskType);
+typedef void *EnqueueTaskCallback(TaskCallback *task, void *task_context, void *user_context, TaskType task_type);
 
 /// Finishes a user task object that wraps a Box3D task. This must block until the task has
 /// completed. The step blocks here on the tasks it spawned, so step holds its stack across
@@ -73,7 +73,7 @@ typedef void *EnqueueTaskCallback(TaskCallback *task, void *taskContext, void *u
 /// task of each phase signals, which suits task systems that can launch work but cannot wait on a
 /// single task.
 /// @ingroup world
-typedef void FinishTaskCallback(void *userTask, void *userContext);
+typedef void FinishTaskCallback(void *user_task, void *user_context);
 
 /// A task in the pull model.
 /// @ingroup world
@@ -89,7 +89,7 @@ struct Task {
 
     /// Is this task deferred? This indicates that this task must be joined
     /// at a later stage instead of immediately before the next stage.
-    /// @see TaskBatch::joinTasks
+    /// @see TaskBatch::join_tasks
     bool deferred;
 };
 
@@ -103,10 +103,10 @@ struct TaskBatch {
     int count;
 
     /// Earlier tasks that must now be joined before the next stage.
-    const Task *joinTasks;
+    const Task *join_tasks;
 
     /// The join task count.
-    int joinCount;
+    int join_count;
 };
 
 
@@ -114,22 +114,22 @@ struct TaskBatch {
 /// efficiently. These user shapes are created and destroyed via callback so they can be bound to
 /// shape lifetime and scaling updates.
 /// @ingroup debug_draw
-typedef void *CreateDebugShapeCallback(const DebugShape *debugShape, void *userContext);
-typedef void DestroyDebugShapeCallback(void *userShape, void *userContext);
+typedef void *CreateDebugShapeCallback(const DebugShape *debug_shape, void *user_context);
+typedef void DestroyDebugShapeCallback(void *user_shape, void *user_context);
 
 /// Optional friction mixing callback. This intentionally provides no context objects because this
 /// is called from a worker thread.
 /// @warning This function should not attempt to modify Box3D state or user application state.
 /// @ingroup world
-typedef float FrictionCallback(float frictionA, uint64_t userMaterialIdA, float frictionB,
-                                  uint64_t userMaterialIdB);
+typedef float FrictionCallback(float friction_a, uint64_t user_material_id_a, float friction_b,
+                                  uint64_t user_material_id_b);
 
 /// Optional restitution mixing callback. This intentionally provides no context objects because
 /// this is called from a worker thread.
 /// @warning This function should not attempt to modify Box3D state or user application state.
 /// @ingroup world
-typedef float RestitutionCallback(float restitutionA, uint64_t userMaterialIdA, float restitutionB,
-                                     uint64_t userMaterialIdB);
+typedef float RestitutionCallback(float restitution_a, uint64_t user_material_id_a, float restitution_b,
+                                     uint64_t user_material_id_b);
 
 /// Prototype for a contact filter callback.
 /// This is called when a contact pair is considered for collision. This allows you to
@@ -142,7 +142,7 @@ typedef float RestitutionCallback(float restitutionA, uint64_t userMaterialIdA, 
 /// Return false if you want to disable the collision
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool CustomFilterFcn(Shape shapeIdA, Shape shapeIdB, void *context);
+typedef bool CustomFilterFcn(Shape shape_id_a, Shape shape_id_b, void *context);
 
 /// Prototype for a pre-solve callback.
 /// This is called after a contact is updated. This allows you to inspect a
@@ -157,14 +157,14 @@ typedef bool CustomFilterFcn(Shape shapeIdA, Shape shapeIdB, void *context);
 /// full contact manifold.
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool PreSolveFcn(Shape shapeIdA, Shape shapeIdB, vec.vec3 point, vec.vec3 normal, void *context);
+typedef bool PreSolveFcn(Shape shape_id_a, Shape shape_id_b, vec.vec3 point, vec.vec3 normal, void *context);
 
 /// Prototype callback for overlap queries.
 /// Called for each shape found in the query.
 /// @see overlap_box
 /// @return false to terminate the query.
 /// @ingroup world
-typedef bool OverlapResultFcn(Shape shapeId, void *context);
+typedef bool OverlapResultFcn(Shape shape_id, void *context);
 
 /// Prototype callback for ray casts.
 /// Called for each shape found in the query. You control how the ray cast
@@ -173,39 +173,39 @@ typedef bool OverlapResultFcn(Shape shapeId, void *context);
 /// return 0: terminate the ray cast
 /// return fraction: clip the ray to this point
 /// return 1: don't clip the ray and continue
-/// @param shapeId the shape hit by the ray
+/// @param shape_id the shape hit by the ray
 /// @param point the point of initial intersection
 /// @param normal the normal vector at the point of intersection
 /// @param fraction the fraction along the ray at the point of intersection
-/// @param userMaterialId the shape or triangle surface type
-/// @param triangleIndex the triangle index for mesh or height field shapes or -1 for other shape
+/// @param user_material_id the shape or triangle surface type
+/// @param triangle_index the triangle index for mesh or height field shapes or -1 for other shape
 /// types
-/// @param childIndex the child shape index for compound shapes
+/// @param child_index the child shape index for compound shapes
 /// @param context the user context
 /// @return -1 to filter, 0 to terminate, fraction to clip the ray for closest hit, 1 to continue
 /// @see cast_ray
 /// @ingroup world
-typedef float CastResultFcn(Shape shapeId, vec.vec3 point, vec.vec3 normal, float fraction, uint64_t userMaterialId,
-                               int triangleIndex, int childIndex, void *context);
+typedef float CastResultFcn(Shape shape_id, vec.vec3 point, vec.vec3 normal, float fraction, uint64_t user_material_id,
+                               int triangle_index, int child_index, void *context);
 
 /// Optional world capacities that can be use to avoid run-time allocations. The biggest benefit of these it to avoid
 /// the associated memory copy costs for large worlds.
 /// @ingroup world
 struct Capacity {
     /// Number of expected static shapes.
-    int staticShapeCount;
+    int static_shape_count;
 
     /// Number of expected dynamic and kinematic shapes.
-    int dynamicShapeCount;
+    int dynamic_shape_count;
 
     /// Number of expected static bodies.
-    int staticBodyCount;
+    int static_body_count;
 
     /// Number of expected dynamic and kinematic bodies.
-    int dynamicBodyCount;
+    int dynamic_body_count;
 
     /// Number of expected contacts.
-    int contactCount;
+    int contact_count;
 };
 
 /// World definition used to create a simulation world. Must be initialized using default_world_def.
@@ -216,51 +216,51 @@ struct WorldDef {
 
     /// Restitution speed threshold, usually in m/s. Collisions above this
     /// speed have restitution applied (will bounce).
-    float restitutionThreshold;
+    float restitution_threshold;
 
     /// Number of iterations of the restitution solver. More iterations can lead to less box
     /// spinning.
     /// @see MAX_RESTITUTION_ITERATIONS
-    int restitutionIterations;
+    int restitution_iterations;
 
     /// Enable full contact propagation in the restitution solver. Expensive.
-    bool enableRestitutionPropagation;
+    bool enable_restitution_propagation;
 
     /// Hit event speed threshold, usually in m/s. Collisions above this
     /// speed can generate hit events if the shape also enables hit events.
-    float hitEventThreshold;
+    float hit_event_threshold;
 
     /// Contact stiffness. Cycles per second. Increasing this increases the speed of overlap
     /// recovery, but can introduce jitter.
-    float contactHertz;
+    float contact_hertz;
 
     /// Contact bounciness. Non-dimensional. You can speed up overlap recovery by decreasing this
     /// with the trade-off that overlap resolution becomes more energetic.
-    float contactDampingRatio;
+    float contact_damping_ratio;
 
     /// This parameter controls how fast overlap is resolved and usually has units of meters per
     /// second. This only puts a cap on the resolution speed. The resolution speed is increased by
     /// increasing the hertz and/or decreasing the damping ratio.
-    float contactSpeed;
+    float contact_speed;
 
     /// Maximum linear speed. Usually meters per second.
-    float maximumLinearSpeed;
+    float maximum_linear_speed;
 
     /// Use this to disable gyroscopic torque on sphere-like objects automatically.
     /// Range is [0, 1]. A sphere is 0 and a 1x1x2 box is 0.5.
-    float isotropicInertiaTolerance;
+    float isotropic_inertia_tolerance;
 
-    /// Optional mixing callback for friction. The default uses sqrt(frictionA * frictionB).
-    FrictionCallback *frictionCallback;
+    /// Optional mixing callback for friction. The default uses sqrt(friction_a * friction_b).
+    FrictionCallback *friction_callback;
 
-    /// Optional mixing callback for restitution. The default uses max(restitutionA, restitutionB).
-    RestitutionCallback *restitutionCallback;
+    /// Optional mixing callback for restitution. The default uses max(restitution_a, restitution_b).
+    RestitutionCallback *restitution_callback;
 
     /// Can bodies go to sleep to improve performance
-    bool enableSleep;
+    bool enable_sleep;
 
     /// Enable continuous collision
-    bool enableContinuous;
+    bool enable_continuous;
 
     /// Number of workers to use with the provided task system. Box3D performs best when using only
     /// performance cores and accessing a single L2 cache. Efficiency cores and hyper-threading
@@ -268,35 +268,35 @@ struct WorldDef {
     /// MAX_WORKERS]. Using a value above 1 will turn on multithreading. If task callbacks are
     /// provided then Box3D will use the user provided task system. Otherwise Box3D will create
     /// threads and use an internal scheduler.
-    uint32_t workerCount;
+    uint32_t worker_count;
 
     /// function to spawn task
-    EnqueueTaskCallback *enqueueTask;
+    EnqueueTaskCallback *enqueue_task;
 
     /// function to finish a task. Blocks and helps make progress.
-    FinishTaskCallback *finishTask;
+    FinishTaskCallback *finish_task;
 
-    /// User context that is provided to enqueueTask and finishTask
-    void *userTaskContext;
+    /// User context that is provided to enqueue_task and finish_task
+    void *user_task_context;
 
     /// User data associated with a world
-    void *userData;
+    void *user_data;
 
     /// Used to create debug draw shapes. This is called when a shape is
     /// first drawn using DebugDraw.
-    CreateDebugShapeCallback *createDebugShape;
+    CreateDebugShapeCallback *create_debug_shape;
 
     /// Used to destroy debug draw shapes. This is called when a shape is modified or destroyed.
-    DestroyDebugShapeCallback *destroyDebugShape;
+    DestroyDebugShapeCallback *destroy_debug_shape;
 
     /// This is passed to the debug shape callbacks to provide a user context.
-    void *userDebugShapeContext;
+    void *user_debug_shape_context;
 
     /// Optional initial capacities
     Capacity capacity;
 
     /// Used internally to detect a valid definition. DO NOT SET.
-    int internalValue;
+    int internal_value;
 };
 
 /// Use this to initialize your world definition
@@ -339,53 +339,53 @@ struct BodyDef {
     vec.quat rotation;
 
     /// The initial linear velocity of the body's origin. Usually in meters per second.
-    vec.vec3 linearVelocity;
+    vec.vec3 linear_velocity;
 
     /// The initial angular velocity of the body. Radians per second.
-    vec.vec3 angularVelocity;
+    vec.vec3 angular_velocity;
 
     /// Linear damping is used to reduce the linear velocity. The damping parameter
     /// can be larger than 1 but the damping effect becomes sensitive to the
     /// time step when the damping parameter is large.
     /// Generally linear damping is undesirable because it makes objects move slowly
     /// as if they are floating.
-    float linearDamping;
+    float linear_damping;
 
     /// Angular damping is used to reduce the angular velocity. The damping parameter
     /// can be larger than 1.0f but the damping effect becomes sensitive to the
     /// time step when the damping parameter is large.
     /// Angular damping can be used to slow down rotating bodies.
-    float angularDamping;
+    float angular_damping;
 
     /// Scale the gravity applied to this body. Non-dimensional.
-    float gravityScale;
+    float gravity_scale;
 
     /// Sleep speed threshold, default is 0.05 meters per second
-    float sleepThreshold;
+    float sleep_threshold;
 
     /// Continuous collision safety factor. The solver only uses continuous collision if there is a
     /// risk of tunneling. If the body is moving fast enough to risk tunneling then it is considered
     /// a "fast body". This improves performance and prevents movement hitches. If a body moving N
     /// meter risks tunneling, then the body will be considered fast if it moves more than a
-    /// safetyFactor times N meters over one full time step. Non-dimensional. Recommended range
+    /// safety_factor times N meters over one full time step. Non-dimensional. Recommended range
     /// [0.01, 0.5]. Default is 0.5 for high performance with low tunneling risk.
-    float safetyFactor;
+    float safety_factor;
 
     /// Optional body name for debugging.
     const char *name;
 
     /// Use this to store application specific body data.
-    void *userData;
+    void *user_data;
 
     /// Fully lock the rotation of this body by setting the inverse inertia tensor to zero. This also
     /// keeps the angular velocity at zero.
-    bool fixedRotation;
+    bool fixed_rotation;
 
     /// Set this flag to false if this body should never fall asleep.
-    bool enableSleep;
+    bool enable_sleep;
 
     /// Is this body initially awake or sleeping?
-    bool isAwake;
+    bool is_awake;
 
     /// Treat this body as a high speed object that performs continuous collision detection
     /// against dynamic and kinematic bodies, but not other bullet bodies.
@@ -402,21 +402,21 @@ struct BodyDef {
     /// scope of Box3D. So what are good use cases for bullets? Pinball games or games with dynamic
     /// containers that hold other objects. It should be a use case where it doesn't break the game
     /// if there is a collision missed, but having them captured improves the quality of the game.
-    bool isBullet;
+    bool is_bullet;
 
     /// Used to disable a body. A disabled body does not move or collide.
-    bool isEnabled;
+    bool is_enabled;
 
     /// This allows this body to bypass rotational speed limits. Should only be used
     /// for circular objects, like wheels.
-    bool allowFastRotation;
+    bool allow_fast_rotation;
 
     /// Enable contact recycling. True by default. Leaving this enabled improves performance
     /// but may lead to ghost collision that should be avoided on characters.
-    bool enableContactRecycling;
+    bool enable_contact_recycling;
 
     /// Used internally to detect a valid definition. DO NOT SET.
-    int internalValue;
+    int internal_value;
 };
 
 /// Use this to initialize your body definition
@@ -439,16 +439,16 @@ struct Filter {
     ///    // etc
     /// };
     /// @endcode
-    uint64_t categoryBits;
+    uint64_t category_bits;
 
     /// The collision mask bits. This states the categories that this
     /// shape would accept for collision.
     /// For example, you may want your player to only collide with static objects
     /// and other players.
     /// @code{.c}
-    /// maskBits = Static | Player;
+    /// mask_bits = Static | Player;
     /// @endcode
-    uint64_t maskBits;
+    uint64_t mask_bits;
 
     /// Collision groups allow a certain group of objects to never collide (negative)
     /// or always collide (positive). A group index of zero has no effect. Non-zero group filtering
@@ -456,7 +456,7 @@ struct Filter {
     /// For example, you may want ragdolls to collide with other ragdolls but you don't want
     /// ragdoll self-collision. In this case you would give each ragdoll a unique negative group
     /// index and apply that group index to all shapes on the ragdoll.
-    int groupIndex;
+    int group_index;
 };
 
 /// Use this to initialize your filter
@@ -476,7 +476,7 @@ struct ShapeDef {
     const char *name;
 
     /// Use this to store application specific shape data.
-    void *userData;
+    void *user_data;
 
     /// Surface material used on mesh shapes per triangle. Ignored for convex shapes. Ignored for
     /// compound shapes.
@@ -486,64 +486,64 @@ struct ShapeDef {
     int material_count;
 
     /// The base surface material. Ignored for compound shapes.
-    collision.SurfaceMaterial baseMaterial;
+    collision.SurfaceMaterial base_material;
 
     /// The density, usually in kg/m^3.
     float density;
 
     /// Explosion scale for explode. non-dimensional
-    float explosionScale;
+    float explosion_scale;
 
     /// Contact filtering data.
     Filter filter;
 
     /// Enable custom filtering. Only one of the two shapes needs to enable custom filtering. See
     /// WorldDef.
-    bool enableCustomFiltering;
+    bool enable_custom_filtering;
 
     /// A sensor shape generates overlap events but never generates a collision response.
     /// Sensors do not have continuous collision. Instead, use a ray or shape cast for those
     /// scenarios. Sensors still contribute to the body mass if they have non-zero density.
     /// @note Sensor events are disabled by default.
-    /// @see enableSensorEvents
-    bool isSensor;
+    /// @see enable_sensor_events
+    bool is_sensor;
 
     /// Enable sensor events for this shape. This applies to sensors and non-sensors. False by
     /// default, even for sensors. Only convex shapes may act as sensor visitors.
-    bool enableSensorEvents;
+    bool enable_sensor_events;
 
     /// Enable contact events for this shape. Only applies to kinematic and dynamic bodies. Ignored
     /// for sensors. False by default.
-    bool enableContactEvents;
+    bool enable_contact_events;
 
     /// Enable hit events for this shape. Only applies to kinematic and dynamic bodies. Ignored for
     /// sensors. False by default.
-    bool enableHitEvents;
+    bool enable_hit_events;
 
     /// Enable pre-solve contact events for this shape. Only applies to dynamic bodies. These are
     /// expensive
     /// and must be carefully handled due to multithreading. Ignored for sensors.
-    bool enablePreSolveEvents;
+    bool enable_pre_solve_events;
 
     /// When shapes are created they will scan the environment for collision the next time step.
     /// This can significantly slow down static body creation when there are many static shapes.
     /// This is flag is ignored for dynamic and kinematic shapes which always invoke contact
     /// creation.
-    bool invokeContactCreation;
+    bool invoke_contact_creation;
 
     /// Should the body update the mass properties when this shape is created. Default is true.
     /// Warning: if this is false, you MUST call apply_mass_from_shapes or set_mass_data
     /// before simulating the world.
-    bool updateBodyMass;
+    bool update_body_mass;
 
     /// Enable speculative collision. Leave this true unless you care about reducing ghost collision
     /// more than continuous collision under rotation.
     /// Experimental: this can only disable speculative contact between hulls and triangles (meshes
     /// and height fields).
-    bool enableSpeculativeContact;
+    bool enable_speculative_contact;
 
     /// Used internally to detect a valid definition. DO NOT SET.
-    int internalValue;
+    int internal_value;
 
 };
 
@@ -558,24 +558,24 @@ struct Profile {
     float pairs;               ///<
     float collide;             ///<
     float solve;               ///<
-    float solverSetup;         ///<
+    float solver_setup;         ///<
     float constraints;         ///<
-    float prepareConstraints;  ///<
-    float integrateVelocities; ///<
-    float warmStart;           ///<
-    float solveImpulses;       ///<
-    float integratePositions;  ///<
-    float relaxImpulses;       ///<
+    float prepare_constraints;  ///<
+    float integrate_velocities; ///<
+    float warm_start;           ///<
+    float solve_impulses;       ///<
+    float integrate_positions;  ///<
+    float relax_impulses;       ///<
     float restitution;         ///<
-    float storeImpulses;       ///<
-    float splitIslands;        ///<
+    float store_impulses;       ///<
+    float split_islands;        ///<
     float transforms;          ///<
-    float sensorHits;          ///<
-    float jointEvents;         ///<
-    float hitEvents;           ///<
+    float sensor_hits;          ///<
+    float joint_events;         ///<
+    float hit_events;           ///<
     float refit;               ///<
     float bullets;             ///<
-    float sleepIslands;        ///<
+    float sleep_islands;        ///<
     float sensors;             ///<
 };
 
@@ -583,28 +583,28 @@ struct Profile {
 /// @ingroup world
 struct Counters {
     int64_t byte_count;                    ///<
-    int bodyCount;                        ///<
-    int shapeCount;                       ///<
-    int contactCount;                     ///<
-    int jointCount;                       ///<
-    int islandCount;                      ///<
-    int stackUsed;                        ///<
-    int arenaCapacity;                    ///<
-    int staticTreeHeight;                 ///<
+    int body_count;                        ///<
+    int shape_count;                       ///<
+    int contact_count;                     ///<
+    int joint_count;                       ///<
+    int island_count;                      ///<
+    int stack_used;                        ///<
+    int arena_capacity;                    ///<
+    int static_tree_height;                 ///<
     int tree_height;                       ///<
-    int satCallCount;                     ///<
-    int satCacheHitCount;                 ///<
-    int taskCount;                        ///<
-    int enqueueCount;                     ///<
-    int colorCounts[24];                  ///<
-    int manifoldCounts[collision.MAX_MANIFOLDS]; ///<
+    int sat_call_count;                     ///<
+    int sat_cache_hit_count;                 ///<
+    int task_count;                        ///<
+    int enqueue_count;                     ///<
+    int color_counts[24];                  ///<
+    int manifold_counts[collision.MAX_MANIFOLDS]; ///<
 
     /// Number of contacts touched by the collide pass
     /// graph contacts + awake-set non-touching
-    int awakeContactCount; //
+    int awake_contact_count; //
 
     /// Number of contacts recycled in the most recent step.
-    int recycledContactCount;
+    int recycled_contact_count;
 
     /// Maximum number of time of impact outer iterations
     int distance_iterations;
@@ -642,40 +642,40 @@ enum JointType {
 /// @ingroup joint
 struct JointDef {
     /// User data pointer
-    void *userData;
+    void *user_data;
 
     /// The first attached body
-    Body bodyIdA;
+    Body body_id_a;
 
     /// The second attached body
-    Body bodyIdB;
+    Body body_id_b;
 
     /// The first local joint frame
-    vec.transform localFrameA;
+    vec.transform local_frame_a;
 
     /// The second local joint frame
-    vec.transform localFrameB;
+    vec.transform local_frame_b;
 
     /// Force threshold for joint events
-    float forceThreshold;
+    float force_threshold;
 
     /// Torque threshold for joint events
-    float torqueThreshold;
+    float torque_threshold;
 
     /// Constraint hertz (advanced feature)
-    float constraintHertz;
+    float constraint_hertz;
 
     /// Constraint damping ratio (advanced feature)
-    float constraintDampingRatio;
+    float constraint_damping_ratio;
 
     /// Debug draw scale
-    float drawScale;
+    float draw_scale;
 
     /// Set this flag to true if the attached bodies should collide
-    bool collideConnected;
+    bool collide_connected;
 
     /// Used internally to detect a valid definition. DO NOT SET.
-    int internalValue;
+    int internal_value;
 };
 
 /// Distance joint definition.
@@ -691,37 +691,37 @@ struct DistanceJointDef {
 
     /// Enable the distance constraint to behave like a spring. If false
     /// then the distance joint will be rigid, overriding the limit and motor.
-    bool enableSpring;
+    bool enable_spring;
 
     /// The lower spring force controls how much tension it can sustain
-    float lowerSpringForce;
+    float lower_spring_force;
 
     /// The upper spring force controls how much compression it can sustain
-    float upperSpringForce;
+    float upper_spring_force;
 
     /// The spring linear stiffness Hertz, cycles per second
     float hertz;
 
     /// The spring linear damping ratio, non-dimensional
-    float dampingRatio;
+    float damping_ratio;
 
     /// Enable/disable the joint limit
-    bool enableLimit;
+    bool enable_limit;
 
     /// Minimum length. Clamped to a stable minimum value.
-    float minLength;
+    float min_length;
 
     /// Maximum length. Must be greater than or equal to the minimum length.
-    float maxLength;
+    float max_length;
 
     /// Enable/disable the joint motor
-    bool enableMotor;
+    bool enable_motor;
 
     /// The maximum motor force, usually in newtons
-    float maxMotorForce;
+    float max_motor_force;
 
     /// The desired motor speed, usually in meters per second
-    float motorSpeed;
+    float motor_speed;
 };
 
 /// Use this to initialize your joint definition
@@ -735,34 +735,34 @@ struct MotorJointDef {
     JointDef base;
 
     /// The desired linear velocity
-    vec.vec3 linearVelocity;
+    vec.vec3 linear_velocity;
 
     /// The maximum motor force in newtons
-    float maxVelocityForce;
+    float max_velocity_force;
 
     /// The desired angular velocity
-    vec.vec3 angularVelocity;
+    vec.vec3 angular_velocity;
 
     /// The maximum motor torque in newton-meters
-    float maxVelocityTorque;
+    float max_velocity_torque;
 
     /// Linear spring hertz for position control
-    float linearHertz;
+    float linear_hertz;
 
     /// Linear spring damping ratio
-    float linearDampingRatio;
+    float linear_damping_ratio;
 
     /// Maximum spring force in newtons
-    float maxSpringForce;
+    float max_spring_force;
 
     /// Angular spring hertz for position control
-    float angularHertz;
+    float angular_hertz;
 
     /// Angular spring damping ratio
-    float angularDampingRatio;
+    float angular_damping_ratio;
 
     /// Maximum spring torque in newton-meters
-    float maxSpringTorque;
+    float max_spring_torque;
 };
 
 /// Use this to initialize your joint definition
@@ -777,10 +777,10 @@ struct MoverJointDef {
     JointDef base;
 
     /// The desired linear velocity
-    vec.vec3 linearVelocity;
+    vec.vec3 linear_velocity;
 
     /// The maximum motor force in newtons.
-    float maxForce;
+    float max_force;
 };
 
 /// Use this to initialize your joint definition
@@ -801,16 +801,16 @@ struct PogoJointDef {
     float hertz;
 
     /// The spring damping ratio, non-dimensional
-    float dampingRatio;
+    float damping_ratio;
 
     /// Spring length.
-    float restLength;
+    float rest_length;
 
     /// Maximum tension force. Controls how sticky the mover is to ground.
-    float maxTensionForce;
+    float max_tension_force;
 
     /// Maximum compression force. How hard the pogo pushes the mover up from the ground.
-    float maxCompressionForce;
+    float max_compression_force;
 
     /// The initial pogo internal impulse. The pogo is typically recreated every frame. This gives a
     /// way to move the internal state forward for smoother spring behavior.
@@ -847,10 +847,10 @@ struct ParallelJointDef {
     float hertz;
 
     /// The spring damping ratio, non-dimensional
-    float dampingRatio;
+    float damping_ratio;
 
     /// The maximum spring torque, typically in newton-meters.
-    float maxTorque;
+    float max_torque;
 
 };
 
@@ -867,16 +867,16 @@ struct MotionLockJointDef {
     JointDef base;
 
     /// Lock movement along the x axis.
-    bool lockLinearX;
+    bool lock_linear_x;
 
     /// Lock movement along the y axis.
-    bool lockLinearY;
+    bool lock_linear_y;
 
     /// Lock movement along the z axis.
-    bool lockLinearZ;
+    bool lock_linear_z;
 
     /// Only allow rotation about the frame A z-axis.
-    bool lockAngularXY;
+    bool lock_angular_xy;
 };
 
 /// Use this to initialize your joint definition.
@@ -892,35 +892,35 @@ struct PrismaticJointDef {
     JointDef base;
 
     /// Enable a linear spring along the prismatic joint axis
-    bool enableSpring;
+    bool enable_spring;
 
     /// The spring stiffness Hertz, cycles per second
     float hertz;
 
     /// The spring damping ratio, non-dimensional
-    float dampingRatio;
+    float damping_ratio;
 
     /// The target translation for the joint in meters. The spring-damper will drive
     /// to this translation.
-    float targetTranslation;
+    float target_translation;
 
     /// Enable/disable the joint limit
-    bool enableLimit;
+    bool enable_limit;
 
     /// The lower translation limit
-    float lowerTranslation;
+    float lower_translation;
 
     /// The upper translation limit
-    float upperTranslation;
+    float upper_translation;
 
     /// Enable/disable the joint motor
-    bool enableMotor;
+    bool enable_motor;
 
     /// The maximum motor force, typically in newtons
-    float maxMotorForce;
+    float max_motor_force;
 
     /// The desired motor speed, typically in meters per second
-    float motorSpeed;
+    float motor_speed;
 };
 
 /// Use this to initialize your joint definition
@@ -934,39 +934,39 @@ struct RevoluteJointDef {
     /// Base joint definition.
     JointDef base;
 
-    /// The bodyB angle minus bodyA angle in the reference state (radians).
+    /// The body_b angle minus body_a angle in the reference state (radians).
     /// This defines the zero angle for the joint limit.
-    float targetAngle;
+    float target_angle;
 
     /// Enable a rotational spring on the revolute hinge axis.
-    bool enableSpring;
+    bool enable_spring;
 
     /// The spring stiffness Hertz, cycles per second.
     float hertz;
 
     /// The spring damping ratio, non-dimensional.
-    float dampingRatio;
+    float damping_ratio;
 
     /// The maximum spring torque. Usually in newton-meters.
-    float maxSpringTorque;
+    float max_spring_torque;
 
     /// A flag to enable joint limits.
-    bool enableLimit;
+    bool enable_limit;
 
     /// The lower angle for the joint limit in radians. Minimum of -0.99*pi radians.
-    float lowerAngle;
+    float lower_angle;
 
     /// The upper angle for the joint limit in radians. Maximum of 0.99*pi radians.
-    float upperAngle;
+    float upper_angle;
 
     /// A flag to enable the joint motor.
-    bool enableMotor;
+    bool enable_motor;
 
     /// The maximum motor torque, typically in newton-meters.
-    float maxMotorTorque;
+    float max_motor_torque;
 
     /// The desired motor speed in radians per second.
-    float motorSpeed;
+    float motor_speed;
 };
 
 /// Use this to initialize your joint definition.
@@ -982,41 +982,41 @@ struct SphericalJointDef {
 
     /// Enable a rotational spring that attempts to align the two joint frames. Avoid creating a conflict
     /// between the spring and the limits. A conflict can lead to undesirable rotation.
-    bool enableSpring;
+    bool enable_spring;
 
     /// The spring stiffness Hertz, cycles per second. This may be clamped internally
     /// according to the time step to maintain stability. Non-negative number.
     float hertz;
 
     /// The spring damping ratio, non-dimensional. Non-negative number.
-    float dampingRatio;
+    float damping_ratio;
 
     /// Target spring rotation, joint frame B relative to joint frame A.
-    vec.quat targetRotation;
+    vec.quat target_rotation;
 
-    /// A flag to enable the cone limit. The cone is centered on the frameA z-axis.
-    bool enableConeLimit;
+    /// A flag to enable the cone limit. The cone is centered on the frame_a z-axis.
+    bool enable_cone_limit;
 
     /// The angle for the cone limit in radians. Valid range is [0, pi]
-    float coneAngle;
+    float cone_angle;
 
-    /// A flag to enable the twist limit. The twist is centered on the frameB z-axis.
-    bool enableTwistLimit;
+    /// A flag to enable the twist limit. The twist is centered on the frame_b z-axis.
+    bool enable_twist_limit;
 
     /// The angle for the lower twist limit in radians. Minimum of -0.99*pi radians.
-    float lowerTwistAngle;
+    float lower_twist_angle;
 
     /// The angle for the upper twist limit in radians. Maximum of 0.99*pi radians.
-    float upperTwistAngle;
+    float upper_twist_angle;
 
     /// A flag to enable the joint motor
-    bool enableMotor;
+    bool enable_motor;
 
     /// The maximum motor torque, typically in newton-meters. Non-negative number.
-    float maxMotorTorque;
+    float max_motor_torque;
 
     /// The desired motor angular velocity in joint frame A in radians per second.
-    vec.vec3 motorVelocity;
+    vec.vec3 motor_velocity;
 };
 
 /// Use this to initialize your joint definition.
@@ -1036,55 +1036,55 @@ struct TireJointDef {
     float radius;
 
     /// The wheel half width.
-    float halfWidth;
+    float half_width;
 
     /// The maximum suspension length.
-    float maxSuspensionLength;
+    float max_suspension_length;
 
     /// The rest length can be longer than the suspension length to preload the spring.
-    float restLength;
+    float rest_length;
 
     /// The supension stiffness in Hertz.
-    float suspensionHertz;
+    float suspension_hertz;
 
     /// The suspension damping ratio during extension. 1 for critical damping.
-    float suspensionDampingRatio;
+    float suspension_damping_ratio;
 
     /// The suspension damping ratio under compression.
-    float bumpDampingRatio;
+    float bump_damping_ratio;
 
     /// Used to clamp the suspension force.
-    float maxSuspensionForce;
+    float max_suspension_force;
 
     /// The bottom-out stiffness.
-    float bumpStopHertz;
+    float bump_stop_hertz;
 
     /// The bottom-out damping ratio.
-    float bumpStopDampingRatio;
+    float bump_stop_damping_ratio;
 
     /// The lateral friction coeffiction.
-    float lateralFriction;
+    float lateral_friction;
 
     /// The longitudinal friction coefficient.
-    float rollingFriction;
+    float rolling_friction;
 
     /// The tire rolling resistance.
     float rolling_resistance;
 
     /// The current brake force.
-    float brakeForce;
+    float brake_force;
 
     /// Used to offset the friction force vertically to reduce the chance of roll-over.
-    float tireForceHeight;
+    float tire_force_height;
 
     /// The suspension impulse brought forward from the previous tire joint.
-    float suspensionImpulse;
+    float suspension_impulse;
 
     /// The bottom-out impulse brought forward from the previous tire joint.
-    float stopImpulse;
+    float stop_impulse;
 
     /// The lateral friction impulse brought forward from the previous tire joint.
-    float lateralImpulse;
+    float lateral_impulse;
 
     /// The longitudinal friction impulse brought forward from the previous tire joint.
     float rolling_impulse;
@@ -1104,16 +1104,16 @@ struct WeldJointDef {
     JointDef base;
 
     /// Linear stiffness expressed as Hertz (cycles per second). Use zero for maximum stiffness.
-    float linearHertz;
+    float linear_hertz;
 
     /// Angular stiffness as Hertz (cycles per second). Use zero for maximum stiffness.
-    float angularHertz;
+    float angular_hertz;
 
     /// Linear damping ratio, non-dimensional. Use 1 for critical damping.
-    float linearDampingRatio;
+    float linear_damping_ratio;
 
     /// Linear damping ratio, non-dimensional. Use 1 for critical damping.
-    float angularDampingRatio;
+    float angular_damping_ratio;
 };
 
 /// Use this to initialize your joint definition
@@ -1131,55 +1131,55 @@ struct WheelJointDef {
     JointDef base;
 
     /// Enable a linear spring along the local axis
-    bool enableSuspensionSpring;
+    bool enable_suspension_spring;
 
     /// Spring stiffness in Hertz
-    float suspensionHertz;
+    float suspension_hertz;
 
     /// Spring damping ratio, non-dimensional
-    float suspensionDampingRatio;
+    float suspension_damping_ratio;
 
     /// Enable/disable the joint linear limit
-    bool enableSuspensionLimit;
+    bool enable_suspension_limit;
 
     /// The lower suspension translation limit
-    float lowerSuspensionLimit;
+    float lower_suspension_limit;
 
     /// The upper translation limit
-    float upperSuspensionLimit;
+    float upper_suspension_limit;
 
     /// Enable/disable the joint rotational motor
-    bool enableSpinMotor;
+    bool enable_spin_motor;
 
     /// The maximum motor torque, typically in newton-meters
-    float maxSpinTorque;
+    float max_spin_torque;
 
     /// The desired motor speed in radians per second
-    float spinSpeed;
+    float spin_speed;
 
     /// Enable steering, otherwise the steering is fixed forward
-    bool enableSteering;
+    bool enable_steering;
 
     /// Steering stiffness in Hertz
-    float steeringHertz;
+    float steering_hertz;
 
     /// Spring damping ratio, non-dimensional
-    float steeringDampingRatio;
+    float steering_damping_ratio;
 
     /// The target steering angle in radians
-    float targetSteeringAngle;
+    float target_steering_angle;
 
     /// The maximum steering torque in N*m
-    float maxSteeringTorque;
+    float max_steering_torque;
 
     /// Enable/disable the steering angular limit
-    bool enableSteeringLimit;
+    bool enable_steering_limit;
 
     /// The lower steering angle in radians
-    float lowerSteeringLimit;
+    float lower_steering_limit;
 
     /// The upper steering angle in radians
-    float upperSteeringLimit;
+    float upper_steering_limit;
 };
 
 /// Use this to initialize your joint definition
@@ -1191,7 +1191,7 @@ WheelJointDef default_wheel_joint_def(void);
 /// @ingroup world
 struct ExplosionDef {
     /// Mask bits to filter shapes
-    uint64_t maskBits;
+    uint64_t mask_bits;
 
     /// The center of the explosion in world space
     vec.vec3 position;
@@ -1205,7 +1205,7 @@ struct ExplosionDef {
     /// Impulse per unit area. This applies an impulse according to the shape area that
     /// is facing the explosion. Explosions only apply to spheres, capsules, and hulls. This
     /// may be negative for implosions.
-    float impulsePerArea;
+    float impulse_per_area;
 };
 
 /// Use this to initialize your explosion definition
@@ -1233,10 +1233,10 @@ ExplosionDef default_explosion_def(void);
 /// A begin-touch event is generated when a shape starts to overlap a sensor shape.
 struct SensorBeginTouchEvent {
     /// The id of the sensor shape
-    Shape sensorShapeId;
+    Shape sensor_shape_id;
 
     /// The id of the shape that began touching the sensor shape
-    Shape visitorShapeId;
+    Shape visitor_shape_id;
 };
 
 /// An end touch event is generated when a shape stops overlapping a sensor shape.
@@ -1247,12 +1247,12 @@ struct SensorEndTouchEvent {
     /// The id of the sensor shape
     /// @warning this shape may have been destroyed
     /// @see is_valid
-    Shape sensorShapeId;
+    Shape sensor_shape_id;
 
     /// The id of the shape that stopped touching the sensor shape
     /// @warning this shape may have been destroyed
     /// @see is_valid
-    Shape visitorShapeId;
+    Shape visitor_shape_id;
 };
 
 /// Sensor events are buffered in the world and are available
@@ -1260,29 +1260,29 @@ struct SensorEndTouchEvent {
 /// Note: these may become invalid if bodies and/or shapes are destroyed
 struct SensorEvents {
     /// Array of sensor begin touch events
-    SensorBeginTouchEvent *beginEvents;
+    SensorBeginTouchEvent *begin_events;
 
     /// Array of sensor end touch events
-    SensorEndTouchEvent *endEvents;
+    SensorEndTouchEvent *end_events;
 
     /// The number of begin touch events
-    int beginCount;
+    int begin_count;
 
     /// The number of end touch events
-    int endCount;
+    int end_count;
 };
 
 /// A begin-touch event is generated when two shapes begin touching.
 struct ContactBeginTouchEvent {
     /// Id of the first shape
-    Shape shapeIdA;
+    Shape shape_id_a;
 
     /// Id of the second shape
-    Shape shapeIdB;
+    Shape shape_id_b;
 
     /// The transient contact id. This contact may be destroyed automatically when the world is
     /// modified or simulated. Use is_valid before using this id.
-    Contact contactId;
+    Contact contact_id;
 };
 
 /// An end touch event is generated when two shapes stop touching.
@@ -1293,32 +1293,32 @@ struct ContactEndTouchEvent {
     /// Id of the first shape
     /// @warning this shape may have been destroyed
     /// @see is_valid
-    Shape shapeIdA;
+    Shape shape_id_a;
 
     /// Id of the first shape
     /// @warning this shape may have been destroyed
     /// @see is_valid
-    Shape shapeIdB;
+    Shape shape_id_b;
 
     /// Id of the contact.
     /// @warning this contact may have been destroyed
     /// @see is_valid
-    Contact contactId;
+    Contact contact_id;
 };
 
 /// A hit touch event is generated when two shapes collide with a speed faster than the hit speed
 /// threshold. This may be reported for speculative contacts that have a confirmed impulse.
 struct ContactHitEvent {
     /// Id of the first shape
-    Shape shapeIdA;
+    Shape shape_id_a;
 
     /// Id of the second shape
-    Shape shapeIdB;
+    Shape shape_id_b;
 
     /// Id of the contact.
     /// @warning this contact may have been destroyed
     /// @see is_valid
-    Contact contactId;
+    Contact contact_id;
 
     /// Point where the shapes hit at the beginning of the time step.
     /// This is a mid-point between the two surfaces. It could be at speculative
@@ -1329,13 +1329,13 @@ struct ContactHitEvent {
     vec.vec3 normal;
 
     /// The speed the shapes are approaching. Always positive. Typically in meters per second.
-    float approachSpeed;
+    float approach_speed;
 
     /// User material on shape A
-    uint64_t userMaterialIdA;
+    uint64_t user_material_id_a;
 
     /// User material on shape B
-    uint64_t userMaterialIdB;
+    uint64_t user_material_id_b;
 
 };
 
@@ -1344,22 +1344,22 @@ struct ContactHitEvent {
 /// Note: these may become invalid if bodies and/or shapes are destroyed
 struct ContactEvents {
     /// Array of begin touch events
-    ContactBeginTouchEvent *beginEvents;
+    ContactBeginTouchEvent *begin_events;
 
     /// Array of end touch events
-    ContactEndTouchEvent *endEvents;
+    ContactEndTouchEvent *end_events;
 
     /// Array of hit events
-    ContactHitEvent *hitEvents;
+    ContactHitEvent *hit_events;
 
     /// Number of begin touch events
-    int beginCount;
+    int begin_count;
 
     /// Number of end touch events
-    int endCount;
+    int end_count;
 
     /// Number of hit events
-    int hitCount;
+    int hit_count;
 };
 
 /// Body move events triggered when a body moves.
@@ -1374,16 +1374,16 @@ struct ContactEvents {
 /// @note If sleeping is disabled all dynamic and kinematic bodies will trigger move events.
 struct BodyMoveEvent {
     /// The body user data.
-    void *userData;
+    void *user_data;
 
     /// The body transform.
     vec.transform transform;
 
     /// The body id.
-    Body bodyId;
+    Body body_id;
 
     /// Did the body fall asleep this time step?
-    bool fellAsleep;
+    bool fell_asleep;
 };
 
 /// Body events are buffered in the world and are available
@@ -1391,20 +1391,20 @@ struct BodyMoveEvent {
 /// Note: this data becomes invalid if bodies are destroyed
 struct BodyEvents {
     /// Array of move events
-    BodyMoveEvent *moveEvents;
+    BodyMoveEvent *move_events;
 
     /// Number of move events
-    int moveCount;
+    int move_count;
 };
 
 /// Joint events report joints that are awake and have a force and/or torque exceeding the threshold
 /// The observed forces and torques are not returned for efficiency reasons.
 struct JointEvent {
     /// The joint id
-    Joint jointId;
+    Joint joint_id;
 
     /// The user data from the joint for convenience
-    void *userData;
+    void *user_data;
 };
 
 /// Joint events are buffered in the world and are available
@@ -1412,7 +1412,7 @@ struct JointEvent {
 /// Note: this data becomes invalid if joints are destroyed
 struct JointEvents {
     /// Array of events
-    JointEvent *jointEvents;
+    JointEvent *joint_events;
 
     /// Number of events
     int count;
@@ -1424,13 +1424,13 @@ struct JointEvents {
 struct ContactInfo {
     /// The contact id. You may hold onto this to track a contact across time steps.
     /// This id may become orphaned. Use is_valid before using it for other functions.
-    Contact contactId;
+    Contact contact_id;
 
     /// The first shape id.
-    Shape shapeIdA;
+    Shape shape_id_a;
 
     /// The second shape id.
-    Shape shapeIdB;
+    Shape shape_id_b;
 
     /// The contact manifold. This points to internal data and may become invalid. Do not store
     /// this pointer.
@@ -1438,7 +1438,7 @@ struct ContactInfo {
 
     /// The number of contact manifolds. For mesh and height-field collision there can be multiple
     /// manifolds.
-    int manifoldCount;
+    int manifold_count;
 };
 
 /**@}*/ // event
@@ -1456,11 +1456,11 @@ struct ContactInfo {
 /// but not debris.
 struct QueryFilter {
     /// The collision category bits of this query. Normally you would just set one bit.
-    uint64_t categoryBits;
+    uint64_t category_bits;
 
     /// The collision mask bits. This states the shape categories that this
     /// query would accept for collision.
-    uint64_t maskBits;
+    uint64_t mask_bits;
 
     /// Optional id combined with @ref name to identify this query in a recording, e.g. an entity
     /// id. Need not be unique on its own. 0 with a null name means untagged. Ignored when not
@@ -1484,7 +1484,7 @@ typedef space.Ray space.Ray;
 /// Result from world_ray_cast_closest.
 struct RayResult {
     /// The shape hit.
-    Shape shapeId;
+    Shape shape_id;
 
     /// The world point of the hit.
     vec.vec3 point;
@@ -1533,7 +1533,7 @@ typedef collision.CastOutput WorldCastOutput;
 /// Body cast result for ray and shape casts.
 struct BodyCastResult {
     /// The shape hit.
-    Shape shapeId;
+    Shape shape_id;
 
     /// The world point on the shape surface.
     vec.vec3 point;
@@ -1590,14 +1590,14 @@ struct CollisionPlane {
 
     /// Setting this to FLT_MAX makes the plane as rigid as possible. Lower values can
     /// make the plane collision soft. Usually in meters.
-    float pushLimit;
+    float push_limit;
 
     /// The push on the mover determined by solve_planes. Usually in meters.
     float push;
 
     /// Indicates if clip_vector should clip against this plane. Should be false for soft
     /// collision.
-    bool clipVelocity;
+    bool clip_velocity;
 };
 
 /// Result returned by solve_planes.
@@ -1606,13 +1606,13 @@ struct PlaneSolverResult {
     vec.vec3 delta;
 
     /// The number of iterations used by the plane solver. For diagnostics.
-    int iterationCount;
+    int iteration_count;
 };
 
 /// Body plane result for movers.
 struct BodyPlaneResult {
     /// The shape id on the body.
-    Shape shapeId;
+    Shape shape_id;
 
     /// The plane result.
     collision.PlaneResult result;
@@ -1630,16 +1630,16 @@ struct BodyTOIResult {
     float fraction;
 
     /// The hit shape.
-    Shape shapeId;
+    Shape shape_id;
 };
 
 /// Used to collect collision planes for character movers.
 /// Return true to continue gathering planes.
-typedef bool PlaneResultFcn(Shape shapeId, const collision.PlaneResult *plane, int planeCount, void *context);
+typedef bool PlaneResultFcn(Shape shape_id, const collision.PlaneResult *plane, int plane_count, void *context);
 
 /// Used to filter shapes for shape casting character movers.
 /// Return true to accept the collision
-typedef bool MoverFilterFcn(Shape shapeId, void *context);
+typedef bool MoverFilterFcn(Shape shape_id, void *context);
 
 /**@}*/ // mover
 
@@ -1832,7 +1832,7 @@ HexColor get_graph_color(int index);
 /// have custom sphere or capsule rendering.
 struct DebugShape {
     /// Shape id.
-    Shape shapeId;
+    Shape shape_id;
 
     /// Shape type.
     collision.ShapeType type;
@@ -1841,7 +1841,7 @@ struct DebugShape {
     union {
         const collision.Capsule *capsule;             ///< Capsule shape.
         const collision.CompoundData *compound;       ///< Compound shape.
-        const collision.HeightFieldData *heightField; ///< Height-field shape.
+        const collision.HeightFieldData *height_field; ///< Height-field shape.
         const collision.HullData *hull;               ///< Convex hull shape.
         const collision.Mesh *mesh;                   ///< Mesh shape with scale.
         const collision.Sphere *sphere;               ///< Sphere shape.
@@ -1852,10 +1852,10 @@ struct DebugShape {
 /// Callbacks receive world coordinates. In large world mode the translation is double precision so
 /// it stays accurate far from the origin. Shift into your own camera frame inside the callbacks.
 struct DebugDraw {
-    /// Draws a user shape. The userShape pointer is owned by the application and is known to Box3D
+    /// Draws a user shape. The user_shape pointer is owned by the application and is known to Box3D
     /// as an opaque pointer returned from CreateDebugShapeCallback. When this is called the drawn
-    /// shape has passed a culling test against drawingBounds below.
-    void (*DrawShapeFcn)(void *userShape, vec.transform transform, HexColor color, void *context);
+    /// shape has passed a culling test against drawing_bounds below.
+    void (*DrawShapeFcn)(void *user_shape, vec.transform transform, HexColor color, void *context);
 
     /// Draw a line segment.
     void (*DrawSegmentFcn)(vec.vec3 p1, vec.vec3 p2, HexColor color, void *context);
@@ -1882,55 +1882,55 @@ struct DebugDraw {
     void (*DrawStringFcn)(vec.vec3 p, const char *s, HexColor color, void *context);
 
     /// World bounds to use for debug draw
-    space.Box drawingBounds;
+    space.Box drawing_bounds;
 
     /// Scale to use when drawing forces
-    float forceScale;
+    float force_scale;
 
     /// Global scaling for joint drawing
-    float jointScale;
+    float joint_scale;
 
     /// Option to draw shapes
-    bool drawShapes;
+    bool draw_shapes;
 
     /// Option to draw joints
-    bool drawJoints;
+    bool draw_joints;
 
     /// Option to draw additional information for joints
-    bool drawJointExtras;
+    bool draw_joint_extras;
 
     /// Option to draw the bounding boxes for shapes
-    bool drawBounds;
+    bool draw_bounds;
 
     /// Option to draw the mass and center of mass of dynamic bodies
-    bool drawMass;
+    bool draw_mass;
 
     /// Option to draw the sleep information for dynamic and kinematic bodies
-    bool drawSleep;
+    bool draw_sleep;
 
     /// Option to draw body names
-    bool drawBodyNames;
+    bool draw_body_names;
 
     /// Option to draw contact points
-    bool drawContacts;
+    bool draw_contacts;
 
     /// Draw contact anchor A or B
-    bool drawAnchorA;
+    bool draw_anchor_a;
 
     /// Option to visualize the graph coloring used for contacts and joints
-    bool drawGraphColors;
+    bool draw_graph_colors;
 
     /// Option to draw contact features
-    bool drawContactFeatures;
+    bool draw_contact_features;
 
     /// Option to draw contact normals
-    bool drawContactNormals;
+    bool draw_contact_normals;
 
     /// Option to draw contact normal forces
-    bool drawContactForces;
+    bool draw_contact_forces;
 
     /// Option to draw islands as bounding boxes
-    bool drawIslands;
+    bool draw_islands;
 
     /// User context that is passed as an argument to drawing callback functions
     void *context;
@@ -1975,27 +1975,27 @@ const char *get_task_type_name(TaskType type) {
 }
 
 WorldDef default_world_def(void) {
-    float lengthUnits = get_length_units_per_meter();
+    float length_units = get_length_units_per_meter();
 
     WorldDef def = {0};
     def.gravity.x = 0.0f;
     def.gravity.y = -10.0f;
-    def.hitEventThreshold = 1.0f * lengthUnits;
-    def.restitutionThreshold = 1.0f * lengthUnits;
-    def.restitutionIterations = 2;
-    def.enableRestitutionPropagation = false;
-    def.contactSpeed = 3.0f * lengthUnits;
-    def.contactHertz = 30.0f;
-    def.contactDampingRatio = 10.0f;
+    def.hit_event_threshold = 1.0f * length_units;
+    def.restitution_threshold = 1.0f * length_units;
+    def.restitution_iterations = 2;
+    def.enable_restitution_propagation = false;
+    def.contact_speed = 3.0f * length_units;
+    def.contact_hertz = 30.0f;
+    def.contact_damping_ratio = 10.0f;
 
     // 400 meters per second, faster than the speed of sound
-    def.maximumLinearSpeed = 400.0f * lengthUnits;
+    def.maximum_linear_speed = 400.0f * length_units;
 
-    def.isotropicInertiaTolerance = 0.2f;
+    def.isotropic_inertia_tolerance = 0.2f;
 
-    def.enableSleep = true;
-    def.enableContinuous = true;
-    def.internalValue = SECRET_COOKIE;
+    def.enable_sleep = true;
+    def.enable_continuous = true;
+    def.internal_value = SECRET_COOKIE;
     return def;
 }
 
@@ -2003,14 +2003,14 @@ BodyDef default_body_def(void) {
     BodyDef def = {0};
     def.type = STATIC_BODY;
     def.rotation = vec.quat_identity();
-    def.sleepThreshold = 0.05f * get_length_units_per_meter();
-    def.safetyFactor = 0.5f;
-    def.gravityScale = 1.0f;
-    def.enableSleep = true;
-    def.isAwake = true;
-    def.isEnabled = true;
-    def.enableContactRecycling = true;
-    def.internalValue = SECRET_COOKIE;
+    def.sleep_threshold = 0.05f * get_length_units_per_meter();
+    def.safety_factor = 0.5f;
+    def.gravity_scale = 1.0f;
+    def.enable_sleep = true;
+    def.is_awake = true;
+    def.is_enabled = true;
+    def.enable_contact_recycling = true;
+    def.internal_value = SECRET_COOKIE;
     return def;
 }
 
@@ -2025,29 +2025,29 @@ QueryFilter default_query_filter(void) {
 }
 
 collision.SurfaceMaterial default_surface_material(void) {
-    collision.SurfaceMaterial surfaceMaterial = {0};
-    surfaceMaterial.friction = 0.6f;
-    return surfaceMaterial;
+    collision.SurfaceMaterial surface_material = {0};
+    surface_material.friction = 0.6f;
+    return surface_material;
 }
 
 ShapeDef default_shape_def(void) {
-    float lengthUnits = get_length_units_per_meter();
+    float length_units = get_length_units_per_meter();
 
     ShapeDef def = {0};
-    def.baseMaterial = default_surface_material();
+    def.base_material = default_surface_material();
     // density of water
-    def.density = 1000.0f / (lengthUnits * lengthUnits * lengthUnits);
-    def.explosionScale = 1.0f;
+    def.density = 1000.0f / (length_units * length_units * length_units);
+    def.explosion_scale = 1.0f;
     def.filter = default_filter();
-    def.updateBodyMass = true;
-    def.invokeContactCreation = true;
-    def.enableSpeculativeContact = true;
-    def.internalValue = SECRET_COOKIE;
+    def.update_body_mass = true;
+    def.invoke_contact_creation = true;
+    def.enable_speculative_contact = true;
+    def.internal_value = SECRET_COOKIE;
     return def;
 }
 
-static void empty_draw_shape(void *userShape, vec.transform transform, HexColor color, void *context) {
-    (void)userShape; (void)transform; (void)color; (void)context;
+static void empty_draw_shape(void *user_shape, vec.transform transform, HexColor color, void *context) {
+    (void)user_shape; (void)transform; (void)color; (void)context;
 }
 
 static void empty_draw_segment(vec.vec3 p1, vec.vec3 p2, HexColor color, void *context) {
@@ -2098,13 +2098,13 @@ DebugDraw default_debug_draw(void) {
 
     // Not too small, not too big.
     float h = 100.0f * get_length_units_per_meter();
-    draw.drawingBounds = (space.Box){
+    draw.drawing_bounds = (space.Box){
         .lo = { -h, -h, -h },
         .hi = { h, h, h },
     };
 
-    draw.jointScale = 1.0f;
-    draw.forceScale = 0.001f;
+    draw.joint_scale = 1.0f;
+    draw.force_scale = 0.001f;
 
     return draw;
 }

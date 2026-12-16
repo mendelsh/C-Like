@@ -109,7 +109,7 @@ World new_world(vec.vec3 gravity, int threads = 0) {
     WorldDef def = default_world_def();
     def.gravity = gravity;
     int k = threads > 0 ? threads : math.min(thread.cpus(), 8);
-    def.workerCount = (uint32_t)(k > 0 ? k : 1);
+    def.worker_count = (uint32_t)(k > 0 ? k : 1);
     return create_world(&def);
 }
 
@@ -130,13 +130,13 @@ Body add(World w, Solid s) {
     bd.type = s.mass > 0 ? DYNAMIC_BODY : STATIC_BODY;
     bd.position = s.pos;
     bd.rotation = s.rot;
-    bd.linearVelocity = s.vel;
-    bd.angularVelocity = s.spin;
+    bd.linear_velocity = s.vel;
+    bd.angular_velocity = s.spin;
     Body b = w.create_body(&bd);
     ShapeDef sd = default_shape_def();
     sd.density = s.mass > 0 ? s.mass / volume : 0;                          // (Box3D: mass from density)
-    sd.baseMaterial.friction = s.friction;
-    sd.baseMaterial.restitution = s.restitution;
+    sd.base_material.friction = s.friction;
+    sd.base_material.restitution = s.restitution;
     if (s.geometry.form == BALL) {
         collision.Sphere ball = {{0, 0, 0}, s.geometry.radius};
         b.create_sphere_shape(&sd, &ball);

@@ -18,83 +18,83 @@
 
 #include <stdio.h>
 
-void set_linear_velocity(MoverJoint jointId, vec.vec3 velocity) {
+void set_linear_velocity(MoverJoint joint_id, vec.vec3 velocity) {
     CHECK_INPUT(collision.is_valid_vec3(velocity));
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, MoverJointSetLinearVelocity, jointId, velocity);
-    JointSim *joint = get_joint_sim_check_type(jointId, MOVER_JOINT);
-    joint.moverJoint.linearVelocity = velocity;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, MoverJointSetLinearVelocity, joint_id, velocity);
+    JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
+    joint.mover_joint.linear_velocity = velocity;
 }
 
-vec.vec3 linear_velocity(MoverJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, MOVER_JOINT);
-    return joint.moverJoint.linearVelocity;
+vec.vec3 linear_velocity(MoverJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
+    return joint.mover_joint.linear_velocity;
 }
 
-void set_max_velocity_force(MoverJoint jointId, float maxForce) {
-    CHECK_INPUT(collision.is_valid_float(maxForce) && maxForce >= 0.0f);
+void set_max_velocity_force(MoverJoint joint_id, float max_force) {
+    CHECK_INPUT(collision.is_valid_float(max_force) && max_force >= 0.0f);
 
-    WorldData *world = get_world(jointId.world0);
-    REC(world, MoverJointSetMaxVelocityForce, jointId, maxForce);
-    JointSim *joint = get_joint_sim_check_type(jointId, MOVER_JOINT);
-    joint.moverJoint.maxForce = maxForce;
+    WorldData *world = get_world(joint_id.world0);
+    REC(world, MoverJointSetMaxVelocityForce, joint_id, max_force);
+    JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
+    joint.mover_joint.max_force = max_force;
 }
 
-float max_velocity_force(MoverJoint jointId) {
-    JointSim *joint = get_joint_sim_check_type(jointId, MOVER_JOINT);
-    return joint.moverJoint.maxForce;
+float max_velocity_force(MoverJoint joint_id) {
+    JointSim *joint = get_joint_sim_check_type(joint_id, MOVER_JOINT);
+    return joint.mover_joint.max_force;
 }
 
 vec.vec3 get_mover_joint_force(WorldData *world, JointSim *base) {
-    MoverJointData *joint = &base.moverJoint;
-    vec.vec3 P = joint.impulse.x * joint.axisX + joint.impulse.y * joint.axisZ;
+    MoverJointData *joint = &base.mover_joint;
+    vec.vec3 P = joint.impulse.x * joint.axis_x + joint.impulse.y * joint.axis_z;
     return world.inv_h * P;
 }
 
 void prepare_mover_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == MOVER_JOINT);
 
-    int idA = base.bodyIdA;
-    int idB = base.bodyIdB;
+    int id_a = base.body_id_a;
+    int id_b = base.body_id_b;
 
     WorldData *world = context.world;
 
-    BodyData *bodyA = array_get(world.bodies, idA);
-    BodyData *bodyB = array_get(world.bodies, idB);
+    BodyData *body_a = array_get(world.bodies, id_a);
+    BodyData *body_b = array_get(world.bodies, id_b);
 
-    ASSERT(bodyA.setIndex == AWAKE_SET || bodyB.setIndex == AWAKE_SET);
+    ASSERT(body_a.set_index == AWAKE_SET || body_b.set_index == AWAKE_SET);
 
-    SolverSet *setA = get_fixed_solver_set(world, bodyA.setIndex);
-    SolverSet *setB = get_fixed_solver_set(world, bodyB.setIndex);
+    SolverSet *set_a = get_fixed_solver_set(world, body_a.set_index);
+    SolverSet *set_b = get_fixed_solver_set(world, body_b.set_index);
 
-    int localIndexA = bodyA.localIndex;
-    int localIndexB = bodyB.localIndex;
+    int local_index_a = body_a.local_index;
+    int local_index_b = body_b.local_index;
 
-    BodySim *bodySimA = array_get(setA.bodySims, localIndexA);
-    BodySim *bodySimB = array_get(setB.bodySims, localIndexB);
+    BodySim *body_sim_a = array_get(set_a.body_sims, local_index_a);
+    BodySim *body_sim_b = array_get(set_b.body_sims, local_index_b);
 
-    float mA = bodySimA.invMass;
-    float mB = bodySimB.invMass;
+    float m_a = body_sim_a.inv_mass;
+    float m_b = body_sim_b.inv_mass;
 
-    base.invMassA = mA;
-    base.invMassB = mB;
-    base.invIA = (vec.mat3){0};
-    base.invIB = (vec.mat3){0};
+    base.inv_mass_a = m_a;
+    base.inv_mass_b = m_b;
+    base.inv_ia = (vec.mat3){0};
+    base.inv_ib = (vec.mat3){0};
 
-    MoverJointData *joint = &base.moverJoint;
-    joint.index_a = bodyA.setIndex == AWAKE_SET ? localIndexA : NULL_INDEX;
-    joint.index_b = bodyB.setIndex == AWAKE_SET ? localIndexB : NULL_INDEX;
+    MoverJointData *joint = &base.mover_joint;
+    joint.index_a = body_a.set_index == AWAKE_SET ? local_index_a : NULL_INDEX;
+    joint.index_b = body_b.set_index == AWAKE_SET ? local_index_b : NULL_INDEX;
 
-    vec.quat quatB = vec.quat_mul(bodySimB.transform.q, base.localFrameB.q);
-    vec.mat3 matrixB = vec.quat_mat3(quatB);
-    joint.axisX = matrixB[0];
-    joint.axisZ = matrixB[2];
+    vec.quat quat_b = vec.quat_mul(body_sim_b.transform.q, base.local_frame_b.q);
+    vec.mat3 matrix_b = vec.quat_mat3(quat_b);
+    joint.axis_x = matrix_b[0];
+    joint.axis_z = matrix_b[2];
 
-    float k = mA + mB;
-    joint.linearMass = k > 0.0f ? 1.0f / k : 0.0f;
+    float k = m_a + m_b;
+    joint.linear_mass = k > 0.0f ? 1.0f / k : 0.0f;
 
-    if (context.enableWarmStarting == false) {
+    if (context.enable_warm_starting == false) {
         joint.impulse = (collision.Vec2){0};
     }
 }
@@ -102,78 +102,78 @@ void prepare_mover_joint(JointSim *base, StepContext *context) {
 void warm_start_mover_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == MOVER_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
 
-    MoverJointData *joint = &base.moverJoint;
+    MoverJointData *joint = &base.mover_joint;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    BodyState *stateA =
-        joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB =
-        joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    BodyState *state_a =
+        joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b =
+        joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 P = joint.impulse.x * joint.axisX + joint.impulse.y * joint.axisZ;
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = stateA.linearVelocity - mA * P;
+    vec.vec3 P = joint.impulse.x * joint.axis_x + joint.impulse.y * joint.axis_z;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = state_a.linear_velocity - m_a * P;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = stateB.linearVelocity + mB * P;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = state_b.linear_velocity + m_b * P;
     }
 }
 
 void solve_mover_joint(JointSim *base, StepContext *context) {
     ASSERT(base.type == MOVER_JOINT);
 
-    float mA = base.invMassA;
-    float mB = base.invMassB;
+    float m_a = base.inv_mass_a;
+    float m_b = base.inv_mass_b;
 
     // dummy state for static bodies
-    BodyState dummyState = IDENTITY_BODY_STATE;
+    BodyState dummy_state = IDENTITY_BODY_STATE;
 
-    MoverJointData *joint = &base.moverJoint;
-    BodyState *stateA =
-        joint.index_a == NULL_INDEX ? &dummyState : context.states + joint.index_a;
-    BodyState *stateB =
-        joint.index_b == NULL_INDEX ? &dummyState : context.states + joint.index_b;
+    MoverJointData *joint = &base.mover_joint;
+    BodyState *state_a =
+        joint.index_a == NULL_INDEX ? &dummy_state : context.states + joint.index_a;
+    BodyState *state_b =
+        joint.index_b == NULL_INDEX ? &dummy_state : context.states + joint.index_b;
 
-    vec.vec3 vA = stateA.linearVelocity;
-    vec.vec3 vB = stateB.linearVelocity;
+    vec.vec3 v_a = state_a.linear_velocity;
+    vec.vec3 v_b = state_b.linear_velocity;
 
-    float maxForce = joint.maxForce;
-    vec.vec3 vr = vB - vA - joint.linearVelocity;
-    collision.Vec2 cdot = { vr @ joint.axisX, vr @ joint.axisZ };
-    collision.Vec2 deltaImpulse = collision.mul_sv2(-joint.linearMass, cdot);
-    collision.Vec2 newImpulse = {
-        joint.impulse.x + deltaImpulse.x,
-        joint.impulse.y + deltaImpulse.y,
+    float max_force = joint.max_force;
+    vec.vec3 vr = v_b - v_a - joint.linear_velocity;
+    collision.Vec2 cdot = { vr @ joint.axis_x, vr @ joint.axis_z };
+    collision.Vec2 delta_impulse = collision.mul_sv2(-joint.linear_mass, cdot);
+    collision.Vec2 new_impulse = {
+        joint.impulse.x + delta_impulse.x,
+        joint.impulse.y + delta_impulse.y,
     };
 
-    float maxImpulse = context.h * maxForce;
+    float max_impulse = context.h * max_force;
 
-    float lengthSquared = collision.dot2(newImpulse, newImpulse);
-    if (lengthSquared > maxImpulse * maxImpulse) {
-        float scale = maxImpulse / sqrtf(lengthSquared);
-        newImpulse.x *= scale;
-        newImpulse.y *= scale;
+    float length_squared = collision.dot2(new_impulse, new_impulse);
+    if (length_squared > max_impulse * max_impulse) {
+        float scale = max_impulse / sqrtf(length_squared);
+        new_impulse.x *= scale;
+        new_impulse.y *= scale;
     }
 
-    deltaImpulse = collision.sub2(newImpulse, joint.impulse);
-    joint.impulse = newImpulse;
+    delta_impulse = collision.sub2(new_impulse, joint.impulse);
+    joint.impulse = new_impulse;
 
-    vec.vec3 P = deltaImpulse.x * joint.axisX + deltaImpulse.y * joint.axisZ;
-    vA = vA - mA * P;
-    vB = vB + mB * P;
+    vec.vec3 P = delta_impulse.x * joint.axis_x + delta_impulse.y * joint.axis_z;
+    v_a = v_a - m_a * P;
+    v_b = v_b + m_b * P;
 
-    if (stateA.flags & DYNAMIC_FLAG) {
-        stateA.linearVelocity = vA;
+    if (state_a.flags & DYNAMIC_FLAG) {
+        state_a.linear_velocity = v_a;
     }
 
-    if (stateB.flags & DYNAMIC_FLAG) {
-        stateB.linearVelocity = vB;
+    if (state_b.flags & DYNAMIC_FLAG) {
+        state_b.linear_velocity = v_b;
     }
 }
 
@@ -188,83 +188,83 @@ static HexColor lerp_color(HexColor a, HexColor b, float t) {
     return (HexColor)result;
 }
 
-static void draw_arrow(DebugDraw *draw, vec.vec3 a, vec.vec3 b, vec.vec3 planeNormal, float size,
+static void draw_arrow(DebugDraw *draw, vec.vec3 a, vec.vec3 b, vec.vec3 plane_normal, float size,
                          HexColor color) {
     draw.DrawSegmentFcn(a, b, color, draw.context);
 
     vec.vec3 shaft = sub_pos(b, a);
-    float shaftLen = vec.length(shaft);
-    if (shaftLen < 1e-6f) {
+    float shaft_len = vec.length(shaft);
+    if (shaft_len < 1e-6f) {
         return;
     }
 
-    vec.vec3 dir = { shaft.x / shaftLen, shaft.y / shaftLen, shaft.z / shaftLen };
-    float headLen = size;
+    vec.vec3 dir = { shaft.x / shaft_len, shaft.y / shaft_len, shaft.z / shaft_len };
+    float head_len = size;
 
-    vec.vec3 perp = vec.normalize(vec.cross(planeNormal, dir));
-    vec.vec3 backFromTip = -headLen * dir;
-    vec.vec3 sideStep = headLen * 0.5f * perp;
-    vec.vec3 tip1 = offset_pos(b, backFromTip + sideStep);
-    vec.vec3 tip2 = offset_pos(b, backFromTip - sideStep);
+    vec.vec3 perp = vec.normalize(vec.cross(plane_normal, dir));
+    vec.vec3 back_from_tip = -head_len * dir;
+    vec.vec3 side_step = head_len * 0.5f * perp;
+    vec.vec3 tip1 = offset_pos(b, back_from_tip + side_step);
+    vec.vec3 tip2 = offset_pos(b, back_from_tip - side_step);
     draw.DrawSegmentFcn(b, tip1, color, draw.context);
     draw.DrawSegmentFcn(b, tip2, color, draw.context);
 }
 
 void draw_mover_joint(DebugDraw *draw, WorldData *world, JointSim *base,
-                       vec.transform transformA, vec.transform transformB) {
+                       vec.transform transform_a, vec.transform transform_b) {
     ASSERT(base.type == MOVER_JOINT);
-    (void)transformA;
+    (void)transform_a;
 
-    MoverJointData *joint = &base.moverJoint;
+    MoverJointData *joint = &base.mover_joint;
 
-    vec.transform frameB = mul_world_transforms(transformB, base.localFrameB);
-    vec.mat3 matrixB = vec.quat_mat3(frameB.q);
-    vec.vec3 axisX = matrixB[0];
-    vec.vec3 axisZ = matrixB[2];
+    vec.transform frame_b = mul_world_transforms(transform_b, base.local_frame_b);
+    vec.mat3 matrix_b = vec.quat_mat3(frame_b.q);
+    vec.vec3 axis_x = matrix_b[0];
+    vec.vec3 axis_z = matrix_b[2];
 
-    BodyData *bodyA = array_get(world.bodies, base.bodyIdA);
-    BodyData *bodyB = array_get(world.bodies, base.bodyIdB);
-    BodyState *stateA = get_body_state(world, bodyA);
-    BodyState *stateB = get_body_state(world, bodyB);
-    vec.vec3 vA = stateA != NULL ? stateA.linearVelocity : (vec.vec3){0, 0, 0};
-    vec.vec3 vB = stateB != NULL ? stateB.linearVelocity : (vec.vec3){0, 0, 0};
+    BodyData *body_a = array_get(world.bodies, base.body_id_a);
+    BodyData *body_b = array_get(world.bodies, base.body_id_b);
+    BodyState *state_a = get_body_state(world, body_a);
+    BodyState *state_b = get_body_state(world, body_b);
+    vec.vec3 v_a = state_a != NULL ? state_a.linear_velocity : (vec.vec3){0, 0, 0};
+    vec.vec3 v_b = state_b != NULL ? state_b.linear_velocity : (vec.vec3){0, 0, 0};
 
-    vec.vec3 velocityError = vB - vA - joint.linearVelocity;
-    collision.Vec2 planarVelocityError = { velocityError @ axisX, velocityError @ axisZ };
-    collision.Vec2 targetVelocity = { joint.linearVelocity @ axisX,
-                              joint.linearVelocity @ axisZ };
+    vec.vec3 velocity_error = v_b - v_a - joint.linear_velocity;
+    collision.Vec2 planar_velocity_error = { velocity_error @ axis_x, velocity_error @ axis_z };
+    collision.Vec2 target_velocity = { joint.linear_velocity @ axis_x,
+                              joint.linear_velocity @ axis_z };
 
     // Colorize ring by ratio of velocity error magnitude to target speed.
     HexColor color = COLOR_WHITE;
-    float targetSpeed = collision.length2(targetVelocity);
-    if (targetSpeed > 0.0f) {
-        float t = collision.clamp_float(collision.length2(planarVelocityError) / targetSpeed, 0.0f, 1.0f);
+    float target_speed = collision.length2(target_velocity);
+    if (target_speed > 0.0f) {
+        float t = collision.clamp_float(collision.length2(planar_velocity_error) / target_speed, 0.0f, 1.0f);
         color = lerp_color(COLOR_WHITE, COLOR_BLUE, t);
     }
 
-    float radius = draw.jointScale;
-    vec.vec3 rx = radius * axisX;
-    vec.vec3 rz = radius * axisZ;
-    const int segmentCount = 32;
-    collision.CosSin cs = collision.compute_cos_sin(2.0f * collision.PI / segmentCount);
+    float radius = draw.joint_scale;
+    vec.vec3 rx = radius * axis_x;
+    vec.vec3 rz = radius * axis_z;
+    const int segment_count = 32;
+    collision.CosSin cs = collision.compute_cos_sin(2.0f * collision.PI / segment_count);
     float x1 = 1.0f, y1 = 0.0f;
-    vec.vec3 p1 = offset_pos(frameB.p, rx);
-    for (int i = 0; i < segmentCount; ++i) {
+    vec.vec3 p1 = offset_pos(frame_b.p, rx);
+    for (int i = 0; i < segment_count; ++i) {
         float x2 = cs.cosine * x1 - cs.sine * y1;
         float y2 = cs.sine * x1 + cs.cosine * y1;
-        vec.vec3 p2 = offset_pos(frameB.p, x2 * rx + y2 * rz);
+        vec.vec3 p2 = offset_pos(frame_b.p, x2 * rx + y2 * rz);
         draw.DrawSegmentFcn(p1, p2, color, draw.context);
         x1 = x2;
         y1 = y2;
         p1 = p2;
     }
 
-    if (joint.maxForce > 0.0f) {
+    if (joint.max_force > 0.0f) {
         vec.vec3 force = joint.impulse.x * rx + joint.impulse.y * rz;
         vec.vec3 dir = vec.normalize(force);
-        vec.vec3 origin = offset_pos(frameB.p, -radius * dir);
-        float scale = world.inv_h / joint.maxForce;
+        vec.vec3 origin = offset_pos(frame_b.p, -radius * dir);
+        float scale = world.inv_h / joint.max_force;
         vec.vec3 tip = offset_pos(origin, scale * force);
-        draw_arrow(draw, origin, tip, matrixB[1], 0.1f * draw.jointScale, COLOR_WHITE);
+        draw_arrow(draw, origin, tip, matrix_b[1], 0.1f * draw.joint_scale, COLOR_WHITE);
     }
 }
