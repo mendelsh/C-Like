@@ -305,6 +305,10 @@ struct StepContext {
     JointPrepareSpan joint_prepare_spans[GRAPH_COLOR_COUNT + 1];
 
     int active_color_count;
+    // the GPU's turn (world.use_gpu, and only convex contacts: no joints,
+    // mesh contacts or overflow); the active colors' graph indices
+    bool gpu;
+    int gpu_colors[GRAPH_COLOR_COUNT];
     int worker_count;
 
     SolverStage *stages;
@@ -1130,6 +1134,12 @@ static {
             profile.prepare_constraints += get_milliseconds_and_reset(&ticks);
             int graph_sync_index = 1;
             int sub_step_count = context.sub_step_count;
+            // the substeps and restitution on the GPU (gpu_solver.c-l), or here
+            bool on_gpu = context.gpu && gpu_solve(context);
+            if (on_gpu) {
+                profile.solve_impulses += get_milliseconds_and_reset(&ticks);
+                sub_step_count = 0;
+            }
             for (int sub_step_index = 0; sub_step_index < sub_step_count; ++sub_step_index) {
                 // the stage index again each substep (the sync bits still grow: their upper bits)
                 int iteration_stage_index = stage_index;
@@ -1190,7 +1200,7 @@ static {
             // past the substeps' stages: integrate velocities, warm start, solve, integrate positions, relax
             stage_index += 1 + active_color_count + ITERATIONS * active_color_count + 1 + RELAX_ITERATIONS * active_color_count;
             int restitution_iterations = context.world.restitution_iterations;
-            if (restitution_iterations > 0 && atomic.load(&context.any_restitution.value) != 0) {
+            if (!on_gpu && restitution_iterations > 0 && atomic.load(&context.any_restitution.value) != 0) {
                 for (int j = 0; j < restitution_iterations; ++j) {
                     apply_restitution_overflow(context);
                     int iteration_stage_index = stage_index;
@@ -1333,6 +1343,12 @@ bool begin_solve(WorldData *world, StepContext *step_context) {
         active += 1;
     }
     active_color_count = active;
+    // the substeps on the GPU? (only convex contacts)
+    GraphColor *overflow_color = &colors[OVERFLOW_INDEX];
+    step_context.gpu = world.use_gpu && !world.gpu_solver.failed && joint_count == 0 && mesh_contact_count == 0 &&
+                       overflow_color.contacts.count == 0 && overflow_color.joint_sims.count == 0 &&
+                       wide_contact_count > 0;
+    for (int i = 0; i < active_color_count; ++i) step_context.gpu_colors[i] = active_color_indices[i];
     // prepare and store: one flat parallel-for over all the wide constraints,
     // in even blocks (a block finds its colors through the spans: it needn't
     // keep to one)

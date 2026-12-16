@@ -304,6 +304,9 @@ struct WorldData {
     bool locked;
     bool enable_warm_starting;
     bool enable_continuous;
+    // the substeps on the GPU where a step can (enable_gpu; gpu_solver.c-l)
+    bool use_gpu;
+    GpuSolver gpu_solver;
     bool enable_speculative;
     bool in_use;
 };
@@ -771,6 +774,7 @@ void destroy(World world_id) {
 
     counted.free_bytes(world.step_context, sizeof(StepContext));
     world.step_context = NULL;
+    gpu_solver_free(&world.gpu_solver);
 
     world.debug_body_set.free();
     world.debug_joint_set.free();
@@ -2486,6 +2490,30 @@ void enable_continuous(World world_id, bool flag) {
     REC(world, WorldEnableContinuous, world_id, flag);
 
     world.enable_continuous = flag;
+}
+
+// The solver's substeps on the GPU (std/gpu, Vulkan) where a step has only
+// convex contacts (no joints, no meshes); else, and where there is no GPU,
+// the CPU's. Close to the CPU's results, not the same bits.
+void enable_gpu(World world_id, bool flag) {
+    WorldData *world = get_unlocked_world_from_id(world_id);
+    if (world == NULL) {
+        return;
+    }
+    world.use_gpu = flag;
+    world.gpu_solver.failed = false;
+}
+
+bool is_gpu_enabled(World world_id) {
+    WorldData *world = get_world_from_id(world_id);
+    return world != NULL && world.use_gpu;
+}
+
+// Did the GPU solver run (enabled, and it could: a GPU, and a step it
+// takes)? false once it couldn't (gpu.why() says why).
+bool gpu_works(World world_id) {
+    WorldData *world = get_world_from_id(world_id);
+    return world != NULL && world.use_gpu && !world.gpu_solver.failed;
 }
 
 bool is_continuous_enabled(World world_id) {

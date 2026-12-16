@@ -163,3 +163,7 @@
   (`rigid.new_world`, `w.add(rigid.solid(...))`) gives Box3D's own handles (no second World).
   Fields, parameters and locals are snake_case too (step 265: `linearVelocity` is
   `linear_velocity`, `bodyId` `body_id`).
+- Added here, not Box3D's: `gpu_solver.c-l` (step 271), the substeps on the GPU (`w.enable_gpu`):
+  Box3D's convex constraints unpacked a contact a lane (`gpu_pack_convex_w4` / `_w8` in the wide
+  files), its warm start, push, relax, restitution and integration as std/gpu functions, one
+  batch a step.

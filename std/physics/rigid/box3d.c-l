@@ -179,6 +179,13 @@ void enable_continuous(World world_id, bool flag);
 /// Is continuous collision enabled?
 bool is_continuous_enabled(World world_id);
 
+/// The solver's substeps on the GPU (std/gpu, Vulkan) where a step has only
+/// convex contacts; else the CPU's. Close to the CPU's results, not the same
+/// bits. gpu_works: it ran (false once it couldn't: gpu.why()).
+void enable_gpu(World world_id, bool flag);
+bool is_gpu_enabled(World world_id);
+bool gpu_works(World world_id);
+
 /// Adjust the restitution threshold. It is recommended not to make this value very small
 /// because it will prevent bodies from sleeping. Usually in meters per second.
 /// @see WorldDef

@@ -18,6 +18,7 @@
 #import std/slab
 #import std/lifo
 #import std/frame
+#include <string.h>
 
 // Wide vec2
 typedef struct Vec2W4 {
@@ -1678,4 +1679,115 @@ void apply_restitution_mesh_wide_w4(SolverBlock block, StepContext *context) {
 
 void store_impulses_mesh_wide_w4(SolverBlock block, StepContext *context, int worker_index) {
     store_impulses_w(block, context, worker_index, context.wide_mesh_constraints, context.wide_mesh_manifold_starts, 0);
+}
+
+// --- for the GPU solver (gpu_solver.c-l): a color's convex constraints,
+// one contact a lane, to and from flat arrays (GPU_CF floats and GPU_CI
+// ints a contact) ---
+
+// lane k of a wide float
+#define LANE_OF( f, k ) ( ( (const float *)&( f ) )[k] )
+
+static inline void put_lane3(float *out, simd.vec3x4 v, int lane) {
+    out[0] = LANE_OF(v.x, lane);
+    out[1] = LANE_OF(v.y, lane);
+    out[2] = LANE_OF(v.z, lane);
+}
+
+static inline void put_sym_lane(float *out, SymMatrix3W m, int lane) {
+    out[0] = LANE_OF(m.cxx, lane);
+    out[1] = LANE_OF(m.cxy, lane);
+    out[2] = LANE_OF(m.cxz, lane);
+    out[3] = LANE_OF(m.cyy, lane);
+    out[4] = LANE_OF(m.cyz, lane);
+    out[5] = LANE_OF(m.czz, lane);
+}
+
+// The n convex wide constraints at base, their lanes with a contact in
+// order, into cf and ci: how many.
+int gpu_pack_convex_w4(const void *base, int n, float *cf, int *ci) {
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+        const ConvexConstraintWide *cw = (const ConvexConstraintWide *)base + i;
+        const ContactConstraintWide *cv = &cw.base;
+        const ContactManifoldWide *cm = &cw.manifold;
+        for (int lane = 0; lane < SIMD_WIDTH; ++lane) {
+            if (cv.contacts[lane] == NULL) continue;
+            float *f = cf + count * GPU_CF;
+            int *k = ci + count * GPU_CI;
+            k[0] = cv.index_a[lane];
+            k[1] = cv.index_b[lane];
+            k[2] = cm.point_count;
+            f[CF_INV_MA] = LANE_OF(cv.inv_mass_a, lane);
+            f[CF_INV_MB] = LANE_OF(cv.inv_mass_b, lane);
+            put_sym_lane(f + CF_IA, cv.inv_ia, lane);
+            put_sym_lane(f + CF_IB, cv.inv_ib, lane);
+            put_sym_lane(f + CF_RM, cv.rolling_mass, lane);
+            f[CF_FRICTION] = LANE_OF(cv.friction, lane);
+            f[CF_ROLL] = LANE_OF(cv.rolling_resistance, lane);
+            f[CF_REST] = LANE_OF(cv.restitution, lane);
+            put_lane3(f + CF_N, cm.normal, lane);
+            put_lane3(f + CF_T1, cm.tangent1, lane);
+            put_lane3(f + CF_T2, cm.tangent2, lane);
+            put_lane3(f + CF_CA, cm.center_a, lane);
+            put_lane3(f + CF_CB, cm.center_b, lane);
+            f[CF_TWM] = LANE_OF(cm.twist_mass, lane);
+            f[CF_TWI] = LANE_OF(cm.twist_impulse, lane);
+            f[CF_TM + 0] = LANE_OF(cm.tangent_mass.cxx, lane);
+            f[CF_TM + 1] = LANE_OF(cm.tangent_mass.cxy, lane);
+            f[CF_TM + 2] = LANE_OF(cm.tangent_mass.cyy, lane);
+            f[CF_FI + 0] = LANE_OF(cm.friction_impulse.x, lane);
+            f[CF_FI + 1] = LANE_OF(cm.friction_impulse.y, lane);
+            put_lane3(f + CF_RI, cm.rolling_impulse, lane);
+            uint32_t mask;
+            float m = LANE_OF(cm.rolling_mask, lane);
+            memcpy(&mask, &m, sizeof mask);
+            f[CF_RMASK] = mask != 0 ? 1.0f : 0.0f;
+            f[CF_TV1] = LANE_OF(cm.tangent_velocity1, lane);
+            f[CF_TV2] = LANE_OF(cm.tangent_velocity2, lane);
+            for (int p = 0; p < collision.MAX_MANIFOLD_POINTS; ++p) {
+                const ContactConstraintPointWide *cp = cm.points + p;
+                float *q = f + CF_P + p * CF_POINT;
+                put_lane3(q + P_AA, cp.anchor_as, lane);
+                put_lane3(q + P_AB, cp.anchor_bs, lane);
+                q[P_BASE] = LANE_OF(cp.base_separations, lane);
+                q[P_NI] = LANE_OF(cp.normal_impulses, lane);
+                q[P_TNI] = LANE_OF(cp.total_normal_impulses, lane);
+                q[P_NM] = LANE_OF(cp.normal_masses, lane);
+                q[P_LEVER] = LANE_OF(cp.lever_arms, lane);
+                q[P_RV] = LANE_OF(cp.relative_velocities, lane);
+                q[P_RI] = LANE_OF(cp.restitution_impulses, lane);
+            }
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// The impulses the GPU solved, back into the n wide constraints at base
+// (the lanes in the order gpu_pack_convex_w4 took them).
+void gpu_unpack_convex_w4(void *base, int n, const float *cf) {
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+        ConvexConstraintWide *cw = (ConvexConstraintWide *)base + i;
+        ContactManifoldWide *cm = &cw.manifold;
+        for (int lane = 0; lane < SIMD_WIDTH; ++lane) {
+            if (cw.base.contacts[lane] == NULL) continue;
+            const float *f = cf + count * GPU_CF;
+            ((float *)&cm.twist_impulse)[lane] = f[CF_TWI];
+            ((float *)&cm.friction_impulse.x)[lane] = f[CF_FI + 0];
+            ((float *)&cm.friction_impulse.y)[lane] = f[CF_FI + 1];
+            ((float *)&cm.rolling_impulse.x)[lane] = f[CF_RI + 0];
+            ((float *)&cm.rolling_impulse.y)[lane] = f[CF_RI + 1];
+            ((float *)&cm.rolling_impulse.z)[lane] = f[CF_RI + 2];
+            for (int p = 0; p < collision.MAX_MANIFOLD_POINTS; ++p) {
+                ContactConstraintPointWide *cp = cm.points + p;
+                const float *q = f + CF_P + p * CF_POINT;
+                ((float *)&cp.normal_impulses)[lane] = q[P_NI];
+                ((float *)&cp.total_normal_impulses)[lane] = q[P_TNI];
+                ((float *)&cp.restitution_impulses)[lane] = q[P_RI];
+            }
+            count += 1;
+        }
+    }
 }

@@ -1,0 +1,679 @@
+// std/physics/rigid: the game solver's substeps on the GPU (opt-in:
+// w.enable_gpu(true); std/gpu, Vulkan). Box3D's own steps, one GPU thread
+// a body or a contact: each substep the velocities integrated, then per
+// graph color (its contacts share no moving body: one dispatch each) warm
+// start, push, the positions integrated, relax; then restitution. The
+// prepare (on the CPU, as ever) gives Box3D's wide constraints; their
+// lanes are unpacked into flat arrays (gpu_pack_convex_w4/_w8), the
+// whole step's dispatches recorded in one batch, and the impulses and the
+// bodies' states come back for the rest of the step (impulses stored,
+// events, sleeping: the CPU's). The same math as the CPU's in the same
+// order, in float: close to it, not the same bits (a GPU may fuse
+// multiply-adds). Steps with joints, mesh contacts or overflow contacts
+// run on the CPU (step_context.gpu says which).
+#module rigid
+
+#import std/vec
+#import std/math
+#import std/list
+#import std/gpu
+#import std/atomic
+#import std/physics/collision
+#include <string.h>
+
+// --- the layouts (floats and ints a contact, a body) ---
+
+// a contact: GPU_CF floats
+#define CF_INV_MA 0
+#define CF_INV_MB 1
+#define CF_IA 2                  // 6: inverse inertia a (xx, xy, xz, yy, yz, zz)
+#define CF_IB 8
+#define CF_RM 14                 // rolling mass
+#define CF_FRICTION 20
+#define CF_ROLL 21
+#define CF_REST 22
+#define CF_N 23                  // normal
+#define CF_T1 26
+#define CF_T2 29
+#define CF_CA 32                 // friction centers
+#define CF_CB 35
+#define CF_TWM 38
+#define CF_TWI 39
+#define CF_TM 40                 // 3: tangent mass (xx, xy, yy)
+#define CF_FI 43                 // 2: friction impulse
+#define CF_RI 45                 // 3: rolling impulse
+#define CF_RMASK 48
+#define CF_TV1 49
+#define CF_TV2 50
+#define CF_P 51                  // the points, CF_POINT each
+#define CF_POINT 13
+#define P_AA 0
+#define P_AB 3
+#define P_BASE 6
+#define P_NI 7
+#define P_TNI 8
+#define P_NM 9
+#define P_LEVER 10
+#define P_RV 11
+#define P_RI 12
+#define GPU_CF 104               // (51 + 4 x 13 = 103)
+// a contact's ints: body a, body b (1-based; 0: static), point count
+#define GPU_CI 3
+// a body's state: v (0), w (4), dp (8), dq (12)
+#define GPU_BS 16
+// a body's sim: inv mass, force, gravity scale, dampings, inverse inertia
+// (world, column-major), torque, gyroscopic (0 / 1), turn, inertia (sym)
+#define GPU_SM 32
+#define SM_IM 0
+#define SM_F 1
+#define SM_GS 4
+#define SM_LD 5
+#define SM_AD 6
+#define SM_IIW 7
+#define SM_T 16
+#define SM_GYRO 19
+#define SM_Q 20
+#define SM_I 24
+// (constants.c-l's, here: GPU code sees this file's macros)
+#define GPU_GYRO_ITERATIONS 1
+_Static_assert(GPU_GYRO_ITERATIONS == GYROSCOPIC_ITERATIONS, "the GPU's gyroscopic iterations");
+
+// --- on the GPU (plain functions: each also runs on the CPU) ---
+
+static {
+
+    inline vec.vec3 at3(const float a[..], size_t o) {
+        return (vec.vec3){a[o], a[o + 1], a[o + 2]};
+    }
+
+    inline void put3(float a[..], size_t o, vec.vec3 v) {
+        a[o] = v.x;
+        a[o + 1] = v.y;
+        a[o + 2] = v.z;
+    }
+
+    // a symmetric matrix (6 floats at o) times x, as the wide code adds
+    inline vec.vec3 sym_mul(const float a[..], size_t o, vec.vec3 x) {
+        float xx = a[o], xy = a[o + 1], xz = a[o + 2], yy = a[o + 3], yz = a[o + 4], zz = a[o + 5];
+        return (vec.vec3){xx * x.x + (xy * x.y + xz * x.z), xy * x.x + (yy * x.y + yz * x.z), xz * x.x + (yz * x.y + zz * x.z)};
+    }
+
+    // v turned back by unit quaternion q (the wide code's way)
+    inline vec.vec3 inv_rotate(vec.quat q, vec.vec3 a) {
+        vec.vec3 qv = {q.x, q.y, q.z};
+        vec.vec3 t = vec.cross(qv, a);
+        t = t + t;
+        vec.vec3 u = vec.cross(qv, t);
+        return (vec.vec3){(a.x - q.w * t.x) + u.x, (a.y - q.w * t.y) + u.y, (a.z - q.w * t.z) + u.z};
+    }
+
+    // a body (1-based index k; 0: static, at rest, not moved)
+    inline vec.vec3 body_v(const float st[..], int k) {
+        return k == 0 ? (vec.vec3){0, 0, 0} : at3(st, (size_t)(k - 1) * GPU_BS);
+    }
+
+    inline vec.vec3 body_w(const float st[..], int k) {
+        return k == 0 ? (vec.vec3){0, 0, 0} : at3(st, (size_t)(k - 1) * GPU_BS + 4);
+    }
+
+    inline vec.vec3 body_dp(const float st[..], int k) {
+        return k == 0 ? (vec.vec3){0, 0, 0} : at3(st, (size_t)(k - 1) * GPU_BS + 8);
+    }
+
+    inline vec.quat body_dq(const float st[..], int k) {
+        if (k == 0) return (vec.quat){0, 0, 0, 1};
+        size_t o = (size_t)(k - 1) * GPU_BS + 12;
+        return (vec.quat){st[o], st[o + 1], st[o + 2], st[o + 3]};
+    }
+
+    // its velocities written back, if it moves (a dynamic body)
+    inline void body_put(float st[..], const int fl[..], int k, vec.vec3 v, vec.vec3 w) {
+        if (k == 0 || (fl[k - 1] & DYNAMIC_FLAG) == 0) return;
+        put3(st, (size_t)(k - 1) * GPU_BS, v);
+        put3(st, (size_t)(k - 1) * GPU_BS + 4, w);
+    }
+
+    // std/vec's quaternion functions, here (not on the GPU yet there): the
+    // same arithmetic
+    inline vec.quat qmul(vec.quat a, vec.quat b) {
+        vec.vec3 av = {a.x, a.y, a.z}, bv = {b.x, b.y, b.z};
+        vec.vec3 v = vec.cross(av, bv) + bv * a.w + av * b.w;
+        return (vec.quat){v.x, v.y, v.z, a.w * b.w - (av @ bv)};
+    }
+
+    inline vec.vec3 qrot(vec.quat q, vec.vec3 v) {
+        vec.vec3 u = {q.x, q.y, q.z};
+        vec.vec3 t = vec.cross(u, v) + v * q.w;
+        return v + vec.cross(u, t) * 2.0f;
+    }
+
+    inline vec.vec3 qinvrot(vec.quat q, vec.vec3 v) {
+        vec.vec3 u = {q.x, q.y, q.z};
+        vec.vec3 t = vec.cross(u, v) - v * q.w;
+        return v + vec.cross(u, t) * 2.0f;
+    }
+
+    inline vec.quat qnorm(vec.quat q) {
+        float l2 = q @ q;
+        if (l2 > 1000.0f * 1.17549435e-38f) return q * (1.0f / math.sqrt(l2));
+        return (vec.quat){0, 0, 0, 1};
+    }
+
+    inline float det3(vec.mat3 m) {
+        return m[0] @ vec.cross(m[1], m[2]);
+    }
+
+    inline vec.vec3 solve_3(vec.mat3 m, vec.vec3 a) {
+        float det = det3(m);
+        if (math.abs(det) > 1000.0f * 1.17549435e-38f) {
+            float inv_det = 1.0f / det;
+            vec.vec3 s0 = vec.cross(m[1], m[2]), s1 = vec.cross(m[2], m[0]), s2 = vec.cross(m[0], m[1]);
+            return (vec.vec3){inv_det * (s0 @ a), inv_det * (s1 @ a), inv_det * (s2 @ a)};
+        }
+        return (vec.vec3){0, 0, 0};
+    }
+
+    // q2 = q1 + 0.5 omega q1, made unit (collision.integrate_rotation)
+    inline vec.quat integrate_turn(vec.quat q1, vec.vec3 d) {
+        vec.vec3 hd = 0.5f * d;
+        vec.quat qd = qmul((vec.quat){hd.x, hd.y, hd.z, 0.0f}, q1);
+        vec.quat q2 = {q1.x + qd.x, q1.y + qd.y, q1.z + qd.z, qd.w + q1.w};
+        return qnorm(q2);
+    }
+
+}
+
+// The bodies' velocities: forces, gravity, damping, gyroscopic torque
+// (solver.c-l's integrate_velocities_task).
+void gpu_velocities(size_t i, const float sm[..], float st[..], float h, vec.vec3 gravity) {
+    size_t s = i * GPU_SM, o = i * GPU_BS;
+    vec.vec3 v = at3(st, o), w = at3(st, o + 4);
+    float inv_mass = sm[s + SM_IM];
+    float linear_damping = 1.0f / (1.0f + h * sm[s + SM_LD]);
+    float angular_damping = 1.0f / (1.0f + h * sm[s + SM_AD]);
+    float gravity_scale = inv_mass > 0.0f ? sm[s + SM_GS] : 0.0f;
+    vec.vec3 linear_velocity_delta = h * inv_mass * at3(sm, s + SM_F) + h * gravity_scale * gravity;
+    v = linear_velocity_delta + linear_damping * v;
+    vec.mat3 iiw = {at3(sm, s + SM_IIW), at3(sm, s + SM_IIW + 3), at3(sm, s + SM_IIW + 6)};
+    vec.vec3 angular_velocity_delta = h * (iiw @ at3(sm, s + SM_T));
+    w = angular_velocity_delta + angular_damping * w;
+    if (sm[s + SM_GYRO] != 0.0f) {
+        vec.quat q0 = {sm[s + SM_Q], sm[s + SM_Q + 1], sm[s + SM_Q + 2], sm[s + SM_Q + 3]};
+        vec.quat dq = {st[o + 12], st[o + 13], st[o + 14], st[o + 15]};
+        vec.quat q = qmul(dq, q0);
+        vec.vec3 omega1 = qinvrot(q, w);
+        vec.vec3 omega2 = omega1;
+        float i00 = sm[s + SM_I], i01 = sm[s + SM_I + 1], i02 = sm[s + SM_I + 2];
+        float i11 = sm[s + SM_I + 3], i12 = sm[s + SM_I + 4], i22 = sm[s + SM_I + 5];
+        for (int it = 0; it < GPU_GYRO_ITERATIONS; ++it) {
+            float w1 = omega2.x, w2 = omega2.y, w3 = omega2.z;
+            float Iw1 = i00 * w1 + i01 * w2 + i02 * w3;
+            float Iw2 = i01 * w1 + i11 * w2 + i12 * w3;
+            float Iw3 = i02 * w1 + i12 * w2 + i22 * w3;
+            vec.vec3 dw = omega2 - omega1;
+            vec.vec3 b = {
+                i00 * dw.x + i01 * dw.y + i02 * dw.z + h * (w2 * Iw3 - w3 * Iw2),
+                i01 * dw.x + i11 * dw.y + i12 * dw.z + h * (w3 * Iw1 - w1 * Iw3),
+                i02 * dw.x + i12 * dw.y + i22 * dw.z + h * (w1 * Iw2 - w2 * Iw1),
+            };
+            vec.mat3 J = {
+                {i00 + h * (w2 * i02 - w3 * i01), i01 + h * (w3 * i00 - w1 * i02 - Iw3), i02 + h * (w1 * i01 - w2 * i00 + Iw2)},
+                {i01 + h * (w2 * i12 - w3 * i11 + Iw3), i11 + h * (w3 * i01 - w1 * i12), i12 + h * (w1 * i11 - w2 * i01 - Iw1)},
+                {i02 + h * (w2 * i22 - w3 * i12 - Iw2), i12 + h * (w3 * i02 - w1 * i22 + Iw1), i22 + h * (w1 * i12 - w2 * i02)},
+            };
+            omega2 = omega2 - solve_3(J, b);
+        }
+        w = qrot(q, omega2);
+    }
+    put3(st, o, v);
+    put3(st, o + 4, w);
+}
+
+// The bodies moved: speeds capped, then places and turns
+// (integrate_positions_task).
+void gpu_positions(size_t i, float st[..], int fl[..], float h, float max_linear_speed, float max_angular_speed) {
+    size_t o = i * GPU_BS;
+    vec.vec3 v = at3(st, o), w = at3(st, o + 4);
+    if (v @ v > max_linear_speed * max_linear_speed) {
+        v = (max_linear_speed / vec.length(v)) * v;
+        fl[i] |= IS_SPEED_CAPPED;
+    }
+    if (w @ w > max_angular_speed * max_angular_speed && (fl[i] & ALLOW_FAST_ROTATION) == 0) {
+        w = (max_angular_speed / vec.length(w)) * w;
+        fl[i] |= IS_SPEED_CAPPED;
+    }
+    put3(st, o, v);
+    put3(st, o + 4, w);
+    put3(st, o + 8, at3(st, o + 8) + h * v);
+    vec.quat dq = {st[o + 12], st[o + 13], st[o + 14], st[o + 15]};
+    dq = integrate_turn(dq, h * w);
+    st[o + 12] = dq.x;
+    st[o + 13] = dq.y;
+    st[o + 14] = dq.z;
+    st[o + 15] = dq.w;
+}
+
+// Warm start: contact first + i's stored impulses applied
+// (warm_start_contacts_w).
+void gpu_warm_start(size_t i, int first, const int ci[..], const float cf[..], float st[..], const int fl[..]) {
+    size_t c = (size_t)first + i, f = c * GPU_CF;
+    int a = ci[c * GPU_CI], b = ci[c * GPU_CI + 1], points = ci[c * GPU_CI + 2];
+    vec.vec3 normal = at3(cf, f + CF_N);
+    float total_normal_impulse = 0;
+    vec.vec3 moment_a = {0, 0, 0}, moment_b = {0, 0, 0};
+    for (int p = 0; p < points; ++p) {
+        size_t q = f + CF_P + (size_t)p * CF_POINT;
+        float ni = cf[q + P_NI];
+        total_normal_impulse += ni;
+        moment_a = moment_a + ni * at3(cf, q + P_AA);
+        moment_b = moment_b + ni * at3(cf, q + P_AB);
+    }
+    vec.vec3 friction_impulse = cf[f + CF_FI] * at3(cf, f + CF_T1);
+    friction_impulse = friction_impulse + cf[f + CF_FI + 1] * at3(cf, f + CF_T2);
+    vec.vec3 linear = friction_impulse + total_normal_impulse * normal;
+    vec.vec3 twist = cf[f + CF_TWI] * normal;
+    vec.vec3 angular_a = (vec.cross(moment_a, normal) + vec.cross(at3(cf, f + CF_CA), friction_impulse)) + twist;
+    vec.vec3 angular_b = (vec.cross(moment_b, normal) + vec.cross(at3(cf, f + CF_CB), friction_impulse)) + twist;
+    if (cf[f + CF_ROLL] != 0.0f) {
+        angular_a = angular_a + at3(cf, f + CF_RI);
+        angular_b = angular_b + at3(cf, f + CF_RI);
+    }
+    vec.vec3 wa = body_w(st, a) - sym_mul(cf, f + CF_IA, angular_a);
+    vec.vec3 va = body_v(st, a) - cf[f + CF_INV_MA] * linear;
+    vec.vec3 wb = body_w(st, b) + sym_mul(cf, f + CF_IB, angular_b);
+    vec.vec3 vb = body_v(st, b) + cf[f + CF_INV_MB] * linear;
+    body_put(st, fl, a, va, wa);
+    body_put(st, fl, b, vb, wb);
+}
+
+// Push: the non-penetration constraints with the soft bias, no friction
+// (push_contacts_w). bias_rate etc.: the dynamic softness's, then the
+// static's (a contact with the static body: stiffer).
+void gpu_push(size_t i, int first, const int ci[..], float cf[..], float st[..], const int fl[..], float inv_h,
+              float contact_speed, float dyn_bias, float dyn_mass, float dyn_impulse, float sta_bias, float sta_mass,
+              float sta_impulse) {
+    size_t c = (size_t)first + i, f = c * GPU_CF;
+    int a = ci[c * GPU_CI], b = ci[c * GPU_CI + 1], points = ci[c * GPU_CI + 2];
+    vec.vec3 va = body_v(st, a), wa = body_w(st, a), vb = body_v(st, b), wb = body_w(st, b);
+    bool soft = a == 0 || b == 0;
+    float bias_rate = soft ? sta_bias : dyn_bias;
+    float mass_scale = soft ? sta_mass : dyn_mass;
+    float impulse_scale = soft ? sta_impulse : dyn_impulse;
+    vec.vec3 dp = body_dp(st, b) - body_dp(st, a);
+    float inv_mass = cf[f + CF_INV_MA] + cf[f + CF_INV_MB];
+    vec.vec3 normal = at3(cf, f + CF_N);
+    float normal_separation = normal @ dp;
+    vec.vec3 normal_a = inv_rotate(body_dq(st, a), normal);
+    vec.vec3 normal_b = inv_rotate(body_dq(st, b), normal);
+    float linear_normal_velocity = normal @ (vb - va);
+    float manifold_impulse = 0;
+    for (int p = 0; p < points; ++p) {
+        size_t q = f + CF_P + (size_t)p * CF_POINT;
+        vec.vec3 r_a = at3(cf, q + P_AA), r_b = at3(cf, q + P_AB);
+        float s = (normal_separation + ((normal_b @ r_b) - (normal_a @ r_a))) + cf[q + P_BASE];
+        bool separated = s > 0.0f;
+        float spec_bias = s * inv_h;
+        float overlap_bias = math.max(bias_rate * s, -contact_speed);
+        float velocity_bias = separated ? spec_bias : overlap_bias;
+        float point_mass_scale = separated ? 1.0f : mass_scale;
+        float point_impulse_scale = separated ? 0.0f : impulse_scale;
+        vec.vec3 u_a = vec.cross(r_a, normal), u_b = vec.cross(r_b, normal);
+        vec.vec3 g_a = sym_mul(cf, f + CF_IA, u_a), g_b = sym_mul(cf, f + CF_IB, u_b);
+        float vn = linear_normal_velocity + ((u_b @ wb) - (u_a @ wa));
+        float ni = cf[q + P_NI];
+        float neg_impulse = cf[q + P_NM] * (point_mass_scale * vn + velocity_bias) + point_impulse_scale * ni;
+        float impulse = math.max(-neg_impulse, -ni);
+        cf[q + P_NI] = ni + impulse;
+        linear_normal_velocity = linear_normal_velocity + inv_mass * impulse;
+        manifold_impulse += impulse;
+        wa = wa - impulse * g_a;
+        wb = wb + impulse * g_b;
+    }
+    vec.vec3 P = manifold_impulse * normal;
+    va = va - cf[f + CF_INV_MA] * P;
+    vb = vb + cf[f + CF_INV_MB] * P;
+    body_put(st, fl, a, va, wa);
+    body_put(st, fl, b, vb, wb);
+}
+
+// Relax: the normal constraints, rolling resistance, twist and friction
+// (solve_contacts_w).
+void gpu_relax(size_t i, int first, const int ci[..], float cf[..], float st[..], const int fl[..], float inv_h) {
+    size_t c = (size_t)first + i, f = c * GPU_CF;
+    int a = ci[c * GPU_CI], b = ci[c * GPU_CI + 1], points = ci[c * GPU_CI + 2];
+    vec.vec3 va = body_v(st, a), wa = body_w(st, a), vb = body_v(st, b), wb = body_w(st, b);
+    vec.vec3 dp = body_dp(st, b) - body_dp(st, a);
+    float inv_mass = cf[f + CF_INV_MA] + cf[f + CF_INV_MB];
+    vec.vec3 normal = at3(cf, f + CF_N), tangent1 = at3(cf, f + CF_T1), tangent2 = at3(cf, f + CF_T2);
+    float normal_separation = normal @ dp;
+    vec.vec3 normal_a = inv_rotate(body_dq(st, a), normal);
+    vec.vec3 normal_b = inv_rotate(body_dq(st, b), normal);
+    vec.vec3 dv = vb - va;
+    float linear_normal_velocity = normal @ dv;
+    float linear_tangent_velocity1 = (tangent1 @ dv) - cf[f + CF_TV1];
+    float linear_tangent_velocity2 = (tangent2 @ dv) - cf[f + CF_TV2];
+    float manifold_impulse = 0, total_normal_impulse = 0, total_twist_limit = 0;
+    for (int p = 0; p < points; ++p) {
+        size_t q = f + CF_P + (size_t)p * CF_POINT;
+        vec.vec3 r_a = at3(cf, q + P_AA), r_b = at3(cf, q + P_AB);
+        float s = (normal_separation + ((normal_b @ r_b) - (normal_a @ r_a))) + cf[q + P_BASE];
+        float velocity_bias = math.max(0.0f, s * inv_h);
+        vec.vec3 u_a = vec.cross(r_a, normal), u_b = vec.cross(r_b, normal);
+        vec.vec3 g_a = sym_mul(cf, f + CF_IA, u_a), g_b = sym_mul(cf, f + CF_IB, u_b);
+        float vn = linear_normal_velocity + ((u_b @ wb) - (u_a @ wa));
+        float neg_impulse = cf[q + P_NM] * (vn + velocity_bias);
+        float ni = cf[q + P_NI];
+        float impulse = math.max(-neg_impulse, -ni);
+        float new_impulse = ni + impulse;
+        cf[q + P_NI] = new_impulse;
+        cf[q + P_TNI] = cf[q + P_TNI] + new_impulse;
+        total_normal_impulse += new_impulse;
+        total_twist_limit += cf[q + P_LEVER] * new_impulse;
+        linear_normal_velocity = linear_normal_velocity + inv_mass * impulse;
+        manifold_impulse += impulse;
+        wa = wa - impulse * g_a;
+        wb = wb + impulse * g_b;
+    }
+    // rolling resistance
+    if (cf[f + CF_ROLL] != 0.0f) {
+        vec.vec3 delta_impulse = sym_mul(cf, f + CF_RM, wa - wb);
+        vec.vec3 old_impulse = at3(cf, f + CF_RI);
+        vec.vec3 ri = old_impulse + delta_impulse;
+        float max_impulse = cf[f + CF_ROLL] * total_normal_impulse;
+        float length_squared = ri @ ri;
+        float eps = 1.1920929e-7f;
+        float scale = length_squared > eps + max_impulse * max_impulse ? max_impulse / (math.sqrt(length_squared) + eps) : 1.0f;
+        ri = cf[f + CF_RMASK] != 0.0f ? scale * ri : (vec.vec3){0, 0, 0};
+        put3(cf, f + CF_RI, ri);
+        delta_impulse = ri - old_impulse;
+        wa = wa - sym_mul(cf, f + CF_IA, delta_impulse);
+        wb = wb + sym_mul(cf, f + CF_IB, delta_impulse);
+    }
+    // twist friction
+    {
+        float twist_speed = normal @ (wb - wa);
+        float max_lambda = cf[f + CF_FRICTION] * total_twist_limit;
+        float old_impulse = cf[f + CF_TWI];
+        float impulse = -(cf[f + CF_TWM] * twist_speed);
+        impulse = math.max(-max_lambda - old_impulse, math.min(impulse, max_lambda - old_impulse));
+        cf[f + CF_TWI] = old_impulse + impulse;
+        wa = wa - impulse * sym_mul(cf, f + CF_IA, normal);
+        wb = wb + impulse * sym_mul(cf, f + CF_IB, normal);
+    }
+    // friction
+    {
+        vec.vec3 r_a = at3(cf, f + CF_CA), r_b = at3(cf, f + CF_CB);
+        vec.vec3 angular_relative_velocity = vec.cross(wb, r_b) - vec.cross(wa, r_a);
+        float vt1 = linear_tangent_velocity1 + (angular_relative_velocity @ tangent1);
+        float vt2 = linear_tangent_velocity2 + (angular_relative_velocity @ tangent2);
+        float txx = cf[f + CF_TM], txy = cf[f + CF_TM + 1], tyy = cf[f + CF_TM + 2];
+        float d1 = -(txx * vt1 + txy * vt2), d2 = -(txy * vt1 + tyy * vt2);
+        float n1 = cf[f + CF_FI] + d1, n2 = cf[f + CF_FI + 1] + d2;
+        float max_impulse = cf[f + CF_FRICTION] * total_normal_impulse;
+        float length_squared = n1 * n1 + n2 * n2;
+        float eps = 1.1920929e-7f;
+        float scale = length_squared > max_impulse * max_impulse ? max_impulse / (math.sqrt(length_squared) + eps) : 1.0f;
+        n1 = scale * n1;
+        n2 = scale * n2;
+        d1 = n1 - cf[f + CF_FI];
+        d2 = n2 - cf[f + CF_FI + 1];
+        cf[f + CF_FI] = n1;
+        cf[f + CF_FI + 1] = n2;
+        vec.vec3 P = d1 * tangent1 + d2 * tangent2;
+        wa = wa - sym_mul(cf, f + CF_IA, vec.cross(r_a, P));
+        wb = wb + sym_mul(cf, f + CF_IB, vec.cross(r_b, P));
+        P = P + manifold_impulse * normal;
+        va = va - cf[f + CF_INV_MA] * P;
+        vb = vb + cf[f + CF_INV_MB] * P;
+    }
+    body_put(st, fl, a, va, wa);
+    body_put(st, fl, b, vb, wb);
+}
+
+// Restitution (apply_restitution_w).
+void gpu_restitution(size_t i, int first, const int ci[..], float cf[..], float st[..], const int fl[..], float inv_h,
+                     float restitution_threshold, bool propagate) {
+    size_t c = (size_t)first + i, f = c * GPU_CF;
+    float restitution = cf[f + CF_REST];
+    if (!propagate && restitution == 0.0f) return;
+    int a = ci[c * GPU_CI], b = ci[c * GPU_CI + 1], points = ci[c * GPU_CI + 2];
+    vec.vec3 va = body_v(st, a), wa = body_w(st, a), vb = body_v(st, b), wb = body_w(st, b);
+    bool restitution_mask = restitution > 0.0f;
+    vec.vec3 dp = body_dp(st, b) - body_dp(st, a);
+    vec.vec3 normal = at3(cf, f + CF_N);
+    float normal_separation = normal @ dp;
+    vec.vec3 normal_a = inv_rotate(body_dq(st, a), normal);
+    vec.vec3 normal_b = inv_rotate(body_dq(st, b), normal);
+    for (int p = 0; p < points; ++p) {
+        size_t q = f + CF_P + (size_t)p * CF_POINT;
+        vec.vec3 r_a = at3(cf, q + P_AA), r_b = at3(cf, q + P_AB);
+        float s = (normal_separation + ((normal_b @ r_b) - (normal_a @ r_a))) + cf[q + P_BASE];
+        float normal_mass = propagate || restitution_mask ? cf[q + P_NM] : 0.0f;
+        float ni = cf[q + P_NI], tni = cf[q + P_TNI], ri = cf[q + P_RI], rv = cf[q + P_RV];
+        float compression_impulse = tni - ri;
+        bool armed = restitution_mask && rv < -restitution_threshold && compression_impulse > 0.0f;
+        float spec_bias = math.max(0.0f, s * inv_h);
+        float velocity_bias = armed ? restitution * rv : spec_bias;
+        vec.vec3 vr_a = va + vec.cross(wa, r_a), vr_b = vb + vec.cross(wb, r_b);
+        float vn = (vr_b - vr_a) @ normal;
+        float neg_impulse = normal_mass * (vn + velocity_bias);
+        float new_impulse = math.max(ni - neg_impulse, 0.0f);
+        float impulse = new_impulse - ni;
+        float approach_impulse = math.min(math.max(-(normal_mass * vn), 0.0f), math.max(impulse, 0.0f));
+        float allowance = restitution * (compression_impulse + approach_impulse) - ri;
+        float max_impulse = approach_impulse + math.max(allowance, 0.0f);
+        impulse = armed ? math.min(impulse, max_impulse) : impulse;
+        cf[q + P_NI] = ni + impulse;
+        cf[q + P_RI] = ri + (impulse - approach_impulse);
+        cf[q + P_TNI] = tni + impulse;
+        vec.vec3 P = impulse * normal;
+        wa = wa - sym_mul(cf, f + CF_IA, vec.cross(r_a, P));
+        va = va - cf[f + CF_INV_MA] * P;
+        wb = wb + sym_mul(cf, f + CF_IB, vec.cross(r_b, P));
+        vb = vb + cf[f + CF_INV_MB] * P;
+    }
+    body_put(st, fl, a, va, wa);
+    body_put(st, fl, b, vb, wb);
+}
+
+// --- on the CPU: the step's data in and out, the batch ---
+
+// The GPU's arrays (kept between steps: their memory).
+struct GpuSolver {
+    [float]list.List st, sm, cf;
+    [int]list.List fl, ci;
+    bool failed;                 // it couldn't run (then the CPU's, from now on)
+};
+
+static {
+
+    void pack_sims(GpuSolver *g, const BodySim *sims, const BodyState *states, int n) {
+        g.st.resize((size_t)n * GPU_BS);
+        g.sm.resize((size_t)n * GPU_SM);
+        g.fl.resize((size_t)n);
+        for (int i = 0; i < n; ++i) {
+            float *o = g.st.ptr + (size_t)i * GPU_BS;
+            const BodyState *s = states + i;
+            memset(o, 0, GPU_BS * sizeof(float));
+            o[0] = s.linear_velocity.x;
+            o[1] = s.linear_velocity.y;
+            o[2] = s.linear_velocity.z;
+            o[4] = s.angular_velocity.x;
+            o[5] = s.angular_velocity.y;
+            o[6] = s.angular_velocity.z;
+            o[8] = s.delta_position.x;
+            o[9] = s.delta_position.y;
+            o[10] = s.delta_position.z;
+            o[12] = s.delta_rotation.x;
+            o[13] = s.delta_rotation.y;
+            o[14] = s.delta_rotation.z;
+            o[15] = s.delta_rotation.w;
+            g.fl[i] = (int)s.flags;
+            const BodySim *b = sims + i;
+            float *m = g.sm.ptr + (size_t)i * GPU_SM;
+            memset(m, 0, GPU_SM * sizeof(float));
+            m[SM_IM] = b.inv_mass;
+            m[SM_F] = b.force.x;
+            m[SM_F + 1] = b.force.y;
+            m[SM_F + 2] = b.force.z;
+            m[SM_GS] = b.gravity_scale;
+            m[SM_LD] = b.linear_damping;
+            m[SM_AD] = b.angular_damping;
+            for (int c = 0; c < 3; c++) {
+                for (int r = 0; r < 3; r++) m[SM_IIW + 3 * c + r] = b.inv_inertia_world[c][r];
+            }
+            m[SM_T] = b.torque.x;
+            m[SM_T + 1] = b.torque.y;
+            m[SM_T + 2] = b.torque.z;
+            m[SM_GYRO] = (b.flags & ENABLE_GYROSCOPIC_TORQUE) ? 1.0f : 0.0f;
+            m[SM_Q] = b.transform.q.x;
+            m[SM_Q + 1] = b.transform.q.y;
+            m[SM_Q + 2] = b.transform.q.z;
+            m[SM_Q + 3] = b.transform.q.w;
+            m[SM_I] = b.inertia[0].x;
+            m[SM_I + 1] = b.inertia[1].x;
+            m[SM_I + 2] = b.inertia[2].x;
+            m[SM_I + 3] = b.inertia[1].y;
+            m[SM_I + 4] = b.inertia[2].y;
+            m[SM_I + 5] = b.inertia[2].z;
+        }
+    }
+
+    void unpack_states(const GpuSolver *g, BodyState *states, int n) {
+        for (int i = 0; i < n; ++i) {
+            const float *o = g.st.ptr + (size_t)i * GPU_BS;
+            BodyState *s = states + i;
+            s.linear_velocity = (vec.vec3){o[0], o[1], o[2]};
+            s.angular_velocity = (vec.vec3){o[4], o[5], o[6]};
+            s.delta_position = (vec.vec3){o[8], o[9], o[10]};
+            s.delta_rotation = (vec.quat){o[12], o[13], o[14], o[15]};
+            s.flags = (uint32_t)g.fl[i];
+        }
+    }
+
+    // a color's convex constraints into the arrays (at the width in use)
+    int pack_color(StepContext *context, GraphColor *color, float *cf, int *ci) {
+        if (context.world.simd_width == 8) {
+#if defined(SIMD_HAS_WIDTH_8)
+            return gpu_pack_convex_w8(color.wide_constraints, color.wide_constraint_count, cf, ci);
+#endif
+        }
+        return gpu_pack_convex_w4(color.wide_constraints, color.wide_constraint_count, cf, ci);
+    }
+
+    void unpack_color(StepContext *context, GraphColor *color, const float *cf) {
+        if (context.world.simd_width == 8) {
+#if defined(SIMD_HAS_WIDTH_8)
+            gpu_unpack_convex_w8(color.wide_constraints, color.wide_constraint_count, cf);
+            return;
+#endif
+        }
+        gpu_unpack_convex_w4(color.wide_constraints, color.wide_constraint_count, cf);
+    }
+
+}
+
+void gpu_solver_free(GpuSolver *g) {
+    g.st.free();
+    g.sm.free();
+    g.cf.free();
+    g.fl.free();
+    g.ci.free();
+}
+
+// The step's substeps and restitution on the GPU (after the CPU's
+// prepare): true if done; false if it couldn't (nothing changed: the CPU
+// does them).
+bool gpu_solve(StepContext *context) {
+    int *active_color_indices = context.gpu_colors;
+    WorldData *world = context.world;
+    GpuSolver *g = &world.gpu_solver;
+    if (g.failed) return false;
+    int n = context.awake_body_count;
+    int colors = context.active_color_count;
+    pack_sims(g, context.sims, context.states, n);
+    // the contacts, color after color
+    int total = 0;
+    for (int k = 0; k < colors; ++k) {
+        GraphColor *color = &context.graph.colors[active_color_indices[k]];
+        total += color.wide_constraint_count * world.simd_width;
+    }
+    g.cf.resize((size_t)(total > 0 ? total : 1) * GPU_CF);
+    g.ci.resize((size_t)(total > 0 ? total : 1) * GPU_CI);
+    int starts[GRAPH_COLOR_COUNT + 1];
+    int count = 0;
+    for (int k = 0; k < colors; ++k) {
+        GraphColor *color = &context.graph.colors[active_color_indices[k]];
+        starts[k] = count;
+        count += pack_color(context, color, g.cf.ptr + (size_t)count * GPU_CF, g.ci.ptr + (size_t)count * GPU_CI);
+    }
+    starts[colors] = count;
+    float st[..] = g.st[0..g.st.len], sm[..] = g.sm[0..g.sm.len];
+    float cf[..] = g.cf[0..(size_t)(count > 0 ? count : 1) * GPU_CF];
+    int fl[..] = g.fl[0..g.fl.len], ci[..] = g.ci[0..(size_t)(count > 0 ? count : 1) * GPU_CI];
+    if (!gpu.store(st) || !gpu.store(sm) || !gpu.store(cf) || !gpu.store(fl) || !gpu.store(ci)) {
+        g.failed = true;
+        gpu.drop(st);
+        gpu.drop(sm);
+        gpu.drop(cf);
+        gpu.drop(fl);
+        gpu.drop(ci);
+        return false;
+    }
+    defer {
+        gpu.drop(st);
+        gpu.drop(sm);
+        gpu.drop(cf);
+        gpu.drop(fl);
+        gpu.drop(ci);
+    }
+    float h = context.h, inv_h = context.inv_h;
+    Softness cs = context.contact_softness, ss = context.static_softness;
+    float max_linear = context.max_linear_velocity, max_angular = MAX_ROTATION * context.inv_dt;
+    gpu.Batch b = {};
+    defer b.free();
+    for (int sub = 0; sub < context.sub_step_count; ++sub) {
+        b.add((size_t)n, gpu_velocities, {gpu.INDEX, sm, st, h, world.gravity});
+        for (int k = 0; k < colors; ++k) {
+            int m = starts[k + 1] - starts[k];
+            if (m > 0) b.add((size_t)m, gpu_warm_start, {gpu.INDEX, starts[k], ci, cf, st, fl});
+        }
+        for (int it = 0; it < ITERATIONS; ++it) {
+            for (int k = 0; k < colors; ++k) {
+                int m = starts[k + 1] - starts[k];
+                if (m == 0) continue;
+                b.add((size_t)m, gpu_push, {gpu.INDEX, starts[k], ci, cf, st, fl, inv_h, world.contact_speed,
+                                            cs.mass_scale * cs.bias_rate, cs.mass_scale, cs.impulse_scale,
+                                            ss.mass_scale * ss.bias_rate, ss.mass_scale, ss.impulse_scale});
+            }
+        }
+        b.add((size_t)n, gpu_positions, {gpu.INDEX, st, fl, h, max_linear, max_angular});
+        for (int it = 0; it < RELAX_ITERATIONS; ++it) {
+            for (int k = 0; k < colors; ++k) {
+                int m = starts[k + 1] - starts[k];
+                if (m > 0) b.add((size_t)m, gpu_relax, {gpu.INDEX, starts[k], ci, cf, st, fl, inv_h});
+            }
+        }
+    }
+    if (world.restitution_iterations > 0 && atomic.load(&context.any_restitution.value) != 0) {
+        for (int it = 0; it < world.restitution_iterations; ++it) {
+            for (int k = 0; k < colors; ++k) {
+                int m = starts[k + 1] - starts[k];
+                if (m == 0) continue;
+                b.add((size_t)m, gpu_restitution, {gpu.INDEX, starts[k], ci, cf, st, fl, inv_h,
+                                                   world.restitution_threshold, world.enable_restitution_propagation});
+            }
+        }
+    }
+    b.submit();
+    if (!b.wait() || !gpu.load(st) || !gpu.load(cf) || !gpu.load(fl)) {
+        g.failed = true;                     // (the CPU's from now on; this step too)
+        return false;
+    }
+    unpack_states(g, context.states, n);
+    for (int k = 0; k < colors; ++k) {
+        GraphColor *color = &context.graph.colors[active_color_indices[k]];
+        unpack_color(context, color, g.cf.ptr + (size_t)starts[k] * GPU_CF);
+    }
+    return true;
+}

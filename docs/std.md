@@ -982,6 +982,13 @@ fields; `w.create_revolute_joint(&def)` gives a `rigid.RevoluteJoint`
 each handle: `b.position()` and `s.position()` are a body's and a
 shape's.
 
+`w.enable_gpu(true)`: the solver's substeps on the GPU (std/gpu, Vulkan)
+in steps with only convex contacts (no joints, no meshes: those steps
+stay on the CPU), each graph color one dispatch; within a millimeter of
+the CPU's results (not the same bits), `w.gpu_works()` false where it
+can't run. Opt-in and not yet faster: on an integrated GPU (Vega 8) a
+5,050-box pyramid takes 43 ms a step against one CPU thread's 25.
+
 Box3D's solver is "soft step" (substeps, soft contacts, warm starting):
 stacks stand and sleep; continuous collision, a broad phase, the same
 results on every platform. Measured (8 cores, `-release`): a pyramid of
