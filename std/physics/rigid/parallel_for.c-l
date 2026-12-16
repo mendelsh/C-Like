@@ -9,6 +9,7 @@
 #import std/atomic
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/thread
 
 
 
@@ -18,25 +19,13 @@
 // todo rename files to task.c and task.h
 
 
-// Callback invoked by a staged parallel-for to process a range of items. May be called
-// multiple times per worker: work is divided into blocks that workers claim
-// atomically, so a worker that finishes early picks up the next unclaimed
-// block instead of sitting idle. workerIndex is the worker identity and is
-// stable across all invocations from the same worker, so it is safe to use as
-// an index into per-worker state (e.g. world->taskContexts.data + workerIndex).
-typedef void b3ParallelForCallback(int startIndex, int endIndex, int workerIndex, void *context);
-
-typedef struct b3ParallelForShared {
-    b3AtomicInt nextBlock;
-    int blockCount;
-    int blockSize;
-    int itemCount;
-    b3ParallelForCallback *callback;
-    void *context;
-} b3ParallelForShared;
-
+// A staged parallel for (b3StageParallelFor): its items cut by std/thread's
+// Blocks (Box3D's sizes), its tasks the step's batch's. The callback is a
+// thread.BlockFn: fn(start, end, worker, context), worker stable across
+// its calls from one task (an index into per-worker state, e.g.
+// world->taskContexts.data + workerIndex).
 typedef struct b3ParallelForTask {
-    b3ParallelForShared *shared;
+    thread.Blocks *shared;
     int workerIndex;
 } b3ParallelForTask;
 
@@ -48,7 +37,7 @@ void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCall
 // batch. Each task loops, atomically claiming the next unclaimed block until the range is
 // drained. minRange is the minimum block size. Block size grows once itemCount exceeds
 // 32 * workerCount * minRange so block count stays bounded.
-void b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *callback, int itemCount, int minRange,
+void b3StageParallelFor(b3World *world, b3TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
                          void *context);
 
 // --- (src/parallel_for.h ends) ---
@@ -62,11 +51,11 @@ static void run_step_task(void *taskContext) {
     int index = (int)(task - stepContext.stepTasks);
     if (stepContext.tasks[index].deferred) {
         if (atomic.add(&stepContext.treePending.value, -1) == 1 && stepContext.signalSemaphores) {
-            b3SignalSemaphore(stepContext.treeSemaphore);
+            stepContext.treeSemaphore.release();
         }
     } else {
         if (atomic.add(&stepContext.pendingCount.value, -1) == 1 && stepContext.signalSemaphores) {
-            b3SignalSemaphore(stepContext.batchSemaphore);
+            stepContext.batchSemaphore.release();
         }
     }
 }
@@ -119,73 +108,26 @@ void b3StageDeferredTask(b3StepContext *stepContext, b3TaskType type, b3TaskCall
 
 static void parallel_for_trampoline(void *taskContext) {
     b3ParallelForTask *task = (b3ParallelForTask *)taskContext;
-    b3ParallelForShared *shared = task.shared;
-    int workerIndex = task.workerIndex;
-    void *context = shared.context;
-    b3ParallelForCallback *callback = shared.callback;
-
-    int blockCount = shared.blockCount;
-    int blockSize = shared.blockSize;
-    int itemCount = shared.itemCount;
-
-    for (;;) {
-        int blockIndex = atomic.add(&shared.nextBlock.value, 1);
-        if (blockIndex >= blockCount) {
-            break;
-        }
-
-        int start = blockIndex * blockSize;
-        int end = start + blockSize;
-        if (end > itemCount) {
-            end = itemCount;
-        }
-
-        callback(start, end, workerIndex, context);
-    }
+    task.shared.work(task.workerIndex);
 }
 
-void b3StageParallelFor(b3World *world, b3TaskType type, b3ParallelForCallback *callback, int itemCount, int minRange,
+void b3StageParallelFor(b3World *world, b3TaskType type, thread.BlockFn *callback, int itemCount, int minRange,
                          void *context) {
     if (itemCount <= 0) {
         return;
     }
 
-    B3_ASSERT(minRange > 0);
-
     int workerCount = world.workerCount;
     B3_ASSERT(0 < workerCount && workerCount <= B3_MAX_WORKERS);
 
-    // Target multiple blocks per worker to reduce thread stalls.
-    // block size grows once items exceed maxBlockCount * minRange
-    // so the block count stays bounded and per-block sync overhead stays low.
-    // Benchmarking shows 32 is optimal for the convex pile benchmark and others.
-    int blocksPerWorker = 32;
-    int maxBlockCount = blocksPerWorker * workerCount;
-
-    int blockSize;
-    int blockCount;
-    if (itemCount <= minRange * maxBlockCount) {
-        blockSize = minRange;
-        blockCount = (itemCount + blockSize - 1) / blockSize;
-    } else {
-        blockSize = (itemCount + maxBlockCount - 1) / maxBlockCount;
-        blockCount = (itemCount + blockSize - 1) / blockSize;
-    }
-    B3_ASSERT(blockCount >= 1);
-    B3_ASSERT(blockSize * blockCount >= itemCount);
+    // Blocks of minRange, up to 32 a worker; larger past that (std/thread's
+    // Blocks: Box3D's sizes)
+    b3StepContext *stepContext = world.stepContext;
+    thread.Blocks *shared = &stepContext.parallelFor;
+    *shared = thread.blocks(itemCount, minRange, workerCount, callback, context);
 
     // No point enqueueing more tasks than blocks.
-    int taskCount = workerCount < blockCount ? workerCount : blockCount;
-
-    b3StepContext *stepContext = world.stepContext;
-    b3ParallelForShared *shared = &stepContext.parallelFor;
-    shared.blockCount = blockCount;
-    shared.blockSize = blockSize;
-    shared.itemCount = itemCount;
-    shared.callback = callback;
-    shared.context = context;
-    atomic.store(&shared.nextBlock.value, 0);
-
+    int taskCount = shared.tasks();
     for (int i = 0; i < taskCount; ++i) {
         b3ParallelForTask *task = stepContext.parallelForTasks + i;
         task.shared = shared;

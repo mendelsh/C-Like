@@ -1,10 +1,10 @@
-// std/physics/rigid: Box3D's clock, mutexes, semaphores and threads (its
+// std/physics/rigid: Box3D's clock and mutexes (its
 // src/timer.c, Erin Catto, MIT: LICENSE) on std/thread and std/time: one
 // file for every platform where Box3D had four (Windows, macOS, POSIX,
 // none: 730 lines). No windows.h either (std/thread uses kernel32 without
 // it): its near, far, min and max macros no longer reach a -release
-// program's one C file. Not kept: Box3D's thread names (for profilers;
-// std/thread has none). One module: the folder std/physics/rigid; see
+// program's one C file. Its semaphores and threads, and Box3D's scheduler
+// on them, are std/thread's Semaphore and Pool (step 261). One module: the folder std/physics/rigid; see
 // rigid.c-l. What Box3D's C still calls keeps its C name (c.b3...).
 #module rigid
 
@@ -59,53 +59,4 @@ void b3LockMutex(b3Mutex *m) {
 
 void b3UnlockMutex(b3Mutex *m) {
     m.m.unlock();
-}
-
-// A count, and waiting while it is 0.
-struct b3Semaphore {
-    thread.Mutex m;
-    thread.Cond cond;
-    int count;
-};
-
-b3Semaphore *b3CreateSemaphore(int initCount) {
-    b3Semaphore *s = counted.alloc_bytes(sizeof(b3Semaphore));
-    *s = (b3Semaphore){};
-    s.count = initCount;
-    return s;
-}
-
-void b3DestroySemaphore(b3Semaphore *s) {
-    counted.free_bytes(s, sizeof(b3Semaphore));
-}
-
-void b3WaitSemaphore(b3Semaphore *s) {
-    s.m.lock();
-    defer s.m.unlock();
-    while (s.count == 0) s.cond.wait(&s.m);
-    s.count -= 1;
-}
-
-void b3SignalSemaphore(b3Semaphore *s) {
-    s.m.lock();
-    defer s.m.unlock();
-    s.count += 1;
-    s.cond.signal();
-}
-
-struct b3Thread {
-    thread.Thread t;
-};
-
-b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *name) {
-    (void)name;
-    b3Thread *t = counted.alloc_bytes(sizeof(b3Thread));
-    t.t = [void]thread.start(function, context);
-    B3_ASSERT(t.t.ok);
-    return t;
-}
-
-void b3JoinThread(b3Thread *t) {
-    t.t.join();
-    counted.free_bytes(t, sizeof(b3Thread));
 }

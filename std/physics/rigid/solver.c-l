@@ -23,6 +23,7 @@
 #import std/bits
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/thread
 #import std/physics/space
 #include <limits.h>
 #include <stdio.h>
@@ -216,12 +217,12 @@ typedef struct b3StepContext {
     b3Task tasks[B3_STEP_TASK_CAPACITY];
     b3StepTask stepTasks[B3_STEP_TASK_CAPACITY];
 
-    b3ParallelForShared parallelFor;
+    thread.Blocks parallelFor;
     b3ParallelForTask parallelForTasks[B3_MAX_WORKERS];
     b3WorkerContext workerContexts[B3_MAX_WORKERS];
 
-    b3Semaphore *batchSemaphore;
-    b3Semaphore *treeSemaphore;
+    thread.Semaphore *batchSemaphore;
+    thread.Semaphore *treeSemaphore;
 
     uint64_t stepTicks;
     uint64_t pairTicks;
@@ -785,7 +786,7 @@ static {
         taskContext.root_iterations = math.max(taskContext.root_iterations, context.root_iterations);
     }
 
-    // The bodies finalized (a b3ParallelForCallback): transforms, sleep
+    // The bodies finalized (a thread.BlockFn): transforms, sleep
     // velocities, move events, fast bodies' continuous collision (bullets
     // later), the inverse inertia in world space, islands kept awake, the
     // shapes' AABBs.
@@ -1241,7 +1242,7 @@ static {
         }
     }
 
-    // Bullets' continuous collision (a b3ParallelForCallback), after the
+    // Bullets' continuous collision (a thread.BlockFn), after the
     // other bodies are final.
     void bullet_body_task(int startIndex, int endIndex, int workerIndex, void *context) {
         b3StepContext *stepContext = (b3StepContext *)context;

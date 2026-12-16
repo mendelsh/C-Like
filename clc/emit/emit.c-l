@@ -1722,7 +1722,9 @@ static {
         if (item.kind == ast.FUNC && !head_has_static(e, item.first, name_tok) &&
             (v.def.static_block || e.inline_way == INLINE_STATIC)) {
             e.out.add("static ");                // static { } block, or inline
-            if (!e.header) {                     // (its uses can all be in an #if
+            // (a split build's declarations part is in a .c: each unit
+            // has every version, its own may not call it)
+            if (!e.header || is_unit_build()) {  // (its uses can all be in an #if
                 e.out.add("CL_UNUSED_ ");        //  branch left out here: X11's on
                 note_unused_mark();              //  Windows; clang warns)
             }

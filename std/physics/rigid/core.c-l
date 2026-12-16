@@ -360,17 +360,7 @@ void b3DestroyMutex(b3Mutex *m);
 void b3LockMutex(b3Mutex *m);
 void b3UnlockMutex(b3Mutex *m);
 
-typedef struct b3Semaphore b3Semaphore;
-b3Semaphore *b3CreateSemaphore(int initCount);
-void b3DestroySemaphore(b3Semaphore *s);
-void b3WaitSemaphore(b3Semaphore *s);
-void b3SignalSemaphore(b3Semaphore *s);
-
-typedef void b3ThreadFunction(void *context);
-typedef struct b3Thread b3Thread;
-// Name may be NULL, otherwise it is copied.
-b3Thread *b3CreateThread(b3ThreadFunction *function, void *context, const char *name);
-void b3JoinThread(b3Thread *t);
+// (semaphores, threads, the task pool: std/thread's Semaphore, Pool)
 
 void b3StrCpy(char *dst, int size, const char *src);
 

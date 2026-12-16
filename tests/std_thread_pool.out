@@ -1,0 +1,20 @@
+1000 items: 100 blocks of 10, 4 tasks
+100000 items: 128 blocks of 782, 4 tasks
+25 items: 3 blocks of 10, 3 tasks
+1 workers: squares 0..9 add to 285
+  parallel_for: sum of 0..99999 4999950000 (4999950000), each once 1
+  parallel_for: sum of 0..6 21 (21), each once 1
+2 workers: squares 0..9 add to 285
+  parallel_for: sum of 0..99999 4999950000 (4999950000), each once 1
+  parallel_for: sum of 0..6 21 (21), each once 1
+4 workers: squares 0..9 add to 285
+  parallel_for: sum of 0..99999 4999950000 (4999950000), each once 1
+  parallel_for: sum of 0..6 21 (21), each once 1
+8 workers: squares 0..9 add to 285
+  parallel_for: sum of 0..99999 4999950000 (4999950000), each once 1
+  parallel_for: sum of 0..6 21 (21), each once 1
+full: the second task ran here 1 (16)
+the first 9
+ping 1, pong 1
+ping 2, pong 2
+ping 3, pong 3

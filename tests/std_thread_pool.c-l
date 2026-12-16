@@ -1,0 +1,107 @@
+// std/thread: a pool's tasks, parallel_for, how Blocks cut a range, a
+// semaphore between two threads. Strict: std/thread's own use of its
+// generic start (a split build's every unit has the copy) is no warning.
+// strict
+#include <stdio.h>
+#import std/thread
+#import std/atomic
+
+struct Square {
+    int n;
+    long long out;
+};
+
+void square(void *ctx) {
+    Square *s = ctx;
+    s.out = (long long)s.n * s.n;
+}
+
+// each item once, its sum by worker (a worker's own place: no atomics)
+struct Sum {
+    int *seen;
+    long long by_worker[8];
+};
+
+void add_range(int start, int end, int worker, void *ctx) {
+    Sum *s = ctx;
+    for (int i = start; i < end; i++) {
+        s.seen[i] += 1;
+        s.by_worker[worker] += i;
+    }
+}
+
+struct PingPong {
+    thread.Semaphore ping, pong;
+    int got;
+};
+
+void ponger(PingPong *pp) {
+    for (int i = 0; i < 3; i++) {
+        pp.ping.acquire();
+        pp.got += 1;
+        pp.pong.release();
+    }
+}
+
+void sums(thread.Pool *p, int n, const char *what) {
+    static int seen[100000];
+    for (int i = 0; i < n; i++) seen[i] = 0;
+    Sum s = {seen, {0}};
+    p.parallel_for(n, 10, add_range, &s);
+    long long total = 0;
+    for (int w = 0; w < 8; w++) total += s.by_worker[w];
+    int once = 1;
+    for (int i = 0; i < n; i++) once &= seen[i] == 1;
+    printf("%s: sum of 0..%d %lld (%lld), each once %d\n", what, n - 1, total, (long long)n * (n - 1) / 2, once);
+}
+
+int main(void) {
+    // how a range is cut: 1000 items, blocks of 10, 4 workers: 100 blocks
+    // of 10; 100000: at most 32 a worker (128), so blocks of 782
+    thread.Blocks b = thread.blocks(1000, 10, 4, add_range, NULL);
+    printf("1000 items: %d blocks of %d, %d tasks\n", b.count, b.size, b.tasks());
+    b = thread.blocks(100000, 10, 4, add_range, NULL);
+    printf("100000 items: %d blocks of %d, %d tasks\n", b.count, b.size, b.tasks());
+    b = thread.blocks(25, 10, 4, add_range, NULL);
+    printf("25 items: %d blocks of %d, %d tasks\n", b.count, b.size, b.tasks());
+
+    for (int workers = 1; workers <= 8; workers *= 2) {
+        thread.Pool *p = thread.pool(workers, 64);
+        defer p.free();
+        Square sq[10];
+        thread.Task *t[10];
+        for (int i = 0; i < 10; i++) {
+            sq[i] = (Square){i, 0};
+            t[i] = p.add(square, &sq[i]);
+        }
+        long long total = 0;
+        for (int i = 0; i < 10; i++) {
+            p.finish(t[i]);
+            total += sq[i].out;
+        }
+        p.reset();
+        printf("%d workers: squares 0..9 add to %lld\n", workers, total);
+        sums(p, 100000, "  parallel_for");
+        sums(p, 7, "  parallel_for");
+    }
+
+    // full: a task beyond capacity runs at once, here
+    thread.Pool *small = thread.pool(2, 1);
+    defer small.free();
+    Square a = {3, 0}, c = {4, 0};
+    thread.Task *ta = small.add(square, &a);
+    thread.Task *tc = small.add(square, &c);
+    printf("full: the second task ran here %d (%lld)\n", tc == NULL && c.out == 16, c.out);
+    small.finish(ta);
+    printf("the first %lld\n", a.out);
+
+    PingPong pp = {};
+    thread.Thread other = thread.start(ponger, &pp);
+    for (int i = 0; i < 3; i++) {
+        pp.ping.release();
+        pp.pong.acquire();
+        printf("ping %d, pong %d\n", i + 1, pp.got);
+    }
+    other.join();
+    return 0;
+}

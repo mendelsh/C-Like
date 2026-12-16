@@ -130,3 +130,9 @@
   `collision.length_units_per_meter`); rigid's `b3SetAllocator`, `b3SetLogFcn`,
   `b3SetLengthUnitsPerMeter` set them. `B3_ASSERT` is `assert` there, `B3_VALIDATE`
   `-DSTD_COLLISION_VALIDATE`. `mesh_contact.c-l` (it needs the world) stays in rigid.
+- The scheduler and parallel for (step 261) are std/thread's: `b3Scheduler` is `thread.Pool`
+  (`b3CreateScheduler` `thread.pool(workers, B3_MAX_TASKS)`, `b3SchedulerEnqueueTask` /
+  `b3SchedulerFinishTask` `p.add` / `p.finish` behind the world's task callbacks, `b3ResetScheduler`
+  `p.reset()`), `b3ParallelForShared` is `thread.Blocks` (the same block sizes; its loop
+  `b.work(worker)`), `b3Semaphore` is `thread.Semaphore`. `scheduler.c-l` is gone; `timer.c-l`
+  keeps the clock and `b3Mutex`.

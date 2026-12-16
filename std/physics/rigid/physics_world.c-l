@@ -16,6 +16,7 @@
 #import std/map
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/thread
 
 
 
@@ -270,7 +271,7 @@ typedef struct b3World {
     void *userTaskContext;
     struct b3StepContext *stepContext;
 
-    struct b3Scheduler *scheduler;
+    thread.Pool *scheduler;        // (the built-in task system: std/thread's)
     bool useScheduler;
 
     void *userData;
@@ -471,6 +472,19 @@ static void *default_add_task_fcn(b3TaskCallback *task, void *taskContext, void 
 static void default_finish_task_fcn(void *userTask, void *userContext) {
     (void)userTask;
     (void)userContext;
+}
+
+// The built-in task system: a std/thread pool (userContext), as Box3D's
+// task callbacks.
+static void *pool_add_task_fcn(b3TaskCallback *task, void *taskContext, void *userContext, b3TaskType taskType) {
+    (void)taskType;
+    thread.Pool *pool = userContext;
+    return pool.add(task, taskContext);
+}
+
+static void pool_finish_task_fcn(void *userTask, void *userContext) {
+    thread.Pool *pool = userContext;
+    pool.finish(userTask);
 }
 
 static float default_friction_callback(float frictionA, uint64_t materialA, float frictionB, uint64_t materialB) {
@@ -690,8 +704,8 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
         world.workerCount = math.min(def.workerCount, B3_MAX_WORKERS);
         world.useScheduler = true;
         world.scheduler = NULL;
-        world.enqueueTaskFcn = b3SchedulerEnqueueTask;
-        world.finishTaskFcn = b3SchedulerFinishTask;
+        world.enqueueTaskFcn = pool_add_task_fcn;
+        world.finishTaskFcn = pool_finish_task_fcn;
         world.userTaskContext = NULL;
     } else {
         // Serial fallback
@@ -707,8 +721,8 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
     world.stepContext = counted.zero_bytes(sizeof(b3StepContext));
 
     if (world.finishTaskFcn == NULL) {
-        world.stepContext.batchSemaphore = b3CreateSemaphore(0);
-        world.stepContext.treeSemaphore = b3CreateSemaphore(0);
+        world.stepContext.batchSemaphore = counted.zero_bytes(sizeof(thread.Semaphore));   // ({}: 0)
+        world.stepContext.treeSemaphore = counted.zero_bytes(sizeof(thread.Semaphore));
     }
 
     world.debugBodySet = b3CreateBitSet(256);
@@ -737,13 +751,13 @@ void b3DestroyWorld(b3WorldId worldId) {
     b3StopRecordingInternal(world);
 
     if (world.scheduler != NULL) {
-        b3DestroyScheduler(world.scheduler);
+        world.scheduler.free();
         world.scheduler = NULL;
     }
 
     if (world.stepContext.batchSemaphore != NULL) {
-        b3DestroySemaphore(world.stepContext.batchSemaphore);
-        b3DestroySemaphore(world.stepContext.treeSemaphore);
+        counted.free_bytes(world.stepContext.batchSemaphore, sizeof(thread.Semaphore));
+        counted.free_bytes(world.stepContext.treeSemaphore, sizeof(thread.Semaphore));
     }
 
     counted.free_bytes(world.stepContext, sizeof(b3StepContext));
@@ -1557,8 +1571,8 @@ static b3TaskBatch start_step(b3World *world, b3WorldId worldId, float timeStep,
     world.locked = true;
 
     b3StepContext *context = world.stepContext;
-    b3Semaphore *batchSemaphore = context.batchSemaphore;
-    b3Semaphore *treeSemaphore = context.treeSemaphore;
+    thread.Semaphore *batchSemaphore = context.batchSemaphore;
+    thread.Semaphore *treeSemaphore = context.treeSemaphore;
     memset(context, 0, sizeof(b3StepContext));
     context.batchSemaphore = batchSemaphore;
     context.treeSemaphore = treeSemaphore;
@@ -1645,7 +1659,7 @@ static void run_task_batch(b3StepDriver *driver, b3TaskBatch batch) {
             }
         }
     } else if (waitBatch) {
-        b3WaitSemaphore(world.stepContext.batchSemaphore);
+        world.stepContext.batchSemaphore.acquire();
     }
 
     if (batch.joinCount > 0) {
@@ -1654,7 +1668,7 @@ static void run_task_batch(b3StepDriver *driver, b3TaskBatch batch) {
                 world.finishTaskFcn(driver.treeTask, userContext);
             }
         } else {
-            b3WaitSemaphore(world.stepContext.treeSemaphore);
+            world.stepContext.treeSemaphore.acquire();
         }
 
         driver.treeTask = NULL;
@@ -1671,11 +1685,12 @@ void b3World_Step(b3WorldId worldId, float timeStep, int subStepCount) {
 
     if (world.useScheduler) {
         if (world.scheduler == NULL) {
-            world.scheduler = b3CreateScheduler(world.workerCount);
+            world.scheduler = thread.pool(world.workerCount, B3_MAX_TASKS);
+            B3_ASSERT(world.scheduler != NULL);
             world.userTaskContext = world.scheduler;
         }
 
-        b3ResetScheduler(world.scheduler);
+        world.scheduler.reset();
     }
 
     b3StepDriver driver = {
@@ -2678,8 +2693,8 @@ void b3World_SetWorkerCount(b3WorldId worldId, int count) {
 
     if (world.enqueueTaskFcn == default_add_task_fcn && clampedCount > 1) {
         world.useScheduler = true;
-        world.enqueueTaskFcn = b3SchedulerEnqueueTask;
-        world.finishTaskFcn = b3SchedulerFinishTask;
+        world.enqueueTaskFcn = pool_add_task_fcn;
+        world.finishTaskFcn = pool_finish_task_fcn;
     }
 
     destroy_worker_contexts(world);
@@ -2688,7 +2703,7 @@ void b3World_SetWorkerCount(b3WorldId worldId, int count) {
 
     if (world.scheduler != NULL) {
         // The scheduler will be recreated on the next world step.
-        b3DestroyScheduler(world.scheduler);
+        world.scheduler.free();
         world.scheduler = NULL;
         world.userTaskContext = NULL;
     }

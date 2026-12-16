@@ -366,10 +366,46 @@ int main(void) {
 | `static thread.Once o;` | `o.run(f)`: `f()` exactly once; the others wait until it's done |
 | `static thread_local int x;` | each thread has its own `x` (C23's word, built in) |
 | `thread.cpus()`, `thread.sleep(s)`, `thread.yield()`, `thread.id()` | CPU count, sleep in seconds, let others run, this thread's number |
+| `thread.Semaphore s = {};` | `s.acquire()` (waits while the count is 0, takes 1), `s.release()` (gives 1); `s.count` the start |
+| `thread.Pool *p = thread.pool(workers, capacity)` | `workers - 1` threads (this thread the other), for `capacity` tasks between `p.reset()`s; `p.free()` |
+| `thread.Task *t = p.add(f, ctx)`, `p.finish(t)` | `f(ctx)` on a worker; `finish` waits, running pending tasks meanwhile (full: `f` runs at once, NULL) |
+| `p.parallel_for(n, min, fn, ctx)` | `fn(start, end, worker, ctx)` over blocks of `[0, n)` on all the workers, back when done; `worker` indexes per-worker state |
+| `thread.Blocks b = thread.blocks(n, min, workers, fn, ctx)` | the same cut for your own tasks: `b.tasks()` of them, each `b.work(i)` |
 
 Results go back through what the argument points to. Don't copy a
-`Mutex`, `Cond` or `Once` that is in use. Linux / macOS: pthreads;
-64-bit Windows: its own threads (no `windows.h`).
+`Mutex`, `Cond`, `Once` or `Semaphore` that is in use. Linux / macOS:
+pthreads; 64-bit Windows: its own threads (no `windows.h`).
+
+The pool is Box3D's scheduler (std/physics/rigid steps on it): one
+thread, its owner, adds tasks and waits; blocks of at least `min` items,
+up to 32 a worker, then larger, claimed one at a time (a worker done
+early takes the next).
+
+```c
+#include <stdio.h>
+#import std/thread
+
+struct Sum { int64_t by_worker[8]; };
+
+void add_range(int start, int end, int worker, void *ctx) {
+    Sum *s = ctx;
+    for (int i = start; i < end; i++) s.by_worker[worker] += i;
+}
+
+int main(void) {
+    thread.Pool *p = thread.pool(4, 64);
+    defer p.free();
+    Sum s = {};
+    p.parallel_for(1000, 10, add_range, &s);
+    int64_t total = 0;
+    for (int w = 0; w < 8; w++) total += s.by_worker[w];
+    printf("%lld\n", (long long)total);
+    return 0;
+}
+```
+```output
+499500
+```
 
 ```c
 #include <stdio.h>
