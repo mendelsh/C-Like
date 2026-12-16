@@ -312,17 +312,18 @@ static {
         return true;
     }
 
-    // The top-level items of f in an #if branch the C compiler skips: DEAD
-    // (see macro/cond.c-l).
+    // The top-level items of f in an #if branch the C compiler skips: DEAD;
+    // in one clc can't decide: MAYBE (see macro/cond.c-l).
     void mark_dead(program.Program *prog, program.File *f) {
         [uint8_t]list.List marks = {};
         defer marks.free();
         macro.branches(prog, f, &marks);
         for (size_t k = 0; k < f.tree.kids.len; k++) {
             ast.Node *n = f.tree.kids[k];
-            if (n.first >= marks.len || marks[n.first] != macro.DEAD) continue;
-            n.flags |= ast.DEAD;
-            if (n.kind == ast.GENERIC_DEF && n.kids.len) n.kids[0].flags |= ast.DEAD;
+            if (n.first >= marks.len || marks[n.first] == macro.LIVE) continue;
+            unsigned flag = marks[n.first] == macro.DEAD ? ast.DEAD : ast.MAYBE;
+            n.flags |= flag;
+            if (n.kind == ast.GENERIC_DEF && n.kids.len) n.kids[0].flags |= flag;
         }
     }
 
@@ -493,6 +494,8 @@ static {
                 ok = false;
             }
         }
+        // a function with versions for several types: NAME__TYPE each
+        for (size_t k = 0; ok && k < files.len; k++) ok = names.overloads(prog, files[k], d);
         for (size_t k = 0; ok && k < files.len; k++) ok = names.check_open_imports(files[k], d);
         for (size_t k = 0; ok && k < files.len; k++) ok = names.check_twice(files[k], d);
         for (size_t k = 0; ok && k < files.len; k++) {
@@ -721,5 +724,7 @@ bool load_program(program.Program *prog, str.Str path) {
     // f(...) of a function that waits with no gpu.ALONE, outside group code
     // (known only now: a kernel's helper may come before its gpu.run)
     if (ok && prog.methods) ok = types.gpu_alone_report(prog);
+    // overloaded functions' tokens: their own text again (for the C writer)
+    for (size_t k = 0; k < prog.order.len; k++) names.restore_versions(prog.order[k]);
     return ok;
 }

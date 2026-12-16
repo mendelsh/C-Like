@@ -1,0 +1,6 @@
+#module ovl_same
+struct Circle { float r; };
+struct Square { float side; };
+float area(Circle c) { return 3 * c.r * c.r; }
+float area(Square s) { return s.side * s.side; }
+float area(Square *s) { return s.side; }

@@ -1,0 +1,2 @@
+#module oshapes
+float area(const Circle *c) { return 3.0f * c.r * c.r; }

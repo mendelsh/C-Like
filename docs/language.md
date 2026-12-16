@@ -456,6 +456,46 @@ int main(void) {
 
 The last rule is why std lists work as `l.push(5);` (`l = list.push(l, 5)`).
 
+### One name, a version for each type
+
+A module can have several functions of one name when their first
+parameters' types differ: a receiver's type chooses (`b.position()`,
+`s.position()`). Call them on a value: `mod.position(b)` and, inside the
+module, `position(b)` are errors that say so. In C names each is
+`NAME__TYPE` (`cl_module_world_position__Body`). One function written
+in `#if` branches (an SSE2 and a plain C one) is one, not versions.
+
+```c
+// file: versions/world.c-l
+#module world
+
+struct Body { float x; };
+struct Light { float x, brightness; };
+
+float position(Body b) { return b.x; }
+float position(Light l) { return l.x; }
+void move(Body *b, float by) { b.x += by; }
+void move(Light *l, float by) { l.x += by; }
+```
+
+```c
+// file: versions/main.c-l
+#include <stdio.h>
+#import world
+
+int main(void) {
+    world.Body b = {1};
+    world.Light l = {5, 100};
+    b.move(2);
+    l.move(-1);
+    printf("%g %g\n", b.position(), l.position());
+    return 0;
+}
+```
+```output
+3 4
+```
+
 ## Generics
 
 `[T, ...]` before a function, struct or typedef. Each use makes its own C

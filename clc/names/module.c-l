@@ -312,9 +312,24 @@ static {
         Def *old = (*seen).get_ptr(&name);
         if (old) {
             const text.Token *t = &old.file.tokens[old.tok];
+            // a version of a function with several (area__Square): area
+            // (its version for Square)
+            str.Buf shown = {};
+            defer shown.free();
+            shown.add(name);
+            for (size_t k = 1; k + 2 < name.len; k++) {
+                if (name[k] == '_' && name[k + 1] == '_' && is_overloaded(m, name[0..k])) {
+                    shown.clear();
+                    shown.add(name[0..k]);
+                    shown.add(" (its version for ");
+                    shown.add(name[k + 2..]);
+                    shown.add(")");
+                    break;
+                }
+            }
             char msg[600];
             snprintf(msg, sizeof msg, "%.*s is defined twice in module %.*s (also at %.*s:%u: one "
-                     "of them goes, or gets another name)", (int)name.len, name.ptr,
+                     "of them goes, or gets another name)", (int)shown.len, shown.ptr,
                      (int)m.module.len, m.module.ptr, (int)old.file.path.len, old.file.path.ptr, t.line);
             program.error_at(g, tok, d, str.from_c(msg));
             return false;

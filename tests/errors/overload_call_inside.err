@@ -1,0 +1,1 @@
+tests/errors/ovl_in/a.c-l:6:36: error: area: module ovl_in has a version of it for each of several types (by the first parameter); call it on a value, x.area(...), and x's type chooses

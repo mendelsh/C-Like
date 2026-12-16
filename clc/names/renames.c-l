@@ -156,6 +156,33 @@ static {
         return false;
     }
 
+    // A call name(...) of a function with versions for several types
+    // (overloads.c-l) in module m: an error (one is chosen by a receiver's
+    // type: x.name(...)).
+    void overloaded_call(program.File *f, size_t i, program.File *m, str.Str name, diag.Diags *d) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "%.*s: module %.*s has a version of it for each of several types "
+                 "(by the first parameter); call it on a value, x.%.*s(...), and x's type chooses",
+                 (int)name.len, name.ptr, (int)m.module.len, m.module.ptr, (int)name.len, name.ptr);
+        program.error_at(f, i, d, str.from_c(msg));
+    }
+
+    // Is token i a call of an overloaded function name (of f's module, or
+    // of a module imported as _)? Gives the error (true).
+    bool calls_overloaded(Renamer *r, size_t i) {
+        if (i + 1 >= r.toks.len || !text.is_punct(&r.toks[i + 1], "(")) return false;
+        str.Str t = r.toks[i].text;
+        program.File *m = NULL;
+        if (r.f.module.len && is_overloaded(r.f, t)) m = r.f;
+        for (size_t k = 0; k < r.f.imports.len && !m; k++) {
+            program.Import *im = &r.f.imports[k];
+            if (im.open && is_overloaded(im.module, t)) m = im.module;
+        }
+        if (!m) return false;
+        overloaded_call(r.f, i, m, t, r.d);
+        return true;
+    }
+
     // Renames token i if it is a top-level name of this module, or of a
     // module imported "as _", and (scoped) no local name hides it.
     void rename_any(Renamer *r, size_t i, bool scoped) {
@@ -174,6 +201,10 @@ static {
         if (!from) {
             // a private name of a module imported as _ (not hidden by a local)
             if (is_local(r, t.text)) return;
+            if (scoped && !r.failed && calls_overloaded(r, i)) {
+                r.failed = true;
+                return;
+            }
             if (scoped && !r.failed && open_private(r, i)) r.failed = true;
             return;
         }
@@ -417,6 +448,10 @@ bool module_renames(program.Program *prog, program.File *f, diag.Diags *d) {
         if (dot == str.NONE) continue;
         program.File *m = module_for_prefix(f, t.text[0..dot]);
         if (!m) continue;
+        if (i + 1 < f.tokens.len && text.is_punct(&f.tokens[i + 1], "(") && is_overloaded(m, t.text[dot + 1..])) {
+            overloaded_call(f, i, m, t.text[dot + 1..], d);
+            return false;
+        }
         f.replace[i] = c_name(prog, m.c_module, t.text[dot + 1..]);
     }
 

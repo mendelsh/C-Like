@@ -1,0 +1,15 @@
+// Functions of one name, told apart by their first parameter's type
+// (names/overloads.c-l): a prototype here, its definition in b.c-l.
+#module oshapes
+#include <stdio.h>
+
+struct Circle { float r; };
+struct Square { float side; };
+typedef Circle Round;
+
+float area(const Circle *c);
+float area(Square s) { return s.side * s.side; }
+void grow(Circle *c, float by) { c.r += by; }
+void grow(Square *s, float by) { s.side += by; }
+
+float twice_area(Square s) { return 2 * s.area(); }

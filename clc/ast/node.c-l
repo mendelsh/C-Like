@@ -45,6 +45,10 @@
 // function private to its block (names/nested.c-l); on the UNIT: the file
 // has one
 #define NESTED 131072u
+// a top-level item in an #if branch clc can't decide (it depends on the
+// C compiler or its flags: #if defined(__SSE2__)); names/overloads.c-l:
+// not a version of a function
+#define MAYBE 262144u
 
 typedef const text.Token Tokens[..];
 typedef [Node *, 0, arena.Arena]list.List Kids;

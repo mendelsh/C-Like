@@ -435,13 +435,16 @@ bool merge_module_names(program.File *f, diag.Diags *d) {
             if (m) {
                 const text.Token *name = &f.tokens[i + 2];
                 char msg[200];
-                if (!module_has(m, name.text)) {
+                // (a function with versions: its versions' names are
+                // NAME__TYPE; module_renames says how to call it)
+                bool versions = is_overloaded(m, name.text);
+                if (!versions && !module_has(m, name.text)) {
                     snprintf(msg, 160, "module %.*s has no '%.*s'", (int)m.module.len,
                              m.module.ptr, (int)name.text.len, name.text.ptr);
                     program.error_at(f, i + 2, d, str.from_c(msg));
                     return false;
                 }
-                if (!module_has_public(m, name.text)) {
+                if (!versions && !module_has_public(m, name.text)) {
                     snprintf(msg, sizeof msg, "'%.*s' is private to module %.*s (it's static)",
                              (int)name.text.len, name.text.ptr, (int)m.module.len, m.module.ptr);
                     program.error_at(f, i + 2, d, str.from_c(msg));

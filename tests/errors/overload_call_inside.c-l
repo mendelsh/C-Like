@@ -1,0 +1,5 @@
+#import ovl_in
+int main(void) {
+    ovl_in.Square s = {2};
+    return (int)ovl_in.twice(s);
+}

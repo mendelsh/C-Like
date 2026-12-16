@@ -52,6 +52,12 @@ struct Has {
 };
 
 // One .c-l file (or a C header) and everything made from it.
+// A token given another name for a while (names/overloads.c-l).
+struct Renamed {
+    size_t tok;
+    str.Str text;              // its own
+};
+
 struct File {
     str.Buf path;          // the path used in messages and #line
     str.Buf real_path;     // the full path: two imports of one file are one
@@ -104,6 +110,14 @@ struct File {
     // module_has: its module's names (made the first time, on its first
     // part)
     [str.Str, Has]map.Map *has;
+
+    // Names of its module's functions with versions for several types (by
+    // their first parameter: names/overloads.c-l): each version's name is
+    // NAME__TYPE. Kept on the first part.
+    [str.Str]list.List overloaded;
+    // Its tokens renamed NAME__TYPE, with their own text (given back after
+    // the names and types passes: the C writer reads text by position).
+    [Renamed]list.List renamed;
 
     // What the types module keeps for the file (types.Gen: its generic
     // versions, generics used inside generics); NULL until it does.

@@ -1,0 +1,4 @@
+#module ovl_none
+struct Square { float side; };
+float area(Square s) { return s.side * s.side; }
+float area(void) { return 0; }

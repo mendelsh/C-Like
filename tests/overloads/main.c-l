@@ -1,0 +1,16 @@
+// Functions of one name in a module, chosen by the receiver's type: a
+// value, a pointer, a typedef of the type, a call inside the module.
+// strict
+#include <stdio.h>
+#import oshapes
+
+int main(void) {
+    oshapes.Circle c = {1};
+    oshapes.Square s = {2};
+    oshapes.Round r = {2};
+    oshapes.Circle *p = &c;
+    c.grow(1);
+    s.grow(1);
+    printf("%g %g %g %g %g\n", c.area(), s.area(), r.area(), p.area(), oshapes.twice_area(s));
+    return 0;
+}

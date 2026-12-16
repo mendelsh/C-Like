@@ -1,0 +1,200 @@
+// Functions of one name in a module, told apart by their first
+// parameter's type (a receiver's: b.position() with b a Body, s.position()
+// with s a Shape):
+//
+//     vec.vec3 position(Body b) { ... }       // position__Body in C names
+//     vec.vec3 position(Shape s) { ... }      // position__Shape
+//
+// After parsing, each version (its definition and its prototypes) is
+// renamed NAME__TYPE (TYPE: the first parameter's type name, no pointer,
+// no const, no module prefix), so the names and types passes see names
+// of their own (its C name: cl_module_M_NAME__TYPE); f.overloaded keeps
+// NAME. Then the tokens get their own text back (restore_versions). A receiver call x.name(...) finds the
+// version for x's type (or a type x's typedefs stand for: types/
+// check.c-l, module_function); a plain call name(x) or module.name(x)
+// is an error that says so (renames.c-l). Two versions of one type name
+// are a function defined twice; a generic function has no versions; one
+// function in #if branches (SSE2's, plain C's) is one, whatever their
+// first parameters say.
+#module names
+
+#import std/str
+#import std/list
+#import std/map
+#import text
+#import diag
+#import ast
+#import program
+#include <stdio.h>
+#include <string.h>
+
+static {
+
+    // A function of the module: its file, its name's token, its first
+    // parameter's type name ("": none), its name's group.
+    struct Version {
+        program.File *g;
+        size_t tok;
+        str.Str type;
+        size_t group;
+    };
+
+    // The functions of one name: the first one's type, and whether
+    // another has another type.
+    struct Group {
+        str.Str name;
+        str.Str type;            // (the first live one's)
+        bool several;
+        bool live;               // one is in a branch the C compiler reads
+    };
+
+    struct Gather {
+        [str.Str, size_t]map.Map *index;       // name -> its group
+        [Group]list.List groups;
+        [Version]list.List versions;
+    };
+
+    bool is_qualifier(str.Str t) {
+        return str.eq(t, "const") || str.eq(t, "volatile") || str.eq(t, "restrict") ||
+               str.eq(t, "__restrict") || str.eq(t, "struct") || str.eq(t, "union") ||
+               str.eq(t, "enum") || str.eq(t, "register");
+    }
+
+    // The type name of the first parameter of the function whose name is
+    // token tok (its ( right after): Body in (const Body *b, int i), int in
+    // (unsigned int), vec3 in (vec.vec3 v); "" if none (()) or (void)).
+    str.Str first_param_type(program.File *g, size_t tok) {
+        text.Token toks[..] = g.tokens;
+        size_t open = tok + 1;
+        if (open >= toks.len || !text.is_punct(&toks[open], "(")) return (str.Str){};
+        size_t close = text.match(toks, open);
+        str.Str names[16];
+        size_t n = 0;
+        for (size_t i = open + 1; i < close; i++) {
+            if (text.is_punct(&toks[i], ",")) break;
+            if (text.is_open(&toks[i])) {                // [T]list.List, (*f)(int)
+                i = text.match(toks, i);
+                continue;
+            }
+            if (toks[i].kind != text.NAME || is_qualifier(toks[i].text)) continue;
+            if (n < 16) names[n++] = toks[i].text;
+        }
+        if (n == 0 || (n == 1 && str.eq(names[0], "void"))) return (str.Str){};
+        str.Str t = n >= 2 ? names[n - 2] : names[0];   // (a name, or none)
+        size_t dot = str.find_char(t, '.');
+        while (dot != str.NONE) {                        // vec.vec3: vec3
+            t = t[dot + 1..];
+            dot = str.find_char(t, '.');
+        }
+        return t;
+    }
+
+    bool is_typedef(program.File *g, ast.Node *d) {
+        for (size_t i = d.first; i <= d.last; i++) {
+            if (text.is_name(&g.tokens[i], "typedef")) return true;
+        }
+        return false;
+    }
+
+    // g's top-level functions (definitions and prototypes; not generic
+    // ones), into x.
+    void gather(program.File *g, Gather *x) {
+        text.Token toks[..] = g.tokens;
+        for (size_t i = 0; i < g.tree.kids.len; i++) {
+            ast.Node *n = g.tree.kids[i];
+            size_t names[64];
+            size_t count = 0;
+            if (n.kind == ast.FUNC && n.name != ast.NO_TOKEN) {
+                names[count++] = n.name;
+            } else if (n.kind == ast.DECL && !is_typedef(g, n)) {
+                for (size_t k = 0; k < n.names.len && count < 64; k++) {
+                    size_t t = n.names[k];
+                    if (t + 1 < toks.len && text.is_punct(&toks[t + 1], "(")) names[count++] = t;
+                }
+            }
+            for (size_t k = 0; k < count; k++) {
+                str.Str name = toks[names[k]].text;
+                str.Str type = first_param_type(g, names[k]);
+                // (one in an #if branch the C compiler skips, or one clc
+                // can't decide, doesn't make versions: SSE2's and plain
+                // C's of one function)
+                bool dead = (n.flags & (ast.DEAD | ast.MAYBE)) != 0;
+                size_t gi;
+                if (!x.index.get(&name, &gi)) {
+                    gi = x.groups.len;
+                    x.groups.push((Group){name, dead ? (str.Str){} : type, false, !dead});
+                    x.index.insert(&name, &gi);
+                } else if (!dead && !x.groups[gi].live) {
+                    x.groups[gi].type = type;
+                    x.groups[gi].live = true;
+                } else if (!dead && !str.eq(x.groups[gi].type, type)) {
+                    x.groups[gi].several = true;
+                }
+                x.versions.push((Version){g, names[k], type, gi});
+            }
+        }
+    }
+
+}
+
+// Renames the versions of f's module's functions that have several
+// (NAME__TYPE), once a module (on its first part). false on an error (a
+// version with no first parameter, in d).
+bool overloads(program.Program *prog, program.File *f, diag.Diags *d) {
+    if (!f.module.len || program.part_of(f, 0) != f || !f.tree) return true;
+    Gather x = {};
+    x.index = map.create_map();
+    defer {
+        x.index.free();
+        x.groups.free();
+        x.versions.free();
+    }
+    for (size_t p = 0; p < program.part_count(f); p++) {
+        program.File *g = program.part_of(f, p);
+        if (g.tree) gather(g, &x);
+    }
+    bool ok = true;
+    for (size_t k = 0; k < x.versions.len; k++) {
+        Version *v = &x.versions[k];
+        Group *gr = &x.groups[v.group];
+        if (!gr.several || v.type.len) continue;
+        char msg[300];
+        snprintf(msg, sizeof msg, "%.*s has versions for several types (by the first parameter's), "
+                 "so each needs a first parameter", (int)gr.name.len, gr.name.ptr);
+        program.error_at(v.g, v.tok, d, str.from_c(msg));
+        ok = false;
+    }
+    if (!ok) return false;
+    for (size_t i = 0; i < x.groups.len; i++) {
+        if (x.groups[i].several) f.overloaded.push(x.groups[i].name);
+    }
+    for (size_t k = 0; k < x.versions.len; k++) {
+        Version *v = &x.versions[k];
+        if (!x.groups[v.group].several) continue;
+        str.Buf b = {};
+        defer b.free();
+        b.add(x.groups[v.group].name);
+        b.add("__");
+        b.add(v.type);
+        v.g.renamed.push((program.Renamed){v.tok, v.g.tokens[v.tok].text});
+        v.g.tokens[v.tok].text = str.from_c(program.keep(prog, b));
+    }
+    return ok;
+}
+
+// Does module m have versions of function name for several types?
+bool is_overloaded(program.File *m, str.Str name) {
+    program.File *first = program.part_of(m, 0);
+    for (size_t i = 0; i < first.overloaded.len; i++) {
+        if (str.eq(first.overloaded[i], name)) return true;
+    }
+    return false;
+}
+
+// f's versions' tokens get their own text back (NAME__TYPE was for the
+// names and types passes; the C writer reads text by its position in the
+// file, and their C names are in f.replace by now).
+void restore_versions(program.File *f) {
+    for (size_t i = 0; i < f.renamed.len; i++) f.tokens[f.renamed[i].tok].text = f.renamed[i].text;
+    f.renamed.clear();
+}

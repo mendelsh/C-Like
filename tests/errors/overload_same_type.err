@@ -1,0 +1,1 @@
+tests/errors/ovl_same/a.c-l:6:7: error: area (its version for Square) is defined twice in module ovl_same (also at tests/errors/ovl_same/a.c-l:5: one of them goes, or gets another name)

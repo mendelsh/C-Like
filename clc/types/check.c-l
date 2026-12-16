@@ -75,16 +75,24 @@ static {
         return r != NULL;
     }
 
-    // The same, in any file of m's module: also sets *owner (the file).
+    // The same, in any file of m's module: also sets *owner (the file). A
+    // function's definition wins over its prototype in another file.
     bool module_find_item(program.File *m, str.Str t, ast.Node **item, size_t *name,
                           program.File **owner) {
+        bool found = false;
         for (size_t p = 0; p < program.part_count(m); p++) {
-            if (find_item(program.part_of(m, p), t, item, name)) {
+            ast.Node *it;
+            size_t nm;
+            if (!find_item(program.part_of(m, p), t, &it, &nm)) continue;
+            if (!found || it.kind == ast.FUNC) {
+                *item = it;
+                *name = nm;
                 *owner = program.part_of(m, p);
-                return true;
+                found = true;
             }
+            if (it.kind == ast.FUNC) return true;
         }
-        return false;
+        return found;
     }
 
     // The type of the top-level item name (declared by item) in g: a
@@ -359,6 +367,34 @@ static {
         return is_typedef_name(t) ? typedef_of(t) : NULL;
     }
 
+    // The version of overloaded function name (names/overloads.c-l) in
+    // module m for a value of type xt: NAME__TYPE, TYPE its type's name or
+    // one its typedefs stand for (no pointer, no module prefix).
+    bool overload_for(program.File *m, str.Str name, Type *xt, ast.Node **item, program.File **owner) {
+        Type *t = xt;
+        for (int step = 0; t && step < 8; step++) {
+            while (t && t.kind == TY_POINTER) t = t.elem;
+            if (!t) break;
+            const text.Token *nt = name_token(t);
+            if (nt) {
+                str.Str tn = nt.text;
+                size_t dot = str.find_char(tn, '.');
+                while (dot != str.NONE) {
+                    tn = tn[dot + 1..];
+                    dot = str.find_char(tn, '.');
+                }
+                char buf[256];
+                snprintf(buf, sizeof buf, "%.*s__%.*s", (int)name.len, name.ptr, (int)tn.len, tn.ptr);
+                size_t tok;
+                if (module_find_item(m, str.from_c(buf), item, &tok, owner) && (*item).kind == ast.FUNC) {
+                    return true;
+                }
+            }
+            t = typedef_step(t);
+        }
+        return false;
+    }
+
     // The module function name for a value of module type *xt: a plain
     // one (given back), or a generic one ([T] void push(...): its function
     // is given back and *gdef is set). NULL if none. *owner: the file with
@@ -374,7 +410,9 @@ static {
             size_t tok;
             Type *u = typedef_step(*xt);             // the typedef's type
             while (u && !is_module_type(u)) u = typedef_step(u);
-            if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) {
+            if (names.is_overloaded(m, name) && overload_for(m, name, *xt, &item, owner)) {
+                return item;                         // position(Body b): b.position()
+            } else if (module_find_item(m, name, &item, &tok, owner) && item.kind == ast.FUNC) {
                 // (a typedef of another module's type: a function of the
                 // typedef's module that takes something else is not its
                 // method: rigid's free(World *) for a map's m.free())
@@ -1425,7 +1463,7 @@ static {
             cname.add("cl_module_");
             cname.add(m.c_module);
             cname.push('_');
-            cname.add(nt);
+            cname.add(func.name != NO_TOKEN ? m.tokens[func.name].text : nt);   // (a version: NAME__TYPE)
             *pt = param_type(m, func, func.names[0]);
             return true;
         }
@@ -2574,7 +2612,7 @@ bool receiver_target(Type *xt, str.Str name, str.Buf *cname, Type **pt, bool *gi
     cname.add("cl_module_");
     cname.add(m.c_module);
     cname.push('_');
-    cname.add(name);
+    cname.add(func.name != NO_TOKEN ? fo.tokens[func.name].text : name);   // (a version: NAME__TYPE)
     *pt = func.names.len ? param_type(fo, func, func.names[0]) : NULL;
     *gives_back = returns_first_param(fo, func);
     return *pt != NULL;

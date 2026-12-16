@@ -1,0 +1,5 @@
+#import ovl_same
+int main(void) {
+    ovl_same.Square s = {2};
+    return (int)s.area();
+}

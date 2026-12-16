@@ -1,0 +1,1 @@
+tests/errors/overload_plain_call.c-l:4:17: error: area: module ovl has a version of it for each of several types (by the first parameter); call it on a value, x.area(...), and x's type chooses

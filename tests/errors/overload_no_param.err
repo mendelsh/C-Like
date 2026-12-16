@@ -1,0 +1,1 @@
+tests/errors/ovl_none/a.c-l:4:7: error: area has versions for several types (by the first parameter's), so each needs a first parameter

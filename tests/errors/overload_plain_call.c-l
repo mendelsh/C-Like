@@ -1,0 +1,5 @@
+#import ovl
+int main(void) {
+    ovl.Square s = {2};
+    return (int)ovl.area(s);
+}
