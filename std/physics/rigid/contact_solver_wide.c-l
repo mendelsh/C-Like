@@ -419,7 +419,13 @@ static const ContactData zero_contact = {0};
 static const collision.Manifold zero_manifold = {0};
 static const BodySim zero_body_sim = {0};
 
+#if SIMD_WIDTH == 8
+#define GATHER_LANES( wide, lanes, field )                                                                                   \
+    wide = simd.set( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field, lanes[4]->field, lanes[5]->field,    \
+                     lanes[6]->field, lanes[7]->field )
+#else
 #define GATHER_LANES( wide, lanes, field ) wide = simd.set( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field )
+#endif
 
 static inline SymMatrix3W gather_inv_inertia_w(const BodySim *sim_lanes[SIMD_WIDTH]) {
     const float *i0 = &sim_lanes[0].inv_inertia_world[0].x;
@@ -427,10 +433,10 @@ static inline SymMatrix3W gather_inv_inertia_w(const BodySim *sim_lanes[SIMD_WID
     const float *i2 = &sim_lanes[2].inv_inertia_world[0].x;
     const float *i3 = &sim_lanes[3].inv_inertia_world[0].x;
 #if SIMD_WIDTH == 8
-    const float *i4 = &sim_lanes[4].inv_inertia_world.cx.x;
-    const float *i5 = &sim_lanes[5].inv_inertia_world.cx.x;
-    const float *i6 = &sim_lanes[6].inv_inertia_world.cx.x;
-    const float *i7 = &sim_lanes[7].inv_inertia_world.cx.x;
+    const float *i4 = &sim_lanes[4].inv_inertia_world[0].x;
+    const float *i5 = &sim_lanes[5].inv_inertia_world[0].x;
+    const float *i6 = &sim_lanes[6].inv_inertia_world[0].x;
+    const float *i7 = &sim_lanes[7].inv_inertia_world[0].x;
 #endif
 
     SymMatrix3W m;

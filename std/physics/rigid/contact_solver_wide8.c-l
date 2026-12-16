@@ -1,0 +1,1687 @@
+// std/physics/rigid: Box3D's contact solver wide code at 8 lanes (AVX2),
+// made from contact_solver_wide.c-l by a script (as Box3D builds its
+// contact_solver_wide.inl twice, at 4 and at 8 lanes): std/simd8 for
+// std/simd, its names with an 8 (_w4: _w8), each function marked for
+// AVX2 (__attribute__((target("avx2")))), 32-aligned. Used where the CPU has AVX2 (world.simd_width 8: asked
+// at run time). Erin Catto, MIT: LICENSE. Don't edit: change
+// contact_solver_wide.c-l and make it again (plan.c-l, step 270).
+// (expand: more than C: rigid's macros name collision's, TOI_RIGID_SEPARATION's collision.X.)
+#module rigid
+
+#import c
+#import std/vec
+#import std/math
+#import std/simd8
+#import std/atomic
+#import std/physics/collision/counted
+#import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
+
+#if defined(SIMD_HAS_WIDTH_8)
+
+// Wide vec2
+typedef struct Vec2W8 {
+    simd8.f32x8 x, y;
+} Vec2W_8;
+
+// Wide quaternion
+typedef struct QuatW8 {
+    simd8.vec3x8 V;
+    simd8.f32x8 S;
+} QuatW_8;
+
+// Wide symmetric matrix2
+typedef struct SymMatrix2W8 {
+    simd8.f32x8 cxx, cxy, cyy;
+} SymMatrix2W_8;
+
+// Wide symmetric matrix3
+typedef struct SymMatrix3W8 {
+    simd8.f32x8 cxx, cxy, cxz, cyy, cyz, czz;
+} SymMatrix3W_8;
+
+typedef struct Matrix3W8 {
+    simd8.vec3x8 cx, cy, cz;
+} Matrix3W_8;
+
+// a + b
+static inline __attribute__((target("avx2"), unused)) Vec2W_8 add_v2_w_8(Vec2W_8 a, Vec2W_8 b) {
+    return (Vec2W_8){
+        simd8.add(a.x, b.x),
+        simd8.add(a.y, b.y),
+    };
+}
+
+// m * a
+static inline __attribute__((target("avx2"), unused)) Vec2W_8 mul_mv2_w_8(SymMatrix2W_8 m, Vec2W_8 a) {
+    Vec2W_8 b = {
+        simd8.add(simd8.mul(m.cxx, a.x), simd8.mul(m.cxy, a.y)),
+        simd8.add(simd8.mul(m.cxy, a.x), simd8.mul(m.cyy, a.y)),
+    };
+
+    return b;
+}
+
+// m * a
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_mvw_8(SymMatrix3W_8 m, simd8.vec3x8 a) {
+    simd8.vec3x8 b = {
+        simd8.add(simd8.mul(m.cxx, a.x), simd8.add(simd8.mul(m.cxy, a.y), simd8.mul(m.cxz, a.z))),
+        simd8.add(simd8.mul(m.cxy, a.x), simd8.add(simd8.mul(m.cyy, a.y), simd8.mul(m.cyz, a.z))),
+        simd8.add(simd8.mul(m.cxz, a.x), simd8.add(simd8.mul(m.cyz, a.y), simd8.mul(m.czz, a.z))),
+    };
+
+    return b;
+}
+
+// a - m * b
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_sub_mvw_8(simd8.vec3x8 a, SymMatrix3W_8 m, simd8.vec3x8 b) {
+    simd8.vec3x8 cv = {
+        simd8.add(simd8.mul(m.cxx, b.x), simd8.add(simd8.mul(m.cxy, b.y), simd8.mul(m.cxz, b.z))),
+        simd8.add(simd8.mul(m.cxy, b.x), simd8.add(simd8.mul(m.cyy, b.y), simd8.mul(m.cyz, b.z))),
+        simd8.add(simd8.mul(m.cxz, b.x), simd8.add(simd8.mul(m.cyz, b.y), simd8.mul(m.czz, b.z))),
+    };
+
+    return (simd8.vec3x8){ simd8.sub(a.x, cv.x), simd8.sub(a.y, cv.y), simd8.sub(a.z, cv.z) };
+}
+
+// a + m * b
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_add_mvw_8(simd8.vec3x8 a, SymMatrix3W_8 m, simd8.vec3x8 b) {
+    simd8.vec3x8 cv = {
+        simd8.add(simd8.mul(m.cxx, b.x), simd8.add(simd8.mul(m.cxy, b.y), simd8.mul(m.cxz, b.z))),
+        simd8.add(simd8.mul(m.cxy, b.x), simd8.add(simd8.mul(m.cyy, b.y), simd8.mul(m.cyz, b.z))),
+        simd8.add(simd8.mul(m.cxz, b.x), simd8.add(simd8.mul(m.cyz, b.y), simd8.mul(m.czz, b.z))),
+    };
+
+    return (simd8.vec3x8){ simd8.add(a.x, cv.x), simd8.add(a.y, cv.y), simd8.add(a.z, cv.z) };
+}
+
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_m3_vw_8(Matrix3W_8 m, simd8.vec3x8 a) {
+    simd8.vec3x8 b = {
+        simd8.add(simd8.mul(m.cx.x, a.x), simd8.add(simd8.mul(m.cy.x, a.y), simd8.mul(m.cz.x, a.z))),
+        simd8.add(simd8.mul(m.cx.y, a.x), simd8.add(simd8.mul(m.cy.y, a.y), simd8.mul(m.cz.y, a.z))),
+        simd8.add(simd8.mul(m.cx.z, a.x), simd8.add(simd8.mul(m.cy.z, a.y), simd8.mul(m.cz.z, a.z))),
+    };
+
+    return b;
+}
+
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 inv_rotate_vector_w_8(QuatW_8 q, simd8.vec3x8 a) {
+    simd8.vec3x8 t = simd8.cross(q.V, a);
+    t = (simd8.vec3x8){ simd8.add(t.x, t.x), simd8.add(t.y, t.y), simd8.add(t.z, t.z) };
+    simd8.vec3x8 u = simd8.cross(q.V, t);
+    return (simd8.vec3x8){
+        simd8.add(simd8.sub(a.x, simd8.mul(q.S, t.x)), u.x),
+        simd8.add(simd8.sub(a.y, simd8.mul(q.S, t.y)), u.y),
+        simd8.add(simd8.sub(a.z, simd8.mul(q.S, t.z)), u.z),
+    };
+}
+
+// Soft contact constraints with sub-stepping support
+// Uses fixed anchors for Jacobians for better behavior on rolling shapes (circles & capsules)
+// http://mmacklin.com/smallsteps.pdf
+// https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf
+
+typedef struct ContactConstraintPointW8 {
+    simd8.vec3x8 anchor_as, anchor_bs;
+    simd8.f32x8 base_separations;
+    simd8.f32x8 normal_impulses;
+    simd8.f32x8 total_normal_impulses;
+    simd8.f32x8 normal_masses;
+    simd8.f32x8 lever_arms;
+    simd8.f32x8 relative_velocities;
+    simd8.f32x8 restitution_impulses;
+} ContactConstraintPointWide_8;
+
+typedef struct ContactManifoldW8 {
+    _Alignas(32) simd8.vec3x8 normal;
+
+    simd8.vec3x8 tangent1;
+    simd8.vec3x8 tangent2;
+
+    // Friction centers
+    simd8.vec3x8 center_a, center_b;
+    simd8.f32x8 twist_mass;
+    simd8.f32x8 twist_impulse;
+    SymMatrix2W_8 tangent_mass;
+    Vec2W_8 friction_impulse;
+    simd8.vec3x8 rolling_impulse;
+    simd8.f32x8 rolling_mask;
+    simd8.f32x8 tangent_velocity1;
+    simd8.f32x8 tangent_velocity2;
+
+    int point_count;
+
+    ContactConstraintPointWide_8 points[collision.MAX_MANIFOLD_POINTS];
+} ContactManifoldWide_8;
+
+// Solves one contact per lane
+typedef struct ContactConstraintW8 {
+    // These are base 1
+    _Alignas(32) int index_a[8];
+    int index_b[8];
+
+    ContactData *contacts[8];
+
+    simd8.f32x8 inv_mass_a, inv_mass_b;
+    SymMatrix3W_8 inv_ia, inv_ib;
+    SymMatrix3W_8 rolling_mass;
+    simd8.f32x8 friction;
+    simd8.f32x8 rolling_resistance;
+    simd8.f32x8 restitution;
+
+    int manifold_count;
+} ContactConstraintWide_8;
+
+typedef struct ConvexConstraintW8 {
+    ContactConstraintWide_8 base;
+    ContactManifoldWide_8 manifold;
+} ConvexConstraintWide_8;
+
+_Static_assert(offsetof(ConvexConstraintWide_8, manifold) == sizeof(ContactConstraintWide_8), "wide constraint layout");
+_Static_assert(sizeof(ContactConstraintWide_8) % 32 == 0, "wide constraint layout");
+_Static_assert(sizeof(ContactManifoldWide_8) % 32 == 0, "wide constraint layout");
+
+__attribute__((target("avx2"), unused)) int get_wide_contact_constraint_byte_count_w8(void) {
+    return sizeof(ConvexConstraintWide_8);
+}
+
+__attribute__((target("avx2"), unused)) int get_wide_mesh_constraint_byte_count_w8(void) {
+    return sizeof(ContactConstraintWide_8);
+}
+
+__attribute__((target("avx2"), unused)) int get_wide_mesh_manifold_byte_count_w8(void) {
+    return sizeof(ContactManifoldWide_8);
+}
+
+// wide version of BodyState
+typedef struct BodyStateW8 {
+    simd8.vec3x8 v;
+    simd8.vec3x8 w;
+    simd8.vec3x8 dp;
+    QuatW_8 dq;
+} BodyStateW_8;
+
+#if defined(simd8.SCALAR)
+
+static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+    BodyState identity = IDENTITY_BODY_STATE;
+
+    BodyState s1 = indices[0] == 0 ? identity : states[indices[0] - 1];
+    BodyState s2 = indices[1] == 0 ? identity : states[indices[1] - 1];
+    BodyState s3 = indices[2] == 0 ? identity : states[indices[2] - 1];
+    BodyState s4 = indices[3] == 0 ? identity : states[indices[3] - 1];
+
+    BodyStateW_8 simd_body;
+    simd_body.v.x = (simd8.f32x8){ s1.linear_velocity.x, s2.linear_velocity.x, s3.linear_velocity.x, s4.linear_velocity.x };
+    simd_body.v.y = (simd8.f32x8){ s1.linear_velocity.y, s2.linear_velocity.y, s3.linear_velocity.y, s4.linear_velocity.y };
+    simd_body.v.z = (simd8.f32x8){ s1.linear_velocity.z, s2.linear_velocity.z, s3.linear_velocity.z, s4.linear_velocity.z };
+    simd_body.w.x = (simd8.f32x8){ s1.angular_velocity.x, s2.angular_velocity.x, s3.angular_velocity.x, s4.angular_velocity.x };
+    simd_body.w.y = (simd8.f32x8){ s1.angular_velocity.y, s2.angular_velocity.y, s3.angular_velocity.y, s4.angular_velocity.y };
+    simd_body.w.z = (simd8.f32x8){ s1.angular_velocity.z, s2.angular_velocity.z, s3.angular_velocity.z, s4.angular_velocity.z };
+    simd_body.dp.x = (simd8.f32x8){ s1.delta_position.x, s2.delta_position.x, s3.delta_position.x, s4.delta_position.x };
+    simd_body.dp.y = (simd8.f32x8){ s1.delta_position.y, s2.delta_position.y, s3.delta_position.y, s4.delta_position.y };
+    simd_body.dp.z = (simd8.f32x8){ s1.delta_position.z, s2.delta_position.z, s3.delta_position.z, s4.delta_position.z };
+    simd_body.dq.V.x = (simd8.f32x8){ s1.delta_rotation.x, s2.delta_rotation.x, s3.delta_rotation.x, s4.delta_rotation.x };
+    simd_body.dq.V.y = (simd8.f32x8){ s1.delta_rotation.y, s2.delta_rotation.y, s3.delta_rotation.y, s4.delta_rotation.y };
+    simd_body.dq.V.z = (simd8.f32x8){ s1.delta_rotation.z, s2.delta_rotation.z, s3.delta_rotation.z, s4.delta_rotation.z };
+    simd_body.dq.S = (simd8.f32x8){ s1.delta_rotation.w, s2.delta_rotation.w, s3.delta_rotation.w, s4.delta_rotation.w };
+
+    return simd_body;
+}
+
+// This writes only the velocities back to the solver bodies
+static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
+                                      const BodyStateW_8 *restrict simd_body) {
+    int index1 = indices[0] - 1;
+    if (index1 != -1 && (states[index1].flags & DYNAMIC_FLAG) != 0) {
+        BodyState *state = states + index1;
+        state.linear_velocity.x = simd_body.v.x.x;
+        state.linear_velocity.y = simd_body.v.y.x;
+        state.linear_velocity.z = simd_body.v.z.x;
+        state.angular_velocity.x = simd_body.w.x.x;
+        state.angular_velocity.y = simd_body.w.y.x;
+        state.angular_velocity.z = simd_body.w.z.x;
+    }
+
+    int index2 = indices[1] - 1;
+    if (index2 != -1 && (states[index2].flags & DYNAMIC_FLAG) != 0) {
+        BodyState *state = states + index2;
+        state.linear_velocity.x = simd_body.v.x.y;
+        state.linear_velocity.y = simd_body.v.y.y;
+        state.linear_velocity.z = simd_body.v.z.y;
+        state.angular_velocity.x = simd_body.w.x.y;
+        state.angular_velocity.y = simd_body.w.y.y;
+        state.angular_velocity.z = simd_body.w.z.y;
+    }
+
+    int index3 = indices[2] - 1;
+    if (index3 != -1 && (states[index3].flags & DYNAMIC_FLAG) != 0) {
+        BodyState *state = states + index3;
+        state.linear_velocity.x = simd_body.v.x.z;
+        state.linear_velocity.y = simd_body.v.y.z;
+        state.linear_velocity.z = simd_body.v.z.z;
+        state.angular_velocity.x = simd_body.w.x.z;
+        state.angular_velocity.y = simd_body.w.y.z;
+        state.angular_velocity.z = simd_body.w.z.z;
+    }
+
+    int index4 = indices[3] - 1;
+    if (index4 != -1 && (states[index4].flags & DYNAMIC_FLAG) != 0) {
+        BodyState *state = states + index4;
+        state.linear_velocity.x = simd_body.v.x.w;
+        state.linear_velocity.y = simd_body.v.y.w;
+        state.linear_velocity.z = simd_body.v.z.w;
+        state.angular_velocity.x = simd_body.w.x.w;
+        state.angular_velocity.y = simd_body.w.y.w;
+        state.angular_velocity.z = simd_body.w.z.w;
+    }
+}
+
+#else
+
+_Static_assert(sizeof(BodyState) == 64, "body state layout");
+_Static_assert(offsetof(BodyState, linear_velocity) == 0 && offsetof(BodyState, angular_velocity) == 16 &&
+                    offsetof(BodyState, delta_position) == 32 && offsetof(BodyState, delta_rotation) == 48,
+                "body state layout");
+
+#if 8 == 8
+
+static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+    const float *identity = (const float *)&IDENTITY_BODY_STATE;
+
+    // Indices are 0 for null
+    const float *p1 = indices[0] == 0 ? identity : (const float *)(states + indices[0] - 1);
+    const float *p2 = indices[1] == 0 ? identity : (const float *)(states + indices[1] - 1);
+    const float *p3 = indices[2] == 0 ? identity : (const float *)(states + indices[2] - 1);
+    const float *p4 = indices[3] == 0 ? identity : (const float *)(states + indices[3] - 1);
+    const float *p5 = indices[4] == 0 ? identity : (const float *)(states + indices[4] - 1);
+    const float *p6 = indices[5] == 0 ? identity : (const float *)(states + indices[5] - 1);
+    const float *p7 = indices[6] == 0 ? identity : (const float *)(states + indices[6] - 1);
+    const float *p8 = indices[7] == 0 ? identity : (const float *)(states + indices[7] - 1);
+
+    BodyStateW_8 s;
+    simd8.f32x8 pad;
+
+    simd8.transpose(simd8.load(p1), simd8.load(p2), simd8.load(p3), simd8.load(p4), simd8.load(p5), simd8.load(p6), simd8.load(p7),
+                  simd8.load(p8), &s.v.x, &s.v.y, &s.v.z, &pad, &s.w.x, &s.w.y, &s.w.z, &pad);
+    simd8.transpose(simd8.load(p1 + 8), simd8.load(p2 + 8), simd8.load(p3 + 8), simd8.load(p4 + 8), simd8.load(p5 + 8),
+                  simd8.load(p6 + 8), simd8.load(p7 + 8), simd8.load(p8 + 8), &s.dp.x, &s.dp.y, &s.dp.z, &pad, &s.dq.V.x, &s.dq.V.y,
+                  &s.dq.V.z, &s.dq.S);
+
+    return s;
+}
+
+static inline __attribute__((target("avx2"), unused)) void store_body_velocity_8(BodyState *restrict states, int index, simd8.f32x8 vw) {
+    // Indices are 0 for null
+    if (index == 0) {
+        return;
+    }
+
+    BodyState *state = states + index - 1;
+    uint32_t flags = state.flags;
+    if ((flags & DYNAMIC_FLAG) == 0) {
+        return;
+    }
+
+    simd8.store((float *)state, vw);
+}
+
+// This writes only the velocities back to the solver bodies
+static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
+                                      const BodyStateW_8 *restrict simd_body) {
+    // I don't use any dummy body in the body array because this will lead to multithreaded sharing and the
+    // associated cache flushing.
+    simd8.f32x8 zero = simd8.zero();
+    simd8.f32x8 vw1, vw2, vw3, vw4, vw5, vw6, vw7, vw8;
+    simd8.transpose(simd_body.v.x, simd_body.v.y, simd_body.v.z, zero, simd_body.w.x, simd_body.w.y, simd_body.w.z, zero, &vw1,
+                  &vw2, &vw3, &vw4, &vw5, &vw6, &vw7, &vw8);
+
+    store_body_velocity_8(states, indices[0], vw1);
+    store_body_velocity_8(states, indices[1], vw2);
+    store_body_velocity_8(states, indices[2], vw3);
+    store_body_velocity_8(states, indices[3], vw4);
+    store_body_velocity_8(states, indices[4], vw5);
+    store_body_velocity_8(states, indices[5], vw6);
+    store_body_velocity_8(states, indices[6], vw7);
+    store_body_velocity_8(states, indices[7], vw8);
+}
+
+#else
+
+static inline __attribute__((target("avx2"), unused)) BodyStateW_8 gather_bodies_8(const BodyState *restrict states, const int *restrict indices) {
+    const float *identity = (const float *)&IDENTITY_BODY_STATE;
+
+    // Indices are 0 for null
+    const float *p1 = indices[0] == 0 ? identity : (const float *)(states + indices[0] - 1);
+    const float *p2 = indices[1] == 0 ? identity : (const float *)(states + indices[1] - 1);
+    const float *p3 = indices[2] == 0 ? identity : (const float *)(states + indices[2] - 1);
+    const float *p4 = indices[3] == 0 ? identity : (const float *)(states + indices[3] - 1);
+
+    BodyStateW_8 s;
+    simd8.f32x8 pad;
+    simd8.transpose(simd8.load(p1), simd8.load(p2), simd8.load(p3), simd8.load(p4), &s.v.x, &s.v.y, &s.v.z, &pad);
+    simd8.transpose(simd8.load(p1 + 4), simd8.load(p2 + 4), simd8.load(p3 + 4), simd8.load(p4 + 4), &s.w.x, &s.w.y, &s.w.z, &pad);
+    simd8.transpose(simd8.load(p1 + 8), simd8.load(p2 + 8), simd8.load(p3 + 8), simd8.load(p4 + 8), &s.dp.x, &s.dp.y, &s.dp.z, &pad);
+    simd8.transpose(simd8.load(p1 + 12), simd8.load(p2 + 12), simd8.load(p3 + 12), simd8.load(p4 + 12), &s.dq.V.x, &s.dq.V.y, &s.dq.V.z,
+                  &s.dq.S);
+    return s;
+}
+
+static inline __attribute__((target("avx2"), unused)) void store_body_velocity_8(BodyState *restrict states, int index, simd8.f32x8 v, simd8.f32x8 w) {
+    // Indices are 0 for null
+    if (index == 0) {
+        return;
+    }
+
+    BodyState *state = states + index - 1;
+    uint32_t flags = state.flags;
+    if ((flags & DYNAMIC_FLAG) == 0) {
+        return;
+    }
+
+    simd8.store((float *)state, v);
+    simd8.store((float *)state + 4, w);
+}
+
+// This writes only the velocities back to the solver bodies
+static inline __attribute__((target("avx2"), unused)) void scatter_bodies_8(BodyState *restrict states, const int *restrict indices,
+                                      const BodyStateW_8 *restrict simd_body) {
+    // I don't use any dummy body in the body array because this will lead to multithreaded sharing and the
+    // associated cache flushing.
+    simd8.f32x8 zero = simd8.zero();
+    simd8.f32x8 v1, v2, v3, v4;
+    simd8.transpose(simd_body.v.x, simd_body.v.y, simd_body.v.z, zero, &v1, &v2, &v3, &v4);
+    simd8.f32x8 w1, w2, w3, w4;
+    simd8.transpose(simd_body.w.x, simd_body.w.y, simd_body.w.z, zero, &w1, &w2, &w3, &w4);
+
+    store_body_velocity_8(states, indices[0], v1, w1);
+    store_body_velocity_8(states, indices[1], v2, w2);
+    store_body_velocity_8(states, indices[2], v3, w3);
+    store_body_velocity_8(states, indices[3], v4, w4);
+}
+
+#endif
+
+#endif
+
+_Static_assert(offsetof(collision.ManifoldPoint, anchor_a) == 0, "manifold point layout");
+_Static_assert(offsetof(collision.ManifoldPoint, anchor_b) == 12, "manifold point layout");
+_Static_assert(offsetof(collision.ManifoldPoint, separation) == 24, "manifold point layout");
+_Static_assert(offsetof(collision.ManifoldPoint, normal_impulse) == 28, "manifold point layout");
+_Static_assert(offsetof(collision.Manifold, twist_impulse) == offsetof(collision.Manifold, normal) + 12, "manifold layout");
+_Static_assert(offsetof(collision.Manifold, friction_impulse) == offsetof(collision.Manifold, normal) + 16, "manifold layout");
+_Static_assert(offsetof(collision.Manifold, rolling_impulse) == offsetof(collision.Manifold, normal) + 28, "manifold layout");
+_Static_assert(offsetof(collision.Manifold, point_count) == offsetof(collision.Manifold, normal) + 40, "manifold layout");
+// (vec.mat3 is std/vec's mat3: three columns of three floats, one after another)
+_Static_assert(sizeof(vec.vec3) == 12 && sizeof(vec.mat3) == 36, "matrix layout");
+
+static const ContactData zero_contact_8 = {0};
+static const collision.Manifold zero_manifold_8 = {0};
+static const BodySim zero_body_sim_8 = {0};
+
+#if 8 == 8
+#define GATHER_LANES_8( wide, lanes, field )                                                                                   \
+    wide = simd8.set( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field, lanes[4]->field, lanes[5]->field,    \
+                     lanes[6]->field, lanes[7]->field )
+#else
+#define GATHER_LANES_8( wide, lanes, field ) wide = simd8.set( lanes[0]->field, lanes[1]->field, lanes[2]->field, lanes[3]->field )
+#endif
+
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 gather_inv_inertia_w_8(const BodySim *sim_lanes[8]) {
+    const float *i0 = &sim_lanes[0].inv_inertia_world[0].x;
+    const float *i1 = &sim_lanes[1].inv_inertia_world[0].x;
+    const float *i2 = &sim_lanes[2].inv_inertia_world[0].x;
+    const float *i3 = &sim_lanes[3].inv_inertia_world[0].x;
+#if 8 == 8
+    const float *i4 = &sim_lanes[4].inv_inertia_world[0].x;
+    const float *i5 = &sim_lanes[5].inv_inertia_world[0].x;
+    const float *i6 = &sim_lanes[6].inv_inertia_world[0].x;
+    const float *i7 = &sim_lanes[7].inv_inertia_world[0].x;
+#endif
+
+    SymMatrix3W_8 m;
+    simd8.f32x8 unused;
+#if 8 == 8
+    simd8.transpose(simd8.load(i0), simd8.load(i1), simd8.load(i2), simd8.load(i3), simd8.load(i4), simd8.load(i5), simd8.load(i6),
+                  simd8.load(i7), &m.cxx, &m.cxy, &m.cxz, &unused, &m.cyy, &m.cyz, &unused, &unused);
+    m.czz = simd8.set(i0[8], i1[8], i2[8], i3[8], i4[8], i5[8], i6[8], i7[8]);
+#else
+    simd8.transpose(simd8.load(i0), simd8.load(i1), simd8.load(i2), simd8.load(i3), &m.cxx, &m.cxy, &m.cxz, &unused);
+    simd8.transpose(simd8.load(i0 + 4), simd8.load(i1 + 4), simd8.load(i2 + 4), simd8.load(i3 + 4), &m.cyy, &m.cyz, &unused, &unused);
+    m.czz = simd8.set(i0[8], i1[8], i2[8], i3[8]);
+#endif
+    return m;
+}
+
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 add_sym_w_8(SymMatrix3W_8 a, SymMatrix3W_8 b) {
+    return (SymMatrix3W_8){
+        simd8.add(a.cxx, b.cxx), simd8.add(a.cxy, b.cxy), simd8.add(a.cxz, b.cxz),
+        simd8.add(a.cyy, b.cyy), simd8.add(a.cyz, b.cyz), simd8.add(a.czz, b.czz),
+    };
+}
+
+static inline __attribute__((target("avx2"), unused)) SymMatrix3W_8 invert_sym_w_8(SymMatrix3W_8 m) {
+    simd8.f32x8 cxx = simd8.sub(simd8.mul(m.cyy, m.czz), simd8.mul(m.cyz, m.cyz));
+    simd8.f32x8 cxy = simd8.sub(simd8.mul(m.cxz, m.cyz), simd8.mul(m.cxy, m.czz));
+    simd8.f32x8 cxz = simd8.sub(simd8.mul(m.cxy, m.cyz), simd8.mul(m.cxz, m.cyy));
+    simd8.f32x8 cyy = simd8.sub(simd8.mul(m.cxx, m.czz), simd8.mul(m.cxz, m.cxz));
+    simd8.f32x8 cyz = simd8.sub(simd8.mul(m.cxy, m.cxz), simd8.mul(m.cxx, m.cyz));
+    simd8.f32x8 czz = simd8.sub(simd8.mul(m.cxx, m.cyy), simd8.mul(m.cxy, m.cxy));
+
+    simd8.f32x8 det = simd8.add(simd8.mul(m.cxx, cxx), simd8.add(simd8.mul(m.cxy, cxy), simd8.mul(m.cxz, cxz)));
+    simd8.f32x8 valid = simd8.gt(simd8.abs(det), simd8.splat(1000.0f * FLT_MIN));
+    simd8.f32x8 inv_det = simd8.blend(simd8.zero(), simd8.div(simd8.splat(1.0f), det), valid);
+
+    return (SymMatrix3W_8){
+        simd8.mul(inv_det, cxx), simd8.mul(inv_det, cxy), simd8.mul(inv_det, cxz),
+        simd8.mul(inv_det, cyy), simd8.mul(inv_det, cyz), simd8.mul(inv_det, czz),
+    };
+}
+
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 perp_w_8(simd8.vec3x8 a) {
+    simd8.f32x8 zero = simd8.zero();
+    simd8.f32x8 half = simd8.splat(0.5f);
+    simd8.f32x8 mask = simd8.or(simd8.lt(a.x, simd8.neg(half)), simd8.gt(a.x, half));
+
+    simd8.vec3x8 p;
+    p.x = simd8.blend(zero, a.y, mask);
+    p.y = simd8.blend(a.z, simd8.neg(a.x), mask);
+    p.z = simd8.blend(simd8.neg(a.y), zero, mask);
+
+    simd8.f32x8 length_squared = simd8.dot(p, p);
+    simd8.f32x8 valid = simd8.gt(length_squared, simd8.splat(1000.0f * FLT_MIN));
+    simd8.f32x8 s = simd8.blend(zero, simd8.div(simd8.splat(1.0f), simd8.sqrt(length_squared)), valid);
+    return simd8.scale(s, p);
+}
+static inline __attribute__((target("avx2"), unused)) simd8.f32x8 ints_to_float_w_8(const int *v) {
+#if 8 == 8
+    return simd8.set((float)v[0], (float)v[1], (float)v[2], (float)v[3], (float)v[4], (float)v[5], (float)v[6], (float)v[7]);
+#else
+    return simd8.set((float)v[0], (float)v[1], (float)v[2], (float)v[3]);
+#endif
+}
+
+// Get the contiguous manifold array that trails the constraint.
+static inline __attribute__((target("avx2"), unused)) ContactManifoldWide_8 *get_manifolds_w_8(ContactConstraintWide_8 *cv) {
+    return (ContactManifoldWide_8 *)(cv + 1);
+}
+
+// fixed_manifold_count is 1 to indicate a convex contact with one manifold.
+static inline __attribute__((target("avx2"), unused)) ContactConstraintWide_8 *get_constraint_w_8(void *base, const int *manifold_starts, int index,
+                                                           int fixed_manifold_count) {
+    if (fixed_manifold_count > 0) {
+        size_t stride = sizeof(ContactConstraintWide_8) + fixed_manifold_count * sizeof(ContactManifoldWide_8);
+        return (ContactConstraintWide_8 *)((uint8_t *)base + index * stride);
+    }
+
+    size_t offset = index * sizeof(ContactConstraintWide_8) +
+                    (manifold_starts[index] - manifold_starts[0]) * sizeof(ContactManifoldWide_8);
+    return (ContactConstraintWide_8 *)((uint8_t *)base + offset);
+}
+
+static inline __attribute__((target("avx2"), unused)) ContactConstraintWide_8 *next_constraint_w_8(ContactConstraintWide_8 *cv, int manifold_count) {
+    return (ContactConstraintWide_8 *)((uint8_t *)cv + sizeof(ContactConstraintWide_8) +
+                                       manifold_count * sizeof(ContactManifoldWide_8));
+}
+
+// Per lane data for recycled contacts. The narrow phase deferred the separation update to here.
+// See update_recycled_manifolds. The math must match exactly for determinism.
+struct RecycleLane_8 {
+    vec.mat3 matrix_a;
+    vec.mat3 matrix_b;
+    vec.vec3 dc;
+};
+
+static inline __attribute__((target("avx2"), unused)) simd8.f32x8 gather_recycle_w_8(const RecycleLane_8 *lanes, const float *first) {
+    const float *p = first;
+    const size_t stride = sizeof(RecycleLane_8) / sizeof(float);
+    (void)lanes;
+#if 8 == 8
+    return simd8.set(p[0], p[stride], p[2 * stride], p[3 * stride], p[4 * stride], p[5 * stride], p[6 * stride], p[7 * stride]);
+#else
+    return simd8.set(p[0], p[stride], p[2 * stride], p[3 * stride]);
+#endif
+}
+
+// m * a with the same operation order as mul_mv
+static inline __attribute__((target("avx2"), unused)) simd8.vec3x8 mul_full_mvw_8(Matrix3W_8 m, simd8.vec3x8 a) {
+    simd8.vec3x8 b = {
+        simd8.add(simd8.add(simd8.mul(m.cx.x, a.x), simd8.mul(m.cy.x, a.y)), simd8.mul(m.cz.x, a.z)),
+        simd8.add(simd8.add(simd8.mul(m.cx.y, a.x), simd8.mul(m.cy.y, a.y)), simd8.mul(m.cz.y, a.z)),
+        simd8.add(simd8.add(simd8.mul(m.cx.z, a.x), simd8.mul(m.cy.z, a.y)), simd8.mul(m.cz.z, a.z)),
+    };
+    return b;
+}
+
+// Contact constraint data is stored in a heterogious stream. Constraints followed by an array of constraint manifolds.
+// [c1 m11 m12 c2 m21 c3 m31 m32 m33 ... ]
+static inline __attribute__((target("avx2"), unused)) bool prepare_constraint_w_8(ContactConstraintWide_8 *cv, ContactData *const *contacts, int manifold_count,
+                                           StepContext *context, simd8.f32x8 warm_start_scale) {
+    BodySim *sims = context.sims;
+    const BodySim *static_sims = context.static_sims;
+    BodyState *states = context.states;
+#if ENABLE_VALIDATION
+    BodyData *bodies = context.world.bodies.data;
+#endif
+
+    simd8.f32x8 zero_w = simd8.zero();
+    simd8.f32x8 one_w = simd8.splat(1.0f);
+    simd8.f32x8 two_w = simd8.splat(2.0f);
+    simd8.f32x8 inv_tau = simd8.splat(1.0f / collision.SPECULATIVE_DISTANCE);
+    simd8.f32x8 min_friction_weight = simd8.splat(MIN_FRICTION_WEIGHT);
+    simd8.f32x8 min_det = simd8.splat(1000.0f * FLT_MIN);
+    simd8.f32x8 separation_limit = simd8.splat(TOI_RIGID_SEPARATION_LIMIT);
+
+    const ContactData *contact_lanes[8];
+    const BodySim *sim_lanes_a[8];
+    const BodySim *sim_lanes_b[8];
+    int manifold_counts[8];
+    int hit_event_lanes = 0;
+    float separation_floors[8];
+    int max_manifold_count = 0;
+
+    RecycleLane_8 recycle_lanes[8];
+    int recycled_lanes[8];
+    int any_recycled = 0;
+
+    for (int lane = 0; lane < 8; ++lane) {
+        ContactData *contact = contacts[lane];
+        cv.contacts[lane] = contact;
+
+        if (contact != NULL) {
+            int index_a = decode_awake_index(contact.encoded_body_sim_a);
+            int index_b = decode_awake_index(contact.encoded_body_sim_b);
+
+#if ENABLE_VALIDATION
+            BodyData *body_a = bodies + contact.edges[0].body_id;
+            BodyData *body_b = bodies + contact.edges[1].body_id;
+            ASSERT(contact.encoded_body_sim_a == encode_body_sim_index(body_a));
+            ASSERT(contact.encoded_body_sim_b == encode_body_sim_index(body_b));
+#endif
+
+            cv.index_a[lane] = index_a + 1;
+            cv.index_b[lane] = index_b + 1;
+            manifold_counts[lane] = contact.manifold_count;
+
+            if (contact.flags & SIM_RECYCLED) {
+                // Contacts in the constraint graph only have awake and static bodies
+                int encoded_a = contact.encoded_body_sim_a;
+                int encoded_b = contact.encoded_body_sim_b;
+                ASSERT(encoded_a >= 0 || is_static_sim_index(encoded_a));
+                ASSERT(encoded_b >= 0 || is_static_sim_index(encoded_b));
+                const BodySim *body_sim_a = encoded_a >= 0 ? sims + encoded_a : static_sims - encoded_a - 2;
+                const BodySim *body_sim_b = encoded_b >= 0 ? sims + encoded_b : static_sims - encoded_b - 2;
+
+                vec.quat dq_a = vec.quat_mul(body_sim_a.transform.q, vec.quat_conj(contact.cached_rotation_a));
+                vec.quat dq_b = vec.quat_mul(body_sim_b.transform.q, vec.quat_conj(contact.cached_rotation_b));
+                recycle_lanes[lane].matrix_a = vec.quat_mat3(dq_a);
+                recycle_lanes[lane].matrix_b = vec.quat_mat3(dq_b);
+
+                // Minimize round-off
+                recycle_lanes[lane].dc = sub_pos(body_sim_b.center, body_sim_a.center);
+
+                recycled_lanes[lane] = 1;
+                any_recycled = 1;
+                contact.flags &= ~SIM_RECYCLED;
+            } else {
+                recycle_lanes[lane] = (RecycleLane_8){0};
+                recycled_lanes[lane] = 0;
+            }
+
+            contact_lanes[lane] = contact;
+            sim_lanes_a[lane] = index_a == NULL_INDEX ? &zero_body_sim_8 : sims + index_a;
+            sim_lanes_b[lane] = index_b == NULL_INDEX ? &zero_body_sim_8 : sims + index_b;
+            hit_event_lanes |= (contact.flags & SIM_ENABLE_HIT_EVENT) != 0 ? 1 << lane : 0;
+
+            // When a body has a TOI event, we make the contact rigid by putting it slightly into the speculative band.
+            uint32_t sim_flags = sim_lanes_a[lane].flags | sim_lanes_b[lane].flags;
+            separation_floors[lane] = (sim_flags & HAD_TIME_OF_IMPACT) != 0 ? TOI_RIGID_SEPARATION : -FLT_MAX;
+            max_manifold_count = math.max(max_manifold_count, contact.manifold_count);
+        } else {
+            cv.index_a[lane] = 0;
+            cv.index_b[lane] = 0;
+            manifold_counts[lane] = 0;
+
+            contact_lanes[lane] = &zero_contact_8;
+            sim_lanes_a[lane] = &zero_body_sim_8;
+            sim_lanes_b[lane] = &zero_body_sim_8;
+            separation_floors[lane] = -FLT_MAX;
+            recycle_lanes[lane] = (RecycleLane_8){0};
+            recycled_lanes[lane] = 0;
+        }
+    }
+
+    Matrix3W_8 recycle_matrix_a, recycle_matrix_b;
+    simd8.vec3x8 recycle_dc;
+    simd8.f32x8 recycled_mask;
+    if (any_recycled) {
+        const RecycleLane_8 *r = recycle_lanes;
+        recycle_matrix_a.cx = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_a[0].x), gather_recycle_w_8(r, &r.matrix_a[0].y),
+                                         gather_recycle_w_8(r, &r.matrix_a[0].z) };
+        recycle_matrix_a.cy = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_a[1].x), gather_recycle_w_8(r, &r.matrix_a[1].y),
+                                         gather_recycle_w_8(r, &r.matrix_a[1].z) };
+        recycle_matrix_a.cz = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_a[2].x), gather_recycle_w_8(r, &r.matrix_a[2].y),
+                                         gather_recycle_w_8(r, &r.matrix_a[2].z) };
+        recycle_matrix_b.cx = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_b[0].x), gather_recycle_w_8(r, &r.matrix_b[0].y),
+                                         gather_recycle_w_8(r, &r.matrix_b[0].z) };
+        recycle_matrix_b.cy = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_b[1].x), gather_recycle_w_8(r, &r.matrix_b[1].y),
+                                         gather_recycle_w_8(r, &r.matrix_b[1].z) };
+        recycle_matrix_b.cz = (simd8.vec3x8){ gather_recycle_w_8(r, &r.matrix_b[2].x), gather_recycle_w_8(r, &r.matrix_b[2].y),
+                                         gather_recycle_w_8(r, &r.matrix_b[2].z) };
+        recycle_dc = (simd8.vec3x8){ gather_recycle_w_8(r, &r.dc.x), gather_recycle_w_8(r, &r.dc.y), gather_recycle_w_8(r, &r.dc.z) };
+        recycled_mask = simd8.gt(ints_to_float_w_8(recycled_lanes), simd8.zero());
+    } else {
+        recycle_matrix_a = (Matrix3W_8){0};
+        recycle_matrix_b = (Matrix3W_8){0};
+        recycle_dc = (simd8.vec3x8){0};
+        recycled_mask = simd8.zero();
+    }
+
+#if 8 == 8
+    simd8.f32x8 separation_floor = simd8.set(separation_floors[0], separation_floors[1], separation_floors[2], separation_floors[3],
+                                       separation_floors[4], separation_floors[5], separation_floors[6], separation_floors[7]);
+#else
+    simd8.f32x8 separation_floor = simd8.set(separation_floors[0], separation_floors[1], separation_floors[2], separation_floors[3]);
+#endif
+
+    VALIDATE(max_manifold_count == manifold_count);
+    (void)max_manifold_count;
+    cv.manifold_count = manifold_count;
+
+    simd8.f32x8 m_a, m_b;
+    GATHER_LANES_8(m_a, sim_lanes_a, inv_mass);
+    GATHER_LANES_8(m_b, sim_lanes_b, inv_mass);
+    SymMatrix3W_8 i_a = gather_inv_inertia_w_8(sim_lanes_a);
+    SymMatrix3W_8 i_b = gather_inv_inertia_w_8(sim_lanes_b);
+    cv.inv_mass_a = m_a;
+    cv.inv_mass_b = m_b;
+    cv.inv_ia = i_a;
+    cv.inv_ib = i_b;
+
+    simd8.vec3x8 tangent_velocity;
+    GATHER_LANES_8(cv.friction, contact_lanes, friction);
+    GATHER_LANES_8(cv.rolling_resistance, contact_lanes, rolling_resistance);
+    GATHER_LANES_8(cv.restitution, contact_lanes, restitution);
+    GATHER_LANES_8(tangent_velocity.x, contact_lanes, tangent_velocity.x);
+    GATHER_LANES_8(tangent_velocity.y, contact_lanes, tangent_velocity.y);
+    GATHER_LANES_8(tangent_velocity.z, contact_lanes, tangent_velocity.z);
+
+    SymMatrix3W_8 inv_iab = add_sym_w_8(i_a, i_b);
+    if (simd8.all_zero(cv.rolling_resistance) == false) {
+        cv.rolling_mass = invert_sym_w_8(inv_iab);
+    } else {
+        cv.rolling_mass = (SymMatrix3W_8){ zero_w, zero_w, zero_w, zero_w, zero_w, zero_w };
+    }
+
+    simd8.f32x8 rolling_resistance_mask = simd8.gt(cv.rolling_resistance, zero_w);
+
+    ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+    for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+        ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+        const collision.Manifold *manifold_lanes[8];
+        int active_lanes[8];
+        int point_counts[8];
+        int point_count = 0;
+        for (int lane = 0; lane < 8; ++lane) {
+            if (manifold_index < manifold_counts[lane]) {
+                const collision.Manifold *manifold = contact_lanes[lane].manifolds + manifold_index;
+                manifold_lanes[lane] = manifold;
+                active_lanes[lane] = 1;
+                point_counts[lane] = manifold.point_count;
+            } else {
+                manifold_lanes[lane] = &zero_manifold_8;
+                active_lanes[lane] = 0;
+                point_counts[lane] = 0;
+            }
+
+            point_count = math.max(point_count, point_counts[lane]);
+        }
+
+        VALIDATE(0 <= point_count && point_count <= collision.MAX_MANIFOLD_POINTS);
+        cm.point_count = point_count;
+        cm.rolling_mask = simd8.and(rolling_resistance_mask, simd8.gt(ints_to_float_w_8(active_lanes), zero_w));
+
+        simd8.vec3x8 normal, friction_impulse, rolling_impulse;
+        simd8.f32x8 twist_impulse;
+        {
+            const float *m0 = &manifold_lanes[0].normal.x;
+            const float *m1 = &manifold_lanes[1].normal.x;
+            const float *m2 = &manifold_lanes[2].normal.x;
+            const float *m3 = &manifold_lanes[3].normal.x;
+#if 8 == 8
+            const float *m4 = &manifold_lanes[4].normal.x;
+            const float *m5 = &manifold_lanes[5].normal.x;
+            const float *m6 = &manifold_lanes[6].normal.x;
+            const float *m7 = &manifold_lanes[7].normal.x;
+            simd8.transpose(simd8.load(m0), simd8.load(m1), simd8.load(m2), simd8.load(m3), simd8.load(m4), simd8.load(m5), simd8.load(m6),
+                          simd8.load(m7), &normal.x, &normal.y, &normal.z, &twist_impulse, &friction_impulse.x, &friction_impulse.y,
+                          &friction_impulse.z, &rolling_impulse.x);
+            rolling_impulse.y = simd8.set(m0[8], m1[8], m2[8], m3[8], m4[8], m5[8], m6[8], m7[8]);
+            rolling_impulse.z = simd8.set(m0[9], m1[9], m2[9], m3[9], m4[9], m5[9], m6[9], m7[9]);
+#else
+            simd8.transpose(simd8.load(m0), simd8.load(m1), simd8.load(m2), simd8.load(m3), &normal.x, &normal.y, &normal.z,
+                          &twist_impulse);
+            simd8.transpose(simd8.load(m0 + 4), simd8.load(m1 + 4), simd8.load(m2 + 4), simd8.load(m3 + 4), &friction_impulse.x,
+                          &friction_impulse.y, &friction_impulse.z, &rolling_impulse.x);
+            rolling_impulse.y = simd8.set(m0[8], m1[8], m2[8], m3[8]);
+            rolling_impulse.z = simd8.set(m0[9], m1[9], m2[9], m3[9]);
+#endif
+        }
+
+        simd8.vec3x8 tangent1 = perp_w_8(normal);
+        simd8.vec3x8 tangent2 = simd8.cross(tangent1, normal);
+        cm.normal = normal;
+        cm.tangent1 = tangent1;
+        cm.tangent2 = tangent2;
+        cm.tangent_velocity1 = simd8.dot(tangent_velocity, tangent1);
+        cm.tangent_velocity2 = simd8.dot(tangent_velocity, tangent2);
+
+        cm.twist_impulse = simd8.mul(warm_start_scale, twist_impulse);
+        cm.rolling_impulse.x = simd8.blend(zero_w, simd8.mul(warm_start_scale, rolling_impulse.x), cm.rolling_mask);
+        cm.rolling_impulse.y = simd8.blend(zero_w, simd8.mul(warm_start_scale, rolling_impulse.y), cm.rolling_mask);
+        cm.rolling_impulse.z = simd8.blend(zero_w, simd8.mul(warm_start_scale, rolling_impulse.z), cm.rolling_mask);
+        cm.friction_impulse.x = simd8.mul(warm_start_scale, simd8.dot(friction_impulse, tangent1));
+        cm.friction_impulse.y = simd8.mul(warm_start_scale, simd8.dot(friction_impulse, tangent2));
+
+        simd8.f32x8 point_count_w = ints_to_float_w_8(point_counts);
+
+        simd8.vec3x8 center_a = { zero_w, zero_w, zero_w };
+        simd8.vec3x8 center_b = { zero_w, zero_w, zero_w };
+        simd8.f32x8 total_friction_weight = zero_w;
+
+        for (int point_index = 0; point_index < point_count; ++point_index) {
+            ContactConstraintPointWide_8 *cp = cm.points + point_index;
+            simd8.f32x8 point_mask = simd8.gt(point_count_w, simd8.splat((float)point_index));
+
+            const float *p0 = (const float *)(manifold_lanes[0].points + point_index);
+            const float *p1 = (const float *)(manifold_lanes[1].points + point_index);
+            const float *p2 = (const float *)(manifold_lanes[2].points + point_index);
+            const float *p3 = (const float *)(manifold_lanes[3].points + point_index);
+#if 8 == 8
+            const float *p4 = (const float *)(manifold_lanes[4].points + point_index);
+            const float *p5 = (const float *)(manifold_lanes[5].points + point_index);
+            const float *p6 = (const float *)(manifold_lanes[6].points + point_index);
+            const float *p7 = (const float *)(manifold_lanes[7].points + point_index);
+#endif
+
+            simd8.vec3x8 r_a, r_b;
+            simd8.f32x8 separation, normal_impulse;
+#if 8 == 8
+            simd8.transpose(simd8.load(p0), simd8.load(p1), simd8.load(p2), simd8.load(p3), simd8.load(p4), simd8.load(p5), simd8.load(p6),
+                          simd8.load(p7), &r_a.x, &r_a.y, &r_a.z, &r_b.x, &r_b.y, &r_b.z, &separation, &normal_impulse);
+#else
+            simd8.transpose(simd8.load(p0), simd8.load(p1), simd8.load(p2), simd8.load(p3), &r_a.x, &r_a.y, &r_a.z, &r_b.x);
+            simd8.transpose(simd8.load(p0 + 4), simd8.load(p1 + 4), simd8.load(p2 + 4), simd8.load(p3 + 4), &r_b.y, &r_b.z, &separation,
+                          &normal_impulse);
+#endif
+
+            if (any_recycled) {
+                // Recycled contact: keep anchors but update separation, same as sub-stepping.
+                // Same math and operation order as update_recycled_manifolds.
+                const size_t base_offset = offsetof(collision.ManifoldPoint, base_separation) / sizeof(float);
+#if 8 == 8
+                simd8.f32x8 base_separation = simd8.set(p0[base_offset], p1[base_offset], p2[base_offset], p3[base_offset], p4[base_offset],
+                                                  p5[base_offset], p6[base_offset], p7[base_offset]);
+#else
+                simd8.f32x8 base_separation = simd8.set(p0[base_offset], p1[base_offset], p2[base_offset], p3[base_offset]);
+#endif
+                simd8.vec3x8 q_a = mul_full_mvw_8(recycle_matrix_a, r_a);
+                simd8.vec3x8 q_b = mul_full_mvw_8(recycle_matrix_b, r_b);
+                simd8.vec3x8 dp = {
+                    simd8.add(recycle_dc.x, simd8.sub(q_b.x, q_a.x)),
+                    simd8.add(recycle_dc.y, simd8.sub(q_b.y, q_a.y)),
+                    simd8.add(recycle_dc.z, simd8.sub(q_b.z, q_a.z)),
+                };
+                simd8.f32x8 dot = simd8.add(simd8.add(simd8.mul(dp.x, normal.x), simd8.mul(dp.y, normal.y)), simd8.mul(dp.z, normal.z));
+                simd8.f32x8 recycled_separation = simd8.add(base_separation, dot);
+                separation = simd8.blend(separation, recycled_separation, recycled_mask);
+
+                // Write back for users and debug draw
+                float separations[8];
+                simd8.store(separations, recycled_separation);
+                for (int lane = 0; lane < 8; ++lane) {
+                    if (recycled_lanes[lane] && point_index < point_counts[lane]) {
+                        collision.ManifoldPoint *mp = (collision.ManifoldPoint *)manifold_lanes[lane].points + point_index;
+                        mp.separation = separations[lane];
+                        mp.normal_velocity = 0.0f;
+                        mp.persisted = true;
+                    }
+                }
+            }
+
+            r_a.x = simd8.blend(zero_w, r_a.x, point_mask);
+            r_a.y = simd8.blend(zero_w, r_a.y, point_mask);
+            r_a.z = simd8.blend(zero_w, r_a.z, point_mask);
+            r_b.x = simd8.blend(zero_w, r_b.x, point_mask);
+            r_b.y = simd8.blend(zero_w, r_b.y, point_mask);
+            r_b.z = simd8.blend(zero_w, r_b.z, point_mask);
+            separation = simd8.blend(zero_w, separation, point_mask);
+            normal_impulse = simd8.blend(zero_w, normal_impulse, point_mask);
+
+            // C0 friction center decay. Needed to prevent spinning top drift (GyroscopicPrecession sample).
+            // See details in prepare_contacts_mesh. This code should stay in sync.
+            simd8.f32x8 weight = simd8.min(simd8.max(simd8.sub(two_w, simd8.mul(separation, inv_tau)), min_friction_weight), one_w);
+            weight = simd8.blend(zero_w, weight, point_mask);
+            center_a = simd8.add_scaled(center_a, weight, r_a);
+            center_b = simd8.add_scaled(center_b, weight, r_b);
+            total_friction_weight = simd8.add(total_friction_weight, weight);
+
+            cp.anchor_as = r_a;
+            cp.anchor_bs = r_b;
+            simd8.f32x8 lift_mask = simd8.gt(separation, separation_limit);
+            simd8.f32x8 lifted = simd8.blend(separation, simd8.max(separation, separation_floor), lift_mask);
+            cp.base_separations = simd8.sub(lifted, simd8.dot(simd8.sub_vec(r_b, r_a), normal));
+            cp.normal_impulses = simd8.mul(warm_start_scale, normal_impulse);
+            cp.total_normal_impulses = zero_w;
+            cp.relative_velocities = zero_w;
+            cp.restitution_impulses = zero_w;
+
+            simd8.vec3x8 rn_a = simd8.cross(r_a, normal);
+            simd8.vec3x8 rn_b = simd8.cross(r_b, normal);
+            simd8.f32x8 k_normal = simd8.add(m_a, m_b);
+            k_normal = simd8.add(k_normal, simd8.dot(rn_a, mul_mvw_8(i_a, rn_a)));
+            k_normal = simd8.add(k_normal, simd8.dot(rn_b, mul_mvw_8(i_b, rn_b)));
+            simd8.f32x8 valid = simd8.and(simd8.gt(k_normal, zero_w), point_mask);
+            cp.normal_masses = simd8.blend(zero_w, simd8.div(one_w, k_normal), valid);
+        }
+
+        simd8.f32x8 friction_valid = simd8.gt(total_friction_weight, zero_w);
+        simd8.f32x8 inv_weight = simd8.blend(zero_w, simd8.div(one_w, total_friction_weight), friction_valid);
+        center_a = simd8.scale(inv_weight, center_a);
+        center_b = simd8.scale(inv_weight, center_b);
+        cm.center_a = center_a;
+        cm.center_b = center_b;
+
+        for (int point_index = 0; point_index < point_count; ++point_index) {
+            ContactConstraintPointWide_8 *cp = cm.points + point_index;
+            simd8.f32x8 point_mask = simd8.gt(point_count_w, simd8.splat((float)point_index));
+            simd8.vec3x8 d = simd8.sub_vec(cp.anchor_as, center_a);
+            cp.lever_arms = simd8.blend(zero_w, simd8.sqrt(simd8.dot(d, d)), point_mask);
+        }
+
+        {
+            simd8.vec3x8 rt_a1 = simd8.cross(center_a, tangent1);
+            simd8.vec3x8 rt_a2 = simd8.cross(center_a, tangent2);
+            simd8.vec3x8 rt_b1 = simd8.cross(center_b, tangent1);
+            simd8.vec3x8 rt_b2 = simd8.cross(center_b, tangent2);
+            simd8.vec3x8 i_art_a1 = mul_mvw_8(i_a, rt_a1);
+            simd8.vec3x8 i_art_a2 = mul_mvw_8(i_a, rt_a2);
+            simd8.vec3x8 i_brt_b1 = mul_mvw_8(i_b, rt_b1);
+            simd8.vec3x8 i_brt_b2 = mul_mvw_8(i_b, rt_b2);
+
+            simd8.f32x8 kxx = simd8.add(simd8.add(simd8.add(m_a, m_b), simd8.dot(rt_a1, i_art_a1)), simd8.dot(rt_b1, i_brt_b1));
+            simd8.f32x8 kyy = simd8.add(simd8.add(simd8.add(m_a, m_b), simd8.dot(rt_a2, i_art_a2)), simd8.dot(rt_b2, i_brt_b2));
+            simd8.f32x8 kxy = simd8.add(simd8.dot(rt_a1, i_art_a2), simd8.dot(rt_b1, i_brt_b2));
+
+            simd8.f32x8 det = simd8.sub(simd8.mul(kxx, kyy), simd8.mul(kxy, kxy));
+            simd8.f32x8 valid = simd8.and(simd8.gt(simd8.abs(det), min_det), friction_valid);
+            simd8.f32x8 inv_det = simd8.blend(zero_w, simd8.div(one_w, det), valid);
+            cm.tangent_mass.cxx = simd8.mul(inv_det, kyy);
+            cm.tangent_mass.cxy = simd8.neg(simd8.mul(inv_det, kxy));
+            cm.tangent_mass.cyy = simd8.mul(inv_det, kxx);
+        }
+
+        {
+            simd8.f32x8 k_twist = simd8.dot(normal, mul_mvw_8(inv_iab, normal));
+            cm.twist_mass = simd8.blend(zero_w, simd8.div(one_w, k_twist), simd8.gt(k_twist, zero_w));
+        }
+    }
+
+    // Only sample contact point normal velocity if needed.
+    bool have_restitution = simd8.any_true(simd8.gt(cv.restitution, zero_w));
+    if (hit_event_lanes != 0 || have_restitution) {
+        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+            for (int point_index = 0; point_index < cm.point_count; ++point_index) {
+                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+
+                simd8.vec3x8 vr_a = simd8.add_vec(b_a.v, simd8.cross(b_a.w, cp.anchor_as));
+                simd8.vec3x8 vr_b = simd8.add_vec(b_b.v, simd8.cross(b_b.w, cp.anchor_bs));
+                simd8.f32x8 vn = simd8.dot(cm.normal, simd8.sub_vec(vr_b, vr_a));
+                cp.relative_velocities = vn;
+
+                if (hit_event_lanes != 0) {
+                    float normal_velocities[8];
+                    simd8.store(normal_velocities, vn);
+
+                    for (int lane = 0; lane < 8; ++lane) {
+                        if ((hit_event_lanes & (1 << lane)) == 0 || manifold_index >= manifold_counts[lane]) {
+                            continue;
+                        }
+
+                        collision.Manifold *manifold = cv.contacts[lane].manifolds + manifold_index;
+                        if (point_index < manifold.point_count) {
+                            manifold.points[point_index].normal_velocity = normal_velocities[lane];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return have_restitution;
+}
+
+__attribute__((target("avx2"), unused)) void prepare_contacts_convex_w8(SolverBlock block, StepContext *context) {
+
+    WorldData *world = context.world;
+    WidePrepareSpan *spans = context.wide_prepare_spans;
+    void *wide_base = context.wide_constraints;
+    simd8.f32x8 warm_start_scale = world.enable_warm_starting ? simd8.splat(1.0f) : simd8.zero();
+    bool any_restitution = false;
+
+    int wide_index = block.start_index;
+    int end_wide_index = block.start_index + block.count;
+
+    // Find color for start index. Linear search but fast.
+    int color_index = 0;
+    while (spans[color_index + 1].start <= wide_index) {
+        color_index += 1;
+    }
+
+    // Loop over block
+    while (wide_index < end_wide_index) {
+        int color_wide_start = spans[color_index].start;
+        int color_wide_end_index = math.min(spans[color_index + 1].start, end_wide_index);
+        int color_contact_count = spans[color_index].count;
+        int *contact_ids = spans[color_index].contacts;
+
+        // Loop over color
+        for (; wide_index < color_wide_end_index; ++wide_index) {
+            ContactConstraintWide_8 *cv = get_constraint_w_8(wide_base, NULL, wide_index, 1);
+            int local_wide_index = wide_index - color_wide_start;
+
+            ContactData *contacts[8];
+            for (int lane = 0; lane < 8; ++lane) {
+                int contact_index = 8 * local_wide_index + lane;
+                if (contact_index < color_contact_count) {
+                    contacts[lane] = array_get(world.contacts, contact_ids[contact_index]);
+                    ASSERT(contacts[lane].manifold_count == 1);
+                } else {
+                    contacts[lane] = NULL;
+                }
+            }
+
+            bool have_restitution = prepare_constraint_w_8(cv, contacts, 1, context, warm_start_scale);
+            any_restitution = any_restitution || have_restitution;
+        }
+
+        // Advance to next color
+        color_index += 1;
+    }
+
+    if (any_restitution) {
+        atomic.store(&context.any_restitution.value, 1);
+    }
+
+}
+
+__attribute__((target("avx2"), unused)) void prepare_contacts_mesh_wide_w8(SolverBlock block, StepContext *context) {
+
+    WorldData *world = context.world;
+    MeshPrepareSpan *spans = context.mesh_prepare_spans;
+    void *wide_base = context.wide_mesh_constraints;
+    const int *manifold_starts = context.wide_mesh_manifold_starts;
+    simd8.f32x8 warm_start_scale = world.enable_warm_starting ? simd8.splat(1.0f) : simd8.zero();
+    bool any_restitution = false;
+
+    int wide_index = block.start_index;
+    int end_wide_index = block.start_index + block.count;
+
+    int color_index = 0;
+    while (spans[color_index + 1].start <= wide_index) {
+        color_index += 1;
+    }
+
+    while (wide_index < end_wide_index) {
+        int color_wide_start = spans[color_index].start;
+        int color_wide_end_index = math.min(spans[color_index + 1].start, end_wide_index);
+        int color_contact_count = spans[color_index].count;
+        ContactSpec *specs = spans[color_index].contacts;
+
+        // This order is used to group contacts with similar manifold counts to keep the lanes full.
+        const int *order = spans[color_index].order;
+
+        for (; wide_index < color_wide_end_index; ++wide_index) {
+            ContactConstraintWide_8 *cv = get_constraint_w_8(wide_base, manifold_starts, wide_index, 0);
+            int local_wide_index = wide_index - color_wide_start;
+
+            ContactData *contacts[8];
+            for (int lane = 0; lane < 8; ++lane) {
+                int contact_index = 8 * local_wide_index + lane;
+                if (contact_index < color_contact_count) {
+                    ContactSpec *spec = specs + order[contact_index];
+                    ContactData *contact = array_get(world.contacts, spec.contact_id);
+                    ASSERT(contact.contact_id == spec.contact_id);
+                    ASSERT(contact.manifold_count == spec.manifold_count);
+                    contacts[lane] = contact;
+                } else {
+                    contacts[lane] = NULL;
+                }
+            }
+
+            int manifold_count = manifold_starts[wide_index + 1] - manifold_starts[wide_index];
+            bool have_restitution = prepare_constraint_w_8(cv, contacts, manifold_count, context, warm_start_scale);
+            any_restitution = any_restitution || have_restitution;
+        }
+
+        color_index += 1;
+    }
+
+    if (any_restitution) {
+        atomic.store(&context.any_restitution.value, 1);
+    }
+
+}
+
+static inline __attribute__((target("avx2"), unused)) void warm_start_contacts_w_8(SolverBlock block, StepContext *context, void *base, const int *manifold_starts,
+                                           int fixed_manifold_count) {
+    BodyState *states = context.states;
+    simd8.f32x8 zero_w = simd8.zero();
+
+    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    for (int i = 0; i < block.count; ++i) {
+        int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
+        bool any_rolling = simd8.all_zero(cv.rolling_resistance) == false;
+
+        simd8.vec3x8 linear_impulse = { zero_w, zero_w, zero_w };
+        simd8.vec3x8 angular_impulse_a = { zero_w, zero_w, zero_w };
+        simd8.vec3x8 angular_impulse_b = { zero_w, zero_w, zero_w };
+
+        const ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            const ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+            simd8.f32x8 total_normal_impulse = zero_w;
+            simd8.vec3x8 moment_a = { zero_w, zero_w, zero_w };
+            simd8.vec3x8 moment_b = { zero_w, zero_w, zero_w };
+
+            for (int point_index = 0; point_index < cm.point_count; ++point_index) {
+                const ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                simd8.f32x8 normal_impulse = cp.normal_impulses;
+                total_normal_impulse = simd8.add(total_normal_impulse, normal_impulse);
+                moment_a = simd8.add_scaled(moment_a, normal_impulse, cp.anchor_as);
+                moment_b = simd8.add_scaled(moment_b, normal_impulse, cp.anchor_bs);
+            }
+
+            simd8.vec3x8 normal = cm.normal;
+            simd8.vec3x8 friction_impulse = simd8.scale(cm.friction_impulse.x, cm.tangent1);
+            friction_impulse = simd8.add_scaled(friction_impulse, cm.friction_impulse.y, cm.tangent2);
+
+            simd8.vec3x8 linear = simd8.add_scaled(friction_impulse, total_normal_impulse, normal);
+
+            simd8.vec3x8 twist_impulse = simd8.scale(cm.twist_impulse, normal);
+            simd8.vec3x8 angular_a =
+                simd8.add_vec(simd8.add_vec(simd8.cross(moment_a, normal), simd8.cross(cm.center_a, friction_impulse)), twist_impulse);
+            simd8.vec3x8 angular_b =
+                simd8.add_vec(simd8.add_vec(simd8.cross(moment_b, normal), simd8.cross(cm.center_b, friction_impulse)), twist_impulse);
+
+            if (any_rolling) {
+                angular_a = simd8.add_vec(angular_a, cm.rolling_impulse);
+                angular_b = simd8.add_vec(angular_b, cm.rolling_impulse);
+            }
+
+            linear_impulse = simd8.add_vec(linear_impulse, linear);
+            angular_impulse_a = simd8.add_vec(angular_impulse_a, angular_a);
+            angular_impulse_b = simd8.add_vec(angular_impulse_b, angular_b);
+        }
+
+        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+
+        b_a.w = mul_sub_mvw_8(b_a.w, cv.inv_ia, angular_impulse_a);
+        b_a.v = simd8.sub_scaled(b_a.v, cv.inv_mass_a, linear_impulse);
+        b_b.w = mul_add_mvw_8(b_b.w, cv.inv_ib, angular_impulse_b);
+        b_b.v = simd8.add_scaled(b_b.v, cv.inv_mass_b, linear_impulse);
+
+        scatter_bodies_8(states, cv.index_a, &b_a);
+        scatter_bodies_8(states, cv.index_b, &b_b);
+
+        cv = next_constraint_w_8(cv, manifold_count);
+    }
+}
+
+// Solve the non-penetration constraints with the soft bias. No friction and no restitution.
+static inline __attribute__((target("avx2"), unused)) void push_contacts_w_8(SolverBlock block, StepContext *context, void *base, const int *manifold_starts,
+                                      int fixed_manifold_count) {
+    BodyState *states = context.states;
+    simd8.f32x8 inv_h = simd8.splat(context.inv_h);
+    simd8.f32x8 contact_speed = simd8.splat(-context.world.contact_speed);
+    simd8.f32x8 one_w = simd8.splat(1.0f);
+    simd8.f32x8 zero_w = simd8.zero();
+
+    // Stiffer for static contacts to avoid bodies getting pushed through the ground. Selected per
+    // lane from the null body index instead of stored per constraint.
+    simd8.f32x8 dynamic_bias_rate = simd8.splat(context.contact_softness.mass_scale * context.contact_softness.bias_rate);
+    simd8.f32x8 dynamic_mass_scale = simd8.splat(context.contact_softness.mass_scale);
+    simd8.f32x8 dynamic_impulse_scale = simd8.splat(context.contact_softness.impulse_scale);
+    simd8.f32x8 static_bias_rate = simd8.splat(context.static_softness.mass_scale * context.static_softness.bias_rate);
+    simd8.f32x8 static_mass_scale = simd8.splat(context.static_softness.mass_scale);
+    simd8.f32x8 static_impulse_scale = simd8.splat(context.static_softness.impulse_scale);
+
+    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    for (int i = 0; i < block.count; ++i) {
+        int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
+        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+
+        simd8.f32x8 soft_mask = simd8.either_zero(cv.index_a, cv.index_b);
+        simd8.f32x8 bias_rate = simd8.blend(dynamic_bias_rate, static_bias_rate, soft_mask);
+        simd8.f32x8 mass_scale = simd8.blend(dynamic_mass_scale, static_mass_scale, soft_mask);
+        simd8.f32x8 impulse_scale = simd8.blend(dynamic_impulse_scale, static_impulse_scale, soft_mask);
+
+        simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
+        simd8.f32x8 inv_mass = simd8.add(cv.inv_mass_a, cv.inv_mass_b);
+
+        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+            // Convert to normals to local space to reduce transform math.
+            // Read the normal rather than put on stack to avoid register spills.
+            simd8.f32x8 normal_separation = simd8.dot(cm.normal, dp);
+            simd8.vec3x8 normal_a = inv_rotate_vector_w_8(b_a.dq, cm.normal);
+            simd8.vec3x8 normal_b = inv_rotate_vector_w_8(b_b.dq, cm.normal);
+
+            simd8.f32x8 linear_normal_velocity = simd8.dot(cm.normal, simd8.sub_vec(b_b.v, b_a.v));
+            simd8.f32x8 manifold_impulse = zero_w;
+
+            for (int point_index = 0; point_index < cm.point_count; ++point_index) {
+                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+
+                // Fixed anchor points for applying impulses
+                simd8.vec3x8 r_a = cp.anchor_as;
+                simd8.vec3x8 r_b = cp.anchor_bs;
+
+                simd8.f32x8 s = simd8.add(simd8.add(normal_separation, simd8.sub(simd8.dot(normal_b, r_b), simd8.dot(normal_a, r_a))),
+                                     cp.base_separations);
+
+                // Apply speculative bias if separation is greater than zero, otherwise apply soft constraint bias
+                simd8.f32x8 separated = simd8.gt(s, zero_w);
+
+                // Speculative bias - positive
+                simd8.f32x8 spec_bias = simd8.mul(s, inv_h);
+
+                // Overlap bias - negative
+                simd8.f32x8 overlap_bias = simd8.max(simd8.mul(bias_rate, s), contact_speed);
+                simd8.f32x8 velocity_bias = simd8.blend(overlap_bias, spec_bias, separated);
+
+                simd8.f32x8 point_mass_scale = simd8.blend(mass_scale, one_w, separated);
+                simd8.f32x8 point_impulse_scale = simd8.blend(impulse_scale, zero_w, separated);
+
+                simd8.vec3x8 u_a = simd8.cross(r_a, cm.normal);
+                simd8.vec3x8 u_b = simd8.cross(r_b, cm.normal);
+                simd8.vec3x8 g_a = mul_mvw_8(cv.inv_ia, u_a);
+                simd8.vec3x8 g_b = mul_mvw_8(cv.inv_ib, u_b);
+
+                simd8.f32x8 vn = simd8.add(linear_normal_velocity, simd8.sub(simd8.dot(u_b, b_b.w), simd8.dot(u_a, b_a.w)));
+
+                simd8.f32x8 neg_impulse = simd8.add(simd8.mul(cp.normal_masses, simd8.add(simd8.mul(point_mass_scale, vn), velocity_bias)),
+                                              simd8.mul(point_impulse_scale, cp.normal_impulses));
+                simd8.f32x8 impulse = simd8.max(simd8.neg(neg_impulse), simd8.neg(cp.normal_impulses));
+                cp.normal_impulses = simd8.add(cp.normal_impulses, impulse);
+
+                linear_normal_velocity = simd8.mul_add(linear_normal_velocity, inv_mass, impulse);
+                manifold_impulse = simd8.add(manifold_impulse, impulse);
+                b_a.w = simd8.sub_scaled(b_a.w, impulse, g_a);
+                b_b.w = simd8.add_scaled(b_b.w, impulse, g_b);
+            }
+
+            simd8.vec3x8 P = simd8.scale(manifold_impulse, cm.normal);
+            b_a.v = simd8.sub_scaled(b_a.v, cv.inv_mass_a, P);
+            b_b.v = simd8.add_scaled(b_b.v, cv.inv_mass_b, P);
+        }
+
+        scatter_bodies_8(states, cv.index_a, &b_a);
+        scatter_bodies_8(states, cv.index_b, &b_b);
+
+        cv = next_constraint_w_8(cv, manifold_count);
+    }
+}
+
+// Solve the normal constraint, friction, and rolling resistance.
+static inline __attribute__((target("avx2"), unused)) void solve_contacts_w_8(SolverBlock block, StepContext *context, void *base, const int *manifold_starts,
+                                       int fixed_manifold_count) {
+    BodyState *states = context.states;
+    simd8.f32x8 inv_h = simd8.splat(context.inv_h);
+    simd8.f32x8 one_w = simd8.splat(1.0f);
+    simd8.f32x8 zero_w = simd8.zero();
+    simd8.f32x8 epsilon_w = simd8.splat(FLT_EPSILON);
+
+    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    for (int i = 0; i < block.count; ++i) {
+        int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
+        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+
+        bool any_rolling = simd8.all_zero(cv.rolling_resistance) == false;
+        simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
+        simd8.f32x8 inv_mass = simd8.add(cv.inv_mass_a, cv.inv_mass_b);
+
+        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+            // Read the normal rather than put on stack to avoid register spills.
+            simd8.f32x8 normal_separation = simd8.dot(cm.normal, dp);
+            simd8.vec3x8 normal_a = inv_rotate_vector_w_8(b_a.dq, cm.normal);
+            simd8.vec3x8 normal_b = inv_rotate_vector_w_8(b_b.dq, cm.normal);
+
+            simd8.vec3x8 dv = simd8.sub_vec(b_b.v, b_a.v);
+            simd8.f32x8 linear_normal_velocity = simd8.dot(cm.normal, dv);
+            simd8.f32x8 linear_tangent_velocity1 = simd8.sub(simd8.dot(cm.tangent1, dv), cm.tangent_velocity1);
+            simd8.f32x8 linear_tangent_velocity2 = simd8.sub(simd8.dot(cm.tangent2, dv), cm.tangent_velocity2);
+            simd8.f32x8 manifold_impulse = zero_w;
+
+            simd8.f32x8 total_normal_impulse = zero_w;
+            simd8.f32x8 total_twist_limit = zero_w;
+
+            // Normal contraints
+            for (int point_index = 0; point_index < cm.point_count; ++point_index) {
+                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+
+                // Fixed anchor points for applying impulses
+                simd8.vec3x8 r_a = cp.anchor_as;
+                simd8.vec3x8 r_b = cp.anchor_bs;
+
+                simd8.f32x8 s = simd8.add(simd8.add(normal_separation, simd8.sub(simd8.dot(normal_b, r_b), simd8.dot(normal_a, r_a))),
+                                     cp.base_separations);
+
+                // Speculative bias, positive if separated and zero if overlapped
+                simd8.f32x8 velocity_bias = simd8.max(zero_w, simd8.mul(s, inv_h));
+
+                simd8.vec3x8 u_a = simd8.cross(r_a, cm.normal);
+                simd8.vec3x8 u_b = simd8.cross(r_b, cm.normal);
+                simd8.vec3x8 g_a = mul_mvw_8(cv.inv_ia, u_a);
+                simd8.vec3x8 g_b = mul_mvw_8(cv.inv_ib, u_b);
+
+                simd8.f32x8 vn = simd8.add(linear_normal_velocity, simd8.sub(simd8.dot(u_b, b_b.w), simd8.dot(u_a, b_a.w)));
+
+                simd8.f32x8 neg_impulse = simd8.mul(cp.normal_masses, simd8.add(vn, velocity_bias));
+                simd8.f32x8 impulse = simd8.max(simd8.neg(neg_impulse), simd8.neg(cp.normal_impulses));
+                simd8.f32x8 new_impulse = simd8.add(cp.normal_impulses, impulse);
+                cp.normal_impulses = new_impulse;
+                cp.total_normal_impulses = simd8.add(cp.total_normal_impulses, new_impulse);
+                total_normal_impulse = simd8.add(total_normal_impulse, new_impulse);
+                total_twist_limit = simd8.add(total_twist_limit, simd8.mul(cp.lever_arms, new_impulse));
+
+                linear_normal_velocity = simd8.mul_add(linear_normal_velocity, inv_mass, impulse);
+                manifold_impulse = simd8.add(manifold_impulse, impulse);
+                b_a.w = simd8.sub_scaled(b_a.w, impulse, g_a);
+                b_b.w = simd8.add_scaled(b_b.w, impulse, g_b);
+            }
+
+            // Rolling resistance. After normal constraints because it uses the normal impulse.
+            if (any_rolling) {
+                // flip A/B order to negate
+                simd8.vec3x8 delta_impulse = mul_mvw_8(cv.rolling_mass, simd8.sub_vec(b_a.w, b_b.w));
+                simd8.vec3x8 old_impulse = cm.rolling_impulse;
+                cm.rolling_impulse = simd8.add_vec(old_impulse, delta_impulse);
+
+                simd8.f32x8 max_impulse = simd8.mul(cv.rolling_resistance, total_normal_impulse);
+                simd8.f32x8 length_squared = simd8.dot(cm.rolling_impulse, cm.rolling_impulse);
+
+                // if ( mag_sqr > max_lambda * max_lambda + FLT_EPSILON )
+                //{
+                //  c->rolling_impulse *= max_lambda / sqrtf( mag_sqr );
+                // }
+
+                simd8.f32x8 mask = simd8.gt(length_squared, simd8.mul_add(epsilon_w, max_impulse, max_impulse));
+
+                // No approximate _mm_rsqrt_ps here to maintain cross-platform determinism
+                simd8.f32x8 normalize = simd8.div(max_impulse, simd8.add(simd8.sqrt(length_squared), epsilon_w));
+                simd8.f32x8 scale = simd8.blend(one_w, normalize, mask);
+
+                // Blend the result to ensure there are no +/-0 determinism problems, since 0 * -1 == -0.
+                simd8.vec3x8 scaled_impulse = simd8.scale(scale, cm.rolling_impulse);
+                cm.rolling_impulse.x = simd8.blend(zero_w, scaled_impulse.x, cm.rolling_mask);
+                cm.rolling_impulse.y = simd8.blend(zero_w, scaled_impulse.y, cm.rolling_mask);
+                cm.rolling_impulse.z = simd8.blend(zero_w, scaled_impulse.z, cm.rolling_mask);
+
+                delta_impulse = simd8.sub_vec(cm.rolling_impulse, old_impulse);
+
+                b_a.w = mul_sub_mvw_8(b_a.w, cv.inv_ia, delta_impulse);
+                b_b.w = mul_add_mvw_8(b_b.w, cv.inv_ib, delta_impulse);
+            }
+
+            // Central twist friction. Friction goes last to improve stacking stability.
+            {
+                simd8.f32x8 twist_speed = simd8.dot(cm.normal, simd8.sub_vec(b_b.w, b_a.w));
+                simd8.f32x8 max_lambda = simd8.mul(cv.friction, total_twist_limit);
+                simd8.f32x8 old_impulse = cm.twist_impulse;
+                simd8.f32x8 impulse = simd8.neg(simd8.mul(cm.twist_mass, twist_speed));
+                impulse = simd8.max(simd8.sub(simd8.neg(max_lambda), old_impulse), simd8.min(impulse, simd8.sub(max_lambda, old_impulse)));
+                cm.twist_impulse = simd8.add(old_impulse, impulse);
+
+                b_a.w = simd8.sub_scaled(b_a.w, impulse, mul_mvw_8(cv.inv_ia, cm.normal));
+                b_b.w = simd8.add_scaled(b_b.w, impulse, mul_mvw_8(cv.inv_ib, cm.normal));
+            }
+
+            // Central friction. Friction goes last to improve stacking stability.
+            {
+                simd8.vec3x8 tangent1 = cm.tangent1;
+                simd8.vec3x8 tangent2 = cm.tangent2;
+
+                // Fixed anchor points for applying impulses
+                simd8.vec3x8 r_a = cm.center_a;
+                simd8.vec3x8 r_b = cm.center_b;
+
+                simd8.vec3x8 angular_relative_velocity = simd8.sub_vec(simd8.cross(b_b.w, r_b), simd8.cross(b_a.w, r_a));
+
+                // Relative tangent velocity at contact
+                Vec2W_8 vt = {
+                    simd8.add(linear_tangent_velocity1, simd8.dot(angular_relative_velocity, tangent1)),
+                    simd8.add(linear_tangent_velocity2, simd8.dot(angular_relative_velocity, tangent2)),
+                };
+
+                // Incremental tangent impulse
+                Vec2W_8 delta_impulse = mul_mv2_w_8(cm.tangent_mass, vt);
+                delta_impulse = (Vec2W_8){ simd8.neg(delta_impulse.x), simd8.neg(delta_impulse.y) };
+                Vec2W_8 new_impulse = add_v2_w_8(cm.friction_impulse, delta_impulse);
+
+                simd8.f32x8 max_impulse = simd8.mul(cv.friction, total_normal_impulse);
+
+                // Clamp the accumulated impulse
+                simd8.f32x8 length_squared = simd8.add(simd8.mul(new_impulse.x, new_impulse.x), simd8.mul(new_impulse.y, new_impulse.y));
+
+                // Max impulse can be zero
+                simd8.f32x8 mask = simd8.gt(length_squared, simd8.mul(max_impulse, max_impulse));
+
+                // No approximate _mm_rsqrt_ps here to maintain cross-platform determinism. Add epsilon to avoid divide by
+                // zero.
+                simd8.f32x8 normalize = simd8.div(max_impulse, simd8.add(simd8.sqrt(length_squared), epsilon_w));
+                simd8.f32x8 scale = simd8.blend(one_w, normalize, mask);
+                new_impulse = (Vec2W_8){
+                    simd8.mul(scale, new_impulse.x),
+                    simd8.mul(scale, new_impulse.y),
+                };
+
+                delta_impulse = (Vec2W_8){
+                    simd8.sub(new_impulse.x, cm.friction_impulse.x),
+                    simd8.sub(new_impulse.y, cm.friction_impulse.y),
+                };
+
+                cm.friction_impulse = new_impulse;
+
+                // Apply delta impulse
+                simd8.vec3x8 P = simd8.add_vec(simd8.scale(delta_impulse.x, tangent1), simd8.scale(delta_impulse.y, tangent2));
+                b_a.w = mul_sub_mvw_8(b_a.w, cv.inv_ia, simd8.cross(r_a, P));
+                b_b.w = mul_add_mvw_8(b_b.w, cv.inv_ib, simd8.cross(r_b, P));
+
+                P = simd8.add_scaled(P, manifold_impulse, cm.normal);
+                b_a.v = simd8.sub_scaled(b_a.v, cv.inv_mass_a, P);
+                b_b.v = simd8.add_scaled(b_b.v, cv.inv_mass_b, P);
+            }
+        }
+
+        scatter_bodies_8(states, cv.index_a, &b_a);
+        scatter_bodies_8(states, cv.index_b, &b_b);
+
+        cv = next_constraint_w_8(cv, manifold_count);
+    }
+}
+
+static inline __attribute__((target("avx2"), unused)) void apply_restitution_w_8(SolverBlock block, StepContext *context, void *base, const int *manifold_starts,
+                                          int fixed_manifold_count) {
+    BodyState *states = context.states;
+    simd8.f32x8 inv_h = simd8.splat(context.inv_h);
+    simd8.f32x8 neg_restitution_threshold = simd8.splat(-context.world.restitution_threshold);
+    simd8.f32x8 zero_w = simd8.zero();
+    bool propagate = context.world.enable_restitution_propagation;
+
+    ContactConstraintWide_8 *next = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    for (int i = 0; i < block.count; ++i) {
+        ContactConstraintWide_8 *cv = next;
+        int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
+        next = next_constraint_w_8(cv, manifold_count);
+
+        if (propagate == false && simd8.all_zero(cv.restitution)) {
+            continue;
+        }
+
+        BodyStateW_8 b_a = gather_bodies_8(states, cv.index_a);
+        BodyStateW_8 b_b = gather_bodies_8(states, cv.index_b);
+
+        simd8.f32x8 restitution_mask = simd8.gt(cv.restitution, zero_w);
+        simd8.vec3x8 dp = simd8.sub_vec(b_b.dp, b_a.dp);
+
+        ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+        for (int manifold_index = 0; manifold_index < manifold_count; ++manifold_index) {
+            ContactManifoldWide_8 *cm = manifolds + manifold_index;
+
+            simd8.f32x8 normal_separation = simd8.dot(cm.normal, dp);
+            simd8.vec3x8 normal_a = inv_rotate_vector_w_8(b_a.dq, cm.normal);
+            simd8.vec3x8 normal_b = inv_rotate_vector_w_8(b_b.dq, cm.normal);
+
+            // Read the point count rather than put on stack to avoid register spills.
+            for (int point_index = 0; point_index < cm.point_count; ++point_index) {
+                ContactConstraintPointWide_8 *cp = cm.points + point_index;
+
+                simd8.vec3x8 r_a = cp.anchor_as;
+                simd8.vec3x8 r_b = cp.anchor_bs;
+
+                simd8.f32x8 s = simd8.add(simd8.add(normal_separation, simd8.sub(simd8.dot(normal_b, r_b), simd8.dot(normal_a, r_a))),
+                                     cp.base_separations);
+
+                simd8.f32x8 normal_mass = propagate ? cp.normal_masses : simd8.blend(zero_w, cp.normal_masses, restitution_mask);
+
+                simd8.f32x8 compression_impulse = simd8.sub(cp.total_normal_impulses, cp.restitution_impulses);
+                simd8.f32x8 armed =
+                    simd8.and(simd8.and(restitution_mask, simd8.lt(cp.relative_velocities, neg_restitution_threshold)),
+                            simd8.gt(compression_impulse, zero_w));
+
+                simd8.f32x8 spec_bias = simd8.max(zero_w, simd8.mul(s, inv_h));
+                simd8.f32x8 velocity_bias = simd8.blend(spec_bias, simd8.mul(cv.restitution, cp.relative_velocities), armed);
+
+                simd8.vec3x8 vr_a = simd8.add_vec(b_a.v, simd8.cross(b_a.w, r_a));
+                simd8.vec3x8 vr_b = simd8.add_vec(b_b.v, simd8.cross(b_b.w, r_b));
+                simd8.f32x8 vn = simd8.dot(simd8.sub_vec(vr_b, vr_a), cm.normal);
+
+                simd8.f32x8 neg_impulse = simd8.mul(normal_mass, simd8.add(vn, velocity_bias));
+
+                simd8.f32x8 new_impulse = simd8.max(simd8.sub(cp.normal_impulses, neg_impulse), zero_w);
+                simd8.f32x8 impulse = simd8.sub(new_impulse, cp.normal_impulses);
+
+                simd8.f32x8 approach_impulse =
+                    simd8.min(simd8.max(simd8.neg(simd8.mul(normal_mass, vn)), zero_w), simd8.max(impulse, zero_w));
+                simd8.f32x8 allowance =
+                    simd8.sub(simd8.mul(cv.restitution, simd8.add(compression_impulse, approach_impulse)), cp.restitution_impulses);
+                simd8.f32x8 max_impulse = simd8.add(approach_impulse, simd8.max(allowance, zero_w));
+                impulse = simd8.blend(impulse, simd8.min(impulse, max_impulse), armed);
+
+                cp.normal_impulses = simd8.add(cp.normal_impulses, impulse);
+                cp.restitution_impulses = simd8.add(cp.restitution_impulses, simd8.sub(impulse, approach_impulse));
+                cp.total_normal_impulses = simd8.add(cp.total_normal_impulses, impulse);
+
+                simd8.vec3x8 P = simd8.scale(impulse, cm.normal);
+                b_a.w = mul_sub_mvw_8(b_a.w, cv.inv_ia, simd8.cross(r_a, P));
+                b_a.v = simd8.sub_scaled(b_a.v, cv.inv_mass_a, P);
+                b_b.w = mul_add_mvw_8(b_b.w, cv.inv_ib, simd8.cross(r_b, P));
+                b_b.v = simd8.add_scaled(b_b.v, cv.inv_mass_b, P);
+            }
+        }
+
+        scatter_bodies_8(states, cv.index_a, &b_a);
+        scatter_bodies_8(states, cv.index_b, &b_b);
+    }
+}
+
+// Store impulses by contact constraint
+static inline __attribute__((target("avx2"), unused)) void store_impulses_w_8(SolverBlock block, StepContext *context, int worker_index, void *base,
+                                       const int *manifold_starts, int fixed_manifold_count) {
+    WorldData *world = context.world;
+    TaskContext *task_context = world.task_contexts.data + worker_index;
+    BitSet *hit_event_bit_set = &task_context.hit_event_bit_set;
+    bool has_hit_events = task_context.has_hit_events;
+    float neg_hit_threshold = -world.hit_event_threshold;
+
+    ContactConstraintWide_8 *cv = get_constraint_w_8(base, manifold_starts, block.start_index, fixed_manifold_count);
+    for (int i = 0; i < block.count; ++i) {
+        int manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : cv.manifold_count;
+        const ContactManifoldWide_8 *manifolds = get_manifolds_w_8(cv);
+
+        // Prefetch the next wide constraint's convex manifolds and the contacts two ahead.
+        // The manifold address comes from the contact, which was prefetched in the previous iteration.
+        if (fixed_manifold_count == 1 && i + 1 < block.count) {
+            const ContactConstraintWide_8 *next =
+                get_constraint_w_8(base, manifold_starts, block.start_index + i + 1, fixed_manifold_count);
+            for (int lane = 0; lane < 8; ++lane) {
+                const ContactData *next_contact = next.contacts[lane];
+                if (next_contact != NULL) {
+                    prefetch_range(next_contact.manifolds, (int)sizeof(collision.Manifold));
+                }
+            }
+        }
+
+        if (i + 2 < block.count) {
+            const ContactConstraintWide_8 *next2 =
+                get_constraint_w_8(base, manifold_starts, block.start_index + i + 2, fixed_manifold_count);
+            for (int lane = 0; lane < 8; ++lane) {
+                // Fields used here: contact_id, flags, manifolds, manifold_count
+                if (next2.contacts[lane] != NULL) {
+                    prefetch_range(next2.contacts[lane], (int)offsetof(ContactData, cached_rotation_a));
+                }
+            }
+        }
+
+        // Pay the cache misses up front.
+        collision.Manifold *lane_manifolds[8];
+        for (int lane = 0; lane < 8; ++lane) {
+            ContactData *contact = cv.contacts[lane];
+            lane_manifolds[lane] = contact != NULL ? contact.manifolds : NULL;
+        }
+
+        for (int lane = 0; lane < 8; ++lane) {
+            ContactData *contact = cv.contacts[lane];
+            if (contact == NULL) {
+                continue;
+            }
+
+            int lane_manifold_count = fixed_manifold_count > 0 ? fixed_manifold_count : contact.manifold_count;
+            ASSERT(lane_manifold_count == contact.manifold_count && lane_manifold_count <= manifold_count);
+
+            for (int manifold_index = 0; manifold_index < lane_manifold_count; ++manifold_index) {
+                const ContactManifoldWide_8 *cm = manifolds + manifold_index;
+                collision.Manifold *m = lane_manifolds[lane] + manifold_index;
+
+                const float *friction_impulse1 = (const float *)&cm.friction_impulse.x;
+                const float *friction_impulse2 = (const float *)&cm.friction_impulse.y;
+                const float *tangent1_x = (const float *)&cm.tangent1.x;
+                const float *tangent1_y = (const float *)&cm.tangent1.y;
+                const float *tangent1_z = (const float *)&cm.tangent1.z;
+                const float *tangent2_x = (const float *)&cm.tangent2.x;
+                const float *tangent2_y = (const float *)&cm.tangent2.y;
+                const float *tangent2_z = (const float *)&cm.tangent2.z;
+                const float *twist_impulse = (const float *)&cm.twist_impulse;
+                const float *rolling_impulse_x = (const float *)&cm.rolling_impulse.x;
+                const float *rolling_impulse_y = (const float *)&cm.rolling_impulse.y;
+                const float *rolling_impulse_z = (const float *)&cm.rolling_impulse.z;
+
+                float f1 = friction_impulse1[lane];
+                float f2 = friction_impulse2[lane];
+                m.friction_impulse = (vec.vec3){
+                    f1 * tangent1_x[lane] + f2 * tangent2_x[lane],
+                    f1 * tangent1_y[lane] + f2 * tangent2_y[lane],
+                    f1 * tangent1_z[lane] + f2 * tangent2_z[lane],
+                };
+                m.twist_impulse = twist_impulse[lane];
+                m.rolling_impulse = (vec.vec3){
+                    rolling_impulse_x[lane],
+                    rolling_impulse_y[lane],
+                    rolling_impulse_z[lane],
+                };
+
+                int point_count = m.point_count;
+                ASSERT(point_count <= cm.point_count);
+                for (int point_index = 0; point_index < point_count; ++point_index) {
+                    const ContactConstraintPointWide_8 *cp = cm.points + point_index;
+                    const float *normal_impulse = (const float *)&cp.normal_impulses;
+                    const float *total_normal_impulse = (const float *)&cp.total_normal_impulses;
+
+                    collision.ManifoldPoint *mp = m.points + point_index;
+                    mp.normal_impulse = normal_impulse[lane];
+                    mp.total_normal_impulse = total_normal_impulse[lane];
+                }
+            }
+
+            if ((contact.flags & SIM_ENABLE_HIT_EVENT) != 0) {
+                bool flagged = false;
+                for (int manifold_index = 0; manifold_index < lane_manifold_count && flagged == false; ++manifold_index) {
+                    const collision.Manifold *m = contact.manifolds + manifold_index;
+                    for (int point_index = 0; point_index < m.point_count; ++point_index) {
+                        const collision.ManifoldPoint *mp = m.points + point_index;
+
+                        // Need to check total impulse because the point may be speculative and not colliding
+                        if (mp.normal_velocity < neg_hit_threshold && mp.total_normal_impulse > 0.0f) {
+                            hit_event_bit_set.set(contact.contact_id);
+                            has_hit_events = true;
+                            flagged = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        cv = next_constraint_w_8(cv, manifold_count);
+    }
+
+    task_context.has_hit_events = has_hit_events;
+}
+
+// These wrappers allow the implementation be shared between convex and mesh contacts.
+
+__attribute__((target("avx2"), unused)) void warm_start_contacts_convex_w8(SolverBlock block, StepContext *context) {
+    warm_start_contacts_w_8(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+}
+
+__attribute__((target("avx2"), unused)) void push_contacts_convex_w8(SolverBlock block, StepContext *context) {
+    push_contacts_w_8(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+}
+
+__attribute__((target("avx2"), unused)) void solve_contacts_convex_w8(SolverBlock block, StepContext *context) {
+    solve_contacts_w_8(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+}
+
+__attribute__((target("avx2"), unused)) void apply_restitution_convex_w8(SolverBlock block, StepContext *context) {
+    apply_restitution_w_8(block, context, context.graph.colors[block.color_index].wide_constraints, NULL, 1);
+}
+
+__attribute__((target("avx2"), unused)) void store_impulses_convex_w8(SolverBlock block, StepContext *context, int worker_index) {
+    store_impulses_w_8(block, context, worker_index, context.wide_constraints, NULL, 1);
+}
+
+__attribute__((target("avx2"), unused)) void warm_start_contacts_mesh_wide_w8(SolverBlock block, StepContext *context) {
+    GraphColor *color = context.graph.colors + block.color_index;
+    warm_start_contacts_w_8(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+}
+
+__attribute__((target("avx2"), unused)) void push_contacts_mesh_wide_w8(SolverBlock block, StepContext *context) {
+    GraphColor *color = context.graph.colors + block.color_index;
+    push_contacts_w_8(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+}
+
+__attribute__((target("avx2"), unused)) void solve_contacts_mesh_wide_w8(SolverBlock block, StepContext *context) {
+    GraphColor *color = context.graph.colors + block.color_index;
+    solve_contacts_w_8(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+}
+
+__attribute__((target("avx2"), unused)) void apply_restitution_mesh_wide_w8(SolverBlock block, StepContext *context) {
+    GraphColor *color = context.graph.colors + block.color_index;
+    apply_restitution_w_8(block, context, color.wide_mesh_constraints, color.wide_mesh_manifold_starts, 0);
+}
+
+__attribute__((target("avx2"), unused)) void store_impulses_mesh_wide_w8(SolverBlock block, StepContext *context, int worker_index) {
+    store_impulses_w_8(block, context, worker_index, context.wide_mesh_constraints, context.wide_mesh_manifold_starts, 0);
+}
+
+#endif

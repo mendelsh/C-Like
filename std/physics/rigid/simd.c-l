@@ -22,6 +22,13 @@
 // The wide solver's width: 4 (SSE2, NEON, plain C). 8 (AVX2) is Box3D's
 // other build of the wide files (plan.c-l: AVX2).
 #define SIMD_WIDTH 4
+
+// an 8-wide (AVX2) build too, chosen at run time where the CPU has AVX2
+// (x64 with gcc or clang, as std/simd8; not with -DSTD_SIMD_SCALAR or
+// -DSTD_SIMD_NO_AVX2)
+#if !defined(STD_SIMD_SCALAR) && !defined(STD_SIMD_NO_AVX2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define SIMD_HAS_WIDTH_8
+#endif
 #define WIDE_ALIGNMENT ( 4 * SIMD_WIDTH )
 
 // 0, 0.5 and 1 in every lane
