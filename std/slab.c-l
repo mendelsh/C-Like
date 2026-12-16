@@ -1,0 +1,110 @@
+// std/slab: memory for many things of one size, handed out one at a
+// time, each where it stays until put back; quick (a free list) and with
+// no header per thing. Box3D's block allocator (Erin Catto, MIT:
+// std/physics/rigid/LICENSE).
+//
+//     #import std/slab
+//
+//     slab.Slab s = slab.make(sizeof(Node), 100);   // room for 100 first
+//     defer s.free();                     // all of it
+//     Node *n = s.take();                 // sizeof(Node) bytes (not zeroed)
+//     s.put(n);                           // back (the next take gets it)
+//     s.count()                           // how many are out
+//
+// A thing is at least a pointer (the free list is kept in them) and its
+// size is rounded up to 16, so each is 16-aligned. Memory comes in
+// blocks of 256 things, from ALLOC (std/heap's by default; one with
+// state, like an arena: slab.make(size, n, &a)).
+#module slab
+
+#generic ALLOC = heap.Heap
+
+#import std/heap
+#import std/list
+#include <assert.h>
+
+struct Slab {
+    [char *, ALLOC = ALLOC]list.List blocks;    // as allocated (aligned in use)
+    void *free_list;
+    int size;                                    // a thing's, rounded up
+    int next;                                    // the first never handed out
+    int out;                                     // handed out, not put back
+    ALLOC *alloc;                                // (one with no state: NULL)
+};
+
+static {
+
+    #define EXPONENT 8
+    #define PER_BLOCK (1 << EXPONENT)
+    #define ALIGN 16
+
+    inline char *aligned(char *p) {
+        return (char *)(((uintptr_t)p + (ALIGN - 1)) & ~(uintptr_t)(ALIGN - 1));
+    }
+
+    // one more block (ALIGN - 1 bytes more: aligned whatever ALLOC gives)
+    void add_block(Slab *s) {
+        ALLOC *a = s.alloc;
+        char *block = a.alloc((size_t)PER_BLOCK * s.size + ALIGN - 1);
+        s.blocks.push(block);
+    }
+
+}
+
+/// Things of size bytes, memory for initial_count of them now. a: the
+/// allocator (one with no state, like the heap: NULL is fine).
+Slab make(int size, int initial_count, ALLOC *a = NULL) {
+    assert(size >= (int)sizeof(void *));
+    Slab s = {};
+    s.alloc = a;
+    if (a) s.blocks = list.with(a);
+    // the free list is kept in the things, so each must stay aligned
+    s.size = ((size - 1) | (ALIGN - 1)) + 1;
+    int n = (initial_count + PER_BLOCK - 1) >> EXPONENT;
+    for (int i = 0; i < n; ++i) add_block(&s);
+    return s;
+}
+
+/// All its memory (what was taken too).
+void free(Slab *s) {
+    ALLOC *a = s.alloc;
+    for (size_t i = 0; i < s.blocks.len; ++i) a.free(s.blocks[i], (size_t)PER_BLOCK * s.size + ALIGN - 1);
+    s.blocks.free();
+    s.free_list = NULL;
+    s.next = 0;
+    s.out = 0;
+}
+
+/// One thing's memory: the last put back, else a new one.
+void *take(Slab *s) {
+    s.out += 1;
+    if (s.free_list != NULL) {
+        void *p = s.free_list;
+        s.free_list = *(void **)p;
+        return p;
+    }
+    int index = s.next++;
+    while ((index >> EXPONENT) + 1 > (int)s.blocks.len) add_block(s);
+    int offset = index & (PER_BLOCK - 1);
+    return aligned(s.blocks[index >> EXPONENT]) + offset * s.size;
+}
+
+/// p (from take) back.
+void put(Slab *s, void *p) {
+    assert(p != NULL);
+    assert(s.out > 0);
+    assert(((uintptr_t)p & (ALIGN - 1)) == 0);
+    s.out -= 1;
+    *(void **)p = s.free_list;
+    s.free_list = p;
+}
+
+/// How many are out (taken, not put back).
+inline int count(const Slab *s) {
+    return s.out;
+}
+
+/// Its memory in bytes (the blocks, and the list of them).
+inline int bytes(const Slab *s) {
+    return (int)(s.blocks.cap() * sizeof(char *) + s.blocks.len * ((size_t)PER_BLOCK * s.size + ALIGN - 1));
+}

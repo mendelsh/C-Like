@@ -106,7 +106,9 @@ static {
 
     // A generic type whose types all have defaults, named with no [ ]:
     // [T = float] typedef [3, T]vec vec3;  vec3 v;  is [float]vec3 (not
-    // inside its own generic, where the name is the one being made).
+    // inside its own generic, where the name is the one being made). A
+    // #generic module's too, from outside it (#generic ALLOC = heap.Heap:
+    // bitset.Set is [heap.Heap]bitset.Set; inside, module_generic_struct).
     bool defaults_generic(program.File *f, size_t i, Type *t) {
         text.Token toks[..] = f.tokens;
         if (toks[i].kind != text.NAME || (i > 0 && text.is_punct(&toks[i - 1], "]") &&
@@ -116,7 +118,8 @@ static {
         }
         program.File *owner;
         ast.Node *def = generic_lookup(f, i, true, &owner);
-        if (!def || def.module_generic || (owner == f && i >= def.first && i <= def.last)) return false;
+        if (!def || (owner == f && i >= def.first && i <= def.last)) return false;
+        if (def.module_generic && program.same_module(owner, f)) return false;
         Type *placed[MAX_TYPE_PARAMS];
         Type *none[1];
         size_t no_names[1];

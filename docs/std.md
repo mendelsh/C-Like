@@ -16,6 +16,7 @@ All examples build and run (`docs/check.sh`).
 | [`sort`](#sort-and-hash), [`hash`](#sort-and-hash) | sort, search, hash and `==` for any type |
 | [`math`](#math-bits-time-random) , `bits`, `time`, `random` | numbers, bit tricks, a clock, random numbers |
 | [`arena`, `heap`, `fixed`](#allocators) | allocators for the containers |
+| [`bitset`, `ids`, `slab`, `lifo`, `frame`](#bitset-ids-slab-lifo-frame) | a set of small numbers as bits; ids handed out and back; memory for many things of one size; scratch memory for a step (a stack, a bumped frame) |
 | [`json`](#json) | parse JSON into a tree |
 | [`type`, `field`](language.md#types-and-fields-at-compile-time) | compile-time type questions |
 | [`thread`](#thread) | threads, mutex, condition, once, thread-local |
@@ -538,6 +539,52 @@ int main(void) {
 ```
 ```output
 1000 999 1
+```
+
+## bitset, ids, slab, lifo, frame
+
+Box3D's helpers, for any program. Each takes `ALLOC` like the containers
+(a name alone is std/heap's: `bitset.Set` is `[heap.Heap]bitset.Set`; an
+allocator with state is passed to `make` / `with`).
+
+| | |
+|---|---|
+| `bitset.Set s = bitset.make(n);` | room for n bits; `s.resize(n)` (all clear), `s.set(i)`, `s.set_grow(i)`, `s.clear(i)`, `s.get(i)`, `s.merge(&t)` (`s \|= t`), `s.count()`, `s.bytes()` |
+| `ids.Pool p = {};` | `p.take()` (the last given back, else the next new), `p.put(id)`, `p.count()` (in use), `p.capacity()` (ever handed out), `p.is_free(id)` |
+| `slab.Slab s = slab.make(size, n);` | things of `size` bytes (16-aligned, where they stay): `s.take()`, `s.put(p)`, `s.count()`; blocks of 256 |
+| `lifo.Stack s = lifo.make(bytes);` | `s.push(n, name)` (32-aligned), `s.pop(p)` (the last pushed first); past the block: the allocator's; `s.grow()` between uses fits the most pushed |
+| `frame.Frame f = frame.make(bytes);` | passed by value: `f.bump(n)` (16-aligned) is free again when the copy is gone; `f.sync()` between steps frees what overflowed and grows the block |
+
+```c
+#include <stdio.h>
+#import std/bitset
+#import std/ids
+#import std/frame
+
+int sum_squares(frame.Frame f, int n) {
+    int *sq = f.bump(n * sizeof(int));       // gone when this returns
+    int s = 0;
+    for (int i = 0; i < n; i++) s += sq[i] = i * i;
+    return s;
+}
+
+int main(void) {
+    bitset.Set seen = bitset.make(100);
+    defer seen.free();
+    seen.resize(100);
+    for (int i = 0; i < 100; i += 7) seen.set(i);
+    ids.Pool p = {};
+    defer p.free();
+    int a = p.take(), b = p.take();
+    p.put(a);
+    frame.Frame f = frame.make(1024);
+    defer f.free();
+    printf("%d multiples of 7; ids %d %d, then %d; %d\n", seen.count(), a, b, p.take(), sum_squares(f, 10));
+    return 0;
+}
+```
+```output
+15 multiples of 7; ids 0 1, then 0; 285
 ```
 
 ## json

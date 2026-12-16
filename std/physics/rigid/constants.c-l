@@ -5,6 +5,11 @@
 #import c
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 /// Box3D bases all length units on meters, but you may need different units for your game.
 /// You can set this value to use different units. This should be done at application startup

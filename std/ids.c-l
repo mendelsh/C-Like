@@ -1,0 +1,83 @@
+// std/ids: small whole numbers to hand out and take back (the ids of
+// things in arrays): a number given back is the next one handed out, so
+// they stay small. Box3D's id pool (Erin Catto, MIT:
+// std/physics/rigid/LICENSE).
+//
+//     #import std/ids
+//
+//     ids.Pool p = {};                    // ready (std/heap's memory)
+//     defer p.free();
+//     int a = p.take();                   // 0
+//     int b = p.take();                   // 1
+//     p.put(a);
+//     p.take()                            // 0 again
+//     p.count()                           // in use: 2
+//     p.capacity()                        // ever handed out: 2 (0 .. 1)
+//     p.is_free(a)                        // given back, not taken again
+//
+// Its memory comes from ALLOC (std/heap's by default): one with state,
+// like an arena: [ALLOC = arena.Arena]ids.Pool p = ids.with(&a);
+#module ids
+
+#generic ALLOC = heap.Heap
+
+#import std/heap
+#import std/list
+#include <assert.h>
+
+struct Pool {
+    [int, ALLOC = ALLOC]list.List free_ids;     // given back (the last: next)
+    int next;                                   // the first never handed out
+};
+
+/// An empty pool whose memory comes from allocator a ({} for the heap).
+Pool with(ALLOC *a) {
+    Pool p = {};
+    p.free_ids = list.with(a);
+    return p;
+}
+
+void free(Pool *p) {
+    p.free_ids.free();
+    p.next = 0;
+}
+
+/// An id: the last one given back, else the next new one.
+inline int take(Pool *p) {
+    if (p.free_ids.len > 0) {
+        int id;
+        p.free_ids.pop(&id);
+        return id;
+    }
+    return p.next++;
+}
+
+/// id (handed out, not given back yet) back.
+inline void put(Pool *p, int id) {
+    assert(p.next > 0);
+    assert(0 <= id && id < p.next);
+    p.free_ids.push(id);
+}
+
+/// Was id given back (and not taken since)? (A check: it looks at each.)
+bool is_free(const Pool *p, int id) {
+    for (size_t i = 0; i < p.free_ids.len; i++) {
+        if (p.free_ids[i] == id) return true;
+    }
+    return false;
+}
+
+/// How many are in use.
+inline int count(const Pool *p) {
+    return p.next - (int)p.free_ids.len;
+}
+
+/// How many were ever handed out: ids are below it.
+inline int capacity(const Pool *p) {
+    return p.next;
+}
+
+/// Its memory in bytes.
+inline int bytes(const Pool *p) {
+    return (int)(p.free_ids.cap() * sizeof(int));
+}

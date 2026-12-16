@@ -14,6 +14,11 @@
 #import std/sort
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 #include <string.h>
@@ -611,7 +616,7 @@ bool b3BeginPairs(b3World *world) {
         return false;
     }
 
-    b3Stack *alloc = &world.stack;
+    Stack *alloc = &world.stack;
 
     for (int i = 0; i < world.workerCount; ++i) {
         b3Array_Clear(world.taskContexts.data[i].pairKeys);
@@ -623,10 +628,10 @@ bool b3BeginPairs(b3World *world) {
         // Get the sibling pairs of the dynamic body tree that have moved.
         const bvh.Tree *dynamicTree = bp.trees + b3_dynamicBody;
         int pairCapacity = math.max(dynamicTree.node_end / 2, 1);
-        bp.movedSiblings = b3StackAlloc(alloc, pairCapacity * sizeof(int), "moved pairs");
+        bp.movedSiblings = alloc.push(pairCapacity * sizeof(int), "moved pairs");
         int dynamicMoveCount = gather_moved_siblings(dynamicTree, bp.movedSiblings);
 
-        b3CrossContext *crossContext = b3StackAlloc(alloc, sizeof(b3CrossContext), "cross context");
+        b3CrossContext *crossContext = alloc.push(sizeof(b3CrossContext), "cross context");
         bp.crossContext = crossContext;
 
         // Get seeds for colliding against the static and kinematic trees.
@@ -657,9 +662,9 @@ void b3StageSelfPairs(b3World *world) {
 
 void b3EndPairs(b3World *world) {
     b3BroadPhase *bp = &world.broadPhase;
-    b3Stack *alloc = &world.stack;
+    Stack *alloc = &world.stack;
 
-    b3StackFree(alloc, bp.crossContext);
+    alloc.pop(bp.crossContext);
     bp.crossContext = NULL;
 
     bvh.clear_moved(bp.trees + b3_staticBody);
@@ -675,7 +680,7 @@ void b3EndPairs(b3World *world) {
         pairCount += world.taskContexts.data[i].pairKeys.count;
     }
 
-    uint64_t *pairKeys = b3StackAlloc(alloc, math.max(pairCount, 1) * sizeof(uint64_t), "pair keys");
+    uint64_t *pairKeys = alloc.push(math.max(pairCount, 1) * sizeof(uint64_t), "pair keys");
     int keyCount = 0;
     for (int i = 0; i < world.workerCount; ++i) {
         const b3DynamicArray_uint64_t* workerKeys = &world.taskContexts.data[i].pairKeys;
@@ -712,9 +717,9 @@ void b3EndPairs(b3World *world) {
         b3CreateContact(world, shapeA, shapeB, childIndex);
     }
 
-    b3StackFree(alloc, pairKeys);
+    alloc.pop(pairKeys);
 
-    b3StackFree(alloc, bp.movedSiblings);
+    alloc.pop(bp.movedSiblings);
     bp.movedSiblings = NULL;
 
     b3ValidateSolverSets(world);

@@ -11,6 +11,11 @@
 #import std/math
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 
@@ -793,7 +798,7 @@ static b3JointPair create_joint(b3World *world, const b3JointDef *def, b3JointTy
     int maxSetIndex = math.max(bodyA.setIndex, bodyB.setIndex);
 
     // Create joint id and joint
-    int jointId = b3AllocId(&world.jointIdPool);
+    int jointId = world.jointIdPool.take();
     if (jointId == world.joints.count) {
         b3Array_Push(world.joints, (b3Joint){0});
     }
@@ -1507,7 +1512,7 @@ void b3DestroyJointInternal(b3World *world, b3Joint *joint, bool wakeBodies) {
     joint.localIndex = B3_NULL_INDEX;
     joint.colorIndex = B3_NULL_INDEX;
     joint.jointId = B3_NULL_INDEX;
-    b3FreeId(&world.jointIdPool, jointId);
+    world.jointIdPool.put(jointId);
 
     if (wakeBodies) {
         b3WakeBody(world, bodyA);

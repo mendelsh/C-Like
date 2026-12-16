@@ -44,6 +44,11 @@
 #import std/thread
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 // MSVC: fopen and fscanf, not fopen_s and fscanf_s (the height field's and
 // the recording's files; the same for numbers and bytes). Once, here, before
 // the first #include: clc moves it to the top of the C, before any system

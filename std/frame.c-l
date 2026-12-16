@@ -1,0 +1,147 @@
+// std/frame: scratch memory for one step (frame) of a loop, a pointer
+// bumped through one block. A Frame is passed by value: what a function
+// bumps from its copy is free again when it returns (its caller's index
+// is as it was), so nothing is freed by hand. What doesn't fit comes from
+// the allocator until sync, between steps, which frees it and makes the
+// block big enough for next time. Box3D's arena (Erin Catto, MIT:
+// std/physics/rigid/LICENSE).
+//
+//     #import std/frame
+//
+//     frame.Frame f = frame.make(1 << 16);
+//     defer f.free();
+//     while (running) {
+//         step(f);                        // a copy: its bumps end with it
+//         f.sync();                       // between steps
+//     }
+//
+//     void step(frame.Frame f) {
+//         float *x = f.bump(n * sizeof(float));    // 16-aligned
+//         ...
+//     }
+//
+// ALLOC: where the memory comes from (std/heap's by default; one with
+// state: frame.make(n, &a)).
+#module frame
+
+#generic ALLOC = heap.Heap
+
+#import std/heap
+#import std/list
+#include <assert.h>
+
+#define ALIGN 16
+
+// A block given by the allocator when the frame was full.
+struct Overflow {
+    char *data;
+    int size;
+};
+
+// What every copy of a Frame shares: the overflow blocks, and how much
+// was used this step.
+struct Shared {
+    [Overflow, ALLOC = ALLOC]list.List overflows;
+    int max_index;               // the most bumped from the block this step
+    int overflow_bytes;          // in overflow blocks this step
+    int peak_demand;             // the most of the two together, any step
+    ALLOC *alloc;                // (one with no state: NULL)
+    char *block;                 // the block as allocated (memory: aligned in it)
+};
+
+struct Frame {
+    char *memory;
+    int capacity;
+    int index;
+    Shared *shared;
+};
+
+static {
+
+    // n bytes, ALIGN-aligned (*raw: what to free, n + ALIGN - 1 bytes)
+    char *get(ALLOC *a, int n, char **raw) {
+        *raw = a.alloc((size_t)n + ALIGN - 1);
+        return (char *)(((uintptr_t)*raw + (ALIGN - 1)) & ~(uintptr_t)(ALIGN - 1));
+    }
+
+    void free_overflows(Shared *sh) {
+        ALLOC *a = sh.alloc;
+        for (size_t i = 0; i < sh.overflows.len; ++i) {
+            a.free(sh.overflows[i].data, (size_t)sh.overflows[i].size);
+        }
+        sh.overflows.clear();
+    }
+
+}
+
+/// A block of capacity bytes (at least 8). a: the allocator (NULL for one
+/// with no state, like the heap).
+Frame make(int capacity, ALLOC *a = NULL) {
+    int cv = capacity > 8 ? capacity : 8;
+    Shared *sh = a.alloc(sizeof(Shared));
+    *sh = (Shared){};
+    sh.alloc = a;
+    if (a) sh.overflows = list.with(a);
+    Frame f = {};
+    f.memory = get(a, cv, &sh.block);
+    f.capacity = cv;
+    f.shared = sh;
+    return f;
+}
+
+void free(Frame *f) {
+    Shared *sh = f.shared;
+    if (sh != NULL) {
+        ALLOC *a = sh.alloc;
+        free_overflows(sh);
+        sh.overflows.free();
+        a.free(sh.block, (size_t)f.capacity + ALIGN - 1);
+        a.free(sh, sizeof(Shared));
+    }
+    *f = (Frame){};
+}
+
+/// size bytes from the allocator, kept until sync (bump's, when full).
+void *overflow(Frame *f, int size) {
+    Shared *sh = f.shared;
+    ALLOC *a = sh.alloc;
+    char *data = a.alloc((size_t)size);
+    sh.overflows.push((Overflow){data, size});
+    sh.overflow_bytes += size;
+    return data;
+}
+
+/// size bytes, ALIGN-aligned (0: NULL), free again when f (this copy)
+/// is gone.
+inline void *bump(Frame *f, int size) {
+    if (size == 0) return NULL;
+    int aligned = (f.index + (ALIGN - 1)) & ~(ALIGN - 1);
+    if (aligned + size > f.capacity) return overflow(f, size);
+    f.index = aligned + size;
+    if (f.index > f.shared.max_index) f.shared.max_index = f.index;
+    return f.memory + aligned;
+}
+
+/// Between steps (nothing bumped in use): frees the overflow blocks, and
+/// the block half again as big as the step's use, if that didn't fit.
+void sync(Frame *f) {
+    Shared *sh = f.shared;
+    free_overflows(sh);
+    int demand = sh.max_index + sh.overflow_bytes;
+    if (demand > sh.peak_demand) sh.peak_demand = demand;
+    if (demand > f.capacity) {
+        ALLOC *a = sh.alloc;
+        a.free(sh.block, (size_t)f.capacity + ALIGN - 1);
+        int capacity = demand + demand / 2;
+        f.memory = get(a, capacity, &sh.block);
+        f.capacity = capacity;
+    }
+    f.index = 0;
+    sh.max_index = 0;
+    sh.overflow_bytes = 0;
+}
+
+/// The most used in a step (the block and overflow together), so far.
+inline int peak(const Frame *f) {
+    return f.shared.peak_demand;
+}

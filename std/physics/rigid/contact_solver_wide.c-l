@@ -13,6 +13,11 @@
 #import std/atomic
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 // Wide vec2
 typedef struct b3Vec2W4 {
@@ -1505,7 +1510,7 @@ static inline void store_impulses_w(b3SolverBlock block, b3StepContext *context,
                                        const int *manifoldStarts, int fixedManifoldCount) {
     b3World *world = context.world;
     b3TaskContext *taskContext = world.taskContexts.data + workerIndex;
-    b3BitSet *hitEventBitSet = &taskContext.hitEventBitSet;
+    BitSet *hitEventBitSet = &taskContext.hitEventBitSet;
     bool hasHitEvents = taskContext.hasHitEvents;
     float negHitThreshold = -world.hitEventThreshold;
 
@@ -1607,7 +1612,7 @@ static inline void store_impulses_w(b3SolverBlock block, b3StepContext *context,
 
                         // Need to check total impulse because the point may be speculative and not colliding
                         if (mp.normal_velocity < negHitThreshold && mp.total_normal_impulse > 0.0f) {
-                            b3SetBit(hitEventBitSet, contact.contactId);
+                            hitEventBitSet.set(contact.contactId);
                             hasHitEvents = true;
                             flagged = true;
                             break;

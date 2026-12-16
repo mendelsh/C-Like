@@ -11,6 +11,11 @@
 #import std/bits
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 #include <string.h>
@@ -263,16 +268,4 @@ bool b3RemoveKey(b3HashSet *set, uint64_t key) {
     }
 
     return true;
-}
-
-// This function is here because ctz.h is included by
-// this file but not in bitset.c
-int b3CountSetBits(b3BitSet *bitSet) {
-    int popCount = 0;
-    uint32_t blockCount = bitSet.blockCount;
-    for (uint32_t i = 0; i < blockCount; ++i) {
-        popCount += bits.count(bitSet.bits[i]);
-    }
-
-    return popCount;
 }

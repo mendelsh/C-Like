@@ -1,0 +1,152 @@
+// std/bitset, std/ids, std/slab, std/lifo, std/frame (Box3D's bitset, id
+// pool, block allocator, stack and arena): known answers, with the heap
+// and with one that counts (std/physics/collision/counted's: all given
+// back at the end), and with an arena (one with state).
+// strict
+#include <stdio.h>
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
+#import std/arena
+#import std/physics/collision/counted     // (an allocator with no state that counts)
+
+struct Node {
+    Node *next;
+    double value;
+};
+
+int sum_bumped(frame.Frame f, int depth) {
+    int *a = f.bump(1000 * sizeof(int));
+    for (int i = 0; i < 1000; i++) a[i] = i;
+    int inner = depth > 0 ? sum_bumped(f, depth - 1) : 0;
+    int s = 0;
+    for (int i = 0; i < 1000; i++) s += a[i];
+    return s + inner;
+}
+
+int main(void) {
+    // bitset
+    bitset.Set s = bitset.make(100);
+    defer s.free();
+    s.resize(100);
+    printf("bitset: size %u, %d bytes\n", s.size(), s.bytes());
+    s.set(0);
+    s.set(63);
+    s.set(64);
+    s.clear(0);
+    s.clear(10000);                          // past the end: nothing
+    printf("  63 %d, 64 %d, 0 %d, 10000 %d, count %d\n", s.get(63), s.get(64), s.get(0), s.get(10000), s.count());
+    s.set_grow(1000);
+    printf("  set 1000: size %u, %d bytes, count %d, 63 still %d\n", s.size(), s.bytes(), s.count(), s.get(63));
+    bitset.Set t = bitset.make(1001);
+    defer t.free();
+    t.resize(1001);
+    t.set(5);
+    t.set(1000);
+    s.merge(&t);
+    printf("  merged: count %d, 5 %d\n", s.count(), s.get(5));
+    s.resize(64);
+    printf("  resize 64: count %d, size %u\n", s.count(), s.size());
+
+    // ids
+    ids.Pool p = {};
+    defer p.free();
+    int a = p.take(), b = p.take(), c = p.take();
+    p.put(b);
+    p.put(a);
+    printf("ids: %d %d %d; given back 0 and 1: count %d, capacity %d, 1 free %d, 2 free %d\n", a, b, c,
+           p.count(), p.capacity(), p.is_free(1), p.is_free(2));
+    int d = p.take(), e = p.take(), g = p.take();
+    printf("  then %d %d %d, count %d\n", d, e, g, p.count());
+
+    // slab
+    slab.Slab sl = slab.make(sizeof(Node), 10);
+    defer sl.free();
+    Node *n[600];
+    for (int i = 0; i < 600; i++) {
+        n[i] = sl.take();
+        n[i].value = i;
+    }
+    int aligned = 1, apart = 1;
+    for (int i = 0; i < 600; i++) {
+        aligned &= ((uintptr_t)n[i] & 15) == 0;
+        if (i > 0 && (i & 255) != 0) apart &= (char *)n[i] - (char *)n[i - 1] == 16;
+    }
+    double total = 0;
+    for (int i = 0; i < 600; i++) total += n[i].value;
+    printf("slab: 600 taken, sum %.0f, 16-aligned %d, 16 apart in a block %d, out %d\n", total, aligned, apart,
+           sl.count());
+    sl.put(n[7]);
+    sl.put(n[300]);
+    Node *x = sl.take();
+    printf("  put 7 and 300 back: the next is 300's %d, out %d\n", x == n[300], sl.count());
+
+    // lifo
+    lifo.Stack st = lifo.make(1000);
+    defer st.free();
+    char *l1 = st.push(100, "one");
+    char *l2 = st.push(200, "two");
+    char *l3 = st.push(5000, "big");         // doesn't fit: the allocator's
+    printf("lifo: 32-aligned %d %d %d, pushed %d, the second 128 after the first %d, the big one outside %d\n",
+           ((uintptr_t)l1 & 31) == 0, ((uintptr_t)l2 & 31) == 0, ((uintptr_t)l3 & 31) == 0, st.allocation,
+           l2 - l1 == 128, !(l3 >= l1 && l3 < l1 + 1000));
+    st.pop(l3);
+    st.pop(l2);
+    st.pop(l1);
+    printf("  popped: %d, most %d, capacity %d\n", st.allocation, st.max_allocation, st.capacity);
+    st.grow();
+    printf("  grown: capacity %d\n", st.capacity);
+
+    // frame
+    frame.Frame f = frame.make(4096);
+    defer f.free();
+    int sum = sum_bumped(f, 2);               // 3 x 4000 bytes: 2 overflow
+    printf("frame: sum %d, index after %d\n", sum, f.index);
+    f.sync();
+    printf("  synced: peak %d, capacity %d\n", f.peak(), f.capacity);
+    sum = sum_bumped(f, 2);
+    f.sync();
+    printf("  again: sum %d, peak %d, capacity %d\n", sum, f.peak(), f.capacity);
+
+    // all of them on the counting allocator: nothing left after free
+    {
+        int64_t before = counted.byte_count();
+        [ALLOC = counted.Heap]bitset.Set cs = bitset.make(640);
+        cs.resize(640);
+        cs.set_grow(10000);
+        [ALLOC = counted.Heap]ids.Pool cp = {};
+        for (int i = 0; i < 100; i++) cp.take();
+        for (int i = 0; i < 100; i++) cp.put(i);
+        [ALLOC = counted.Heap]slab.Slab cl = slab.make(24, 1000);
+        for (int i = 0; i < 2000; i++) cl.take();
+        [ALLOC = counted.Heap]lifo.Stack ct = lifo.make(100);
+        ct.pop(ct.push(1000));
+        ct.grow();
+        [ALLOC = counted.Heap]frame.Frame cf = frame.make(100);
+        cf.bump(1000);
+        cf.sync();
+        printf("counted: %d in use\n", counted.byte_count() > before);
+        cs.free();
+        cp.free();
+        cl.free();
+        ct.free();
+        cf.free();
+        printf("counted: %lld after free\n", (long long)(counted.byte_count() - before));
+    }
+
+    // with an arena (an allocator with state)
+    arena.Arena ar = {};
+    defer ar.free_all();
+    [ALLOC = arena.Arena]bitset.Set as = bitset.make(128, &ar);
+    as.resize(128);
+    as.set(100);
+    [ALLOC = arena.Arena]ids.Pool ap = ids.with(&ar);
+    ap.take();
+    ap.put(ap.take());
+    [ALLOC = arena.Arena]slab.Slab asl = slab.make(16, 1, &ar);
+    [ALLOC = arena.Arena]frame.Frame af = frame.make(64, &ar);
+    printf("arena: %d %d %d %d\n", as.get(100), ap.take(), asl.take() != NULL, af.bump(100) != NULL);
+    return 0;
+}

@@ -10,6 +10,11 @@
 #import std/math
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 void b3DistanceJoint_SetLength(b3JointId jointId, float length) {

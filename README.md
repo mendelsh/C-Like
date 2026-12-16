@@ -104,6 +104,7 @@ A whole module can be generic:
 ```c
 #module list
 #generic T, SHRINK = 0              // users write [int]list.List, [int, SHRINK = 4]list.List
+#generic ALLOC = heap.Heap          // (all with defaults: bitset.Set alone is [heap.Heap]bitset.Set)
 ```
 
 Each version is its own C copy (`max__int`), typed with its types: with T a
@@ -225,6 +226,7 @@ Plain C layout (vec3 is 12 bytes), so it goes to C libraries and GPU buffers.
 | `str` | `str.Str` (a `const char[..]`), `str.Buf` (a char list): find, cut, trim, to_int, add, ... |
 | `mem` | typed memory: `int *a = mem.alloc(10)` (10 ints), zero, grow, copy, move, same, swap, free; `alloc_aligned(n, align)` / `free_aligned`; `wipe` (kept by the compiler: secrets), `uint32_t w = mem.load(p)` / `store` (any address), `*_bytes` |
 | `heap`, `arena`, `fixed` | allocators: `[int, ALLOC = arena.Arena]list.List` |
+| `bitset`, `ids`, `slab`, `lifo`, `frame` | `bitset.Set` (`set`, `get`, `clear`, `merge`, `count`), `ids.Pool` (`take`, `put`), `slab.Slab` (one size: `take`, `put`), `lifo.Stack` (`push`, `pop`), `frame.Frame` (by value: `bump`; `sync` between steps); each `[ALLOC = ...]` |
 | `hash` | `hash.of(&x)`, `hash.eq(&a, &b)` for any type (field by field; a union: a compile error) |
 | `sort` | `sort.sort(a)` (any type, or your own order), is_sorted, lower, find |
 | `math` | abs, min, max, floor, ceil, round, trunc, sqrt for every number type; sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, exp2, log, log2; `PI_F`, `PI_D` (no plain PI) |

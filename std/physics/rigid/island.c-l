@@ -13,6 +13,11 @@
 #import c
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 // --- from src/island.h: its types, inline functions and macros ---
 
@@ -107,7 +112,7 @@ void b3ValidateIsland(b3World *world, int islandId);
 
 b3Island *b3CreateIsland(b3World *world, int setIndex) {
     B3_ASSERT(setIndex == b3_awakeSet || setIndex >= b3_firstSleepingSet);
-    int islandId = b3AllocId(&world.islandIdPool);
+    int islandId = world.islandIdPool.take();
     if (islandId == world.islands.count) {
         b3Island emptyIsland = {0};
         b3Array_Push(world.islands, emptyIsland);
@@ -148,7 +153,7 @@ void b3DestroyIsland(b3World *world, int islandId) {
     island.localIndex = B3_NULL_INDEX;
     island.islandId = B3_NULL_INDEX;
     island.setIndex = B3_NULL_INDEX;
-    b3FreeId(&world.islandIdPool, islandId);
+    world.islandIdPool.put(islandId);
 }
 
 static {
@@ -384,14 +389,14 @@ void b3SplitIsland(b3World *world, int baseId) {
     int baseJointCount = baseIsland.joints.count;
     b3JointLink *baseJoints = baseIsland.joints.data;
     int baseJointCapacity = baseIsland.joints.capacity;
-    b3Stack *alloc = &world.stack;
+    Stack *alloc = &world.stack;
     // (no lock: nothing else uses the allocator while this runs; the counts
     // before the ranks, so the ranks can go first: the arena is LIFO)
     size_t n = (size_t)baseBodyCount;
-    int[..] parents = ((int *)b3StackAlloc(alloc, baseBodyCount * sizeof(int), "parents"))[0..n];
-    int[..] contactCounts = ((int *)b3StackAlloc(alloc, baseBodyCount * sizeof(int), "contact counts"))[0..n];
-    int[..] jointCounts = ((int *)b3StackAlloc(alloc, baseBodyCount * sizeof(int), "joint counts"))[0..n];
-    int[..] ranks = ((int *)b3StackAlloc(alloc, baseBodyCount * sizeof(int), "ranks"))[0..n];
+    int[..] parents = ((int *)alloc.push(baseBodyCount * sizeof(int), "parents"))[0..n];
+    int[..] contactCounts = ((int *)alloc.push(baseBodyCount * sizeof(int), "contact counts"))[0..n];
+    int[..] jointCounts = ((int *)alloc.push(baseBodyCount * sizeof(int), "joint counts"))[0..n];
+    int[..] ranks = ((int *)alloc.push(baseBodyCount * sizeof(int), "ranks"))[0..n];
     for (size_t i = 0; i < n; ++i) {
         parents[i] = (int)i;
         ranks[i] = 0;
@@ -412,7 +417,7 @@ void b3SplitIsland(b3World *world, int baseId) {
         union_constraint(bodies, baseJoints[i].bodyIdA, baseJoints[i].bodyIdB, parents, ranks, contactCounts,
                          jointCounts, jointCounts);
     }
-    b3StackFree(alloc, ranks.ptr);
+    alloc.pop(ranks.ptr);
     // every parent made its root; the components counted
     int componentCount = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -421,9 +426,9 @@ void b3SplitIsland(b3World *world, int baseId) {
     }
     if (componentCount == 1) {               // (still connected: no split)
         baseIsland.constraintRemoveCount = 0;
-        b3StackFree(alloc, jointCounts.ptr);
-        b3StackFree(alloc, contactCounts.ptr);
-        b3StackFree(alloc, parents.ptr);
+        alloc.pop(jointCounts.ptr);
+        alloc.pop(contactCounts.ptr);
+        alloc.pop(parents.ptr);
         return;
     }
     // its arrays taken off it (b3DestroyIsland mustn't free them)
@@ -438,13 +443,13 @@ void b3SplitIsland(b3World *world, int baseId) {
     baseIsland.joints.capacity = 0;
     baseIsland = NULL;                       // (not to be used below)
     // a root body's new island index (roots only)
-    int[..] rootMap = ((int *)b3StackAlloc(alloc, baseBodyCount * sizeof(int), "root map"))[0..n];
+    int[..] rootMap = ((int *)alloc.push(baseBodyCount * sizeof(int), "root map"))[0..n];
     for (size_t i = 0; i < n; ++i) rootMap[i] = B3_NULL_INDEX;
     size_t m = (size_t)componentCount;
-    int[..] componentBodyCounts = ((int *)b3StackAlloc(alloc, componentCount * sizeof(int), "component body counts"))[0..m];
+    int[..] componentBodyCounts = ((int *)alloc.push(componentCount * sizeof(int), "component body counts"))[0..m];
     int[..] componentContactCounts =
-        ((int *)b3StackAlloc(alloc, componentCount * sizeof(int), "component contact counts"))[0..m];
-    int[..] componentJointCounts = ((int *)b3StackAlloc(alloc, componentCount * sizeof(int), "component joint counts"))[0..m];
+        ((int *)alloc.push(componentCount * sizeof(int), "component contact counts"))[0..m];
+    int[..] componentJointCounts = ((int *)alloc.push(componentCount * sizeof(int), "component joint counts"))[0..m];
     int islandCount = 0;
     // each root a new island (its counts: the root's)
     for (size_t i = 0; i < n; ++i) {
@@ -459,7 +464,7 @@ void b3SplitIsland(b3World *world, int baseId) {
         componentBodyCounts[rootMap[rootIndex]] += 1;
     }
     B3_ASSERT(islandCount == componentCount);
-    int[..] islandIds = ((int *)b3StackAlloc(alloc, islandCount * sizeof(int), "island ids"))[0..(size_t)islandCount];
+    int[..] islandIds = ((int *)alloc.push(islandCount * sizeof(int), "island ids"))[0..(size_t)islandCount];
     // the new islands, their arrays reserved (no growing, no copying)
     for (int i = 0; i < islandCount; ++i) {
         b3Island *newIsland = b3CreateIsland(world, b3_awakeSet);   // (baseIsland no good now)
@@ -510,14 +515,14 @@ void b3SplitIsland(b3World *world, int baseId) {
     counted.free_bytes(baseBodyIds, baseBodyCapacity * sizeof(int));
     counted.free_bytes(baseContacts, baseContactCapacity * sizeof(b3ContactLink));
     counted.free_bytes(baseJoints, baseJointCapacity * sizeof(b3JointLink));
-    b3StackFree(alloc, islandIds.ptr);
-    b3StackFree(alloc, componentJointCounts.ptr);
-    b3StackFree(alloc, componentContactCounts.ptr);
-    b3StackFree(alloc, componentBodyCounts.ptr);
-    b3StackFree(alloc, rootMap.ptr);
-    b3StackFree(alloc, jointCounts.ptr);
-    b3StackFree(alloc, contactCounts.ptr);
-    b3StackFree(alloc, parents.ptr);
+    alloc.pop(islandIds.ptr);
+    alloc.pop(componentJointCounts.ptr);
+    alloc.pop(componentContactCounts.ptr);
+    alloc.pop(componentBodyCounts.ptr);
+    alloc.pop(rootMap.ptr);
+    alloc.pop(jointCounts.ptr);
+    alloc.pop(contactCounts.ptr);
+    alloc.pop(parents.ptr);
 }
 
 // The island split as a task (contacts or joints were removed): during
@@ -541,7 +546,7 @@ void b3ValidateIsland(b3World *world, int islandId) {
     B3_ASSERT(island.islandId == islandId);
     B3_ASSERT(island.setIndex != B3_NULL_INDEX);
     B3_ASSERT(island.bodies.count > 0);
-    B3_ASSERT(island.bodies.count <= b3GetIdCount(&world.bodyIdPool));
+    B3_ASSERT(island.bodies.count <= world.bodyIdPool.count());
     for (int i = 0; i < island.bodies.count; ++i) {
         b3Body *body = b3Array_Get(world.bodies, island.bodies.data[i]);
         B3_ASSERT(body.islandId == islandId);
@@ -549,7 +554,7 @@ void b3ValidateIsland(b3World *world, int islandId) {
         B3_ASSERT(body.setIndex == island.setIndex);
     }
     if (island.contacts.count > 0) {
-        B3_ASSERT(island.contacts.count <= b3GetIdCount(&world.contactIdPool));
+        B3_ASSERT(island.contacts.count <= world.contactIdPool.count());
         for (int i = 0; i < island.contacts.count; ++i) {
             b3ContactLink *link = &island.contacts.data[i];
             b3Contact *contact = b3Array_Get(world.contacts, link.contactId);
@@ -559,7 +564,7 @@ void b3ValidateIsland(b3World *world, int islandId) {
         }
     }
     if (island.joints.count > 0) {
-        B3_ASSERT(island.joints.count <= b3GetIdCount(&world.jointIdPool));
+        B3_ASSERT(island.joints.count <= world.jointIdPool.count());
         for (int i = 0; i < island.joints.count; ++i) {
             b3JointLink *link = &island.joints.data[i];
             b3Joint *joint = b3Array_Get(world.joints, link.jointId);

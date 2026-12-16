@@ -1,0 +1,127 @@
+// std/lifo: memory taken and given back last-first (a stack), from one
+// block; what doesn't fit comes from the allocator (slower), and grow,
+// between uses, makes the block big enough for next time. For the scratch
+// memory of a step of a loop. Box3D's stack allocator (Erin Catto, MIT:
+// std/physics/rigid/LICENSE).
+//
+//     #import std/lifo
+//
+//     lifo.Stack s = lifo.make(1 << 20);  // a 1 MB block
+//     defer s.free();
+//     int *a = s.push(100 * sizeof(int), "a");   // 32-aligned
+//     defer s.pop(a);                     // the last pushed first
+//     ...
+//     s.grow();                           // nothing pushed: the block as
+//                                         // big as the most pushed at once
+//     s.allocation, s.max_allocation, s.capacity    // bytes
+//
+// At most 32 pushed at once. ALLOC: where the memory comes from (std/
+// heap's by default; one with state: lifo.make(n, &a)).
+#module lifo
+
+#generic ALLOC = heap.Heap
+
+#import std/heap
+#include <assert.h>
+
+struct Entry {
+    char *data;
+    char *raw;                   // didn't fit: the allocator's (to free); else NULL
+    const char *name;            // (for a debugger)
+    int size;
+};
+
+#define MAX_ENTRIES 32
+#define ALIGN 32
+
+struct Stack {
+    char *block;                 // as allocated (memory: aligned in it)
+    char *memory;
+    int capacity;
+    int index;
+    int allocation;              // pushed now
+    int max_allocation;          // the most pushed at once
+    Entry entries[MAX_ENTRIES];
+    int entry_count;
+    ALLOC *alloc;                // (one with no state: NULL)
+};
+
+static {
+
+    // n bytes, ALIGN-aligned (*raw: what to free, n + ALIGN - 1 bytes)
+    char *get(ALLOC *a, int n, char **raw) {
+        *raw = a.alloc((size_t)n + ALIGN - 1);
+        return (char *)(((uintptr_t)*raw + (ALIGN - 1)) & ~(uintptr_t)(ALIGN - 1));
+    }
+
+    inline void put(ALLOC *a, char *raw, int n) {
+        if (raw) a.free(raw, (size_t)n + ALIGN - 1);
+    }
+
+}
+
+/// A block of capacity bytes. a: the allocator (NULL for one with no
+/// state, like the heap).
+Stack make(int capacity, ALLOC *a = NULL) {
+    assert(capacity >= 0);
+    Stack s = {};
+    s.alloc = a;
+    s.capacity = capacity;
+    s.memory = get(a, capacity, &s.block);
+    return s;
+}
+
+void free(Stack *s) {
+    put(s.alloc, s.block, s.capacity);
+    s.block = s.memory = NULL;
+    s.capacity = 0;
+}
+
+/// size bytes, ALIGN-aligned (name: for a debugger). NULL when
+/// MAX_ENTRIES are pushed already.
+void *push(Stack *s, int size, const char *name = NULL) {
+    if (s.entry_count == MAX_ENTRIES) {
+        assert(false);
+        return NULL;
+    }
+    int aligned_size = ((size - 1) | (ALIGN - 1)) + 1;
+    Entry entry;
+    entry.size = aligned_size;
+    entry.name = name;
+    if (s.index + aligned_size > s.capacity) {
+        entry.data = get(s.alloc, aligned_size, &entry.raw);   // (slower)
+    } else {
+        entry.data = s.memory + s.index;
+        entry.raw = NULL;
+        s.index += aligned_size;
+    }
+    assert(((uintptr_t)entry.data & (ALIGN - 1)) == 0);
+    s.allocation += aligned_size;
+    if (s.allocation > s.max_allocation) s.max_allocation = s.allocation;
+    s.entries[s.entry_count] = entry;
+    s.entry_count += 1;
+    return entry.data;
+}
+
+/// p back: the last pushed.
+void pop(Stack *s, void *p) {
+    assert(s.entry_count > 0);
+    Entry *entry = s.entries + (s.entry_count - 1);
+    assert(p == entry.data);
+    (void)p;
+    if (entry.raw) put(s.alloc, entry.raw, entry.size);
+    else s.index -= entry.size;
+    s.allocation -= entry.size;
+    s.entry_count -= 1;
+}
+
+/// Nothing pushed: the block half again as big as the most pushed at
+/// once, if that didn't fit.
+void grow(Stack *s) {
+    assert(s.allocation == 0);
+    if (s.max_allocation > s.capacity) {
+        put(s.alloc, s.block, s.capacity);
+        s.capacity = s.max_allocation + s.max_allocation / 2;
+        s.memory = get(s.alloc, s.capacity, &s.block);
+    }
+}

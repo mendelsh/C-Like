@@ -13,6 +13,11 @@
 #import std/bits
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 
@@ -43,7 +48,7 @@ typedef struct b3Sensor {
 } b3Sensor;
 
 typedef struct b3SensorTaskContext {
-    b3BitSet eventBits;
+    BitSet eventBits;
 } b3SensorTaskContext;
 
 void b3BeginSensors(b3World *world);
@@ -222,7 +227,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
         if (body.setIndex == b3_disabledSet || (sensorShape.flags & b3_enableSensorEvents) == 0) {
             if (sensor.overlaps1.count != 0) {
                 // This sensor is dropping all overlaps because it has been disabled.
-                b3SetBit(&taskContext.eventBits, sensorIndex);
+                taskContext.eventBits.set(sensorIndex);
             }
             continue;
         }
@@ -267,7 +272,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
         int count2 = sensor.overlaps2.count;
         if (count1 != count2) {
             // something changed
-            b3SetBit(&taskContext.eventBits, sensorIndex);
+            taskContext.eventBits.set(sensorIndex);
         } else {
             for (int i = 0; i < count1; ++i) {
                 b3Visitor *s1 = sensor.overlaps1.data + i;
@@ -275,7 +280,7 @@ static void sensor_task(int startIndex, int endIndex, int workerIndex, void *con
 
                 if (s1.shapeId != s2.shapeId || s1.generation != s2.generation) {
                     // something changed
-                    b3SetBit(&taskContext.eventBits, sensorIndex);
+                    taskContext.eventBits.set(sensorIndex);
                     break;
                 }
             }
@@ -293,7 +298,7 @@ void b3BeginSensors(b3World *world) {
     B3_ASSERT(world.workerCount > 0);
 
     for (int i = 0; i < world.workerCount; ++i) {
-        b3SetBitCountAndClear(&world.sensorTaskContexts.data[i].eventBits, sensorCount);
+        world.sensorTaskContexts.data[i].eventBits.resize(sensorCount);
     }
 
     // Parallel-for sensors overlaps
@@ -307,15 +312,15 @@ void b3EndSensors(b3World *world) {
         return;
     }
 
-    b3BitSet *bitSet = &world.sensorTaskContexts.data[0].eventBits;
+    BitSet *bitSet = &world.sensorTaskContexts.data[0].eventBits;
     for (int i = 1; i < world.workerCount; ++i) {
-        b3InPlaceUnion(bitSet, &world.sensorTaskContexts.data[i].eventBits);
+        bitSet.merge(&world.sensorTaskContexts.data[i].eventBits);
     }
 
     // Iterate sensors bits and publish events
     // Process sensor state changes. Iterate over set bits
     uint64_t *words = bitSet.bits;
-    uint32_t blockCount = bitSet.blockCount;
+    uint32_t blockCount = bitSet.block_count;
 
     for (uint32_t k = 0; k < blockCount; ++k) {
         uint64_t word = words[k];

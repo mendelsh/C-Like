@@ -26,6 +26,11 @@
 #import std/math
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 // --- from src/contact.h: its types, inline functions and macros ---
 
@@ -205,11 +210,11 @@ void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies);
 
 bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, vec.vec3 localCenterA,
                       const b3WorldTransform *transformA, b3Shape *shapeB, vec.vec3 localCenterB,
-                      const b3WorldTransform *transformB, bool isFast, const b3Arena *arena);
+                      const b3WorldTransform *transformB, bool isFast, const Frame *arena);
 
 bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
                              const uint16_t *materialMap, const b3WorldTransform *transformA, const b3Shape *shapeB,
-                             const b3WorldTransform *transformB, bool isFast, const b3Arena *parentArena);
+                             const b3WorldTransform *transformB, bool isFast, const Frame *parentArena);
 
 // --- (src/contact.h ends) ---
 
@@ -257,14 +262,14 @@ static {
     // allocations are released on return (a copy of it).
     bool compute_convex_manifold(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
                                  const b3WorldTransform *xfA, const b3Shape *shapeB, const b3WorldTransform *xfB,
-                                 const b3Arena *parentArena) {
-        b3Arena arena = *parentArena;
+                                 const Frame *parentArena) {
+        Frame arena = *parentArena;
         collision.ShapeType typeA = shapeA.type;
         collision.ShapeType typeB = shapeB.type;
         b3ContactCache *cache = &contact.convexContact.cache;
         int pointCapacity = collision.MAX_MANIFOLD_POINTS;
         collision.LocalManifoldPoint *pointBuffer =
-            (collision.LocalManifoldPoint *)b3Bump(&arena, pointCapacity * sizeof(collision.LocalManifoldPoint));
+            (collision.LocalManifoldPoint *)arena.bump(pointCapacity * sizeof(collision.LocalManifoldPoint));
         collision.LocalManifold geomManifold = {0};
         geomManifold.points = pointBuffer;
         vec.transform transformBtoA = b3InvMulWorldTransforms(*xfA, *xfB);
@@ -351,7 +356,7 @@ static {
     // tangent velocity, the pre-solve callback, hit events.
     bool update_convex_contact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA,
                                const b3WorldTransform *xfA, b3Shape *shapeB, const b3WorldTransform *xfB, bool flip,
-                               const b3Arena *arena) {
+                               const Frame *arena) {
         bool touching = compute_convex_manifold(world, workerIndex, contact, shapeA, xfA, shapeB, xfB, arena);
         if (touching == false) {
             B3_ASSERT(contact.manifolds == NULL && contact.manifoldCount == 0);
@@ -541,7 +546,7 @@ void b3CreateContact(b3World *world, b3Shape *shapeA, b3Shape *shapeB, int child
     // shape can move a little and then sleep)
     int setIndex = bodyA.setIndex == b3_awakeSet || bodyB.setIndex == b3_awakeSet ? b3_awakeSet : b3_disabledSet;
     b3SolverSet *set = b3GetFixedSolverSet(world, setIndex);
-    int contactId = b3AllocId(&world.contactIdPool);
+    int contactId = world.contactIdPool.take();
     if (contactId == world.contacts.count) {
         b3Contact emptyContact = {0};
         b3Array_Push(world.contacts, emptyContact);
@@ -661,7 +666,7 @@ void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
     contact.setIndex = B3_NULL_INDEX;
     contact.colorIndex = B3_NULL_INDEX;
     contact.localIndex = B3_NULL_INDEX;
-    b3FreeId(&world.contactIdPool, contactId);
+    world.contactIdPool.put(contactId);
     if (wakeBodies && touching) {
         b3WakeBody(world, bodyA);
         b3WakeBody(world, bodyB);
@@ -674,7 +679,7 @@ void b3DestroyContact(b3World *world, b3Contact *contact, bool wakeBodies) {
 // piece by piece onto the stack (store forwarding stalls).
 bool b3UpdateContact(b3World *world, int workerIndex, b3Contact *contact, b3Shape *shapeA, vec.vec3 localCenterA,
                        const b3WorldTransform *transformA, b3Shape *shapeB, vec.vec3 localCenterB,
-                       const b3WorldTransform *transformB, bool isFast, const b3Arena *arena) {
+                       const b3WorldTransform *transformB, bool isFast, const Frame *arena) {
     b3WorldTransform xfA = *transformA;
     b3WorldTransform xfB = *transformB;
     bool touching;

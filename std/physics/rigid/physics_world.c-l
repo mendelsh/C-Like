@@ -16,6 +16,11 @@
 #import std/map
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 #import std/thread
 
 
@@ -32,7 +37,7 @@
 #define B3_DEBUG_LINE_CAPACITY 64
 
 
-b3DeclareArray(b3BlockAllocator);
+b3DeclareArray(Slab);
 b3DeclareArray(b3Body);
 b3DeclareArray(b3SolverSet);
 b3DeclareArray(b3Joint);
@@ -73,7 +78,7 @@ typedef struct b3DebugLine {
 
 // Per thread task storage
 typedef struct b3TaskContext {
-    b3Arena arena;
+    Frame arena;
 
     // Collect per thread sensor continuous hit events.
     b3DynamicArray_b3SensorHit sensorHits;
@@ -82,19 +87,19 @@ typedef struct b3TaskContext {
     b3DynamicArray_uint64_t pairKeys;
 
     // These bits align with the b3ConstraintGraph::contactBlocks and signal a change in contact status
-    b3BitSet contactStateBitSet;
+    BitSet contactStateBitSet;
 
     // These bits align with the joint id capacity and signal a change in contact status
-    b3BitSet jointStateBitSet;
+    BitSet jointStateBitSet;
 
     // These bits align with the contact id capacity and signal a hit event.
-    b3BitSet hitEventBitSet;
+    BitSet hitEventBitSet;
 
     // Fast-path flag: true when this worker set at least one bit in hitEventBitSet this step.
     bool hasHitEvents;
 
     // Used to put islands to sleep
-    b3BitSet awakeIslandBitSet;
+    BitSet awakeIslandBitSet;
 
     // Per worker split island candidate
     float splitSleepTime;
@@ -126,18 +131,18 @@ b3DeclareArray(b3TaskContext);
 // The world struct manages all physics entities, dynamic simulation,  and asynchronous queries.
 // The world also contains efficient memory management facilities.
 typedef struct b3World {
-    b3Stack stack;
+    Stack stack;
     b3BroadPhase broadPhase;
     b3ConstraintGraph constraintGraph;
 
     // Manifold allocators have one allocator for each manifold count.
-    b3BlockAllocator manifoldAllocators[collision.MAX_MANIFOLDS];
+    Slab manifoldAllocators[collision.MAX_MANIFOLDS];
     b3Mutex *manifoldAllocatorMutex;
 
     // The body id pool is used to allocate and recycle body ids. Body ids
     // provide a stable identifier for users, but incur caches misses when used
     // to access body data. Aligns with b3Body.
-    b3IdPool bodyIdPool;
+    IdPool bodyIdPool;
 
     // This is a sparse array that maps body ids to the body data
     // stored in solver sets. As sims move within a set or across set.
@@ -145,7 +150,7 @@ typedef struct b3World {
     b3DynamicArray_b3Body bodies;
 
     // Provides free list for solver sets.
-    b3IdPool solverSetIdPool;
+    IdPool solverSetIdPool;
 
     // Solvers sets allow body sims to be stored in contiguous arrays. The first holds static bodies. The second set
     // holds disabled bodies. The third holds awake bodies. A growable array holds the sleeping islands.
@@ -155,26 +160,26 @@ typedef struct b3World {
     b3DynamicArray_b3SolverSet sleepingSets;
 
     // Used to create stable ids for joints
-    b3IdPool jointIdPool;
+    IdPool jointIdPool;
 
     // This is a sparse array that maps joint ids to the joint data stored in the constraint graph
     // or in the solver sets.
     b3DynamicArray_b3Joint joints;
 
     // Used to create stable ids for contacts
-    b3IdPool contactIdPool;
+    IdPool contactIdPool;
 
     // This is a sparse array that maps contact ids to the contact data stored in the constraint graph
     // or in the solver sets.
     b3DynamicArray_b3Contact contacts;
 
     // Used to create stable ids for islands
-    b3IdPool islandIdPool;
+    IdPool islandIdPool;
 
     // This is a sparse array that maps island ids to the island data stored in the solver sets.
     b3DynamicArray_b3Island islands;
 
-    b3IdPool shapeIdPool;
+    IdPool shapeIdPool;
 
     // These are sparse arrays that point into the pools above
     b3DynamicArray_b3Shape shapes;
@@ -214,10 +219,10 @@ typedef struct b3World {
     b3DynamicArray_b3JointEvent jointEvents;
 
     // Used to track debug draw
-    b3BitSet debugBodySet;
-    b3BitSet debugJointSet;
-    b3BitSet debugContactSet;
-    b3BitSet debugIslandSet;
+    BitSet debugBodySet;
+    BitSet debugJointSet;
+    BitSet debugContactSet;
+    BitSet debugIslandSet;
     b3CreateDebugShapeCallback *createDebugShape;
     b3DestroyDebugShapeCallback *destroyDebugShape;
     void *userDebugShapeContext;
@@ -349,7 +354,7 @@ inline collision.Manifold *b3AllocateManifolds(b3World *world, int count) {
 
     // Need lock because this is called from the parallel narrow phase.
     b3LockMutex(world.manifoldAllocatorMutex);
-    collision.Manifold *manifolds = b3AllocateElement(world.manifoldAllocators + count - 1);
+    collision.Manifold *manifolds = (world.manifoldAllocators + count - 1).take();
     b3UnlockMutex(world.manifoldAllocatorMutex);
     memset(manifolds, 0, count * sizeof(collision.Manifold));
     return manifolds;
@@ -363,7 +368,7 @@ inline void b3FreeManifolds(b3World *world, collision.Manifold *manifolds, int c
     B3_ASSERT(count <= collision.MAX_MANIFOLDS);
 
     b3LockMutex(world.manifoldAllocatorMutex);
-    b3FreeElement(world.manifoldAllocators + count - 1, manifolds);
+    (world.manifoldAllocators + count - 1).put(manifolds);
     b3UnlockMutex(world.manifoldAllocatorMutex);
 }
 
@@ -505,31 +510,31 @@ static void create_worker_contexts(b3World *world) {
     b3Array_MemZero(world.sensorTaskContexts);
 
     for (int i = 0; i < world.workerCount; ++i) {
-        world.taskContexts.data[i].arena = b3CreateArena(128 * 1024);
+        world.taskContexts.data[i].arena = frame.make(128 * 1024);
         b3Array_Reserve(world.taskContexts.data[i].sensorHits, 8);
         b3Array_Reserve(world.taskContexts.data[i].pairKeys, 64);
-        world.taskContexts.data[i].contactStateBitSet = b3CreateBitSet(1024);
-        world.taskContexts.data[i].hitEventBitSet = b3CreateBitSet(1024);
+        world.taskContexts.data[i].contactStateBitSet = bitset.make(1024);
+        world.taskContexts.data[i].hitEventBitSet = bitset.make(1024);
         world.taskContexts.data[i].hasHitEvents = false;
-        world.taskContexts.data[i].jointStateBitSet = b3CreateBitSet(1024);
-        world.taskContexts.data[i].awakeIslandBitSet = b3CreateBitSet(256);
+        world.taskContexts.data[i].jointStateBitSet = bitset.make(1024);
+        world.taskContexts.data[i].awakeIslandBitSet = bitset.make(256);
         world.taskContexts.data[i].splitIslandId = B3_NULL_INDEX;
 
-        world.sensorTaskContexts.data[i].eventBits = b3CreateBitSet(128);
+        world.sensorTaskContexts.data[i].eventBits = bitset.make(128);
     }
 }
 
 static void destroy_worker_contexts(b3World *world) {
     for (int i = 0; i < world.workerCount; ++i) {
-        b3DestroyArena(&world.taskContexts.data[i].arena);
+        world.taskContexts.data[i].arena.free();
         b3Array_Destroy(world.taskContexts.data[i].sensorHits);
         b3Array_Destroy(world.taskContexts.data[i].pairKeys);
-        b3DestroyBitSet(&world.taskContexts.data[i].contactStateBitSet);
-        b3DestroyBitSet(&world.taskContexts.data[i].hitEventBitSet);
-        b3DestroyBitSet(&world.taskContexts.data[i].jointStateBitSet);
-        b3DestroyBitSet(&world.taskContexts.data[i].awakeIslandBitSet);
+        world.taskContexts.data[i].contactStateBitSet.free();
+        world.taskContexts.data[i].hitEventBitSet.free();
+        world.taskContexts.data[i].jointStateBitSet.free();
+        world.taskContexts.data[i].awakeIslandBitSet.free();
 
-        b3DestroyBitSet(&world.sensorTaskContexts.data[i].eventBits);
+        world.sensorTaskContexts.data[i].eventBits.free();
     }
 
     b3Array_Destroy(world.taskContexts);
@@ -585,10 +590,10 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
     world.generation = revision;
     world.inUse = true;
 
-    world.stack = b3CreateStack(2048);
+    world.stack = lifo.make(2048);
 
     for (int i = 0; i < collision.MAX_MANIFOLDS; ++i) {
-        world.manifoldAllocators[i] = b3CreateBlockAllocator((i + 1) * (int)sizeof(collision.Manifold), 0);
+        world.manifoldAllocators[i] = slab.make((i + 1) * (int)sizeof(collision.Manifold), 0);
     }
     world.manifoldAllocatorMutex = b3CreateMutex();
 
@@ -596,36 +601,36 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
     b3CreateGraph(&world.constraintGraph, 16);
 
     // pools
-    world.bodyIdPool = b3CreateIdPool();
+    world.bodyIdPool = (IdPool){};
 
     int bodyCapacity = math.max(16, def.capacity.staticBodyCount + def.capacity.dynamicBodyCount);
     b3Array_Reserve(world.bodies, bodyCapacity);
     b3Array_Reserve(world.sleepingSets, 8);
 
     // add empty static, active, and disabled body sets
-    world.solverSetIdPool = b3CreateIdPool();
+    world.solverSetIdPool = (IdPool){};
     b3SolverSet set = {0};
 
     // static set
-    set.setIndex = b3AllocId(&world.solverSetIdPool);
+    set.setIndex = world.solverSetIdPool.take();
     world.fixedSets[set.setIndex] = set;
     b3Array_Reserve(b3GetSolverSet(world, b3_staticSet).bodySims, math.max(16, def.capacity.staticBodyCount));
     B3_ASSERT(b3GetSolverSet(world, b3_staticSet).setIndex == b3_staticSet);
 
     // disabled set
-    set.setIndex = b3AllocId(&world.solverSetIdPool);
+    set.setIndex = world.solverSetIdPool.take();
     world.fixedSets[set.setIndex] = set;
     B3_ASSERT(b3GetSolverSet(world, b3_disabledSet).setIndex == b3_disabledSet);
 
     // awake set
-    set.setIndex = b3AllocId(&world.solverSetIdPool);
+    set.setIndex = world.solverSetIdPool.take();
     world.fixedSets[set.setIndex] = set;
     b3Array_Reserve(b3GetSolverSet(world, b3_awakeSet).bodySims, math.max(16, def.capacity.dynamicBodyCount));
     b3Array_Reserve(b3GetSolverSet(world, b3_awakeSet).bodyStates, math.max(16, def.capacity.dynamicBodyCount));
     b3Array_Reserve(b3GetSolverSet(world, b3_awakeSet).contactIndices, math.max(16, def.capacity.contactCount));
     B3_ASSERT(b3GetSolverSet(world, b3_awakeSet).setIndex == b3_awakeSet);
 
-    world.shapeIdPool = b3CreateIdPool();
+    world.shapeIdPool = (IdPool){};
 
     int shapeCapacity = math.max(16, def.capacity.staticShapeCount + def.capacity.dynamicShapeCount);
     b3Array_Reserve(world.shapes, shapeCapacity);
@@ -636,13 +641,13 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
 
     world.names = b3CreateNameCache();
 
-    world.contactIdPool = b3CreateIdPool();
+    world.contactIdPool = (IdPool){};
     b3Array_Reserve(world.contacts, math.max(16, def.capacity.contactCount));
 
-    world.jointIdPool = b3CreateIdPool();
+    world.jointIdPool = (IdPool){};
     b3Array_Reserve(world.joints, 16);
 
-    world.islandIdPool = b3CreateIdPool();
+    world.islandIdPool = (IdPool){};
     b3Array_Reserve(world.islands, math.max(16, def.capacity.dynamicBodyCount));
 
     b3Array_Reserve(world.sensors, 4);
@@ -725,10 +730,10 @@ b3WorldId b3CreateWorld(const b3WorldDef *def) {
         world.stepContext.treeSemaphore = counted.zero_bytes(sizeof(thread.Semaphore));
     }
 
-    world.debugBodySet = b3CreateBitSet(256);
-    world.debugJointSet = b3CreateBitSet(256);
-    world.debugContactSet = b3CreateBitSet(256);
-    world.debugIslandSet = b3CreateBitSet(256);
+    world.debugBodySet = bitset.make(256);
+    world.debugJointSet = bitset.make(256);
+    world.debugContactSet = bitset.make(256);
+    world.debugIslandSet = bitset.make(256);
     world.createDebugShape = def.createDebugShape;
     world.destroyDebugShape = def.destroyDebugShape;
     world.userDebugShapeContext = def.userDebugShapeContext;
@@ -763,10 +768,10 @@ void b3DestroyWorld(b3WorldId worldId) {
     counted.free_bytes(world.stepContext, sizeof(b3StepContext));
     world.stepContext = NULL;
 
-    b3DestroyBitSet(&world.debugBodySet);
-    b3DestroyBitSet(&world.debugJointSet);
-    b3DestroyBitSet(&world.debugContactSet);
-    b3DestroyBitSet(&world.debugIslandSet);
+    world.debugBodySet.free();
+    world.debugJointSet.free();
+    world.debugContactSet.free();
+    world.debugIslandSet.free();
 
     destroy_worker_contexts(world);
 
@@ -843,19 +848,19 @@ void b3DestroyWorld(b3WorldId worldId) {
     b3DestroyGraph(&world.constraintGraph);
     b3DestroyBroadPhase(&world.broadPhase);
 
-    b3DestroyIdPool(&world.bodyIdPool);
-    b3DestroyIdPool(&world.shapeIdPool);
-    b3DestroyIdPool(&world.contactIdPool);
-    b3DestroyIdPool(&world.jointIdPool);
-    b3DestroyIdPool(&world.islandIdPool);
-    b3DestroyIdPool(&world.solverSetIdPool);
+    world.bodyIdPool.free();
+    world.shapeIdPool.free();
+    world.contactIdPool.free();
+    world.jointIdPool.free();
+    world.islandIdPool.free();
+    world.solverSetIdPool.free();
 
     for (int i = 0; i < collision.MAX_MANIFOLDS; ++i) {
-        b3DestroyBlockAllocator(world.manifoldAllocators + i);
+        (world.manifoldAllocators + i).free();
     }
     b3DestroyMutex(world.manifoldAllocatorMutex);
 
-    b3DestroyStack(&world.stack);
+    world.stack.free();
 
     // Wipe world but preserve generation
     uint16_t generation = world.generation;
@@ -975,7 +980,7 @@ static void collide_task(int startIndex, int endIndex, int workerIndex, void *co
             // This contact will be destroyed
             contact.flags |= b3_simDisjoint;
             contact.flags &= ~b3_simTouchingFlag;
-            b3SetBit(&taskContext.contactStateBitSet, contactIndex);
+            taskContext.contactStateBitSet.set(contactIndex);
             continue;
         }
 
@@ -1093,10 +1098,10 @@ static void collide_task(int startIndex, int endIndex, int workerIndex, void *co
         // State changes that affect island connectivity. Also affects contact events.
         if (touching == true && wasTouching == false) {
             contact.flags |= b3_simStartedTouching;
-            b3SetBit(&taskContext.contactStateBitSet, contactIndex);
+            taskContext.contactStateBitSet.set(contactIndex);
         } else if (touching == false && wasTouching == true) {
             contact.flags |= b3_simStoppedTouching;
-            b3SetBit(&taskContext.contactStateBitSet, contactIndex);
+            taskContext.contactStateBitSet.set(contactIndex);
         }
 
         if (touching) {
@@ -1161,7 +1166,7 @@ static void begin_collide(b3StepContext *context) {
         return;
     }
 
-    int *contactIndices = (int *)b3StackAlloc(&world.stack, contactCount * sizeof(int), "contact indices");
+    int *contactIndices = (int *)world.stack.push(contactCount * sizeof(int), "contact indices");
 
     int contactIndex = 0;
     for (int i = 0; i < B3_GRAPH_COLOR_COUNT; ++i) {
@@ -1189,10 +1194,10 @@ static void begin_collide(b3StepContext *context) {
     context.awakeContactIndices = contactIndices;
 
     // Contact bit set on ids because contact pointers are unstable as they move between touching and not touching.
-    int contactIdCapacity = b3GetIdCapacity(&world.contactIdPool);
+    int contactIdCapacity = world.contactIdPool.capacity();
     for (int i = 0; i < world.workerCount; ++i) {
         b3TaskContext *taskContext = world.taskContexts.data + i;
-        b3SetBitCountAndClear(&taskContext.contactStateBitSet, contactIdCapacity);
+        taskContext.contactStateBitSet.resize(contactIdCapacity);
         taskContext.satCallCount = 0;
         taskContext.satCacheHitCount = 0;
         taskContext.recycledContactCount = 0;
@@ -1212,7 +1217,7 @@ static void end_collide(b3StepContext *context) {
         return;
     }
 
-    b3StackFree(&world.stack, context.awakeContactIndices);
+    world.stack.pop(context.awakeContactIndices);
     context.awakeContactIndices = NULL;
 
     // Serially update contact state
@@ -1221,13 +1226,13 @@ static void end_collide(b3StepContext *context) {
     int satMultiplier = context.dt > 0.0f ? 1 : 0;
 
     // Bitwise OR all contact bits
-    b3BitSet *bitSet = &world.taskContexts.data[0].contactStateBitSet;
+    BitSet *bitSet = &world.taskContexts.data[0].contactStateBitSet;
     world.satCallCount = satMultiplier * world.taskContexts.data[0].satCallCount;
     world.satCacheHitCount = satMultiplier * world.taskContexts.data[0].satCacheHitCount;
     memcpy(world.manifoldCounts, world.taskContexts.data[0].manifoldCounts, collision.MAX_MANIFOLDS * sizeof(int));
 
     for (int i = 1; i < world.workerCount; ++i) {
-        b3InPlaceUnion(bitSet, &world.taskContexts.data[i].contactStateBitSet);
+        bitSet.merge(&world.taskContexts.data[i].contactStateBitSet);
         world.satCallCount += world.taskContexts.data[i].satCallCount;
         world.satCacheHitCount += world.taskContexts.data[i].satCacheHitCount;
         for (int j = 0; j < collision.MAX_MANIFOLDS; ++j) {
@@ -1239,7 +1244,7 @@ static void end_collide(b3StepContext *context) {
     // step's demand exceeded it. Contact processing is the only consumer of
     // these arenas and is finished by this point.
     for (int i = 0; i < world.workerCount; ++i) {
-        b3ArenaSync(&world.taskContexts.data[i].arena);
+        world.taskContexts.data[i].arena.sync();
     }
 
     int endEventArrayIndex = world.endEventArrayIndex;
@@ -1248,7 +1253,7 @@ static void end_collide(b3StepContext *context) {
     uint16_t worldId = world.worldId;
 
     // Process contact state changes. Iterate over set bits
-    for (uint32_t k = 0; k < bitSet.blockCount; ++k) {
+    for (uint32_t k = 0; k < bitSet.block_count; ++k) {
         uint64_t word_bits = bitSet.bits[k];
         while (word_bits != 0) {
             uint32_t ctz = (uint32_t)bits.lsb(word_bits);
@@ -1409,7 +1414,7 @@ static void end_step(b3World *world) {
     B3_ASSERT(world.stack.allocation == 0);
 
     // Ensure stack is large enough
-    b3GrowStack(&world.stack);
+    world.stack.grow();
 
     // Swap end event array buffers
     world.endEventArrayIndex = 1 - world.endEventArrayIndex;
@@ -1594,10 +1599,10 @@ static b3TaskBatch start_step(b3World *world, b3WorldId worldId, float timeStep,
         cv.staticBodyCount = math.max(cv.staticBodyCount, staticBodyCount);
 
         // this includes kinematic bodies
-        int totalBodyCount = b3GetIdCount(&world.bodyIdPool);
+        int totalBodyCount = world.bodyIdPool.count();
         cv.dynamicBodyCount = math.max(cv.dynamicBodyCount, totalBodyCount - staticBodyCount);
 
-        int totalContactCount = b3GetIdCount(&world.contactIdPool);
+        int totalContactCount = world.contactIdPool.count();
         cv.contactCount = math.max(cv.contactCount, totalContactCount);
     }
 
@@ -1787,7 +1792,7 @@ static bool draw_query_callback(int proxyId, uint64_t userData, void *context) {
     b3Shape *shape = b3Array_Get(world.shapes, shapeId);
     B3_ASSERT(shape.id == shapeId);
 
-    b3SetBit(&world.debugBodySet, shape.bodyId);
+    world.debugBodySet.set(shape.bodyId);
 
     if (draw.drawShapes) {
         b3Body *body = b3Array_Get(world.bodies, shape.bodyId);
@@ -1921,17 +1926,17 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
         b3_colorTeal,   b3_colorKhaki,  b3_colorSalmon,    b3_colorPeachPuff, b3_colorHoneyDew, b3_colorBlack,
     };
 
-    int bodyCapacity = b3GetIdCapacity(&world.bodyIdPool);
-    b3SetBitCountAndClear(&world.debugBodySet, bodyCapacity);
+    int bodyCapacity = world.bodyIdPool.capacity();
+    world.debugBodySet.resize(bodyCapacity);
 
-    int jointCapacity = b3GetIdCapacity(&world.jointIdPool);
-    b3SetBitCountAndClear(&world.debugJointSet, jointCapacity);
+    int jointCapacity = world.jointIdPool.capacity();
+    world.debugJointSet.resize(jointCapacity);
 
-    int contactCapacity = b3GetIdCapacity(&world.contactIdPool);
-    b3SetBitCountAndClear(&world.debugContactSet, contactCapacity);
+    int contactCapacity = world.contactIdPool.capacity();
+    world.debugContactSet.resize(contactCapacity);
 
-    int islandCapacity = b3GetIdCapacity(&world.islandIdPool);
-    b3SetBitCountAndClear(&world.debugIslandSet, islandCapacity);
+    int islandCapacity = world.islandIdPool.capacity();
+    world.debugIslandSet.resize(islandCapacity);
 
     struct DrawContext drawContext = { world, draw };
 
@@ -1939,7 +1944,7 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
         bvh.query(world.broadPhase.trees + i, draw.drawingBounds, maskBits, false, draw_query_callback, &drawContext);
     }
 
-    uint32_t wordCount = world.debugBodySet.blockCount;
+    uint32_t wordCount = world.debugBodySet.block_count;
     uint64_t *words = world.debugBodySet.bits;
     for (uint32_t wordIndex = 0; wordIndex < wordCount; ++wordIndex) {
         uint64_t word = words[wordIndex];
@@ -2001,9 +2006,9 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
             if (draw.drawJoints) {
                 EACH_JOINT_EDGE(world, body, joint, edgeIndex, {
                     // avoid double draw
-                    if (b3GetBit(&world.debugJointSet, joint.jointId) == false) {
+                    if (world.debugJointSet.get(joint.jointId) == false) {
                         b3DrawJoint(draw, world, joint);
-                        b3SetBit(&world.debugJointSet, joint.jointId);
+                        world.debugJointSet.set(joint.jointId);
                     }
                 })
             }
@@ -2017,7 +2022,7 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
                     }
 
                     // avoid double draw
-                    if (b3GetBit(&world.debugContactSet, contactId) == false) {
+                    if (world.debugContactSet.get(contactId) == false) {
                         b3Body *bodyA = b3Array_Get(world.bodies, contact.edges[0].bodyId);
                         b3BodySim *bodySimA = b3GetBodySim(world, bodyA);
                         b3Body *bodyB = b3Array_Get(world.bodies, contact.edges[1].bodyId);
@@ -2108,14 +2113,14 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
                             }
                         }
 
-                        b3SetBit(&world.debugContactSet, contactId);
+                        world.debugContactSet.set(contactId);
                     }
                 })
             }
 
             if (draw.drawIslands) {
                 int islandId = body.islandId;
-                if (islandId != B3_NULL_INDEX && b3GetBit(&world.debugIslandSet, islandId) == false) {
+                if (islandId != B3_NULL_INDEX && world.debugIslandSet.get(islandId) == false) {
                     b3Island *island = world.islands.data + islandId;
                     if (island.setIndex == B3_NULL_INDEX) {
                         continue;
@@ -2140,7 +2145,7 @@ void b3World_Draw(b3WorldId worldId, b3DebugDraw *draw, uint64_t maskBits) {
                         draw.DrawBoundsFcn(aabb, b3_colorOrangeRed, draw.context);
                     }
 
-                    b3SetBit(&world.debugIslandSet, islandId);
+                    world.debugIslandSet.set(islandId);
                 }
             }
 
@@ -2742,12 +2747,12 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     uint64_t total = 0;
 
     // id pools
-    int bodyIdBytes = b3GetIdBytes(&world.bodyIdPool);
-    int solverSetIdBytes = b3GetIdBytes(&world.solverSetIdPool);
-    int jointIdBytes = b3GetIdBytes(&world.jointIdPool);
-    int contactIdBytes = b3GetIdBytes(&world.contactIdPool);
-    int islandIdBytes = b3GetIdBytes(&world.islandIdPool);
-    int shapeIdBytes = b3GetIdBytes(&world.shapeIdPool);
+    int bodyIdBytes = world.bodyIdPool.bytes();
+    int solverSetIdBytes = world.solverSetIdPool.bytes();
+    int jointIdBytes = world.jointIdPool.bytes();
+    int contactIdBytes = world.contactIdPool.bytes();
+    int islandIdBytes = world.islandIdPool.bytes();
+    int shapeIdBytes = world.shapeIdPool.bytes();
     total += (uint64_t)bodyIdBytes + solverSetIdBytes + jointIdBytes + contactIdBytes + islandIdBytes + shapeIdBytes;
 
     if (log) {
@@ -2848,9 +2853,8 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     // Manifold block allocators, one per manifold point count
     int manifoldBlockBytes = 0;
     for (int i = 0; i < collision.MAX_MANIFOLDS; ++i) {
-        b3BlockAllocator *allocator = world.manifoldAllocators + i;
-        manifoldBlockBytes += b3Array_ByteCount(allocator.blocks);
-        manifoldBlockBytes += allocator.blocks.count * B3_BLOCK_SIZE * allocator.elementSize;
+        Slab *allocator = world.manifoldAllocators + i;
+        manifoldBlockBytes += allocator.bytes();
     }
     total += (uint64_t)manifoldBlockBytes;
 
@@ -2901,7 +2905,7 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
     int graphJointSimBytes = 0;
     for (int i = 0; i < B3_GRAPH_COLOR_COUNT; ++i) {
         b3GraphColor *cv = world.constraintGraph.colors + i;
-        bodyBitSetBytes += b3GetBitSetBytes(&cv.bodySet);
+        bodyBitSetBytes += cv.bodySet.bytes();
         graphContactBytes += b3Array_ByteCount(cv.convexContacts) + b3Array_ByteCount(cv.contacts);
         graphJointSimBytes += b3Array_ByteCount(cv.jointSims);
     }
@@ -2920,16 +2924,16 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
         b3TaskContext *taskContext = world.taskContexts.data + i;
         taskContextBytes += b3Array_ByteCount(taskContext.sensorHits);
         taskContextBytes += b3Array_ByteCount(taskContext.pairKeys);
-        taskContextBytes += b3GetBitSetBytes(&taskContext.contactStateBitSet);
-        taskContextBytes += b3GetBitSetBytes(&taskContext.jointStateBitSet);
-        taskContextBytes += b3GetBitSetBytes(&taskContext.hitEventBitSet);
-        taskContextBytes += b3GetBitSetBytes(&taskContext.awakeIslandBitSet);
+        taskContextBytes += taskContext.contactStateBitSet.bytes();
+        taskContextBytes += taskContext.jointStateBitSet.bytes();
+        taskContextBytes += taskContext.hitEventBitSet.bytes();
+        taskContextBytes += taskContext.awakeIslandBitSet.bytes();
     }
 
     int sensorTaskContextBytes = b3Array_ByteCount(world.sensorTaskContexts);
     for (int i = 0; i < world.sensorTaskContexts.count; ++i) {
         b3SensorTaskContext *taskContext = world.sensorTaskContexts.data + i;
-        sensorTaskContextBytes += b3GetBitSetBytes(&taskContext.eventBits);
+        sensorTaskContextBytes += taskContext.eventBits.bytes();
     }
     total += (uint64_t)taskContextBytes + sensorTaskContextBytes;
 
@@ -2958,10 +2962,10 @@ static uint64_t get_world_byte_count(b3World *world, bool log) {
 
     // Debug draw bit sets
     int debugBytes = 0;
-    debugBytes += b3GetBitSetBytes(&world.debugBodySet);
-    debugBytes += b3GetBitSetBytes(&world.debugJointSet);
-    debugBytes += b3GetBitSetBytes(&world.debugContactSet);
-    debugBytes += b3GetBitSetBytes(&world.debugIslandSet);
+    debugBytes += world.debugBodySet.bytes();
+    debugBytes += world.debugJointSet.bytes();
+    debugBytes += world.debugContactSet.bytes();
+    debugBytes += world.debugIslandSet.bytes();
     total += debugBytes;
 
     if (log) {
@@ -2995,11 +2999,11 @@ b3Counters b3World_GetCounters(b3WorldId worldId) {
     }
 
     b3Counters s = {0};
-    s.bodyCount = b3GetIdCount(&world.bodyIdPool);
-    s.shapeCount = b3GetIdCount(&world.shapeIdPool);
-    s.contactCount = b3GetIdCount(&world.contactIdPool);
-    s.jointCount = b3GetIdCount(&world.jointIdPool);
-    s.islandCount = b3GetIdCount(&world.islandIdPool);
+    s.bodyCount = world.bodyIdPool.count();
+    s.shapeCount = world.shapeIdPool.count();
+    s.contactCount = world.contactIdPool.count();
+    s.jointCount = world.jointIdPool.count();
+    s.islandCount = world.islandIdPool.count();
 
     bvh.Tree *staticTree = world.broadPhase.trees + b3_staticBody;
     s.staticTreeHeight = staticTree.height();
@@ -3011,7 +3015,7 @@ b3Counters b3World_GetCounters(b3WorldId worldId) {
     s.satCallCount = world.satCallCount;
     s.satCacheHitCount = world.satCacheHitCount;
     memcpy(s.manifoldCounts, world.manifoldCounts, collision.MAX_MANIFOLDS * sizeof(int));
-    s.stackUsed = world.stack.maxAllocation;
+    s.stackUsed = world.stack.max_allocation;
     s.byte_count = (int64_t)get_world_byte_count(world, false);
     s.taskCount = world.stepContext.taskCount;
     s.enqueueCount = world.stepContext.enqueueCount;
@@ -3039,7 +3043,7 @@ b3Counters b3World_GetCounters(b3WorldId worldId) {
         s.push_back_iterations = math.max(s.push_back_iterations, world.taskContexts.data[i].push_back_iterations);
         s.root_iterations = math.max(s.root_iterations, world.taskContexts.data[i].root_iterations);
 
-        int peak = world.taskContexts.data[i].arena.shared->peakDemand;
+        int peak = world.taskContexts.data[i].arena.peak();
         if (peak > s.arenaCapacity) {
             s.arenaCapacity = peak;
         }
@@ -3961,7 +3965,7 @@ void b3ValidateConnectivity(b3World *world) {
     for (int bodyIndex = 0; bodyIndex < bodyCapacity; ++bodyIndex) {
         b3Body *body = bodies + bodyIndex;
         if (body.id == B3_NULL_INDEX) {
-            b3ValidateFreeId(&world.bodyIdPool, bodyIndex);
+            B3_VALIDATE(world.bodyIdPool.is_free(bodyIndex));
             continue;
         }
 
@@ -4007,11 +4011,11 @@ void b3ValidateConnectivity(b3World *world) {
 
 // Validates solver sets, but not island connectivity
 void b3ValidateSolverSets(b3World *world) {
-    B3_ASSERT(b3GetIdCapacity(&world.bodyIdPool) == world.bodies.count);
-    B3_ASSERT(b3GetIdCapacity(&world.contactIdPool) == world.contacts.count);
-    B3_ASSERT(b3GetIdCapacity(&world.jointIdPool) == world.joints.count);
-    B3_ASSERT(b3GetIdCapacity(&world.islandIdPool) == world.islands.count);
-    B3_ASSERT(b3GetIdCapacity(&world.solverSetIdPool) == b3GetSolverSetCount(world));
+    B3_ASSERT(world.bodyIdPool.capacity() == world.bodies.count);
+    B3_ASSERT(world.contactIdPool.capacity() == world.contacts.count);
+    B3_ASSERT(world.jointIdPool.capacity() == world.joints.count);
+    B3_ASSERT(world.islandIdPool.capacity() == world.islands.count);
+    B3_ASSERT(world.solverSetIdPool.capacity() == b3GetSolverSetCount(world));
 
     // Ensure the encoded body sim indices are correct.
     for (int contactIndex = 0; contactIndex < world.contacts.count; ++contactIndex) {
@@ -4184,13 +4188,13 @@ void b3ValidateSolverSets(b3World *world) {
         }
     }
 
-    int setIdCount = b3GetIdCount(&world.solverSetIdPool);
+    int setIdCount = world.solverSetIdPool.count();
     B3_ASSERT(activeSetCount == setIdCount);
 
-    int bodyIdCount = b3GetIdCount(&world.bodyIdPool);
+    int bodyIdCount = world.bodyIdPool.count();
     B3_ASSERT(totalBodyCount == bodyIdCount);
 
-    int islandIdCount = b3GetIdCount(&world.islandIdPool);
+    int islandIdCount = world.islandIdPool.count();
     B3_ASSERT(totalIslandCount == islandIdCount);
 
     // Validate constraint graph
@@ -4215,8 +4219,8 @@ void b3ValidateSolverSets(b3World *world) {
             if (colorIndex < B3_OVERFLOW_INDEX) {
                 b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
                 b3Body *bodyB = b3Array_Get(world.bodies, bodyIdB);
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdA) == (bodyA.type == b3_dynamicBody));
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdB) == (bodyB.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdA) == (bodyA.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdB) == (bodyB.type == b3_dynamicBody));
 
                 bitCount += bodyA.type == b3_dynamicBody ? 1 : 0;
                 bitCount += bodyB.type == b3_dynamicBody ? 1 : 0;
@@ -4239,8 +4243,8 @@ void b3ValidateSolverSets(b3World *world) {
             if (colorIndex < B3_OVERFLOW_INDEX) {
                 b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
                 b3Body *bodyB = b3Array_Get(world.bodies, bodyIdB);
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdA) == (bodyA.type == b3_dynamicBody));
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdB) == (bodyB.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdA) == (bodyA.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdB) == (bodyB.type == b3_dynamicBody));
 
                 bitCount += bodyA.type == b3_dynamicBody ? 1 : 0;
                 bitCount += bodyB.type == b3_dynamicBody ? 1 : 0;
@@ -4262,8 +4266,8 @@ void b3ValidateSolverSets(b3World *world) {
             if (colorIndex < B3_OVERFLOW_INDEX) {
                 b3Body *bodyA = b3Array_Get(world.bodies, bodyIdA);
                 b3Body *bodyB = b3Array_Get(world.bodies, bodyIdB);
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdA) == (bodyA.type == b3_dynamicBody));
-                B3_ASSERT(b3GetBit(&color.bodySet, bodyIdB) == (bodyB.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdA) == (bodyA.type == b3_dynamicBody));
+                B3_ASSERT(color.bodySet.get(bodyIdB) == (bodyB.type == b3_dynamicBody));
 
                 bitCount += bodyA.type == b3_dynamicBody ? 1 : 0;
                 bitCount += bodyB.type == b3_dynamicBody ? 1 : 0;
@@ -4271,14 +4275,14 @@ void b3ValidateSolverSets(b3World *world) {
         }
 
         // Validate the bit population for this graph color
-        B3_ASSERT(bitCount == b3CountSetBits(&color.bodySet));
+        B3_ASSERT(bitCount == color.bodySet.count());
     }
 
-    int contactIdCount = b3GetIdCount(&world.contactIdPool);
+    int contactIdCount = world.contactIdPool.count();
     B3_ASSERT(totalContactCount == contactIdCount);
     B3_ASSERT(totalContactCount == (int)world.broadPhase.pairSet.count);
 
-    int jointIdCount = b3GetIdCount(&world.jointIdPool);
+    int jointIdCount = world.jointIdPool.count();
     B3_ASSERT(totalJointCount == jointIdCount);
 
 // Validate shapes
@@ -4326,7 +4330,7 @@ void b3ValidateSolverSets(b3World *world) {
 void b3ValidateContacts(b3World *world) {
     b3ConstraintGraph *graph = &world.constraintGraph;
     int contactCount = world.contacts.count;
-    B3_ASSERT(contactCount == b3GetIdCapacity(&world.contactIdPool));
+    B3_ASSERT(contactCount == world.contactIdPool.capacity());
     int allocatedContactCount = 0;
 
     for (int contactIndex = 0; contactIndex < contactCount; ++contactIndex) {
@@ -4415,7 +4419,7 @@ void b3ValidateContacts(b3World *world) {
         }
     }
 
-    int contactIdCount = b3GetIdCount(&world.contactIdPool);
+    int contactIdCount = world.contactIdPool.count();
     B3_ASSERT(allocatedContactCount == contactIdCount);
 }
 

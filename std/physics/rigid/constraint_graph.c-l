@@ -22,6 +22,11 @@
 #import std/math
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 #include <string.h>
 
 // --- from src/constraint_graph.h: its types, inline functions and macros ---
@@ -51,7 +56,7 @@ typedef struct b3GraphColor {
     // This bitset is indexed by bodyId so this is over-sized to encompass static bodies
     // however I never traverse these bits or use the bit count for anything
     // This bitset is unused on the overflow color.
-    b3BitSet bodySet;
+    BitSet bodySet;
 
     // cache friendly arrays
     b3DynamicArray_b3JointSim jointSims;
@@ -110,23 +115,23 @@ static {
             // dynamic constraint colors can't take the ones kept for static constraints
             for (int i = 0; i < B3_DYNAMIC_COLOR_COUNT; ++i) {
                 b3GraphColor *color = &graph.colors[i];
-                if (b3GetBit(&color.bodySet, a) || b3GetBit(&color.bodySet, b)) continue;
-                b3SetBitGrow(&color.bodySet, a);
-                b3SetBitGrow(&color.bodySet, b);
+                if (color.bodySet.get(a) || color.bodySet.get(b)) continue;
+                color.bodySet.set_grow(a);
+                color.bodySet.set_grow(b);
                 return i;
             }
         } else if (ta == b3_dynamicBody) {
             for (int i = B3_OVERFLOW_INDEX - 1; i >= 1; --i) {
                 b3GraphColor *color = &graph.colors[i];
-                if (b3GetBit(&color.bodySet, a)) continue;
-                b3SetBitGrow(&color.bodySet, a);
+                if (color.bodySet.get(a)) continue;
+                color.bodySet.set_grow(a);
                 return i;
             }
         } else if (tb == b3_dynamicBody) {
             for (int i = B3_OVERFLOW_INDEX - 1; i >= 1; --i) {
                 b3GraphColor *color = &graph.colors[i];
-                if (b3GetBit(&color.bodySet, b)) continue;
-                b3SetBitGrow(&color.bodySet, b);
+                if (color.bodySet.get(b)) continue;
+                color.bodySet.set_grow(b);
                 return i;
             }
         }
@@ -148,8 +153,8 @@ void b3CreateGraph(b3ConstraintGraph *graph, int bodyCapacity) {
     // each color's bit set (not the overflow color's)
     for (int i = 0; i < B3_OVERFLOW_INDEX; ++i) {
         b3GraphColor *color = &graph.colors[i];
-        color.bodySet = b3CreateBitSet(bodyCapacity);
-        b3SetBitCountAndClear(&color.bodySet, bodyCapacity);
+        color.bodySet = bitset.make(bodyCapacity);
+        color.bodySet.resize(bodyCapacity);
     }
 }
 
@@ -157,7 +162,7 @@ void b3DestroyGraph(b3ConstraintGraph *graph) {
     for (int i = 0; i < B3_GRAPH_COLOR_COUNT; ++i) {
         b3GraphColor *color = &graph.colors[i];
         B3_ASSERT(i != B3_OVERFLOW_INDEX || color.bodySet.bits == NULL);   // (the overflow color has none)
-        b3DestroyBitSet(&color.bodySet);
+        color.bodySet.free();
         b3Array_Destroy(color.convexContacts);
         b3Array_Destroy(color.contacts);
         b3Array_Destroy(color.jointSims);
@@ -199,8 +204,8 @@ void b3RemoveContactFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colo
     b3GraphColor *color = &graph.colors[colorIndex];
     if (colorIndex != B3_OVERFLOW_INDEX) {
         // (this may clear a static body's bit: no effect)
-        b3ClearBit(&color.bodySet, bodyIdA);
-        b3ClearBit(&color.bodySet, bodyIdB);
+        color.bodySet.clear(bodyIdA);
+        color.bodySet.clear(bodyIdB);
     }
     if (meshContact || colorIndex == B3_OVERFLOW_INDEX) {
         int movedIndex = b3Array_RemoveSwap(color.contacts, localIndex);
@@ -251,8 +256,8 @@ void b3RemoveJointFromGraph(b3World *world, int bodyIdA, int bodyIdB, int colorI
     b3GraphColor *color = &graph.colors[colorIndex];
     if (colorIndex != B3_OVERFLOW_INDEX) {
         // (may clear a static body's bit: no effect)
-        b3ClearBit(&color.bodySet, bodyIdA);
-        b3ClearBit(&color.bodySet, bodyIdB);
+        color.bodySet.clear(bodyIdA);
+        color.bodySet.clear(bodyIdB);
     }
     int movedIndex = b3Array_RemoveSwap(color.jointSims, localIndex);
     if (movedIndex != B3_NULL_INDEX) {

@@ -12,6 +12,11 @@
 #import std/physics/space
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 // --- from src/shape.h: its types, inline functions and macros ---
 
@@ -270,7 +275,7 @@ static void update_shape_aabbs(b3Shape *shape, b3AABB *fatAABB, b3WorldTransform
 static b3Shape *create_shape_internal(b3World *world, b3Body *body, b3WorldTransform bodyTransform, const b3ShapeDef *def,
                                        const void *geometry, collision.ShapeType shapeType, vec.transform shapeTransform, vec.vec3 scale,
                                        bool haveShapeTransform) {
-    int shapeId = b3AllocId(&world.shapeIdPool);
+    int shapeId = world.shapeIdPool.take();
 
     if (shapeId == world.shapes.count) {
         b3Array_Push(world.shapes, (b3Shape){0});
@@ -305,7 +310,7 @@ static b3Shape *create_shape_internal(b3World *world, b3Body *body, b3WorldTrans
                 collision.HullData *baked = collision.clone_and_transform_hull((collision.HullData *)geometry, shapeTransform, scale);
                 if (baked == NULL) {
                     // This can fail to produce a valid hull in extreme cases
-                    b3FreeId(&world.shapeIdPool, shapeId);
+                    world.shapeIdPool.put(shapeId);
                     shape.id = B3_NULL_INDEX;
                     return NULL;
                 }
@@ -434,7 +439,7 @@ static b3ShapeId create_shape(b3BodyId bodyId, const b3ShapeDef *def, const void
         return (b3ShapeId){0};
     }
 
-    if (world.shapes.count == B3_MAX_SHAPES && world.shapeIdPool.freeArray.count == 0) {
+    if (world.shapes.count == B3_MAX_SHAPES && world.shapeIdPool.free_ids.len == 0) {
         B3_ASSERT(false);
         return b3_nullShapeId;
     }
@@ -669,7 +674,7 @@ static void destroy_shape_internal(b3World *world, b3Shape *shape, b3Body *body,
     b3DestroyShapeAllocations(world, shape);
 
     // Return shape to free list.
-    b3FreeId(&world.shapeIdPool, shapeId);
+    world.shapeIdPool.put(shapeId);
     shape.id = B3_NULL_INDEX;
 
     b3ValidateSolverSets(world);

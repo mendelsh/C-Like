@@ -11,6 +11,11 @@
 #import std/physics/space/bvh
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 
@@ -86,7 +91,7 @@ static uint32_t compute_layout_hash(void) {
     MIX(collision.COMPOUND_VERSION & 0xFFFFFFFFu)
     MIX(collision.COMPOUND_VERSION >> 32)
     MIX(sizeof(b3SetItem))
-    MIX(sizeof(b3IdPool))
+    MIX(sizeof(IdPool))
     MIX(sizeof(collision.SurfaceMaterial))
     MIX(sizeof(b3ContactSpec))
     MIX(sizeof(b3TriangleCache))
@@ -197,38 +202,49 @@ static bool snap_check_count(const b3SnapReader *r, int count, int memSize, int 
     while ( 0 )
 
 // Id pool: nextIndex + freeArray
-static void ser_id_pool(b3RecBuffer *buf, const b3IdPool *pool) {
-    snap_w_i32(buf, pool.nextIndex);
-    b3SerPodArray(buf, pool.freeArray);
-}
-
-static void des_id_pool(b3SnapReader *r, b3IdPool *pool) {
-    pool.nextIndex = snap_r_i32(r);
-    b3DesPodArray(r, pool.freeArray);
-}
-
-// BitSet: blockCount + raw words
-static void ser_bit_set(b3RecBuffer *buf, const b3BitSet *bs) {
-    snap_w_u32(buf, bs.blockCount);
-    if (bs.blockCount > 0) {
-        snap_w_bytes(buf, bs.bits, (int)(bs.blockCount * sizeof(uint64_t)));
+static void ser_id_pool(b3RecBuffer *buf, const IdPool *pool) {
+    snap_w_i32(buf, pool.next);
+    int count = (int)pool.free_ids.len;
+    snap_w_i32(buf, count);
+    if (count > 0) {
+        snap_w_bytes(buf, pool.free_ids.ptr, count * (int)sizeof(int));
     }
 }
 
-static void des_bit_set(b3SnapReader *r, b3BitSet *bs) {
+static void des_id_pool(b3SnapReader *r, IdPool *pool) {
+    pool.next = snap_r_i32(r);
+    int count = snap_r_i32(r);
+    if (r.ok && snap_check_count(r, count, (int)sizeof(int), (int)sizeof(int)) == false) {
+        r.ok = false;
+    }
+    if (r.ok && count > 0) {
+        pool.free_ids.resize((size_t)count);
+        snap_r_bytes(r, pool.free_ids.ptr, count * (int)sizeof(int));
+    } else if (r.ok) {
+        pool.free_ids.clear();
+    }
+}
+
+// BitSet: blockCount + raw words
+static void ser_bit_set(b3RecBuffer *buf, const BitSet *bs) {
+    snap_w_u32(buf, bs.block_count);
+    if (bs.block_count > 0) {
+        snap_w_bytes(buf, bs.bits, (int)(bs.block_count * sizeof(uint64_t)));
+    }
+}
+
+static void des_bit_set(b3SnapReader *r, BitSet *bs) {
     uint32_t blockCount = snap_r_u32(r);
     if (r.ok && snap_check_count(r, (int)blockCount, (int)sizeof(uint64_t), (int)sizeof(uint64_t)) == false) {
         r.ok = false;
     }
-    b3DestroyBitSet(bs);
+    bs.free();
     if (!r.ok) {
         return;
     }
     uint32_t blockCapacity = blockCount > 0 ? blockCount : 1;
-    bs.bits = (uint64_t *)counted.alloc_bytes(blockCapacity * sizeof(uint64_t));
-    memset(bs.bits, 0, blockCapacity * sizeof(uint64_t));
-    bs.blockCapacity = blockCapacity;
-    bs.blockCount = blockCount;
+    *bs = bitset.make(blockCapacity * 64);
+    bs.block_count = blockCount;
     if (blockCount > 0) {
         snap_r_bytes(r, bs.bits, (int)(blockCount * sizeof(uint64_t)));
     }

@@ -13,6 +13,11 @@
 #import std/time
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 // Ticks are nanoseconds (std/time's clock: only goes forward).
 uint64_t b3GetTicks(void) {

@@ -11,6 +11,11 @@
 #import std/atomic
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 #if defined( B3_COMPILER_MSVC )
 // CRTDBG requires these to be included first
 #define _CRTDBG_MAP_ALLOC
@@ -23,6 +28,14 @@
 
 #include <stdarg.h>
 #include <string.h>
+
+// std's bitset, id pool, slab (Box3D's block allocator), stack (lifo) and
+// arena (frame), on Box3D's memory (counted: the user's allocator)
+typedef [ALLOC = counted.Heap]bitset.Set BitSet;
+typedef [ALLOC = counted.Heap]ids.Pool IdPool;
+typedef [ALLOC = counted.Heap]slab.Slab Slab;
+typedef [ALLOC = counted.Heap]lifo.Stack Stack;
+typedef [ALLOC = counted.Heap]frame.Frame Frame;
 
 // (Box3D's Tracy profiling hooks: not built here)
 #define b3TracyCAlloc( ptr, size )

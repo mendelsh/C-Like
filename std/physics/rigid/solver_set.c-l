@@ -13,6 +13,11 @@
 #import c
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 #include <string.h>
 
 // --- from src/solver_set.h: its types, inline functions and macros ---
@@ -78,7 +83,7 @@ void b3DestroySolverSet(b3World *world, int setIndex) {
     b3Array_Destroy(set.contactIndices);
     b3Array_Destroy(set.jointSims);
     b3Array_Destroy(set.islandSims);
-    b3FreeId(&world.solverSetIdPool, setIndex);
+    world.solverSetIdPool.put(setIndex);
     *set = (b3SolverSet){0};
     set.setIndex = B3_NULL_INDEX;
 }
@@ -184,7 +189,7 @@ void b3TrySleepIsland(b3World *world, int islandId) {
     b3Island *island = b3Array_Get(world.islands, islandId);
     B3_ASSERT(island.setIndex == b3_awakeSet);
     if (island.constraintRemoveCount > 0 && island.bodies.count > 1) return;
-    int sleepSetId = b3AllocId(&world.solverSetIdPool);
+    int sleepSetId = world.solverSetIdPool.take();
     if (sleepSetId == b3GetSolverSetCount(world)) {
         b3SolverSet set = {0};
         set.setIndex = B3_NULL_INDEX;
@@ -284,8 +289,8 @@ void b3TrySleepIsland(b3World *world, int islandId) {
         b3GraphColor *color = &world.constraintGraph.colors[colorIndex];
         if (colorIndex != B3_OVERFLOW_INDEX) {
             // its bodies out of the color (a static body's bit: no effect)
-            b3ClearBit(&color.bodySet, contact.edges[0].bodyId);
-            b3ClearBit(&color.bodySet, contact.edges[1].bodyId);
+            color.bodySet.clear(contact.edges[0].bodyId);
+            color.bodySet.clear(contact.edges[1].bodyId);
         }
         int sleepContactIndex = sleepSet.contactIndices.count;
         b3Array_Push(sleepSet.contactIndices, contactId);
@@ -327,8 +332,8 @@ void b3TrySleepIsland(b3World *world, int islandId) {
         b3GraphColor *color = &world.constraintGraph.colors[colorIndex];
         b3JointSim *awakeJointSim = b3Array_Get(color.jointSims, localIndex);
         if (colorIndex != B3_OVERFLOW_INDEX) {
-            b3ClearBit(&color.bodySet, joint.edges[0].bodyId);
-            b3ClearBit(&color.bodySet, joint.edges[1].bodyId);
+            color.bodySet.clear(joint.edges[0].bodyId);
+            color.bodySet.clear(joint.edges[1].bodyId);
         }
         int sleepJointIndex = sleepSet.jointSims.count;
         b3JointSim *sleepJointSim = b3Array_Emplace(sleepSet.jointSims);

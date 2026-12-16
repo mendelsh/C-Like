@@ -136,3 +136,11 @@
   `p.reset()`), `b3ParallelForShared` is `thread.Blocks` (the same block sizes; its loop
   `b.work(worker)`), `b3Semaphore` is `thread.Semaphore`. `scheduler.c-l` is gone; `timer.c-l`
   keeps the clock and `b3Mutex`.
+- The bitset, id pool, block allocator, stack and arena (step 262) are std's: `b3BitSet` is
+  `bitset.Set`, `b3IdPool` `ids.Pool`, `b3BlockAllocator` `slab.Slab`, `b3Stack` `lifo.Stack`,
+  `b3Arena` `frame.Frame`, each on Box3D's memory (rigid's `BitSet`, `IdPool`, `Slab`, `Stack`,
+  `Frame`: `[ALLOC = counted.Heap]`). Calls are receivers: `b3SetBit(&s, i)` is `s.set(i)`,
+  `b3SetBitCountAndClear` `resize`, `b3InPlaceUnion` `merge`, `b3AllocId` / `b3FreeId` `take` /
+  `put`, `b3AllocateElement` / `b3FreeElement` `take` / `put`, `b3StackAlloc` / `b3StackFree`
+  `push` / `pop`, `b3Bump` `bump`, `b3ArenaSync` `sync`. `arena_allocator.c-l`,
+  `block_allocator.c-l`, `id_pool.c-l` and `bitset.c-l` are gone.

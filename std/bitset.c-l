@@ -1,0 +1,148 @@
+// std/bitset: a set of small numbers as bits (one bit a number, 64 a
+// word), quick to set, test, merge and count. Box3D's bitset (Erin Catto,
+// MIT: std/physics/rigid/LICENSE).
+//
+//     #import std/bitset
+//
+//     bitset.Set s = bitset.make(1000);   // room for 0 .. 999 (count 0)
+//     defer s.free();
+//     s.resize(1000);                     // 0 .. 999 in it, all clear
+//     s.set(42);
+//     s.get(42)                           // true
+//     s.clear(42);
+//     s.set_grow(5000);                   // grows to hold 5000 first
+//     s.merge(&other);                    // s |= other (the same size)
+//     s.count()                           // how many are set
+//     s.bytes()                           // its memory
+//
+// set needs i < s.size(); get and clear take any i (past the end: false,
+// nothing). Its memory comes from ALLOC (std/heap's by default), e.g.
+// [ALLOC = arena.Arena]bitset.Set s = bitset.make(1000, &a);
+#module bitset
+
+#generic ALLOC = heap.Heap
+
+#import std/mem
+#import std/heap
+#import std/bits
+#include <assert.h>
+
+struct Set {
+    uint64_t *bits;
+    uint32_t block_capacity;       // words of memory
+    uint32_t block_count;          // words in use
+    ALLOC *alloc;                  // (std/heap's, or one with no state: NULL)
+};
+
+static {
+
+    // words for n bits
+    inline uint32_t words(uint32_t n) {
+        return (n + 63) / 64;
+    }
+
+    // n zeroed words (none: NULL)
+    uint64_t *new_words(ALLOC *a, uint32_t n) {
+        uint64_t *w = a.alloc(n * sizeof(uint64_t));
+        if (w) mem.set_bytes(w, 0, n * sizeof(uint64_t));
+        return w;
+    }
+
+    void free_words(ALLOC *a, uint64_t *w, uint32_t n) {
+        if (w) a.free(w, n * sizeof(uint64_t));
+    }
+
+}
+
+/// Room for bit_capacity bits; none in it yet (size 0). Its memory from
+/// a (an allocator with no state, like the heap: NULL is fine).
+Set make(uint32_t bit_capacity, ALLOC *a = NULL) {
+    Set s = {};
+    s.alloc = a;
+    s.block_capacity = words(bit_capacity);
+    s.block_count = 0;
+    s.bits = new_words(a, s.block_capacity);
+    return s;
+}
+
+void free(Set *s) {
+    ALLOC *a = s.alloc;
+    free_words(a, s.bits, s.block_capacity);
+    *s = (Set){};
+    s.alloc = a;
+}
+
+/// How many bits are in it (a multiple of 64).
+inline uint32_t size(const Set *s) {
+    return s.block_count * 64;
+}
+
+/// bit_count bits in it, all clear (more memory, half again, if needed).
+void resize(Set *s, uint32_t bit_count) {
+    uint32_t n = words(bit_count);
+    if (s.block_capacity < n) {
+        free(s);
+        *s = make(bit_count + (bit_count >> 1), s.alloc);
+    }
+    s.block_count = n;
+    mem.set_bytes(s.bits, 0, s.block_count * sizeof(uint64_t));
+}
+
+/// block_count words in it (more than now); the new ones clear.
+void grow(Set *s, uint32_t block_count) {
+    assert(block_count > s.block_count);
+    if (block_count > s.block_capacity) {
+        uint32_t old = s.block_capacity;
+        s.block_capacity = block_count + block_count / 2;
+        uint64_t *bigger = new_words(s.alloc, s.block_capacity);
+        assert(s.bits != NULL);
+        mem.copy_bytes(bigger, s.bits, old * sizeof(uint64_t));
+        free_words(s.alloc, s.bits, old);
+        s.bits = bigger;
+    }
+    s.block_count = block_count;
+}
+
+inline void set(Set *s, uint32_t i) {
+    uint32_t w = i / 64;
+    assert(w < s.block_count);
+    s.bits[w] |= (uint64_t)1 << i % 64;
+}
+
+/// set, growing it first when i is past the end.
+inline void set_grow(Set *s, uint32_t i) {
+    uint32_t w = i / 64;
+    if (w >= s.block_count) grow(s, w + 1);
+    s.bits[w] |= (uint64_t)1 << i % 64;
+}
+
+inline void clear(Set *s, uint32_t i) {
+    uint32_t w = i / 64;
+    if (w >= s.block_count) return;
+    s.bits[w] &= ~((uint64_t)1 << i % 64);
+}
+
+inline bool get(const Set *s, uint32_t i) {
+    uint32_t w = i / 64;
+    if (w >= s.block_count) return false;
+    return (s.bits[w] & ((uint64_t)1 << i % 64)) != 0;
+}
+
+/// s |= other (the same size).
+void merge(Set *restrict s, const Set *restrict other) {
+    assert(s.block_count == other.block_count);
+    uint32_t n = s.block_count;
+    for (uint32_t i = 0; i < n; ++i) s.bits[i] |= other.bits[i];
+}
+
+/// How many bits are set.
+int count(const Set *s) {
+    int n = 0;
+    for (uint32_t i = 0; i < s.block_count; ++i) n += bits.count(s.bits[i]);
+    return n;
+}
+
+/// Its memory in bytes.
+inline int bytes(const Set *s) {
+    return (int)(s.block_capacity * sizeof(uint64_t));
+}

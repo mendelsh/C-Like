@@ -14,6 +14,11 @@
 #import std/mem
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 #include <stdio.h>
@@ -37,7 +42,7 @@ static bool is_sorted(const int *array, int count) {
 #define B3_INITIAL_TRIANGLE_CAPACITY 512
 
 typedef struct b3TriangleQueryContext {
-    b3Arena *arena;
+    Frame *arena;
     int *indices;
     int capacity;
     int count;
@@ -48,7 +53,7 @@ static bool collect_triangle_indices_callback(vec.vec3 a, vec.vec3 b, vec.vec3 c
     b3TriangleQueryContext *triangleContext = context;
     if (triangleContext.count == triangleContext.capacity) {
         int capacity = 2 * triangleContext.capacity;
-        int *indices = b3Bump(triangleContext.arena, capacity * (int)sizeof(int));
+        int *indices = triangleContext.arena.bump(capacity * (int)sizeof(int));
         memcpy(indices, triangleContext.indices, triangleContext.count * sizeof(int));
         triangleContext.indices = indices;
         triangleContext.capacity = capacity;
@@ -60,7 +65,7 @@ static bool collect_triangle_indices_callback(vec.vec3 a, vec.vec3 b, vec.vec3 c
 }
 
 static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTransform xfA, const b3AABB *bounds,
-                            b3Arena arena) {
+                            Frame arena) {
     B3_ASSERT(shapeA.type == collision.MESH_SHAPE || shapeA.type == collision.HEIGHT_SHAPE);
 
     b3MeshContact *meshContact = &contact.meshContact;
@@ -87,7 +92,7 @@ static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTran
     // Query triangles
     b3TriangleQueryContext queryContext = {
         .arena = &arena,
-        .indices = b3Bump(&arena, B3_INITIAL_TRIANGLE_CAPACITY * (int)sizeof(int)),
+        .indices = arena.bump(B3_INITIAL_TRIANGLE_CAPACITY * (int)sizeof(int)),
         .capacity = B3_INITIAL_TRIANGLE_CAPACITY,
         .count = 0,
     };
@@ -110,7 +115,7 @@ static void refresh_cache(b3Contact *contact, const b3Shape *shapeA, b3WorldTran
     B3_VALIDATE(is_sorted(triangleIndices, triangleCount));
 
     // Create new contact cache and match with old one
-    b3ContactCache *contactCache = b3Bump(&arena, triangleCount * sizeof(b3ContactCache));
+    b3ContactCache *contactCache = arena.bump(triangleCount * sizeof(b3ContactCache));
 
     int index2 = 0;
     for (int index1 = 0; index1 < triangleCount; ++index1) {
@@ -488,13 +493,13 @@ static void keep_deepest_point(collision.Point2D *kept, int keptCount, const col
     kept[replaceIndex].original_index = deepest;
 }
 
-static int reduce_cluster(collision.LocalManifoldPoint *points, int count1, vec.vec3 normal, b3Arena arena) {
+static int reduce_cluster(collision.LocalManifoldPoint *points, int count1, vec.vec3 normal, Frame arena) {
     int targetCount = 1;
     if (count1 <= targetCount) {
         return count1;
     }
 
-    collision.Point2D *pts = b3Bump(&arena, count1 * sizeof(collision.Point2D));
+    collision.Point2D *pts = arena.bump(count1 * sizeof(collision.Point2D));
     vec.vec3 u = collision.perp(normal);
     vec.vec3 v = vec.cross(normal, u);
     vec.vec3 origin = points[0].point;
@@ -517,7 +522,7 @@ static int reduce_cluster(collision.LocalManifoldPoint *points, int count1, vec.
         count2 = cull_points(pts, keptCount, keptCount > B3_CULL_SWEEP_THRESHOLD);
     }
 #else
-    collision.Point2D *hull = b3Bump(&arena, 2 * count1 * sizeof(collision.Point2D));
+    collision.Point2D *hull = arena.bump(2 * count1 * sizeof(collision.Point2D));
     int hullCount = collision.hull2d(pts, count1, hull, 0);
     int count2 = collision.simplify_hull2d(hull, hullCount, collision.MAX_MANIFOLD_POINTS);
 #endif
@@ -1014,11 +1019,11 @@ static void collide_boundary_edge(collision.LocalManifold *manifold, const b3Sha
 static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA, const b3Shape *shapeB,
                                    vec.transform transformAtoB, b3TriangleCache *triangleCaches, int triangleCount,
                                    bool enableSpeculative, bool handleGhosts, bool isFast, int manifoldCapacity,
-                                   b3TaskContext *context, b3Arena *arena) {
+                                   b3TaskContext *context, Frame *arena) {
     *clustersOut = NULL;
 
     // Collide with triangles and build manifolds
-    collision.LocalManifold **acceptedManifolds = b3Bump(arena, triangleCount * sizeof(collision.LocalManifold *));
+    collision.LocalManifold **acceptedManifolds = arena.bump(triangleCount * sizeof(collision.LocalManifold *));
     int acceptedManifoldCount = 0;
 
     vec.mat3 relativeMatrix = vec.quat_mat3(transformAtoB.q);
@@ -1035,8 +1040,8 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     float hullSpeculativeDistance = enableSpeculative ? collision.SPECULATIVE_DISTANCE : restOffset;
     vec.vec3 hullMargin = { hullSpeculativeDistance, hullSpeculativeDistance, hullSpeculativeDistance };
 
-    int *survivorIndices = b3Bump(arena, triangleCount * sizeof(int));
-    vec.vec3 *survivorVertices = b3Bump(arena, 3 * triangleCount * sizeof(vec.vec3));
+    int *survivorIndices = arena.bump(triangleCount * sizeof(int));
+    vec.vec3 *survivorVertices = arena.bump(3 * triangleCount * sizeof(vec.vec3));
     int survivorCount = 0;
 
     const collision.MeshTriangle *meshTriangles = NULL;
@@ -1175,13 +1180,13 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     // Make room for clip points. Additional capacity for a heavy clip.
     int pointBufferCapacity = B3_MAX_POINTS_PER_TRIANGLE * survivorCount + 2 * collision.MAX_CLIP_POINTS;
 
-    collision.LocalManifoldPoint *pointBuffer = b3Bump(arena, pointBufferCapacity * sizeof(collision.LocalManifoldPoint));
+    collision.LocalManifoldPoint *pointBuffer = arena.bump(pointBufferCapacity * sizeof(collision.LocalManifoldPoint));
     int totalPointCount = 0;
 
-    collision.LocalManifold *manifoldBuffer = b3Bump(arena, survivorCount * sizeof(collision.LocalManifold));
+    collision.LocalManifold *manifoldBuffer = arena.bump(survivorCount * sizeof(collision.LocalManifold));
     int manifoldCount = 0;
 
-    int *survivorManifolds = b3Bump(arena, survivorCount * sizeof(int));
+    int *survivorManifolds = arena.bump(survivorCount * sizeof(int));
     memset(survivorManifolds, 0xFF, survivorCount * sizeof(int));
 
     for (int survivorIndex = 0; survivorIndex < survivorCount && totalPointCount + 3 < pointBufferCapacity;
@@ -1391,8 +1396,8 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
         return 0;
     }
 
-    b3Cluster *clusters = b3Bump(arena, acceptedManifoldCount * sizeof(b3Cluster));
-    int *clusterMemberships = b3Bump(arena, acceptedManifoldCount * sizeof(int));
+    b3Cluster *clusters = arena.bump(acceptedManifoldCount * sizeof(b3Cluster));
+    int *clusterMemberships = arena.bump(acceptedManifoldCount * sizeof(int));
 
     // Cluster tolerance is tighter than the warm starting manifold matching tolerance. These
     // serve different purposes.
@@ -1443,8 +1448,8 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     }
 
     if (clusterCount > manifoldCapacity) {
-        float *clusterSeparations = b3Bump(arena, clusterCount * sizeof(float));
-        int *clusterRemap = b3Bump(arena, clusterCount * sizeof(int));
+        float *clusterSeparations = arena.bump(clusterCount * sizeof(float));
+        int *clusterRemap = arena.bump(clusterCount * sizeof(int));
         for (int i = 0; i < clusterCount; ++i) {
             clusterSeparations[i] = FLT_MAX;
             clusterRemap[i] = B3_NULL_INDEX;
@@ -1521,7 +1526,7 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
     }
 
     // Setup clusters
-    collision.LocalManifoldPoint *clusterPoints = b3Bump(arena, clusterPointCount * sizeof(collision.LocalManifoldPoint));
+    collision.LocalManifoldPoint *clusterPoints = arena.bump(clusterPointCount * sizeof(collision.LocalManifoldPoint));
     int pointOffset = 0;
 
     for (int i = 0; i < clusterCount; ++i) {
@@ -1571,12 +1576,12 @@ static int collide_mesh_triangles(b3Cluster **clustersOut, const b3Shape *shapeA
 
 bool b3ComputeMeshManifolds(b3World *world, int workerIndex, b3Contact *contact, const b3Shape *shapeA,
                              const uint16_t *materialMap, const b3WorldTransform *transformA, const b3Shape *shapeB,
-                             const b3WorldTransform *transformB, bool isFast, const b3Arena *parentArena) {
+                             const b3WorldTransform *transformB, bool isFast, const Frame *parentArena) {
     b3WorldTransform xfA = *transformA;
     b3WorldTransform xfB = *transformB;
 
     // Local copy so the allocations are released on return
-    b3Arena arena = *parentArena;
+    Frame arena = *parentArena;
 
     B3_ASSERT(shapeA.type == collision.MESH_SHAPE || shapeA.type == collision.HEIGHT_SHAPE);
     b3TaskContext *context = b3Array_Get(world.taskContexts, workerIndex);
@@ -1783,7 +1788,7 @@ static int collide_mesh_and_shape(collision.Manifold *manifolds, int capacity, c
         .mesh = *mesh,
     };
 
-    b3Arena arena = b3CreateArena(64 * 1024);
+    Frame arena = frame.make(64 * 1024);
 
     float margin = collision.SPECULATIVE_DISTANCE;
     vec.vec3 extension = { margin, margin, margin };
@@ -1795,7 +1800,7 @@ static int collide_mesh_and_shape(collision.Manifold *manifolds, int capacity, c
 
     b3TriangleQueryContext queryContext = {
         .arena = &arena,
-        .indices = b3Bump(&arena, B3_INITIAL_TRIANGLE_CAPACITY * (int)sizeof(int)),
+        .indices = arena.bump(B3_INITIAL_TRIANGLE_CAPACITY * (int)sizeof(int)),
         .capacity = B3_INITIAL_TRIANGLE_CAPACITY,
         .count = 0,
     };
@@ -1803,7 +1808,7 @@ static int collide_mesh_and_shape(collision.Manifold *manifolds, int capacity, c
     collision.query_mesh(mesh, queryBounds, collect_triangle_indices_callback, &queryContext);
 
     int triangleCount = queryContext.count;
-    b3TriangleCache *triangleCaches = b3Bump(&arena, triangleCount * (int)sizeof(b3TriangleCache));
+    b3TriangleCache *triangleCaches = arena.bump(triangleCount * (int)sizeof(b3TriangleCache));
     for (int i = 0; i < triangleCount; ++i) {
         triangleCaches[i] = (b3TriangleCache){ .triangle_index = queryContext.indices[i] };
     }
@@ -1840,7 +1845,7 @@ static int collide_mesh_and_shape(collision.Manifold *manifolds, int capacity, c
         }
     }
 
-    b3DestroyArena(&arena);
+    arena.free();
     return count;
 }
 

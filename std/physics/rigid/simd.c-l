@@ -11,6 +11,11 @@
 #import std/simd
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 #import std/physics/space
 
 

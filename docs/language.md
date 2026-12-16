@@ -506,7 +506,9 @@ age
 
 `#generic T, ...` makes every item of the module that uses T generic.
 Inside, the module's own types need no `[T]`; outside, write
-`[int]stack.Stack`. Defaults allowed: `#generic T, SHRINK = 0`.
+`[int]stack.Stack`. Defaults allowed: `#generic T, SHRINK = 0`. When all
+have defaults, the name alone is that version (std/bitset's
+`#generic ALLOC = heap.Heap`: `bitset.Set` is `[heap.Heap]bitset.Set`).
 
 ```c
 // file: generic_module/stack.c-l

@@ -1,0 +1,18 @@
+bitset: size 128, 16 bytes
+  63 1, 64 1, 0 0, 10000 0, count 2
+  set 1000: size 1024, 192 bytes, count 3, 63 still 1
+  merged: count 4, 5 1
+  resize 64: count 0, size 64
+ids: 0 1 2; given back 0 and 1: count 1, capacity 3, 1 free 1, 2 free 0
+  then 0 1 3, count 4
+slab: 600 taken, sum 179700, 16-aligned 1, 16 apart in a block 1, out 600
+  put 7 and 300 back: the next is 300's 1, out 599
+lifo: 32-aligned 1 1 1, pushed 5376, the second 128 after the first 1, the big one outside 1
+  popped: 0, most 5376, capacity 1000
+  grown: capacity 8064
+frame: sum 1498500, index after 0
+  synced: peak 12000, capacity 18000
+  again: sum 1498500, peak 12000, capacity 18000
+counted: 1 in use
+counted: 0 after free
+arena: 1 1 1 1

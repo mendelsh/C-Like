@@ -12,6 +12,11 @@
 #import std/physics/space
 #import std/physics/collision/counted
 #import std/physics/collision
+#import std/bitset
+#import std/ids
+#import std/slab
+#import std/lifo
+#import std/frame
 
 
 
@@ -481,7 +486,7 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
         setId = b3_awakeSet;
     } else {
         // new set for a sleeping body in its own island
-        setId = b3AllocId(&world.solverSetIdPool);
+        setId = world.solverSetIdPool.take();
         if (setId == b3GetSolverSetCount(world)) {
             // Create a zero initialized solver set. All sub-arrays are also zero initialized.
             b3Array_Push(world.sleepingSets, (b3SolverSet){0});
@@ -494,7 +499,7 @@ b3BodyId b3CreateBody(b3WorldId worldId, const b3BodyDef *def) {
 
     B3_ASSERT(0 <= setId && setId < b3GetSolverSetCount(world));
 
-    int bodyId = b3AllocId(&world.bodyIdPool);
+    int bodyId = world.bodyIdPool.take();
 
     b3SolverSet *set = b3GetSolverSet(world, setId);
     b3BodySim *bodySim = b3Array_Emplace(set.bodySims);
@@ -641,7 +646,7 @@ void b3DestroyBody(b3BodyId bodyId) {
         b3DestroyShapeAllocations(world, shape);
 
         // Return shape to free list.
-        b3FreeId(&world.shapeIdPool, shape.id);
+        world.shapeIdPool.put(shape.id);
         shape.id = B3_NULL_INDEX;
     })
 
@@ -671,7 +676,7 @@ void b3DestroyBody(b3BodyId bodyId) {
     }
 
     // Free body and id (preserve body revision)
-    b3FreeId(&world.bodyIdPool, body.id);
+    world.bodyIdPool.put(body.id);
 
     body.setIndex = B3_NULL_INDEX;
     body.localIndex = B3_NULL_INDEX;
@@ -1122,8 +1127,8 @@ void b3UpdateBodyMassData(b3World *world, b3Body *body) {
 
     int shapeCount = body.shapeCount;
     collision.MassData[..] masses =
-        ((collision.MassData *)b3StackAlloc(&world.stack, shapeCount * sizeof(collision.MassData), "mass data"))[0..shapeCount];
-    defer b3StackFree(&world.stack, masses.ptr);
+        ((collision.MassData *)world.stack.push(shapeCount * sizeof(collision.MassData), "mass data"))[0..shapeCount];
+    defer world.stack.pop(masses.ptr);
 
     // Accumulate mass over all shapes.
     vec.vec3 localCenter = (vec.vec3){0, 0, 0};
