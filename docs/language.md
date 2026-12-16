@@ -536,6 +536,9 @@ age
 - T is worked out from the arguments, from where the result goes
   (`int *p = mem.alloc(10);`), or from a receiver's other parameter
   (`l.push(zero())` with `[int]list.List l`).
+  Whole numbers alone don't choose it when T has a default (or, inside
+  a #generic module, the module's T): with `#generic T = double`,
+  `point_mass(1, ...)` is the double one; `1.0f` keeps float.
 - A type parameter can be a function: `[T, Less] ...` then `Less(&a, &b)`
   in the body, `[int, by_age]sort.sort(v)` at the use (each version calls
   it directly, inlinable).

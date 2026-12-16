@@ -1,0 +1,7 @@
+pendulum at 0.5 rad: period 2.03786 s (series to a^4): yes; energy kept (1e-9): yes
+slide: 1/2 g t^2 after 1 s (4.905 m): yes
+mixed chain (12 speeds): the mass matrix symmetric: yes; ABA = its solve (1e-10): yes; RNEA of ABA's accelerations gives tau back (1e-10): yes
+double pendulum, 10 s of chaos: energy kept (1e-7 of it): yes
+tennis racket: it flips (its spin about y goes past -4.9): yes; energy kept (1e-9): yes; angular momentum kept (1e-9): yes
+top: precesses at 0.24554 rad/s (steady): yes; its tilt kept (1e-6): yes
+float: the small pendulum's period (2.00607 s, 1e-3): yes

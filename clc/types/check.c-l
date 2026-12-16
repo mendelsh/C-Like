@@ -786,6 +786,7 @@ static {
         size_t count = def.names.len;
         bool have[MAX_TYPE_PARAMS] = {}, from_number[MAX_TYPE_PARAMS] = {};
         bool loose[MAX_TYPE_PARAMS] = {};             // only from values so far
+        bool whole[MAX_TYPE_PARAMS] = {};             // from numbers: only whole ones (1, not 1.0f)
         ast.Node *source[MAX_TYPE_PARAMS] = {};
         char msg[400], xs[64], ts[64], us[64], ex[32];
         if (count > MAX_TYPE_PARAMS) return false;
@@ -900,9 +901,11 @@ static {
                     types[k] = natural;
                     have[k] = true;
                     from_number[k] = true;
+                    whole[k] = is_integer(arith_base(natural));
                     source[k] = arg;
                 } else {                             // numbers only: common type
                     types[k] = base_type(usual(arith_base(types[k]), arith_base(natural)));
+                    whole[k] = whole[k] && is_integer(arith_base(natural));
                 }
             }
         }
@@ -935,8 +938,18 @@ static {
         // the module's types for what the arguments don't say: make(n) in
         // twice() is [K, Hash]make(n)
         ast.Node *item = w.f.tree.kids[w.item];
-        if ((w.in_generic || w.ver) && def.module_generic && item.module_generic && owner == w.f &&
-            item.names.len == count) {
+        bool own = (w.in_generic || w.ver) && def.module_generic && item.module_generic && owner == w.f &&
+                   item.names.len == count;
+        // a type known only from whole numbers is the module's own there,
+        // or else its default (#generic T = double: point_mass(1, ...) is
+        // [double]point_mass; 1.0f and 1.0 keep their own types)
+        for (size_t k = 0; k < count; k++) {
+            if (have[k] && from_number[k] && whole[k] &&
+                (own || (def.type_default.len && def.type_default[k] != NO_TOKEN))) {
+                have[k] = false;
+            }
+        }
+        if (own) {
             for (size_t k = 0; k < count; k++) {
                 if (have[k] && !unknown(types[k])) continue;
                 Type *p = base_type(T_NAMED);
@@ -968,6 +981,8 @@ static {
         }
 
         for (size_t k = 0; k < count; k++) {
+            // (from whole numbers, nothing better: the numbers' type)
+            if (!have[k] && from_number[k] && types[k] && !unknown(types[k])) have[k] = true;
             // known, or a named type like T (inside a generic)
             if (have[k] && !unknown(types[k])) continue;
             str.Str tn = gt[def.names[k]].text;

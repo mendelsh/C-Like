@@ -31,6 +31,7 @@ All examples build and run (`docs/check.sh`).
 | [`simd`](#simd) | four floats at once (SSE2, NEON, plain C: the same numbers), 3D vectors in registers and four at a time |
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
+| [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
@@ -733,6 +734,52 @@ int main(void) {
 ```
 ```output
 -0.4161 -0.8323 (exact -0.4161), 1001 calls
+```
+
+## physics/articulated
+
+Bodies joined into a tree in reduced coordinates: each joint's own
+angles and positions, so joints hold exactly (nothing to drift apart).
+Featherstone's algorithms: ABA (accelerations from forces, O(n)), RNEA
+(forces from accelerations), CRBA (the mass matrix). Double by default
+(`[float]articulated.Tree` for float); stepped by std/ode (`t.step(y, dt)`:
+rk4; `t.advance(y, t0, t1, rtol)`: rk45, its error held). No contact.
+
+| | |
+|---|---|
+| `articulated.Tree t = articulated.tree(gravity);` | `t.free()` |
+| `int i = t.add(parent, type, axis, at, body)` | a link on its parent (-1: the base); types `REVOLUTE`, `PRISMATIC` (q 1, v 1), `SPHERICAL` (a quaternion: q 4, v 3), `FREE` (position and quaternion: q 7, v 6) |
+| `articulated.at(p)`, `at_turned(p, q)` | the joint's frame in the parent's |
+| `articulated.body(m, center, inertia)` | also `point_mass(m, center)`, `box_body(m, half)`, `sphere_body(m, r)` |
+| `[double]list.List y = t.state();` | positions (`t.q_count()`), then speeds (`t.v_count()`); `t.q_of(i)`, `t.v_of(i)` |
+| `t.tau[k]`, `t.damping[k]` | forces on the speeds (yours) |
+| `t.accelerations(q, qd, qdd)`, `t.inverse(q, qd, qdd, tau)`, `t.mass_matrix(q, h)` | ABA, RNEA, CRBA |
+| `t.energy(y)`, `t.momentum(y, &lin, &ang)`, `t.place(y, i)` | kept quantities; a link's frame in the world |
+
+```c
+#include <stdio.h>
+#import std/physics/articulated
+#import std/list
+
+int main(void) {
+    // a double pendulum: two 1 kg masses on 1 m arms
+    articulated.Tree t = articulated.tree({{0, -9.81, 0}});
+    defer t.free();
+    int a = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                  articulated.point_mass(1, {{0, -1, 0}}));
+    t.add(a, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, -1, 0}}),
+          articulated.point_mass(1, {{0, -1, 0}}));
+    [double]list.List y = t.state();
+    defer y.free();
+    y[0] = 2;                                // swung up high: chaos
+    double e0 = t.energy(y);
+    t.advance(y, 0, 10, 1e-11);              // 10 s, rk45
+    printf("energy kept: %s\n", t.energy(y) - e0 < 1e-7 && e0 - t.energy(y) < 1e-7 ? "yes" : "no");
+    return 0;
+}
+```
+```output
+energy kept: yes
 ```
 
 ## physics/collision

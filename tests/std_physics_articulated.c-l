@@ -1,0 +1,210 @@
+// strict
+// std/physics/articulated against answers known exactly: a pendulum's
+// period at a large swing (T0 (1 + a^2/16 + 11 a^4/3072)), a slide's
+// 1/2 g t^2, the three algorithms agreeing on a mixed chain (ABA's
+// accelerations = the mass matrix's solve of tau - RNEA's bias forces;
+// RNEA of ABA's accelerations gives tau back), a double pendulum (chaos)
+// keeping its energy, the tennis racket (a free box spun about its middle
+// axis flips, energy and angular momentum kept), a top's steady
+// precession (no nutation, at the rate the top's equations give), and the
+// float version.
+#include <stdio.h>
+#import std/physics/articulated
+#import std/list
+#import std/math
+#import std/vec
+#import std/random
+
+const double G = 9.81;
+const double PI = 3.14159265358979323846;
+
+// x solved from h x = b (n x n, Gauss with pivots)
+void solve(double *h, double *b, double *x, int n) {
+    for (int c = 0; c < n; c++) {
+        int p = c;
+        for (int r = c + 1; r < n; r++) {
+            if (math.abs(h[r * n + c]) > math.abs(h[p * n + c])) p = r;
+        }
+        for (int k = 0; k < n; k++) {
+            double t = h[c * n + k];
+            h[c * n + k] = h[p * n + k];
+            h[p * n + k] = t;
+        }
+        double t = b[c];
+        b[c] = b[p];
+        b[p] = t;
+        for (int r = c + 1; r < n; r++) {
+            double f = h[r * n + c] / h[c * n + c];
+            for (int k = c; k < n; k++) h[r * n + k] -= f * h[c * n + k];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int r = n - 1; r >= 0; r--) {
+        double s = b[r];
+        for (int k = r + 1; k < n; k++) s -= h[r * n + k] * x[k];
+        x[r] = s / h[r * n + r];
+    }
+}
+
+int main(void) {
+    // a pendulum (a point mass, 1 m) swung out 0.5 rad: its period
+    articulated.Tree t = articulated.tree({{0, -G, 0}});
+    int arm = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+                    articulated.point_mass(1, {{0, -1, 0}}));
+    [double]list.List y = t.state();
+    double a0 = 0.5;
+    y[t.q_of(arm)] = a0;
+    double e0 = t.energy(y), tm = 0, last = y[0], cross[3];
+    int found = 0;
+    double dt = 1e-3;
+    while (found < 3 && tm < 10) {
+        t.advance(y, tm, tm + dt, 1e-12);
+        tm += dt;
+        if ((y[0] < 0) != (last < 0)) cross[found++] = tm - dt * y[0] / (y[0] - last);
+        last = y[0];
+    }
+    double want = 2 * PI * math.sqrt(1 / G) * (1 + a0 * a0 / 16 + 11 * a0 * a0 * a0 * a0 / 3072);
+    printf("pendulum at 0.5 rad: period %.5f s (series to a^4): %s; energy kept (1e-9): %s\n", want,
+           math.abs(cross[2] - cross[0] - want) < 2e-4 ? "yes" : "no",
+           math.abs(t.energy(y) - e0) < 1e-9 ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // a slide: a mass on a prismatic joint along gravity, from rest
+    t = articulated.tree({{0, -G, 0}});
+    int slide = t.add(-1, articulated.PRISMATIC, {{0, -1, 0}}, articulated.at({{0, 0, 0}}),
+                      articulated.point_mass(2, {{0, 0, 0}}));
+    y = t.state();
+    for (int i = 0; i < 100; i++) t.step(y, 0.01);
+    printf("slide: 1/2 g t^2 after 1 s (4.905 m): %s\n", math.abs(y[t.q_of(slide)] - 0.5 * G) < 1e-12 ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // a mixed chain: a free base, a hinge, a slide, a ball joint, a hinge;
+    // a random state and random forces
+    t = articulated.tree({{0, -G, 0}});
+    int base = t.add(-1, articulated.FREE, {{0, 0, 0}}, articulated.at({{0, 1, 0}}),
+                     articulated.box_body(3, {{0.3, 0.2, 0.1}}));
+    int a = t.add(base, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0.3, 0, 0}}),
+                  articulated.body(1.5, {{0.2, 0.05, 0}}, articulated.box_body(1.5, {{0.2, 0.05, 0.05}}).inertia));
+    int b = t.add(a, articulated.PRISMATIC, {{1, 0, 0}}, articulated.at({{0.4, 0, 0}}), articulated.sphere_body(0.7, 0.1));
+    int c = t.add(b, articulated.SPHERICAL, {{0, 0, 0}},
+                  articulated.at_turned({{0.1, 0, 0}}, vec.quat_axis(([double]vec.vec3){{0, 1, 0}}, 0.3)),
+                  articulated.body(0.5, {{0, -0.2, 0.01}}, articulated.box_body(0.5, {{0.05, 0.2, 0.05}}).inertia));
+    t.add(c, articulated.REVOLUTE, {{1, 1, 0}}, articulated.at({{0, -0.4, 0}}), articulated.point_mass(0.2, {{0, -0.1, 0.05}}));
+    int nq = t.q_count(), nv = t.v_count();
+    y = t.state();
+    random.Rand rnd = random.seeded(5);
+    for (int i = 0; i < nq; i++) y[i] = rnd.f64() - 0.5;
+    for (int i = 0; i < nv; i++) y[nq + i] = 2 * rnd.f64() - 1;
+    t.normalize(y);
+    double tau[16], qdd[16], h[256], bias[16], rhs[16], x[16], zero[16] = {}, back[16];
+    for (int i = 0; i < nv; i++) t.tau[i] = tau[i] = 4 * rnd.f64() - 2;
+    const double q[..] = y[0..(size_t)nq];
+    const double qd[..] = y[(size_t)nq..];
+    t.accelerations(q, qd, qdd[0..(size_t)nv]);
+    t.mass_matrix(q, h[0..(size_t)(nv * nv)]);
+    t.inverse(q, qd, zero[0..(size_t)nv], bias[0..(size_t)nv]);
+    bool symmetric = true;
+    for (int r = 0; r < nv; r++) {
+        for (int k = 0; k < nv; k++) symmetric = symmetric && math.abs(h[r * nv + k] - h[k * nv + r]) < 1e-12;
+    }
+    for (int i = 0; i < nv; i++) rhs[i] = tau[i] - bias[i];
+    solve(h, rhs, x, nv);
+    double most = 0, most_back = 0;
+    for (int i = 0; i < nv; i++) most = math.max(most, math.abs(x[i] - qdd[i]));
+    t.inverse(q, qd, qdd[0..(size_t)nv], back[0..(size_t)nv]);
+    for (int i = 0; i < nv; i++) most_back = math.max(most_back, math.abs(back[i] - tau[i]));
+    printf("mixed chain (%d speeds): the mass matrix symmetric: %s; ABA = its solve (1e-10): %s; "
+           "RNEA of ABA's accelerations gives tau back (1e-10): %s\n",
+           nv, symmetric ? "yes" : "no", most < 1e-10 ? "yes" : "no", most_back < 1e-10 ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // a double pendulum swung high: chaos, its energy kept
+    t = articulated.tree({{0, -G, 0}});
+    int up = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}), articulated.point_mass(1, {{0, -1, 0}}));
+    t.add(up, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, -1, 0}}), articulated.point_mass(1, {{0, -1, 0}}));
+    y = t.state();
+    y[0] = 2.0;
+    y[1] = -1.0;
+    e0 = t.energy(y);
+    t.advance(y, 0, 10, 1e-11);
+    printf("double pendulum, 10 s of chaos: energy kept (1e-7 of it): %s\n",
+           math.abs(t.energy(y) - e0) < 1e-7 * math.abs(e0) ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // the tennis racket: a free box spun about its middle axis (y), a
+    // little off; no gravity
+    t = articulated.tree({{0, 0, 0}});
+    int r = t.add(-1, articulated.FREE, {{0, 0, 0}}, articulated.at({{0, 0, 0}}), articulated.box_body(1, {{0.3, 0.1, 0.02}}));
+    y = t.state();
+    int v = t.v_of(r);
+    y[v + 0] = 0.01;
+    y[v + 1] = 5;
+    y[v + 2] = 0.01;
+    e0 = t.energy(y);
+    [double]vec.vec3 p0, l0, p1, l1;
+    t.momentum(y, &p0, &l0);
+    double low = 5;
+    for (int i = 0; i < 1000; i++) {
+        t.advance(y, 0.01 * i, 0.01 * (i + 1), 1e-11);
+        low = math.min(low, y[v + 1]);
+    }
+    t.momentum(y, &p1, &l1);
+    printf("tennis racket: it flips (its spin about y goes past -4.9): %s; energy kept (1e-9): %s; "
+           "angular momentum kept (1e-9): %s\n", low < -4.9 ? "yes" : "no",
+           math.abs(t.energy(y) - e0) < 1e-9 * e0 ? "yes" : "no", vec.length(l1 - l0) < 1e-9 * vec.length(l0) ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // a top on its point (a ball joint), tilted 0.3 rad, spinning: started
+    // in steady precession, it precesses at that rate and keeps its tilt
+    double m = 1, l = 0.1, i1 = 0.01, i3 = 0.02, w3 = 200, tilt = 0.3, gz = G;
+    t = articulated.tree({{0, 0, -gz}});
+    [3, 3, double]vec.mat it = {};
+    it[0][0] = i1;
+    it[1][1] = i1;
+    it[2][2] = i3;
+    int top = t.add(-1, articulated.SPHERICAL, {{0, 0, 0}}, articulated.at({{0, 0, 0}}), articulated.body(m, {{0, 0, l}}, it));
+    y = t.state();
+    [double]vec.quat q0 = vec.quat_axis(([double]vec.vec3){{1, 0, 0}}, tilt);
+    for (int k = 0; k < 4; k++) y[t.q_of(top) + k] = q0[k];
+    // I1' cos(tilt) W^2 - I3 w3 W + m g l = 0: the slow root
+    double i1p = i1 + m * l * l, ct = math.cos(tilt);
+    double prec = (i3 * w3 - math.sqrt(i3 * w3 * i3 * w3 - 4 * i1p * ct * m * gz * l)) / (2 * i1p * ct);
+    // w = W z (world) + (w3 - W cos(tilt)) e3, in the top's axes
+    [double]vec.vec3 zb = vec.quat_inv_rotate(q0, ([double]vec.vec3){{0, 0, 1}});
+    [double]vec.vec3 w = zb * prec + ([double]vec.vec3){{0, 0, 1}} * (w3 - prec * ct);
+    for (int k = 0; k < 3; k++) y[t.v_of(top) + k] = w[k];
+    t.advance(y, 0, 5, 1e-12);
+    articulated.Frame f = t.place(y, top);
+    [double]vec.vec3 axis = vec.quat_rotate(f.q, ([double]vec.vec3){{0, 0, 1}});
+    double went = math.atan2(axis.x, -axis.y);       // (started at (0, -sin, cos): the y side)
+    double want_went = prec * 5;                     // (under half a turn here)
+    printf("top: precesses at %.5f rad/s (steady): %s; its tilt kept (1e-6): %s\n", prec,
+           math.abs(went - want_went) < 1e-6 ? "yes" : "no", math.abs(math.acos(axis.z) - tilt) < 1e-6 ? "yes" : "no");
+    y.free();
+    t.free();
+
+    // the float version: the small pendulum's period
+    [float]articulated.Tree tf = articulated.tree(([float]vec.vec3){{0, -9.81f, 0}});
+    tf.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at(([float]vec.vec3){{0, 0, 0}}),
+           articulated.point_mass(1.0f, {{0, -1, 0}}));
+    [float]list.List yf = tf.state();
+    yf[0] = 0.01f;
+    float tt = 0, lastf = yf[0], cf[3];
+    found = 0;
+    while (found < 3 && tt < 10) {
+        tf.step(yf, 0.001f);
+        tt += 0.001f;
+        if ((yf[0] < 0) != (lastf < 0)) cf[found++] = tt - 0.001f * yf[0] / (yf[0] - lastf);
+        lastf = yf[0];
+    }
+    printf("float: the small pendulum's period (2.00607 s, 1e-3): %s\n",
+           math.abs(cf[2] - cf[0] - 2.00607f) < 1e-3f ? "yes" : "no");
+    yf.free();
+    tf.free();
+    return 0;
+}

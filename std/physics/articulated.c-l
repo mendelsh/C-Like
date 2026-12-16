@@ -1,0 +1,779 @@
+// std/physics/articulated: bodies joined into a tree, in reduced
+// coordinates (each joint's own angles and positions, nothing to drift
+// apart): robots, mechanisms, chains, pendulums, a top on its point, a
+// body flying free. Featherstone's algorithms (Rigid Body Dynamics
+// Algorithms, 2008): the articulated-body algorithm (ABA: accelerations
+// from forces, O(n)), the recursive Newton-Euler one (RNEA: forces from
+// accelerations) and the composite-rigid-body one (CRBA: the mass
+// matrix). Stepped by std/ode (rk4; rk45 to a tolerance you give). No
+// contact (std/physics/rigid has it). T: double, or float
+// ([float]articulated.Tree).
+//
+//     #import std/physics/articulated
+//
+//     articulated.Tree t = articulated.tree({{0, -9.81, 0}});      // gravity
+//     defer t.free();
+//     // a pendulum: a 1 kg ball 1 m below a hinge about z
+//     int arm = t.add(-1, articulated.REVOLUTE, {{0, 0, 1}}, articulated.at({{0, 0, 0}}),
+//                     articulated.point_mass(1, {{0, -1, 0}}));
+//     [double]list.List y = t.state();        // q then qd, at rest (angles 0)
+//     defer y.free();
+//     y[t.q_of(arm)] = 0.1;                    // swung out 0.1 rad
+//     for (int i = 0; i < 1000; i++) t.step(y, 0.001);   // rk4, 1 ms steps
+//     t.energy(y)                               // kinetic + potential (kept)
+//
+// A tree: t.add(parent, type, axis, joint frame, body) gives the link's
+// index (parent -1: the fixed base); a link's joint is at `at` in its
+// parent's frame (the base's: the world), the link's own frame turns and
+// moves with the joint (at q = 0 it is `at`). Types (q: its numbers in
+// the state, v: its speeds):
+//     REVOLUTE    q 1, v 1   turns about axis (its frame's) by q radians
+//     PRISMATIC   q 1, v 1   slides along axis by q
+//     SPHERICAL   q 4, v 3   any turn (a unit quaternion x y z w); its
+//                            speed the angular velocity, the link's axes
+//     FREE        q 7, v 6   flies: position (parent's axes) then the
+//                            quaternion; speed: angular then linear
+//                            velocity, the link's axes (of its origin)
+// A body: mass, its center (the link's frame) and its inertia about the
+// center (the link's axes): articulated.body(m, center, inertia),
+// point_mass(m, center), box_body(m, half sizes), sphere_body(m, r).
+//
+// The state y is one array: t.q_count() positions, then t.v_count()
+// speeds (t.state(): a new one at q = 0). t.tau[k]: the force or torque
+// on speed k (yours to set; 0); t.damping[k]: tau -= damping qd.
+//     t.accelerations(q, qd, qdd)   ABA (with tau, damping, gravity)
+//     t.inverse(q, qd, qdd, tau)    RNEA: the forces for accelerations qdd
+//     t.mass_matrix(q, h)           CRBA: v x v, h[r * v + c]
+//     t.step(y, dt)                 rk4, quaternions made unit
+//     t.advance(y, time, time_to, rtol)   rk45: to time_to, its error held
+//     t.energy(y), t.momentum(y, &linear, &angular)   (world, about 0)
+//     t.place(y, i)                 link i's frame in the world
+#module articulated
+
+#generic T = double
+
+#import std/vec
+#import std/list
+#import std/math
+#import std/ode
+#include <assert.h>
+#include <string.h>
+
+enum JointType { REVOLUTE = 1, PRISMATIC = 2, SPHERICAL = 3, FREE = 4 };
+
+// A body: its mass, its center of mass (its link's frame) and its inertia
+// about that center (the link's axes).
+struct Body {
+    T mass;
+    [T]vec.vec3 center;
+    [3, 3, T]vec.mat inertia;
+};
+
+// A frame: where (a point) and how turned (a unit quaternion), in another.
+struct Frame {
+    [T]vec.vec3 p;
+    [T]vec.quat q;
+};
+
+struct Link {
+    int parent;                  // -1: the base
+    int type;
+    [T]vec.vec3 axis;            // REVOLUTE, PRISMATIC (unit)
+    Frame at;                    // the joint in the parent's frame (q = 0)
+    Body body;
+    int q, v;                    // its first position and speed in the state
+};
+
+// A spatial vector: motion (angular, linear) or force (moment, force).
+struct Sv {
+    [T]vec.vec3 a;
+    [T]vec.vec3 l;
+};
+
+// A move between frames A and B: E turns A's coordinates into B's, r is
+// B's origin in A's coordinates.
+struct Xf {
+    [3, 3, T]vec.mat e;
+    [T]vec.vec3 r;
+};
+
+// A 6 x 6 matrix (spatial inertias), rows of (angular, linear).
+struct M6 {
+    T m[6][6];
+};
+
+struct Tree {
+    [Link]list.List links;
+    [T]vec.vec3 gravity;
+    int nq, nv;
+    [T]list.List tau;            // [nv] yours: forces and torques on the speeds
+    [T]list.List damping;        // [nv] tau -= damping qd
+    // scratch (per link)
+    [Xf]list.List xup;           // parent -> link
+    [Sv]list.List vel, cor, acc, pa;
+    [M6]list.List ia;
+    [Sv]list.List u;             // [6 * link]: U's columns
+    [T]list.List dinv;           // [36 * link]
+    [T]list.List uu;             // [6 * link]: u
+    [T]list.List qd_scratch, qdd_scratch;
+    [T]ode.Work work;
+};
+
+// --- bodies and frames ---
+
+Body body(T mass, [T]vec.vec3 center, [3, 3, T]vec.mat inertia) {
+    return {mass, center, inertia};
+}
+
+// A mass at a point (no inertia of its own about it).
+Body point_mass(T mass, [T]vec.vec3 center) {
+    Body b = {};
+    b.mass = mass;
+    b.center = center;
+    return b;
+}
+
+// A solid box of half sizes h, its center at the frame's origin.
+Body box_body(T mass, [T]vec.vec3 h) {
+    Body b = {};
+    b.mass = mass;
+    T k = mass / 3;
+    b.inertia[0][0] = k * (h.y * h.y + h.z * h.z);
+    b.inertia[1][1] = k * (h.x * h.x + h.z * h.z);
+    b.inertia[2][2] = k * (h.x * h.x + h.y * h.y);
+    return b;
+}
+
+// A solid ball of radius r at the frame's origin.
+Body sphere_body(T mass, T r) {
+    Body b = {};
+    b.mass = mass;
+    T i = (T)0.4 * mass * r * r;
+    b.inertia[0][0] = i;
+    b.inertia[1][1] = i;
+    b.inertia[2][2] = i;
+    return b;
+}
+
+// A frame at p, not turned.
+Frame at([T]vec.vec3 p) {
+    return {p, {{0, 0, 0, 1}}};
+}
+
+// A frame at p, turned by q.
+Frame at_turned([T]vec.vec3 p, [T]vec.quat q) {
+    return {p, q};
+}
+
+static {
+
+    // --- spatial algebra (Featherstone's, with E and r, not 6 x 6) ---
+
+    inline [T]vec.vec3 v3(T x, T y, T z) {
+        return {{x, y, z}};
+    }
+
+    inline [3, 3, T]vec.mat ident3(void) {
+        [3, 3, T]vec.mat m = {};
+        m[0][0] = 1;
+        m[1][1] = 1;
+        m[2][2] = 1;
+        return m;
+    }
+
+    inline Sv sv([T]vec.vec3 a, [T]vec.vec3 l) {
+        return {a, l};
+    }
+
+    inline Sv sv_add(Sv x, Sv y) {
+        return {x.a + y.a, x.l + y.l};
+    }
+
+    inline Sv sv_sub(Sv x, Sv y) {
+        return {x.a - y.a, x.l - y.l};
+    }
+
+    inline Sv sv_scale(Sv x, T s) {
+        return {x.a * s, x.l * s};
+    }
+
+    inline T sv_dot(Sv x, Sv y) {
+        return (x.a @ y.a) + (x.l @ y.l);
+    }
+
+    inline T sv_at(Sv x, int k) {
+        return k < 3 ? x.a.at[k] : x.l.at[k - 3];
+    }
+
+    // motion A -> B
+    inline Sv xm(Xf x, Sv m) {
+        return {x.e @ m.a, x.e @ (m.l - vec.cross(x.r, m.a))};
+    }
+
+    // force A -> B
+    inline Sv xfo(Xf x, Sv f) {
+        return {x.e @ (f.a - vec.cross(x.r, f.l)), x.e @ f.l};
+    }
+
+    // motion B -> A
+    inline Sv xm_back(Xf x, Sv m) {
+        [3, 3, T]vec.mat et = vec.transpose(x.e);
+        [T]vec.vec3 a = et @ m.a;
+        return {a, et @ m.l + vec.cross(x.r, a)};
+    }
+
+    // force B -> A (X's transpose)
+    inline Sv xf_back(Xf x, Sv f) {
+        [3, 3, T]vec.mat et = vec.transpose(x.e);
+        [T]vec.vec3 l = et @ f.l;
+        return {et @ f.a + vec.cross(x.r, l), l};
+    }
+
+    // B -> C after A -> B: A -> C
+    inline Xf xmul(Xf bc, Xf ab) {
+        return {bc.e @ ab.e, ab.r + vec.transpose(ab.e) @ bc.r};
+    }
+
+    // v x m (motion)
+    inline Sv crm(Sv v, Sv m) {
+        return {vec.cross(v.a, m.a), vec.cross(v.a, m.l) + vec.cross(v.l, m.a)};
+    }
+
+    // v x* f (force)
+    inline Sv crf(Sv v, Sv f) {
+        return {vec.cross(v.a, f.a) + vec.cross(v.l, f.l), vec.cross(v.a, f.l)};
+    }
+
+    // a body's spatial inertia about its frame's origin
+    M6 inertia6(Body b) {
+        M6 m = {};
+        [T]vec.vec3 c = b.center;
+        // [Ic + m cx cx^T, m cx; m cx^T, m 1]   (cx: c's cross matrix)
+        T cx[3][3] = {{0, -c.z, c.y}, {c.z, 0, -c.x}, {-c.y, c.x, 0}};
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                T s = 0;
+                for (int k = 0; k < 3; k++) s += cx[i][k] * cx[j][k];
+                m.m[i][j] = b.inertia[j][i] + b.mass * s;     // (column-major mat)
+                m.m[i][j + 3] = b.mass * cx[i][j];
+                m.m[i + 3][j] = b.mass * cx[j][i];
+            }
+            m.m[i + 3][i + 3] = b.mass;
+        }
+        return m;
+    }
+
+    inline Sv m6_mul(const M6 *m, Sv s) {
+        T in[6] = {s.a.x, s.a.y, s.a.z, s.l.x, s.l.y, s.l.z}, out[6];
+        for (int i = 0; i < 6; i++) {
+            T acc = 0;
+            for (int k = 0; k < 6; k++) acc += m.m[i][k] * in[k];
+            out[i] = acc;
+        }
+        return {v3(out[0], out[1], out[2]), v3(out[3], out[4], out[5])};
+    }
+
+    // X's motion matrix [E 0; -E rx E]
+    M6 x6(Xf x) {
+        M6 m = {};
+        [T]vec.vec3 r = x.r;
+        T rx[3][3] = {{0, -r.z, r.y}, {r.z, 0, -r.x}, {-r.y, r.x, 0}};
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                T e = x.e[j][i];
+                m.m[i][j] = e;
+                m.m[i + 3][j + 3] = e;
+                T s = 0;
+                for (int k = 0; k < 3; k++) s += x.e[k][i] * rx[k][j];
+                m.m[i + 3][j] = -s;
+            }
+        }
+        return m;
+    }
+
+    // X^T A X
+    M6 congruent(Xf x, const M6 *a) {
+        M6 xm6 = x6(x), ax = {}, out = {};
+        for (int i = 0; i < 6; i++) {
+            for (int j = 0; j < 6; j++) {
+                T s = 0;
+                for (int k = 0; k < 6; k++) s += a.m[i][k] * xm6.m[k][j];
+                ax.m[i][j] = s;
+            }
+        }
+        for (int i = 0; i < 6; i++) {
+            for (int j = 0; j < 6; j++) {
+                T s = 0;
+                for (int k = 0; k < 6; k++) s += xm6.m[k][i] * ax.m[k][j];
+                out.m[i][j] = s;
+            }
+        }
+        return out;
+    }
+
+    // n x n matrix a (row-major) inverted in place (Gauss-Jordan, with
+    // pivots); false if singular
+    bool invert(T *a, int n) {
+        T b[36];
+        for (int i = 0; i < n * n; i++) b[i] = 0;
+        for (int i = 0; i < n; i++) b[i * n + i] = 1;
+        for (int c = 0; c < n; c++) {
+            int p = c;
+            for (int r = c + 1; r < n; r++) {
+                if (math.abs(a[r * n + c]) > math.abs(a[p * n + c])) p = r;
+            }
+            if (a[p * n + c] == 0) return false;
+            for (int k = 0; k < n; k++) {
+                T t = a[c * n + k];
+                a[c * n + k] = a[p * n + k];
+                a[p * n + k] = t;
+                t = b[c * n + k];
+                b[c * n + k] = b[p * n + k];
+                b[p * n + k] = t;
+            }
+            T d = 1 / a[c * n + c];
+            for (int k = 0; k < n; k++) {
+                a[c * n + k] *= d;
+                b[c * n + k] *= d;
+            }
+            for (int r = 0; r < n; r++) {
+                if (r == c) continue;
+                T f = a[r * n + c];
+                if (f == 0) continue;
+                for (int k = 0; k < n; k++) {
+                    a[r * n + k] -= f * a[c * n + k];
+                    b[r * n + k] -= f * b[c * n + k];
+                }
+            }
+        }
+        for (int i = 0; i < n * n; i++) a[i] = b[i];
+        return true;
+    }
+
+    inline int q_size(int type) {
+        return type == SPHERICAL ? 4 : type == FREE ? 7 : 1;
+    }
+
+    inline int v_size(int type) {
+        return type == SPHERICAL ? 3 : type == FREE ? 6 : 1;
+    }
+
+    // the turn of unit axis a by angle as coordinates (A -> B: B turned
+    // by angle about a)
+    [3, 3, T]vec.mat axis_turn([T]vec.vec3 a, T angle) {
+        [T]vec.quat q = vec.quat_axis(a, angle);
+        return vec.transpose(vec.quat_mat3(q));
+    }
+
+    inline [T]vec.quat quat_at(const T *q) {
+        return {{q[0], q[1], q[2], q[3]}};
+    }
+
+    // link l's joint at q: parent frame -> link frame
+    Xf joint_x(const Link *l, const T *q) {
+        Xf tree = {vec.transpose(vec.quat_mat3(l.at.q)), l.at.p};
+        Xf j = {ident3(), v3(0, 0, 0)};
+        if (l.type == REVOLUTE) {
+            j.e = axis_turn(l.axis, q[0]);
+        } else if (l.type == PRISMATIC) {
+            j.r = l.axis * q[0];
+        } else if (l.type == SPHERICAL) {
+            j.e = vec.transpose(vec.quat_mat3(quat_at(q)));
+        } else {
+            j.r = v3(q[0], q[1], q[2]);
+            j.e = vec.transpose(vec.quat_mat3(quat_at(q + 3)));
+        }
+        return xmul(j, tree);
+    }
+
+    // link l's motion subspace: its k-th column
+    Sv s_col(const Link *l, int k) {
+        [T]vec.vec3 z = v3(0, 0, 0);
+        if (l.type == REVOLUTE) return sv(l.axis, z);
+        if (l.type == PRISMATIC) return sv(z, l.axis);
+        Sv s = {z, z};
+        if (k < 3) s.a.at[k] = 1;
+        else s.l.at[k - 3] = 1;
+        return s;
+    }
+
+    void make_room(Tree *t) {
+        size_t n = t.links.len;
+        t.xup.resize(n);
+        t.vel.resize(n);
+        t.cor.resize(n);
+        t.acc.resize(n);
+        t.pa.resize(n);
+        t.ia.resize(n);
+        t.u.resize(6 * n);
+        t.dinv.resize(36 * n);
+        t.uu.resize(6 * n);
+    }
+
+}
+
+// A tree with no links yet; gravity (world: the base's frame).
+Tree tree([T]vec.vec3 gravity) {
+    Tree t = {};
+    t.gravity = gravity;
+    return t;
+}
+
+void free(Tree *t) {
+    t.links.free();
+    t.tau.free();
+    t.damping.free();
+    t.xup.free();
+    t.vel.free();
+    t.cor.free();
+    t.acc.free();
+    t.pa.free();
+    t.ia.free();
+    t.u.free();
+    t.dinv.free();
+    t.uu.free();
+    t.qd_scratch.free();
+    t.qdd_scratch.free();
+    t.work.free();
+}
+
+// A link on parent (-1: the base) by a joint of type, about or along axis
+// (its frame's), at joint (in the parent's frame), carrying body. Its
+// index.
+int add(Tree *t, int parent, int type, [T]vec.vec3 axis, Frame joint, Body b) {
+    assert(parent < (int)t.links.len);
+    Link l = {};
+    l.parent = parent;
+    l.type = type;
+    l.axis = vec.length(axis) > 0 ? vec.normalize(axis) : axis;
+    l.at = joint;
+    l.body = b;
+    l.q = t.nq;
+    l.v = t.nv;
+    t.nq += q_size(type);
+    t.nv += v_size(type);
+    t.links.push(l);
+    for (int k = 0; k < v_size(type); k++) {
+        t.tau.push(0);
+        t.damping.push(0);
+    }
+    make_room(t);
+    t.work.forget();
+    return (int)t.links.len - 1;
+}
+
+inline int q_count(const Tree *t) {
+    return t.nq;
+}
+
+inline int v_count(const Tree *t) {
+    return t.nv;
+}
+
+// Link i's first position and first speed in the state.
+inline int q_of(const Tree *t, int i) {
+    return t.links[i].q;
+}
+
+inline int v_of(const Tree *t, int i) {
+    return t.nq + t.links[i].v;
+}
+
+// A state at q = 0 (quaternions: no turn), at rest.
+[T]list.List state(const Tree *t) {
+    [T]list.List y = {};
+    y.resize((size_t)(t.nq + t.nv));
+    for (size_t i = 0; i < y.len; i++) y[i] = 0;
+    for (size_t i = 0; i < t.links.len; i++) {
+        const Link *l = &t.links[i];
+        if (l.type == SPHERICAL) y[l.q + 3] = 1;
+        if (l.type == FREE) y[l.q + 6] = 1;
+    }
+    return y;
+}
+
+// The accelerations qdd (v) at positions q and speeds qd: ABA, with tau,
+// damping and gravity.
+void accelerations(Tree *t, const T q[..], const T qd[..], T qdd[..]) {
+    size_t n = t.links.len;
+    // 1. out from the base: velocities, velocity products, bias forces
+    for (size_t i = 0; i < n; i++) {
+        const Link *l = &t.links[i];
+        Xf x = joint_x(l, q.ptr + l.q);
+        t.xup[i] = x;
+        int nd = v_size(l.type);
+        Sv vj = {};
+        for (int k = 0; k < nd; k++) vj = sv_add(vj, sv_scale(s_col(l, k), qd[l.v + k]));
+        Sv vp = l.parent >= 0 ? t.vel[l.parent] : (Sv){};
+        Sv v = sv_add(xm(x, vp), vj);
+        t.vel[i] = v;
+        t.cor[i] = crm(v, vj);
+        M6 inr = inertia6(l.body);
+        t.ia[i] = inr;
+        t.pa[i] = crf(v, m6_mul(&inr, v));
+    }
+    // 2. in to the base: articulated inertias and bias forces
+    for (size_t ii = n; ii-- > 0;) {
+        const Link *l = &t.links[ii];
+        int nd = v_size(l.type);
+        Sv *uc = &t.u[6 * ii];
+        T *dinv = &t.dinv[36 * ii];
+        T *u = &t.uu[6 * ii];
+        for (int k = 0; k < nd; k++) uc[k] = m6_mul(&t.ia[ii], s_col(l, k));
+        for (int r = 0; r < nd; r++) {
+            for (int c = 0; c < nd; c++) dinv[r * nd + c] = sv_dot(s_col(l, r), uc[c]);
+            T tau = t.tau[l.v + r] - t.damping[l.v + r] * qd[l.v + r];
+            u[r] = tau - sv_dot(s_col(l, r), t.pa[ii]);
+        }
+        bool ok = invert(dinv, nd);
+        assert(ok);
+        (void)ok;
+        if (l.parent < 0) continue;
+        // Ia = IA - U D^-1 U^T, pa = pA + Ia c + U D^-1 u
+        M6 ia = t.ia[ii];
+        T du[6];
+        for (int r = 0; r < nd; r++) {
+            du[r] = 0;
+            for (int c = 0; c < nd; c++) du[r] += dinv[r * nd + c] * u[c];
+        }
+        for (int i = 0; i < 6; i++) {
+            for (int j = 0; j < 6; j++) {
+                T s = 0;
+                for (int r = 0; r < nd; r++) {
+                    for (int c = 0; c < nd; c++) s += sv_at(uc[r], i) * dinv[r * nd + c] * sv_at(uc[c], j);
+                }
+                ia.m[i][j] -= s;
+            }
+        }
+        Sv pa = sv_add(t.pa[ii], m6_mul(&ia, t.cor[ii]));
+        for (int r = 0; r < nd; r++) pa = sv_add(pa, sv_scale(uc[r], du[r]));
+        M6 up = congruent(t.xup[ii], &ia);
+        M6 *ip = &t.ia[l.parent];
+        for (int i = 0; i < 6; i++) {
+            for (int j = 0; j < 6; j++) ip.m[i][j] += up.m[i][j];
+        }
+        t.pa[l.parent] = sv_add(t.pa[l.parent], xf_back(t.xup[ii], pa));
+    }
+    // 3. out again: accelerations (the base's: -gravity, so gravity acts)
+    Sv base = {v3(0, 0, 0), t.gravity * (T)-1};
+    for (size_t i = 0; i < n; i++) {
+        const Link *l = &t.links[i];
+        int nd = v_size(l.type);
+        Sv ap = l.parent >= 0 ? t.acc[l.parent] : base;
+        Sv a = sv_add(xm(t.xup[i], ap), t.cor[i]);
+        const Sv *uc = &t.u[6 * i];
+        const T *dinv = &t.dinv[36 * i];
+        const T *u = &t.uu[6 * i];
+        T rhs[6];
+        for (int r = 0; r < nd; r++) rhs[r] = u[r] - sv_dot(uc[r], a);
+        for (int r = 0; r < nd; r++) {
+            T s = 0;
+            for (int c = 0; c < nd; c++) s += dinv[r * nd + c] * rhs[c];
+            qdd[l.v + r] = s;
+            a = sv_add(a, sv_scale(s_col(l, r), s));
+        }
+        t.acc[i] = a;
+    }
+}
+
+// The forces and torques tau (v) that give accelerations qdd at q, qd:
+// RNEA (gravity counted; t.tau and damping not).
+void inverse(Tree *t, const T q[..], const T qd[..], const T qdd[..], T tau[..]) {
+    size_t n = t.links.len;
+    Sv base = {v3(0, 0, 0), t.gravity * (T)-1};
+    for (size_t i = 0; i < n; i++) {
+        const Link *l = &t.links[i];
+        Xf x = joint_x(l, q.ptr + l.q);
+        t.xup[i] = x;
+        int nd = v_size(l.type);
+        Sv vj = {}, aj = {};
+        for (int k = 0; k < nd; k++) {
+            vj = sv_add(vj, sv_scale(s_col(l, k), qd[l.v + k]));
+            aj = sv_add(aj, sv_scale(s_col(l, k), qdd[l.v + k]));
+        }
+        Sv vp = l.parent >= 0 ? t.vel[l.parent] : (Sv){};
+        Sv ap = l.parent >= 0 ? t.acc[l.parent] : base;
+        Sv v = sv_add(xm(x, vp), vj);
+        Sv a = sv_add(sv_add(xm(x, ap), aj), crm(v, vj));
+        t.vel[i] = v;
+        t.acc[i] = a;
+        M6 inr = inertia6(l.body);
+        t.pa[i] = sv_add(m6_mul(&inr, a), crf(v, m6_mul(&inr, v)));     // the force on it
+    }
+    for (size_t ii = n; ii-- > 0;) {
+        const Link *l = &t.links[ii];
+        for (int k = 0; k < v_size(l.type); k++) tau[l.v + k] = sv_dot(s_col(l, k), t.pa[ii]);
+        if (l.parent >= 0) t.pa[l.parent] = sv_add(t.pa[l.parent], xf_back(t.xup[ii], t.pa[ii]));
+    }
+}
+
+// The mass matrix h (v x v, row-major) at q: CRBA. Kinetic energy is
+// qd^T h qd / 2.
+void mass_matrix(Tree *t, const T q[..], T h[..]) {
+    size_t n = t.links.len;
+    int nv = t.nv;
+    for (int i = 0; i < nv * nv; i++) h[i] = 0;
+    for (size_t i = 0; i < n; i++) {
+        t.xup[i] = joint_x(&t.links[i], q.ptr + t.links[i].q);
+        t.ia[i] = inertia6(t.links[i].body);                 // composite inertias, below
+    }
+    for (size_t ii = n; ii-- > 0;) {
+        const Link *l = &t.links[ii];
+        if (l.parent >= 0) {
+            M6 up = congruent(t.xup[ii], &t.ia[ii]);
+            M6 *ip = &t.ia[l.parent];
+            for (int i = 0; i < 6; i++) {
+                for (int j = 0; j < 6; j++) ip.m[i][j] += up.m[i][j];
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        const Link *l = &t.links[i];
+        for (int k = 0; k < v_size(l.type); k++) {
+            Sv f = m6_mul(&t.ia[i], s_col(l, k));
+            for (int c = 0; c < v_size(l.type); c++) h[(l.v + c) * nv + l.v + k] = sv_dot(s_col(l, c), f);
+            // up the chain: the same force, in each ancestor's frame
+            int j = (int)i;
+            while (t.links[j].parent >= 0) {
+                f = xf_back(t.xup[j], f);
+                j = t.links[j].parent;
+                const Link *lj = &t.links[j];
+                for (int c = 0; c < v_size(lj.type); c++) {
+                    T x = sv_dot(s_col(lj, c), f);
+                    h[(lj.v + c) * nv + l.v + k] = x;
+                    h[(l.v + k) * nv + lj.v + c] = x;
+                }
+            }
+        }
+    }
+}
+
+// --- stepping (std/ode) ---
+
+// y' = f(y): positions' rates from the speeds, speeds' from ABA.
+void rates(Tree *t, T time, const T y[..], T dy[..]) {
+    (void)time;
+    const T q[..] = y[0..(size_t)t.nq];
+    const T qd[..] = y[(size_t)t.nq..];
+    T dq[..] = dy[0..(size_t)t.nq];
+    T qdd[..] = dy[(size_t)t.nq..];
+    for (size_t i = 0; i < t.links.len; i++) {
+        const Link *l = &t.links[i];
+        const T *v = qd.ptr + l.v;
+        if (l.type == REVOLUTE || l.type == PRISMATIC) {
+            dq[l.q] = v[0];
+            continue;
+        }
+        int at = l.type == FREE ? 3 : 0;
+        [T]vec.quat o = quat_at(q.ptr + l.q + at);
+        // q' = q (w, 0) / 2: w in the link's axes
+        [T]vec.quat w = {{v[0], v[1], v[2], 0}};
+        [T]vec.quat d = vec.quat_mul(o, w);
+        for (int k = 0; k < 4; k++) dq[l.q + at + k] = d.at[k] / 2;
+        if (l.type == FREE) {
+            [T]vec.vec3 p = vec.quat_rotate(o, v3(v[3], v[4], v[5]));   // the origin's speed, parent's axes
+            dq[l.q + 0] = p.x;
+            dq[l.q + 1] = p.y;
+            dq[l.q + 2] = p.z;
+        }
+    }
+    accelerations(t, q, qd, qdd);
+}
+
+// The quaternions in y made unit again (after a step).
+void normalize(const Tree *t, T y[..]) {
+    for (size_t i = 0; i < t.links.len; i++) {
+        const Link *l = &t.links[i];
+        if (l.type != SPHERICAL && l.type != FREE) continue;
+        T *p = y.ptr + l.q + (l.type == FREE ? 3 : 0);
+        [T]vec.quat o = vec.quat_normalize(quat_at(p));
+        for (int k = 0; k < 4; k++) p[k] = o.at[k];
+    }
+}
+
+// One rk4 step of dt.
+void step(Tree *t, T y[..], T dt) {
+    ode.rk4(&t.work, t, [T]rates, y, (T)0, dt);
+    normalize(t, y);
+}
+
+// From time to time_to in steps rk45 picks, each one's error under rtol
+// (relative; absolute: rtol / 1000). false if it couldn't (steps too
+// small).
+bool advance(Tree *t, T y[..], T time, T time_to, T rtol = (T)1e-9) {
+    bool ok = ode.rk45(&t.work, t, [T]rates, y, time, time_to, rtol, rtol / 1000);
+    normalize(t, y);
+    return ok;
+}
+
+// --- where things are ---
+
+// Link i's frame in the world (state y).
+Frame place(Tree *t, const T y[..], int i) {
+    // from the base out along the chain (each link's parent first)
+    int chain[64];
+    int n = 0;
+    for (int j = i; j >= 0 && n < 64; j = t.links[j].parent) chain[n++] = j;
+    [T]vec.quat q = {{0, 0, 0, 1}};
+    [T]vec.vec3 p = v3(0, 0, 0);
+    for (int k = n - 1; k >= 0; k--) {
+        const Link *l = &t.links[chain[k]];
+        Xf x = joint_x(l, y.ptr + l.q);
+        // the link's origin and turn in the parent's frame: r and E^T
+        p = p + vec.quat_rotate(q, x.r);
+        // E^T as a quaternion: through the joint parts
+        [T]vec.quat turn = l.at.q;
+        if (l.type == REVOLUTE) turn = vec.quat_mul(turn, vec.quat_axis(l.axis, y[l.q]));
+        if (l.type == SPHERICAL) turn = vec.quat_mul(turn, quat_at(y.ptr + l.q));
+        if (l.type == FREE) turn = vec.quat_mul(turn, quat_at(y.ptr + l.q + 3));
+        q = vec.quat_normalize(vec.quat_mul(q, turn));
+    }
+    return {p, q};
+}
+
+// Kinetic plus potential energy (gravity's, 0 at the world's origin).
+T energy(Tree *t, const T y[..]) {
+    T e = 0;
+    const T qd[..] = y[(size_t)t.nq..];
+    for (size_t i = 0; i < t.links.len; i++) {
+        const Link *l = &t.links[i];
+        Xf x = joint_x(l, y.ptr + l.q);
+        int nd = v_size(l.type);
+        Sv vj = {};
+        for (int k = 0; k < nd; k++) vj = sv_add(vj, sv_scale(s_col(l, k), qd[l.v + k]));
+        Sv vp = l.parent >= 0 ? t.vel[l.parent] : (Sv){};
+        Sv v = sv_add(xm(x, vp), vj);
+        t.vel[i] = v;
+        M6 inr = inertia6(l.body);
+        e += sv_dot(v, m6_mul(&inr, v)) / 2;
+        Frame f = place(t, y, (int)i);
+        [T]vec.vec3 c = f.p + vec.quat_rotate(f.q, l.body.center);
+        e -= l.body.mass * (t.gravity @ c);
+    }
+    return e;
+}
+
+// The total momentum (world axes): linear, and angular about the world's
+// origin.
+void momentum(Tree *t, const T y[..], [T]vec.vec3 *linear, [T]vec.vec3 *angular) {
+    const T qd[..] = y[(size_t)t.nq..];
+    [T]vec.vec3 lin = v3(0, 0, 0), ang = v3(0, 0, 0);
+    for (size_t i = 0; i < t.links.len; i++) {
+        const Link *l = &t.links[i];
+        Xf x = joint_x(l, y.ptr + l.q);
+        int nd = v_size(l.type);
+        Sv vj = {};
+        for (int k = 0; k < nd; k++) vj = sv_add(vj, sv_scale(s_col(l, k), qd[l.v + k]));
+        Sv vp = l.parent >= 0 ? t.vel[l.parent] : (Sv){};
+        Sv v = sv_add(xm(x, vp), vj);
+        t.vel[i] = v;
+        M6 inr = inertia6(l.body);
+        Sv h = m6_mul(&inr, v);                            // about its origin, its axes
+        Frame f = place(t, y, (int)i);
+        [T]vec.vec3 hl = vec.quat_rotate(f.q, h.l), ha = vec.quat_rotate(f.q, h.a);
+        lin = lin + hl;
+        ang = ang + ha + vec.cross(f.p, hl);
+    }
+    *linear = lin;
+    *angular = ang;
+}
