@@ -32,6 +32,7 @@ All examples build and run (`docs/check.sh`).
 | [`ode`](#ode) | stepping a system through time: motion (Euler, Verlet, Yoshida 4) and any `y' = f(t, y)` (RK4, RK45 with error control) |
 | [`physics/collision`](#physicscollision) | shapes and how they meet (Box3D's, for any solver): sphere, capsule, convex hull, mesh, height field, compound; mass, bounds, ray and shape casts, GJK distance, time of impact, contact points |
 | [`physics/articulated`](#physicsarticulated) | bodies joined in a tree, in reduced coordinates (no drift): pendulums, chains, robots, a top, a free body; Featherstone's ABA, RNEA, CRBA; double (or float), stepped by std/ode |
+| [`physics/exact`](#physicsexact) | balls and walls where each contact matters (billiards, Newton's cradle, bounces, rolling): double, hard contacts, each impact at its time, Newton's law, the exact friction cone, solved to a tolerance |
 | [`physics/particles`](#physicsparticles) | forces on point masses for your force function: N-body gravity (exact, threads), uniform gravity, drag, springs; energy and momentum |
 | [`physics/rigid`](#physicsrigid) | rigid bodies in 3D on Box3D: a `World` you step, bodies and shapes that stack, rest, roll, slide and bounce, joints, queries, events; Box3D's API in c-like names |
 | [`physics/space`](#physicsspace) | which points are near which: a grid (spatial hash) built in O(n), `near` and `pairs` within a radius; boxes, rays, and `physics/space/bvh`: a dynamic tree of boxes (query, ray and box casts) |
@@ -827,6 +828,52 @@ int main(void) {
 ```output
 mass 523.6 kg; the ray hits at x -0.50
 the box from x 2.0 to 4.0
+```
+
+## physics/exact
+
+Balls and walls (planes) where each contact matters, accurately: double
+(or float), hard contacts (no springs, no overlap), flight between
+contacts exact, each new contact at its time (the step is cut there),
+Newton's impact law (pairs one after another, the fastest-closing first:
+a row of touching balls passes a hit along), Coulomb friction with its
+exact cone (a disk, not a pyramid), resting and rolling contacts solved
+to `w.tolerance` (projected Gauss-Seidel), sliding-to-sticking at its
+time. Few bodies; std/physics/rigid is the fast one.
+
+| | |
+|---|---|
+| `exact.World w = exact.world(gravity);` | `w.free()`; `w.max_step` (1/240 s), `w.tolerance` (1e-12) |
+| `int b = w.ball(at, radius, mass)` | `w.balls[b]`: `p`, `v`, `w` (spin), `q` (turn), `restitution`, `friction` |
+| `int k = w.wall(point, normal)` | a plane (the solid side behind it): `w.walls[k].restitution`, `friction` |
+| `w.advance(to_time)`, `w.step(to_time)` | to a time; one step (cut at contacts) |
+| `w.energy()`, `w.momentum()`, `w.impacts` | |
+
+A contact takes the larger restitution and the square root of the two
+frictions' product.
+
+```c
+#include <stdio.h>
+#import std/physics/exact
+#import std/vec
+
+int main(void) {
+    // Newton's cradle: five touching balls, the first one moving
+    exact.World w = exact.world({{0, 0, 0}});
+    defer w.free();
+    for (int i = 0; i < 5; i++) {
+        int b = w.ball({{0.2 * i, 0, 0}}, 0.1, 1);
+        w.balls[b].restitution = 1;
+    }
+    w.balls[0].v = ([double]vec.vec3){{1, 0, 0}};
+    w.advance(1);
+    for (int i = 0; i < 5; i++) printf("%g ", w.balls[i].v.x);
+    printf("\n");
+    return 0;
+}
+```
+```output
+0 0 0 0 1 
 ```
 
 ## physics/particles

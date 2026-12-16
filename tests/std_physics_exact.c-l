@@ -1,0 +1,157 @@
+// strict
+// std/physics/exact against answers known exactly: a ball bouncing (its
+// impacts at t1 = sqrt(2 h / g), then 2 e^k v1 / g apart), Newton's
+// cradle (one ball in, one out; two in, two out), billiards (equal balls
+// part at a right angle, energy kept), a sliding ball starting to roll
+// (at 5/7 of its speed, at t = 2 v / (7 mu g)), a ball rolling down a
+// slope (5/7 g sin) and one sliding (g (sin - mu cos)), the exact
+// friction cone (a ball sliding with spin: its slip keeps its direction;
+// it rolls off at the velocity its angular momentum about the contact
+// gives), a ball at rest staying put.
+#include <stdio.h>
+#import std/physics/exact
+#import std/vec
+#import std/math
+
+const double G = 9.81;
+
+bool near(double got, double want, double within) {
+    return math.abs(got - want) <= within;
+}
+
+int main(void) {
+    // a bounce, e = 0.8, from 1 m (its bottom)
+    exact.World w = exact.world({{0, -G, 0}});
+    w.wall({{0, 0, 0}}, {{0, 1, 0}});
+    int b = w.ball({{0, 1.1, 0}}, 0.1, 1);
+    w.balls[b].restitution = 0.8;
+    double v1 = math.sqrt(2 * G), t1 = math.sqrt(2 / G), t2 = t1 + 2 * 0.8 * v1 / G, t3 = t2 + 2 * 0.64 * v1 / G;
+    double lands[3];
+    int k = 0;
+    double last_vy = 0;
+    while (k < 3 && w.time < 5) {
+        w.step(5);
+        double vy = w.balls[b].v.y;
+        if (last_vy < 0 && math.abs(w.balls[b].p.y - 0.1) < 1e-9) lands[k++] = w.time;
+        last_vy = vy;
+    }
+    printf("bounce: lands at %.6f, %.6f, %.6f s (1e-9): %s\n", t1, t2, t3,
+           k == 3 && near(lands[0], t1, 1e-9) && near(lands[1], t2, 1e-9) && near(lands[2], t3, 1e-9) ? "yes" : "no");
+    w.free();
+
+    // Newton's cradle: five touching balls, no gravity, e = 1
+    for (int in = 1; in <= 2; in++) {
+        w = exact.world({{0, 0, 0}});
+        int balls[5];
+        for (int i = 0; i < 5; i++) {
+            balls[i] = w.ball({{0.2 * i, 0, 0}}, 0.1, 1);
+            w.balls[balls[i]].restitution = 1;
+        }
+        for (int i = 0; i < in; i++) w.balls[balls[i]].v = ([double]vec.vec3){{1, 0, 0}};
+        w.advance(0.5);
+        bool right = true;
+        for (int i = 0; i < 5; i++) right = right && near(w.balls[balls[i]].v.x, i >= 5 - in ? 1 : 0, 1e-12);
+        printf("cradle: %d in, %d out: %s\n", in, in, right ? "yes" : "no");
+        w.free();
+    }
+
+    // billiards: a ball hits a still one off center (e = 1, no friction)
+    w = exact.world({{0, 0, 0}});
+    int cue = w.ball({{-1, 0.07, 0}}, 0.1, 1), other = w.ball({{0, 0, 0}}, 0.1, 1);
+    w.balls[cue].restitution = w.balls[other].restitution = 1;
+    w.balls[cue].v = ([double]vec.vec3){{2, 0, 0}};
+    double e0 = w.energy();
+    w.advance(1);
+    double dot = w.balls[cue].v @ w.balls[other].v;
+    printf("billiards: they part at a right angle: %s, energy kept: %s, momentum kept: %s\n",
+           near(dot, 0, 1e-12) ? "yes" : "no", near(w.energy(), e0, 1e-12) ? "yes" : "no",
+           vec.length(w.momentum() - ([double]vec.vec3){{2, 0, 0}}) < 1e-12 ? "yes" : "no");
+    w.free();
+
+    // sliding at 3 m/s, friction 0.2: rolls at 15/7 from t = 2 v / (7 mu g)
+    w = exact.world({{0, -G, 0}});
+    int floor = w.wall({{0, 0, 0}}, {{0, 1, 0}});
+    w.walls[floor].friction = 0.2;
+    b = w.ball({{0, 0.1, 0}}, 0.1, 1);
+    w.balls[b].friction = 0.2;
+    w.balls[b].v = ([double]vec.vec3){{3, 0, 0}};
+    double stuck = -1;
+    while (w.time < 2) {
+        w.step(2);
+        exact.Ball *x = &w.balls[b];
+        double slip = x.v.x + x.w.z * 0.1;             // (the contact point's speed)
+        if (stuck < 0 && math.abs(slip) < 1e-9) stuck = w.time;
+    }
+    double ts = 2 * 3 / (7 * 0.2 * G);
+    printf("slide to roll: at 15/7 m/s: %s, from %.6f s: %s, still on the floor: %s\n",
+           near(w.balls[b].v.x, 15.0 / 7, 1e-12) ? "yes" : "no", ts, near(stuck, ts, 1e-9) ? "yes" : "no",
+           near(w.balls[b].p.y, 0.1, 1e-12) ? "yes" : "no");
+    w.free();
+
+    // down a 20 degree slope from rest: friction 0.5 rolls it (5/7 g sin),
+    // 0.05 slides it (g (sin - mu cos)): how far in 1 s
+    double a20 = 20 * 3.14159265358979323846 / 180;
+    for (int kind = 0; kind < 2; kind++) {
+        double mu = kind == 0 ? 0.5 : 0.05;
+        w = exact.world({{0, -G, 0}});
+        [double]vec.vec3 n = {{math.sin(a20), math.cos(a20), 0}};
+        int slope = w.wall({{0, 0, 0}}, n);
+        w.walls[slope].friction = mu;
+        b = w.ball(n * 0.1, 0.1, 1);
+        w.balls[b].friction = mu;
+        w.advance(1);
+        double went = vec.length(w.balls[b].p - n * 0.1);
+        double want = kind == 0 ? 0.5 * 5.0 / 7 * G * math.sin(a20) : 0.5 * G * (math.sin(a20) - mu * math.cos(a20));
+        printf("slope, friction %.2f: %s %.6f m in 1 s: %s\n", mu, kind == 0 ? "rolls" : "slides", want,
+               near(went, want, 1e-9 * want) ? "yes" : "no");
+        w.free();
+    }
+
+    // the exact cone: sliding at (2, 0, 1) with spin (0, 0, 5), friction
+    // 0.3: the slip's direction kept; it rolls at r w_f x n, w_f =
+    // (2 w0 + 5 / r n x v0) / 7 (its turn's part along n kept)
+    w = exact.world({{0, -G, 0}});
+    floor = w.wall({{0, 0, 0}}, {{0, 1, 0}});
+    w.walls[floor].friction = 0.3;
+    b = w.ball({{0, 0.1, 0}}, 0.1, 1);
+    w.balls[b].friction = 0.3;
+    [double]vec.vec3 v0 = {{2, 0, 1}}, w0 = {{0, 0, 5}}, up = {{0, 1, 0}};
+    w.balls[b].v = v0;
+    w.balls[b].w = w0;
+    [double]vec.vec3 slip0 = v0 + vec.cross(w0, up * -0.1);
+    double most_turn = 0;
+    for (int i = 0; i < 400; i++) {
+        w.step(10);
+        exact.Ball *x = &w.balls[b];
+        [double]vec.vec3 s = x.v + vec.cross(x.w, up * -0.1);
+        if (vec.length(s) > 1e-6) most_turn = math.max(most_turn, vec.length(vec.cross(vec.normalize(s), vec.normalize(slip0))));
+    }
+    [double]vec.vec3 wt = (w0 * 2 + vec.cross(up, v0) * (5 / 0.1)) * (1.0 / 7);
+    wt = wt - up * (wt @ up);
+    [double]vec.vec3 vf = vec.cross(wt, up) * 0.1;
+    printf("exact cone: the slip keeps its direction (1e-9): %s; rolls at (%.4f, 0, %.4f): %s\n",
+           most_turn < 1e-9 ? "yes" : "no", vf.x, vf.z, vec.length(w.balls[b].v - vf) < 1e-12 ? "yes" : "no");
+    w.free();
+
+    // at rest on the floor: stays (10 s)
+    w = exact.world({{0, -G, 0}});
+    w.wall({{0, 0, 0}}, {{0, 1, 0}});
+    b = w.ball({{1, 0.25, 2}}, 0.25, 3);
+    w.advance(10);
+    printf("at rest: stays put: %s\n", vec.length(w.balls[b].p - ([double]vec.vec3){{1, 0.25, 2}}) == 0 &&
+           vec.length(w.balls[b].v) == 0 ? "yes" : "no");
+    w.free();
+
+    // the float version: the bounce's first landing
+    [float]exact.World wf = exact.world(([float]vec.vec3){{0, -9.81f, 0}});
+    wf.wall(([float]vec.vec3){{0, 0, 0}}, ([float]vec.vec3){{0, 1, 0}});
+    wf.ball(([float]vec.vec3){{0, 1.1f, 0}}, 0.1f, 1.0f);
+    float before = 0;
+    while (wf.impacts == 0 && wf.time < 1) {        // (an impact: at a step's start)
+        before = wf.time;
+        wf.step(1.0f);
+    }
+    printf("float: lands at %.4f s (1e-5): %s\n", t1, math.abs(before - (float)t1) < 1e-5f ? "yes" : "no");
+    wf.free();
+    return 0;
+}

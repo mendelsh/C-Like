@@ -1,0 +1,479 @@
+// std/physics/exact: rigid balls and walls where each contact matters:
+// billiards, Newton's cradle, a ball bouncing, rolling, sliding down a
+// slope. Accurate, not fast: double, hard contacts (no springs, no
+// overlap), flight between contacts exact (gravity's parabola), each
+// impact at its time (the step is cut there), Newton's impact law, and
+// Coulomb friction with its exact cone (a disk, not a pyramid): contacts
+// solved as a complementarity problem to the tolerance you give, not for
+// a fixed number of iterations. For many bodies and speed: std/physics/
+// rigid (a game's solver). T: double, or float ([float]exact.World).
+//
+//     #import std/physics/exact
+//
+//     exact.World w = exact.world({{0, -9.81, 0}});
+//     defer w.free();
+//     w.wall({{0, 0, 0}}, {{0, 1, 0}});               // the floor (a point, its normal)
+//     int b = w.ball({{0, 1, 0}}, 0.1, 1);            // at, radius, mass
+//     w.balls[b].restitution = 0.8;
+//     w.advance(2);                                    // 2 s: bounces at their times
+//     w.balls[b].p, .v, .w (spin), .q (turn)
+//
+// A ball's restitution (0: no bounce, 1: all of it) and friction; a
+// contact takes the larger restitution and the square root of the two
+// frictions' product (a wall's too). Impacts: pairs that meet are solved
+// one after another, the fastest-closing first, each by Newton's law (it
+// leaves at restitution times the speed it came in at) and its friction
+// impulse (no more than friction times the push), until none closes: a
+// row of touching balls passes a hit along (the cradle). Resting and
+// rolling contacts: each step's velocities solved so no contact closes,
+// pushes only, friction in the disk friction x push (projected
+// Gauss-Seidel until the impulses change less than w.tolerance). The
+// step (w.max_step) is cut at each new contact and where a sliding
+// contact starts to stick, so those happen at their times.
+#module exact
+
+#generic T = double
+
+#import std/vec
+#import std/list
+#import std/math
+#include <assert.h>
+
+struct Ball {
+    [T]vec.vec3 p;               // its center
+    [T]vec.vec3 v;               // velocity
+    [T]vec.vec3 w;               // angular velocity (spin), world
+    [T]vec.quat q;               // its turn
+    T radius, mass;              // mass 0: it doesn't move
+    T restitution, friction;
+};
+
+// A wall: the half-space behind a plane (point, normal: out of it).
+struct Wall {
+    [T]vec.vec3 point, normal;
+    T restitution, friction;
+};
+
+struct Contact {
+    int a, b;                    // balls; b < 0: wall -1 - b
+    [T]vec.vec3 n;               // from b to a
+    T e, mu;
+    T pn;                        // the impulse so far (this step): push
+    [T]vec.vec3 pt;              // and friction
+};
+
+struct World {
+    [Ball]list.List balls;
+    [Wall]list.List walls;
+    [T]vec.vec3 gravity;
+    T time;
+    T max_step;                  // the longest step (1 / 240 s)
+    T tolerance;                 // the solve's: impulses' change (1e-12, relative)
+    T touch;                     // a contact this close is touching (1e-9 m; float 1e-5)
+    int impacts;                 // impact impulses so far (counted)
+    [Contact]list.List contacts;
+    [Ball]list.List start;       // (scratch: the balls at a step's start)
+};
+
+World world([T]vec.vec3 gravity) {
+    World w = {};
+    w.gravity = gravity;
+    w.max_step = (T)1 / 240;
+    w.tolerance = (T)1e-12;
+    w.touch = sizeof(T) == sizeof(float) ? (T)1e-5 : (T)1e-9;
+    return w;
+}
+
+void free(World *w) {
+    w.balls.free();
+    w.walls.free();
+    w.contacts.free();
+    w.start.free();
+}
+
+// A ball at p: its index (restitution 0, friction 0; set them in
+// w.balls[i]).
+int ball(World *w, [T]vec.vec3 p, T radius, T mass) {
+    Ball b = {};
+    b.p = p;
+    b.q = ([T]vec.quat){{0, 0, 0, 1}};
+    b.radius = radius;
+    b.mass = mass;
+    w.balls.push(b);
+    return (int)w.balls.len - 1;
+}
+
+// A wall through point, normal out of it (made unit): its index.
+int wall(World *w, [T]vec.vec3 point, [T]vec.vec3 normal) {
+    Wall x = {};
+    x.point = point;
+    x.normal = vec.normalize(normal);
+    w.walls.push(x);
+    return (int)w.walls.len - 1;
+}
+
+static {
+
+    // a bisection's last bit (of the step), as fine as T is
+    #define FINE(T) (sizeof(T) == sizeof(float) ? (T)1e-6 : (T)1e-14)
+    // a speed or a slip this small is none (T's precision)
+    #define TINY(T) (sizeof(T) == sizeof(float) ? (T)1e-5 : (T)1e-9)
+
+    inline T inv_mass(const Ball *b) {
+        return b.mass > 0 ? 1 / b.mass : 0;
+    }
+
+    // about its center: 2/5 m r^2 (a solid ball)
+    inline T inv_inertia(const Ball *b) {
+        return b.mass > 0 ? 1 / ((T)0.4 * b.mass * b.radius * b.radius) : 0;
+    }
+
+    // how far apart contact c's two are (0: touching; < 0: into each other)
+    T gap(const World *w, int a, int b, [T]vec.vec3 *n) {
+        const Ball *x = &w.balls[a];
+        if (b < 0) {
+            const Wall *k = &w.walls[-1 - b];
+            *n = k.normal;
+            return ((x.p - k.point) @ k.normal) - x.radius;
+        }
+        const Ball *y = &w.balls[b];
+        [T]vec.vec3 d = x.p - y.p;
+        T len = vec.length(d);
+        *n = len > 0 ? d * (1 / len) : ([T]vec.vec3){{0, 1, 0}};
+        return len - x.radius - y.radius;
+    }
+
+    // the velocity of a's surface at the contact, less b's (along n: > 0
+    // parting)
+    [T]vec.vec3 relative(const World *w, const Contact *c) {
+        const Ball *x = &w.balls[c.a];
+        [T]vec.vec3 ra = c.n * -x.radius;
+        [T]vec.vec3 u = x.v + vec.cross(x.w, ra);
+        if (c.b >= 0) {
+            const Ball *y = &w.balls[c.b];
+            [T]vec.vec3 rb = c.n * y.radius;
+            u = u - (y.v + vec.cross(y.w, rb));
+        }
+        return u;
+    }
+
+    // impulse p on a at the contact (and -p on b)
+    void push(World *w, const Contact *c, [T]vec.vec3 p) {
+        Ball *x = &w.balls[c.a];
+        x.v = x.v + p * inv_mass(x);
+        x.w = x.w + vec.cross(c.n * -x.radius, p) * inv_inertia(x);
+        if (c.b >= 0) {
+            Ball *y = &w.balls[c.b];
+            y.v = y.v - p * inv_mass(y);
+            y.w = y.w - vec.cross(c.n * y.radius, p) * inv_inertia(y);
+        }
+    }
+
+    // a ball contact's effective inverse masses: along n, and across it
+    // (the same both ways across: balls)
+    void k_of(const World *w, const Contact *c, T *kn, T *kt) {
+        const Ball *x = &w.balls[c.a];
+        T m = inv_mass(x), r = x.radius * x.radius * inv_inertia(x);
+        if (c.b >= 0) {
+            const Ball *y = &w.balls[c.b];
+            m += inv_mass(y);
+            r += y.radius * y.radius * inv_inertia(y);
+        }
+        *kn = m;
+        *kt = m + r;
+    }
+
+    bool moves(const World *w, int a, int b) {
+        return w.balls[a].mass > 0 || (b >= 0 && w.balls[b].mass > 0);
+    }
+
+    // the touching pairs, as contacts (their impulses 0)
+    void find_contacts(World *w) {
+        w.contacts.clear();
+        int n = (int)w.balls.len;
+        for (int a = 0; a < n; a++) {
+            for (int b = -(int)w.walls.len; b < n; b++) {
+                if (b >= 0 && b <= a) continue;
+                if (!moves(w, a, b)) continue;
+                [T]vec.vec3 nrm;
+                if (gap(w, a, b, &nrm) > w.touch) continue;
+                Contact c = {};
+                c.a = a;
+                c.b = b;
+                c.n = nrm;
+                const Ball *x = &w.balls[a];
+                T e2 = b < 0 ? w.walls[-1 - b].restitution : w.balls[b].restitution;
+                T f2 = b < 0 ? w.walls[-1 - b].friction : w.balls[b].friction;
+                c.e = math.max(x.restitution, e2);
+                c.mu = math.sqrt(x.friction * f2);
+                w.contacts.push(c);
+            }
+        }
+    }
+
+    // Impacts: the fastest-closing contact first, each by Newton's law
+    // and its friction impulse, until none closes (faster than tiny).
+    void impacts(World *w) {
+        T tiny = TINY(T);
+        for (int round = 0; round < 100000; round++) {
+            int worst = -1;
+            T most = -tiny;
+            for (size_t i = 0; i < w.contacts.len; i++) {
+                T vn = relative(w, &w.contacts[i]) @ w.contacts[i].n;
+                if (vn < most) {
+                    most = vn;
+                    worst = (int)i;
+                }
+            }
+            if (worst < 0) return;
+            Contact *c = &w.contacts[worst];
+            T kn, kt;
+            k_of(w, c, &kn, &kt);
+            [T]vec.vec3 u = relative(w, c);
+            T vn = u @ c.n;
+            // a slow closing: no bounce (else it bounces for ever)
+            T e = -vn > (T)1e-6 ? c.e : 0;
+            T pn = -(1 + e) * vn / kn;
+            [T]vec.vec3 ut = u - c.n * vn;
+            [T]vec.vec3 pt = ut * (-1 / kt);                 // to stop the slip
+            T lim = c.mu * pn, len = vec.length(pt);
+            if (len > lim) pt = len > 0 ? pt * (lim / len) : pt;
+            push(w, c, c.n * pn + pt);
+            w.impacts++;
+        }
+    }
+
+    // The contacts' impulses for velocities that don't close any contact
+    // (each pushes only; its friction in its disk), projected
+    // Gauss-Seidel to the tolerance: the velocities after them. false if
+    // it didn't get there.
+    bool solve(World *w) {
+        for (size_t i = 0; i < w.contacts.len; i++) {
+            w.contacts[i].pn = 0;
+            w.contacts[i].pt = ([T]vec.vec3){{0, 0, 0}};
+        }
+        for (int it = 0; it < 10000; it++) {
+            T change = 0, size = 0;
+            for (size_t i = 0; i < w.contacts.len; i++) {
+                Contact *c = &w.contacts[i];
+                T kn, kt;
+                k_of(w, c, &kn, &kt);
+                [T]vec.vec3 u = relative(w, c);
+                T vn = u @ c.n;
+                T pn = math.max((T)0, c.pn - vn / kn);
+                T dn = pn - c.pn;
+                [T]vec.vec3 ut = u - c.n * vn;
+                // (the push's change first, then friction in its new disk)
+                [T]vec.vec3 pt = c.pt - ut * (1 / kt);
+                T lim = c.mu * pn, len = vec.length(pt);
+                if (len > lim) pt = len > 0 ? pt * (lim / len) : pt;
+                [T]vec.vec3 dt = pt - c.pt;
+                push(w, c, c.n * dn + dt);
+                c.pn = pn;
+                c.pt = pt;
+                change = math.max(change, math.abs(dn) + vec.length(dt));
+                size = math.max(size, pn);
+            }
+            if (change <= w.tolerance * math.max(size, (T)1e-30)) return true;
+        }
+        return false;
+    }
+
+    // a contact sliding: its slip faster than tiny
+    inline bool slides(const World *w, const Contact *c) {
+        [T]vec.vec3 u = relative(w, c);
+        return vec.length(u - c.n * (u @ c.n)) > TINY(T);
+    }
+
+    // the balls' velocities after a step of h from start (gravity, then
+    // the contacts' impulses); which sliding contacts stick at its end
+    bool step_velocities(World *w, T h, bool *sticks) {
+        for (size_t i = 0; i < w.balls.len; i++) {
+            Ball *b = &w.balls[i];
+            *b = w.start[i];
+            if (b.mass > 0) b.v = b.v + w.gravity * h;
+        }
+        bool ok = solve(w);
+        *sticks = false;
+        for (size_t i = 0; i < w.contacts.len; i++) {
+            Contact *c = &w.contacts[i];
+            // sliding at the start, not at the end: it sticks in the step
+            bool was = false;
+            {
+                // (the start's slip)
+                const Ball *x = &w.start[c.a];
+                [T]vec.vec3 u = x.v + vec.cross(x.w, c.n * -x.radius);
+                if (c.b >= 0) {
+                    const Ball *y = &w.start[c.b];
+                    u = u - (y.v + vec.cross(y.w, c.n * y.radius));
+                }
+                was = vec.length(u - c.n * (u @ c.n)) > TINY(T);
+            }
+            if (was && !slides(w, c) && c.pn > 0) *sticks = true;
+        }
+        return ok;
+    }
+
+    // ball i's place at time s into the step (h long, from start, its
+    // velocity going from the start's to v linearly: gravity and the
+    // contacts' forces constant in a step)
+    [T]vec.vec3 place_at(const World *w, int i, T s, T h) {
+        const Ball *b0 = &w.start[i];
+        [T]vec.vec3 a = h > 0 ? (w.balls[i].v - b0.v) * (1 / h) : ([T]vec.vec3){{0, 0, 0}};
+        return b0.p + b0.v * s + a * (s * s / 2);
+    }
+
+    // the gap of pair a, b at time s into the step
+    T gap_at(const World *w, int a, int b, T s, T h) {
+        [T]vec.vec3 pa = place_at(w, a, s, h);
+        if (b < 0) {
+            const Wall *k = &w.walls[-1 - b];
+            return ((pa - k.point) @ k.normal) - w.balls[a].radius;
+        }
+        return vec.length(pa - place_at(w, b, s, h)) - w.balls[a].radius - w.balls[b].radius;
+    }
+
+    bool touching(const World *w, int a, int b) {
+        for (size_t i = 0; i < w.contacts.len; i++) {
+            if (w.contacts[i].a == a && w.contacts[i].b == b) return true;
+        }
+        return false;
+    }
+
+    // the first time in (0, h] a pair not touching now meets (0 if none)
+    T first_meeting(const World *w, T h) {
+        T first = 0;
+        int n = (int)w.balls.len;
+        for (int a = 0; a < n; a++) {
+            for (int b = -(int)w.walls.len; b < n; b++) {
+                if ((b >= 0 && b <= a) || !moves(w, a, b) || touching(w, a, b)) continue;
+                T end = first > 0 ? first : h;
+                if (gap_at(w, a, b, end, h) > 0) {
+                    // a meeting and parting inside the step: looked for
+                    // at 32 points between
+                    bool found = false;
+                    T lo = 0, hi = end;
+                    for (int k = 1; k < 32 && !found; k++) {
+                        T s = end * k / 32;
+                        if (gap_at(w, a, b, s, h) <= 0) {
+                            hi = s;
+                            lo = end * (k - 1) / 32;
+                            found = true;
+                        }
+                    }
+                    if (!found) continue;
+                    for (int bi = 0; bi < 200 && hi - lo > FINE(T) * math.max(h, (T)1); bi++) {
+                        T mid = (lo + hi) / 2;
+                        if (gap_at(w, a, b, mid, h) > 0) lo = mid;
+                        else hi = mid;
+                    }
+                    first = hi;
+                    continue;
+                }
+                T lo = 0, hi = end;
+                if (gap_at(w, a, b, 0, h) <= 0) continue;           // (touching now: a contact)
+                for (int bi = 0; bi < 200 && hi - lo > FINE(T) * math.max(h, (T)1); bi++) {
+                    T mid = (lo + hi) / 2;
+                    if (gap_at(w, a, b, mid, h) > 0) lo = mid;
+                    else hi = mid;
+                }
+                first = hi;
+            }
+        }
+        return first;
+    }
+
+    // the balls moved through a step of h: places (their velocities going
+    // linearly from the start's), turns (by the mean spin)
+    void move(World *w, T h) {
+        for (size_t i = 0; i < w.balls.len; i++) {
+            Ball *b = &w.balls[i];
+            const Ball *b0 = &w.start[i];
+            b.p = b0.p + (b0.v + b.v) * (h / 2);
+            [T]vec.vec3 spin = (b0.w + b.w) * (T)0.5;
+            T angle = vec.length(spin) * h;
+            if (angle > 0) {
+                b.q = vec.quat_normalize(vec.quat_mul(vec.quat_axis(vec.normalize(spin), angle), b0.q));
+            }
+        }
+    }
+
+    // pairs a little into each other (the meeting time's last bit): moved
+    // apart along their normal, by their inverse masses
+    void separate(World *w) {
+        for (size_t i = 0; i < w.contacts.len; i++) {
+            Contact *c = &w.contacts[i];
+            [T]vec.vec3 n;
+            T g = gap(w, c.a, c.b, &n);
+            if (g >= 0) continue;
+            Ball *x = &w.balls[c.a];
+            T ma = inv_mass(x), mb = c.b >= 0 ? inv_mass(&w.balls[c.b]) : 0;
+            if (ma + mb == 0) continue;
+            x.p = x.p - n * (g * ma / (ma + mb));
+            if (c.b >= 0) w.balls[c.b].p = w.balls[c.b].p + n * (g * mb / (ma + mb));
+        }
+    }
+
+}
+
+// One step: at most w.max_step and no further than to_time, cut at the
+// first new contact or where a sliding contact sticks. The time it took.
+T step(World *w, T to_time) {
+    T h = math.min(w.max_step, to_time - w.time);
+    if (h <= 0) return 0;
+    find_contacts(w);
+    impacts(w);
+    w.start.clear();
+    for (size_t i = 0; i < w.balls.len; i++) w.start.push(w.balls[i]);
+    bool sticks;
+    step_velocities(w, h, &sticks);
+    if (sticks) {
+        // where it sticks: the longest step it still slides through
+        T lo = 0, hi = h;
+        for (int bi = 0; bi < 200 && hi - lo > FINE(T) * math.max(h, (T)1); bi++) {
+            T mid = (lo + hi) / 2;
+            bool s;
+            step_velocities(w, mid, &s);
+            if (s) hi = mid;
+            else lo = mid;
+        }
+        h = hi;
+        step_velocities(w, h, &sticks);
+    }
+    T meet = first_meeting(w, h);
+    if (meet > 0 && meet < h) {
+        h = meet;
+        step_velocities(w, h, &sticks);
+    }
+    move(w, h);
+    find_contacts(w);
+    separate(w);
+    w.time += h;
+    return h;
+}
+
+// To time to_time (steps of at most w.max_step, cut at contacts).
+void advance(World *w, T to_time) {
+    while (w.time < to_time) {
+        if (step(w, to_time) <= 0) break;
+    }
+}
+
+// The balls' kinetic plus potential energy (gravity's, 0 at the origin).
+T energy(const World *w) {
+    T e = 0;
+    for (size_t i = 0; i < w.balls.len; i++) {
+        const Ball *b = &w.balls[i];
+        if (b.mass <= 0) continue;
+        e += b.mass * (b.v @ b.v) / 2 + (T)0.2 * b.mass * b.radius * b.radius * (b.w @ b.w);
+        e -= b.mass * (w.gravity @ b.p);
+    }
+    return e;
+}
+
+// The balls' total momentum.
+[T]vec.vec3 momentum(const World *w) {
+    [T]vec.vec3 m = {{0, 0, 0}};
+    for (size_t i = 0; i < w.balls.len; i++) m = m + w.balls[i].v * w.balls[i].mass;
+    return m;
+}

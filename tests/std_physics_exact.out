@@ -1,0 +1,10 @@
+bounce: lands at 0.451524, 1.173961, 1.751912 s (1e-9): yes
+cradle: 1 in, 1 out: yes
+cradle: 2 in, 2 out: yes
+billiards: they part at a right angle: yes, energy kept: yes, momentum kept: yes
+slide to roll: at 15/7 m/s: yes, from 0.436872 s: yes, still on the floor: yes
+slope, friction 0.50: rolls 1.198292 m in 1 s: yes
+slope, friction 0.05: slides 1.447149 m in 1 s: yes
+exact cone: the slip keeps its direction (1e-9): yes; rolls at (1.2857, 0, 0.7143): yes
+at rest: stays put: yes
+float: lands at 0.4515 s (1e-5): yes
